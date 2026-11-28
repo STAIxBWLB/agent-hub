@@ -31,6 +31,7 @@ paths:
   - test/model-route-public-api-scalars.test.ts
   - test/fixtures/model-route-public-api-scalars-v1.json
   - test/route-stage-classifier.test.ts
+verified-against: 8592cad91d0d18272112ee57559d8e94d9fff1d5
 ---
 
 # Hub Model Routes

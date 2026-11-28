@@ -53,6 +53,7 @@ paths:
   - test/console-roadmap.test.ts
   - test/check-roadmap.test.ts
   - scripts/check-roadmap.mjs
+verified-against: 8592cad91d0d18272112ee57559d8e94d9fff1d5
 ---
 
 # Roadmap milestones

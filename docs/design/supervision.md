@@ -15,6 +15,7 @@ paths:
   - test/supervision-rules.test.ts
   - test/supervision-proposals.test.ts
   - test/acon-supervision-inbox-1221.test.ts
+verified-against: 8592cad91d0d18272112ee57559d8e94d9fff1d5
 ---
 
 # Supervision Rules, Proposals and the Decision Path
