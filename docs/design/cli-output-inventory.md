@@ -160,7 +160,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | task | showToolText (3), fail (15), console.log (7), renderHandoffs (1), renderHandoffReceipt (1) |
 | review | fail (5), console.log (2) |
 | remember | console.log (1) |
-| ask | fail (2), console.log (5) |
+| ask | fail (2), printOutput (1), renderAskAnswer (1) |
 | route | fail (1), console.log (1) |
 | pause | Delegated / no direct output call |
 | resume | Delegated / no direct output call |
@@ -172,8 +172,8 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | autonomy | console.log (4), fail (1) |
 | settings | printOutput (1), fail (18), process.stdout.write (1), console.log (2) |
 | permit | fail (1) |
-| answer | fail (3), console.log (8) |
-| results | fail (4), console.log (8) |
+| answer | fail (3), console.log (2), printOutput (2), renderQuestions (1), renderAnswerReceipt (1) |
+| results | fail (4), console.log (3), printOutput (3), renderAnswerReceipt (2), renderResults (1) |
 | pet | fail (4), console.log (2), renderPet (1), process.stdout.write (1) |
 | roles | fail (1), console.log (1), printOutput (1), renderRoles (1) |
 | status | console.log (3), printOutput (1), renderStatus (1), renderStatusDefault (1), renderPet (1) |
@@ -207,23 +207,20 @@ Interpolated and daemon-supplied strings require runtime fixtures. They are coun
 
 | Command | Text source | Stream | Literal width |
 | --- | --- | --- | ---: |
-| recovery | src/cli/main.ts:1047 | stdout | 29 |
-| recovery | src/cli/main.ts:1080 | stdout | 60 |
-| projects | src/cli/main.ts:1174 | stdout | 45 |
-| ui | src/cli/main.ts:1190 | stdout | 57 |
-| ui | src/cli/main.ts:1210 | stdout | 76 |
-| models | src/cli/main.ts:1598 | stdout | 11 |
-| say | src/cli/main.ts:1622 | stdout | 46 |
-| roadmap | src/cli/main.ts:1826 | stdout | 46 |
-| deliverables | src/cli/main.ts:2063 | stdout | 70 |
-| ask | src/cli/main.ts:2500 | stdout | 9 |
-| ask | src/cli/main.ts:2503 | stdout | 54 |
-| roster | src/cli/main.ts:2620 | stdout | 19 |
-| roster | src/cli/main.ts:2627 | stdout | 19 |
-| autonomy | src/cli/main.ts:2678 | stdout | 75 |
-| answer | src/cli/main.ts:2855 | stdout | 17 |
-| bench | src/cli/main.ts:2996 | stdout | 107 |
-| usage | src/cli/main.ts:3180 | stderr | 121 |
+| recovery | src/cli/main.ts:1048 | stdout | 29 |
+| recovery | src/cli/main.ts:1081 | stdout | 60 |
+| projects | src/cli/main.ts:1175 | stdout | 45 |
+| ui | src/cli/main.ts:1191 | stdout | 57 |
+| ui | src/cli/main.ts:1211 | stdout | 76 |
+| models | src/cli/main.ts:1599 | stdout | 11 |
+| say | src/cli/main.ts:1623 | stdout | 46 |
+| roadmap | src/cli/main.ts:1827 | stdout | 46 |
+| deliverables | src/cli/main.ts:2064 | stdout | 70 |
+| roster | src/cli/main.ts:2615 | stdout | 19 |
+| roster | src/cli/main.ts:2622 | stdout | 19 |
+| autonomy | src/cli/main.ts:2673 | stdout | 75 |
+| bench | src/cli/main.ts:2980 | stdout | 107 |
+| usage | src/cli/main.ts:3164 | stderr | 121 |
 
 ## Renderer candidates
 
@@ -234,6 +231,10 @@ The separate report-by-task fixture measures 79 cells.
 | File and renderer | Text source | Report | Direct layout references | Fixture width or scope |
 | --- | --- | --- | --- | --- |
 | src/cli/agents-output.ts:renderAgents | CLI | Direct | Report, grid | Unmeasured |
+| src/cli/answer-output.ts:renderAskAnswer | CLI | Direct | Report | Unmeasured |
+| src/cli/answer-output.ts:renderQuestions | CLI | Direct | Report | Unmeasured |
+| src/cli/answer-output.ts:renderAnswerReceipt | CLI | Direct | Report | Unmeasured |
+| src/cli/answer-output.ts:renderResults | CLI | Direct | Report | Unmeasured |
 | src/cli/autonomy.ts:renderAutonomyStatus | CLI | - | Inline / indirect | 77 |
 | src/cli/capabilities-output.ts:renderCapabilities | CLI | Direct | Report, grid | 77 |
 | src/cli/console-state.ts:renderConsole | CLI | - | paint | Full-screen console |

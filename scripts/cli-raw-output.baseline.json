@@ -577,36 +577,6 @@
  },
  {
   "file": "src/cli/main.ts",
-  "text": "console.log(res.answer ?? `(${res.note})`);",
-  "count": 1,
-  "reason": "#1654 items 13, 21, 27: ad hoc human output or a daemon text passed through; moves onto Report or a data-returning daemon op per view"
- },
- {
-  "file": "src/cli/main.ts",
-  "text": "console.log(\"\\nEvidence:\");",
-  "count": 1,
-  "reason": "#1654 items 13, 21, 27: ad hoc human output or a daemon text passed through; moves onto Report or a data-returning daemon op per view"
- },
- {
-  "file": "src/cli/main.ts",
-  "text": "for (const e of res.evidence as { id: string; text: string }[]) console.log(`  ${e.id.padEnd(12)} ${e.text.slice(0, 150)}`);",
-  "count": 1,
-  "reason": "#1654 items 13, 21, 27: ad hoc human output or a daemon text passed through; moves onto Report or a data-returning daemon op per view"
- },
- {
-  "file": "src/cli/main.ts",
-  "text": "if (res.pii) console.log(\"\\n(PII is involved: shown here only, not saved anywhere)\");",
-  "count": 1,
-  "reason": "#1654 items 13, 21, 27: ad hoc human output or a daemon text passed through; moves onto Report or a data-returning daemon op per view"
- },
- {
-  "file": "src/cli/main.ts",
-  "text": "if (res.saved) console.log(`\\n${res.saved}`);",
-  "count": 1,
-  "reason": "#1654 items 13, 21, 27: ad hoc human output or a daemon text passed through; moves onto Report or a data-returning daemon op per view"
- },
- {
-  "file": "src/cli/main.ts",
   "text": "console.log(await taskOp(\"route_explain\", flags.one[\"--class\"] ? { class: flags.one[\"--class\"], title: flags.rest.join(\" \") } : { id: flags.rest[0] }));",
   "count": 1,
   "reason": "#1654 items 13, 21, 27: ad hoc human output or a daemon text passed through; moves onto Report or a data-returning daemon op per view"
@@ -680,66 +650,6 @@
  {
   "file": "src/cli/main.ts",
   "text": "console.log(`Machine autonomy default: ${action}.`);",
-  "count": 1,
-  "reason": "#1654 items 13, 21, 27: ad hoc human output or a daemon text passed through; moves onto Report or a data-returning daemon op per view"
- },
- {
-  "file": "src/cli/main.ts",
-  "text": "if (!rows.length) return console.log(\"no open questions\");",
-  "count": 1,
-  "reason": "#1654 items 13, 21, 27: ad hoc human output or a daemon text passed through; moves onto Report or a data-returning daemon op per view"
- },
- {
-  "file": "src/cli/main.ts",
-  "text": "console.log(`${row.set}  ${row.peer} asks${row.private ? \" (private)\" : \"\"}`);",
-  "count": 1,
-  "reason": "#1654 items 13, 21, 27: ad hoc human output or a daemon text passed through; moves onto Report or a data-returning daemon op per view"
- },
- {
-  "file": "src/cli/main.ts",
-  "text": "console.log(`  ${question.id}: ${terminalText(String(question.prompt))}${question.multi ? \"  (choose any)\" : \"\"}${question.allowOther ? \"  (or --other <text>)\" : \"\"}`);",
-  "count": 1,
-  "reason": "#1654 items 13, 21, 27: ad hoc human output or a daemon text passed through; moves onto Report or a data-returning daemon op per view"
- },
- {
-  "file": "src/cli/main.ts",
-  "text": "for (const option of question.options) console.log(`    ${option.id}  ${terminalText(String(option.label))}${option.description ? `  - ${terminalText(String(option.description))}` : \"\"}`);",
-  "count": 1,
-  "reason": "#1654 items 13, 21, 27: ad hoc human output or a daemon text passed through; moves onto Report or a data-returning daemon op per view"
- },
- {
-  "file": "src/cli/main.ts",
-  "text": "console.log(`  answer with: ahub answer ${row.set} ${row.questions.map((question: { id: string; options: { id: string }[] }) => `${question.id}=${question.options[0]?.id ?? \"<option>\"}`).join(\" \")}`);",
-  "count": 1,
-  "reason": "#1654 items 13, 21, 27: ad hoc human output or a daemon text passed through; moves onto Report or a data-returning daemon op per view"
- },
- {
-  "file": "src/cli/main.ts",
-  "text": "console.log(`answered ${reply.questionSet ?? parsed.value.set}${reply.instructed && typeof reply.actor === \"string\" ? `; answered by ${terminalText(reply.actor)} on the person's instruction` : \"\"}`);",
-  "count": 1,
-  "reason": "#1654 items 13, 21, 27: ad hoc human output or a daemon text passed through; moves onto Report or a data-returning daemon op per view"
- },
- {
-  "file": "src/cli/main.ts",
-  "text": "return console.log(request.action === \"read-all\" ? `marked ${reply.marked} ${reply.marked === 1 ? \"result\" : \"results\"} read` : `marked ${reply.unread} unread again`);",
-  "count": 1,
-  "reason": "#1654 items 13, 21, 27: ad hoc human output or a daemon text passed through; moves onto Report or a data-returning daemon op per view"
- },
- {
-  "file": "src/cli/main.ts",
-  "text": "if (!rows.length) return console.log(request.unread ? \"no unread results\" : \"no results\");",
-  "count": 1,
-  "reason": "#1654 items 13, 21, 27: ad hoc human output or a daemon text passed through; moves onto Report or a data-returning daemon op per view"
- },
- {
-  "file": "src/cli/main.ts",
-  "text": "for (const row of rows) console.log(`${row.read ? \" \" : \"*\"} ${row.id}  ${terminalText(String(row.title))}  ${new Date(Number(row.settledAt)).toISOString().replace(\"T\", \" \").slice(0, 16)}  ${Math.round(Number(row.ms) / 1000)}s${row.read ? \"\" : `  ahub results --read ${row.id}`}`);",
-  "count": 1,
-  "reason": "#1654 items 13, 21, 27: ad hoc human output or a daemon text passed through; moves onto Report or a data-returning daemon op per view"
- },
- {
-  "file": "src/cli/main.ts",
-  "text": "if (Number(reply.more) > 0) console.log(`... and ${Number(reply.more)} older unread; ahub results --read-all marks them all, or read the newest ones first`);",
   "count": 1,
   "reason": "#1654 items 13, 21, 27: ad hoc human output or a daemon text passed through; moves onto Report or a data-returning daemon op per view"
  },

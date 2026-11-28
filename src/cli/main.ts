@@ -155,6 +155,7 @@ import { renderAuthorization, renderSdlcCosts, renderSdlcExplain, renderSdlcMerg
 import { renderTailEvent } from "./tail-render.ts";
 import { archiveProblem, archiveState, damagedState, failureText, MANIFEST, planReset, resetLines, resetRuntime, startState, type ResetPlan } from "./reset.ts";
 import { RESET_KEPT, RESET_MEMORY, renderLifecycleReceipt, renderResetPlan, renderUndoPlan } from "./reset-output.ts";
+import { renderAnswerReceipt, renderAskAnswer, renderQuestions, renderResults } from "./answer-output.ts";
 
 /** `--since 7d|24h|<iso>` for export and report; everything when absent. */
 const since = (): number => {
@@ -2494,14 +2495,8 @@ const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<vo
     const res = await hub.request({ t: "ask", question, remember }, 75_000); // above the hub's own budget (probe + 45 s model call)
     hub.close();
     if (!res.ok) fail(res.error);
-    console.log(res.answer ?? `(${res.note})`);
-    // "Nothing found" means the list did not answer the question: printing it anyway would only look like an answer.
-    if (res.evidence.length && (res.found || res.note)) {
-      console.log("\nEvidence:");
-      for (const e of res.evidence as { id: string; text: string }[]) console.log(`  ${e.id.padEnd(12)} ${e.text.slice(0, 150)}`);
-    }
-    if (res.pii) console.log("\n(PII is involved: shown here only, not saved anywhere)");
-    if (res.saved) console.log(`\n${res.saved}`);
+    const options = outputOptions([]);
+    printOutput(renderAskAnswer(res, options.columns, undefined, asciiMarkers(process.env)), options.color);
   },
 
   route: async () => {
@@ -2852,23 +2847,15 @@ const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<vo
         if (reply.ok === false) return fail(String(reply.error ?? "questions are unavailable"));
         const rows = Array.isArray(reply.questions) ? reply.questions : [];
         if (options.json) return console.log(JSON.stringify(rows, null, 2));
-        if (!rows.length) return console.log("no open questions");
-        for (const row of rows) {
-          console.log(`${row.set}  ${row.peer} asks${row.private ? " (private)" : ""}`);
-          for (const question of row.questions) {
-            console.log(`  ${question.id}: ${terminalText(String(question.prompt))}${question.multi ? "  (choose any)" : ""}${question.allowOther ? "  (or --other <text>)" : ""}`);
-            for (const option of question.options) console.log(`    ${option.id}  ${terminalText(String(option.label))}${option.description ? `  - ${terminalText(String(option.description))}` : ""}`);
-          }
-          console.log(`  answer with: ahub answer ${row.set} ${row.questions.map((question: { id: string; options: { id: string }[] }) => `${question.id}=${question.options[0]?.id ?? "<option>"}`).join(" ")}`);
-        }
-        return;
+        return printOutput(renderQuestions(rows, options.columns, undefined, asciiMarkers(process.env)), options.color);
       }
       const parsed = parseAnswerArgs(operands);
       if (!parsed.ok) return fail(parsed.error);
       const reply = await hub.request({ t: "answer", surface: "terminal", questionSet: parsed.value.set, answers: parsed.value.answers, ...(parsed.value.instruction === undefined ? {} : { instructed: parsed.value.instruction }) });
       if (reply.ok === false) return fail(String(reply.error ?? "the answer was refused"));
       if (options.json) return console.log(JSON.stringify({ ok: true, questionSet: reply.questionSet, state: reply.state, ...(reply.instructed ? { actor: reply.actor, instructed: true } : {}) }));
-      console.log(`answered ${reply.questionSet ?? parsed.value.set}${reply.instructed && typeof reply.actor === "string" ? `; answered by ${terminalText(reply.actor)} on the person's instruction` : ""}`);
+      printOutput(renderAnswerReceipt({ kind: "answer", set: reply.questionSet ?? parsed.value.set,
+        actor: reply.instructed && typeof reply.actor === "string" ? reply.actor : undefined }), options.color);
     } finally { hub.close(); }
   },
 
@@ -2883,22 +2870,19 @@ const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<vo
       if (request.action === "read") {
         const reply = await hub.request({ t: "result_seen", id: request.id, surface: "terminal" });
         if (reply.ok === false) return fail(String(reply.error ?? "the result could not be marked read"));
-        return options.json ? console.log(JSON.stringify({ ok: true, id: request.id, read: true })) : console.log(`marked ${request.id} read`);
+        return options.json ? console.log(JSON.stringify({ ok: true, id: request.id, read: true })) : printOutput(renderAnswerReceipt({ kind: "read", id: request.id }), options.color);
       }
       if (request.action === "read-all" || request.action === "unread-last") {
         const reply = await hub.request({ t: "results", action: request.action, surface: "terminal" });
         if (reply.ok === false) return fail(String(reply.error ?? "the receipt could not be written"));
         if (options.json) return console.log(JSON.stringify(request.action === "read-all" ? { ok: true, marked: reply.marked } : { ok: true, unread: reply.unread }));
-        return console.log(request.action === "read-all" ? `marked ${reply.marked} ${reply.marked === 1 ? "result" : "results"} read` : `marked ${reply.unread} unread again`);
+        return printOutput(renderAnswerReceipt(request.action === "read-all" ? { kind: "read-all", marked: reply.marked } : { kind: "unread-last", unread: reply.unread }), options.color);
       }
       const reply = await hub.request({ t: "results", unread: request.unread });
       if (reply.ok === false) return fail(String(reply.error ?? "results are unavailable"));
       const rows = Array.isArray(reply.results) ? reply.results : [];
       if (options.json) return console.log(JSON.stringify(rows, null, 2));
-      if (!rows.length) return console.log(request.unread ? "no unread results" : "no results");
-      for (const row of rows) console.log(`${row.read ? " " : "*"} ${row.id}  ${terminalText(String(row.title))}  ${new Date(Number(row.settledAt)).toISOString().replace("T", " ").slice(0, 16)}  ${Math.round(Number(row.ms) / 1000)}s${row.read ? "" : `  ahub results --read ${row.id}`}`);
-      // The listing holds the newest 100. Unread results are never pruned, so when more exist than shown, say how many and how to reach them (status still counts every one).
-      if (Number(reply.more) > 0) console.log(`... and ${Number(reply.more)} older unread; ahub results --read-all marks them all, or read the newest ones first`);
+      printOutput(renderResults({ rows, unread: request.unread, more: Number(reply.more) }), options.color);
     } finally { hub.close(); }
   },
 

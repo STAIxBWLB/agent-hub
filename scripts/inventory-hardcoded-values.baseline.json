@@ -160,7 +160,6 @@
   "src/cli/main.ts:backlog:inline:operands.length >= 4=4#1",
   "src/cli/main.ts:cap:inline:cap=64 * 1024#0",
   "src/cli/main.ts:operationalIncomplete:inline:terminalText(result.incompleteReason).replace(/[\\r\\n]+/g, ).slice=200#0",
-  "src/cli/main.ts:results:inline:new Date(Number(row.settledAt)).toISOString().replace(T, ).slice=16#0",
   "src/cli/output.ts:handoffMark:inline:String(task.handoffOrigin.peer).slice=32#0",
   "src/cli/output.ts:handoffMark:inline:String(task.handoffOrigin.projectId).slice=24#0",
   "src/cli/output.ts:renderStatus:inline:timing.expiredRequests ?? 0=0#0",
