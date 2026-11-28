@@ -23,6 +23,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - Reset, undo and kill output use the shared report layout (Refs #1724).
 - Ask, answer and results output use the shared report layout (Refs #1724).
 - Pi 1.6.1 is a verified version (Refs #888, #1248). Its [receipt](docs/verification/2026-11-26-compat-pi-1.6.1.md) passes all nine model-free legs against the exact npm artifact; other Pi versions, including 1.6.2, still need `ahub agents trust pi <version>`.
+- Dashboard launchers can request one-line JSON readiness or a manager stop receipt from `ahub ui` (Refs #1736).
 
 ## 0.48.4
 

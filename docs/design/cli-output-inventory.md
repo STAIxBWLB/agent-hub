@@ -93,7 +93,7 @@ Overview width: 79 cells. Dispatch entries: 90. Help command words: 92.
 | task | main.ts | 80 | Tasks and review / put tasks on the board and move them along (42) | Yes | --class --owner --path --after --urgent --needs-network --needs-worktree --backlog --detail --list --sync --project --issue --task --duplicate-ok --key --json --color --full --role --revision --model --model-said --manifest --disposition --reason --superseded-by --created | Repeated forms |
 | title | main.ts | 77 | Messages and approvals / rename a Pi or local-worker session (35) | Yes | - | Repeated forms |
 | turns | main.ts | 74 | History and reports / recent turns and the files each changed (39) | Yes | --limit --json --color | Repeated forms |
-| ui | main.ts | 78 | Dashboard / open the local dashboard (24) | Yes | --no-open --settings --all --stop | Repeated forms |
+| ui | main.ts | 78 | Dashboard / open the local dashboard (24) | Yes | --no-open --json --settings --all --stop | Repeated forms |
 | undo | main.ts | 79 | History and reports / put back the files a turn changed (33) | Yes | --yes --context | Repeated forms |
 | up | main.ts | 79 | Daemon and runtime / start the daemon and this project's default agents (50) | Yes | --unattended --no-console --no-agents | Repeated forms |
 | upgrade | main.ts | 79 | Daemon and runtime / review and upgrade this project (31) | Yes | --project --all-stopped --to --dry-run --yes --json --verbose --color | Repeated forms |
@@ -118,7 +118,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | --version | console.log (1) |
 | version | console.log (1) |
 | projects | fail (4), console.log (2) |
-| ui | fail (6), console.log (4) |
+| ui | fail (3), console.error (1), console.log (6) |
 | manager | Delegated / no direct output call |
 | setup | fail (7), console.log (9) |
 | init | fail (5), console.log (11), console.error (1) |
@@ -210,17 +210,17 @@ Interpolated and daemon-supplied strings require runtime fixtures. They are coun
 | recovery | src/cli/main.ts:1048 | stdout | 29 |
 | recovery | src/cli/main.ts:1081 | stdout | 60 |
 | projects | src/cli/main.ts:1175 | stdout | 45 |
-| ui | src/cli/main.ts:1191 | stdout | 57 |
-| ui | src/cli/main.ts:1211 | stdout | 76 |
-| models | src/cli/main.ts:1599 | stdout | 11 |
-| say | src/cli/main.ts:1623 | stdout | 46 |
-| roadmap | src/cli/main.ts:1827 | stdout | 46 |
-| deliverables | src/cli/main.ts:2064 | stdout | 70 |
-| roster | src/cli/main.ts:2615 | stdout | 19 |
-| roster | src/cli/main.ts:2622 | stdout | 19 |
-| autonomy | src/cli/main.ts:2673 | stdout | 75 |
-| bench | src/cli/main.ts:2980 | stdout | 107 |
-| usage | src/cli/main.ts:3164 | stderr | 121 |
+| ui | src/cli/main.ts:1208 | stdout | 57 |
+| ui | src/cli/main.ts:1231 | stdout | 76 |
+| models | src/cli/main.ts:1623 | stdout | 11 |
+| say | src/cli/main.ts:1647 | stdout | 46 |
+| roadmap | src/cli/main.ts:1851 | stdout | 46 |
+| deliverables | src/cli/main.ts:2088 | stdout | 70 |
+| roster | src/cli/main.ts:2639 | stdout | 19 |
+| roster | src/cli/main.ts:2646 | stdout | 19 |
+| autonomy | src/cli/main.ts:2697 | stdout | 75 |
+| bench | src/cli/main.ts:3004 | stdout | 107 |
+| usage | src/cli/main.ts:3188 | stderr | 121 |
 
 ## Renderer candidates
 
