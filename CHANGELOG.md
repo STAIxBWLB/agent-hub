@@ -6,6 +6,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## 0.49.0
 
+- Release N-1 for 0.49.x is published 0.48.4, which declares agent-mem `>=0.39.0 <1.0.0`; its fixture lock pins the 0.39.0 that the 0.48.4 release resolved, with control protocol 17 (descriptor floor 16). Wire and protocol, file and format floors, CLI and MCP tools stay compatible both ways; no capability or format ceiling is raised. The N-1 fixture and matrix pin that package; the separate protocol-16 fixture stays at 0.25.0.
 - Recovery packages verify and preserve agent-mem's exact first-party MCP stdio and agent-hosts pins (Refs #1737, STAIxBWLB/agent-mem#587, STAIxBWLB/agent-mem#648).
 - Runtime capture pruning recognizes agent-mem captures with the reviewed MCP stdio and agent-hosts assets (Refs #1737).
 - Roadmap check and export share a bounded live GitHub issue lookup, so exports report current issue states and mark unresolved refs unknown (Refs #1754).
