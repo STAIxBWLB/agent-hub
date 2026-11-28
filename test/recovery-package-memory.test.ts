@@ -155,7 +155,7 @@ test("recovery accepts agent-mem declaring exactly the pinned cli-output and ref
 });
 
 const MCP_STDIO = "@staix/mcp-stdio", AGENT_HOSTS = "@staix/agent-hosts";
-const reviewedPins = { [MCP_STDIO]: "0.2.0", [AGENT_HOSTS]: "0.1.0" } as const;
+const reviewedPins = { [MCP_STDIO]: "0.3.0", [AGENT_HOSTS]: "0.1.0" } as const;
 
 function declareMemoryPins(root: string, pins: Record<string, string>) {
   const path = join(root, "package.json"), manifest = JSON.parse(readFileSync(path, "utf8"));
@@ -202,7 +202,7 @@ for (const names of [[MCP_STDIO], [AGENT_HOSTS], [MCP_STDIO, AGENT_HOSTS]] as co
 
 test("recovery refuses unsupported agent-mem dependency names and non-exact pins (#1737)", () => {
   const f = fixture();
-  for (const [name, pin] of [["@staix/unreviewed", "1.0.0"], [MCP_STDIO, "^0.2.0"], [AGENT_HOSTS, "~0.1.0"]] as const) {
+  for (const [name, pin] of [["@staix/unreviewed", "1.0.0"], [MCP_STDIO, `^${reviewedPins[MCP_STDIO]}`], [AGENT_HOSTS, "~0.1.0"]] as const) {
     declareMemoryPins(f.dependency, { [name]: pin });
     expect(() => packageDigest(f.root, { ownDependencies: true })).toThrow(`${JSON.stringify(name)} pin ${JSON.stringify(pin)}`);
     expect(() => packageDigest(f.root)).toThrow("upgrade to an agent-hub release that accepts it");
