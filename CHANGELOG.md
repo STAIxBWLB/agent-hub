@@ -14,6 +14,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - Settings output uses the shared report layout (Refs #1724).
 - Agent version, trust, and broker output use shared reports (Refs #1724).
 - Reset, undo and kill output use the shared report layout (Refs #1724).
+- Ask, answer and results output use the shared report layout (Refs #1724).
 
 ## 0.48.4
 
