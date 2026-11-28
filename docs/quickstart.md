@@ -18,7 +18,7 @@ Or use the matching GitHub release:
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.48.4
+bun add -g github:STAIxBWLB/agent-hub#v0.49.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -53,6 +53,18 @@ A project whose hub is stopped is upgraded without starting it: `ahub upgrade
 --to <version>` in it only retargets its runtime selection, and `ahub upgrade
 --all-stopped --to <version>` does that for every stopped project at once
 (`--dry-run` lists each one first).
+
+## Upgrading to 0.49.0
+
+Restart the hub after upgrading; nothing needs configuring. What changes:
+
+- Recovery and runtime pruning accept an agent-mem release that pins `@staix/mcp-stdio` and `@staix/agent-hosts` exactly, so such an agent-mem release no longer blocks `ahub upgrade` or a restart.
+- Startup no longer waits for the orphan check sweep or the GitHub spec probe; `ahub status` answers once both settle.
+- `ahub roadmap check` and `ahub roadmap export` read live issue states, so an export no longer reports a closed issue as open.
+- Pi 1.6.1 is verified; a local `ahub agents trust pi 1.6.1` is no longer needed.
+- `settings`, `agents`, `broker`, `reset`, `undo`, `kill`, `ask`, `answer`, `results` and the sdlc receipts print on the shared report layout. A script that parses their human output should use `--json` where the command offers it.
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.49.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
 ## Upgrading to 0.48.4
 
