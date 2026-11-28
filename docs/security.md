@@ -1517,7 +1517,9 @@ lane, and fixture runners are injected only by test constructors, never by wire
 data, CLI, config or a model id. The one exception is the live pilot (#1226 AC7):
 the hub process's startup environment `AGENTHUB_LIVE_GUIDANCE_PROBE_ID` selects
 one exact registered id, and only the configured conductor's authenticated
-native session can start it (the person's console is refused). It runs only the
+native session can start it (the person's console is refused); for a Claude
+conductor that is a session started with `ahub claude`, whose private launch
+record binds the session id the channel's tools connection must match (#1751). It runs only the
 canonical empty tree with no admitted data, requires `onCampus()`, pins the
 campus endpoint and `qwen27b/qwen3.8-27b` without redirect, fallback or retry,
 and caps each execution at 8 model calls, 8,000 reserved tokens and 60 s. Live

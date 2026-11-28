@@ -823,8 +823,8 @@ setting (`ahub settings set peers.pi.start_mode headless`), asks for the
 background peer instead. The project uses its existing OmniRoute connection for DGX;
 `pi.dgx_coding` and `pi.dgx_fast` select the gateway's configured model IDs.
 Every Pi start (headless, TUI, console or auto start) first runs the configured
-`pi.cmd` with `--version` (#847). Pi 1.4.0, 1.5.0 and 1.5.2 are verified
-([1.4.0 model-free receipt](verification/2026-10-26-pi-140-compat.md), [1.5.0](verification/2026-11-03-pi-150-compat.md), [1.5.2](verification/2026-11-14-pi-152-compat.md)); another
+`pi.cmd` with `--version` (#847). Pi 1.4.0, 1.5.0, 1.5.2, 1.6.0 and 1.6.1 are verified
+([1.4.0 model-free receipt](verification/2026-10-26-pi-140-compat.md), [1.5.0](verification/2026-11-03-pi-150-compat.md), [1.5.2](verification/2026-11-14-pi-152-compat.md), [1.6.0](verification/2026-11-25-pi-160-compat.md), [1.6.1](verification/2026-11-26-compat-pi-1.6.1.md)); another
 version, or one that cannot be read, is refused before Pi starts, unless the
 person trusts that exact version with `ahub agents trust pi <version>`.
 
@@ -1273,7 +1273,7 @@ operation cannot confirm startup.
 Each completed daemon startup writes one `startup timings ms:` line to `hub.log`,
 with fixed phase names and durations; the span before `task_runtime` carries
 the sub-phases `task_checks`, `task_ports`, `task_board` and `task_recovery`
-(#1445), and its board reads cover open tasks only. The work after readiness is split into one boundary per step (`post_ready_handoff`, `_queue`, `_watch`, `_reconcile`, `_goals`, `_leases`, `_crash`, `_pi`, `_drift`, #1591), so a slow start names the step that held control replies. `post_ready_reconcile` pages the memory store for task keys that still need settlement and rechecks current approval and privacy on the board. If discovery is unavailable, startup uses the approved-task point checks. `task_checks` no longer waits for the first check-runner probe (about 8 s over ssh to a remote runner): startup waits for it at most 500 ms, `ahub status` reports the runner as unavailable with `runner probe in progress` until it settles, and `check_run` joins the same single probe. The three event-seed consumers share one
+(#1445), and its board reads cover open tasks only. The work after readiness is split into one boundary per step (`post_ready_handoff`, `_queue`, `_watch`, `_reconcile`, `_goals`, `_leases`, `_crash`, `_pi`, `_drift`, #1591), so a slow start names the step that held control replies. `post_ready_reconcile` pages the memory store for task keys that still need settlement and rechecks current approval and privacy on the board. If discovery is unavailable, startup uses the approved-task point checks. `task_checks` no longer waits for the first check-runner probe (about 8 s over ssh to a remote runner): startup waits for it at most 500 ms, `ahub status` reports the runner as unavailable with `runner probe in progress` until it settles, and `check_run` joins the same single probe. The orphan check sweep and the first GitHub spec availability probe also run in the background (#1445): `ahub status` and spec-dependent routing wait until they settle, a later spec refresh on peer start holds neither, and isolated check requests wait for orphan recovery before reading receipts or starting a run. The three event-seed consumers share one
 lossless streaming pass; abandoned snapshot bodies are not read for startup.
 The [startup receipt](verification/2026-11-07-daemon-startup-1232.md) separates
 seed I/O from bounded usage-rollup I/O and records the isolated measurements.
@@ -6233,7 +6233,9 @@ Explicit task links take precedence over issue inheritance across all milestones
 Otherwise GitHub-import `Task.external` or the canonical plan issue identity
 places a task in its issue's milestone, labelled inherited from #N. Issue states
 come from matching persisted plan-review metadata and include their cache time;
-no GitHub lookup runs. Specs use the current complete spec graph; missing,
+no GitHub lookup runs. `ahub roadmap check` and `ahub roadmap export` instead
+share one bounded live issue-state lookup (at most 100 refs, a 20-second deadline);
+unreadable or late refs stay unknown (#1754). Specs use the current complete spec graph; missing,
 nonancestor or incomplete proof stays unknown. Trains keep their delivery rules.
 Parent milestones are one-level organization, without automatic child membership.
 
