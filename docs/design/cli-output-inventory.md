@@ -5,7 +5,7 @@ Snapshot recorded 2026-11-25 for #1654 T1.
 Generated from the built-in dispatch table, adapter entries and HELP. Width is measured in terminal cells on color-off help at 80 columns.
 Overview summaries are recorded verbatim for the T2 grammar pass. Help-only entries include global forms.
 
-Overview width: 79 cells. Dispatch entries: 90. Help command words: 92.
+Overview width: 79 cells. Dispatch entries: 91. Help command words: 93.
 
 | Command | Dispatch | Help width | Overview summary (cells) | Example | Flags | Observed help deviations |
 | --- | --- | ---: | --- | --- | --- | --- |
@@ -64,6 +64,7 @@ Overview width: 79 cells. Dispatch entries: 90. Help command words: 92.
 | recovery | main.ts | 80 | Daemon and runtime / inspect, resume or abort a held operation (41) | Yes | --json --color --fresh-session --reason --stop-and-archive | Repeated forms |
 | recovery-run | main.ts | 71 | Daemon and runtime / internal: a detached recovery runner (36) | No | - | Internal, Repeated forms |
 | release | main.ts | 80 | Tasks and review / plan and ship releases (22) | Yes | --json --color | Repeated forms |
+| releases | main.ts | 77 | Tasks and review / list and prune hub runtime copies (33) | Yes | --json --kind --older-than --apply | Repeated forms |
 | remember | main.ts | 44 | Tasks and review / save a note to shared memory (28) | Yes | - | Repeated forms |
 | report | main.ts | 79 | History and reports / turns, tokens, messages and task events (39) | Yes | --since --by --json --color --dogfood | Repeated forms |
 | research | main.ts | 80 | History and reports / success and rework rates per approved task (42) | Yes | --since --all --json --format --dataset | Repeated forms |
@@ -147,6 +148,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | release | showToolText (1), fail (3) |
 | smoke | fail (6), console.log (2) |
 | room | fail (2) |
+| releases | fail (1) |
 | broker | fail (1) |
 | source | console.log (2), printOutput (2), renderSourceList (1), fail (4), renderSourceAdd (1) |
 | schedule | showToolText (3), renderScheduleList (1), fail (1), renderScheduleRun (1), renderScheduleChange (1) |
@@ -215,12 +217,12 @@ Interpolated and daemon-supplied strings require runtime fixtures. They are coun
 | models | src/cli/main.ts:1611 | stdout | 11 |
 | say | src/cli/main.ts:1635 | stdout | 46 |
 | roadmap | src/cli/main.ts:1839 | stdout | 46 |
-| deliverables | src/cli/main.ts:2076 | stdout | 70 |
-| roster | src/cli/main.ts:2627 | stdout | 19 |
+| deliverables | src/cli/main.ts:2083 | stdout | 70 |
 | roster | src/cli/main.ts:2634 | stdout | 19 |
-| autonomy | src/cli/main.ts:2685 | stdout | 75 |
-| bench | src/cli/main.ts:2992 | stdout | 107 |
-| usage | src/cli/main.ts:3176 | stderr | 121 |
+| roster | src/cli/main.ts:2641 | stdout | 19 |
+| autonomy | src/cli/main.ts:2692 | stdout | 75 |
+| bench | src/cli/main.ts:2999 | stdout | 107 |
+| usage | src/cli/main.ts:3183 | stderr | 121 |
 
 ## Renderer candidates
 
