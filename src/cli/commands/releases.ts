@@ -30,7 +30,8 @@ export function parseReleasesArgs(args: readonly string[]): Parsed | string {
 }
 
 const size = (bytes: number): string => bytes >= 1 << 30 ? `${(bytes / (1 << 30)).toFixed(1)} GiB` : bytes >= 1 << 20 ? `${(bytes / (1 << 20)).toFixed(1)} MiB` : `${Math.ceil(bytes / 1024)} KiB`;
-const total = (entries: readonly ReleaseEntry[]) => size(entries.reduce((sum, entry) => sum + entry.bytes, 0));
+/** Sum only leaf entries: a legacy install already measures the captures and registry/ listed beside it. */
+const total = (entries: readonly ReleaseEntry[]) => size(entries.filter(entry => !entries.some(other => other !== entry && other.path.startsWith(`${entry.path}/`))).reduce((sum, entry) => sum + entry.bytes, 0));
 const view = (entry: ReleaseEntry) => ({ name: entry.name, path: entry.path, kind: entry.kind, version: entry.version, digest: entry.digest, bytes: entry.bytes,
   modified: new Date(entry.modified).toISOString(), referencedBy: entry.referencedBy, removable: !entry.kept, ...(entry.kept ? { kept: entry.kept } : {}) });
 
@@ -63,7 +64,7 @@ export async function runReleasesCommand(args: readonly string[], home: string, 
   const failed = !result.complete || result.skipped.length > 0;
   if (parsed.json) {
     out(JSON.stringify({ home: result.home, applied: result.applied, complete: result.complete, ...(result.cause ? { cause: result.cause, next: result.next } : {}),
-      candidates: result.candidates, removed: result.removed, skipped: result.skipped, kept: result.entries.filter(entry => entry.kept).map(view) }, null, 2));
+      candidates: result.candidates, removed: result.removed, quarantined: result.quarantined, skipped: result.skipped, kept: result.entries.filter(entry => entry.kept).map(view) }, null, 2));
   } else {
     const r = renderInventory({ ...result, entries: result.entries.filter(entry => entry.kept) }, report(), "Releases prune");
     const names = (paths: readonly string[]) => paths.map(path => result.entries.find(entry => entry.path === path)).filter((entry): entry is ReleaseEntry => !!entry);
@@ -72,7 +73,7 @@ export async function runReleasesCommand(args: readonly string[], home: string, 
     if (result.skipped.length) {
       r.section("Skipped", `${result.skipped.length}`);
       for (const item of result.skipped) r.bullet("warn", `${terminalText(item.path)}: ${terminalText(item.why)}`);
-      r.next("ahub releases list");
+      r.next("ahub doctor");
     }
     if (!result.applied) r.note(result.candidates.length ? "nothing was changed; add --apply to remove these" : "nothing to remove");
     out(r.render(color === true).join("\n"));
