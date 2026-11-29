@@ -18,7 +18,7 @@ Or use the matching GitHub release:
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.49.1
+bun add -g github:STAIxBWLB/agent-hub#v0.50.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -53,6 +53,12 @@ A project whose hub is stopped is upgraded without starting it: `ahub upgrade
 --to <version>` in it only retargets its runtime selection, and `ahub upgrade
 --all-stopped --to <version>` does that for every stopped project at once
 (`--dry-run` lists each one first).
+
+## Upgrading to 0.50.0
+
+Nothing changes until you use something new. A launcher can now read the dashboard link as data: `ahub ui --no-open --json` (with `--settings` or `--all` too) prints one JSON line with `url`, `origin`, `mode` and `settings`, and `ahub ui --all --stop --json` prints a stop receipt. Plain output is unchanged. The memory library resolves agent-mem 0.43.0, which pins mcp-stdio 0.5.0. The declared range stays `>=0.42.0 <1.0.0`, and store and sync formats do not change. Release N-1 for 0.50.x is 0.49.1.
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.50.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
 ## Upgrading to 0.49.1
 
@@ -598,7 +604,8 @@ lifecycle only in such a session), and guarded values from an edited file need
 terminal" and "Start modes".
 
 `ahub ui --no-open` prints a one-time link instead of launching a browser. Open it
-within 60 seconds. A session expires after one hour; run `ahub ui` again. Restarting
+within 60 seconds. Add `--json` for one readiness line (`url`, `origin`, `mode`,
+`settings`) that a launcher can read; `ahub ui --all --stop --json` prints a stop receipt. A session expires after one hour; run `ahub ui` again. Restarting
 the daemon invalidates all links and sessions. The UI listener is started only on
 request, binds loopback and stops with the daemon. Remote access is not supported.
 
