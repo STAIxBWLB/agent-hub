@@ -21,11 +21,11 @@
         },
         {
           "ref": "staixbwlb/agent-hub#1445",
-          "state": "open"
+          "state": "closed"
         },
         {
           "ref": "staixbwlb/agent-hub#1578",
-          "state": "closed"
+          "state": "unknown"
         },
         {
           "ref": "staixbwlb/agent-hub#1648",
@@ -33,7 +33,7 @@
         },
         {
           "ref": "staixbwlb/agent-hub#1654",
-          "state": "closed"
+          "state": "unknown"
         },
         {
           "ref": "staixbwlb/agent-hub#1669",
@@ -43,24 +43,24 @@
       "specs": [
         {
           "id": "cli-output",
-          "state": "unknown"
+          "state": "fresh"
         }
       ],
       "progress": {
         "tasks": {
           "approved": 36,
-          "total": 39
+          "total": 40
         },
         "issues": {
-          "closed": 5,
+          "closed": 4,
           "total": 7,
-          "unknown": 0
+          "unknown": 2
         },
         "specs": {
-          "fresh": 0,
+          "fresh": 1,
           "stale": 0,
           "unverified": 0,
-          "unknown": 1,
+          "unknown": 0,
           "total": 1
         },
         "releases": {
@@ -113,47 +113,47 @@
       "specs": [
         {
           "id": "adapters",
-          "state": "unknown"
+          "state": "fresh"
         },
         {
           "id": "agent-hub",
-          "state": "unknown"
+          "state": "stale"
         },
         {
           "id": "agent-hub-architecture",
-          "state": "unknown"
+          "state": "fresh"
         },
         {
           "id": "bus",
-          "state": "unknown"
+          "state": "fresh"
         },
         {
           "id": "execution-reference",
-          "state": "unknown"
+          "state": "fresh"
         },
         {
           "id": "guidance-experiments",
-          "state": "unknown"
+          "state": "fresh"
         },
         {
           "id": "guidance-probes",
-          "state": "unknown"
+          "state": "stale"
         },
         {
           "id": "model-routes",
-          "state": "unknown"
+          "state": "fresh"
         },
         {
           "id": "roadmap",
-          "state": "unknown"
+          "state": "stale"
         },
         {
           "id": "supervision",
-          "state": "unknown"
+          "state": "fresh"
         },
         {
           "id": "task-board",
-          "state": "unknown"
+          "state": "fresh"
         }
       ],
       "progress": {
@@ -167,10 +167,10 @@
           "unknown": 0
         },
         "specs": {
-          "fresh": 0,
-          "stale": 0,
+          "fresh": 8,
+          "stale": 3,
           "unverified": 0,
-          "unknown": 11,
+          "unknown": 0,
           "total": 11
         },
         "releases": {
@@ -193,7 +193,7 @@
       "issues": [
         {
           "ref": "staixbwlb/agent-hub#1645",
-          "state": "open"
+          "state": "unknown"
         },
         {
           "ref": "staixbwlb/agent-hub#1646",
@@ -217,7 +217,7 @@
         "issues": {
           "closed": 0,
           "total": 4,
-          "unknown": 0
+          "unknown": 1
         },
         "specs": {
           "fresh": 0,
