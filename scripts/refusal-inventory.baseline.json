@@ -106,6 +106,7 @@
     "[\"src/cli/main.ts\",[\"the guidance probe registration exceeds its derived envelope bound\"]]",
     "[\"src/cli/main.ts\",[\"the record for \",\" cannot be read after it was registered; inspect \",\"\"]]",
     "[\"src/cli/main.ts\",[\"this daemon does not support task cancellation; upgrade it first\"]]",
+    "[\"src/cli/main.ts\",[\"this hub cannot restrict delegated dashboard content; use a live-test-capable hub\"]]",
     "[\"src/cli/main.ts\",[\"this hub does not support catalog role settings\"]]",
     "[\"src/cli/main.ts\",[\"train mutation requires its current revision\"]]",
     "[\"src/cli/main.ts\",[\"turn \",\" has no \",\" snapshot: the hub stopped during it, or a snapshot failed (see hub.log)\"]]",

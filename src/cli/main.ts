@@ -273,7 +273,7 @@ const projectConfig = () => {
   return config;
 };
 const stateDir = selected.stateDir;
-var operationalAuditReady=false, operationalRefusalRecorded=false;
+var operationalAuditReady=false, operationalRefusalRecorded=false, jsonBlockers=false;
 const caller = declaredInstances ? detectCliIdentity(process.env, declaredInstances) : unboundCaller;
 const commandLabel = cmd === "guidance" && args[0] === "probe" && ["register", "start", "show", "receipts", "cancel"].includes(args[1] ?? "")
   ? `guidance probe ${args[1]}` : cliCommandLabel(cmd, args, projectCatalog);
@@ -600,7 +600,8 @@ function warn(message: string, next?: string): void { warnLine(message, next); }
  */
 function fail(message: string, refusalAudited=false, authorityRefused?:boolean, next?: string): never {
   if(operationalAuditReady && authorityRefused!==false){if(refusalAudited)operationalRefusalRecorded=true;if(!operationalRefusalRecorded)audit("refused");}
-  console.error(errorLines(message, next, !!process.stderr.isTTY, asciiMarkers(process.env, process.argv.includes("--ascii"))).join("\n"));
+  if (jsonBlockers) console.error(errorLines(`blocker: ${terminalText(message)}`, undefined, false, false).join("\n"));
+  else console.error(errorLines(message, next, !!process.stderr.isTTY, asciiMarkers(process.env, process.argv.includes("--ascii"))).join("\n"));
   process.exit(failureExitCode(message));
 }
 function operationalIncomplete(result: {complete?:boolean;incompleteReason?:unknown;truncated?:boolean}, history: "log"|"event"): void {
@@ -1181,58 +1182,45 @@ const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<vo
   },
 
   ui: async () => {
-    const json = args.includes("--json"), all = args.includes("--all");
+    const display = { json: args.includes("--json") };
+    jsonBlockers = display.json;
+    const all = args.includes("--all");
     const stop = args.includes("--stop"), noOpen = args.includes("--no-open");
-    const usage = "usage: ahub ui [--settings] [--no-open [--json]] | --all [--no-open [--json]] | --all --stop [--json]";
-    const refuse = (message: string): never => {
-      if (!json) return fail(message);
-      console.error(errorLines(`blocker: ${terminalText(message)}`, undefined, false, false).join("\n"));
-      process.exit(failureExitCode(message));
-    };
-    if (args.some((arg) => !["--no-open", "--all", "--stop", "--settings", "--json"].includes(arg))) {
-      if (json) refuse(usage);
-      fail("usage: ahub ui [--settings] [--no-open] | --all [--no-open] | --all --stop");
-    }
-    if (json && !stop && !noOpen) refuse(usage);
+    const invalid = args.some(arg => !["--no-open", "--all", "--stop", "--settings", "--json"].includes(arg));
+    if (display.json && (invalid || (stop ? !all || noOpen : !noOpen)))
+      fail("usage: ahub ui [--settings] [--no-open [--json]] | --all [--no-open [--json]] | --all --stop [--json]");
+    if (invalid) fail("usage: ahub ui [--settings] [--no-open] | --all [--no-open] | --all --stop");
     // #269: a settings session belongs to one project's hub; the unified dashboard stays an ordinary session.
     const settings = args.includes("--settings");
-    if (settings && all) refuse("ahub ui --settings opens one project's dashboard; run it without --all");
-    try {
-      if (stop) {
-        if (!all || noOpen) {
-          if (json) refuse(usage);
-          fail("usage: ahub ui --all --stop");
-        }
-        await stopManager();
-        if (args.includes("--json")) return console.log(JSON.stringify({ ok: true, stopped: true }));
-        return console.log("dashboard manager stopped; project hubs were kept running");
-      }
-      let url: string;
-      if (all) url = await openManager({ liveTest: !!delegatedPeer });
-      else {
-        const hub = await connect();
-        try {
-          const res = await hub.request({ t: "ui", ...(settings ? { settings: true } : {}), ...(delegatedPeer ? { liveTest: true } : {}) }, 10_000);
-          if (!res.ok) refuse(res.error);
-          if (delegatedPeer && res.liveTest !== true) refuse("this hub cannot restrict delegated dashboard content; use a live-test-capable hub");
-          // A hub older than #269 ignores the field and would hand out an ordinary session without saying so.
-          if (settings && res.settings !== true) refuse("this hub does not open settings sessions; upgrade the running hub to use ahub ui --settings");
-          url = res.url;
-        } finally { hub.close(); }
-      }
-      if (settings) warn("Settings session: for 15 minutes this dashboard session may change permission modes, routing and start settings");
-      if (args.includes("--json")) return console.log(JSON.stringify({
-        ok: true, url, origin: new URL(url).origin, mode: all ? "manager" : "hub", settings,
-      }));
-      if (args.includes("--no-open")) return console.log(url);
-      const opener = process.platform === "darwin" ? "open" : "xdg-open";
-      const opened = spawnSync(opener, [url], { stdio: "ignore", timeout: 10_000 });
-      if (opened.error || opened.status !== 0) console.log(`Open this one-time link within 60 seconds:\n${url}`);
-      else console.log("Dashboard opened. The session expires in one hour; run ahub ui to reopen it.");
-    } catch (error) {
-      if (!json) throw error;
-      refuse(error instanceof Error ? error.message : String(error));
+    if (settings && all) fail("ahub ui --settings opens one project's dashboard; run it without --all");
+    if (stop) {
+      if (!all || noOpen) fail("usage: ahub ui --all --stop");
+      await stopManager();
+      if (display.json) return console.log(JSON.stringify({ ok: true, stopped: true }));
+      return console.log("dashboard manager stopped; project hubs were kept running");
     }
+    let url: string;
+    if (all) url = await openManager({ liveTest: !!delegatedPeer });
+    else {
+      const hub = await connect();
+      try {
+        const res = await hub.request({ t: "ui", ...(settings ? { settings: true } : {}), ...(delegatedPeer ? { liveTest: true } : {}) }, 10_000);
+        if (!res.ok) fail(res.error);
+        if (delegatedPeer && res.liveTest !== true) fail("this hub cannot restrict delegated dashboard content; use a live-test-capable hub");
+        // A hub older than #269 ignores the field and would hand out an ordinary session without saying so.
+        if (settings && res.settings !== true) fail("this hub does not open settings sessions; upgrade the running hub to use ahub ui --settings");
+        url = res.url;
+      } finally { hub.close(); }
+    }
+    if (settings) warn("Settings session: for 15 minutes this dashboard session may change permission modes, routing and start settings");
+    if (display.json) return console.log(JSON.stringify({
+      ok: true, url, origin: new URL(url).origin, mode: all ? "manager" : "hub", settings,
+    }));
+    if (args.includes("--no-open")) return console.log(url);
+    const opener = process.platform === "darwin" ? "open" : "xdg-open";
+    const opened = spawnSync(opener, [url], { stdio: "ignore", timeout: 10_000 });
+    if (opened.error || opened.status !== 0) console.log(`Open this one-time link within 60 seconds:\n${url}`);
+    else console.log("Dashboard opened. The session expires in one hour; run ahub ui to reopen it.");
   },
 
   manager: async () => {

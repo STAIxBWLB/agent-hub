@@ -118,7 +118,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | --version | console.log (1) |
 | version | console.log (1) |
 | projects | fail (4), console.log (2) |
-| ui | fail (3), console.error (1), console.log (6) |
+| ui | fail (7), console.log (6) |
 | manager | Delegated / no direct output call |
 | setup | fail (7), console.log (9) |
 | init | fail (5), console.log (11), console.error (1) |
@@ -207,20 +207,20 @@ Interpolated and daemon-supplied strings require runtime fixtures. They are coun
 
 | Command | Text source | Stream | Literal width |
 | --- | --- | --- | ---: |
-| recovery | src/cli/main.ts:1048 | stdout | 29 |
-| recovery | src/cli/main.ts:1081 | stdout | 60 |
-| projects | src/cli/main.ts:1175 | stdout | 45 |
-| ui | src/cli/main.ts:1208 | stdout | 57 |
-| ui | src/cli/main.ts:1231 | stdout | 76 |
-| models | src/cli/main.ts:1623 | stdout | 11 |
-| say | src/cli/main.ts:1647 | stdout | 46 |
-| roadmap | src/cli/main.ts:1851 | stdout | 46 |
-| deliverables | src/cli/main.ts:2088 | stdout | 70 |
-| roster | src/cli/main.ts:2639 | stdout | 19 |
-| roster | src/cli/main.ts:2646 | stdout | 19 |
-| autonomy | src/cli/main.ts:2697 | stdout | 75 |
-| bench | src/cli/main.ts:3004 | stdout | 107 |
-| usage | src/cli/main.ts:3188 | stderr | 121 |
+| recovery | src/cli/main.ts:1049 | stdout | 29 |
+| recovery | src/cli/main.ts:1082 | stdout | 60 |
+| projects | src/cli/main.ts:1176 | stdout | 45 |
+| ui | src/cli/main.ts:1200 | stdout | 57 |
+| ui | src/cli/main.ts:1223 | stdout | 76 |
+| models | src/cli/main.ts:1611 | stdout | 11 |
+| say | src/cli/main.ts:1635 | stdout | 46 |
+| roadmap | src/cli/main.ts:1839 | stdout | 46 |
+| deliverables | src/cli/main.ts:2076 | stdout | 70 |
+| roster | src/cli/main.ts:2627 | stdout | 19 |
+| roster | src/cli/main.ts:2634 | stdout | 19 |
+| autonomy | src/cli/main.ts:2685 | stdout | 75 |
+| bench | src/cli/main.ts:2992 | stdout | 107 |
+| usage | src/cli/main.ts:3176 | stderr | 121 |
 
 ## Renderer candidates
 
