@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Restore channel push for managed Claude launches by keeping the development-channel flag ahead of the generated session ID (Refs #1794).
 - Verify Kimi Code 2.8.1 for fresh reviewers on macOS arm64. Interactive TUI completion stays verified at 2.5.2 (Refs #888).
 - Release authorization can use a committed project documentation checker and bind it to the candidate receipt (Refs #1775).
 

@@ -22186,7 +22186,7 @@ function managedSession(nativeArgs) {
   if (resume.length)
     return resume.length === 1 && isClaudeSessionUuid(resume[0]) ? resume[0] : undefined;
   const id = randomUUID10();
-  nativeArgs.unshift("--session-id", id);
+  nativeArgs.splice(options.length, 0, "--session-id", id);
   return id;
 }
 async function runClaudeEntry(ctx) {
