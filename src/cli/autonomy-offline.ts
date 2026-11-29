@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { planAutonomy, autonomyRemovalKeys, autonomyStatus, autonomyPreset, type AutonomyOperation, type AutonomyPeer, type AutonomyFloorStatus } from "../hub/autonomy.ts";
 import { configFingerprint, configSourceTexts } from "../hub/config-reload.ts";
 import { configRefusal } from "../hub/config-trust.ts";
-import { loadConfig } from "../hub/daemon.ts";
+import { loadConfig } from "../hub/config.ts";
 import { validateEffectiveConfig } from "../hub/config-apply.ts";
 import { readInstanceConfigLayers, readInstanceRoleConfig } from "../hub/instance-config.ts";
 import { checkSettingValue, settingDef, settingText, writeAutonomyPreset } from "../hub/settings.ts";

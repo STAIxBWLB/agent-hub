@@ -9219,7 +9219,7 @@ var init_session = __esm(() => {
   };
 });
 
-// src/hub/permission-mode.ts
+// src/hub/permission-paths.ts
 import { lstatSync as lstatSync12 } from "fs";
 function hardLinked(path) {
   try {
@@ -9230,15 +9230,21 @@ function hardLinked(path) {
   }
 }
 var PERMISSION_MODES, isPermissionMode = (value) => typeof value === "string" && PERMISSION_MODES.includes(value), PI_EDIT_TOOLS, AGENT_CONFIG_SEGMENTS, INSTRUCTION_FILES, isInstructionPath = (path) => path.split(/[\\/]/).some((segment) => INSTRUCTION_FILES.has(foldSegment(segment))), foldSegment = (segment) => segment.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "").toLowerCase().toUpperCase().toLowerCase(), HUB_WRITE_SEGMENTS, isHubWritePath = (path) => path.split(/[\\/]/).some((segment) => HUB_WRITE_SEGMENTS.has(foldSegment(segment))), isAgentConfigPath = (path) => path.split(/[\\/]/).some((segment) => AGENT_CONFIG_SEGMENTS.has(foldSegment(segment)));
-var init_permission_mode = __esm(() => {
-  init_registry();
-  init_kimi_native();
-  init_qwen_native();
+var init_permission_paths = __esm(() => {
   PERMISSION_MODES = ["ask", "ask-when-needed", "never-ask"];
   PI_EDIT_TOOLS = new Set(["edit", "write"]);
   AGENT_CONFIG_SEGMENTS = new Set([".claude", ".codex", ".qwen", ".kimi", ".kimi-code", ".jcode", ".pi", ".mcp.json", ".agents", ".agent", "_agents", "_agent", ".gemini", ".grok", ".claude.json"]);
   INSTRUCTION_FILES = new Set(["agents.md", "claude.md", "qwen.md", "gemini.md"]);
   HUB_WRITE_SEGMENTS = new Set([".git", ".agenthub"]);
+});
+
+// src/hub/permission-mode.ts
+var init_permission_mode = __esm(() => {
+  init_registry();
+  init_permission_paths();
+  init_kimi_native();
+  init_qwen_native();
+  init_permission_paths();
 });
 
 // src/hub/path-policy.ts
@@ -9457,7 +9463,7 @@ function matchesPolicy(cwd, path, paths, includeParents = false, options = {}) {
 var insideRoot = (rel) => rel !== ".." && !rel.startsWith(`..${sep3}`) && !isAbsolute5(rel), within = (path, root) => path === root || path.startsWith(root.endsWith(sep3) ? root : root + sep3), beneath = (path, root) => within(path.toLowerCase(), root.toLowerCase()) || within(foldSegment(path), foldSegment(root)), lowerBeneath = (path, root) => within(path.toLowerCase(), root.toLowerCase());
 var init_path_policy = __esm(() => {
   init_project();
-  init_permission_mode();
+  init_permission_paths();
 });
 
 // src/local/deny.ts
@@ -22097,6 +22103,214 @@ var init_hooks2 = __esm(() => {
   AGY_FACTS_HOOK = { decode: decodeAgyHook, encode: encodeAgyHook, read: readAgyTranscript };
 });
 
+// src/adapters/kimi-tui-facts.ts
+import { closeSync as closeSync14, constants as constants11, fstatSync as fstatSync13, lstatSync as lstatSync24, openSync as openSync14, readSync as readSync11, readdirSync as readdirSync5 } from "fs";
+import { createHash as createHash13 } from "crypto";
+import { basename as basename6, dirname as dirname15, isAbsolute as isAbsolute8, join as join24, relative as relative6 } from "path";
+import { homedir as homedir6 } from "os";
+function decodeKimiTuiHook(event, value) {
+  if (!EVENTS3.includes(event) || !record7(value) || value.hook_event_name !== event || value.client_type !== "kimi_code_cli" || typeof value.session_id !== "string" || !SESSION.test(value.session_id) || typeof value.cwd !== "string" || !isAbsolute8(value.cwd) || value.cwd.length > 4096)
+    return;
+  if ((event === "TurnStarted" || event === "Interrupt") && !integer2(value.turn_id))
+    return;
+  if (event === "TaskStarted" && (typeof value.task_id !== "string" || !TASK.test(value.task_id)))
+    return;
+  const home = process.env.KIMI_CODE_HOME ?? join24(process.env.HOME ?? homedir6(), ".kimi-code");
+  const transcriptPath = value.agentHubTranscriptPath ?? join24(home, "session_index.jsonl");
+  if (typeof transcriptPath !== "string" || !isAbsolute8(transcriptPath) || transcriptPath.length > 4096)
+    return;
+  const phase = { TurnStarted: "start", Stop: "stop", StopFailure: "stop", Interrupt: "stop", SessionEnd: "session", TaskStarted: "pre", Notification: "post" }[event];
+  return { event, phase, sessionId: value.session_id, transcriptPath, workspacePaths: [value.cwd], tool: "", input: {} };
+}
+function encodeKimiTuiHook() {
+  return;
+}
+function readBytes(path, cap, tail = false) {
+  const link = lstatSync24(path);
+  if (!link.isFile() || link.isSymbolicLink() || link.nlink !== 1)
+    throw new Error("not a regular file");
+  const fd = openSync14(path, constants11.O_RDONLY | constants11.O_NOFOLLOW);
+  try {
+    const stat = fstatSync13(fd);
+    if (!stat.isFile() || stat.nlink !== 1 || !tail && stat.size > cap)
+      throw new Error("invalid file");
+    const length = Math.min(stat.size, cap), start = tail ? stat.size - length : 0;
+    const bytes = Buffer.alloc(length);
+    let offset = 0;
+    while (offset < length) {
+      const count = readSync11(fd, bytes, offset, length - offset, start + offset);
+      if (count <= 0)
+        throw new Error("short read");
+      offset += count;
+    }
+    return bytes;
+  } finally {
+    closeSync14(fd);
+  }
+}
+function sessionDirectory(index, session) {
+  const home = dirname15(index), sessions = realPath(join24(home, "sessions"));
+  let listed;
+  for (const line of readBytes(index, INDEX_CAP2).toString("utf8").split(`
+`)) {
+    if (!line.includes(session))
+      continue;
+    let row;
+    try {
+      row = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (record7(row) && row.sessionId === session && typeof row.sessionDir === "string") {
+      if (listed)
+        throw new Error("duplicate session");
+      listed = row.sessionDir;
+    }
+  }
+  if (!listed)
+    throw new Error("session not indexed");
+  const directory = realPath(listed);
+  if (!inside3(sessions, directory))
+    throw new Error("session outside home");
+  return directory;
+}
+function taskInventory(agents) {
+  let active = 0;
+  const names = readdirSync5(agents, { withFileTypes: true });
+  if (names.length > MAX_AGENTS2)
+    throw new Error("too many agents");
+  for (const entry of names) {
+    if (!AGENT.test(entry.name))
+      continue;
+    if (!entry.isDirectory())
+      continue;
+    const tasks = join24(agents, entry.name, "tasks");
+    const dir = lstatSync24(tasks, { throwIfNoEntry: false });
+    if (!dir)
+      continue;
+    if (!dir.isDirectory() || dir.isSymbolicLink())
+      throw new Error("invalid task directory");
+    const files = readdirSync5(tasks).filter((name) => name.endsWith(".json")).sort();
+    if (files.length > MAX_TASKS)
+      throw new Error("too many tasks");
+    for (const name of files) {
+      if (!TASK.test(name.slice(0, -5)))
+        throw new Error("invalid task name");
+      const row = JSON.parse(readBytes(join24(tasks, name), TASK_CAP).toString("utf8"));
+      if (!record7(row) || row.taskId !== name.slice(0, -5) || typeof row.status !== "string")
+        throw new Error("invalid task");
+      if (row.status === "running" && row.endedAt === null) {
+        active++;
+        continue;
+      }
+      const terminal = ["completed", "failed", "cancelled"].includes(row.status) && integer2(row.endedAt);
+      if (!terminal)
+        throw new Error("unknown task state");
+    }
+  }
+  return active;
+}
+function readKimiTuiTranscript(session, index) {
+  if (!SESSION.test(session) || basename6(index) !== "session_index.jsonl" || !isAbsolute8(index))
+    return empty();
+  try {
+    const directory = sessionDirectory(index, session);
+    const wire = join24(directory, "agents", "main", "wire.jsonl");
+    if (!inside3(directory, realPath(wire)))
+      return empty();
+    const bytes = readBytes(wire, WIRE_CAP, true);
+    if (bytes.length === 0 || bytes[bytes.length - 1] !== 10)
+      return empty();
+    const lines = bytes.toString("utf8").split(`
+`);
+    if (bytes.length === WIRE_CAP && !lines[0]?.startsWith('{"type":"metadata"'))
+      lines.shift();
+    const prompts = new Map;
+    const ends = new Map;
+    const promptEnds = new Map;
+    const promptEndTurnIds = new Map;
+    let started;
+    for (const line of lines) {
+      if (!line || !/"(?:turn\.prompt|turn\.ended|prompt\.completed|prompt\.aborted)"/.test(line))
+        continue;
+      let row;
+      try {
+        row = JSON.parse(line);
+      } catch {
+        return empty();
+      }
+      if (!record7(row))
+        return empty();
+      if (row.type === "turn.prompt" && integer2(row.turnId) && record7(row.origin) && typeof row.origin.kind === "string") {
+        const turn = row.turnId, id = typeof row.promptId === "string" ? row.promptId : typeof row.origin.notificationId === "string" ? row.origin.notificationId : `turn-${turn}`;
+        const prompt = { turn, id, origin: row.origin.kind };
+        prompts.set(turn, prompt);
+        started = prompt;
+      } else if (row.type === "turn.ended" && integer2(row.turnId) && ["completed", "failed", "cancelled"].includes(String(row.reason))) {
+        const turn = row.turnId;
+        ends.set(turn, { turn, reason: row.reason });
+      } else if (row.type === "prompt.completed" && typeof row.promptId === "string" && ["completed", "failed"].includes(String(row.reason))) {
+        promptEnds.set(row.promptId, row.reason);
+        if (integer2(row.turnId))
+          promptEndTurnIds.set(row.turnId, row.promptId);
+      } else if (row.type === "prompt.aborted" && typeof row.promptId === "string") {
+        promptEnds.set(row.promptId, "cancelled");
+        if (integer2(row.turnId))
+          promptEndTurnIds.set(row.turnId, row.promptId);
+      } else if (row.type === "turn.prompt" || row.type === "turn.ended")
+        return empty();
+    }
+    let completion;
+    for (const [turn, end] of ends) {
+      const prompt = prompts.get(turn), promptReason = prompt ? promptEnds.get(prompt.id) : undefined, turnPromptId = promptEndTurnIds.get(turn);
+      if (!prompt || promptReason !== undefined && promptReason !== end.reason || turnPromptId !== undefined && turnPromptId !== prompt.id)
+        continue;
+      completion = { id: createHash13("sha256").update(`${session}:${turn}:${prompt.id}:${end.reason}`).digest("hex"), index: turn, reason: end.reason };
+    }
+    let background;
+    try {
+      background = taskInventory(join24(directory, "agents"));
+    } catch {}
+    return {
+      factIds: [],
+      ...completion ? { completion } : {},
+      ...started ? { started: { id: createHash13("sha256").update(`${session}:${started.turn}:${started.id}`).digest("hex"), index: started.turn, origin: started.origin } } : {},
+      ...background === undefined ? {} : { background }
+    };
+  } catch {
+    return empty();
+  }
+}
+var EVENTS3, SESSION, AGENT, TASK, INDEX_CAP2, WIRE_CAP, TASK_CAP, MAX_AGENTS2 = 256, MAX_TASKS = 256, record7 = (value) => !!value && typeof value === "object" && !Array.isArray(value), integer2 = (value) => Number.isSafeInteger(value) && value >= 0, inside3 = (root, path) => {
+  const rel = relative6(root, path);
+  return rel !== "" && rel !== ".." && !rel.startsWith("../") && !isAbsolute8(rel);
+}, empty = () => ({ factIds: [] }), KIMI_TUI_FACTS_HOOK;
+var init_kimi_tui_facts = __esm(() => {
+  init_project();
+  EVENTS3 = ["TurnStarted", "Stop", "StopFailure", "Interrupt", "SessionEnd", "TaskStarted", "Notification"];
+  SESSION = /^session_[A-Za-z0-9_-]{1,120}$/;
+  AGENT = /^[A-Za-z0-9._-]{1,64}$/;
+  TASK = /^[A-Za-z0-9._:-]{1,128}$/;
+  INDEX_CAP2 = 16 * 1024 * 1024;
+  WIRE_CAP = 8 * 1024 * 1024;
+  TASK_CAP = 64 * 1024;
+  KIMI_TUI_FACTS_HOOK = { decode: decodeKimiTuiHook, encode: encodeKimiTuiHook, read: readKimiTuiTranscript };
+});
+
+// src/adapters/native-facts-hooks.ts
+function nativeFactsHook(peer) {
+  return Object.hasOwn(NATIVE_FACTS_HOOKS, peer) ? NATIVE_FACTS_HOOKS[peer] : undefined;
+}
+var NATIVE_FACTS_HOOKS;
+var init_native_facts_hooks = __esm(() => {
+  init_hooks2();
+  init_kimi_tui_facts();
+  NATIVE_FACTS_HOOKS = Object.freeze({
+    agy: AGY_FACTS_HOOK,
+    kimi: KIMI_TUI_FACTS_HOOK
+  });
+});
+
 // src/adapters/agy/definition.ts
 function agyLaunch(ctx) {
   const argv = ["agy", ...ctx.userArgs], command = argv.map(shellQuote2).join(" ");
@@ -22107,7 +22321,7 @@ var DISPLAY, shellQuote2 = (value) => `'${value.replace(/'/g, `'\\''`)}'`, AGY_D
 var init_definition = __esm(() => {
   init_entry();
   init_reviewer_variants();
-  init_hooks2();
+  init_native_facts_hooks();
   DISPLAY = { palette: { fg: "#6558a6", bg: "#f1effa" } };
   AGY_DEFINITION = {
     api: 1,
@@ -22156,7 +22370,7 @@ var init_definition = __esm(() => {
     routing: { allowedRoles: ["implementer", "verifier"] },
     reviewer: { defaultPool: false, declaration: "automatic", unavailable: "agy is an implementer peer (#485)" },
     reviewerVariant: AGY_REVIEWER_VARIANT,
-    hooks: { factsHook: AGY_FACTS_HOOK }
+    hooks: { factsHook: NATIVE_FACTS_HOOKS.agy }
   };
 });
 
@@ -22166,7 +22380,7 @@ function builtinCliEntries(definitions) {
 }
 // src/adapters/definitions/native-cli-entry-claude.ts
 import { readFileSync as readFileSync11 } from "fs";
-import { join as join24 } from "path";
+import { join as join25 } from "path";
 import { randomUUID as randomUUID10 } from "crypto";
 function managedSession(nativeArgs) {
   const separator = nativeArgs.indexOf("--");
@@ -22238,17 +22452,17 @@ async function runClaudeEntry(ctx) {
     }
   }
   let original;
-  for (const file of [join24(executionCwd, ".claude", "settings.local.json"), join24(executionCwd, ".claude", "settings.json"), join24(process.env.HOME ?? "", ".claude", "settings.json")]) {
+  for (const file of [join25(executionCwd, ".claude", "settings.local.json"), join25(executionCwd, ".claude", "settings.json"), join25(process.env.HOME ?? "", ".claude", "settings.json")]) {
     try {
       original ??= JSON.parse(readFileSync11(file, "utf8")).statusLine;
     } catch {}
   }
-  const facts = claudeObservationHooks(projectConfig(), { script: join24(cliDir, "facts-hook.ts"), stateDir });
+  const facts = claudeObservationHooks(projectConfig(), { script: join25(cliDir, "facts-hook.ts"), stateDir });
   let previousLaunch;
   try {
-    previousLaunch = JSON.parse(readFileSync11(join24(stateDir, claudeStateFile("claude-launch", peer)), "utf8"));
+    previousLaunch = JSON.parse(readFileSync11(join25(stateDir, claudeStateFile("claude-launch", peer)), "utf8"));
   } catch {}
-  const launch = buildLaunch("claude", args, { unattended: unattendedEnv, statusLine: { script: join24(cliDir, "statusline-tee.ts"), stateDir, ...original ? { original } : {} }, ...facts ? { facts } : {} });
+  const launch = buildLaunch("claude", args, { unattended: unattendedEnv, statusLine: { script: join25(cliDir, "statusline-tee.ts"), stateDir, ...original ? { original } : {} }, ...facts ? { facts } : {} });
   let result;
   try {
     let launchRecord;
@@ -22345,10 +22559,10 @@ var init_native_cli_entry_codex = () => {};
 
 // src/cli/kimi-plugin.ts
 import { randomUUID as randomUUID11 } from "crypto";
-import { closeSync as closeSync14, lstatSync as lstatSync24, mkdirSync as mkdirSync12, openSync as openSync14, readFileSync as readFileSync12, renameSync as renameSync6, rmdirSync as rmdirSync4, unlinkSync as unlinkSync4, writeFileSync as writeFileSync10 } from "fs";
-import { dirname as dirname15, isAbsolute as isAbsolute8, join as join25 } from "path";
+import { closeSync as closeSync15, lstatSync as lstatSync25, mkdirSync as mkdirSync12, openSync as openSync15, readFileSync as readFileSync12, renameSync as renameSync6, rmdirSync as rmdirSync4, unlinkSync as unlinkSync4, writeFileSync as writeFileSync10 } from "fs";
+import { dirname as dirname16, isAbsolute as isAbsolute9, join as join26 } from "path";
 function file(path, cap) {
-  const stat = lstatSync24(path, { throwIfNoEntry: false });
+  const stat = lstatSync25(path, { throwIfNoEntry: false });
   if (!stat)
     return;
   if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > cap)
@@ -22368,33 +22582,33 @@ function parse2(value, name) {
   }
 }
 function atomic(path, bytes, before) {
-  const current = lstatSync24(path, { throwIfNoEntry: false });
+  const current = lstatSync25(path, { throwIfNoEntry: false });
   if (before ? !current || current.dev !== before.dev || current.ino !== before.ino : current)
     throw new Error(`${path} changed before its managed write`);
   const temporary = `${path}.${randomUUID11()}.tmp`;
   let fd;
   try {
-    fd = openSync14(temporary, "wx", 384);
+    fd = openSync15(temporary, "wx", 384);
     writeFileSync10(fd, bytes);
-    closeSync14(fd);
+    closeSync15(fd);
     fd = undefined;
     renameSync6(temporary, path);
   } finally {
     if (fd !== undefined)
-      closeSync14(fd);
+      closeSync15(fd);
     try {
       unlinkSync4(temporary);
     } catch {}
   }
 }
 function removeFile(path, expected) {
-  const current = lstatSync24(path, { throwIfNoEntry: false });
+  const current = lstatSync25(path, { throwIfNoEntry: false });
   if (!current || !current.isFile() || current.isSymbolicLink() || current.nlink !== 1 || !readFileSync12(path).equals(expected))
     return;
   unlinkSync4(path);
 }
 function manifest() {
-  return { name: ID2, version: "1.0.0", description: "Managed by the ahub kimi launcher for this launch only.", hooks: EVENTS3.map((event) => ({ event, command: `bun ./kimi-hook.js ${event}`, timeout: 5 })) };
+  return { name: ID2, version: "1.0.0", description: "Managed by the ahub kimi launcher for this launch only.", hooks: EVENTS4.map((event) => ({ event, command: `bun ./kimi-hook.js ${event}`, timeout: 5 })) };
 }
 function ownerProof(options) {
   const pid = options.ownerPid ?? process.pid, signature = options.ownerSignature ?? processSignature(pid);
@@ -22413,13 +22627,13 @@ function staleOwner(record, options) {
   }
 }
 function plan2(options) {
-  if (!isAbsolute8(options.home) || !isAbsolute8(options.hookScript) || !/^[A-Za-z0-9._:-]{1,128}$/.test(options.launchId))
+  if (!isAbsolute9(options.home) || !isAbsolute9(options.hookScript) || !/^[A-Za-z0-9._:-]{1,128}$/.test(options.launchId))
     throw new Error("Kimi home, hook bundle and launch identity must be valid");
   directory(options.home);
   const hook = file(options.hookScript, MAX_HOOK);
   if (!hook)
     throw new Error("Kimi hook bundle is missing");
-  const root = join25(options.home, "plugins"), managed = join25(root, "managed", ID2), installed = join25(root, "installed.json");
+  const root = join26(options.home, "plugins"), managed = join26(root, "managed", ID2), installed = join26(root, "installed.json");
   const installedBefore = file(installed, MAX_INSTALLED), document = parse2(installedBefore, installed);
   if (document && (document.version !== 1 || !Array.isArray(document.plugins)))
     throw new Error(`${installed} has an unsupported shape`);
@@ -22432,11 +22646,11 @@ function plan2(options) {
   if (record && (record.root !== managed || record.source !== "local-path" || record.origin !== "custom" || record.enabled !== true || typeof record.originalSource !== "string" || record.agentHubLaunch !== options.launchId && options.replaceStale !== true)) {
     throw new Error("Kimi's agent-hub plugin belongs to another launch or is disabled; it was not changed");
   }
-  const manifestBefore = file(join25(managed, "kimi.plugin.json"), MAX_INSTALLED), hookBefore = file(join25(managed, "kimi-hook.js"), MAX_HOOK);
+  const manifestBefore = file(join26(managed, "kimi.plugin.json"), MAX_INSTALLED), hookBefore = file(join26(managed, "kimi-hook.js"), MAX_HOOK);
   const nextManifest = Buffer.from(`${JSON.stringify(manifest(), null, 2)}
 `);
   const now = new Date(options.now ?? Date.now()).toISOString();
-  const changed = !record || record.agentHubLaunch !== options.launchId || !record.agentHubOwner || !manifestBefore?.bytes.equals(nextManifest) || !hookBefore?.bytes.equals(hook.bytes) || record.originalSource !== dirname15(options.hookScript);
+  const changed = !record || record.agentHubLaunch !== options.launchId || !record.agentHubOwner || !manifestBefore?.bytes.equals(nextManifest) || !hookBefore?.bytes.equals(hook.bytes) || record.originalSource !== dirname16(options.hookScript);
   const nextRecord = {
     id: ID2,
     root: managed,
@@ -22445,7 +22659,7 @@ function plan2(options) {
     enabled: true,
     installedAt: typeof record?.installedAt === "string" ? record.installedAt : now,
     updatedAt: changed ? now : typeof record?.updatedAt === "string" ? record.updatedAt : now,
-    originalSource: dirname15(options.hookScript),
+    originalSource: dirname16(options.hookScript),
     agentHubLaunch: options.launchId,
     agentHubOwner: record && record.agentHubLaunch === options.launchId && record.agentHubOwner ? record.agentHubOwner : ownerProof(options)
   };
@@ -22457,36 +22671,36 @@ function plan2(options) {
     ...record ? { record } : {},
     changed,
     targets: [
-      { path: join25(managed, "kimi.plugin.json"), next: nextManifest, ...manifestBefore ? { before: manifestBefore } : {} },
-      { path: join25(managed, "kimi-hook.js"), next: hook.bytes, ...hookBefore ? { before: hookBefore } : {} },
+      { path: join26(managed, "kimi.plugin.json"), next: nextManifest, ...manifestBefore ? { before: manifestBefore } : {} },
+      { path: join26(managed, "kimi-hook.js"), next: hook.bytes, ...hookBefore ? { before: hookBefore } : {} },
       { path: installed, next: Buffer.from(`${JSON.stringify(nextDocument, null, 2)}
 `), ...installedBefore ? { before: installedBefore } : {} }
     ]
   };
 }
 function kimiPluginPreview(home, hookScript) {
-  if (!isAbsolute8(home) || !isAbsolute8(hookScript))
+  if (!isAbsolute9(home) || !isAbsolute9(hookScript))
     throw new Error("Kimi home and hook bundle must be absolute paths");
   directory(home, false);
   if (!file(hookScript, MAX_HOOK))
     throw new Error("Kimi hook bundle is missing");
-  return { file: join25(home, "plugins", "managed", ID2), changed: true, action: "only after Kimi 2.5.2 is confirmed, install the launch-scoped completion plugin and remove it on exit; other versions keep the existing TUI with no plugin" };
+  return { file: join26(home, "plugins", "managed", ID2), changed: true, action: "only after Kimi 2.5.2 is confirmed, install the launch-scoped completion plugin and remove it on exit; other versions keep the existing TUI with no plugin" };
 }
 function locked(options, run) {
-  if (!isAbsolute8(options.home))
+  if (!isAbsolute9(options.home))
     throw new Error("Kimi home must be an absolute path");
   directory(options.home);
-  const path = join25(options.home, "agent-hub-plugin.lock");
+  const path = join26(options.home, "agent-hub-plugin.lock");
   let fd;
   try {
-    fd = openSync14(path, "wx", 384);
+    fd = openSync15(path, "wx", 384);
   } catch {
     throw new Error(`Another Kimi plugin replacement is active or left a stale lock; retry after it exits or inspect ${path}`);
   }
   try {
     return run();
   } finally {
-    closeSync14(fd);
+    closeSync15(fd);
     unlinkSync4(path);
   }
 }
@@ -22495,7 +22709,7 @@ function ensureKimiPlugin(options) {
     const current = plan2(options);
     if (!current.changed)
       return { changed: false };
-    for (const path of [join25(options.home, "plugins"), join25(options.home, "plugins", "managed"), current.managed]) {
+    for (const path of [join26(options.home, "plugins"), join26(options.home, "plugins", "managed"), current.managed]) {
       if (!directory(path, false))
         mkdirSync12(path, { mode: 448 });
     }
@@ -22520,15 +22734,15 @@ function cleanupKimiPlugin(options) {
     atomic(current.installed, Buffer.from(`${JSON.stringify(next, null, 2)}
 `), installedBefore?.stat);
     const [manifestTarget, hookTarget] = current.targets;
-    removeFile(join25(current.managed, "kimi.plugin.json"), manifestTarget.next);
-    removeFile(join25(current.managed, "kimi-hook.js"), hookTarget.next);
+    removeFile(join26(current.managed, "kimi.plugin.json"), manifestTarget.next);
+    removeFile(join26(current.managed, "kimi-hook.js"), hookTarget.next);
     try {
       rmdirSync4(current.managed);
     } catch {}
   });
 }
-var EVENTS3, ID2 = "agent-hub", MAX_INSTALLED, MAX_HOOK, object8 = (value) => !!value && typeof value === "object" && !Array.isArray(value), directory = (path, required = true) => {
-  const stat = lstatSync24(path, { throwIfNoEntry: false });
+var EVENTS4, ID2 = "agent-hub", MAX_INSTALLED, MAX_HOOK, object8 = (value) => !!value && typeof value === "object" && !Array.isArray(value), directory = (path, required = true) => {
+  const stat = lstatSync25(path, { throwIfNoEntry: false });
   if (stat && (!stat.isDirectory() || stat.isSymbolicLink()))
     throw new Error(`${path} must be a plain directory`);
   if (!stat && required)
@@ -22537,14 +22751,14 @@ var EVENTS3, ID2 = "agent-hub", MAX_INSTALLED, MAX_HOOK, object8 = (value) => !!
 };
 var init_kimi_plugin = __esm(() => {
   init_process_signature();
-  EVENTS3 = ["TurnStarted", "Stop", "StopFailure", "Interrupt", "SessionEnd", "TaskStarted", "Notification"];
+  EVENTS4 = ["TurnStarted", "Stop", "StopFailure", "Interrupt", "SessionEnd", "TaskStarted", "Notification"];
   MAX_INSTALLED = 1024 * 1024;
   MAX_HOOK = 8 * 1024 * 1024;
 });
 
 // src/adapters/definitions/native-cli-entry-kimi.ts
-import { join as join26, resolve as resolve14 } from "path";
-import { homedir as homedir6 } from "os";
+import { join as join27, resolve as resolve14 } from "path";
+import { homedir as homedir7 } from "os";
 import { spawn as spawn10, spawnSync as spawnSync4 } from "child_process";
 import { mkdirSync as mkdirSync13 } from "fs";
 function kimiTuiVersionGate(stdout) {
@@ -22665,7 +22879,7 @@ async function runKimiEntry(ctx) {
         if (!gate.ok) {
           result = await runKimiTui(launch.cmd, launch.args, cwd, nativeEnv);
         } else {
-          const nativeHome = nativeEnv.KIMI_CODE_HOME ?? join26(nativeEnv.HOME ?? homedir6(), ".kimi-code");
+          const nativeHome = nativeEnv.KIMI_CODE_HOME ?? join27(nativeEnv.HOME ?? homedir7(), ".kimi-code");
           let nativeLaunchId, completionEnv, plugin;
           try {
             mkdirSync13(nativeHome, { recursive: true, mode: 448 });
@@ -22674,7 +22888,7 @@ async function runKimiEntry(ctx) {
               throw new Error(native.error ?? "native hook launch was not admitted");
             nativeLaunchId = native.launchId;
             plugin = { home: nativeHome, hookScript: resolve14(serverBundle, "../kimi-hook.js"), launchId: native.launchId, replaceStale: true };
-            console.error(`Kimi TUI completion facts: installing a launch-scoped native plugin under ${join26(nativeHome, "plugins", "managed", "agent-hub")}; it will be removed after this TUI exits`);
+            console.error(`Kimi TUI completion facts: installing a launch-scoped native plugin under ${join27(nativeHome, "plugins", "managed", "agent-hub")}; it will be removed after this TUI exits`);
             ensureKimiPlugin(plugin);
             completionEnv = { ...nativeEnv, AGENTHUB_INSTANCE_ID: native.instanceId, AGENTHUB_LAUNCH_ID: native.launchId, AGENTHUB_HOOK_PURPOSE: "facts" };
           } catch (error) {
@@ -22685,7 +22899,7 @@ async function runKimiEntry(ctx) {
               try {
                 cleanupKimiPlugin(plugin);
               } catch {
-                console.error(`Managed Kimi plugin cleanup refused: files or ownership changed; inspect ${join26(nativeHome, "plugins", "managed", "agent-hub")} before removing it`);
+                console.error(`Managed Kimi plugin cleanup refused: files or ownership changed; inspect ${join27(nativeHome, "plugins", "managed", "agent-hub")} before removing it`);
               }
           }
           if (completionEnv) {
@@ -22698,7 +22912,7 @@ async function runKimiEntry(ctx) {
                 try {
                   cleanupKimiPlugin(plugin);
                 } catch {
-                  console.error(`Managed Kimi plugin cleanup refused: files or ownership changed; inspect ${join26(nativeHome, "plugins", "managed", "agent-hub")} before removing it`);
+                  console.error(`Managed Kimi plugin cleanup refused: files or ownership changed; inspect ${join27(nativeHome, "plugins", "managed", "agent-hub")} before removing it`);
                 }
             }
           } else {
@@ -23067,7 +23281,7 @@ var init_native_cli_entry_jcode = __esm(() => {
 
 // src/adapters/definitions/native-cli-preview-claude.ts
 import { readFileSync as readFileSync13 } from "fs";
-import { join as join27 } from "path";
+import { join as join28 } from "path";
 function previewClaude(ctx) {
   const { args, cwd, stateDir, cliDir, unattended, config } = ctx;
   const { buildLaunch, claudeObservationHooks } = ctx.helpers;
@@ -23075,13 +23289,13 @@ function previewClaude(ctx) {
   let envNames = state.envNames;
   let launch;
   let original;
-  for (const file of [join27(cwd, ".claude/settings.local.json"), join27(cwd, ".claude/settings.json"), join27(process.env.HOME ?? "", ".claude/settings.json")]) {
+  for (const file of [join28(cwd, ".claude/settings.local.json"), join28(cwd, ".claude/settings.json"), join28(process.env.HOME ?? "", ".claude/settings.json")]) {
     try {
       original ??= JSON.parse(readFileSync13(file, "utf8")).statusLine;
     } catch {}
   }
-  const facts = claudeObservationHooks(config, { script: join27(cliDir, "facts-hook.ts"), stateDir });
-  launch = buildLaunch("claude", args, { preview: true, unattended, statusLine: { script: join27(cliDir, "statusline-tee.ts"), stateDir, ...original ? { original: { command: original.command ? REDACTED : "", ...typeof original.refreshInterval === "number" && Number.isFinite(original.refreshInterval) ? { refreshInterval: original.refreshInterval } : {}, ...typeof original.padding === "number" && Number.isFinite(original.padding) ? { padding: original.padding } : {} } } : {} }, ...facts ? { facts } : {} });
+  const facts = claudeObservationHooks(config, { script: join28(cliDir, "facts-hook.ts"), stateDir });
+  launch = buildLaunch("claude", args, { preview: true, unattended, statusLine: { script: join28(cliDir, "statusline-tee.ts"), stateDir, ...original ? { original: { command: original.command ? REDACTED : "", ...typeof original.refreshInterval === "number" && Number.isFinite(original.refreshInterval) ? { refreshInterval: original.refreshInterval } : {}, ...typeof original.padding === "number" && Number.isFinite(original.padding) ? { padding: original.padding } : {} } } : {} }, ...facts ? { facts } : {} });
   const safeArgs = args.map((arg, i) => {
     if (args[i - 1] === "--settings")
       return "{}";
@@ -23092,7 +23306,7 @@ function previewClaude(ctx) {
     return publicArg(arg);
   });
   const publicLaunch = buildLaunch("claude", safeArgs, { preview: true, unattended, statusLine: {
-    script: join27(cliDir, "statusline-tee.ts"),
+    script: join28(cliDir, "statusline-tee.ts"),
     stateDir,
     ...original ? { original: { command: original.command ? REDACTED : "", ...typeof original.refreshInterval === "number" && Number.isFinite(original.refreshInterval) ? { refreshInterval: original.refreshInterval } : {}, ...typeof original.padding === "number" && Number.isFinite(original.padding) ? { padding: original.padding } : {} } } : {}
   }, facts });
@@ -23125,8 +23339,8 @@ function previewCodex(ctx) {
 var init_native_cli_preview_codex = () => {};
 
 // src/adapters/definitions/native-cli-preview-kimi.ts
-import { join as join28 } from "path";
-import { homedir as homedir7 } from "os";
+import { join as join29 } from "path";
+import { homedir as homedir8 } from "os";
 function previewKimi(ctx) {
   const { args, cwd, stateDir, cliDir, config } = ctx;
   const { childEnv, startModeOf, buildKimiLaunch, buildKimiTuiLaunch, nativeLaunchEnv, kimiMcpPlan } = ctx.helpers;
@@ -23151,10 +23365,10 @@ function previewKimi(ctx) {
     const nativeEnv = nativeLaunchEnv("kimi", childEnv());
     envNames = Object.keys(nativeEnv).concat(["AGENTHUB_STATE_DIR", "AGENTHUB_PROJECT_DIR", "AGENTHUB_INSTANCE_ID", "AGENTHUB_LAUNCH_ID", "AGENTHUB_HOOK_PURPOSE"]);
     unresolved.push({ field: "nativeLaunchId", reason: "native completion facts bind to the launch admitted by the running hub" });
-    const home = nativeEnv.KIMI_CODE_HOME ?? join28(nativeEnv.HOME ?? homedir7(), ".kimi-code");
-    completionPlugin = kimiPluginPreview(home, join28(cliDir, "../../plugins/agent-hub/kimi-hook.js"));
+    const home = nativeEnv.KIMI_CODE_HOME ?? join29(nativeEnv.HOME ?? homedir8(), ".kimi-code");
+    completionPlugin = kimiPluginPreview(home, join29(cliDir, "../../plugins/agent-hub/kimi-hook.js"));
   }
-  const { file, action, changed, tracked } = kimiMcpPlan(cwd, stateDir, join28(cliDir, "../../plugins/agent-hub/server.js"), mode);
+  const { file, action, changed, tracked } = kimiMcpPlan(cwd, stateDir, join29(cliDir, "../../plugins/agent-hub/server.js"), mode);
   kimiMetadata = { mode, mcp: { file, action, changed, tracked }, ...completionPlugin ? { completionPlugin } : {} };
   return finishPreview(ctx, launch, envNames, unresolved, kimiMetadata);
 }
@@ -23163,7 +23377,7 @@ var init_native_cli_preview_kimi = __esm(() => {
 });
 
 // src/adapters/definitions/native-cli-preview-pi.ts
-import { join as join29, resolve as resolve16 } from "path";
+import { join as join30, resolve as resolve16 } from "path";
 function previewPi(ctx) {
   const { args, stateDir, cliDir, config } = ctx;
   const { relayModelIds, buildPiLaunch, startModeOf } = ctx.helpers;
@@ -23198,7 +23412,7 @@ function previewPi(ctx) {
     tools: [],
     preamble: REDACTED,
     maxSteps: config.pi.max_steps
-  }, {}, resolve16(join29(cliDir, "../pi/extension.ts")), UNRESOLVED, UNRESOLVED);
+  }, {}, resolve16(join30(cliDir, "../pi/extension.ts")), UNRESOLVED, UNRESOLVED);
   launch = pi;
   envNames = Object.keys(pi.env).concat(["PATH", "HOME", "USER", "SHELL", "TMPDIR", "TERM", "TERM_PROGRAM", "LANG", "LC_ALL", "LC_CTYPE", "NO_COLOR", "CODEX_HOME"].filter((key) => process.env[key] !== undefined));
   if (mode === "tui")
@@ -23288,8 +23502,8 @@ var init_native_config_policy = __esm(() => {
 });
 
 // src/adapters/definitions/native-policy-aux.ts
-import { closeSync as closeSync15, constants as constants11, fstatSync as fstatSync13, openSync as openSync15, readdirSync as readdirSync5, readFileSync as readFileSync14 } from "fs";
-import { isAbsolute as isAbsolute9, join as join30, normalize } from "path";
+import { closeSync as closeSync16, constants as constants12, fstatSync as fstatSync14, openSync as openSync16, readdirSync as readdirSync6, readFileSync as readFileSync14 } from "fs";
+import { isAbsolute as isAbsolute10, join as join31, normalize } from "path";
 function claudeCrashPlan(_meta) {
   return { how: "claude: the Claude Code plugin reconnects by itself while that session is still open" };
 }
@@ -23334,13 +23548,13 @@ function localCrashPlan(meta) {
 }
 function claudePlugins(root, cwd) {
   const enabled = new Map;
-  for (const file of [join30(root, "settings.json"), ...cwd ? [join30(cwd, ".claude", "settings.json"), join30(cwd, ".claude", "settings.local.json")] : []]) {
+  for (const file of [join31(root, "settings.json"), ...cwd ? [join31(cwd, ".claude", "settings.json"), join31(cwd, ".claude", "settings.local.json")] : []]) {
     const map = json(file)?.enabledPlugins;
     if (map && typeof map === "object")
       for (const [key, on] of Object.entries(map))
         enabled.set(key, on === true);
   }
-  const installed = json(join30(root, "plugins", "installed_plugins.json"))?.plugins ?? {};
+  const installed = json(join31(root, "plugins", "installed_plugins.json"))?.plugins ?? {};
   const out = [];
   for (const [key, on] of enabled) {
     if (!on)
@@ -23354,7 +23568,7 @@ function claudePlugins(root, cwd) {
   return out;
 }
 function codexPlugins(root) {
-  const config = text2(join30(root, "config.toml"));
+  const config = text2(join31(root, "config.toml"));
   if (config === undefined)
     return [];
   const found = new Map, disabled = new Set;
@@ -23373,7 +23587,7 @@ function codexPlugins(root) {
       continue;
     let versions = [];
     try {
-      versions = readdirSync5(join30(root, "plugins", "cache", market, plugin));
+      versions = readdirSync6(join31(root, "plugins", "cache", market, plugin));
     } catch {}
     out.push({ name, version: versions.length === 1 ? version2(versions[0]) : null });
   }
@@ -23388,13 +23602,13 @@ function parsePiContinuity(value) {
   return { sessionId: value.sessionId, ...value.sessionFile === undefined ? {} : { sessionFile: value.sessionFile }, ...value.backend === undefined ? {} : { backend: value.backend }, ...value.model === undefined ? {} : { model: value.model } };
 }
 function absoluteContinuityPath(value) {
-  return typeof value === "string" && value.length > 0 && value.length <= 4096 && !/[\x00-\x1f\x7f]/.test(value) && isAbsolute9(value) && normalize(value) === value;
+  return typeof value === "string" && value.length > 0 && value.length <= 4096 && !/[\x00-\x1f\x7f]/.test(value) && isAbsolute10(value) && normalize(value) === value;
 }
 var str3 = (value) => typeof value === "string" && value ? value : undefined, PLUGINS, CLAUDE_ONLY, text2 = (file) => {
   let fd;
   try {
-    fd = openSync15(file, constants11.O_RDONLY | constants11.O_NONBLOCK);
-    const st = fstatSync13(fd);
+    fd = openSync16(file, constants12.O_RDONLY | constants12.O_NONBLOCK);
+    const st = fstatSync14(fd);
     if (!st.isFile() || st.size > 1024 * 1024)
       return;
     return readFileSync14(fd, "utf8");
@@ -23402,7 +23616,7 @@ var str3 = (value) => typeof value === "string" && value ? value : undefined, PL
     return;
   } finally {
     if (fd !== undefined)
-      closeSync15(fd);
+      closeSync16(fd);
   }
 }, json = (file) => {
   try {
@@ -23411,7 +23625,7 @@ var str3 = (value) => typeof value === "string" && value ? value : undefined, PL
   } catch {
     return;
   }
-}, version2 = (v) => typeof v === "string" && /^[0-9A-Za-z.+_-]{1,40}$/.test(v) ? v : null, claudePluginInventory = (ctx) => claudePlugins(ctx.env.CLAUDE_CONFIG_DIR?.trim() || join30(ctx.home, ".claude"), ctx.cwd), codexPluginInventory = (ctx) => codexPlugins(ctx.env.CODEX_HOME?.trim() || join30(ctx.home, ".codex")), codexToolSemantic = (name, _command) => name.toLowerCase() === "filechange" ? "edit" : undefined;
+}, version2 = (v) => typeof v === "string" && /^[0-9A-Za-z.+_-]{1,40}$/.test(v) ? v : null, claudePluginInventory = (ctx) => claudePlugins(ctx.env.CLAUDE_CONFIG_DIR?.trim() || join31(ctx.home, ".claude"), ctx.cwd), codexPluginInventory = (ctx) => codexPlugins(ctx.env.CODEX_HOME?.trim() || join31(ctx.home, ".codex")), codexToolSemantic = (name, _command) => name.toLowerCase() === "filechange" ? "edit" : undefined;
 var init_native_policy_aux = __esm(() => {
   PLUGINS = new Map([["claude-mem", "claude-mem"], ["ponytail", "ponytail"], ["open-code-review", "open-code-review"]]);
   CLAUDE_ONLY = new Map([["codex@openai-codex", "codex-plugin"]]);
@@ -23456,7 +23670,7 @@ var init_native_cli_launch_common = __esm(() => {
 // src/adapters/definitions/native-cli-claude-launch.ts
 import { mkdirSync as mkdirSync14, writeFileSync as writeFileSync11, renameSync as renameSync7, unlinkSync as unlinkSync5, readFileSync as readFileSync15 } from "fs";
 import { randomUUID as randomUUID12 } from "crypto";
-import { resolve as resolve17, join as join31 } from "path";
+import { resolve as resolve17, join as join32 } from "path";
 function claudeChannel(userArgs) {
   const bundle = resolve17(import.meta.dir, "../../../plugins/agent-hub/server.js");
   for (let i = 0;i < userArgs.length; i++) {
@@ -23518,7 +23732,7 @@ function claudeNativeLaunch(ctx) {
       const stateDir = ctx.facts?.stateDir ?? ctx.statusLine?.stateDir;
       if (!stateDir)
         throw new Error("Claude session settings require the hub state directory");
-      const file = join31(stateDir, `claude-settings-${randomUUID12()}.json`);
+      const file = join32(stateDir, `claude-settings-${randomUUID12()}.json`);
       try {
         mkdirSync14(stateDir, { recursive: true, mode: 448 });
         writeFileSync11(`${file}.tmp`, settingsArgs[1], { mode: 384, flag: "wx" });
@@ -23576,14 +23790,14 @@ var init_native_cli_codex_launch = __esm(() => {
 
 // src/cli/recovery-session-file.ts
 import { statSync as statSync6 } from "fs";
-import { homedir as homedir8 } from "os";
-import { join as join32 } from "path";
+import { homedir as homedir9 } from "os";
+import { join as join33 } from "path";
 function checkedSessionPath(binding, kind) {
   if (kind === "rollout")
-    return join32(binding.launch.env.CODEX_HOME ?? join32(homedir8(), ".codex"), "sessions");
-  const config = binding.launch.env.CLAUDE_CONFIG_DIR ?? join32(homedir8(), ".claude");
+    return join33(binding.launch.env.CODEX_HOME ?? join33(homedir9(), ".codex"), "sessions");
+  const config = binding.launch.env.CLAUDE_CONFIG_DIR ?? join33(homedir9(), ".claude");
   const slug = binding.projectRoot.replace(/[^a-zA-Z0-9]/g, "-");
-  return join32(config, "projects", slug, `${binding.sessionId}.jsonl`);
+  return join33(config, "projects", slug, `${binding.sessionId}.jsonl`);
 }
 function recordedFileState(file) {
   try {
@@ -23595,11 +23809,11 @@ function recordedFileState(file) {
 var init_recovery_session_file = () => {};
 
 // src/adapters/definitions/native-recovery.ts
-import { readdirSync as readdirSync6 } from "fs";
-import { basename as basename6, join as join33 } from "path";
+import { readdirSync as readdirSync7 } from "fs";
+import { basename as basename7, join as join34 } from "path";
 var rolloutState = (binding) => {
   try {
-    return readdirSync6(checkedSessionPath(binding, "rollout"), { recursive: true }).some((name) => String(name).endsWith(".jsonl") && basename6(String(name)).includes(binding.sessionId));
+    return readdirSync7(checkedSessionPath(binding, "rollout"), { recursive: true }).some((name) => String(name).endsWith(".jsonl") && basename7(String(name)).includes(binding.sessionId));
   } catch (error) {
     return error.code === "ENOENT" ? false : "unknown";
   }
@@ -23620,7 +23834,7 @@ var init_native_recovery = __esm(() => {
       if (phase !== "plan")
         return false;
       let current, started = false, turned = false;
-      for (const e of readEvents(join33(stateDir, "events.jsonl"))) {
+      for (const e of readEvents(join34(stateDir, "events.jsonl"))) {
         if (e.type === "native_thread" && e.peer === binding.peer) {
           current = e.thread;
           if (e.thread === binding.sessionId && e.fresh)
@@ -23696,200 +23910,6 @@ var init_native_recovery = __esm(() => {
   };
 });
 
-// src/adapters/kimi-tui-facts.ts
-import { closeSync as closeSync16, constants as constants12, fstatSync as fstatSync14, lstatSync as lstatSync25, openSync as openSync16, readSync as readSync11, readdirSync as readdirSync7 } from "fs";
-import { createHash as createHash13 } from "crypto";
-import { basename as basename7, dirname as dirname16, isAbsolute as isAbsolute10, join as join34, relative as relative6 } from "path";
-import { homedir as homedir9 } from "os";
-function decodeKimiTuiHook(event, value) {
-  if (!EVENTS4.includes(event) || !record7(value) || value.hook_event_name !== event || value.client_type !== "kimi_code_cli" || typeof value.session_id !== "string" || !SESSION.test(value.session_id) || typeof value.cwd !== "string" || !isAbsolute10(value.cwd) || value.cwd.length > 4096)
-    return;
-  if ((event === "TurnStarted" || event === "Interrupt") && !integer2(value.turn_id))
-    return;
-  if (event === "TaskStarted" && (typeof value.task_id !== "string" || !TASK.test(value.task_id)))
-    return;
-  const home = process.env.KIMI_CODE_HOME ?? join34(process.env.HOME ?? homedir9(), ".kimi-code");
-  const transcriptPath = value.agentHubTranscriptPath ?? join34(home, "session_index.jsonl");
-  if (typeof transcriptPath !== "string" || !isAbsolute10(transcriptPath) || transcriptPath.length > 4096)
-    return;
-  const phase = { TurnStarted: "start", Stop: "stop", StopFailure: "stop", Interrupt: "stop", SessionEnd: "session", TaskStarted: "pre", Notification: "post" }[event];
-  return { event, phase, sessionId: value.session_id, transcriptPath, workspacePaths: [value.cwd], tool: "", input: {} };
-}
-function encodeKimiTuiHook() {
-  return;
-}
-function readBytes(path, cap, tail = false) {
-  const link = lstatSync25(path);
-  if (!link.isFile() || link.isSymbolicLink() || link.nlink !== 1)
-    throw new Error("not a regular file");
-  const fd = openSync16(path, constants12.O_RDONLY | constants12.O_NOFOLLOW);
-  try {
-    const stat = fstatSync14(fd);
-    if (!stat.isFile() || stat.nlink !== 1 || !tail && stat.size > cap)
-      throw new Error("invalid file");
-    const length = Math.min(stat.size, cap), start = tail ? stat.size - length : 0;
-    const bytes = Buffer.alloc(length);
-    let offset = 0;
-    while (offset < length) {
-      const count = readSync11(fd, bytes, offset, length - offset, start + offset);
-      if (count <= 0)
-        throw new Error("short read");
-      offset += count;
-    }
-    return bytes;
-  } finally {
-    closeSync16(fd);
-  }
-}
-function sessionDirectory(index, session) {
-  const home = dirname16(index), sessions = realPath(join34(home, "sessions"));
-  let listed;
-  for (const line of readBytes(index, INDEX_CAP2).toString("utf8").split(`
-`)) {
-    if (!line.includes(session))
-      continue;
-    let row;
-    try {
-      row = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (record7(row) && row.sessionId === session && typeof row.sessionDir === "string") {
-      if (listed)
-        throw new Error("duplicate session");
-      listed = row.sessionDir;
-    }
-  }
-  if (!listed)
-    throw new Error("session not indexed");
-  const directory = realPath(listed);
-  if (!inside3(sessions, directory))
-    throw new Error("session outside home");
-  return directory;
-}
-function taskInventory(agents) {
-  let active = 0;
-  const names = readdirSync7(agents, { withFileTypes: true });
-  if (names.length > MAX_AGENTS2)
-    throw new Error("too many agents");
-  for (const entry of names) {
-    if (!AGENT.test(entry.name))
-      continue;
-    if (!entry.isDirectory())
-      continue;
-    const tasks = join34(agents, entry.name, "tasks");
-    const dir = lstatSync25(tasks, { throwIfNoEntry: false });
-    if (!dir)
-      continue;
-    if (!dir.isDirectory() || dir.isSymbolicLink())
-      throw new Error("invalid task directory");
-    const files = readdirSync7(tasks).filter((name) => name.endsWith(".json")).sort();
-    if (files.length > MAX_TASKS)
-      throw new Error("too many tasks");
-    for (const name of files) {
-      if (!TASK.test(name.slice(0, -5)))
-        throw new Error("invalid task name");
-      const row = JSON.parse(readBytes(join34(tasks, name), TASK_CAP).toString("utf8"));
-      if (!record7(row) || row.taskId !== name.slice(0, -5) || typeof row.status !== "string")
-        throw new Error("invalid task");
-      if (row.status === "running" && row.endedAt === null) {
-        active++;
-        continue;
-      }
-      const terminal = ["completed", "failed", "cancelled"].includes(row.status) && integer2(row.endedAt);
-      if (!terminal)
-        throw new Error("unknown task state");
-    }
-  }
-  return active;
-}
-function readKimiTuiTranscript(session, index) {
-  if (!SESSION.test(session) || basename7(index) !== "session_index.jsonl" || !isAbsolute10(index))
-    return empty();
-  try {
-    const directory = sessionDirectory(index, session);
-    const wire = join34(directory, "agents", "main", "wire.jsonl");
-    if (!inside3(directory, realPath(wire)))
-      return empty();
-    const bytes = readBytes(wire, WIRE_CAP, true);
-    if (bytes.length === 0 || bytes[bytes.length - 1] !== 10)
-      return empty();
-    const lines = bytes.toString("utf8").split(`
-`);
-    if (bytes.length === WIRE_CAP && !lines[0]?.startsWith('{"type":"metadata"'))
-      lines.shift();
-    const prompts = new Map;
-    const ends = new Map;
-    const promptEnds = new Map;
-    const promptEndTurnIds = new Map;
-    let started;
-    for (const line of lines) {
-      if (!line || !/"(?:turn\.prompt|turn\.ended|prompt\.completed|prompt\.aborted)"/.test(line))
-        continue;
-      let row;
-      try {
-        row = JSON.parse(line);
-      } catch {
-        return empty();
-      }
-      if (!record7(row))
-        return empty();
-      if (row.type === "turn.prompt" && integer2(row.turnId) && record7(row.origin) && typeof row.origin.kind === "string") {
-        const turn = row.turnId, id = typeof row.promptId === "string" ? row.promptId : typeof row.origin.notificationId === "string" ? row.origin.notificationId : `turn-${turn}`;
-        const prompt = { turn, id, origin: row.origin.kind };
-        prompts.set(turn, prompt);
-        started = prompt;
-      } else if (row.type === "turn.ended" && integer2(row.turnId) && ["completed", "failed", "cancelled"].includes(String(row.reason))) {
-        const turn = row.turnId;
-        ends.set(turn, { turn, reason: row.reason });
-      } else if (row.type === "prompt.completed" && typeof row.promptId === "string" && ["completed", "failed"].includes(String(row.reason))) {
-        promptEnds.set(row.promptId, row.reason);
-        if (integer2(row.turnId))
-          promptEndTurnIds.set(row.turnId, row.promptId);
-      } else if (row.type === "prompt.aborted" && typeof row.promptId === "string") {
-        promptEnds.set(row.promptId, "cancelled");
-        if (integer2(row.turnId))
-          promptEndTurnIds.set(row.turnId, row.promptId);
-      } else if (row.type === "turn.prompt" || row.type === "turn.ended")
-        return empty();
-    }
-    let completion;
-    for (const [turn, end] of ends) {
-      const prompt = prompts.get(turn), promptReason = prompt ? promptEnds.get(prompt.id) : undefined, turnPromptId = promptEndTurnIds.get(turn);
-      if (!prompt || promptReason !== undefined && promptReason !== end.reason || turnPromptId !== undefined && turnPromptId !== prompt.id)
-        continue;
-      completion = { id: createHash13("sha256").update(`${session}:${turn}:${prompt.id}:${end.reason}`).digest("hex"), index: turn, reason: end.reason };
-    }
-    let background;
-    try {
-      background = taskInventory(join34(directory, "agents"));
-    } catch {}
-    return {
-      factIds: [],
-      ...completion ? { completion } : {},
-      ...started ? { started: { id: createHash13("sha256").update(`${session}:${started.turn}:${started.id}`).digest("hex"), index: started.turn, origin: started.origin } } : {},
-      ...background === undefined ? {} : { background }
-    };
-  } catch {
-    return empty();
-  }
-}
-var EVENTS4, SESSION, AGENT, TASK, INDEX_CAP2, WIRE_CAP, TASK_CAP, MAX_AGENTS2 = 256, MAX_TASKS = 256, record7 = (value) => !!value && typeof value === "object" && !Array.isArray(value), integer2 = (value) => Number.isSafeInteger(value) && value >= 0, inside3 = (root, path) => {
-  const rel = relative6(root, path);
-  return rel !== "" && rel !== ".." && !rel.startsWith("../") && !isAbsolute10(rel);
-}, empty = () => ({ factIds: [] }), KIMI_TUI_FACTS_HOOK;
-var init_kimi_tui_facts = __esm(() => {
-  init_project();
-  EVENTS4 = ["TurnStarted", "Stop", "StopFailure", "Interrupt", "SessionEnd", "TaskStarted", "Notification"];
-  SESSION = /^session_[A-Za-z0-9_-]{1,120}$/;
-  AGENT = /^[A-Za-z0-9._-]{1,64}$/;
-  TASK = /^[A-Za-z0-9._:-]{1,128}$/;
-  INDEX_CAP2 = 16 * 1024 * 1024;
-  WIRE_CAP = 8 * 1024 * 1024;
-  TASK_CAP = 64 * 1024;
-  KIMI_TUI_FACTS_HOOK = { decode: decodeKimiTuiHook, encode: encodeKimiTuiHook, read: readKimiTuiTranscript };
-});
-
 // src/adapters/definitions/builtin-metadata.ts
 function sessionId(field) {
   return (peer) => {
@@ -23919,7 +23939,7 @@ var init_builtin_metadata = __esm(() => {
   init_native_display();
   init_native_recovery();
   init_native_quota();
-  init_kimi_tui_facts();
+  init_native_facts_hooks();
   switches = Object.freeze(["--unattended", "--safe", "--new"]);
   implementerRoles = Object.freeze(["implementer", "verifier"]);
   dualForms = Object.freeze(["tui", "headless"]);
@@ -24093,7 +24113,7 @@ var init_builtin_metadata = __esm(() => {
       settle: { signal: "prompt-response" },
       budget: { account: "kimi", resetSoftTokensOnResume: true, context: { source: "acp_usage_update", read: acpContextValue } },
       capabilities: { watch: true },
-      hooks: { factsHook: KIMI_TUI_FACTS_HOOK, recallPlatform: "kimi", recallSource: "kimi" },
+      hooks: { factsHook: NATIVE_FACTS_HOOKS.kimi, recallPlatform: "kimi", recallSource: "kimi" },
       cli: { command: "kimi", entry: { lifecycleAdmission: true, execute: runKimiEntry }, preview: previewKimi, usage: [["ahub kimi [--print-command] [--mode tui|headless] [--model <alias>]", "default: Kimi's own TUI, pull-only via hub_inbox; no push, steer, watchdog, console approvals or automatic quota handoff. Select headless for ACP", "start Kimi in its own TUI, or headless over ACP"]], launchConfigKeys: ["kimi_cmd", "peers.kimi.start_mode"], stopNotice: (form) => form === "tui" ? "Kimi belongs to its own TUI terminal; end it in that terminal" : "", startWords: (form) => ["kimi", "--mode", form] },
       display: KIMI_DISPLAY
     },

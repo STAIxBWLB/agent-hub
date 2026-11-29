@@ -14,7 +14,7 @@ import { INIT_SETTINGS, TRACK_CONFIG, SDLC_MODES, SPEC_REVIEW_MODES, COORDINATIO
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PROFILE_NAMES } from "../hub/profiles.ts";
-import { DEFAULT_CONFIG } from "../hub/daemon.ts";
+import { DEFAULT_CONFIG } from "../hub/config.ts";
 import { DEFAULT_SPECS_CONFIG } from "../hub/specs-config.ts";
 import { START_AGENTS_ALLOWED, START_AGENTS_DEFAULT } from "../hub/start-agents.ts";
 import { NO_CONDUCTOR, PERSON_REVIEWS, ROLE_FLAGS, eligiblePeers, parseRoleFlag, roleKeyOf, type RoleFlag } from "./init-roles.ts";

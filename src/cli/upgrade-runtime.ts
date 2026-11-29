@@ -1,6 +1,6 @@
 import { prepareRecoveryLaunch, RecoveryLaunchError } from "./recovery-launch.ts";
 import { recoveryCommand } from "../hub/recovery-store.ts";
-import { loadConfig } from "../hub/daemon.ts";
+import { loadConfig } from "../hub/config.ts";
 import { configuredCommands } from "../adapters/compat.ts";
 import { recoveryVersionGates, readRecoveryVersionPreflight } from "./recovery-version-preflight.ts";
 import { authorizeConductorOperation, conductorRecoveryBinding } from "./conductor-recovery.ts";

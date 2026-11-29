@@ -1,4 +1,4 @@
-import type { loadConfig } from "../../hub/daemon.ts";
+import type { loadConfig } from "../../hub/config.ts";
 import type { AdapterDefinition } from "../registry-types.ts";
 import type { Launch } from "../../cli/launch.ts";
 

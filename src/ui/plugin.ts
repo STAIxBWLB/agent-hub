@@ -590,7 +590,7 @@ export function createProvider(options: { visualPolicy?: (cwd: string) => Promis
         const before = await metadata() as { id: string; task?: number; from: string; created: number; file: VisualFile } | null;
         if (!before || before.file?.asset !== asset || before.id !== asset.split(":")[0]) return null;
         const policy = options.visualPolicy ?? (async (cwd: string): Promise<DeliverablePorts> => {
-          const { loadConfig } = await import("../hub/daemon.ts");
+          const { loadConfig } = await import("../hub/config.ts");
           const config = loadConfig(cwd); return { cwd, deny: config.local.deny, private: file => matchesPolicy(cwd, file, config.pii?.paths ?? [], true) };
         });
         const initialPolicy = await policy(project.root);

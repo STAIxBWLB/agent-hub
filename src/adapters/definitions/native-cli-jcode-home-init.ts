@@ -11,7 +11,7 @@ import { configRefusal } from "../../hub/config-trust.ts";
 import { idFor } from "../../hub/registry.ts";
 import { projectRoot } from "../../hub/project.ts";
 import { startModeOf } from "../../hub/start-mode.ts";
-import type { HubConfig } from "../../hub/daemon.ts";
+import type { HubConfig } from "../../hub/config.ts";
 import { shellQuote } from "../../cli/shell-quote.ts";
 
 /** Whether init should offer the hub-owned home: jcode is installed or rostered, and `jcode_home` is unset or the person's own. */

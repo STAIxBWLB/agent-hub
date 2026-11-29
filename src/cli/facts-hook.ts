@@ -1,13 +1,13 @@
 #!/usr/bin/env bun
 import { claudePeer as defaultChannelPeer } from "../hub/claude-state.ts";
-import { definitionOf } from "../adapters/registry.ts";
+import { nativeFactsHook } from "../adapters/native-facts-hooks.ts";
 // Managed Claude hook transport for turn-free facts, native observations and runtime permissions.
 // PreToolUse preserves facts additionalContext and adds permission decisions; other phases observe only.
 // A failed or timed-out hub decides nothing, leaving Claude's native permission rules in effect.
 import { relative, resolve, isAbsolute } from "node:path";
 import { matchesPolicy } from "../hub/path-policy.ts";
 import { realPath } from "../hub/project.ts";
-import { isAgentConfigPath, isInstructionPath, isPermissionMode, hardLinked, isHubWritePath } from "../hub/permission-mode.ts";
+import { isAgentConfigPath, isInstructionPath, isPermissionMode, hardLinked, isHubWritePath } from "../hub/permission-paths.ts";
 import { ControlClient } from "../hub/control-client.ts";
 
 /** A library call may target another hub; only the managed command hook inherits that target's native identity. */
@@ -62,7 +62,7 @@ export function scopedWriteBlocked(phase: string, permission: unknown, tool: unk
 export async function factsHook(stdin: string, stateDir: string, peer: string, timeoutMs = 2000, nativeEvent?: string): Promise<string | undefined> {
   if (nativeEvent !== undefined) {
     if (Buffer.byteLength(stdin, "utf8") > 1024 * 1024) return undefined;
-    const port = definitionOf(peer)?.hooks?.factsHook;
+    const port = nativeFactsHook(peer);
     const payload: unknown = JSON.parse(stdin);
     const decoded = port?.decode(nativeEvent, payload);
     if (!port || !decoded) return undefined;

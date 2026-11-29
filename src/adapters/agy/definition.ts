@@ -1,7 +1,7 @@
 import { runAgyEntry } from "./entry.ts";
 import type { AdapterDefinition, LaunchContext, LaunchPlan } from "../registry-types.ts";
 import { AGY_REVIEWER_VARIANT } from "../definitions/reviewer-variants.ts";
-import { AGY_FACTS_HOOK } from "./hooks.ts";
+import { NATIVE_FACTS_HOOKS } from "../native-facts-hooks.ts";
 
 const DISPLAY = { palette: { fg: "#6558a6", bg: "#f1effa" } };
 const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
@@ -57,5 +57,5 @@ export const AGY_DEFINITION: AdapterDefinition = {
   routing: { allowedRoles: ["implementer", "verifier"] },
   reviewer: { defaultPool: false, declaration: "automatic", unavailable: "agy is an implementer peer (#485)" },
   reviewerVariant: AGY_REVIEWER_VARIANT,
-  hooks: { factsHook: AGY_FACTS_HOOK },
+  hooks: { factsHook: NATIVE_FACTS_HOOKS.agy },
 };

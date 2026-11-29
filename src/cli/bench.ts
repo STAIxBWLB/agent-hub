@@ -10,7 +10,7 @@ import { taskRecords } from "../hub/research.ts";
 import { appendBench, BENCH_SCHEMA, memoryMode, type MemoryMode, parseSuite, suiteHash, type Attempt, type AttemptError, type AttemptMetrics, type Fingerprint, type Outcome, type SuiteTask } from "../hub/bench.ts";
 import { hubHome, realPath } from "../hub/project.ts";
 import { processSignature } from "../pi/process-signature.ts";
-import { loadConfig } from "../hub/daemon.ts";
+import { loadConfig } from "../hub/config.ts";
 import { addonState, detectTooling, type Addon, type AddonName } from "../hub/tooling.ts";
 import { VERSION } from "../version.ts";
 import { warnLine } from "./warn-line.ts";

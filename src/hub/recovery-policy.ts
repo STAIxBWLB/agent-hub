@@ -9,7 +9,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { types } from "node:util";
 import { definitionOf } from "../adapters/registry.ts";
 import { adapterCeiling, applyRoleCeiling } from "../adapters/role-eligibility.ts";
-import type { HubConfig } from "./daemon.ts";
+import type { HubConfig } from "./config.ts";
 import type { ConfigSourceTexts } from "./config-reload.ts";
 import { conductorPeer } from "./conductor.ts";
 import { DEFAULT_ROLES } from "./hub-tools.ts";

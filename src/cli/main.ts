@@ -73,7 +73,7 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { retryLaunchConnect, ControlClient, readControl } from "../hub/control-client.ts";
-import { loadConfig } from "../hub/daemon.ts";
+import { loadConfig } from "../hub/config.ts";
 import { factsHook } from "./facts-hook.ts";
 import { parseInstructionHook } from "./instruction-hook.ts";
 import { hubHome, projectContext, projectRoot, realPath } from "../hub/project.ts";

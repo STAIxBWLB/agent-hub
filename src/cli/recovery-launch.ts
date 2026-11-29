@@ -4,7 +4,7 @@ import { format } from "node:util";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { looksSecret } from "@staix/agent-mem";
-import { loadConfig } from "../hub/daemon.ts";
+import { loadConfig } from "../hub/config.ts";
 import { loadRouting, detectSignals } from "../hub/routing.ts";
 import { mentionsPrivatePath } from "../hub/memory-policy.ts";
 import { sanitize } from "../hub/envelope.ts";
