@@ -12,7 +12,7 @@ paths:
   - src/cli/console-state.ts
   - src/cli/output.ts
   - test/cli-output-conformance.test.ts
-verified-against: 8592cad91d0d18272112ee57559d8e94d9fff1d5
+verified-against: 2db80cdd539b9c7032f2ea53e905d7a5f709a7b4
 ---
 
 # CLI output standard v1
