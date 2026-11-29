@@ -67,7 +67,7 @@ async function checkerCommand(root: string, command?: ProjectChecker): Promise<s
 
 export async function documentationRefusal(root: string, evidence?: DocEvidence, command?: ProjectChecker): Promise<string> {
   const message = evidence?.messages?.[0];
-  const reason = message ? (await import("../cli/console-state.ts")).terminalText(message) : undefined;
+  const reason = message ? (await import("./sdlc-release-diagnostics.ts")).releaseDiagnostic(message) : undefined;
   return `${checkerName(command)}${reason ? `: ${reason}` : ""}; run \`${await checkerCommand(root, command)}\`, restamp the stale documents in a committed change, then authorize again`;
 }
 

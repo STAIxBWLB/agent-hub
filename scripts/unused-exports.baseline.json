@@ -1064,7 +1064,6 @@
   "src/hub/sdlc-release-authorization.ts#ReleaseDocsVerdict",
   "src/hub/sdlc-release-authorization.ts#ReleaseGuardVerdict",
   "src/hub/sdlc-release-policy.ts#DEFAULT_RELEASE_NOTES_PATH",
-  "src/hub/sdlc-release-policy.ts#ReleaseDocsPolicy",
   "src/hub/sdlc-release-policy.ts#ReleaseVersionPolicy",
   "src/hub/sdlc-release-policy.ts#parseReleasePolicy",
   "src/hub/sdlc-release.ts#DocEvidenceRead",
