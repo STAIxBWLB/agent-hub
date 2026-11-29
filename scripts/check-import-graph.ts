@@ -1,0 +1,95 @@
+import { readFileSync } from "node:fs";
+import { relative, resolve } from "node:path";
+import ts from "typescript";
+import { checkShrinkOnly } from "./lib/inventory-check.ts";
+import { parseSource } from "./lib/ts-ast.ts";
+
+const entries = [
+  "src/cli/main.ts", // version and the current dispatch of help, instruction-hook and native launches
+  "src/cli/help.ts",
+  "src/cli/instruction-hook.ts",
+  "src/cli/facts-hook.ts",
+  "src/cli/statusline-tee.ts",
+  "src/cli/claude-profile-hook.ts",
+  "src/adapters/definitions/native-cli-entry-claude.ts",
+  "src/adapters/definitions/native-cli-entry-codex.ts",
+  "src/adapters/definitions/native-cli-entry-jcode.ts",
+];
+
+const forbidden = [
+  "src/hub/daemon.ts",
+  "src/adapters/definitions/builtin-metadata.ts",
+  "src/cli/console.ts",
+];
+
+type ImportChain = { entry: string; forbidden: string; chain: string[] };
+
+export function findForbiddenChains(root: string, entries: readonly string[], forbidden: readonly string[]): ImportChain[] {
+  const options = { moduleResolution: ts.ModuleResolutionKind.Bundler };
+  const resolutions = ts.createModuleResolutionCache(root, file => file, options);
+  const edges = new Map<string, string[]>();
+
+  function imports(file: string): string[] {
+    const cached = edges.get(file);
+    if (cached) return cached;
+
+    const source = parseSource(file, readFileSync(file, "utf8"));
+    const targets: string[] = [];
+    for (const statement of source.statements) {
+      if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue;
+      if (ts.isImportDeclaration(statement) ? statement.importClause?.isTypeOnly : statement.isTypeOnly) continue;
+      const name = statement.moduleSpecifier;
+      if (!name || !ts.isStringLiteral(name) || !name.text.startsWith(".")) continue;
+      const target = ts.resolveModuleName(name.text, file, options, ts.sys, resolutions).resolvedModule?.resolvedFileName;
+      if (target && !target.endsWith(".json")) targets.push(target);
+    }
+    edges.set(file, targets);
+    return targets;
+  }
+
+  const chains: ImportChain[] = [];
+  for (const entry of entries) {
+    const start = resolve(root, entry);
+    const pending = [start];
+    const parents = new Map<string, string | undefined>([[start, undefined]]);
+    for (const file of pending) {
+      for (const target of imports(file)) {
+        if (parents.has(target)) continue;
+        parents.set(target, file);
+        pending.push(target);
+      }
+    }
+    for (const blocked of forbidden) {
+      const target = resolve(root, blocked);
+      if (!parents.has(target)) continue;
+      const chain: string[] = [];
+      for (let file: string | undefined = target; file; file = parents.get(file)) chain.push(relative(root, file));
+      chains.push({ entry, forbidden: blocked, chain: chain.reverse() });
+    }
+  }
+  return chains;
+}
+
+function pairKey(entry: string, forbidden: string): string {
+  return `${entry} -> ${forbidden}`;
+}
+
+export function importGraphErrors(chains: readonly ImportChain[], baseline: readonly string[] = []): string[] {
+  const byPair = new Map(chains.map(item => [pairKey(item.entry, item.forbidden), item.chain]));
+  const { fresh, gone } = checkShrinkOnly(new Set(byPair.keys()), new Set(baseline));
+  return [
+    ...fresh.map(pair => `Forbidden import: ${byPair.get(pair)!.join(" -> ")}`),
+    ...gone.map(pair => `Remove stale import graph baseline pair: ${pair}`),
+  ];
+}
+
+if (import.meta.main) {
+  const root = resolve(import.meta.dir, "..");
+  const chains = findForbiddenChains(root, entries, forbidden);
+  const baseline: string[] = process.argv.includes("--check")
+    ? JSON.parse(readFileSync(resolve(import.meta.dir, "import-graph.baseline.json"), "utf8"))
+    : [];
+  const errors = importGraphErrors(chains, baseline);
+  for (const error of errors) console.error(error);
+  if (errors.length) process.exitCode = 1;
+}
