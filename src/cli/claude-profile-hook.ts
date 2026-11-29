@@ -121,6 +121,7 @@ function planClaudeProfileHook(home: ClaudeHome, options: ClaudeProfileHookOptio
     const count = managed.filter(candidate => candidate !== undefined).length;
     const stale = managed.some(candidate => candidate && (!hookPathPresent(candidate.runtime) || !hookPathPresent(candidate.script)));
     const legacy = count === 1 && first !== undefined && first.hook.command === profileInvocation(first.runtime, first.script);
+    const outdated = legacy && !stale && profileCommand(first.runtime, first.script) === expectedCommand;
     const configured = count === 1 && first?.hook.command === expectedCommand && !stale;
     const normalized = existing.flatMap((candidate, index) => {
       const owned = managed[index];
@@ -156,9 +157,9 @@ function planClaudeProfileHook(home: ClaudeHome, options: ClaudeProfileHookOptio
     let reason = "The project-neutral profile hook is not configured for this install; run ahub setup.";
     if (count > 1) reason = "Duplicate managed profile hooks need normalization; run ahub setup.";
     if (stale) reason = "A managed profile hook script or runtime is missing; run ahub setup to refresh the selected home's hook.";
-    if (legacy && !stale) reason = "The installed project-neutral profile hook is outdated; run ahub setup to add the shell guard.";
+    if (outdated) reason = "The installed project-neutral profile hook is outdated; run ahub setup to add the shell guard.";
     if (configured) reason = "The project-neutral profile hook is configured; this does not prove live permission enforcement.";
-    return { file, home: directory, parent, source, next, check: { state: (configured || legacy && !stale) && instructionConfigured ? "installed" : "missing", reason, ...(legacy && !stale ? { outdated: true as const } : {}) } };
+    return { file, home: directory, parent, source, next, check: { state: (configured || outdated) && instructionConfigured ? "installed" : "missing", reason, ...(outdated ? { outdated: true as const } : {}) } };
   } catch { return refuse("Claude profile settings could not be safely inspected; no settings were changed."); }
 }
 

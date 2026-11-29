@@ -68,6 +68,24 @@ test("a sole legacy command is installed but outdated and is refreshed in place"
   expect(readFileSync(f.file, "utf8")).toBe(guarded);
 });
 
+test("a legacy hook for another existing install is missing and is refreshed in place", () => {
+  const f = fixture();
+  const runtime = join(f.root, "other-bun");
+  const script = join(f.root, "other-package", "src/cli/claude-profile-hook.ts");
+  mkdirSync(join(script, ".."), { recursive: true });
+  writeFileSync(runtime, "other runtime");
+  writeFileSync(script, "other script");
+  const legacy = { matcher: "Read", hooks: [{ type: "command", timeout: 17, command: legacyCommand(runtime, script) }] };
+  f.write({ hooks: { PreToolUse: [legacy] } });
+  const before = readFileSync(f.file, "utf8");
+  expect(checkClaudeProfileHook(f.home, f.options)).toEqual({
+    state: "missing", reason: "The project-neutral profile hook is not configured for this install; run ahub setup.",
+  });
+  expect(installClaudeProfileHook(f.home, f.options).changed).toBe(true);
+  expect(readFileSync(f.file, "utf8")).toBe(before.replace(JSON.stringify(legacyCommand(runtime, script)),
+    JSON.stringify(guardedCommand(f.options.runtime, f.options.script))));
+});
+
 test("profile installation preserves unrelated hooks and statusLine, writes0600 and is idempotent", () => {
   const f = fixture(), caller = { matcher: "Read", hooks: [{ type: "command", command: "caller-hook" }] };
   const before = { statusLine: { type: "command", command: "caller-status" }, hooks: { PreToolUse: [caller], Stop: [{ hooks: [{ type: "command", command: "caller-stop" }] }] }, permissions: { defaultMode: "default" } };
