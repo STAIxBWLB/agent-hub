@@ -392,6 +392,7 @@ export function renderStatus(data: StatusOutput, columns?: number, now = Date.no
     if (p.ownerIsolationNote) out.push(...detail("owner isolation", p.ownerIsolationNote, columns, "attention"));
     if (p.permissionNote) out.push(...detail("permission", p.permissionNote, columns, "muted"));
     if (typeof p.statusNotice?.message === "string" && p.statusNotice.message) out.push(...detail("status notice", p.statusNotice.message, columns, "attention"));
+    if (p.refusedHello && typeof p.refusedHello.at === "number") out.push(...detail("refused hello", `${refusedHelloText(p.refusedHello)}; the owned launch is serving, so ${id} is not detached`, columns, "attention")); // #1795
     if (typeof p.detached?.cause === "string" && p.detached.cause) out.push(...detail("detached", `${p.detached.cause}${typeof p.detached.command === "string" && p.detached.command ? `; relaunch it with ${p.detached.command}` : ""}`, columns, "attention"));
     if (p.requestedModel && p.servedBy && p.requestedModel !== p.servedBy) out.push(...detail("requested model", p.requestedModel, columns));
     if (p.reviewScope === "code" || p.reviewScope === "full") out.push(...detail("review scope", p.reviewScope === "code" ? "code only (cannot run tests or read CI; the merger gates on exact-head CI)" : "full", columns, "muted")); // #852
@@ -471,6 +472,7 @@ export function statusAttention(data: StatusOutput, now = Date.now()): Attention
     if (p.ownerIsolationNote) add("warn", `${id} owner isolation: ${p.ownerIsolationNote}`);
     if (typeof p.statusNotice?.message === "string" && p.statusNotice.message) add("warn", `${id}: ${p.statusNotice.message}`);
     // #1668: the hub refused a hub-tools hello because a server the hub did not start is serving that peer's socket; the hub already knows the launch that ends it.
+    if (p.refusedHello && typeof p.refusedHello.at === "number") add("warn", `${id}: ${refusedHelloText(p.refusedHello)}`); // #1795: a stray process, not a detached peer
     if (typeof p.detached?.cause === "string" && p.detached.cause) add("warn", `${id} is detached: ${p.detached.cause}`, typeof p.detached.command === "string" ? p.detached.command : undefined);
     if (typeof p.importantWaitingSince === "number" && p.importantWaitingNote) add("warn", `${id}: ${String(p.importantWaitingNote)}`, `ahub queue list --peer ${id}`);
     const actionPolicy = data.actionPolicyInfo?.[id];
@@ -807,6 +809,10 @@ function fields(value: unknown, columns: number | undefined, now: number, prefix
   };
   visit(value, prefix, prefix);
   return rows(["FIELD", "VALUE"], leaves, columns);
+}
+/** #1795: what a refused hub-tools hello names. The pid and command are display text from the hello and one bounded process read. */
+function refusedHelloText(hello: { at: number; pid?: number; command?: string }): string {
+  return `a process that is not this peer's owned launch was refused${typeof hello.pid === "number" ? ` (pid ${hello.pid}${hello.command ? `: ${flat(hello.command)}` : ""})` : ""}`;
 }
 export function renderQueueShow(delivery: any, columns?: number, now = Date.now(), project?: string): Span[][] {
   // #1399: the resolve line runs as printed: id, revision, a suggested action, a prefilled reason and the project that hosts the hub.

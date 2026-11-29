@@ -103,6 +103,22 @@ export const JCODE_HEADLESS_AFTER_RECOVERY = "jcode is running headless after re
 export function jcodeDetachedNotice(peer: string): { cause: string; command: string } {
   return { cause: "a Jcode server the hub did not start is serving this peer's socket, so its work continues outside the hub", command: peer === "jcode" ? "ahub jcode" : `ahub jcode --as ${peer}` };
 }
+/**
+ * #1795: a hub-tools hello the hub refused while this peer's owned launch is live and attached (a jcode child session, an older MCP child). It names the
+ * process so the person can end it; it never changes the peer's state. Display only: the pid comes from the hello and is not authority, and the command
+ * is one bounded `ps` read, control characters removed, never an environment or argument vector beyond that one line.
+ */
+export function refusedHelloProcess(pid: unknown, read: (pid: number) => string | undefined = defaultProcessCommand): { pid?: number; command?: string } {
+  const id = typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 && pid <= 2_147_483_647 ? pid : undefined;
+  if (id === undefined) return {};
+  let command: string | undefined;
+  try { command = read(id)?.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 200) || undefined; } catch { command = undefined; }
+  return { pid: id, ...(command ? { command } : {}) };
+}
+function defaultProcessCommand(pid: number): string | undefined {
+  const result = Bun.spawnSync(["/bin/ps", "-p", String(pid), "-o", "command="], { stdout: "pipe", stderr: "ignore", timeout: 2000 });
+  return result.exitCode === 0 ? result.stdout.toString() : undefined;
+}
 const JCODE_OWNED_ENV = { JCODE_DISABLE_CLAUDE_MCP: "1", JCODE_NO_TELEMETRY: "1" } as const;
 /** #691: the verdict lives in `src/adapters/compat.ts` (line, verified versions, the person's trust); never pin here. */
 export const jcodeVersionSupported = (version: unknown): boolean => assessVersion("jcode", version).ok;

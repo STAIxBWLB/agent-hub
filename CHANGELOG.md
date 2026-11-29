@@ -3,9 +3,13 @@
 Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the previous repository, archived on 2026-09-30 when this repository's history was rewritten; the one exception is the open smoke-check issue, formerly #12, which moved here as #1. Numbers in newer entries refer to this repository. In newer entries and the docs, `#N` is only an issue or pull request of this repository; a hub board task is written `task N`, without `#` (#879).
 
 ## Unreleased
+<<<<<<< HEAD
 
 - Restore channel push for managed Claude launches by keeping the development-channel flag ahead of the generated session ID (Refs #1794).
 - Verify Kimi Code 2.8.1 for fresh reviewers on macOS arm64. Interactive TUI completion stays verified at 2.5.2 (Refs #888).
+||||||| parent of b48fbd0c1 (fix(status): show a refused jcode hello apart from detached, print queue failure reason, name ACP failure causes (Refs #1795))
+=======
+- `ahub status` no longer reports a live owned jcode launch as detached when a tools hello is refused (it shows the refused hello), and `ahub queue show` prints the stored failure reason (the public stub for a private delivery) while ACP failure paths record a specific cause (Refs #1795).
 - Release authorization can use a committed project documentation checker and bind it to the candidate receipt (Refs #1775).
 
 - Claude profile hooks installed by `ahub setup` skip Bun outside hub sessions and refresh older hook commands in place (Refs #1783).

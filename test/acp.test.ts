@@ -716,6 +716,21 @@ test("an offline peer's occupancy update is dropped at the gate (#285)", async (
 }, 20_000);
 
 
+test("ACP known failure paths name a specific failureCause, never the bus default (#1795 AC3)", async () => {
+  const receipts: { id: string; state: string; reason?: string; failureCause?: string }[] = [];
+  const acp = new AcpPeer("kimi", { cmd: FAKE, cwd: process.cwd() }); peer = acp;
+  acp.onDelivery = receipt => { receipts.push(receipt); };
+  await acp.start();
+  // A turn handed to a peer that is not idle: refused before any prompt was sent.
+  await acp.deliver([newEnvelope("user", "SLOW first", { to: ["kimi"] })], "busy1");
+  await until(() => acp.state === "busy");
+  await expect(acp.deliver([newEnvelope("user", "second", { to: ["kimi"] })], "refused1")).rejects.toThrow(/is busy/);
+  expect(receipts.find(row => row.id === "refused1")).toMatchObject({ state: "failed_safe", failureCause: "adapter refused" });
+  // The watchdog already carried a cause; a stop mid-turn now carries one too.
+  await acp.stop();
+  expect(receipts.find(row => row.id === "busy1")).toMatchObject({ state: "needs_review", failureCause: "turn aborted" });
+}, 20_000);
+
 test("only the observed Kimi 2.1.1 five-hour refusal produces the fallback quota window", () => {
   const observed = "Authentication required: 403 You've reached your 5-hour usage limit. Your quota will reset when the current 5-hour window ends. To continue now, purchase extra usage or upgrade your plan.";
   expect(acpQuotaRefusal(observed)).toEqual({ id: "5h", used: 1, windowMins: 300, source: "kimi ACP usage-limit refusal" });

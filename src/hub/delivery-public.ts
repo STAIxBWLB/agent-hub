@@ -16,6 +16,17 @@ export function publicDeliveryBodies(originals: readonly Envelope[], policy: Del
   }));
 }
 
+/**
+ * #1795: the stored reason of a failed or held delivery, under the same rules as its bodies: a private delivery shows the stub only, a public view
+ * withholds a reason whose text the task's public rules do not pass, and control characters are removed.
+ */
+export function publicDeliveryReason(originals: readonly Envelope[], reason: string, policy: DeliveryPublicPolicy): string {
+  const privateDelivery = originals.some(env => env.private || policy.publicOnly && env.refs?.task && policy.taskPrivate(env.refs.task));
+  if (privateDelivery) return "[private: inspect the associated task with ahub task show]";
+  if (policy.publicOnly && !policy.publicMetadataText(reason)) return "[withheld]";
+  return sanitize(reason).slice(0, 1000);
+}
+
 /** Held content is inspection of an uncertain attempt, never a new delivery or instruction to repeat it. */
 export function renderHeldInbox(value: unknown): string {
   const unavailable = "Held message bodies are unavailable; inspect your queue before deciding whether to repeat any action.";

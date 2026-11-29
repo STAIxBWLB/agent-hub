@@ -64,6 +64,39 @@ test("real queue JSON and status expose fixed cause and unresolved count, then d
   } finally { person.close(); await daemon.stop(); rmSync(root, { recursive: true, force: true }); }
 });
 
+test("queue show prints the stored failure reason, as the public stub for a private delivery (#1795 AC2)", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ahub-failure-reason-")), stateDir = join(root, ".agenthub/state");
+  mkdirSync(stateDir, { recursive: true });
+  writeFileSync(join(root, ".agenthub/config.json"), JSON.stringify({ memory: { enabled: false }, inference: { enabled: false }, snapshots: { enabled: false } }));
+  const daemon = await startDaemon({ cwd: root, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+    config: { ...DEFAULT_CONFIG, batch_ms: 0, memory: { ...DEFAULT_CONFIG.memory, enabled: false }, inference: { ...DEFAULT_CONFIG.inference, enabled: false }, snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: false } } });
+  const person = await ControlClient.connect(stateDir, { role: "console", projectRoot: root });
+  const peer = new RefusingPeer("codex");
+  try {
+    await peer.start(); daemon.bus.add(peer);
+    daemon.bus.publish(newEnvelope("user", "public body", { to: [peer.id] }));
+    await until(() => !!peer.handed && daemon.bus.queueShow(peer.handed)?.state === "failed");
+    const shown = await person.request({ t: "queue", op: "show", id: peer.handed });
+    expect(shown.delivery.reason).toBe("native error text is not a cause");
+    const listed = await person.request({ t: "queue", op: "list" });
+    expect(JSON.stringify(listed)).not.toContain("native error text");
+    const first = peer.handed;
+    const second = new RefusingPeer("kimi");
+    await second.start(); daemon.bus.add(second);
+    daemon.bus.publish(newEnvelope("user", "PRIVATE_REASON_CANARY", { private: true, to: [second.id] }));
+    await until(() => !!second.handed && daemon.bus.queueShow(second.handed)?.state === "failed");
+    const hidden = await person.request({ t: "queue", op: "show", id: second.handed });
+    expect(hidden.delivery.reason).toBe("[private: inspect the associated task with ahub task show]");
+    expect(JSON.stringify(hidden)).not.toContain("PRIVATE_REASON_CANARY");
+    // The text view prints it too.
+    const textEnv: Record<string, string | undefined> = { ...process.env, HOME: join(root, "home"), AGENTHUB_HOME: join(root, "hub-home"), AMEM_HOME: join(root, "amem") };
+    for (const marker of ["AGENTHUB_PEER_ID", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "AGENTHUB_STATE_DIR", "AGENTHUB_PROJECT_DIR", "AGENTHUB_UNATTENDED"]) delete textEnv[marker];
+    const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "queue", "show", first!], { cwd: root, env: textEnv, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    expect(stdout + stderr).toContain("native error text is not a cause");
+  } finally { person.close(); await daemon.stop(); rmSync(root, { recursive: true, force: true }); }
+});
+
 test("an owned channel notification refusal records push error without taking a cause from client text (#1178)", async () => {
   const root = mkdtempSync(join(tmpdir(), "ahub-channel-cause-"));
   const daemon = await startDaemon({ cwd: root, stateDir: root, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
