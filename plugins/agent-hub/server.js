@@ -25052,6 +25052,12 @@ var init_registry = __esm(() => {
   }));
 });
 
+// src/hub/peer-doing.ts
+var TITLE_READ_MAX, TITLE_LINE_MAX;
+var init_peer_doing = __esm(() => {
+  TITLE_READ_MAX = 1024 * 1024;
+  TITLE_LINE_MAX = 64 * 1024;
+});
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS(function(exports) {
   Object.defineProperty(exports, "__esModule", { value: true });
@@ -32798,6 +32804,7 @@ init_plan_conformance();
 // src/hub/sdlc-release.ts
 init_child_process();
 init_git();
+init_project();
 import { fileURLToPath as fileURLToPath2 } from "url";
 var CHECKER_PATH = fileURLToPath2(new URL("../../scripts/check-docs.mjs", import.meta.url));
 
@@ -33032,10 +33039,7 @@ var MANAGED_HANDOFF = Symbol("managed worktree handoff");
 
 // src/hub/conductor.ts
 init_tool_refusal();
-
-// src/hub/peer-doing.ts
-var TITLE_READ_MAX = 1024 * 1024;
-var TITLE_LINE_MAX = 64 * 1024;
+init_peer_doing();
 
 // src/hub/instances.ts
 import { types as types10 } from "util";
