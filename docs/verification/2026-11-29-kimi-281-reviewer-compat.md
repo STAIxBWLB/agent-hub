@@ -7,13 +7,15 @@ Date 2026-11-29. Refs #888, hub task 1200. The [2.7.2 reviewer procedure](2026-1
 | Artifact | Binding |
 | --- | --- |
 | Installed executable | `~/.kimi-code/bin/kimi`, macOS arm64, 191,589,952 bytes |
+| Official macOS arm64 archive | `kimi-code-darwin-arm64.tar.gz`, 61,367,668 bytes |
+| Archive SHA-256 | `39582deb22cb9c5a2127b3cfea28816b0f928b3b8e5506cc3c7db8bbcebfae63` |
 | Isolated version probe | `2.8.1` |
 | Executable SHA-256, before and after | `3615f959e5fa46df1a46cedbe2be8628809a2977ca2c5ce1c0115fe40585e768` |
 | Upstream tag object | `5eb17ca75b4698b8ee41871262d34481b6db6fdb` |
 | Upstream source commit | `62402f173c5a838a1c1f8fa263b637a22486fa39` |
 | Hub source base | `0afe9759b676e5eb9edbed72dc48695a9e71d4a1`, agent-mem 0.43.0 from frozen install |
 
-Each isolated run copied the executable byte for byte into a fresh private prefix under the OS temporary directory. Every native invocation used scratch HOME, AGENTHUB_HOME, KIMI_CODE_HOME, AMEM_HOME, XDG roots and TMPDIR, a fixed PATH, synthetic credentials and fixed loopback responses. The installed binary was only read for copying and hashing. The release source comparison identifies the upstream tag. The proof binds the observed installed binary by hash and version.
+Each isolated run copied the executable byte for byte into a fresh private prefix under the OS temporary directory. Every native invocation used scratch HOME, AGENTHUB_HOME, KIMI_CODE_HOME, AMEM_HOME, XDG roots and TMPDIR, a fixed PATH, synthetic credentials and fixed loopback responses. The installed binary was only read for copying and hashing. The archive SHA-256 matched the GitHub asset digest and the sibling `.sha256` file. The repository extractor unpacked it into a private directory with a 64-entry and 250,000,000-byte expanded limit, rejecting unsafe archive paths and nonregular entries. The extracted executable matched the SHA-256 of the executable used in both proof runs. [Official 2.8.1 release](https://github.com/MoonshotAI/kimi-code/releases/tag/%40moonshot-ai/kimi-code%402.8.1)
 
 ## Production and native results
 
