@@ -17,7 +17,6 @@ export interface RuntimeCapturePruneResult { removed: string[]; kept: string[]; 
 interface Capture { root: string; version: string; digest: string; dev: number; ino: number; modified: number }
 interface ManagerOwner { slot: number; instance_id: string; pid: number; signature: string | null }
 interface Observation { files: Map<string, string | null>; lists: Map<string, string[]>; projects: string; roots: Set<string>; referrers?: Map<string, Set<string>>; managerRoot?: string; bytes: number }
-export type RuntimeObservation = Observation;
 interface LockBudget { deadline: number; remaining: number }
 const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
 const CAPTURE = /^source-([a-f0-9]{64})$/;

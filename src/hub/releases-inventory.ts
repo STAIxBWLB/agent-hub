@@ -16,8 +16,8 @@ export interface ReleaseEntry {
   kept?: string;
 }
 export interface ReleaseInventory { home: string; entries: ReleaseEntry[]; complete: boolean; cause?: string; next?: string }
-export interface InventoryDeps { processTable?: () => string; now?: () => number; executingRoot?: string }
-export interface PruneOptions { kinds?: readonly ReleaseKind[]; olderThanDays?: number; apply: boolean }
+interface InventoryDeps { processTable?: () => string; now?: () => number; executingRoot?: string }
+interface PruneOptions { kinds?: readonly ReleaseKind[]; olderThanDays?: number; apply: boolean }
 export interface PruneResult extends ReleaseInventory { candidates: string[]; removed: string[]; skipped: { path: string; why: string }[]; applied: boolean }
 
 const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
@@ -44,7 +44,7 @@ function measure(path: string): number {
   return bytes;
 }
 /** One `ps` read. A failed or empty read is an error: an unknown process table never means "no process". */
-export function readProcessTable(): string {
+function readProcessTable(): string {
   const result = Bun.spawnSync(["ps", "-axo", "command="], { stdout: "pipe", stderr: "pipe" });
   const text = result.stdout.toString();
   if (result.exitCode !== 0 || !text.trim()) throw new Error("the process table could not be read");
@@ -130,7 +130,7 @@ export function listReleases(homeInput: string, deps: InventoryDeps = {}): Relea
 }
 
 /** Entries the rule allows removing, after the kind and age filters. `unknown` never qualifies. */
-export function pruneCandidates(inventory: ReleaseInventory, options: Pick<PruneOptions, "kinds" | "olderThanDays">, now: number): ReleaseEntry[] {
+function pruneCandidates(inventory: ReleaseInventory, options: Pick<PruneOptions, "kinds" | "olderThanDays">, now: number): ReleaseEntry[] {
   return inventory.entries.filter(entry => entry.kind !== "unknown" && !entry.kept && (!options.kinds?.length || options.kinds.includes(entry.kind))
     && (options.olderThanDays === undefined || entry.modified <= now - options.olderThanDays * 86_400_000));
 }
