@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - Approving a dependency now tells the owner of each owned dependent with nothing left to wait for (`ready: hub task N approved; nothing left to wait for`), and the planner notice lists such tasks as `owned_ready` (Refs #1801).
+- Report Claude channel argument failures before launch, with a retry command (Refs #1798).
 - Restore channel push for managed Claude launches by keeping the development-channel flag ahead of the generated session ID (Refs #1794).
 - Verify Kimi Code 2.8.1 for fresh reviewers on macOS arm64. Interactive TUI completion stays verified at 2.5.2 (Refs #888).
 - Release authorization can use a committed project documentation checker and bind it to the candidate receipt (Refs #1775).

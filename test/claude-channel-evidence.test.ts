@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,9 +43,54 @@ test("inherited marker is insufficient and an unreadable parent fails closed", (
 });
 
 
-test("managed Claude keeps channel launch evidence and records the native session from argv", async () => {
+async function observeManagedLaunch(args: string[], leadingArgs: string[] = []) {
   const root = mkdtempSync(join(tmpdir(), "ahub-claude-channel-argv-"));
   const previous = { HOME: process.env.HOME, AGENTHUB_INSTANCE_ID: process.env.AGENTHUB_INSTANCE_ID, AGENTHUB_LAUNCH_ID: process.env.AGENTHUB_LAUNCH_ID };
+  const diagnostics: string[] = [];
+  const stderr = spyOn(console, "error").mockImplementation((...parts: unknown[]) => { diagnostics.push(parts.join(" ")); });
+  const stop = new Error("fixture launch boundary");
+  try {
+    process.env.HOME = root;
+    let original: string[] = [];
+    let recorded: string | undefined;
+    let observed: ReturnType<typeof buildLaunch> | undefined;
+    let beforeSpawn: string[] = [];
+    const context = {
+      args, cwd: root, stateDir: root, cliDir: import.meta.dir, unattendedEnv: false,
+      projectConfig: () => ({}),
+      fail: (reason: string) => { throw new Error(reason); },
+      helpers: {
+        readControl: () => ({ instanceId: "fixture" }),
+        prepareTerminalLaunch: async () => undefined,
+        claudeObservationHooks: () => undefined,
+        buildLaunch: (...parameters: Parameters<typeof buildLaunch>) => {
+          const launch = buildLaunch(...parameters);
+          launch.args.unshift(...leadingArgs);
+          original = [...launch.args];
+          return launch;
+        },
+        processSignature: () => "fixture",
+        recordClaudeLaunch: (_dir: string, record: ClaudeLaunchRecord) => { recorded = record.nativeSessionId; },
+        cleanupStaleClaudeSettings: () => {},
+        nativeLaunchEnv: () => ({}),
+        childEnv: () => ({}),
+        cleanupClaudeSettings: () => {},
+        runClaudeLaunch: async (launch: ReturnType<typeof buildLaunch>) => { observed = launch; beforeSpawn = [...diagnostics]; throw stop; },
+      },
+    } as unknown as Parameters<typeof runClaudeEntry>[0];
+    await expect(runClaudeEntry(context)).rejects.toThrow("fixture launch boundary");
+    if (!observed) throw new Error("managed launch was not observed");
+    return { original, recorded, observed, beforeSpawn };
+  } finally {
+    stderr.mockRestore();
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("managed Claude keeps channel launch evidence and records the native session from argv", async () => {
   const selected = crypto.randomUUID();
   const cases = [
     { args: [], generated: true },
@@ -55,52 +100,28 @@ test("managed Claude keeps channel launch evidence and records the native sessio
     { args: ["--resume", selected], session: selected },
     { args: ["--continue"] },
   ];
-  const stop = new Error("fixture launch boundary");
-  try {
-    process.env.HOME = root;
-    for (const { args, generated, session } of cases) {
-      let original: string[] = [];
-      let recorded: string | undefined;
-      let observed: ReturnType<typeof buildLaunch> | undefined;
-      const context = {
-        args, cwd: root, stateDir: root, cliDir: import.meta.dir, unattendedEnv: false,
-        projectConfig: () => ({}),
-        fail: (reason: string) => { throw new Error(reason); },
-        helpers: {
-          readControl: () => ({ instanceId: "fixture" }),
-          prepareTerminalLaunch: async () => undefined,
-          claudeObservationHooks: () => undefined,
-          buildLaunch: (...parameters: Parameters<typeof buildLaunch>) => {
-            const launch = buildLaunch(...parameters);
-            original = [...launch.args];
-            return launch;
-          },
-          processSignature: () => "fixture",
-          recordClaudeLaunch: (_dir: string, record: ClaudeLaunchRecord) => { recorded = record.nativeSessionId; },
-          cleanupStaleClaudeSettings: () => {},
-          nativeLaunchEnv: () => ({}),
-          childEnv: () => ({}),
-          cleanupClaudeSettings: () => {},
-          runClaudeLaunch: async (launch: ReturnType<typeof buildLaunch>) => { observed = launch; throw stop; },
-        },
-      } as unknown as Parameters<typeof runClaudeEntry>[0];
-      await expect(runClaudeEntry(context)).rejects.toThrow("fixture launch boundary");
-      if (!observed) throw new Error("managed launch was not observed");
-      expect(classifyClaudeParentCommand([observed.cmd, ...observed.args].join(" "))).toBe("development-channel-launch");
-      if (generated) {
-        expect(isClaudeSessionUuid(recorded)).toBe(true);
-        const separator = original.indexOf("--");
-        const index = separator < 0 ? original.length : separator;
-        expect(observed.args).toEqual([...original.slice(0, index), "--session-id", recorded!, ...original.slice(index)]);
-      } else {
-        expect(observed.args).toEqual(original);
-        expect(recorded).toBe(session);
-      }
+  for (const { args, generated, session } of cases) {
+    const { original, recorded, observed, beforeSpawn } = await observeManagedLaunch(args);
+    expect(classifyClaudeParentCommand([observed.cmd, ...observed.args].join(" "))).toBe("development-channel-launch");
+    expect(beforeSpawn).toEqual([]);
+    if (generated) {
+      expect(isClaudeSessionUuid(recorded)).toBe(true);
+      const separator = original.indexOf("--");
+      const index = separator < 0 ? original.length : separator;
+      expect(observed.args).toEqual([...original.slice(0, index), "--session-id", recorded!, ...original.slice(index)]);
+    } else {
+      expect(observed.args).toEqual(original);
+      expect(recorded).toBe(session);
     }
-  } finally {
-    for (const [key, value] of Object.entries(previous)) {
-      if (value === undefined) delete process.env[key]; else process.env[key] = value;
-    }
-    rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("managed Claude warns before spawning when the development-channel flag is displaced", async () => {
+  const { observed, beforeSpawn } = await observeManagedLaunch([], ["--model", "private-fixture-value"]);
+  expect(classifyClaudeParentCommand([observed.cmd, ...observed.args].join(" "))).toBe("launch-unverified");
+  expect(beforeSpawn).toHaveLength(1);
+  expect(beforeSpawn[0]).toContain("launch-unverified at argv[1]");
+  expect(beforeSpawn[0]).toContain(`ahub claude --session-id "$(uuidgen | tr 'A-Z' 'a-z')"`);
+  expect(beforeSpawn[0]).toContain("report it on #1798");
+  expect(beforeSpawn[0]).not.toContain("private-fixture-value");
 });
