@@ -698,6 +698,7 @@
   "src/cli/console-state.ts:capacity:inline:Math.min=3#0": "contract",
   "src/cli/console-state.ts:count:inline:counts.reduce=0#0": "operational",
   "src/cli/console-state.ts:decoratePetFooter:inline:text.slice=5#0": "contract",
+  "src/cli/console-state.ts:indent:inline:indent=0#0": "contract",
   "src/cli/console-state.ts:lines:inline:Math.max=10#0": "contract",
   "src/cli/console-state.ts:lines:inline:Math.max=10#1": "contract",
   "src/cli/console-state.ts:noticeLines:inline:Math.max=0#0": "contract",
