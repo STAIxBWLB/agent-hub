@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- The lockfile resolves `@staix/agent-mem` 0.43.0, which pins `@staix/mcp-stdio` 0.5.0. Upgrade, restart and conductor recovery accept it, the declared range stays `>=0.42.0 <1.0.0`, and `HOST_API_VERSION` stays 1.
 - Dashboard launchers can request one-line JSON readiness or a manager stop receipt from `ahub ui` (Refs #1736).
 
 ## 0.49.1

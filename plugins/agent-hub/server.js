@@ -15002,6 +15002,9 @@ var init_review_comments = __esm(() => {
   init_review_anchor();
 });
 
+// node_modules/@staix/agent-mem/src/memory/purge-intent.ts
+var init_purge_intent = () => {};
+
 // node_modules/@staix/agent-mem/src/memory/recap-scratch.ts
 var RECAP_SCRATCH;
 var init_recap_scratch = __esm(() => {
@@ -15187,6 +15190,7 @@ var init_public_prune_input_chain = __esm(() => {
 // node_modules/@staix/agent-mem/src/memory/sync-placement-active.ts
 var pruneAdvanceMemo, shardProofs, snapshotBindings;
 var init_sync_placement_active = __esm(() => {
+  init_purge_intent();
   init_profile_marker_cache();
   init_generation();
   init_platform();
@@ -15205,6 +15209,7 @@ var init_sync_placement_active = __esm(() => {
 // node_modules/@staix/agent-mem/src/memory/mutation.ts
 var mutations;
 var init_mutation = __esm(() => {
+  init_purge_intent();
   init_platform();
   mutations = new WeakMap;
 });
@@ -15213,6 +15218,7 @@ var init_mutation = __esm(() => {
 import { closeSync as closeSync9, constants as constants8, fstatSync as fstatSync8, lstatSync as lstatSync20, openSync as openSync9, readFileSync as readFileSync8, readSync as readSync6 } from "fs";
 var MAX_BYTES4, SEMVER, READER_VERSION, floorMemo;
 var init_formats = __esm(() => {
+  init_purge_intent();
   MAX_BYTES4 = 64 * 1024;
   SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/;
   READER_VERSION = (() => {
@@ -15466,6 +15472,7 @@ function readMarkerUncached(file) {
 }
 var doctorContext, PLACEMENT_STAGE1_REFUSAL = "sync placement v3 requires matching durable activation metadata; keep the current compatible profile active until person-authorized activation is complete", PLACEMENT_MARKER_REFUSAL = "sync placement metadata is invalid or unsupported; person inspection and a compatible reader are required before continuing", SyncPlacementRuntimeError, MarkerChanged, readMarker;
 var init_sync_placement_guard = __esm(() => {
+  init_purge_intent();
   init_profile_marker_cache();
   init_sync_placement_active();
   init_sync_placement_realm_effective();
@@ -15805,6 +15812,7 @@ var init_capture_input = __esm(() => {
 // node_modules/@staix/agent-mem/src/memory/capture.ts
 var SPOOL_MAX_BYTES;
 var init_capture = __esm(() => {
+  init_purge_intent();
   init_brief_cache();
   init_formats();
   init_screen();
@@ -15903,6 +15911,7 @@ var init_migrate = __esm(() => {
 // node_modules/@staix/agent-mem/src/memory/reader-lease.ts
 var open;
 var init_reader_lease = __esm(() => {
+  init_purge_intent();
   init_generation();
   init_mutation();
   init_platform();
@@ -15923,10 +15932,10 @@ var init_metrics = __esm(() => {
   SEARCH_BYTES = 30 * 1024;
   PHASE_BYTES = 6 * 1024;
 });
-
 // node_modules/@staix/agent-mem/src/memory/store.ts
 var DEFAULT_TTL_MS, UNSETTLED_MS, DEFAULT_LEASE_MS, MIGRATION_BOOTSTRAP, curatedDepth, curatedPending, curatedRecovery;
 var init_store = __esm(() => {
+  init_purge_intent();
   init_recap_scratch();
   init_brief_curated();
   init_curated_cache_state();
@@ -16156,6 +16165,7 @@ var init_topic = __esm(() => {
 // node_modules/@staix/agent-mem/src/memory/candidates.ts
 var CANDIDATE_RETENTION, COUNTER_RETENTION;
 var init_candidates = __esm(() => {
+  init_purge_intent();
   init_formats();
   init_candidate_pending();
   init_note_add();
@@ -16231,6 +16241,7 @@ var init_sync_binding = () => {};
 // node_modules/@staix/agent-mem/src/memory/sync.ts
 var liveGroups;
 var init_sync = __esm(() => {
+  init_purge_intent();
   init_sync_placement_guard();
   init_formats();
   init_generation();
@@ -16678,6 +16689,7 @@ var init_brief_curated_native = __esm(() => {
 
 // node_modules/@staix/agent-mem/src/memory/home-binding-fence.ts
 var init_home_binding_fence = __esm(() => {
+  init_purge_intent();
   init_public_prune_view();
 });
 
@@ -17362,6 +17374,18 @@ var init_sync_placement_writer_context = __esm(() => {
   init_sync_placement_refusal_category();
 });
 
+// node_modules/@staix/agent-mem/src/memory/read-curated-entries.ts
+var FRESHNESS_HASH_BYTES;
+var init_read_curated_entries = __esm(() => {
+  init_formats();
+  init_lifecycle();
+  init_purge_intent();
+  init_generation();
+  init_shard();
+  init_store();
+  FRESHNESS_HASH_BYTES = 16 * 1024 * 1024;
+});
+
 // node_modules/@staix/agent-mem/src/index.ts
 var init_src2 = __esm(() => {
   init_platform();
@@ -17387,6 +17411,7 @@ var init_src2 = __esm(() => {
   init_capture_input();
   init_record_instruction();
   init_skills_install();
+  init_read_curated_entries();
   init_store();
   init_capture();
   init_shard();
