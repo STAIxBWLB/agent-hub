@@ -569,7 +569,7 @@ export function openRuntimeRegistry(home: string): { home: string; registry: Reg
 /** Runs `action` under the registry writer lock after proving the observed references are unchanged, with the worker's metadata budget. */
 export function underRuntimeReferences<T>(registry: Registry, references: RuntimeReferences, action: () => T): T {
   return registry.runtimeCaptureLocked(() => {
-    const budget = { deadline: performance.now() + LOCK_METADATA_MS, remaining: 2048 };
+    const budget = { deadline: performance.now() + LOCK_METADATA_MS, remaining: MAX_REFERENCE_FILES * 4 };
     validateObservation(registry, references.observation, budget);
     return action();
   });

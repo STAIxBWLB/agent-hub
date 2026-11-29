@@ -1909,7 +1909,7 @@ const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<vo
   releases: async () => {
     const { runReleasesCommand } = await import("./commands/releases.ts");
     const outcome = await runReleasesCommand(args, hubHome());
-    if (outcome.error) fail(outcome.error);
+    if (outcome.error) fail("usage: ahub releases list [--json] | ahub releases prune [--kind <capture|coordinator-source|registry-install>] [--older-than <days>] [--apply] [--json]");
     if (outcome.code) process.exit(outcome.code);
   },
 
