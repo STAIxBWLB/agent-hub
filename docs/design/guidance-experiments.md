@@ -26,6 +26,7 @@ paths:
   - test/guidance-pagination.test.ts
   - src/hub/hub-tools.ts
   - src/hub/daemon.ts
+verified-against: 8592cad91d0d18272112ee57559d8e94d9fff1d5
 ---
 
 # Immutable guidance variants

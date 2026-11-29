@@ -17,6 +17,7 @@ paths:
   - src/hub/inference.ts
 covers: [bus]
 tags: [agent-hub, dogfood]
+verified-against: 8592cad91d0d18272112ee57559d8e94d9fff1d5
 ---
 
 # Message Bus and Delivery

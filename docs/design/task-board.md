@@ -58,6 +58,7 @@ paths:
   - src/hub/task-list-page.ts
   - src/hub/worktree-shelf.ts
   - src/hub/worktree-prs.ts
+verified-against: 8592cad91d0d18272112ee57559d8e94d9fff1d5
 ---
 
 # Task Board

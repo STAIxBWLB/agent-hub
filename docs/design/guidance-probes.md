@@ -52,6 +52,7 @@ paths:
   - test/guidance-probe-retention-ownership.test.ts
   - test/guidance-probe-usage.test.ts
   - test/guidance-probes-daemon.test.ts
+verified-against: 8592cad91d0d18272112ee57559d8e94d9fff1d5
 ---
 
 # Guidance probe admission and live worker pilot

@@ -26,6 +26,7 @@ paths:
   - test/execution-lineage.test.ts
   - src/ui/lineage-view.ts
   - test/fixtures/execution-reference-v1.json
+verified-against: 8592cad91d0d18272112ee57559d8e94d9fff1d5
 ---
 
 # ExecutionReferenceV1

@@ -11,6 +11,7 @@ tags: [agent-hub, dogfood]
 paths:
   - README.md
   - package.json
+verified-against: 8592cad91d0d18272112ee57559d8e94d9fff1d5
 ---
 
 # Agent Hub Product Goal
