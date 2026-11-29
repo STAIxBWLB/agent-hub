@@ -1,0 +1,178 @@
+import { randomUUID } from "node:crypto";
+import { lstatSync, mkdirSync, readdirSync, renameSync, rmSync, type Stats } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { realPath } from "./project.ts";
+import type { Registry } from "./registry.ts";
+import { observeRuntimeReferences, openRuntimeRegistry, underRuntimeReferences, type RuntimeReferences } from "./runtime-capture-prune.ts";
+
+/** #1781: what lives under `$AGENTHUB_HOME/releases`, who refers to it, and the explicit removal of what nothing refers to. */
+export const RELEASE_KINDS = ["capture", "coordinator-source", "registry-install"] as const;
+export type ReleaseKind = typeof RELEASE_KINDS[number] | "unknown";
+export interface ReleaseEntry {
+  path: string; name: string; kind: ReleaseKind; version: string | null; digest: string | null; bytes: number; modified: number;
+  /** Who refers to it (`project <root>`, `recovery operation <id>`, `live manager`, `running process`, `this CLI`). Empty when nothing does. */
+  referencedBy: string[];
+  /** Why it stays; absent when it is removable. */
+  kept?: string;
+}
+export interface ReleaseInventory { home: string; entries: ReleaseEntry[]; complete: boolean; cause?: string; next?: string }
+export interface InventoryDeps { processTable?: () => string; now?: () => number; executingRoot?: string }
+export interface PruneOptions { kinds?: readonly ReleaseKind[]; olderThanDays?: number; apply: boolean }
+export interface PruneResult extends ReleaseInventory { candidates: string[]; removed: string[]; skipped: { path: string; why: string }[]; applied: boolean }
+
+const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
+const SOURCE = /^source-([a-f0-9]{64})$/;
+const MAX_WALK = 200_000;
+const RECOVERY_NEXT = "run ahub doctor, fix what it names (ahub recovery status shows an open operation), then run the command again";
+
+const contains = (parent: string, child: string) => { const inside = relative(parent, child); return inside === "" || inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside); };
+function optional(path: string): Stats | undefined {
+  try { return lstatSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
+}
+function measure(path: string): number {
+  let bytes = 0, seen = 0;
+  const walk = (directory: string) => {
+    for (const name of readdirSync(directory)) {
+      if (++seen > MAX_WALK) throw new Error("release entry is too large to measure");
+      const info = lstatSync(join(directory, name));
+      bytes += info.size;
+      if (info.isDirectory() && !info.isSymbolicLink()) walk(join(directory, name));
+    }
+  };
+  const root = lstatSync(path); bytes += root.size;
+  if (root.isDirectory() && !root.isSymbolicLink()) walk(path);
+  return bytes;
+}
+/** One `ps` read. A failed or empty read is an error: an unknown process table never means "no process". */
+export function readProcessTable(): string {
+  const result = Bun.spawnSync(["ps", "-axo", "command="], { stdout: "pipe", stderr: "pipe" });
+  const text = result.stdout.toString();
+  if (result.exitCode !== 0 || !text.trim()) throw new Error("the process table could not be read");
+  return text;
+}
+
+interface Raw { path: string; name: string; kind: ReleaseKind; version: string | null; digest: string | null; info: Stats; note?: string }
+function scan(home: string): Raw[] {
+  const releases = join(home, "releases"), info = optional(releases);
+  if (!info) return [];
+  if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("the releases directory is a symlink or not a directory");
+  const rows: Raw[] = [];
+  const add = (path: string, name: string, kind: ReleaseKind, version: string | null, digest: string | null, note?: string) =>
+    rows.push({ path, name, kind, version, digest, info: lstatSync(path), ...(note ? { note } : {}) });
+  for (const name of readdirSync(releases).sort()) {
+    const path = join(releases, name), info = lstatSync(path);
+    if (info.isSymbolicLink() || !info.isDirectory()) { add(path, name, "unknown", null, null, info.isSymbolicLink() ? "a symlink is never followed" : "not a directory"); continue; }
+    const source = SOURCE.exec(name);
+    if (source) { add(path, name, "coordinator-source", null, source[1]!); continue; }
+    if (!VERSION.test(name)) { add(path, name, "unknown", null, null, "unrecognized layout"); continue; }
+    const children = readdirSync(path).sort();
+    const installed = children.includes("verified.json") || children.includes("node_modules");
+    const held: string[] = [];
+    for (const child of children) {
+      const childPath = join(path, child), childInfo = lstatSync(childPath), match = SOURCE.exec(child);
+      if (match) {
+        if (childInfo.isSymbolicLink() || !childInfo.isDirectory()) add(childPath, `${name}/${child}`, "unknown", name, null, "a symlink is never followed");
+        else { add(childPath, `${name}/${child}`, "capture", name, match[1]!); held.push(child); }
+      } else if (child === "registry") {
+        if (childInfo.isSymbolicLink() || !childInfo.isDirectory()) add(childPath, `${name}/${child}`, "unknown", name, null, "a symlink is never followed");
+        else add(childPath, `${name}/${child}`, "registry-install", name, null);
+      } else if (!installed || !["verified.json", "node_modules", "package.json", "bun.lock", "bun.lockb"].includes(child)) {
+        add(childPath, `${name}/${child}`, "unknown", name, null, "unrecognized layout");
+      }
+    }
+    if (installed) add(path, name, "registry-install", name, null, held.length ? "holds captures; remove those first" : undefined);
+  }
+  return rows;
+}
+
+function holders(row: Raw, references: RuntimeReferences | undefined, table: string | undefined, executing: string): string[] {
+  const who: string[] = [];
+  if (references) {
+    for (const [root, names] of references.referrers) if (contains(row.path, root) || contains(root, row.path)) for (const name of names) who.push(name);
+    if (references.managerRoot && (contains(row.path, references.managerRoot) || contains(references.managerRoot, row.path))) who.push("live manager");
+  }
+  if (contains(row.path, executing)) who.push("this CLI");
+  if (table !== undefined && table.includes(row.path)) who.push("running process");
+  return [...new Set(who)].sort();
+}
+
+/** Classification and references only; nothing is changed. A reference check that cannot complete keeps every entry and says why. */
+export function listReleases(homeInput: string, deps: InventoryDeps = {}): ReleaseInventory {
+  let home = homeInput;
+  try { home = realPath(homeInput); } catch { /* the registry open below names the cause */ }
+  let rows: Raw[];
+  try { rows = scan(home); }
+  catch (error) { return { home, entries: [], complete: false, cause: `the releases directory could not be read completely: ${(error as Error).message}`, next: "inspect the directory with ls -la, then run the command again" }; }
+  let references: RuntimeReferences | undefined, table: string | undefined, cause: string | undefined, next: string | undefined;
+  let registry: Registry | undefined;
+  try {
+    if (rows.length) {
+      const opened = openRuntimeRegistry(home); registry = opened.registry;
+      references = observeRuntimeReferences(opened.home, registry);
+    }
+  } catch (error) { cause = `references could not be read completely: ${(error as Error).message}`; next = RECOVERY_NEXT; }
+  finally { registry?.close(); }
+  if (!cause && rows.length) {
+    try { table = (deps.processTable ?? readProcessTable)(); }
+    catch (error) { cause = `references could not be read completely: ${(error as Error).message}`; next = "check that ps works for this user, then run the command again"; }
+  }
+  const executing = deps.executingRoot ?? resolve(import.meta.dir, "../..");
+  const entries = rows.map((row): ReleaseEntry => {
+    const referencedBy = holders(row, references, table, executing);
+    let bytes = 0, kept: string | undefined = row.note;
+    try { bytes = measure(row.path); } catch (error) { kept ??= `size unreadable: ${(error as Error).message}`; }
+    if (row.kind === "unknown") kept ??= "unknown layout";
+    else if (cause) kept ??= cause;
+    else if (referencedBy.length) kept ??= `referenced by ${referencedBy.join(", ")}`;
+    return { path: row.path, name: row.name, kind: row.kind, version: row.version, digest: row.digest, bytes, modified: row.info.mtimeMs, referencedBy, ...(kept ? { kept } : {}) };
+  });
+  return { home, entries, complete: !cause, ...(cause ? { cause } : {}), ...(next ? { next } : {}) };
+}
+
+/** Entries the rule allows removing, after the kind and age filters. `unknown` never qualifies. */
+export function pruneCandidates(inventory: ReleaseInventory, options: Pick<PruneOptions, "kinds" | "olderThanDays">, now: number): ReleaseEntry[] {
+  return inventory.entries.filter(entry => entry.kind !== "unknown" && !entry.kept && (!options.kinds?.length || options.kinds.includes(entry.kind))
+    && (options.olderThanDays === undefined || entry.modified <= now - options.olderThanDays * 86_400_000));
+}
+
+/**
+ * Preview by default. With `apply`, each entry is rechecked immediately before it moves: fresh references and process table, then, under the
+ * registry writer lock the background worker uses, the observed references are re-proved unchanged and the entry's identity is confirmed.
+ * Only the atomic rename is locked; recursive removal runs on the reserved quarantine name outside it. Never touches a path that is not a
+ * direct, non-symlink child under the home's releases directory.
+ */
+export function pruneReleases(homeInput: string, options: PruneOptions, deps: InventoryDeps = {}): PruneResult {
+  const now = (deps.now ?? Date.now)();
+  const inventory = listReleases(homeInput, deps);
+  const candidates = pruneCandidates(inventory, options, now);
+  const result: PruneResult = { ...inventory, candidates: candidates.map(entry => entry.path), removed: [], skipped: [], applied: options.apply };
+  if (!options.apply || !candidates.length) return result;
+  const releases = join(inventory.home, "releases");
+  let registry: Registry | undefined;
+  try {
+    registry = openRuntimeRegistry(inventory.home).registry;
+    for (const entry of candidates) {
+      const skip = (why: string) => { result.skipped.push({ path: entry.path, why }); };
+      try {
+        const fresh = observeRuntimeReferences(inventory.home, registry);
+        const table = (deps.processTable ?? readProcessTable)();
+        const row: Raw = { path: entry.path, name: entry.name, kind: entry.kind, version: entry.version, digest: entry.digest, info: lstatSync(entry.path) };
+        const now = holders(row, fresh, table, deps.executingRoot ?? resolve(import.meta.dir, "../.."));
+        if (now.length) { skip(`now referenced by ${now.join(", ")}`); continue; }
+        const staged = underRuntimeReferences(registry, fresh, () => {
+          const info = lstatSync(entry.path);
+          if (info.isSymbolicLink() || !info.isDirectory() || info.mtimeMs !== row.info.mtimeMs || info.ino !== row.info.ino) throw new Error("the entry changed before removal");
+          if (realPath(entry.path) !== entry.path || !contains(releases, entry.path) || entry.path === releases) throw new Error("the entry does not resolve under the releases directory");
+          const parent = resolve(entry.path, ".."), container = join(parent, `.runtime-prune-${randomUUID()}`);
+          mkdirSync(container, { mode: 0o700 });
+          renameSync(entry.path, join(container, "entry"));
+          return container;
+        });
+        rmSync(staged, { recursive: true });
+        result.removed.push(entry.path);
+      } catch (error) { skip((error as Error).message); }
+    }
+  } catch (error) { for (const entry of candidates) if (!result.removed.includes(entry.path) && !result.skipped.some(item => item.path === entry.path)) result.skipped.push({ path: entry.path, why: (error as Error).message }); }
+  finally { registry?.close(); }
+  return result;
+}

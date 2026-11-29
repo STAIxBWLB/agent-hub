@@ -16,7 +16,8 @@ export interface RuntimeCapturePrunePlan { remove: string[]; kept: string[]; def
 export interface RuntimeCapturePruneResult { removed: string[]; kept: string[]; quarantined?: string[]; deferred?: string }
 interface Capture { root: string; version: string; digest: string; dev: number; ino: number; modified: number }
 interface ManagerOwner { slot: number; instance_id: string; pid: number; signature: string | null }
-interface Observation { files: Map<string, string | null>; lists: Map<string, string[]>; projects: string; roots: Set<string>; managerRoot?: string; bytes: number }
+interface Observation { files: Map<string, string | null>; lists: Map<string, string[]>; projects: string; roots: Set<string>; referrers?: Map<string, Set<string>>; managerRoot?: string; bytes: number }
+export type RuntimeObservation = Observation;
 interface LockBudget { deadline: number; remaining: number }
 const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
 const CAPTURE = /^source-([a-f0-9]{64})$/;
@@ -92,6 +93,11 @@ function metadata(file: string, observation?: Observation): unknown {
     try { return JSON.parse(bytes.subarray(0, count).toString("utf8")); } catch { return fail("runtime retention metadata is invalid"); }
   } finally { closeSync(fd); }
 }
+function addRoot(observation: Observation, root: string, who: string): void {
+  observation.roots.add(root);
+  const map = observation.referrers ??= new Map();
+  const set = map.get(root) ?? new Set<string>(); set.add(who); map.set(root, set);
+}
 function canonicalReference(root: string, observation: Observation): string {
   const canonical = realPath(root); // process-backed platform resolution remains outside the registry writer lock
   const info = optionalInfo(root, observation);
@@ -155,7 +161,7 @@ function observeReferences(home: string, registry: Registry): Observation {
       const root = canonicalReference(runtime.root, observation), named = CAPTURE.exec(basename(root)), version = basename(dirname(root));
       if (named?.[0] === basename(root) && VERSION.exec(version)?.[0] === version && basename(dirname(dirname(root))) === "releases"
         && (named[1] !== runtime.digest || version !== runtime.version)) fail("project runtime capture path identity is inconsistent");
-      observation.roots.add(root);
+      addRoot(observation, root, `project ${project.root}`);
     }
     // Retain uncertain claims conservatively, rather than running one process probe per registry row under a writer lock.
     if (project.instanceId !== null && (!runtime || runtime.instanceId !== project.instanceId)) fail("a live or uncertain project has no matching retained runtime identity");
@@ -195,7 +201,7 @@ function observeReferences(home: string, registry: Registry): Observation {
       // A retired mutable install may be gone; its lexical path still cannot authorize deletion elsewhere.
       let root: string;
       try { root = realPath(value); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; root = resolve(value); }
-      observation.roots.add(root);
+      addRoot(observation, root, `recovery operation ${record.id}`);
     }
     if (record.targetRoot !== undefined && (typeof record.targetDigest !== "string" || !/^[a-f0-9]{64}$/.test(record.targetDigest))
       || record.targetRoot === undefined && (record.phase === "completed" || record.targetDigest !== undefined)) fail("retained recovery target identity is incomplete");
@@ -550,4 +556,21 @@ if (import.meta.main) {
   const [home, id] = process.argv.slice(2);
   try { if (!home || !isAbsolute(home) || !id || !/^[a-f0-9-]{36}$/.test(id)) fail("runtime maintenance worker identity is invalid"); runScheduledWorker(home, id); }
   catch { process.exitCode = 1; }
+}
+
+/** #1781: what `ahub releases` reads. The same observation, lock and registry the background worker uses; nothing here parses runtime.json again. */
+export interface RuntimeReferences { observation: Observation; referrers: ReadonlyMap<string, ReadonlySet<string>>; managerRoot?: string }
+export function observeRuntimeReferences(home: string, registry: Registry): RuntimeReferences {
+  const observation = observeReferences(home, registry);
+  return { observation, referrers: observation.referrers ?? new Map(), ...(observation.managerRoot ? { managerRoot: observation.managerRoot } : {}) };
+}
+/** Opens the home's registry the way the worker does; throws the worker's own cause when the home or registry is unavailable. */
+export function openRuntimeRegistry(home: string): { home: string; registry: Registry } { return openRegistry(home); }
+/** Runs `action` under the registry writer lock after proving the observed references are unchanged, with the worker's metadata budget. */
+export function underRuntimeReferences<T>(registry: Registry, references: RuntimeReferences, action: () => T): T {
+  return registry.runtimeCaptureLocked(() => {
+    const budget = { deadline: performance.now() + LOCK_METADATA_MS, remaining: 2048 };
+    validateObservation(registry, references.observation, budget);
+    return action();
+  });
 }

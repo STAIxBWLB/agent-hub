@@ -1906,6 +1906,13 @@ const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<vo
     finally { hub.close(); }
   },
 
+  releases: async () => {
+    const { runReleasesCommand } = await import("./commands/releases.ts");
+    const outcome = await runReleasesCommand(args, hubHome());
+    if (outcome.error) fail(outcome.error);
+    if (outcome.code) process.exit(outcome.code);
+  },
+
   broker: async () => {
     const { runBrokerCommand, brokerCommandError } = await import("./broker.ts");
     try { await runBrokerCommand(args, stateDir); }

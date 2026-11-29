@@ -6,6 +6,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - Release authorization can use a committed project documentation checker and bind it to the candidate receipt (Refs #1775).
 
 - Claude profile hooks installed by `ahub setup` skip Bun outside hub sessions and refresh older hook commands in place (Refs #1783).
+- `ahub releases list` shows every entry under the hub home's `releases` directory with its kind, version, digest, size and what refers to it, and `ahub releases prune` previews, then with `--apply` removes, coordinator sources and registry installs that no project `runtime.json`, recovery operation or live process refers to. An unreadable reference keeps the entry, and unknown layouts and symlinks are never removed (Refs #1781).
 
 ## 0.50.0
 
