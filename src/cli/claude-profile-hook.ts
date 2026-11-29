@@ -7,7 +7,7 @@ import { stableBunRuntime, stablePackageRoot } from "./install-paths.ts";
 import type { ClaudeHome } from "./claude-homes.ts";
 
 export interface ClaudeProfileHookOptions { script?: string; runtime?: string; instruction?: boolean }
-export interface ClaudeProfileHookCheck { state: "installed" | "missing" | "refused"; reason: string }
+export interface ClaudeProfileHookCheck { state: "installed" | "missing" | "refused"; reason: string; outdated?: true }
 export interface ClaudeProfileHookInstall extends ClaudeProfileHookCheck { changed: boolean }
 const MAX_SETTINGS_BYTES = 1024 * 1024;
 const validPath = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 4096 && isAbsolute(value) && !/[\x00-\x1f\x7f]/.test(value);
@@ -24,10 +24,21 @@ interface HookPlan {
   source?: { info: Stats; digest: string };
 }
 
+const PROFILE_GUARD = 'if [ -n "${AGENTHUB_STATE_DIR-}" ] && [ -n "${AGENTHUB_PEER_ID-}" ] && [ -z "${AGENTHUB_LAUNCH_ID+x}" ]; then exec ';
+const PROFILE_GUARD_END = "; fi";
+
+function profileInvocation(runtime: string, script: string): string {
+  return `${shellQuote(runtime)} ${shellQuote(script)} --run`;
+}
+
+function profileCommand(runtime: string, script: string): string {
+  return `${PROFILE_GUARD}${profileInvocation(runtime, script)}${PROFILE_GUARD_END}`;
+}
+
 function hookEntry(options: ClaudeProfileHookOptions): Record<string, unknown> {
   const script = options.script ?? join(stablePackageRoot(join(import.meta.dir, "../..")), "src/cli/claude-profile-hook.ts"), runtime = options.runtime ?? stableBunRuntime();
   if (!validPath(script) || !validPath(runtime)) throw new Error("invalid profile hook command");
-  return { matcher: "*", hooks: [{ type: "command", command: `${shellQuote(runtime)} ${shellQuote(script)} --run`, timeout: 5 }] };
+  return { matcher: "*", hooks: [{ type: "command", command: profileCommand(runtime, script), timeout: 5 }] };
 }
 
 function instructionEntry(options: ClaudeProfileHookOptions): Record<string, unknown> {
@@ -53,11 +64,13 @@ function managedProfileHook(candidate: unknown): ManagedProfileHook | undefined 
   if (!object(candidate) || !Array.isArray(candidate.hooks) || candidate.hooks.length !== 1) return;
   const hook = candidate.hooks[0];
   if (!object(hook) || hook.type !== "command" || typeof hook.command !== "string") return;
-  const match = /^'((?:[^']|'\\'')*)' '((?:[^']|'\\'')*)' --run$/.exec(hook.command);
+  const guarded = hook.command.startsWith(PROFILE_GUARD) && hook.command.endsWith(PROFILE_GUARD_END);
+  const invocation = guarded ? hook.command.slice(PROFILE_GUARD.length, -PROFILE_GUARD_END.length) : hook.command;
+  const match = /^'((?:[^']|'\\'')*)' '((?:[^']|'\\'')*)' --run$/.exec(invocation);
   if (!match) return;
   const runtime = match[1]!.replace(/'\\''/g, "'"), script = match[2]!.replace(/'\\''/g, "'");
   if (!validPath(runtime) || !validPath(script) || !script.endsWith("/src/cli/claude-profile-hook.ts")
-    || hook.command !== `${shellQuote(runtime)} ${shellQuote(script)} --run`) return;
+    || hook.command !== (guarded ? profileCommand(runtime, script) : profileInvocation(runtime, script))) return;
   return { entry: candidate, hook, runtime, script };
 }
 
@@ -106,6 +119,7 @@ function planClaudeProfileHook(home: ClaudeHome, options: ClaudeProfileHookOptio
     const managed = existing.map(managedProfileHook), first = managed.find(candidate => candidate !== undefined);
     const count = managed.filter(candidate => candidate !== undefined).length;
     const stale = managed.some(candidate => candidate && (!hookPathPresent(candidate.runtime) || !hookPathPresent(candidate.script)));
+    const legacy = count === 1 && !stale && first?.hook.command === profileInvocation(first.runtime, first.script);
     const configured = count === 1 && first?.hook.command === expectedCommand && !stale;
     const normalized = existing.flatMap((candidate, index) => {
       const owned = managed[index];
@@ -138,8 +152,9 @@ function planClaudeProfileHook(home: ClaudeHome, options: ClaudeProfileHookOptio
     let reason = "The project-neutral profile hook is not configured for this install; run ahub setup.";
     if (count > 1) reason = "Duplicate managed profile hooks need normalization; run ahub setup.";
     if (stale) reason = "A managed profile hook script or runtime is missing; run ahub setup to refresh the selected home's hook.";
+    if (legacy) reason = "The installed project-neutral profile hook is outdated; run ahub setup to add the shell guard.";
     if (configured) reason = "The project-neutral profile hook is configured; this does not prove live permission enforcement.";
-    return { file, home: directory, parent, source, next, check: { state: configured && instructionConfigured ? "installed" : "missing", reason } };
+    return { file, home: directory, parent, source, next, check: { state: (configured || legacy) && instructionConfigured ? "installed" : "missing", reason, ...(legacy ? { outdated: true as const } : {}) } };
   } catch { return refuse("Claude profile settings could not be safely inspected; no settings were changed."); }
 }
 
@@ -150,7 +165,7 @@ export function checkClaudeProfileHook(home: ClaudeHome, options: ClaudeProfileH
 /** Only the selected home is created; unrelated profile directories and settings are never touched. */
 export function installClaudeProfileHook(home: ClaudeHome, options: ClaudeProfileHookOptions = {}): ClaudeProfileHookInstall {
   const plan = planClaudeProfileHook(home, options);
-  if (plan.check.state !== "missing" || plan.next === undefined) return { ...plan.check, changed: false };
+  if (plan.next === undefined) return { ...plan.check, changed: false };
   const temporary = join(home.path, `.agent-hub-profile-hook-${randomUUID()}.tmp`);
   let created: Stats | undefined;
   try {

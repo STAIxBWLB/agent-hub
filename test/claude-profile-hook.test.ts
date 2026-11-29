@@ -22,6 +22,51 @@ function fixture(create = true) {
   return { root, home, file, write, read, options };
 }
 
+const legacyCommand = (runtime: string, script: string) => `${shellQuote(runtime)} ${shellQuote(script)} --run`;
+const guardedCommand = (runtime: string, script: string) =>
+  'if [ -n "${AGENTHUB_STATE_DIR-}" ] && [ -n "${AGENTHUB_PEER_ID-}" ] && [ -z "${AGENTHUB_LAUNCH_ID+x}" ]; then exec ' +
+  legacyCommand(runtime, script) + "; fi";
+
+test("the generated shell guard skips runtime without a target or with any launch marker, and passes stdin through otherwise", () => {
+  const f = fixture();
+  const options = { runtime: join(f.root, "new runtime's bun"), script: join(f.root, "new package's root", "src/cli/claude-profile-hook.ts") };
+  mkdirSync(join(options.script, ".."), { recursive: true });
+  writeFileSync(options.script, "fixture script");
+  writeFileSync(options.runtime, '#!/bin/sh\necho runtime-started >&2\nexit 47\n', { mode: 0o755 });
+  expect(installClaudeProfileHook(f.home, options).changed).toBe(true);
+  const command = f.read().hooks.PreToolUse[0].hooks[0].command;
+  const state = { AGENTHUB_STATE_DIR: join(f.root, "state") }, peer = { AGENTHUB_PEER_ID: "claude" };
+  for (const env of [{}, state, peer, { ...state, ...peer, AGENTHUB_LAUNCH_ID: "" }, { ...state, ...peer, AGENTHUB_LAUNCH_ID: "managed" }]) {
+    const result = Bun.spawnSync(["/bin/sh", "-c", command], { env });
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr.toString()).toBe("");
+  }
+  writeFileSync(options.runtime, `#!/bin/sh\n[ "$1" = ${shellQuote(options.script)} ] && [ "$2" = --run ] || exit 47\nexec /bin/cat\n`);
+  const input = '{"tool_name":"Read"}\n';
+  const result = Bun.spawnSync(["/bin/sh", "-c", command], { env: { ...state, ...peer }, stdin: Buffer.from(input) });
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout.toString()).toBe(input);
+  expect(checkClaudeProfileHook(f.home, options).state).toBe("installed");
+  expect(installClaudeProfileHook(f.home, options).changed).toBe(false);
+});
+
+test("a sole legacy command is installed but outdated and is refreshed in place", () => {
+  const f = fixture();
+  const legacy = { matcher: "Read", custom: "retained", hooks: [{ type: "command", timeout: 17, command: legacyCommand(f.options.runtime, f.options.script) }] };
+  const foreign = { hooks: [{ type: "command", command: guardedCommand(f.options.runtime, f.options.script) + " " }] };
+  f.write({ hooks: { PreToolUse: [foreign, legacy] }, custom: "retained" });
+  const before = readFileSync(f.file, "utf8");
+  expect(checkClaudeProfileHook(f.home, f.options)).toMatchObject({ state: "installed", outdated: true });
+  expect(readFileSync(f.file, "utf8")).toBe(before);
+  expect(installClaudeProfileHook(f.home, f.options).changed).toBe(true);
+  expect(f.read()).toEqual({ hooks: { PreToolUse: [foreign, {
+    ...legacy, hooks: [{ ...legacy.hooks[0], command: guardedCommand(f.options.runtime, f.options.script) }],
+  }] }, custom: "retained" });
+  const guarded = readFileSync(f.file, "utf8");
+  expect(installClaudeProfileHook(f.home, f.options).changed).toBe(false);
+  expect(readFileSync(f.file, "utf8")).toBe(guarded);
+});
+
 test("profile installation preserves unrelated hooks and statusLine, writes0600 and is idempotent", () => {
   const f = fixture(), caller = { matcher: "Read", hooks: [{ type: "command", command: "caller-hook" }] };
   const before = { statusLine: { type: "command", command: "caller-status" }, hooks: { PreToolUse: [caller], Stop: [{ hooks: [{ type: "command", command: "caller-stop" }] }] }, permissions: { defaultMode: "default" } };
@@ -37,7 +82,7 @@ test("profile installation preserves unrelated hooks and statusLine, writes0600 
   expect(written.permissions).toEqual(before.permissions);
   expect(written.hooks.Stop).toEqual(before.hooks.Stop);
   expect(written.hooks.PreToolUse[0]).toEqual(caller);
-  expect(written.hooks.PreToolUse[1]).toEqual({ matcher: "*", hooks: [{ type: "command", command: `${shellQuote(f.options.runtime)} ${shellQuote(f.options.script)} --run`, timeout: 5 }] });
+  expect(written.hooks.PreToolUse[1]).toEqual({ matcher: "*", hooks: [{ type: "command", command: guardedCommand(f.options.runtime, f.options.script), timeout: 5 }] });
   expect(checkClaudeProfileHook(f.home, f.options)).toMatchObject({ state: "installed", reason: expect.stringContaining("does not prove live") });
   expect(installClaudeProfileHook(f.home, f.options)).toMatchObject({ state: "installed", changed: false });
   expect(readdirSync(f.home.path)).toEqual(["settings.json"]);
@@ -67,7 +112,7 @@ test("stale managed commands are replaced at their first slot while preserving m
   expect(checkClaudeProfileHook(f.home, f.options)).toMatchObject({ state: "missing", reason: expect.stringContaining("missing") });
   expect(installClaudeProfileHook(f.home, f.options)).toMatchObject({ state: "installed", changed: true });
   expect(f.read()).toEqual({ ...before, hooks: { ...before.hooks, PreToolUse: [other,
-    { ...old, hooks: [{ ...old.hooks[0], command: command(f.options.runtime, f.options.script) }] }, other] } });
+    { ...old, hooks: [{ ...old.hooks[0], command: guardedCommand(f.options.runtime, f.options.script) }] }, other] } });
   expect(checkClaudeProfileHook(f.home, f.options).state).toBe("installed");
   expect(installClaudeProfileHook(f.home, f.options).changed).toBe(false);
 });
@@ -84,7 +129,7 @@ test("strict command ownership leaves wrappers, extra arguments and multi-hook e
   const after = f.read();
   expect(after.custom).toBe(before.custom);
   expect(after.hooks.PreToolUse.slice(0, -1)).toEqual(foreign);
-  expect(after.hooks.PreToolUse.at(-1).hooks[0].command).toBe(current);
+  expect(after.hooks.PreToolUse.at(-1).hooks[0].command).toBe(guardedCommand(f.options.runtime, f.options.script));
   expect(checkClaudeProfileHook(f.home, f.options).state).toBe("installed");
 });
 
@@ -217,8 +262,9 @@ test("a managed session with both per-launch and installed profile hooks deliver
     const input = Buffer.from(JSON.stringify({ hook_event_name: "PreToolUse", session_id: "fixture-session", tool_name: "Bash", tool_input: { command: "fixture-only" } }));
     const outputs: string[] = [];
     for (const command of commands) {
-      // exec/env preserves each generated command while making the timed child the actual hook process.
-      const child = Bun.spawn(["/bin/sh", "-c", `exec /usr/bin/env ${command.command}`], { cwd: f.root, env, stdin: input, stdout: "pipe", stderr: "pipe", timeout: 5000, killSignal: "SIGKILL" });
+      // Keep the shell guard intact, and exec the per-launch script to bound its lifetime.
+      const shell = command.command.startsWith("if ") ? command.command : `exec /usr/bin/env ${command.command}`;
+      const child = Bun.spawn(["/bin/sh", "-c", shell], { cwd: f.root, env, stdin: input, stdout: "pipe", stderr: "pipe", timeout: 5000, killSignal: "SIGKILL" });
       try {
         const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
         expect(code, stderr).toBe(0);

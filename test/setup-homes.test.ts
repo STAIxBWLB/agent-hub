@@ -8,6 +8,7 @@ import { discoverClaudeHomes } from "../src/cli/claude-homes.ts";
 import { checkClaudeProfileHook } from "../src/cli/claude-profile-hook.ts";
 import type { ClaudeHome, ClaudeHomeProbe } from "../src/cli/claude-homes.ts";
 import { stablePackageRoot } from "../src/cli/install-paths.ts";
+import { shellQuote } from "../src/cli/shell-quote.ts";
 import { VERSION } from "../src/version.ts";
 
 const roots: string[] = [];
@@ -120,6 +121,27 @@ test("a current user-scope row needs no plugin step when a stale project row is 
 
   expect(f.runs).toEqual([]);
   expect(f.printed.join("\n")).toContain(`project plugin row preserved at ${projectPath} (version 0.23.1)`);
+});
+
+test("setup refreshes an outdated hook even when the plugin is current", async () => {
+  const f = fixture(), home = f.homes[0]!;
+  f.ports.homes = [home];
+  const state = f.states.get(home.path)!;
+  state.marketplace = true;
+  state.plugins = [{ id: PLUGIN, scope: "user", version: VERSION }];
+  const runtime = process.execPath, script = join(import.meta.dir, "../src/cli/claude-profile-hook.ts");
+  f.ports.hook = { runtime, script };
+  const settings = join(home.path, "settings.json");
+  const legacy = `${shellQuote(runtime)} ${shellQuote(script)} --run`;
+  writeFileSync(settings, JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: "command", command: legacy }] }] } }), { mode: 0o600 });
+  expect(checkClaudeProfileHook(home, f.ports.hook).outdated).toBe(true);
+  await setupClaudeHomes(f.ports);
+  expect(f.asks()).toBe(1);
+  expect(f.runs).toEqual([]);
+  expect(checkClaudeProfileHook(home, f.ports.hook).outdated).toBeUndefined();
+  expect(readFileSync(settings, "utf8")).toContain("then exec");
+  await setupClaudeHomes(f.ports);
+  expect(f.asks()).toBe(1);
 });
 
 test("replacing a stale user-scope plugin uses explicit user scope for both plugin commands", async () => {
