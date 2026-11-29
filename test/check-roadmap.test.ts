@@ -33,3 +33,66 @@ test("roadmap validator accepts valid tracked spec paths and refuses missing ids
     expect((await run()).err).toContain("bounded plain file");
   } finally { rmSync(root, { recursive: true, force: true }); }
 }, 20_000);
+
+test("live roadmap validation blocks changed exports and warns on unrelated drift", async () => {
+  const root = mkdtempSync(join(tmpdir(), "roadmap-live-ci-"));
+  try {
+    expect(hubGitSync(["-C", root, "init", "-q"], { encoding: "utf8" }).status).toBe(0);
+    mkdirSync(join(root, "docs/design"), { recursive: true });
+    const ref = "example/project#123";
+    const save = (state: string, valid = true) => {
+      const progress = { tasks: { approved: 0, total: 0 }, issues: { closed: 0, total: 1, unknown: Number(state === "unknown") },
+        specs: { fresh: 0, stale: 0, unverified: 0, unknown: 0, total: 0 }, releases: { shipped: 0, total: 0, unknown: 0 } };
+      writeFileSync(join(root, "docs/roadmap.json"), JSON.stringify({ version: valid ? 1 : 2, milestones: [{
+        id: 1, title: "A", outcome: "A", state: "active", horizon: "now", order: 0, target: null, parent: null,
+        issues: [{ ref, state }], specs: [], progress, withheld: 0,
+      }] }));
+    };
+    writeFileSync(join(root, "gh"), '#!/bin/sh\n[ "$1" = api ] && [ "$2" = repos/example/project/issues/123 ] || exit 2\n[ "$FAKE_ISSUE_STATE" != unavailable ] || exit 1\nprintf "%s\\n" "$FAKE_ISSUE_STATE"\n', { mode: 0o700 });
+    const run = (warn: boolean, state = "closed", preload?: string) => Bun.spawnSync(["node", ...(preload ? ["--require", preload] : []), script, ...(warn ? ["--warn-drift"] : []), root], {
+      env: { ...process.env, PATH: `${root}:${process.env.PATH}`, GH_TOKEN: "fixture", FAKE_ISSUE_STATE: state },
+    });
+    save("open");
+    const drift = run(true);
+    expect(drift.exitCode).toBe(0);
+    expect(drift.stderr.toString().trim()).toBe(`::warning::roadmap issue state differs: ${ref}`);
+    const blocking = run(false);
+    expect(blocking.exitCode).toBe(1);
+    expect(blocking.stderr.toString()).toContain(`roadmap issue state differs: ${ref}`);
+    const unavailable = run(true, "unavailable");
+    expect(unavailable.exitCode).toBe(0);
+    expect(unavailable.stderr.toString().trim()).toBe(`::warning::roadmap issue state unavailable: ${ref}`);
+
+    save("unknown");
+    const staleUnknown = run(false);
+    expect(staleUnknown.exitCode).toBe(1);
+    expect(staleUnknown.stderr.toString()).toContain(`roadmap issue state differs: ${ref}`);
+    expect(run(false, "unavailable").exitCode).toBe(0);
+
+    // Complete structural reads, then expire the deadline at the next subprocess call.
+    const clock = join(root, "clock.cjs");
+    writeFileSync(clock, `const child = require("node:child_process");
+const spawnSync = child.spawnSync;
+const now = Date.now;
+child.spawnSync = (command, args, options) => {
+  const result = spawnSync(command, args, options);
+  if (command === "git" && args.includes("ls-files")) Date.now = () => now() + 30_000;
+  return result;
+};
+require("node:module").syncBuiltinESMExports();
+`);
+    const expired = run(false, "closed", clock);
+    expect(expired.exitCode).toBe(1);
+    expect(expired.stderr.toString()).toContain("roadmap validation deadline expired");
+    const warnedExpiry = run(true, "closed", clock);
+    expect(warnedExpiry.exitCode).toBe(0);
+    expect(warnedExpiry.stderr.toString()).toContain(`::warning::roadmap issue state unavailable: ${ref}`);
+
+    save("open", false);
+    for (const warn of [false, true]) {
+      const structural = run(warn);
+      expect(structural.exitCode).toBe(1);
+      expect(structural.stderr.toString()).not.toContain("::warning");
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
