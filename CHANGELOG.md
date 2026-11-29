@@ -3,6 +3,8 @@
 Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the previous repository, archived on 2026-09-30 when this repository's history was rewritten; the one exception is the open smoke-check issue, formerly #12, which moved here as #1. Numbers in newer entries refer to this repository. In newer entries and the docs, `#N` is only an issue or pull request of this repository; a hub board task is written `task N`, without `#` (#879).
 
 ## Unreleased
+
+- Verify Kimi Code 2.8.1 for fresh reviewers on macOS arm64. Interactive TUI completion stays verified at 2.5.2 (Refs #888).
 - Release authorization can use a committed project documentation checker and bind it to the candidate receipt (Refs #1775).
 
 ## 0.50.0
