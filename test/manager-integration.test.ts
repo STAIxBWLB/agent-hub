@@ -1,9 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
+import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
+import { realPath } from "../src/hub/project.ts";
 import { openManager, stopManager } from "../src/hub/manager.ts";
 
 const roots: string[] = [];
@@ -178,3 +180,58 @@ test("a stand-in whose wait runs out exits instead of starting the real manager 
   expect(code).toBe(3);
   expect(existsSync(join(home, "manager", "status.json"))).toBe(false);
 });
+
+test("#1736 UI prints one readiness line for project, settings and manager, with no browser launch", async () => {
+  const root = realPath(mkdtempSync(join(tmpdir(), "ahub-ui-readiness-")));
+  const home = join(root, "home"), project = join(root, "project"), bin = join(root, "bin"), opened = join(root, "opened");
+  for (const directory of [home, join(project, ".agenthub"), bin]) mkdirSync(directory, { recursive: true });
+  writeFileSync(join(project, ".agenthub/config.json"), "{}");
+  const opener = process.platform === "darwin" ? "open" : "xdg-open";
+  writeFileSync(join(bin, opener), '#!/bin/sh\n: > "$UI_OPEN_MARK"\n', { mode: 0o700 });
+  const run = async (...args: string[]) => {
+    const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "ui", ...args], {
+      cwd: project, env: { ...env(home), PATH: `${bin}:${process.env.PATH ?? ""}`, UI_OPEN_MARK: opened }, stdout: "pipe", stderr: "pipe",
+    });
+    const timer = setTimeout(() => child.kill("SIGTERM"), 20_000);
+    try {
+      const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+      return { code, stdout, stderr };
+    } finally { clearTimeout(timer); }
+  };
+  const daemon = await startDaemon({ cwd: project, stateDir: join(project, ".agenthub/state"), controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+    config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false, native: false },
+      inference: { ...DEFAULT_CONFIG.inference, enabled: false }, snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: false } } });
+  try {
+    const refused = await run("--json");
+    expect(refused.code).toBe(2);
+    expect(refused.stdout).toBe("");
+    expect(refused.stderr).toContain("ahub: blocker: usage: ahub ui [--settings] [--no-open [--json]] | --all [--no-open [--json]] | --all --stop [--json]");
+    expect(existsSync(opened)).toBe(false);
+    for (const [args, mode, settings] of [
+      [[], "hub", false],
+      [["--settings"], "hub", true],
+      [["--all"], "manager", false],
+    ] as const) {
+      const result = await run(...args, "--no-open", "--json");
+      expect(result.code, result.stderr).toBe(0);
+      expect(result.stdout).toMatch(/^[^\n]+\n$/);
+      const value = JSON.parse(result.stdout), url = new URL(value.url);
+      expect(url.hostname).toBe("127.0.0.1");
+      expect(value).toEqual({ ok: true, url: value.url, origin: url.origin, mode, settings });
+      if (settings) expect(result.stderr).toContain("Settings session: for 15 minutes");
+      else expect(result.stderr).toBe("");
+    }
+    expect(existsSync(opened)).toBe(false);
+    expect(await run("--all", "--stop", "--json")).toEqual({ code: 0, stdout: '{"ok":true,"stopped":true}\n', stderr: "" });
+    const plain = await run("--no-open");
+    expect(plain.code, plain.stderr).toBe(0);
+    expect(plain.stdout).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/#[a-f0-9]{64}\n$/);
+    expect(await run()).toEqual({ code: 0,
+      stdout: "Dashboard opened. The session expires in one hour; run ahub ui to reopen it.\n", stderr: "" });
+    expect(existsSync(opened)).toBe(true);
+  } finally {
+    await run("--all", "--stop").catch(() => undefined);
+    await daemon.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 60_000);

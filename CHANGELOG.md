@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Dashboard launchers can request one-line JSON readiness or a manager stop receipt from `ahub ui` (Refs #1736).
+
 ## 0.49.1
 
 - Pin `@staix/cli-output` 0.1.4 exactly and raise the declared `@staix/agent-mem` range to `>=0.42.0 <1.0.0` (Refs #1768). agent-mem 0.42.0 pins cli-output 0.1.4, and recovery requires the hub and agent-mem to resolve the same cli-output package, so a fresh install of 0.49.0 or older resolves agent-mem 0.42.0 beside a hub on 0.1.3 and its upgrade, restart and recovery checks refuse it; this release moves both together. The hub's code-point wrapping and table layout now come from the package, with output unchanged. A hub that loads agent-mem 0.41.0 or older refuses memory at load. `HOST_API_VERSION` stays 1, and no store or sync format floor is raised.

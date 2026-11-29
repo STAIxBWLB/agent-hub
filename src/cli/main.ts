@@ -273,7 +273,7 @@ const projectConfig = () => {
   return config;
 };
 const stateDir = selected.stateDir;
-var operationalAuditReady=false, operationalRefusalRecorded=false;
+var operationalAuditReady=false, operationalRefusalRecorded=false, jsonBlockers=false;
 const caller = declaredInstances ? detectCliIdentity(process.env, declaredInstances) : unboundCaller;
 const commandLabel = cmd === "guidance" && args[0] === "probe" && ["register", "start", "show", "receipts", "cancel"].includes(args[1] ?? "")
   ? `guidance probe ${args[1]}` : cliCommandLabel(cmd, args, projectCatalog);
@@ -600,7 +600,8 @@ function warn(message: string, next?: string): void { warnLine(message, next); }
  */
 function fail(message: string, refusalAudited=false, authorityRefused?:boolean, next?: string): never {
   if(operationalAuditReady && authorityRefused!==false){if(refusalAudited)operationalRefusalRecorded=true;if(!operationalRefusalRecorded)audit("refused");}
-  console.error(errorLines(message, next, !!process.stderr.isTTY, asciiMarkers(process.env, process.argv.includes("--ascii"))).join("\n"));
+  if (jsonBlockers) console.error(errorLines(`blocker: ${terminalText(message)}`, undefined, false, false).join("\n"));
+  else console.error(errorLines(message, next, !!process.stderr.isTTY, asciiMarkers(process.env, process.argv.includes("--ascii"))).join("\n"));
   process.exit(failureExitCode(message));
 }
 function operationalIncomplete(result: {complete?:boolean;incompleteReason?:unknown;truncated?:boolean}, history: "log"|"event"): void {
@@ -1181,17 +1182,25 @@ const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<vo
   },
 
   ui: async () => {
-    if (args.some((arg) => !["--no-open", "--all", "--stop", "--settings"].includes(arg))) fail("usage: ahub ui [--settings] [--no-open] | --all [--no-open] | --all --stop");
+    const display = { json: args.includes("--json") };
+    jsonBlockers = display.json;
+    const all = args.includes("--all");
+    const stop = args.includes("--stop"), noOpen = args.includes("--no-open");
+    const invalid = args.some(arg => !["--no-open", "--all", "--stop", "--settings", "--json"].includes(arg));
+    if (display.json && (invalid || (stop ? !all || noOpen : !noOpen)))
+      fail("usage: ahub ui [--settings] [--no-open [--json]] | --all [--no-open [--json]] | --all --stop [--json]");
+    if (invalid) fail("usage: ahub ui [--settings] [--no-open] | --all [--no-open] | --all --stop");
     // #269: a settings session belongs to one project's hub; the unified dashboard stays an ordinary session.
     const settings = args.includes("--settings");
-    if (settings && args.includes("--all")) fail("ahub ui --settings opens one project's dashboard; run it without --all");
-    if (args.includes("--stop")) {
-      if (!args.includes("--all") || args.includes("--no-open")) fail("usage: ahub ui --all --stop");
+    if (settings && all) fail("ahub ui --settings opens one project's dashboard; run it without --all");
+    if (stop) {
+      if (!all || noOpen) fail("usage: ahub ui --all --stop");
       await stopManager();
+      if (display.json) return console.log(JSON.stringify({ ok: true, stopped: true }));
       return console.log("dashboard manager stopped; project hubs were kept running");
     }
     let url: string;
-    if (args.includes("--all")) url = await openManager({ liveTest: !!delegatedPeer });
+    if (all) url = await openManager({ liveTest: !!delegatedPeer });
     else {
       const hub = await connect();
       try {
@@ -1204,6 +1213,9 @@ const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<vo
       } finally { hub.close(); }
     }
     if (settings) warn("Settings session: for 15 minutes this dashboard session may change permission modes, routing and start settings");
+    if (display.json) return console.log(JSON.stringify({
+      ok: true, url, origin: new URL(url).origin, mode: all ? "manager" : "hub", settings,
+    }));
     if (args.includes("--no-open")) return console.log(url);
     const opener = process.platform === "darwin" ? "open" : "xdg-open";
     const opened = spawnSync(opener, [url], { stdio: "ignore", timeout: 10_000 });
