@@ -8,10 +8,10 @@ Generated from the public roadmap view.
 
 Startup reconcile bounded, task detail never cut silently, compat CI opens its own verification PRs, every command meets CLI output standard v1, the top CI flake is gone, and a moved repository keeps its registration
 
-State: active. Tasks: 36/39 approved. Issues: 5/7 closed; 0 unknown. Private tasks withheld: 0.
+State: active. Tasks: 36/40 approved. Issues: 6/7 closed; 0 unknown. Private tasks withheld: 0.
 - staixbwlb/agent-hub#1248: closed
 - staixbwlb/agent-hub#1424: closed
-- staixbwlb/agent-hub#1445: open
+- staixbwlb/agent-hub#1445: closed
 - staixbwlb/agent-hub#1578: closed
 - staixbwlb/agent-hub#1648: closed
 - staixbwlb/agent-hub#1654: closed

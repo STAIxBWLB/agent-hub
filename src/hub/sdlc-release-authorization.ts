@@ -2,7 +2,7 @@ import { releaseTrackedClean } from "./release-worktree.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { USER, type PeerId } from "./envelope.ts";
 import { hubGitEnv, hubGitSync } from "./git.ts";
-import { readDocEvidenceDetailed, type DocEvidence, type ReleaseGit, type ReleaseReadiness, type ReleaseReportPolicy } from "./sdlc-release.ts";
+import { documentationRefusal, readDocEvidenceDetailed, verifiedProjectChecker, type DocEvidence, type ReleaseGit, type ReleaseReadiness, type ReleaseReportPolicy } from "./sdlc-release.ts";
 import { DEFAULT_RELEASE_POLICY, hasCommittedReleaseNotes, type ReleasePolicy } from "./sdlc-release-policy.ts";
 import type { SdlcGh } from "./sdlc.ts";
 import type { ReleaseGuardRequest, ReleasePushUpdate } from "../cli/sdlc-release-guard.ts";
@@ -13,7 +13,7 @@ export const releaseAuthorizationError = (error: unknown): string => error insta
 const SHA = /^[0-9a-f]{40}$/;
 const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 export const validReleaseVersion = (value: unknown): value is string => typeof value === "string" && value.length <= 128 && VERSION.test(value);
-export interface ReleaseDocsVerdict { fresh: true; errors: 0; documents: number; digest: string }
+export interface ReleaseDocsVerdict { fresh: true; errors: 0; documents: number; digest: string; checker?: string }
 export type ReleaseDocsReceipt = ReleaseDocsVerdict | ({ source: "none" } & { fresh?: never; errors?: never; documents?: never; digest?: never });
 export interface ReleaseAuthorization { schemaVersion: 1; id: string; by: PeerId; commit: string; version: string; at: number; docs: ReleaseDocsReceipt }
 export interface ReleaseAuthorizationPorts {
@@ -34,12 +34,12 @@ export type ReleaseGuardVerdict = { ok: true; receipts: ReleaseAuthorization[] }
 interface Origin { hash: string; urls: string[]; repo?: string }
 interface Entry { receipt: ReleaseAuthorization; origin: Origin; policy: ReleasePolicy; order: number }
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-function docsVerdict(value: DocEvidence | undefined, commit: string, version: string): ReleaseDocsVerdict | undefined {
+function docsVerdict(value: DocEvidence | undefined, commit: string, version: string, checker?: string): ReleaseDocsVerdict | undefined {
   if (!value || value.schemaVersion !== 1 || value.head !== commit || value.version !== version || value.fresh !== true || value.errors !== 0
     || !Array.isArray(value.documents) || value.documents.length > 128 || value.documents.some(row => row.state !== "fresh" || row.dirty === true)) return;
   // Paths may be withheld in a public release report; the commit binds their identities, not this projection.
   const rows = value.documents.map(({ state, verifiedAgainst, commits, dirty }) => ({ state, verifiedAgainst, commits, dirty })).map(row => JSON.stringify(row)).sort();
-  return { fresh: true, errors: 0, documents: rows.length, digest: digest({ commit, version, rows }) };
+  return { fresh: true, errors: 0, documents: rows.length, digest: digest({ commit, version, rows, ...(checker ? { checker } : {}) }), ...(checker ? { checker } : {}) };
 }
 function githubRepo(url: string): string | undefined {
   const match = url.match(/^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/);
@@ -54,12 +54,6 @@ export class ReleaseAuthorizations {
   constructor(private readonly root: string, private readonly ports: ReleaseAuthorizationPorts) {}
   private current(): void { if (this.ports.current?.() === false) throw new ReleaseAuthorizationError("release authorization unavailable during lifecycle transition"); }
   /** #1120: a checker that is missing or failed is its own refusal; only evidence that is read and not fresh is "stale documentation". An injected reader keeps its undefined meaning (no evidence). */
-  private async docs(commit: string, version: string): Promise<ReleaseDocsVerdict | undefined> {
-    if (this.ports.docs) return docsVerdict(await this.ports.docs(this.root), commit, version);
-    const read = await readDocEvidenceDetailed(this.root, undefined, this.ports.checker);
-    if ("unavailable" in read) throw new ReleaseAuthorizationError(`release authorization needs the documentation checker: ${read.unavailable}`);
-    return docsVerdict(read.evidence, commit, version);
-  }
   private actor(by: PeerId): void {
     if (by !== USER && (typeof by !== "string" || !by.trim() || this.ports.conductor?.() !== by)) throw new ReleaseAuthorizationError("only the person or the configured conductor may authorize a release");
   }
@@ -131,8 +125,25 @@ export class ReleaseAuthorizations {
     if (!hasCommittedReleaseNotes(git, commit, path)) throw new ReleaseAuthorizationError(`committed release notes missing: ${path}; add ${path} at the candidate commit`);
     return requested;
   }
-  private docsPolicy(commit: string, policy: ReleasePolicy, version: string): Promise<ReleaseDocsReceipt | undefined> {
-    return policy.docs.source === "none" ? Promise.resolve({ source: "none" }) : this.docs(commit, version);
+  private async docsPolicy(commit: string, policy: ReleasePolicy, version: string): Promise<ReleaseDocsReceipt> {
+    if (policy.docs.source === "none") return { source: "none" };
+    const command = policy.docs.source === "command" ? policy.docs : undefined;
+    let evidence: DocEvidence | undefined;
+    if (this.ports.docs && !command) evidence = await this.ports.docs(this.root);
+    else {
+      const read = await readDocEvidenceDetailed(this.root, undefined, command ?? this.ports.checker);
+      if ("unavailable" in read) throw new ReleaseAuthorizationError(`release authorization needs the documentation checker: ${read.unavailable}`);
+      evidence = read.evidence;
+    }
+    const verdict = docsVerdict(evidence, commit, version, command && `command:${command.path}@${command.blob}`);
+    if (!verdict) {
+      let cause = "";
+      if (evidence && (evidence.head !== commit || evidence.version !== version)) cause = " checker reported a different head or version.";
+      else if (evidence?.documents.some(row => row.state === "nonancestor")) cause = " a documentation stamp is nonancestor.";
+      else if (evidence?.documents.some(row => row.state === "stale" || row.dirty === true)) cause = " documentation is stale or dirty.";
+      throw new ReleaseAuthorizationError(`release authorization requires fresh committed documentation evidence:${cause} ${await documentationRefusal(this.root, evidence, command)}`);
+    }
+    return verdict;
   }
   async authorize(by: string, version: unknown, expectedCommit: unknown): Promise<ReleaseAuthorization> {
     this.actor(by);
@@ -145,7 +156,6 @@ export class ReleaseAuthorizations {
       ? `committed package.json version is ${sourceVersion}, not ${version}; set release.version in .agenthub/config.json to release-notes or none, or update package.json and commit it`
       : "candidate version differs from the person's request for the configured source");
     const docs = await this.docsPolicy(commit, policy, version);
-    if (!docs) throw new ReleaseAuthorizationError("release authorization requires fresh committed documentation evidence: run `node scripts/check-docs.mjs --committed` in the candidate checkout, restamp the stale documents in a committed change, then authorize again");
     this.current(); this.actor(by);
     const currentPolicy = this.policy(git, commit);
     if (this.commit(git, "HEAD") !== commit || JSON.stringify(currentPolicy) !== JSON.stringify(policy) || this.version(git, commit, currentPolicy, version) !== version || this.origin(git).hash !== origin.hash) throw new ReleaseAuthorizationError("release candidate or committed release policy changed during authorization");
@@ -166,13 +176,14 @@ export class ReleaseAuthorizations {
     let policy: ReleasePolicy;
     try { policy = this.policy(git, head); } catch { return unavailable(); }
     if (policy.version.source === "package.json" && policy.docs.source === "checker") return;
+    const checker = policy.docs.source === "command" ? { checker: policy.docs } : {};
     let packageVersion: string | undefined;
     if (policy.version.source === "package.json") {
       try { packageVersion = this.packageVersion(git, head, policy); } catch { return unavailable(policy.version.source, policy.docs.source); }
     }
     let origin: Origin;
     try {
-      if (this.commit(git, "HEAD") !== head) return { versionSource: policy.version.source, docsSource: policy.docs.source, authorization: "stale", ...(packageVersion ? { version: packageVersion } : {}) };
+      if (this.commit(git, "HEAD") !== head) return { ...checker, versionSource: policy.version.source, docsSource: policy.docs.source, authorization: "stale", ...(packageVersion ? { version: packageVersion } : {}) };
       origin = this.origin(git);
     } catch { return unavailable(policy.version.source, policy.docs.source); }
     const candidates = [...this.entries.values()].filter(entry => entry.receipt.commit === head
@@ -180,20 +191,27 @@ export class ReleaseAuthorizations {
       && JSON.stringify(entry.policy) === JSON.stringify(policy)
       && (packageVersion === undefined || entry.receipt.version === packageVersion));
     const entry = candidates.reduce<Entry | undefined>((latest, current) => !latest || current.order > latest.order ? current : latest, undefined);
-    if (!entry) return { versionSource: policy.version.source, docsSource: policy.docs.source, authorization: "missing", ...(packageVersion ? { version: packageVersion } : {}) };
+    if (!entry) {
+      const prior = this.latest;
+      const stale = prior && (policy.docs.source === "command" || prior.policy.docs.source === "command")
+        && prior.origin.hash === origin.hash && prior.origin.repo?.toLowerCase() === repo.toLowerCase()
+        && JSON.stringify(prior.policy.docs) !== JSON.stringify(policy.docs);
+      return { ...checker, versionSource: policy.version.source, docsSource: policy.docs.source,
+        authorization: stale ? "stale" : "missing", ...(packageVersion ? { version: packageVersion } : {}) };
+    }
     const version = policy.version.source === "package.json" ? packageVersion : entry.receipt.version;
-    if (!version || !validReleaseVersion(version) || entry.receipt.version !== version) return { versionSource: policy.version.source, docsSource: policy.docs.source, authorization: "stale" };
+    if (!version || !validReleaseVersion(version) || entry.receipt.version !== version) return { ...checker, versionSource: policy.version.source, docsSource: policy.docs.source, authorization: "stale" };
     if (policy.version.source === "release-notes") {
       const notes = policy.version.notesPath.replace("{version}", version);
-      if (!hasCommittedReleaseNotes(git, head, notes)) return { versionSource: policy.version.source, docsSource: policy.docs.source, authorization: "stale" };
+      if (!hasCommittedReleaseNotes(git, head, notes)) return { ...checker, versionSource: policy.version.source, docsSource: policy.docs.source, authorization: "stale" };
     }
     if (policy.docs.source === "none" ? !("source" in entry.receipt.docs) : !("digest" in entry.receipt.docs)) {
-      return { versionSource: policy.version.source, docsSource: policy.docs.source, authorization: "stale" };
+      return { ...checker, versionSource: policy.version.source, docsSource: policy.docs.source, authorization: "stale" };
     }
     try {
-      if (this.commit(git, "HEAD") !== head || this.origin(git).hash !== origin.hash) return { versionSource: policy.version.source, docsSource: policy.docs.source, authorization: "stale" };
+      if (this.commit(git, "HEAD") !== head || this.origin(git).hash !== origin.hash) return { ...checker, versionSource: policy.version.source, docsSource: policy.docs.source, authorization: "stale" };
     } catch { return unavailable(policy.version.source, policy.docs.source); }
-    return { versionSource: policy.version.source, docsSource: policy.docs.source, authorization: "matched", version };
+    return { ...checker, versionSource: policy.version.source, docsSource: policy.docs.source, authorization: "matched", version };
   }
   private matched(git: ReleaseGit, version: string, commit: string, remote?: string, url?: string): ReleaseAuthorization {
     this.current();
@@ -201,6 +219,8 @@ export class ReleaseAuthorizations {
     if (!entry) throw new ReleaseAuthorizationError("no matching person release authorization; ask the person to authorize this commit and version");
     const policy = this.policy(git, commit);
     if (JSON.stringify(policy) !== JSON.stringify(entry.policy)) throw new ReleaseAuthorizationError("committed release policy differs from the authorized candidate");
+    if (policy.docs.source === "command" && !verifiedProjectChecker(this.root, policy.docs))
+      throw new ReleaseAuthorizationError(`project documentation checker ${policy.docs.path} differs from the candidate commit; restore it before running ahub sdlc authorize-release`);
     const candidateVersion = this.version(git, commit, policy, version);
     if (candidateVersion !== version) {
       if (!this.ports.policy) throw new ReleaseAuthorizationError("no matching person release authorization; ask the person to authorize this commit and version");
@@ -278,7 +298,8 @@ export class ReleaseAuthorizations {
       try {
         if (matched) {
           const git = this.git(), candidatePolicy = this.policy(git, entry!.receipt.commit);
-          const verdict = report.documents ? docsVerdict(report.documents, report.head, report.version) : undefined;
+          const verdict = report.documents ? docsVerdict(report.documents, report.head, report.version, candidatePolicy.docs.source === "command"
+            ? `command:${candidatePolicy.docs.path}@${candidatePolicy.docs.blob}` : undefined) : undefined;
           matched = JSON.stringify(candidatePolicy) === JSON.stringify(entry!.policy)
             && ("source" in entry!.receipt.docs ? candidatePolicy.docs.source === "none" : !!verdict && verdict.digest === entry!.receipt.docs.digest)
             && this.origin(git).hash === entry!.origin.hash;
