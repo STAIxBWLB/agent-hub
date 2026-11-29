@@ -2,6 +2,7 @@ import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, mkdi
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join } from "node:path";
 import { factsHook } from "./facts-hook.ts";
+import { replaceJsonValue } from "./json-text-spans.ts";
 import { shellQuote } from "./shell-quote.ts";
 import { stableBunRuntime, stablePackageRoot } from "./install-paths.ts";
 import type { ClaudeHome } from "./claude-homes.ts";
@@ -78,7 +79,7 @@ function hookPathPresent(file: string): boolean {
   try { return statSync(file).isFile(); } catch { return false; }
 }
 
-function settingsSource(file: string): { value: Record<string, unknown>; source?: HookPlan["source"] } {
+function settingsSource(file: string): { value: Record<string, unknown>; text?: string; source?: HookPlan["source"] } {
   let fd: number | undefined;
   try {
     fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -86,9 +87,9 @@ function settingsSource(file: string): { value: Record<string, unknown>; source?
     if (!info.isFile() || info.nlink !== 1 || !owned(info) || info.size > MAX_SETTINGS_BYTES) throw new Error("unsafe settings");
     const bytes = Buffer.alloc(MAX_SETTINGS_BYTES + 1), count = readSync(fd, bytes, 0, bytes.length, 0);
     if (count > MAX_SETTINGS_BYTES) throw new Error("oversized settings");
-    const content = bytes.subarray(0, count), value: unknown = JSON.parse(content.toString("utf8"));
+    const content = bytes.subarray(0, count), text = content.toString("utf8"), value: unknown = JSON.parse(text);
     if (!object(value)) throw new Error("invalid settings");
-    return { value, source: { info, digest: createHash("sha256").update(content).digest("hex") } };
+    return { value, text, source: { info, digest: createHash("sha256").update(content).digest("hex") } };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return { value: {} };
     throw error;
@@ -109,7 +110,7 @@ function planClaudeProfileHook(home: ClaudeHome, options: ClaudeProfileHookOptio
       parent = lstatSync(dirname(home.path), { throwIfNoEntry: false });
       if (!parent?.isDirectory() || parent.isSymbolicLink() || !owned(parent)) return refuse("The selected Claude home's parent is unsafe or unavailable.");
     }
-    const { value, source } = settingsSource(file);
+    const { value, text, source } = settingsSource(file);
     if (value.disableAllHooks === true) return refuse("Claude has disableAllHooks enabled; the profile hook cannot be installed.");
     if (value.disableAllHooks !== undefined && typeof value.disableAllHooks !== "boolean") return refuse("Claude's hook enablement setting is malformed.");
     if (value.hooks !== undefined && !object(value.hooks)) return refuse("Claude's hook configuration is malformed.");
@@ -119,7 +120,7 @@ function planClaudeProfileHook(home: ClaudeHome, options: ClaudeProfileHookOptio
     const managed = existing.map(managedProfileHook), first = managed.find(candidate => candidate !== undefined);
     const count = managed.filter(candidate => candidate !== undefined).length;
     const stale = managed.some(candidate => candidate && (!hookPathPresent(candidate.runtime) || !hookPathPresent(candidate.script)));
-    const legacy = count === 1 && !stale && first?.hook.command === profileInvocation(first.runtime, first.script);
+    const legacy = count === 1 && first !== undefined && first.hook.command === profileInvocation(first.runtime, first.script);
     const configured = count === 1 && first?.hook.command === expectedCommand && !stale;
     const normalized = existing.flatMap((candidate, index) => {
       const owned = managed[index];
@@ -147,14 +148,17 @@ function planClaudeProfileHook(home: ClaudeHome, options: ClaudeProfileHookOptio
         nextHooks[event] = rewritten;
       }
     }
-    const next = configured && instructionConfigured ? undefined : `${JSON.stringify({ ...value, hooks: nextHooks }, null, 2)}\n`;
+    const next = configured && instructionConfigured ? undefined
+      : legacy && instructionConfigured && text !== undefined
+        ? replaceJsonValue(text, ["hooks", "PreToolUse", managed.indexOf(first), "hooks", 0, "command"], expectedCommand)
+        : `${JSON.stringify({ ...value, hooks: nextHooks }, null, 2)}\n`;
     if (next !== undefined && Buffer.byteLength(next, "utf8") > MAX_SETTINGS_BYTES) return refuse("Claude's settings would exceed the bounded profile settings size.");
     let reason = "The project-neutral profile hook is not configured for this install; run ahub setup.";
     if (count > 1) reason = "Duplicate managed profile hooks need normalization; run ahub setup.";
     if (stale) reason = "A managed profile hook script or runtime is missing; run ahub setup to refresh the selected home's hook.";
-    if (legacy) reason = "The installed project-neutral profile hook is outdated; run ahub setup to add the shell guard.";
+    if (legacy && !stale) reason = "The installed project-neutral profile hook is outdated; run ahub setup to add the shell guard.";
     if (configured) reason = "The project-neutral profile hook is configured; this does not prove live permission enforcement.";
-    return { file, home: directory, parent, source, next, check: { state: (configured || legacy) && instructionConfigured ? "installed" : "missing", reason, ...(legacy ? { outdated: true as const } : {}) } };
+    return { file, home: directory, parent, source, next, check: { state: (configured || legacy && !stale) && instructionConfigured ? "installed" : "missing", reason, ...(legacy && !stale ? { outdated: true as const } : {}) } };
   } catch { return refuse("Claude profile settings could not be safely inspected; no settings were changed."); }
 }
 

@@ -4,8 +4,8 @@ Measured on 2026-11-29 on macOS 27.2.1 arm64, Bun 1.4.4 (Refs #1783). The compar
 
 | Command | Median wall | Median peak RSS | Highest peak RSS |
 | --- | ---: | ---: | ---: |
-| Legacy, Bun runs the hook script directly | 40.19 ms | 35,037,184 B | 37,044,224 B |
-| Guarded, shell exits without starting Bun | 9.63 ms | 2,433,024 B | 2,457,600 B |
+| Legacy, Bun runs the hook script directly | 32.13 ms | 35,397,632 B | 39,174,144 B |
+| Guarded, shell exits without starting Bun | 8.32 ms | 2,408,448 B | 2,441,216 B |
 
 Both commands exited zero and emitted no hook output. The shell fixture separately confirms that the runtime is skipped unless both hub markers are present and the launch marker is unset, including the set-but-empty case. With a target it confirms the runtime receives the quoted script path, the `--run` argument and unchanged stdin.
 

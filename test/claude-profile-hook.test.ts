@@ -54,7 +54,7 @@ test("a sole legacy command is installed but outdated and is refreshed in place"
   const f = fixture();
   const legacy = { matcher: "Read", custom: "retained", hooks: [{ type: "command", timeout: 17, command: legacyCommand(f.options.runtime, f.options.script) }] };
   const foreign = { hooks: [{ type: "command", command: guardedCommand(f.options.runtime, f.options.script) + " " }] };
-  f.write({ hooks: { PreToolUse: [foreign, legacy] }, custom: "retained" });
+  writeFileSync(f.file, `{   "hooks" : {"PreToolUse": [  ${JSON.stringify(foreign)} , ${JSON.stringify(legacy)}  ]},  "custom" : "retained" }\n`, { mode: 0o600 });
   const before = readFileSync(f.file, "utf8");
   expect(checkClaudeProfileHook(f.home, f.options)).toMatchObject({ state: "installed", outdated: true });
   expect(readFileSync(f.file, "utf8")).toBe(before);
@@ -63,6 +63,7 @@ test("a sole legacy command is installed but outdated and is refreshed in place"
     ...legacy, hooks: [{ ...legacy.hooks[0], command: guardedCommand(f.options.runtime, f.options.script) }],
   }] }, custom: "retained" });
   const guarded = readFileSync(f.file, "utf8");
+  expect(guarded).toBe(before.replace(JSON.stringify(legacy.hooks[0]!.command), JSON.stringify(guardedCommand(f.options.runtime, f.options.script))));
   expect(installClaudeProfileHook(f.home, f.options).changed).toBe(false);
   expect(readFileSync(f.file, "utf8")).toBe(guarded);
 });
