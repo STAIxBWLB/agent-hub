@@ -7,7 +7,7 @@ import { realPath } from "../src/hub/project.ts";
 import { Registry } from "../src/hub/registry.ts";
 import { writeProjectRuntimeState } from "../src/hub/project-runtime-state.ts";
 import { listReleases, pruneReleases } from "../src/hub/releases-inventory.ts";
-import { classifyPeerCommand } from "../src/cli/identity.ts";
+import { classifyPeerCommand, liveTestRefusal } from "../src/cli/identity.ts";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); });
@@ -130,6 +130,29 @@ await import(${JSON.stringify(CLI)});
     const child = Bun.spawn([process.execPath, wrapper], { cwd: f.root, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
     expect(code).toBe(1); expect(stderr).toContain("cannot run ahub releases prune");
+    for (const path of [f.capture, f.bare, f.install]) expect(existsSync(path)).toBe(true);
+  }
+}, 60_000);
+
+test("liveTestRefusal refuses `releases prune --apply` and leaves preview and list delegable (#1781)", () => {
+  expect(liveTestRefusal("releases", ["prune", "--apply"])).toBe(true);
+  expect(liveTestRefusal("releases", ["prune", "--kind", "capture", "--apply", "--json"])).toBe(true);
+  expect(liveTestRefusal("releases", ["prune"])).toBe(false);
+  expect(liveTestRefusal("releases", ["list", "--json"])).toBe(false);
+});
+
+test("an agent identity is refused `releases prune --apply` with and without --live-test, nothing removed", async () => {
+  const f = fixture(), CLI = join(import.meta.dir, "../src/cli/main.ts");
+  for (const argv of [["releases", "prune", "--apply"], ["--live-test", "releases", "prune", "--apply"]]) {
+    const wrapper = join(f.root, `cli-${randomUUID()}.ts`);
+    writeFileSync(wrapper, `for (const name of ["AGENTHUB_PEER_ID","CLAUDECODE","CLAUDE_CODE_SESSION_ID","CODEX_THREAD_ID","AGENTHUB_CHANNEL"]) delete process.env[name];
+Object.assign(process.env, { AGENTHUB_PEER_ID: "claude", AGENTHUB_HOME: ${JSON.stringify(f.home)} });
+process.argv = [process.execPath, ${JSON.stringify(CLI)}, ...${JSON.stringify(argv)}];
+await import(${JSON.stringify(CLI)});
+`);
+    const child = Bun.spawn([process.execPath, wrapper], { cwd: f.root, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+    expect(code, stderr).toBe(1); expect(stderr).toMatch(/cannot run ahub releases prune|live-test cannot/);
     for (const path of [f.capture, f.bare, f.install]) expect(existsSync(path)).toBe(true);
   }
 }, 60_000);

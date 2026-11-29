@@ -20,6 +20,8 @@ export function liveTestRefusal(command: string, args: readonly string[], contex
   if (command === "sdlc" && args[0] === "configure") return true;
   // #1540: retargeting a stopped project's runtime or every stopped one is the person's choice of which code runs next; an agent shell must not reach it through `--live-test`.
   if (command === "upgrade" && args.includes("--all-stopped")) return true;
+  // #1781: removing shared release entries across every project is the person's act; an agent shell must not reach `releases prune --apply` through `--live-test`. Preview and `releases list` stay delegable.
+  if (command === "releases" && args[0] === "prune" && args.includes("--apply")) return true;
   if (command === "lineage" && args[0] === "link") return true;
   if (command === "guidance" && ["create", "withdraw"].includes(args[0] ?? "")) return true;
   if (command === "sdlc" && args[0] === "survey" && args[1] !== "show") return true;
