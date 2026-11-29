@@ -65,7 +65,18 @@ jobs:
       - name: Verify generated roadmap
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/check-roadmap.mjs
+          ROADMAP_PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$ROADMAP_PR_BASE" ]; then
+            changed=$(git diff --name-only "$ROADMAP_PR_BASE...HEAD" -- docs/roadmap.json docs/roadmap.md)
+            if [ -n "$changed" ]; then
+              echo "Roadmap issue-state mode: blocking (export changed)"
+              node scripts/check-roadmap.mjs
+              exit
+            fi
+          fi
+          echo "Roadmap issue-state mode: warn-drift"
+          node scripts/check-roadmap.mjs --warn-drift
       # #1268: stale documentation stamps show on every PR, even when the gate is reused; the gate's own check-docs fails on manifest errors and release requires fresh stamps.
       - name: Report stale documentation stamps
         continue-on-error: true

@@ -3,13 +3,16 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } fr
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const args = process.argv.slice(2), committed = args.includes("--committed");
-const root = resolve(args.find(arg => arg !== "--committed") ?? fileURLToPath(new URL("..", import.meta.url)));
+const args = process.argv.slice(2), committed = args.includes("--committed"), warnDrift = args.includes("--warn-drift");
+const root = resolve(args.find(arg => arg !== "--committed" && arg !== "--warn-drift") ?? fileURLToPath(new URL("..", import.meta.url)));
 const safeGit = ["--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "diff.external=", "-c", "core.pager=cat", "-c", "credential.helper=", "-c", "core.askpass="];
 const deadline = Date.now() + 25_000;
 const run = (program, argv, options = {}) => {
   const remaining = deadline - Date.now();
-  if (remaining <= 0) throw new Error("roadmap validation deadline expired");
+  if (remaining <= 0) {
+    if (program === "gh") return undefined;
+    throw new Error("roadmap validation deadline expired");
+  }
   return spawnSync(program, argv, { cwd: root, encoding: "utf8", timeout: Math.min(10_000, remaining), maxBuffer: 2 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, ...options });
 };
 const git = (...argv) => run("git", [...safeGit, ...argv]);
@@ -104,10 +107,14 @@ try {
   if (process.env.GH_TOKEN || process.env.GITHUB_TOKEN) {
     if (issueStates.size > 100) fail("roadmap issue inventory exceeds the GitHub read bound");
     for (const [ref, state] of issueStates) {
-      if (state === "unknown") continue;
-      const [repo, number] = ref.split("#"), result = run("gh", ["api", `repos/${repo}/issues/${number}`, "--hostname", "github.com", "--jq", ".state"]);
-      if (result.status !== 0 || !["open", "closed"].includes(result.stdout.trim())) fail(`roadmap issue state unavailable: ${ref}`);
-      if (result.stdout.trim() !== state) fail(`roadmap issue state differs: ${ref}`);
+      const [repo, number] = ref.split("#");
+      const result = run("gh", ["api", `repos/${repo}/issues/${number}`, "--hostname", "github.com", "--jq", ".state"]);
+      const actual = result?.status === 0 ? result.stdout.trim() : undefined;
+      const readable = actual === "open" || actual === "closed";
+      if (readable && actual === state || !readable && state === "unknown" && !warnDrift) continue;
+      const message = readable ? `roadmap issue state differs: ${ref}` : `roadmap issue state unavailable: ${ref}`;
+      if (warnDrift) console.warn(`::warning::${message}`);
+      else fail(message);
     }
   }
   console.log(`roadmap: OK (${document.milestones.length} milestones)`);
