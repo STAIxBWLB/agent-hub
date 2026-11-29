@@ -5,7 +5,9 @@ import { checkShrinkOnly } from "./lib/inventory-check.ts";
 import { parseSource } from "./lib/ts-ast.ts";
 
 const entries = [
-  "src/cli/main.ts", // version, help, instruction-hook and the current native dispatch
+  "src/cli/main.ts", // version and the current dispatch of help, instruction-hook and native launches
+  "src/cli/help.ts",
+  "src/cli/instruction-hook.ts",
   "src/cli/facts-hook.ts",
   "src/cli/statusline-tee.ts",
   "src/cli/claude-profile-hook.ts",
@@ -35,6 +37,7 @@ export function findForbiddenChains(root: string, entries: readonly string[], fo
     const targets: string[] = [];
     for (const statement of source.statements) {
       if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue;
+      if (ts.isImportDeclaration(statement) ? statement.importClause?.isTypeOnly : statement.isTypeOnly) continue;
       const name = statement.moduleSpecifier;
       if (!name || !ts.isStringLiteral(name) || !name.text.startsWith(".")) continue;
       const target = ts.resolveModuleName(name.text, file, options, ts.sys, resolutions).resolvedModule?.resolvedFileName;

@@ -49,3 +49,10 @@ test("a disappeared pair fails until the baseline shrinks", () => {
   expect(importGraphErrors(scan(), [pair])).toEqual([`Remove stale import graph baseline pair: ${pair}`]);
   expect(importGraphErrors(scan(), [])).toEqual([]);
 });
+
+test("declaration-level type imports and re-exports do not load modules", () => {
+  write(entry, 'import type { Marker } from "../hub/daemon.ts"; export type { Console } from "./console.ts";');
+  expect(importGraphErrors(scan())).toEqual([]);
+  write(entry, 'import { type Marker } from "../hub/daemon.ts"; export type { Console } from "./console.ts";');
+  expect(importGraphErrors(scan())).toEqual([`Forbidden import: ${entry} -> ${daemon}`]);
+});

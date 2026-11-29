@@ -1,14 +1,7 @@
 [
-  "src/adapters/definitions/native-cli-entry-claude.ts -> src/adapters/definitions/builtin-metadata.ts",
-  "src/adapters/definitions/native-cli-entry-claude.ts -> src/hub/daemon.ts",
-  "src/adapters/definitions/native-cli-entry-codex.ts -> src/adapters/definitions/builtin-metadata.ts",
-  "src/adapters/definitions/native-cli-entry-codex.ts -> src/hub/daemon.ts",
-  "src/adapters/definitions/native-cli-entry-jcode.ts -> src/adapters/definitions/builtin-metadata.ts",
-  "src/adapters/definitions/native-cli-entry-jcode.ts -> src/hub/daemon.ts",
   "src/cli/claude-profile-hook.ts -> src/adapters/definitions/builtin-metadata.ts",
-  "src/cli/claude-profile-hook.ts -> src/hub/daemon.ts",
   "src/cli/facts-hook.ts -> src/adapters/definitions/builtin-metadata.ts",
-  "src/cli/facts-hook.ts -> src/hub/daemon.ts",
+  "src/cli/help.ts -> src/adapters/definitions/builtin-metadata.ts",
   "src/cli/main.ts -> src/adapters/definitions/builtin-metadata.ts",
   "src/cli/main.ts -> src/cli/console.ts",
   "src/cli/main.ts -> src/hub/daemon.ts"
