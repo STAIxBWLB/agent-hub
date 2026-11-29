@@ -49,7 +49,7 @@ test("live roadmap validation blocks changed exports and warns on unrelated drif
       }] }));
     };
     writeFileSync(join(root, "gh"), '#!/bin/sh\n[ "$1" = api ] && [ "$2" = repos/example/project/issues/123 ] || exit 2\n[ "$FAKE_ISSUE_STATE" != unavailable ] || exit 1\nprintf "%s\\n" "$FAKE_ISSUE_STATE"\n', { mode: 0o700 });
-    const run = (warn: boolean, state = "closed") => Bun.spawnSync(["node", script, ...(warn ? ["--warn-drift"] : []), root], {
+    const run = (warn: boolean, state = "closed", preload?: string) => Bun.spawnSync(["node", ...(preload ? ["--require", preload] : []), script, ...(warn ? ["--warn-drift"] : []), root], {
       env: { ...process.env, PATH: `${root}:${process.env.PATH}`, GH_TOKEN: "fixture", FAKE_ISSUE_STATE: state },
     });
     save("open");
@@ -68,6 +68,25 @@ test("live roadmap validation blocks changed exports and warns on unrelated drif
     expect(staleUnknown.exitCode).toBe(1);
     expect(staleUnknown.stderr.toString()).toContain(`roadmap issue state differs: ${ref}`);
     expect(run(false, "unavailable").exitCode).toBe(0);
+
+    // Complete structural reads, then expire the deadline at the next subprocess call.
+    const clock = join(root, "clock.cjs");
+    writeFileSync(clock, `const child = require("node:child_process");
+const spawnSync = child.spawnSync;
+const now = Date.now;
+child.spawnSync = (command, args, options) => {
+  const result = spawnSync(command, args, options);
+  if (command === "git" && args.includes("ls-files")) Date.now = () => now() + 30_000;
+  return result;
+};
+require("node:module").syncBuiltinESMExports();
+`);
+    const expired = run(false, "closed", clock);
+    expect(expired.exitCode).toBe(1);
+    expect(expired.stderr.toString()).toContain("roadmap validation deadline expired");
+    const warnedExpiry = run(true, "closed", clock);
+    expect(warnedExpiry.exitCode).toBe(0);
+    expect(warnedExpiry.stderr.toString()).toContain(`::warning::roadmap issue state unavailable: ${ref}`);
 
     save("open", false);
     for (const warn of [false, true]) {

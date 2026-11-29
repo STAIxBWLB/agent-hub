@@ -10,7 +10,7 @@ const deadline = Date.now() + 25_000;
 const run = (program, argv, options = {}) => {
   const remaining = deadline - Date.now();
   if (remaining <= 0) {
-    if (program === "gh") return undefined;
+    if (warnDrift && program === "gh") return undefined;
     throw new Error("roadmap validation deadline expired");
   }
   return spawnSync(program, argv, { cwd: root, encoding: "utf8", timeout: Math.min(10_000, remaining), maxBuffer: 2 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, ...options });
