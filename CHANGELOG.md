@@ -5,6 +5,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 - Release authorization can use a committed project documentation checker and bind it to the candidate receipt (Refs #1775).
 
+- Claude profile hooks installed by `ahub setup` skip Bun outside hub sessions and refresh older hook commands in place (Refs #1783).
+
 ## 0.50.0
 
 - Release N-1 for 0.50.x is published 0.49.1, which declares agent-mem `>=0.42.0 <1.0.0`; its fixture lock pins the 0.42.0 that the 0.49.1 release resolved (with cli-output 0.1.4 and mcp-stdio 0.4.0), with control protocol 17 (descriptor floor 16). Wire and protocol, file and format floors, CLI and MCP tools stay compatible both ways; no capability or format ceiling is raised. The N-1 fixture and matrix pin that package; the separate protocol-16 fixture stays at 0.25.0.

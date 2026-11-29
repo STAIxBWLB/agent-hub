@@ -39,6 +39,11 @@ If the dotfiles CLI manages ahub (`dot ai family install ahub`), `ahub` runs fro
   - After 0.33.0, `ahub setup` replaces it and `ahub doctor` names the home that needs it.
   - With 0.33.0 or earlier, delete that one entry from `hooks.PreToolUse` in that home's `settings.json`; `ahub setup` has already installed the current one (#1245).
 
+On macOS and Linux, `ahub setup` installs a shell guard for the Claude profile
+`PreToolUse` hook. It starts Bun only when both hub state and peer markers are
+present and the launch marker is unset. Run `ahub setup` in the intended Claude
+home to refresh a legacy hook that doctor reports as outdated.
+
 `ahub doctor` tells you what is installed, running and configured. Rows you do not need can stay red: the hub works with any subset of the peers.
 
 Who conducts, plans and reviews is yours to choose, including with no commercial agent at all: see [choosing who conducts, plans and reviews](roles.md#choosing-who-conducts-plans-and-reviews).

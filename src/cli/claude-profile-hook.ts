@@ -2,12 +2,13 @@ import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, mkdi
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join } from "node:path";
 import { factsHook } from "./facts-hook.ts";
+import { replaceJsonValue } from "./json-text-spans.ts";
 import { shellQuote } from "./shell-quote.ts";
 import { stableBunRuntime, stablePackageRoot } from "./install-paths.ts";
 import type { ClaudeHome } from "./claude-homes.ts";
 
 export interface ClaudeProfileHookOptions { script?: string; runtime?: string; instruction?: boolean }
-export interface ClaudeProfileHookCheck { state: "installed" | "missing" | "refused"; reason: string }
+export interface ClaudeProfileHookCheck { state: "installed" | "missing" | "refused"; reason: string; outdated?: true }
 export interface ClaudeProfileHookInstall extends ClaudeProfileHookCheck { changed: boolean }
 const MAX_SETTINGS_BYTES = 1024 * 1024;
 const validPath = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 4096 && isAbsolute(value) && !/[\x00-\x1f\x7f]/.test(value);
@@ -24,10 +25,21 @@ interface HookPlan {
   source?: { info: Stats; digest: string };
 }
 
+const PROFILE_GUARD = 'if [ -n "${AGENTHUB_STATE_DIR-}" ] && [ -n "${AGENTHUB_PEER_ID-}" ] && [ -z "${AGENTHUB_LAUNCH_ID+x}" ]; then exec ';
+const PROFILE_GUARD_END = "; fi";
+
+function profileInvocation(runtime: string, script: string): string {
+  return `${shellQuote(runtime)} ${shellQuote(script)} --run`;
+}
+
+function profileCommand(runtime: string, script: string): string {
+  return `${PROFILE_GUARD}${profileInvocation(runtime, script)}${PROFILE_GUARD_END}`;
+}
+
 function hookEntry(options: ClaudeProfileHookOptions): Record<string, unknown> {
   const script = options.script ?? join(stablePackageRoot(join(import.meta.dir, "../..")), "src/cli/claude-profile-hook.ts"), runtime = options.runtime ?? stableBunRuntime();
   if (!validPath(script) || !validPath(runtime)) throw new Error("invalid profile hook command");
-  return { matcher: "*", hooks: [{ type: "command", command: `${shellQuote(runtime)} ${shellQuote(script)} --run`, timeout: 5 }] };
+  return { matcher: "*", hooks: [{ type: "command", command: profileCommand(runtime, script), timeout: 5 }] };
 }
 
 function instructionEntry(options: ClaudeProfileHookOptions): Record<string, unknown> {
@@ -53,11 +65,13 @@ function managedProfileHook(candidate: unknown): ManagedProfileHook | undefined 
   if (!object(candidate) || !Array.isArray(candidate.hooks) || candidate.hooks.length !== 1) return;
   const hook = candidate.hooks[0];
   if (!object(hook) || hook.type !== "command" || typeof hook.command !== "string") return;
-  const match = /^'((?:[^']|'\\'')*)' '((?:[^']|'\\'')*)' --run$/.exec(hook.command);
+  const guarded = hook.command.startsWith(PROFILE_GUARD) && hook.command.endsWith(PROFILE_GUARD_END);
+  const invocation = guarded ? hook.command.slice(PROFILE_GUARD.length, -PROFILE_GUARD_END.length) : hook.command;
+  const match = /^'((?:[^']|'\\'')*)' '((?:[^']|'\\'')*)' --run$/.exec(invocation);
   if (!match) return;
   const runtime = match[1]!.replace(/'\\''/g, "'"), script = match[2]!.replace(/'\\''/g, "'");
   if (!validPath(runtime) || !validPath(script) || !script.endsWith("/src/cli/claude-profile-hook.ts")
-    || hook.command !== `${shellQuote(runtime)} ${shellQuote(script)} --run`) return;
+    || hook.command !== (guarded ? profileCommand(runtime, script) : profileInvocation(runtime, script))) return;
   return { entry: candidate, hook, runtime, script };
 }
 
@@ -65,7 +79,7 @@ function hookPathPresent(file: string): boolean {
   try { return statSync(file).isFile(); } catch { return false; }
 }
 
-function settingsSource(file: string): { value: Record<string, unknown>; source?: HookPlan["source"] } {
+function settingsSource(file: string): { value: Record<string, unknown>; text?: string; source?: HookPlan["source"] } {
   let fd: number | undefined;
   try {
     fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -73,9 +87,9 @@ function settingsSource(file: string): { value: Record<string, unknown>; source?
     if (!info.isFile() || info.nlink !== 1 || !owned(info) || info.size > MAX_SETTINGS_BYTES) throw new Error("unsafe settings");
     const bytes = Buffer.alloc(MAX_SETTINGS_BYTES + 1), count = readSync(fd, bytes, 0, bytes.length, 0);
     if (count > MAX_SETTINGS_BYTES) throw new Error("oversized settings");
-    const content = bytes.subarray(0, count), value: unknown = JSON.parse(content.toString("utf8"));
+    const content = bytes.subarray(0, count), text = content.toString("utf8"), value: unknown = JSON.parse(text);
     if (!object(value)) throw new Error("invalid settings");
-    return { value, source: { info, digest: createHash("sha256").update(content).digest("hex") } };
+    return { value, text, source: { info, digest: createHash("sha256").update(content).digest("hex") } };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return { value: {} };
     throw error;
@@ -96,7 +110,7 @@ function planClaudeProfileHook(home: ClaudeHome, options: ClaudeProfileHookOptio
       parent = lstatSync(dirname(home.path), { throwIfNoEntry: false });
       if (!parent?.isDirectory() || parent.isSymbolicLink() || !owned(parent)) return refuse("The selected Claude home's parent is unsafe or unavailable.");
     }
-    const { value, source } = settingsSource(file);
+    const { value, text, source } = settingsSource(file);
     if (value.disableAllHooks === true) return refuse("Claude has disableAllHooks enabled; the profile hook cannot be installed.");
     if (value.disableAllHooks !== undefined && typeof value.disableAllHooks !== "boolean") return refuse("Claude's hook enablement setting is malformed.");
     if (value.hooks !== undefined && !object(value.hooks)) return refuse("Claude's hook configuration is malformed.");
@@ -106,6 +120,8 @@ function planClaudeProfileHook(home: ClaudeHome, options: ClaudeProfileHookOptio
     const managed = existing.map(managedProfileHook), first = managed.find(candidate => candidate !== undefined);
     const count = managed.filter(candidate => candidate !== undefined).length;
     const stale = managed.some(candidate => candidate && (!hookPathPresent(candidate.runtime) || !hookPathPresent(candidate.script)));
+    const legacy = count === 1 && first !== undefined && first.hook.command === profileInvocation(first.runtime, first.script);
+    const outdated = legacy && !stale && profileCommand(first.runtime, first.script) === expectedCommand;
     const configured = count === 1 && first?.hook.command === expectedCommand && !stale;
     const normalized = existing.flatMap((candidate, index) => {
       const owned = managed[index];
@@ -133,13 +149,17 @@ function planClaudeProfileHook(home: ClaudeHome, options: ClaudeProfileHookOptio
         nextHooks[event] = rewritten;
       }
     }
-    const next = configured && instructionConfigured ? undefined : `${JSON.stringify({ ...value, hooks: nextHooks }, null, 2)}\n`;
+    const next = configured && instructionConfigured ? undefined
+      : legacy && instructionConfigured && text !== undefined
+        ? replaceJsonValue(text, ["hooks", "PreToolUse", managed.indexOf(first), "hooks", 0, "command"], expectedCommand)
+        : `${JSON.stringify({ ...value, hooks: nextHooks }, null, 2)}\n`;
     if (next !== undefined && Buffer.byteLength(next, "utf8") > MAX_SETTINGS_BYTES) return refuse("Claude's settings would exceed the bounded profile settings size.");
     let reason = "The project-neutral profile hook is not configured for this install; run ahub setup.";
     if (count > 1) reason = "Duplicate managed profile hooks need normalization; run ahub setup.";
     if (stale) reason = "A managed profile hook script or runtime is missing; run ahub setup to refresh the selected home's hook.";
+    if (outdated) reason = "The installed project-neutral profile hook is outdated; run ahub setup to add the shell guard.";
     if (configured) reason = "The project-neutral profile hook is configured; this does not prove live permission enforcement.";
-    return { file, home: directory, parent, source, next, check: { state: configured && instructionConfigured ? "installed" : "missing", reason } };
+    return { file, home: directory, parent, source, next, check: { state: (configured || outdated) && instructionConfigured ? "installed" : "missing", reason, ...(outdated ? { outdated: true as const } : {}) } };
   } catch { return refuse("Claude profile settings could not be safely inspected; no settings were changed."); }
 }
 
@@ -150,7 +170,7 @@ export function checkClaudeProfileHook(home: ClaudeHome, options: ClaudeProfileH
 /** Only the selected home is created; unrelated profile directories and settings are never touched. */
 export function installClaudeProfileHook(home: ClaudeHome, options: ClaudeProfileHookOptions = {}): ClaudeProfileHookInstall {
   const plan = planClaudeProfileHook(home, options);
-  if (plan.check.state !== "missing" || plan.next === undefined) return { ...plan.check, changed: false };
+  if (plan.next === undefined) return { ...plan.check, changed: false };
   const temporary = join(home.path, `.agent-hub-profile-hook-${randomUUID()}.tmp`);
   let created: Stats | undefined;
   try {
