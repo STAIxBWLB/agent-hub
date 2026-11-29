@@ -84,7 +84,11 @@ test("published standard v1 fixtures match the hub and package", async () => {
   const texts = await Bun.file(join(packageFixtures, "text.json")).json();
   for (const fixture of texts) expect(packageText(fixture.input, fixture.options)).toBe(fixture.expected);
   const wraps = await Bun.file(join(packageFixtures, "wrap.json")).json();
-  for (const fixture of wraps) expect(packageWrap(fixture.input, fixture.columns, fixture.hang)).toEqual(fixture.expected);
+  for (const fixture of wraps) {
+    expect(packageWrap(fixture.input, fixture.columns, fixture.hang, undefined, false, fixture.split)).toEqual(fixture.expected);
+    // The hub wraps by code point, so the code-point cases bind its wrap too.
+    if (fixture.split === "codepoint") expect(wrap(fixture.input, fixture.columns, fixture.hang)).toEqual(fixture.expected);
+  }
   const spanWraps = await Bun.file(join(packageFixtures, "span-wrap.json")).json();
   for (const fixture of spanWraps) {
     const lines = packageWrapSpans(fixture.input, fixture.columns, fixture.hang);
@@ -93,11 +97,15 @@ test("published standard v1 fixtures match the hub and package", async () => {
   }
   const reports = readdirSync(join(packageFixtures, "report")).filter(name => name.endsWith(".json"));
   expect(reports.length).toBeGreaterThan(0);
+  let hubTableFixtures = 0, hubColored = 0;
   for (const file of reports) {
     const fixture = await Bun.file(join(packageFixtures, "report", file)).json();
     const fixtureSanitizer = fixture.input.sanitizer === "quote-headers" ? sanitize : fixture.input.sanitizer === "drop-cr" ? (text: string) => text.replace(/\r/g, "") : undefined;
     const shared = new PackageReport(fixture.input.columns ?? undefined, fixture.input.ascii, { sanitize: fixtureSanitizer, styles: fixture.input.styles, ...fixture.input.reportOptions });
     const local = new Report(fixture.input.columns ?? undefined, fixture.input.ascii);
+    // A fixture made only of tables with the options the hub's table() passes runs through the hub path too.
+    const hubShaped = (options: any) => options?.separatorStyle === "preceding" && options.indent === 0 && options.headerCase === "preserve" && options.emptyCell === "blank" && options.dropEmptyColumns === false && options.headingStyle === "info";
+    const hubTables = fixture.input.operations.every((op: any) => op.op === "table" && hubShaped(op.options));
     let hasTable = false, hasWrappedCommand = false, packageOnly = !!fixture.input.sanitizer || !!fixture.input.styles || !!fixture.input.reportOptions;
     for (const op of fixture.input.operations) {
       switch (op.op) {
@@ -106,8 +114,15 @@ test("published standard v1 fixtures match the hub and package", async () => {
         case "kv": shared.kv(op.rows, op.indent, op.options); if (op.options || op.indent) packageOnly = true; else local.kv(op.rows); break;
         case "bullet": shared.bullet(op.marker, op.text, op.nested); local.bullet(op.marker, op.text, op.nested); break;
         case "next": shared.next(op.command); local.next(op.command); if (file.startsWith("next-")) hasWrappedCommand = true; break;
-        // The hub table keeps its existing styled cells and geometry: STAIxBWLB/cli-output#37.
-        case "table": shared.table(op.head, op.rows, op.flexible, op.options); hasTable = true; break;
+        case "table": {
+          shared.table(op.head, op.rows, op.flexible, op.options); hasTable = true;
+          if (!hubTables) break;
+          // The hub computes its own widths and flexible column; only caller-supplied widths (wrapped headers) are passed.
+          expect(op.flexible).toBe(op.head.includes("STAGE") ? op.head.indexOf("TITLE") : op.head.length - 1);
+          const cells = op.rows.map((row: any[]) => row.map(cell => typeof cell === "string" ? { text: cell } : { text: cell.text, ...(cell.style ? { tone: cell.style } : {}) }));
+          local.append(table(op.head, cells, fixture.input.columns, op.options.prewrapped === "body" ? op.options.widths : undefined));
+          break;
+        }
         case "append": shared.append(op.lines); packageOnly = true; break;
         case "line": shared.line(op.text); if (op.lines) expect(lineSpans(op.text, fixture.input.columns ?? undefined).map(line => packagePaint(line, false))).toEqual(op.lines); packageOnly = true; break;
         case "note": shared.note(op.text, op.role); local.note(op.text, op.role); break;
@@ -118,9 +133,16 @@ test("published standard v1 fixtures match the hub and package", async () => {
     expect(shared.render(false)).toEqual(fixture.plain);
     expect(shared.render(true)).toEqual(fixture.colored);
     // The package fixture tests its wrapped default; the hub selects the unwrapped option.
+    if (hubTables) {
+      hubTableFixtures++;
+      expect(local.render(false)).toEqual(fixture.plain);
+      if (Object.entries(fixture.input.styles ?? {}).every(([tone, sgr]) => PALETTE[tone as keyof typeof PALETTE] === sgr)) { hubColored++; expect(local.render(true)).toEqual(fixture.colored); }
+    }
     if (!hasTable && !hasWrappedCommand && !packageOnly) { expect(local.render(false)).toEqual(fixture.plain); expect(local.render(true)).toEqual(fixture.colored); }
     if (hasWrappedCommand) expect(local.render(false)).toHaveLength(1);
   }
+  // report/table-compat.json is hub-shaped, with the hub's palette.
+  expect([hubTableFixtures, hubColored]).toEqual([1, 1]);
 });
 
 test("hub report keeps legacy command and sanitization behavior while using shared primitives", () => {

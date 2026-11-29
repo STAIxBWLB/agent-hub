@@ -17,7 +17,7 @@ verified-against: 8592cad91d0d18272112ee57559d8e94d9fff1d5
 
 # CLI output standard v1
 
-The canonical standard is the first-party package's [standard-v1.md](https://github.com/STAIxBWLB/cli-output/blob/v0.1.3/docs/standard-v1.md). The notes below describe the hub's implementation and compatibility boundaries. The hub uses shared Report primitives, paint and wrapping. A fallback preserves legacy code-point splitting and non-positive widths pending [cli-output issue 36](https://github.com/STAIxBWLB/cli-output/issues/36); the existing table stays local pending [issue 37](https://github.com/STAIxBWLB/cli-output/issues/37).
+The canonical standard is the first-party package's [standard-v1.md](https://github.com/STAIxBWLB/cli-output/blob/v0.1.4/docs/standard-v1.md). The notes below describe the hub's implementation and compatibility boundaries. The hub uses shared Report primitives, paint, wrapping and table layout. It wraps by code point (`split: "codepoint"`), which keeps legacy output for every width, including non-positive ones. Its tables keep the hub's own width rules (the STAGE geometry and the optional-column shrinking) and pass the widths to the shared table with `separatorStyle: "preceding"`, `rawLastCell` and `prewrapped`, so styled separators and an untouched final cell stay as they were.
 
 Version 1. This is a contract for the `ahub` family and every CLI under development; a change to it bumps the version. It is committed under the design-spec vocabulary as `type: module` because `ahub specs check` accepts only goal, architecture, module and submodule (issue #1484 asked for `type: contract`; the validator's fixed vocabulary wins, and the `contract` tag marks the intent).
 

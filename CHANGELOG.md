@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Pin `@staix/cli-output` 0.1.4 exactly and raise the declared `@staix/agent-mem` range to `>=0.42.0 <1.0.0` (Refs #1768). agent-mem 0.42.0 pins cli-output 0.1.4, and recovery requires the hub and agent-mem to resolve the same cli-output package, so a fresh install of 0.49.0 or older resolves agent-mem 0.42.0 beside a hub on 0.1.3 and its upgrade, restart and recovery checks refuse it; this release moves both together. The hub's code-point wrapping and table layout now come from the package, with output unchanged. A hub that loads agent-mem 0.41.0 or older refuses memory at load. `HOST_API_VERSION` stays 1, and no store or sync format floor is raised.
+
 ## 0.49.0
 
 - Release N-1 for 0.49.x is published 0.48.4, which declares agent-mem `>=0.39.0 <1.0.0`; its fixture lock pins the 0.39.0 that the 0.48.4 release resolved, with control protocol 17 (descriptor floor 16). Wire and protocol, file and format floors, CLI and MCP tools stay compatible both ways; no capability or format ceiling is raised. The N-1 fixture and matrix pin that package; the separate protocol-16 fixture stays at 0.25.0.

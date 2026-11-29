@@ -375,40 +375,11 @@ export function fit(value: unknown, columns: number): string {
  * at whitespace, which they drop; only a word longer than a whole line is split. A tab counts as one space.
  * Lines come out sanitized: a width counts the `> ` that sanitize() puts before a line starting like a hub header.
  */
-const wrapGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 export function wrap(value: unknown, columns: number, hang = 4): string[] {
-  const text = terminalText(value);
   // A bare chunk ending in "--- from" becomes a header marker when table padding follows it.
   const quoteChunk = (chunk: string) => sanitize(chunk + " ").slice(0, -1);
-  let complex = false;
-  if (/[^\p{ASCII}]/u.test(text)) for (const { segment } of wrapGraphemes.segment(text)) {
-    if (segment !== Array.from(segment)[0]) { complex = true; break; }
-  }
-  if (Number.isFinite(columns) && columns >= 1 && !complex) return sharedWrap(text, columns, hang, quoteChunk);
-  // Retain code-point splitting and non-positive widths for legacy output: STAIxBWLB/cli-output#36.
-  const lines: string[] = [];
-  const half = Math.floor(columns / 2);
-  const width = (chunk: string) => Bun.stringWidth(quoteChunk(chunk));
-  for (const part of text.replace(/\t/g, " ").split("\n")) {
-    const indent = /^\s*/.exec(part)![0];
-    const lead = Math.min(Bun.stringWidth(indent), half);
-    const pad = " ".repeat(Math.min(lead + hang, half));
-    const first = lines.length;
-    let start = " ".repeat(lead);
-    let line = start;
-    const push = () => { lines.push(quoteChunk(line.trimEnd())); line = start = pad; };
-    for (const token of part.slice(indent.length).match(/\s+|\S+/g) ?? []) {
-      if (width(line + token) <= columns) { line += token; continue; }
-      if (line !== start) push();
-      if (/^\s/.test(token)) continue;
-      for (const char of token) {
-        if (line !== start && width(line + char) > columns) push();
-        line += char;
-      }
-    }
-    if (line !== start || lines.length === first) lines.push(quoteChunk(line.trimEnd()));
-  }
-  return lines;
+  // Code-point splitting keeps legacy output for every width, including the non-positive ones.
+  return sharedWrap(terminalText(value), columns, hang, quoteChunk, false, "codepoint");
 }
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 /** `45s`, `12m`, `3h05m`, `2d03h`. */
@@ -1186,7 +1157,6 @@ function roomDetail(row: RoomStatusView): Record<string, unknown> {
  * widest cell or header (Bun.stringWidth, at most a third of the width, wider cells cut with the marker); the last column
  * takes the rest. One-shot callers may supply widths for already-wrapped cells; console defaults stay unchanged.
  */
-// Local tables retain styled separators, untouched final cells and narrow STAGE geometry: STAIxBWLB/cli-output#37.
 export function table(head: string[], rows: Span[][], columns: number, explicitWidths?: readonly number[]): Span[][] {
   const cap = Math.max(24, Math.floor(columns / 3));
   const width = (cell: Span | undefined) => Bun.stringWidth(flat(cell?.text));
@@ -1201,13 +1171,16 @@ export function table(head: string[], rows: Span[][], columns: number, explicitW
     }
     widths[flexible] = Math.max(0, room());
   }
-  const headerCells = explicitWidths ? head.map((h, i) => wrap(h, Math.max(1, widths[i]!), 0)) : undefined;
-  const headers = headerCells ? Array.from({ length: Math.max(...headerCells.map(cell => cell.length)) }, (_, n) => head.map((_, i) => span(headerCells[i]![n] ?? "", "info"))) : [head.map(h => span(h, "info"))];
-  return [...headers, ...rows].map(row => row.map((cell, i) => {
-    if (i === head.length - 1 && flexible === i) return cell;
-    const text = fit(cell.text, widths[i]!);
-    return { ...cell, text: text + " ".repeat(Math.max(0, widths[i]! - Bun.stringWidth(text)) + (i === head.length - 1 ? 0 : 2)) };
-  }));
+  // The hub owns the geometry above; the shared table lays the cells out. Caller-supplied widths wrap their headers.
+  // Cells are cleaned the hub's way first: the package reads a bare CR as a line break, the hub drops it.
+  const report = new SharedReport(undefined, false, { sanitize, sanitizeChunks: true, split: "codepoint" });
+  // A STAGE table without TITLE has no flexible column: every cell, the last one too, is clipped and padded.
+  report.table(head, rows.map(row => row.map(({ tone, text, ...cell }) => ({ ...cell, text: terminalText(text), ...(tone ? { style: tone } : {}) }))), flexible >= 0 ? flexible : head.length - 1, {
+    headingStyle: "info", headerCase: "preserve", emptyCell: "blank", dropEmptyColumns: false, indent: 0,
+    separatorStyle: "preceding", rawLastCell: flexible === head.length - 1, prewrapped: explicitWidths ? "body" : "all", widths,
+  });
+  // Drop the indent span and map styles back to console tones.
+  return report.lines().map(line => line.slice(1).map(({ style, ...cell }) => ({ ...cell, ...(style ? { tone: style as Tone } : {}) })));
 }
 /** Keep the status/quota columns visible instead of clipping them behind optional peer metadata. */
 function optionalTable(head: string[], rows: Span[][], columns: number, drop = ["DOING", "MODEL", "WIP", "PAUSE", "REVIEW", "AHUB", "LINK", "Q", "!", "MODE"]): Span[][] {

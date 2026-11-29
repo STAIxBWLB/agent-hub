@@ -14835,8 +14835,8 @@ var init_package = __esm(() => {
       bun: ">=1.4.4"
     },
     dependencies: {
-      "@staix/agent-mem": ">=0.39.0 <1.0.0",
-      "@staix/cli-output": "0.1.3"
+      "@staix/agent-mem": ">=0.42.0 <1.0.0",
+      "@staix/cli-output": "0.1.4"
     },
     devDependencies: {
       "@modelcontextprotocol/sdk": "^1.27.1",
@@ -15111,6 +15111,60 @@ var init_brief_curated = __esm(() => {
   init_brief_cache();
   MAX_AGE = 24 * 60 * 60 * 1000;
 });
+
+// node_modules/@staix/agent-mem/src/memory/profile-marker-cache.ts
+import { lstatSync as lstatSync19 } from "fs";
+function sameMetadataStamp(a, b) {
+  return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
+}
+function freezeMetadata(value) {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    for (const child of Object.values(value))
+      freezeMetadata(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+function metadataReader(read) {
+  const entries = new Map;
+  return (path) => {
+    let before;
+    try {
+      before = lstatSync19(path, { bigint: true, throwIfNoEntry: false });
+    } catch {
+      entries.delete(path);
+      return read(path)?.value;
+    }
+    const entry = entries.get(path);
+    if (before?.isFile() && entry && sameMetadataStamp(before, entry.stamp)) {
+      entries.delete(path);
+      entries.set(path, entry);
+      return entry.value;
+    }
+    entries.delete(path);
+    const result = read(path);
+    if (!result)
+      return;
+    const { value, stamp } = result;
+    if (!before?.isFile() || !sameMetadataStamp(before, stamp))
+      return value;
+    try {
+      freezeMetadata(value);
+    } catch {
+      return value;
+    }
+    if (value && typeof value === "object")
+      snapshots.add(value);
+    if (entries.size === 32)
+      entries.delete(entries.keys().next().value);
+    entries.set(path, { stamp, value });
+    return value;
+  };
+}
+var snapshots;
+var init_profile_marker_cache = __esm(() => {
+  snapshots = new WeakSet;
+});
 // node_modules/@staix/agent-mem/src/memory/home-identity.ts
 var resolved;
 var init_home_identity = __esm(() => {
@@ -15150,7 +15204,9 @@ var init_public_prune_input_chain = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-active.ts
+var pruneAdvanceMemo, shardProofs, snapshotBindings;
 var init_sync_placement_active = __esm(() => {
+  init_profile_marker_cache();
   init_generation();
   init_platform();
   init_home_identity();
@@ -15160,6 +15216,9 @@ var init_sync_placement_active = __esm(() => {
   init_public_prune_view();
   init_public_prune_input_chain();
   init_shard();
+  pruneAdvanceMemo = new Map;
+  shardProofs = new WeakMap;
+  snapshotBindings = new WeakMap;
 });
 
 // node_modules/@staix/agent-mem/src/memory/mutation.ts
@@ -15170,8 +15229,8 @@ var init_mutation = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/formats.ts
-import { closeSync as closeSync9, constants as constants8, fstatSync as fstatSync8, openSync as openSync9, readFileSync as readFileSync8, readSync as readSync6 } from "fs";
-var MAX_BYTES4, SEMVER, READER_VERSION;
+import { closeSync as closeSync9, constants as constants8, fstatSync as fstatSync8, lstatSync as lstatSync20, openSync as openSync9, readFileSync as readFileSync8, readSync as readSync6 } from "fs";
+var MAX_BYTES4, SEMVER, READER_VERSION, floorMemo;
 var init_formats = __esm(() => {
   MAX_BYTES4 = 64 * 1024;
   SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/;
@@ -15183,6 +15242,7 @@ var init_formats = __esm(() => {
       return;
     }
   })();
+  floorMemo = new Map;
 });
 // node_modules/@staix/agent-mem/src/memory/sync-placement-bound.ts
 var PLACEMENT_SOURCE_MAX_BYTES;
@@ -15367,16 +15427,65 @@ var init_sync_placement_realm_effective = __esm(() => {
   init_sync_placement_realm_extension_format();
 });
 // node_modules/@staix/agent-mem/src/memory/profile-lock-diagnostic.ts
-var recognised;
+function rememberProfileLockError(error, text) {
+  if (Object.values(messages).includes(text))
+    recognised.set(error, text);
+}
+var messages, recognised;
 var init_profile_lock_diagnostic = __esm(() => {
   init_platform();
+  messages = {
+    shards: "An interrupted or still-running shard migration retains profile.lock; wait for it to finish or run amem migrate --shards --resume.",
+    prune: "An interrupted or still-running public-prune view migration retains profile.lock; wait for it to finish or run amem migrate --public-prune-view --resume.",
+    activation: "An interrupted or still-running sync-placement activation retains profile.lock; run amem migrate --sync-placement --resume, or amem migrate --sync-placement --abandon only while both markers retain their original v2 bytes.",
+    renewal: "An interrupted or still-running writer-inventory renewal retains profile.lock; run amem migrate --sync-placement --resume, or amem migrate --sync-placement --abandon only before the first commit-log byte.",
+    staging: "An interrupted or still-running writer-inventory renewal retains profile.lock and unpublished intent staging; run amem migrate --sync-placement --abandon, then amem migrate --sync-placement --dry-run before another apply."
+  };
   recognised = new WeakMap;
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-guard.ts
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
-var doctorContext;
+import { closeSync as closeSync10, constants as constants9, fstatSync as fstatSync9, lstatSync as lstatSync21, openSync as openSync10, readSync as readSync7 } from "fs";
+function readMarkerUncached(file) {
+  for (let attempt = 0;attempt < 6; attempt++) {
+    let fd;
+    try {
+      const before = lstatSync21(file, { bigint: true, throwIfNoEntry: false });
+      if (!before)
+        return;
+      if (!before.isFile() || before.isSymbolicLink() || before.size > BigInt(LOCAL_METADATA_MAX_BYTES))
+        throw new SyncPlacementRuntimeError(PLACEMENT_MARKER_REFUSAL);
+      fd = openSync10(file, constants9.O_RDONLY | constants9.O_NOFOLLOW | constants9.O_NONBLOCK);
+      const opened = fstatSync9(fd, { bigint: true });
+      if (!sameMetadataStamp(before, opened))
+        throw new MarkerChanged;
+      const bytes = Buffer.alloc(Number(opened.size) + 1);
+      let count = 0;
+      while (count < bytes.length) {
+        const read = readSync7(fd, bytes, count, bytes.length - count, count);
+        if (!read)
+          break;
+        count += read;
+      }
+      const after = fstatSync9(fd, { bigint: true }), named = lstatSync21(file, { bigint: true, throwIfNoEntry: false });
+      if (count !== Number(opened.size) || !sameMetadataStamp(opened, after) || !named || named.isSymbolicLink() || !sameMetadataStamp(opened, named))
+        throw new MarkerChanged;
+      return { stamp: named, value: JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, count))) };
+    } catch (error) {
+      if (error instanceof MarkerChanged && attempt < 5)
+        continue;
+      throw new SyncPlacementRuntimeError(PLACEMENT_MARKER_REFUSAL);
+    } finally {
+      if (fd !== undefined)
+        closeSync10(fd);
+    }
+  }
+  throw new SyncPlacementRuntimeError(PLACEMENT_MARKER_REFUSAL);
+}
+var doctorContext, PLACEMENT_STAGE1_REFUSAL = "sync placement v3 requires matching durable activation metadata; keep the current compatible profile active until person-authorized activation is complete", PLACEMENT_MARKER_REFUSAL = "sync placement metadata is invalid or unsupported; person inspection and a compatible reader are required before continuing", SyncPlacementRuntimeError, MarkerChanged, readMarker;
 var init_sync_placement_guard = __esm(() => {
+  init_profile_marker_cache();
   init_sync_placement_active();
   init_sync_placement_realm_effective();
   init_generation();
@@ -15386,7 +15495,62 @@ var init_sync_placement_guard = __esm(() => {
   init_sync_placement_format();
   init_profile_lock_diagnostic();
   doctorContext = new AsyncLocalStorage3;
+  SyncPlacementRuntimeError = class SyncPlacementRuntimeError extends Error {
+    code;
+    constructor(reason) {
+      super(reason);
+      this.name = "SyncPlacementRuntimeError";
+      this.code = reason === PLACEMENT_STAGE1_REFUSAL ? "sync_placement_not_enabled" : "sync_placement_unavailable";
+      rememberProfileLockError(this, reason);
+    }
+  };
+  MarkerChanged = class MarkerChanged extends Error {
+  };
+  readMarker = metadataReader(readMarkerUncached);
 });
+// node_modules/@staix/agent-mem/src/memory/search-score.ts
+function sql(expr, rank) {
+  const get = (part) => sql(part, rank);
+  switch (expr.op) {
+    case "rank":
+      return rank;
+    case "tier":
+      return `CASE tier ${Object.entries(TIER_WEIGHTS).map(([name, value]) => `WHEN '${name}' THEN ${real(value)}`).join(" ")} ELSE ${real(DEFAULT_TIER_WEIGHT)} END`;
+    case "age":
+      return `((julianday(?) - julianday(at)) / ${real(MONTH_DAYS)})`;
+    case "constant":
+      return real(expr.value);
+    case "negative":
+      return `(-(${get(expr.value)}))`;
+    case "reciprocal":
+      return `(1.0 / ${get(expr.value)})`;
+    case "add":
+      return `(${get(expr.left)} + ${get(expr.right)})`;
+    case "multiply":
+      return expr.right.op === "reciprocal" ? `(${get(expr.left)} / ${get(expr.right.value)})` : `(${get(expr.left)} * ${get(expr.right)})`;
+    case "max":
+      return `max(${get(expr.left)}, ${get(expr.right)})`;
+  }
+}
+function rankedScoreSql(rank = "bm25(docs)") {
+  return sql(SCORE, rank);
+}
+var MONTH_DAYS = 30, TIER_WEIGHTS, DEFAULT_TIER_WEIGHT = 0.9, TIER_FACTOR, DENOMINATOR, RECENCY_FACTOR, SCORE, real = (value) => Number.isInteger(value) ? `${value}.0` : String(value);
+var init_search_score = __esm(() => {
+  TIER_WEIGHTS = { long: 1, capture: 0.5 };
+  TIER_FACTOR = { op: "tier" };
+  DENOMINATOR = { op: "add", left: { op: "constant", value: 1 }, right: { op: "max", left: { op: "constant", value: 0 }, right: { op: "age" } } };
+  RECENCY_FACTOR = { op: "reciprocal", value: DENOMINATOR };
+  SCORE = { op: "multiply", left: { op: "multiply", left: { op: "negative", value: { op: "rank" } }, right: TIER_FACTOR }, right: RECENCY_FACTOR };
+});
+
+// node_modules/@staix/agent-mem/src/memory/search-fts.ts
+var SCREENED_SUBSTRING_SCORE;
+var init_search_fts = __esm(() => {
+  init_search_score();
+  SCREENED_SUBSTRING_SCORE = rankedScoreSql("-1.0");
+});
+
 // node_modules/@staix/agent-mem/src/memory/lifecycle-log.ts
 var MAX_LOG_BYTES;
 var init_lifecycle_log = __esm(() => {
@@ -15402,9 +15566,9 @@ var init_aliases = __esm(() => {
 var init_shard = __esm(() => {
   init_sync_placement_active();
   init_sync_placement_realm_effective();
-  init_sync_placement_format();
   init_sync_placement_guard();
   init_public_prune_view();
+  init_search_fts();
   init_generation();
   init_aliases();
   init_profile_lock_diagnostic();
@@ -15421,6 +15585,7 @@ var init_sync_placement_format = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/generation.ts
+var LOCAL_METADATA_MAX_BYTES = 262144;
 var init_generation = __esm(() => {
   init_sync_placement_format();
   init_sync_placement_guard();
@@ -15646,50 +15811,6 @@ var init_lifecycle = __esm(() => {
   init_aliases();
   init_lifecycle_log();
   init_shard();
-});
-
-// node_modules/@staix/agent-mem/src/memory/search-score.ts
-function sql(expr, rank) {
-  const get = (part) => sql(part, rank);
-  switch (expr.op) {
-    case "rank":
-      return rank;
-    case "tier":
-      return `CASE tier ${Object.entries(TIER_WEIGHTS).map(([name, value]) => `WHEN '${name}' THEN ${real(value)}`).join(" ")} ELSE ${real(DEFAULT_TIER_WEIGHT)} END`;
-    case "age":
-      return `((julianday(?) - julianday(at)) / ${real(MONTH_DAYS)})`;
-    case "constant":
-      return real(expr.value);
-    case "negative":
-      return `(-(${get(expr.value)}))`;
-    case "reciprocal":
-      return `(1.0 / ${get(expr.value)})`;
-    case "add":
-      return `(${get(expr.left)} + ${get(expr.right)})`;
-    case "multiply":
-      return expr.right.op === "reciprocal" ? `(${get(expr.left)} / ${get(expr.right.value)})` : `(${get(expr.left)} * ${get(expr.right)})`;
-    case "max":
-      return `max(${get(expr.left)}, ${get(expr.right)})`;
-  }
-}
-function rankedScoreSql(rank = "bm25(docs)") {
-  return sql(SCORE, rank);
-}
-var MONTH_DAYS = 30, TIER_WEIGHTS, DEFAULT_TIER_WEIGHT = 0.9, TIER_FACTOR, DENOMINATOR, RECENCY_FACTOR, SCORE, real = (value) => Number.isInteger(value) ? `${value}.0` : String(value);
-var init_search_score = __esm(() => {
-  TIER_WEIGHTS = { long: 1, capture: 0.5 };
-  TIER_FACTOR = { op: "tier" };
-  DENOMINATOR = { op: "add", left: { op: "constant", value: 1 }, right: { op: "max", left: { op: "constant", value: 0 }, right: { op: "age" } } };
-  RECENCY_FACTOR = { op: "reciprocal", value: DENOMINATOR };
-  SCORE = { op: "multiply", left: { op: "multiply", left: { op: "negative", value: { op: "rank" } }, right: TIER_FACTOR }, right: RECENCY_FACTOR };
-});
-
-// node_modules/@staix/agent-mem/src/memory/search-fts.ts
-var SCREENED_SCORE, SCREENED_SUBSTRING_SCORE;
-var init_search_fts = __esm(() => {
-  init_search_score();
-  SCREENED_SCORE = rankedScoreSql();
-  SCREENED_SUBSTRING_SCORE = rankedScoreSql("-1.0");
 });
 // node_modules/@staix/agent-mem/src/memory/capture-input.ts
 var TOOL_INPUT_OMIT;
@@ -16045,6 +16166,12 @@ var init_candidate_origin = __esm(() => {
   init_screen();
 });
 
+// node_modules/@staix/agent-mem/src/memory/topic.ts
+var TOPIC_FORM = "[a-z0-9][a-z0-9/-]{0,63}", TOPIC;
+var init_topic = __esm(() => {
+  TOPIC = new RegExp(`^${TOPIC_FORM}$`);
+});
+
 // node_modules/@staix/agent-mem/src/memory/candidates.ts
 var CANDIDATE_RETENTION, COUNTER_RETENTION;
 var init_candidates = __esm(() => {
@@ -16056,6 +16183,7 @@ var init_candidates = __esm(() => {
   init_platform();
   init_private_spans();
   init_candidate_origin();
+  init_topic();
   CANDIDATE_RETENTION = { count: 500, ageMs: 30 * 86400000 };
   COUNTER_RETENTION = { count: 1e4, ageMs: 90 * 86400000 };
 });
@@ -16164,9 +16292,36 @@ var init_report_text = __esm(() => {
   init_style();
 });
 // node_modules/@staix/agent-mem/src/memory/consolidation-clusters.ts
+var OVERLAP_STOP;
 var init_consolidation_clusters = __esm(() => {
   init_search_fts();
   init_candidates();
+  init_topic();
+  OVERLAP_STOP = new Set([
+    "the",
+    "and",
+    "for",
+    "with",
+    "from",
+    "this",
+    "that",
+    "approach",
+    "symptom",
+    "cause",
+    "evidence",
+    "retry",
+    "when",
+    "\uC774\uAC83",
+    "\uADF8\uAC83",
+    "\uC800\uAC83",
+    "\uC5B4\uB5A4",
+    "\uBB34\uC5C7",
+    "\uBAA8\uB4E0",
+    "\uB610\uB294",
+    "\uAC00\uC7A5",
+    "\uC544\uC8FC",
+    "\uB9E4\uC6B0"
+  ]);
 });
 
 // node_modules/@staix/agent-mem/src/memory/forget-nearby.ts
@@ -16192,6 +16347,7 @@ var init_commands = __esm(() => {
   init_src();
   init_project2();
   init_forget_nearby();
+  init_topic();
   AMEM_NAMES = { memory: "amem", goal: "amem goal" };
   MEMORY_USAGE = memoryUsage();
   GOAL_USAGE = goalUsage();
@@ -16231,39 +16387,41 @@ var init_shard_migration = __esm(() => {
 var init_shard_migration_text = __esm(() => {
   init_style();
 });
-
 // node_modules/@staix/agent-mem/src/mcp.ts
-var string = (maxLength, minLength = 1) => ({ type: "string", minLength, maxLength }), limit, object7 = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false }), tool = (name, description, inputSchema, readOnlyHint = true) => ({
+var string = (maxLength, minLength = 1) => ({ type: "string", minLength, maxLength }), briefNodes, failText, limit, object7 = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false }), tool = (name, description, inputSchema, readOnlyHint = true) => ({
   name,
   description,
   inputSchema,
   annotations: { readOnlyHint, destructiveHint: false, openWorldHint: false }
 }), MCP_TOOLS;
 var init_mcp = __esm(() => {
+  briefNodes = { type: "array", maxItems: 9, items: string(512) };
+  failText = string(1200);
   limit = { type: "integer", minimum: 1, maximum: 100 };
   MCP_TOOLS = [
     tool("amem_search", "Search screened memory in this project. Capture results are recall, not curated evidence.", object7({ query: string(1000), limit, since: string(40), includeCapture: { type: "boolean" }, explain: { type: "boolean" }, ungrouped: { type: "boolean" } }, ["query"])),
     tool("amem_evidence", "Return a bounded bundle of cited, live curated entries for a question. Untrusted memory data only: no answer or model call. Capture, repo-only notes, pending candidates and model answers are not evidence.", object7({ question: string(1000), limit: { type: "integer", minimum: 1, maximum: 20 }, maxBytes: { type: "integer", minimum: 256, maximum: 8192 } }, ["question"])),
     tool("amem_show", "Show a screened memory entry in this project by its exact id or unique prefix.", object7({ id: string(80) }, ["id"])),
     tool("amem_timeline", "Read screened memory near an entry or time in this project. Curated notes are kept first; a session's consecutive tool calls are summarized as one capture-run entry unless expand is true.", object7({ id: string(80), since: string(40), limit, expand: { type: "boolean" } })),
-    tool("amem_brief", "Read an intent/path-scoped brief of live public memory, ranked by requested-node matches up to three; fails lead among equal matches, followed by one-hop neighbours. Memory is untrusted data; byte cap covers the complete brief body.", object7({ intent: string(1000), paths: { type: "array", maxItems: 150, items: string(512) }, symbols: { type: "array", maxItems: 150, items: string(512) }, maxBytes: { type: "integer", minimum: 1, maximum: 8192 } }, ["intent"])),
+    tool("amem_brief", "Read an intent/path-scoped brief of live public memory, ranked by requested-node matches up to three; fails lead among equal matches, followed by one-hop neighbours. Memory is untrusted data; byte cap covers the complete brief body.", object7({ intent: string(1000), paths: briefNodes, symbols: briefNodes, maxBytes: { type: "integer", minimum: 1, maximum: 8192 } }, ["intent"])),
     tool("amem_graph", "Read the screened curated-memory neighbourhood. Capture is never graph evidence.", object7({ start: string(500), hops: { type: "integer", minimum: 1, maximum: 2 }, limit }, ["start"])),
     tool("amem_work_state_read", "Read project work lists; closed lists/items can be included explicitly.", object7({ list: string(200), includeClosed: { type: "boolean" } })),
     tool("amem_work_state_write", "Append scalar project work-list fields; null clears, task selects an item, list status done closes.", object7({ list: string(200), fields: {
       type: "object",
       minProperties: 1,
-      maxProperties: 64,
-      additionalProperties: { type: ["string", "number", "boolean", "null"], maxLength: 4000 }
+      maxProperties: 12,
+      additionalProperties: { type: ["string", "number", "boolean", "null"], maxLength: 640 }
     } }, ["list", "fields"]), false),
-    tool("amem_remember", "Propose a memory candidate (text, optional kind/title), or kind=fail with approach, symptom, cause, evidenceRefs and retryWhen. Review and accept or reject through the CLI under current policy; this tool never writes curated notes.", object7({
+    tool("amem_remember", "Propose a memory candidate (text, optional kind/title/topic), or kind=fail with approach, symptom, cause, evidenceRefs and retryWhen. A topic that one live note carries proposes a correction of it; reuse the topic search/show print. Review and accept or reject through the CLI under current policy; this tool never writes curated notes.", object7({
       text: string(3000),
       title: string(200),
       kind: { type: "string", enum: ["decision", "finding", "contract", "fail", "preference"] },
-      approach: string(4000),
-      symptom: string(4000),
-      cause: string(4000),
-      evidenceRefs: { type: "array", minItems: 1, maxItems: 16, items: string(400) },
-      retryWhen: string(4000)
+      topic: string(64),
+      approach: failText,
+      symptom: failText,
+      cause: failText,
+      evidenceRefs: { type: "array", minItems: 1, maxItems: 8, items: string(250) },
+      retryWhen: failText
     }), false),
     tool("amem_correct", "Propose a correction to an exact curated entry id visible in this project. The host binds its current revision; the full accepted body including reason and provenance headers must fit 4000 characters. Review and accept or reject through the CLI under current policy before any note or supersession is written.", object7({ id: string(80), proposedText: string(4000), reason: string(4000), kind: { type: "string", enum: ["decision", "contract", "fail"] } }, ["id", "proposedText", "reason"]), false),
     tool("amem_vault_candidates", "List screened durable curated notes for review before moving them to a vault. Read only.", object7({ limit })),
@@ -16353,6 +16511,7 @@ var init_mcp_memory = __esm(() => {
   init_store();
   init_vault();
   init_candidate_origin();
+  init_topic();
   init_work_lists();
   TOOL_EVENTS = new Set(["PreToolUse", "PostToolUse", "PostToolUseFailure"]);
 });
@@ -16462,6 +16621,15 @@ var init_hook_jcode = __esm(() => {
   FIELD_BYTES = 16 * 1024 + 64;
 });
 
+// node_modules/@staix/agent-mem/src/memory/roots.ts
+var READ_BOUND;
+var init_roots = __esm(() => {
+  init_aliases();
+  init_platform();
+  init_project2();
+  READ_BOUND = 256 * 1024;
+});
+
 // node_modules/@staix/agent-mem/src/hooks.ts
 var hookStartedAt;
 var init_hooks = __esm(() => {
@@ -16481,6 +16649,7 @@ var init_hooks = __esm(() => {
   init_platform();
   init_policy();
   init_config();
+  init_roots();
   init_hook_contract();
   init_hook_contract();
   hookStartedAt = performance.now();
@@ -16548,6 +16717,7 @@ var init_session_brief = __esm(() => {
   init_config();
   init_candidate_pending();
   init_project2();
+  init_roots();
   init_reader_lease();
   init_metrics();
   init_shard();
@@ -17142,6 +17312,35 @@ var init_setup_writer_roots = __esm(() => {
   JOURNAL_MAX = 12 * MAX2;
 });
 
+// node_modules/@staix/agent-mem/src/setup-console.ts
+var init_setup_console = __esm(() => {
+  init_mutation();
+});
+
+// node_modules/@staix/agent-mem/src/memory/formats-raise.ts
+var PACKAGE_BYTES;
+var init_formats_raise = __esm(() => {
+  init_formats();
+  init_mutation();
+  init_platform();
+  PACKAGE_BYTES = 64 * 1024;
+});
+
+// node_modules/@staix/agent-mem/src/setup-drift.ts
+var JOURNAL_BYTES, READ_BYTES;
+var init_setup_drift = __esm(() => {
+  init_setup_writer_roots();
+  init_setup_toml();
+  init_setup_owned();
+  init_setup_paths();
+  init_hook_contract();
+  init_platform();
+  init_setup_console();
+  init_formats_raise();
+  JOURNAL_BYTES = 12 * SETUP_CONFIG_BYTES;
+  READ_BYTES = 32 * 1024 * 1024;
+});
+
 // node_modules/@staix/agent-mem/src/setup.ts
 var SETUP_ALL_TARGETS, PACKAGE_JSON_MAX;
 var init_setup = __esm(() => {
@@ -17160,6 +17359,8 @@ var init_setup = __esm(() => {
   init_sync_placement_effective_writers();
   init_sync_placement_guard();
   init_home();
+  init_setup_drift();
+  init_setup_console();
   init_style();
   init_platform();
   SETUP_ALL_TARGETS = SETUP_TARGETS.filter((target) => target !== "agy");
@@ -17192,6 +17393,7 @@ var init_src2 = __esm(() => {
   init_migrate_text();
   init_prune_text();
   init_shard_migration_text();
+  init_mcp();
   init_config();
   init_curated_brief_cache();
   init_sync_screen();
@@ -17226,7 +17428,6 @@ var init_src2 = __esm(() => {
   init_migrate();
   init_prune();
   init_shard_migration();
-  init_mcp();
   init_mcp_memory();
   init_policy();
   init_work_lists();
@@ -17255,7 +17456,7 @@ var init_src2 = __esm(() => {
 });
 
 // src/hub/log-rotation.ts
-import { appendFileSync, closeSync as closeSync10, copyFileSync, existsSync as existsSync9, fstatSync as fstatSync9, openSync as openSync10, readdirSync as readdirSync4, readSync as readSync7, renameSync as renameSync5, rmSync as rmSync7, statSync as statSync5, truncateSync } from "fs";
+import { appendFileSync, closeSync as closeSync11, copyFileSync, existsSync as existsSync9, fstatSync as fstatSync10, openSync as openSync11, readdirSync as readdirSync4, readSync as readSync8, renameSync as renameSync5, rmSync as rmSync7, statSync as statSync5, truncateSync } from "fs";
 import { basename as basename5, dirname as dirname13, join as join20 } from "path";
 function segmentsOf(file) {
   const dir = dirname13(file), prefix = `${basename5(file)}.`;
@@ -17296,7 +17497,7 @@ var init_log_rotation = __esm(() => {
 });
 
 // src/hub/events.ts
-import { appendFileSync as appendFileSync2, closeSync as closeSync11, existsSync as existsSync10, fstatSync as fstatSync10, openSync as openSync11, readFileSync as readFileSync9, readSync as readSync8 } from "fs";
+import { appendFileSync as appendFileSync2, closeSync as closeSync12, existsSync as existsSync10, fstatSync as fstatSync11, openSync as openSync12, readFileSync as readFileSync9, readSync as readSync9 } from "fs";
 function readEvents(file, since = 0) {
   for (let attempt = 0;; attempt++) {
     const segments = segmentsOf(file), out = [];
@@ -21044,7 +21245,7 @@ __export(exports_claude_implementer, {
   ClaudeImplementerPeer: () => ClaudeImplementerPeer
 });
 import { randomUUID as randomUUID9 } from "crypto";
-import { lstatSync as lstatSync19, mkdtempSync as mkdtempSync6, rmSync as rmSync8, writeFileSync as writeFileSync9 } from "fs";
+import { lstatSync as lstatSync22, mkdtempSync as mkdtempSync6, rmSync as rmSync8, writeFileSync as writeFileSync9 } from "fs";
 import { tmpdir as tmpdir5 } from "os";
 import { join as join22 } from "path";
 function provenVersion(binding) {
@@ -21102,7 +21303,7 @@ function claudeImplementerArgs(turn, mcp, settings, prompt, model) {
 async function proveClaudeImplementer(peer, command) {
   const binary = Bun.which(command[0], { PATH: process.env.PATH }) ?? command[0];
   const fingerprint = () => {
-    const file = realPath(binary), stat = lstatSync19(file);
+    const file = realPath(binary), stat = lstatSync22(file);
     return [file, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
   };
   const binding = fingerprint(), home = mkdtempSync6(join22(tmpdir5(), "ahub-claude-proof-"));
@@ -21717,7 +21918,7 @@ var init_reviewer_variants = __esm(() => {
 });
 
 // src/adapters/agy/hooks.ts
-import { closeSync as closeSync12, constants as constants9, fstatSync as fstatSync11, lstatSync as lstatSync20, openSync as openSync12, readSync as readSync9 } from "fs";
+import { closeSync as closeSync13, constants as constants10, fstatSync as fstatSync12, lstatSync as lstatSync23, openSync as openSync13, readSync as readSync10 } from "fs";
 import { homedir as homedir5 } from "os";
 import { isAbsolute as isAbsolute7, join as join23, relative as relative5 } from "path";
 import { createHash as createHash12 } from "crypto";
@@ -21782,11 +21983,11 @@ function readAgyTranscript(session, transcript, options) {
     let cursor = home;
     for (const name of relative5(home, transcript).split("/")) {
       cursor = join23(cursor, name);
-      if (lstatSync20(cursor).isSymbolicLink())
+      if (lstatSync23(cursor).isSymbolicLink())
         return empty;
     }
-    fd = openSync12(transcript, constants9.O_RDONLY | constants9.O_NOFOLLOW);
-    const stat = fstatSync11(fd);
+    fd = openSync13(transcript, constants10.O_RDONLY | constants10.O_NOFOLLOW);
+    const stat = fstatSync12(fd);
     if (!stat.isFile() || stat.nlink !== 1)
       return empty;
     if (options?.unchanged && stat.size === options.unchanged.size && stat.mtimeMs === options.unchanged.mtimeMs)
@@ -21801,7 +22002,7 @@ function readAgyTranscript(session, transcript, options) {
       const buffer = Buffer.alloc(stat.size - from);
       let bytes = 0;
       while (bytes < buffer.length) {
-        const count = readSync9(fd, buffer, bytes, buffer.length - bytes, from + bytes);
+        const count = readSync10(fd, buffer, bytes, buffer.length - bytes, from + bytes);
         if (!count)
           break;
         bytes += count;
@@ -21862,7 +22063,7 @@ function readAgyTranscript(session, transcript, options) {
     return empty;
   } finally {
     if (fd !== undefined)
-      closeSync12(fd);
+      closeSync13(fd);
   }
 }
 var EVENTS2, UUID2, record6 = (value) => !!value && typeof value === "object" && !Array.isArray(value), AGY_FACTS_HOOK;
@@ -22120,10 +22321,10 @@ var init_native_cli_entry_codex = () => {};
 
 // src/cli/kimi-plugin.ts
 import { randomUUID as randomUUID11 } from "crypto";
-import { closeSync as closeSync13, lstatSync as lstatSync21, mkdirSync as mkdirSync12, openSync as openSync13, readFileSync as readFileSync12, renameSync as renameSync6, rmdirSync as rmdirSync4, unlinkSync as unlinkSync4, writeFileSync as writeFileSync10 } from "fs";
+import { closeSync as closeSync14, lstatSync as lstatSync24, mkdirSync as mkdirSync12, openSync as openSync14, readFileSync as readFileSync12, renameSync as renameSync6, rmdirSync as rmdirSync4, unlinkSync as unlinkSync4, writeFileSync as writeFileSync10 } from "fs";
 import { dirname as dirname15, isAbsolute as isAbsolute8, join as join25 } from "path";
 function file(path, cap) {
-  const stat = lstatSync21(path, { throwIfNoEntry: false });
+  const stat = lstatSync24(path, { throwIfNoEntry: false });
   if (!stat)
     return;
   if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > cap)
@@ -22143,27 +22344,27 @@ function parse2(value, name) {
   }
 }
 function atomic(path, bytes, before) {
-  const current = lstatSync21(path, { throwIfNoEntry: false });
+  const current = lstatSync24(path, { throwIfNoEntry: false });
   if (before ? !current || current.dev !== before.dev || current.ino !== before.ino : current)
     throw new Error(`${path} changed before its managed write`);
   const temporary = `${path}.${randomUUID11()}.tmp`;
   let fd;
   try {
-    fd = openSync13(temporary, "wx", 384);
+    fd = openSync14(temporary, "wx", 384);
     writeFileSync10(fd, bytes);
-    closeSync13(fd);
+    closeSync14(fd);
     fd = undefined;
     renameSync6(temporary, path);
   } finally {
     if (fd !== undefined)
-      closeSync13(fd);
+      closeSync14(fd);
     try {
       unlinkSync4(temporary);
     } catch {}
   }
 }
 function removeFile(path, expected) {
-  const current = lstatSync21(path, { throwIfNoEntry: false });
+  const current = lstatSync24(path, { throwIfNoEntry: false });
   if (!current || !current.isFile() || current.isSymbolicLink() || current.nlink !== 1 || !readFileSync12(path).equals(expected))
     return;
   unlinkSync4(path);
@@ -22254,14 +22455,14 @@ function locked(options, run) {
   const path = join25(options.home, "agent-hub-plugin.lock");
   let fd;
   try {
-    fd = openSync13(path, "wx", 384);
+    fd = openSync14(path, "wx", 384);
   } catch {
     throw new Error(`Another Kimi plugin replacement is active or left a stale lock; retry after it exits or inspect ${path}`);
   }
   try {
     return run();
   } finally {
-    closeSync13(fd);
+    closeSync14(fd);
     unlinkSync4(path);
   }
 }
@@ -22303,7 +22504,7 @@ function cleanupKimiPlugin(options) {
   });
 }
 var EVENTS3, ID2 = "agent-hub", MAX_INSTALLED, MAX_HOOK, object8 = (value) => !!value && typeof value === "object" && !Array.isArray(value), directory = (path, required = true) => {
-  const stat = lstatSync21(path, { throwIfNoEntry: false });
+  const stat = lstatSync24(path, { throwIfNoEntry: false });
   if (stat && (!stat.isDirectory() || stat.isSymbolicLink()))
     throw new Error(`${path} must be a plain directory`);
   if (!stat && required)
@@ -23063,7 +23264,7 @@ var init_native_config_policy = __esm(() => {
 });
 
 // src/adapters/definitions/native-policy-aux.ts
-import { closeSync as closeSync14, constants as constants10, fstatSync as fstatSync12, openSync as openSync14, readdirSync as readdirSync5, readFileSync as readFileSync14 } from "fs";
+import { closeSync as closeSync15, constants as constants11, fstatSync as fstatSync13, openSync as openSync15, readdirSync as readdirSync5, readFileSync as readFileSync14 } from "fs";
 import { isAbsolute as isAbsolute9, join as join30, normalize } from "path";
 function claudeCrashPlan(_meta) {
   return { how: "claude: the Claude Code plugin reconnects by itself while that session is still open" };
@@ -23168,8 +23369,8 @@ function absoluteContinuityPath(value) {
 var str3 = (value) => typeof value === "string" && value ? value : undefined, PLUGINS, CLAUDE_ONLY, text2 = (file) => {
   let fd;
   try {
-    fd = openSync14(file, constants10.O_RDONLY | constants10.O_NONBLOCK);
-    const st = fstatSync12(fd);
+    fd = openSync15(file, constants11.O_RDONLY | constants11.O_NONBLOCK);
+    const st = fstatSync13(fd);
     if (!st.isFile() || st.size > 1024 * 1024)
       return;
     return readFileSync14(fd, "utf8");
@@ -23177,7 +23378,7 @@ var str3 = (value) => typeof value === "string" && value ? value : undefined, PL
     return;
   } finally {
     if (fd !== undefined)
-      closeSync14(fd);
+      closeSync15(fd);
   }
 }, json = (file) => {
   try {
@@ -23472,7 +23673,7 @@ var init_native_recovery = __esm(() => {
 });
 
 // src/adapters/kimi-tui-facts.ts
-import { closeSync as closeSync15, constants as constants11, fstatSync as fstatSync13, lstatSync as lstatSync22, openSync as openSync15, readSync as readSync10, readdirSync as readdirSync7 } from "fs";
+import { closeSync as closeSync16, constants as constants12, fstatSync as fstatSync14, lstatSync as lstatSync25, openSync as openSync16, readSync as readSync11, readdirSync as readdirSync7 } from "fs";
 import { createHash as createHash13 } from "crypto";
 import { basename as basename7, dirname as dirname16, isAbsolute as isAbsolute10, join as join34, relative as relative6 } from "path";
 import { homedir as homedir9 } from "os";
@@ -23494,26 +23695,26 @@ function encodeKimiTuiHook() {
   return;
 }
 function readBytes(path, cap, tail = false) {
-  const link = lstatSync22(path);
+  const link = lstatSync25(path);
   if (!link.isFile() || link.isSymbolicLink() || link.nlink !== 1)
     throw new Error("not a regular file");
-  const fd = openSync15(path, constants11.O_RDONLY | constants11.O_NOFOLLOW);
+  const fd = openSync16(path, constants12.O_RDONLY | constants12.O_NOFOLLOW);
   try {
-    const stat = fstatSync13(fd);
+    const stat = fstatSync14(fd);
     if (!stat.isFile() || stat.nlink !== 1 || !tail && stat.size > cap)
       throw new Error("invalid file");
     const length = Math.min(stat.size, cap), start = tail ? stat.size - length : 0;
     const bytes = Buffer.alloc(length);
     let offset = 0;
     while (offset < length) {
-      const count = readSync10(fd, bytes, offset, length - offset, start + offset);
+      const count = readSync11(fd, bytes, offset, length - offset, start + offset);
       if (count <= 0)
         throw new Error("short read");
       offset += count;
     }
     return bytes;
   } finally {
-    closeSync15(fd);
+    closeSync16(fd);
   }
 }
 function sessionDirectory(index, session) {
@@ -23553,7 +23754,7 @@ function taskInventory(agents) {
     if (!entry.isDirectory())
       continue;
     const tasks = join34(agents, entry.name, "tasks");
-    const dir = lstatSync22(tasks, { throwIfNoEntry: false });
+    const dir = lstatSync25(tasks, { throwIfNoEntry: false });
     if (!dir)
       continue;
     if (!dir.isDirectory() || dir.isSymbolicLink())
