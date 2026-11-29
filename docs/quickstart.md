@@ -18,7 +18,7 @@ Or use the matching GitHub release:
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.49.0
+bun add -g github:STAIxBWLB/agent-hub#v0.49.1
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -53,6 +53,12 @@ A project whose hub is stopped is upgraded without starting it: `ahub upgrade
 --to <version>` in it only retargets its runtime selection, and `ahub upgrade
 --all-stopped --to <version>` does that for every stopped project at once
 (`--dry-run` lists each one first).
+
+## Upgrading to 0.49.1
+
+Fixes `ahub upgrade`, restart and conductor recovery on a fresh install. agent-mem 0.42.0 pins `@staix/cli-output` 0.1.4, and a new install of 0.49.0 or older resolves it beside a hub on 0.1.3, so recovery refuses it with `memory runtime dependency identity/version mismatch`. 0.49.1 pins cli-output 0.1.4 and needs agent-mem 0.42.0 or later; a hub that loads 0.41.0 or older refuses memory at load. Console and CLI output stay the same. agent-mem 0.42.0 keeps its Korean search index in a separate cache, so an older amem sharing the memory home keeps its own. If you use placement sync, renew the writer inventory after the upgrade as agent-mem's 0.41.0 and 0.42.0 notes describe (`amem migrate --sync-placement --writers` lists the roots and the checkpoint command).
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.49.1` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
 ## Upgrading to 0.49.0
 
