@@ -1,4 +1,10 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runClaudeEntry } from "../src/adapters/definitions/native-cli-entry-claude.ts";
+import { buildLaunch, type ClaudeLaunchRecord } from "../src/cli/launch.ts";
+import { isClaudeSessionUuid } from "../src/hub/claude-state.ts";
 import { claudeChannelEvidence, classifyClaudeParentCommand } from "../src/adapters/claude-channel-evidence.ts";
 
 const launch = "claude --dangerously-load-development-channels plugin:agent-hub@agent-hub";
@@ -34,4 +40,67 @@ test("inherited marker is insufficient and an unreadable parent fails closed", (
   expect(claudeChannelEvidence({ AGENTHUB_CHANNEL: "1" }, process.ppid, () => undefined)).toBe("unknown");
   expect(claudeChannelEvidence({ AGENTHUB_CHANNEL: "1" }, process.ppid, () => { throw new Error("private process text"); })).toBe("unknown");
   expect(claudeChannelEvidence({ AGENTHUB_CHANNEL: "1" }, 1, () => launch)).toBe("unknown");
+});
+
+
+test("managed Claude keeps channel launch evidence and records the native session from argv", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ahub-claude-channel-argv-"));
+  const previous = { HOME: process.env.HOME, AGENTHUB_INSTANCE_ID: process.env.AGENTHUB_INSTANCE_ID, AGENTHUB_LAUNCH_ID: process.env.AGENTHUB_LAUNCH_ID };
+  const selected = crypto.randomUUID();
+  const cases = [
+    { args: [], generated: true },
+    { args: ["--model", "sonnet"], generated: true },
+    { args: ["--model", "sonnet", "--", "prompt"], generated: true },
+    { args: ["--session-id", selected], session: selected },
+    { args: ["--resume", selected], session: selected },
+    { args: ["--continue"] },
+  ];
+  const stop = new Error("fixture launch boundary");
+  try {
+    process.env.HOME = root;
+    for (const { args, generated, session } of cases) {
+      let original: string[] = [];
+      let recorded: string | undefined;
+      let observed: ReturnType<typeof buildLaunch> | undefined;
+      const context = {
+        args, cwd: root, stateDir: root, cliDir: import.meta.dir, unattendedEnv: false,
+        projectConfig: () => ({}),
+        fail: (reason: string) => { throw new Error(reason); },
+        helpers: {
+          readControl: () => ({ instanceId: "fixture" }),
+          prepareTerminalLaunch: async () => undefined,
+          claudeObservationHooks: () => undefined,
+          buildLaunch: (...parameters: Parameters<typeof buildLaunch>) => {
+            const launch = buildLaunch(...parameters);
+            original = [...launch.args];
+            return launch;
+          },
+          processSignature: () => "fixture",
+          recordClaudeLaunch: (_dir: string, record: ClaudeLaunchRecord) => { recorded = record.nativeSessionId; },
+          cleanupStaleClaudeSettings: () => {},
+          nativeLaunchEnv: () => ({}),
+          childEnv: () => ({}),
+          cleanupClaudeSettings: () => {},
+          runClaudeLaunch: async (launch: ReturnType<typeof buildLaunch>) => { observed = launch; throw stop; },
+        },
+      } as unknown as Parameters<typeof runClaudeEntry>[0];
+      await expect(runClaudeEntry(context)).rejects.toThrow("fixture launch boundary");
+      if (!observed) throw new Error("managed launch was not observed");
+      expect(classifyClaudeParentCommand([observed.cmd, ...observed.args].join(" "))).toBe("development-channel-launch");
+      if (generated) {
+        expect(isClaudeSessionUuid(recorded)).toBe(true);
+        const separator = original.indexOf("--");
+        const index = separator < 0 ? original.length : separator;
+        expect(observed.args).toEqual([...original.slice(0, index), "--session-id", recorded!, ...original.slice(index)]);
+      } else {
+        expect(observed.args).toEqual(original);
+        expect(recorded).toBe(session);
+      }
+    }
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    rmSync(root, { recursive: true, force: true });
+  }
 });

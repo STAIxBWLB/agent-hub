@@ -21,7 +21,7 @@ function managedSession(nativeArgs: string[]): string | undefined {
   if (options.some(arg => ["-c", "--continue", "--from-pr", "--teleport", "--fork-session"].some(flag => arg === flag || arg.startsWith(flag + "=")))) return;
   if (resume.length) return resume.length === 1 && isClaudeSessionUuid(resume[0]) ? resume[0] : undefined;
   const id = randomUUID();
-  nativeArgs.unshift("--session-id", id);
+  nativeArgs.splice(options.length, 0, "--session-id", id);
   return id;
 }
 
