@@ -79,7 +79,7 @@ function admissionHealth(file: string): LedgerHealth {
   finally { try { db?.close(); } catch { /* Inspection never repairs or alters admission state. */ } }
 }
 
-/** Scan only the two release directory levels, never capture contents or a referenced/symlinked directory. */
+/** Scan only the two release directory levels (and the top-level reserved names), never capture contents or a referenced/symlinked directory. */
 function quarantineHealth(home: string, active: boolean | undefined): RuntimePruneHealthCheck[] {
   const releases = join(home, "releases"), checks: RuntimePruneHealthCheck[] = [];
   let remaining = MAX_SCAN_ENTRIES, found = 0;
@@ -93,6 +93,13 @@ function quarantineHealth(home: string, active: boolean | undefined): RuntimePru
   };
   try {
     scan(releases, version => {
+      if (version.name.startsWith(".runtime-prune-")) { // #1781: `ahub releases prune` quarantines a bare coordinator source here
+        if (++found > MAX_QUARANTINES) throw new Error("quarantine result bound exceeded");
+        const path = join(releases, version.name), stat = info(path); if (!stat) return;
+        const unsafe = stat.isSymbolicLink() || !stat.isDirectory();
+        checks.push({ ok: undefined, name: "runtime quarantine", detail: `${unsafe ? "unsafe reserved quarantine path" : active === true ? "maintenance quarantine is in use" : "runtime quarantine remains"}; inspect ${path}` });
+        return;
+      }
       if (VERSION.exec(version.name)?.[0] !== version.name) return;
       const directory = join(releases, version.name);
       if (!version.isDirectory() || version.isSymbolicLink()) throw new Error(`unsafe version directory: ${directory}`);
