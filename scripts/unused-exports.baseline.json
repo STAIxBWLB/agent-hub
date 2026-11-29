@@ -9,7 +9,6 @@
   "src/adapters/agy/hooks.ts#readAgyTranscript",
   "src/adapters/channel-peer.ts#ChannelSocket",
   "src/adapters/claude-channel-evidence.ts#ClaudeAttachMode",
-  "src/adapters/claude-channel-evidence.ts#classifyClaudeParentCommand",
   "src/adapters/claude-channel-evidence.ts#claudeChannelEvidence",
   "src/adapters/claude-channel-evidence.ts#claudeParentCommandPort",
   "src/adapters/claude-task-sessions.ts#ClaudeTaskSession",
