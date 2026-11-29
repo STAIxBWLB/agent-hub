@@ -9,6 +9,10 @@ import { makeRecoveryDriver, preserveSource } from "../src/cli/upgrade-runtime.t
 import type { RecoveryOperation, UpgradePlan } from "../src/cli/upgrade.ts";
 import hubPackage from "../package.json";
 
+// The installed agent-mem's first-party siblings beside cli-output (mcp-stdio since 0.42.0); a real install places them next to it.
+const packageRoot = (name: string) => dirname(dirname(fileURLToPath(import.meta.resolve(name))));
+const memorySiblings = Object.keys(JSON.parse(readFileSync(join(packageRoot("@staix/agent-mem"), "package.json"), "utf8")).dependencies ?? {}).filter(name => name !== "@staix/cli-output");
+
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 function fixture(memory = true) {
@@ -23,6 +27,7 @@ function fixture(memory = true) {
     const published = dirname(dirname(fileURLToPath(import.meta.resolve("@staix/agent-mem"))));
     cpSync(published, dependency, { recursive: true });
     cpSync(dirname(dirname(fileURLToPath(import.meta.resolve("@staix/cli-output")))), join(root, "node_modules/@staix/cli-output"), { recursive: true });
+    for (const name of memorySiblings) cpSync(packageRoot(name), join(root, "node_modules", name), { recursive: true });
     mkdirSync(join(root, "node_modules/unrelated"));
     writeFileSync(join(root, "node_modules/unrelated/private.txt"), "must not copy");
     writeFileSync(join(dependency, "private-extra.txt"), "not a published runtime asset");
@@ -106,6 +111,7 @@ test("a cached release never resolves a deleted dependency from an ancestor chec
   for (const name of ["src", "plugins", "templates", ".claude-plugin", "package.json"]) cpSync(join(f.root, name), join(runtime, name), { recursive: true });
   cpSync(f.dependency, memory, { recursive: true });
   cpSync(join(f.root, "node_modules/@staix/cli-output"), join(install, "node_modules/@staix/cli-output"), { recursive: true });
+  for (const name of memorySiblings) cpSync(join(f.root, "node_modules", name), join(install, "node_modules", name), { recursive: true });
   writeFileSync(join(install, "verified.json"), JSON.stringify({ integrity: "sha512-fixture", digest: verifyPackage(runtime, "0.0.0") }));
   rmSync(memory, { recursive: true });
   // A fresh coordinator must not inherit this process's module-resolution cache.
@@ -164,6 +170,7 @@ function declareMemoryPins(root: string, pins: Record<string, string>) {
 
 function installPinnedFixture(root: string, name: string, version: string): string {
   const installed = join(root, "node_modules", name);
+  rmSync(installed, { recursive: true, force: true });
   for (const dir of ["src", "fixtures"]) mkdirSync(join(installed, dir), { recursive: true });
   for (const asset of ["src/index.ts", "fixtures/example.json", "README.md", "LICENSE"])
     writeFileSync(join(installed, asset), `fixture ${asset}\n`);

@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import { packageDigest, preserveRuntimeDependencies } from "../src/cli/recovery-package.ts";
 import hubPackage from "../package.json";
 
+const memoryPackage = JSON.parse(readFileSync(join(dirname(dirname(fileURLToPath(import.meta.resolve("@staix/agent-mem")))), "package.json"), "utf8"));
+
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 function fixture() {
@@ -13,7 +15,8 @@ function fixture() {
   const root = join(base, "runtime"), target = join(base, "capture");
   for (const dir of ["src", "plugins", "templates", ".claude-plugin"]) mkdirSync(join(root, dir), { recursive: true });
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "@staix/agent-hub", version: "0.0.0", dependencies: hubPackage.dependencies }));
-  for (const name of ["agent-mem", "cli-output"]) {
+  // Stage the installed agent-mem with every first-party sibling it declares (cli-output, and mcp-stdio since 0.42.0).
+  for (const name of ["agent-mem", ...Object.keys(memoryPackage.dependencies ?? {}).map(dep => dep.slice("@staix/".length))]) {
     const entry = fileURLToPath(import.meta.resolve(`@staix/${name}`));
     cpSync(dirname(dirname(entry)), join(root, "node_modules", "@staix", name), { recursive: true });
   }
