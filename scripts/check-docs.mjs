@@ -142,7 +142,7 @@ if (process.env.AHUB_CHECK_ROADMAP === "1") {
 if (!jsonOutput) for (const report of reports) console.log(`docs: ${report}`);
 if (requireFresh && reports.length) errors.push("release requires fresh documentation stamps");
 if (requireFresh && errors.length) errors.push("release refused: merge the release PR with a merge commit and verify all documentation stamps before tagging");
-if (jsonOutput) console.log(JSON.stringify({ schemaVersion: 1, ...(headId ? { head: headId } : {}), ...(packageVersion ? { version: packageVersion } : {}), documents, errors: errors.length, fresh: !errors.length && !reports.length }));
+if (jsonOutput) console.log(JSON.stringify({ schemaVersion: 1, ...(headId ? { head: headId } : {}), ...(packageVersion ? { version: packageVersion } : {}), documents, errors: errors.length, fresh: !errors.length && !reports.length, ...(committed && errors.length ? { messages: errors.slice(0, 3).map(message => message.slice(0, 300)) } : {}) }));
 else for (const error of errors) console.error(`docs: ERROR ${error}`);
 if (errors.length) process.exitCode = 1;
 else if (!jsonOutput) console.log(`docs: OK (${reports.length} stale document${reports.length === 1 ? "" : "s"})`);

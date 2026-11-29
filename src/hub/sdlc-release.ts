@@ -1,10 +1,13 @@
 import type { Task } from "./board.ts";
 import type { Release } from "./planning.ts";
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { childEnv, stopOwnedProcess } from "./child-process.ts";
-import { hubGitSync } from "./git.ts";
+import { hubGitSync, hubGitEnv } from "./git.ts";
+import { realPath } from "./project.ts";
+import type { ReleaseDocsPolicy } from "./sdlc-release-policy.ts";
 import type { SdlcGh } from "./sdlc.ts";
 // Standalone document evidence does not need lifecycle/review code; load the default remote reader only when used.
 let importDiagnosticShown = false;
@@ -21,15 +24,18 @@ const sdlcGh: SdlcGh = async (...args) => {
   try { return await reader.sdlcGh(...args); }
   catch { return { code: 1, stdout: "" }; }
 };
-export interface DocEvidence { schemaVersion: 1; head?: string; version?: string; documents: { path?: string; state: "fresh" | "stale" | "nonancestor" | "unknown"; verifiedAgainst?: string; commits?: number; dirty?: boolean }[]; errors: number; fresh: boolean; }
+export interface DocEvidence { schemaVersion: 1; head?: string; version?: string; documents: { path?: string; state: "fresh" | "stale" | "nonancestor" | "unknown"; verifiedAgainst?: string; commits?: number; dirty?: boolean }[]; errors: number; fresh: boolean; messages?: string[]; }
 export type ReleaseReportSource = "package.json" | "release-notes" | "none" | "unknown";
-export type ReleaseReportDocsSource = "checker" | "none" | "unknown";
+export type ReleaseReportDocsSource = "checker" | "none" | "command" | "unknown";
+type ProjectChecker = Extract<ReleaseDocsPolicy, { source: "command" }>;
 export type ReleaseReportAuthorizationState = "matched" | "missing" | "stale" | "unavailable";
 export interface ReleaseReportPolicy {
   versionSource: ReleaseReportSource;
   docsSource: ReleaseReportDocsSource;
   authorization: ReleaseReportAuthorizationState;
   version?: string;
+  /** Host-only checker selection. Public readiness copies only the policy summary. */
+  checker?: ProjectChecker;
 }
 export interface ReleaseReadiness { /** #1403 A4: the newest security audit as counts only (ref, profile, partial, unit states, finding tallies); never a path, a finding or a blocker. */ securityAudit?: import("./security-audit.ts").AuditSummary; /** #481 AC12: interval, approval-to-release lead time and hotfix rate over shipped releases, filled by Tasks.releaseReadiness. */ releaseMetrics?: ReturnType<typeof releaseMetrics>; releasePolicy?: ReleaseReportPolicy; repo: string; head?: string; version?: string; tag?: string; tagCommit?: string; commits: string[]; mergedPrs: { pr: number; commit: string }[]; documents?: DocEvidence; liveIssues: { id: number; state: "open" | "closed" | "unknown" }[]; blockers: string[]; sourceReady: boolean; native: "unverified"; ready: false; }
 export type ReleaseGit = (args: string[]) => { code: number; stdout: string };
@@ -43,32 +49,70 @@ function tagMatches(target: unknown, commit: string): boolean {
   const oid = parsed?.oid ?? parsed?.target?.oid;
   return typeof oid === "string" && SHA.test(oid) && oid === commit;
 }
-/** Package-owned checker only; no caller-supplied program or document text is executed. */
+/** The bundled checker or the candidate's verified regular project checker may run. */
 /** #1120: why no evidence could be read, apart from evidence that says the documents are stale. */
 export type DocEvidenceRead = { evidence: DocEvidence } | { unavailable: string };
 const CHECKER_PATH = fileURLToPath(new URL("../../scripts/check-docs.mjs", import.meta.url));
-const CHECKER_MISSING = "the documentation checker scripts/check-docs.mjs is missing from the running hub, which predates the fix that carries it into captured runtimes; record consent from a hub started from a checkout or a release that carries the checker (docs/sdlc.md, release preparation)";
-const CHECKER_FAILED = "the documentation checker in the running hub did not finish with readable evidence (it timed out, crashed or printed unreadable output); run `node scripts/check-docs.mjs --json --committed` in the candidate checkout to see why, then retry";
+const CHECKER_MISSING = "the documentation checker scripts/check-docs.mjs is missing from the running hub (bundled checker); record consent from a hub started from a checkout or a release that carries the checker (docs/sdlc.md, release preparation)";
+function checkerName(command?: ProjectChecker): string {
+  return command ? `project checker ${command.path}` : "bundled checker";
+}
+
+async function checkerCommand(root: string, command?: ProjectChecker): Promise<string> {
+  const { shellQuote } = await import("../cli/shell-quote.ts");
+  return command
+    ? `cd ${shellQuote(root)} && ${shellQuote(process.execPath)} ${shellQuote(join(root, command.path))} ${shellQuote(root)} --json --committed`
+    : `cd ${shellQuote(dirname(dirname(CHECKER_PATH)))} && node scripts/check-docs.mjs --json --committed ${shellQuote(root)}`;
+}
+
+export async function documentationRefusal(root: string, evidence?: DocEvidence, command?: ProjectChecker): Promise<string> {
+  const message = evidence?.messages?.[0];
+  const reason = message ? (await import("./sdlc-release-diagnostics.ts")).releaseDiagnostic(message) : undefined;
+  return `${checkerName(command)}${reason ? `: ${reason}` : ""}; run \`${await checkerCommand(root, command)}\`, restamp the stale documents in a committed change, then authorize again`;
+}
+
+export function verifiedProjectChecker(root: string, command: ProjectChecker): string | undefined {
+  if (!command.blob || !SHA.test(command.blob)) return;
+  try {
+    const canonical = realPath(root), path = join(canonical, command.path);
+    if (realPath(path) !== path || !lstatSync(path).isFile()) return;
+    const hash = hubGitSync(["hash-object", "--no-filters", "--", path], {
+      cwd: canonical, env: hubGitEnv(process.env, { repositoryIsolation: true }), encoding: "utf8",
+      timeout: 1000, maxBuffer: 1024,
+    });
+    if (hash.status === 0 && hash.stdout?.trim() === command.blob) return path;
+  } catch { /* unavailable checkout evidence */ }
+}
 export async function readDocEvidence(root: string, timeoutMs = 10_000): Promise<DocEvidence | undefined> {
   const read = await readDocEvidenceDetailed(root, timeoutMs);
   return "evidence" in read ? read.evidence : undefined;
 }
-export function readDocEvidenceDetailed(root: string, timeoutMs = 10_000, checker = CHECKER_PATH): Promise<DocEvidenceRead> {
-  if (!existsSync(checker)) return Promise.resolve({ unavailable: CHECKER_MISSING });
-  return new Promise(resolve => {
-    const child = spawn(process.execPath, [checker, root, "--json", "--committed"], { cwd: root, env: childEnv(), detached: true, stdio: ["ignore", "pipe", "ignore"] });
+export async function readDocEvidenceDetailed(root: string, timeoutMs = 10_000, checker: string | ProjectChecker = CHECKER_PATH): Promise<DocEvidenceRead> {
+  const command = typeof checker === "string" ? undefined : checker;
+  const program = typeof checker === "string" ? checker : verifiedProjectChecker(root, checker);
+  if (!program) return Promise.resolve({ unavailable: `project documentation checker ${command!.path} differs from the candidate commit; restore it before running ahub sdlc authorize-release` });
+  if (!existsSync(program) && !command) return Promise.resolve({ unavailable: CHECKER_MISSING });
+  const failureMessage = async () => `${checkerName(command)} did not finish with readable evidence (it timed out, crashed or printed unreadable output); run \`${await checkerCommand(root, command)}\` to see why, then retry`;
+  return new Promise((resolve, reject) => {
+    const failed = () => { void failureMessage().then(unavailable => resolve({ unavailable }), reject); };
+    const child = spawn(process.execPath, [program, root, "--json", "--committed"], { cwd: root, env: childEnv(), detached: true, stdio: ["ignore", "pipe", "ignore"] });
     let output = "", invalid = false;
     const stop = () => { invalid = true; void stopOwnedProcess(child, { group: true }).catch(() => {}); };
     const timer = setTimeout(stop, Math.max(1, Math.min(10_000, timeoutMs)));
     child.stdout?.setEncoding("utf8"); child.stdout?.on("data", chunk => { output += chunk; if (Buffer.byteLength(output) > 256 * 1024) { output = ""; stop(); } });
-    child.once("error", () => { invalid = true; clearTimeout(timer); resolve({ unavailable: CHECKER_FAILED }); });
+    child.once("error", () => { invalid = true; clearTimeout(timer); failed(); });
     child.once("close", (code, signal) => {
-      clearTimeout(timer); if (invalid || signal || (code !== 0 && code !== 1)) return resolve({ unavailable: CHECKER_FAILED });
+      clearTimeout(timer); if (invalid || signal || (code !== 0 && code !== 1)) return failed();
       try {
         const data = JSON.parse(output);
-        if (data.schemaVersion !== 1 || !Array.isArray(data.documents) || data.documents.length > 128 || !Number.isSafeInteger(data.errors) || data.errors < 0 || typeof data.fresh !== "boolean" || (data.head !== undefined && !SHA.test(data.head)) || (data.version !== undefined && !VERSION.test(data.version)) || data.documents.some((d: {state?:string}) => !["fresh","stale","nonancestor","unknown"].includes(d.state ?? ""))) return resolve({ unavailable: CHECKER_FAILED });
+        if (data.schemaVersion !== 1 || !Array.isArray(data.documents) || data.documents.length > 128 || !Number.isSafeInteger(data.errors) || data.errors < 0 || typeof data.fresh !== "boolean" || (data.head !== undefined && !SHA.test(data.head)) || (data.version !== undefined && !VERSION.test(data.version)) || data.documents.some((d: {state?:string}) => !["fresh","stale","nonancestor","unknown"].includes(d.state ?? ""))) return failed();
+        if (data.messages !== undefined && (!Array.isArray(data.messages) || data.messages.length > 3
+          || data.messages.some((message: unknown) => typeof message !== "string" || message.length > 300)))
+          return failed();
+        if (command && (!data.head || !data.version || data.documents.some((row: DocEvidence["documents"][number]) => typeof row.dirty !== "boolean")))
+          return failed();
         resolve({ evidence: data });
-      } catch { resolve({ unavailable: CHECKER_FAILED }); }
+      } catch { failed(); }
     });
   });
 }
@@ -152,10 +196,25 @@ export async function readReleaseReadiness(root: string, repo: string, liveIssue
   const skipDocs = report.releasePolicy?.docsSource === "none" || report.releasePolicy?.authorization === "unavailable"
     || !!report.releasePolicy && report.releasePolicy.versionSource !== "package.json" && report.releasePolicy.authorization !== "matched";
   const left = deadline - performance.now();
-  report.documents = !skipDocs && left > 0 ? await (readers.docs ?? ((dir, ms) => readDocEvidenceDetailed(dir, ms, readers.checker).then(read => "evidence" in read ? read.evidence : undefined)))(root,Math.min(10_000,left)) : undefined;
-  const checkerMissing = !skipDocs && !readers.docs && !existsSync(readers.checker ?? CHECKER_PATH); // #1120: a hub without the checker says so instead of calling the documents stale
-  if (checkerMissing) report.blockers.push("documentation checker unavailable in the running hub: " + CHECKER_MISSING);
-  else if (!skipDocs && (!report.documents || report.documents.head !== head || !report.documents.fresh || report.documents.errors || report.documents.documents.some(d => d.state !== "fresh"))) report.blockers.push("documentation freshness or ancestry is unknown or stale");
+  const command = releasePolicy?.checker;
+  let unavailable: string | undefined;
+  if (!skipDocs && left > 0) {
+    if (releasePolicy?.docsSource === "command" && !command) unavailable = "project checker identity unavailable; commit the checker and authorize again";
+    else if (readers.docs && !command) report.documents = await readers.docs(root, Math.min(10_000, left));
+    else {
+      const read = await readDocEvidenceDetailed(root, Math.min(10_000, left), command ?? readers.checker);
+      if ("unavailable" in read) unavailable = read.unavailable;
+      else report.documents = read.evidence;
+    }
+  }
+  if (unavailable) report.blockers.push("documentation checker unavailable in the running hub: " + unavailable);
+  else if (!skipDocs && (!report.documents || report.documents.head !== head || command && report.documents.version !== report.version
+    || !report.documents.fresh || report.documents.errors || report.documents.documents.some(d => d.state !== "fresh" || command && d.dirty))) {
+    report.blockers.push(command || report.documents?.messages?.length
+      ? `documentation freshness or ancestry is unknown or stale: ${await documentationRefusal(root, report.documents, command)}`
+      : "documentation freshness or ancestry is unknown or stale");
+  }
+  if (report.documents) delete report.documents.messages;
   if (!liveIssues.length) report.blockers.push("native verification ledger unspecified");
   for (const id of liveIssues) {
     const reply = await gh(["issue","view",String(id),"--repo",repo,"--json","number,state"]); let state: "open"|"closed"|"unknown" = "unknown";
@@ -193,7 +252,8 @@ export async function readReleaseReadiness(root: string, repo: string, liveIssue
     try { current = readers.reportPolicy(head, repo); } catch { /* a report recheck failure is stale authorization */ }
     const prior = report.releasePolicy;
     if (!current || current.authorization !== "matched" || current.versionSource !== prior.versionSource
-      || current.docsSource !== prior.docsSource || current.version !== report.version) {
+      || current.docsSource !== prior.docsSource || current.version !== report.version
+      || JSON.stringify(current.checker) !== JSON.stringify(command)) {
       report.releasePolicy = { ...prior, authorization: "stale" };
       if (prior.versionSource !== "package.json") report.version = undefined;
       report.sourceReady = false;
