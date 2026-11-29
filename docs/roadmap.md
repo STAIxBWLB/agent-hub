@@ -8,13 +8,13 @@ Generated from the public roadmap view.
 
 Startup reconcile bounded, task detail never cut silently, compat CI opens its own verification PRs, every command meets CLI output standard v1, the top CI flake is gone, and a moved repository keeps its registration
 
-State: active. Tasks: 36/40 approved. Issues: 4/7 closed; 2 unknown. Private tasks withheld: 0.
+State: active. Tasks: 36/40 approved. Issues: 6/7 closed; 0 unknown. Private tasks withheld: 0.
 - staixbwlb/agent-hub#1248: closed
 - staixbwlb/agent-hub#1424: closed
 - staixbwlb/agent-hub#1445: closed
-- staixbwlb/agent-hub#1578: unknown
+- staixbwlb/agent-hub#1578: closed
 - staixbwlb/agent-hub#1648: closed
-- staixbwlb/agent-hub#1654: unknown
+- staixbwlb/agent-hub#1654: closed
 - staixbwlb/agent-hub#1669: open
 
 ### 7. Person-run receipts, decisions and trackers
@@ -36,8 +36,8 @@ State: active. Tasks: 39/49 approved. Issues: 1/7 closed; 0 unknown. Private tas
 
 A verdict is bound to the tree it read, carried findings get an owner answer on re-file, review depth follows a risk tier, and a spec issue is stated back by a fresh reader before acceptance
 
-State: planned. Tasks: 7/8 approved. Issues: 0/4 closed; 1 unknown. Private tasks withheld: 0.
-- staixbwlb/agent-hub#1645: unknown
+State: planned. Tasks: 7/8 approved. Issues: 0/4 closed; 0 unknown. Private tasks withheld: 0.
+- staixbwlb/agent-hub#1645: open
 - staixbwlb/agent-hub#1646: open
 - staixbwlb/agent-hub#1657: open
 - staixbwlb/agent-hub#1658: open

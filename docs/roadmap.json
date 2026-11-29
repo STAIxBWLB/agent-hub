@@ -25,7 +25,7 @@
         },
         {
           "ref": "staixbwlb/agent-hub#1578",
-          "state": "unknown"
+          "state": "closed"
         },
         {
           "ref": "staixbwlb/agent-hub#1648",
@@ -33,7 +33,7 @@
         },
         {
           "ref": "staixbwlb/agent-hub#1654",
-          "state": "unknown"
+          "state": "closed"
         },
         {
           "ref": "staixbwlb/agent-hub#1669",
@@ -52,9 +52,9 @@
           "total": 40
         },
         "issues": {
-          "closed": 4,
+          "closed": 6,
           "total": 7,
-          "unknown": 2
+          "unknown": 0
         },
         "specs": {
           "fresh": 1,
@@ -193,7 +193,7 @@
       "issues": [
         {
           "ref": "staixbwlb/agent-hub#1645",
-          "state": "unknown"
+          "state": "open"
         },
         {
           "ref": "staixbwlb/agent-hub#1646",
@@ -217,7 +217,7 @@
         "issues": {
           "closed": 0,
           "total": 4,
-          "unknown": 1
+          "unknown": 0
         },
         "specs": {
           "fresh": 0,
