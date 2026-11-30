@@ -499,6 +499,12 @@ PR is conflicting. If the conflict clears on the same head, report a still-missi
 run after a successful read. The watcher keeps running until its phase deadline.
 Each notice carries identifiers and check names only. Merge remains a
 separate guarded action.
+On a ready PR in review or approved, a configured retry budget can rerun one
+failed required shard from a verified workflow run. The hub reserves each
+attempt in task history before dispatch. Reservations bind the job, run
+attempt and PR head, survive hub restarts and reset for a new head. A failed
+dispatch consumes its reservation because GitHub may already have accepted it.
+
 
 Approving a dependency sends one `ready` task notice to the owner of each
 owned, unstarted dependent with no remaining dependency or planned-start

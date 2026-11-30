@@ -18,7 +18,12 @@ export interface CiSnapshot {
   mergeable?: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
   hasRuns?: boolean;
   failedChecks?: readonly string[];
+  /** A failure in the required CI workflow, whether or not it is safe to rerun. */
+  retryWorkflowFailure?: true;
+  retry?: CiShardRetry;
 }
+
+export interface CiShardRetry { job: string; run: number; attempt: number }
 
 export interface CiWatch { id: number; head: string; repo: string; pr: number; deadlineAt: number; phase: CiPhase }
 type Entry = { watch: CiWatch; timer?: ReturnType<typeof setTimeout>; reading?: boolean; renew?: boolean; conflicts: number };
@@ -88,12 +93,72 @@ const CI_QUERY = `query($owner:String!,$name:String!,$number:Int!){
     headRefOid state isDraft mergeable
     timelineItems(last:1,itemTypes:[READY_FOR_REVIEW_EVENT]){nodes{... on ReadyForReviewEvent{createdAt}}}
     commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){nodes{
-      ... on CheckRun{name status conclusion startedAt checkSuite{workflowRun{createdAt workflow{resourcePath}}}}
+      ... on CheckRun{name status conclusion startedAt checkSuite{
+        status matchingPullRequests(first:2){nodes{number}pageInfo{hasNextPage}}
+        workflowRun{databaseId runAttempt event createdAt workflow{resourcePath}}
+      }}
       ... on StatusContext{context state}
     }pageInfo{hasNextPage}}}}}}
     reviewThreads(first:100){nodes{isResolved}pageInfo{hasNextPage}}
   }}
 }`;
+
+type ShardCheck = { name?: unknown; status?: unknown; conclusion?: unknown; startedAt?: unknown; workflowName?: unknown;
+  checkSuite?: { status?: unknown; matchingPullRequests?: { nodes?: { number?: unknown }[]; pageInfo?: { hasNextPage?: unknown } };
+    workflowRun?: { databaseId?: unknown; runAttempt?: unknown; event?: unknown; createdAt?: unknown; workflow?: { resourcePath?: unknown } } } };
+
+function shardAggregate(name: unknown): string | undefined {
+  if (typeof name !== "string") return undefined;
+  const shard = /^(check \(ubuntu-latest\)|check \(macos-latest\)) shard ([1-9]\d*)\/([1-9]\d*)$/.exec(name)
+    ?? /^(seeded guards) \(([1-9]\d*)\/([1-9]\d*)\)$/.exec(name);
+  return shard && Number(shard[2]) <= Number(shard[3]) ? shard[1] : undefined;
+}
+
+const failedCheck = (row: ShardCheck) => row.status === "COMPLETED"
+  && ["FAILURE", "ERROR", "TIMED_OUT", "ACTION_REQUIRED"].includes(String(row.conclusion));
+
+function matchingCompletedRun(watch: CiWatch, row: ShardCheck, readyAt?: number) {
+  const suite = row.checkSuite, workflow = suite?.workflowRun, prs = suite?.matchingPullRequests;
+  const expectedWorkflow = `/${watch.repo}/actions/workflows/check.yml`.toLowerCase();
+  if (suite?.status !== "COMPLETED" || !workflow || typeof workflow.workflow?.resourcePath !== "string"
+      || workflow.workflow.resourcePath.toLowerCase() !== expectedWorkflow || workflow.event !== "pull_request"
+      || prs?.pageInfo?.hasNextPage !== false || !Array.isArray(prs.nodes) || prs.nodes.length !== 1 || prs.nodes[0]?.number !== watch.pr) return;
+  const runCreatedAt = typeof workflow.createdAt === "string" ? Date.parse(workflow.createdAt) : NaN;
+  if (readyAt !== undefined && (!Number.isFinite(runCreatedAt) || runCreatedAt <= readyAt)) return;
+  return workflow;
+}
+
+function retryWorkflowFailure(watch: CiWatch, names: readonly string[], rows: readonly ShardCheck[], result: CiSnapshot, readyAt?: number): CiSnapshot {
+  const current = latestCheckRuns(rows), failed = current.filter(failedCheck);
+  if (result.result === "incomplete" && names.length && names.every(name => {
+    const required = current.filter(row => row.name === name);
+    return required.length === 1 && required[0]?.status === "COMPLETED" && required[0].conclusion === "SKIPPED";
+  })) {
+    const decision = failed.find(row => row.name === "decision" && matchingCompletedRun(watch, row, readyAt));
+    if (decision) return { result: "failed", failedChecks: ["decision"], retryWorkflowFailure: true };
+  }
+  if (result.result !== "failed") return result;
+  const failedShards = failed.filter(row => {
+    const aggregate = shardAggregate(row.name);
+    return aggregate !== undefined && names.includes(aggregate) && result.failedChecks?.includes(aggregate);
+  });
+  if (!failedShards.length) {
+    const aggregate = failed.some(row => typeof row.name === "string" && DEFERRED_ON_DRAFT.includes(row.name)
+      && result.failedChecks?.includes(row.name) && matchingCompletedRun(watch, row, readyAt));
+    return aggregate ? { ...result, retryWorkflowFailure: true } : result;
+  }
+  const local = { ...result, retryWorkflowFailure: true as const, failedChecks: failedShards.map(row => row.name as string) };
+  if (failedShards.length !== 1 || result.failedChecks?.length !== 1) return local;
+  const shard = failedShards[0]!, workflow = matchingCompletedRun(watch, shard, readyAt);
+  if (!workflow) return local;
+  const { databaseId: run, runAttempt: attempt } = workflow;
+  if (typeof run !== "number" || !Number.isSafeInteger(run) || run < 1 || typeof attempt !== "number" || !Number.isSafeInteger(attempt) || attempt < 1) return local;
+  // The failed aggregate is the dependent check for this shard. A second failed job makes --failed too broad.
+  const aggregate = shardAggregate(shard.name);
+  if (failed.some(row => row !== shard && row.checkSuite?.workflowRun?.databaseId === run
+      && row.checkSuite.workflowRun.runAttempt === attempt && row.name !== aggregate)) return local;
+  return { ...local, retry: { job: shard.name as string, run, attempt } };
+}
 
 /** Read exact-head checks, conflicts and thread resolution in one metadata-only GraphQL call. */
 async function pollCiSnapshot(watch: CiWatch, required: readonly string[], run: SdlcGh): Promise<CiSnapshot> {
@@ -124,7 +189,8 @@ async function pollCiSnapshot(watch: CiWatch, required: readonly string[], run: 
     if (readyAt !== undefined && !Number.isFinite(readyAt)) return { ...pending, mergeable, ...(hasRuns ? { hasRuns } : {}) };
     if (phase === "approved" && body.isDraft) return { ...pending, mergeable, hasRuns };
     const statusCheckRollup = rows.map(row => ({ ...row, workflowName: row?.checkSuite?.workflowRun?.workflow?.resourcePath, runCreatedAt: row?.checkSuite?.workflowRun?.createdAt }));
-    const result = evaluateCi({ ...body, statusCheckRollup }, names, phase === "draft", readyAt);
+    let result = evaluateCi({ ...body, statusCheckRollup }, names, phase === "draft", readyAt);
+    if (!body.isDraft && phase !== "draft") result = retryWorkflowFailure(watch, names, statusCheckRollup, result, readyAt);
     if (phase === "approved" && result.result === "passed" && (mergeable !== "MERGEABLE" || threads.nodes.some((thread: { isResolved: boolean }) => !thread.isResolved))) {
       return { ...pending, mergeable, hasRuns };
     }
@@ -139,6 +205,7 @@ export interface CiWatchersOptions {
   now?: () => number;
   poll: (watch: CiWatch) => Promise<CiPoll | CiSnapshot>;
   current: (watch: CiWatch) => boolean;
+  retry?: (watch: CiWatch, attempt: CiShardRetry) => Promise<boolean>;
   finish: (watch: CiWatch, outcome: CiOutcome, snapshot?: CiSnapshot) => void | Promise<void>;
 }
 
@@ -241,7 +308,7 @@ export class CiWatchers {
   private expire(entry: Entry): boolean {
     const { watch } = entry;
     if (this.now() < watch.deadlineAt) return false;
-    if (this.end(entry) && !(["passed", "failed", "incomplete", "conflicting", "missing-run"] as const)
+    if (this.end(entry) && !(["passed", "failed", "incomplete"] as const)
       .some(outcome => this.reports(watch).keys.has(this.key(watch, outcome)))) this.report(watch, "deadline");
     return true;
   }
@@ -269,6 +336,15 @@ export class CiWatchers {
     if (snapshot.mergeable !== "CONFLICTING" && snapshot.hasRuns === false && !reports.sawRuns && this.now() >= reports.missingRunAt) this.report(watch, "missing-run", snapshot);
     entry.conflicts = snapshot.mergeable === "CONFLICTING" ? entry.conflicts + 1 : 0;
     if (entry.conflicts >= 2) this.report(watch, "conflicting", snapshot);
+    if (snapshot.mergeable === "MERGEABLE" && snapshot.retry && this.o.retry) {
+      entry.reading = true;
+      let handled: boolean;
+      try { handled = await this.o.retry(watch, snapshot.retry); } finally { entry.reading = false; }
+      if (this.active.get(watch.id) !== entry) return;
+      if (entry.watch !== watch) { this.schedule(entry); return; }
+      if (!this.o.current(watch)) { this.end(entry); return; }
+      if (handled) { this.schedule(entry); return; }
+    }
     if (result === "pending") {
       if (entry.renew) { entry.renew = false; watch.deadlineAt = this.now() + this.deadlineMs; }
     } else if (snapshot.mergeable !== "CONFLICTING" && this.report(watch, result, snapshot)) {

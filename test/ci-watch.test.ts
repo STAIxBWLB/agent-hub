@@ -588,3 +588,183 @@ test("#1801 one PR metadata query distinguishes older draft results and complete
   }
   expect((await probe({ macConclusion: "SUCCESS" })).result).toBe("passed");
 });
+
+const UBUNTU_SHARD = "check (ubuntu-latest) shard 1/6";
+const MAC_AGGREGATE = "check (macos-latest)";
+
+async function retryRig(limit: number) {
+  const cwd = mkdtempSync(join(tmpdir(), "ahub-ci-retry-")), file = join(cwd, "hub.db"), bus = new Bus({ batchMs: 0 });
+  let board = new Board(file);
+  const calls: string[][] = [], notices: string[] = [];
+  const state = { head, attempt: 1, polls: 0, draft: false, failures: [UBUNTU_SHARD], matchedPr: 1, event: "pull_request", readyAt: undefined as string | undefined, refuse: false };
+  const suite = () => ({
+    status: "COMPLETED", matchingPullRequests: { nodes: [{ number: state.matchedPr }], pageInfo: { hasNextPage: false } },
+    workflowRun: { databaseId: 54321, runAttempt: state.attempt, event: state.event, createdAt: "2026-11-30T00:01:00Z",
+      workflow: { resourcePath: "/o/r/actions/workflows/check.yml" } },
+  });
+  const gh: SdlcGh = async args => {
+    if (args[0] === "run") { calls.push(args); return { code: state.refuse ? 1 : 0, stdout: "" }; }
+    if (args[0] !== "api" || args[1] !== "graphql" || !args.some(arg => arg.includes("READY_FOR_REVIEW_EVENT"))) throw new Error("unexpected GitHub call");
+    state.polls++;
+    const failed = new Set(state.failures);
+    if (state.failures.some(name => name.startsWith("check (ubuntu-latest) shard "))) failed.add("check (ubuntu-latest)");
+    if (failed.has("seeded guards (1/4)")) failed.add("seeded guards");
+    if (state.failures.some(name => name.startsWith("check (macos-latest) shard "))) failed.add(MAC_AGGREGATE);
+    const nodes = [...new Set([...NAMES, ...state.failures])].map(name => ({
+      name, status: "COMPLETED", conclusion: failed.has(name) ? "FAILURE" : failed.has("decision") ? "SKIPPED" : "SUCCESS",
+      startedAt: "2026-11-30T00:01:01Z", checkSuite: suite(),
+    }));
+    return { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: {
+      headRefOid: state.head, state: "OPEN", isDraft: state.draft, mergeable: "MERGEABLE", timelineItems: { nodes: state.readyAt ? [{ createdAt: state.readyAt }] : [] },
+      commits: { nodes: [{ commit: { oid: state.head, statusCheckRollup: { contexts: { nodes, pageInfo: { hasNextPage: false } } } } }] },
+      reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } },
+    } } } }) };
+  };
+  const makeTasks = () => new Tasks({ cwd, board, bus, repository: "o/r", project: "fixture",
+    roles: { codex: ["implementer"], claude: ["reviewer"], director: ["conductor"] }, routing: () => loadRouting(cwd), notify: text => notices.push(text),
+    ciWatch: { deadlineMs: 5000, pollMs: 10 }, sdlc: { config: () => sdlcConfig({ mode: "advise", required_checks: NAMES, ci_shard_retries: limit }), gh } });
+  let tasks = makeTasks();
+  const row = board.propose("user", { title: "private fixture words", class: "implement" });
+  board.update(row.id, "user", "accepted", { owner: "codex", reviewer: "claude", state: "in_progress", refs: { commit: head },
+    sdlc: { stage: "build", repo: "o/r", issue: 1, pr: 1, head } });
+  board.update(row.id, "codex", "done", { state: "in_review" });
+  const owner = new Recorder("codex"), conductor = new Recorder("director");
+  bus.add(owner); bus.add(conductor);
+  await owner.start(); await conductor.start();
+  cleanup.push(() => { tasks.stopCiWatchers(); bus.closeJournal(); board.close(); rmSync(cwd, { recursive: true, force: true }); });
+  const start = () => tasks.recordLifecycle("codex", row.id, { pr: 1, localHead: state.head });
+  return { state, calls, owner, conductor, start, history: () => board.get(row.id)!.history,
+    restart: () => { tasks.stopCiWatchers(); board.close(); board = new Board(file); tasks = makeTasks(); start(); },
+    replaceHead: () => { state.head = newer; state.attempt = 1; board.update(row.id, "codex", "done", { refs: { commit: newer } }); start(); } };
+}
+
+const retryNotices = (peer: Recorder) => peer.received.filter(env => env.body.startsWith("ci_rerun:"));
+const failedNotices = (peer: Recorder) => peer.received.filter(env => env.body.startsWith("ci_completed:") && env.body.includes(" failed"));
+const passedNotices = (peer: Recorder) => peer.received.filter(env => env.body.startsWith("ci_completed:") && env.body.includes(" passed"));
+
+test("#1801 ready shard reruns are capped at 0, 1 or 2, with success or exhaustion reported", async () => {
+  for (const [limit, passes] of [[0, false], [1, false], [2, false], [2, true]] as const) {
+    const r = await retryRig(limit);
+    r.start();
+    for (let n = 1; n <= limit; n++) {
+      expect(await until(() => retryNotices(r.owner).length === n)).toBe(true);
+      expect(r.calls).toHaveLength(n);
+      expect(r.calls[n - 1]).toEqual(["run", "rerun", "54321", "--failed", "--repo", "o/r"]);
+      expect(retryNotices(r.owner)[n - 1]!.body).toContain(`${UBUNTU_SHARD} retry ${n} of ${limit}`);
+      expect(retryNotices(r.owner)[n - 1]!.priority).toBe("status");
+      await sleep(40); // The same failure snapshot must not dispatch again.
+      expect(r.calls).toHaveLength(n);
+      if (n === limit && passes) r.state.failures = [];
+      r.state.attempt++;
+    }
+    if (passes) {
+      expect(await until(() => passedNotices(r.owner).length === 1)).toBe(true);
+      expect(failedNotices(r.owner)).toHaveLength(0);
+    } else {
+      expect(await until(() => failedNotices(r.owner).length === 1 && failedNotices(r.conductor).length === 1)).toBe(true);
+      expect(failedNotices(r.owner)[0]!.body).toContain(UBUNTU_SHARD);
+      expect(failedNotices(r.owner)[0]!.body).not.toContain("private fixture words");
+    }
+    expect(r.calls).toHaveLength(limit);
+    expect(r.history().filter(entry => entry.event === "ci shard rerun")).toHaveLength(limit);
+  }
+});
+
+test("#1801 multiple jobs, draft, deferred aggregate and an unrelated PR or event do not rerun", async () => {
+  for (const flags of [
+    { failures: [UBUNTU_SHARD, "check (ubuntu-latest) shard 2/6"] },
+    { failures: [UBUNTU_SHARD, "unrelated-job"] },
+    { draft: true },
+    { failures: [MAC_AGGREGATE] },
+    { matchedPr: 2 },
+    { event: "pull_request_target" },
+    { readyAt: "2026-11-30T00:02:00Z" },
+  ]) {
+    const r = await retryRig(2);
+    Object.assign(r.state, flags);
+    r.start();
+    expect(await until(() => failedNotices(r.owner).length === 1)).toBe(true);
+    expect(r.calls).toHaveLength(0);
+    expect(r.history().filter(entry => entry.event === "ci shard rerun")).toHaveLength(0);
+  }
+});
+
+test("#1801 an admission failure with skipped gates tells the owner and conductor and does not rerun", async () => {
+  const r = await retryRig(1);
+  r.state.failures = ["decision"];
+  r.start();
+  expect(await until(() => failedNotices(r.owner).length === 1 && failedNotices(r.conductor).length === 1)).toBe(true);
+  expect(failedNotices(r.owner)[0]!.body).toContain("failed decision");
+  expect(r.calls).toHaveLength(0);
+});
+
+test("#1801 a macOS shard and its aggregate qualify after a manual GitHub rerun", async () => {
+  const r = await retryRig(1);
+  r.state.attempt = 2;
+  r.state.failures = ["check (macos-latest) shard 1/4"];
+  r.start();
+  expect(await until(() => retryNotices(r.owner).length === 1)).toBe(true);
+  expect(retryNotices(r.owner)[0]!.body).toContain("check (macos-latest) shard 1/4 retry 1 of 1");
+  expect(r.calls).toHaveLength(1);
+  r.state.attempt = 3;
+  expect(await until(() => failedNotices(r.owner).length === 1)).toBe(true);
+  expect(r.calls).toHaveLength(1);
+});
+
+test("#1801 an unconfirmed rerun consumes its reservation without repeating the same request", async () => {
+  const r = await retryRig(2);
+  r.state.refuse = true;
+  r.start();
+  expect(await until(() => failedNotices(r.owner).length === 1)).toBe(true);
+  expect(retryNotices(r.owner)[0]!.body).toContain("retry 1 of 2 unconfirmed");
+  await sleep(50);
+  expect(r.calls).toHaveLength(1);
+  expect(r.history().map(entry => entry.event)).toContain("ci shard rerun unconfirmed");
+});
+
+test("#1801 retry reservations survive restart and a new exact head gets fresh capacity", async () => {
+  const r = await retryRig(1);
+  r.start();
+  expect(await until(() => retryNotices(r.owner).length === 1)).toBe(true);
+  r.restart();
+  const countBefore = r.state.polls;
+  expect(await until(() => r.state.polls > countBefore + 1)).toBe(true);
+  expect(r.calls).toHaveLength(1);
+  r.state.attempt++;
+  expect(await until(() => failedNotices(r.owner).length === 1)).toBe(true);
+  r.replaceHead();
+  expect(await until(() => retryNotices(r.owner).length === 2)).toBe(true);
+  expect(r.calls).toHaveLength(2);
+  expect(r.history().filter(entry => entry.event === "ci shard rerun").map(entry => entry.note)).toEqual([
+    expect.stringContaining(`head ${head}`), expect.stringContaining(`head ${newer}`),
+  ]);
+});
+
+test("#1801 different failed shards have independent budgets on the same head", async () => {
+  const r = await retryRig(1);
+  r.start();
+  expect(await until(() => retryNotices(r.owner).length === 1)).toBe(true);
+  r.state.attempt++;
+  r.state.failures = ["check (ubuntu-latest) shard 2/6"];
+  expect(await until(() => retryNotices(r.owner).length === 2)).toBe(true);
+  expect(retryNotices(r.owner)[1]!.body).toContain("shard 2/6 retry 1 of 1");
+  expect(r.calls).toHaveLength(2);
+});
+
+test("#1801 exhaustion of a phase still reports a deadline after earlier head-wide warnings", async () => {
+  for (const snapshot of [{ result: "pending", mergeable: "CONFLICTING" }, { result: "pending", hasRuns: false }] as const) {
+    const outcomes: CiOutcome[] = [];
+    const watcher = new CiWatchers({ deadlineMs: 100, missingRunMs: 25, pollMs: 5, poll: async () => snapshot,
+      current: () => true, finish: (_watch, outcome) => { outcomes.push(outcome); } });
+    watcher.start({ id: 1, head, repo: "o/r", pr: 1 });
+    expect(await until(() => watcher.size === 0)).toBe(true);
+    expect(outcomes).toEqual(["mergeable" in snapshot ? "conflicting" : "missing-run", "deadline"]);
+  }
+});
+
+test("#1801 ci_shard_retries accepts integers 0 through 3 with actionable validation", () => {
+  expect(sdlcConfig({ mode: "advise" }).ciShardRetries).toBeUndefined();
+  for (const n of [0, 1, 2, 3]) expect(sdlcConfig({ mode: "advise", ci_shard_retries: n }).ciShardRetries).toBe(n);
+  for (const n of [-1, 1.5, 4, "1"])
+    expect(() => sdlcConfig({ mode: "advise", ci_shard_retries: n })).toThrow("expected an integer from 0 to 3; set it in .agenthub/sdlc.toml");
+});

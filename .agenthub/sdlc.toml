@@ -3,6 +3,8 @@
 # person's decision, recorded in docs/dogfood.md. Applies at the next hub start.
 mode = "advise"
 required_checks = ["check (ubuntu-latest)", "check (macos-latest)", "seeded guards"]
+# #1801: one automatic retry per failed required shard and exact head.
+ci_shard_retries = 1
 # #481 S5: agent-configuration PRs need this check; it reports eval_pass_rate= and eval_suite= (#637 part 1, person decision 2026-10-28).
 eval_check = "routing-eval"
 
