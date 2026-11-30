@@ -88,7 +88,11 @@ export async function readRecoveryVersionPreflight(
       if (native === undefined) { results.push(observation); continue; }
       const assessment = await run([process.execPath, "-e", `// recovery-version-assess\nimport { COMPAT, assessVersion, readTrust } from ${module}; const id = ${JSON.stringify(gate.compatId)}; const p = Object.hasOwn(COMPAT, id) ? COMPAT[id] : undefined; const observed = await Bun.stdin.text(); const v = p ? assessVersion(id, p.parse(observed), readTrust()) : undefined; console.log(JSON.stringify(v ? { ok: v.ok, state: v.state, version: v.version } : null));`], native);
       const verdict: unknown = assessment === undefined ? undefined : JSON.parse(assessment);
-      if (plain(verdict) && typeof verdict.version === "string" && verdict.version.length <= 64 && SEMVER.test(verdict.version)) {
+      // #1808: an `observe` entry never refuses, so an observed verdict (even one whose version could not be read) never blocks recovery.
+      if (plain(verdict) && verdict.ok === true && verdict.state === "observed") observation = { ...observation, state: "accepted",
+        ...(typeof verdict.version === "string" && verdict.version.length <= 64 && SEMVER.test(verdict.version) ? { version: verdict.version } : {}),
+        message: `${gate.peer}: target only watches this CLI; nothing is refused` };
+      else if (plain(verdict) && typeof verdict.version === "string" && verdict.version.length <= 64 && SEMVER.test(verdict.version)) {
         const version = verdict.version;
         if (verdict.ok === true && ["verified", "trusted", "in-line"].includes(String(verdict.state))) observation = { ...observation, state: "accepted", version,
           message: `${gate.peer}: target accepts installed version ${version}` };
