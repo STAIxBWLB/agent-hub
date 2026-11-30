@@ -53,7 +53,7 @@ const leg = async (kind: Kind, fault?: string, options?: Parameters<typeof fixtu
   const result = await runCapabilityProofs(f.context);
   return { result: result["listing-shape"], f, whole: result };
 };
-const PASS = { status: "pass", cause: "ok" };
+const PASS = { status: "pass", cause: "ok" } as const;
 const kinds: Kind[] = ["kimi", "qwen"];
 
 for (const kind of kinds) {
