@@ -1,7 +1,8 @@
-import { ADAPTERS, deriveAdapterLists, type AdapterDefinition } from "../adapters/registry.ts";
+import type { AdapterDefinition } from "../adapters/registry.ts";
+import { NATIVE_CLI_HELP } from "../adapters/definitions/native-help.ts";
 import { VERSION } from "../version.ts";
 import { ROADMAP_FORMS } from "./roadmap-usage.ts";
-import { paint, wrap, Report as LayoutReport, type Span } from "./console-state.ts";
+import { paint, wrap, Report as LayoutReport, type Span } from "./report-layout.ts";
 
 /** One usage form of `ahub help`: the usage starts with `ahub <command>`, alternatives joined by `|`. */
 export interface HelpEntry { section: string; usage: string; description: string; /** #1504: the overview row of a native agent, from the third element of its definition's `cli.usage` entry; never a table in this file that names a peer. */ summary?: string }
@@ -231,10 +232,19 @@ const SECTIONS: [string, [usage: string, description: string][]][] = [
     ["ahub manager", "internal: the dashboard manager process that ahub ui --all starts"],
   ]],
 ];
-export function helpEntries(definitions: readonly AdapterDefinition[] = ADAPTERS): readonly HelpEntry[] {
+type HelpDefinition = Pick<AdapterDefinition, "kind" | "projection" | "instances"> & {
+  cli: Pick<AdapterDefinition["cli"], "usage">;
+};
+
+export function helpEntries(definitions: readonly HelpDefinition[] = Object.values(NATIVE_CLI_HELP)): readonly HelpEntry[] {
   const byKind = new Map(definitions.map(definition => [definition.kind, definition]));
-  const order = deriveAdapterLists(definitions).HELP_ORDER;
-  const native: readonly (readonly [string, string, string?])[] = order.flatMap(kind => byKind.get(kind)?.cli.usage ?? []);
+  const order = [...definitions].sort((left, right) => {
+    const a = left.projection?.helpRank, b = right.projection?.helpRank;
+    if (a === undefined) return b === undefined ? 0 : 1;
+    if (b === undefined) return -1;
+    return a - b;
+  }).map(definition => definition.kind);
+  const native = order.flatMap(kind => byKind.get(kind)?.cli.usage ?? []);
   const instanceKinds = order.filter(kind => byKind.get(kind)?.instances !== undefined);
   const instances: readonly [string, string] = [`ahub ${instanceKinds.join("|")} --as <instance> [options...]`, "start an extra instance of that kind declared under instances in .agenthub/config.local.json"];
   return SECTIONS.flatMap(([section, rows]) => {
