@@ -43,11 +43,11 @@ describe("ahub help (#212)", () => {
   });
 
   test("every command in the dispatch table has a help entry", () => {
-    // ponytail: the keys are read from main.ts's source (the commands literal, keys at two spaces); export the
+    // ponytail: the keys are read from command-table.ts's loader object (keys at two spaces); export the
     // command names instead once main.ts is importable without running the CLI.
-    const src = readFileSync(CLI, "utf8");
-    const at = src.indexOf("const commands: Record<");
-    const keys = [...src.slice(at, src.indexOf("\n};\n", at)).matchAll(/^  (?:"([^"]+)"|([\w-]+)): /gm)].map(m => m[1] ?? m[2]!);
+    const src = readFileSync(join(import.meta.dir, "../src/cli/command-table.ts"), "utf8");
+    const at = src.indexOf("const commandLoaders:");
+    const keys = [...src.slice(at, src.indexOf("\n});\n", at)).matchAll(/^  (?:"([^"]+)"|([\w-]+)): /gm)].map(m => m[1] ?? m[2]!);
     expect(keys.length).toBeGreaterThan(40);
     const documented = new Set(HELP.flatMap(helpCommands));
     expect(keys.filter(key => !documented.has(key))).toEqual([]);
@@ -292,9 +292,9 @@ describe("ahub help (#212)", () => {
 
   test("#1504 AC5: every example is a command that exists, a subcommand and flags its own usage lists", () => {
     const dispatch = (() => {
-      const src = readFileSync(CLI, "utf8");
-      const at = src.indexOf("const commands: Record<");
-      return new Set([...src.slice(at, src.indexOf("\n};\n", at)).matchAll(/^  (?:"([^"]+)"|([\w-]+)): /gm)].map(m => m[1] ?? m[2]!));
+      const src = readFileSync(join(import.meta.dir, "../src/cli/command-table.ts"), "utf8");
+      const at = src.indexOf("const commandLoaders:");
+      return new Set([...src.slice(at, src.indexOf("\n});\n", at)).matchAll(/^  (?:"([^"]+)"|([\w-]+)): /gm)].map(m => m[1] ?? m[2]!));
     })();
     const commandWords = new Set(HELP.flatMap(helpCommands));
     let checked = 0, subChecked = 0;

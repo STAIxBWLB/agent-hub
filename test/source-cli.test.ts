@@ -195,8 +195,8 @@ test("help lists the source command and its syntax, and the command is in the di
   expect(entry!.description).toContain("person only");
   for (const word of ["src:<16 hex of the SHA-256>", "sources/<id>/", "https only", "at most 5 redirects", "16 MiB", "pii.paths", "signals.pii_patterns", "never downgraded"]) expect(entry!.description, word).toContain(word);
   expect(renderHelp(100, false, "source").replace(/\s+/g, " ")).toContain("ahub source add <path|url> | list");
-  const src = readFileSync(CLI, "utf8"), at = src.indexOf("const commands: Record<");
-  expect(src.slice(at, src.indexOf("\n};\n", at))).toMatch(/^  source: /m);
+  const src = readFileSync(join(import.meta.dir, "../src/cli/command-table.ts"), "utf8"), at = src.indexOf("const commandLoaders:");
+  expect(src.slice(at, src.indexOf("\n});\n", at))).toMatch(/^  source: /m);
 });
 
 test("the renderers wrap at 80 columns, name every origin of a multi-origin source and show a private record's origins to the person", () => {

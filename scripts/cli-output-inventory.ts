@@ -101,19 +101,29 @@ const width = (text: string) => Math.max(0, ...text.split("\n").map(line => Bun.
 const cell = (text: string) => text.replaceAll("|", "&#124;").replaceAll("\n", " ");
 const row = (...cells: string[]) => "| " + cells.map(cell).join(" | ") + " |";
 
-const main = parse("src/cli/main.ts");
-const declaration = main.statements.flatMap(statement => ts.isVariableStatement(statement) ? [...statement.declarationList.declarations] : [])
-  .find(item => item.name.getText(main) === "commands");
-if (!declaration?.initializer || !ts.isObjectLiteralExpression(declaration.initializer)) throw new Error("CLI commands declaration not found");
-
 const dispatch = new Map<string, { source: string; handler?: ts.Node }>();
-for (const property of declaration.initializer.properties) {
-  if (ts.isPropertyAssignment(property) && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))) {
-    dispatch.set(property.name.text, { source: "main.ts", handler: property.initializer });
-  } else if (ts.isSpreadAssignment(property) && property.expression.getText(main).includes("BUILTIN_CLI_ENTRIES")) {
-    for (const entry of BUILTIN_CLI_ENTRIES) dispatch.set(entry.command, { source: "adapter", handler: property.expression });
-  } else throw new Error("Unhandled command declaration: " + property.getText(main).slice(0, 80));
+const dispatcher = parse("src/cli/command-table.ts");
+const loaderDeclaration = dispatcher.statements.flatMap(statement => ts.isVariableStatement(statement) ? [...statement.declarationList.declarations] : [])
+  .find(item => item.name.getText(dispatcher) === "commandLoaders")?.initializer;
+const loaders = loaderDeclaration && ts.isCallExpression(loaderDeclaration) ? loaderDeclaration.arguments[0] : undefined;
+if (!loaders || !ts.isObjectLiteralExpression(loaders)) throw new Error("CLI command loaders not found");
+for (const property of loaders.properties) {
+  if (!ts.isPropertyAssignment(property) || !(ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))
+    || !ts.isArrowFunction(property.initializer)) throw new Error("Invalid CLI command loader");
+  const load = property.initializer.body;
+  const path = ts.isCallExpression(load) && load.expression.kind === ts.SyntaxKind.ImportKeyword ? load.arguments[0] : undefined;
+  if (!path || !ts.isStringLiteral(path) || !path.text.startsWith("./commands/")) throw new Error("Invalid CLI command module path");
+  const relative = path.text.slice("./".length);
+  const module = parse("src/cli/" + relative);
+  const handler = module.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === "run");
+  if (!handler) throw new Error(`CLI command handler not found in ${relative}`);
+  dispatch.set(property.name.text, { source: relative, handler });
 }
+
+const native = parse("src/cli/commands/native.ts");
+const nativeHandler = native.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === "runNative");
+if (!nativeHandler) throw new Error("Native CLI command handler not found");
+for (const entry of BUILTIN_CLI_ENTRIES) dispatch.set(entry.command, { source: "adapter", handler: nativeHandler });
 
 const overview = helpOverviewRows();
 const documented = new Set(HELP.flatMap(helpCommands));
@@ -142,15 +152,16 @@ const matchOutput = /^(?:console\.(?:log|error|warn)|process\.(?:stdout|stderr)\
 for (const [command, { handler }] of dispatch) {
   if (!handler) continue;
   const sites = new Map<string, number>();
+  const handlerSource = handler.getSourceFile();
   function walk(node: ts.Node): void {
     if (ts.isCallExpression(node)) {
-      const called = node.expression.getText(main);
+      const called = node.expression.getText(handlerSource);
       if (matchOutput.test(called)) sites.set(called, (sites.get(called) ?? 0) + 1);
       const [literal, ...otherArgs] = node.arguments;
       if (literalOutput.test(called) && literal && !otherArgs.length && ts.isStringLiteralLike(literal)) {
-        const line = main.getLineAndCharacterOfPosition(node.getStart(main)).line + 1;
+        const line = handlerSource.getLineAndCharacterOfPosition(node.getStart(handlerSource)).line + 1;
         const stream = called === "console.log" || called === "process.stdout.write" ? "stdout" : "stderr";
-        literalRows.push(row(command, "src/cli/main.ts:" + line, stream, String(width(literal.text))));
+        literalRows.push(row(command, handlerSource.fileName + ":" + line, stream, String(width(literal.text))));
       }
     }
     ts.forEachChild(node, walk);
@@ -325,7 +336,7 @@ const output = [
   "| Command | Dispatch | Help width | Overview summary (cells) | Example | Flags | Observed help deviations |",
   "| --- | --- | ---: | --- | --- | --- | --- |", ...commandRows, "",
   "## Direct output call sites", "",
-  "Counts come from each handler body in src/cli/main.ts. The adapter entries share one handler. These counts include machine and diagnostic branches.",
+  "Counts come from the dispatched command bodies. The adapter entries share one handler. These counts include machine and diagnostic branches.",
   "A delegated call needs its own renderer or a fixture before the human-view width can be measured.", "",
   "| Command | Direct output calls |", "| --- | --- |", ...outputRows, "",
   "## Inline literal output", "",

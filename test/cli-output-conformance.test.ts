@@ -396,7 +396,7 @@ describe("CLI output standard v1: no raw SGR in human-output code", () => {
 // #1484 T2: the doctor's exit-1 rule is set where the report prints, and `ahub setup`, which runs the same function, clears it first. A real `ahub setup` writes to
 // the machine (plugin, home registration), so a test never starts one; this pins the two statements that carry the rule instead.
 test("#1484 ahub doctor exits 1 on a failed row but ahub setup clears the rule before it runs the same report", () => {
-  const main = readFileSync(join(ROOT, "src/cli/main.ts"), "utf8");
+  const main = ["main.ts", "commands/setup.ts", "commands/doctor.ts"].map(file => readFileSync(join(ROOT, "src/cli", file), "utf8")).join("\n");
   expect(main).toContain("let doctorSetsExit = true;");
   expect(main).toMatch(/else \{ doctorSetsExit = false; await commands\.doctor!\(\); \}/);
   expect(main).toMatch(/if \(doctorSetsExit && checks\.some\(check => check\.level === "fail"\)\) process\.exitCode = 1;/);

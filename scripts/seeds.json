@@ -51,9 +51,9 @@
     },
     {
       "id": "roster-c-cli",
-      "file": "src/cli/main.ts",
-      "search": "  roster: async () => {",
-      "replacement": "  rosterDisabled: async () => {",
+      "file": "src/cli/command-table.ts",
+      "search": "  roster: () => import(\"./commands/roster.ts\"),",
+      "replacement": "  rosterDisabled: () => import(\"./commands/roster.ts\"),",
       "testFile": "test/roster.test.ts",
       "testName": "the real roster CLI uses settings for live changes, stable JSON, and refuses agent shells (#315)"
     },
@@ -219,7 +219,7 @@
     },
     {
       "id": "roster-terminal-safe-settings-preview",
-      "file": "src/cli/main.ts",
+      "file": "src/cli/commands/settings.ts",
       "search": "return show(renderSettingsPreview, preview);",
       "replacement": "for (const line of preview.lines ?? []) console.log(line); return;",
       "testFile": "test/roster.test.ts",
@@ -723,7 +723,7 @@
     },
     {
       "id": "profile-cli-dry-flags",
-      "file": "src/cli/main.ts",
+      "file": "src/cli/commands/init.ts",
       "search": "takeFlags(settings.rest.filter(arg => arg !== \"--dry-run\" && arg !== \"--json\" && arg !== \"--shadow\" && arg !== \"--release-guard\" && arg !== \"--yes\" && arg !== \"--no-jcode-home\"), [\"--profile\"], [])",
       "replacement": "takeFlags(settings.rest, [\"--profile\"], [])",
       "testFile": "test/profiles.test.ts",
@@ -731,7 +731,7 @@
     },
     {
       "id": "profile-cli-positional-alias",
-      "file": "src/cli/main.ts",
+      "file": "src/cli/commands/task.ts",
       "search": "Object.hasOwn((() => { const config = projectConfig(); return resolveProfile(config.profile, config.profile_overrides); })().classes, flags.rest[0] ?? \"\")",
       "replacement": "false",
       "testFile": "test/profiles.test.ts",
@@ -2291,7 +2291,7 @@
     },
     {
       "id": "pet-short-no-newline",
-      "file": "src/cli/main.ts",
+      "file": "src/cli/commands/pet.ts",
       "search": "process.stdout.write(short ? text : text + \"\\n\");",
       "replacement": "console.log(text);",
       "testFile": "test/pet-cli.test.ts",
@@ -2739,7 +2739,7 @@
     },
     {
       "id": "board-empty-release-filter",
-      "file": "src/cli/main.ts",
+      "file": "src/cli/commands/board.ts",
       "search": "one[\"--release\"] !== undefined && !one[\"--release\"].trim() ||",
       "replacement": "false ||",
       "testFile": "test/board-followup-surfaces.test.ts",

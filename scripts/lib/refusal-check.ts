@@ -26,12 +26,13 @@ export function collectRefusals(file: string, text: string): RefusalSite[] {
   const source = parseSource(file, text);
   const sites: RefusalSite[] = [];
   const lines = text.split(/\r?\n/);
+  const cliCommand = file === "src/cli/main.ts" || file === "src/cli/command-table.ts" || file.startsWith("src/cli/commands/");
 
   function walk(node: ts.Node): void {
     if ((ts.isNewExpression(node) || ts.isCallExpression(node)) && ts.isIdentifier(node.expression)) {
       const { text: name } = node.expression;
       const carrier = ts.isNewExpression(node) && (name === "PreEffectToolRefusal" || name === "HandoffRefusal")
-        ? name : ts.isCallExpression(node) && name === "fail" && file === "src/cli/main.ts" ? name : undefined;
+        ? name : ts.isCallExpression(node) && name === "fail" && cliCommand ? name : undefined;
       if (carrier) {
         const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
         const [, marker] = lines[line - 2]?.match(/^\s*\/\/\s*refusal:by-design\b(.*)$/) ?? [];

@@ -5,7 +5,9 @@ import { checkShrinkOnly } from "./lib/inventory-check.ts";
 import { parseSource } from "./lib/ts-ast.ts";
 
 const entries = [
-  "src/cli/main.ts", // version and the current dispatch of help, instruction-hook and native launches
+  "src/cli/main.ts", // direct entry and shared invocation setup
+  "src/cli/command-table.ts",
+  "src/cli/commands/version.ts",
   "src/cli/help.ts",
   "src/cli/instruction-hook.ts",
   "src/cli/facts-hook.ts",

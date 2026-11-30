@@ -26,10 +26,11 @@ for (const site of sites) {
   counts.set(site.carrier, count);
 }
 
-const mainPath = "src/cli/main.ts";
-const main = parseSource(mainPath, readFileSync(join(root, mainPath), "utf8"));
-const commands = main.statements.flatMap(node => ts.isVariableStatement(node) ? [...node.declarationList.declarations] : [])
-  .find(node => ts.isIdentifier(node.name) && node.name.text === "commands")?.initializer;
+const tablePath = "src/cli/command-table.ts";
+const table = parseSource(tablePath, readFileSync(join(root, tablePath), "utf8"));
+const loaders = table.statements.flatMap(node => ts.isVariableStatement(node) ? [...node.declarationList.declarations] : [])
+  .find(node => ts.isIdentifier(node.name) && node.name.text === "commandLoaders")?.initializer;
+const commands = loaders && ts.isCallExpression(loaders) ? loaders.arguments[0] : undefined;
 if (!commands || !ts.isObjectLiteralExpression(commands)) throw new Error("ahub dispatch table not found");
 
 const dispatch = new Set(BUILTIN_CLI_ENTRIES.map(entry => entry.command));

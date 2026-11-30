@@ -7,16 +7,19 @@ import { classifyPeerCommand } from "../src/cli/identity.ts";
 
 function source() {
   const text = readFileSync(new URL("../src/cli/main.ts", import.meta.url), "utf8"), ast = ts.createSourceFile("main.ts", text, ts.ScriptTarget.Latest, true);
-  let task: ts.ArrowFunction | undefined, flags: ts.FunctionDeclaration | undefined, splitter: ts.FunctionDeclaration | undefined;
+  const command = ts.createSourceFile("task.ts", readFileSync(new URL("../src/cli/commands/task.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
+  const task = command.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "run") as ts.FunctionDeclaration | undefined;
+  let flags: ts.FunctionDeclaration | undefined, splitter: ts.FunctionDeclaration | undefined;
   const visit = (node: ts.Node) => {
-    if (ts.isPropertyAssignment(node) && node.name.getText(ast) === "task" && ts.isArrowFunction(node.initializer)) task = node.initializer;
     if (ts.isFunctionDeclaration(node) && node.name?.text === "takeFlags") flags = node;
     if (ts.isFunctionDeclaration(node) && node.name?.text === "splitPresentation") splitter = node;
     ts.forEachChild(node, visit);
   };
   visit(ast); expect(task).toBeDefined(); expect(flags).toBeDefined(); expect(splitter).toBeDefined();
+  const refusalSource = ts.createSourceFile("shared-refusals.ts", readFileSync(new URL("../src/cli/commands/shared-refusals.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
+  const refusal = refusalSource.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "refuseMissingFlagValue");
   // main.ts dispatches at import. Run its real command and flag parser against a recording control port.
-  return ts.transpileModule(`${flags!.getText(ast)}\n${splitter!.getText(ast)}\nconst execute=${task!.getText(ast)};execute();`, { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }).outputText;
+  return ts.transpileModule(`${refusal!.getText(refusalSource).replace(/^export /, "")}\n${flags!.getText(ast)}\n${splitter!.getText(ast)}\nconst execute=async () => { ${task!.body!.statements.slice(2).map(node => node.getText(command)).join("\n")} };execute();`, { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }).outputText;
 }
 async function execute(args: string[]) {
   const calls: { op: string; args: unknown }[] = []; let error: string | undefined;

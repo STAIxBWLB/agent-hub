@@ -27,6 +27,7 @@ paths:
   - src/cli/console.ts
   - src/cli/console-state.ts
   - src/cli/main.ts
+  - src/cli/commands/roadmap.ts
   - src/cli/help.ts
   - src/cli/identity.ts
   - src/hub/ui.ts
