@@ -2565,6 +2565,9 @@ var init_reviewer_print = __esm(() => {
     reviewObserverInputHeld() {
       return this.opts.reviewObserverHeld?.() ?? false;
     }
+    compareQuotaHome() {
+      return this.quotaLaunchInFlight() ? "unknown" : undefined;
+    }
     quotaLaunchInFlight() {
       return this.activeDeliveryId !== undefined || this.preparation !== undefined || this.child !== undefined || this.childCleanup !== undefined;
     }
