@@ -89,3 +89,37 @@ test("an observe target with a readable version but a failed or malformed assess
   for (const assess of [() => ({ code: 1, stdout: "", stderr: "" }), () => ({ code: 0, stdout: "not json", stderr: "" }), () => ({ code: 0, stdout: "null", stderr: "" })])
     expect((await readRecoveryVersionPreflight(target, project, [gate], { run: run(assess), current: () => true }))[0]).toMatchObject({ state: "unknown" });
 });
+
+// ---- an authority change is never a probe failure, even when it changes back (claude's review of 17d5abe4f) ----
+const gates2: RecoveryVersionGate[] = [gate, { peer: "pi-2", compatId: "pi" }];
+function blinkFixture(probe: "exit" | "throw" | "ok", falseAt: number, list: RecoveryVersionGate[]) {
+  let calls = 0;
+  const run: RunCommand = async argv => {
+    if (argv[2]?.startsWith("// recovery-version-policy")) return { code: 0, stdout: JSON.stringify(observePolicy), stderr: "" };
+    if (argv[2]?.startsWith("// recovery-version-assess")) return { code: 0, stdout: JSON.stringify({ ok: true, state: "observed", version: "999.0.0" }), stderr: "" };
+    if (probe === "throw") throw new Error("NATIVE_EXCEPTION_CANARY");
+    if (probe === "exit") return { code: 1, stdout: "", stderr: "" };
+    return { code: 0, stdout: "999.0.0\n", stderr: "" };
+  };
+  // Exactly one call of current() answers false: the one at position `falseAt`. Every other call, before and after it, answers true.
+  return { read: () => readRecoveryVersionPreflight(target, project, list, { run, current: () => ++calls !== falseAt }), calls: () => calls };
+}
+
+for (const probe of ["exit", "throw"] as const) for (const list of [[gate], gates2]) {
+  test(`one false answer of current() at any position leaves every row unknown (${probe} probe, ${list.length} gate${list.length === 1 ? "" : "s"})`, async () => {
+    const total = (() => { let n = 0; const f = blinkFixture(probe, 0, list); return f.read().then(() => (n = f.calls())); })();
+    const max = await total;
+    expect(max).toBeGreaterThanOrEqual(list.length * 4);
+    for (let falseAt = 1; falseAt <= max; falseAt++) {
+      const rows = await blinkFixture(probe, falseAt, list).read();
+      expect(rows.map(row => row.state), `${probe} false at call ${falseAt} of ${max}`).toEqual(list.map(() => "unknown"));
+    }
+  });
+}
+
+test("with no blink an observe target whose probe exits or throws is accepted for every gate, so the sweep above is not vacuous", async () => {
+  for (const probe of ["exit", "throw"] as const) for (const list of [[gate], gates2]) {
+    const rows = await blinkFixture(probe, 0, list).read();
+    expect(rows.map(row => row.state), `${probe} ${list.length}`).toEqual(list.map(() => "accepted"));
+  }
+});
