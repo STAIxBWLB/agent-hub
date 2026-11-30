@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
-import { CiWatchers, pollCi, type CiOutcome, type CiPoll } from "../src/hub/ci-watch.ts";
+import { CiWatchers, pollCi, type CiOutcome, type CiPoll, type CiWatch } from "../src/hub/ci-watch.ts";
 import type { Envelope } from "../src/hub/envelope.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { loadRouting } from "../src/hub/routing.ts";
@@ -28,33 +28,43 @@ class Recorder extends BasePeer {
 
 function rig(mode: "advise" | "enforce", watch = { deadlineMs: 5000, pollMs: 10 }) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-ci-watch-")), board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0 });
-  const state = { conclusion: "IN_PROGRESS" as string, prHead: head, prState: "OPEN", polls: 0 };
-  const notices: string[] = [];
+  const state = { conclusion: "IN_PROGRESS" as string, prHead: head, prState: "OPEN", polls: 0, draft: false,
+    mergeable: "MERGEABLE", unresolved: 0, noChecks: false, checkPage: false, threadPage: false,
+    macosConclusion: undefined as string | undefined };
+  const notices: string[] = [], unexpected: string[] = [];
+  const checks = () => state.noChecks ? [] : NAMES.map(name => ({
+    name, status: state.conclusion === "IN_PROGRESS" ? "IN_PROGRESS" : "COMPLETED",
+    conclusion: name === "check (macos-latest)" && state.macosConclusion ? state.macosConclusion : state.conclusion,
+  }));
   const gh: SdlcGh = async args => {
-    if (args[0] === "pr" && args.includes("headRefOid,state,statusCheckRollup,isDraft")) {
-      state.polls++;
-      return { code: 0, stdout: JSON.stringify({ headRefOid: state.prHead, state: state.prState, statusCheckRollup: NAMES.map(name => ({ name, status: state.conclusion === "IN_PROGRESS" ? "IN_PROGRESS" : "COMPLETED", conclusion: state.conclusion === "IN_PROGRESS" ? "" : state.conclusion })) }) };
-    }
-    if (args[0] === "pr") return { code: 0, stdout: JSON.stringify({ headRefOid: state.prHead, state: state.prState, statusCheckRollup: [], reviewRequests: [], files: [], changedFiles: 0 }) };
-    return { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: { headRefOid: state.prHead, state: "OPEN",
-      commits: { nodes: [{ commit: { oid: state.prHead, tree: { oid: "c".repeat(40) }, statusCheckRollup: { contexts: { nodes: NAMES.map(name => ({ name, status: state.conclusion === "IN_PROGRESS" ? "IN_PROGRESS" : "COMPLETED", conclusion: state.conclusion })), pageInfo: { hasNextPage: false } } } } }] },
-      reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } } } } } }) };
+    if (args[0] === "pr" && args[1] === "view" && args.includes("--json") && !args.includes("headRefOid,state,statusCheckRollup,isDraft"))
+      return { code: 0, stdout: JSON.stringify({ headRefOid: state.prHead, state: state.prState, statusCheckRollup: [], reviewRequests: [], files: [], changedFiles: 0 }) };
+    const query = args.find(arg => arg.startsWith("query=")) ?? "";
+    const watcher = args[0] === "api" && args[1] === "graphql" && query.includes("READY_FOR_REVIEW_EVENT");
+    const admission = args[0] === "api" && args[1] === "graphql" && (query.includes("reviewRequests(first:100)") || query.includes("headRefOid reviewThreads(first:100)"));
+    if (!watcher && !admission) { unexpected.push(query || args.slice(0, 2).join(" ")); throw new Error("unexpected fixture GitHub call"); }
+    if (watcher) state.polls++;
+    return { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: {
+      headRefOid: state.prHead, state: state.prState, isDraft: state.draft, mergeable: state.mergeable, timelineItems: { nodes: [] },
+      commits: { nodes: [{ commit: { oid: state.prHead, tree: { oid: "c".repeat(40) }, statusCheckRollup: { contexts: { nodes: checks(), pageInfo: { hasNextPage: state.checkPage } } } } }] },
+      reviewThreads: { nodes: Array.from({ length: state.unresolved }, () => ({ isResolved: false })), pageInfo: { hasNextPage: state.threadPage } },
+    } } } }) };
   };
   const roles: Record<string, string[]> = { codex: ["implementer"], claude: ["reviewer"], director: ["conductor"] };
   const tasks = new Tasks({ cwd, board, bus, roles, project: "fixture", routing: () => loadRouting(cwd), notify: text => notices.push(text), ciWatch: watch,
     sdlc: { config: () => sdlcConfig({ mode, required_checks: NAMES }), gh } });
   const task = board.propose("user", { title: "finished implementation", class: "implement" });
   board.update(task.id, "user", "accepted", { owner: "codex", reviewer: "claude", state: "in_progress", refs: { commit: head }, sdlc: { stage: "build", repo: "o/r", issue: 1, pr: 1, head, localHead: head, localResult: "passed" } });
-  const owner = new Recorder("codex"), reviewer = new Recorder("claude");
-  bus.add(owner); bus.add(reviewer);
-  cleanup.push(() => { tasks.stopCiWatchers(); bus.closeJournal(); board.close(); rmSync(cwd, { recursive: true, force: true }); });
+  const owner = new Recorder("codex"), reviewer = new Recorder("claude"), conductor = new Recorder("director");
+  bus.add(owner); bus.add(reviewer); bus.add(conductor);
+  cleanup.push(() => { tasks.stopCiWatchers(); bus.closeJournal(); board.close(); rmSync(cwd, { recursive: true, force: true }); expect(unexpected).toEqual([]); });
   const watchers = () => (tasks as unknown as { ciWatchers: CiWatchers }).ciWatchers;
   const ciNotices = (peer: Recorder) => peer.received.filter(env => env.body.startsWith("ci_completed:"));
   const reviews = () => reviewer.received.filter(env => env.kind === "review");
-  return { tasks, board, bus, task, state, notices, owner, reviewer, watchers, ciNotices, reviews, start: async () => { await owner.start(); await reviewer.start(); } };
+  return { tasks, board, bus, task, state, notices, owner, reviewer, conductor, watchers, ciNotices, reviews, start: async () => { await owner.start(); await reviewer.start(); await conductor.start(); } };
 }
 
-test("a done at a head whose CI is pending starts one watcher; green tells the owner and the reviewer once, and no gh read follows (#785 AC3, AC5)", async () => {
+test("a done at a head whose CI is pending starts one watcher; green tells the owner and reviewer once while the watch stays live (#785 AC3, AC5)", async () => {
   const r = rig("advise"); await r.start();
   const done = await r.tasks.done("codex", r.task.id, "ready");
   expect(done.state).toBe("in_review");
@@ -65,10 +75,10 @@ test("a done at a head whose CI is pending starts one watcher; green tells the o
   expect(await until(() => r.ciNotices(r.owner).length === 1 && r.ciNotices(r.reviewer).length === 1)).toBe(true);
   expect(r.ciNotices(r.owner)[0]!.body).toContain(`ci_completed: #${r.task.id} head ${head.slice(0, 12)} passed`);
   expect(r.ciNotices(r.owner)[0]!.priority).toBe("status");
-  expect(r.watchers().size).toBe(0);
+  expect(r.watchers().size).toBe(1);
   const polls = r.state.polls;
   await sleep(120);
-  expect(r.state.polls).toBe(polls); // the watcher is gone: no periodic gh call
+  expect(r.state.polls).toBeGreaterThan(polls); // keep observing the head until the next phase or close
   expect(r.ciNotices(r.owner)).toHaveLength(1); expect(r.ciNotices(r.reviewer)).toHaveLength(1); // one notice per head
 });
 
@@ -100,7 +110,7 @@ test("a failed CI, then a rerun of the same head going green: one failed notice,
   expect(await until(() => r.ciNotices(r.owner).length === 2 && r.reviews().length === 1)).toBe(true);
   expect(r.ciNotices(r.owner)[1]!.body).toContain(`${head.slice(0, 12)} passed`);
   expect(r.reviews()[0]!.body).toContain("it is green now");
-  expect(r.watchers().size).toBe(0);
+  expect(r.watchers().size).toBe(1);
   await sleep(120);
   expect([r.ciNotices(r.owner).length, r.ciNotices(r.reviewer).length, r.reviews().length]).toEqual([2, 2, 1]);
 });
@@ -123,7 +133,7 @@ test("a review the hub held as premature is re-offered once CI is green, once (#
   expect(r.ciNotices(r.reviewer)).toHaveLength(1);
 });
 
-test("a newer head, a verdict and a cancellation each end the watcher without a notice (#785 AC5)", async () => {
+test("a newer head and cancellation stop the watch; approval keeps it until merge (#785 AC5)", async () => {
   for (const move of ["newer head", "approved", "cancelled"] as const) {
     const r = rig("advise"); await r.start();
     await r.tasks.done("codex", r.task.id, "ready");
@@ -132,6 +142,20 @@ test("a newer head, a verdict and a cancellation each end the watcher without a 
     else if (move === "approved") await r.tasks.review("claude", r.task.id, "approved", "fine", undefined, head);
     else await r.tasks.cancel(r.task.id, "user", { reason: "dropped" });
     r.state.conclusion = "SUCCESS";
+    if (move === "approved") {
+      expect(r.watchers().size).toBe(1);
+      expect(await until(() => r.ciNotices(r.reviewer).length === 1 && r.ciNotices(r.conductor).length === 1)).toBe(true);
+      expect(r.ciNotices(r.owner)).toHaveLength(0);
+      expect(r.ciNotices(r.reviewer)[0]!.body).toContain("merge ready");
+      r.state.prState = "MERGED";
+      expect(await until(() => r.watchers().size === 0)).toBe(true);
+      const polls = r.state.polls;
+      await sleep(60);
+      expect(r.state.polls).toBe(polls);
+      expect(r.ciNotices(r.reviewer)).toHaveLength(1);
+      expect(r.ciNotices(r.conductor)).toHaveLength(1);
+      continue;
+    }
     await sleep(100);
     expect([move, r.watchers().size, r.ciNotices(r.owner).length, r.ciNotices(r.reviewer).length]).toEqual([move, 0, 0, 0]);
     const polls = r.state.polls;
@@ -167,7 +191,7 @@ test("no watcher outlives its deadline: it stops reading and tells the console o
   expect(r.state.polls).toBe(polls);
 });
 
-test("stopCiWatchers (daemon shutdown) ends every watcher; a green admission and a lifecycle that is off start none (#785 AC5)", async () => {
+test("stopCiWatchers (daemon shutdown) ends every watcher; a green admission stays quiet and a lifecycle that is off starts none (#785 AC5)", async () => {
   const r = rig("advise"); await r.start();
   await r.tasks.done("codex", r.task.id, "ready");
   expect(r.watchers().size).toBe(1);
@@ -179,7 +203,10 @@ test("stopCiWatchers (daemon shutdown) ends every watcher; a green admission and
 
   const green = rig("advise"); await green.start(); green.state.conclusion = "SUCCESS";
   await green.tasks.done("codex", green.task.id, "ready");
-  expect(green.watchers().size).toBe(0); // admission was ready: nothing to wait for
+  expect(green.watchers().size).toBe(1);
+  expect(await until(() => green.state.polls > 0)).toBe(true);
+  expect(green.ciNotices(green.owner)).toHaveLength(0);
+  expect(green.ciNotices(green.reviewer)).toHaveLength(0);
   expect(green.reviews()).toHaveLength(1);
 
   const off = rig("advise"); await off.start();
@@ -204,7 +231,7 @@ test("pollCi reads one pr view and maps head, state and the required checks", as
   expect(await pollCi({ repo: "--bad", pr: 1 }, head, NAMES, reply({}))).toBe("closed");
 });
 
-test("CiWatchers: one watcher per head, a settled head never starts again, a different head replaces", async () => {
+test("CiWatchers: one watcher per head stays live after success and a different head replaces it", async () => {
   const finished: string[] = [];
   const w = new CiWatchers({ deadlineMs: 5000, pollMs: 5, poll: async () => "passed", current: () => true, finish: (watch, outcome) => { finished.push(`${watch.head}:${outcome}`); } });
   expect(w.start({ id: 1, head, repo: "o/r", pr: 1 })).toBe(true);
@@ -215,10 +242,11 @@ test("CiWatchers: one watcher per head, a settled head never starts again, a dif
   expect(w.start({ id: 1, head: newer, repo: "o/r", pr: 1 })).toBe(true);
   expect(await until(() => finished.length === 2)).toBe(true);
   expect(finished).toEqual([`${head}:passed`, `${newer}:passed`]);
-  expect(w.size).toBe(0);
+  expect(w.size).toBe(1);
+  w.stopAll();
 });
 
-test("CiWatchers: only passed settles a head; a failed head is watched again and each outcome is told once (#540)", async () => {
+test("CiWatchers: a failed head is watched again and each outcome is told once (#540)", async () => {
   const finished: string[] = [];
   let result: "failed" | "pending" | "passed" = "failed";
   const w = new CiWatchers({ deadlineMs: 150, pollMs: 5, poll: async () => result, current: () => true, finish: (watch, outcome) => { finished.push(`${watch.head}:${outcome}`); } });
@@ -233,8 +261,9 @@ test("CiWatchers: only passed settles a head; a failed head is watched again and
   result = "pending"; await sleep(20); result = "passed";
   expect(await until(() => finished.length === 2)).toBe(true);
   expect(finished).toEqual([`${head}:failed`, `${head}:passed`]);
-  expect(w.size).toBe(0);
-  expect(w.start({ id: 1, head, repo: "o/r", pr: 1 })).toBe(false); // passed settles it for good
+  expect(w.size).toBe(1);
+  expect(w.start({ id: 1, head, repo: "o/r", pr: 1 })).toBe(false); // still the same watcher
+  w.stopAll();
 });
 
 test("CiWatchers: after a told failed or incomplete result, sustained pending, unreadable or flapping reads still end at a bounded deadline (#540)", async () => {
@@ -289,17 +318,15 @@ test("#1490 AC5: pollCi reads a cancelled required check and a draft PR's deferr
 
 test("#1490 AC5: a draft run's deferred macOS failure tells the owner nothing, the ready run's pass tells once, and a real failure after it is told", async () => {
   const r = rig("advise"); await r.start();
-  const macos = "check (macos-latest)";
-  const rollup = (draft: boolean) => ({ headRefOid: head, state: "OPEN", isDraft: draft, statusCheckRollup: NAMES.map(name => ({ name, status: "COMPLETED", conclusion: name === macos && draft ? "FAILURE" : "SUCCESS" })) });
-  let draft = true;
-  const watcherPoll = (r.tasks as unknown as { d: { sdlc: { gh: SdlcGh } } }).d.sdlc;
-  const original = watcherPoll.gh;
-  watcherPoll.gh = async (args, ...rest) => args[0] === "pr" && args.includes("headRefOid,state,statusCheckRollup,isDraft") ? { code: 0, stdout: JSON.stringify(rollup(draft)) } : original(args, ...rest);
+  r.state.draft = true;
+  r.state.conclusion = "SUCCESS";
+  r.state.macosConclusion = "FAILURE";
   await r.tasks.done("codex", r.task.id, "ready");
   await sleep(120);
   expect(r.ciNotices(r.owner)).toHaveLength(0); // the draft deferral is not a failure
   expect(r.ciNotices(r.reviewer)).toHaveLength(0);
-  draft = false; // gh pr ready: the ready run passes
+  r.state.draft = false; // gh pr ready: the ready run passes
+  r.state.macosConclusion = undefined;
   expect(await until(() => r.ciNotices(r.owner).length === 1)).toBe(true);
   expect(r.ciNotices(r.owner)[0]!.body).toContain(`${head.slice(0, 12)} passed`);
 });
@@ -375,4 +402,122 @@ test("#1490 AC5: the head's evidence is the newest run's, so a replaced draft ru
   const unsure = await readReviewReadiness(receipt, head, graph([...draftRun(), ...readyRun("SUCCESS")].map(item => ({ ...item, startedAt: undefined }))), NAMES);
   expect(unsure.ready).toBe(false);
   expect(unsure.blockers.join(" ")).toContain("not green");
+});
+
+test("#1801 a lifecycle-recorded draft reports its required result to the owner only", async () => {
+  for (const expected of ["passed", "failed"]) {
+    const r = rig("advise"); await r.start();
+    r.state.draft = true;
+    r.state.conclusion = expected === "passed" ? "SUCCESS" : "FAILURE";
+    r.state.macosConclusion = "FAILURE";
+    r.tasks.recordLifecycle("codex", r.task.id, { stage: "test", repo: "o/r", pr: 1, localHead: head });
+    expect(r.watchers().size).toBe(1);
+    expect(await until(() => r.ciNotices(r.owner).length === 1)).toBe(true);
+    expect(r.ciNotices(r.owner)[0]!.body).toContain(`${head.slice(0, 12)} ${expected}`);
+    expect(r.ciNotices(r.owner)[0]!.body).not.toContain("macos-latest");
+    expect(r.ciNotices(r.owner)[0]!.body).not.toContain("finished implementation");
+    expect(r.ciNotices(r.owner)[0]!.priority).toBe("status");
+    await sleep(50);
+    expect(r.ciNotices(r.owner)).toHaveLength(1);
+    expect(r.ciNotices(r.reviewer)).toHaveLength(0);
+    expect(r.ciNotices(r.conductor)).toHaveLength(0);
+  }
+});
+
+test("#1801 recording a wait starts watching an attached PR head", async () => {
+  const r = rig("advise"); await r.start();
+  r.tasks.configureSweep({ ...((r.tasks as unknown as { sweepConfig: object }).sweepConfig), enabled: true } as Parameters<Tasks["configureSweep"]>[0]);
+  r.state.draft = true;
+  await r.tasks.wait("codex", { id: r.task.id, until: Date.now() + 60_000, reason: "waiting for CI" });
+  expect(r.watchers().size).toBe(1);
+  r.state.conclusion = "SUCCESS";
+  expect(await until(() => r.ciNotices(r.owner).length === 1)).toBe(true);
+  expect(r.ciNotices(r.reviewer)).toHaveLength(0);
+});
+
+test("#1801 a conflict needs two consecutive polls, notifies once, and replacement fences the old head", async () => {
+  const r = rig("advise", { deadlineMs: 5000, pollMs: 35 }); await r.start();
+  r.state.mergeable = "CONFLICTING";
+  r.tasks.recordLifecycle("codex", r.task.id, { stage: "test", repo: "o/r", pr: 1, localHead: head });
+  expect(await until(() => r.state.polls === 1)).toBe(true);
+  expect(r.ciNotices(r.owner)).toHaveLength(0);
+  expect(await until(() => r.ciNotices(r.owner).length === 1 && r.ciNotices(r.conductor).length === 1)).toBe(true);
+  expect(r.ciNotices(r.owner)[0]!.body).toContain("PR #1 conflicts with main; GitHub runs no CI on it; rebase onto main and push once.");
+  expect(r.ciNotices(r.reviewer)).toHaveLength(0);
+  await sleep(80);
+  expect(r.ciNotices(r.owner)).toHaveLength(1);
+  r.state.prHead = newer;
+  r.state.mergeable = "MERGEABLE";
+  r.tasks.recordLifecycle("codex", r.task.id, { stage: "test", repo: "o/r", pr: 1, localHead: newer });
+  await sleep(80);
+  expect(r.ciNotices(r.owner)).toHaveLength(1);
+  expect(r.ciNotices(r.conductor)).toHaveLength(1);
+});
+
+test("#1801 a recorded head with no CI rows tells the owner and conductor at the deadline", async () => {
+  const r = rig("advise", { deadlineMs: 100, pollMs: 10 }); await r.start();
+  r.state.noChecks = true;
+  r.tasks.recordLifecycle("codex", r.task.id, { stage: "test", repo: "o/r", pr: 1, localHead: head });
+  expect(await until(() => r.ciNotices(r.owner).length === 1 && r.ciNotices(r.conductor).length === 1)).toBe(true);
+  expect(r.ciNotices(r.owner)[0]!.body).toContain("PR #1 has no CI run for this head");
+  expect(r.ciNotices(r.reviewer)).toHaveLength(0);
+  expect(r.watchers().size).toBe(0);
+});
+
+test("#1801 approved readiness waits for zero unresolved threads and names the failed job", async () => {
+  const r = rig("advise"); await r.start();
+  await r.tasks.done("codex", r.task.id, "ready");
+  await r.tasks.review("claude", r.task.id, "approved", "fine", undefined, head);
+  r.state.conclusion = "SUCCESS";
+  r.state.unresolved = 1;
+  await sleep(80);
+  expect(r.ciNotices(r.reviewer)).toHaveLength(0);
+  expect(r.ciNotices(r.conductor)).toHaveLength(0);
+  r.state.macosConclusion = "FAILURE";
+  expect(await until(() => r.ciNotices(r.reviewer).length === 1 && r.ciNotices(r.conductor).length === 1)).toBe(true);
+  expect(r.ciNotices(r.reviewer)[0]!.body).toContain("PR #1 failed check (macos-latest)");
+  r.state.macosConclusion = undefined;
+  r.state.unresolved = 0;
+  expect(await until(() => r.ciNotices(r.reviewer).length === 2 && r.ciNotices(r.conductor).length === 2)).toBe(true);
+  expect(r.ciNotices(r.conductor)[1]!.body).toContain("merge ready");
+  expect(r.ciNotices(r.owner)).toHaveLength(0);
+  r.state.prState = "CLOSED";
+  expect(await until(() => r.watchers().size === 0)).toBe(true);
+});
+
+test("#1801 one PR metadata query distinguishes older draft results and complete merge evidence", async () => {
+  const watch: CiWatch = { id: 1, repo: "o/r", pr: 1, head, phase: "approved", deadlineAt: 0 };
+  const readyAt = "2026-11-30T00:00:10Z";
+  const mac = "check (macos-latest)";
+  const probe = async (options: { ready?: boolean; runAt?: string; checkPage?: boolean; threadPage?: boolean; errors?: boolean; macConclusion?: string }) => {
+    const contexts = { pageInfo: { hasNextPage: options.checkPage ?? false }, nodes: NAMES.map(name => ({
+      name, status: "COMPLETED", conclusion: name === mac ? options.macConclusion ?? "FAILURE" : "SUCCESS",
+      checkSuite: { workflowRun: { createdAt: options.runAt, workflow: { resourcePath: "/o/r/actions/workflows/check.yml" } } },
+    })) };
+    let calls = 0;
+    const result = await pollCi(watch, head, NAMES, async (args, timeout, _cwd, cap) => {
+      calls++;
+      expect(args.slice(0, 2)).toEqual(["api", "graphql"]);
+      expect(args.join(" ")).toContain("READY_FOR_REVIEW_EVENT");
+      expect(timeout).toBe(10_000);
+      expect(cap).toBe(512 * 1024);
+      const body = { headRefOid: head, state: "OPEN", isDraft: false, mergeable: "MERGEABLE",
+        timelineItems: { nodes: options.ready ? [{ createdAt: readyAt }] : [] },
+        commits: { nodes: [{ commit: { oid: head, statusCheckRollup: { contexts } } }] },
+        reviewThreads: { pageInfo: { hasNextPage: options.threadPage ?? false }, nodes: [] },
+      };
+      return { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: body } }, ...(options.errors ? { errors: [{}] } : {}) }) };
+    }, true);
+    expect(calls).toBe(1);
+    return result;
+  };
+  expect((await probe({ ready: true, runAt: "2026-11-30T00:00:09Z" })).result).toBe("pending");
+  expect(await probe({ ready: true, runAt: "2026-11-30T00:00:11Z" })).toMatchObject({ result: "failed", failedChecks: [mac] });
+  expect((await probe({})).result).toBe("failed");
+  expect((await probe({ ready: true })).result).toBe("pending");
+  expect((await probe({ ready: true, runAt: readyAt })).result).toBe("pending");
+  for (const incomplete of [{ checkPage: true }, { threadPage: true }, { errors: true }]) {
+    expect((await probe({ macConclusion: "SUCCESS", ...incomplete })).result).toBe("pending");
+  }
+  expect((await probe({ macConclusion: "SUCCESS" })).result).toBe("passed");
 });

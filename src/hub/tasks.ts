@@ -1,4 +1,4 @@
-import { requireConductor } from "./conductor.ts";
+import { conductorPeer, requireConductor } from "./conductor.ts";
 import { instructedExecution, instructedHistory } from "./instructed-exact.ts";
 import { managedTaskPullRequest } from "./task-pr.ts";
 import { parseMilestoneInput, parseMilestonePatch, milestoneId, milestoneRevision, milestoneLinkRef, githubRepo, MILESTONE_STATES, type Milestone, type MilestoneLinkKind, type MilestonePatch, type MilestoneState, type MilestoneSuggestion, type SuggestionItemKind, type DecomposePart, type DecomposeIntake, type MilestoneDecomposition, type DecompositionAccept } from "./roadmap.ts";
@@ -138,7 +138,7 @@ import type { SpecsCheckReport, SpecsCoverReport } from "./specs.ts";
 import { definitionOf as builtinDefinitionOf } from "../adapters/registry.ts";
 import { ADAPTERS, DEFAULT_REVIEW_POOL, definitionOf, familyOf, type ProjectAdapterCatalog } from "../adapters/registry.ts";
 import { plannerGrooming, nextSweep, plannedStartPending, taskSweepConfig, taskWait, TASK_WAIT_MAX_MS, TASK_WAIT_REASON_MAX, type TaskSweepConfig, type SweepRecord } from "./task-sweep.ts";
-import { CiWatchers, pollCi, type CiOutcome, type CiWatch } from "./ci-watch.ts";
+import { CiWatchers, pollCi, type CiOutcome, type CiSnapshot, type CiWatch } from "./ci-watch.ts";
 import { acceptedSpecEdit, planningIssueReceipt, linkedReceipt, openPrFor, readPrCostHistory, readReviewReadiness, reviewReadinessFromEvidence, type PrEvidence, type ReviewReadiness, readPlanIssueMetadata, canonicalStage, checklistOf, readSdlcPr, readSdlcPrHead, readSpecEdit, sdlcConfig, sdlcReceipt, sdlcStatus, specState, SPEC_STATE_TEXT, stageDefinition, lifecycleStage, type SdlcConfig, type MergeRecord, type ReadbackMergeRecord, type PlanIssueMetadata, sdlcGh, type SdlcGh, type SdlcStatus, type SpecEdit, type SpecState, localSupersedingTask, storedSpecAcceptance, carriedSpecAcceptance } from "./sdlc.ts";
 import { missingReadbackRefs, parseSpecReadbackReport, type ReadbackView, type SpecReadbackReport } from "./spec-readback.ts";
 
@@ -936,9 +936,9 @@ export class Tasks {
   constructor(private readonly d: TasksDeps) {
     this.ciWatchers = new CiWatchers({
       ...d.ciWatch,
-      poll: watch => pollCi(watch, watch.head, d.sdlc ? requiredChecksFor(d.sdlc.config(), watch.repo) : [], d.sdlc?.gh ?? sdlcGh),
+      poll: watch => pollCi(watch, watch.head, d.sdlc ? requiredChecksFor(d.sdlc.config(), watch.repo) : [], d.sdlc?.gh ?? sdlcGh, true),
       current: watch => this.ciWatchCurrent(watch),
-      finish: (watch, outcome) => this.ciCompleted(watch, outcome),
+      finish: (watch, outcome, snapshot) => this.ciCompleted(watch, outcome, snapshot),
     });
     d.board.trackPlanRevisions = () => (d.sdlc?.config().mode ?? "off") !== "off";
     this.repositories = new TaskRepositories(d.cwd, d.repository);
@@ -1157,6 +1157,7 @@ export class Tasks {
     const task = validate();
     if (task.history.length !== revision) refuse(`task #${task.id}: it changed while the reason was screened; read it with hub_task_show and record the wait again`);
     const next = this.d.board.update(task.id, by, "wait recorded", {}, reason, { wait: { until, owner: task.owner! }, ...(pii || withheld ? { withheld: true as const } : {}) }, revision);
+    this.watchCi(next);
     this.d.notify(`task ${this.publicTitle(next)}: wait recorded by ${by} until ${new Date(until).toISOString()}`);
     return next;
   }
@@ -8115,7 +8116,9 @@ export class Tasks {
     if (next.reviewedHead !== undefined && (next.reviewedHead !== task.sdlc?.reviewedHead || (suppliedHead && artifactChanged))) this.mine(task, by, "reviewer", true);
     const departure = task.history.findLast(h => h.by === USER && h.planDeparture)?.planDeparture;
     const invalidatesDeparture = !!departure && (artifactChanged || next.localHead !== task.sdlc?.localHead && next.localHead !== undefined && next.localHead !== departure.head || next.reviewedHead !== task.sdlc?.reviewedHead && next.reviewedHead !== undefined && next.reviewedHead !== departure.head);
-    return this.commitSpecCarry(by, specCarry, task.id, by, "lifecycle", { sdlc: next }, undefined, { ...this.planObservation({ ...task, sdlc: next }), ...(invalidatesDeparture ? { planDepartureInvalidated: true } : {}), ...(deliverables ? { deliverables } : {}) });
+    const recorded = this.commitSpecCarry(by, specCarry, task.id, by, "lifecycle", { sdlc: next }, undefined, { ...this.planObservation({ ...task, sdlc: next }), ...(invalidatesDeparture ? { planDepartureInvalidated: true } : {}), ...(deliverables ? { deliverables } : {}) });
+    this.watchCi(recorded);
+    return recorded;
   }
 
   /** The board as the merge queue and the guarded merge read it (#786): ids, dependencies, privacy, receipts, findings and plans. */
@@ -10207,7 +10210,8 @@ export class Tasks {
     this.warmRepository({ ...task, refs: { ...task.refs, ...checkedRefs } });
     this.assertSpecInspection(specInspection, { ...task, refs: storedRefs }, by);
     const pending = write(task.id, by, "done (checking)", { ...(refresh ? { state: "in_progress" as const } : {}), ...(refresh?.state === "approved" && !task.reviewer ? { reviewer: USER } : {}), codeSymbols: this.observedCodeSymbols({ ...task, refs: storedRefs }), refs: checkedRefs, ...(task.sdlc ? { sdlc: task.sdlc } : {}) }, summary, { withheld: withheld || undefined, ...(records ? { deliverables: records } : {}), ...(specInspection.report ? { specReport: specInspection.report, specRefBinding: this.specRefBinding({ refs: storedRefs }) } : {}) }, task.history.length, HOST_CODE_SYMBOLS);
-    if (refresh) { this.ciWatchers.cancel(pending.id); this.heldReviews.delete(pending.id); }
+    if (refresh) this.heldReviews.delete(pending.id);
+    this.watchCi(pending);
     this.releaseNotice(`task ${this.publicTitle(pending)} done by ${by}; its check is queued or running: ${command}`);
     const seen = { events: pending.history.length, owner: pending.owner };
     this.pendingChecks++;
@@ -10424,7 +10428,8 @@ export class Tasks {
     const next = this.d.board.update(task.id, by, "done", { codeSymbols: this.observedCodeSymbols({ ...task, refs: storedRefs }), state: reviewer ? "in_review" : "approved", ...(selection || refresh?.state === "approved" ? { reviewer: quotaWaiting ? null : reviewer ?? USER } : {}), ...(task.sdlc ? { sdlc: { ...withoutRisk(task.sdlc), stage: lifecycleStage(this.d.sdlc?.config() ?? sdlcConfig(undefined), reviewer ? "review" : "merge"), ...(risk ? { risk } : {}) } } : {}), refs: completedRefs }, checkOutput ? `${routedSummary ?? ""}\n${checkOutput}`.trim() : routedSummary, { ...(resolvedReviewComments?.length ? { resolvedReviewComments: this.reviewCommentResolve(by, task, resolvedReviewComments) } : {}), ...this.planObservation(task), withheld: withheld || undefined, ...(specInspection?.report ? { specReport: specInspection.report, specRefBinding: this.specRefBinding({ refs: storedRefs }) } : {}), ...(noWrites ? { noWrites: true as const } : {}), ...this.reviewMetadata(selection, { ...task, state: "in_review", refs: storedRefs }), ...(reviewCost ? { reviewCost } : {}), ...(requestHead ? { requestHead } : {}), ...(records ? { deliverables: records } : {}) }, task.history.length, HOST_CODE_SYMBOLS);
     this.queueReviewWritten(next);
     this.writePlannerNotices(next, capacity, next.state === "approved");
-    this.ciWatchers.cancel(next.id); this.heldReviews.delete(next.id); // a newer head or a move ends the old head's watcher (#785 P1b)
+    this.heldReviews.delete(next.id);
+    this.watchCi(next, !!reviewer && admission?.ready === true && admission.head === this.reviewHead(next));
     this.cohorts.closed(next.id); // its owner's next native turn end settles it in its cohort (issue #107)
     const memorySymbols = this.completionMemorySymbols(next);
     this.note(next, by, "finding", `Task #${next.id} done by ${by}: ${next.title}\nChanged-symbol memory anchors: ${memorySymbols.state === "known" ? memorySymbols.nodes.length : "unknown (no complete code facts)"}\n${summary ?? ""}`, withheld || reviewObserverExcluded, memorySymbols);
@@ -10438,7 +10443,6 @@ export class Tasks {
     else if (quotaWaiting) this.releaseNotice(`task ${this.publicTitle(next)}: waiting for reviewer quota reset`);
     else if (reviewer === USER) this.releaseNotice(`task ${this.publicTitle(next)} done by ${by}: review it in the ahub console (Tasks, select #${next.id}, press r) or with ahub review ${next.id} approved|changes_requested [note]`);
     else this.releaseNotice(`task ${this.publicTitle(next)}: could not send the review request to ${reviewer}`, () => this.sendReview(next, reviewer, "", admission));
-    if (reviewer && !quotaWaiting && !(admission?.ready && admission.head === this.reviewHead(next))) this.watchCi(next);
     return next;
   }
 
@@ -10748,39 +10752,55 @@ export class Tasks {
     } catch { /* optional bookkeeping never fails a review path */ }
   }
 
-  /** #785 P1b AC3: start the one watcher for this task's exact head. Not for private work, an unlinked PR or a lifecycle that is off; never throws. */
-  private watchCi(task: Task): void {
+  private ciWatchTarget(task: Task): Omit<CiWatch, "deadlineAt"> | undefined {
+    if (!this.d.sdlc || this.d.sdlc.config().mode === "off" || this.isPii(task)
+      || !["in_progress", "in_review", "approved", "changes_requested"].includes(task.state) || task.sdlc?.mergeReadback?.state === "merged") return;
+    const repo = task.sdlc?.repo, pr = task.sdlc?.pr, submitted = this.reviewHead(task);
+    const recorded = task.history.findLast(entry => entry.event === "lifecycle" || entry.event === "done" || entry.event === "done (checking)");
+    const ownerPhase = task.state === "in_progress" || task.state === "changes_requested";
+    const useLocalHead = ownerPhase && recorded?.event !== "done (checking)" || recorded?.event === "lifecycle";
+    const local = useLocalHead ? task.sdlc?.localHead : undefined;
+    const head = local ?? submitted;
+    if (!repo || !pr || !head || !/^[0-9a-f]{40}$/.test(head)) return;
+    const phase = ownerPhase || head !== submitted ? "draft" : task.state === "approved" ? "approved" : "review";
+    return { id: task.id, head, repo, pr, phase };
+  }
+
+  private watchCi(task: Task, alreadyPassed = false): void {
     try {
-      const head = this.reviewHead(task), repo = task.sdlc?.repo, pr = task.sdlc?.pr;
-      if (!this.d.sdlc || this.d.sdlc.config().mode === "off" || this.isPii(task) || task.state !== "in_review" || !head || !/^[0-9a-f]{40}$/.test(head) || !repo || !pr) return;
-      this.ciWatchers.start({ id: task.id, head, repo, pr });
-    } catch { /* a watcher that cannot start leaves the review path as it was */ }
+      const target = this.ciWatchTarget(task);
+      if (target) this.ciWatchers.start(target, alreadyPassed);
+      else this.ciWatchers.cancel(task.id);
+    } catch { /* Optional bookkeeping never fails a task transition. */ }
   }
 
-  /** The watcher's own check before every read and every notice: the task must still be in review at this exact head and PR. */
   private ciWatchCurrent(watch: CiWatch): boolean {
-    const task = this.d.board.get(watch.id);
-    return !!task && task.state === "in_review" && !this.isPii(task) && this.reviewHead(task) === watch.head && task.sdlc?.repo === watch.repo && task.sdlc?.pr === watch.pr
-      && (this.d.sdlc?.config().mode ?? "off") !== "off";
+    const task = this.d.board.get(watch.id), target = task && this.ciWatchTarget(task);
+    return !!target && target.head === watch.head && target.repo === watch.repo && target.pr === watch.pr && target.phase === watch.phase;
   }
 
-  /**
-   * #785 P1b: the result of the exact head's CI, told once to the owner and the reviewer (one ids-only task envelope each, `status` weight: `fyi` is recorded but never delivered to the peer),
-   * then a review held as premature is offered once more after a fresh readiness read. A deadline tells the console only.
-   */
-  private async ciCompleted(watch: CiWatch, outcome: CiOutcome): Promise<void> {
+  /** #1801: report exact-head metadata only, with one set of recipients per phase. */
+  private async ciCompleted(watch: CiWatch, outcome: CiOutcome, snapshot?: CiSnapshot): Promise<void> {
     const task = this.d.board.get(watch.id);
     if (!task || !this.ciWatchCurrent(watch)) return;
     const label = `#${task.id} head ${watch.head.slice(0, 12)}`;
     if (outcome === "deadline") { this.releaseNotice(`task ${label}: CI did not finish within the watch deadline; no further reads`); return; }
-    const line = `ci_completed: ${label} ${outcome}`;
-    for (const peer of new Set([task.owner, task.reviewer])) {
+    const conductor = conductorPeer(this.d.roles) ?? USER;
+    const headNotice = outcome === "conflicting" || outcome === "missing-run";
+    const recipients = headNotice ? [task.owner, conductor]
+      : watch.phase === "approved" ? [task.reviewer, conductor] : watch.phase === "draft" ? [task.owner] : [task.owner, task.reviewer];
+    const safeChecks = snapshot?.failedChecks?.filter(name => /^[a-z0-9 _().:/-]+$/i.test(name) && this.publicMetadataText(name));
+    const details = outcome === "conflicting" ? `PR #${watch.pr} conflicts with main; GitHub runs no CI on it; rebase onto main and push once.`
+      : outcome === "missing-run" ? `PR #${watch.pr} has no CI run for this head; check Actions and trigger CI for the current head.`
+      : watch.phase === "approved" && outcome === "passed" ? `PR #${watch.pr} is merge ready; required checks passed and no review thread is unresolved.`
+      : outcome === "failed" ? `PR #${watch.pr} failed ${safeChecks?.length ? safeChecks.join(", ") : "a required check"}.` : "";
+    const line = `ci_completed: ${label} ${outcome}${details ? `\n${details}` : ""}`;
+    for (const peer of new Set(recipients)) {
       if (!peer || peer === HUB) continue;
-      if (peer === USER) { this.releaseNotice(`task ${label}: CI ${outcome} at its exact head`); continue; }
-      this.releaseNotice(`task ${label}: could not tell ${peer} the CI result`, () => this.d.bus.publish(newEnvelope(HUB, `${line}\nRead hub_task_show for the task before acting.`, { to: [peer], kind: "task", priority: "status", refs: { task: String(task.id), commit: watch.head } })));
+      if (peer === USER) { this.releaseNotice(line); continue; }
+      this.releaseNotice(`task ${label}: could not tell ${peer} the CI result`, () => this.d.bus.publish(newEnvelope(HUB, sanitize(`${line}\nRead hub_task_show for the task before acting.`), { to: [peer], kind: "task", priority: "status", refs: { task: String(task.id), commit: watch.head } })));
     }
-    if (outcome === "failed") return;
-    await this.reofferHeldReview(task, watch);
+    if (watch.phase === "review" && (outcome === "passed" || outcome === "incomplete")) await this.reofferHeldReview(task, watch);
   }
 
   /** The held review of this exact head and request, once: only while it is still the same reviewer, head and revision, and a fresh admission says it is ready. */
@@ -11226,8 +11246,9 @@ export class Tasks {
       ? { ...saved, reopenedWithoutReason } : saved;
     if (verdict === "approved") {
       const capacity = this.capacityBefore(task);
-      this.ciWatchers.cancel(task.id); this.heldReviews.delete(task.id);
+      this.heldReviews.delete(task.id);
       const next = this.d.board.update(task.id, by, "approved", { state: "approved", rejections: 0, ...(reviewedHead && task.sdlc ? { sdlc: { ...task.sdlc, reviewedHead, stage: lifecycleStage(this.d.sdlc?.config() ?? sdlcConfig(undefined), "merge") } } : {}) }, note, flag);
+      this.watchCi(next);
       notifyAcceptedReopens();
       this.recordConsideredAfter(next, parsed.filter(finding => finding.disposition === "false_positive"), "review", findingHead ?? reviewedHead);
       this.writePlannerNotices(next, capacity, next.state === "approved");
@@ -11251,8 +11272,9 @@ export class Tasks {
       this.releaseNotice(`task #${next.id}: review saved but recurring-criterion proposal unavailable`, () => { this.proposeCriterionCandidates(next, by, withheld); this.proposeRemovalCandidates(by, withheld); });
       return result(next);
     }
-    this.ciWatchers.cancel(task.id); this.heldReviews.delete(task.id);
+    this.heldReviews.delete(task.id);
     const rejected = this.d.board.update(task.id, by, "changes_requested", { state: "changes_requested", rejections: evidenceOnly ? task.rejections : task.rejections + 1 }, note, flag, task.history.length);
+    this.watchCi(rejected);
     notifyAcceptedReopens();
     this.recordConsideredAfter(rejected, parsed.filter(finding => finding.disposition === "false_positive"), "review", findingHead ?? reviewedHead);
     void this.mirrorVerdict(rejected, by, "changes_requested", reviewedHead ?? rejected.sdlc?.reviewedHead, note, withheld || observerExcluded);
