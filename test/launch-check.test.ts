@@ -385,6 +385,12 @@ test("pre-launch: a push peer, a pull peer and a named instance each get their o
   expect(printed(snapshot, "claude-2")[1]).toContain("claude-2: starting, expected link push, 4 queued");
 });
 
+test("pre-launch: a real status snapshot, with its own peers map beside hubCheck, still prints the check and never the unavailable warning", () => {
+  const snapshot = { peers: { claude: { state: "offline" } }, version: "9.9.9", hubCheck: check([rowFor("claude", "push", false, 1)]) };
+  expect(printed(snapshot, "claude")).toEqual([HEADER, "  claude: starting, expected link push, 1 queued; check again after it starts: ahub status"]);
+  expect(printed({ peers: { claude: {} } }, "claude")).toEqual(["Hub check: ⚠ the hub check could not be read from the hub; next: ahub status"]);
+});
+
 test("pre-launch: a failed read or a snapshot with no check is the only warning, with its next step", () => {
   for (const snapshot of [undefined, {}, { hubCheck: undefined }]) {
     expect(printed(snapshot, "claude")).toEqual(["Hub check: ⚠ the hub check could not be read from the hub; next: ahub status"]);

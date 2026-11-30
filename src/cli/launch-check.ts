@@ -136,8 +136,9 @@ function startHookWords(peer: string, reading: StartHookReading | undefined): St
  * Pre-launch print from a status snapshot the wrapper already read for this launch (no second read). A snapshot without the check (an older hub), a failed
  * read or a failed callback prints the unavailable warning. Stderr, so a wrapper's own stdout stays what it was.
  */
-export function printLaunchCheck(snapshot: { hubCheck?: HubCheck } | HubCheck | undefined, peer: string, definition?: Pick<AdapterDefinition, "transport" | "attach">, form: StartForm = "tui"): void {
-  const candidate = snapshot && "peers" in snapshot ? snapshot : (snapshot as { hubCheck?: HubCheck } | undefined)?.hubCheck;
+export function printLaunchCheck(snapshot: { hubCheck?: HubCheck } | undefined, peer: string, definition?: Pick<AdapterDefinition, "transport" | "attach">, form: StartForm = "tui"): void {
+  // A status snapshot has its own `peers` map: only its `hubCheck` field is the check.
+  const candidate = snapshot?.hubCheck;
   const check = candidate && Array.isArray(candidate.peers) ? candidate : undefined;
   for (const line of renderLaunchCheck(check, peer, definition, form)) console.error(cleanLine(line));
 }
