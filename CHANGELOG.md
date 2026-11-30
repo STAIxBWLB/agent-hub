@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Quota renewal clears stale account readings without overriding the next budget gate. Early quota warnings show reset and switch options (Refs #1806).
+
 ## 0.51.0
 
 - Release N-1 for 0.51.x is published 0.50.0, which declares agent-mem `>=0.42.0 <1.0.0`; its fixture lock pins the 0.43.0 that the 0.50.0 release resolved (with cli-output 0.1.4 and mcp-stdio 0.5.0), with control protocol 17 (descriptor floor 16). Wire and protocol, file and format floors, CLI and MCP tools stay compatible both ways, with one exception: a 0.50.0 hub refuses the new optional `ci_shard_retries` field in `.agenthub/sdlc.toml` at startup, so leave it unset until every hub that reads the file runs 0.51.0. No capability or format ceiling is raised. The N-1 fixture and matrix pin that package; the separate protocol-16 fixture stays at 0.25.0.

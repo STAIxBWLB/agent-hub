@@ -58,10 +58,10 @@ export function instanceBudgetHooks(base: BudgetHooks, members: BudgetAccountMem
       partialMoves.delete(key);
       return moved;
     },
-    resumed(record) {
+    resumed(record, renewal) {
       const key = account(record.peer), peers = ids(record.peer), partial = partialMoves.get(key);
       const resumed: PauseRecord = partial ? { ...record, moved: mergeMoves(record.moved, partial) } : record;
-      for (const member of peers) base.resumed(member === resumed.peer ? resumed : { ...resumed, peer: member });
+      for (const member of peers) base.resumed(member === resumed.peer ? resumed : { ...resumed, peer: member }, renewal);
       partialMoves.delete(key);
     },
   };

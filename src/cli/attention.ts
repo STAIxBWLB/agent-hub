@@ -4,7 +4,7 @@ export interface AttentionState {
   approvals: readonly { id: string; peer?: string; expiresAt: number }[];
   permissionDefaults: readonly { peer: string }[];
   peers: Record<string, { state?: string; attached?: boolean; needsReview?: number; heldBy?: string }>;
-  budget: Record<string, { paused?: { since?: number; resetsAt?: number } }>;
+  budget: NonNullable<NeedsInput["budget"]>;
   attentionMessages?: readonly { id?: string; peer?: string; important: boolean; since?: number }[];
   storageBlocked?: boolean;
   recoveryNeed?: { id?: string; running: boolean; since?: number };
@@ -17,7 +17,7 @@ export interface AttentionState {
 }
 /** Allowlisted adapter between console-owned facts and the shared body-free model. */
 export function consoleNeeds(state: AttentionState, now: number): Needs {
-  const input: NeedsInput = { approvals: state.approvals.map(row => ({ id: row.id, peer: row.peer, expiresAt: row.expiresAt })), defaults: state.permissionDefaults.map(row => ({ peer: row.peer })), peers: Object.fromEntries(Object.entries(state.peers).map(([peer,row]) => [peer,{ state: row.state, attached: row.attached, needsReview: row.needsReview, heldBy: row.heldBy }])), budget: Object.fromEntries(Object.entries(state.budget).map(([peer,row]) => [peer,{ ...(row.paused ? { paused: { since: row.paused.since, resetsAt: row.paused.resetsAt } } : {}) }])), messages: (state.attentionMessages ?? []).map(row => ({ id: row.id, peer: row.peer, important: row.important, since: row.since })), storageBlocked: state.storageBlocked, recovery: state.recoveryNeed, questions: (state.questions ?? []).map(row => ({ set: row.set, peer: row.peer, since: row.created })) };
+  const input: NeedsInput = { approvals: state.approvals.map(row => ({ id: row.id, peer: row.peer, expiresAt: row.expiresAt })), defaults: state.permissionDefaults.map(row => ({ peer: row.peer })), peers: Object.fromEntries(Object.entries(state.peers).map(([peer,row]) => [peer,{ state: row.state, attached: row.attached, needsReview: row.needsReview, heldBy: row.heldBy }])), budget: Object.fromEntries(Object.entries(state.budget).map(([peer,row]) => [peer,{ ...(row.paused ? { paused: { since: row.paused.since, resetsAt: row.paused.resetsAt } } : {}), ...(Array.isArray(row.warnings) ? { warnings: row.warnings.map(w => ({ window: w.window, at: w.at })) } : {}) }])), messages: (state.attentionMessages ?? []).map(row => ({ id: row.id, peer: row.peer, important: row.important, since: row.since })), storageBlocked: state.storageBlocked, recovery: state.recoveryNeed, questions: (state.questions ?? []).map(row => ({ set: row.set, peer: row.peer, since: row.created })) };
   const result = needs({ ...input, facts: state.attentionFacts, results: state.results }, now);
   // Panel snapshots know each held row; enrich only ids, without changing the status-derived count.
   const used = new Set<string | number>();
@@ -72,7 +72,7 @@ export function attentionCommand(item: NeedItem): string {
   if (item.kind === "offline") return `ahub status; ahub task show ${item.id}; ahub task assign ${item.id} <peer>`;
   if (item.kind === "storage") return "ahub doctor";
   if (item.kind === "recovery") return `ahub recovery status${item.id ? ` ${item.id}` : ""}`;
-  if (item.kind === "budget") return "ahub budget";
+  if (item.kind === "budget") return item.peer ? `ahub budget renew ${item.peer} --reset or ahub budget renew ${item.peer} --switched` : "ahub budget";
   if (item.kind === "default") return "ahub permission";
   if (item.kind === "question") return `A answers it here; ahub answer lists it and ${item.id ? `ahub answer ${item.id} <question>=<option>` : "ahub answer <set> <question>=<option>"} answers`;
   return item.peer ? `ahub say @${item.peer} <message>` : "ahub console";

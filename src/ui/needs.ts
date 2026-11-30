@@ -9,7 +9,7 @@ export interface NeedsInput {
   tasks?: readonly { id: number; state: string; owner?: string | null; reviewer?: string | null }[];
   facts?: readonly { kind: "review" | "offline" | "stall" | "offer"; id: number; peer?: string }[];
   messages?: readonly { id?: string; peer?: string; important: boolean; since?: number }[];
-  budget?: Readonly<Record<string, { paused?: { since?: number; resetsAt?: number } }>>;
+  budget?: Readonly<Record<string, { paused?: { since?: number; resetsAt?: number }; warnings?: readonly { window: string; at: number }[] }>>;
   /** #1053: the open questions a peer asked the person: the set id, the asking peer and when it was asked, never a prompt or an option. */
   questions?: readonly { set: string; peer?: string; since?: number }[];
   /** #1054: unread results, a run a person started that settled and has not been seen: the completion id, the peer and when it settled, never a prompt or a reply. */
@@ -48,7 +48,16 @@ export function needs(input: NeedsInput, now: number): Needs {
     else if (fact.kind === "review") add("review", "act", undefined, fact.id);
     else if (fact.kind === "offline" && agent(fact.peer) && !offline.has(fact.peer)) { offline.add(fact.peer); add("offline", "watch", fact.peer, fact.id); }
   }
-  for (const [peer, budget] of Object.entries(input.budget ?? {})) if (budget.paused) add("budget", "watch", peer, undefined, budget.paused.resetsAt, budget.paused.since);
+  for (const [peer, budget] of Object.entries(input.budget ?? {})) {
+    if (budget.paused) add("budget", "watch", peer, undefined, budget.paused.resetsAt, budget.paused.since);
+    else {
+      const seen = new Set<string>();
+      for (const warning of budget.warnings ?? []) if (id(warning.window) && time(warning.at) && warning.at >= now && !seen.has(warning.window)) {
+        seen.add(warning.window);
+        add("budget", "watch", peer, warning.window, warning.at);
+      }
+    }
+  }
   for (const result of input.results ?? []) if (id(result.id)) add("result", "watch", result.peer, result.id, undefined, result.since);
   const order: Record<NeedKind, number> = { approval: 0, default: 1, question: 2, storage: 3, recovery: 4, delivery: 5, review: 6, stall: 7, offer: 8, message: 9, result: 10, budget: 11, offline: 12 };
   items.sort((a,b) => (a.level === "act" ? 0 : 1) - (b.level === "act" ? 0 : 1) || order[a.kind] - order[b.kind] || (a.kind === "approval" ? (a.until ?? Infinity) - (b.until ?? Infinity) : 0) || (a.since ?? 0) - (b.since ?? 0));

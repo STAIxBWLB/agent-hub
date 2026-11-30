@@ -158,7 +158,7 @@ import { ExecutionBudget } from "./execution-budget.ts";
 import { claudeReportedTokens, readClaudeTranscriptCompletion, readClaudeTranscriptUsage, waitForClaudeCompletion } from "./usage.ts";
 import type { ServerWebSocket } from "bun";
 import { isAcpPeer, managedAcpLaunch, verifyManagedAcpLaunch, type AcpOptions, type AcpPeer, QwenIdentityError, ACTION_BUDGET_OPTION, type PermissionRequest, type ActionGateVerdict } from "../adapters/acp.ts";
-import { isCodexPeer, type CodexPeer } from "../adapters/codex-appserver.ts";
+import { compareNextCodexQuotaHome, isCodexPeer, type CodexPeer } from "../adapters/codex-appserver.ts";
 import { isPiPeer, PiVersionRefusal, type PiPeer } from "../adapters/pi.ts";
 import { isQwenDualPeer, qwenDualVersionAsync, type QwenDualPeer } from "../adapters/qwen-dual.ts";
 import { startModelRelay, type ModelRelay } from "../models/relay.ts";
@@ -200,7 +200,7 @@ import { Briefs, preferRecordItems, type NativeItem, type BriefTask } from "../m
 import { Board, isClosedTaskState, taskProposalAt, taskHasStarted, CLASSES, type Task, type TaskClass } from "./board.ts";
 import { UsageRollup, USAGE_GROUPS, LIMITS_MAX, type UsageGroup } from "./usage-rollup.ts";
 import { Budget, readNativeQuota } from "./budget.ts";
-import { projectExhaustion, windowLeft, WINDOW_MINS, type ExhaustionProjection } from "./budget-projection.ts";
+import { earlyBudgetWarning, projectExhaustion, windowLeft, WINDOW_MINS, type ExhaustionProjection } from "./budget-projection.ts";
 import { remoteEnvelope, HUB } from "./envelope.ts";
 import { applyTurnAttribution, turnAttribution } from "./turn-attribution.ts";
 import { recallMemoryLines, trimToTokens, aggregateUse, orderByUse } from "../memory/recall.ts";
@@ -3782,6 +3782,7 @@ export async function startDaemon(opts: DaemonOptions) {
   const quotaEvents = new QuotaEventFilter(event);
   const budget = new Budget(join(opts.stateDir, "hub.db"), config.budget, instanceBudgetHooks({
     definitionOf,
+    allowSwitchedReading: (peer, _at, origin) => definitionOf(peer)?.start.daemonPort === "codex-appserver" && !!origin?.processStamp,
     pause: (peer) => bus.pause(peer),
     resume: (peer) => {
       if (!manualPaused.has(peer) && !conductorHolds.has(peer)) bus.resume(peer);
@@ -3802,7 +3803,7 @@ export async function startDaemon(opts: DaemonOptions) {
     ledger: entry => event(entry),
     reading: (peer, windows, hard, at) => { queueMicrotask(() => tasks.refreshReviewerQuotaWaits()); quotaEvents.record(peer, windows.map((w) => ({ id: w.id, used: w.used, ...(w.resetsAt ? { resetsAt: w.resetsAt } : {}) })), hard, at); },
     handoff: (peer, context, urgentOnly) => tasks.reassignForPause(peer, context, urgentOnly),
-    resumed: (record) => {
+    resumed: (record, renewal) => {
       // Coalesce unread notices without forgetting the public moves they carried.
       const moves = new Map<string, typeof record.moved[number]>();
       const earlier: string[] = [];
@@ -3819,7 +3820,7 @@ export async function startDaemon(opts: DaemonOptions) {
       const unreadMoves = [...moves.values()];
       if (definitionOf(record.peer)?.budget?.resetSoftTokensOnResume) kimiUsage.reset(); // a new window: the old counts would pause it again at once
       const moved = unreadMoves.length ? `While you were paused these moved: ${unreadMoves.map((m) => `${m.title} (${m.role} -> ${m.to ?? "nobody"})`).join("; ")}. They stay where they are; ask the user if you should take one back.` : earlier.length ? "Moves from earlier pauses are preserved in the unread notices below." : "Nothing was moved while you were paused.";
-      bus.publish(newEnvelope(HUB, `Your quota window has reset and the hub has resumed you (paused since ${new Date(record.since).toLocaleTimeString()}, ${record.reason}). ${moved}${earlier.length ? ` Earlier unread resume notices: ${earlier.join("\n")}` : ""} Messages queued for you follow.`, { to: [record.peer], kind: "budget", priority: "important", refs: { budgetResume: record.peer, budgetResumeMoves: unreadMoves, ...(earlier.length ? { budgetResumeEarlier: earlier } : {}) } }));
+      bus.publish(newEnvelope(HUB, `${renewal ? "Your quota readings were renewed and the hub has resumed you" : "Your quota window has reset and the hub has resumed you"} (paused since ${new Date(record.since).toLocaleTimeString()}, ${record.reason}). ${moved}${earlier.length ? ` Earlier unread resume notices: ${earlier.join("\n")}` : ""} Messages queued for you follow.`, { to: [record.peer], kind: "budget", priority: "important", refs: { budgetResume: record.peer, budgetResumeMoves: unreadMoves, ...(earlier.length ? { budgetResumeEarlier: earlier } : {}) } }));
       // Publish the complete replacement before removing its evidence. A failed write keeps the old notices.
       for (const id of superseded) bus.withdraw(id);
     },
@@ -3944,11 +3945,11 @@ export async function startDaemon(opts: DaemonOptions) {
     const windowStart = resetsAt !== null && windowMins > 0 ? resetsAt - windowMins * 60_000 : null;
     // A stale reading is no usable reading, so its forecast is never served from the cache, never cached, and never
     // computed from points it would not look at (the page polls every second, and a stale row is what a pause leaves).
-    const key = `${peer}\0${window.id}\0${window.at}`;
+    const key = `${peer}\0${window.id}\0${window.at}\0${budget.renewalAt(peer) ?? ""}`;
     const cached = window.stale ? undefined : projectionCache.get(key);
     const projection = cached && now - cached.at < PROJECTION_TTL_MS ? cached.value : (() => {
       const value = projectExhaustion({
-        used: window.used, windowStart, resetsAt, now, stale: window.stale,
+        used: window.used, windowStart, resetsAt, now, stale: window.stale, renewedAt: budget.renewalAt(peer),
         lookbackMs: windowMins > 0 ? Math.min(PROJECTION_LOOKBACK_MS, windowMins * 60_000) : PROJECTION_LOOKBACK_MS,
         points: windowStart === null || window.stale ? [] : usageRollup.points(peer, windowStart, now),
       });
@@ -3963,7 +3964,14 @@ export async function startDaemon(opts: DaemonOptions) {
   }
   /** The same view for one peer's row and for a whole status: `left` and the projection ride each window, never the summary. */
   function windowRow(peer: string, row: BudgetRowStatus) {
-    return { ...row, windows: row.windows.map(window => windowView(peer, window)) };
+    const now = Date.now();
+    const windows = row.windows.map(window => windowView(peer, window));
+    const warnings = row.paused ? [] : windows.flatMap(window => {
+      if (window.stale || window.superseded) return [];
+      const at = earlyBudgetWarning(window.projection, window.resetsAt, now);
+      return at === undefined ? [] : [{ window: window.id, at }];
+    });
+    return { ...row, windows, ...(warnings.length ? { warnings } : {}) };
   }
   function budgetViews(status: ReturnType<Budget["status"]>): ReturnType<Budget["status"]> {
     return Object.fromEntries(Object.entries(status).map(([peer, row]) => [peer, windowRow(peer, row)]));
@@ -7612,7 +7620,9 @@ export async function startDaemon(opts: DaemonOptions) {
       tasks: taskNeeds,
       results: unreadResults().map(result => ({ id: result.id, peer: result.peer, since: result.settledAt })),
       facts: [...taskStalls.map(stall => ({ kind: "stall" as const, id: stall.task })), ...pendingTaskOffers.map(offer => ({ kind: "offer" as const, id: offer.task, peer: offer.peer }))],
-      budget: Object.fromEntries(Object.entries(budget.status()).map(([peer, row]) => [peer, row.paused ? { paused: { since: row.paused.since, resetsAt: row.paused.resetsAt } } : {}])),
+      budget: Object.fromEntries(Object.entries(budget.status()).map(([peer, row]) => [peer, row.paused
+        ? { paused: { since: row.paused.since, resetsAt: row.paused.resetsAt } }
+        : includeAttentionItems || includeAttentionInput ? { warnings: windowRow(peer, row).warnings } : {}])),
     };
     const attention = needs(attentionInput, Date.now());
     // #1798: the one hub check, built from the finished peer rows; every surface renders this result.
@@ -8814,7 +8824,7 @@ export async function startDaemon(opts: DaemonOptions) {
         log,
         // Pause synchronously before the adapter requeues a provider-refused prompt (#306).
         onQuotaRefusal: (window) => {
-          budget.report(peer, [window], true);
+          budget.report(peer, [window], true, Date.now(), undefined, { turnStartedAt: turns.get(peer)?.start });
           return !!budget.record(peer) && bus.isPaused(peer);
         },
         // Kimi's usage_update is context occupancy ({used, size}), not consumption (#167): it becomes the peer's
@@ -9021,7 +9031,7 @@ export async function startDaemon(opts: DaemonOptions) {
           ...HUB_TOOLS.map((name) => [`tools.${name}.approval_mode`, '"approve"']),
         ].flatMap(([k, v]) => ["-c", `mcp_servers.agent-hub.${k}=${v}`]),
         preamble: sessionRoleContract(peer),
-        onUsage: (rateLimits, hard, accountUsage) => { const windows = readNativeQuota(adapter, rateLimits); if (windows) budget.report(peer, windows, hard, Date.now(), accountUsage); },
+        onUsage: (rateLimits, hard, accountUsage, origin) => { const windows = readNativeQuota(adapter, rateLimits); if (windows) budget.report(peer, windows, hard, Date.now(), accountUsage, origin); },
         usagePause: { current: () => budget.record(peer) !== undefined, subscribe: changed => budget.watchPause(peer, changed) },
         usagePollMs: config.budget.poll_min * 60_000,
         cwd: executionCwd,
@@ -9558,8 +9568,10 @@ export async function startDaemon(opts: DaemonOptions) {
         onQuota: (value, attempt, current) => {
           const reading = nativeReviewerQuota(value);
           if (!reading || !current() || bus.peers.get(peer) !== reviewer || !/^[a-f0-9]{32}$/.test(attempt)) return false;
+          const turnStartedAt = turns.get(peer)?.start, renewedAt = budget.renewalAt(peer);
+          if (turnStartedAt !== undefined && renewedAt !== undefined && turnStartedAt < renewedAt) return false;
           unsettledReviewerQuota.set(attempt, { account: accountOf(peer), peer });
-          budget.report(peer, [reading], true);
+          budget.report(peer, [reading], true, Date.now(), undefined, { turnStartedAt });
           return budget.record(peer) !== undefined;
         },
         quotaSettled: attempt => {
@@ -13798,6 +13810,58 @@ export async function startDaemon(opts: DaemonOptions) {
             reply({ t: "ask", ok: true, ...res, ...(saved ? { saved } : {}) });
           })
           .catch((e: Error) => reply({ t: "ask", ok: false, error: e.message }));
+        return;
+      }
+      case "budget_renew": {
+        // Authenticate the person before reading even the shape of the optional home field.
+        if (c.role !== "console" || c.instructed) {
+          return void reply({ t: "budget_renew", ok: false, error: "only the person may renew quota; run ahub budget renew in a person terminal" });
+        }
+        const peer = typeof msg.peer === "string" && PEER_ID.test(msg.peer) ? msg.peer : undefined;
+        const mode = msg.mode;
+        if (!peer || (mode !== "reset" && mode !== "switched")) {
+          return void reply({ t: "budget_renew", ok: false, error: "renew requires a peer and exactly one mode; run ahub budget renew <peer> --reset or --switched" });
+        }
+        const def = definitionOf(peer);
+        if (!def) return void reply({ t: "budget_renew", ok: false, error: "unknown peer; choose a peer shown by ahub budget" });
+        if (!def.budget || def.budget.quotaExempt) return void reply({ t: "budget_renew", ok: false, error: "this peer has no renewable quota; inspect ahub budget" });
+        const account = accountOf(peer);
+        const compareHomes = mode === "switched" && definitionOf(account)?.start.daemonPort === "codex-appserver";
+        const compare = () => {
+          if (!compareHomes) return [];
+          const caller = typeof msg.callerHome === "string" ? msg.callerHome : undefined;
+          return accountMembers(account).map(id => {
+            const runtime = bus.peers.get(id);
+            const result = isCodexPeer(runtime) ? runtime.compareQuotaHome(caller) : compareNextCodexQuotaHome(id, caller);
+            return { peer: id, result };
+          });
+        };
+        const refused = (matches: ReturnType<typeof compare>) => {
+          const mismatches = matches.filter(match => match.result !== "same");
+          if (!mismatches.length) return false;
+          reply({ t: "budget_renew", ok: false, homes: mismatches, error: "Codex home differs or could not be verified; quota was not renewed" });
+          return true;
+        };
+        if (recoveryActive() || stopping) return void reply({ t: "budget_renew", ok: false, error: "quota was not renewed during recovery or shutdown; retry when the hub is ready" });
+        if (refused(compare())) return;
+        const changed = new Error("renewal home comparison changed");
+        void budget.renew(peer, mode, () => {
+          if (refused(compare())) throw changed;
+        }).then(result => {
+          const members = accountMembers(account);
+          if (definitionOf(account)?.start.daemonPort === "codex-appserver") {
+            for (const id of members) {
+              const runtime = bus.peers.get(id);
+              if (isCodexPeer(runtime)) runtime.readQuotaNow();
+            }
+          }
+          reply({ t: "budget_renew", ok: true, ...result, ...(compareHomes ? { homeComparison: "same" } : {}),
+            ...(mode === "switched" ? { pending: members.length ? members : [peer] } : {}) });
+        }, error => {
+          if (error === changed) return;
+          const stalled = error instanceof Error && error.message.startsWith("budget renewal was not saved;");
+          reply({ t: "budget_renew", ok: false, error: stalled ? error.message : "quota renewal did not finish; inspect ahub budget and retry when the hub is ready" });
+        });
         return;
       }
       case "budget":

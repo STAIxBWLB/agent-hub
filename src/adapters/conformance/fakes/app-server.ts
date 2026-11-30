@@ -125,5 +125,6 @@ export function startFakeAppServer(
   });
   return { url: `ws://127.0.0.1:${server.port}`, stop: () => server.stop(true), reverted, requests,
     notifyAccountUpdated: () => server.publish("fixture-account-notifications", JSON.stringify({ method: "account/updated", params: {} })),
+    notify: (method: string, params: unknown) => server.publish("fixture-account-notifications", JSON.stringify({ method, params })),
   };
 }

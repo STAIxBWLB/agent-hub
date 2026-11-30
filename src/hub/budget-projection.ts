@@ -32,6 +32,8 @@ export interface ProjectionInput {
   lookbackMs: number;
   /** The reading behind this window is older than the hub's freshness bound, so none of these numbers describe it now. */
   stale?: boolean;
+  /** Last explicit account renewal. Drop whole buckets that overlap its beginning. */
+  renewedAt?: number;
   points: readonly ProjectionPoint[];
 }
 
@@ -42,7 +44,7 @@ const finite = (v: number | null | undefined): v is number => typeof v === "numb
  * projection that lands after the window's own reset each answer `unknown` with the cause named, never a time.
  */
 export function projectExhaustion(input: ProjectionInput): ExhaustionProjection {
-  const { used, windowStart, resetsAt, now, lookbackMs, points, stale } = input;
+  const { used, windowStart, resetsAt, now, lookbackMs, points, stale, renewedAt } = input;
   // A stale reading is no usable reading, exactly like a window whose reset has passed: the numbers it still carries
   // describe an earlier window, so no time is claimed from them.
   if (stale === true || !finite(used) || used < 0 || used > 1) return { state: "unknown", cause: "unknown_usage" };
@@ -51,10 +53,11 @@ export function projectExhaustion(input: ProjectionInput): ExhaustionProjection 
   // A reset inside the lookback: the window opened after the lookback did, so the rate is measured from the window
   // start and never across the reset. The projection says which span it used.
   const lookbackFrom = now - lookbackMs;
-  const from = Math.max(windowStart, lookbackFrom);
-  const basis: "lookback" | "window" = from > lookbackFrom ? "window" : "lookback";
+  const windowEvidenceStart = Math.max(windowStart, renewedAt ?? windowStart);
+  const from = Math.max(windowEvidenceStart, lookbackFrom);
+  const basis: "lookback" | "window" = windowEvidenceStart === windowStart && from > lookbackFrom ? "window" : "lookback";
   const inside = points.filter(p => finite(p.at) && finite(p.tokens) && p.tokens >= 0 && p.at >= from && p.at <= now).sort((a, b) => a.at - b.at);
-  const total = points.filter(p => finite(p.at) && finite(p.tokens) && p.tokens > 0 && p.at >= windowStart && p.at <= now).reduce((sum, p) => sum + p.tokens, 0);
+  const total = points.filter(p => finite(p.at) && finite(p.tokens) && p.tokens > 0 && p.at >= windowEvidenceStart && p.at <= now).reduce((sum, p) => sum + p.tokens, 0);
   if (used >= 1) return { state: "projected", at: now, basis };
   if (inside.length < 2) return { state: "unknown", cause: "few_points" };
   // The points are buckets stamped at their start, so their burn covers the time from the first bucket's start to `now`,
@@ -96,4 +99,12 @@ export const WINDOW_MINS: Record<string, number> = { "5h": 300, week: 10_080, to
 /** The left fraction of a window, or null when the reading is not a usable number. Never a negative or a faked zero. */
 export function windowLeft(used: number | null | undefined): number | null {
   return finite(used) && used >= 0 && used <= 1 ? 1 - used : null;
+}
+
+const EARLY_WARNING_MS = 60 * 60_000;
+
+/** Mention only a projected exhaustion within the warning horizon and strictly before its reset. */
+export function earlyBudgetWarning(projection: ExhaustionProjection, resetsAt: number | undefined, now: number): number | undefined {
+  return projection.state === "projected" && resetsAt !== undefined && projection.at >= now
+    && projection.at < resetsAt && projection.at - now <= EARLY_WARNING_MS ? projection.at : undefined;
 }

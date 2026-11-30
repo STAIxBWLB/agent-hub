@@ -19,7 +19,11 @@ import type { SpecsStatus } from "../hub/specs-task.ts";
 import { queueResolveChoices, queueResolveCommand } from "../hub/person-command.ts";
 
 export interface DoctorCheck { section: "Tools" | "Hub" | "Config" | "Models" | "Memory"; level: "ok" | "warn" | "fail" | "unknown"; name: string; detail: string }
+import { attentionCommand } from "./attention.ts";
+import type { NeedItem } from "../ui/needs.ts";
+
 export interface StatusOutput {
+  attentionItems?: readonly NeedItem[];
   /** #1798: the daemon's one hub check; every surface renders it and none recomputes it. */
   hubCheck?: import("../hub/hub-check.ts").HubCheck;
   runtimeModels?: RuntimeModelStatus[];
@@ -456,6 +460,12 @@ export function statusAttention(data: StatusOutput, now = Date.now()): Attention
   for (const warning of data.isolatedChecks?.orphans ?? []) add("warn", `isolated check: ${warning}`);
   for (const id of data.isolatedChecks?.unknownReceipts ?? []) add("warn", `check receipt ${id}: unknown; receipt storage unavailable`);
   if (data.isolatedChecks?.maintenanceUnavailable) add("warn", "check maintenance unavailable; saved run outcomes are unchanged");
+  for (const warning of data.attentionItems ?? []) {
+    if (warning.kind !== "budget" || warning.level !== "watch" || typeof warning.peer !== "string"
+      || !/^[a-z0-9][a-z0-9-]*$/.test(warning.peer) || typeof warning.id !== "string"
+      || !["5h", "week", "tokens"].includes(warning.id) || typeof warning.until !== "number" || warning.until < now) continue;
+    add("warn", `${warning.peer} ${warning.id} quota is projected to run out ${relative(warning.until, now)}`, attentionCommand(warning));
+  }
   for (const [id, p] of Object.entries(data.peers)) {
     for (const session of Array.isArray(p.standbySessions) ? p.standbySessions : []) {
       if (!session || typeof session.id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(session.id)) continue;
@@ -468,7 +478,7 @@ export function statusAttention(data: StatusOutput, now = Date.now()): Attention
       const budgetPause = data.budget?.[id]?.paused;
       const text = budgetPause ? `budget: ${budgetPause.reason ?? "threshold"}${typeof budgetPause.resetsAt === "number" ? `; resets ${relative(budgetPause.resetsAt, now)}` : "; reset unknown"}`
         : typeof p.paused === "object" ? `${p.paused.by ?? "paused"}${p.paused.reason ? `: ${p.paused.reason}` : ""}` : flat(p.paused);
-      add("warn", `${id} is paused (${text})`, budgetPause ? "ahub budget" : `ahub resume ${id}`);
+      add("warn", `${id} is paused (${text})`, budgetPause ? attentionCommand({ kind: "budget", level: "watch", peer: id }) : `ahub resume ${id}`);
     }
     if (typeof p.reviewerUnavailable === "string" && p.reviewerUnavailable) add("fail", `${id} reviewer unavailable: ${flat(p.reviewerUnavailable)}`);
     if (p.ownerIsolationNote) add("warn", `${id} owner isolation: ${p.ownerIsolationNote}`);

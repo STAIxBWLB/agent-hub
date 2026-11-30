@@ -43,3 +43,6 @@ Scope: quota and native context readings, checkpoints, pause, handoff and resume
 
 - Controlled recovery with retained reviewer accounting/wait history or explicitly configured reviewer quota keys requires `reviewer_quota`. Bind accounting replay completeness and safe ordered journal commitment through the existing snapshot integrity; missing/changed journal refuses restoration before optimistic counts can be published. Empty legacy state keeps older-target compatibility.
 - Exhaustion projection (#1513): `projectExhaustion` (`src/hub/budget-projection.ts`) stays pure. An unusable reading answers `unknown` with a cause, never a time. The page's `PROJECTION_CAUSE`/`projectionText` in `src/ui/index.html` must render the same sentence as `projectionText` in `budget-projection.ts` (`test/budget-surfaces.test.ts` runs the page copy).
+
+
+- Renewal (#1806): fence old soft readings with the durable canonical-account marker, cancel the pending checkpoint, and reuse resume's moved-task notice. Never write an override or remove a manual or conductor hold. A stalled handoff leaves renewal unsaved and keeps its own eventual notice. Switched Codex requires known app-server issuance after the saved boundary. Keep home comparisons in memory and out of all records. A Claude launch/session ID alone does not prove a new account.

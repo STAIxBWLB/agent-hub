@@ -410,6 +410,17 @@ inside a peer.
 
 ### Budget relay
 
+Explicit quota renewal (#1806) is person-only. Reset and switched modes
+clear the account's earlier readings and forecast evidence, cancel soft
+checkpoint admission and resume an open budget pause through the existing
+moved-task notice. Manual pauses and conductor holds remain. Until an
+admissible reading arrives, quota is unknown. A renewal never overrides the
+next gate. Switched Codex compares its members' effective homes in memory and
+requires a proved post-renewal app-server for soft quota. Switched Claude
+remains unknown while native account evidence is unverified. Provider refusals
+from a turn known to predate the renewal cannot set its baseline.
+
+
 - Sources (amended in M5). Codex: `account/rateLimits/read` sent through the TUI's
   connection with a hub id, `account/rateLimits/updated` forwarded from the proxy, and a
   turn refused with `usageLimitExceeded` as a hard limit (verified live: the owner's account

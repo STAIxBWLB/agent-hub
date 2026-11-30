@@ -1,0 +1,52 @@
+import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Budget, DEFAULT_BUDGET } from "../src/hub/budget.ts";
+import { ControlClient } from "../src/hub/control-client.ts";
+import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
+import { realPath } from "../src/hub/project.ts";
+
+test("#1806 person control renewal compares the next Codex home before changing the pause", async () => {
+  const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-budget-renew-control-")));
+  const stateDir = join(cwd, ".agenthub", "state");
+  const homeA = join(cwd, "RENEW_HOME_A"), homeB = join(cwd, "RENEW_HOME_B"), alias = join(cwd, "alias");
+  mkdirSync(stateDir, { recursive: true });
+  mkdirSync(homeA); mkdirSync(homeB); symlinkSync(homeA, alias);
+  writeFileSync(join(cwd, ".agenthub", "config.json"), '{"memory":{"enabled":false}}\n');
+  const originalHome = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = homeA;
+  const budget = new Budget(join(stateDir, "hub.db"), DEFAULT_BUDGET, {
+    pause() {}, resume() {}, requestCheckpoint: async () => undefined, platformContext: async () => undefined,
+    attached: () => false, canHandOff: () => false, handoff: async () => [], resumed() {}, notify() {},
+  });
+  budget.report("codex", [{ id: "5h", used: 1, source: "fixture", resetsAt: Date.now() + 600_000 }], true);
+  budget.close();
+  let hub: Awaited<ReturnType<typeof startDaemon>> | undefined;
+  let person: ControlClient | undefined, tools: ControlClient | undefined;
+  try {
+    hub = await startDaemon({ cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+      config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false }, pi: { ...DEFAULT_CONFIG.pi, auto_start: false } } });
+    person = await ControlClient.connect(stateDir, { role: "console", projectRoot: cwd });
+    tools = await ControlClient.connect(stateDir, { role: "tools", peer: "codex", projectRoot: cwd });
+    const before = (await person.request({ t: "budget" })).budget.codex.paused;
+    expect(before).toBeDefined();
+    const blocked = await tools.request({ t: "budget_renew", peer: "not-registered", mode: "switched", callerHome: homeB });
+    expect(blocked).toMatchObject({ ok: false, error: expect.stringContaining("only the person") });
+    expect(blocked.homes).toBeUndefined();
+    for (const [callerHome, result] of [[homeB, "different"], [join(cwd, "RENEW_HOME_MISSING"), "unknown"], ["relative", "unknown"], [undefined, "unknown"]] as const) {
+      const denied = await person.request({ t: "budget_renew", peer: "codex", mode: "switched", callerHome });
+      expect(denied).toMatchObject({ ok: false, homes: [{ peer: "codex", result }] });
+      expect(JSON.stringify(denied)).not.toContain("RENEW_HOME");
+      expect((await person.request({ t: "budget" })).budget.codex.paused).toEqual(before);
+    }
+    const renewed = await person.request({ t: "budget_renew", peer: "codex", mode: "switched", callerHome: alias });
+    expect(renewed).toMatchObject({ ok: true, account: "codex", homeComparison: "same", moved: [] });
+    expect((await person.request({ t: "budget" })).budget.codex?.paused).toBeUndefined();
+    expect(readFileSync(join(stateDir, "events.jsonl"), "utf8")).not.toContain("RENEW_HOME");
+  } finally {
+    tools?.close(); person?.close(); await hub?.stop();
+    if (originalHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = originalHome;
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});

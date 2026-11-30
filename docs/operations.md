@@ -5917,6 +5917,23 @@ session may turn protection on but cannot weaken it. No agent surface changes it
 Like other machine-local security defaults, loading it requires git to establish
 that the file is untracked; a dropped value is reported by the settings result.
 
+## Quota renewal
+
+Before changing accounts or resetting a window, checkpoint any turn that must
+continue and check the task board for work already handed over. Use reset for
+the same account and switched for a different one. Either mode can be used
+before or during a budget pause. Renewal keeps manual and conductor holds,
+leaves moved work with its current owner and clears earlier quota evidence.
+An old or repeated value cannot establish a new baseline.
+
+Claude's in-session account change remains unverified. After a switch, a
+statusline value stays unknown until the hub can prove its session is using the
+new account. Codex home comparisons happen only for switched renewal and keep
+the paths private. Matching homes still require a newly launched app-server
+before soft quota is accepted. The model-free fixture verified an offline
+Codex relaunch can replace that process without restarting the hub. Native
+thread continuation and the complete account-switch procedure remain unverified.
+
 ## Automatic CI shard retries
 
 Set `ci_shard_retries` in `.agenthub/sdlc.toml` and restart the hub. The setting

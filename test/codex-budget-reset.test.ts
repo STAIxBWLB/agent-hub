@@ -177,3 +177,29 @@ test("#1806 a stopped Codex compares the next spawn home without returning eithe
   const relative = new CodexPeer("codex", { cwd, proxyPort: 0, appPort: 0, env: { CODEX_HOME: "relative", HOME: homeA } });
   expect(relative.compareQuotaHome(alias)).toBe("unknown");
 });
+
+
+test("#1806 a Codex hard refusal carries the native start time of its own turn", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "ahub-codex-hard-origin-"));
+  cleanup.push(() => rmSync(cwd, { recursive: true, force: true }));
+  const hard: { turnStartedAt?: number }[] = [];
+  const fake = startFakeAppServer();
+  cleanup.push(fake.stop);
+  const peer = new CodexPeer("codex", { proxyPort: 0, appPort: 0, upstreamUrl: fake.url, cwd,
+    onUsage: (_reading, refused, _account, origin) => { if (refused) hard.push(origin ?? {}); },
+  });
+  await peer.start(); cleanup.push(() => peer.stop());
+  const tui = new WebSocket(peer.proxyUrl);
+  await new Promise<void>(resolve => { tui.onopen = () => resolve(); });
+  cleanup.push(() => tui.close());
+  tui.send(JSON.stringify({ id: 1, method: "initialize", params: {} }));
+  tui.send(JSON.stringify({ id: 2, method: "thread/start", params: {} }));
+  await until(() => peer.state === "idle");
+  fake.notify("turn/started", { threadId: "th1", turn: { id: "old", startedAt: 1_800_000_000 } });
+  fake.notify("turn/started", { threadId: "th1", turn: { id: "new", startedAt: 1_800_000_001 } });
+  for (const turnId of ["old", "new"]) {
+    fake.notify("error", { threadId: "th1", turnId, error: { codexErrorInfo: "usageLimitExceeded" } });
+  }
+  await until(() => hard.length === 2);
+  expect(hard).toEqual([{ turnStartedAt: 1_800_000_000_000 }, { turnStartedAt: 1_800_000_001_000 }]);
+});

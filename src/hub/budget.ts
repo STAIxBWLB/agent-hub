@@ -2,6 +2,7 @@ import { quotaAccountUsage, type QuotaAccountUsage, type QuotaAccountReading } f
 import { definitionOf, type AdapterDefinition } from "../adapters/registry.ts";
 import type { Database } from "./db-schema.ts";
 import { openHubDatabase } from "./db-schema.ts";
+import { quotaStampAfter, stampQuotaBoundary, type QuotaStamp } from "./quota-origin.ts";
 import type { PeerId } from "./envelope.ts";
 import { windowKind, type WindowKind } from "./window-kind.ts";
 export { windowKind, type WindowKind };
@@ -61,9 +62,10 @@ export const DEFAULT_BUDGET: BudgetConfig = { gate: 0.99, stale_min: 30, poll_mi
 
 type RenewalMode = "reset" | "switched";
 type DiscardedWindow = Pick<Reading, "used" | "resetsAt">;
-type Renewal = { at: number; mode: RenewalMode; discarded: Record<string, DiscardedWindow> };
+type Renewal = { at: number; mode: RenewalMode; discarded: Record<string, DiscardedWindow>; stamp: QuotaStamp };
 export interface QuotaOrigin {
   processStartedAt?: number;
+  processStamp?: QuotaStamp;
   turnStartedAt?: number;
 }
 interface BudgetRenewalResult {
@@ -99,7 +101,7 @@ export interface BudgetHooks {
   canHandOff(peer: PeerId): boolean;
   /** Move the peer's open work; with `urgentOnly`, only tasks marked urgent (the peer waits for its reset). */
   handoff(peer: PeerId, context: string | undefined, urgentOnly: boolean): Promise<Moved[]>;
-  resumed(record: PauseRecord): void;
+  resumed(record: PauseRecord, renewal?: RenewalMode): void;
   /** Every reading as it arrives, with the time it was measured (telemetry, issue #40). */
   reading?(peer: PeerId, windows: UsageWindow[], hard: boolean, at: number): void;
   /**
@@ -107,9 +109,12 @@ export interface BudgetHooks {
    * numbers only. Telemetry never costs a pause or a reading, so a throwing hook is ignored.
    */
   ledger?(entry: BudgetLedgerEntry): void;
+  /** Optional tighter time limit for a caller waiting to rebaseline after an in-flight handoff. */
+  renewHandoffWaitMs?: number;
   notify(line: string): void;
 }
 
+const RENEW_HANDOFF_WAIT_MS = 10_000;
 const HYSTERESIS = 0.1;
 /** A window whose `used` falls by this much inside one window id has been reset (#683 U1). */
 const RESET_DROP = 0.5;
@@ -162,19 +167,21 @@ export class Budget {
       reason TEXT NOT NULL, summary TEXT, handed_off INTEGER NOT NULL DEFAULT 0, moved TEXT NOT NULL DEFAULT '[]')`);
     try {
       this.db.run(`CREATE TABLE IF NOT EXISTS budget_renewals (
-        peer TEXT PRIMARY KEY, at INTEGER NOT NULL, mode TEXT NOT NULL, discarded TEXT NOT NULL
+        peer TEXT PRIMARY KEY, at INTEGER NOT NULL, mode TEXT NOT NULL, discarded TEXT NOT NULL,
+        runtime TEXT NOT NULL, ordering INTEGER NOT NULL
       )`);
       this.normalizeStoredPauses();
-      for (const row of this.db.query("SELECT peer, at, mode, discarded FROM budget_renewals").all() as
-        { peer: string; at: number; mode: RenewalMode; discarded: string }[]) {
+      for (const row of this.db.query("SELECT peer, at, mode, discarded, runtime, ordering FROM budget_renewals").all() as
+        { peer: string; at: number; mode: RenewalMode; discarded: string; runtime: string; ordering: number }[]) {
         let discarded: unknown;
         try { discarded = JSON.parse(row.discarded); } catch { throw new Error("invalid stored budget renewal marker"); }
         if (!Number.isSafeInteger(row.at) || (row.mode !== "reset" && row.mode !== "switched")
-          || !discarded || typeof discarded !== "object" || Array.isArray(discarded)) throw new Error("invalid stored budget renewal marker");
+          || !discarded || typeof discarded !== "object" || Array.isArray(discarded)
+          || typeof row.runtime !== "string" || !row.runtime || !Number.isSafeInteger(row.ordering)) throw new Error("invalid stored budget renewal marker");
         const account = this.account(row.peer);
         const previous = this.renewals.get(account);
         if (!previous || previous.at <= row.at) {
-          this.renewals.set(account, { at: row.at, mode: row.mode, discarded: discarded as Renewal["discarded"] });
+          this.renewals.set(account, { at: row.at, mode: row.mode, discarded: discarded as Renewal["discarded"], stamp: { runtime: row.runtime, order: row.ordering } });
         }
       }
     } catch (error) { this.db.close(); throw error; }
@@ -304,7 +311,12 @@ export class Budget {
       if (!Number.isFinite(at) || at < renewal.at) return;
       if (hard && origin?.turnStartedAt !== undefined && origin.turnStartedAt < renewal.at) return;
       if (!hard) {
-        if (renewal.mode === "switched" && this.hooks.allowSwitchedReading?.(reporter, renewal.at, origin) !== true) return;
+        if (renewal.mode === "switched") {
+          if ((origin?.processStamp !== undefined || origin?.processStartedAt !== undefined)
+            && (!origin.processStamp || origin.processStartedAt === undefined || origin.processStartedAt <= renewal.at
+              || !quotaStampAfter(renewal.stamp, origin.processStamp))) return;
+          if (this.hooks.allowSwitchedReading?.(reporter, renewal.at, origin) !== true) return;
+        }
         windows = windows.filter(w => {
           const discarded = renewal.discarded[readingKey(w.id, windowKind(w))];
           return !discarded || discarded.used !== quotaFraction(w.used) || discarded.resetsAt !== w.resetsAt;
@@ -412,20 +424,38 @@ export class Budget {
     return true;
   }
 
+  renewalAt(peer: PeerId): number | undefined {
+    return this.renewals.get(this.account(peer))?.at;
+  }
+
   /** Rebaseline an account without installing an override or taking back moved work. */
-  async renew(peer: PeerId, mode: RenewalMode): Promise<BudgetRenewalResult> {
+  async renew(peer: PeerId, mode: RenewalMode, beforeSave?: () => void): Promise<BudgetRenewalResult> {
     peer = this.account(peer);
-    // If work was already moving, wait for the recorded moves so the existing resume notice includes them.
-    while (this.handingOff.has(peer)) {
-      try { await this.handingOff.get(peer); } catch { /* resume can still report the recorded moves */ }
-    }
+    if (this.handingOff.has(peer)) await this.waitForRenewalHandoff(peer);
     if (this.closed || this.recoveryHeld) throw new Error("budget renewal unavailable during shutdown or recovery; retry after the hub is ready");
+    beforeSave?.();
     const discarded = Object.fromEntries(
       [...(this.lastSeen.get(peer) ?? [])].filter(([, value]) => Number.isFinite(value.used)).map(([key, value]) => [key,
         { used: value.used, ...(value.resetsAt === undefined ? {} : { resetsAt: value.resetsAt }) }]),
     );
-    const record = this.resume(peer, "quota readings renewed by the console user", "person", { at: this.now(), mode, discarded });
+    const record = this.resume(peer, "quota readings renewed by the console user", "person", { at: this.now(), mode, discarded, stamp: stampQuotaBoundary() });
     return { account: peer, moved: (record?.moved ?? []).map(({ id, role, to }) => ({ id, role, to })) };
+  }
+
+  private async waitForRenewalHandoff(peer: PeerId): Promise<void> {
+    // Wait only for work already moving. A timeout leaves both the pause and the handoff owned by their existing paths.
+    const deadline = performance.now() + (this.hooks.renewHandoffWaitMs ?? RENEW_HANDOFF_WAIT_MS);
+    for (let pending = this.handingOff.get(peer); pending; pending = this.handingOff.get(peer)) {
+      let cancel: (() => void) | undefined;
+      try {
+        const timeout = new Promise<false>(resolve => {
+          const timer = setTimeout(() => resolve(false), Math.max(0, deadline - performance.now()));
+          cancel = () => clearTimeout(timer);
+        });
+        const finished = await Promise.race([pending.then(() => true, () => true), timeout]);
+        if (!finished) throw new Error("budget renewal was not saved; a task handoff may still be running. Check ahub status and retry ahub budget renew after the handoff settles");
+      } finally { cancel?.(); }
+    }
   }
 
   private async evaluate(peer: PeerId, hard: boolean): Promise<void> {
@@ -567,8 +597,8 @@ export class Budget {
     const record = this.record(peer);
     if (renewal) {
       this.db.transaction(() => {
-        this.db.query("INSERT OR REPLACE INTO budget_renewals (peer, at, mode, discarded) VALUES (?, ?, ?, ?)")
-          .run(peer, renewal.at, renewal.mode, JSON.stringify(renewal.discarded));
+        this.db.query("INSERT OR REPLACE INTO budget_renewals (peer, at, mode, discarded, runtime, ordering) VALUES (?, ?, ?, ?, ?, ?)")
+          .run(peer, renewal.at, renewal.mode, JSON.stringify(renewal.discarded), renewal.stamp.runtime, renewal.stamp.order);
         if (record) this.db.query("DELETE FROM budget_pauses WHERE peer = ?").run(peer);
       }).immediate();
       this.renewals.set(peer, renewal);
@@ -588,7 +618,7 @@ export class Budget {
     this.resetBounds.delete(peer);
     // The notice is queued while the peer is still paused, so it leads the first delivery: the peer learns what moved
     // before it touches anything that was waiting for it.
-    this.hooks.resumed(record);
+    this.hooks.resumed(record, renewal?.mode);
     this.hooks.resume(peer);
     this.pauseChanged(peer);
     this.hooks.notify(`budget: ${peer} resumed (${why})`);

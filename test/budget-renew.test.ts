@@ -1,10 +1,16 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Budget, DEFAULT_BUDGET, type BudgetHooks, type BudgetLedgerEntry } from "../src/hub/budget.ts";
 
 import { UsageRollup } from "../src/hub/usage-rollup.ts";
+
+import { stampQuotaBoundary } from "../src/hub/quota-origin.ts";
+
+import { earlyBudgetWarning, projectExhaustion } from "../src/hub/budget-projection.ts";
+import { consoleNeeds, attentionCommand } from "../src/cli/attention.ts";
+import { needs } from "../src/ui/needs.ts";
 
 const turn = () => new Promise<void>(resolve => setImmediate(resolve));
 
@@ -118,9 +124,95 @@ test("#1806 a proven later process supplies the new baseline and can repause at 
     await turn();
     expect(budget.headroom()).toEqual({});
     expect(f.transitions).toEqual([]);
-    budget.report("codex", f.sample(1), false, f.clock.now, undefined, { processStartedAt: f.clock.now });
+    budget.report("codex", f.sample(1), false, f.clock.now, undefined, { processStartedAt: f.clock.now, processStamp: stampQuotaBoundary() });
     await turn();
     expect(f.transitions).toEqual(["checkpoint", "pause"]);
     expect(f.ledger.map(event => event.type)).toEqual(["budget_renew", "budget_pause"]);
   } finally { budget.close(); f.clean(); }
+});
+
+test("#1806 a stalled handoff times out without saving a renewal or taking its later move notice", async () => {
+  const held = Promise.withResolvers<{ id: number; title: string; to: string; role: "owner" }[]>();
+  const f = fixture({ canHandOff: () => true, handoff: () => held.promise, renewHandoffWaitMs: 10 });
+  const budget = f.open();
+  try {
+    budget.report("codex", f.sample(1), true);
+    await turn();
+    await expect(budget.renew("codex", "reset")).rejects.toThrow("renewal was not saved; a task handoff may still be running");
+    expect(budget.record("codex")?.handedOff).toBe(false);
+    expect(f.ledger.map(event => event.type)).toEqual(["budget_pause"]);
+    expect(f.transitions).toEqual(["pause"]);
+
+    held.resolve([{ id: 71, title: "private fixture title", to: "other", role: "owner" }]);
+    await turn();
+    expect(await budget.renew("codex", "reset")).toEqual({ account: "codex", moved: [{ id: 71, to: "other", role: "owner" }] });
+    expect(f.transitions).toEqual(["pause", "notice", "resume"]);
+    expect(f.ledger.map(event => event.type)).toEqual(["budget_pause", "budget_renew", "budget_resume"]);
+  } finally { budget.close(); f.clean(); }
+});
+
+test("#1806 spawn issuance, equal timestamps and rollback cannot cross a saved renewal boundary", async () => {
+  const f = fixture({ allowSwitchedReading: (_peer, _at, origin) => !!origin?.processStamp });
+  let budget = f.open();
+  try {
+    const issuedBeforeSave = stampQuotaBoundary();
+    await budget.renew("codex", "switched");
+    const savedAt = f.clock.now;
+    f.clock.now++;
+    // A callback observed after the commit cannot turn an earlier spawn issuance into a new process.
+    budget.report("codex", f.sample(1), false, f.clock.now, undefined,
+      { processStartedAt: f.clock.now, processStamp: issuedBeforeSave });
+    budget.report("codex", f.sample(1), false, f.clock.now, undefined,
+      { processStartedAt: savedAt, processStamp: stampQuotaBoundary() });
+    budget.close(); budget = f.open();
+    // The saved boundary still wins if the wall clock went back during the next launch.
+    budget.report("codex", f.sample(1), false, f.clock.now, undefined,
+      { processStartedAt: savedAt - 1, processStamp: stampQuotaBoundary() });
+    await turn();
+    expect(budget.headroom()).toEqual({});
+    expect(f.transitions).toEqual([]);
+    budget.report("codex", f.sample(1), false, f.clock.now, undefined,
+      { processStartedAt: f.clock.now, processStamp: stampQuotaBoundary() });
+    await turn();
+    expect(f.transitions).toEqual(["checkpoint", "pause"]);
+  } finally { budget.close(); f.clean(); }
+});
+
+test("#1806 forecast discards every bucket before the latest renewal and warns at the inclusive horizon", () => {
+  const hour = 60 * 60_000, now = 5 * hour, resetsAt = now + 2 * hour;
+  const input = { used: 0.9, windowStart: hour, resetsAt, now, lookbackMs: 5 * hour,
+    points: [{ at: hour, tokens: 80 }, { at: 2 * hour, tokens: 20 }, { at: 4 * hour, tokens: 400 }] };
+  expect(projectExhaustion({ ...input, renewedAt: 3 * hour })).toEqual({ state: "unknown", cause: "few_points" });
+  expect(earlyBudgetWarning({ state: "projected", at: now + hour, basis: "lookback" }, resetsAt, now)).toBe(now + hour);
+  expect(earlyBudgetWarning({ state: "projected", at: now + hour + 1, basis: "lookback" }, resetsAt, now)).toBeUndefined();
+  expect(earlyBudgetWarning({ state: "projected", at: now + hour, basis: "lookback" }, now + hour, now)).toBeUndefined();
+  expect(earlyBudgetWarning({ state: "unknown", cause: "no_burn" }, resetsAt, now)).toBeUndefined();
+});
+
+test("#1806 the shared Attention result deduplicates window warnings and offers both renewal modes", () => {
+  const now = 1_800_000_000_000;
+  const budget = { codex: { warnings: [{ window: "5h", at: now + 1000 }, { window: "5h", at: now + 2000 }] } };
+  const dashboard = needs({ budget }, now);
+  const terminal = consoleNeeds({ budget, approvals: [], permissionDefaults: [], peers: {} }, now);
+  expect(terminal).toEqual(dashboard);
+  expect(terminal.items).toHaveLength(1);
+  expect(attentionCommand(terminal.items[0]!)).toBe("ahub budget renew codex --reset or ahub budget renew codex --switched");
+});
+
+test("#1806 the Claude tee keeps only quota fields and opaque launch/session ids", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-renew-tee-"));
+  const input = JSON.stringify({ session_id: "00000000-0000-4000-8000-000000001806",
+    rate_limits: { accountId: "PRIVATE_ID_TEST", five_hour: { used_percentage: 30, resets_at: "1900000000", credential: "PRIVATE_TOKEN_TEST" } },
+    home: "PRIVATE_HOME_TEST" });
+  try {
+    const run = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/statusline-tee.ts")], {
+      cwd: dir, env: { HOME: dir, AGENTHUB_STATE_DIR: dir, AGENTHUB_LAUNCH_ID: "00000000-0000-4000-8000-000000001807" },
+      stdin: Buffer.from(input), timeout: 5000,
+    });
+    expect(run.exitCode).toBe(0);
+    const raw = readFileSync(join(dir, "claude-usage.json"), "utf8");
+    expect(raw).not.toContain("PRIVATE_");
+    expect(JSON.parse(raw)).toMatchObject({ sessionId: "00000000-0000-4000-8000-000000001806",
+      launchId: "00000000-0000-4000-8000-000000001807", rate_limits: { five_hour: { used_percentage: 30, resets_at: 1_900_000_000 } } });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
