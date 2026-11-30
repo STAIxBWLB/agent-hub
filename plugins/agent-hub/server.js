@@ -22378,6 +22378,68 @@ var init_definition = __esm(() => {
 function builtinCliEntries(definitions) {
   return Object.freeze(definitions.flatMap((definition) => definition.cli.entry ? [Object.freeze({ ...definition.cli.entry, command: definition.cli.command })] : []));
 }
+// src/adapters/claude-channel-evidence.ts
+import { spawnSync as spawnSync4 } from "child_process";
+function classifyClaudeParentCommand(command, rejectedArgument) {
+  if (!command || command.length > 4096 || /[\n\r\0]/.test(command))
+    return "launch-unverified";
+  const argv = command.trim().split(/\s+/);
+  const executable = argv[0]?.split("/").at(-1);
+  const reject = (position) => {
+    rejectedArgument?.(position);
+    return "launch-unverified";
+  };
+  if (executable !== "claude")
+    return reject(0);
+  if (argv[1] !== "--dangerously-load-development-channels")
+    return reject(1);
+  if (argv.length < 3 || !TARGETS.has(argv[2]))
+    return reject(2);
+  const rejected = argv.slice(3).findIndex((arg) => DISABLING.has(arg) || arg.startsWith("--print=") || arg.startsWith("--output-format=") || arg.startsWith("-p") || arg === "--dangerously-load-development-channels" || arg.startsWith("--dangerously-load-development-channels="));
+  if (rejected >= 0)
+    return reject(rejected + 3);
+  return "development-channel-launch";
+}
+function readClaudeParentCommand(ppid) {
+  try {
+    const result = spawnSync4("/bin/ps", ["-ww", "-p", String(ppid), "-o", "command="], {
+      encoding: "utf8",
+      timeout: 1500,
+      maxBuffer: 4096,
+      env: { PATH: "/usr/bin:/bin", LC_ALL: "C" }
+    });
+    if (result.error || result.status !== 0 || typeof result.stdout !== "string" || !result.stdout.trim() || result.stdout.trim().includes(`
+`))
+      return;
+    return result.stdout.trim();
+  } catch {
+    return;
+  }
+}
+function claudeChannelEvidence(env = process.env, ppid = process.ppid, read = claudeParentCommandPort.read) {
+  if (env.AGENTHUB_CHANNEL !== "1")
+    return "unknown";
+  if (!Number.isSafeInteger(ppid) || ppid <= 1)
+    return "unknown";
+  try {
+    const command = read(ppid);
+    if (!command || process.ppid !== ppid)
+      return "unknown";
+    return classifyClaudeParentCommand(command);
+  } catch {
+    return "unknown";
+  }
+}
+function currentClaudeChannelEvidence() {
+  return claudeChannelEvidence();
+}
+var claudeParentCommandPort, TARGETS, DISABLING;
+var init_claude_channel_evidence = __esm(() => {
+  claudeParentCommandPort = { read: readClaudeParentCommand };
+  TARGETS = new Set(["plugin:agent-hub@agent-hub", "server:agent-hub"]);
+  DISABLING = new Set(["-p", "--print", "--output-format", "--background", "--detach", "--daemon", "daemon", "bg", "bg-spare"]);
+});
+
 // src/adapters/definitions/native-cli-entry-claude.ts
 import { readFileSync as readFileSync11 } from "fs";
 import { join as join25 } from "path";
@@ -22474,6 +22536,14 @@ async function runClaudeEntry(ctx) {
       recordClaudeLaunch(stateDir, launchRecord);
       cleanupStaleClaudeSettings(stateDir, previousLaunch);
     }
+    let rejectedPosition;
+    const evidence = classifyClaudeParentCommand([launch.cmd, ...launch.args].join(" "), (position) => {
+      rejectedPosition = position;
+    });
+    if (evidence !== "development-channel-launch") {
+      const cause = rejectedPosition === undefined ? "command length or control characters" : `argv[${rejectedPosition}]`;
+      console.error(`Hub check failed for Claude channel (${evidence} at ${cause}). Try ahub claude --session-id "$(uuidgen | tr 'A-Z' 'a-z')" and report it on #1798.`);
+    }
     if (launch.warning)
       console.error(launch.warning);
     const env = nativeLaunchEnv("claude", childEnv());
@@ -22488,6 +22558,7 @@ async function runClaudeEntry(ctx) {
   process.exit(result.status ?? 1);
 }
 var init_native_cli_entry_claude = __esm(() => {
+  init_claude_channel_evidence();
   init_claude_state();
 });
 
@@ -22759,7 +22830,7 @@ var init_kimi_plugin = __esm(() => {
 // src/adapters/definitions/native-cli-entry-kimi.ts
 import { join as join27, resolve as resolve14 } from "path";
 import { homedir as homedir7 } from "os";
-import { spawn as spawn10, spawnSync as spawnSync4 } from "child_process";
+import { spawn as spawn10, spawnSync as spawnSync5 } from "child_process";
 import { mkdirSync as mkdirSync13 } from "fs";
 function kimiTuiVersionGate(stdout) {
   const verdict = assessVersion("kimi-tui", COMPAT["kimi-tui"].parse(stdout));
@@ -22867,7 +22938,7 @@ async function runKimiEntry(ctx) {
           throw running ? new Error(`${error.message} (the command is the running hub's kimi_cmd: the value in the config file is retained until ahub settings reload)`) : error;
         }
         const probe = kimiTuiVersionProbe(buildKimiTuiLaunch(command));
-        const version = spawnSync4(probe.cmd, probe.args, { encoding: "utf8", timeout: 5000, maxBuffer: 4096, env: nativeLaunchEnv("kimi", childEnv()) });
+        const version = spawnSync5(probe.cmd, probe.args, { encoding: "utf8", timeout: 5000, maxBuffer: 4096, env: nativeLaunchEnv("kimi", childEnv()) });
         const gate = kimiTuiVersionGate(version.status === 0 ? version.stdout : "");
         if (version.status === 0 && version.stdout.trim() && gate.message)
           console.error(`${gate.message}. Completion receipts are off; the TUI launches as before.`);
@@ -41924,57 +41995,8 @@ function buildNativePermissionProbe(request) {
   }
 }
 
-// src/adapters/claude-channel-evidence.ts
-import { spawnSync as spawnSync5 } from "child_process";
-var claudeParentCommandPort = { read: readClaudeParentCommand };
-var TARGETS = new Set(["plugin:agent-hub@agent-hub", "server:agent-hub"]);
-var DISABLING = new Set(["-p", "--print", "--output-format", "--background", "--detach", "--daemon", "daemon", "bg", "bg-spare"]);
-function classifyClaudeParentCommand(command) {
-  if (!command || command.length > 4096 || /[\n\r\0]/.test(command))
-    return "launch-unverified";
-  const argv = command.trim().split(/\s+/);
-  const executable = argv[0]?.split("/").at(-1);
-  if (executable !== "claude" || argv.length < 3 || argv[1] !== "--dangerously-load-development-channels" || !TARGETS.has(argv[2]))
-    return "launch-unverified";
-  if (argv.slice(3).some((arg) => DISABLING.has(arg) || arg.startsWith("--print=") || arg.startsWith("--output-format=") || arg.startsWith("-p") || arg === "--dangerously-load-development-channels" || arg.startsWith("--dangerously-load-development-channels=")))
-    return "launch-unverified";
-  return "development-channel-launch";
-}
-function readClaudeParentCommand(ppid) {
-  try {
-    const result = spawnSync5("/bin/ps", ["-ww", "-p", String(ppid), "-o", "command="], {
-      encoding: "utf8",
-      timeout: 1500,
-      maxBuffer: 4096,
-      env: { PATH: "/usr/bin:/bin", LC_ALL: "C" }
-    });
-    if (result.error || result.status !== 0 || typeof result.stdout !== "string" || !result.stdout.trim() || result.stdout.trim().includes(`
-`))
-      return;
-    return result.stdout.trim();
-  } catch {
-    return;
-  }
-}
-function claudeChannelEvidence(env = process.env, ppid = process.ppid, read = claudeParentCommandPort.read) {
-  if (env.AGENTHUB_CHANNEL !== "1")
-    return "unknown";
-  if (!Number.isSafeInteger(ppid) || ppid <= 1)
-    return "unknown";
-  try {
-    const command = read(ppid);
-    if (!command || process.ppid !== ppid)
-      return "unknown";
-    return classifyClaudeParentCommand(command);
-  } catch {
-    return "unknown";
-  }
-}
-function currentClaudeChannelEvidence() {
-  return claudeChannelEvidence();
-}
-
 // src/adapters/claude-channel.ts
+init_claude_channel_evidence();
 var own5 = channelProject(process.cwd(), process.env, (root) => {
   const read = (name) => {
     try {

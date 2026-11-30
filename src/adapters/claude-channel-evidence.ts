@@ -11,14 +11,18 @@ const DISABLING = new Set(["-p", "--print", "--output-format", "--background", "
 
 // ponytail: current native launches expose only a flattened direct-parent argv row; this does not prove registration or authenticate the host. Replace it with an explicit per-server client opt-in when Claude publishes one.
 /** Classify a flattened `ps` command only when its leading argv tokens are unambiguous. */
-export function classifyClaudeParentCommand(command: string): ClaudeChannelEvidence {
+export function classifyClaudeParentCommand(command: string, rejectedArgument?: (position: number) => void): ClaudeChannelEvidence {
   if (!command || command.length > 4096 || /[\n\r\0]/.test(command)) return "launch-unverified";
   const argv = command.trim().split(/\s+/);
   const executable = argv[0]?.split("/").at(-1);
-  if (executable !== "claude" || argv.length < 3 || argv[1] !== "--dangerously-load-development-channels" || !TARGETS.has(argv[2]!)) return "launch-unverified";
+  const reject = (position: number): ClaudeChannelEvidence => { rejectedArgument?.(position); return "launch-unverified"; };
+  if (executable !== "claude") return reject(0);
+  if (argv[1] !== "--dangerously-load-development-channels") return reject(1);
+  if (argv.length < 3 || !TARGETS.has(argv[2]!)) return reject(2);
   // The channel flag is ignored by print/background/daemon forms. A later repeated
   // flag can change the selected channels, so those commands fail closed as well.
-  if (argv.slice(3).some(arg => DISABLING.has(arg) || arg.startsWith("--print=") || arg.startsWith("--output-format=") || arg.startsWith("-p") || arg === "--dangerously-load-development-channels" || arg.startsWith("--dangerously-load-development-channels="))) return "launch-unverified";
+  const rejected = argv.slice(3).findIndex(arg => DISABLING.has(arg) || arg.startsWith("--print=") || arg.startsWith("--output-format=") || arg.startsWith("-p") || arg === "--dangerously-load-development-channels" || arg.startsWith("--dangerously-load-development-channels="));
+  if (rejected >= 0) return reject(rejected + 3);
   return "development-channel-launch";
 }
 

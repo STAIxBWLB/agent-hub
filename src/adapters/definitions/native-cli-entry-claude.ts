@@ -1,3 +1,4 @@
+import { classifyClaudeParentCommand } from "../claude-channel-evidence.ts";
 import { retainedLaunchWarning } from "./native-cli-retained.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -87,6 +88,13 @@ export async function runClaudeEntry(ctx: NativeCliEntryContext): Promise<void> 
       if (nativeSessionId) launchRecord.nativeSessionId = nativeSessionId;
       recordClaudeLaunch(stateDir, launchRecord);
       cleanupStaleClaudeSettings(stateDir, previousLaunch);
+    }
+    // This foreground path always requests the development channel. Check the final argv after attestation.
+    let rejectedPosition: number | undefined;
+    const evidence = classifyClaudeParentCommand([launch.cmd, ...launch.args].join(" "), position => { rejectedPosition = position; });
+    if (evidence !== "development-channel-launch") {
+      const cause = rejectedPosition === undefined ? "command length or control characters" : `argv[${rejectedPosition}]`;
+      console.error(`Hub check failed for Claude channel (${evidence} at ${cause}). Try ahub claude --session-id "$(uuidgen | tr 'A-Z' 'a-z')" and report it on #1798.`);
     }
     if (launch.warning) console.error(launch.warning);
     const env = nativeLaunchEnv("claude", childEnv());
