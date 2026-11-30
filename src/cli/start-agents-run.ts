@@ -152,24 +152,50 @@ export function inheritMachineStart(projectRoot: string, home: string, roots: re
   return [`Inherited the machine's agent set for ahub up: ${show(machine.startAgents)}.`];
 }
 
-/**
- * The hub check after `ahub up` asked for `results`: read the daemon's one `hubCheck` until every agent that really started has attached (any link) or
- * the bound passes, then relabel the ones still offline `pending` and the refused ones `refused`. A refused agent is never waited for. Every read is
- * capped by the time left, and a failed or empty read is retried until the deadline; with no check by then the result is undefined (the caller prints
- * the explicit unavailable line or JSON).
- */
+/** Make connection and status share one attempt's time budget. */
+export function hubCheckRequester(connect: (timeoutMs: number) => Promise<StartRequester & { close(): void }>, now: () => number = Date.now): StartRequester {
+  return {
+    async request(message, timeoutMs = HUB_CHECK_READ_MS) {
+      const deadline = now() + timeoutMs;
+      const hub = await connect(Math.min(timeoutMs, HUB_CHECK_CONNECT_MS));
+      try {
+        const left = deadline - now();
+        if (left <= 0) throw new Error("hub check connection timed out");
+        return await hub.request(message, left);
+      } finally { hub.close(); }
+    },
+  };
+}
+
+const HUB_CHECK_CONNECT_MS = 3_000;
+const HUB_CHECK_READ_MS = 5_000;
+
+/** Bound the first usable check separately from attachment polling. Retain the last good check through transient failures. */
 export async function waitForHubCheck(client: StartRequester, results: readonly Pick<StartResult, "id" | "started" | "refusal">[], waitS: number, now: () => number = Date.now, sleep: (ms: number) => Promise<void> = ms => new Promise(r => setTimeout(r, ms))): Promise<HubCheck | undefined> {
-  const deadline = now() + Math.max(0, waitS) * 1000;
+  const start = now(), attachDeadline = start + Math.max(0, waitS) * 1000, readDeadline = start + HUB_CHECK_READ_MS;
   const started = results.filter(result => result.started).map(result => result.id);
   const refused = Object.fromEntries(results.filter(result => !result.started && result.refusal).map(result => [result.id, result.refusal!]));
   let check: HubCheck | undefined;
   for (;;) {
-    const left = deadline - now();
-    // One read never outlives the bound: the request timeout is the time left (at least a moment, so a 0 bound still reads once).
-    try { check = (await client.request({ t: "status" }, Math.min(5_000, Math.max(250, left))))?.status?.hubCheck ?? undefined; } catch { check = undefined; }
-    const waiting = !!check && check.peers.some(peer => started.includes(peer.id) && (peer.observed === "offline" || peer.observed === "pending"));
-    if ((check && !waiting) || now() >= deadline) break;
-    await sleep(Math.min(500, Math.max(0, deadline - now())));
+    const deadline = check ? attachDeadline : readDeadline;
+    const timeout = Math.min(HUB_CHECK_READ_MS, deadline - now());
+    if (timeout <= 0) break;
+    let cancelTimeout: (() => void) | undefined;
+    try {
+      const reply = await Promise.race([
+        client.request({ t: "status" }, timeout),
+        new Promise<undefined>(resolve => {
+          const timer = setTimeout(resolve, timeout);
+          cancelTimeout = () => clearTimeout(timer);
+        }),
+      ]);
+      if (reply?.status?.hubCheck && now() <= deadline) check = reply.status.hubCheck;
+    } catch { /* retry within the applicable deadline */ }
+    finally { cancelTimeout?.(); }
+    if (check && !check.peers.some(peer => started.includes(peer.id) && (peer.observed === "offline" || peer.observed === "pending"))) break;
+    const left = (check ? attachDeadline : readDeadline) - now();
+    if (left <= 0) break;
+    await sleep(Math.min(500, left));
   }
   return check ? markStarted(check, started, refused) : undefined;
 }

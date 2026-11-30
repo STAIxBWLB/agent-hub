@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { HUB_CHECK_UNAVAILABLE, buildHubCheck, markStarted, renderHubCheck, renderHubCheckUnavailable } from "../src/hub/hub-check.ts";
 import { statusAttention } from "../src/cli/output.ts";
-import { waitForHubCheck } from "../src/cli/start-agents-run.ts";
+import { hubCheckRequester, waitForHubCheck } from "../src/cli/start-agents-run.ts";
 
 const base = { version: "9.9.9", controlPort: 4100 };
 
@@ -83,7 +84,8 @@ test("a failing or empty status read is retried until the deadline, each read is
   const none = await waitForHubCheck(failing, [{ id: "codex", started: true }], 2, () => clock, async ms => { clock += ms; });
   expect(none).toBeUndefined();
   expect(timeouts.length).toBeGreaterThan(1);
-  expect(Math.max(...timeouts)).toBeLessThanOrEqual(2000);
+  expect(timeouts).toEqual([5000, 4500, 4000, 3500, 3000, 2500, 2000, 1500, 1000, 500]);
+  expect(clock).toBe(5000);
   expect(renderHubCheckUnavailable()).toEqual(["Hub check: ⚠ the hub check could not be read from the hub; next: ahub status"]);
   expect(HUB_CHECK_UNAVAILABLE).toEqual({ unavailable: true, cause: "the hub check could not be read from the hub", nextStep: "ahub status" });
   // A reply with no hubCheck (an older hub) is retried the same way, then recovers.
@@ -101,4 +103,112 @@ test("the expected link is not the observed one: a push peer that drops to pull-
   expect(check.peers.find(peer => peer.id === "codex")).toMatchObject({ observed: "unverified", ok: false, nextStep: "ahub codex" });
   expect(check.peers.find(peer => peer.id === "agy")).toMatchObject({ observed: "pull-only", ok: true });
   expect(check.degraded).toEqual(["codex"]);
+});
+
+test("zero attach wait and no-agent reads allow a one-second status reply (#1798)", async () => {
+  const check = buildHubCheck({ ...base, peers: [{ id: "codex", expected: "push", attached: false, queued: 0 }] });
+  for (const results of [[], [{ id: "codex", started: true }]]) {
+    let clock = 0;
+    const now = () => clock;
+    const requester = hubCheckRequester(async timeout => {
+      expect(timeout).toBe(3000);
+      clock += 1000;
+      return {
+        async request(_message, statusTimeout) {
+          expect(statusTimeout).toBe(4000);
+          clock += 1000;
+          return { status: { hubCheck: check } };
+        },
+        close() {},
+      };
+    }, now);
+    const result = await waitForHubCheck(requester, results, 0, now);
+    expect(result?.peers[0]).toMatchObject(results.length ? { observed: "pending", ok: false } : { observed: "offline" });
+  }
+});
+
+test("a good pending snapshot survives a later failed read within the attach bound (#1798)", async () => {
+  let clock = 0, reads = 0;
+  const check = buildHubCheck({ ...base, peers: [{ id: "codex", expected: "push", attached: false, queued: 0 }] });
+  const result = await waitForHubCheck({ async request(_message, timeout) {
+    if (++reads === 1) return { status: { hubCheck: check } };
+    expect(timeout).toBe(100);
+    clock += timeout!;
+    throw new Error("disconnected");
+  } }, [{ id: "codex", started: true }], 0.6, () => clock, async ms => { clock += ms; });
+  expect(reads).toBe(2);
+  expect(result?.peers[0]).toMatchObject({ observed: "pending", ok: false });
+});
+
+test("a status request that never answers uses only the five-second read budget (#1798)", async () => {
+  let reads = 0;
+  const result = await waitForHubCheck({ request: () => {
+    reads++;
+    return new Promise(() => {});
+  } }, [], 0);
+  expect(result).toBeUndefined();
+  expect(reads).toBe(1);
+}, 10_000);
+
+test("up reports an unreachable check separately from a successful start and keeps results after a reconnect (#1798)", async () => {
+  const source = readFileSync(new URL("../src/cli/main.ts", import.meta.url), "utf8");
+  const helpers = source.slice(source.indexOf("async function upHubCheck("), source.indexOf("/**\n * CLI output standard v1"));
+  const begin = source.indexOf("  up: async () => {") + "  up: async () => {".length;
+  const body = source.slice(begin, source.indexOf("\n  },\n\n  ...Object.fromEntries", begin));
+  const compiled = new Bun.Transpiler({ loader: "ts" }).transformSync(`
+    async function invoke(ports) {
+      const { args, console, process, connect, startProjectAgents, takeStartResults, hubCheckRequester, waitForHubCheck,
+        renderHubCheck, renderHubCheckUnavailable, HUB_CHECK_UNAVAILABLE, warn } = ports;
+      const unattendedEnv = false, liveTest = false, recoveryLauncherCurrent = undefined, cwd = ".", stateDir = ".";
+      const caller = { role: "console" }, identity = caller;
+      const registeredProject = () => ({}), startProject = async () => ({ controlPort: 4100 }), terminalText = String;
+      const effectiveStartAgents = () => ({ agents: ["codex", "kimi"] }), loadConfig = () => ({ start: { agents: [] } }), hubHome = () => ".";
+      ${helpers}
+      ${body}
+    }
+  `);
+  const invoke = new Function(`${compiled}; return invoke;`)() as (ports: Record<string, unknown>) => Promise<void>;
+  const check = buildHubCheck({ ...base, peers: ["codex", "kimi"].map(id => ({ id, expected: "push", attached: false, queued: 0 })) });
+  for (const json of [false, true]) for (const recovers of [false, true]) {
+    let clock = 0, connections = 0, started = false, closes = 0;
+    const stdout: string[] = [], stderr: string[] = [];
+    await invoke({
+      args: ["--wait", "0", "--no-console", ...(json ? ["--json"] : [])],
+      console: { log: (value: string) => stdout.push(value) },
+      process: { env: {}, stdin: {}, stdout: {}, stderr: { write: (value: string) => stderr.push(value) } },
+      warn: (value: string) => stderr.push(value),
+      startProjectAgents: async () => { started = true; return ["codex: requested"]; },
+      takeStartResults: () => [{ id: "codex", started: true }, { id: "kimi", started: false, refusal: { cause: "terminal unavailable" } }],
+      connect: async (timeout: number) => {
+        expect(started).toBe(true);
+        if (++connections === 1 && recovers) {
+          expect(timeout).toBe(3000);
+          clock += timeout;
+          throw new Error("hub connect timed out");
+        }
+        if (!recovers) throw new Error("hub unavailable");
+        expect(timeout).toBe(1500);
+        return { request: async () => ({ status: { hubCheck: check } }), close: () => { closes++; } };
+      },
+      hubCheckRequester: (connect: Parameters<typeof hubCheckRequester>[0]) => hubCheckRequester(connect, () => clock),
+      waitForHubCheck: (client: Parameters<typeof waitForHubCheck>[0], results: Parameters<typeof waitForHubCheck>[1], wait: number) =>
+        waitForHubCheck(client, results, wait, () => clock, async ms => { clock += ms; }),
+      renderHubCheck, renderHubCheckUnavailable, HUB_CHECK_UNAVAILABLE,
+    });
+    expect(connections).toBe(recovers ? 2 : 10);
+    expect(closes).toBe(recovers ? 1 : 0);
+    expect(stderr.join("\n")).not.toContain("default agents were not started");
+    if (json) {
+      expect(stdout).toHaveLength(1);
+      const value = JSON.parse(stdout[0]!).hubCheck;
+      if (!recovers) expect(value).toEqual(HUB_CHECK_UNAVAILABLE);
+      else expect(value.peers).toMatchObject([{ id: "codex", observed: "pending", ok: false }, { id: "kimi", observed: "refused", ok: false }]);
+    } else if (!recovers) {
+      expect(stdout).toContain(renderHubCheckUnavailable()[0]!);
+    } else {
+      expect(stdout.join("\n")).toContain("codex: pending");
+      expect(stdout.join("\n")).toContain("kimi: refused");
+    }
+    expect(stdout.join("\n")).not.toMatch(/✓ (codex|kimi)/);
+  }
 });

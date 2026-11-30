@@ -12,6 +12,7 @@ import { ControlClient, PROTOCOL, PROTOCOL_MIN } from "../src/hub/control-client
 import { DEFAULT_CONFIG, loadConfig, startDaemon } from "../src/hub/daemon.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { HUB, newEnvelope } from "../src/hub/envelope.ts";
+import { WsPeer } from "../src/adapters/channel-peer.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { Board } from "../src/hub/board.ts";
 import { Turns } from "../src/hub/snapshots.ts";
@@ -100,8 +101,8 @@ function tempGitProject(): string {
   return dir;
 }
 
-async function hub(extra: { kimiHome?: string; unattended?: boolean; memoryUrl?: string; nativeMemory?: boolean; modelUrl?: string; notifier?: (title: string, body: string) => void; approvals?: { timeout_s: number; notify: boolean }; permissionTimeoutMs?: number; cwd?: string; checks?: typeof DEFAULT_CONFIG.checks; ignored?: string[]; snapshots?: typeof DEFAULT_CONFIG.snapshots; codex_bin?: string; codexAppPort?: number; codexProxyPort?: number; limits?: typeof DEFAULT_CONFIG.limits; capabilities?: typeof DEFAULT_CONFIG.capabilities; coordination?: string; experiments?: typeof DEFAULT_CONFIG.experiments; roles?: typeof DEFAULT_CONFIG.roles; wipLimits?: Record<string, number>; boundedTools?: Parameters<typeof startDaemon>[0]["boundedTools"] } = {}) {
-  const { memoryUrl, nativeMemory, modelUrl, approvals, checks, ignored, snapshots, codex_bin, limits, capabilities, coordination, experiments, roles, wipLimits, ...rest } = extra;
+async function hub(extra: { hubCheckFixture?: boolean; kimiHome?: string; unattended?: boolean; memoryUrl?: string; nativeMemory?: boolean; modelUrl?: string; notifier?: (title: string, body: string) => void; approvals?: { timeout_s: number; notify: boolean }; permissionTimeoutMs?: number; cwd?: string; checks?: typeof DEFAULT_CONFIG.checks; ignored?: string[]; snapshots?: typeof DEFAULT_CONFIG.snapshots; codex_bin?: string; codexAppPort?: number; codexProxyPort?: number; limits?: typeof DEFAULT_CONFIG.limits; capabilities?: typeof DEFAULT_CONFIG.capabilities; coordination?: string; experiments?: typeof DEFAULT_CONFIG.experiments; roles?: typeof DEFAULT_CONFIG.roles; wipLimits?: Record<string, number>; boundedTools?: Parameters<typeof startDaemon>[0]["boundedTools"] } = {}) {
+  const { hubCheckFixture, memoryUrl, nativeMemory, modelUrl, approvals, checks, ignored, snapshots, codex_bin, limits, capabilities, coordination, experiments, roles, wipLimits, ...rest } = extra;
   const stateDir = mkdtempSync(join(tmpdir(), "agenthub-"));
   const daemon = await startDaemon({
     ...(memoryUrl ? { memoryClient: new FakeMemoryClient(memoryUrl) } : {}),
@@ -113,7 +114,8 @@ async function hub(extra: { kimiHome?: string; unattended?: boolean; memoryUrl?:
     codexProxyPort: 0,
     sdlc: sdlcConfig(undefined), // #1411: this checkout's lifecycle file is not these fixtures' subject, so mode off
     config: {
-      ...DEFAULT_CONFIG, peers: { kimi: { start_mode: "headless" } },
+      ...DEFAULT_CONFIG, peers: { kimi: { start_mode: hubCheckFixture ? "tui" : "headless" } },
+      ...(hubCheckFixture ? { roster: { agy: true } } : {}),
       specs: { ...DEFAULT_CONFIG.specs, enabled: false }, // unrelated fixture behavior must not depend on this checkout's design specs
       kimi_cmd: ["bun", join(ROOT, "test/fakes/acp-server.ts")],
       batch_ms: 30,
@@ -290,14 +292,24 @@ test("the status reply carries one hubCheck: a Claude hello with launch-unverifi
   await plain.client.close();
 });
 
-test("hubCheck expects a push link from a non-Claude push peer and a pull link from a pull-only-by-design form (#1798)", async () => {
-  const { daemon, console_ } = await hub();
+test("hubCheck expects push for downgraded Codex and pull for Antigravity and Kimi TUI (#1798)", async () => {
+  const { daemon, console_ } = await hub({ hubCheckFixture: true });
+  // Feed the daemon the same WsPeer attachment observations as a pull-only hello.
+  for (const id of ["codex", "agy", "kimi"]) {
+    const peer = new WsPeer(id);
+    const socket = { readyState: WebSocket.OPEN, data: {}, send() {}, close() {} };
+    daemon.bus.add(peer);
+    peer.claim(socket, true);
+    peer.attach(socket);
+  }
   const check = (await console_.request({ t: "status" })).status.hubCheck;
   const byId = (id: string) => check.peers.find((peer: { id: string }) => peer.id === id);
-  // codex pushes through its app-server; agy is a ws-pull transport, pull-only by design.
-  if (byId("codex")) expect(byId("codex").expected).toBe("push");
-  if (byId("agy")) expect(byId("agy").expected).toBe("pull");
-  expect(daemon.bus.peers.has("codex") || byId("codex") === undefined).toBe(true);
+  expect(byId("codex")).toMatchObject({ expected: "push", pullOnly: true, ok: false });
+  expect(byId("agy")).toMatchObject({ expected: "pull", observed: "pull-only", ok: true });
+  expect(byId("kimi")).toMatchObject({ expected: "pull", observed: "pull-only", ok: true });
+  expect(check.degraded).toContain("codex");
+  expect(check.degraded).not.toContain("agy");
+  expect(check.degraded).not.toContain("kimi");
 });
 
 test("Claude marker inherited by a non-channel parent stays tools-only and queued for hub_inbox (#1171)", async () => {

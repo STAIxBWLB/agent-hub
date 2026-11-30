@@ -115,7 +115,7 @@ import { readRecoveryPresentationFlags } from "./upgrade-presentation-flags.ts";
 import { renderOperation, renderBlocked, renderSummary, type RecoveryPresentationOptions } from "./upgrade-presentation.ts";
 import { renderBudgetResult, renderRecoveryStatus, renderStoppedPlan, renderStoppedResults, renderUpgradePlan } from "./upgrade-output.ts";
 import { recordTerminalLaunch, prepareTerminalLaunch, registerTerminalLaunch, type TerminalPeer } from "./terminal-recovery.ts";
-import { effectiveStartAgents, inheritMachineStart, setupStartAgents, startProjectAgents, takeStartResults, waitForHubCheck } from "./start-agents-run.ts";
+import { effectiveStartAgents, hubCheckRequester, inheritMachineStart, setupStartAgents, startProjectAgents, takeStartResults, waitForHubCheck } from "./start-agents-run.ts";
 import { HUB_CHECK_UNAVAILABLE, renderHubCheck, renderHubCheckUnavailable } from "../hub/hub-check.ts";
 import { ensureMlx, inspectMlx, stopMlx } from "../models/mlx.ts";
 import { setupOllamaModel } from "./models-setup.ts";
@@ -597,17 +597,14 @@ function warn(message: string, next?: string): void { warnLine(message, next); }
 async function upHubCheck(agents: readonly string[], waitS: number, json: boolean): Promise<unknown> {
   const results = takeStartResults();
   if (!results.length) return undefined;
-  const hub = await connect();
-  try {
-    const check = await waitForHubCheck(hub, results, waitS);
-    if (!json) for (const line of check ? renderHubCheck(check, agents) : renderHubCheckUnavailable()) console.log(terminalText(line));
-    return check ?? null;
-  } finally { hub.close(); }
+  const check = await waitForHubCheck(hubCheckRequester(connect), results, waitS);
+  if (!json) for (const line of check ? renderHubCheck(check, agents) : renderHubCheckUnavailable()) console.log(terminalText(line));
+  return check ?? null;
 }
 /** `ahub up --json`: exactly one JSON document, read once when no agent was started. */
 async function upJsonDocument(check: unknown): Promise<void> {
   let value = check;
-  if (value === undefined) { const hub = await connect(); try { value = await waitForHubCheck(hub, [], 0); } finally { hub.close(); } }
+  if (value === undefined) value = await waitForHubCheck(hubCheckRequester(connect), [], 0);
   if (args.includes("--json")) console.log(JSON.stringify({ hubCheck: value ?? HUB_CHECK_UNAVAILABLE }, null, 2));
 }
 
@@ -1442,15 +1439,16 @@ const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<vo
     console.log(`ahub up (ws://127.0.0.1:${status.controlPort}), state in ${stateDir}`);
     if (recoveryLauncherCurrent) { recoveryLauncherCurrent(); return; }
     // #608: the default agent set, only for a person's own `ahub up` (never an agent's, a live test's, or an upgrade or recovery relaunch, which set AGENTHUB_RECOVERY_OPERATION).
-    let upCheck: unknown;
+    let upAgents: readonly string[] | undefined;
     if (!args.includes("--no-agents") && !liveTest && caller.role === "console" && identity.role === "console" && !process.env.AGENTHUB_RECOVERY_OPERATION) {
       try {
         const chosen = effectiveStartAgents(cwd, loadConfig(cwd).start.agents, hubHome(), [cwd]);
         if (chosen.notice) warn(chosen.notice);
         for (const line of await startProjectAgents({ root: cwd, stateDir }, chosen.agents)) console.log(terminalText(line));
-        upCheck = await upHubCheck(chosen.agents, upWaitS, upJson);
+        upAgents = chosen.agents;
       } catch (error) { warn(`default agents were not started: ${terminalText((error as Error).message)}`); }
     }
+    const upCheck = upAgents && await upHubCheck(upAgents, upWaitS, upJson);
     if (upJson) { console.log = stdoutLog; await upJsonDocument(upCheck); return; }
     if (process.stdin.isTTY && process.stdout.isTTY && !args.includes("--no-console")) await runConsole({ client: await connect(), cwd, stateDir, liveTest, installed: consoleInstalled() });
   },
