@@ -48,3 +48,18 @@ test("ahub doctor shows the observed drift as a row that does not fail, and the 
   expect(refused!.level).toBe("fail");
   expect(refused!.detail).toContain("Version not verified");
 });
+
+test("the ahub agents table names an observed row's state and note, and never calls it verified", async () => {
+  const { describe } = await import("../src/adapters/compat.ts");
+  const { renderAgents } = await import("../src/cli/agents-output.ts");
+  const { paint } = await import("../src/cli/console-state.ts");
+  const text = renderAgents([
+    { id: "pi", executable: "/bin/pi", verdict: { ok: true, state: "observed", version: "99.0.0", note: "Pi 99.0.0 is watched, not verified; nothing is refused" }, policy: describe("pi") },
+    { id: "kimi-review", executable: "/bin/kimi", verdict: { ok: true, state: "verified", version: "2.8.1" }, policy: describe("kimi-review") },
+  ]).map(line => paint(line, false)).join("\n");
+  // Columns: AGENT VERSION STATE POLICY DETAIL. The POLICY column starts with the word "verified" for every row, so the state is read as the third cell.
+  const cells = (id: string) => text.split("\n").find(line => line.startsWith(id + " "))!.trim().split(/\s{2,}/);
+  expect(cells("pi").slice(0, 3)).toEqual(["pi", "99.0.0", "observed"]);
+  expect(cells("kimi-review").slice(0, 3)).toEqual(["kimi-review", "2.8.1", "verified"]);
+  expect(text).toContain("watched, not verified");
+});
