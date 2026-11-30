@@ -1,0 +1,157 @@
+import { afterEach, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runCapabilityProofs } from "../scripts/compat-receipts/proofs/capabilities.ts";
+import { runBoundedReceiptCommand } from "../scripts/compat-receipts/runner.ts";
+import type { CommandResult, ManifestEntry, ProofContext } from "../scripts/compat-receipts/types.ts";
+
+// #1808: the listing-shape producers of kimi-capabilities and qwen-capabilities, driven ONLY by a fake executable (test/fakes/compat-receipt-capabilities.cjs). No real
+// candidate, account, key, model, home or network is used, and no real Kimi or Qwen is started. A pass here shows the producer's logic, not any real CLI.
+const roots: string[] = [];
+afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+const FAKE = join(import.meta.dir, "fakes/compat-receipt-capabilities.cjs");
+const VERSION = "9.8.7";
+type Kind = "kimi" | "qwen";
+
+function fixture(kind: Kind, fault?: string, options: { marker?: boolean; version?: string; run?: ProofContext["run"] } = {}): { context: ProofContext; root: string; dir: string } {
+  const root = mkdtempSync(join(tmpdir(), "ahub-capabilities-receipt-")); roots.push(root);
+  const home = join(root, "home"), prefix = join(root, "prefix"), cwd = join(root, "project");
+  for (const folder of [home, cwd]) mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const packageRoot = kind === "qwen" ? join(prefix, "node_modules/@qwen-code/qwen-code") : join(prefix, "kimi");
+  mkdirSync(packageRoot, { recursive: true, mode: 0o700 });
+  const dir = packageRoot;
+  writeFileSync(join(dir, "fixture.json"), JSON.stringify({ version: options.version ?? VERSION, fault }));
+  let command: string;
+  if (kind === "qwen") {
+    // The producer starts `node cli-entry.js --acp ...`, so the fake is the cli-entry.js of a fake package.
+    copyFileSync(FAKE, join(packageRoot, "cli-entry.js"));
+    writeFileSync(join(packageRoot, "package.json"), JSON.stringify({ name: "@qwen-code/qwen-code", version: options.version ?? VERSION }));
+    command = join(packageRoot, "cli-entry.js");
+  } else {
+    // A native Kimi binary is one executable: here a shell script that runs the fake with Node, so the NODE_OPTIONS preloads reach it the way they would a Node-based candidate.
+    const node = Bun.which("node")!;
+    copyFileSync(FAKE, join(packageRoot, "agent.cjs"));
+    command = join(packageRoot, "kimi");
+    writeFileSync(command, `#!/bin/sh\nexec ${JSON.stringify(node)} "$(dirname "$0")/agent.cjs" "$@"\n`, { mode: 0o755 });
+  }
+  const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: home, PARENT_CANARY_KEY: "PARENT_CANARY" };
+  for (const name of ["TMPDIR", "XDG_CONFIG_HOME", "AGENTHUB_HOME"]) { const folder = join(root, name.toLowerCase()); mkdirSync(folder, { mode: 0o700 }); env[name] = folder; }
+  const manifest = JSON.parse(readFileSync(join(import.meta.dir, "../scripts/compat-receipts/manifest.json"), "utf8")) as { entries: Record<string, ManifestEntry> };
+  const id = kind === "qwen" ? "qwen-capabilities" : "kimi-capabilities";
+  const integrity = kind === "qwen" ? `sha512-${createHash("sha512").update("x").digest("base64")}` : `sha256:${createHash("sha256").update("x").digest("hex")}`;
+  const context: ProofContext = { id, version: VERSION, root, home, prefix, cwd, env, signal: new AbortController().signal,
+    limits: { totalMs: 30_000, installMs: 1000, legMs: 20_000, outputBytes: 1024 * 1024, artifactBytes: 1024 * 1024, expandedBytes: 2 * 1024 * 1024, archiveEntries: 10 },
+    artifact: { method: kind === "qwen" ? "npm-exact" : "github-release-asset-checksum", integrity, packageRoot: kind === "qwen" ? packageRoot : prefix, command: [command] },
+    entry: manifest.entries[id]!, run: options.run ?? runBoundedReceiptCommand };
+  void options.marker;
+  return { context, root, dir };
+}
+const leg = async (kind: Kind, fault?: string, options?: Parameters<typeof fixture>[2]) => {
+  const f = fixture(kind, fault, options);
+  const result = await runCapabilityProofs(f.context);
+  return { result: result["listing-shape"], f, whole: result };
+};
+const PASS = { status: "pass", cause: "ok" };
+const kinds: Kind[] = ["kimi", "qwen"];
+
+for (const kind of kinds) {
+  test(`${kind}: a fake that matches the recorded shape passes, with no prompt, no parent value and no leftover process`, async () => {
+    const { result, f, whole } = await leg(kind);
+    expect(result).toEqual(PASS);
+    expect(Object.keys(whole)).toEqual(["listing-shape"]);
+    expect(existsSync(join(f.dir, "prompt-seen.log"))).toBe(false);
+    const output = JSON.parse(readFileSync(join(f.root, `capabilities-${kind}`, "result.json"), "utf8"));
+    expect(output).toMatchObject({ status: "pass", cause: "ok", shape: "match", marker: true, networkAttempts: 0, groupGone: true, promptsSent: 0 });
+    // The result carries fixed codes and counts only: no listing text, path or environment value.
+    const text = JSON.stringify(output);
+    for (const forbidden of ["PARENT_CANARY", f.root, "Show status", "Review the diff", "probe-fixture"]) expect(text, forbidden).not.toContain(forbidden);
+    expect(Object.keys(output.counts).sort()).toEqual(["builtins", "extras", "skills"]);
+  }, 30_000);
+
+  // Each fault must fail for ITS reason: the driver names the difference with a fixed code, so a fault that failed for another cause would not match.
+  const EXPECTED: Record<Kind, Record<string, string>> = {
+    kimi: { "builtins-order": "builtins-order", "missing-builtin": "builtins-order", "second-skill": "skill-prefix", "no-fixture-skill": "skill-prefix", duplicate: "duplicate",
+      "odd-name": "name-form", "extra-field": "entry-keys", "wrong-identity": "identity", "wrong-version": "identity", malformed: "malformed", "foreign-session": "late-or-missing" },
+    qwen: { "unknown-source": "unknown-source", "extra-field": "entry-keys", "extra-meta": "meta-keys", "builtin-as-skill": "builtin-sample", duplicate: "duplicate",
+      "second-fixture": "fixture-skill", "no-fixture-skill": "fixture-skill", "wrong-identity": "identity", "wrong-version": "identity", malformed: "malformed", "foreign-session": "late-or-missing" },
+  };
+  for (const [fault, shape] of Object.entries(EXPECTED[kind])) {
+    test(`${kind}: ${fault} is a failure named ${shape}, never a pass`, async () => {
+      const { result, f } = await leg(kind, fault, fault === "foreign-session" ? undefined : undefined);
+      expect(result?.status, fault).toBe("fail");
+      const output = JSON.parse(readFileSync(join(f.root, `capabilities-${kind}`, "result.json"), "utf8"));
+      expect(output.shape, fault).toBe(shape);
+      expect(output.status).toBe("fail");
+    }, 60_000);
+  }
+
+  test(`${kind}: an update that arrives before the session answer still counts`, async () => {
+    expect((await leg(kind, "early")).result).toEqual(PASS);
+  }, 30_000);
+
+  test(`${kind}: an update that never arrives times out as a failure, and an early exit or oversized output is a failure`, async () => {
+    const late = fixture(kind, "late");
+    late.context.limits.legMs = 4000;
+    const slow = await runCapabilityProofs(late.context);
+    expect(slow["listing-shape"]?.status).toBe("fail");
+    for (const fault of ["exit-early", "oversized"]) expect((await leg(kind, fault)).result?.status, fault).toBe("fail");
+  }, 40_000);
+
+  test(`${kind}: a network attempt by the candidate fails the leg and a clean run leaves an empty network log`, async () => {
+    const { result, f } = await leg(kind, "network");
+    expect(result?.status).toBe("fail");
+    const log = join(f.root, `capabilities-${kind}`, "network.log");
+    expect(existsSync(log) && readFileSync(log, "utf8").includes("blocked")).toBe(true);
+  }, 30_000);
+
+  test(`${kind}: a candidate that cannot be shown to have loaded the marker preload is not-run, never a pass`, async () => {
+    const f = fixture(kind);
+    // The native binary ignores NODE_OPTIONS: the command port is told to drop it from the environment the driver hands the candidate.
+    const inner = f.context.run;
+    f.context.run = async (argv, options) => {
+      const config = argv[argv.length - 1]!;
+      if (config.endsWith("input.json")) {
+        const value = JSON.parse(readFileSync(config, "utf8")); delete value.env.NODE_OPTIONS; rmSync(config); writeFileSync(config, JSON.stringify(value), { flag: "wx", mode: 0o600 });
+      }
+      return inner(argv, options);
+    };
+    const result = (await runCapabilityProofs(f.context))["listing-shape"];
+    expect(result).toEqual({ status: "not-run", cause: "input" });
+  }, 30_000);
+
+  test(`${kind}: a cleanup the command port cannot confirm fails the leg`, async () => {
+    const f = fixture(kind);
+    const inner = f.context.run;
+    f.context.run = async (argv, options): Promise<CommandResult> => ({ ...(await inner(argv, options)), ownedStopConfirmed: false });
+    expect((await runCapabilityProofs(f.context))["listing-shape"]).toEqual({ status: "fail", cause: "cleanup" });
+  }, 30_000);
+
+  test(`${kind}: an artifact changed during the run is an integrity failure`, async () => {
+    const f = fixture(kind);
+    const inner = f.context.run;
+    const target = kind === "qwen" ? join(f.dir, "cli-entry.js") : join(f.dir, "kimi");
+    f.context.run = async (argv, options) => { const out = await inner(argv, options); writeFileSync(target, readFileSync(target, "utf8") + "\n// changed\n", { mode: 0o755 }); return out; };
+    expect((await runCapabilityProofs(f.context))["listing-shape"]).toEqual({ status: "fail", cause: "integrity" });
+  }, 30_000);
+
+  test(`${kind}: a cancelled run reports cancelled, and nothing is left under the artifact`, async () => {
+    const f = fixture(kind), controller = new AbortController();
+    f.context.signal = controller.signal; controller.abort();
+    expect((await runCapabilityProofs(f.context))["listing-shape"]).toMatchObject({ status: "fail" });
+    expect(readdirSync(f.dir).filter(name => name.startsWith("prompt"))).toEqual([]);
+  }, 30_000);
+}
+
+test("qwen: an artifact whose package metadata names another version or package is refused before it is started", async () => {
+  const f = fixture("qwen", undefined, { version: "1.2.3" });
+  expect((await runCapabilityProofs(f.context))["listing-shape"]).toEqual({ status: "fail", cause: "integrity" });
+  expect(existsSync(join(f.root, "capabilities-qwen"))).toBe(false);
+});
+
+test("another id has no producer here, and the codex leg stays without one", async () => {
+  const f = fixture("kimi");
+  expect(await runCapabilityProofs({ ...f.context, id: "codex-capabilities" })).toEqual({});
+  expect(await runCapabilityProofs({ ...f.context, id: "qwen" })).toEqual({});
+});
