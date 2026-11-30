@@ -3639,7 +3639,9 @@ the held delivery.
 
 ### The Hub check at an agent's start (#1798)
 
-`ahub claude`, `ahub codex`, `ahub kimi`, `ahub jcode`, `ahub pi`, `ahub qwen`, `ahub local` and `ahub agy` print a `Hub check` to stderr before the agent starts. The agent itself is not attached yet, so its line says so and gives the command that fixes it; a hub that cannot be read in three seconds prints one warning with `ahub status`. In Claude, a `SessionStart` notice (startup and resume only) shows the same check once the session is up, and says `pending` until this session's own channel has attached. agy shows a neutral line for an attached link, because its link cannot be matched to the session. Kimi shows the wrapper line only. The line is ids, states, counts and commands, never task text.
+`ahub claude`, `ahub codex`, `ahub kimi`, `ahub jcode`, `ahub pi`, `ahub qwen` and `ahub agy` print (TUI launches only) a `Hub check` to stderr before the agent starts. The agent itself is not attached yet, so its line says so and gives the command that fixes it; a hub that cannot be read in three seconds prints one warning with `ahub status`. In Claude, a `SessionStart` notice (startup and resume only) shows the same check once the session is up, and says `pending` until this session's own channel has attached. agy shows a neutral line for an attached link, because its link cannot be matched to the session. Kimi shows the wrapper line only. The line is ids, states, counts and commands, never task text.
+
+The check itself adds no wait to the wrappers that reuse the status read they already make, and at most 3 seconds to `ahub claude` (one connection attempt, no retry, one deadline; a hub that cannot be read prints one warning and Claude still starts). The existing status reads in the other wrappers can still wait up to 30 seconds on a hub that accepts and never replies, and this change does not alter that. `local` and the hub-started headless paths print no check, and `--print-command` and `--dry-run` read nothing for it.
 
 ### Claude sessions without channel pushes
 
