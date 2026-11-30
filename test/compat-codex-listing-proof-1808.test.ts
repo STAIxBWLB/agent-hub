@@ -158,6 +158,20 @@ real("a refused outside connection and a sandbox tool that cannot start are not-
   }
 }, 20_000);
 
+real("a write that fails after a valid answer is a failure of the candidate, and an outside connection that was never made leaves the control unproved (not-run)", async () => {
+  expect((await runCodexCapabilityProofs(faulted("write-fails")(fixture()).context, REAL))["skills-list-shape"]).toEqual({ status: "fail", cause: "proof-failed" });
+  const quiet = faulted("outside-silent")(fixture());
+  expect((await runCodexCapabilityProofs(quiet.context, REAL))["skills-list-shape"]).toEqual({ status: "not-run", cause: "input" });
+  expect(resultOf(quiet.root).control.outside).toBe(false);
+}, 20_000);
+
+test("the report wait is bounded by the rpc limit, not by its own 8 s: a launcher that never reports ends the leg within the reserve", async () => {
+  const f = fixture(); f.context.limits.legMs = 15_000; // rpcSeconds is then 1
+  const started = Date.now();
+  expect((await runCodexCapabilityProofs(f.context, wrapped("hang")))["skills-list-shape"]).toEqual({ status: "not-run", cause: "input" });
+  expect(Date.now() - started).toBeLessThan(5000);
+}, 20_000);
+
 real("after the reap a PermissionError is not shown gone yet: it keeps probing, only a lookup failure is gone, and PermissionError throughout is a cleanup failure", async () => {
   expect((await runCodexCapabilityProofs(faulted("perm-then-gone")(fixture()).context, REAL))["skills-list-shape"]).toEqual(PASS);
   expect((await runCodexCapabilityProofs(faulted("perm-always")(fixture()).context, REAL))["skills-list-shape"]).toEqual({ status: "fail", cause: "cleanup" });

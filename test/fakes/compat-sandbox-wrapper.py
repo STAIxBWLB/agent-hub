@@ -10,6 +10,11 @@ rest = sys.argv[3:]
 if mode == 'refused':
     at = next(i for i, arg in enumerate(rest) if arg.endswith('.py'))
     rest[at + 2] = '1'
+if mode == 'hang':
+    # The sandbox tool starts but the launcher never runs: no report ever arrives. It ends by itself.
+    import time
+    time.sleep(20)
+    raise SystemExit(0)
 if mode == 'leak':
     # The real sandbox runs the command (EPERM for the launcher), but something else reaches the listener first: the listener must then count a connection.
     import socket
