@@ -192,7 +192,7 @@ test("the failing-argv advice names the cause", () => {
 type HubMode = "ok" | "never-welcome" | "never-status";
 function fixtureHub(dir: string, mode: HubMode) {
   const statusRequests: unknown[] = [];
-  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req, s) { return s.upgrade(req, { data: {} }) ? undefined : new Response("no"); },
+  const server = Bun.serve<{}>({ hostname: "127.0.0.1", port: 0, fetch(req, s) { return s.upgrade(req, { data: {} }) ? undefined : new Response("no"); },
     websocket: { message(ws, data) {
       const msg = JSON.parse(String(data));
       if (msg.t === "hello") { if (mode !== "never-welcome") ws.send(JSON.stringify({ rid: msg.rid, t: "welcome", ok: true, projectId: "p1", instanceId: "i1", cwd: dir, protocol: PROTOCOL, features: [] })); return; }
