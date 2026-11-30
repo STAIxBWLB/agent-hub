@@ -58,16 +58,27 @@ function renderLaunchCheck(check: HubCheck | undefined, peer: string, definition
   return lines;
 }
 
+/** The words the classifier rejects exactly (`DISABLING` in claude-channel-evidence.ts), printed only by these fixed names. */
+const FIXED_WORDS = new Set(["--background", "--detach", "--daemon", "daemon", "bg", "bg-spare"]);
+/** A fixed name for a rejected token, never the token itself: a prompt word or the text after `=` must not reach the check line (AC5). */
+function fixedName(token: string | undefined): string | undefined {
+  if (token === undefined) return undefined;
+  if (token.startsWith("-p")) return "-p";
+  for (const flag of ["--print", "--output-format", "--dangerously-load-development-channels"]) if (token.startsWith(flag)) return flag;
+  return FIXED_WORDS.has(token) ? token : undefined;
+}
+
 /**
- * The next step for a Claude launch whose final argv the channel classifier refused. `position` is the rejected argv index, undefined when
- * the command was too long or held control characters. The classifier itself is unchanged; this only words the advice by cause.
+ * The next step for a Claude launch whose final argv the channel classifier refused. `command` is the same flattened command the classifier read
+ * (`[cmd, ...args].join(" ")`) and `position` the index it rejected, undefined when the command was too long or held control characters.
+ * The classifier itself is unchanged; this words the advice by the one rejected token and prints only a fixed name for it.
  */
-export function claudeArgvNextStep(args: readonly string[], position: number | undefined): string {
-  const generated = `Try ahub claude --session-id "$(uuidgen | tr 'A-Z' 'a-z')"`;
+export function claudeArgvNextStep(command: string, position: number | undefined): string {
   if (position === undefined) return "Shorten the arguments passed to ahub claude (long command lines and control characters are not attested), then run it again.";
-  const flagged = args.find(arg => arg === "-p" || arg === "--print" || arg.startsWith("--print=") || arg === "--output-format" || arg.startsWith("--output-format="));
-  if (flagged !== undefined) return `${flagged} runs Claude without its channel, so no hub link can attach; start it without ${flagged.split("=")[0]} to get an interactive session.`;
-  return `${generated} and report it on #1798`;
+  if (position <= 2) return `Try ahub claude --session-id "$(uuidgen | tr 'A-Z' 'a-z')" and report it on #1798`;
+  const name = fixedName(command.trim().split(/\s+/)[position]);
+  if (name === undefined) return "Remove the argument at that position, or start ahub claude without your prompt and type it in the session; the channel is not attested while it is there.";
+  return `${name} runs Claude without its channel or changes which channels load, so no hub link can attach; start without ${name}, and if it is a word in your prompt, start ahub claude without the prompt and type it in the session.`;
 }
 
 /** The reply of one status read, as the hook sees it: the hub's check and, for a Claude tools connection, the display hint. */

@@ -96,7 +96,7 @@ export async function runClaudeEntry(ctx: NativeCliEntryContext): Promise<void> 
     const evidence = classifyClaudeParentCommand([launch.cmd, ...launch.args].join(" "), position => { rejectedPosition = position; });
     if (evidence !== "development-channel-launch") {
       const cause = rejectedPosition === undefined ? "command length or control characters" : `argv[${rejectedPosition}]`;
-      console.error(`Hub check failed for Claude channel (${evidence} at ${cause}). ${claudeArgvNextStep(launch.args, rejectedPosition)}`);
+      console.error(`Hub check failed for Claude channel (${evidence} at ${cause}). ${claudeArgvNextStep([launch.cmd, ...launch.args].join(" "), rejectedPosition)}`);
     }
     if (launch.warning) console.error(launch.warning);
     // #1798 T3: the pre-launch Hub check runs inside runClaudeLaunch, just before the spawn. One read, one 3 s total deadline, no retry.

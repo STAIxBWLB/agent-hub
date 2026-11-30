@@ -1,4 +1,4 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,12 +8,36 @@ import { realPath } from "../src/hub/project.ts";
 import { runClaudeEntry } from "../src/adapters/definitions/native-cli-entry-claude.ts";
 import { previewClaude } from "../src/adapters/definitions/native-cli-preview-claude.ts";
 import { START_HOOK_TIMEOUT_S, START_HOOK_TOTAL_MS, claudeArgvNextStep, printLaunchCheck, readLaunchCheck, startHookNotice, startHookShows, type StartHookReading } from "../src/cli/launch-check.ts";
+import { classifyClaudeParentCommand } from "../src/adapters/claude-channel-evidence.ts";
+import { expectedHubLink } from "../src/hub/hub-check.ts";
+import { definitionOf } from "../src/adapters/registry.ts";
 import { buildHubCheck, type HubCheck } from "../src/hub/hub-check.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+/**
+ * One deadline for a whole test (tests.md: no test above the gate's 20 s). Every child a test starts is killed at it, the wait for its exit and
+ * output is bounded 2 s further, and a child that did not finish makes the test fail with that message: partial output is never judged.
+ * 14 s + 2 s + server and daemon stops stay under the 20 s every process test sets.
+ */
+const TEST_MS = 20_000;
+let deadlineAt = 0;
+beforeEach(() => { deadlineAt = Date.now() + 14_000; });
+async function runBounded(argv: string[], options: Parameters<typeof Bun.spawn>[1]): Promise<{ stdout: string; stderr: string; code: number | null }> {
+  const child = Bun.spawn(argv, { ...options, stdout: "pipe", stderr: "pipe" } as never) as unknown as { stdout: ReadableStream; stderr: ReadableStream; exited: Promise<number>; kill: (signal: string) => void };
+  let late = false;
+  const kill = setTimeout(() => { late = true; child.kill("SIGKILL"); }, Math.max(0, deadlineAt - Date.now()));
+  let stop: ReturnType<typeof setTimeout> | undefined;
+  const bound = new Promise<"late">(resolve => { stop = setTimeout(() => resolve("late"), Math.max(0, deadlineAt - Date.now()) + 2000); });
+  try {
+    const done = Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    const result = await Promise.race([done, bound]);
+    if (result === "late" || late) { child.kill("SIGKILL"); throw new Error("a child did not finish before the test deadline; its output is partial and is not judged"); }
+    return { stdout: result[0], stderr: result[1], code: result[2] };
+  } finally { clearTimeout(kill); if (stop) clearTimeout(stop); }
+}
 const scratch = () => { const dir = mkdtempSync(join(tmpdir(), "ahub-launch-check-")); dirs.push(dir); return dir; };
 const check = (peers: Parameters<typeof buildHubCheck>[0]["peers"]): HubCheck => buildHubCheck({ version: "9.9.9", controlPort: 1, peers });
 /** #1798: the check prints only when stderr is a terminal. Bun's test runner pipes stderr, so a test that wants the terminal case says so. */
@@ -151,9 +175,8 @@ const FACTS_HOOK = join(import.meta.dir, "../src/cli/facts-hook.ts");
 async function runHook(dir: string, input: string, purpose: string | undefined) {
   const env: Record<string, string> = { PATH: process.env.PATH ?? "", HOME: dir, AGENTHUB_HOME: join(dir, "hub-home"), AGENTHUB_STATE_DIR: dir, AGENTHUB_PEER_ID: "claude", AGENTHUB_LAUNCH_ID: "launch-1" };
   if (purpose !== undefined) env.AGENTHUB_HOOK_PURPOSE = purpose;
-  const child = Bun.spawn([process.execPath, FACTS_HOOK], { env, stdin: new Blob([input]), stdout: "pipe", stderr: "pipe" });
-  const [out, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
-  return { out, code };
+  const run = await runBounded([process.execPath, FACTS_HOOK], { env, stdin: new Blob([input]) });
+  return { out: run.stdout, code: run.code };
 }
 
 test("the real facts-hook with the start-check purpose prints one document for startup and resume, nothing for clear and compact, and sends no facts", async () => {
@@ -175,7 +198,7 @@ test("the real facts-hook with the start-check purpose prints one document for s
   } finally { hub.stop(); }
 });
 
-test("start-check: no hub and a hub that never replies still give one warning document within the hook timeout, and an unknown purpose never selects the check", async () => {
+test("start-check with no hub: one warning document within the hook timeout", async () => {
   const none = scratch();
   const started = Date.now();
   const missing = await runHook(none, JSON.stringify({ source: "startup" }), "start-check");
@@ -183,6 +206,9 @@ test("start-check: no hub and a hub that never replies still give one warning do
   expect(Date.now() - started).toBeLessThan(START_HOOK_TIMEOUT_S * 1000 - 500);
   expect(JSON.parse(missing.out).systemMessage).toContain("⚠");
   expect(JSON.parse(missing.out).hookSpecificOutput.additionalContext).toContain("next: ahub status");
+}, TEST_MS);
+
+test("start-check with a hub that never replies: one warning document within the hook timeout", async () => {
   const silentDir = scratch();
   const silent = recordingHub(silentDir, "silent");
   try {
@@ -193,6 +219,9 @@ test("start-check: no hub and a hub that never replies still give one warning do
     expect(JSON.parse(shown.out).systemMessage).toContain("⚠");
     expect(JSON.parse(shown.out).systemMessage).not.toContain("✓");
   } finally { silent.stop(); }
+}, TEST_MS);
+
+test("an unknown hook purpose never selects the check", async () => {
   const other = scratch();
   const hub = recordingHub(other, { hubCheck: check([okPush]) });
   try {
@@ -202,7 +231,7 @@ test("start-check: no hub and a hub that never replies still give one warning do
       expect(result.out).not.toContain("Hub check");
     }
   } finally { hub.stop(); }
-}, 60_000);
+}, TEST_MS);
 
 test("start-check lines are cleaned: an escape sequence, a carriage return and a line break from the daemon add no code and no extra line", async () => {
   const dir = scratch();
@@ -223,13 +252,53 @@ test("start-check lines are cleaned: an escape sequence, a carriage return and a
 });
 
 // ---- the Claude argv next step depends on the cause --------------------------------------------------------------------------------------------
-test("the failing-argv advice names the cause", () => {
-  expect(claudeArgvNextStep(["-p", "hi"], 4)).toContain("-p runs Claude without its channel");
-  expect(claudeArgvNextStep(["--print=x"], 4)).toContain("--print");
-  expect(claudeArgvNextStep(["--output-format", "json"], 4)).toContain("--output-format");
-  expect(claudeArgvNextStep([], undefined)).toContain("Shorten the arguments");
-  expect(claudeArgvNextStep(["--model", "x"], 1)).toContain("--session-id");
+const CHANNEL = "--dangerously-load-development-channels server:agent-hub";
+/** The rejected position comes from the real classifier on the real flattened command, never from a made-up number. */
+function classified(command: string): { position: number | undefined; advice: string } {
+  let position: number | undefined;
+  expect(classifyClaudeParentCommand(command, at => { position = at; })).toBe("launch-unverified");
+  return { position, advice: claudeArgvNextStep(command, position) };
+}
+const WORKAROUND = "--session-id";
+test("the failing-argv advice names the rejected token's cause and prints only a fixed name", () => {
+  const cases: Array<{ command: string; position: number | undefined; says: string[]; never: string[]; session: boolean }> = [
+    { command: `claude ${CHANNEL} -p`, position: 3, says: ["-p runs Claude without its channel"], never: [], session: false },
+    { command: `claude ${CHANNEL} -pSECRET`, position: 3, says: ["-p runs Claude without its channel"], never: ["SECRET"], session: false },
+    { command: `claude ${CHANNEL} --print=SECRET`, position: 3, says: ["--print runs Claude"], never: ["SECRET"], session: false },
+    { command: `claude ${CHANNEL} --output-format=SECRET`, position: 3, says: ["--output-format runs Claude"], never: ["SECRET"], session: false },
+    { command: `claude ${CHANNEL} --output-format json`, position: 3, says: ["--output-format runs Claude"], never: [], session: false },
+    { command: `claude ${CHANNEL} --background`, position: 3, says: ["--background runs Claude"], never: [], session: false },
+    { command: `claude ${CHANNEL} ${CHANNEL}`, position: 3, says: ["--dangerously-load-development-channels runs Claude"], never: [], session: false },
+    { command: `claude ${CHANNEL} --dangerously-load-development-channels=SECRET`, position: 3, says: ["--dangerously-load-development-channels runs Claude"], never: ["SECRET"], session: false },
+    { command: `claude ${CHANNEL} fix the daemon now`, position: 5, says: ["daemon runs Claude", "without the prompt and type it in the session"], never: ["fix", "now"], session: false },
+    { command: `claude ${CHANNEL} write -p to a file`, position: 4, says: ["-p runs Claude", "without the prompt and type it in the session"], never: ["write", "file"], session: false },
+    { command: `claude --session-id abc ${CHANNEL} -- -p`, position: 1, says: [WORKAROUND, "#1798"], never: ["-p runs"], session: true },
+    { command: `claude ${CHANNEL} ${CHANNEL} -- -p`, position: 3, says: ["--dangerously-load-development-channels runs Claude"], never: ["-p runs"], session: false },
+    { command: `claude other-flag ${CHANNEL}`, position: 1, says: [WORKAROUND, "#1798"], never: [], session: true },
+    { command: `claude ${CHANNEL} PROMPTWORD\nSECRET`, position: undefined, says: ["Shorten the arguments"], never: ["PROMPTWORD", "SECRET"], session: false },
+    { command: `claude ${CHANNEL} ${"x".repeat(4100)}`, position: undefined, says: ["Shorten the arguments"], never: ["xxxx"], session: false },
+  ];
+  for (const item of cases) {
+    const { position, advice } = classified(item.command);
+    expect(position).toBe(item.position);
+    for (const text of item.says) expect(advice).toContain(text);
+    for (const text of item.never) expect(advice).not.toContain(text);
+    expect(advice.includes(WORKAROUND)).toBe(item.session);
+  }
+  // A token that matches no fixed name is never printed.
+  expect(claudeArgvNextStep(`claude ${CHANNEL} unknownSECRET`, 3)).not.toContain("SECRET");
+  expect(claudeArgvNextStep(`claude ${CHANNEL} unknownSECRET`, 3)).not.toContain(WORKAROUND);
+  expect(claudeArgvNextStep("claude", undefined)).toContain("Shorten the arguments");
 });
+
+test("the real ahub claude with --print=SECRET names the cause and never prints SECRET", async () => {
+  const run = await launchClaude(["--print=SECRET"], "ok");
+  expect(run.stderr).toContain("Hub check failed for Claude channel (launch-unverified at argv[");
+  expect(run.stderr).toContain("--print runs Claude without its channel");
+  expect(run.stderr).not.toContain(WORKAROUND);
+  expect(run.stderr).not.toContain("SECRET"); // the fake claude prints only FAKE-STARTED; the capture file is not output
+  expect(run.stdout).not.toContain("SECRET");
+}, TEST_MS);
 
 // ---- the real CLI, a fixture hub and a harmless fake `claude` ------------------------------------------------------------------------------------
 // The older entry tests replace runClaudeLaunch, so only these prove the check is printed. Each fails if the entry's `beforeSpawn` or the main.ts `connectOnce` wiring is removed.
@@ -263,14 +332,13 @@ async function launchClaude(args: string[], mode: HubMode | "none", config?: obj
   for (const [key, value] of Object.entries(process.env)) if (value !== undefined && !key.startsWith("AGENTHUB_") && !key.startsWith("ORCA_") && !["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"].includes(key)) env[key] = value;
   Object.assign(env, { PATH: `${bin}:${process.env.PATH}`, HOME: join(dir, "home"), AGENTHUB_HOME: join(dir, "hub-home"), AMEM_HOME: join(dir, "amem"), CLAUDE_CONFIG_DIR: join(dir, "claude-config"), CODEX_HOME: join(dir, "codex") });
   const started = Date.now();
-  const child = Bun.spawn([process.execPath, ...(tty ? ["--preload", ttyPreload(dir)] : []), join(import.meta.dir, "../src/cli/main.ts"), "--project", dir, "claude", ...(preview ? ["--print-command"] : []), ...args], { cwd: dir, env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-  const guard = setTimeout(() => child.kill("SIGKILL"), 30_000);
-  const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]).finally(() => clearTimeout(guard));
+  let stdout: string, stderr: string, code: number | null;
+  try { ({ stdout, stderr, code } = await runBounded([process.execPath, ...(tty ? ["--preload", ttyPreload(dir)] : []), join(import.meta.dir, "../src/cli/main.ts"), "--project", dir, "claude", ...(preview ? ["--print-command"] : []), ...args], { cwd: dir, env, stdin: "ignore" })); }
+  finally { hub?.stop(); }
   const took = Date.now() - started;
   const seen = existsSync(capture) ? JSON.parse(readFileSync(capture, "utf8")) as { args: string[]; env: string[]; at: number; settings?: { hooks?: Record<string, unknown> } } : undefined;
   const statusRequests = hub?.statusRequests.length ?? 0;
   const connections = hub?.connections() ?? 0;
-  hub?.stop();
   return { stdout, stderr, code, took, seen, statusRequests, connections, dir };
 }
 /** The settings file and the generated session id differ on every launch; everything else must match. */
@@ -281,8 +349,8 @@ test("the real ahub claude prints the check on stderr, before the agent starts, 
   const run = await launchClaude([], "ok");
   expect(run.code).toBe(7);
   expect(run.stdout).toBe("FAKE-OUT\n");
-  expect(run.stderr).toContain(CHECK_HEADER);
-  expect(run.stderr).toContain("claude: starting, expected link push, 0 queued; check again after it starts: ahub status");
+  expect(run.stderr.split(CHECK_HEADER).length).toBe(2); // the version header, exactly once
+  expect(run.stderr).toContain(`${CHECK_HEADER}\n  claude: starting, expected link push, 0 queued; check again after it starts: ahub status\n`); // the fixture row is offline: no earlier-state line
   expect(run.stderr).not.toContain("✓");
   expect(run.stderr.indexOf(CHECK_HEADER)).toBeLessThan(run.stderr.indexOf("FAKE-STARTED"));
   expect(run.statusRequests).toBe(1);
@@ -290,7 +358,7 @@ test("the real ahub claude prints the check on stderr, before the agent starts, 
   expect(stable(run.seen?.args)).toEqual(stable(bare.seen?.args));
   expect(run.seen?.env).toEqual(bare.seen?.env);
   expect(bare.code).toBe(7);
-}, 60_000);
+}, TEST_MS);
 
 test("a displaced channel flag prints one argv warning, then the check, then the agent starts with the same arguments", async () => {
   const run = await launchClaude(["-p", "hello"], "ok");
@@ -302,10 +370,10 @@ test("a displaced channel flag prints one argv warning, then the check, then the
   const bare = await launchClaude(["-p", "hello"], "never-status");
   expect(stable(run.seen?.args)).toEqual(stable(bare.seen?.args));
   expect(run.code).toBe(bare.code);
-}, 60_000);
+}, TEST_MS);
 
-test("no hub, a hub that never welcomes and a hub that never answers status: one warning, and the agent still starts within the bound", async () => {
-  for (const mode of ["none", "never-welcome", "never-status"] as const) {
+for (const mode of ["none", "never-welcome", "never-status"] as const) {
+  test(`hub state ${mode}: one warning, and the agent still starts within the bound`, async () => {
     const run = await launchClaude([], mode);
     expect(run.seen).toBeDefined();
     expect(run.code).toBe(7);
@@ -314,8 +382,8 @@ test("no hub, a hub that never welcomes and a hub that never answers status: one
     expect(run.stderr.indexOf("could not be read")).toBeLessThan(run.stderr.indexOf("FAKE-STARTED"));
     expect(run.took).toBeLessThan(15_000); // 3 s check plus a slow machine's start-up; the 15 s retry loop of a normal launch connect is not used
     expect(run.stderr).not.toContain("hub busy");
-  }
-}, 120_000);
+  }, TEST_MS);
+}
 
 test("a connection that opens after the deadline is closed at once and no status request is sent", async () => {
   let closed = 0, requests = 0;
@@ -443,9 +511,7 @@ test("the real ahub codex prints the neutral line from the one status it already
   for (const [key, value] of Object.entries(process.env)) if (value !== undefined && !key.startsWith("AGENTHUB_") && !key.startsWith("ORCA_") && !["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"].includes(key)) env[key] = value;
   Object.assign(env, { HOME: join(dir, "home"), AGENTHUB_HOME: join(dir, "hub-home"), AMEM_HOME: join(dir, "amem"), CLAUDE_CONFIG_DIR: join(dir, "claude-config"), CODEX_HOME: join(dir, "codex") });
   try {
-    const child = Bun.spawn([process.execPath, "--preload", ttyPreload(dir), join(import.meta.dir, "../src/cli/main.ts"), "--project", dir, "codex"], { cwd: dir, env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-    const guard = setTimeout(() => child.kill("SIGKILL"), 30_000);
-    const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]).finally(() => clearTimeout(guard));
+    const { stdout, stderr } = await runBounded([process.execPath, "--preload", ttyPreload(dir), join(import.meta.dir, "../src/cli/main.ts"), "--project", dir, "codex"], { cwd: dir, env, stdin: "ignore" });
     expect(stdout).toBe("");
     expect(stderr).toContain("codex: starting, expected link push, 2 queued; check again after it starts: ahub status");
     expect(stderr).toContain("state before this launch: push");
@@ -453,10 +519,10 @@ test("the real ahub codex prints the neutral line from the one status it already
     expect(requests.filter(type => type === "status")).toHaveLength(1);
     expect(requests.indexOf("status")).toBeLessThan(requests.indexOf("start"));
   } finally { server.stop(true); }
-}, 60_000);
+}, TEST_MS);
 
 // ---- #1798 ruling: the check appears only when stderr is a terminal ------------------------------------------------------------------------------
-test("claude with stderr piped: nothing from the check, no connection at all, and the argv warning still prints", async () => {
+test("claude with stderr piped: nothing from the check, and no connection at all", async () => {
   const quiet = await launchClaude([], "ok", undefined, false, false);
   expect(quiet.code).toBe(7);
   expect(quiet.stderr).not.toContain("Hub check");
@@ -464,14 +530,20 @@ test("claude with stderr piped: nothing from the check, no connection at all, an
   expect(quiet.stderr).toContain("FAKE-STARTED");
   expect(quiet.connections).toBe(0);
   expect(quiet.statusRequests).toBe(0);
+}, TEST_MS);
+
+test("claude with stderr piped: the #1800 argv warning still prints, once, and nothing connects", async () => {
   const warned = await launchClaude(["-p", "hello"], "ok", undefined, false, false);
   expect(warned.stderr.split("Hub check failed for Claude channel").length).toBe(2); // the #1800 warning is unconditional
   expect(warned.stderr).not.toContain(CHECK_HEADER);
   expect(warned.connections).toBe(0);
+}, TEST_MS);
+
+test("the same launch on a terminal does connect and prints the check", async () => {
   const shown = await launchClaude(["-p", "hello"], "ok", undefined, false, true);
-  expect(shown.connections).toBeGreaterThan(0); // the same launch on a terminal does connect
+  expect(shown.connections).toBeGreaterThan(0);
   expect(shown.stderr).toContain(CHECK_HEADER);
-}, 120_000);
+}, TEST_MS);
 
 test("every wrapper prints exactly its line on a terminal and nothing when stderr is not one", () => {
   const snapshot = { peers: { x: {} }, hubCheck: check([rowFor("claude", "push", false, 1)]) };
@@ -519,31 +591,41 @@ async function wrapperRun(peer: string, args: string[], status: unknown, tty: bo
   for (const [key, value] of Object.entries(process.env)) if (value !== undefined && !key.startsWith("AGENTHUB_") && !key.startsWith("ORCA_") && !["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"].includes(key)) env[key] = value;
   Object.assign(env, { PATH: `${bin}:${process.env.PATH}`, HOME: join(dir, "home"), AGENTHUB_HOME: join(dir, "hub-home"), AMEM_HOME: join(dir, "amem"), CLAUDE_CONFIG_DIR: join(dir, "claude-config"), CODEX_HOME: join(dir, "codex") });
   try {
-    const child = Bun.spawn([process.execPath, ...(streams.length ? ["--preload", ttyPreload(dir, streams)] : []), join(import.meta.dir, "../src/cli/main.ts"), "--project", dir, peer, ...args], { cwd: dir, env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-    const guard = setTimeout(() => child.kill("SIGKILL"), 30_000);
-    const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]).finally(() => clearTimeout(guard));
+    const { stdout, stderr } = await runBounded([process.execPath, ...(streams.length ? ["--preload", ttyPreload(dir, streams)] : []), join(import.meta.dir, "../src/cli/main.ts"), "--project", dir, peer, ...args], { cwd: dir, env, stdin: "ignore" });
     return { stdout, stderr, requests };
   } finally { server.stop(true); }
 }
-test("every real wrapper prints its line from a real daemon's status on a terminal, and nothing when stderr is piped", async () => {
-  const real = await realStatus() as { peers?: unknown; hubCheck?: HubCheck };
-  expect(real.peers).toBeDefined(); // the shape that hid the first bug: a peers map next to hubCheck
-  expect(real.hubCheck).toBeDefined();
-  for (const [peer, args] of [["codex", []], ["kimi", ["--mode", "tui"]], ["jcode", ["--mode", "tui"]], ["pi", ["--mode", "tui"]], ["qwen", ["--mode", "tui"]], ["agy", []]] as const) {
+const WRAPPERS = [["codex", []], ["kimi", ["--mode", "tui"]], ["jcode", ["--mode", "tui"]], ["pi", ["--mode", "tui"]], ["qwen", ["--mode", "tui"]], ["agy", []]] as const;
+// One test per wrapper (a daemon start, a terminal run and a piped run each), so every test fits the gate's 20 s on a slow runner.
+for (const [peer, args] of WRAPPERS) {
+  test(`the real ahub ${peer} prints its whole line from a real daemon's status on a terminal, and nothing when stderr is piped`, async () => {
+    const real = await realStatus() as { peers?: unknown; hubCheck?: HubCheck };
+    expect(real.peers).toBeDefined(); // the shape that hid the first bug: a peers map next to hubCheck
+    expect(real.hubCheck).toBeDefined();
     const on = await wrapperRun(peer, [...args], real, true);
-    const off = await wrapperRun(peer, [...args], real, false);
-    const mine = `${peer}: starting, expected link `;
-    if (!on.stderr.includes(mine)) throw new Error(`${peer} printed no check on a terminal (requests ${on.requests.join(",")}): ${on.stderr.slice(0, 400)}`);
-    expect(on.stderr).toContain("check again after it starts: ahub status");
-    expect(on.stderr).not.toContain("could not be read");
-    expect(on.stdout).not.toContain("starting, expected link");
-    expect(off.stderr).not.toContain("Hub check");
-    expect(off.stderr).not.toContain("starting, expected link");
-  }
-}, 240_000);
+  const off = await wrapperRun(peer, [...args], real, false);
+  // The whole output, from the daemon's own row (never from the printed line): header once, the neutral line, and the earlier state only when the row is not offline.
+  // A peer the daemon has no row for (never started) takes its link from the shared rule for its definition and its queue is unknown.
+  const found = real.hubCheck!.peers.find(item => item.id === peer);
+  const row = found ?? { expected: expectedHubLink(definitionOf(peer), "tui"), queued: undefined, observed: "offline" };
+  const header = `Hub check (agent-hub ${real.hubCheck!.version}, control port ${real.hubCheck!.controlPort})`;
+  const queue = typeof row.queued === "number" ? `${row.queued} queued` : "queue unknown";
+  const lines = [header, `  ${peer}: starting, expected link ${row.expected}, ${queue}; check again after it starts: ahub status`];
+  if (row.observed !== "offline") lines.push(`  state before this launch: ${row.observed}`);
+  const mine = on.stderr.split("\n").filter(line => line.startsWith("Hub check") || line.startsWith("  ")).join("\n");
+  if (!on.stderr.includes(lines[1]!)) throw new Error(`${peer} printed no check on a terminal (requests ${on.requests.join(",")}): ${on.stderr.slice(0, 400)}`);
+  expect(on.stderr.split(header).length).toBe(2); // the header appears exactly once
+  expect(on.stderr).toContain(lines.join("\n"));
+  expect(mine).toContain(lines.join("\n"));
+  expect(on.stderr).not.toContain("could not be read");
+  expect(on.stdout).not.toContain("starting, expected link");
+  expect(off.stderr).not.toContain("Hub check");
+  expect(off.stderr).not.toContain("starting, expected link");
+  }, TEST_MS);
+}
 
-test("a real interactive launch and its --print-command preview carry the same hooks, with the session-start check, whether or not native observation is on", async () => {
-  for (const config of [{ coordination: "advisory" }, { coordination: "turn-free" }]) {
+for (const config of [{ coordination: "advisory" }, { coordination: "turn-free" }]) {
+  test(`a real interactive launch and its --print-command preview carry the same hooks, with the session-start check (${config.coordination})`, async () => {
     const real = await launchClaude([], "never-status", config);
     const hooks = real.seen?.settings?.hooks as Record<string, Array<{ matcher?: string; hooks: Array<{ command: string }> }>> | undefined;
     expect(hooks?.SessionStart?.filter(entry => entry.matcher === "startup|resume")).toHaveLength(1);
@@ -554,5 +636,5 @@ test("a real interactive launch and its --print-command preview carry the same h
     // Only the project directory differs between the two scratch projects; the hook commands name its state directory.
     const normalize = (value: unknown, dir: string) => JSON.parse(JSON.stringify(value).split(dir).join("<project>").split(stateDirFor(dir)).join("<state>"));
     expect(normalize(previewHooks, preview.dir)).toEqual(normalize(hooks, real.dir));
-  }
-}, 120_000);
+  }, TEST_MS);
+}
