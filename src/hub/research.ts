@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { isModelEvidence, MODEL_EVIDENCE, parseEventLine, turnEdits, type TurnEdits, readEvents, scanEventLines, type ModelEvidence, type RoleIdentity, type StampedEvent } from "./events.ts";
 import { safeModelLabel } from "../omniroute/usage.ts";
 import { hubHome } from "./project.ts";
-import { ADDONS, addonState, type Addon, type AddonName } from "./tooling.ts";
+import { ADDONS, addonState, type Addon, type AddonName } from "./addons.ts";
 import { MIN_ATTEMPTS, mulberry32 } from "./bench.ts";
 import { UNKNOWN_MEMORY_FIGURES } from "./research-memory.ts";
 import { addPersonEvent, emptyPersonCounts, isPersonEvent, personCoverage, personFigures, personTask, startsAttribution, type PersonCounts } from "./person-figures.ts";
