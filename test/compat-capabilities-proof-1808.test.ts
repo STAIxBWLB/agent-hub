@@ -144,6 +144,14 @@ for (const kind of kinds) {
     await Bun.sleep(6500);
   }, 40_000);
 
+  test(`${kind}: the driver itself fails a surviving helper even when the command port reports a clean stop`, async () => {
+    const f = fixture(kind, "survivor");
+    const inner = f.context.run;
+    f.context.run = async (argv, options): Promise<CommandResult> => ({ ...(await inner(argv, options)), ownedStopConfirmed: true, survivorDetected: false });
+    expect((await runCapabilityProofs(f.context))["listing-shape"]).toEqual({ status: "fail", cause: "cleanup" });
+    await Bun.sleep(6500);
+  }, 40_000);
+
   test(`${kind}: a cleanup the command port cannot confirm fails the leg`, async () => {
     const f = fixture(kind);
     const inner = f.context.run;
