@@ -18,7 +18,7 @@ Or use the matching GitHub release:
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.50.0
+bun add -g github:STAIxBWLB/agent-hub#v0.51.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -58,6 +58,18 @@ A project whose hub is stopped is upgraded without starting it: `ahub upgrade
 --to <version>` in it only retargets its runtime selection, and `ahub upgrade
 --all-stopped --to <version>` does that for every stopped project at once
 (`--dry-run` lists each one first).
+
+## Upgrading to 0.51.0
+
+**Restart Claude sessions that were started by 0.49.0, 0.49.1 or 0.50.0.** Those versions put a generated session ID ahead of the channel flag, so `ahub claude` could attach `tools-only`: the session worked, but hub messages waited until it called `hub_inbox` (#1794). 0.51.0 puts the flag first again. A session that is already running keeps its old arguments, and upgrading the hub does not change them. In each project, `ahub status` now lists such a session under Attention. Exit that Claude session and start it again with `ahub claude` in the same project. `ahub claude --continue` continues the latest conversation there.
+
+You can now see the hub's state when you start it. `ahub up` waits up to 15 seconds (change this with `--wait <seconds>`, at most 600) for the agents it starts, then prints a `Hub check` block. Every `ahub <agent>` terminal command prints a `Hub check` before the agent starts, and Claude shows it again once its channel is verified. Kimi Code and agy show it only in the output of their `ahub` command, before the agent starts. With stderr redirected, the commands that start an agent print no check; `ahub status` shows the same state.
+
+The hub now follows a recorded pull request's CI from draft to merge readiness, and tells the owner, the reviewer and the conductor about results, conflicts and missing runs. Automatic retries of a failed CI shard stay off unless you set `ci_shard_retries` (1 to 3) in `.agenthub/sdlc.toml`. **Do not add that field until every hub that reads the file runs 0.51.0:** a 0.50.0 hub refuses to start with it.
+
+`ahub releases list` shows what is kept under the hub home's `releases` directory, and `ahub releases prune` previews what can be removed. It removes nothing without `--apply`. Run `ahub setup` after the upgrade to replace an older Claude profile hook with one that starts Bun only in hub sessions.
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.51.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
 ## Upgrading to 0.50.0
 
