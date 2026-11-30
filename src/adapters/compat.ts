@@ -60,18 +60,18 @@ export const COMPAT = {
     trustNote: "Only 2.5.2 has a live receipt for turn.prompt/turn.ended/prompt completion rows, background task inventory and launcher-bound plugin hooks. Another version keeps completion receipts disabled.",
     receipt: "docs/verification/2026-11-08-kimi-tui-completion-1282.md" },
   // #1808 T2: the native capability listings (src/adapters/native-capabilities.ts). Probed on one exact version each by docs/verification/2026-10-30-445-capability-probes.md (C0); the shape record is docs/verification/2026-11-30-capability-listing-shape-1808.md.
-  // No `line` yet: the shape of each listing is shown to hold only for the probed version (Codex's schema comparison to 0.169.0 does not cover these listings), so another version lists nothing.
+  // No `line` yet: the shape of each listing is shown to hold only for the probed version (Codex's schema comparison to 0.169.0 does not cover these listings), so another version lists nothing unless the person trusts it.
   "kimi-capabilities": { label: "Kimi capability listing", verified: ["2.3.2"], gate: "contract", probe: ["kimi", "--version"],
     parse: out => plain(out.trim()),
-    trustNote: "Only the available_commands_update shape of 2.3.2 was probed (fixture model, no account). Another version lists nothing; a listing grants no authority.",
+    trustNote: "Only the available_commands_update shape of 2.3.2 was probed (fixture model, no account). Another version lists nothing unless you trust it. An untested listing of this version may miss or misclassify entries. A capability you shared earlier can be invoked again without a new share if its digest still matches, because the digest covers neither the CLI version nor the skill content.",
     receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md" },
   "qwen-capabilities": { label: "Qwen capability listing", verified: ["0.26.1"], gate: "contract", probe: ["qwen", "--version"], config: "qwen_cmd",
     parse: out => plain(out.trim()),
-    trustNote: "Only the available_commands_update shape and the _meta.source field of 0.26.1 were probed (fixture auth, no account). Another version lists nothing; a listing grants no authority.",
+    trustNote: "Only the available_commands_update shape and the _meta.source field of 0.26.1 were probed (fixture auth, no account). Another version lists nothing unless you trust it. An untested listing of this version may miss or misclassify entries. A capability you shared earlier can be invoked again without a new share if its digest still matches, because the digest covers neither the CLI version nor the skill content.",
     receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md" },
   "codex-capabilities": { label: "Codex capability listing", verified: ["0.166.0"], gate: "contract", probe: ["codex", "--version"], config: "codex_bin",
     parse: out => plain(out.trim().replace(/^codex-cli /, "")),
-    trustNote: "Only the skills/list answer of 0.166.0 was probed live (no account). Another version lists nothing; a listing grants no authority.",
+    trustNote: "Only the skills/list answer of 0.166.0 was probed live (no account). Another version lists nothing unless you trust it. An untested listing of this version may miss or misclassify entries. A capability you shared earlier can be invoked again without a new share if its digest still matches, because the digest covers neither the CLI version nor the skill content.",
     receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md" },
   jcode: { label: "Jcode", verified: ["0.98.1", "0.99.0", "0.99.1", "1.0.3"], line: { min: "0.98.0", below: "1.1.0" }, gate: "contract", probe: ["jcode", "--quiet", "version", "--json"], config: "jcode_cmd",
     parse: out => { try { const v = JSON.parse(out).semver; return typeof v === "string" ? plain(v) : undefined; } catch { return undefined; } },

@@ -12,11 +12,12 @@ export const NATIVE_PINS = Object.freeze({
   codex: { agent: "codex", version: COMPAT["codex-capabilities"].verified[0] },
 } as const);
 /**
- * The one decision whether a capability listing of this version may be shown (#1808). It passes `[]` as the trust record on purpose: until the person rules
- * whether a trusted version may list (the refusal text offers `ahub agents trust`, and a share is not bound to a CLI version), only the verified versions list.
+ * The one decision whether a capability listing of this version may be shown (#1808, owner choice): a verified version, or an exact version this machine's person trusted
+ * with `ahub agents trust`. The trust record is read on every call and never cached, so a revoke works without a restart; an unreadable record trusts nothing, and a
+ * version that is refused or cannot be read lists nothing.
  */
 export function listable(id: "kimi-capabilities" | "qwen-capabilities" | "codex-capabilities", version: unknown): boolean {
-  return assessVersion(id, version, []).ok;
+  return assessVersion(id, version).ok;
 }
 const STRING_INPUT: FlatSchema = { type: "object", properties: { input: { type: "string" } }, additionalProperties: false };
 const QWEN_SKILL_SOURCES = ["bundled-skill", "skill-dir-command"];
