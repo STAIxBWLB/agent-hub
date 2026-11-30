@@ -1,21 +1,23 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { PROTOCOL_MIN } from "../src/hub/control-client.ts";
+import { VERSION } from "../src/version.ts";
+import { PROTOCOL, PROTOCOL_MIN } from "../src/hub/control-client.ts";
 import { BRIDGE_PROTOCOL_RELEASES, DEFAULT_BRIDGE_WINDOW, bridgeProtocolWindow } from "../src/hub/protocol-window.ts";
 
 const doc = new URL("../docs/operations.md", import.meta.url);
 const start = "<!-- BRIDGE_PROTOCOL_RELEASES:BEGIN -->";
 const end = "<!-- BRIDGE_PROTOCOL_RELEASES:END -->";
-const [[oldest]] = BRIDGE_PROTOCOL_RELEASES;
-const publishedThrough = BRIDGE_PROTOCOL_RELEASES.at(-1)![4];
+const [current, , , latestTag, publishedThrough] = BRIDGE_PROTOCOL_RELEASES.at(-1)!;
+if (current !== PROTOCOL || latestTag !== `v${VERSION}`) {
+  throw new Error("bridge protocol table does not match the current wire version and package tag; update its final release row");
+}
 const now = Date.parse(publishedThrough);
-const requested = bridgeProtocolWindow(DEFAULT_BRIDGE_WINDOW, oldest, now);
 const implemented = bridgeProtocolWindow(DEFAULT_BRIDGE_WINDOW, PROTOCOL_MIN, now);
 const block = [
   start, "",
   "| Bridge protocol | First stable tag | First date (UTC) | Latest stable tag | Latest date (UTC) |",
   "| --- | --- | --- | --- | --- |",
   ...BRIDGE_PROTOCOL_RELEASES.map(row => `| ${row.join(" | ")} |`), "",
-  `Through ${publishedThrough}, the default history requests ${requested.vMin}–${requested.v}. The current implemented window is ${implemented.vMin}–${implemented.v}.`, "",
+  `Through ${publishedThrough}, the default accepted window is ${implemented.vMin}–${implemented.v}. Protocol 15 or older needs a fresh session.`, "",
   end,
 ].join("\n");
 

@@ -24,6 +24,10 @@ export interface DoctorCheck { section: "Tools" | "Hub" | "Config" | "Models" | 
 
 export interface StatusOutput {
   attentionItems?: readonly NeedItem[];
+  /** #1807: a new hub reports its startup-bound range and whether settings reach below its floor. */
+  protocolMin?: number;
+  protocolMax?: number;
+  bridgeProtocolFloorLimited?: boolean;
   /** #1798: the daemon's one hub check; every surface renders it and none recomputes it. */
   hubCheck?: import("../hub/hub-check.ts").HubCheck;
   runtimeModels?: RuntimeModelStatus[];
@@ -271,6 +275,11 @@ function contextText(p: any, now: number): string {
   if (!c) return "unknown";
   return `${c.used === null || c.used === undefined ? "unknown" : `${Math.round(c.used * 100)}%`}${c.freshness === "stale" ? " stale" : ""}${typeof c.measuredAt === "number" ? ` ${relative(c.measuredAt, now)}` : ""}${c.source ? ` ${c.source}` : ""}`;
 }
+function bridgeProtocolStatus(data: StatusOutput): string | undefined {
+  const { bridgeProtocolFloorLimited, protocolMin, protocolMax } = data;
+  if (typeof bridgeProtocolFloorLimited !== "boolean" || !Number.isSafeInteger(protocolMin) || !Number.isSafeInteger(protocolMax)) return;
+  return `${protocolMin} to ${protocolMax}${bridgeProtocolFloorLimited ? ` (settings stop at the implemented floor ${protocolMin})` : ""}`;
+}
 export function renderStatus(data: StatusOutput, columns?: number, now = Date.now(), full = false, ascii = false): Span[][] {
   if (data.roleInfo) data = { ...data, peers: Object.fromEntries(Object.entries(data.peers).map(([peer, value]) => [peer, { ...value, ...data.roleInfo?.[peer] }])) };
   // #1654 T3: the shared header, then a section mark per group. Every detail line below keeps its text, so a search for one still finds it.
@@ -278,6 +287,8 @@ export function renderStatus(data: StatusOutput, columns?: number, now = Date.no
   const mark = (name: string, count?: string) => { out.push(...(out.length && out.at(-1)!.length ? [[]] : []), ...new LayoutReport(columns, ascii).section(name, count).lines()); };
   const hubStart = out.length; // the Hub section opens here only if a row below lands in it
   if (data.cwd) out.push(...detail("project", data.cwd, columns));
+  const bridgeProtocol = bridgeProtocolStatus(data);
+  if (bridgeProtocol) out.push(...detail("bridge protocols", bridgeProtocol, columns));
   if (data.runtimeModelsUnavailable === true) out.push(...lines("Runtime models unavailable: could not read a bounded model catalog; run ahub model list for the cause. For a known peer, use ahub model set <peer> <model> or ahub model clear <peer>; repair storage or reduce the retained peer catalog as indicated before listing again.", columns, "attention"));
   else if (Array.isArray(data.runtimeModels)) out.push(...renderRuntimeModels(data.runtimeModels.map(projectModelStatus).filter((row): row is RuntimeModelStatus => row !== null), columns));
   const timing = data.controlWriteTiming;
@@ -515,6 +526,8 @@ export function renderStatusDefault(data: StatusOutput, columns?: number, now = 
   if (!attention.length) report.bullet("ok", "nothing needs attention");
   for (const item of attention) { report.bullet(item.marker, item.text); if (item.next) report.next(item.next); }
   const hub: [string, unknown][] = [["version", data.version ?? "unknown"], ["pid", data.pid ?? "unknown"], ["control", `127.0.0.1:${data.controlPort ?? "unknown"}`], ["project", data.cwd ?? ""]];
+  const bridgeProtocol = bridgeProtocolStatus(data);
+  if (bridgeProtocol) hub.push(["bridge protocols", bridgeProtocol]);
   if (data.planner) hub.push(["planner", `${data.planner.peers?.join(", ") || "nobody"} (${data.planner.source ?? "unknown"})`]);
   if (data.memoryProfile) hub.push(["memory", `${data.memoryProfile.profile === "generation" ? `generation ${data.memoryProfile.generation?.slice(0, 8) ?? "unknown"}` : data.memoryProfile.profile ?? "unbound"}; ${data.memoryProfile.state ?? "unknown"}`]);
   const specs = data.specs;

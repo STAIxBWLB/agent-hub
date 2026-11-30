@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/hub/config.ts";
@@ -9,7 +9,10 @@ import { editRevisions, planConfigEdit } from "../src/hub/config-edit.ts";
 import {
   BRIDGE_PROTOCOL_RELEASES, DEFAULT_BRIDGE_WINDOW, bridgeProtocolWindow, bridgeWindowSettings, negotiateProtocol,
 } from "../src/hub/protocol-window.ts";
-import { PROTOCOL, PROTOCOL_MIN } from "../src/hub/control-client.ts";
+import { ControlClient, PROTOCOL, PROTOCOL_MIN } from "../src/hub/control-client.ts";
+import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
+import { realPath } from "../src/hub/project.ts";
+import { renderStatus, renderStatusDefault } from "../src/cli/output.ts";
 
 test("the published bridge table includes every stable protocol in the default date window", () => {
   const all = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17] as const;
@@ -18,7 +21,11 @@ test("the published bridge table includes every stable protocol in the default d
   const now = Date.parse("2026-11-30T12:00:00Z");
   const candidate = bridgeProtocolWindow(DEFAULT_BRIDGE_WINDOW, all[0]!, now);
   for (const v of all) expect(negotiateProtocol(candidate, { v, vMin: v })).toBe(v);
-  // The calculation must not be mistaken for production admission.
+  const promised = bridgeProtocolWindow(DEFAULT_BRIDGE_WINDOW, 16, now);
+  for (const v of all.filter(version => version >= promised.vMin)) {
+    expect(negotiateProtocol({ v: PROTOCOL, vMin: PROTOCOL_MIN }, { v, vMin: v })).toBe(v);
+  }
+  // The historical rows below the policy floor do not confer support.
   expect(bridgeProtocolWindow(DEFAULT_BRIDGE_WINDOW, PROTOCOL_MIN, now)).toEqual({ v: 17, vMin: 16 });
 });
 
@@ -65,3 +72,52 @@ test("bridge settings merge across layers, validate at startup and require a tie
     expect(() => loadConfig(root)).toThrow("upgrade.bridge_window_min");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+for (const scenario of [
+  { label: "default", settings: DEFAULT_BRIDGE_WINDOW, minimum: 16, limited: true },
+  { label: "narrowed", settings: { bridge_window_days: 0, bridge_window_min: 0 }, minimum: 17, limited: false },
+  { label: "widened", settings: { bridge_window_days: 365, bridge_window_min: 40 }, minimum: 16, limited: true },
+]) test(`the ${scenario.label} bridge window governs descriptor, welcome and status`, async () => {
+  const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-bridge-admission-")));
+  const stateDir = join(cwd, "state");
+  let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined, client: ControlClient | undefined;
+  try {
+    daemon = await startDaemon({ cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+      config: { ...DEFAULT_CONFIG, upgrade: scenario.settings,
+        memory: { ...DEFAULT_CONFIG.memory, enabled: false }, pi: { ...DEFAULT_CONFIG.pi, enabled: false } } });
+    const descriptor = JSON.parse(readFileSync(join(stateDir, "status.json"), "utf8"));
+    expect(descriptor).toMatchObject({
+      protocol: scenario.minimum, protocolMin: scenario.minimum, protocolMax: 17, bridgeProtocolFloorLimited: scenario.limited,
+    });
+    const token = readFileSync(join(stateDir, "control-token"), "utf8").trim();
+    const hello = (version: number) => new Promise<{ protocol?: number; protocolMin?: number; protocolMax?: number; closeCode?: number }>((resolve, reject) => {
+      const socket = new WebSocket(`ws://127.0.0.1:${daemon!.port}`);
+      const timer = setTimeout(() => { socket.close(); reject(new Error("fixture bridge hello timed out")); }, 1500);
+      const finish = (result: Parameters<typeof resolve>[0]) => {
+        clearTimeout(timer);
+        resolve(result);
+        socket.close();
+      };
+      socket.onopen = () => socket.send(JSON.stringify({ t: "hello", rid: "fixture-hello", token, role: "tools", peer: "claude", v: version }));
+      socket.onmessage = event => finish(JSON.parse(String(event.data)));
+      socket.onclose = event => finish({ closeCode: event.code });
+    });
+    expect(await hello(15)).toEqual({ closeCode: 4426 });
+    if (scenario.minimum === 16) expect(await hello(16)).toMatchObject({ protocol: 16, protocolMin: 16, protocolMax: 17 });
+    else expect(await hello(16)).toEqual({ closeCode: 4426 });
+    expect(await hello(17)).toMatchObject({ protocol: 17, protocolMin: scenario.minimum, protocolMax: 17 });
+
+    client = await ControlClient.connect(stateDir, { role: "console", projectRoot: cwd });
+    const { status } = await client.request({ t: "status" });
+    expect(status).toMatchObject({ protocolMin: scenario.minimum, protocolMax: 17, bridgeProtocolFloorLimited: scenario.limited });
+    for (const render of [renderStatusDefault, renderStatus]) {
+      const text = render(status).flat().map(span => span.text).join("");
+      expect(text).toContain(`${scenario.minimum} to 17`);
+      expect(text.includes("settings stop at the implemented floor 16")).toBe(scenario.limited);
+    }
+  } finally {
+    client?.close();
+    await daemon?.stop();
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}, 10_000);

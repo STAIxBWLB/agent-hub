@@ -4288,20 +4288,31 @@ or the plugin is older than the daemon it installed (#1179). It prints nothing w
 | 0.12.20 through 0.25.0 | 16 only | `protocol: 16` |
 | 0.26.0 through 0.47.0 | 16 through 17 | `protocol: 16`, `protocolMin: 16`, `protocolMax: 17` |
 
-New clients choose the highest common protocol. The protocol window remains 16
-through 17, so the published protocol-16 client and channel plugin remain usable; unrelated feature
-capabilities still require their own labels. A disjoint window refuses with 4426.
-The compatibility-floor `protocol` field remains readable by old clients.
+New clients choose the highest common protocol. The default window is 16
+through 17, so the published protocol-16 client and bridge remain usable.
+Unrelated feature capabilities still require their own labels. A disjoint
+window refuses with 4426. Protocol 15 or older needs a fresh session.
 
 A newly built Claude bridge keeps its MCP session on 4426. Tool calls report
-the mismatch while it waits, and the bridge rereads the project endpoint every
-five minutes until it can connect. A compatible reply lets the same session
-resume hub calls. The current daemon still uses protocols 16–17 and keeps
-the v16 scalar descriptor. The candidate `upgrade.bridge_window_days` (90)
-and `upgrade.bridge_window_min` (3 prior protocols) are validated structural
-settings with restart pending. Admission still uses its fixed range while the
-compatibility decision is pending. Protocols in the published history table are distinct from protocols
-supported by the current daemon.
+the mismatch, and the bridge rereads the project endpoint every five minutes.
+A compatible hub lets the same session resume hub calls. If the hub upgrade
+does not restore compatibility, run `ahub setup` and restart the session.
+
+Set `upgrade.bridge_window_days` (default 90) and `upgrade.bridge_window_min`
+(default three prior protocols) to change the accepted window on restart.
+The wider of the two settings applies, bounded by the implemented floor.
+`ahub status` shows the accepted range and reports when settings reach below
+that floor. The descriptor retains `protocol`, `protocolMin` and
+`protocolMax` fields. Its legacy scalar is 16 by default and follows the
+accepted minimum when the window narrows. A v0.50.0 hub's config validation
+refuses the `upgrade` key. Apply those settings after installing a hub that
+supports them.
+
+In each release PR, update the current protocol row's latest stable tag and
+planned UTC publication date in `src/hub/protocol-window.ts`. When the wire
+version changes, append its first/latest row and retain the earlier row.
+Correct the date before tagging if publication moves to another UTC day,
+then run `bun scripts/bridge-protocol-table.ts --write` in the release PR.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:BEGIN -->
 
@@ -4322,7 +4333,7 @@ supported by the current daemon.
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
 | 17 | v0.26.0 | 2026-11-01 | v0.51.0 | 2026-11-30 |
 
-Through 2026-11-30, the default history requests 4–17. The current implemented window is 16–17.
+Through 2026-11-30, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 

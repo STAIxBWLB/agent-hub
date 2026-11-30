@@ -64,7 +64,7 @@ export function bridgeWindowSettings(raw: unknown): BridgeWindowSettings {
   return settings;
 }
 
-/** Compute the eligible interval independently of the daemon's existing admission policy. */
+/** Compute the release-history interval, clamped at the supplied implementation floor. */
 export function bridgeProtocolWindow(settings: BridgeWindowSettings, implementedFloor: number, now: number): ProtocolWindow {
   const current = BRIDGE_PROTOCOL_RELEASES.at(-1)![0];
   if (!protocolWindow(current, implementedFloor) || !Number.isFinite(now)) throw new Error("invalid bridge window boundary");

@@ -876,17 +876,18 @@ An expired source lease retries a failed release checkpoint on a short timer; a 
 
 A corrupt deferred field still refuses daemon restore. Coordinator inspection catches only the typed deferred-corruption error, keeps independently verified stopped evidence, reports an unknown snapshot binding with a static blocker, and leaves person abort/stop-and-archive exits available. It never claims that the corrupt snapshot can be resumed, repairs it or exposes rejected content.
 
-
 ## Bridge mismatch retry and release history
 
 A wire mismatch (4426) leaves the bridge's MCP transport open. Tool calls
 report the mismatch, and the bridge tries the project endpoint again every
-five minutes. The other terminal-close cases keep their existing behavior.
+five minutes. If a hub upgrade does not restore compatibility, run
+`ahub setup` and restart the session. Other terminal-close cases keep
+their existing behavior.
 
-The published bridge table includes protocols 4–17. Candidate calculation
-takes the wider of the release-age window and the required preceding-protocol
-count, then clamps to the implemented floor. The staged settings validate
-nonnegative integers and are restart-required. The current daemon still
-advertises and accepts 16–17 with the legacy scalar 16. Published clients
-that require different scalar values cannot all use that same descriptor.
-AC2 remains open pending a compatible discovery and wire-admission design.
+The release age and prior-protocol count determine an accepted startup
+window. Use the wider window subject to the implemented floor of 16.
+The default is 16–17. Protocol 15 or older needs a fresh session.
+The settings accept nonnegative integers and require a restart. Status
+publishes the accepted range and reports when a requested range reaches
+below the implementation floor. Retain the scalar field at the accepted
+minimum so published clients can still read the descriptor.

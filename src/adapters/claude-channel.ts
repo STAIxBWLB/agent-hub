@@ -363,7 +363,7 @@ async function connectLoop(): Promise<void> {
       if (attempt === 0) log((e as Error).message);
     }
     if (code === WIRE_MISMATCH_CLOSE) {
-      const reason = "wire version mismatch with the running hub; this session retries every 5 minutes. Check the project hub with ahub status.";
+      const reason = "wire version mismatch with the running hub; this session retries every 5 minutes. Check the project hub with ahub status. If the hub upgrade does not restore compatibility, run ahub setup and restart this session.";
       if (detached !== reason) log(reason);
       detached = reason;
       await Bun.sleep(WIRE_MISMATCH_RETRY_MS);

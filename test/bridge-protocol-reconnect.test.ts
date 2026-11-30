@@ -88,3 +88,38 @@ for (const code of [4426, 4401, 4403, 4404, 4405, 4409, 4430]) test(code === 442
     rmSync(root, { recursive: true, force: true });
   }
 }, 10_000);
+
+test("tools call on mismatch names the setup and session restart remedy", async () => {
+  const root = realPath(mkdtempSync(join(tmpdir(), "ahub-bridge-remedy-")));
+  const client = new Client({ name: "bridge-remedy-fixture", version: "0" });
+  try {
+    writeFileSync(join(root, "status.json"), JSON.stringify({ cwd: root, controlPort: 1, protocol: 15, projectId: "fixture", instanceId: "fixture" }));
+    writeFileSync(join(root, "control-token"), "fixture-token");
+    const transport = new StdioClientTransport({
+      command: process.execPath, args: [join(import.meta.dir, "../src/adapters/claude-channel.ts")], cwd: root,
+      env: {
+        PATH: process.env.PATH ?? "", HOME: root, TMPDIR: root, AGENTHUB_HOME: root, AGENTHUB_STATE_DIR: root,
+        AGENTHUB_PROJECT_DIR: root, AGENTHUB_MODE: "tools", AGENTHUB_PEER_ID: "codex",
+      },
+      stderr: "pipe",
+    });
+    const detached = Promise.withResolvers<void>();
+    let stderr = "";
+    transport.stderr?.on("data", chunk => {
+      stderr += chunk.toString();
+      if (stderr.includes("this session retries every 5 minutes")) detached.resolve();
+    });
+    await client.connect(transport, { timeout: 2000 });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([detached.promise, new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("fixture did not reach the mismatch retry")), 2000);
+      })]);
+    } finally { clearTimeout(timer); }
+    const result = await client.callTool({ name: "hub_send", arguments: { text: "fixture" } }, undefined, { timeout: 2000 });
+    expect(result.content).toEqual([{ type: "text", text: expect.stringContaining("run ahub setup and restart this session") }]);
+  } finally {
+    await client.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 8000);
