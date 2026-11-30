@@ -102,9 +102,10 @@ if [ -n "$shard" ]; then
   # #548: a shard starts the suite cold. Several tests run the system git (PATH=/usr/bin:/bin) with a 1000 ms timeout; on a fresh hosted macOS runner the first execs of /usr/bin/git
   # (the Xcode shim, then the real binary) take over a second, and each is killed at the timeout before it can finish, so the first tests that use it fail (hosted shards 3 and 4 of PR #954:
   # 8 tests, all at the 1000 ms timeout, where the same tests take about 140 ms in an unsharded leg that has run git earlier). One unbounded exec warms it. Failure to warm is not a failure.
-  # Hosted shards also probe gh once: Pi and the local worker wait for the same auth status check.
+  # A hosted GitHub runner (GITHUB_ACTIONS=true and RUNNER_ENVIRONMENT=github-hosted) also probes gh once.
+  # Pi and the local worker wait for the same auth status check.
   # ponytail: warm only git and gh, and measure gh. If more first-use delays show up, trace the slow step before adding another warm-up.
-  if [ "${GITHUB_ACTIONS:-}" = true ]; then
+  if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
     warm_gh() (
       local executable=$1 pid watchdog result=ok
       if ! command -v "$executable" >/dev/null 2>&1; then printf 'missing\n'; return; fi

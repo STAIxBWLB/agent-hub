@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-function runWarmUp(mode: "ok" | "failed" | "missing" | "hanging", hosted = true) {
+function runWarmUp(mode: "ok" | "failed" | "missing" | "hanging", runner: "hosted" | "actions-only" | "local" = "hosted") {
   const root = mkdtempSync(join(tmpdir(), "ahub-check-warm-gh-"));
   const bin = join(root, "bin"), log = join(root, "calls"), pidFile = join(root, "gh.pid");
   try {
@@ -37,7 +37,9 @@ function runWarmUp(mode: "ok" | "failed" | "missing" | "hanging", hosted = true)
       env: {
         PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
         AHUB_CHECK_SHARD: "2/4", AHUB_CHECK_WARM_GH: join(bin, "warm-gh"), AHUB_CHECK_WARM_GIT: join(bin, "warm-git"),
-        GITHUB_ACTIONS: hosted ? "true" : "false", PROBE_LOG: log, PROBE_PID: pidFile,
+        ...(runner !== "local" ? { GITHUB_ACTIONS: "true" } : {}),
+        ...(runner === "hosted" ? { RUNNER_ENVIRONMENT: "github-hosted" } : {}),
+        PROBE_LOG: log, PROBE_PID: pidFile,
       },
       stdout: "pipe", stderr: "pipe",
     });
@@ -67,5 +69,9 @@ for (const mode of ["ok", "failed", "missing", "hanging"] as const) {
 }
 
 test("a local shard does not call gh even when an override is set", () => {
-  expect(runWarmUp("ok", false)).toEqual({ calls: ["git", "suite"], lines: [] });
+  expect(runWarmUp("ok", "local")).toEqual({ calls: ["git", "suite"], lines: [] });
+}, 8000);
+
+test("a simulated Actions shard without a hosted runner does not call gh", () => {
+  expect(runWarmUp("ok", "actions-only")).toEqual({ calls: ["git", "suite"], lines: [] });
 }, 8000);
