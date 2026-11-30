@@ -266,7 +266,7 @@ export class CiWatchers {
     const reports = this.reports(watch);
     if (snapshot.hasRuns) reports.sawRuns = true;
     if (this.expire(entry)) return;
-    if (snapshot.hasRuns === false && !reports.sawRuns && this.now() >= reports.missingRunAt) this.report(watch, "missing-run", snapshot);
+    if (snapshot.mergeable !== "CONFLICTING" && snapshot.hasRuns === false && !reports.sawRuns && this.now() >= reports.missingRunAt) this.report(watch, "missing-run", snapshot);
     entry.conflicts = snapshot.mergeable === "CONFLICTING" ? entry.conflicts + 1 : 0;
     if (entry.conflicts >= 2) this.report(watch, "conflicting", snapshot);
     if (result === "pending") {

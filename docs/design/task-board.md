@@ -494,8 +494,9 @@ reviewer and conductor. Merge readiness requires exact-head required checks
 and zero unresolved threads. Two consecutive conflicts notify the owner and conductor once per head.
 After ten minutes, a successful empty rollup tells them that no run has been
 observed if the watcher has never seen a run on that head. An unreadable
-response does not establish absence. The missing-run notice does not end the
-watch.
+response does not establish absence. Suppress the missing-run notice while the
+PR is conflicting. If the conflict clears on the same head, report a still-missing
+run after a successful read. The watcher keeps running until its phase deadline.
 Each notice carries identifiers and check names only. Merge remains a
 separate guarded action.
 

@@ -477,6 +477,22 @@ test("#1801 the missing-run bound notifies once and leaves time to see a later r
   expect(await until(() => r.watchers().size === 0)).toBe(true);
 });
 
+test("#1801 a conflict suppresses missing-run until the same head is mergeable", async () => {
+  const r = rig("advise", { deadlineMs: 600, missingRunMs: 80, pollMs: 10 }); await r.start();
+  r.state.mergeable = "CONFLICTING";
+  r.state.noChecks = true;
+  r.tasks.recordLifecycle("codex", r.task.id, { pr: 1, localHead: head });
+  expect(await until(() => r.ciNotices(r.owner).length === 1 && r.ciNotices(r.conductor).length === 1)).toBe(true);
+  expect(r.ciNotices(r.owner)[0]!.body).toContain("conflicts with main");
+  expect(r.ciNotices(r.conductor)[0]!.body).toContain("conflicts with main");
+  await sleep(120);
+  expect(r.ciNotices(r.owner)).toHaveLength(1);
+  expect(r.ciNotices(r.conductor)).toHaveLength(1);
+  r.state.mergeable = "MERGEABLE";
+  expect(await until(() => r.ciNotices(r.owner).length === 2 && r.ciNotices(r.conductor).length === 2)).toBe(true);
+  expect(r.ciNotices(r.owner)[1]!.body).toContain("has no observed CI run");
+});
+
 test("#1801 unreadable snapshots cannot establish a missing run", async () => {
   const r = rig("advise", { deadlineMs: 175, missingRunMs: 80, pollMs: 10 }); await r.start();
   r.state.noChecks = true;
