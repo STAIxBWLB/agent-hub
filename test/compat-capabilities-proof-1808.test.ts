@@ -121,6 +121,22 @@ for (const kind of kinds) {
     expect(result).toEqual({ status: "not-run", cause: "input" });
   }, 30_000);
 
+  test(`${kind}: a marker line naming another process is not proof that the candidate loaded the preload`, async () => {
+    const f = fixture(kind, "foreign-marker");
+    const inner = f.context.run;
+    f.context.run = async (argv, options) => {
+      const config = argv[argv.length - 1]!;
+      if (config.endsWith("input.json")) {
+        // Keep the network guard, drop only the marker preload, so the marker file holds just the line the candidate wrote about someone else.
+        const value = JSON.parse(readFileSync(config, "utf8"));
+        value.env.NODE_OPTIONS = value.env.NODE_OPTIONS.split(" --require ").slice(0, 1).join(" --require ");
+        rmSync(config); writeFileSync(config, JSON.stringify(value), { flag: "wx", mode: 0o600 });
+      }
+      return inner(argv, options);
+    };
+    expect((await runCapabilityProofs(f.context))["listing-shape"]).toEqual({ status: "not-run", cause: "input" });
+  }, 30_000);
+
   test(`${kind}: a cleanup the command port cannot confirm fails the leg`, async () => {
     const f = fixture(kind);
     const inner = f.context.run;

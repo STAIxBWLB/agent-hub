@@ -9,6 +9,7 @@ const fault = fixture.fault, qwen = process.argv.includes("--acp");
 const send = value => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...value }) + "\n");
 
 if (fault === "network") { try { require("node:https").get("https://receipt.invalid"); } catch { /* the preload refuses and logs it */ } }
+if (fault === "foreign-marker") fs.appendFileSync(process.env.PROBE_GUARD_MARKER, "pid=1\n");
 if (fault === "exit-early") process.exit(3);
 if (fault === "oversized") { const chunk = "x".repeat(65536) + "\n"; for (let i = 0; i < 40; i++) process.stdout.write(chunk); }
 
