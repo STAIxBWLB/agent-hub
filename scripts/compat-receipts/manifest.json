@@ -2301,6 +2301,42 @@
       ],
       "unverifiedFollowups": [],
       "observe": true
+    },
+    "claude-channel": {
+      "receipt": "docs/verification/2026-11-30-capability-listing-shape-1808.md",
+      "runnerOS": [
+        "macos"
+      ],
+      "nativePlatform": "macos-arm64",
+      "install": {
+        "method": "npm-exact",
+        "package": "@anthropic-ai/claude-code",
+        "versionPolicy": "exact requested version, never latest or a range",
+        "integrityPolicy": "verify the exact-version npm dist.integrity before use",
+        "referenceVersion": "2.1.332",
+        "metadataUrl": "https://registry.npmjs.org/@anthropic-ai/claude-code/2.1.332",
+        "observedAt": "2026-11-30"
+      },
+      "autoAdmit": false,
+      "autoAdmitReason": "The channel-flag-parse producer starts the installed claude three times under the macOS seatbelt with all network denied, no account and no prompt, with a same-process control and two control runs, and was tested only with fake executables: no real Claude was run and no real parse error is recorded, so a real candidate may always be not-run. It does not prove that a live session accepts channel messages. This entry is watched only (gate observe): a failed leg adds a contract-drift row and a pass adds a drift row, never a PR, a verified version or a line.",
+      "legs": [
+        {
+          "id": "channel-flag-parse",
+          "label": "The installed parser does not name the launcher's development-channel flag as an unknown option, with two control runs (producer tested only with fake executables, no real Claude run)",
+          "category": "macos-runner",
+          "runnerOS": [
+            "macos"
+          ],
+          "requiredForAdmission": true,
+          "evidence": {
+            "path": "docs/verification/2026-11-30-capability-listing-shape-1808.md",
+            "section": "## The claude-channel leg",
+            "quote": "It does not prove that a live session accepts channel messages."
+          }
+        }
+      ],
+      "unverifiedFollowups": [],
+      "observe": true
     }
   }
 }

@@ -27,6 +27,7 @@ export const SOURCES: Record<CompatId, WatchSource> & Record<string, WatchSource
   "codex-capabilities": { kind: "npm", pkg: "@openai/codex" },
   "codex-appserver": { kind: "npm", pkg: "@openai/codex" },
   "kimi-acp": { kind: "npm", pkg: "@moonshot-ai/kimi-code" },
+  "claude-channel": { kind: "npm", pkg: "@anthropic-ai/claude-code" },
 };
 
 const sourceLabel = (source: WatchSource): string =>

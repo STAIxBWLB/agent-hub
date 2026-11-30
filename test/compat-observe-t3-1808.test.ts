@@ -9,26 +9,26 @@ import { SOURCES } from "../scripts/agent-compat-watch.ts";
 
 // #1808 T3: the three watch-only entries. Fakes only: no real CLI is started.
 const manifest = (JSON.parse(readFileSync(join(import.meta.dir, "../scripts/compat-receipts/manifest.json"), "utf8")) as { entries: Record<string, PublishManifestEntry> }).entries;
-const WATCHED = ["codex-appserver", "kimi-acp"] as const;
+const WATCHED = ["codex-appserver", "kimi-acp", "claude-channel"] as const;
 
 test("the manifest marks exactly the observe entries of COMPAT, in both directions", () => {
   // The publisher reads the manifest from main's tree, never a candidate or an artifact, and node cannot import COMPAT there (src/adapters/compat.ts reaches node_modules TypeScript).
   // So the marker is the trusted copy of the gate, and this test is what keeps it equal to COMPAT[id].gate for every id.
   for (const id of Object.keys(COMPAT)) expect(manifest[id]?.observe === true, id).toBe(COMPAT[id as CompatId].gate === "observe");
   for (const [id, entry] of Object.entries(manifest)) if (entry.observe === true) expect(COMPAT[id as CompatId]?.gate, id).toBe("observe");
-  expect(Object.keys(manifest).filter(id => manifest[id]!.observe === true).sort()).toEqual([...WATCHED]);
+  expect(Object.keys(manifest).filter(id => manifest[id]!.observe === true).sort()).toEqual([...WATCHED].sort());
 });
 
-test("the new entries are watch-only: observe gate, never auto-admitted, one source, and the id count is 14", () => {
+test("the new entries are watch-only: observe gate, never auto-admitted, one source, and the id count is 15", () => {
   for (const id of WATCHED) {
     expect(COMPAT[id].gate).toBe("observe");
     expect(manifest[id]!.autoAdmit).toBe(false);
     expect(SOURCES[id]).toBeDefined();
     expect(assessVersion(id, "99.0.0", [])).toMatchObject({ ok: true, state: "observed" });
     expect(assessVersion(id, undefined, [])).toMatchObject({ ok: true, state: "observed", version: "unknown" });
-    expect(assessVersion(id, COMPAT[id].verified[0], [])).toMatchObject({ ok: true, state: "verified" });
+    if (COMPAT[id].verified.length) expect(assessVersion(id, COMPAT[id].verified[0], [])).toMatchObject({ ok: true, state: "verified" });
   }
-  expect(Object.keys(COMPAT)).toHaveLength(14);
+  expect(Object.keys(COMPAT)).toHaveLength(15);
 });
 
 function input(id: string, legs: { cause: string; status: string }[], extra: { ownedStopConfirmed?: boolean; installation?: string; outcome?: string } = {}): CompatPublishInput {
