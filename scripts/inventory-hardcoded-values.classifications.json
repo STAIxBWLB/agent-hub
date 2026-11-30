@@ -1127,6 +1127,8 @@
   "src/hub/budget.ts:RESET_JITTER_MS:constant:RESET_JITTER_MS=15 * 60000#0": "operational",
   "src/hub/budget.ts:checkpoint_timeout_s:inline:checkpoint_timeout_s=90#0": "operational",
   "src/hub/budget.ts:poll_min:inline:poll_min=10#0": "operational",
+  "src/hub/budget.ts:quotaFraction:inline:Math.max=0#0": "contract",
+  "src/hub/budget.ts:quotaFraction:inline:Math.min=1#0": "contract",
   "src/hub/budget.ts:reasonWindow:inline:/^(\\S+) window at /.exec(reason)?.[1] ?? unknown=1#0": "operational",
   "src/hub/budget.ts:stale_min:inline:stale_min=30#0": "operational",
   "src/hub/budget.ts:waitMin:inline:Math.max=0#0": "operational",

@@ -29,6 +29,8 @@ interface Reading extends UsageWindow {
 /** Readings are kept per window id and kind, so a person's number and the provider's for one window never overwrite each other. */
 const readingKey = (id: string, kind: WindowKind): string => `${id}|${kind}`;
 
+const quotaFraction = (used: number): number => Math.max(0, Math.min(1, used));
+
 export interface Moved {
   id: number;
   title: string;
@@ -57,7 +59,20 @@ export interface BudgetConfig {
 // wait_max_min is off here, as approvals.notify is: a project config turns it on (30 unless it says otherwise).
 export const DEFAULT_BUDGET: BudgetConfig = { gate: 0.99, stale_min: 30, poll_min: 10, checkpoint_timeout_s: 90, kimi_tokens_5h: 0, wait_max_min: 0 };
 
+type RenewalMode = "reset" | "switched";
+type DiscardedWindow = Pick<Reading, "used" | "resetsAt">;
+type Renewal = { at: number; mode: RenewalMode; discarded: Record<string, DiscardedWindow> };
+export interface QuotaOrigin {
+  processStartedAt?: number;
+  turnStartedAt?: number;
+}
+interface BudgetRenewalResult {
+  account: PeerId;
+  moved: Pick<Moved, "id" | "to" | "role">[];
+}
+
 export type BudgetLedgerEntry =
+  | { type: "budget_renew"; peer: PeerId; mode: RenewalMode; by: "person" }
   | { type: "budget_pause"; peer: PeerId; reason: string; window: string; resetsAt: number; by: "hub" | "person" }
   | { type: "budget_resume"; peer: PeerId; reason: string; window: string; resetsAt: number; by: "hub" | "person" }
   | { type: "quota_reset"; peer: PeerId; window: string; cause: "resets_at_moved" | "used_dropped"; resetsAt?: number; previousResetsAt?: number; used: number; previousUsed: number; measuredAt?: string };
@@ -69,6 +84,8 @@ export interface BudgetHooks {
   definitionOf?(peer: PeerId): AdapterDefinition | undefined;
   /** Stable/idempotent for this Budget lifetime. All lifecycle hooks receive this canonical account id. */
   account?(peer: PeerId): PeerId;
+  /** Accept switched readings only when this source is proven to use the new quota context. */
+  allowSwitchedReading?(reporter: PeerId, renewedAt: number, origin: QuotaOrigin | undefined): boolean;
   pause(peer: PeerId): void;
   /** Must leave a manual `ahub pause` in place. */
   resume(peer: PeerId): void;
@@ -119,7 +136,8 @@ export class Budget {
   private readonly pausing = new Map<PeerId, object>();
   private readonly accountUsage = new Map<PeerId, QuotaAccountUsage & { at: number }>();
   private readonly pauseObservers = new Map<PeerId, Set<() => void>>();
-  private readonly handingOff = new Set<PeerId>();
+  private readonly handingOff = new Map<PeerId, Promise<void>>();
+  private readonly renewals = new Map<PeerId, Renewal>();
   /** The last reading of each window of an account, for the derived `quota_reset` (see `deriveResets`). */
   private readonly lastSeen = new Map<PeerId, Map<string, { used: number; resetsAt?: number; at: number }>>();
   /** `peer|window|resetsAt` of every reset already written this run, so a duplicate reading adds no reset. */
@@ -142,7 +160,24 @@ export class Budget {
     this.db = openHubDatabase(dbPath, { create: true });
     this.db.run(`CREATE TABLE IF NOT EXISTS budget_pauses (peer TEXT PRIMARY KEY, since INTEGER NOT NULL, resets_at INTEGER NOT NULL,
       reason TEXT NOT NULL, summary TEXT, handed_off INTEGER NOT NULL DEFAULT 0, moved TEXT NOT NULL DEFAULT '[]')`);
-    try { this.normalizeStoredPauses(); } catch (error) { this.db.close(); throw error; }
+    try {
+      this.db.run(`CREATE TABLE IF NOT EXISTS budget_renewals (
+        peer TEXT PRIMARY KEY, at INTEGER NOT NULL, mode TEXT NOT NULL, discarded TEXT NOT NULL
+      )`);
+      this.normalizeStoredPauses();
+      for (const row of this.db.query("SELECT peer, at, mode, discarded FROM budget_renewals").all() as
+        { peer: string; at: number; mode: RenewalMode; discarded: string }[]) {
+        let discarded: unknown;
+        try { discarded = JSON.parse(row.discarded); } catch { throw new Error("invalid stored budget renewal marker"); }
+        if (!Number.isSafeInteger(row.at) || (row.mode !== "reset" && row.mode !== "switched")
+          || !discarded || typeof discarded !== "object" || Array.isArray(discarded)) throw new Error("invalid stored budget renewal marker");
+        const account = this.account(row.peer);
+        const previous = this.renewals.get(account);
+        if (!previous || previous.at <= row.at) {
+          this.renewals.set(account, { at: row.at, mode: row.mode, discarded: discarded as Renewal["discarded"] });
+        }
+      }
+    } catch (error) { this.db.close(); throw error; }
   }
 
   private account(peer: PeerId): PeerId {
@@ -256,7 +291,7 @@ export class Budget {
 
   /** `hard`: the peer cannot run another turn (its provider refused one), so there is nobody to ask for a checkpoint. */
   /** `at`: when the numbers were measured, for sources that arrive through a file (a leftover file is not a fresh reading). */
-  report(peer: PeerId, windows: UsageWindow[], hard = false, at = this.now(), accountUsage?: QuotaAccountUsage): void {
+  report(peer: PeerId, windows: UsageWindow[], hard = false, at = this.now(), accountUsage?: QuotaAccountUsage, origin?: QuotaOrigin): void {
     // Execution-budget instrumentation is independent of native quota accounting.
     // Explicit quota exemption or absent budget metadata exempts registered kinds; external ids keep accounting.
     const reporter = peer;
@@ -264,6 +299,19 @@ export class Budget {
     const resolve = this.hooks.definitionOf ?? definitionOf;
     const adapter = resolve(reporter) ?? resolve(peer);
     if (reporter === "user" || reporter === "hub" || peer === "user" || peer === "hub" || adapter && (!adapter.budget || adapter.budget.quotaExempt === true) || this.closed) return;
+    const renewal = this.renewals.get(peer);
+    if (renewal) {
+      if (!Number.isFinite(at) || at < renewal.at) return;
+      if (hard && origin?.turnStartedAt !== undefined && origin.turnStartedAt < renewal.at) return;
+      if (!hard) {
+        if (renewal.mode === "switched" && this.hooks.allowSwitchedReading?.(reporter, renewal.at, origin) !== true) return;
+        windows = windows.filter(w => {
+          const discarded = renewal.discarded[readingKey(w.id, windowKind(w))];
+          return !discarded || discarded.used !== quotaFraction(w.used) || discarded.resetsAt !== w.resetsAt;
+        });
+        if (!windows.length) return;
+      }
+    }
     if (accountUsage !== undefined && Number.isFinite(at)) {
       const prior = this.accountUsage.get(peer);
       if (!prior || at >= prior.at) this.accountUsage.set(peer, { ...quotaAccountUsage(accountUsage), at });
@@ -280,7 +328,7 @@ export class Budget {
       const kind = windowKind(w);
       // A provider that has refused another turn outranks a person's number for the same window.
       if (hard && kind !== "manual") mine.delete(readingKey(w.id, "manual"));
-      mine.set(readingKey(w.id, kind), { ...w, kind, used: Math.max(0, Math.min(1, w.used)), at });
+      mine.set(readingKey(w.id, kind), { ...w, kind, used: quotaFraction(w.used), at });
     }
     if (this.recoveryHeld) { this.deferred = true; if (hard) this.deferredHard.add(peer); return; }
     this.evaluate(peer, hard).catch((e: Error) => this.closed || this.hooks.notify(`budget: evaluating ${peer} failed: ${e.message}`));
@@ -323,7 +371,7 @@ export class Budget {
     const last = this.lastSeen.get(peer) ?? new Map<string, { used: number; resetsAt?: number; at: number }>();
     this.lastSeen.set(peer, last);
     for (const w of windows) {
-      const used = Math.max(0, Math.min(1, w.used)), slot = readingKey(w.id, windowKind(w)), before = last.get(slot);
+      const used = quotaFraction(w.used), slot = readingKey(w.id, windowKind(w)), before = last.get(slot);
       if (before && at >= before.at) {
         const moved = w.resetsAt !== undefined && before.resetsAt !== undefined && w.resetsAt - before.resetsAt > RESET_JITTER_MS;
         const sameWindow = w.resetsAt === undefined || before.resetsAt === undefined || Math.abs(w.resetsAt - before.resetsAt) <= RESET_JITTER_MS;
@@ -362,6 +410,22 @@ export class Budget {
     // A new refusal may end the override before this same window has reset.
     if (bounds) this.resetBounds.set(peer, bounds);
     return true;
+  }
+
+  /** Rebaseline an account without installing an override or taking back moved work. */
+  async renew(peer: PeerId, mode: RenewalMode): Promise<BudgetRenewalResult> {
+    peer = this.account(peer);
+    // If work was already moving, wait for the recorded moves so the existing resume notice includes them.
+    while (this.handingOff.has(peer)) {
+      try { await this.handingOff.get(peer); } catch { /* resume can still report the recorded moves */ }
+    }
+    if (this.closed || this.recoveryHeld) throw new Error("budget renewal unavailable during shutdown or recovery; retry after the hub is ready");
+    const discarded = Object.fromEntries(
+      [...(this.lastSeen.get(peer) ?? [])].filter(([, value]) => Number.isFinite(value.used)).map(([key, value]) => [key,
+        { used: value.used, ...(value.resetsAt === undefined ? {} : { resetsAt: value.resetsAt }) }]),
+    );
+    const record = this.resume(peer, "quota readings renewed by the console user", "person", { at: this.now(), mode, discarded });
+    return { account: peer, moved: (record?.moved ?? []).map(({ id, role, to }) => ({ id, role, to })) };
   }
 
   private async evaluate(peer: PeerId, hard: boolean): Promise<void> {
@@ -436,9 +500,10 @@ export class Budget {
     peer = this.account(peer);
     if (this.closed || this.recoveryHeld) { this.deferred = true; return; }
     if (this.handingOff.has(peer) || !this.hooks.canHandOff(peer)) return; // retried by the next tick
-    this.handingOff.add(peer);
+    const handoff = this.handOff(peer, summary);
+    this.handingOff.set(peer, handoff);
     try {
-      await this.handOff(peer, summary);
+      await handoff;
       if (this.recoveryHeld) { this.deferred = true; return; }
     } finally {
       this.handingOff.delete(peer);
@@ -497,11 +562,27 @@ export class Budget {
     }
   }
 
-  private resume(peer: PeerId, why: string, by: "hub" | "person" = "hub"): void {
+  private resume(peer: PeerId, why: string, by: "hub" | "person" = "hub", renewal?: Renewal): PauseRecord | undefined {
     peer = this.account(peer);
     const record = this.record(peer);
+    if (renewal) {
+      this.db.transaction(() => {
+        this.db.query("INSERT OR REPLACE INTO budget_renewals (peer, at, mode, discarded) VALUES (?, ?, ?, ?)")
+          .run(peer, renewal.at, renewal.mode, JSON.stringify(renewal.discarded));
+        if (record) this.db.query("DELETE FROM budget_pauses WHERE peer = ?").run(peer);
+      }).immediate();
+      this.renewals.set(peer, renewal);
+      this.pausing.delete(peer);
+      this.readings.delete(peer);
+      this.lastSeen.delete(peer);
+      this.ignoreUntil.delete(peer);
+      this.accountUsage.delete(peer);
+      this.resetBounds.delete(peer);
+      this.reviewerResetProof.delete(peer);
+      this.deferredHard.delete(peer);
+      this.writeLedger({ type: "budget_renew", peer, mode: renewal.mode, by: "person" });
+    } else if (record) this.db.query("DELETE FROM budget_pauses WHERE peer = ?").run(peer);
     if (!record) return;
-    this.db.query("DELETE FROM budget_pauses WHERE peer = ?").run(peer);
     this.writeLedger({ type: "budget_resume", peer, reason: why, window: reasonWindow(record.reason), resetsAt: record.resetsAt, by });
     this.readings.get(peer)?.clear(); // the old numbers describe the window that just ended
     this.resetBounds.delete(peer);
@@ -511,6 +592,7 @@ export class Budget {
     this.hooks.resume(peer);
     this.pauseChanged(peer);
     this.hooks.notify(`budget: ${peer} resumed (${why})`);
+    return record;
   }
 
   /**

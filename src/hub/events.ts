@@ -128,6 +128,7 @@ export type HubEvent =
    * `by` is who ended or began the pause: the coordinator (`hub`) or the console user (`person`, an override).
    */
   | { type: "budget_pause"; peer: string; reason: string; window: string; resetsAt: number; by: "hub" | "person" }
+  | { type: "budget_renew"; peer: string; mode: "reset" | "switched"; by: "person" }
   | { type: "budget_resume"; peer: string; reason: string; window: string; resetsAt: number; by: "hub" | "person" }
   /** A window's reset, derived from two readings of one window id: `resetsAt` moved forward, or `used` fell by 0.5 or more. */
   | { type: "quota_reset"; peer: string; window: string; cause: "resets_at_moved" | "used_dropped"; resetsAt?: number; previousResetsAt?: number; used: number; previousUsed: number; measuredAt?: string };
