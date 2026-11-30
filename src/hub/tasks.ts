@@ -10810,9 +10810,10 @@ export class Tasks {
     if (retry.startedAt === undefined) return "ineligible";
     if (!completed) return "waiting";
     const number = attempts.length + 1;
-    const evidence = `startedAt ${retry.startedAt}; aggregate ${retry.aggregate}; aggregateStartedAt ${retry.aggregateStartedAt ?? retry.startedAt}`;
+    const aggregateEvidence = retry.aggregateStartedAt === undefined ? "" : ` aggregateStartedAt ${retry.aggregateStartedAt};`;
+    const evidence = `startedAt ${retry.startedAt}; aggregate ${retry.aggregate};${aggregateEvidence}`;
     // Save the check's own start before dispatch. GitHub stamps copied check rows with the current run attempt.
-    this.d.board.update(task.id, HUB, "ci shard rerun", {}, `${attemptKey}; ${evidence}; retry ${number} of ${limit}`, undefined, task.history.length);
+    this.d.board.update(task.id, HUB, "ci shard rerun", {}, `${attemptKey}; ${evidence} retry ${number} of ${limit}`, undefined, task.history.length);
     if (!this.ciWatchCurrent(watch)) return "reserved";
     let confirmed = false;
     try {

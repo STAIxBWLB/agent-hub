@@ -596,7 +596,7 @@ async function retryRig(limit: number, deadlineMs = 5000) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-ci-retry-")), file = join(cwd, "hub.db"), bus = new Bus({ batchMs: 0 });
   let board = new Board(file);
   const calls: string[][] = [], notices: string[] = [];
-  const state = { head, attempt: 1, polls: 0, draft: false, failures: [UBUNTU_SHARD], matchedPr: 1, event: "pull_request", readyAt: undefined as string | undefined, refuse: false, suiteStatus: "COMPLETED", macRunning: false, mergeable: "MERGEABLE", keepOldTime: false, timeOverride: undefined as "missing" | "invalid" | undefined, unconfirmedStarted: false };
+  const state = { head, attempt: 1, polls: 0, draft: false, failures: [UBUNTU_SHARD], matchedPr: 1, event: "pull_request", readyAt: undefined as string | undefined, refuse: false, suiteStatus: "COMPLETED", macRunning: false, mergeable: "MERGEABLE", keepOldTime: false, timeOverride: undefined as "missing" | "invalid" | undefined, unconfirmedStarted: false, missingAggregateStart: false };
   const firstStart = Date.parse("2026-11-30T00:01:01Z");
   const times = new Map<string, number>();
   let timeHead = head, rerunning: { attempt: number; names: Set<string> } | undefined;
@@ -628,7 +628,8 @@ async function retryRig(limit: number, deadlineMs = 5000) {
     const failed = failedNames();
     const nodes = [...new Set([...NAMES, ...state.failures])].map(name => ({
       name, status: state.macRunning && name === MAC_AGGREGATE ? "IN_PROGRESS" : "COMPLETED", conclusion: failed.has(name) ? "FAILURE" : failed.has("decision") ? "SKIPPED" : "SUCCESS",
-      startedAt: failed.has(name) && state.timeOverride ? (state.timeOverride === "invalid" ? "invalid" : undefined)
+      startedAt: state.missingAggregateStart && name === "check (ubuntu-latest)" ? undefined
+        : failed.has(name) && state.timeOverride ? (state.timeOverride === "invalid" ? "invalid" : undefined)
         : new Date(times.get(name) ?? firstStart).toISOString(), checkSuite: suite(),
     }));
     return { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: {
@@ -977,5 +978,18 @@ test("#1801 another required check failure is reported during a copied shard fai
   expect(await until(() => failedNotices(r.owner).length === 1 && failedNotices(r.conductor).length === 1)).toBe(true);
   expect(failedNotices(r.owner)[0]!.body).toContain("seeded guards (1/4)");
   expect(failedNotices(r.owner)[0]!.body).not.toContain(UBUNTU_SHARD);
+  expect(r.calls).toHaveLength(1);
+});
+
+test("#1801 an aggregate with no saved start time cannot establish a fresh failure", async () => {
+  const r = await retryRig(1, 400);
+  r.state.missingAggregateStart = true;
+  r.start();
+  expect(await until(() => retryNotices(r.owner).length === 1)).toBe(true);
+  Object.assign(r.state, { missingAggregateStart: false, failures: ["check (ubuntu-latest)"] });
+  await observeCopiedFailure(r, "COMPLETED");
+  r.state.keepOldTime = false;
+  expect(await until(() => r.notices.some(line => line.includes("CI did not finish within the watch deadline")))).toBe(true);
+  expect(failedNotices(r.owner)).toHaveLength(0);
   expect(r.calls).toHaveLength(1);
 });
