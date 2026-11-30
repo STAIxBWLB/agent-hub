@@ -161,6 +161,7 @@
   "src/cli/console.ts#RESTORE_CONSOLE",
   "src/cli/console.ts#eventTone",
   "src/cli/console.ts#navigationPresses",
+  "src/cli/facts-hook.ts#nativeHookIdentity",
   "src/cli/handoff-args.ts#HANDOFF_USAGE",
   "src/cli/handoff-args.ts#HandoffCliRequest",
   "src/cli/handoff-args.ts#HandoffCliView",
