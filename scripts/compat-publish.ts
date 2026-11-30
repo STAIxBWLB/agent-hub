@@ -1,5 +1,5 @@
 /** Publisher policy only: no I/O, clock, environment, package loading or artifact Markdown. */
-/** #1808: the one limit on ids per watch, preparation and publish run (was eight in five scripts). Every check of it reads this constant. */
+/** #1808: the one limit on ids per watch, preparation and publish run (was eight, in four scripts). Every check of it reads this constant. */
 export const MAX_COMPAT_IDS = 16;
 export type PublishStatus = "pass" | "fail" | "not-run";
 export type PublishCause = "ok" | "proof-failed" | "timeout" | "cancelled" | "platform" | "model-required" | "tui-required"
