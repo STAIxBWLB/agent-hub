@@ -59,7 +59,8 @@ export async function runCodexCapabilityProofs(context: ProofContext, sandboxExe
     const launcher = join(launcherDir, "codex-sandbox-launcher.py");
     copyFileSync(here("codex-sandbox-launcher.py"), launcher);
     const nodePath = Bun.which("node", { PATH: context.env.PATH ?? "" });
-    // Only what the candidate and the launcher need to run. The profile still denies the credential folders under the real home and everything under `work`'s hub-owned names.
+    // Only what the candidate and the launcher need to run. profile() reads homedir(), which in the proof worker is the PRIVATE home (the worker's HOME, checked above), so its credential denies name
+    // folders under that private home, not the person's real one. The real home stays unreadable because the profile starts from `(deny default)` and `readAllow` names none of it.
     const readAllow = [context.prefix, launcherDir, dirname(realPath(python)), ...(nodePath ? [dirname(realPath(nodePath))] : [])];
     const sandboxProfile = `${profile(work, false, readAllow)}\n(deny network*)`;
     const output = join(directory, "result.json"), config = join(directory, "input.json");

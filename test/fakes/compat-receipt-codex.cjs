@@ -7,12 +7,24 @@ const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, "fixture.json"),
 const fault = fixture.fault;
 const send = value => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...value }) + "\n");
 if (fault === "exit-early") process.exit(3);
-if (fault === "network") { try { require("node:net").connect(Number(process.env.FAKE_PORT || 9), "127.0.0.1").on("error", () => {}); } catch { /* denied */ } }
-if (fault === "survivor") {
-  const helper = require("node:child_process").spawn(process.execPath, ["-e", "process.on('SIGTERM',()=>{});setTimeout(()=>process.exit(0),8000)", path.join(__dirname, "helper-ready")], { stdio: "ignore" });
-  helper.unref();
-}
 const codexHome = process.env.CODEX_HOME;
+if (fault === "network") {
+  // Try the listener the TEST holds (its port is in fixture.json, the environment is scrubbed) and record what happened under CODEX_HOME, which the sandbox lets this process write.
+  const socket = require("node:net").connect(fixture.port, "127.0.0.1");
+  const note = value => { try { fs.writeFileSync(path.join(codexHome, "net-result.json"), JSON.stringify(value)); } catch { /* nothing to record */ } };
+  socket.on("connect", () => { note({ code: "connected" }); socket.destroy(); });
+  socket.on("error", error => note({ code: error.code }));
+}
+if (fault === "survivor") {
+  // A helper that ignores SIGTERM and ends by itself. It writes a ready file under CODEX_HOME (writable in the sandbox) once its handler is installed, and this fake answers nothing
+  // until that file exists, so a fast exchange cannot stop the group before the helper ignores the signal. If the file never appears the fixture itself fails.
+  const ready = path.join(codexHome, "helper-ready");
+  const helper = require("node:child_process").spawn(process.execPath, ["-e", "process.on('SIGTERM',()=>{});require('node:fs').writeFileSync(process.argv[1],'1');setTimeout(()=>process.exit(0),8000)", ready], { stdio: "ignore" });
+  helper.unref();
+  const gate = new Int32Array(new SharedArrayBuffer(4));
+  for (let i = 0; i < 100 && !fs.existsSync(ready); i++) Atomics.wait(gate, 0, 0, 50);
+  if (!fs.existsSync(ready)) process.exit(5);
+}
 const skill = (name, scope, extra = {}) => ({ name, description: "d", path: scope === "user" ? path.join(codexHome, "skills", name, "SKILL.md") : `/system/${name}`, scope, enabled: true, ...extra });
 function listing() {
   const skills = [skill("probe-fixture", "user"), skill("imagegen", "system"), skill("skill-creator", "system")];
@@ -23,7 +35,10 @@ function listing() {
   if (fault === "enabled-string") skills[0].enabled = "yes";
   if (fault === "duplicate") skills.push(skill("imagegen", "system"));
   if (fault === "fixture-elsewhere") skills[0].path = "/elsewhere/SKILL.md";
-  const entry = { cwd: process.cwd(), errors: fault === "entry-error" ? ["x"] : [], skills };
+  if (fault === "fixture-dotdot") skills[0].path = path.join(codexHome, "..", "..", "elsewhere", "SKILL.md");
+  if (fault === "fixture-other") skills[0].path = path.join(codexHome, "other", "place.md");
+  if (fault === "fixture-via-link") { const link = path.join(codexHome, "..", "link-home"); fs.symlinkSync(codexHome, link); skills[0].path = path.join(link, "skills", "probe-fixture", "SKILL.md"); }
+  const entry = { cwd: fault === "wrong-cwd" ? "/anything/else" : process.cwd(), errors: fault === "entry-error" ? ["x"] : [], skills };
   if (fault === "two-entries") return { data: [entry, entry] };
   if (fault === "extra-result-key") return { data: [entry], more: 1 };
   return { data: [entry] };
@@ -34,11 +49,13 @@ rl.on("line", line => {
   if (request.method === "initialize") {
     if (fault === "malformed") { process.stdout.write("not json\n"); return; }
     if (fault === "oversized") { const chunk = "x".repeat(65536) + "\n"; for (let i = 0; i < 40; i++) process.stdout.write(chunk); return; }
+    if (fault === "exit-after-init") { process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { userAgent: `ahub-compat-receipt/${fixture.version} (Mac OS; arm64)` } }) + "\n", () => process.exit(0)); return; }
     const version = fault === "wrong-version" ? "0.0.1" : fixture.version;
     send({ method: "remoteControl/status/changed", params: { status: "disabled" } });
     send({ id: request.id, result: { userAgent: fault === "wrong-identity" ? "nonsense" : `ahub-compat-receipt/${version} (Mac OS; arm64)` } });
   } else if (request.method === "skills/list") {
     if (fault === "late") return;
+    if (fault === "exit-before-listing") process.exit(0);
     send({ id: request.id, result: listing() });
   } else if (request.method === "thread/start" || request.method === "turn/start") {
     fs.appendFileSync(path.join(__dirname, "prompt-seen.log"), "turn\n");

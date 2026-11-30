@@ -48,12 +48,13 @@ def text(value):
     return isinstance(value, str) and len(value) <= MAX_TEXT
 
 
-def compare_skills(result, codex_home):
+def compare_skills(result, codex_home, cwd):
     check(isinstance(result, dict) and set(result) == {'data'} and isinstance(result['data'], list), 'result-keys')
     check(len(result['data']) == 1, 'entries')
     entry = result['data'][0]
     check(isinstance(entry, dict) and set(entry) == ENTRY_KEYS, 'entry-keys')
     check(text(entry['cwd']) and entry['errors'] == [], 'entry-errors')
+    check(os.path.realpath(entry['cwd']) == os.path.realpath(cwd), 'entry-cwd')
     skills = entry['skills']
     check(isinstance(skills, list) and 0 < len(skills) <= MAX_SKILLS, 'count')
     users, names = [], set()
@@ -66,7 +67,7 @@ def compare_skills(result, codex_home):
         if skill['scope'] == 'user':
             users.append(skill)
     check(len(users) == 1 and users[0]['name'] == FIXTURE, 'fixture-skill')
-    check(users[0]['path'].startswith(codex_home + os.sep), 'fixture-path')
+    check(os.path.realpath(users[0]['path']) == os.path.realpath(os.path.join(codex_home, 'skills', FIXTURE, 'SKILL.md')), 'fixture-path')
     return {'skills': len(skills), 'user': 1, 'system': sum(1 for s in skills if s['scope'] == 'system')}
 
 
@@ -80,6 +81,7 @@ def run_listing(config):
     buffer, total = b'', 0
     interrupted = False
     report_read = report_write = None
+    state = {'answered': False, 'controlled': False}
 
     def interrupt(_number, _frame):
         nonlocal interrupted
@@ -118,6 +120,11 @@ def run_listing(config):
                 if key.data == 'out':
                     buffer += data
             if p.poll() is not None and not sel.get_map():
+                if b'\n' in buffer:
+                    continue  # complete lines that arrived before the exit are parsed first
+                # Only an exit before the first answer proves nothing; after a valid answer it is a failure of the candidate.
+                if state['answered']:
+                    raise Mismatch('exited')
                 raise NotRun('exited')
 
     try:
@@ -129,7 +136,7 @@ def run_listing(config):
         listener.bind(('127.0.0.1', 0))
         listener.listen(8)
         listener.setblocking(False)
-        port = config.get('portOverride') or listener.getsockname()[1]
+        port = listener.getsockname()[1]
         # Control, outside the sandbox: this very listener must accept a connection, or a refusal later would prove nothing.
         outside = socket.create_connection(('127.0.0.1', listener.getsockname()[1]), timeout=2)
         sel_l = selectors.DefaultSelector()
@@ -152,7 +159,7 @@ def run_listing(config):
         limit = time.monotonic() + config['rpcSeconds']
         # The report arrives once the launcher has tried and closed its end; EOF with no line means it never ran.
         raw = b''
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + min(8, config['rpcSeconds'])
         rsel = selectors.DefaultSelector()
         rsel.register(report_read, selectors.EVENT_READ)
         while time.monotonic() < deadline and b'\n' not in raw:
@@ -182,6 +189,7 @@ def run_listing(config):
             result['control']['pid'] = report.get('pid') == p.pid
         if not (result['control']['outside'] and result['control']['launcher'] == 'EPERM' and inbound == 0 and result['control']['pid']):
             raise NotRun('control')
+        state['controlled'] = True
 
         def send(identifier, method, params=None, notification=False):
             body = {'jsonrpc': '2.0', 'method': method}
@@ -193,6 +201,8 @@ def run_listing(config):
                 p.stdin.write((json.dumps(body) + '\n').encode())
                 p.stdin.flush()
             except OSError:
+                if state['answered']:
+                    raise Mismatch('exited')
                 raise NotRun('exited')  # the candidate left before its first answer: nothing was learned about it
 
         send(1, 'initialize', {'clientInfo': {'name': 'ahub-compat-receipt', 'title': None, 'version': '0'}})
@@ -200,6 +210,7 @@ def run_listing(config):
         for message in messages(limit):
             if 'id' not in message:
                 continue  # an unsolicited notification (the recorded run saw remoteControl/status/changed)
+            state['answered'] = True
             if message.get('id') == 1 and stage == 'initialize':
                 check('error' not in message and isinstance(message.get('result'), dict), 'initialize')
                 agent = message['result'].get('userAgent')
@@ -212,20 +223,27 @@ def run_listing(config):
                 check('error' not in message, 'listing-error')
                 listing = message.get('result')
                 break
-        result['counts'] = compare_skills(listing, config['codexHome'])
+        result['counts'] = compare_skills(listing, config['codexHome'], config['cwd'])
         result['status'], result['cause'], result['shape'] = 'pass', 'ok', 'match'
     except NotRun:
         if result['cause'] != 'platform':
             result['cause'] = 'input'
         result['status'] = 'not-run'
     except TimeoutError:
-        result['status'], result['cause'], result['shape'] = 'fail', 'timeout', 'late-or-missing'
+        if state['controlled']:
+            result['status'], result['cause'], result['shape'] = 'fail', 'timeout', 'late-or-missing'
+        else:
+            result['status'], result['cause'] = 'not-run', 'input'  # a timeout before the control is proved says nothing about the candidate
     except Mismatch as error:
         result['status'], result['cause'], result['shape'] = 'fail', 'proof-failed', str(error)
     except InterruptedError:
         result['status'], result['cause'], result['shape'] = 'fail', 'cancelled', 'interrupted'
     except Exception:
-        result['status'], result['cause'], result['shape'] = 'fail', 'proof-failed', 'protocol'
+        if state['controlled']:
+            result['status'], result['cause'], result['shape'] = 'fail', 'proof-failed', 'protocol'
+        else:
+            # Any error before the control is proved (bind, connect, accept, pipe, start, report) says nothing about the candidate.
+            result['status'], result['cause'] = 'not-run', 'input'
     finally:
         for number in previous:
             signal.signal(number, signal.SIG_IGN)
@@ -275,7 +293,7 @@ def run_listing(config):
                         result['groupGone'] = True
                         break
                     except PermissionError:
-                        break
+                        pass  # not shown gone yet: keep probing to the bound, never signal
                     time.sleep(.1)
                 if not result['groupGone']:
                     result['survivor'] = True

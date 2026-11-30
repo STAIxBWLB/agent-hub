@@ -277,7 +277,7 @@ def run_listing(config):
                         result['groupGone'] = True
                         break
                     except PermissionError:
-                        break
+                        pass  # not shown gone yet: keep probing to the bound, never signal
                     time.sleep(.1)
                 if not result['groupGone']:
                     result['survivor'] = True  # a member outlived its leader: reported, never signalled

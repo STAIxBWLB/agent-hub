@@ -18,14 +18,14 @@ const VERSION = "9.8.7";
 const REAL = "/usr/bin/sandbox-exec";
 const mac = sandboxAvailable();
 
-function fixture(fault?: string, options: { version?: string } = {}) {
+function fixture(fault?: string, options: { version?: string; port?: number; packageVersion?: string; packageName?: string } = {}) {
   const root = mkdtempSync(join(tmpdir(), "ahub-codex-receipt-")); roots.push(root);
   const home = join(root, "home"), prefix = join(root, "prefix"), cwd = join(root, "project");
   for (const folder of [home, cwd]) mkdirSync(folder, { recursive: true, mode: 0o700 });
   const packageRoot = join(prefix, "node_modules/@openai/codex");
   mkdirSync(packageRoot, { recursive: true, mode: 0o700 });
-  writeFileSync(join(packageRoot, "fixture.json"), JSON.stringify({ version: options.version ?? VERSION, fault }));
-  writeFileSync(join(packageRoot, "package.json"), JSON.stringify({ name: "@openai/codex", version: VERSION }));
+  writeFileSync(join(packageRoot, "fixture.json"), JSON.stringify({ version: options.version ?? VERSION, fault, port: options.port }));
+  writeFileSync(join(packageRoot, "package.json"), JSON.stringify({ name: options.packageName ?? "@openai/codex", version: options.packageVersion ?? VERSION }));
   copyFileSync(FAKE, join(packageRoot, "agent.cjs"));
   const command = join(packageRoot, "codex");
   writeFileSync(command, `#!/bin/sh\nexec ${JSON.stringify(Bun.which("node")!)} "$(dirname "$0")/agent.cjs" "$@"\n`, { mode: 0o755 });
@@ -59,9 +59,17 @@ real("a fake that matches the recorded shape passes under the real sandbox, with
   expect(JSON.stringify(output)).not.toContain(f.root);
 }, 20_000);
 
-real("a network attempt of the candidate under the sandbox is not a pass and leaves nothing", async () => {
-  const f = fixture("network");
-  expect((await runCodexCapabilityProofs(f.context, REAL))["skills-list-shape"]).toEqual(PASS);
+real("a network attempt of the sandboxed candidate is blocked with a permission refusal and reaches no listener; the leg can still pass because blocked attempts are not logged", async () => {
+  let connections = 0;
+  const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { open() { connections++; }, data() {}, close() {} } });
+  try {
+    const f = fixture("network", { port: listener.port });
+    expect((await runCodexCapabilityProofs(f.context, REAL))["skills-list-shape"]).toEqual(PASS);
+    const note = JSON.parse(readFileSync(join(f.root, "capabilities-codex", "work", "codex-home", "net-result.json"), "utf8"));
+    expect(note.code).toBe("EPERM");
+    await Bun.sleep(200);
+    expect(connections).toBe(0);
+  } finally { listener.stop(true); }
 }, 20_000);
 
 test("no sandbox at the given path is not-run with cause platform, never a pass", async () => {
@@ -96,7 +104,7 @@ real("a launcher whose pid is not the candidate's own process is not-run, never 
 
 const EXPECTED: Record<string, string> = {
   "no-fixture": "fixture-skill", "second-user": "fixture-skill", "extra-key": "skill-keys", "bad-scope": "skill-fields", "enabled-string": "skill-fields", duplicate: "duplicate",
-  "fixture-elsewhere": "fixture-path", "entry-error": "entry-errors", "two-entries": "entries", "extra-result-key": "result-keys", "wrong-identity": "identity", "wrong-version": "identity", malformed: "malformed",
+  "fixture-elsewhere": "fixture-path", "fixture-dotdot": "fixture-path", "fixture-other": "fixture-path", "wrong-cwd": "entry-cwd", "entry-error": "entry-errors", "two-entries": "entries", "extra-result-key": "result-keys", "wrong-identity": "identity", "wrong-version": "identity", malformed: "malformed",
 };
 for (const [fault, shape] of Object.entries(EXPECTED)) {
   real(`${fault} is a failure named ${shape}, never a pass`, async () => {
@@ -106,22 +114,74 @@ for (const [fault, shape] of Object.entries(EXPECTED)) {
   }, 20_000);
 }
 
-real("an answer that never arrives is a timeout failure, an early exit is not-run and an oversized one a failure", async () => {
+real("an answer that never arrives is a timeout failure", async () => {
   const late = fixture("late"); late.context.limits.legMs = 18_000;
-  const slow = (await runCodexCapabilityProofs(late.context, REAL))["skills-list-shape"];
-  expect(slow?.status).toBe("fail");
+  expect((await runCodexCapabilityProofs(late.context, REAL))["skills-list-shape"]).toEqual({ status: "fail", cause: "timeout" });
+}, 20_000);
+
+real("an exit before any answer is not-run, an exit after a valid answer is a failure, and oversized output is a failure", async () => {
   expect((await runCodexCapabilityProofs(fixture("exit-early").context, REAL))["skills-list-shape"]).toEqual({ status: "not-run", cause: "input" });
+  expect((await runCodexCapabilityProofs(fixture("exit-after-init").context, REAL))["skills-list-shape"]).toEqual({ status: "fail", cause: "proof-failed" });
+  expect((await runCodexCapabilityProofs(fixture("exit-before-listing").context, REAL))["skills-list-shape"]).toEqual({ status: "fail", cause: "proof-failed" });
   expect((await runCodexCapabilityProofs(fixture("oversized").context, REAL))["skills-list-shape"]).toEqual({ status: "fail", cause: "proof-failed" });
 }, 20_000);
 
+real("a symlinked temp root that still names the fixture file is accepted", async () => {
+  const f = fixture("fixture-via-link");
+  expect((await runCodexCapabilityProofs(f.context, REAL))["skills-list-shape"]).toEqual(PASS);
+}, 20_000);
+
+const helperMark = (root: string) => `${root.split("/").pop()}/capabilities-codex/work/codex-home/helper-ready`;
+const helperStatus = (root: string): "alive" | "gone" => {
+  const run = Bun.spawnSync(["pgrep", "-f", helperMark(root)]);
+  if (run.exitCode === 0) return "alive";
+  if (run.exitCode === 1) return "gone";
+  throw new Error(`pgrep failed with status ${run.exitCode}`);
+};
 real("a helper of the candidate that outlives its stop is a cleanup failure, never a pass", async () => {
   const f = fixture("survivor");
   expect((await runCodexCapabilityProofs(f.context, REAL))["skills-list-shape"]).toEqual({ status: "fail", cause: "cleanup" });
-  for (let i = 0; i < 120; i++) { if (Bun.spawnSync(["pgrep", "-f", join(f.dir, "helper-ready")]).exitCode === 1) return; await Bun.sleep(100); }
+  expect(helperStatus(f.root)).toBe("alive");
+  for (let i = 0; i < 120; i++) { if (helperStatus(f.root) === "gone") return; await Bun.sleep(100); }
   throw new Error("a fake helper is still running");
 }, 20_000);
 
-test("a wrong package, an artifact changed during the run and another id are refused", async () => {
-  expect((await runCodexCapabilityProofs(fixture(undefined, { version: "1.2.3" }).context, WRAPPER))["skills-list-shape"]).toBeDefined();
+const faulted = (fault: string) => (f: ReturnType<typeof fixture>) => {
+  const inner = f.context.run;
+  f.context.run = async (argv, options) => inner([argv[0]!, join(import.meta.dir, "fakes/compat-driver-fault.py"), argv[argv.length - 2]!, argv[argv.length - 1]!, fault], options);
+  return f;
+};
+real("a refused outside connection and a sandbox tool that cannot start are not-run, never a failure of the candidate", async () => {
+  for (const fault of ["refuse-outside", "popen-fails"]) {
+    const f = faulted(fault)(fixture());
+    expect((await runCodexCapabilityProofs(f.context, REAL))["skills-list-shape"], fault).toEqual({ status: "not-run", cause: "input" });
+  }
+}, 20_000);
+
+real("after the reap a PermissionError is not shown gone yet: it keeps probing, only a lookup failure is gone, and PermissionError throughout is a cleanup failure", async () => {
+  expect((await runCodexCapabilityProofs(faulted("perm-then-gone")(fixture()).context, REAL))["skills-list-shape"]).toEqual(PASS);
+  expect((await runCodexCapabilityProofs(faulted("perm-always")(fixture()).context, REAL))["skills-list-shape"]).toEqual({ status: "fail", cause: "cleanup" });
+}, 20_000);
+
+test("a package of another name is refused before anything starts", async () => {
+  const f = fixture(undefined, { packageName: "@other/codex" });
+  expect((await runCodexCapabilityProofs(f.context, WRAPPER))["skills-list-shape"]).toEqual({ status: "fail", cause: "integrity" });
+  expect(existsSync(join(f.root, "capabilities-codex"))).toBe(false);
+}, 20_000);
+
+test("a package.json with another version is refused before anything starts", async () => {
+  const f = fixture(undefined, { packageVersion: "1.2.3" });
+  expect((await runCodexCapabilityProofs(f.context, WRAPPER))["skills-list-shape"]).toEqual({ status: "fail", cause: "integrity" });
+  expect(existsSync(join(f.root, "capabilities-codex"))).toBe(false);
+}, 20_000);
+
+real("an artifact changed during the run is an integrity failure", async () => {
+  const f = fixture();
+  const inner = f.context.run, target = join(f.dir, "package.json");
+  f.context.run = async (argv, options) => { const out = await inner(argv, options); writeFileSync(target, readFileSync(target, "utf8") + " "); return out; };
+  expect((await runCodexCapabilityProofs(f.context, REAL))["skills-list-shape"]).toEqual({ status: "fail", cause: "integrity" });
+}, 20_000);
+
+test("another id has no producer here", async () => {
   expect(await runCodexCapabilityProofs({ ...fixture().context, id: "kimi-capabilities" })).toEqual({});
 }, 20_000);

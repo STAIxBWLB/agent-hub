@@ -207,6 +207,17 @@ for (const kind of kinds) {
     await helpersGone(f.dir);
   }, 20_000);
 
+  test(`${kind}: after the reap a PermissionError is not shown gone yet, only a lookup failure is, and PermissionError throughout is a cleanup failure`, async () => {
+    const faulted = (mode: string) => {
+      const f = fixture(kind);
+      const inner = f.context.run;
+      f.context.run = async (argv, options) => inner([argv[0]!, join(import.meta.dir, "fakes/compat-driver-fault.py"), argv[argv.length - 2]!, argv[argv.length - 1]!, mode], options);
+      return f.context;
+    };
+    expect((await runCapabilityProofs(faulted("perm-then-gone")))["listing-shape"]).toEqual(PASS);
+    expect((await runCapabilityProofs(faulted("perm-always")))["listing-shape"]).toEqual({ status: "fail", cause: "cleanup" });
+  }, 20_000);
+
   test(`${kind}: a candidate that needs about 300 ms to exit after SIGTERM still passes`, async () => {
     expect((await leg(kind, "term-slow")).result).toEqual(PASS);
   }, 20_000);
