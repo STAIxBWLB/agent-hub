@@ -212,6 +212,35 @@ test("a refused hello while the owned launch is live names the process and leave
   expect((await console_.request({ t: "status" })).status.peers["jcode-local"].refusedHello).toBeUndefined();
 });
 
+/** #1798 (merge review of #1795): the refused-hello line is true only while the owned launch is live and attached. */
+test("a refused hello is shown only while the owned launch is live: after peer_stop another stray hello shows detached alone (#1798)", async () => {
+  const { console_, stateDir } = await hub();
+  expect((await console_.request({ t: "start", peer: "jcode-local", args: { mode: "headless" } })).ok).toBe(true);
+  await expect(ControlClient.connect(stateDir, { role: "tools", peer: "jcode-local", launchId: "stray-child", clientPid: process.pid })).rejects.toThrow(/not an owned launch/);
+  const row = async () => (await console_.request({ t: "status" })).status.peers["jcode-local"];
+  expect((await row()).refusedHello).toBeDefined();
+  expect((await console_.request({ t: "peer_stop", peer: "jcode-local" })).ok).toBe(true);
+  expect((await row()).refusedHello).toBeUndefined();
+  await expect(ControlClient.connect(stateDir, { role: "tools", peer: "jcode-local", launchId: "stray-again", clientPid: process.pid })).rejects.toThrow(/not an owned launch/);
+  const after = await row();
+  expect(after.refusedHello).toBeUndefined();
+  expect(after.detached).toMatchObject({ command: "ahub jcode --as jcode-local" });
+});
+
+/** #1798: an extra instance's next step is its own launch command, and a detached peer is a degraded link in the one hub check. */
+test("hubCheck names an extra instance's own launch command and counts a detached instance as degraded (#1798)", async () => {
+  const { console_, stateDir } = await hub();
+  await expect(ControlClient.connect(stateDir, { role: "tools", peer: "jcode-local", launchId: "forged" })).rejects.toThrow(/not an owned launch/);
+  const check = (await console_.request({ t: "status" })).status.hubCheck;
+  const row = check.peers.find((peer: { id: string }) => peer.id === "jcode-local");
+  expect(row).toMatchObject({ observed: "detached", ok: false, nextStep: "ahub jcode --as jcode-local" });
+  expect(check.degraded).toContain("jcode-local");
+  // A peer with an intact link carries no next step; the second instance gets its own command once it is detached too.
+  expect(check.peers.find((peer: { id: string }) => peer.id === "jcode-claude").nextStep).toBeUndefined();
+  await expect(ControlClient.connect(stateDir, { role: "tools", peer: "jcode-claude", launchId: "forged" })).rejects.toThrow(/not an owned launch/);
+  expect((await console_.request({ t: "status" })).status.hubCheck.peers.find((peer: { id: string }) => peer.id === "jcode-claude").nextStep).toBe("ahub jcode --as jcode-claude");
+});
+
 test("the shared MCP server run with no AGENTHUB_PEER_ID refuses every hub tool and never connects as jcode, and a forged id has no owned launch (#368)", async () => {
   const { dir, stateDir, console_, record } = await hub();
   expect((await console_.request({ t: "start", peer: "jcode-local", args: { mode: "headless" } })).ok).toBe(true);
