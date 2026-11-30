@@ -21,7 +21,7 @@ Overview width: 79 cells. Dispatch entries: 91. Help command words: 93.
 | bench | commands/bench.ts | 80 | History and reports / run a benchmark suite against attached peers (44) | Yes | --arm --repeat --tasks --addon --memory --json --suite --mixed --format | Repeated forms |
 | board | commands/board.ts | 80 | Tasks and review / show the task board, import open issues (39) | Yes | --label --milestone --repo --ready --columns --release --release-id --handoffs --json --full --color | Repeated forms |
 | broker | commands/broker.ts | 80 | Tasks and review / run the ciphertext relay for rooms (34) | Yes | --hostname --port --public-url --owner --state-dir --yes | Repeated forms |
-| budget | commands/budget.ts | 80 | Budget / quota windows per peer and why one is paused (44) | Yes | --json --full --color --resets-in --window --reason | Repeated forms |
+| budget | commands/budget.ts | 80 | Budget / quota windows per peer and why one is paused (44) | Yes | --json --full --color --reset --switched --resets-in --window --reason | Repeated forms |
 | capabilities | commands/capabilities.ts | 80 | Tasks and review / list the skills each attached peer offers (41) | Yes | --json --color | Repeated forms |
 | check-path | commands/check-path.ts | 76 | History and reports / other owners' open tasks that claim a file (42) | Yes | --peer --hook | Repeated forms |
 | claude | adapter | 73 | Agents / launch Claude Code with the hub channel (39) | Yes | --print-command --unattended --as | Repeated forms |
@@ -167,7 +167,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | queue | fail (12), console.log (6), printOutput (3), renderQueue (1), renderQueueShow (2) |
 | watch | fail (3), console.log (1) |
 | tail | console.log (4), renderTailEvent (1) |
-| budget | fail (8), console.log (3), printOutput (3), renderBudgetResult (1), renderExecutionBudgetStatus (1), renderBudget (1) |
+| budget | console.log (4), printOutput (4), fail (8), renderBudgetResult (1), renderExecutionBudgetStatus (1), renderBudget (1) |
 | release | showToolText (1), fail (3) |
 | releases | fail (1) |
 | smoke | fail (6), console.log (2) |

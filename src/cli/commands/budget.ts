@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { effectiveAppServerHome } from "../../adapters/codex-appserver.ts";
 import { realPath } from "../../hub/project.ts";
-import { budgetRenewalView, type BudgetRenewalView } from "../budget-renew-guidance.ts";
+import { budgetRenewalScope, budgetRenewalView, type BudgetRenewalView } from "../budget-renew-guidance.ts";
 import { renderBudgetResult } from "../upgrade-output.ts";
 import { renderBudget, renderExecutionBudgetStatus } from "../output.ts";
 import type { CommandContext } from "../command-context.ts";
@@ -36,9 +36,19 @@ export async function run(context: CommandContext) {
     try { hub = await connect(); }
     catch { return reply({ ok: false, lines: ["Quota was not renewed because the project hub could not be reached. Run ahub status and start the project hub before retrying."] }); }
     try {
-      const response = await hub.request({ t: "status" });
-      const result = await hub.request({ t: "budget_renew", peer, mode, ...(callerHome ? { callerHome } : {}) });
-      return reply(budgetRenewalView({ peer, mode, reply: result, status: response.status ?? {}, callerHomeIssue, definition }));
+      const request = async (message: Record<string, unknown>) => {
+        try { return await hub.request(message); } catch { return undefined; }
+      };
+      const response = await request({ t: "status" });
+      if (response?.t !== "status" || response.ok === false || !response.status || typeof response.status !== "object") {
+        return reply({ ok: false, lines: ["Quota was not renewed because the project status could not be read. Run ahub status before retrying."] });
+      }
+      const result = await request({ t: "budget_renew", peer, mode, ...(callerHome ? { callerHome } : {}) });
+      if (result?.t !== "budget_renew" || typeof result.ok !== "boolean") {
+        const scope = budgetRenewalScope(response.status.projectId) ?? "ahub";
+        return reply({ ok: false, lines: [`The quota renewal outcome is unknown. Check with ${scope} budget before retrying.`] });
+      }
+      return reply(budgetRenewalView({ peer, mode, reply: result, status: response.status, callerHomeIssue, definition }));
     } finally { hub.close(); }
   }
   const hub = await connect();

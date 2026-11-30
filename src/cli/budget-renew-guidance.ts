@@ -2,6 +2,8 @@ import type { AdapterDefinition } from "../adapters/registry-types.ts";
 
 const peerId = (value: unknown): value is string => typeof value === "string" && /^[a-z][a-z0-9-]*$/.test(value);
 const errors = [
+  "only the person may renew quota; run ahub budget renew in a person terminal",
+  "renew requires a peer and exactly one mode; run ahub budget renew <peer> --reset or --switched",
   "unknown peer; choose a peer shown by ahub budget",
   "this peer has no renewable quota; inspect ahub budget",
   "quota was not renewed during recovery or shutdown; retry when the hub is ready",
@@ -24,6 +26,10 @@ export interface BudgetRenewalView {
   lines: string[];
 }
 
+export function budgetRenewalScope(projectId: unknown): string | undefined {
+  if (typeof projectId === "string" && /^p_[0-9a-f]+$/.test(projectId)) return `ahub --project ${projectId}`;
+}
+
 export function budgetRenewalView(input: {
   peer: string;
   mode: BudgetRenewalView["mode"];
@@ -33,8 +39,7 @@ export function budgetRenewalView(input: {
   definition: (peer: string) => AdapterDefinition | undefined;
 }): BudgetRenewalView {
   const { peer, mode, reply, status, callerHomeIssue, definition } = input;
-  const scope = typeof status.projectId === "string" && /^p_[0-9a-f]+$/.test(status.projectId)
-    ? `ahub --project ${status.projectId}` : undefined;
+  const scope = budgetRenewalScope(status.projectId);
   const lines: string[] = [];
   const readStatus = scope && `${scope} status`;
   const renew = scope && `${scope} budget renew ${peer} --${mode}`;
@@ -83,12 +88,14 @@ export function budgetRenewalView(input: {
       `If up fails after down, the renewal has not run. Check ${readStatus}, then retry ${up} before ${renew}.`,
       `If renewal refuses, the new hub is running with no default agents started. Check the cause, then retry ${renew}. Only launch Codex after it succeeds.`,
       `If the Codex launch fails after renewal succeeded, check ${readStatus} for its process and quota. Retry ${first} when the peer is offline.`);
-    const others = active.map(([id]) => id).filter(id => id !== firstId);
+    const others = active.map(([id]) => id).filter(id =>
+      id !== firstId && definition(id)?.start.daemonPort !== "reviewer-print");
     if (others.length) lines.push("Reopen non-Codex sessions even if renewal needs another attempt. Launch remaining Codex peers after renewal succeeds, from the new-home shell. Use another terminal if a launch takes over this one.");
     for (const id of others) {
       const adapter = definition(id);
       const command = adapter?.start.daemonPort === "codex-appserver" || adapter?.start.forms.length === 1 ? launch(id) : undefined;
       lines.push(command ? `${id}: ${command}` : `${id}: reopen or reconnect its session; the hub could not verify a start command. Check ${readStatus}.`);
+      if (command && adapter?.transport === "claude-channel") lines.push("This Claude command does not request the earlier conversation.");
     }
     return { ok: false, mode, homes, lines };
   }
@@ -97,13 +104,14 @@ export function budgetRenewalView(input: {
     ? reply.moved.flatMap((row: any) => Number.isSafeInteger(row?.id) && row.id > 0 && (row.role === "owner" || row.role === "reviewer")
       ? [{ id: row.id, role: row.role, to: peerId(row.to) ? row.to : null, ...(peerId(row.from) ? { from: row.from } : {}) }] : [])
     : [];
-  lines.push(`${account ?? peer} quota renewed. The budget gate remains active.`);
+  const claudeSoftGateOff = mode === "switched" && typeof reply.softQuota === "string";
+  lines.push(`${account ?? peer} quota renewed.${claudeSoftGateOff ? "" : " The budget gate remains active."}`);
   for (const row of moved) {
     lines.push(`Task ${row.id}: ${row.role} stays with ${row.to ?? "no assigned peer"}.`);
     if (scope && row.from && definition(row.from)) lines.push(`After checking the board, take it back with: ${scope} task assign ${row.id} ${row.from} --role ${row.role}`);
     else if (scope) lines.push(`The earlier peer is unavailable or was not recorded. Check the task before reassigning: ${scope} task show ${row.id}`);
   }
-  if (mode === "switched" && typeof reply.softQuota === "string") {
+  if (claudeSoftGateOff) {
     lines.push("Claude quota stays unknown after switching. Its soft gate is off. A hard refusal still pauses Claude, and you can supply a value with ahub budget set.");
   }
   if (reply.homeComparison === "same") {

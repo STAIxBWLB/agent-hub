@@ -5988,10 +5988,14 @@ the console, renews quota, then launches Codex. Each successful step is
 required before the next starts. Down waits for shutdown without waiting for running turns to finish. It can
 refuse if hub ownership or lifecycle admission is unavailable. Finish active turns before proceeding and check the printed recovery step on a
 failure. Reopen any listed other sessions after renewing, in a separate
-terminal if Codex takes over the first one. A displayed start command is
-scoped by project ID, so it works from another folder using the same hub
+terminal if Codex takes over the first one. A fresh print reviewer has no
+session to reopen. The printed Claude start command does not request the
+earlier conversation. A displayed start command is scoped by project ID, so it works from another folder using the same hub
 registry and carries no home path. For an unverified home, correct the cause and run the printed renewal
 retry. Wait for an active Codex reviewer to settle if it blocks comparison.
+If the hub cannot return status before renewal, no renewal request is sent.
+If the renewal request loses its reply, check the printed project-scoped
+`ahub budget` command before retrying. The hub may already have saved it.
 
 The Kimi 5-hour hub count starts a fresh window after either renewal mode,
 with or without a pause. It counts usage measured strictly after the saved
