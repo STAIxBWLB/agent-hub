@@ -4044,8 +4044,9 @@ For CI-opened PRs, the person selected `GITHUB_TOKEN` with explicit `check.yml` 
 
 After merge, `agent-compat.yml` runs daily and can be dispatched with `dry: true`
 (the manual default). The watcher emits validated ahead/version and verified-ID
-JSON directly; matrix construction never parses report prose. At most eight IDs
-are considered, with two hosted jobs at once. An unspecified manifest OS stays
+JSON directly; matrix construction never parses report prose. At most sixteen IDs
+(`MAX_COMPAT_IDS`, raised from eight by #1808; every check of the watch, preparation and
+publish scripts reads it) are considered, with two hosted jobs at once. An unspecified manifest OS stays
 not-run rather than receiving an invented native-platform proof.
 
 The candidate matrix has only `contents: read`, no supplied secrets, checkout

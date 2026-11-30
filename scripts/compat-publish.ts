@@ -1,4 +1,6 @@
 /** Publisher policy only: no I/O, clock, environment, package loading or artifact Markdown. */
+/** #1808: the one limit on ids per watch, preparation and publish run (was eight in five scripts). Every check of it reads this constant. */
+export const MAX_COMPAT_IDS = 16;
 export type PublishStatus = "pass" | "fail" | "not-run";
 export type PublishCause = "ok" | "proof-failed" | "timeout" | "cancelled" | "platform" | "model-required" | "tui-required"
   | "producer-not-committed" | "producer-not-importable" | "not-applicable" | "disposable-required" | "process-cleanup-unproven"
@@ -150,8 +152,8 @@ function unavailableRunnerCause(category: string): PublishCause {
 
 /** Inputs from the watcher/manifest/PR reader are trusted data, but still structurally checked before planning writes. */
 export function planCompatPublish(input: CompatPublishInput): CompatPublishPlan {
-  if (!input || !record(input.manifest) || typeof input.dryRun !== "boolean" || !Array.isArray(input.candidates) || input.candidates.length > 8
-    || !Array.isArray(input.artifacts) || input.artifacts.length > 8 || !Array.isArray(input.existingPullRequests)) throw new CompatPublishInputError();
+  if (!input || !record(input.manifest) || typeof input.dryRun !== "boolean" || !Array.isArray(input.candidates) || input.candidates.length > MAX_COMPAT_IDS
+    || !Array.isArray(input.artifacts) || input.artifacts.length > MAX_COMPAT_IDS || !Array.isArray(input.existingPullRequests)) throw new CompatPublishInputError();
   const selected = new Set<string>();
   const validIdentity = (row: PublishCandidate) => row && typeof row.id === "string" && ID.test(row.id) && Object.hasOwn(input.manifest, row.id) && version(row.version);
   for (const candidate of input.candidates) {

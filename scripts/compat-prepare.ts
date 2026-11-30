@@ -4,7 +4,7 @@ import { closeSync, constants, fchmodSync, fstatSync, ftruncateSync, lstatSync, 
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { planCompatPublish, type CompatPublishPlan, type PublishedReceipt, type PublishCandidate, type PublishManifestEntry } from "./compat-publish.ts";
+import { MAX_COMPAT_IDS, planCompatPublish, type CompatPublishPlan, type PublishedReceipt, type PublishCandidate, type PublishManifestEntry } from "./compat-publish.ts";
 import { patchCompatSource, readCompatVerified, renderPublishedReceipt } from "./compat-publish-files.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -62,11 +62,11 @@ function watch(value: unknown, manifest: Record<string, PublishManifestEntry>): 
   const report = value.report.replace(/\p{Cc}/gu, character => character === "\n" ? character : "");
   // Trusted watcher display text is opaque; machine decisions use only structured fields.
   const candidates = value.ahead as PublishCandidate[];
-  // Planner validates canonical identities, duplicate IDs and the eight-ID ceiling.
+  // Planner validates canonical identities, duplicate IDs and the sixteen-ID ceiling (#1808).
   planCompatPublish({ manifest, candidates, artifacts: [], existingPullRequests: [], dryRun: false });
   if (value.code === 0 && candidates.length) throw new CompatPrepareError("input");
   const verified: string[] = [];
-  if (value.verified.length > 8) throw new CompatPrepareError("input");
+  if (value.verified.length > MAX_COMPAT_IDS) throw new CompatPrepareError("input");
   for (const id of value.verified) {
     if (typeof id !== "string" || !/^[a-z][a-z0-9-]*$/.test(id) || !Object.hasOwn(manifest, id)
       || verified.includes(id) || candidates.some(candidate => candidate.id === id)) throw new CompatPrepareError("input");

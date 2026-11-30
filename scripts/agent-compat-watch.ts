@@ -5,6 +5,7 @@
 // verdict). Model-free, no install, no account.
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { assessVersion, COMPAT, describe, isCompatId, type CompatId } from "../src/adapters/compat.ts";
+import { MAX_COMPAT_IDS } from "./compat-publish.ts";
 
 export type WatchSource = { kind: "npm"; pkg: string } | { kind: "github"; repo: string } | { kind: "none" };
 
@@ -46,7 +47,7 @@ export interface HarnessCandidate extends AheadCandidate { runnerOS: "macos" | "
 export type WatchVerdict = { code: 0 | 3; report: string; ahead: AheadCandidate[]; verified: CompatId[] };
 /** Only an explicitly named supported native OS becomes a runnable matrix entry. */
 export function harnessMatrix(ahead: readonly AheadCandidate[], manifest: { entries: Record<string, { runnerOS: string[] }> }): { include: HarnessCandidate[] } {
-  if (ahead.length > 8 || new Set(ahead.map(row => row.id)).size !== ahead.length) throw Error("agent-compat: invalid candidate set");
+  if (ahead.length > MAX_COMPAT_IDS || new Set(ahead.map(row => row.id)).size !== ahead.length) throw Error("agent-compat: invalid candidate set");
   const include: HarnessCandidate[] = [];
   for (const row of ahead) {
     if (!isCompatId(row.id) || typeof row.version !== "string" || row.version.length > 64 || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(row.version)) throw Error("agent-compat: invalid matrix candidate");
