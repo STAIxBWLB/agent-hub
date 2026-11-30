@@ -44,7 +44,13 @@ test("#1806 person control renewal compares the next Codex home before changing 
     expect(renewed).toMatchObject({ ok: true, account: "codex", homeComparison: "same", moved: [] });
     expect((await person.request({ t: "budget" })).budget.codex?.paused).toBeUndefined();
     for (const peer of ["claude", "codex"]) for (const mode of ["reset", "switched"]) {
-      expect((await person.request({ t: "budget_renew", peer, mode, callerHome: alias })).ok).toBe(true);
+      const renewal = await person.request({ t: "budget_renew", peer, mode, callerHome: alias });
+      expect(renewal.ok).toBe(true);
+      if (peer === "claude" && mode === "switched") {
+        expect(renewal.softQuota).toContain("Its soft gate is off.");
+        expect(renewal.softQuota).toContain("ahub budget set");
+        expect(renewal.pending).toBeUndefined();
+      }
       const manual = await person.request({ t: "budget", set: { peer, used: 1 } });
       expect(manual.ok).toBe(true);
       expect(manual.budget[peer].windows).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "manual", used: 1 })]));
@@ -60,5 +66,53 @@ test("#1806 person control renewal compares the next Codex home before changing 
     tools?.close(); person?.close(); await hub?.stop();
     if (originalHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = originalHome;
     rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("#1806 a declared Codex peer compares the environment of its actual app-server", async () => {
+  for (const configured of ["set", "blank", "missing"] as const) {
+    const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-renew-codex-instance-")));
+    const stateDir = join(cwd, "state"), capture = join(cwd, "spawn.json");
+    const home = join(cwd, "fixture-home"), otherHome = join(cwd, "changed-home"), override = join(cwd, "fixture-override");
+    const fake = join(import.meta.dir, "../src/adapters/conformance/fakes/app-server.ts");
+    const bin = join(cwd, "codex"), script = join(cwd, "codex.ts");
+    const savedHome = process.env.HOME, savedCodexHome = process.env.CODEX_HOME;
+    let hub: Awaited<ReturnType<typeof startDaemon>> | undefined, person: ControlClient | undefined;
+    try {
+      for (const dir of [stateDir, join(home, ".codex"), join(otherHome, ".codex"), override]) mkdirSync(dir, { recursive: true });
+      writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, { mode: 0o755 });
+      writeFileSync(script, `
+        import { startFakeAppServer } from ${JSON.stringify(fake)};
+        const url = new URL(process.argv[process.argv.indexOf("--listen") + 1]!);
+        await Bun.write(${JSON.stringify(capture)}, JSON.stringify({ HOME: process.env.HOME, CODEX_HOME: process.env.CODEX_HOME, peer: process.env.AGENTHUB_PEER_ID }));
+        startFakeAppServer(1, Number(url.port));
+      `);
+      process.env.HOME = home;
+      if (configured === "missing") delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = configured === "set" ? override : "";
+      const callerHome = configured === "set" ? override : join(home, ".codex");
+      hub = await startDaemon({ cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+        config: { ...DEFAULT_CONFIG, codex_bin: bin, instances: { "codex-renewal": { kind: "codex", roles: ["verifier"] } },
+          roster: { ...DEFAULT_CONFIG.roster, "codex-renewal": true }, memory: { ...DEFAULT_CONFIG.memory, enabled: false },
+          pi: { ...DEFAULT_CONFIG.pi, auto_start: false } } });
+      person = await ControlClient.connect(stateDir, { role: "console", projectRoot: cwd });
+      const renew = () => person!.request({ t: "budget_renew", peer: "codex-renewal", mode: "switched", callerHome });
+      expect(await renew()).toMatchObject({ ok: true, account: "codex", homeComparison: "same" });
+      expect(await person.request({ t: "start", peer: "codex-renewal" })).toMatchObject({ ok: true });
+      const expectedCodexHome = configured === "set" ? override : configured === "blank" ? "" : undefined;
+      expect(JSON.parse(readFileSync(capture, "utf8"))).toEqual({ HOME: home, peer: "codex-renewal",
+        ...(expectedCodexHome === undefined ? {} : { CODEX_HOME: expectedCodexHome }) });
+      process.env.HOME = otherHome;
+      process.env.CODEX_HOME = join(otherHome, ".codex");
+      const refused = await renew();
+      expect(refused).toMatchObject({ ok: false, homes: [{ peer: "codex", result: "different" }] });
+      expect(JSON.stringify(refused)).not.toContain(cwd);
+    } finally {
+      person?.close();
+      await hub?.stop();
+      if (savedHome === undefined) delete process.env.HOME; else process.env.HOME = savedHome;
+      if (savedCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = savedCodexHome;
+      rmSync(cwd, { recursive: true, force: true });
+    }
   }
 });

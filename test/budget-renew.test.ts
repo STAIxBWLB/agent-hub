@@ -324,6 +324,7 @@ test("#1806 reviewer fallback carries the attempt start across renewal", async (
       verdictSince: () => false,
       onUnavailable(failure, _current, turnStartedAt) {
         if (failure.cause !== "quota") return;
+        expect(peer.quotaLaunchInFlight()).toBe(true);
         reportedStart = turnStartedAt;
         budget.report("codex", f.sample(1), true, f.clock.now, undefined, { turnStartedAt });
       },
@@ -331,6 +332,7 @@ test("#1806 reviewer fallback carries the attempt start across renewal", async (
     try {
       if (!renewDuringAttempt) await budget.renew("codex", "switched");
       await peer.start();
+      expect(peer.quotaLaunchInFlight()).toBe(false);
       await peer.deliver([newEnvelope(HUB, "Review fixture", {
         kind: "review", to: ["fixture-review"], refs: { task: "21", commit: "a".repeat(40), reviewRevision: "7" },
       })], "quota");

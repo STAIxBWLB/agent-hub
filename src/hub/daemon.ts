@@ -13834,7 +13834,9 @@ export async function startDaemon(opts: DaemonOptions) {
           const caller = typeof msg.callerHome === "string" ? msg.callerHome : undefined;
           return accountMembers(account).map(id => {
             const runtime = bus.peers.get(id);
-            const result = isCodexPeer(runtime) ? runtime.compareQuotaHome(caller) : compareNextCodexQuotaHome(id, caller);
+            const result = isCodexPeer(runtime) ? runtime.compareQuotaHome(caller)
+              : isReviewerPrintPeer(runtime) && runtime.quotaLaunchInFlight() ? "unknown"
+              : compareNextCodexQuotaHome(id, caller);
             return { peer: id, result };
           });
         };
@@ -13858,7 +13860,10 @@ export async function startDaemon(opts: DaemonOptions) {
             }
           }
           reply({ t: "budget_renew", ok: true, ...result, ...(compareHomes ? { homeComparison: "same" } : {}),
-            ...(mode === "switched" ? { pending: members.length ? members : [peer] } : {}) });
+            ...(compareHomes ? { pending: members.filter(id => definitionOf(id)?.start.daemonPort === "codex-appserver") } : {}),
+            ...(mode === "switched" && definitionOf(account)?.transport === "claude-channel" ? {
+              softQuota: "Claude quota stays unknown after switching. Its soft gate is off. A hard refusal still pauses Claude, and you can supply a value with ahub budget set.",
+            } : {}) });
         }, error => {
           if (error === changed) return;
           const stalled = error instanceof Error && error.message.startsWith("budget renewal was not saved;");

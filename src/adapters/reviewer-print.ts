@@ -223,6 +223,12 @@ export class ReviewerPrintPeer extends BasePeer {
   private observerSessionIdValue: string | undefined;
   get isolationReceipt(): ReviewerIsolationReceipt | undefined { return this.receipt; }
   reviewObserverInputHeld(): boolean { return this.opts.reviewObserverHeld?.() ?? false; }
+
+  /** An active attempt can still use a prior spawn environment, including during child cleanup. */
+  quotaLaunchInFlight(): boolean {
+    return this.activeDeliveryId !== undefined || this.preparation !== undefined
+      || this.child !== undefined || this.childCleanup !== undefined;
+  }
   /** The task whose review the running child was started for (R4: the hub records `fresh` for its verdict). */
   reviewing: number | undefined;
   /** Privacy-only identity for a fresh review profile; never part of resume or budget authority. */

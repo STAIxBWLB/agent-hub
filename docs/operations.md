@@ -5934,10 +5934,13 @@ usage to rise by at least five percentage points because the provider values are
 coarse. A bucket that straddles the baseline can leave the forecast unknown.
 After a hub restart, the hub needs a fresh baseline for that window.
 
-Claude's in-session account change remains unverified. After a switch, a
-statusline value stays unknown until the hub can prove its session is using the
-new account. Codex home comparisons happen only for switched renewal and keep
-the paths private. Matching homes still require a newly launched app-server
+Claude's in-session account change remains unverified. After a switched renewal,
+Claude's provider quota stays unknown and its soft gate is off. A hard quota
+refusal still pauses Claude, and the person can supply a value with
+`ahub budget set`. Restarting Claude does not restore provider readings under
+this rule. Codex home comparisons happen only for switched renewal and keep
+the paths private. While a Codex reviewer attempt is in flight, the hub reports
+its home comparison as unknown and leaves the account unchanged. Matching homes still require a newly launched app-server
 before soft quota is accepted. The model-free fixture verified an offline
 Codex relaunch can replace that process without restarting the hub. Native
 thread continuation and the complete account-switch procedure remain unverified.

@@ -417,7 +417,9 @@ moved-task notice. Manual pauses and conductor holds remain. Until an
 admissible reading arrives, quota is unknown. A renewal never overrides the
 next gate. Switched Codex compares its members' effective homes in memory and
 requires a proved post-renewal app-server for soft quota. Switched Claude
-remains unknown while native account evidence is unverified. A hard refusal
+keeps provider quota unknown and disables the soft gate while native account
+evidence is unverified. An in-flight Codex reviewer attempt makes its home
+comparison unknown, so the account renewal changes nothing. A hard refusal
 counts unless the turn can be proved to have started before renewal. A
 whole-second timestamp proves this only if that entire second predates
 renewal. The person's manual reading can trigger the gate in either mode and
