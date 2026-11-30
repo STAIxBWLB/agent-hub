@@ -11,6 +11,7 @@ import { catalogAssignments } from "./roles.ts";
 import { peerRosterConfig, type PeerRoster } from "./roster.ts";
 import { NATIVE_CONFIG_BLOCKS, nativeConfigurationDefaults, mergeNativeConfiguration, definitionOf } from "../adapters/registry.ts";
 import { effectiveInstanceRoles, type InstancesConfig } from "./instances.ts";
+import { DEFAULT_BRIDGE_WINDOW, bridgeWindowSettings, type BridgeWindowSettings } from "./protocol-window.ts";
 import { INSTANCE_CONFIG_FILES, readInstanceConfig, withoutInertInstancePolicy, readInstanceConfigLayers } from "./instance-config.ts";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -145,6 +146,8 @@ export interface HubConfig {
   limits: LimitsConfig;
   /** Reviewer choice from recorded review outcomes, once a reviewer has `min_reviews` of an implementer (issue #35). */
   review: { adaptive: boolean; min_reviews: number; pool?: string[]; rerotate?: boolean; same_family?: "fallback" | "never"; gate?: ReviewGate; unknown_quota?: ReviewUnknownQuota; max_minutes?: number };
+  /** Candidate bridge window for the next daemon once bridge admission supports it. */
+  upgrade: BridgeWindowSettings;
   /** After an unplanned stop, start Kimi, Pi and the local worker again with their recorded sessions (issue #37). */
   /** #489 H4: the five waits the upgrade coordinator reads from this project's config at the start of each wait; the daemon itself only validates and carries them. */
   recovery: { auto_resume_after_crash: boolean; reconnect_wait_s?: number; unmanaged_reconnect_wait_s?: number; control_timeout_s?: number; shutdown_wait_s?: number; terminal_idle_wait_s?: number };
@@ -219,6 +222,7 @@ export const DEFAULT_CONFIG: HubConfig = {
   start: { agents: [...START_AGENTS_DEFAULT] },
   limits: DEFAULT_LIMITS,
   review: { adaptive: false, min_reviews: 5, gate: DEFAULT_REVIEW_GATE, unknown_quota: DEFAULT_REVIEW_UNKNOWN_QUOTA, max_minutes: DEFAULT_REVIEW_MAX_MINUTES },
+  upgrade: { ...DEFAULT_BRIDGE_WINDOW },
   recovery: { auto_resume_after_crash: false, reconnect_wait_s: RECOVERY_RECONNECT_WAIT_SETTING.defaultValue, unmanaged_reconnect_wait_s: RECOVERY_UNMANAGED_RECONNECT_WAIT_SETTING.defaultValue, control_timeout_s: RECOVERY_CONTROL_TIMEOUT_SETTING.defaultValue, shutdown_wait_s: RECOVERY_SHUTDOWN_WAIT_SETTING.defaultValue, terminal_idle_wait_s: RECOVERY_TERMINAL_IDLE_WAIT_SETTING.defaultValue },
   capabilities: {},
   coordination: "advisory",
@@ -227,7 +231,7 @@ export const DEFAULT_CONFIG: HubConfig = {
 /** The shared project config, then the machine's own file, which overrides it block by block (issue #17). */
 export const CONFIG_FILES = INSTANCE_CONFIG_FILES;
 export interface ConfigLayer { name: typeof CONFIG_FILES[number]; raw: Record<string, any> }
-const CONFIG_BLOCKS = ["instructed", "action_policy", "memory", "roster", "roles", "catalog_roles", "pii", "data", "conductor", "budget", "context", "inference", "omniroute", ...NATIVE_CONFIG_BLOCKS, "approvals", "tasks", "task_sweep", "bus", "adapter_timing", "model_relay", "console", "corpus", "specs", "checks", "snapshots", "worktrees", "visuals", "research", "bench", "limits", "review", "recovery", "capabilities", "mlx", "permission_modes", "peers", "terminal", "start", "pet", "questions"];
+const CONFIG_BLOCKS = ["instructed", "action_policy", "memory", "roster", "roles", "catalog_roles", "pii", "data", "conductor", "budget", "context", "inference", "omniroute", ...NATIVE_CONFIG_BLOCKS, "approvals", "tasks", "task_sweep", "bus", "adapter_timing", "model_relay", "console", "corpus", "specs", "checks", "snapshots", "worktrees", "visuals", "research", "bench", "limits", "review", "recovery", "upgrade", "capabilities", "mlx", "permission_modes", "peers", "terminal", "start", "pet", "questions"];
 
 /** Connection-time policy refresh reads role/feed fields only, never launches or machine-local configuration. */
 export function loadConductorPolicy(cwd: string, layers?: readonly ConfigLayer[], scope: Pick<ReturnType<typeof readInstanceConfig>, "instances" | "catalog"> = readInstanceConfig(cwd, layers)): { roles: Record<string, string[]>; conductor: HubConfig["conductor"]; planner?: string | string[]; notices?: string[] } {
@@ -349,6 +353,7 @@ export function loadConfig(cwd: string, layers?: readonly ConfigLayer[], routing
     if (file.specs !== undefined) parseSpecsConfig(file.specs);
     queueBackpressurePolicy(file.tasks?.queue_backpressure);
     validateOperationalConfig(file);
+    if (file.upgrade !== undefined) bridgeWindowSettings(file.upgrade);
     for (const [block, key] of [["pii", "paths"], ["data", "readonly"]] as const) {
       const raw = file[block];
       if (raw !== undefined && (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.keys(raw).some(k => k !== key))) throw new Error(block + " must be a bounded path policy block");
@@ -502,6 +507,7 @@ export function loadConfig(cwd: string, layers?: readonly ConfigLayer[], routing
     limits: { ...PROJECT_LIMITS, ...file.limits }, // on with any project config (issue #38)
     review: { ...DEFAULT_CONFIG.review, ...file.review },
     recovery: { ...DEFAULT_CONFIG.recovery, ...file.recovery },
+    upgrade: bridgeWindowSettings(file.upgrade),
     capabilities: { ...file.capabilities },
     mlx,
     ...(ignored.length ? { ignored } : {}),

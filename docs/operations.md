@@ -4293,6 +4293,39 @@ through 17, so the published protocol-16 client and channel plugin remain usable
 capabilities still require their own labels. A disjoint window refuses with 4426.
 The compatibility-floor `protocol` field remains readable by old clients.
 
+A newly built Claude bridge keeps its MCP session on 4426. Tool calls report
+the mismatch while it waits, and the bridge rereads the project endpoint every
+five minutes until it can connect. A compatible reply lets the same session
+resume hub calls. The current daemon still uses protocols 16–17 and keeps
+the v16 scalar descriptor. The candidate `upgrade.bridge_window_days` (90)
+and `upgrade.bridge_window_min` (3 prior protocols) are validated structural
+settings with restart pending. Admission still uses its fixed range while the
+compatibility decision is pending. Protocols in the published history table are distinct from protocols
+supported by the current daemon.
+
+<!-- BRIDGE_PROTOCOL_RELEASES:BEGIN -->
+
+| Bridge protocol | First stable tag | First date (UTC) | Latest stable tag | Latest date (UTC) |
+| --- | --- | --- | --- | --- |
+| 4 | v0.1.0 | 2026-09-19 | v0.1.0 | 2026-09-19 |
+| 5 | v0.2.0 | 2026-09-19 | v0.2.0 | 2026-09-19 |
+| 6 | v0.3.0 | 2026-09-19 | v0.3.2 | 2026-09-19 |
+| 7 | v0.4.0 | 2026-09-19 | v0.4.0 | 2026-09-19 |
+| 8 | v0.5.0 | 2026-09-20 | v0.5.0 | 2026-09-20 |
+| 9 | v0.6.0 | 2026-09-20 | v0.6.4 | 2026-09-20 |
+| 10 | v0.7.0 | 2026-09-20 | v0.12.0 | 2026-10-01 |
+| 11 | v0.12.1 | 2026-10-01 | v0.12.2 | 2026-10-02 |
+| 12 | v0.12.3 | 2026-10-02 | v0.12.3 | 2026-10-02 |
+| 13 | v0.12.4 | 2026-10-03 | v0.12.15 | 2026-10-07 |
+| 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
+| 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
+| 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
+| 17 | v0.26.0 | 2026-11-01 | v0.51.0 | 2026-11-30 |
+
+Through 2026-11-30, the default history requests 4–17. The current implemented window is 16–17.
+
+<!-- BRIDGE_PROTOCOL_RELEASES:END -->
+
 Release N-1 is counted in minor versions, separately from this protocol window
 (#1164, family contract entelecheia/ai-workspace#70). For 0.51.x, N-1 is 0.50.0,
 the latest published patch of 0.50.x (declared `@staix/agent-mem` `>=0.42.0 <1.0.0`,

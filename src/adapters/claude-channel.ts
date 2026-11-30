@@ -112,7 +112,9 @@ function sessionRoles(): import("../hub/roles.ts").CatalogRole[] {
   } catch { console.error("[agent-hub] catalog role assignment refused: invalid id, shape or flow base"); return []; }
 }
 const MAX_RECONNECT_DELAY_MS = 30_000;
-/** Close codes a retry cannot fix: bad token, wrong project, reserved or taken id, wire version. */
+const WIRE_MISMATCH_RETRY_MS = 5 * 60_000;
+const WIRE_MISMATCH_CLOSE = 4426;
+/** Close codes a retry cannot fix: bad token, wrong project, reserved or taken id. */
 const TERMINAL_CLOSES: Record<number, string> = {
   4401: "the hub refused the control token",
   4404: "the hub belongs to a different project or instance; restart this session from the intended project",
@@ -120,7 +122,6 @@ const TERMINAL_CLOSES: Record<number, string> = {
   4405: "detached by the person",
   4409: `the peer id "${peerId}" is taken by a hub-managed adapter`,
   4430: "this Claude launch ended; start a new session with ahub claude, or use a plain session with hub_inbox",
-  4426: "wire version mismatch with the running hub: update the agent-hub plugin (ahub setup) and restart this session",
 };
 /** Another session attached under this peer id. Unlike the other closes this one ends on its own, so the
  *  session stands by and takes the peer back once the hub reports it offline (issue #30). */
@@ -360,6 +361,13 @@ async function connectLoop(): Promise<void> {
       code = (e as { code?: number }).code;
       closeReason = (e as Error).message;
       if (attempt === 0) log((e as Error).message);
+    }
+    if (code === WIRE_MISMATCH_CLOSE) {
+      const reason = "wire version mismatch with the running hub; this session retries every 5 minutes. Check the project hub with ahub status.";
+      if (detached !== reason) log(reason);
+      detached = reason;
+      await Bun.sleep(WIRE_MISMATCH_RETRY_MS);
+      continue;
     }
     // Retrying these only hammers a hub that will refuse again.
     if (code !== undefined && TERMINAL_CLOSES[code]) {

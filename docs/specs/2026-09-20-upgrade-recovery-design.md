@@ -875,3 +875,18 @@ When no typed presentation cause exists, the human blocked screen shows only the
 An expired source lease retries a failed release checkpoint on a short timer; a vanished coordinator is not required to unstick the hold once storage recovers. Reset previews count deferred recipients as pending delivery ids, and stopped-runtime reset atomically records their discard audit and removes the originals without publication. Deferred records require their captured recipient array. Flush rollback restores only publication-owned state (affected queue arrays in place, deferred and seen ids, withdrawal bookkeeping and pending outcomes); it never reloads a live bus snapshot or changes its recovery mode, prefaces or independent pauses. Advisory nudges, like publication events, run after the checkpoint.
 
 A corrupt deferred field still refuses daemon restore. Coordinator inspection catches only the typed deferred-corruption error, keeps independently verified stopped evidence, reports an unknown snapshot binding with a static blocker, and leaves person abort/stop-and-archive exits available. It never claims that the corrupt snapshot can be resumed, repairs it or exposes rejected content.
+
+
+## Bridge mismatch retry and release history
+
+A wire mismatch (4426) leaves the bridge's MCP transport open. Tool calls
+report the mismatch, and the bridge tries the project endpoint again every
+five minutes. The other terminal-close cases keep their existing behavior.
+
+The published bridge table includes protocols 4–17. Candidate calculation
+takes the wider of the release-age window and the required preceding-protocol
+count, then clamps to the implemented floor. The staged settings validate
+nonnegative integers and are restart-required. The current daemon still
+advertises and accepts 16–17 with the legacy scalar 16. Published clients
+that require different scalar values cannot all use that same descriptor.
+AC2 remains open pending a compatible discovery and wire-admission design.
