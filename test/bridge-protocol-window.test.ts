@@ -93,7 +93,7 @@ for (const scenario of [
       protocol: scenario.minimum, protocolMin: scenario.minimum, protocolMax: 17, bridgeProtocolFloorLimited: scenario.limited,
     });
     const token = readFileSync(join(stateDir, "control-token"), "utf8").trim();
-    const hello = (version: number) => new Promise<{ protocol?: number; protocolMin?: number; protocolMax?: number; closeCode?: number }>((resolve, reject) => {
+    const hello = (version?: unknown) => new Promise<{ protocol?: number; protocolMin?: number; protocolMax?: number; closeCode?: number }>((resolve, reject) => {
       const socket = new WebSocket(`ws://127.0.0.1:${daemon!.port}`);
       const timer = setTimeout(() => { socket.close(); reject(new Error("fixture bridge hello timed out")); }, 1500);
       const finish = (result: Parameters<typeof resolve>[0]) => {
@@ -105,6 +105,14 @@ for (const scenario of [
       socket.onmessage = event => finish(JSON.parse(String(event.data)));
       socket.onclose = event => finish({ closeCode: event.code });
     });
+    if (scenario.label === "default") {
+      expect(await hello()).toEqual({ closeCode: 4426 });
+      expect(await hello("fixture-malformed-wire-version")).toEqual({ closeCode: 4426 });
+      const log = readFileSync(join(stateDir, "hub.log"), "utf8");
+      expect(log).toContain("refused tools claude: wire version 1; hub accepts 16–17; update the agent-hub plugin");
+      expect(log).toContain("refused tools claude: bridge wire offer invalid; hub accepts 16–17; update the agent-hub plugin");
+      expect(log).not.toContain("fixture-malformed-wire-version");
+    }
     expect(await hello(15)).toEqual({ closeCode: 4426 });
     if (scenario.minimum === 16) expect(await hello(16)).toMatchObject({ protocol: 16, protocolMin: 16, protocolMax: 17 });
     else {

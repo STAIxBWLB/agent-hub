@@ -51,3 +51,10 @@ for (const scenario of scenarios) test(`bridge protocol check explains ${scenari
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
 }, 8000);
+
+test("the checked-in bridge protocol table matches the repository release and documentation", () => {
+  const result = Bun.spawnSync([process.execPath, checker, "--check"], {
+    cwd: join(import.meta.dir, ".."), timeout: 5000, stdout: "pipe", stderr: "pipe",
+  });
+  expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
+}, 8000);
