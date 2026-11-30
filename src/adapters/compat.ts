@@ -8,8 +8,11 @@ import { hubHome } from "../hub/project.ts";
  * version constant. `verified` lists versions with a receipt in docs/verification; `line` is a semver window assumed
  * compatible (contract gates only); a person's trust lets an exact other version through on this machine. An isolation
  * gate keeps every runtime proof after trust: trust only lifts the version pin.
+ * #1808: an `observe` entry is for a surface the hub only watches (a launch flag order, a handshake, an external CLI). It never
+ * refuses: no launch decision reads it, the daily watch and `ahub doctor` report a drifted probe, and a version outside `verified`
+ * is `observed` with a note.
  */
-export type CompatGate = "contract" | "isolation";
+export type CompatGate = "contract" | "isolation" | "observe";
 export interface CompatPolicy {
   label: string;
   verified: readonly string[];
@@ -91,7 +94,7 @@ export function configuredCommands(config: CommandConfig): Partial<Record<Compat
 export const isCompatId = (id: unknown): id is CompatId => typeof id === "string" && Object.hasOwn(COMPAT, id);
 
 export type CompatVerdict =
-  | { ok: true; state: "verified" | "in-line" | "trusted"; version: string; note?: string }
+  | { ok: true; state: "verified" | "in-line" | "trusted" | "observed"; version: string; note?: string }
   | { ok: false; state: "refused" | "unknown"; version?: string; reason: string };
 
 const parts = (v: string) => /^(\d+)\.(\d+)\.(\d+)$/.exec(v)?.slice(1).map(Number);
@@ -117,8 +120,10 @@ export function describe(id: CompatId): string {
 export function assessVersion(id: CompatId, observed: unknown, trusted: readonly TrustEntry[] = readTrust()): CompatVerdict {
   const policy: CompatPolicy = COMPAT[id];
   const version = typeof observed === "string" ? plain(observed) : undefined;
+  if (!version && policy.gate === "observe") return { ok: true, state: "observed", version: "unknown", note: `${policy.label} version could not be read; nothing is refused` };
   if (!version) return { ok: false, state: "unknown", reason: `${VERSION_REFUSAL}${policy.label} version unknown (${describe(id)}); check that the executable runs` };
   if (policy.verified.includes(version)) return { ok: true, state: "verified", version };
+  if (policy.gate === "observe") return { ok: true, state: "observed", version, note: `${policy.label} ${version} is watched, not verified (${describe(id)}); nothing is refused` };
   if (trusted.some(entry => entry.id === id && entry.version === version)) return { ok: true, state: "trusted", version, note: `${policy.label} ${version} is untested; trusted on this machine by the person` };
   if (policy.gate === "contract" && inLine(version, policy.line)) return { ok: true, state: "in-line", version, note: `${policy.label} ${version} is untested (${describe(id)}); launching on the compatible line` };
   return { ok: false, state: "refused", version, reason: `${VERSION_REFUSAL}${policy.label} ${version} (${describe(id)}). Install a verified version, or accept this one on this machine with: ahub agents trust ${id} ${version}` };

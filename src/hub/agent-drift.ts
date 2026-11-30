@@ -16,7 +16,8 @@ export function driftedAgents(rows: readonly AgentVersionRow[]): DriftedAgent[] 
   const out: DriftedAgent[] = [];
   for (const row of rows) {
     const { verdict } = row;
-    if (!row.executable || verdict.state === "verified" || verdict.state === "unknown") continue;
+    // #1808: an `observe` entry never refuses and never queues a planner notice; the daily watch and `ahub doctor` report it.
+    if (!row.executable || verdict.state === "verified" || verdict.state === "unknown" || verdict.state === "observed") continue;
     const version = verdict.version;
     if (!version || !SAFE_VERSION.test(version)) continue;
     out.push({ id: row.id, version, state: verdict.state, receipt: COMPAT[row.id].receipt });
