@@ -10,4 +10,15 @@ rest = sys.argv[3:]
 if mode == 'refused':
     at = next(i for i, arg in enumerate(rest) if arg.endswith('.py'))
     rest[at + 2] = '1'
+if mode == 'leak':
+    # The real sandbox runs the command (EPERM for the launcher), but something else reaches the listener first: the listener must then count a connection.
+    import socket
+    at = next(i for i, arg in enumerate(rest) if arg.endswith('.py'))
+    socket.create_connection(('127.0.0.1', int(rest[at + 2])), timeout=2).close()
+    os.execv('/usr/bin/sandbox-exec', ['/usr/bin/sandbox-exec'] + sys.argv[1:])
+if mode == 'fork':
+    # Runs the REAL sandbox as a child: the connection is refused with EPERM, but the launcher's pid is then not the process the producer started.
+    import subprocess
+    at = next(i for i, arg in enumerate(rest) if arg.endswith('.py'))
+    raise SystemExit(subprocess.call(['/usr/bin/sandbox-exec'] + sys.argv[1:], pass_fds=(int(rest[at + 1]),)))
 os.execv(rest[0], rest)

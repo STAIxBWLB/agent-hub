@@ -81,6 +81,19 @@ test("a refused connection is not a permission refusal: the control proves nothi
   expect(resultOf(f.root).control).toMatchObject({ launcher: "ECONNREFUSED" });
 }, 20_000);
 
+real("a connection that reaches the listener from the sandboxed tree makes the control fail, even when the launcher itself was refused", async () => {
+  const f = fixture();
+  expect((await runCodexCapabilityProofs(f.context, wrapped("leak")))["skills-list-shape"]).toEqual({ status: "not-run", cause: "input" });
+  expect(resultOf(f.root).control).toMatchObject({ launcher: "EPERM", pid: true, inbound: 1 });
+}, 20_000);
+
+real("a launcher whose pid is not the candidate's own process is not-run, never a pass", async () => {
+  const f = fixture();
+  const result = (await runCodexCapabilityProofs(f.context, wrapped("fork")))["skills-list-shape"];
+  expect(result).toEqual({ status: "not-run", cause: "input" });
+  expect(resultOf(f.root).control).toMatchObject({ launcher: "EPERM", pid: false });
+}, 20_000);
+
 const EXPECTED: Record<string, string> = {
   "no-fixture": "fixture-skill", "second-user": "fixture-skill", "extra-key": "skill-keys", "bad-scope": "skill-fields", "enabled-string": "skill-fields", duplicate: "duplicate",
   "fixture-elsewhere": "fixture-path", "entry-error": "entry-errors", "two-entries": "entries", "extra-result-key": "result-keys", "wrong-identity": "identity", "wrong-version": "identity", malformed: "malformed",
