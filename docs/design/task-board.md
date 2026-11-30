@@ -20,6 +20,7 @@ paths:
   - src/hub/task-sweep.ts
   - src/hub/settled-roles.ts
   - src/hub/conductor.ts
+  - src/hub/conductor-peer.ts
   - src/hub/supervision.ts
   - src/hub/hub-tools.ts
   - src/hub/tool-refusal.ts

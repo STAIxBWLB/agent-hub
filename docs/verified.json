@@ -170,7 +170,8 @@
         "src/cli/main.ts",
         "src/cli/command-table.ts",
         "src/cli/commands",
-        "src/cli/help.ts"
+        "src/cli/help.ts",
+        "src/adapters/definitions/native-help.ts"
       ]
     },
     "docs/friction.md": {
@@ -411,6 +412,7 @@
         "src/hub/conductor-peer.ts",
         "src/cli/console.ts",
         "src/cli/console-state.ts",
+        "src/cli/report-layout.ts",
         "src/cli/identity.ts",
         "src/cli/identity-audit.ts",
         "src/hub/registry.ts",
@@ -524,6 +526,7 @@
         "src/hub/daemon.ts",
         "src/hub/settled-roles.ts",
         "src/adapters/definitions/builtin-metadata.ts",
+        "src/adapters/definitions/native-help.ts",
         "src/hub/bus.ts",
         "src/hub/review-brief.ts",
         "src/hub/reviewer-pool.ts",
@@ -591,6 +594,7 @@
       "verifiedAgainst": "5c436d3f05484b435e97d2f52d857221ee79daca",
       "paths": [
         "src/cli/console-state.ts",
+        "src/cli/report-layout.ts",
         "src/cli/attention.ts",
         "test/console-attention.test.ts",
         "docs/agent-notes/daemon.md"
