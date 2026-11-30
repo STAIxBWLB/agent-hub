@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CodexPeer } from "../src/adapters/codex-appserver.ts";
@@ -122,4 +122,85 @@ test("#1440 detach and stop remove polling/subscriptions; stale callbacks cannot
   await f.peer.stop();
   expect(f.timers.active()).toHaveLength(0); expect(f.listeners.size).toBe(0);
   lastTimer.run(); expect(f.timers.active()).toHaveLength(0);
+});
+
+test("#1806 an account update reads quota once and a reply after detach cannot reach the host", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "ahub-codex-account-update-"));
+  cleanup.push(() => rmSync(cwd, { recursive: true, force: true }));
+  const observed: unknown[] = [];
+  let pending: Promise<unknown> | undefined;
+  const fake = startFakeAppServer(0, 0, undefined, 50, true, undefined, () => pending ?? { rateLimits: { primary: { usedPercent: 30 } } });
+  cleanup.push(fake.stop);
+  const peer = new CodexPeer("codex", { proxyPort: 0, appPort: 0, upstreamUrl: fake.url, cwd, usagePollMs: NORMAL,
+    onUsage: (reading, hard) => observed.push({ reading, hard }),
+  });
+  await peer.start(); cleanup.push(() => peer.stop());
+  const tui = new WebSocket(peer.proxyUrl);
+  await new Promise<void>(resolve => { tui.onopen = () => resolve(); });
+  cleanup.push(() => tui.close());
+  tui.send(JSON.stringify({ id: 1, method: "initialize", params: {} }));
+  tui.send(JSON.stringify({ id: 2, method: "thread/start", params: {} }));
+  await until(() => observed.length === 1);
+  const reads = () => fake.requests.filter(msg => msg.method === "account/rateLimits/read").length;
+  const before = reads();
+  fake.notifyAccountUpdated();
+  await until(() => observed.length === 2);
+  expect(reads()).toBe(before + 1);
+  expect(observed[1]).toMatchObject({ hard: false });
+
+  const held = Promise.withResolvers<unknown>();
+  pending = held.promise;
+  fake.notifyAccountUpdated();
+  await until(() => reads() === before + 2);
+  tui.close();
+  await until(() => peer.state === "offline");
+  held.resolve({ rateLimits: { primary: { usedPercent: 99 } } });
+  await peer.stop();
+  expect(observed).toHaveLength(2);
+});
+
+test("#1806 a stopped Codex compares the next spawn home without returning either path", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "ahub-codex-home-"));
+  cleanup.push(() => rmSync(cwd, { recursive: true, force: true }));
+  const homeA = join(cwd, "A"), homeB = join(cwd, "B");
+  mkdirSync(join(homeA, ".codex"), { recursive: true });
+  mkdirSync(join(homeB, ".codex"), { recursive: true });
+  const alias = join(cwd, "alias");
+  symlinkSync(join(homeA, ".codex"), alias);
+  const peer = new CodexPeer("codex", { cwd, proxyPort: 0, appPort: 0, env: { CODEX_HOME: " ", HOME: homeA } });
+  expect(peer.compareQuotaHome(join(homeA, ".codex"))).toBe("same");
+  expect(peer.compareQuotaHome(alias)).toBe("same");
+  expect(peer.compareQuotaHome(join(homeB, ".codex"))).toBe("different");
+  expect(peer.compareQuotaHome("relative")).toBe("unknown");
+  expect(peer.compareQuotaHome(undefined)).toBe("unknown");
+  expect(peer.compareQuotaHome(join(cwd, "missing"))).toBe("unknown");
+  const relative = new CodexPeer("codex", { cwd, proxyPort: 0, appPort: 0, env: { CODEX_HOME: "relative", HOME: homeA } });
+  expect(relative.compareQuotaHome(alias)).toBe("unknown");
+});
+
+
+test("#1806 a Codex hard refusal carries the native start time of its own turn", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "ahub-codex-hard-origin-"));
+  cleanup.push(() => rmSync(cwd, { recursive: true, force: true }));
+  const hard: { turnStartedAt?: number; turnStartedAtLatest?: number }[] = [];
+  const fake = startFakeAppServer();
+  cleanup.push(fake.stop);
+  const peer = new CodexPeer("codex", { proxyPort: 0, appPort: 0, upstreamUrl: fake.url, cwd,
+    onUsage: (_reading, refused, _account, origin) => { if (refused) hard.push(origin ?? {}); },
+  });
+  await peer.start(); cleanup.push(() => peer.stop());
+  const tui = new WebSocket(peer.proxyUrl);
+  await new Promise<void>(resolve => { tui.onopen = () => resolve(); });
+  cleanup.push(() => tui.close());
+  tui.send(JSON.stringify({ id: 1, method: "initialize", params: {} }));
+  tui.send(JSON.stringify({ id: 2, method: "thread/start", params: {} }));
+  await until(() => peer.state === "idle");
+  fake.notify("turn/started", { threadId: "th1", turn: { id: "old", startedAt: 1_800_000_000 } });
+  fake.notify("turn/started", { threadId: "th1", turn: { id: "new", startedAt: 1_800_000_001 } });
+  for (const turnId of ["old", "new"]) {
+    fake.notify("error", { threadId: "th1", turnId, error: { codexErrorInfo: "usageLimitExceeded" } });
+  }
+  await until(() => hard.length === 2);
+  expect(hard).toEqual([{ turnStartedAt: 1_800_000_000_000, turnStartedAtLatest: 1_800_000_000_999 },
+    { turnStartedAt: 1_800_000_001_000, turnStartedAtLatest: 1_800_000_001_999 }]);
 });

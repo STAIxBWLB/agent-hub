@@ -6,7 +6,7 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { claudePeer, claudeStateFile } from "../hub/claude-state.ts";
+import { claudePeer, claudeStateFile, isClaudeSessionUuid } from "../hub/claude-state.ts";
 
 const input = await Bun.stdin.text();
 let own = "";
@@ -18,13 +18,25 @@ try {
   const dir = process.env.AGENTHUB_STATE_DIR;
   // Usage is per account and shared; context and session belong to this peer (#450 I3: a claude-<name> instance).
   const peer = claudePeer(process.env.AGENTHUB_PEER_ID);
+  const sessionId = typeof parsed.session_id === "string" ? parsed.session_id : typeof parsed.sessionId === "string" ? parsed.sessionId : "";
   if (limits && dir) {
     mkdirSync(dir, { recursive: true });
     const file = join(dir, "claude-usage.json");
-    writeFileSync(`${file}.tmp`, JSON.stringify({ at: Date.now(), rate_limits: limits }));
+    const quotaWindow = (window: unknown) => {
+      if (!window || typeof window !== "object") return undefined;
+      const value = window as { used_percentage?: unknown; resets_at?: unknown };
+      const used = value.used_percentage;
+      const resets = typeof value.resets_at === "number" || typeof value.resets_at === "string" ? Number(value.resets_at) : NaN;
+      if (typeof used !== "number" || !Number.isFinite(used)) return undefined;
+      return { used_percentage: used, ...(Number.isFinite(resets) && resets > 0 ? { resets_at: resets } : {}) };
+    };
+    const rate_limits = { five_hour: quotaWindow(limits.five_hour), seven_day: quotaWindow(limits.seven_day) };
+    const launchId = process.env.AGENTHUB_LAUNCH_ID;
+    writeFileSync(`${file}.tmp`, JSON.stringify({ at: Date.now(), peer, ...(isClaudeSessionUuid(sessionId) ? { sessionId } : {}),
+      ...(isClaudeSessionUuid(launchId) ? { launchId } : {}), rate_limits }), { mode: 0o600 });
     renameSync(`${file}.tmp`, file);
   }
-  const sessionId = typeof parsed.session_id === "string" ? parsed.session_id : typeof parsed.sessionId === "string" ? parsed.sessionId : "";
+
   if (sessionId && dir) {
     // Bind context to the launcher, daemon and native session. Persist no prompts or transcript text.
     mkdirSync(dir, { recursive: true });

@@ -5917,6 +5917,95 @@ session may turn protection on but cannot weaken it. No agent surface changes it
 Like other machine-local security defaults, loading it requires git to establish
 that the file is untracked; a dropped value is reported by the settings result.
 
+## Quota renewal
+
+Use `ahub budget renew <peer> --reset` in a person terminal after refreshing
+the same account, or `ahub budget renew <peer> --switched` after switching.
+Add `--json` for one document with the outcome and any guidance. Both forms
+keep the budget gate active. Any moved tasks stay assigned where they are.
+Check the task board before running a printed assignment command. An older
+pause without a recorded source peer points to the task for inspection.
+
+Before changing accounts or resetting a window, checkpoint any turn that must
+continue and check the task board for work already handed over. Use reset for
+the same account and switched for a different one. Either mode can be used
+before or during a budget pause. Renewal keeps manual and conductor holds,
+leaves moved work with its current owner and clears earlier quota evidence.
+An old provider value cannot establish a new baseline. The hub treats equal
+usage as a repeat when the reset times are within 15 minutes or either time
+is missing. A quota value
+set explicitly through the authenticated console at or after renewal can trigger
+the gate. It provides no evidence about which process produced a provider reading.
+
+When the provider window predates renewal, the first accepted provider reading
+for each source sets its own forecast baseline. The forecast uses the rise in
+provider usage over the time since that source's baseline. It needs at least five percentage points of
+increase and at least 15 minutes of elapsed time. The dashboard and CLI label
+this projection `rate since the renewal`, and JSON uses `basis: "renewal"`.
+Reset-time jitter and small dips leave the baseline in place. A materially
+different reset time, an expired reset bound or a reset-sized usage drop starts
+a fresh baseline. A hub restart also needs a fresh provider reading. The average
+can reflect a recent speed-up late, especially in a weekly window.
+
+Claude observations are grouped by session and, when present, launch. Codex
+observations are grouped by peer and app-server process. These IDs stay in
+memory. A source with too little evidence can temporarily hide a warning while
+its reading is shown. When a source with enough evidence is shown again, the
+same account and window has one Attention item without a separate push notice.
+A source can still report a
+cached value with a newer timestamp. Without a renewal, the usual forecast
+can still treat a cached value from another source as current.
+
+After `--reset`, a cached value that differs from the discarded reading can
+still open a budget pause. A fresher reading clears it when every fresh
+gating window is more than ten percentage points under the gate. At the
+default 99% gate, all those windows must be below 89%. Otherwise the pause
+can end on the first budget tick at least one minute after the saved reset
+time once the peer is attached. The person can end it earlier through
+`ahub budget resume`, which applies its normal override.
+
+Claude's in-session account change remains unverified. After a switched renewal,
+Claude's provider quota stays unknown and its soft gate is off. A hard quota
+refusal still pauses Claude, and the person can supply a value with
+`ahub budget set`. Restarting Claude does not restore provider readings under
+this rule. Codex home comparisons happen only for switched renewal and keep
+the paths private. While a Codex reviewer attempt is in flight, the hub reports
+its home comparison as unknown and leaves the account unchanged. Matching homes still require a newly launched app-server
+before soft quota is accepted. The model-free fixture verified an offline
+Codex relaunch can replace that process without restarting the hub. Native
+thread continuation remains unverified. Check the checkpoint and board first.
+
+For a matching home, finish or stop the current Codex turn and exit its TUI.
+Wait for the printed project-scoped status command to show the peer offline,
+then run the printed start command. If it ran before detach, the hub can
+reuse the old app-server. Quota remains unknown until a newly started process
+reports a usable reading.
+
+For differing homes, renewal refuses and leaves the pause in place. Run the
+printed chain from the shell that selects the new home, outside any agent
+session. It stops the whole project hub, starts it without default agents or
+the console, renews quota, then launches Codex. Each successful step is
+required before the next starts. Down waits for shutdown without waiting for running turns to finish. It can
+refuse if hub ownership or lifecycle admission is unavailable. Finish active turns before proceeding and check the printed recovery step on a
+failure. Reopen any listed other sessions after renewing, in a separate
+terminal if Codex takes over the first one. A fresh print reviewer has no
+session to reopen. The printed Claude start command does not request the
+earlier conversation. A displayed start command is scoped by project ID, so it works from another folder using the same hub
+registry and carries no home path. For an unverified home, correct the cause and run the printed renewal
+retry. Wait for an active Codex reviewer to settle if it blocks comparison.
+If the hub cannot return status before renewal, no renewal request is sent.
+If the renewal request loses its reply, check the printed project-scoped
+`ahub budget` command before retrying. The hub may already have saved it.
+
+The Kimi 5-hour hub count starts a fresh window after either renewal mode,
+with or without a pause. It counts usage measured strictly after the saved
+renewal, including reviewer usage and eligible rows replayed after a restart.
+An unreadable or future measurement cannot restore the soft count. A clock
+change can leave out real use and delay a soft pause. Usage events, totals and
+hard refusals keep their normal behavior. The count has no provider baseline,
+so its forecast stays unknown while its window predates renewal. The hub
+counts Kimi work it observes, including work from a session on the old login.
+
 ## Automatic CI shard retries
 
 Set `ci_shard_retries` in `.agenthub/sdlc.toml` and restart the hub. The setting

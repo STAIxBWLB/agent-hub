@@ -1993,7 +1993,7 @@ function windowKindOf(w) { return w.kind || (w.id === 'tokens' ? 'count' : w.sou
 // #1513 AC2: the same sentence the console and `ahub budget` print, and never a date when the hub claims none.
 const PROJECTION_CAUSE = { few_points: 'too few points yet', no_burn: 'no burn yet', reset_first: 'it resets first', unknown_usage: 'no usable reading' };
 function projectionText(p, when) {
-  return p.state === 'projected' ? 'reaches its limit ' + when(p.at) + (p.basis === 'window' ? ' (rate since the window opened)' : '') : 'no forecast: ' + (PROJECTION_CAUSE[p.cause] || 'unknown');
+  return p.state === 'projected' ? 'reaches its limit ' + when(p.at) + (p.basis === 'renewal' ? ' (rate since the renewal)' : p.basis === 'window' ? ' (rate since the window opened)' : '') : 'no forecast: ' + (PROJECTION_CAUSE[p.cause] || 'unknown');
 }
 function appendRoleDetails(target, peer) {
   if (typeof peer.form === 'string') target.append(el('p', 'Form: ' + peer.form, 'meta'));

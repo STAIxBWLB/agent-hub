@@ -1,10 +1,14 @@
 import { codexItemActivity } from "./definitions/native-activity.ts";
 import type { ActivityKind } from "../hub/peer-activity.ts";
 import { codexAccountUsage, codexQuotaWindowInput } from "./definitions/native-quota.ts";
+import { stampQuotaBoundary, type QuotaStamp } from "../hub/quota-origin.ts";
+import type { QuotaOrigin } from "../hub/budget.ts";
 import type { QuotaAccountUsage } from "../hub/quota-account.ts";
 import type { ModelOverrideSelection } from "./registry-types.ts";
 import { isNativeModelToken } from "./model-token.ts";
 import { spawn, type ChildProcess } from "node:child_process";
+import { isAbsolute, join } from "node:path";
+import { realPath } from "../hub/project.ts";
 import type { Server, ServerWebSocket } from "bun";
 import { renderDigest, replyAudience, replyParent, type Envelope, type PeerId } from "../hub/envelope.ts";
 import type { PermissionMode } from "../hub/permission-mode.ts";
@@ -18,8 +22,26 @@ import type { CapabilityManifest } from "../hub/capabilities.ts";
 import { codexSkillsManifest, NATIVE_PINS } from "./native-capabilities.ts";
 import { ACTION_BUDGET_OPTION, type ActionGateVerdict, type PermissionRequest } from "./acp.ts";
 
+export function effectiveAppServerHome(env: NodeJS.ProcessEnv): string | undefined {
+  const configured = env.CODEX_HOME;
+  if (configured?.trim()) return isAbsolute(configured) ? configured : undefined;
+  return env.HOME && isAbsolute(env.HOME) ? join(env.HOME, ".codex") : undefined;
+}
+
+function compareQuotaHomes(callerHome: string | undefined, ownedHome: string | undefined): "same" | "different" | "unknown" {
+  if (!callerHome || !isAbsolute(callerHome) || !ownedHome) return "unknown";
+  try { return realPath(callerHome) === realPath(ownedHome) ? "same" : "different"; }
+  catch { return "unknown"; }
+}
+
+/** For an adapter whose next Codex launch uses the hub's own environment. */
+export function compareNextCodexQuotaHome(peer: string, callerHome: string | undefined): "same" | "different" | "unknown" {
+  return compareQuotaHomes(callerHome, effectiveAppServerHome(peerChildEnv(peer)));
+}
+
 // ponytail: paused quota reads use a fixed 60s cadence; a validated operational cadence setting is the upgrade path if tuning is needed.
 const PAUSED_USAGE_POLL_MS = 60_000;
+const QUOTA_TURN_HISTORY = 128;
 
 const UNIDENTIFIED_CANCELLATION_NOTICE = "Codex cancelled turn has no verified native id; reattach the native session before further hub delivery";
 const PLANNER_SANDBOX_REFUSAL = "Codex planner thread requires a confirmed read-only sandbox";
@@ -60,7 +82,7 @@ export interface CodexOptions {
   /** Appended to the standing instruction of the first delivery (role contract). */
   preamble?: string;
   /** Window-only native fields plus allowlisted account diagnostics; hard means a turn was refused for quota. */
-  onUsage?: (rateLimits: unknown, hard: boolean, accountUsage?: QuotaAccountUsage) => void;
+  onUsage?: (rateLimits: unknown, hard: boolean, accountUsage?: QuotaAccountUsage, origin?: QuotaOrigin) => void;
   /** Host-only observation of the canonical account pause. It grants no resume authority. */
   usagePause?: { current(): boolean; subscribe(changed: () => void): () => void };
   /** Tokens the thread used since the previous update (see `tokenTotal` for how they are counted). */
@@ -136,6 +158,8 @@ export class CodexPeer extends BasePeer {
   private modelStartSequence = 0;
   private readonly restoringApprovals = new Map<string | number, string>();
   private proc: ChildProcess | undefined;
+  /** In-memory provenance for a successfully spawned app-server. Never part of status or a restart record. */
+  private readonly processLaunch = new WeakMap<ChildProcess, { home?: string; startedAt: number; stamp: QuotaStamp }>();
   private server: Server<Link> | undefined;
   private link: Link | undefined; // the connection that owns the current thread
   /** Claimed as soon as a TUI WebSocket opens, before it can start a thread. */
@@ -157,6 +181,7 @@ export class CodexPeer extends BasePeer {
   private deliveryEpoch = 0;
   /** Cancellation tombstones last until that exact native completion or session replacement. */
   private readonly retiredTurns = new Set<string>();
+  private readonly quotaTurnStarts = new Map<string, number>();
   private unidentifiedCancellation = false;
   /** Fixed operator guidance only; native identifiers and agent text never enter status. */
   get statusNotice(): { code: "unidentified-cancellation"; message: string } | undefined {
@@ -510,6 +535,19 @@ export class CodexPeer extends BasePeer {
     return /turn in progress|no active turn|not injectable|rejected|usage limit/i.test(error.message);
   }
 
+  private appServerEnv(): NodeJS.ProcessEnv {
+    return peerChildEnv(this.id, { ...process.env, ...(this.opts.env ?? {}) });
+  }
+
+  /** Path operands stay local to this adapter; the caller receives only a comparison result. */
+  compareQuotaHome(callerHome: string | undefined): "same" | "different" | "unknown" {
+    if (this.opts.upstreamUrl || !callerHome || !isAbsolute(callerHome)) return "unknown";
+    const proc = this.proc;
+    const home = proc && proc.exitCode === null && proc.signalCode === null
+      ? this.processLaunch.get(proc)?.home : effectiveAppServerHome(this.appServerEnv());
+    return compareQuotaHomes(callerHome, home);
+  }
+
   private async spawnAppServer(): Promise<string> {
     const port = this.opts.appPort;
     const probe = () => fetch(`http://127.0.0.1:${port}/healthz`).then((r) => r.ok, () => false);
@@ -517,14 +555,20 @@ export class CodexPeer extends BasePeer {
       throw new Error(`port ${port} already answers /healthz: an app-server the hub does not own is running (orphan from a crashed hub?)`);
     }
     let gone = "";
-    const env = peerChildEnv(this.id, { ...process.env, ...(this.opts.env ?? {}) });
+    const env = this.appServerEnv();
+    // Fence by spawn issuance. A delayed spawn callback is not evidence that the process started after renewal.
+    const startedAt = Date.now(), stamp = stampQuotaBoundary();
     this.proc = spawn(this.opts.bin ?? "codex", ["app-server", "--listen", `ws://127.0.0.1:${port}`, ...(this.opts.extraArgs ?? [])], {
       cwd: this.opts.cwd,
       env,
       stdio: ["ignore", "ignore", "pipe"],
       detached: true, // its own process group, stopped as a whole (#113): `codex` is a launcher with a native child
     });
-    trackGroup(this.proc);
+    const launched = this.proc;
+    launched.once("spawn", () => {
+      this.processLaunch.set(launched, { home: effectiveAppServerHome(env), startedAt, stamp });
+    });
+    trackGroup(launched);
     this.proc.stderr?.on("data", (d) => this.opts.log?.(`[${this.id}] ${String(d).trimEnd()}`));
     this.proc.on("error", (e) => (gone = `cannot run ${this.opts.bin ?? "codex"}: ${e.message}`));
     this.proc.on("exit", (code) => {
@@ -567,7 +611,7 @@ export class CodexPeer extends BasePeer {
     this.onDoing?.("reset");
     this.contextEpoch++;
     this.deliveryEpoch++;
-    this.retiredTurns.clear(); this.unidentifiedCancellation = false;
+    this.retiredTurns.clear(); this.quotaTurnStarts.clear(); this.unidentifiedCancellation = false;
     this.activeTurns.clear();
     this.unboundAccepted = false;
     for (const p of this.pending.values()) {
@@ -895,7 +939,7 @@ export class CodexPeer extends BasePeer {
     this.onDoing?.("reset");
     this.contextEpoch++;
     this.deliveryEpoch++;
-    this.retiredTurns.clear(); this.unidentifiedCancellation = false;
+    this.retiredTurns.clear(); this.quotaTurnStarts.clear(); this.unidentifiedCancellation = false;
     this.activeTurns.clear();
     this.unboundAccepted = false;
     this.forgetTurn();
@@ -968,9 +1012,18 @@ export class CodexPeer extends BasePeer {
     this.readUsage(); schedule();
   }
 
+  private quotaOrigin(): QuotaOrigin | undefined {
+    const launch = this.proc && this.processLaunch.get(this.proc);
+    return launch && { processStartedAt: launch.startedAt, processStamp: launch.stamp };
+  }
+
+  readQuotaNow(): void {
+    this.readUsage();
+  }
+
   /** account/rateLimits/read through the TUI's connection; late replies never escape or update a replacement input. */
   private readUsage(): void {
-    const link = this.link, epoch = this.usageEpoch;
+    const link = this.link, epoch = this.usageEpoch, proc = this.proc, origin = this.quotaOrigin();
     if (this.usageStopped || !this.opts.onUsage || !link || link.up.readyState !== WebSocket.OPEN) return;
     const id = this.nextId--;
     const finish = () => { clearTimeout(this.usageRequests.get(id)); this.usageRequests.delete(id); };
@@ -978,18 +1031,22 @@ export class CodexPeer extends BasePeer {
     timer.unref?.(); this.usageRequests.set(id, timer);
     this.pending.set(id, { resolve: result => {
       finish();
-      if (!this.usageStopped && this.link === link && this.usageEpoch === epoch)
-        this.opts.onUsage?.(codexQuotaWindowInput(result?.rateLimits), false, codexAccountUsage(result));
+      if (!this.usageStopped && this.link === link && this.usageEpoch === epoch && this.proc === proc)
+        this.opts.onUsage?.(codexQuotaWindowInput(result?.rateLimits), false, codexAccountUsage(result), origin);
     }, reject: finish });
     try { link.up.send(JSON.stringify({ method: "account/rateLimits/read", id })); }
     catch { finish(); this.pending.delete(id); }
   }
 
   private onNotification(link: Link, method: string, params: any): void {
-    // Account-level notifications carry no threadId.
-    if (link === this.link && method === "account/rateLimits/updated") return void this.opts.onUsage?.(codexQuotaWindowInput(params.rateLimits), false);
+    // Account notifications carry no threadId. An account update is a hint to read quota from the current link.
+    if (link === this.link && method === "account/updated") return this.readUsage();
+    if (link === this.link && method === "account/rateLimits/updated") return void this.opts.onUsage?.(codexQuotaWindowInput(params.rateLimits), false, undefined, this.quotaOrigin());
     if (link === this.link && method === "error" && params.error?.codexErrorInfo === "usageLimitExceeded") {
-      this.opts.onUsage?.({ rateLimitReachedType: "usageLimitExceeded" }, true);
+      const key = typeof params.threadId === "string" && typeof params.turnId === "string" ? `${params.threadId}\0${params.turnId}` : undefined;
+      const turnStartedAt = key ? this.quotaTurnStarts.get(key) : undefined;
+      this.opts.onUsage?.({ rateLimitReachedType: "usageLimitExceeded" }, true, undefined,
+        turnStartedAt === undefined ? undefined : { turnStartedAt, turnStartedAtLatest: turnStartedAt + 999 });
     }
     if (link !== this.link || params.threadId !== this.threadId) return;
     // #878: the bound thread's name and its plan's in-progress step, for the hub's DOING column only.
@@ -1031,6 +1088,11 @@ export class CodexPeer extends BasePeer {
       const nativeTurn = params.turn?.id ?? `unknown:${Date.now()}`;
       this.unboundAccepted = false;
       this.activeTurns.add(nativeTurn);
+      const startedSeconds = params.turn?.startedAt;
+      if (typeof nativeTurn === "string" && typeof startedSeconds === "number" && Number.isSafeInteger(startedSeconds) && startedSeconds > 0) {
+        this.quotaTurnStarts.set(`${this.threadId}\0${nativeTurn}`, startedSeconds * 1000);
+        if (this.quotaTurnStarts.size > QUOTA_TURN_HISTORY) this.quotaTurnStarts.delete(this.quotaTurnStarts.keys().next().value!);
+      }
       for (const id of [...this.unboundDeliveries]) this.addTurnDelivery(nativeTurn, id);
       this.lastAnswer = "";
       this.setState("busy");

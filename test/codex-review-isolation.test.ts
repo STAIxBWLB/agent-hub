@@ -4,8 +4,13 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { realPath } from "../src/hub/project.ts";
 import { codexCoreDenyGlobs, codexReviewerBackend, denyCoversDirectory } from "../src/adapters/codex-review-isolation.ts";
+import { compareNextCodexQuotaHome } from "../src/adapters/codex-appserver.ts";
 import { writeTrust } from "../src/adapters/compat.ts";
-import type { ReviewerPrepareContext } from "../src/adapters/reviewer-print.ts";
+import { ReviewerPrintPeer, type ReviewerPrepareContext } from "../src/adapters/reviewer-print.ts";
+
+import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
+import { ControlClient } from "../src/hub/control-client.ts";
+import { HUB, newEnvelope } from "../src/hub/envelope.ts";
 
 function fixture(mode = "ok") {
   const root = mkdtempSync(join(tmpdir(), "ahub-codex-review-proof-")), cwd = join(root, "repo");
@@ -16,7 +21,12 @@ function fixture(mode = "ok") {
 const [mode, calls, ...a] = process.argv.slice(2);
 appendFileSync(calls!, JSON.stringify(a) + "\\n");
 if(a[0] === "--version") { console.log(mode === "version" ? "codex-cli 0.165.0" : mode === "modern" ? "codex-cli 0.163.0" : "codex-cli 0.146.0"); process.exit(0); }
-if(a[0] === "exec") { throw new Error("model must not run in isolation prepare"); }
+if(a[0] === "exec") {
+ if(mode !== "capture-home") throw new Error("model must not run in isolation prepare");
+ await Bun.write(calls + ".env", JSON.stringify({ HOME: process.env.HOME, CODEX_HOME: process.env.CODEX_HOME }));
+ for(let i = 0; i < 400 && !await Bun.file(calls + ".release").exists(); i++) await Bun.sleep(5);
+ process.exit(0);
+}
 if(mode === "abort" || mode === "hang") await new Promise(() => {});
 if(mode === "overflow") { console.log("x".repeat(140000)); process.exit(0); }
 if(a[0] === "features" && a[1] === "list") {
@@ -486,3 +496,80 @@ test("#1493 when no usable base exists the refusal is fixture_root_denied, names
     expect(readdirSync(join(denied, "tmp"))).toEqual([]);
   } finally { f.close(); }
 });
+
+test("Codex reviewer preparation and quota-home comparison use the same configured home", async () => {
+  const f = fixture(), home = join(f.root, "home"), codexHome = join(f.root, "codex-home");
+  const previousHome = process.env.HOME, previousCodexHome = process.env.CODEX_HOME;
+  try {
+    mkdirSync(home); mkdirSync(codexHome);
+    process.env.HOME = home;
+    process.env.CODEX_HOME = codexHome;
+    const launch = await codexReviewerBackend.prepare(f.ctx);
+    if ("unavailable" in launch) throw new Error(launch.unavailable);
+    try {
+      expect(launch.env?.HOME).toBe(home);
+      expect(launch.env?.CODEX_HOME).toBe(codexHome);
+      expect(compareNextCodexQuotaHome(f.ctx.peer, codexHome)).toBe("same");
+      expect(compareNextCodexQuotaHome(f.ctx.peer, home)).toBe("different");
+    } finally { await launch.cleanup?.(); }
+  } finally {
+    if (previousHome === undefined) delete process.env.HOME; else process.env.HOME = previousHome;
+    if (previousCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = previousCodexHome;
+    f.close();
+  }
+});
+
+const REVIEW_HOME_TEST_TIMEOUT_MS = 10_000;
+for (const configured of ["set", "blank", "missing"] as const) {
+  test(`Codex reviewer launch uses the compared home and marks its active attempt (${configured})`, async () => {
+    const pollUntil = performance.now() + REVIEW_HOME_TEST_TIMEOUT_MS - 1500; // Reserve the end of the test for cleanup.
+    const f = fixture("capture-home"), home = join(f.root, "home"), otherHome = join(f.root, "other-home");
+    const override = join(f.root, "quota-home"), capture = f.calls + ".env", stateDir = join(f.root, "state");
+    let hub: Awaited<ReturnType<typeof startDaemon>> | undefined, person: ControlClient | undefined;
+    const savedHome = process.env.HOME, savedCodexHome = process.env.CODEX_HOME;
+    const peer = new ReviewerPrintPeer(f.ctx.peer, {
+      cwd: f.cwd, command: f.ctx.command, mcpConfig: f.ctx.mcpConfig, systemPrompt: f.ctx.systemPrompt,
+      watchdogMs: 5000, backend: codexReviewerBackend, verdictSince: () => false,
+    });
+    try {
+      for (const dir of [join(home, ".codex"), join(otherHome, ".codex"), override]) mkdirSync(dir, { recursive: true });
+      process.env.HOME = home;
+      if (configured === "missing") delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = configured === "set" ? override : "";
+      const effectiveHome = configured === "set" ? override : join(home, ".codex");
+      hub = await startDaemon({ cwd: f.cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+        config: { ...DEFAULT_CONFIG, instances: { "codex-review": { kind: "codex", roles: ["reviewer"] } },
+          memory: { ...DEFAULT_CONFIG.memory, enabled: false }, pi: { ...DEFAULT_CONFIG.pi, auto_start: false } } });
+      person = await ControlClient.connect(stateDir, { role: "console", projectRoot: f.cwd });
+      const renew = () => person!.request({ t: "budget_renew", peer: f.ctx.peer, mode: "switched", callerHome: effectiveHome });
+      await peer.start();
+      hub.bus.add(peer);
+      expect(await renew()).toMatchObject({ ok: true, homeComparison: "same" });
+      expect(peer.quotaLaunchInFlight()).toBe(false);
+      expect(compareNextCodexQuotaHome(f.ctx.peer, effectiveHome)).toBe("same");
+      expect(compareNextCodexQuotaHome(f.ctx.peer, join(otherHome, ".codex"))).toBe("different");
+      await peer.deliver([newEnvelope(HUB, "Review fixture", {
+        kind: "review", to: [f.ctx.peer], refs: { task: "21", commit: "a".repeat(40), reviewRevision: "7" },
+      })], "home-proof");
+      while (performance.now() < pollUntil && !await Bun.file(capture).exists()) await Bun.sleep(5);
+      if (!await Bun.file(capture).exists()) throw new Error("Codex reviewer fixture did not capture the launch environment");
+      const expectedCodexHome = configured === "set" ? override : configured === "blank" ? "" : undefined;
+      expect(JSON.parse(readFileSync(capture, "utf8"))).toEqual({ HOME: home, ...(expectedCodexHome === undefined ? {} : { CODEX_HOME: expectedCodexHome }) });
+      expect(peer.quotaLaunchInFlight()).toBe(true);
+      const refused = await renew();
+      expect(refused).toMatchObject({ ok: false, homes: [{ peer: f.ctx.peer, result: "unknown" }] });
+      expect(JSON.stringify(refused)).not.toContain(f.root);
+      writeFileSync(f.calls + ".release", "");
+      while (performance.now() < pollUntil && peer.quotaLaunchInFlight()) await Bun.sleep(5);
+      expect(peer.quotaLaunchInFlight()).toBe(false);
+      expect(await renew()).toMatchObject({ ok: true, homeComparison: "same" });
+    } finally {
+      person?.close();
+      await hub?.stop();
+      await peer.stop();
+      if (savedHome === undefined) delete process.env.HOME; else process.env.HOME = savedHome;
+      if (savedCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = savedCodexHome;
+      f.close();
+    }
+  }, REVIEW_HOME_TEST_TIMEOUT_MS);
+}

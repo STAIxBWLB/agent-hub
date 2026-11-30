@@ -24,6 +24,7 @@ export function startFakeAppServer(
       return srv.upgrade(req) ? undefined : new Response("no", { status: 400 });
     },
     websocket: {
+      open(ws) { ws.subscribe("fixture-account-notifications"); },
       async message(ws, data) {
         const msg = JSON.parse(String(data));
         requests.push(msg); onRequest?.(msg);
@@ -37,7 +38,10 @@ export function startFakeAppServer(
           reply({ thread: { id: msg.params.threadId }, model: "fake", ...(reportApprovalPolicy ? { approvalPolicy: msg.params.approvalPolicy ?? "untrusted" } : {}) });
           return note("thread/tokenUsage/updated", { threadId: msg.params.threadId, turnId: "old", tokenUsage: { total: usage(threadTotal), last: usage(800) } });
         }
-        if (msg.method === "account/rateLimits/read") return reply(rateLimitsRead ? rateLimitsRead() : { rateLimits: { primary: { usedPercent, windowDurationMins: 300, resetsAt: 1_900_000_000 }, secondary: null } });
+        if (msg.method === "account/rateLimits/read") {
+          const value = rateLimitsRead ? rateLimitsRead() : { rateLimits: { primary: { usedPercent, windowDurationMins: 300, resetsAt: 1_900_000_000 }, secondary: null } };
+          return reply(value instanceof Promise ? await value : value);
+        }
         if (msg.method === "thread/revert") {
           reverted.push(msg.params);
           onRevert?.(msg.params);
@@ -119,5 +123,8 @@ export function startFakeAppServer(
       },
     },
   });
-  return { url: `ws://127.0.0.1:${server.port}`, stop: () => server.stop(true), reverted, requests };
+  return { url: `ws://127.0.0.1:${server.port}`, stop: () => server.stop(true), reverted, requests,
+    notifyAccountUpdated: () => server.publish("fixture-account-notifications", JSON.stringify({ method: "account/updated", params: {} })),
+    notify: (method: string, params: unknown) => server.publish("fixture-account-notifications", JSON.stringify({ method, params })),
+  };
 }

@@ -162,13 +162,13 @@ export interface ReviewerPrintOptions {
   /** Host journal ACK before any usage-producing child is constructed; absent port refuses that launch. */
   usageIntent?(attempt: string, task: number): boolean;
   /** Proven native quota is account evidence, independent of whether this task later reroutes. */
-  onQuota?(reading: NativeReviewerQuota, attempt: string, current: () => boolean): boolean;
+  onQuota?(reading: NativeReviewerQuota, attempt: string, current: () => boolean, turnStartedAt: number): boolean;
   /** Only after this attempt's owned group and watch have settled. Never grants task authority. */
   quotaSettled?(attempt: string): void;
   /** ACK after owned settlement and usage read; failed ACK retains the private profile for recovery. */
   usageSettled?(attempt: string, outcome: "complete" | "unknown", task: number): boolean;
   /** True confirms that the host re-offered the current review; void/false retains uncertainty. */
-  onUnavailable?(failure: ReviewerFailure, current: () => boolean): boolean | void | Promise<boolean | void>;
+  onUnavailable?(failure: ReviewerFailure, current: () => boolean, turnStartedAt?: number): boolean | void | Promise<boolean | void>;
   onNoVerdict?(diagnostic: ReviewerNoVerdict, current: () => boolean): void;
   log?(line: string): void;
   taskMcp?(task: number, current: () => boolean): ReviewerMcpSession;
@@ -223,6 +223,16 @@ export class ReviewerPrintPeer extends BasePeer {
   private observerSessionIdValue: string | undefined;
   get isolationReceipt(): ReviewerIsolationReceipt | undefined { return this.receipt; }
   reviewObserverInputHeld(): boolean { return this.opts.reviewObserverHeld?.() ?? false; }
+
+  compareQuotaHome(): "unknown" | undefined {
+    return this.quotaLaunchInFlight() ? "unknown" : undefined;
+  }
+
+  /** An active attempt can still use a prior spawn environment, including during child cleanup. */
+  quotaLaunchInFlight(): boolean {
+    return this.activeDeliveryId !== undefined || this.preparation !== undefined
+      || this.child !== undefined || this.childCleanup !== undefined;
+  }
   /** The task whose review the running child was started for (R4: the hub records `fresh` for its verdict). */
   reviewing: number | undefined;
   /** Privacy-only identity for a fresh review profile; never part of resume or budget authority. */
@@ -257,6 +267,13 @@ export class ReviewerPrintPeer extends BasePeer {
     try { if (this.childCurrent?.() === false) { this.abortReview("review policy changed"); return undefined; } }
     catch { this.abortReview("review policy changed"); return undefined; }
     return this.reviewSeq;
+  }
+
+  private readonly quotaFailureStarts = new WeakMap<ReviewerFailure, number>();
+
+  private rememberQuotaStart(failure: ReviewerFailure, turnStartedAt: number): ReviewerFailure {
+    if (failure.cause === "quota") this.quotaFailureStarts.set(failure, turnStartedAt);
+    return failure;
   }
 
   constructor(id: string, private readonly opts: ReviewerPrintOptions) { super(id, opts.watchdogMs); }
@@ -345,7 +362,7 @@ export class ReviewerPrintPeer extends BasePeer {
       if (env.private) { failure = { state: "needs_review", reason: "a private review is the person's, never a cloud reviewer's" }; break; }
       const since = Date.now();
       let result: { code: number | null; quota: boolean; quotaReadings?: readonly NativeReviewerQuota[]; trace: ReviewerTraceState };
-      try { result = await this.review(env, task, generation); }
+      try { result = await this.review(env, task, generation, since); }
       catch (error) {
         if (generation !== this.generation) return;
         if (error instanceof ReviewerInputAdmissionError) {
@@ -391,9 +408,9 @@ export class ReviewerPrintPeer extends BasePeer {
           else this.opts.log?.(reviewerNoVerdictLine(this.id, diagnostic));
         } catch { this.opts.log?.(reviewerNoVerdictLine(this.id, { task, exitCode: result.code, reviewCalled: false }, undefined, true)); }
         const quotaMetadata = result.quotaReadings?.length ? { quota: result.quotaReadings } : {};
-        if (target) reroute.push({ ...target, cause: result.quota ? "quota" : "no_verdict", ...quotaMetadata });
+        if (target) reroute.push(this.rememberQuotaStart({ ...target, cause: result.quota ? "quota" : "no_verdict", ...quotaMetadata }, since));
         if (result.quota) {
-          reroute.push(...remainingFailures(batch, index + 1, "quota").map(failure => ({ ...failure, ...quotaMetadata })));
+          reroute.push(...remainingFailures(batch, index + 1, "quota").map(failure => this.rememberQuotaStart({ ...failure, ...quotaMetadata }, since)));
           batch.next = envs.length;
           break;
         }
@@ -419,7 +436,7 @@ export class ReviewerPrintPeer extends BasePeer {
       const identity = JSON.stringify([failed.task, failed.head, failed.flowRevision]);
       if (seen.has(identity)) continue;
       seen.add(identity);
-      try { if (await this.opts.onUnavailable?.(failed, () => generation === this.generation) !== true) reoffered = false; }
+      try { if (await this.opts.onUnavailable?.(failed, () => generation === this.generation, this.quotaFailureStarts.get(failed)) !== true) reoffered = false; }
       catch { reoffered = false; this.opts.log?.(`[${this.id}] reviewer fallback could not be recorded; inspect the task`); }
     }
     return reoffered;
@@ -456,7 +473,7 @@ export class ReviewerPrintPeer extends BasePeer {
     if (this.opts.admit?.(env) === false) throw new ReviewerAdmissionError(this.opts.bindingCurrent?.(task, binding) === false ? "stale_binding" : "policy_changed");
   }
 
-  private async review(env: Envelope, task: number, generation: number): Promise<{ code: number | null; quota: boolean; quotaReadings?: readonly NativeReviewerQuota[]; trace: ReviewerTraceState }> {
+  private async review(env: Envelope, task: number, generation: number, turnStartedAt: number): Promise<{ code: number | null; quota: boolean; quotaReadings?: readonly NativeReviewerQuota[]; trace: ReviewerTraceState }> {
     const revision=Number(env.refs?.reviewRevision);
     const binding: ReviewerReviewBinding=Object.freeze({head:env.refs?.commit,flowRevision:Number.isSafeInteger(revision)&&revision>0?revision:undefined});
     this.assertAdmission(env, task, binding);
@@ -539,13 +556,13 @@ export class ReviewerPrintPeer extends BasePeer {
     const observeQuota = (reading: NativeReviewerQuota) => {
       const key = JSON.stringify(reading);
       if (publishedQuota.has(key)) return;
-      try { if (this.opts.onQuota?.(reading, quotaAttempt, () => generation === this.generation) === true) publishedQuota.add(key); }
+      try { if (this.opts.onQuota?.(reading, quotaAttempt, () => generation === this.generation, turnStartedAt) === true) publishedQuota.add(key); }
       catch { /* Retain the proven quota in the batch even if its immediate account write could not commit. */ }
     };
     const rememberQuota = () => {
       const batch = this.batch, target = batch?.targets[batch.next];
       if (!batch || generation !== this.generation || target?.task !== task) return;
-      const failure: ReviewerFailure = { ...target, cause: "quota", ...(quotaReadings.size ? { quota: [...quotaReadings.values()] } : {}) };
+      const failure = this.rememberQuotaStart({ ...target, cause: "quota", ...(quotaReadings.size ? { quota: [...quotaReadings.values()] } : {}) }, turnStartedAt);
       const prior = batch.failures.findIndex(row => row.task === target.task && row.head === target.head && row.flowRevision === target.flowRevision && row.cause === "quota");
       if (prior < 0) batch.failures.push(failure); else batch.failures[prior] = failure;
     };

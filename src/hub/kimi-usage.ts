@@ -32,6 +32,8 @@ export interface KimiUsagePorts {
   now(): number;
   /** `budget.kimi_tokens_5h`, read live: 0 turns the window off, never the events. */
   ceiling(): number;
+  /** Saved renewal for the shared Kimi account, independent of the usage journal. */
+  renewalAt?(): number | undefined;
   /** The adapter's own session id, undefined when none is bound. */
   session(peer: string): string | undefined;
   /** One delayed drain at a time. Its cancellation leaves no live timer. Production uses an unreferenced timer. */
@@ -71,11 +73,13 @@ export class KimiUsage {
   private readonly taintedUntil = new Map<string, number>();
   private readonly reviewerSources = new Set<string>();
   private stopped = false;
+  private renewedAt: number | undefined;
 
   constructor(private readonly ports: KimiUsagePorts) {}
 
   /** Rows an earlier hub run already recorded: never counted twice, and still inside the window. */
   seed(rows: { id: string; at: number; counted: number }[]): void {
+    this.syncRenewal();
     for (const row of rows) {
       this.seen.add(row.id);
       if (row.counted > 0 && this.ports.now() - row.at <= KIMI_WINDOW_MS) this.window.add(row.at, row.counted);
@@ -110,6 +114,20 @@ export class KimiUsage {
 
   /** A new window: the old counts would pause the peer again at once (after a budget resume). */
   reset(): void { this.window.reset(); this.taintedUntil.clear(); }
+
+  private syncRenewal(): void {
+    const at = this.ports.renewalAt?.();
+    if (at === this.renewedAt) return;
+    this.renewedAt = at;
+    this.window.reset();
+  }
+
+  private addToWindow(at: number, now: number, counted: number): number {
+    this.syncRenewal();
+    if (this.renewedAt !== undefined && !measuredAfterRenewal(at, this.renewedAt, now)) return 0;
+    this.window.add(Math.min(at, now), counted);
+    return counted;
+  }
 
   /** Called when a turn starts. It binds the session, fixes the history floor and captures this turn's immutable attribution. */
   turnStarted(peer: string, turn?: KimiTurnStart): void {
@@ -191,11 +209,10 @@ export class KimiUsage {
     if (!/^[a-f0-9]{32}$/.test(row.id) || !Number.isFinite(row.at) || row.at <= 0 || counters.some(value => !Number.isSafeInteger(value) || value < 0)
       || !Number.isSafeInteger(counters.reduce((sum, value) => sum + value, 0))) throw new Error("invalid reviewer usage observation");
     if (this.seen.has(row.id)) return false;
-    const counted = kimiCountedTokens(row);
+    const counted = kimiCountedTokens(row), now = this.ports.now();
     this.ports.record(peer, row, counted, attributed);
     this.seen.add(row.id); this.reviewerSources.add(peer);
-    this.window.add(Math.min(row.at, this.ports.now()), counted);
-    this.report(peer);
+    if (this.addToWindow(row.at, now, counted) > 0 || this.renewedAt === undefined) this.report(peer);
     return true;
   }
   reviewerReplayIncomplete(peer: string): void { this.reviewerReplayUnknown = true; this.ports.forget(peer); }
@@ -238,9 +255,9 @@ export class KimiUsage {
       const counted = kimiCountedTokens(row), attributed = this.attribute(bound, row.at);
       this.ports.record(peer, row, counted, attributed);
       this.seen.add(row.id);
-      this.window.add(Math.min(row.at, now), counted);
-      if (counted > 0) bound.reportPending = true;
-      added += counted;
+      const addedToWindow = this.addToWindow(row.at, now, counted);
+      if (addedToWindow > 0) bound.reportPending = true;
+      added += addedToWindow;
     }
     return added;
   }
@@ -263,26 +280,36 @@ export class KimiUsage {
 
   /** The window as a reading, only while every Kimi peer's log reads cleanly: otherwise the figure is unknown, never a short count. */
   private report(peer: string): void {
+    this.syncRenewal();
     const ceiling = this.ports.ceiling(), now = this.ports.now();
     if (!ceiling || this.reviewerReplayUnknown || this.reviewerAttempts.size) return;
     for (const state of this.bound.values()) if (state.unknown) return;
     for (const until of this.taintedUntil.values()) if (now < until) return;
-    const oldest = this.window.oldest(now);
-    this.ports.report(peer, { used: this.window.sum(now) / ceiling, resetsAt: (oldest ?? now) + KIMI_WINDOW_MS, ceiling });
+    const oldest = this.window.oldest(now), sum = this.window.sum(now);
+    if (this.renewedAt !== undefined && sum === 0) { this.ports.forget(peer); return; }
+    this.ports.report(peer, { used: sum / ceiling, resetsAt: (oldest ?? now) + KIMI_WINDOW_MS, ceiling });
   }
+}
+
+function measuredAfterRenewal(measured: number, renewedAt: number, observedAt: number): boolean {
+  return Number.isFinite(measured) && measured > renewedAt && measured <= observedAt;
 }
 
 /**
  * The rows an earlier run recorded, from its `usage` events: their ids are never counted again, and the recent ones refill the window.
  * Only rows recorded after the last `resumedAt` (the newest `budget_resume` of a soft-token peer) refill it: a resume starts a new window
- * (`reset`), and that is not persisted anywhere else, so a restart would otherwise bring the pre-resume rows back and pause the peer again.
+ * (`reset`). A saved renewal independently fences the actual measurement time. Excluded rows retain their ids.
  */
-export function kimiSeedRows(events: readonly { type: string; source?: unknown; id?: unknown; measuredAt?: unknown; at?: unknown; inputTokens?: unknown; cacheWriteTokens?: unknown; outputTokens?: unknown }[], resumedAt = 0): { id: string; at: number; counted: number }[] {
+export function kimiSeedRows(events: readonly { type: string; source?: unknown; id?: unknown; measuredAt?: unknown; at?: unknown; inputTokens?: unknown; cacheWriteTokens?: unknown; outputTokens?: unknown }[], resumedAt = 0, renewedAt?: number): { id: string; at: number; counted: number }[] {
   const n = (value: unknown): number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
   return events.flatMap(e => {
     if (e.type !== "usage" || e.source !== "kimi_wire" || typeof e.id !== "string") return [];
-    const measured = Date.parse(typeof e.measuredAt === "string" ? e.measuredAt : typeof e.at === "string" ? e.at : "");
+    const measured = Date.parse(typeof e.measuredAt === "string" ? e.measuredAt
+      : renewedAt === undefined && typeof e.at === "string" ? e.at : "");
     const recorded = Date.parse(typeof e.at === "string" ? e.at : "");
+    if (renewedAt !== undefined && !measuredAfterRenewal(measured, renewedAt, recorded)) {
+      return [{ id: e.id, at: measured, counted: 0 }];
+    }
     if (!Number.isFinite(measured)) return [];
     // A row before the resume keeps its id (never recounted) and counts for nothing: `counted: 0` leaves the window alone.
     const counted = Number.isFinite(recorded) && recorded <= resumedAt ? 0 : kimiCountedTokens({ inputOther: n(e.inputTokens), inputCacheCreation: n(e.cacheWriteTokens), output: n(e.outputTokens) });

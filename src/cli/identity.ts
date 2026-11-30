@@ -14,6 +14,9 @@ function recoveryAction(args: readonly string[]): string | undefined {
 export const LIVE_TEST_PERSON_REFUSAL = "live-test cannot write person-attributed content; use peer tools or a person's terminal";
 
 /** Person verdicts and user-authored workflow content are never delegated. */
+const isBudgetRenewal = (command: string, args: readonly string[]): boolean =>
+  command === "budget" && args.find(arg => !["--json", "--full", "--ascii"].includes(arg) && !arg.startsWith("--color=")) === "renew";
+
 export function liveTestRefusal(command: string, args: readonly string[], context: { repairedFresh?: boolean } = {}): boolean {
   if (command === "roadmap" && ![undefined, "list", "show", "--json"].includes(args[0])) return true;
   if (command === "roadmap" && args[0] === "--json" && ![undefined, "list", "show"].includes(args[1])) return true;
@@ -27,6 +30,7 @@ export function liveTestRefusal(command: string, args: readonly string[], contex
   if (command === "sdlc" && args[0] === "survey" && args[1] !== "show") return true;
   // #1403 A4: starting a security audit files a task; only `show` stays a live-test read.
   if (command === "sdlc" && args[0] === "audit" && args[1] !== "show") return true;
+  if (isBudgetRenewal(command, args)) return true;
   if (command === "model") return true; // #1317: even listing runtime overrides is person-only, never live-test delegated.
   if (command === "sdlc" && (args[0] === "authorize-release" || args[0] === "plan-review" || args[0] === "release-assign" || args[0] === "merge" || args[0] === "train" && args[1] !== "report")) return true;
   if (args.some(arg => arg === "--as-user" || arg.startsWith("--as-user="))) return true;
@@ -239,6 +243,7 @@ export function cliCommandLabel(command: string, args: readonly string[], catalo
   if (command === "lineage") return ["show", "link"].includes(args[0] ?? "") ? `lineage ${args[0]}` : "lineage";
   if (command === "guidance") return ["create", "list", "show", "withdraw"].includes(args[0] ?? "") ? `guidance ${args[0]}` : "guidance";
   if (command === "model") return ["list", "set", "clear"].includes(args[0] ?? "") ? `model ${args[0]}` : "model";
+  if (isBudgetRenewal(command, args)) return "budget renew";
   if (command === "peer") return args[0] === "takeover" ? "peer takeover" : "peer";
   if (command === "backlog") return ["list", "add", "pull", "pull-ready", "split", "return", "plan", "pin", "undo"].includes(args[0] ?? "") ? `backlog ${args[0]}` : "backlog";
   if (command === "board" && args[0] === "import") return "board import";

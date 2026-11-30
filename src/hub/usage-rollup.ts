@@ -10,7 +10,7 @@ import { segmentsOf, streamEnd } from "./log-rotation.ts";
  * - `token_rollup`: one row per day, peer and task for the hub's own `tokens` increments, which exist for every peer (Jcode and Kimi report no usage record).
  * - Issue, PR and release are never stored: they are joined from the board's current links at query time (`TaskLinks`), so a task linked later is
  *   grouped under its issue for the history it already spent.
- * - `limit_events`: every `budget_pause`, `budget_resume` and `quota_reset` event, in order.
+ * - `limit_events`: every `budget_pause`, `budget_resume`, `budget_renew` and `quota_reset` event, in order.
  * - `rollup_state`: the byte offset up to which the log was folded, and the time of the first event.
  *
  * A pass reads at most `maxBytesPerPass` from the stored offset, keeps only whole lines, and commits the rows and the new offset in one
@@ -56,7 +56,7 @@ export interface UsageRow {
 /** `taskPii`: the filtered task is private, so the console shows `[pii]` for it (ids and numbers only). */
 export interface UsageResult { by: UsageGroup; since?: number; until?: number; task?: number; taskPii?: true; rows: UsageRow[]; unattributed?: UsageRow; coverage: { records: number; withUsage: number; withoutUsage: number }; throughOffset: number }
 
-export interface LimitRow { at: string; type: "budget_pause" | "budget_resume" | "quota_reset"; peer: string; window: string; detail: Record<string, string | number> }
+export interface LimitRow { at: string; type: "budget_pause" | "budget_resume" | "budget_renew" | "quota_reset"; peer: string; window: string; detail: Record<string, string | number> }
 export interface OpenPause { peer: string; window: string; since: string; resetsAt: number }
 /** `history` is the newest `shown` of `total` events: `truncated` says so, and `omitted` is how many older ones are not in it. `open` is held by the hub now;
  *  `endedUnknown` is a pause the events never closed and the hub no longer holds (cleared by `ahub reset`, which keeps the log byte for byte). */
@@ -222,7 +222,7 @@ export class UsageRollup {
       case "task": return this.foldTask(e);
       case "usage": return this.foldUsage(e);
       case "tokens": return this.foldTokens(e);
-      case "budget_pause": case "budget_resume": case "quota_reset": return this.foldLimit(e);
+      case "budget_pause": case "budget_resume": case "budget_renew": case "quota_reset": return this.foldLimit(e);
     }
   }
 
@@ -275,6 +275,12 @@ export class UsageRollup {
 
   private foldLimit(e: any): void {
     if (typeof e.peer !== "string") return;
+    if (e.type === "budget_renew") {
+      if (e.by !== "person" || (e.mode !== "reset" && e.mode !== "switched")) return;
+      this.db.query("INSERT INTO limit_events (at, type, peer, window, detail) VALUES (?, ?, ?, ?, ?)")
+        .run(e.at, e.type, e.peer, "unknown", JSON.stringify({ mode: e.mode, by: "person" }));
+      return;
+    }
     const { type, at, peer, window: win, ...rest } = e;
     const detail: Record<string, string | number> = {};
     for (const [k, v] of Object.entries(rest)) if (k !== "v" && (typeof v === "number" || (typeof v === "string" && k !== "reason"))) detail[k] = v as string | number;

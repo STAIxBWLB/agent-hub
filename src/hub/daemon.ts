@@ -158,7 +158,7 @@ import { ExecutionBudget } from "./execution-budget.ts";
 import { claudeReportedTokens, readClaudeTranscriptCompletion, readClaudeTranscriptUsage, waitForClaudeCompletion } from "./usage.ts";
 import type { ServerWebSocket } from "bun";
 import { isAcpPeer, managedAcpLaunch, verifyManagedAcpLaunch, type AcpOptions, type AcpPeer, QwenIdentityError, ACTION_BUDGET_OPTION, type PermissionRequest, type ActionGateVerdict } from "../adapters/acp.ts";
-import { isCodexPeer, type CodexPeer } from "../adapters/codex-appserver.ts";
+import { compareNextCodexQuotaHome, isCodexPeer, type CodexPeer } from "../adapters/codex-appserver.ts";
 import { isPiPeer, PiVersionRefusal, type PiPeer } from "../adapters/pi.ts";
 import { isQwenDualPeer, qwenDualVersionAsync, type QwenDualPeer } from "../adapters/qwen-dual.ts";
 import { startModelRelay, type ModelRelay } from "../models/relay.ts";
@@ -200,7 +200,7 @@ import { Briefs, preferRecordItems, type NativeItem, type BriefTask } from "../m
 import { Board, isClosedTaskState, taskProposalAt, taskHasStarted, CLASSES, type Task, type TaskClass } from "./board.ts";
 import { UsageRollup, USAGE_GROUPS, LIMITS_MAX, type UsageGroup } from "./usage-rollup.ts";
 import { Budget, readNativeQuota } from "./budget.ts";
-import { projectExhaustion, windowLeft, WINDOW_MINS, type ExhaustionProjection } from "./budget-projection.ts";
+import { earlyBudgetWarning, projectExhaustion, windowLeft, WINDOW_MINS, type ExhaustionProjection } from "./budget-projection.ts";
 import { remoteEnvelope, HUB } from "./envelope.ts";
 import { applyTurnAttribution, turnAttribution } from "./turn-attribution.ts";
 import { recallMemoryLines, trimToTokens, aggregateUse, orderByUse } from "../memory/recall.ts";
@@ -382,6 +382,8 @@ export interface DaemonOptions {
   kimiHome?: string;
   /** Host-only delayed-drain scheduler; tests fire it explicitly. Production leaves it unset and uses unreferenced timers. */
   kimiUsageScheduler?: KimiUsageScheduler;
+  /** Test seam for the Claude usage-file poll only. Production uses the default interval. */
+  claudeUsagePollMs?: number;
   /** Host-only replay-window test ceiling (1..512); never read from project config or a tool. */
   toolWriteReplayMaxEntries?: number;
   /** Host-only evidence seam; never supplied by project config or control messages. */
@@ -3782,6 +3784,7 @@ export async function startDaemon(opts: DaemonOptions) {
   const quotaEvents = new QuotaEventFilter(event);
   const budget = new Budget(join(opts.stateDir, "hub.db"), config.budget, instanceBudgetHooks({
     definitionOf,
+    allowSwitchedReading: (peer, _at, origin) => definitionOf(peer)?.start.daemonPort === "codex-appserver" && !!origin?.processStamp,
     pause: (peer) => bus.pause(peer),
     resume: (peer) => {
       if (!manualPaused.has(peer) && !conductorHolds.has(peer)) bus.resume(peer);
@@ -3801,8 +3804,8 @@ export async function startDaemon(opts: DaemonOptions) {
     // #683 U1: pauses, resumes and derived resets go to the event log, ids and numbers only.
     ledger: entry => event(entry),
     reading: (peer, windows, hard, at) => { queueMicrotask(() => tasks.refreshReviewerQuotaWaits()); quotaEvents.record(peer, windows.map((w) => ({ id: w.id, used: w.used, ...(w.resetsAt ? { resetsAt: w.resetsAt } : {}) })), hard, at); },
-    handoff: (peer, context, urgentOnly) => tasks.reassignForPause(peer, context, urgentOnly),
-    resumed: (record) => {
+    handoff: async (peer, context, urgentOnly) => (await tasks.reassignForPause(peer, context, urgentOnly)).map(move => ({ ...move, from: peer })),
+    resumed: (record, renewal) => {
       // Coalesce unread notices without forgetting the public moves they carried.
       const moves = new Map<string, typeof record.moved[number]>();
       const earlier: string[] = [];
@@ -3817,9 +3820,9 @@ export async function startDaemon(opts: DaemonOptions) {
       }
       for (const move of record.moved) moves.set(JSON.stringify([move.id, move.role, move.to, move.title]), move);
       const unreadMoves = [...moves.values()];
-      if (definitionOf(record.peer)?.budget?.resetSoftTokensOnResume) kimiUsage.reset(); // a new window: the old counts would pause it again at once
+      if (!renewal && definitionOf(record.peer)?.budget?.resetSoftTokensOnResume) kimiUsage.reset(); // a new window: the old counts would pause it again at once
       const moved = unreadMoves.length ? `While you were paused these moved: ${unreadMoves.map((m) => `${m.title} (${m.role} -> ${m.to ?? "nobody"})`).join("; ")}. They stay where they are; ask the user if you should take one back.` : earlier.length ? "Moves from earlier pauses are preserved in the unread notices below." : "Nothing was moved while you were paused.";
-      bus.publish(newEnvelope(HUB, `Your quota window has reset and the hub has resumed you (paused since ${new Date(record.since).toLocaleTimeString()}, ${record.reason}). ${moved}${earlier.length ? ` Earlier unread resume notices: ${earlier.join("\n")}` : ""} Messages queued for you follow.`, { to: [record.peer], kind: "budget", priority: "important", refs: { budgetResume: record.peer, budgetResumeMoves: unreadMoves, ...(earlier.length ? { budgetResumeEarlier: earlier } : {}) } }));
+      bus.publish(newEnvelope(HUB, `${renewal ? "Your quota readings were renewed and the hub has resumed you" : "Your quota window has reset and the hub has resumed you"} (paused since ${new Date(record.since).toLocaleTimeString()}, ${record.reason}). ${moved}${earlier.length ? ` Earlier unread resume notices: ${earlier.join("\n")}` : ""} Messages queued for you follow.`, { to: [record.peer], kind: "budget", priority: "important", refs: { budgetResume: record.peer, budgetResumeMoves: unreadMoves, ...(earlier.length ? { budgetResumeEarlier: earlier } : {}) } }));
       // Publish the complete replacement before removing its evidence. A failed write keeps the old notices.
       for (const id of superseded) bus.withdraw(id);
     },
@@ -3832,11 +3835,14 @@ export async function startDaemon(opts: DaemonOptions) {
   budget.seedResets(startupEvents.flatMap(e => e.type === "quota_reset" ? [{ peer: e.peer, window: e.window, ...(e.resetsAt !== undefined ? { resetsAt: e.resetsAt } : {}) }] : []));
   // #285 phase 2: Kimi's consumption is the hub's own count of its session wire log (`src/adapters/kimi-wire-usage.ts`), not an ACP total.
   const softTokenAccount = (peer: string): boolean => definitionOf(accountOf(peer))?.budget?.resetSoftTokensOnResume === true;
+  const softTokenBudget = adapterCatalog.definitions.find(def => def.budget?.resetSoftTokensOnResume)?.budget;
+  const softTokenRenewalAt = () => softTokenBudget && budget.renewalAt(softTokenBudget.account);
   const kimiEvents = new KimiEventWriter({ append: event, read: () => readEvents(join(opts.stateDir, "events.jsonl")) }, startupEvents);
   const kimiUsage = new KimiUsage({
     home: opts.kimiHome ?? process.env.KIMI_CODE_HOME ?? join(homedir(), ".kimi-code"),
     now: () => Date.now(),
     ceiling: () => config.budget.kimi_tokens_5h,
+    renewalAt: softTokenRenewalAt,
     session: peer => contextSession(peer),
     schedule: opts.kimiUsageScheduler ?? ((delay, run) => {
       const timer = setTimeout(run, delay); timer.unref?.();
@@ -3846,12 +3852,13 @@ export async function startDaemon(opts: DaemonOptions) {
       kimiEvents.write(peer, row, counted, attributed);
       applyKimiTokens(peer, counted, attributed);
     },
-    report: (peer, window) => budget.report(peer, [{ id: "tokens", kind: "count", used: window.used, resetsAt: window.resetsAt, source: `hub count, kimi wire log, of kimi_tokens_5h ${window.ceiling}` }]),
+    report: (peer, window) => budget.reportKimiCount(peer, window),
     forget: peer => budget.forget(peer, "tokens", "count"),
     notice: line => notify(line),
   });
   startupCleanup.push(() => kimiUsage.stop());
-  kimiUsage.seed(kimiSeedRows(startupEvents, Math.max(0, ...startupEvents.flatMap(e => e.type === "budget_resume" && definitionOf(e.peer)?.budget?.resetSoftTokensOnResume ? [Date.parse(e.at)] : []).filter(Number.isFinite))));
+  const kimiResumedAt = Math.max(0, ...startupEvents.flatMap(e => e.type === "budget_resume" && definitionOf(e.peer)?.budget?.resetSoftTokensOnResume ? [Date.parse(e.at)] : []).filter(Number.isFinite));
+  kimiUsage.seed(kimiSeedRows(startupEvents, kimiResumedAt, softTokenRenewalAt()));
   if (!reviewerJournalComplete) {
     // ponytail: a damaged journal cannot prove which owned attempts settled. Keep soft counts unknown;
     // recovery needs a verified settlement, not a guessed expiry from a host start/cap timestamp.
@@ -3944,13 +3951,15 @@ export async function startDaemon(opts: DaemonOptions) {
     const windowStart = resetsAt !== null && windowMins > 0 ? resetsAt - windowMins * 60_000 : null;
     // A stale reading is no usable reading, so its forecast is never served from the cache, never cached, and never
     // computed from points it would not look at (the page polls every second, and a stale row is what a pause leaves).
-    const key = `${peer}\0${window.id}\0${window.at}`;
+    const renewedAt = budget.renewalAt(peer);
+    const key = `${peer}\0${window.id}\0${window.kind}\0${window.at}\0${window.used}\0${resetsAt ?? ""}\0${renewedAt ?? ""}\0${budget.forecastReadingVersion(window) ?? ""}`;
     const cached = window.stale ? undefined : projectionCache.get(key);
     const projection = cached && now - cached.at < PROJECTION_TTL_MS ? cached.value : (() => {
       const value = projectExhaustion({
-        used: window.used, windowStart, resetsAt, now, stale: window.stale,
+        used: window.used, windowStart, resetsAt, now, stale: window.stale, renewedAt, baseline: budget.forecastBaseline(peer, window),
         lookbackMs: windowMins > 0 ? Math.min(PROJECTION_LOOKBACK_MS, windowMins * 60_000) : PROJECTION_LOOKBACK_MS,
-        points: windowStart === null || window.stale ? [] : usageRollup.points(peer, windowStart, now),
+        points: windowStart === null || window.stale || (renewedAt !== undefined && windowStart < renewedAt)
+          ? [] : usageRollup.points(peer, windowStart, now),
       });
       /* ponytail: the cache is per reading and cleared whole past 256 entries; a per-window expiry is the upgrade if a project ever holds more. */
       if (!window.stale) {
@@ -3963,7 +3972,16 @@ export async function startDaemon(opts: DaemonOptions) {
   }
   /** The same view for one peer's row and for a whole status: `left` and the projection ride each window, never the summary. */
   function windowRow(peer: string, row: BudgetRowStatus) {
-    return { ...row, windows: row.windows.map(window => windowView(peer, window)) };
+    const now = Date.now();
+    const windows = row.windows.map(window => windowView(peer, window));
+    const warnings = row.paused ? [] : windows.flatMap(window => {
+      if (window.stale || window.superseded) return [];
+      const at = earlyBudgetWarning(window.projection, window.resetsAt, now);
+      return at === undefined ? [] : [{ window: window.id, at }];
+    });
+    const def = definitionOf(peer);
+    return { ...row, windows, ...(warnings.length ? { warnings } : {}),
+      ...(def?.budget && !def.budget.quotaExempt ? { renewable: true } : {}) };
   }
   function budgetViews(status: ReturnType<Budget["status"]>): ReturnType<Budget["status"]> {
     return Object.fromEntries(Object.entries(status).map(([peer, row]) => [peer, windowRow(peer, row)]));
@@ -4815,12 +4833,13 @@ export async function startDaemon(opts: DaemonOptions) {
         // The file's own timestamp, not "now": a file left behind by yesterday's session is a stale reading, not a fresh one.
         for (const adapter of ADAPTERS.filter(adapter => adapter.transport === "claude-channel")) {
           const windows = readNativeQuota(adapter, usage.rate_limits);
-          if (windows) budget.report(adapter.kind, windows, false, Number(usage.at) || mtime);
+          if (windows) budget.report(adapter.kind, windows, false, Number(usage.at) || mtime, undefined,
+            { forecastSession: { sessionId: usage.sessionId, launchId: usage.launchId } });
         }
       } catch {
         // no tee in this session, or a half-written file: next round
       }
-    }, 5_000),
+    }, opts.claudeUsagePollMs ?? 5_000),
   ];
   let sweepTimer: ReturnType<typeof setInterval> | undefined;
   const rescheduleSweep = () => {
@@ -7612,7 +7631,9 @@ export async function startDaemon(opts: DaemonOptions) {
       tasks: taskNeeds,
       results: unreadResults().map(result => ({ id: result.id, peer: result.peer, since: result.settledAt })),
       facts: [...taskStalls.map(stall => ({ kind: "stall" as const, id: stall.task })), ...pendingTaskOffers.map(offer => ({ kind: "offer" as const, id: offer.task, peer: offer.peer }))],
-      budget: Object.fromEntries(Object.entries(budget.status()).map(([peer, row]) => [peer, row.paused ? { paused: { since: row.paused.since, resetsAt: row.paused.resetsAt } } : {}])),
+      budget: Object.fromEntries(Object.entries(budget.status()).map(([peer, row]) => [peer, row.paused
+        ? { paused: { since: row.paused.since, resetsAt: row.paused.resetsAt } }
+        : includeAttentionItems || includeAttentionInput ? { warnings: windowRow(peer, row).warnings } : {}])),
     };
     const attention = needs(attentionInput, Date.now());
     // #1798: the one hub check, built from the finished peer rows; every surface renders this result.
@@ -8814,7 +8835,7 @@ export async function startDaemon(opts: DaemonOptions) {
         log,
         // Pause synchronously before the adapter requeues a provider-refused prompt (#306).
         onQuotaRefusal: (window) => {
-          budget.report(peer, [window], true);
+          budget.report(peer, [window], true, Date.now(), undefined, { turnStartedAt: turns.get(peer)?.start });
           return !!budget.record(peer) && bus.isPaused(peer);
         },
         // Kimi's usage_update is context occupancy ({used, size}), not consumption (#167): it becomes the peer's
@@ -9021,7 +9042,7 @@ export async function startDaemon(opts: DaemonOptions) {
           ...HUB_TOOLS.map((name) => [`tools.${name}.approval_mode`, '"approve"']),
         ].flatMap(([k, v]) => ["-c", `mcp_servers.agent-hub.${k}=${v}`]),
         preamble: sessionRoleContract(peer),
-        onUsage: (rateLimits, hard, accountUsage) => { const windows = readNativeQuota(adapter, rateLimits); if (windows) budget.report(peer, windows, hard, Date.now(), accountUsage); },
+        onUsage: (rateLimits, hard, accountUsage, origin) => { const windows = readNativeQuota(adapter, rateLimits); if (windows) budget.report(peer, windows, hard, Date.now(), accountUsage, origin); },
         usagePause: { current: () => budget.record(peer) !== undefined, subscribe: changed => budget.watchPause(peer, changed) },
         usagePollMs: config.budget.poll_min * 60_000,
         cwd: executionCwd,
@@ -9555,11 +9576,13 @@ export async function startDaemon(opts: DaemonOptions) {
         },
         facts: env => env.private ? undefined : reviewDiff(executionCwd, env.refs?.commit, { privatePath: path => isDenied(path, config.local.deny) || matchesPolicy(executionCwd, path, config.pii?.paths ?? [], true), nameable: tasks.nameable }),
         verdictSince: (task, since) => board.get(task)?.history.some(h => h.by === peer && h.at >= since && (h.event === "approved" || h.event === "changes_requested")) === true,
-        onQuota: (value, attempt, current) => {
+        onQuota: (value, attempt, current, turnStartedAt) => {
           const reading = nativeReviewerQuota(value);
           if (!reading || !current() || bus.peers.get(peer) !== reviewer || !/^[a-f0-9]{32}$/.test(attempt)) return false;
+          const renewedAt = budget.renewalAt(peer);
+          if (renewedAt !== undefined && turnStartedAt < renewedAt) return false;
           unsettledReviewerQuota.set(attempt, { account: accountOf(peer), peer });
-          budget.report(peer, [reading], true);
+          budget.report(peer, [reading], true, Date.now(), undefined, { turnStartedAt });
           return budget.record(peer) !== undefined;
         },
         quotaSettled: attempt => {
@@ -9594,14 +9617,14 @@ export async function startDaemon(opts: DaemonOptions) {
           const safe = visible && hostSafe && diagnostic.refusal !== undefined && boundedSafe(diagnostic.refusal) && tasks.publicMetadataText(diagnostic.refusal) ? diagnostic.refusal : undefined;
           log(reviewerNoVerdictLine(peer, diagnostic, safe, !visible));
         },
-        onUnavailable: (failure, current) => {
+        onUnavailable: (failure, current, turnStartedAt) => {
           const attached = () => current() && bus.peers.get(peer) === reviewer;
           if (!attached()) return false;
           if (failure.cause === "quota") {
             const readings = (failure.quota ?? []).map(nativeReviewerQuota).filter((row): row is NonNullable<typeof row> => row !== undefined);
             // ponytail: reviewer-only children have no attached native quota transport. Only an attached account sibling
             // or Budget's existing evaluate/expiry paths can end a pause; never infer an early reset here.
-            if (readings.length && !budget.record(peer)) budget.report(peer, readings, true);
+            if (readings.length && !budget.record(peer)) budget.report(peer, readings, true, Date.now(), undefined, { turnStartedAt });
             // Canonical account handoff may already have moved this exact review while applying the hard pause.
             if (!tasks.reviewBindingCurrent(peer, failure.task, failure)) return true;
           }
@@ -13800,6 +13823,65 @@ export async function startDaemon(opts: DaemonOptions) {
           .catch((e: Error) => reply({ t: "ask", ok: false, error: e.message }));
         return;
       }
+      case "budget_renew": {
+        // Authenticate the person before reading even the shape of the optional home field.
+        if (c.role !== "console" || c.instructed) {
+          return void reply({ t: "budget_renew", ok: false, error: "only the person may renew quota; run ahub budget renew in a person terminal" });
+        }
+        const peer = typeof msg.peer === "string" && PEER_ID.test(msg.peer) ? msg.peer : undefined;
+        const mode = msg.mode;
+        if (!peer || (mode !== "reset" && mode !== "switched")) {
+          return void reply({ t: "budget_renew", ok: false, error: "renew requires a peer and exactly one mode; run ahub budget renew <peer> --reset or --switched" });
+        }
+        const def = definitionOf(peer);
+        if (!def) return void reply({ t: "budget_renew", ok: false, error: "unknown peer; choose a peer shown by ahub budget" });
+        if (!def.budget || def.budget.quotaExempt) return void reply({ t: "budget_renew", ok: false, error: "this peer has no renewable quota; inspect ahub budget" });
+        const account = accountOf(peer);
+        const compareHomes = mode === "switched" && definitionOf(account)?.start.daemonPort === "codex-appserver";
+        const quotaRuntime = (id: string) => isFixedBuiltinDefinition(definitionOf(id)) ? bus.peers.get(id) : undefined;
+        const compare = () => {
+          if (!compareHomes) return [];
+          const caller = typeof msg.callerHome === "string" ? msg.callerHome : undefined;
+          return accountMembers(account).map(id => {
+            try {
+              const result = quotaRuntime(id)?.compareQuotaHome?.(caller) ?? compareNextCodexQuotaHome(id, caller);
+              return { peer: id, result };
+            } catch {
+              return { peer: id, result: "unknown" as const };
+            }
+          });
+        };
+        const refused = (matches: ReturnType<typeof compare>) => {
+          const mismatches = matches.filter(match => match.result !== "same");
+          if (!mismatches.length) return false;
+          reply({ t: "budget_renew", ok: false, homes: mismatches, error: "Codex home differs or could not be verified; quota was not renewed" });
+          return true;
+        };
+        if (recoveryActive() || stopping) return void reply({ t: "budget_renew", ok: false, error: "quota was not renewed during recovery or shutdown; retry when the hub is ready" });
+        if (refused(compare())) return;
+        const changed = new Error("renewal home comparison changed");
+        void budget.renew(peer, mode, () => {
+          if (refused(compare())) throw changed;
+        }).then(result => {
+          const members = accountMembers(account);
+          if (definitionOf(account)?.start.daemonPort === "codex-appserver") {
+            for (const id of members) {
+              try { quotaRuntime(id)?.readQuotaNow?.(); }
+              catch { /* The renewal is already saved. A failed read must not replace its reply. */ }
+            }
+          }
+          reply({ t: "budget_renew", ok: true, ...result, ...(compareHomes ? { homeComparison: "same" } : {}),
+            ...(compareHomes ? { pending: members.filter(id => definitionOf(id)?.start.daemonPort === "codex-appserver") } : {}),
+            ...(mode === "switched" && definitionOf(account)?.transport === "claude-channel" ? {
+              softQuota: "Claude quota stays unknown after switching. Its soft gate is off. A hard refusal still pauses Claude, and you can supply a value with ahub budget set.",
+            } : {}) });
+        }, error => {
+          if (error === changed) return;
+          const stalled = error instanceof Error && error.message.startsWith("budget renewal was not saved;");
+          reply({ t: "budget_renew", ok: false, error: stalled ? error.message : "quota renewal did not finish; inspect ahub budget and retry when the hub is ready" });
+        });
+        return;
+      }
       case "budget":
         if (c.role !== "console") {
           if (msg.resume !== undefined || msg.set !== undefined) return void reply({ t: "budget", ok: false, error: "budget mutations are console commands" });
@@ -13809,8 +13891,9 @@ export async function startDaemon(opts: DaemonOptions) {
         if (msg.resume) {
           if (!budget.override(String(msg.resume))) return void reply({ t: "budget", ok: false, error: `${msg.resume} is not paused by the budget coordinator` });
         } else if (msg.set) {
+          if (c.instructed) return void reply({ t: "budget", ok: false, error: "only the person may set quota; use ahub budget in a person terminal" });
           const used = Number(msg.set.used);
-          if (!bus.peers.has(String(msg.set.peer)) && !budget.record(String(msg.set.peer))) return void reply({ t: "budget", ok: false, error: `unknown peer: ${msg.set.peer}` });
+          if (!bus.peers.has(String(msg.set.peer)) && !budget.record(String(msg.set.peer)) && budget.renewalAt(String(msg.set.peer)) === undefined) return void reply({ t: "budget", ok: false, error: `unknown peer: ${msg.set.peer}` });
           if (!(used >= 0 && used <= 1)) return void reply({ t: "budget", ok: false, error: "used must be between 0 and 1" });
           budget.report(String(msg.set.peer), [{ id: msg.set.window === "week" ? "week" : "5h", kind: "manual", used, ...(msg.set.resetsInMs ? { resetsAt: Date.now() + Number(msg.set.resetsInMs) } : {}), source: "ahub budget set" }]);
         }
