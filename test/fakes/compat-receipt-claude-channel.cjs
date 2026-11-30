@@ -22,7 +22,7 @@ if (fault === "hang") { setTimeout(() => {}, 60000); return; }
 if (fault === "zero-exit") { process.stderr.write(`error: unknown option '${unknown[0]}'\n`); process.exit(0); }
 if (fault === "oversized") { const chunk = "x".repeat(65536) + "\n"; for (let i = 0; i < 4; i++) process.stderr.write(chunk); process.exit(1); }
 if (fault === "silent" || unknown.length === 0) process.exit(1);
-if (fault === "needs-two" && unknown.length === 1) process.exit(1); // the first control passes, the single-option control does not
+if (fault === "needs-two" && unknown.length === 1 && !args.includes(FLAG)) process.exit(1); // the first control passes, the single-option control does not
 let named = [unknown[0]];
 if (fault === "last-only") named = [unknown[unknown.length - 1]];
 if (fault === "all") named = unknown;

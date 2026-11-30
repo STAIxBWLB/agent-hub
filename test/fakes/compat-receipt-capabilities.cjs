@@ -76,6 +76,7 @@ rl.on("line", line => {
     const version = fault === "wrong-version" ? "0.0.1" : fixture.version;
     if (fault === "malformed") { process.stdout.write("this is not json\n"); return; }
     const caps = { loadSession: fault !== "no-load-session" };
+    if (fault === "method-result-first") send({ id: 1, method: "server/ask", result: { protocolVersion: 1, agentInfo: { name: "other-agent", version: "0.0.1" } } }); // a method AND a result with our id: still a request
     if (fault === "req1-first") send({ id: 1, method: "server/ask", params: {} }); // a server request that carries the id of our request: never the answer
     if (fault === "bool-first") send({ id: true, result: { protocolVersion: 1, agentInfo: { name: "other-agent", version: "0.0.1" } } }); // true == 1 in Python
     if (fault === "float-first") process.stdout.write('{"jsonrpc":"2.0","id":1.0,"result":{"protocolVersion":1,"agentInfo":{"name":"other-agent","version":"0.0.1"}}}\n'); // raw text: JSON.stringify prints 1.0 as 1
@@ -85,6 +86,7 @@ rl.on("line", line => {
     const update = { sessionUpdate: "available_commands_update", availableCommands: commands() };
     if (qwen) update._meta = { availableSkills: [] };
     const list = sessionId => send({ method: "session/update", params: { sessionId, update } });
+    if (fault === "method-result-session-first") send({ id: 2, method: "server/ask", result: { sessionId: "other" } });
     if (fault === "req2-first") send({ id: 2, method: "server/ask", params: {} });
     if (fault === "bool-session-first") send({ id: true, result: { sessionId: "other" } });
     if (fault === "foreign-session") { list("some-other-session"); send({ id: request.id, result: { sessionId: "fixture-session" } }); return; }
