@@ -102,7 +102,37 @@ if [ -n "$shard" ]; then
   # #548: a shard starts the suite cold. Several tests run the system git (PATH=/usr/bin:/bin) with a 1000 ms timeout; on a fresh hosted macOS runner the first execs of /usr/bin/git
   # (the Xcode shim, then the real binary) take over a second, and each is killed at the timeout before it can finish, so the first tests that use it fail (hosted shards 3 and 4 of PR #954:
   # 8 tests, all at the 1000 ms timeout, where the same tests take about 140 ms in an unsharded leg that has run git earlier). One unbounded exec warms it. Failure to warm is not a failure.
-  # ponytail: the warm-up covers git only; the upgrade path is raising the 1000 ms test timeouts if another cold executable shows up.
+  # Hosted shards also probe gh once: Pi and the local worker wait for the same auth status check.
+  # ponytail: warm only git and gh, and measure gh. If more first-use delays show up, trace the slow step before adding another warm-up.
+  if [ "${GITHUB_ACTIONS:-}" = true ]; then
+    warm_gh() (
+      local executable=$1 pid watchdog result=ok
+      if ! command -v "$executable" >/dev/null 2>&1; then printf 'missing\n'; return; fi
+      # Use separate process groups so the timeout also stops any probe descendants.
+      set -m
+      GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 "$executable" auth status --hostname github.com >/dev/null 2>&1 &
+      pid=$!
+      (
+        sleep 15
+        if kill -0 -- "-$pid" 2>/dev/null; then
+          printf 'timed out\n'
+          kill -KILL -- "-$pid" 2>/dev/null || true
+        fi
+      ) &
+      watchdog=$!
+      wait "$pid" 2>/dev/null || result=failed
+      kill -KILL -- "-$watchdog" 2>/dev/null || true
+      wait "$watchdog" 2>/dev/null || true
+      printf '%s\n' "$result"
+    )
+    # Bash time has millisecond precision on both runners, without another executable.
+    gh_warm_result=$(export LC_ALL=C; TIMEFORMAT='%3R'; { time warm_gh "${AHUB_CHECK_WARM_GH:-gh}"; } 2>&1)
+    gh_warm_elapsed=${gh_warm_result##*$'\n'}
+    gh_warm_class=${gh_warm_result%%$'\n'*}
+    gh_warm_seconds=${gh_warm_elapsed%.*}
+    gh_warm_fraction=${gh_warm_elapsed#*.}
+    echo "check: gh warm-up $((10#$gh_warm_seconds * 1000 + 10#$gh_warm_fraction)) ms ($gh_warm_class)" >&2
+  fi
   warm_git=${AHUB_CHECK_WARM_GIT:-/usr/bin/git}
   if [ -x "$warm_git" ]; then "$warm_git" --version >/dev/null 2>&1 || true; fi
 fi
