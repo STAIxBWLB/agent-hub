@@ -1,4 +1,4 @@
-"""#1808 listing-shape producer for the Codex `skills/list` answer.
+"""#1808 producer for the Codex app-server legs: the `skills/list` listing shape (mode `listing`, the default) and the `initialize` handshake (mode `handshake`).
 
 The candidate (`codex app-server`, stdio) runs under the macOS seatbelt sandbox with every network operation denied, loopback included. A launcher
 (codex-sandbox-launcher.py) runs in the same process that becomes the candidate: it tries a connection to this driver's loopback listener, reports the
@@ -8,7 +8,8 @@ A leg can pass only when, in this run: the same listener accepted a connection f
 EPERM (a permission refusal; refused, timeout or any other error proves nothing), the listener received nothing from the launcher, and the launcher's pid is the
 candidate's pid. Otherwise the leg is not-run. Then `initialize`, the `initialized` notification and `skills/list` are sent (no thread, no turn) and the answer is
 compared with what the C0 receipt recorded (docs/verification/2026-10-30-445-capability-probes.md, leg 2). Output carries fixed codes and counts only.
-The sandbox does not log denied network attempts, so only the launcher's own attempt is evidence. Importing this file runs nothing.
+The sandbox does not log denied network attempts, so only the launcher's own attempt is evidence. Mode `handshake` stops after the `initialize` answer: it sends no `initialized`
+notification and no `skills/list`, and compares only that the answer is a result carrying a `userAgent` whose version is the exact candidate version. Importing this file runs nothing.
 """
 import json
 import os
@@ -219,6 +220,9 @@ def run_listing(config):
                 agent = message['result'].get('userAgent')
                 match = AGENT.match(agent) if isinstance(agent, str) and len(agent) <= 512 else None
                 check(match is not None and match.group(1) == config['version'], 'identity')
+                if config.get('mode') == 'handshake':
+                    listing = {}
+                    break
                 send(None, 'initialized', notification=True)
                 send(2, 'skills/list', {'cwds': [str(cwd)], 'forceReload': True})
                 stage = 'listing'
@@ -226,7 +230,7 @@ def run_listing(config):
                 check('error' not in message, 'listing-error')
                 listing = message.get('result')
                 break
-        result['counts'] = compare_skills(listing, config['codexHome'], config['cwd'])
+        result['counts'] = {} if config.get('mode') == 'handshake' else compare_skills(listing, config['codexHome'], config['cwd'])
         result['status'], result['cause'], result['shape'] = 'pass', 'ok', 'match'
     except NotRun:
         if result['cause'] != 'platform':

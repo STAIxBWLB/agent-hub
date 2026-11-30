@@ -9,7 +9,8 @@ import { type Cause, type ProofContext, type ProofResult, type ProofResults } fr
 // prompt is sent, and the `available_commands_update` of that session is compared with the shape the C0 receipt recorded (capabilities-acp.py holds the comparison and
 // lists each difference that fails). This module only prepares the private fixture, runs the driver through the bounded command port and maps its result file.
 // It was written from the receipt text and the existing proofs, and tested only with fake executables: no real candidate has been measured.
-const LEG = "listing-shape";
+// kimi-acp (#1808 T3) is the same candidate and rules with one difference: its leg `acp-handshake` stops after `initialize` and `session/new` and compares no listing.
+const LEG_OF = { "kimi-capabilities": "listing-shape", "qwen-capabilities": "listing-shape", "kimi-acp": "acp-handshake" } as const;
 const NODE_GUARD = { kimi: "kimi-loopback-only.cjs", qwen: "qwen-network.cjs" } as const;
 const AGENT = { kimi: "Kimi Code CLI", qwen: "qwen-code" } as const;
 const PACKAGE = { kimi: undefined, qwen: "@qwen-code/qwen-code" } as const;
@@ -30,8 +31,9 @@ interface Driver { status: unknown; cause: unknown; marker: unknown; networkAtte
 
 /** One listing-shape leg. Never starts anything but the exact installed candidate and the private driver; never reads a real home, account or network. */
 export async function runCapabilityProofs(context: ProofContext): Promise<ProofResults> {
-  const kind = context.id === "kimi-capabilities" ? "kimi" : context.id === "qwen-capabilities" ? "qwen" : undefined;
+  const kind = context.id === "kimi-capabilities" || context.id === "kimi-acp" ? "kimi" : context.id === "qwen-capabilities" ? "qwen" : undefined;
   if (!kind) return {};
+  const LEG = LEG_OF[context.id as keyof typeof LEG_OF], mode = context.id === "kimi-acp" ? "handshake" : "listing";
   const fail = (cause: Cause, status: ProofResult["status"] = "fail"): ProofResults => ({ [LEG]: proof(status, cause) });
   const node = Bun.which("node", { PATH: context.env.PATH ?? "" }), python = Bun.which("python3", { PATH: context.env.PATH ?? "" });
   if (!node || !python) return fail("install-unavailable", "not-run");
@@ -74,7 +76,7 @@ export async function runCapabilityProofs(context: ProofContext): Promise<ProofR
         NODE_OPTIONS: preload, PROBE_NETWORK_LOG: network, PROBE_GUARD_MARKER: marker, NO_COLOR: "1", CI: "1" }
       : { PATH: context.env.PATH ?? "", HOME: home, QWEN_HOME: home, QWEN_RUNTIME_DIR: home, TMPDIR: tmp, XDG_CONFIG_HOME: join(home, ".config"), OPENAI_API_KEY: "fixture-not-a-real-key",
         NODE_OPTIONS: preload, PROBE_NETWORK_LOG: network, PROBE_GUARD_MARKER: marker, NO_COLOR: "1", CI: "1" };
-    writeFileSync(config, JSON.stringify({ root: directory, marker, network, output, kind, version: context.version, agentName: AGENT[kind], argv, env, cwd,
+    writeFileSync(config, JSON.stringify({ root: directory, marker, network, output, kind, mode, version: context.version, agentName: AGENT[kind], argv, env, cwd,
       maxBytes: context.limits.outputBytes, rpcSeconds: Math.max(1, Math.min(30, Math.floor(context.limits.legMs / 1000) - 14)) }), { flag: "wx", mode: 0o600 });
     const run = await context.run([python, "-I", here("capabilities-acp.py"), config], {
       cwd: context.cwd, env: { PATH: context.env.PATH ?? "", HOME: context.home, TMPDIR: context.env.TMPDIR ?? tmp, LANG: "C", LC_ALL: "C" }, signal: context.signal,

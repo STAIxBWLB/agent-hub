@@ -15,7 +15,7 @@ const FAKE = join(import.meta.dir, "fakes/compat-receipt-capabilities.cjs");
 const VERSION = "9.8.7";
 type Kind = "kimi" | "qwen";
 
-function fixture(kind: Kind, fault?: string, options: { marker?: boolean; version?: string; run?: ProofContext["run"] } = {}): { context: ProofContext; root: string; dir: string } {
+function fixture(kind: Kind, fault?: string, options: { marker?: boolean; version?: string; run?: ProofContext["run"]; id?: string } = {}): { context: ProofContext; root: string; dir: string } {
   const root = mkdtempSync(join(tmpdir(), "ahub-capabilities-receipt-")); roots.push(root);
   const home = join(root, "home"), prefix = join(root, "prefix"), cwd = join(root, "project");
   for (const folder of [home, cwd]) mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -39,7 +39,7 @@ function fixture(kind: Kind, fault?: string, options: { marker?: boolean; versio
   const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: home, PARENT_CANARY_KEY: "PARENT_CANARY" };
   for (const name of ["TMPDIR", "XDG_CONFIG_HOME", "AGENTHUB_HOME"]) { const folder = join(root, name.toLowerCase()); mkdirSync(folder, { mode: 0o700 }); env[name] = folder; }
   const manifest = JSON.parse(readFileSync(join(import.meta.dir, "../scripts/compat-receipts/manifest.json"), "utf8")) as { entries: Record<string, ManifestEntry> };
-  const id = kind === "qwen" ? "qwen-capabilities" : "kimi-capabilities";
+  const id = options.id ?? (kind === "qwen" ? "qwen-capabilities" : "kimi-capabilities");
   const integrity = kind === "qwen" ? `sha512-${createHash("sha512").update("x").digest("base64")}` : `sha256:${createHash("sha256").update("x").digest("hex")}`;
   const context: ProofContext = { id, version: VERSION, root, home, prefix, cwd, env, signal: new AbortController().signal,
     limits: { totalMs: 30_000, installMs: 1000, legMs: 20_000, outputBytes: 1024 * 1024, artifactBytes: 1024 * 1024, expandedBytes: 2 * 1024 * 1024, archiveEntries: 10 },
@@ -266,3 +266,48 @@ test("another id has no producer here, and the codex leg stays without one", asy
   expect(await runCapabilityProofs({ ...f.context, id: "codex-capabilities" })).toEqual({});
   expect(await runCapabilityProofs({ ...f.context, id: "qwen" })).toEqual({});
 });
+
+// kimi-acp (#1808 T3): the same candidate, marker, network-log, artifact and cleanup rules as kimi-capabilities, with the handshake leg only: no listing is waited for or compared.
+const handshake = async (fault?: string, options: { version?: string } = {}) => {
+  const f = fixture("kimi", fault, { ...options, id: "kimi-acp" });
+  const whole = await runCapabilityProofs(f.context);
+  return { result: whole["acp-handshake"], whole, f };
+};
+const resultFile = (f: { root: string }) => JSON.parse(readFileSync(join(f.root, "capabilities-kimi", "result.json"), "utf8"));
+
+test("kimi-acp: a fake with the recorded identity and capability keys passes the handshake, sends no prompt and compares no listing", async () => {
+  const { result, whole, f } = await handshake();
+  expect(result).toEqual(PASS);
+  expect(Object.keys(whole)).toEqual(["acp-handshake"]);
+  expect(resultFile(f)).toMatchObject({ status: "pass", marker: true, networkAttempts: 0, groupGone: true, promptsSent: 0, counts: {} });
+}, 20_000);
+
+test("kimi-acp: it adds only the capability keys, so a fake whose listing is wrong still passes while a missing capability fails", async () => {
+  expect((await handshake("builtins-order")).result).toEqual(PASS); // the listing is not compared by this leg
+  for (const fault of ["no-load-session", "no-session-caps"]) {
+    const { result, f } = await handshake(fault);
+    expect(result, fault).toEqual({ status: "fail", cause: "proof-failed" });
+    expect(resultFile(f).shape, fault).toBe("capabilities");
+  }
+  for (const fault of ["wrong-identity", "wrong-version"]) {
+    const { result, f } = await handshake(fault);
+    expect(result, fault).toEqual({ status: "fail", cause: "proof-failed" });
+    expect(resultFile(f).shape, fault).toBe("identity");
+  }
+}, 20_000);
+
+test("kimi-acp: the marker, network, early exit and survivor rules of the listing leg hold for the handshake", async () => {
+  const f = fixture("kimi", undefined, { id: "kimi-acp" });
+  const inner = f.context.run;
+  f.context.run = async (argv, options) => {
+    const config = argv[argv.length - 1]!;
+    if (config.endsWith("input.json")) { const value = JSON.parse(readFileSync(config, "utf8")); delete value.env.NODE_OPTIONS; rmSync(config); writeFileSync(config, JSON.stringify(value), { flag: "wx", mode: 0o600 }); }
+    return inner(argv, options);
+  };
+  expect((await runCapabilityProofs(f.context))["acp-handshake"]).toEqual({ status: "not-run", cause: "input" });
+  expect((await handshake("network")).result?.status).toBe("fail");
+  expect((await handshake("exit-early")).result?.status).toBe("fail");
+  const survivor = await handshake("survivor");
+  expect(survivor.result).toEqual({ status: "fail", cause: "cleanup" });
+  await helpersGone(survivor.f.dir);
+}, 20_000);

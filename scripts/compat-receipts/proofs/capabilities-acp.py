@@ -21,6 +21,9 @@ import subprocess
 import sys
 import time
 
+# Mode `handshake` (kimi-acp): the same start, marker, network-log, artifact and cleanup rules, but the listing is neither waited for nor compared. After `initialize` and
+# `session/new` it checks the recorded capability keys (C0 leg 1a: `agentCapabilities.loadSession` true and the `sessionCapabilities` names), the exact agent name and version and a session id.
+KIMI_SESSION_CAPABILITIES = ['list', 'resume', 'close', 'delete', 'fork', 'additionalDirectories']
 KIMI_BUILTINS = ['compact', 'status', 'usage', 'mcp', 'tasks', 'help']
 KIMI_FIXTURE = 'skill:probe-fixture'
 QWEN_FIXTURE = 'probe-fixture'
@@ -200,6 +203,11 @@ def run_listing(config):
                 check('error' not in message and isinstance(message.get('result'), dict), 'initialize')
                 info = message['result'].get('agentInfo')
                 check(isinstance(info, dict), 'identity')
+                if config.get('mode') == 'handshake':
+                    capabilities = message['result'].get('agentCapabilities')
+                    check(isinstance(capabilities, dict) and capabilities.get('loadSession') is True, 'capabilities')
+                    sessions = capabilities.get('sessionCapabilities')
+                    check(isinstance(sessions, dict) and all(name in sessions for name in KIMI_SESSION_CAPABILITIES), 'capabilities')
                 check(info.get('name') == config['agentName'] and info.get('version') == config['version'], 'identity')
                 if kind == 'qwen':
                     check(info.get('title') == 'Qwen Code', 'identity')
@@ -210,20 +218,26 @@ def run_listing(config):
                 sid = message['result'].get('sessionId')
                 check(isinstance(sid, str) and 0 < len(sid) <= 256, 'session')
                 stage = 'listing'
+                if config.get('mode') == 'handshake':
+                    listing = {'update': None}
+                    break
             # The update of OUR session may arrive before or after the answer that names it. A list for another session is never taken.
             if stage == 'listing':
                 mine = [params for params in held if params.get('sessionId') == sid]
                 if mine:
                     listing = mine[0]
                     break
-        update = listing['update']
-        commands = update.get('availableCommands')
-        check(isinstance(commands, list) and 0 < len(commands) <= MAX_ENTRIES, 'count')
-        if kind == 'kimi':
-            check(set(update) == {'sessionUpdate', 'availableCommands'}, 'update-keys')
-            result['counts'] = compare_kimi(commands)
+        if config.get('mode') == 'handshake':
+            result['counts'] = {}
         else:
-            result['counts'] = compare_qwen(update, commands)
+            update = listing['update']
+            commands = update.get('availableCommands')
+            check(isinstance(commands, list) and 0 < len(commands) <= MAX_ENTRIES, 'count')
+            if kind == 'kimi':
+                check(set(update) == {'sessionUpdate', 'availableCommands'}, 'update-keys')
+                result['counts'] = compare_kimi(commands)
+            else:
+                result['counts'] = compare_qwen(update, commands)
         result['status'], result['cause'], result['shape'] = 'pass', 'ok', 'match'
     except TimeoutError:
         result['cause'], result['shape'] = 'timeout', 'late-or-missing'

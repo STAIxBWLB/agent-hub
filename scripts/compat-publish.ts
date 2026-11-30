@@ -8,6 +8,8 @@ export type PublishCause = "ok" | "proof-failed" | "timeout" | "cancelled" | "pl
 export interface PublishManifestEntry {
   receipt: string; runnerOS: readonly string[]; nativePlatform: string; autoAdmit: boolean;
   install: { method: string };
+  /** #1808: set only on an entry whose COMPAT gate is `observe`. Read from the trusted manifest at main, never from a candidate or an artifact; `test/compat-observe-t3-1808.test.ts` pins it to COMPAT in both directions. */
+  observe?: boolean;
   legs: readonly { id: string; category: string; runnerOS: readonly string[]; requiredForAdmission: boolean }[];
 }
 export interface PublishCandidate { id: string; version: string }
@@ -20,7 +22,7 @@ export interface PublishedReceipt extends PublishCandidate {
   ownedStopConfirmed: boolean; processCleanup: "proven" | "unproven"; containment: "disposable-runner-lifetime";
   outcome: PublishStatus; autoAdmit: boolean; legs: PublishedLeg[];
 }
-export type PublishDriftCause = "missing-artifact" | "malformed-artifact" | "proof-failed" | "not-run" | "policy" | "newer-pr" | "already-published";
+export type PublishDriftCause = "missing-artifact" | "malformed-artifact" | "proof-failed" | "contract-drift" | "not-run" | "policy" | "newer-pr" | "already-published";
 export type CompatPublishAction =
   | (PublishCandidate & { kind: "create-pr"; branch: string; receipt: PublishedReceipt })
   | (PublishCandidate & { kind: "update-pr"; branch: string; number: number; receipt: PublishedReceipt })
@@ -160,7 +162,7 @@ export function planCompatPublish(input: CompatPublishInput): CompatPublishPlan 
   for (const candidate of input.candidates) {
     if (!validIdentity(candidate) || selected.has(candidate.id)) throw new CompatPublishInputError(); selected.add(candidate.id);
     const entry = input.manifest[candidate.id]!;
-    if (!entry || typeof entry.autoAdmit !== "boolean" || !entry.legs.length || new Set(entry.legs.map(leg => leg.id)).size !== entry.legs.length
+    if (!entry || typeof entry.autoAdmit !== "boolean" || (entry.observe !== undefined && typeof entry.observe !== "boolean") || !entry.legs.length || new Set(entry.legs.map(leg => leg.id)).size !== entry.legs.length
       || entry.legs.some(leg => !LEG_ID.test(leg.id) || !CATEGORIES.has(leg.category) || typeof leg.requiredForAdmission !== "boolean")
       || !entry.legs.some(leg => leg.requiredForAdmission)) throw new CompatPublishInputError();
   }
@@ -196,7 +198,13 @@ export function planCompatPublish(input: CompatPublishInput): CompatPublishPlan 
       continue;
     }
     const summary = inventory.get(candidate.id)!;
-    if (summary.outcome === "fail" || summary.legs.some(leg => leg.status === "fail")) { drift(candidate, "proof-failed", summary); continue; }
+    if (summary.outcome === "fail" || summary.legs.some(leg => leg.status === "fail")) {
+      // #1808: an `observe` entry whose proof legs failed on the CLI itself (a proof failure or a timeout, nothing else) is contract drift. A leg that did not run, an install, integrity, cleanup or
+      // platform problem, or any data this planner could not read stays `proof-failed`, and so does every entry whose trusted manifest row is not exactly `observe: true`.
+      const failed = summary.legs.filter(leg => leg.status === "fail");
+      const onTheCli = input.manifest[candidate.id]!.observe === true && summary.ownedStopConfirmed && summary.installation.status === "pass" && failed.length > 0 && failed.every(leg => leg.cause === "proof-failed" || leg.cause === "timeout");
+      drift(candidate, onTheCli ? "contract-drift" : "proof-failed", summary); continue;
+    }
     if (summary.outcome !== "pass") { drift(candidate, "not-run", summary); continue; }
     if (!summary.autoAdmit) { drift(candidate, "policy", summary); continue; }
     const previous = input.existingPullRequests.filter(pr => pr.id === candidate.id);

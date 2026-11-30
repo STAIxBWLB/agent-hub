@@ -18,7 +18,7 @@ const VERSION = "9.8.7";
 const REAL = "/usr/bin/sandbox-exec";
 const mac = sandboxAvailable();
 
-function fixture(fault?: string, options: { version?: string; port?: number; packageVersion?: string; packageName?: string } = {}) {
+function fixture(fault?: string, options: { version?: string; port?: number; packageVersion?: string; packageName?: string; id?: string } = {}) {
   const root = mkdtempSync(join(tmpdir(), "ahub-codex-receipt-")); roots.push(root);
   const home = join(root, "home"), prefix = join(root, "prefix"), cwd = join(root, "project");
   for (const folder of [home, cwd]) mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -33,10 +33,10 @@ function fixture(fault?: string, options: { version?: string; port?: number; pac
   const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: home };
   for (const name of ["TMPDIR", "XDG_CONFIG_HOME", "AGENTHUB_HOME", "CODEX_HOME"]) { const folder = join(root, name.toLowerCase()); mkdirSync(folder, { mode: 0o700 }); env[name] = folder; }
   const manifest = JSON.parse(readFileSync(join(import.meta.dir, "../scripts/compat-receipts/manifest.json"), "utf8")) as { entries: Record<string, ManifestEntry> };
-  const context: ProofContext = { id: "codex-capabilities", version: VERSION, root, home, prefix, cwd, env, signal: new AbortController().signal,
+  const context: ProofContext = { id: (options.id ?? "codex-capabilities") as ProofContext["id"], version: VERSION, root, home, prefix, cwd, env, signal: new AbortController().signal,
     limits: { totalMs: 30_000, installMs: 1000, legMs: 20_000, outputBytes: 1024 * 1024, artifactBytes: 1024 * 1024, expandedBytes: 2 * 1024 * 1024, archiveEntries: 10 },
     artifact: { method: "npm-exact", integrity: `sha512-${createHash("sha512").update("x").digest("base64")}`, packageRoot, command: [command] },
-    entry: manifest.entries["codex-capabilities"]!, run: runBoundedReceiptCommand };
+    entry: manifest.entries[options.id ?? "codex-capabilities"]!, run: runBoundedReceiptCommand };
   return { context, root, dir: packageRoot };
 }
 const resultOf = (root: string) => JSON.parse(readFileSync(join(root, "capabilities-codex", "result.json"), "utf8"));
@@ -204,4 +204,29 @@ real("an artifact changed during the run is an integrity failure", async () => {
 
 test("another id has no producer here", async () => {
   expect(await runCodexCapabilityProofs({ ...fixture().context, id: "kimi-capabilities" })).toEqual({});
+}, 20_000);
+
+// codex-appserver (#1808 T3): the same candidate, sandbox and control as the listing leg, with the handshake only: it never sends `initialized` or `skills/list` and compares the exact version in userAgent.
+const shake = async (fault?: string) => {
+  const f = fixture(fault, { id: "codex-appserver" });
+  return { result: (await runCodexCapabilityProofs(f.context, REAL))["appserver-handshake"], f };
+};
+real("codex-appserver: the handshake passes under the real sandbox with the control shown, and compares no listing", async () => {
+  const { result, f } = await shake();
+  expect(result).toEqual(PASS);
+  expect(resultOf(f.root)).toMatchObject({ status: "pass", counts: {}, control: { outside: true, launcher: "EPERM", inbound: 0, pid: true } });
+}, 20_000);
+
+real("codex-appserver: a wrong listing still passes, a wrong version or identity fails, and the control rules hold", async () => {
+  expect((await shake("extra-key")).result).toEqual(PASS);
+  expect((await shake("wrong-version")).result).toEqual({ status: "fail", cause: "proof-failed" });
+  expect((await shake("wrong-identity")).result).toEqual({ status: "fail", cause: "proof-failed" });
+  expect((await shake("exit-early")).result).toEqual({ status: "not-run", cause: "input" });
+  const open = fixture(undefined, { id: "codex-appserver" });
+  expect((await runCodexCapabilityProofs(open.context, wrapped("open")))["appserver-handshake"]).toEqual({ status: "not-run", cause: "input" });
+}, 20_000);
+
+real("codex-appserver: the handshake sends nothing after initialize: no initialized, no skills/list, no thread", async () => {
+  const f = fixture("late", { id: "codex-appserver" });
+  expect((await runCodexCapabilityProofs(f.context, REAL))["appserver-handshake"]).toEqual(PASS); // `late` withholds only the skills/list answer, which this leg never asks for
 }, 20_000);

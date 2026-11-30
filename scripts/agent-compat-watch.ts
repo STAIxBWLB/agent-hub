@@ -25,6 +25,8 @@ export const SOURCES: Record<CompatId, WatchSource> & Record<string, WatchSource
   "kimi-capabilities": { kind: "npm", pkg: "@moonshot-ai/kimi-code" },
   "qwen-capabilities": { kind: "npm", pkg: "@qwen-code/qwen-code" },
   "codex-capabilities": { kind: "npm", pkg: "@openai/codex" },
+  "codex-appserver": { kind: "npm", pkg: "@openai/codex" },
+  "kimi-acp": { kind: "npm", pkg: "@moonshot-ai/kimi-code" },
 };
 
 const sourceLabel = (source: WatchSource): string =>

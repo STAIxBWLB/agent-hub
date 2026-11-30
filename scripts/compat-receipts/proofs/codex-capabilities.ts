@@ -11,7 +11,8 @@ import { type Cause, type ProofContext, type ProofResult, type ProofResults } fr
 // the driver holds, and reports the result on a pipe the candidate never holds (codex-listing.py has the rule). Only a permission refusal counts; without the control the leg is not-run.
 // Then `initialize`, `initialized` and `skills/list` are sent, no thread and no turn, and the answer is compared with the C0 receipt text. Written from the receipt and the existing
 // proofs and tested only with fake executables: no real Codex was measured, and a real Codex may not start under this profile. The sandbox does not log denied network attempts.
-const LEG = "skills-list-shape";
+// codex-appserver (#1808 T3) is the same candidate under the same sandbox and control; its leg `appserver-handshake` stops after the `initialize` answer.
+const LEG_OF = { "codex-capabilities": "skills-list-shape", "codex-appserver": "appserver-handshake" } as const;
 const FAILURE_CAUSES: readonly Cause[] = ["proof-failed", "timeout", "cancelled", "cleanup"];
 const proof = (status: ProofResult["status"], cause: Cause): ProofResult => ({ status, cause });
 const here = (name: string) => fileURLToPath(new URL(`./${name}`, import.meta.url));
@@ -29,7 +30,8 @@ interface Driver { status: unknown; cause: unknown; version: unknown; promptsSen
 
 /** One skills-list-shape leg. Never starts anything but the exact installed candidate under the sandbox and the private driver. */
 export async function runCodexCapabilityProofs(context: ProofContext, sandboxExec = "/usr/bin/sandbox-exec"): Promise<ProofResults> {
-  if (context.id !== "codex-capabilities") return {};
+  if (context.id !== "codex-capabilities" && context.id !== "codex-appserver") return {};
+  const LEG = LEG_OF[context.id], mode = context.id === "codex-appserver" ? "handshake" : "listing";
   const fail = (cause: Cause, status: ProofResult["status"] = "fail"): ProofResults => ({ [LEG]: proof(status, cause) });
   const python = Bun.which("python3", { PATH: context.env.PATH ?? "" });
   if (!python) return fail("install-unavailable", "not-run");
@@ -66,7 +68,7 @@ export async function runCodexCapabilityProofs(context: ProofContext, sandboxExe
     const output = join(directory, "result.json"), config = join(directory, "input.json");
     const env: Record<string, string> = { PATH: context.env.PATH ?? "", HOME: join(work, "home"), CODEX_HOME: codexHome, TMPDIR: `${tmp}/`, NO_COLOR: "1", CI: "1" };
     mkdirSync(env.HOME!, { recursive: true, mode: 0o700 });
-    writeFileSync(config, JSON.stringify({ root: directory, output, version: context.version, sandboxExec, profile: sandboxProfile, python, launcher, argv: [binary, "app-server"], env, cwd: work, codexHome,
+    writeFileSync(config, JSON.stringify({ root: directory, output, mode, version: context.version, sandboxExec, profile: sandboxProfile, python, launcher, argv: [binary, "app-server"], env, cwd: work, codexHome,
       maxBytes: context.limits.outputBytes, rpcSeconds: Math.max(1, Math.min(30, Math.floor(context.limits.legMs / 1000) - 14)) }), { flag: "wx", mode: 0o600 });
     const run = await context.run([python, "-I", here("codex-listing.py"), config], {
       cwd: context.cwd, env: { PATH: context.env.PATH ?? "", HOME: context.home, TMPDIR: context.env.TMPDIR ?? tmp, LANG: "C", LC_ALL: "C" }, signal: context.signal,
