@@ -161,6 +161,8 @@
         "src/hub/dogfood-read.ts",
         "src/hub/dogfood-profile.ts",
         "src/cli/main.ts",
+        "src/cli/command-table.ts",
+        "src/cli/commands",
         "src/cli/help.ts"
       ]
     },
@@ -404,6 +406,8 @@
         "src/cli/identity-audit.ts",
         "src/hub/registry.ts",
         "src/cli/main.ts",
+        "src/cli/command-table.ts",
+        "src/cli/commands",
         "src/cli/launch.ts",
         "src/hub/child-process.ts",
         "src/hub/bus.ts",
@@ -501,6 +505,8 @@
         "src/hub/task-sweep.ts",
         "src/cli/launch.ts",
         "src/cli/main.ts",
+        "src/cli/command-table.ts",
+        "src/cli/commands",
         "src/cli/preview.ts",
         "src/hub/conductor.ts",
         "src/hub/supervision.ts",
@@ -584,6 +590,8 @@
       "verifiedAgainst": "5c436d3f05484b435e97d2f52d857221ee79daca",
       "paths": [
         "src/cli/main.ts",
+        "src/cli/command-table.ts",
+        "src/cli/commands",
         "src/cli/launch.ts",
         "src/adapters/definitions/native-cli-entry-claude.ts",
         "src/adapters/definitions/native-cli-entry-codex.ts",
