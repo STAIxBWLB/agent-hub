@@ -544,6 +544,8 @@ export class CodexPeer extends BasePeer {
     }
     let gone = "";
     const env = this.appServerEnv();
+    // Fence by spawn issuance. A delayed spawn callback is not evidence that the process started after renewal.
+    const startedAt = Date.now();
     this.proc = spawn(this.opts.bin ?? "codex", ["app-server", "--listen", `ws://127.0.0.1:${port}`, ...(this.opts.extraArgs ?? [])], {
       cwd: this.opts.cwd,
       env,
@@ -552,7 +554,7 @@ export class CodexPeer extends BasePeer {
     });
     const launched = this.proc;
     launched.once("spawn", () => {
-      this.processLaunch.set(launched, { home: effectiveAppServerHome(env), startedAt: Date.now() });
+      this.processLaunch.set(launched, { home: effectiveAppServerHome(env), startedAt });
     });
     trackGroup(launched);
     this.proc.stderr?.on("data", (d) => this.opts.log?.(`[${this.id}] ${String(d).trimEnd()}`));

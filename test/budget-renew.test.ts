@@ -111,7 +111,9 @@ test("#1806 a proven later process supplies the new baseline and can repause at 
     budget.report("codex", f.sample(0.8));
     f.clock.now++;
     await budget.renew("codex", "switched");
+    const renewalTime = f.clock.now;
     f.clock.now++;
+    budget.report("codex", f.sample(1), false, f.clock.now, undefined, { processStartedAt: renewalTime });
     budget.report("codex", f.sample(1), false, f.clock.now); // a changed reading without process proof
     await turn();
     expect(budget.headroom()).toEqual({});
