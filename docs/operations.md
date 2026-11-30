@@ -5924,7 +5924,7 @@ watcher reported an earlier failure for that head.
 
 A `ci_rerun` notice names the shard and the requested retry number. An
 `unconfirmed` attempt still counts. The task history records the reservation
-before GitHub is called, so a restart cannot spend that attempt again. Pushing
+before GitHub is called, including the failed shard's start time. A copied old check row does not count as a new failure, even when GitHub labels it with a newer run attempt. A restart cannot spend that reservation again. Pushing
 a new head starts a new count. A failed outcome tells the owner and conductor
 which shard or required check needs attention.
 

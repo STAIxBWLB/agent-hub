@@ -592,27 +592,44 @@ test("#1801 one PR metadata query distinguishes older draft results and complete
 const UBUNTU_SHARD = "check (ubuntu-latest) shard 1/6";
 const MAC_AGGREGATE = "check (macos-latest)";
 
-async function retryRig(limit: number) {
+async function retryRig(limit: number, deadlineMs = 5000) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-ci-retry-")), file = join(cwd, "hub.db"), bus = new Bus({ batchMs: 0 });
   let board = new Board(file);
   const calls: string[][] = [], notices: string[] = [];
-  const state = { head, attempt: 1, polls: 0, draft: false, failures: [UBUNTU_SHARD], matchedPr: 1, event: "pull_request", readyAt: undefined as string | undefined, refuse: false, suiteStatus: "COMPLETED", macRunning: false, mergeable: "MERGEABLE" };
+  const state = { head, attempt: 1, polls: 0, draft: false, failures: [UBUNTU_SHARD], matchedPr: 1, event: "pull_request", readyAt: undefined as string | undefined, refuse: false, suiteStatus: "COMPLETED", macRunning: false, mergeable: "MERGEABLE", keepOldTime: false, timeOverride: undefined as "missing" | "invalid" | undefined, unconfirmedStarted: false };
+  const firstStart = Date.parse("2026-11-30T00:01:01Z");
+  const times = new Map<string, number>();
+  let timeHead = head, rerunning: { attempt: number; names: Set<string> } | undefined;
   const suite = () => ({
     status: state.suiteStatus, matchingPullRequests: { nodes: [{ number: state.matchedPr }], pageInfo: { hasNextPage: false } },
     workflowRun: { databaseId: 54321, runAttempt: state.attempt, event: state.event, createdAt: "2026-11-30T00:01:00Z",
       workflow: { resourcePath: "/o/r/actions/workflows/check.yml" } },
   });
-  const gh: SdlcGh = async args => {
-    if (args[0] === "run") { calls.push(args); return { code: state.refuse ? 1 : 0, stdout: "" }; }
-    if (args[0] !== "api" || args[1] !== "graphql" || !args.some(arg => arg.includes("READY_FOR_REVIEW_EVENT"))) throw new Error("unexpected GitHub call");
-    state.polls++;
+  const failedNames = () => {
     const failed = new Set(state.failures);
     if (state.failures.some(name => name.startsWith("check (ubuntu-latest) shard "))) failed.add("check (ubuntu-latest)");
     if (failed.has("seeded guards (1/4)")) failed.add("seeded guards");
     if (state.failures.some(name => name.startsWith("check (macos-latest) shard "))) failed.add(MAC_AGGREGATE);
+    return failed;
+  };
+  const gh: SdlcGh = async args => {
+    if (args[0] === "run") {
+      calls.push(args);
+      if (!state.refuse || state.unconfirmedStarted) rerunning = { attempt: state.attempt, names: failedNames() };
+      return { code: state.refuse ? 1 : 0, stdout: "" };
+    }
+    if (args[0] !== "api" || args[1] !== "graphql" || !args.some(arg => arg.includes("READY_FOR_REVIEW_EVENT"))) throw new Error("unexpected GitHub call");
+    state.polls++;
+    if (timeHead !== state.head) { times.clear(); rerunning = undefined; timeHead = state.head; }
+    if (rerunning && state.attempt > rerunning.attempt && !state.keepOldTime) {
+      for (const name of rerunning.names) times.set(name, firstStart + state.attempt * 1000);
+      rerunning = undefined;
+    }
+    const failed = failedNames();
     const nodes = [...new Set([...NAMES, ...state.failures])].map(name => ({
       name, status: state.macRunning && name === MAC_AGGREGATE ? "IN_PROGRESS" : "COMPLETED", conclusion: failed.has(name) ? "FAILURE" : failed.has("decision") ? "SKIPPED" : "SUCCESS",
-      startedAt: "2026-11-30T00:01:01Z", checkSuite: suite(),
+      startedAt: failed.has(name) && state.timeOverride ? (state.timeOverride === "invalid" ? "invalid" : undefined)
+        : new Date(times.get(name) ?? firstStart).toISOString(), checkSuite: suite(),
     }));
     return { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: {
       headRefOid: state.head, state: "OPEN", isDraft: state.draft, mergeable: state.mergeable, timelineItems: { nodes: state.readyAt ? [{ createdAt: state.readyAt }] : [] },
@@ -622,7 +639,7 @@ async function retryRig(limit: number) {
   };
   const makeTasks = () => new Tasks({ cwd, board, bus, repository: "o/r", project: "fixture",
     roles: { codex: ["implementer"], claude: ["reviewer"], director: ["conductor"] }, routing: () => loadRouting(cwd), notify: text => notices.push(text),
-    ciWatch: { deadlineMs: 5000, pollMs: 10 }, sdlc: { config: () => sdlcConfig({ mode: "advise", required_checks: NAMES, ci_shard_retries: limit }), gh } });
+    ciWatch: { deadlineMs, pollMs: 10 }, sdlc: { config: () => sdlcConfig({ mode: "advise", required_checks: NAMES, ci_shard_retries: limit }), gh } });
   let tasks = makeTasks();
   const row = board.propose("user", { title: "private fixture words", class: "implement" });
   board.update(row.id, "user", "accepted", { owner: "codex", reviewer: "claude", state: "in_progress", refs: { commit: head },
@@ -633,7 +650,7 @@ async function retryRig(limit: number) {
   await owner.start(); await conductor.start();
   cleanup.push(() => { tasks.stopCiWatchers(); bus.closeJournal(); board.close(); rmSync(cwd, { recursive: true, force: true }); });
   const start = () => tasks.recordLifecycle("codex", row.id, { pr: 1, localHead: state.head });
-  return { state, calls, owner, conductor, start, history: () => board.get(row.id)!.history,
+  return { state, calls, owner, conductor, notices, start, history: () => board.get(row.id)!.history,
     restart: () => { tasks.stopCiWatchers(); board.close(); board = new Board(file); tasks = makeTasks(); start(); },
     replaceHead: () => { state.head = newer; state.attempt = 1; board.update(row.id, "codex", "done", { refs: { commit: newer } }); start(); } };
 }
@@ -857,4 +874,108 @@ test("#1801 only a confirmed rerun renews its deadline once", async () => {
       if (scenario === "no-attempt") expect(watcher.size).toBe(0);
     } finally { watcher.stopAll(); }
   }
+});
+
+async function observeCopiedFailure(r: Awaited<ReturnType<typeof retryRig>>, status = "IN_PROGRESS") {
+  r.state.keepOldTime = true;
+  r.state.suiteStatus = status;
+  r.state.macRunning = status !== "COMPLETED";
+  r.state.attempt++;
+  const before = r.state.polls;
+  expect(await until(() => r.state.polls >= before + 3)).toBe(true);
+}
+
+for (const restart of [false, true]) for (const passes of [true, false]) {
+  test(`#1801 a copied failure does not mask a rerun that ${passes ? "passes" : "fails"}${restart ? " after restart" : ""}`, async () => {
+    const r = await retryRig(1);
+    r.start();
+    expect(await until(() => retryNotices(r.owner).length === 1)).toBe(true);
+    if (restart) r.restart();
+    await observeCopiedFailure(r);
+    expect(r.calls).toHaveLength(1);
+    expect(failedNotices(r.owner)).toHaveLength(0);
+    expect(failedNotices(r.conductor)).toHaveLength(0);
+    Object.assign(r.state, { keepOldTime: false, suiteStatus: "COMPLETED", macRunning: false });
+    if (passes) r.state.failures = [];
+    expect(await until(() => passes ? passedNotices(r.owner).length === 1 : failedNotices(r.conductor).length === 1)).toBe(true);
+    const before = r.state.polls;
+    expect(await until(() => r.state.polls >= before + 2)).toBe(true);
+    expect(failedNotices(r.owner)).toHaveLength(passes ? 0 : 1);
+    expect(failedNotices(r.conductor)).toHaveLength(passes ? 0 : 1);
+    expect(r.calls).toHaveLength(1);
+  });
+}
+
+for (const status of ["IN_PROGRESS", "COMPLETED"]) {
+  test(`#1801 a copied failure cannot spend a second reservation while its suite is ${status}`, async () => {
+    const r = await retryRig(2);
+    r.start();
+    expect(await until(() => retryNotices(r.owner).length === 1)).toBe(true);
+    await observeCopiedFailure(r, status);
+    expect(r.calls).toHaveLength(1);
+    expect(failedNotices(r.owner)).toHaveLength(0);
+    Object.assign(r.state, { keepOldTime: false, suiteStatus: "COMPLETED", macRunning: false });
+    expect(await until(() => retryNotices(r.owner).length === 2)).toBe(true);
+    expect(r.calls).toHaveLength(2);
+  });
+}
+
+test("#1801 unknown shard start times never start or repeat a rerun", async () => {
+  for (const timeOverride of ["missing", "invalid"] as const) {
+    const first = await retryRig(2);
+    first.state.timeOverride = timeOverride;
+    first.start();
+    expect(await until(() => failedNotices(first.owner).length === 1)).toBe(true);
+    expect(first.calls).toHaveLength(0);
+
+    const after = await retryRig(2, 400);
+    after.start();
+    expect(await until(() => retryNotices(after.owner).length === 1)).toBe(true);
+    after.state.timeOverride = timeOverride;
+    await observeCopiedFailure(after, "COMPLETED");
+    expect(await until(() => after.notices.some(line => line.includes("CI did not finish within the watch deadline")))).toBe(true);
+    expect(after.calls).toHaveLength(1);
+    expect(failedNotices(after.owner)).toHaveLength(0);
+    expect(failedNotices(after.conductor)).toHaveLength(0);
+  }
+});
+
+test("#1801 an unconfirmed request that did start reports its newer failure once", async () => {
+  const r = await retryRig(1);
+  Object.assign(r.state, { refuse: true, unconfirmedStarted: true });
+  r.start();
+  expect(await until(() => failedNotices(r.owner).length === 1 && failedNotices(r.conductor).length === 1)).toBe(true);
+  r.state.attempt++;
+  expect(await until(() => failedNotices(r.owner).length === 2 && failedNotices(r.conductor).length === 2)).toBe(true);
+  const before = r.state.polls;
+  expect(await until(() => r.state.polls >= before + 2)).toBe(true);
+  expect(failedNotices(r.owner)).toHaveLength(2);
+  expect(failedNotices(r.conductor)).toHaveLength(2);
+  expect(r.calls).toHaveLength(1);
+});
+
+test("#1801 a copied aggregate alone does not replace a newer shard result", async () => {
+  const r = await retryRig(1);
+  r.start();
+  expect(await until(() => retryNotices(r.owner).length === 1)).toBe(true);
+  r.state.failures = ["check (ubuntu-latest)"];
+  await observeCopiedFailure(r, "COMPLETED");
+  expect(failedNotices(r.owner)).toHaveLength(0);
+  expect(failedNotices(r.conductor)).toHaveLength(0);
+  expect(r.calls).toHaveLength(1);
+  r.state.keepOldTime = false;
+  expect(await until(() => failedNotices(r.owner).length === 1 && failedNotices(r.conductor).length === 1)).toBe(true);
+  expect(r.calls).toHaveLength(1);
+});
+
+test("#1801 another required check failure is reported during a copied shard failure", async () => {
+  const r = await retryRig(1);
+  r.start();
+  expect(await until(() => retryNotices(r.owner).length === 1)).toBe(true);
+  r.state.failures.push("seeded guards (1/4)");
+  await observeCopiedFailure(r, "COMPLETED");
+  expect(await until(() => failedNotices(r.owner).length === 1 && failedNotices(r.conductor).length === 1)).toBe(true);
+  expect(failedNotices(r.owner)[0]!.body).toContain("seeded guards (1/4)");
+  expect(failedNotices(r.owner)[0]!.body).not.toContain(UBUNTU_SHARD);
+  expect(r.calls).toHaveLength(1);
 });

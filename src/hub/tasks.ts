@@ -938,7 +938,7 @@ export class Tasks {
       ...d.ciWatch,
       poll: watch => pollCi(watch, watch.head, d.sdlc ? requiredChecksFor(d.sdlc.config(), watch.repo) : [], d.sdlc?.gh ?? sdlcGh, true),
       current: watch => this.ciWatchCurrent(watch),
-      retry: (watch, retry, completed) => this.retryCiShard(watch, retry, completed),
+      retry: (watch, retry, completed, mergeable) => this.retryCiShard(watch, retry, completed, mergeable),
       finish: (watch, outcome, snapshot) => this.ciCompleted(watch, outcome, snapshot),
     });
     d.board.trackPlanRevisions = () => (d.sdlc?.config().mode ?? "off") !== "off";
@@ -10780,22 +10780,39 @@ export class Tasks {
     return !!target && target.head === watch.head && target.repo === watch.repo && target.pr === watch.pr && target.phase === watch.phase;
   }
 
-  private async retryCiShard(watch: CiWatch, retry: CiShardRetry, completed: boolean): Promise<CiRetryDecision> {
+  private async retryCiShard(watch: CiWatch, retry: CiShardRetry, completed: boolean, mergeable: boolean): Promise<CiRetryDecision> {
     const task = this.d.board.get(watch.id);
     const limit = this.d.sdlc?.config().ciShardRetries ?? 0;
-    if (!task || !limit || watch.phase === "draft" || !this.ciWatchCurrent(watch)
+    if (!task || watch.phase === "draft" || !this.ciWatchCurrent(watch)
       || this.d.repository?.toLowerCase() !== watch.repo.toLowerCase() || !this.publicMetadataText(retry.job)) return "ineligible";
-    const key = `${watch.repo.toLowerCase()} PR #${watch.pr} head ${watch.head} job ${retry.job} run `;
+    const scope = `${watch.repo.toLowerCase()} PR #${watch.pr} head ${watch.head} job `;
+    const key = `${scope}${retry.job} run `;
     const attemptKey = `${key}${retry.run} attempt ${retry.attempt}`;
-    const attempts = task.history.filter(entry => entry.by === HUB && entry.event === "ci shard rerun" && entry.note?.startsWith(key));
-    // A reservation is written before dispatch. The same GitHub run attempt never earns a second write, even after restart.
-    if (attempts.some(entry => entry.note?.startsWith(`${attemptKey};`))) {
-      return task.history.some(entry => entry.by === HUB && entry.event === "ci shard rerun unconfirmed" && entry.note === attemptKey) ? "unconfirmed" : "reserved";
+    const attempts = task.history.flatMap(entry => {
+      const note = entry.note;
+      if (entry.by !== HUB || entry.event !== "ci shard rerun" || !note?.startsWith(scope)) return [];
+      if (retry.aggregateOnly) {
+        if (!note.includes(` run ${retry.run} attempt `) || !note.includes(`; aggregate ${retry.job};`)) return [];
+      } else if (!note.startsWith(key)) return [];
+      return [note];
+    });
+    const last = attempts.at(-1);
+    if (last) {
+      const stamp = retry.aggregateOnly ? /; aggregateStartedAt (\d+);/ : /; startedAt (\d+);/;
+      const previous = Number(stamp.exec(last)?.[1]);
+      if (!Number.isSafeInteger(previous) || retry.startedAt === undefined || retry.startedAt <= previous) {
+        const reservation = last.split(";")[0];
+        return task.history.some(entry => entry.by === HUB && entry.event === "ci shard rerun unconfirmed" && entry.note === reservation)
+          ? "stale-unconfirmed" : "stale";
+      }
     }
-    if (attempts.length >= limit) return "ineligible";
+    if (!limit || !mergeable || attempts.length >= limit || retry.aggregateOnly || attempts.some(note => note.startsWith(`${attemptKey};`))) return last ? "final" : "ineligible";
+    if (retry.startedAt === undefined) return "ineligible";
     if (!completed) return "waiting";
     const number = attempts.length + 1;
-    this.d.board.update(task.id, HUB, "ci shard rerun", {}, `${attemptKey}; retry ${number} of ${limit}`, undefined, task.history.length);
+    const evidence = `startedAt ${retry.startedAt}; aggregate ${retry.aggregate}; aggregateStartedAt ${retry.aggregateStartedAt ?? retry.startedAt}`;
+    // Save the check's own start before dispatch. GitHub stamps copied check rows with the current run attempt.
+    this.d.board.update(task.id, HUB, "ci shard rerun", {}, `${attemptKey}; ${evidence}; retry ${number} of ${limit}`, undefined, task.history.length);
     if (!this.ciWatchCurrent(watch)) return "reserved";
     let confirmed = false;
     try {

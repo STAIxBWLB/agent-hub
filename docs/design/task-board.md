@@ -499,7 +499,7 @@ PR is conflicting. If the conflict clears on the same head, report a still-missi
 run after a successful read. The watcher keeps running until its phase deadline.
 Each notice carries identifiers and check names only. Merge remains a
 separate guarded action.
-When the only missing prerequisite is an attributable run still in progress, the watcher waits for completion. A confirmed retry renews its phase deadline once. The watcher reports the final result even if a failure was already reported before the retry.
+When the only missing prerequisite is an attributable run still in progress, the watcher waits for completion. A reservation records the check start time. Copied shard or aggregate results cannot spend another retry or trigger a final failure notice. A confirmed retry renews its phase deadline once. The watcher reports the final result even if a failure was already reported before the retry.
 
 On a ready PR in review or approved, a configured retry budget can rerun one
 failed required shard from a verified workflow run. The hub reserves each
