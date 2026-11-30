@@ -5,7 +5,8 @@ import { readAutonomyDefaults, writeMachineStartAgents } from "../hub/autonomy-d
 import { configRefusal } from "../hub/config-trust.ts";
 import { START_AGENTS_DEFAULT, parseStartAgents } from "../hub/start-agents.ts";
 import { MAX_COMMAND_MS } from "./terminal-recovery.ts";
-import { markStarted, type HubCheck } from "../hub/hub-check.ts";
+import { definitionOf } from "../adapters/registry.ts";
+import { expectedHubLink, markStarted, type ExpectedLink, type HubCheck } from "../hub/hub-check.ts";
 
 /**
  * #608 (agent-hub#1040): the default agent set `ahub up` starts. Every start goes through the console `peer_start`, so it is
@@ -32,15 +33,19 @@ export async function startDefaultAgents(client: StartRequester, agents: readonl
 }
 
 /** One agent's start outcome, kept as data so the hub check never parses a printed line. */
-interface StartResult { id: string; line: string; started: boolean; /** The hub's own refusal text and manual command, when the start was refused. */ refusal?: { cause: string; nextStep?: string } }
+interface StartResult { id: string; line: string; started: boolean; expected?: ExpectedLink; /** The hub's own refusal text and manual command, when the start was refused. */ refusal?: { cause: string; nextStep?: string } }
 
 /** Like `startDefaultAgents`, but each outcome keeps its `ok` and its refusal (#1798). `startLine` stays the one place a line is worded. */
 async function startDefaultAgentResults(client: StartRequester, agents: readonly string[]): Promise<StartResult[]> {
   return Promise.all(agents.map(async (id): Promise<StartResult> => {
     try {
       const reply = await client.request({ t: "peer_start", peer: id }, MAX_COMMAND_MS + 5_000);
-      if (reply.ok === true) return { id, line: startLine(id, reply), started: true };
-      return { id, line: startLine(id, reply), started: false, refusal: { cause: String(reply.error ?? "the hub refused the start"), ...(typeof reply.command === "string" ? { nextStep: reply.command } : {}) } };
+      // A successful TUI start (including an already-attached TUI) names its form in peer_start's reply.
+      // A headless start may omit mode. Only the TUI form can change a transport's expected link.
+      const form = reply.mode === "headless" || reply.mode === "tui" ? reply.mode : undefined;
+      const expected = expectedHubLink(definitionOf(id), form);
+      if (reply.ok === true) return { id, line: startLine(id, reply), started: true, expected };
+      return { id, line: startLine(id, reply), started: false, expected, refusal: { cause: String(reply.error ?? "the hub refused the start"), ...(typeof reply.command === "string" ? { nextStep: reply.command } : {}) } };
     } catch (error) { return { id, line: `${id}: not started: ${(error as Error).message}`, started: false, refusal: { cause: `not started: ${(error as Error).message}` } }; }
   }));
 }
@@ -171,7 +176,7 @@ const HUB_CHECK_CONNECT_MS = 3_000;
 const HUB_CHECK_READ_MS = 5_000;
 
 /** Bound the first usable check separately from attachment polling. Retain the last good check through transient failures. */
-export async function waitForHubCheck(client: StartRequester, results: readonly Pick<StartResult, "id" | "started" | "refusal">[], waitS: number, now: () => number = Date.now, sleep: (ms: number) => Promise<void> = ms => new Promise(r => setTimeout(r, ms))): Promise<HubCheck | undefined> {
+export async function waitForHubCheck(client: StartRequester, results: readonly Pick<StartResult, "id" | "started" | "expected" | "refusal">[], waitS: number, now: () => number = Date.now, sleep: (ms: number) => Promise<void> = ms => new Promise(r => setTimeout(r, ms))): Promise<HubCheck | undefined> {
   const start = now(), attachDeadline = start + Math.max(0, waitS) * 1000, readDeadline = start + HUB_CHECK_READ_MS;
   const started = results.filter(result => result.started).map(result => result.id);
   const refused = Object.fromEntries(results.filter(result => !result.started && result.refusal).map(result => [result.id, result.refusal!]));
@@ -192,10 +197,15 @@ export async function waitForHubCheck(client: StartRequester, results: readonly 
       if (reply?.status?.hubCheck && now() <= deadline) check = reply.status.hubCheck;
     } catch { /* retry within the applicable deadline */ }
     finally { cancelTimeout?.(); }
-    if (check && !check.peers.some(peer => started.includes(peer.id) && (peer.observed === "offline" || peer.observed === "pending"))) break;
+    if (check) {
+      const rows = check.peers;
+      if (started.every(id => rows.some(peer => peer.id === id && peer.observed !== "offline" && peer.observed !== "pending"))) break;
+    }
     const left = (check ? attachDeadline : readDeadline) - now();
     if (left <= 0) break;
     await sleep(Math.min(500, left));
   }
-  return check ? markStarted(check, started, refused) : undefined;
+  if (!check) return undefined;
+  const expected = Object.fromEntries(results.flatMap(result => result.expected ? [[result.id, result.expected]] : []));
+  return markStarted(check, started, refused, expected);
 }

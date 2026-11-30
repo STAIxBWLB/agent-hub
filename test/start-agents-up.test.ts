@@ -60,7 +60,7 @@ const lines = (out: string) => out.split("\n").filter(line => /^[a-z]+: /.test(l
 
 test("AC1: with no setting, ahub up starts claude and codex through hubStart, one line each, and a terminal is asked to run each peer's start words", async () => {
   const p = await project();
-  const up = await ahub(p.root, p.home, ["up"]);
+  const up = await ahub(p.root, p.home, ["up", "--wait", "0"]);
   expect(up.code, up.stderr).toBe(0);
   const printed = lines(up.stdout);
   expect(printed).toHaveLength(2);
@@ -74,7 +74,7 @@ test("AC1: with no setting, ahub up starts claude and codex through hubStart, on
 
 test("AC2: start.agents chooses exactly that list, an empty list starts none, and --no-agents skips the set for one run", async () => {
   const p = await project({ start: { agents: ["kimi"] } });
-  const up = await ahub(p.root, p.home, ["up"]);
+  const up = await ahub(p.root, p.home, ["up", "--wait", "0"]);
   expect(up.code, up.stderr).toBe(0);
   expect(lines(up.stdout)).toHaveLength(1); expect(lines(up.stdout)[0]).toMatch(/^kimi: /);
   expect(p.opened()).toHaveLength(1); expect(p.words(p.opened()[0]!).slice(4)).toEqual(["kimi", "--mode", "tui"]);
@@ -246,9 +246,11 @@ test("#1798: a refused agent is a warning with its refusal, never OK or pending 
 
 test("#1798: a started agent that never attaches is pending after the bound, never OK", async () => {
   const p = await project({ start: { agents: ["claude"] } });
-  const up = await ahub(p.root, p.home, ["up", "--wait", "1", "--no-console"]);
+  const before = performance.now();
+  const up = await ahub(p.root, p.home, ["up", "--wait", "3", "--no-console"]);
+  expect(performance.now() - before).toBeGreaterThanOrEqual(3000);
   expect(up.code, up.stderr).toBe(0);
-  expect(up.stdout).toMatch(/⚠ claude: pending, started, not attached yet/);
+  expect(up.stdout).toMatch(/⚠ claude: pending, started, not attached yet; next: ahub claude/);
   expect(up.stdout).not.toMatch(/✓ claude/);
 }, 120_000);
 
@@ -270,3 +272,12 @@ test("#1798: --json prints exactly one JSON document on stdout, with and without
     expect(out.stdout.trim().startsWith("{")).toBe(true);
   }
 }, 180_000);
+
+
+test("#1798: a pending Kimi TUI with no status row still expects pull", async () => {
+  const p = await project({ start: { agents: ["kimi"] } });
+  const up = await ahub(p.root, p.home, ["up", "--json", "--wait", "0"]);
+  expect(up.code, up.stderr).toBe(0);
+  expect(JSON.parse(up.stdout).hubCheck.peers.find((peer: { id: string }) => peer.id === "kimi"))
+    .toMatchObject({ expected: "pull", observed: "pending", ok: false, nextStep: "ahub kimi" });
+}, 120_000);

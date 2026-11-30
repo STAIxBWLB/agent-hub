@@ -1,9 +1,16 @@
+import type { AdapterDefinition, StartForm } from "../adapters/registry-types.ts";
+
 /**
  * #1798: the one hub check. The daemon builds it once from peer state it already holds and returns it in the status reply; `ahub status`,
  * `ahub up` and every later surface render this result and never recompute it. A row carries peer ids, link names, an evidence value, a
  * queued count and a command, never task text or a message body.
  */
-type ExpectedLink = "push" | "pull";
+export type ExpectedLink = "push" | "pull";
+/** The adapter and launch form determine the expected link independently of the observed attachment. */
+export function expectedHubLink(definition: Pick<AdapterDefinition, "transport" | "attach"> | undefined, form?: StartForm): ExpectedLink {
+  return definition?.transport === "ws-pull" || (form !== undefined && definition?.attach?.pullOnlyForms?.includes(form)) ? "pull" : "push";
+}
+
 type ObservedLink = "push" | "tools-only" | "pull-only" | "detached" | "unverified" | "pending" | "offline" | "refused";
 
 interface HubCheckPeerInput {
@@ -97,14 +104,15 @@ export function renderHubCheck(check: HubCheck, only?: readonly string[]): strin
  * `refused` ids were refused with the hub's own reason: they are `refused` (a warning with that reason and the next step), never `pending`, never OK.
  * This only relabels rows of the one check the daemon returned; it reads nothing else.
  */
-export function markStarted(check: HubCheck, started: readonly string[], refused: Readonly<Record<string, { cause: string; nextStep?: string }>> = {}): HubCheck {
+export function markStarted(check: HubCheck, started: readonly string[], refused: Readonly<Record<string, { cause: string; nextStep?: string }>> = {}, expected: Readonly<Record<string, ExpectedLink>> = {}): HubCheck {
   // A peer `ahub up` asked for that the hub has not seen yet has no row: it is offline, nothing more (no link state is invented for it).
   const missing = [...started, ...Object.keys(refused)].filter((id, index, all) => all.indexOf(id) === index && !check.peers.some(peer => peer.id === id))
-    .map((id): HubCheckPeer => ({ id, expected: "push", observed: "offline", evidence: "unreported", pullOnly: false, detached: false, queued: 0, ok: true, nextStep: `ahub ${id}` }));
+    .map((id): HubCheckPeer => ({ id, expected: expected[id] ?? expectedHubLink(undefined), observed: "offline", evidence: "unreported", pullOnly: false, detached: false, queued: 0, ok: true, nextStep: `ahub ${id}` }));
   const peers = [...check.peers, ...missing].map((peer): HubCheckPeer => {
     const refusal = refused[peer.id];
     if (refusal) return { ...peer, observed: "refused", ok: false, cause: refusal.cause, ...(refusal.nextStep ?? peer.nextStep ? { nextStep: refusal.nextStep ?? peer.nextStep } : {}) };
-    return started.includes(peer.id) && peer.observed === "offline" ? { ...peer, observed: "pending", ok: false, cause: "started, not attached yet" } : peer;
+    if (!started.includes(peer.id) || (peer.observed !== "offline" && peer.observed !== "pending")) return peer;
+    return { ...peer, observed: "pending", ok: false, cause: peer.cause ?? "started, not attached yet", nextStep: peer.nextStep ?? `ahub ${peer.id}` };
   });
   return { ...check, peers, degraded: peers.filter(peer => !peer.ok && peer.observed !== "pending").map(peer => peer.id), pending: peers.filter(peer => peer.observed === "pending").map(peer => peer.id) };
 }

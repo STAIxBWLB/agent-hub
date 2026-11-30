@@ -212,3 +212,39 @@ test("up reports an unreachable check separately from a successful start and kee
     expect(stdout.join("\n")).not.toMatch(/✓ (codex|kimi)/);
   }
 });
+
+test("a started peer with no row remains pending until a later read sees its attachment (#1798)", async () => {
+  let clock = 0, reads = 0;
+  const missing = buildHubCheck({ ...base, peers: [] });
+  const attached = buildHubCheck({ ...base, peers: [{ id: "codex", expected: "push", attached: true, queued: 0 }] });
+  const result = await waitForHubCheck({ request: async () => ({ status: { hubCheck: ++reads === 3 ? attached : missing } }) },
+    [{ id: "codex", started: true }], 3, () => clock, async ms => { clock += ms; });
+  expect(reads).toBe(3);
+  expect(result?.peers[0]).toMatchObject({ id: "codex", observed: "push", ok: true });
+});
+
+test("a missing started peer consumes the attach wait and zero wait still reads once (#1798)", async () => {
+  const missing = buildHubCheck({ ...base, peers: [] });
+  for (const wait of [3, 0]) {
+    let clock = 0, reads = 0;
+    const result = await waitForHubCheck({ request: async () => { reads++; return { status: { hubCheck: missing } }; } },
+      [{ id: "codex", started: true }], wait, () => clock, async ms => { clock += ms; });
+    expect(clock).toBe(wait * 1000);
+    expect(reads).toBe(wait === 0 ? 1 : 6);
+    expect(result?.peers[0]).toMatchObject({ id: "codex", observed: "pending", ok: false, nextStep: "ahub codex" });
+  }
+});
+
+
+test("pending links get a command, preserving an existing command and leaving ordinary offline peers alone (#1798)", () => {
+  const check = buildHubCheck({ ...base, peers: [
+    { id: "codex", expected: "push", attached: false, queued: 0, nextStep: "ahub codex" },
+    { id: "kimi", expected: "pull", attached: false, starting: true, queued: 0, nextStep: "ahub kimi --mode tui" },
+    { id: "claude", expected: "push", attached: false, queued: 0, nextStep: "ahub claude" },
+  ] });
+  const marked = markStarted(check, ["codex", "kimi"]);
+  expect(marked.peers[0]).toMatchObject({ observed: "pending", nextStep: "ahub codex" });
+  expect(marked.peers[1]).toMatchObject({ observed: "pending", expected: "pull", nextStep: "ahub kimi --mode tui" });
+  expect(marked.peers[2]).toEqual(check.peers[2]);
+  expect(marked.peers[2]).not.toHaveProperty("nextStep");
+});

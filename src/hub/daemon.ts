@@ -87,7 +87,7 @@ import { buildReviewBrief, withCodeSymbols } from "./review-brief.ts";
 import { profileName, projectProfile, resolveProfile } from "./profiles.ts";
 import { catalogAssignments, loadRoleCatalog, selectedRoles, roleIdentity } from "./roles.ts";
 import { ActivityRing } from "./activity.ts";
-import { buildHubCheck } from "./hub-check.ts";
+import { buildHubCheck, expectedHubLink } from "./hub-check.ts";
 import { JcodeOptionMismatch, JcodeTuiRefusal, isJcodePeer, jcodeDetachedNotice, jcodeToolCeilingCause, jcodeVersionAsync, refusedHelloProcess, type JcodePeer } from "../adapters/jcode.ts";
 import { VERSION_REFUSAL, configuredCommands, describe, isCompatId } from "../adapters/compat.ts";
 import { agentVersionsAsync, type AgentVersionRow } from "../cli/agents.ts";
@@ -7624,9 +7624,9 @@ export async function startDaemon(opts: DaemonOptions) {
       // drops to pull-only must still be expected to push. Pull-only by design: a ws-pull transport (agy), and a form the definition lists in
       // attach.pullOnlyForms (the Kimi TUI). The hub keeps no launch form for any other peer, so those are expected to push.
       const form = def?.attach?.admission ? (kimiSessionMode ?? startMode(id)) : startMode(id); // a definition with native admission keeps its pending launch form
-      const pullByDesign = def?.transport === "ws-pull" || (def?.attach?.pullOnlyForms ?? []).includes(form as never);
+      const expected = expectedHubLink(def, form);
       const nextStep = detached?.command ?? startCommand(id);
-      return { id, expected: pullByDesign ? "pull" as const : "push" as const, attached, starting: starting.has(id), pullOnly: row?.pullOnly === true,
+      return { id, expected, attached, starting: starting.has(id), pullOnly: row?.pullOnly === true,
         ...(typeof row?.attachEvidence === "string" ? { evidence: row.attachEvidence } : {}), detached: !!detached, queued: Number(row?.queued ?? 0), nextStep };
     }) });
     return { ...view, hubCheck, ...(includeAttentionInput ? { attentionInput } : {}), needs: { act: attention.act, watch: attention.watch, state: attention.state, ...(attention.items[0] ? { first: attention.items[0] } : {}) },
