@@ -66,6 +66,7 @@
       "verifiedAgainst": "5c436d3f05484b435e97d2f52d857221ee79daca",
       "paths": [
         "src/hub/tooling.ts",
+        "src/hub/addons.ts",
         "src/adapters/definitions/native-policy-aux.ts",
         "src/adapters/definitions/native-cli-doctor.ts",
         "src/memory/",
@@ -79,19 +80,22 @@
       "verifiedAgainst": "8e066f20c2809b7700539cd7dd42ef4232f44eae",
       "paths": [
         "src/hub/tooling.ts",
+        "src/hub/addons.ts",
         "src/adapters/definitions/native-policy-aux.ts"
       ]
     },
     "docs/addons/dot-admit.md": {
       "verifiedAgainst": "8e066f20c2809b7700539cd7dd42ef4232f44eae",
       "paths": [
-        "src/hub/tooling.ts"
+        "src/hub/tooling.ts",
+        "src/hub/addons.ts"
       ]
     },
     "docs/addons/open-code-review.md": {
       "verifiedAgainst": "8e066f20c2809b7700539cd7dd42ef4232f44eae",
       "paths": [
         "src/hub/tooling.ts",
+        "src/hub/addons.ts",
         "src/adapters/definitions/native-policy-aux.ts"
       ]
     },
@@ -99,13 +103,15 @@
       "verifiedAgainst": "8e066f20c2809b7700539cd7dd42ef4232f44eae",
       "paths": [
         "src/hub/tooling.ts",
+        "src/hub/addons.ts",
         "src/adapters/definitions/native-policy-aux.ts"
       ]
     },
     "docs/addons/ripwire.md": {
       "verifiedAgainst": "8e066f20c2809b7700539cd7dd42ef4232f44eae",
       "paths": [
-        "src/hub/tooling.ts"
+        "src/hub/tooling.ts",
+        "src/hub/addons.ts"
       ]
     },
     "docs/bench.md": {
@@ -113,7 +119,8 @@
       "paths": [
         "src/hub/bench.ts",
         "src/cli/bench.ts",
-        "src/hub/tooling.ts"
+        "src/hub/tooling.ts",
+        "src/hub/addons.ts"
       ]
     },
     "docs/cooperbench.md": {
@@ -232,6 +239,7 @@
       "paths": [
         "src/hub/research.ts",
         "src/hub/tooling.ts",
+        "src/hub/addons.ts",
         "src/hub/config-apply.ts"
       ]
     },
@@ -400,6 +408,7 @@
         "src/pi/process-signature.ts",
         "src/hub/context-window.ts",
         "src/hub/conductor.ts",
+        "src/hub/conductor-peer.ts",
         "src/cli/console.ts",
         "src/cli/console-state.ts",
         "src/cli/identity.ts",
@@ -509,6 +518,7 @@
         "src/cli/commands",
         "src/cli/preview.ts",
         "src/hub/conductor.ts",
+        "src/hub/conductor-peer.ts",
         "src/hub/supervision.ts",
         "src/hub/tool-refusal.ts",
         "src/hub/daemon.ts",
@@ -612,6 +622,7 @@
       "paths": [
         "src/hub/envelope.ts",
         "src/hub/conductor.ts",
+        "src/hub/conductor-peer.ts",
         "src/hub/tool-refusal.ts",
         "src/hub/memory-policy.ts",
         "src/hub/operational-view.ts",
