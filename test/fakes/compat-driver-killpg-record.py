@@ -14,9 +14,9 @@ real = os.killpg
 
 def recording(group, number):
     try:
-        os.waitid(os.P_PID, group, os.WEXITED | os.WNOWAIT | os.WNOHANG)
+        os.getpgid(group)  # a reaped leader's pid no longer exists, whatever members keep the group id alive
         reaped = False
-    except ChildProcessError:
+    except ProcessLookupError:
         reaped = True
     calls.append({'signal': int(number), 'reapedBefore': reaped})
     return real(group, number)

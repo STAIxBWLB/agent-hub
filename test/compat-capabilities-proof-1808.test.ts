@@ -55,7 +55,7 @@ const leg = async (kind: Kind, fault?: string, options?: Parameters<typeof fixtu
 };
 const helpersGone = async () => {
   for (let i = 0; i < 120; i++) {
-    if (Bun.spawnSync(["pgrep", "-f", "process.on('SIGTERM'"]).stdout.toString().trim() === "") return;
+    if (Bun.spawnSync(["pgrep", "-f", "ahub-fake-helper-1808"]).stdout.toString().trim() === "") return;
     await Bun.sleep(100);
   }
   throw new Error("a fake helper is still running");
