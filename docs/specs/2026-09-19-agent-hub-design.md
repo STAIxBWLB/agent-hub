@@ -2843,6 +2843,7 @@ push `accepted` and show none of them.
 - Status: `status.json` peers carry `toolsOnly`, a line naming the state and the
   next action (`ahub claude`); `ahub status`, the console footer and the
   dashboard show it.
+- Hub check (#1798): the status reply carries one `hubCheck` the daemon builds from peer state it already holds (`src/hub/hub-check.ts`): `version`, `controlPort`, and per peer `expected` (`push` or `pull`), `observed` (`push`, `tools-only`, `pull-only`, `detached`, `unverified`, `pending`, `offline`), the attach `evidence`, `pullOnly`, `detached`, `queued`, `ok`, and for a weakened or pending link a `cause` and the full `nextStep` command. A row never carries task text or a message body. `ahub status` (Attention), `ahub up` (`Hub check` block, `--json` the same data) and later surfaces render this one result and never recompute it. Per-agent surfaces today: Attention in `ahub status` for every agent, the `ahub up` block for the agents it started, and the launcher self-check for Claude (#1798 AC1); the wrapper pre-launch line and the in-session start hooks are the next step of #1798 (AC4).
 - Control protocol 16 adds the hello `channel` field and `inbox`. Recovery
   sources add protocol 15 (0.12.17 through 0.12.19); the transition from a real
   0.12.19 hub is not yet proven.

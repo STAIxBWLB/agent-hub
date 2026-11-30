@@ -5,6 +5,7 @@ import { readAutonomyDefaults, writeMachineStartAgents } from "../hub/autonomy-d
 import { configRefusal } from "../hub/config-trust.ts";
 import { START_AGENTS_DEFAULT, parseStartAgents } from "../hub/start-agents.ts";
 import { MAX_COMMAND_MS } from "./terminal-recovery.ts";
+import { markPending, type HubCheck } from "../hub/hub-check.ts";
 
 /**
  * #608 (agent-hub#1040): the default agent set `ahub up` starts. Every start goes through the console `peer_start`, so it is
@@ -122,4 +123,23 @@ export function inheritMachineStart(projectRoot: string, home: string, roots: re
   try { writeFileSync(temporary, text, { mode: 0o600, flag: "wx" }); renameSync(temporary, file); }
   catch (error) { try { unlinkSync(temporary); } catch { /* nothing was written */ } return [`start.agents not copied: ${(error as NodeJS.ErrnoException).code ?? "write failed"}`]; }
   return [`Inherited the machine's agent set for ahub up: ${show(machine.startAgents)}.`];
+}
+
+/** #1798: how long `ahub up` waits for the agents it started to attach, when `--wait` does not say. */
+export const UP_ATTACH_WAIT_S = 15;
+
+/**
+ * The hub check after `ahub up` started `started` agents: read the daemon's one `hubCheck` until every started agent has attached (any link) or
+ * the bound passes, then relabel the ones still offline `pending`. Bounded by `waitS`, polled through the ordinary status request (it has a rid reply).
+ */
+export async function waitForHubCheck(client: StartRequester, started: readonly string[], waitS: number, now: () => number = Date.now, sleep: (ms: number) => Promise<void> = ms => new Promise(r => setTimeout(r, ms))): Promise<HubCheck | undefined> {
+  const deadline = now() + Math.max(0, waitS) * 1000;
+  let check: HubCheck | undefined;
+  for (;;) {
+    try { check = (await client.request({ t: "status" }, 5_000)).status?.hubCheck; } catch { check = undefined; }
+    const waiting = check ? check.peers.some(peer => started.includes(peer.id) && (peer.observed === "offline" || peer.observed === "pending")) : false;
+    if (!check || !waiting || now() >= deadline) break;
+    await sleep(500);
+  }
+  return check ? markPending(check, started) : undefined;
 }

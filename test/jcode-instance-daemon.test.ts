@@ -212,6 +212,21 @@ test("a refused hello while the owned launch is live names the process and leave
   expect((await console_.request({ t: "status" })).status.peers["jcode-local"].refusedHello).toBeUndefined();
 });
 
+/** #1798 (merge review of #1795): the refused-hello line is true only while the owned launch is live and attached. */
+test("a refused hello is shown only while the owned launch is live: after peer_stop another stray hello shows detached alone (#1798)", async () => {
+  const { console_, stateDir } = await hub();
+  expect((await console_.request({ t: "start", peer: "jcode-local", args: { mode: "headless" } })).ok).toBe(true);
+  await expect(ControlClient.connect(stateDir, { role: "tools", peer: "jcode-local", launchId: "stray-child", clientPid: process.pid })).rejects.toThrow(/not an owned launch/);
+  const row = async () => (await console_.request({ t: "status" })).status.peers["jcode-local"];
+  expect((await row()).refusedHello).toBeDefined();
+  expect((await console_.request({ t: "peer_stop", peer: "jcode-local" })).ok).toBe(true);
+  expect((await row()).refusedHello).toBeUndefined();
+  await expect(ControlClient.connect(stateDir, { role: "tools", peer: "jcode-local", launchId: "stray-again", clientPid: process.pid })).rejects.toThrow(/not an owned launch/);
+  const after = await row();
+  expect(after.refusedHello).toBeUndefined();
+  expect(after.detached).toMatchObject({ command: "ahub jcode --as jcode-local" });
+});
+
 test("the shared MCP server run with no AGENTHUB_PEER_ID refuses every hub tool and never connects as jcode, and a forged id has no owned launch (#368)", async () => {
   const { dir, stateDir, console_, record } = await hub();
   expect((await console_.request({ t: "start", peer: "jcode-local", args: { mode: "headless" } })).ok).toBe(true);

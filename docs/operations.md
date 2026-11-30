@@ -3633,6 +3633,10 @@ verified native id; reattach the native session before further hub delivery`:
 end its TUI and relaunch it (`ahub codex resume <thread-id>`) before resolving
 the held delivery.
 
+### Reading the hub check (#1798)
+
+`ahub up` prints a `Hub check` block after it starts the default agents: it waits up to `--wait <seconds>` (default 15, at most 600) for the agents it started to attach, then prints one line per agent. `✓` means the link is what the launch intended. `⚠` names the link (`tools-only`, `unverified`, `detached`), the evidence value, the queued count and the full command that fixes it. An agent that has not attached by the bound shows `pending`, never `✓`. `ahub up --json` prints the same data as `{ "hubCheck": ... }`, and `ahub status --json` carries it as `hubCheck`. `ahub status` lists every peer whose link is weaker than expected in Attention, with that command as its next step. A line carries peer ids, link names, counts and commands, never task text. A Claude session `unverified` here was not started by `ahub claude` (or was started with its channel flag displaced): relaunch it with the printed command, and its queued messages stay until it attaches (`hub_inbox` still reads them).
+
 ### Claude sessions without channel pushes
 
 Only `ahub claude` starts Claude Code with the development-channel flag. A

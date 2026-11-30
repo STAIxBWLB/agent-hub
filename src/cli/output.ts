@@ -20,6 +20,8 @@ import { queueResolveChoices, queueResolveCommand } from "../hub/person-command.
 
 export interface DoctorCheck { section: "Tools" | "Hub" | "Config" | "Models" | "Memory"; level: "ok" | "warn" | "fail" | "unknown"; name: string; detail: string }
 export interface StatusOutput {
+  /** #1798: the daemon's one hub check; every surface renders it and none recomputes it. */
+  hubCheck?: import("../hub/hub-check.ts").HubCheck;
   runtimeModels?: RuntimeModelStatus[];
   runtimeModelsUnavailable?: boolean;
   roomsUnavailable?: unknown;
@@ -472,8 +474,13 @@ export function statusAttention(data: StatusOutput, now = Date.now()): Attention
     if (p.ownerIsolationNote) add("warn", `${id} owner isolation: ${p.ownerIsolationNote}`);
     if (typeof p.statusNotice?.message === "string" && p.statusNotice.message) add("warn", `${id}: ${p.statusNotice.message}`);
     // #1668: the hub refused a hub-tools hello because a server the hub did not start is serving that peer's socket; the hub already knows the launch that ends it.
-    if (p.refusedHello && typeof p.refusedHello.at === "number") add("warn", `${id}: ${refusedHelloText(p.refusedHello)}`); // #1795: a stray process, not a detached peer
-    if (typeof p.detached?.cause === "string" && p.detached.cause) add("warn", `${id} is detached: ${p.detached.cause}`, typeof p.detached.command === "string" ? p.detached.command : undefined);
+    // #1795: a stray process, not a detached peer. #1798: a read-only next step, the process row when its pid is known.
+    if (p.refusedHello && typeof p.refusedHello.at === "number") add("warn", `${id}: ${refusedHelloText(p.refusedHello)}`, typeof p.refusedHello.pid === "number" && Number.isSafeInteger(p.refusedHello.pid) ? `ps -p ${p.refusedHello.pid} -o pid,command` : "ahub status");
+    const hubPeer = data.hubCheck?.peers?.find((row: { id: string }) => row.id === id);
+    const queuedText = hubPeer && Number(hubPeer.queued) > 0 ? `; ${hubPeer.queued} queued` : "";
+    if (typeof p.detached?.cause === "string" && p.detached.cause) add("warn", `${id} is detached: ${p.detached.cause}${queuedText}`, typeof p.detached.command === "string" ? p.detached.command : undefined);
+    // #1798: a link weaker than expected is Attention, with its evidence value, the queued count and the full next step (detached has its own item above).
+    else if (hubPeer && hubPeer.ok === false && hubPeer.observed !== "pending" && hubPeer.observed !== "detached") add("warn", `${id}: ${flat(String(hubPeer.observed))} link (evidence: ${flat(String(hubPeer.evidence))})${queuedText}`, typeof hubPeer.nextStep === "string" ? hubPeer.nextStep : undefined);
     if (typeof p.importantWaitingSince === "number" && p.importantWaitingNote) add("warn", `${id}: ${String(p.importantWaitingNote)}`, `ahub queue list --peer ${id}`);
     const actionPolicy = data.actionPolicyInfo?.[id];
     if (actionPolicy?.note && !actionPolicy.enforceable) add("warn", `${id} action policy: ${actionPolicy.note}`);

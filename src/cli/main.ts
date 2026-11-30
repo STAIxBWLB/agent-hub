@@ -115,7 +115,8 @@ import { readRecoveryPresentationFlags } from "./upgrade-presentation-flags.ts";
 import { renderOperation, renderBlocked, renderSummary, type RecoveryPresentationOptions } from "./upgrade-presentation.ts";
 import { renderBudgetResult, renderRecoveryStatus, renderStoppedPlan, renderStoppedResults, renderUpgradePlan } from "./upgrade-output.ts";
 import { recordTerminalLaunch, prepareTerminalLaunch, registerTerminalLaunch, type TerminalPeer } from "./terminal-recovery.ts";
-import { effectiveStartAgents, inheritMachineStart, setupStartAgents, startProjectAgents } from "./start-agents-run.ts";
+import { UP_ATTACH_WAIT_S, effectiveStartAgents, inheritMachineStart, setupStartAgents, startProjectAgents, waitForHubCheck } from "./start-agents-run.ts";
+import { renderHubCheck } from "../hub/hub-check.ts";
 import { ensureMlx, inspectMlx, stopMlx } from "../models/mlx.ts";
 import { setupOllamaModel } from "./models-setup.ts";
 
@@ -1421,6 +1422,17 @@ const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<vo
         const chosen = effectiveStartAgents(cwd, loadConfig(cwd).start.agents, hubHome(), [cwd]);
         if (chosen.notice) warn(chosen.notice);
         for (const line of await startProjectAgents({ root: cwd, stateDir }, chosen.agents)) console.log(terminalText(line));
+        // #1798: the hub check, after a bounded wait for the agents that were started (--wait <seconds>, default UP_ATTACH_WAIT_S).
+        const started = [...chosen.agents]; // a refused start stays `offline` in the check (its own line above names the refusal); only a started one can be `pending`
+        const waitIndex = args.indexOf("--wait"), waitS = waitIndex >= 0 ? Number(args[waitIndex + 1]) : UP_ATTACH_WAIT_S;
+        if (!Number.isFinite(waitS) || waitS < 0 || waitS > 600) return fail("usage: ahub up [--wait <seconds 0-600>]");
+        if (started.length) {
+          const hub = await connect();
+          try {
+            const check = await waitForHubCheck(hub, started, waitS);
+            if (check) { if (args.includes("--json")) console.log(JSON.stringify({ hubCheck: check }, null, 2)); else for (const line of renderHubCheck(check, started)) console.log(terminalText(line)); }
+          } finally { hub.close(); }
+        }
       } catch (error) { warn(`default agents were not started: ${terminalText((error as Error).message)}`); }
     }
     if (process.stdin.isTTY && process.stdout.isTTY && !args.includes("--no-console")) await runConsole({ client: await connect(), cwd, stateDir, liveTest, installed: consoleInstalled() });

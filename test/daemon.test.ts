@@ -275,6 +275,21 @@ test("claude without channel evidence attaches tools-only: nothing is pushed or 
   expect((await console_.request({ t: "status" })).status.peers.claude.toolsOnly).toBeUndefined();
 });
 
+test("the status reply carries one hubCheck: a Claude hello with launch-unverified is a degraded link with its queued count and next step, no task text (#1798)", async () => {
+  const { stateDir, daemon, console_ } = await hub();
+  const plain = await fakeClaude(stateDir, "1", true, false);
+  await until(() => daemon.bus.peers.get("claude")?.state === "idle", "claude attach");
+  await console_.request({ t: "send", body: "SECRET_BODY_1798", to: ["claude"] });
+  await until(() => daemon.bus.queued("claude") === 1, "queued delivery");
+  const reply = (await console_.request({ t: "status" })).status;
+  const claude = reply.hubCheck.peers.find((peer: { id: string }) => peer.id === "claude");
+  expect(claude).toMatchObject({ expected: "push", observed: "unverified", evidence: "launch-unverified", ok: false, queued: 1, nextStep: "ahub claude" });
+  expect(reply.hubCheck.degraded).toContain("claude");
+  expect(reply.hubCheck.controlPort).toBe(reply.controlPort);
+  expect(JSON.stringify(reply.hubCheck)).not.toContain("SECRET_BODY_1798");
+  await plain.client.close();
+});
+
 test("Claude marker inherited by a non-channel parent stays tools-only and queued for hub_inbox (#1171)", async () => {
   const { stateDir, daemon, console_ } = await hub();
   const plain = await fakeClaude(stateDir, "1", true, false); // actual parent is Bun, not an ahub claude TUI
