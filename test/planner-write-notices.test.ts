@@ -185,3 +185,14 @@ test("a fresh Tasks preserves every unsettled capacity and backlog event across 
   expect(body).toContain(`backlog_ready: #${a.id}`);
   expect(body).toContain(`backlog_ready: #${b.id}`);
 });
+
+test("#1801: an owned dependent with nothing left to wait for is listed as owned_ready, ids only; one still waiting is not", async () => {
+  const r = await rig(), first = r.owned(), other = r.owned();
+  const ready = r.card({ deps: [first.id] }), waiting = r.card({ deps: [first.id, other.id] });
+  for (const card of [ready, waiting]) r.board.update(card.id, USER, "fixture owner", { state: "proposed", owner: "codex" });
+  await r.tasks.review(USER, first.id, "approved");
+  const body = r.pending()[0]!.body;
+  expect(body).toContain(`owned_ready: #${ready.id} (codex)`);
+  expect(body).not.toContain(`#${waiting.id}`);
+  expect(body).not.toContain("PRIVATE_TASK");
+});
