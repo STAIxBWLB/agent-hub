@@ -89,7 +89,8 @@ function integrity(value: unknown, method: string): value is string {
   if (method !== "npm-exact") return false;
   return /^sha256-[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(value) || /^sha384-[A-Za-z0-9+/]{64}$/.test(value) || /^sha512-[A-Za-z0-9+/]{85}[AQgw]==$/.test(value);
 }
-function autoAdmit(id: string, entry: PublishManifestEntry): boolean {
+/** The one policy for whether a passing receipt of this id may open a PR (#1808: the test that no two such ids share an upstream package reads it). */
+export function autoAdmit(id: string, entry: PublishManifestEntry): boolean {
   return entry.autoAdmit && id !== "codex-review" && id !== "agy"
     && !entry.legs.some(leg => leg.requiredForAdmission && (leg.category === "account-or-model" || leg.category === "tui-desktop"));
 }
