@@ -1,3 +1,5 @@
+import { hubHome } from "../../hub/project.ts";
+import type { CommandContext } from "../command-context.ts";
 import { Report, asciiMarkers, resolveColor, streamEnv, terminalText } from "../console-state.ts";
 import { listReleases, pruneReleases, RELEASE_KINDS, type PruneResult, type ReleaseEntry, type ReleaseInventory, type ReleaseKind } from "../../hub/releases-inventory.ts";
 
@@ -79,4 +81,11 @@ export async function runReleasesCommand(args: readonly string[], home: string, 
     out(r.render(color === true).join("\n"));
   }
   return { code: failed && parsed.apply || !result.complete ? 1 : 0 };
+}
+
+
+export async function run({ args, fail }: CommandContext): Promise<void> {
+  const outcome = await runReleasesCommand(args, hubHome());
+  if (outcome.error) fail("usage: ahub releases list [--json] | ahub releases prune [--kind <capture|coordinator-source|registry-install>] [--older-than <days>] [--apply] [--json]");
+  if (outcome.code) process.exit(outcome.code);
 }

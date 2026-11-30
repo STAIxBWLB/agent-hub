@@ -139,8 +139,9 @@ import { dogfoodSince, formatDogfood } from "../hub/dogfood.ts";
 import { USAGE_GROUPS, LIMITS_MAX } from "../hub/usage-rollup.ts";
 import { hasTree, planUndo, repoOf, restore, Turns } from "../hub/snapshots.ts";
 import { pathWarnings } from "../hub/conflicts.ts";
-import { COMPLETION_SHELLS, completionScript } from "./completion.ts";
 import { agentShellCause, classifyPeerCommand, cliCommandLabel, detectCliIdentity, LIVE_TEST_PERSON_REFUSAL, liveTestRefusal, peerCommandRefusal } from "./identity.ts";
+import { commandLoaders, selectCommand } from "./command-table.ts";
+import { refuseMissingProjectSelector, refuseNeverAskWithoutYes, refuseRepeatedProjectSelector, refuseSynthesisTaskMismatch } from "./commands/shared-refusals.ts";
 import { recordCliAudit, recordDelegatedCliAudit } from "./identity-audit.ts";
 import { runConsole } from "./console.ts";
 import { installedVersions } from "./console-versions.ts";
@@ -167,30 +168,21 @@ const since = (): number => {
   return t;
 };
 
-const argv = process.argv.slice(2);
-let selector: string | undefined;
-let liveTest = false;
-while (argv[0] === "--project" || argv[0] === "--live-test") {
-  if (argv.shift() === "--live-test") {
-    if (liveTest) fail("--live-test may appear only once");
-    liveTest = true;
-  } else {
-    if (selector !== undefined) fail("--project may appear only once");
-    selector = argv.shift();
-    if (!selector || selector.startsWith("--")) fail("--project needs a path or project ID");
-  }
-}
+const { argv, given, liveTest, selector: globalSelector } = selectCommand(
+  process.argv.slice(2), fail, refuseRepeatedProjectSelector, refuseMissingProjectSelector,
+);
+let selector = globalSelector;
 // Upgrade accepts its documented command-local selector as well as the leading global form.
 if (argv[0] === "upgrade") {
   const at = argv.indexOf("--project", 1);
   if (at >= 0) {
-    if (selector !== undefined || argv.indexOf("--project", at + 1) >= 0) fail("--project may appear only once");
+    if (selector !== undefined || argv.indexOf("--project", at + 1) >= 0) refuseRepeatedProjectSelector(fail);
     selector = argv[at + 1];
-    if (!selector || selector.startsWith("--")) fail("--project needs a path or project ID");
+    if (!selector || selector.startsWith("--")) refuseMissingProjectSelector(fail);
     argv.splice(at, 2);
   }
 }
-const [given = "help", ...rest] = argv;
+const [, ...rest] = argv;
 let selected: { root: string; stateDir: string };
 try {
   if (selector) {
@@ -1023,9 +1015,61 @@ function printSdlcReceipt(title: string, ...lines: string[]): void {
   printOutput(renderSdlcReceipt({ title, lines }, display.columns, Date.now(), asciiMarkers(process.env, process.argv.includes("--ascii"))), display.color);
 }
 
+const cliDir = import.meta.dir;
+
+export function createCommandContext() {
+  return {
+    SOURCE_USAGE,
+    args,
+    asksHelp,
+    assertDelegatedAuditConsumer,
+    caller,
+    cliDir,
+    commandLabel,
+    conductorPeer,
+    connect,
+    consoleInstalled,
+    contract,
+    cwd,
+    delegatedPeer,
+    fail,
+    hold,
+    identity,
+    initJcodeHome,
+    invokedFrom,
+    lifecycle,
+    liveTest,
+    localDeclarations,
+    outputArguments,
+    outputOptions,
+    peerDefinition,
+    printOutput,
+    printProjects,
+    projectCatalog,
+    projectConfig,
+    registeredProject,
+    requireNamedPeerFeature,
+    selector,
+    showToolText,
+    splitPresentation,
+    stateDir,
+    takeFlags,
+    taskOp,
+    unattendedEnv,
+    upgrade,
+    warn,
+  };
+}
+
+async function dispatchCommand(name: string): Promise<void> {
+  const load = Object.hasOwn(commandLoaders, name) ? commandLoaders[name] : undefined;
+  if (!load) fail(`unknown command "${name}"; run ahub help`);
+  await (await load()).run(createCommandContext());
+}
+
 const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<void> | void> = {
-  upgrade: () => upgrade("upgrade"),
-  restart: () => upgrade("restart"),
+  upgrade: () => dispatchCommand("upgrade"),
+  restart: () => dispatchCommand("restart"),
   recovery: async () => {
     const display = recoveryDisplay();
     const [action, given, ...more] = display.args;
@@ -1138,71 +1182,13 @@ const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<vo
       else spawnRecovery(operation, false, humanRecovery(false) ? display.options : undefined);
     }
   },
-  "recovery-run": async () => {
-    if (args.length !== 1 || process.env.AGENTHUB_RECOVERY_OPERATION !== args[0]) fail("recovery-run is an internal command");
-    const result = await runRecovery(args[0]!, makeRecoveryDriver(undefined, delegatedPeer, undefined, conductorPeer));
-    if (result.phase !== "completed") process.exitCode = 1;
-    else if (conductorPeer) retireConductorOperation(result, conductorPeer);
-  },
-  help: () => {
-    const color = resolveColor(undefined, streamEnv(!!process.stdout.isTTY), "ahub") === true;
-    const topic = asksHelp(args[0]) ? undefined : args[0];
-    const text = topic && !definitionOf(topic) && projectCatalog.definitionOf(topic)?.start.daemonPort === "configured-print"
-      ? `ahub ${topic} [--mode headless] [--print-command | --dry-run]\nConfigured print runs one sandboxed process per public advisory request. Declare it in untracked .agenthub/config.local.json, restart the hub, then enable roster.${topic}.`
-      : topic && !definitionOf(topic) && projectCatalog.definitionOf(topic)?.permission.genericAcp !== undefined
-      ? configuredAcpHelp(topic) : renderHelp(process.stdout.columns ?? 80, color, topic, undefined, asciiMarkers(process.env, args.includes("--ascii")));
-    if (!text) fail(`unknown command "${topic}"; run ahub help`);
-    console.log(text);
-  },
-  completion: () => {
-    const script = completionScript(args[0]);
-    if (args.length !== 1 || !script) fail(`usage: ahub completion ${COMPLETION_SHELLS.join("|")}`);
-    process.stdout.write(script!);
-  },
-  "--version": () => console.log(VERSION),
-  version: () => console.log(VERSION),
+  "recovery-run": () => dispatchCommand("recovery-run"),
+  help: () => dispatchCommand("help"),
+  completion: () => dispatchCommand("completion"),
+  "--version": () => dispatchCommand("--version"),
+  version: () => dispatchCommand("version"),
 
-  projects: async () => {
-    if (args[0] === "move") {
-      if (caller.role !== "console" || liveTest) fail("moving a project is person-only; run ahub projects move from your terminal");
-      const { one, rest } = takeFlags(args.slice(1), ["--state", "--confirm"], []);
-      const [old, root] = rest;
-      if (rest.length !== 2 || !old || !root || rest.some(arg => arg.startsWith("--")) ||
-          Object.values(one).some(value => !value || value.startsWith("--")))
-        fail("usage: ahub projects move <old-id|old-root> <new-root> [--state <dir>] [--confirm <fingerprint>]");
-      const registry = new Registry();
-      try {
-        const confirm = one["--confirm"];
-        const plan = confirm === undefined
-          ? previewProjectMove(registry, old, root, one["--state"])
-          : applyProjectMove(registry, old, root, one["--state"], confirm);
-        const lines = [`${plan.old.id} -> ${plan.next.id}`, `${plan.old.root} -> ${plan.next.root}`,
-          `State: ${plan.next.stateDir}`, `Base port kept: ${plan.old.basePort}`];
-        for (const store of plan.stores) {
-          lines.push(`Database ${store.project.id}: ${store.file}`);
-          for (const change of store.rewrites) lines.push(`  ${change.table}.${change.column}: ${change.count}`);
-        }
-        for (const marker of plan.markers) lines.push(`  ${basename(marker.file)}: 1 (${marker.after === undefined ? "archived" : "rebound"})`);
-        lines.push("Autonomy consent is dropped. Run ahub autonomy on from the new root to grant it again.",
-          "Memory project keys and recovery history are left at their original identities.",
-          `Backup ${confirm === undefined ? "directory (on confirm)" : "saved at"}: ${plan.archive}`,
-          "Undo: stop the affected hubs and follow the restore.json mapping in the backup. See Multiple projects and worktrees in the operations guide.");
-        if (confirm === undefined) lines.push(`Confirm by repeating the command with --confirm ${plan.fingerprint}`);
-        console.log(terminalText(lines.join("\n")));
-      } finally { registry.close(); }
-      return;
-    }
-    if (args[0] === "remove") {
-      if (args.length !== 2) fail("usage: ahub projects remove <id>");
-      const registry = new Registry();
-      try { registry.remove(args[1]!); } finally { registry.close(); }
-      console.log("registration removed; project files were kept");
-      return;
-    }
-    const options = outputOptions();
-    if (outputArguments().length) fail("usage: ahub projects [--json] [--full] [--color=auto|always|never]");
-    await printProjects(options);
-  },
+  projects: () => dispatchCommand("projects"),
 
   ui: async () => {
     const display = { json: args.includes("--json") };
@@ -1246,15 +1232,7 @@ const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<vo
     else console.log("Dashboard opened. The session expires in one hour; run ahub ui to reopen it.");
   },
 
-  manager: async () => {
-    // #608: the dashboard's "start" counts as the person's `ahub up`: the manager starts the project's default agent set after the hub is ready.
-    const manager = await startManager({ lifecycle, afterStart: async (project) => {
-      const chosen = effectiveStartAgents(project.root, loadConfig(project.root).start.agents, hubHome(), [project.root]);
-      return startProjectAgents(project, chosen.agents);
-    } });
-    for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => void manager.stop());
-    await manager.stopped;
-  },
+  manager: () => dispatchCommand("manager"),
 
   setup: async () => {
     recoveryLauncherCurrent?.();
@@ -1322,115 +1300,12 @@ const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<vo
     else { doctorSetsExit = false; await commands.doctor!(); }
   },
 
-  init: async () => {
-    // #1065 T1: the settings flags come out first (a value flag takes the next word), then the older flags as before.
-    let settings: ReturnType<typeof parseInitSettings>;
-    try { settings = parseInitSettings(args); } catch (error) { return fail((error as Error).message); }
-    const flags = takeFlags(settings.rest.filter(arg => arg !== "--dry-run" && arg !== "--json" && arg !== "--shadow" && arg !== "--release-guard" && arg !== "--yes" && arg !== "--no-jcode-home"), ["--profile"], []);
-    if (flags.rest.length) fail(INIT_USAGE);
-    // A pack is a project file in .agenthub/roles/<name>.pack.json (#513a); init resolves the name and refuses an unknown one with the profiles and packs it knows.
-    let requestedProfile = flags.one["--profile"];
-    const newProject = !existsSync(join(cwd, ".agenthub/config.json"));
-    const initMachine = newProject ? readAutonomyDefaults(hubHome(), [cwd]) : undefined;
-    let request = settings.request, asked = Object.keys(request.values).length > 0;
-    let shadow = args.includes("--shadow"), releaseGuard = args.includes("--release-guard");
-    // #1065 T2: a person at a terminal on a new project, with no flag that sets anything and no --yes, is asked each setting (init-prompt.ts). Every other run, including a delegated peer, a live test and any run
-    // without a terminal, is never asked and gets defaults plus its flags. The gate is checked here, before any file is read or written, and --dry-run never prompts.
-    const flagGiven = asked || settings.request.autonomy !== undefined || requestedProfile !== undefined || shadow || releaseGuard;
-    if (promptGate({ newProject, flagGiven, yes: args.includes("--yes"), dryRun: args.includes("--dry-run"), stdinIsTTY: !!process.stdin.isTTY, stdoutIsTTY: !!process.stdout.isTTY, role: identity.role, delegated: !!delegatedPeer, liveTest })) {
-      const rl = createInterface({ input: process.stdin, output: process.stdout });
-      // Ctrl-C closes the readline interface, which settles a pending question as null: the prompt ends with nothing written.
-      const interrupted = new Promise<null>(done => rl.once("close", () => done(null)));
-      const ask = (question: string): Promise<string | null> => Promise.race([rl.question(question).catch(() => null), interrupted]);
-      const machine = readAutonomyDefaults(hubHome(), [cwd]);
-      const preview = (answers: InitAnswers): string[] => {
-        const planned = withInitResearch(cwd, answers.request, initMachine?.researchEnabled);
-        const rows = initSettingRows(cwd, answers.profile, answers.shadow, answers.releaseGuard, planned);
-        const plan = planInit(cwd, answers.profile, answers.shadow, answers.releaseGuard, planned);
-        // The same autonomy-inheritance row `--dry-run` shows, from the one helper: a new project inherits the trusted machine preset after the writes unless the answer was off.
-        const inherit = autonomyInheritanceChange(cwd, machine.enabled, answers.request.autonomy);
-        if (inherit) plan.push(inherit);
-        return [...plan.map(change => `${change.action} ${change.path}: ${change.reason}${change.managedBlock ? ` (managed block: ${change.managedBlock})` : ""}`), ...settingLines(rows)];
-      };
-      let result: Awaited<ReturnType<typeof runInitPrompt>>;
-      try {
-        result = await runInitPrompt({ ask, print: line => console.log(terminalText(line)) },
-          { ...(machine.startAgents ? { machineAgents: machine.startAgents } : {}), machineResearch: initResearchDefault(cwd, initMachine?.researchEnabled), installedPeers: installedPeers(), packs: [...loadPacks(cwd).packs.keys()], discoverChecks: async () => (await discoverInitChecks(cwd)).names, shadowAvailable: shadowOffered(repoOf(cwd)) }, preview);
-      } finally { rl.close(); }
-      if (!result.ok) { if (result.reason === "refused") console.error(errorLines(`init: ${result.message}`, undefined, !!process.stderr.isTTY, asciiMarkers(process.env, process.argv.includes("--ascii"))).join("\n")); else warn(`init: ${result.reason === "interrupted" ? `interrupted: ${result.message}` : result.message}`); process.exitCode = result.reason === "refused" ? 1 : 0; return; }
-      requestedProfile = result.answers.profile; request = result.answers.request; asked = Object.keys(request.values).length > 0; shadow = result.answers.shadow; releaseGuard = result.answers.releaseGuard;
-    }
-    request = withInitResearch(cwd, request, initMachine?.researchEnabled);
-    try { request = await withInitChecks(cwd, request); } catch (error) { return fail((error as Error).message); }
-    // `--autonomy off` skips the machine inheritance on a new project; `inherit` is today's behaviour. Neither changes an existing project.
-    const inheritAutonomy = newProject && request.autonomy !== "off";
-    if (!newProject && request.autonomy !== undefined) warn("--autonomy applies to a new project only: this project already exists, so its autonomy settings are unchanged");
-    if (args.includes("--dry-run")) {
-      const plan = planInit(cwd, requestedProfile, shadow, releaseGuard, request);
-      const rows = initSettingRows(cwd, requestedProfile, shadow, releaseGuard, request);
-      const defaults = readAutonomyDefaults(hubHome(), [cwd]);
-      const inherit = inheritAutonomy ? autonomyInheritanceChange(cwd, defaults.enabled, request.autonomy) : undefined;
-      if (inherit) plan.push(inherit);
-      if (defaults.notice) warn(defaults.notice);
-      // #1627 A: the hub-owned jcode home is part of the plan, never written by a dry run.
-      const homePlan = args.includes("--no-jcode-home") ? undefined : initJcodeHome();
-      if (homePlan?.applicable) for (const line of homePlan.lines) plan.push({ action: homePlan.plan?.exists ? "modify" : "create", path: homePlan.plan!.home, reason: line.trim() });
-      // Without a settings flag the preview is the bare list of file rows, as it always was; with one it is { changes, settings }.
-      if (args.includes("--json")) return console.log(JSON.stringify(asked ? { changes: plan, settings: rows } : plan, null, 2));
-      const settingLines = rows.map(row => `  ${row.key}: ${row.from === undefined ? "(not set)" : JSON.stringify(row.from)} -> ${JSON.stringify(row.to)} (${row.file})`);
-      return console.log([...plan.map(change => `${change.action} ${change.path}: ${change.reason}${change.managedBlock ? ` (managed block: ${change.managedBlock})` : ""}`), ...settingLines].join("\n") || "already up to date");
-    }
-    assertLifecycleAvailable(cwd);
-    if (inheritAutonomy && delegatedPeer && readAutonomyDefaults(hubHome(), [cwd]).enabled) fail("machine autonomy inheritance is person-only; delegated live tests cannot apply it (ahub init --autonomy off skips it)");
-    let changed: string[], nextSteps: string[];
-    try { nextSteps = initNextSteps(cwd, request); changed = init(cwd, requestedProfile, shadow, releaseGuard, request); } catch (error) { return fail((error as Error).message); }
-    const project = registeredProject();
-    console.log(changed.length ? changed.map((p) => `${existsSync(p) ? "wrote" : "removed"} ${p}`).join("\n") : "already up to date");
-    // #1627 A: the hub-owned jcode home, after the project files exist. The person's own home is never written; a rerun reports drift only.
-    if (!args.includes("--no-jcode-home")) {
-      const homeInit = initJcodeHome();
-      if (homeInit.applicable && homeInit.plan) {
-        for (const line of homeInit.lines) console.log(terminalText(line));
-        if (homeInit.switchHome) { try { writeJcodeHomeConfig(cwd, homeInit.plan.home); console.log(`jcode_home now points at ${homeInit.plan.home}`); } catch (error) { warn((error as Error).message); process.exitCode = 1; } }
-        if (!homeInit.plan.exists) {
-          if (jcodeHomeBlocked(homeInit.plan.home)) warn(`jcode home ${homeInit.plan.home} is not a plain directory: nothing was created there`);
-          else {
-            try {
-              applyJcodeHome(homeInit.plan);
-              const installed = installSkillsInJcodeHome(join(import.meta.dir, "..", "..", "plugins", "agent-hub", "skills"), homeInit.plan.home);
-              console.log(`wrote ${homeInit.plan.home}; hub skills: ${installed.filter(entry => entry.action === "install" || entry.action === "replace").length} installed`);
-            } catch (error) { warn(`jcode home was not fully set up: ${(error as Error).message}`); process.exitCode = 1; }
-          }
-        }
-      }
-    }
-    if (newProject) {
-      if (inheritAutonomy) {
-        const registry = new Registry();
-        try { for (const line of await inheritMachineAutonomy(project, hubHome(), autonomyEnvironment(process.env, !!process.stdin.isTTY), registry)) console.log(terminalText(line)); }
-        finally { registry.close(); }
-      }
-      // #608: the machine's default agent set, copied the same way (person-only: a delegated live test never inherits it). An explicit --agents is already in config.local.json, so it wins.
-      if (!delegatedPeer) { const roots = (() => { const r = new Registry(); try { return r.list().map(row => row.root); } finally { r.close(); } })(); for (const line of inheritMachineStart(cwd, hubHome(), [...roots, cwd])) console.log(terminalText(line)); }
-    }
-    const config = projectConfig(), examples = resolveProfile(config.profile, config.profile_overrides).example_checks;
-    if (examples.length) console.log(terminalText("Example checks (advisory):\n" + examples.map(example => "- " + example).join("\n")));
-    console.log(nextSteps.join("\n"));
-  },
+  init: () => dispatchCommand("init"),
 
   // Internal: the detached daemon process started by ahub up or the manager.
-  daemon: async () => {
-    process.on("unhandledRejection", (e) => console.error(`${new Date().toISOString()} unhandled rejection:`, e));
-    process.on("uncaughtException", (e) => console.error(`${new Date().toISOString()} uncaught exception:`, e));
-    await runProjectDaemon(registeredProject(), unattendedEnv || args.includes("--unattended"));
-  },
+  daemon: () => dispatchCommand("daemon"),
 
-  console: async () => {
-    if (args.some(arg => arg !== "--panels" && arg !== "--no-pet" && !arg.startsWith("--color=")) || args.filter(arg => arg.startsWith("--color=")).length > 1) fail("usage: ahub console [--panels] [--no-pet] [--color=auto|always|never]");
-    const color = resolveColor(args.find(arg => arg.startsWith("--color="))?.slice("--color=".length), streamEnv(!!process.stdin.isTTY && !!process.stdout.isTTY), "ahub");
-    if (color instanceof Error) return fail("usage: ahub console [--panels] [--no-pet] [--color=auto|always|never]");
-    await runConsole({ client: await connect(), cwd, stateDir, liveTest, panels: args.includes("--panels"), noPet: args.includes("--no-pet"), color, installed: consoleInstalled() });
-  },
+  console: () => dispatchCommand("console"),
 
   up: async () => {
     // #1798: --wait is checked before the hub or any agent starts, so a bad value costs nothing (`upWait` is the one place it is read).
@@ -1487,340 +1362,20 @@ const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<vo
     return entry.execute(context);
   }])),
 
-  guidance: async () => {
-    const { parseGuidanceCommand, validateGuidancePageReply, validateGuidanceDiffReply, validateGuidanceReceipt, renderGuidance, renderGuidanceReceipt } = await import("./guidance.ts");
-    const { parseGuidanceVariantV1, GUIDANCE_RECORD_MAX_BYTES } = await import("../hub/guidance-variants.ts");
-    const { parseGuidanceProbeSubcommand, parseGuidanceProbeRegistration, GUIDANCE_PROBE_REGISTRATION_BYTES,
-      parseGuidanceProbePublicReceipt, parseGuidanceProbePublicStatus, parseGuidanceProbeReceiptExport, GUIDANCE_PROBE_LIVE_LIMITS, GUIDANCE_PROBE_STOP_TIMEOUT_MS } = await import("../hub/guidance-probes.ts");
-    const { guidanceProbeStatusLines } = await import("../ui/guidance-view.ts");
-    let probeCommand;
-    try { probeCommand = parseGuidanceProbeSubcommand(args); } catch { return fail(guidanceProbeUsage(args)); }
-    if (probeCommand) {
-      if (liveTest) return fail("live-test cannot perform guidance probe operations as the person; use a current person or configured conductor session");
-      let registration: ReturnType<typeof parseGuidanceProbeRegistration> | undefined;
-      if (probeCommand.op === "register") {
-        try {
-          const fd = openSync(resolve(invokedFrom, probeCommand.file), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-          try {
-            if (!fstatSync(fd).isFile()) return fail("the guidance probe file must be a bounded regular JSON file");
-            const bytes = Buffer.alloc(GUIDANCE_PROBE_REGISTRATION_BYTES + 1); let got = 0;
-            while (got < bytes.length) { const read = readSync(fd, bytes, got, bytes.length - got, null); if (!read) break; got += read; }
-            if (got > GUIDANCE_PROBE_REGISTRATION_BYTES) return fail("the guidance probe registration exceeds its derived envelope bound");
-            registration = parseGuidanceProbeRegistration(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, got))));
-            if (!registration) return fail("invalid guidance probe registration; retain its complete bounded manifest and snapshots without trimming");
-          } finally { closeSync(fd); }
-        } catch { return fail("cannot read a valid bounded guidance probe registration; check its closed V1 manifest and snapshots"); }
-      }
-      const hub = await connect();
-      try {
-        if (!hub.features.includes("guidance_probes")) return fail("running hub lacks guidance_probes; upgrade and restart the hub, then retry ahub guidance");
-        if (probeCommand.op === "receipts" && !hub.features.includes("guidance_probe_receipts")) return fail("running hub lacks guidance_probe_receipts; upgrade and restart the hub, then retry ahub guidance probe receipts");
-        const request = probeCommand.op === "register" ? { t: "guidance_probe_register", registration: registration! }
-          : probeCommand.op === "start" ? { t: "guidance_probe_start", id: probeCommand.id, revision: probeCommand.revision, ...(probeCommand.variantId ? { variantId: probeCommand.variantId } : {}) }
-          : probeCommand.op === "cancel" ? { t: "guidance_probe_cancel", id: probeCommand.id, revision: probeCommand.revision }
-          : probeCommand.op === "receipts" ? { t: "guidance_probe_receipts", id: probeCommand.id }
-          : { t: "guidance_probe_show", id: probeCommand.id };
-        const result = await hub.request(request, probeCommand.op === "start" ? GUIDANCE_PROBE_LIVE_LIMITS.elapsedMs + GUIDANCE_PROBE_STOP_TIMEOUT_MS : undefined);
-        if (result.ok !== true) {
-          const detail = terminalText(result.error ?? "guidance probe outcome is unconfirmed").replace(/[\r\n]+/g, " ").slice(0, 512);
-          const nextStep = probeCommand.op === "register" ? "" : `; inspect ahub guidance probe show --id ${probeCommand.id} before any explicit retry`;
-          return fail(`${detail}${nextStep}`);
-        }
-        if (probeCommand.op === "receipts") {
-          const exported = parseGuidanceProbeReceiptExport(result.receipts);
-          if (!exported) return fail("guidance probe receipts are malformed or fail their digest check; inspect retained probe state before relying on them");
-          if (args.includes("--json")) console.log(JSON.stringify(exported, null, 2));
-          else for (const line of guidanceProbeStatusLines(exported)) console.log(terminalText(line));
-        } else if (probeCommand.op === "show") {
-          const status = parseGuidanceProbePublicStatus(result.status);
-          if (!status) return fail("guidance probe status is malformed; refresh its id and current task context");
-          if (args.includes("--json")) console.log(JSON.stringify(status, null, 2));
-          else console.log(`guidance probe ${status.id}: ${status.state}; revision ${status.revision}; evidence ${status.evidence}; workers ${status.counters.workerAttempts}; editors ${status.counters.editorAttempts}; model calls ${status.counters.modelCalls}; tool calls ${status.counters.toolCalls}; token usage ${status.counters.usageUnknown || status.counters.modelCalls === 0 ? "unknown" : status.counters.tokensObservedKnown}; cancelled ${status.cancelRequested ? "yes" : "no"}`);
-        } else {
-          const receipt = parseGuidanceProbePublicReceipt(result.receipt);
-          if (!receipt) return fail("guidance probe receipt is malformed; inspect retained probe state before retrying");
-          if (args.includes("--json")) console.log(JSON.stringify(receipt, null, 2));
-          else console.log(`guidance probe ${receipt.id}: ${receipt.state}; revision ${receipt.revision}; evidence ${receipt.evidence}${receipt.already ? "; already recorded" : ""}`);
-        }
-      } finally { hub.close(); }
-      return;
-    }
-    let command; try { command = parseGuidanceCommand(args); } catch (error) { return fail((error as Error).message); }
-    if (liveTest && (command.op === "create" || command.op === "withdraw")) return fail("live-test cannot write guidance declarations as the person; use the current task actor without --live-test");
-    let variant: ReturnType<typeof parseGuidanceVariantV1> | undefined;
-    if (command.op === "create") {
-      try {
-        const fd = openSync(resolve(invokedFrom, command.file), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-        try {
-          if (!fstatSync(fd).isFile()) return fail("the guidance file must be a bounded regular JSON file");
-          const bytes = Buffer.alloc(GUIDANCE_RECORD_MAX_BYTES + 1); let got = 0;
-          while (got < bytes.length) { const read = readSync(fd, bytes, got, bytes.length - got, null); if (!read) break; got += read; }
-          if (got > GUIDANCE_RECORD_MAX_BYTES) return fail("the guidance file exceeds the 32 KiB input bound");
-          variant = parseGuidanceVariantV1(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, got))));
-        } finally { closeSync(fd); }
-      } catch { return fail("cannot read a valid bounded GuidanceVariantV1 file; check its shape, content id and protected role bytes"); }
-    }
-    const hub = await connect();
-    try {
-      if (!hub.features.includes("guidance_views")) return fail("running hub lacks guidance_views; upgrade and restart the hub and refresh the client plugin, then retry ahub guidance");
-      const { op, json, ...fields } = command;
-      const message = op === "create" ? { variant } : fields;
-      const result = await hub.request({ t: `guidance_${op}`, ...message });
-      if (result.ok !== true) return fail(`${terminalText(result.error ?? "guidance request is unconfirmed").replace(/[\r\n]+/g, " ").slice(0, 512)}; inspect ahub guidance list for the task before explicitly retrying a write`, result.refusalAudited === true, result.authorityRefused);
-      const options = { json };
-      if (command.op === "create" || command.op === "withdraw") {
-        let receipt;
-        try { receipt = validateGuidanceReceipt(result.receipt, command.op === "create" ? { id: variant!.id, taskId: variant!.taskId } : { id: command.id, taskId: command.taskId, status: "withdrawn" }); }
-        catch (error) { return fail((error as Error).message); }
-        if (options.json) console.log(JSON.stringify(receipt, null, 2)); else console.log(renderGuidanceReceipt(receipt).join("\n"));
-      } else {
-        let page;
-        try { page = command.op === "list" ? validateGuidancePageReply(result.guidance, command) : validateGuidanceDiffReply(result.guidance, command); }
-        catch { return fail("guidance reply is unavailable or malformed; refresh the task scope and upgrade the hub/client before retrying"); }
-        if (options.json) console.log(JSON.stringify(page, null, 2)); else console.log(renderGuidance(page).join("\n"));
-      }
-    } finally { hub.close(); }
-  },
+  guidance: () => dispatchCommand("guidance"),
 
-  lineage: async () => {
-    const { parseLineageCommand, renderExecutionLineage, validateLineageReply, validateLineageLink } = await import("./lineage.ts");
-    let command;
-    try { command = parseLineageCommand(args); } catch (error) { return fail((error as Error).message); }
-    if (liveTest && command.op === "link") return fail("live-test cannot register execution links; retry without --live-test as the task's authorized actor");
-    const hub = await connect();
-    try {
-      if (!hub.features.includes("execution_lineage")) return fail("running hub lacks execution_lineage support; upgrade and restart the hub, then retry ahub lineage");
-      const { op, json, ...message } = command;
-      const result = await hub.request({ t: op === "show" ? "lineage_show" : "lineage_link", ...message });
-      if (result.ok !== true) return fail(`${terminalText(result.error ?? "lineage request refused").replace(/[\r\n]+/g, " ").slice(0, 512)}; check task scope, current flow revision and source access before retrying ahub lineage`, result.refusalAudited === true, result.authorityRefused);
-      const options = { json };
-      if (op === "show") {
-        let lineage;
-        try { lineage = validateLineageReply(result.lineage); } catch (error) { return fail((error as Error).message); }
-        if (options.json) console.log(JSON.stringify(lineage, null, 2));
-        else console.log(renderExecutionLineage(lineage).join("\n"));
-      } else {
-        let link;
-        try { link = validateLineageLink(result.link, command); } catch (error) { return fail((error as Error).message); }
-        if (options.json) console.log(JSON.stringify(link, null, 2));
-        else console.log(`Declared execution metadata link ${link.already ? "already registered" : "registered"} for task #${link.taskId}; this does not attest to producer execution.`);
-      }
-    } finally { hub.close(); }
-  },
-  model: async () => {
-    const { parseModelCommand, projectModelStatus } = await import("./model.ts");
-    let command;
-    try { command = parseModelCommand(args); } catch (error) { return fail((error as Error).message); }
-    const hub = await connect();
-    try {
-      if (!hub.features.includes("model_overrides")) return fail("running hub lacks model_overrides support; upgrade and restart the hub, then retry ahub model list");
-      const { json, ...message } = command;
-      const result = await hub.request({ t: "model", ...message });
-      if (result.ok !== true) return fail(String(result.error ?? "model request refused; upgrade and restart the hub before retrying"), result.refusalAudited === true, result.authorityRefused);
-      if (command.op !== "list" && result.appliesFrom !== "next_turn") return fail("model change is unconfirmed; inspect ahub model list before retrying");
-      const values = command.op === "list" ? result.models : [result.model];
-      if (!Array.isArray(values) || values.length > 512) return fail("model reply is not a supported bounded row list; upgrade and restart the hub, then retry ahub model list");
-      const models = values.map(projectModelStatus);
-      if (models.some(row => row === null)) return fail("model reply invalid; upgrade and restart the hub, then retry ahub model list");
-      const options = { json };
-      if (options.json) console.log(JSON.stringify({ models }, null, 2));
-      else printOutput(renderRuntimeModels(models.filter((row): row is NonNullable<typeof row> => row !== null)), false);
-    } finally { hub.close(); }
-  },
-  models: async () => {
-    const action = outputArguments()[0] ?? "status";
-    const options = ["status", "start", "setup"].includes(action) ? outputOptions() : undefined;
-    const showStatus = (data: unknown) => options!.json ? console.log(JSON.stringify(data, null, 2)) : printOutput(renderModelsStatus(data, options!.columns, Date.now()), options!.color);
-    const configured = projectConfig().mlx;
-    if (configured.enabled === false) {
-      if (action === "status") return showStatus({ state: "disabled", enabled: false });
-      if (["setup", "start", "stop"].includes(action)) fail("MLX is disabled by mlx.enabled=false; models commands do not manage shared Ollama");
-      fail("usage: ahub models setup|status|start|stop");
-    }
-    const runtimeDir = configured.runtimeDir ? resolve(cwd, configured.runtimeDir) : join(homedir(), ".agenthub", "runtimes", "mlx");
-    const modelPath = configured.modelPath ? resolve(cwd, configured.modelPath) : join(homedir(), ".agenthub", "models", "qwen3-8b-mlx");
-    const mlxOptions = configured.provider === "ollama" ? configured : { ...configured, runtimeDir, modelPath };
-    if (action === "status") return showStatus(await inspectMlx(mlxOptions));
-    if (action === "start") { const handle = await ensureMlx(mlxOptions); return showStatus(handle.status()); }
-    if (action === "stop") { await stopMlx(mlxOptions); return console.log("MLX stopped"); }
-    if (action !== "setup") fail("usage: ahub models setup|status|start|stop");
-    if (configured.provider === "ollama") {
-      await setupOllamaModel(configured);
-      const handle = await ensureMlx(configured);
-      return showStatus(handle.status());
-    }
-    const python = join(runtimeDir, "bin", "python");
-    const run = (argv: string[]) => { const result = spawnSync(argv[0]!, argv.slice(1), { cwd, stdio: "inherit" }); if (result.status !== 0) fail(`models setup failed: ${argv.join(" ")}`); };
-    if (!existsSync(python)) run(["uv", "venv", "--python", "3.12", runtimeDir]);
-    run(["uv", "pip", "install", "--python", python, "mlx-lm==0.31.3"]);
-    run([python, "-c", `from huggingface_hub import snapshot_download; snapshot_download(repo_id='Qwen/Qwen3-8B-MLX-4bit', revision='383413e909f3bc5303ce195ebbdf0339c5a1a2a3', local_dir=${JSON.stringify(modelPath)}, token=False)`]);
-    console.log(`MLX runtime and pinned model prepared at ${runtimeDir}`);
-  },
+  lineage: () => dispatchCommand("lineage"),
+  model: () => dispatchCommand("model"),
+  models: () => dispatchCommand("models"),
 
-  say: async () => {
-    let addressed: ReturnType<typeof sayRecipients>;
-    try { addressed = sayRecipients(args); } catch (error) { return fail((error as Error).message); }
-    const { to, text } = addressed;
-    const body = text.length ? freeText(text, "ahub say [@peer ...] <text>") : "";
-    const hub = await connect();
-    const res = await hub.request({ t: "send", body, to });
-    hub.close();
-    if (!res.ok) fail(res.error);
-    if (res.recorded) return console.log("recorded only ([FYI]); no peer was interrupted");
-    if (res.dropped === "hop") return console.log(res.notice);
-    console.log(paint([{ text: res.targets.length ? `queued for: ${res.targets.join(", ")}` : "no peers attached; nothing delivered" }], false));
-    if (typeof res.notice === "string" && res.notice) console.log(paint([{ text: res.notice }], false));
-  },
+  say: () => dispatchCommand("say"),
 
-  queue: async () => {
-    const options = outputOptions();
-    const [operation = "list", ...rest] = outputArguments();
-    const hub = await connect();
-    try {
-      if (operation === "list") {
-        const all = rest.includes("--all");
-        const { one, rest: flags } = takeFlags(rest.filter((word) => word !== "--all"), ["--peer"], []);
-        if (flags.length) fail("usage: ahub queue list [--peer <id>] [--all] [--json] [--full] [--color=auto|always|never]");
-        const result = await hub.request({ t: "queue", op: "list", ...(one["--peer"] ? { peer: one["--peer"] } : {}), ...(all ? { all: true } : {}) });
-        if (!result.ok) fail(result.error,result.refusalAudited===true,result.authorityRefused);
-        if (options.json) return console.log(JSON.stringify(result.deliveries, null, 2));
-        printOutput(renderQueue(result.deliveries, options.columns, Date.now()), options.color);
-        // #1096: rows a resolution already settled are history, hidden by default; say how many and how to see them, on stderr so a pipe of the table stays clean.
-        if (result.hiddenSettled) warn(`${result.hiddenSettled} settled deliver${result.hiddenSettled === 1 ? "y" : "ies"} hidden (already resolved); ahub queue list --all shows them`);
-        return;
-      }
-      if (operation === "discard") {
-        // #713: the person's bulk clear of one peer's queue. Without --yes it only says how many it would discard.
-        const yes = rest.includes("--yes");
-        const { one, rest: others } = takeFlags(rest.filter((word) => word !== "--yes"), ["--peer", "--reason", "--state"], []);
-        if (others.length || !one["--peer"] || (one["--state"] !== undefined && !["queued", "needs_review", "failed"].includes(one["--state"]))) fail("usage: ahub queue discard --peer <id> --reason <text> [--state queued|needs_review|failed] [--yes]; without --state it clears the peer's queued and unsettled failed deliveries");
-        if (yes && !one["--reason"]?.trim()) fail("ahub queue discard needs --reason <text> with --yes: it is recorded on every discarded delivery");
-        // #1096: with no --state the bulk clear takes the peer's queued rows and its unsettled failed rows (needs_review rows still need an explicit --state, as before); an explicit --state names exactly one kind.
-        const states = one["--state"] === undefined ? ["queued", "failed"] : [one["--state"]];
-        // A hub from before `queue_discard_states` ignores `states` and discards queued rows whatever kind was asked for, so the new wire form is never sent to it. A single queued or needs_review kind still goes in the legacy `state` field that every hub reads.
-        const legacy = states.length === 1 && (states[0] === "queued" || states[0] === "needs_review");
-        if (!legacy && !hub.features.includes("queue_discard_states")) fail(`the running hub predates failed-row discard and would discard queued rows instead of ${one["--state"] === undefined ? "queued and failed rows" : `${one["--state"]} rows`}; nothing was sent. Upgrade and restart it first, or run ahub queue discard --peer ${one["--peer"]} --state queued to clear queued rows only`);
-        const result = await hub.request({ t: "queue", op: "discard", peer: one["--peer"], ...(legacy ? { state: states[0] } : { states }), ...(yes ? { confirmed: true, reason: one["--reason"] } : {}) }, 60_000);
-        if (!result.ok) fail(result.error,result.refusalAudited===true,result.authorityRefused);
-        if (options.json) return console.log(JSON.stringify(result, null, 2));
-        // One kind keeps the sentence this command always printed ("12 queued deliveries for claude"); a mix of kinds names each ("3 queued and 2 failed deliveries for claude").
-        const present = Object.entries(result.byState ?? {}).filter(([, n]) => n) as [string, number][];
-        const noun = `deliver${result.count === 1 ? "y" : "ies"}`;
-        const what = present.length > 1 ? `${result.count} ${noun}` : `${result.count} ${present[0]?.[0] ?? states.join(" or ")} ${noun}`;
-        const split = present.length > 1 ? ` (${present.map(([kind, n]) => `${n} ${kind}`).join(" and ")})` : "";
-        if (!yes) return console.log(`${what} for ${result.peer}${split}; nothing discarded. Run again with --reason <text> --yes to discard them.`);
-        console.log(`discarded ${result.discarded} of ${what} for ${result.peer}${split}${result.refused ? `; ${result.refused} refused (${Object.entries(result.refusedBy ?? {}).map(([why, n]) => `${why} ${n}`).join(", ")})` : ""}`);
-        return;
-      }
-      const [id, ...flags] = rest;
-      if (!id || !["show", "resolve"].includes(operation)) fail("usage: ahub queue show <id> | resolve <id> --action completed|retry|discard --reason <text> [--revision N] | discard --peer <id> --reason <text> [--state queued|needs_review|failed] [--yes]");
-      if (operation === "show") {
-        if (flags.length) fail("usage: ahub queue show <id>");
-        const shown = await hub.request({ t: "queue", op: "show", id });
-        if (!shown.ok) fail(shown.error,shown.refusalAudited===true,shown.authorityRefused);
-        if (options.json) return console.log(JSON.stringify(shown.delivery, null, 2));
-        return printOutput(renderQueueShow(shown.delivery, options.columns, Date.now(), cwd), options.color);
-      }
-      const { one, rest: extra } = takeFlags(flags, ["--action", "--reason", "--revision"], []);
-      const rawRevision = one["--revision"], parsedRevision = rawRevision === undefined ? undefined : Number(rawRevision);
-      if (!queueResolveArgsValid(one["--action"], one["--reason"], rawRevision, extra)) fail("usage: ahub queue resolve <id> --action completed|retry|discard --reason <text> [--revision N]");
-      let revision = parsedRevision;
-      if (revision === undefined) {
-        const shown = await hub.request({ t: "queue", op: "show", id });
-        if (!shown.ok) fail(shown.error,shown.refusalAudited===true,shown.authorityRefused);
-        revision = shown.delivery.revision;
-      }
-      const result = await hub.request({ t: "queue", op: "resolve", id, revision, action: one["--action"], reason: one["--reason"] });
-      if (!result.ok) fail(result.error,result.refusalAudited===true,result.authorityRefused);
-      if (options.json) console.log(JSON.stringify(result.delivery, null, 2));
-      else printOutput(renderQueueShow(result.delivery, options.columns, Date.now(), cwd), options.color);
-    } finally { hub.close(); }
-  },
+  queue: () => dispatchCommand("queue"),
 
-  watch: async () => {
-    const peer = args[0];
-    if (typeof peer !== "string" || !peerDefinition(peer)?.capabilities?.watch) fail("usage: ahub watch kimi|qwen [--no-thoughts] [--color=auto|always|never]");
-    if (args.slice(1).some(arg => arg !== "--no-thoughts" && !/^--color=(auto|always|never)$/.test(arg))) fail("unsupported watch option");
-    const color = resolveColor(args.find(arg => arg.startsWith("--color="))?.slice(8), streamEnv(!!process.stdout.isTTY), "ahub");
-    if (color instanceof Error) fail(color.message);
-    const hub = await connect();
-    const input = process.stdin;
-    const raw = !!input.isRaw;
-    let leave = () => {};
-    const closed = new Promise<void>(resolve => { leave = resolve; });
-    const key = (chunk: Buffer) => { if (chunk.includes(3) || chunk.toString().includes("q")) leave(); };
-    hub.onClose = leave;
-    process.on("SIGINT", leave);
-    try {
-      await attachWatch(hub, peer, line => console.log(line), { columns: () => process.stdout.columns || 80, color, noThoughts: args.includes("--no-thoughts") });
-      if (input.isTTY) { input.setRawMode(true); input.on("data", key); input.resume(); }
-      await closed;
-    } finally {
-      input.off("data", key); process.off("SIGINT", leave);
-      if (input.isTTY) input.setRawMode(raw);
-      input.pause(); hub.close();
-    }
-  },
-  tail: async () => {
-    const hub = await connect();
-    hub.onPush = (msg) => {
-      if (msg.t === "event") console.log(renderTailEvent(msg.e));
-      else if (msg.t === "context") console.log(`  ${msg.peer}: ${contextLine(msg.reading)}`);
-      else if (msg.t === "notice") console.log(`  * ${msg.line}`);
-      else if (msg.t === "permission") {
-        const options = msg.options.map((o: any) => `${o.optionId} (${o.name})`).join(", ");
-        console.log(`  ? ${msg.peer} asks permission: ${String(msg.title).replace(/\n/g, "\n      | ")}\n    answer with: ahub permit ${msg.id} <${options}> | deny`);
-      }
-    };
-    hub.onClose = () => process.exit(0);
-    hub.send({ t: "tail" });
-    await new Promise(() => {});
-  },
+  watch: () => dispatchCommand("watch"),
+  tail: () => dispatchCommand("tail"),
 
-  budget: async () => {
-    const options = outputOptions();
-    const hub = await connect();
-    if (outputArguments()[0] === "execution") {
-      const op = outputArguments()[1] ?? "status";
-      let request: Record<string, unknown> = { t: "execution_budget", op, ...(outputArguments()[2] ? { id: outputArguments()[2] } : {}) };
-      if (op === "configure") {
-        // #1513 AC3: the reason is optional; without one the budget is configured exactly as before.
-        const flags = takeFlags(outputArguments().slice(2), ["--reason"], []);
-        const configPath = flags.rest[0];
-        if (!configPath || flags.rest.length > 1) { hub.close(); fail("usage: ahub budget execution configure <config.json> [--reason <text>]"); }
-        try { request = { t: "execution_budget", op, config: JSON.parse(readFileSync(configPath, "utf8")), ...(flags.one["--reason"] ? { reason: flags.one["--reason"] } : {}) }; }
-        catch { hub.close(); fail("cannot read execution budget JSON configuration"); }
-      }
-      const result = await hub.request(request); hub.close();
-      if (!result.ok) fail(result.error);
-      const data = result.budgets ?? result.budget ?? { disabled: result.disabled };
-      if (options.json) return console.log(JSON.stringify(data, null, 2));
-      if (op === "configure" || op === "disable") return printOutput(renderBudgetResult(op, op === "configure" ? result.budget : result, options.columns, Date.now()), options.color);
-      return printOutput(renderExecutionBudgetStatus(result.budgets, options.columns, Date.now()), options.color);
-    }
-    let set: Record<string, unknown> | undefined;
-    if (args[0] === "resume") {
-      if (!args[1]) fail("usage: ahub budget resume <peer>");
-      const res = await hub.request({ t: "budget", resume: args[1] });
-      hub.close();
-      if (!res.ok) fail(res.error);
-      return console.log(`${args[1]} resumed; the coordinator leaves it alone until its window resets`);
-    }
-    if (args[0] === "set") {
-      const flags = takeFlags(args.slice(1), ["--resets-in", "--window"], []);
-      const [peer, used] = flags.rest;
-      if (!peer || used === undefined) fail("usage: ahub budget set <peer> <0..1> [--resets-in 30m] [--window 5h|week]");
-      const m = /^(\d+)(s|m|h)$/.exec(flags.one["--resets-in"] ?? "");
-      if (flags.one["--resets-in"] && !m) fail("--resets-in takes a duration like 90s, 30m or 5h");
-      set = { peer, used: Number(used), window: flags.one["--window"], ...(m ? { resetsInMs: Number(m[1]) * { s: 1000, m: 60_000, h: 3_600_000 }[m[2] as "s" | "m" | "h"] } : {}) };
-    }
-    const res = await hub.request({ t: "budget", ...(set ? { set } : {}) });
-    hub.close();
-    if (!res.ok) fail(res.error);
-    const data = { budget: res.budget, ...(res.peers ? { peers: res.peers } : {}), ...(res.review ? { review: res.review } : {}), gate: res.gate };
-    if (options.json) return console.log(JSON.stringify(data, null, 2));
-    printOutput(renderBudget(data, options.columns, Date.now(), options.full), options.color);
-  },
+  budget: () => dispatchCommand("budget"),
 
   backlog: async () => {
     const split = splitPresentation(args, { edges: true }), operands = split.operands;
@@ -1875,148 +1430,19 @@ const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<vo
     if (options.json) console.log(text);
     else console.log(renderRoadmap(text, outputOptions().columns));
   },
-  release: async () => {
-    const split = splitPresentation(args, { edges: true }), operands = split.operands;
-    const [sub, name, revision, value] = operands;
-    const present = outputOptions(split.flags); // before any request: an invalid --color must refuse before a mutation is sent
-    const shown = (render: (data: any, columns?: number, now?: number, ascii?: boolean) => Span[][]) => async (text: Promise<string>) => showToolText(render, await text, present);
-    if (sub === "list" && operands.length === 1) return shown(renderReleaseList)(taskOp("hub_release_list", {}));
-    if (sub === "show" && name && operands.length === 2) return shown(renderReleaseShow)(taskOp("release_show", { name }));
-    if (sub === "new" && name && revision && operands.length === 4 && /^\d+$/.test(value ?? "")) return shown(renderReleaseNew)(taskOp("release_new", { name, goal: revision, order: Number(value) }));
-    if (!name || !/^\d+$/.test(revision ?? "")) fail("usage: ahub release new <name> <goal> <order>|list|show <name>|plan <name> <revision> <dates-json>|activate|freeze|ship|drop <name> <revision>");
-    const states: Record<string, string> = { activate: "active", freeze: "frozen", ship: "shipped", drop: "dropped" };
-    let fields: unknown;
-    if (sub === "plan" && value && operands.length === 4) {
-      try { fields = JSON.parse(value); } catch { return fail("release dates must be JSON"); }
-    } else if (sub && Object.hasOwn(states, sub) && operands.length === 3) fields = { state: states[sub] };
-    else return fail("invalid release command");
-    return shown(renderReleaseChange)(taskOp("release_change", { name, revision: Number(revision), fields }));
-  },
+  release: () => dispatchCommand("release"),
 
-  smoke: async () => {
-    // Log every live-test invocation, including syntax/target refusals; native output never joins the audit.
-    if (liveTest && caller.role === "console") {
-      try { recordCliAudit(stateDir, "user", commandLabel, "run"); }
-      catch { return fail("smoke audit unavailable; nothing was executed"); }
-    }
-    const options = outputOptions();
-    const operands = args.filter(arg => arg !== "--json");
-    const usage = "usage: ahub --live-test smoke run qwen-dual-output --project-id <id> --receipt <file.json> [--timeout-ms <100..120000>] [--json]";
-    const values = new Map<string, string>();
-    if (operands[0] !== "run" || operands[1] !== "qwen-dual-output") return fail(usage);
-    for (let n = 2; n < operands.length; n += 2) {
-      const key = operands[n], value = operands[n + 1];
-      if (!key || !["--project-id", "--receipt", "--timeout-ms"].includes(key) || !value || value.startsWith("--") || values.has(key)) return fail(usage);
-      values.set(key, value);
-    }
-    if (!values.has("--project-id") || !values.has("--receipt")) return fail(usage);
-    const home = process.env.AGENTHUB_HOME;
-    if (!liveTest || !home) return fail("smoke target refused");
-    const { validateSmokeTarget } = await import("./smoke-target.ts");
-    const { runSmoke } = await import("./smoke-run.ts");
-    const project = registeredProjects(home).find(project => project.root === cwd && project.stateDir === stateDir);
-    if (!project) return fail("smoke target refused");
-    // Keep path spelling for the guard: project selection above canonicalizes symlinks for ordinary CLI commands.
-    const smokeCwd = selector && selector !== project.id ? resolve(invokedFrom, selector) : cwd;
-    const checked = validateSmokeTarget({ cwd: smokeCwd, hubHome: home, project, expectedProjectId: values.get("--project-id")!, liveTest });
-    const target = { ...checked, check: () => { checked.check(); assertDelegatedAuditConsumer(); } };
-    const abort = new AbortController();
-    const interrupted = () => abort.abort();
-    process.on("SIGINT", interrupted); process.on("SIGTERM", interrupted);
-    try {
-      const result = await runSmoke(target, { leg: "qwen-dual-output", receipt: values.get("--receipt")!, timeoutMs: Number(values.get("--timeout-ms") ?? "60000"), signal: abort.signal });
-      process.exitCode = result.outcome === "passed" ? 0 : 1;
-      if (options.json) return console.log(JSON.stringify(result));
-      console.log(`smoke ${result.outcome} (${result.reason}): ${result.counts.submits} submits, ${result.counts.stops} stops; cleanup ${result.checks.cleaned ? "confirmed" : "unconfirmed"}`);
-    } finally { process.removeListener("SIGINT", interrupted); process.removeListener("SIGTERM", interrupted); }
-  },
+  smoke: () => dispatchCommand("smoke"),
 
-  room: async () => {
-    if (liveTest && !["list", "status"].includes(args[0] ?? "")) fail(LIVE_TEST_PERSON_REFUSAL);
-    const { runRoomCommand, roomCommandError } = await import("./room.ts");
-    const hub = await connect();
-    try { const look = outputOptions([]); await runRoomCommand(args, message => hub.request(message), undefined, { columns: look.columns, color: look.color, ascii: asciiMarkers(process.env, false) }); }
-    catch (error) { fail(roomCommandError(error)); }
-    finally { hub.close(); }
-  },
+  room: () => dispatchCommand("room"),
 
-  releases: async () => {
-    const { runReleasesCommand } = await import("./commands/releases.ts");
-    const outcome = await runReleasesCommand(args, hubHome());
-    if (outcome.error) fail("usage: ahub releases list [--json] | ahub releases prune [--kind <capture|coordinator-source|registry-install>] [--older-than <days>] [--apply] [--json]");
-    if (outcome.code) process.exit(outcome.code);
-  },
+  releases: () => dispatchCommand("releases"),
 
-  broker: async () => {
-    const { runBrokerCommand, brokerCommandError } = await import("./broker.ts");
-    try { await runBrokerCommand(args, stateDir); }
-    catch (error) { fail(brokerCommandError(error)); }
-  },
+  broker: () => dispatchCommand("broker"),
 
-  source: async () => {
-    // #508: the source registry. `add` is the person's or the configured conductor's (#933: admitted and audited by the daemon before this runs) and local:
-    // it reads and writes the hub state dir directly and needs no daemon. A URL is fetched here, once, by this process; no hub tool or agent ever fetches one.
-    const options = outputOptions();
-    const operands = args.filter(arg => arg !== "--json" && arg !== "--full" && !arg.startsWith("--color="));
-    const [sub, ...rest] = operands;
-    const registry = new SourceRegistry(stateDir);
-    if (sub === "list" && rest.length === 0) {
-      const rows = registry.list();
-      if (options.json) return console.log(JSON.stringify(rows, null, 2));
-      return printOutput(renderSourceList(rows, options.columns, Date.now(), asciiMarkers(process.env, process.argv.includes("--ascii"))), options.color);
-    }
-    if (sub !== "add" || rest.length !== 1 || !rest[0]) return fail(SOURCE_USAGE);
-    const target = rest[0], config = projectConfig();
-    const isUrl = /^[a-z][a-z0-9+.-]*:\/\//i.test(target);
-    let bytes: Buffer, origin: string, kind: "file" | "url", absolute: string | undefined;
-    try {
-      if (isUrl) {
-        const fetched = await fetchSourceUrl(target);
-        bytes = fetched.bytes; origin = fetched.finalUrl; kind = "url";
-      } else {
-        absolute = realPath(resolve(cwd, target));
-        const fd = openSync(absolute, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-        try {
-          const st = fstatSync(fd);
-          if (!st.isFile()) throw new Error("not a regular file");
-          if (st.size > MAX_SOURCE_BYTES) throw new Error(`file is ${st.size} bytes, over the ${MAX_SOURCE_BYTES} byte cap (MAX_PROJECTION_INPUT); nothing was stored`);
-          bytes = Buffer.alloc(st.size); let got = 0;
-          while (got < bytes.length) { const n = readSync(fd, bytes, got, bytes.length - got, got); if (!n) break; got += n; }
-          if (got !== st.size) throw new Error("the file changed while it was read");
-        } finally { closeSync(fd); }
-        origin = absolute; kind = "file";
-      }
-    } catch (error) { return fail(`cannot register ${isUrl ? "that URL" : target}: ${(error as Error).message}`); }
-    const projections = new TextProjections({ cwd, stateDir, config: config.text_projection ?? {}, deny: config.local.deny, readAllow: config.local.read_allow, log: line => warn(line) });
-    const extension = /\.[A-Za-z0-9]{1,16}$/.exec(isUrl ? new URL(origin).pathname : origin)?.[0] ?? "";
-    let converted: ProjectedText | undefined;
-    const verdict = screenRegistration({ bytes, kind, ...(absolute ? { path: absolute, typedPath: resolve(cwd, target) } : {}) }, {
-      piiPaths: config.pii?.paths ?? [], piiPatterns: currentRouting(cwd).signals.pii_patterns, cwd, matchesPolicy,
-      project: data => { converted = extension ? projections.projectBytes(join(cwd, `source${extension.toLowerCase()}`), data) : undefined; return converted?.text; },
-    });
-    const projection = sourceProjectionReceipt(bytes, verdict.text, converted ? { extension: extension.toLowerCase(), value: converted } : undefined);
-    let added;
-    try { added = registry.add({ bytes, kind, origin, private: verdict.private, ...(verdict.text !== undefined ? { text: verdict.text } : {}), ...(projection ? { projection } : {}) }); }
-    catch (error) { return fail(`cannot register ${isUrl ? "that URL" : target}: ${(error as Error).message}`); }
-    const meta = registry.get(added.id);
-    if (!meta) return fail(`the record for ${added.id} cannot be read after it was registered; inspect ${join(stateDir, "sources")}`);
-    const result = { id: added.id, created: added.created, upgraded: added.upgraded, kind: meta.kind, origin: meta.origin, sha256: meta.sha256, bytes: meta.bytes, private: meta.private, text: added.text, reasons: verdict.reasons };
-    if (options.json) return console.log(JSON.stringify(result, null, 2));
-    printOutput(renderSourceAdd(result, options.columns, Date.now(), asciiMarkers(process.env, process.argv.includes("--ascii"))), options.color);
-  },
+  source: () => dispatchCommand("source"),
 
-  schedule: async () => {
-    // #335 (#512 AC3 and AC4): the person's schedule commands; #933: run, pause and resume are the configured conductor's too, admitted and audited by the daemon.
-    // The hub keeps the schedules, their periods and the pause; this process only asks.
-    const split = splitPresentation(args);
-    const present = outputOptions(split.flags); // before any request: an invalid --color must refuse before a mutation is sent
-    const [sub, id, ...extra] = split.operands;
-    const usage = "usage: ahub schedule list | run <id> | pause <id> | resume <id> [--json] [--color=auto|always|never]";
-    if (sub === "list" && id === undefined) return showToolText((data, _c, now, ascii) => renderScheduleList(data, present.columns, now, ascii), await taskOp("schedule_list", {}), present);
-    if (!["run", "pause", "resume"].includes(sub ?? "") || !id || extra.length) return fail(usage);
-    if (sub === "run") return showToolText((data, _c, now, ascii) => renderScheduleRun(data, present.columns, now, ascii), await taskOp("schedule_run", { id }, false, undefined, 90_000), present);
-    return showToolText((data, _c, now, ascii) => renderScheduleChange(sub as "pause" | "resume", data, present.columns, now, ascii), await taskOp(sub === "pause" ? "schedule_pause" : "schedule_resume", { id }), present);
-  },
+  schedule: () => dispatchCommand("schedule"),
 
   study: async () => {
     // #601: research campaigns. The hub keeps every campaign and decides every rule (Tasks.study*); this process parses argv, reads the contract file the person names and asks.
@@ -2031,7 +1457,7 @@ const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<vo
     if (parsed.op === "evidence_inventory") return showToolText((data, _c, now, ascii) => renderStudyEvidence(data, present.columns, now, ascii), await taskOp("study_evidence", { taskId: parsed.taskId }), present);
     if (parsed.op === "check") {
       const manifest = parseSynthesisManifest(contract(parsed.file, "manifest"));
-      if (manifest.taskId !== parsed.taskId) return fail("synthesis manifest names another task; refresh its task binding and retry");
+      if (manifest.taskId !== parsed.taskId) return refuseSynthesisTaskMismatch(fail);
       const text = await taskOp("study_check", { taskId: parsed.taskId, manifest });
       showToolText((data, _c, now, ascii) => renderSynthesisReadiness(data, present.columns, now, ascii), text, present);
       if (JSON.parse(text).status !== "ready") process.exitCode = 1;
@@ -2050,114 +1476,14 @@ const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<vo
     return showToolText((data, _c, now, ascii) => renderStudyReceipt(parsed.op, data, present.columns, now, ascii), await taskOp(`study_${parsed.op}`, request, false, undefined, parsed.op === "approve" ? 90_000 : undefined), present);
   },
 
-  capabilities: async () => {
-    // #445 C1: what each attached peer offers and which of it you share. Person only, like `learn`: `capabilities` has no entry in classifyPeerCommand, so an agent shell is refused before this runs and the daemon refuses any caller but the person again. It lists; it never calls anything.
-    const split = splitPresentation(args);
-    const present = outputOptions(split.flags);
-    if (split.operands.length) return fail("usage: ahub capabilities [--json] [--color=auto|always|never]");
-    return showToolText((data, _c, now, ascii) => renderCapabilities(data, present.columns, now, ascii), await taskOp("capabilities_list", {}), present);
-  },
-  learn: async () => {
-    // #514b: the person's verdict on a recurring-criterion candidate (#514a). Person only, end to end: `learn` is a `console` command for an agent shell (classifyPeerCommand has no entry for it, so the
-    // identity layer refuses it before this runs), and the daemon refuses any caller but the person again. `accept` writes ONE key (profile_overrides.review_checklist) to the machine-local
-    // config through the settings writer; nothing in a card's text is written.
-    const split = splitPresentation(args);
-    const present = outputOptions(split.flags); // before any request: an invalid --color must refuse before a mutation is sent
-    const usage = "usage: ahub learn list [--all] [--accepted] | accept <id> | reject <id> [--json] [--color=auto|always|never]";
-    const [sub, ...rest] = split.operands;
-    if (sub === "list" && rest.every(arg => arg === "--all" || arg === "--accepted")) {
-      const all = rest.includes("--all"), accepted = rest.includes("--accepted");
-      // #1642 T2: `--accepted` is the outcome view of the lines already accepted, so --all (the decided candidates) has nothing to add there.
-      if (all && accepted) return fail("usage: ahub learn list [--all] [--accepted] (pass one of them)");
-      return showToolText((data, _c, _now, ascii) => renderLearnList(data, present.columns, all, accepted, ascii), await taskOp("learn_list", { ...(all ? { all: true } : {}), ...(accepted ? { accepted: true } : {}) }), present);
-    }
-    const [id, ...extra] = rest;
-    if ((sub !== "accept" && sub !== "reject") || !id || extra.length || !/^[1-9]\d*$/.test(id)) return fail(usage);
-    return showToolText((data, _c, now, ascii) => renderLearnChange(sub, data, present.columns, now, ascii), await taskOp(sub === "accept" ? "learn_accept" : "learn_reject", { id: Number(id) }), present);
-  },
+  capabilities: () => dispatchCommand("capabilities"),
+  learn: () => dispatchCommand("learn"),
 
-  intake: async () => {
-    // #334 (#511a): natural-language intake. Person only, except approve (#933: the configured conductor too, admitted and audited by the daemon).
-    // The request is a draft backlog card that nothing offers until `approve`; the hub, not this process, splits it.
-    const split = splitPresentation(args, { valueFlags: ["--source"] });
-    const present = outputOptions(split.flags); // before any request: an invalid --color must refuse before a mutation is sent
-    const usage = "usage: ahub intake \"<text>\" [--source <id>...] | approve <id> | discard <id> [--json] [--color=auto|always|never]";
-    const sources: string[] = [], words: string[] = [];
-    for (let i = 0; i < split.operands.length; i++) {
-      const arg = split.operands[i]!;
-      if (arg === "--source") { const id = split.operands[++i]; if (!id) return fail("--source needs a source id"); sources.push(id); } else words.push(arg);
-    }
-    const [sub, id] = words;
-    if ((sub === "approve" || sub === "discard") && words.length === 2 && !sources.length) {
-      if (!/^[1-9]\d*$/.test(id!)) return fail(usage);
-      return showToolText((data, _c, now, ascii) => renderIntakeChange(sub, data, present.columns, now, ascii), await taskOp(sub === "approve" ? "intake_approve" : "intake_discard", { id: Number(id) }), present);
-    }
-    if (words.length !== 1 || !words[0]!.trim()) return fail(usage);
-    return showToolText((data, _c, now, ascii) => renderIntake(data, present.columns, now, ascii), await taskOp("intake", { text: words[0], ...(sources.length ? { sources } : {}) }, false, undefined, 90_000), present);
-  },
+  intake: () => dispatchCommand("intake"),
 
-  deliverables: async () => {
-    // #317: what each task delivered and what a reviewer approved, by id, hash and size (a path only where the PII screen allows it). #933: an agent gets only the rows hub_task_show would show it.
-    const options = outputOptions();
-    const { one, rest } = takeFlags(args, ["--task"], []);
-    const approved = rest.includes("--approved"), check = rest.includes("--check");
-    const extra = rest.filter(arg => !["--json", "--full", "--approved", "--check"].includes(arg) && !arg.startsWith("--color="));
-    const task = one["--task"] === undefined ? undefined : Number(one["--task"]);
-    // takeFlags keeps the last of a repeated flag: for a command that selects a task that would silently drop one of two named tasks.
-    if (args.filter(arg => arg === "--task").length > 1) fail("usage: ahub deliverables [--task <id>] [--approved] [--check] [--json] [--color=auto|always|never] (--task takes one id)");
-    if (extra.length || (one["--task"] !== undefined && !/^[1-9]\d*$/.test(one["--task"])) || (task !== undefined && !Number.isSafeInteger(task))) fail("usage: ahub deliverables [--task <id>] [--approved] [--check] [--json] [--color=auto|always|never]");
-    const rows = JSON.parse(await taskOp("deliverables", { ...(task === undefined ? {} : { task }), ...(approved ? { approved: true } : {}), ...(check ? { check: true } : {}) })) as DeliverableRow[];
-    if (options.json) return console.log(JSON.stringify(rows, null, 2));
-    if (!rows.length) return console.log(task === undefined ? `no ${approved ? "approved " : ""}deliverables on the board` : `task #${task} has no ${approved ? "approved " : ""}deliverables`);
-    for (const row of rows) {
-      const flag = row.checked ? ({ changed: " (changed since review)", missing: " (a file is missing)", unknown: " (could not be measured)", unchanged: " (unchanged)" } as const)[row.result ?? "unknown"] : "";
-      console.log(`${row.title} [${row.state}${flag}]`);                                   // `title` is the hub's publicTitle: it already starts with `#<id>`
-      for (const file of row.files) console.log(`  ${file.id}  ${file.path ?? "(private)"}  ${file.format}${file.version ? ` ${file.version}` : ""}  ${file.bytes} B  sha256 ${file.sha256}${file.state ? `  ${file.state}` : ""}`);
-    }
-    if (!check) console.log("(hashes are the board's records; add --check to measure the files now)");
-  },
+  deliverables: () => dispatchCommand("deliverables"),
 
-  board: async () => {
-    if (args[0] === "import") {
-      if (args[1] !== "github" || (args.length - 2) % 2 !== 0) fail("usage: ahub board import github --label <label> [--milestone <milestone>] [--repo <owner/repo>]");
-      const selection: Record<string, string> = {};
-      for (let i = 2; i < args.length; i += 2) { const key = args[i]!, value = args[i+1]; if (!["--repo", "--label", "--milestone"].includes(key) || !value || Object.hasOwn(selection, key.slice(2))) fail("invalid GitHub import options"); selection[key.slice(2)] = value; }
-      if (!selection.label) fail("GitHub import requires --label");
-      return console.log(await taskOp("github_import", selection));
-    }
-    if (args[0] === "--handoffs" || args.includes("--handoffs")) {
-      // #604: what this project handed to other projects and the last state each reported (read-only).
-      const options = outputOptions();
-      return showToolText((data, _c, now, ascii) => renderHandoffs(data, options.columns, now, ascii), await taskOp("hub_task_handoffs", {}), options);
-    }
-    const options = outputOptions();
-    const { one, rest } = takeFlags(args, ["--release", "--release-id"], []);
-    if (one["--release"] !== undefined && !one["--release"].trim() || one["--release"] !== undefined && one["--release-id"] !== undefined || one["--release-id"] !== undefined && !/^[1-9]\d*$/.test(one["--release-id"])) fail("choose --release <nonempty name> or --release-id <positive id>");
-    const release = one["--release-id"] ? "#"+one["--release-id"] : one["--release"];
-    const boardHub = await connect();
-    try {
-    let boardStatus: any;
-    if (release) { const reply = await boardHub.request({ t: "status" }); boardStatus = reply.status; if (!supportsBoardReleaseFilter(boardStatus)) fail("running hub does not support release filters; use a compatible daemon"); }
-    const ready = rest.includes("--ready"), byColumn = rest.includes("--columns");
-    const state = rest.find((a) => !a.startsWith("--"));
-    if (byColumn && !boardStatus) boardStatus = (await boardHub.request({ t: "status" })).status;
-    if (byColumn && !supportsBoardColumnMetadata(boardStatus)) fail("running hub does not support accurate board column metadata; use a compatible daemon");
-    const tasks = await readAllTasks(args => taskOp("hub_task_list", args, false, boardHub), { ...(ready ? { ready: true } : state ? { state } : {}), ...(release ? { release } : {}), ...(byColumn ? { columnMetadata: true } : {}) }, identity.role === "tools");
-    if (options.json && !byColumn) return console.log(JSON.stringify(tasks, null, 2));
-    let allTasks: any[] | null = tasks;
-    if (ready || state || release) {
-      try { allTasks = await readAllTasks(args => taskOp("hub_task_list", args, true, boardHub), byColumn ? { columnMetadata: true } : {}, identity.role === "tools"); }
-      catch (error) {
-        if (byColumn) fail("board column dependency context unavailable; retry with a complete snapshot");
-        allTasks = null;
-        warn(`dependency stages unavailable; showing filtered rows without stages: ${String((error as Error).message).replace(/[\n\t]/g, " ")}`);
-      }
-    }
-    if (byColumn) {
-      const status = (await boardHub.request({ t: "status" })).status; if (!status?.peers) fail("peer status unavailable"); if (options.json) console.log(JSON.stringify({ tasks, ...boardColumnModel(tasks, status.peers, allTasks) }, null, 2)); else printOutput(renderBoardColumns(tasks, status.peers, options.columns, Date.now(), options.full, allTasks), options.color);
-    } else printOutput(renderBoard(tasks, options.columns, Date.now(), options.full, allTasks), options.color);
-    } finally { boardHub.close(); }
-  },
+  board: () => dispatchCommand("board"),
 
   sdlc: async (receiptOutput) => {
     const args = sdlcOperands(), present = SDLC_READ.includes(args[0] ?? "") ? outputOptions() : undefined;
@@ -2458,7 +1784,7 @@ const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<vo
         || (one["--manifest"] === undefined) !== (one["--disposition"] === undefined)
         || one["--manifest"] !== undefined && !["resolved", "qualified"].includes(one["--disposition"]!)) fail("usage: ahub task claim <id> <slot> <supported|unsupported|unclear> [--model <label>] [--model-said <supported|unsupported|unclear>] [--manifest <manifest.json> --disposition <resolved|qualified>]");
       const manifest = one["--manifest"] === undefined ? undefined : parseSynthesisManifest(contract(one["--manifest"], "manifest"));
-      if (manifest && manifest.taskId !== Number(positional[0])) return fail("synthesis manifest names another task; refresh its task binding and retry");
+      if (manifest && manifest.taskId !== Number(positional[0])) return refuseSynthesisTaskMismatch(fail);
       const reply = JSON.parse(await taskOp("claim_verdict", { id: Number(positional[0]), slot: Number(positional[1]), verdict: positional[2], ...(one["--model"] === undefined ? {} : { model: one["--model"] }), ...(one["--model-said"] === undefined ? {} : { modelVerdict: one["--model-said"] }), ...(manifest === undefined ? {} : { manifest, synthesis: { manifestSha256: synthesisManifestHash(manifest), disposition: one["--disposition"] } }) })) as { task: number; recorded?: { slot: number; verdict: string; model?: string; modelVerdict?: string; synthesis?: { manifestSha256: string; disposition: string } } };
       return console.log(`task #${reply.task}: claim ${reply.recorded?.slot} recorded as ${reply.recorded?.verdict}${reply.recorded?.model ? ` (model ${reply.recorded.model}` : ""}${reply.recorded?.modelVerdict ? `${reply.recorded?.model ? ", " : " ("}model said ${reply.recorded.modelVerdict}` : ""}${reply.recorded?.model || reply.recorded?.modelVerdict ? ")" : ""}${reply.recorded?.synthesis ? `; synthesis ${reply.recorded.synthesis.disposition} @ ${reply.recorded.synthesis.manifestSha256}` : ""}`);
     }
@@ -2517,111 +1843,28 @@ const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<vo
     console.log(await taskOp("hub_task_propose", { ...(cls ? { class: cls } : {}), title, owner: flags.one["--owner"], detail: flags.one["--detail"], ...(flags.many["--path"]?.length ? { refs: { paths: flags.many["--path"] } } : {}), ...(flags.many["--after"]?.length ? { after: flags.many["--after"].map(Number) } : {}), ...(urgent ? { urgent: true } : {}), ...(needsNetwork ? { needs_network: true } : {}), ...(needsWorktree ? { needs_worktree: true } : {}), ...(backlog ? { backlog: true } : {}) }));
   },
 
-  review: async () => {
-    // #520: the review brief a reviewer gets, for a person or an outside tool.
-    if (args[0] === "brief") {
-      if (args.length !== 2 || !/^\d+$/.test(args[1]!)) fail("usage: ahub review brief <task id>");
-      return console.log(await taskOp("review_brief", { id: Number(args[1]) }));
-    }
-    const { one, many, rest } = takeFlags(args, ["--head", "--findings", "--security-pass"], ["--unmet"]);
-    const [id, verdict, ...note] = rest;
-    if (!id || !verdict) fail("usage: ahub review <id> approved|changes_requested [note...] [--unmet <item>]... [--head <sha>] [--findings <json>] [--security-pass <json>] | ahub review brief <id>");
-    let securityPass: unknown;
-    if (one["--security-pass"] !== undefined) {
-      try { securityPass = JSON.parse(one["--security-pass"]); } catch { fail("--security-pass must be a JSON object like {\"covered\":[\"unit\"],\"not_covered\":[]}"); }
-    }
-    let findings: unknown;
-    if (one["--findings"] !== undefined) {
-      try { findings = JSON.parse(one["--findings"]); } catch { fail("--findings must be a JSON array"); }
-      if (!Array.isArray(findings)) fail("--findings must be a JSON array");
-    }
-    console.log(await taskOp("hub_review", { id: Number(id), verdict, ...(one["--head"] ? { head: one["--head"] } : {}), note: note.join(" "), ...(findings === undefined ? {} : { findings }), ...(securityPass === undefined ? {} : { security_pass: securityPass }), ...(many["--unmet"]?.length ? { unmet: many["--unmet"] } : {}) }));
-  },
+  review: () => dispatchCommand("review"),
 
-  remember: async () => console.log(await taskOp("hub_remember", { text: freeText(args, "ahub remember <text>") })),
+  remember: () => dispatchCommand("remember"),
 
-  ask: async () => {
-    const remember = args.includes("--remember");
-    const question = args.filter((a) => a !== "--remember").join(" ");
-    if (!question.trim()) fail("usage: ahub ask [--remember] <question...>");
-    const hub = await connect();
-    const res = await hub.request({ t: "ask", question, remember }, 75_000); // above the hub's own budget (probe + 45 s model call)
-    hub.close();
-    if (!res.ok) fail(res.error);
-    const options = outputOptions([]);
-    printOutput(renderAskAnswer(res, options.columns, undefined, asciiMarkers(process.env)), options.color);
-  },
+  ask: () => dispatchCommand("ask"),
 
-  route: async () => {
-    if (args[0] !== "explain") fail("usage: ahub route explain <id> | --class <class> <title...>");
-    const flags = takeFlags(args.slice(1), ["--class"], []);
-    console.log(await taskOp("route_explain", flags.one["--class"] ? { class: flags.one["--class"], title: flags.rest.join(" ") } : { id: flags.rest[0] }));
-  },
+  route: () => dispatchCommand("route"),
 
-  pause: () => hold("pause"),
-  resume: () => hold("resume"),
+  pause: () => dispatchCommand("pause"),
+  resume: () => dispatchCommand("resume"),
 
-  stop: async () => {
-    const peer = args[0];
-    if (args.length !== 1 || !peer || !/^[a-z][a-z0-9-]{0,31}$/.test(peer)) fail("usage: ahub stop <peer>");
-    const hub = await connect();
-    try {
-      const reply = await hub.request({ t: "peer_stop", peer }, 35_000);
-      if (reply.ok !== true) {
-        const error = String(reply.error ?? "peer stop request refused");
-        fail(/unknown (?:control )?(?:message|request|command)(?:\b|:)|this hub does not know "peer_stop"/i.test(error) ? `${error}; upgrade the running hub to use ahub stop` : error,reply.refusalAudited===true,reply.authorityRefused);
-      }
-      console.log(`${peer}: ${reply.state}`);
-    } finally { hub.close(); }
-  },
+  stop: () => dispatchCommand("stop"),
 
-  peer: async () => {
-    const options = outputOptions();
-    const { operands, flags } = splitPresentation(args);
-    const usage = "usage: ahub peer takeover <peer> [standby-id] [--json] [--color=auto|always|never]";
-    const [sub, peer, standbyId, ...extra] = operands;
-    const uuid = (value: string | undefined): value is string => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
-    if (sub !== "takeover" || !peer || !/^[a-z][a-z0-9-]{0,31}$/.test(peer) || extra.length || standbyId !== undefined && !uuid(standbyId)
-      || flags.some(flag => flag !== "--json" && !flag.startsWith("--color="))) fail(usage);
-    const hub = await connect();
-    try {
-      if (!hub.features.includes("peer_takeover")) fail("running hub lacks peer_takeover; upgrade and restart the running hub first");
-      let reply: any;
-      try { reply = await hub.request({ t: "peer_takeover", peer, ...(standbyId ? { standbyId } : {}) }, 5000); }
-      catch (error) {
-        const message = String((error as Error).message ?? "");
-        if (/unknown (?:control )?(?:message|request|command)(?:\b|:)|this hub does not know \"peer_takeover\"/i.test(message)) fail(`${message}; upgrade and restart the running hub to use ahub peer takeover`);
-        fail(`${message || "peer takeover result is unconfirmed"}; inspect ahub status before retrying; takeover may already have started`);
-      }
-      const transportError = String(reply.error ?? "");
-      if (reply.ok === false && (transportError === "hub connection closed" || transportError === "hub request could not be sent" || /^no answer from the hub within \d+ s$/.test(transportError))) {
-        fail(`${transportError}; inspect ahub status before retrying; takeover may already have started`);
-      }
-      if (reply.ok !== true) fail(String(reply.error ?? "peer takeover was refused"), reply.refusalAudited === true, reply.authorityRefused);
-      if (reply.outcome !== "requested" || !uuid(reply.standbyId) || standbyId !== undefined && reply.standbyId !== standbyId) fail("peer takeover result was not confirmed; refresh ahub status");
-      if (options.json) console.log(JSON.stringify(reply, null, 2));
-      else console.log(`${peer}: old session detached; standby attachment requested`);
-    } finally { hub.close(); }
-  },
+  peer: () => dispatchCommand("peer"),
 
-  title: async () => {
-    const [peer, ...words] = args;
-    if (!peer || !words.length) fail("usage: ahub title <peer> <text...>");
-    const hub = await connect();
-    try {
-      const reply = await hub.request({ t: "title", peer, title: words.join(" ") }, 35_000).catch(() => ({ ok: false, error: "session title result is unconfirmed; the title may have been applied; check ahub status before retrying" }));
-      if (reply.ok === false && reply.error === "no answer from the hub within 35 s") fail("session title request timed out; the title may have been applied; check ahub status before retrying");
-      if (reply.ok !== true) fail(String(reply.error ?? `session title refused: ${String(reply.reason ?? "invalid")}; refresh ahub status, then retry`));
-      console.log(`${peer}: session title updated`);
-      if (typeof reply.previousTitle === "string") console.log(`To restore the previous title in a terminal:\ncd ${shellQuote(cwd)} && ahub title ${shellQuote(peer!)} ${shellQuote(reply.previousTitle)}`);
-    } finally { hub.close(); }
-  },
+  title: () => dispatchCommand("title"),
 
   permission: async () => {
     const positional = args.filter(arg => arg !== "--yes");
     const [peer, mode] = positional;
     if (positional.length > 2 || positional.some(arg => arg.startsWith("--")) || (mode !== undefined && !isPermissionMode(mode))) fail("usage: ahub permission [<peer> [ask|ask-when-needed|never-ask]] [--yes]");
-    if (mode === "never-ask" && !args.includes("--yes")) fail("never-ask requires --yes; nothing was changed");
+    if (mode === "never-ask" && !args.includes("--yes")) refuseNeverAskWithoutYes(fail);
     const { scope: permissionScope, error: permissionScopeError } = localDeclarations();
     if (mode === "never-ask" && peer) warn(`never-ask: ${permissionBoundary(peer, permissionScope.instances, permissionScope.catalog)}: approval prompts are disabled${permissionScopeError ? ` (project config unreadable: ${permissionScopeError})` : ""}`);
     const hub = await connect();
@@ -2640,44 +1883,7 @@ const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<vo
   // #269: the terminal's side of the settings registry. Everything the dashboard's Settings section can do, and the
   // same refusals; it talks to the running hub, so a setting is validated and announced in one place.
   // ponytail: needs a running hub, also for a value read only at hub start; a file-only path if that gets in the way.
-  roster: async () => {
-    const options = outputOptions(), flags = args.filter(arg => arg.startsWith("--")), positional = outputArguments().filter(arg => arg !== "--yes" && arg !== "--now");
-    const [sub = "list", peer, ...extra] = positional;
-    if (!["list", "add", "remove"].includes(sub) || extra.length || (sub === "list" ? peer !== undefined : !peerDefinition(peer) && !(sub === "remove" && typeof peer === "string" && staleInstanceKey(peer, projectCatalog))) || flags.some(flag => !["--json", "--full", "--yes", "--now"].includes(flag) && !flag.startsWith("--color=")) || (sub !== "list" && options.json) || (sub === "list" && flags.some(flag => ["--yes", "--now"].includes(flag))) || (sub === "add" && flags.includes("--now"))) fail("usage: ahub roster [--json] | add <peer> [--yes] | remove <peer> [--yes] [--now]");
-    const hub = await connect();
-    try {
-      requireNamedPeerFeature(hub, peer);
-      const request = async (message: Record<string, unknown>) => { const reply = await hub.request(message, 35_000); if (reply.ok !== true) fail(String(reply.error ?? "roster request refused"),reply.refusalAudited===true,reply.authorityRefused); return reply; };
-      if (sub === "list") {
-        const view = await request({ t: "settings_get" });
-        if (!Array.isArray(view.roster)) fail("upgrade the running hub to use ahub roster");
-        return options.json ? console.log(JSON.stringify(view.roster, null, 2)) : printOutput(renderRoster(view.roster, options.columns), options.color);
-      }
-      // A key whose instance is no longer declared is deleted (null), never set to false: there is no peer left for it to switch off (#225).
-      const key = `roster.${peer}`, stale = sub === "remove" && !peerDefinition(peer) && staleInstanceKey(peer!, projectCatalog), value = stale ? null : sub === "add";
-      const preview = await request({ t: "settings_preview", key, value });
-      printOutput((preview.lines ?? []).map((text: string) => [{ text }]), options.color);
-      // #1627 B: adding a peer shows what it would start with, and asks first. Without a terminal and without --yes nothing is changed; a conductor that passes --yes keeps today's authority.
-      if (sub === "add") {
-        const config = loadConfig(cwd), kind = peerDefinition(peer)?.kind ?? peer!;
-        printOutput(rosterPreflightLines(peer!, rosterPreflight(peer!, kind, cwd, config, process.env)).map(text => [{ text }]), options.color);
-        if (!flags.includes("--yes")) {
-          if (!process.stdin.isTTY) fail(`not a terminal: nothing was changed; rerun with: cd ${shellQuote(cwd)} && ahub roster add ${peer} --yes`);
-          const rl = createInterface({ input: process.stdin, output: process.stdout });
-          let answer: string; try { answer = await rl.question(`Add ${peer} to the roster? [y/N] `); } finally { rl.close(); }
-          if (!/^(y|yes)$/i.test(answer.trim())) return console.log("nothing was changed");
-        }
-      }
-      if (sub === "remove" && !flags.includes("--yes")) {
-        if (!process.stdin.isTTY) fail("not a terminal: nothing was changed; rerun with --yes after reviewing the preview");
-        const rl = createInterface({ input: process.stdin, output: process.stdout });
-        let answer: string; try { answer = await rl.question(`Remove ${peer}? [y/N] `); } finally { rl.close(); }
-        if (!/^(y|yes)$/i.test(answer.trim())) return console.log("nothing was changed");
-      }
-      const result = await request({ t: "settings_set", key, value, ...(sub === "remove" ? { confirm: peer, now: flags.includes("--now") } : {}) });
-      printOutput([[{ text: result.text }]], options.color);
-    } finally { hub.close(); }
-  },
+  roster: async () => { await dispatchCommand("roster"); },
   autonomy: async () => {
     let hub: ControlClient | undefined;
     let prepared: PreparedAutonomyProject | undefined, previewToken: string | undefined;
@@ -2794,7 +2000,7 @@ const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<vo
     const value = sub === "set" ? parseSettingText(def!, text!) : undefined;
     const peer = def?.group === "Permissions" || def?.group === "Roster" ? def.path.at(-1)! : undefined;
     if (sub === "set" && value === "never-ask" && !flags.includes("--preview")) {
-      if (!flags.includes("--yes")) fail("never-ask requires --yes; nothing was changed");
+      if (!flags.includes("--yes")) refuseNeverAskWithoutYes(fail);
       warn(`never-ask: ${permissionBoundary(peer!, settingScope.instances, settingScope.catalog)}: approval prompts are disabled`);
     }
     const hub = await connect();

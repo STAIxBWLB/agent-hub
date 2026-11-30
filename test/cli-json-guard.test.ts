@@ -86,7 +86,12 @@ export function selectsJson(node: ts.Expression, source: ts.SourceFile): boolean
   }
   return false;
 }
-const allSites = () => readdirSync(CLI_DIR).filter(name => name.endsWith(".ts")).sort().flatMap(name => sitesOf(name, readFileSync(join(CLI_DIR, name), "utf8")));
+function cliSources(dir = CLI_DIR, prefix = ""): string[] {
+  return readdirSync(dir, { withFileTypes: true }).sort((left, right) => left.name.localeCompare(right.name))
+    .flatMap(entry => entry.isDirectory() ? cliSources(join(dir, entry.name), prefix + entry.name + "/")
+      : entry.name.endsWith(".ts") ? [prefix + entry.name] : []);
+}
+const allSites = () => cliSources().flatMap(name => sitesOf(name, readFileSync(join(CLI_DIR, name), "utf8")));
 
 test("AC2 every JSON print in src/cli is behind --json, a named data format or the not-yet-converted list", () => {
   const unlisted = allSites().filter(site => !site.guarded && !(site.key in DATA_FORMAT) && !(site.key in NOT_YET_CONVERTED));
@@ -256,7 +261,7 @@ export function taskOpPrints(file: string, text: string): TaskPrint[] {
   }
   return found;
 }
-const allTaskPrints = () => readdirSync(CLI_DIR).filter(name => name.endsWith(".ts")).sort().flatMap(name => taskOpPrints(name, readFileSync(join(CLI_DIR, name), "utf8")));
+const allTaskPrints = () => cliSources().flatMap(name => taskOpPrints(name, readFileSync(join(CLI_DIR, name), "utf8")));
 
 test("AC2 every print of a hub tool's text in src/cli is behind --json, a named sentence op, or named debt, checked against the daemon", () => {
   const prints = allTaskPrints(), daemon = readFileSync(join(import.meta.dir, "../src/hub/daemon.ts"), "utf8");
@@ -278,8 +283,11 @@ test("AC2 every print of a hub tool's text in src/cli is behind --json, a named 
   }
   // the converted ops (#814 T2) are still called, and never printed bare
   const converted = ["task_show", "hub_task_cancel", "hub_backlog_plan", "hub_backlog_return_untouched", "hub_backlog_pull", "hub_backlog_split", "hub_backlog_undo", "hub_planner_groom", "hub_release_list", "release_show", "release_new", "release_change"];
-  const source = parseSource("main.ts", readFileSync(join(CLI_DIR, "main.ts"), "utf8"));
-  expect(converted.filter(op => !callSites(source, "taskOp").some(call => call.arguments[0]?.getText(source) === `"${op}"`))).toEqual([]);
+  const calls = cliSources().flatMap(name => {
+    const source = parseSource(name, readFileSync(join(CLI_DIR, name), "utf8"));
+    return callSites(source, "taskOp").map(call => call.arguments[0]?.getText(source));
+  });
+  expect(converted.filter(op => !calls.includes(`"${op}"`))).toEqual([]);
   expect(converted.filter(op => printed.has(op))).toEqual([]);
 });
 

@@ -723,7 +723,7 @@
     },
     {
       "id": "profile-cli-dry-flags",
-      "file": "src/cli/main.ts",
+      "file": "src/cli/commands/init.ts",
       "search": "takeFlags(settings.rest.filter(arg => arg !== \"--dry-run\" && arg !== \"--json\" && arg !== \"--shadow\" && arg !== \"--release-guard\" && arg !== \"--yes\" && arg !== \"--no-jcode-home\"), [\"--profile\"], [])",
       "replacement": "takeFlags(settings.rest, [\"--profile\"], [])",
       "testFile": "test/profiles.test.ts",
@@ -2739,7 +2739,7 @@
     },
     {
       "id": "board-empty-release-filter",
-      "file": "src/cli/main.ts",
+      "file": "src/cli/commands/board.ts",
       "search": "one[\"--release\"] !== undefined && !one[\"--release\"].trim() ||",
       "replacement": "false ||",
       "testFile": "test/board-followup-surfaces.test.ts",
