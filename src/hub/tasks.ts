@@ -273,7 +273,7 @@ export interface TasksDeps {
    */
   reviewerCheckout?: (peer: PeerId) => AuditSource | undefined;
   /** #785 P1b: the per-head CI watcher's bounds; tests shorten them, the defaults are `CI_WATCH_*` in `ci-watch.ts`. */
-  ciWatch?: { deadlineMs?: number; pollMs?: number };
+  ciWatch?: { deadlineMs?: number; missingRunMs?: number; pollMs?: number };
   /** #785 P1c: `tasks.auto_pull`, read for every automatic pull trigger; absent or false pulls nothing. */
   autoPull?: () => boolean;
   briefs?: Briefs;
@@ -10791,7 +10791,7 @@ export class Tasks {
       : watch.phase === "approved" ? [task.reviewer, conductor] : watch.phase === "draft" ? [task.owner] : [task.owner, task.reviewer];
     const safeChecks = snapshot?.failedChecks?.filter(name => /^[a-z0-9 _().:/-]+$/i.test(name) && this.publicMetadataText(name));
     const details = outcome === "conflicting" ? `PR #${watch.pr} conflicts with main; GitHub runs no CI on it; rebase onto main and push once.`
-      : outcome === "missing-run" ? `PR #${watch.pr} has no CI run for this head; check Actions and trigger CI for the current head.`
+      : outcome === "missing-run" ? `PR #${watch.pr} has no observed CI run for this head; check Actions and trigger CI for the current head.`
       : watch.phase === "approved" && outcome === "passed" ? `PR #${watch.pr} is merge ready; required checks passed and no review thread is unresolved.`
       : outcome === "failed" ? `PR #${watch.pr} failed ${safeChecks?.length ? safeChecks.join(", ") : "a required check"}.` : "";
     const line = `ci_completed: ${label} ${outcome}${details ? `\n${details}` : ""}`;

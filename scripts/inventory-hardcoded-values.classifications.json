@@ -1216,6 +1216,7 @@
   "src/hub/child-process.ts:stopOwnedProcess:inline:Bun.sleep=100#0": "operational",
   "src/hub/child-process.ts:timeout:inline:timeout=10_000#0": "operational",
   "src/hub/child-process.ts:timer:inline:setTimeout=10_000#0": "operational",
+  "src/hub/ci-watch.ts:CI_MISSING_RUN_MS:constant:CI_MISSING_RUN_MS=10 * 60000#0": "operational",
   "src/hub/ci-watch.ts:CI_WATCH_DEADLINE_MS:constant:CI_WATCH_DEADLINE_MS=45 * 60000#0": "operational",
   "src/hub/ci-watch.ts:CI_WATCH_POLL_MS:constant:CI_WATCH_POLL_MS=60000#0": "operational",
   "src/hub/ci-watch.ts:pollCiSnapshot:inline:rows.length > 100=100#0": "safety floor",

@@ -491,8 +491,11 @@ errored or paginated proof is pending. A macOS aggregate from a pre-ready
 workflow run cannot report a ready failure. Draft results go to the owner,
 in-review results to the owner and reviewer, and approved results to the
 reviewer and conductor. Merge readiness requires exact-head required checks
-and zero unresolved threads. Two consecutive conflicts, or a deadline with
-an observed empty check rollup, notify the owner and conductor once per head.
+and zero unresolved threads. Two consecutive conflicts notify the owner and conductor once per head.
+After ten minutes, a successful empty rollup tells them that no run has been
+observed if the watcher has never seen a run on that head. An unreadable
+response does not establish absence. The missing-run notice does not end the
+watch.
 Each notice carries identifiers and check names only. Merge remains a
 separate guarded action.
 

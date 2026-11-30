@@ -26,10 +26,10 @@ class Recorder extends BasePeer {
   async deliver(envs: Envelope[]) { this.received.push(...envs); }
 }
 
-function rig(mode: "advise" | "enforce", watch = { deadlineMs: 5000, pollMs: 10 }) {
+function rig(mode: "advise" | "enforce", watch: NonNullable<ConstructorParameters<typeof Tasks>[0]["ciWatch"]> = { deadlineMs: 5000, pollMs: 10 }) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-ci-watch-")), board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0 });
   const state = { conclusion: "IN_PROGRESS" as string, prHead: head, prState: "OPEN", polls: 0, draft: false,
-    mergeable: "MERGEABLE", unresolved: 0, noChecks: false, checkPage: false, threadPage: false,
+    mergeable: "MERGEABLE", unresolved: 0, noChecks: false, unreadable: false, checkPage: false, threadPage: false,
     macosConclusion: undefined as string | undefined };
   const notices: string[] = [], unexpected: string[] = [];
   const checks = () => state.noChecks ? [] : NAMES.map(name => ({
@@ -43,7 +43,10 @@ function rig(mode: "advise" | "enforce", watch = { deadlineMs: 5000, pollMs: 10 
     const watcher = args[0] === "api" && args[1] === "graphql" && query.includes("READY_FOR_REVIEW_EVENT");
     const admission = args[0] === "api" && args[1] === "graphql" && (query.includes("reviewRequests(first:100)") || query.includes("headRefOid reviewThreads(first:100)"));
     if (!watcher && !admission) { unexpected.push(query || args.slice(0, 2).join(" ")); throw new Error("unexpected fixture GitHub call"); }
-    if (watcher) state.polls++;
+    if (watcher) {
+      state.polls++;
+      if (state.unreadable) return { code: 1, stdout: "" };
+    }
     return { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: {
       headRefOid: state.prHead, state: state.prState, isDraft: state.draft, mergeable: state.mergeable, timelineItems: { nodes: [] },
       commits: { nodes: [{ commit: { oid: state.prHead, tree: { oid: "c".repeat(40) }, statusCheckRollup: { contexts: { nodes: checks(), pageInfo: { hasNextPage: state.checkPage } } } } }] },
@@ -454,14 +457,62 @@ test("#1801 a conflict needs two consecutive polls, notifies once, and replaceme
   expect(r.ciNotices(r.conductor)).toHaveLength(1);
 });
 
-test("#1801 a recorded head with no CI rows tells the owner and conductor at the deadline", async () => {
-  const r = rig("advise", { deadlineMs: 100, pollMs: 10 }); await r.start();
+test("#1801 the missing-run bound notifies once and leaves time to see a later run", async () => {
+  const r = rig("advise", { deadlineMs: 600, missingRunMs: 100, pollMs: 10 }); await r.start();
   r.state.noChecks = true;
   r.tasks.recordLifecycle("codex", r.task.id, { stage: "test", repo: "o/r", pr: 1, localHead: head });
+  expect(await until(() => r.state.polls > 0)).toBe(true);
+  expect(r.ciNotices(r.owner)).toHaveLength(0);
   expect(await until(() => r.ciNotices(r.owner).length === 1 && r.ciNotices(r.conductor).length === 1)).toBe(true);
-  expect(r.ciNotices(r.owner)[0]!.body).toContain("PR #1 has no CI run for this head");
+  expect(r.ciNotices(r.owner)[0]!.body).toContain("PR #1 has no observed CI run for this head");
   expect(r.ciNotices(r.reviewer)).toHaveLength(0);
-  expect(r.watchers().size).toBe(0);
+  expect(r.watchers().size).toBe(1);
+  await sleep(40);
+  expect(r.ciNotices(r.owner)).toHaveLength(1);
+  expect(r.ciNotices(r.conductor)).toHaveLength(1);
+  r.state.noChecks = false;
+  r.state.conclusion = "SUCCESS";
+  expect(await until(() => r.ciNotices(r.owner).length === 2)).toBe(true);
+  expect(r.ciNotices(r.owner)[1]!.body).toContain(`${head.slice(0, 12)} passed`);
+  expect(await until(() => r.watchers().size === 0)).toBe(true);
+});
+
+test("#1801 unreadable snapshots cannot establish a missing run", async () => {
+  const r = rig("advise", { deadlineMs: 175, missingRunMs: 80, pollMs: 10 }); await r.start();
+  r.state.noChecks = true;
+  r.tasks.recordLifecycle("codex", r.task.id, { stage: "test", repo: "o/r", pr: 1, localHead: head });
+  expect(await until(() => r.state.polls > 0)).toBe(true);
+  r.state.unreadable = true;
+  expect(await until(() => r.watchers().size === 0)).toBe(true);
+  expect(r.ciNotices(r.owner)).toHaveLength(0);
+  expect(r.ciNotices(r.conductor)).toHaveLength(0);
+});
+
+test("#1801 an observed run suppresses missing-run notices for that head", async () => {
+  const r = rig("advise", { deadlineMs: 175, missingRunMs: 80, pollMs: 10 }); await r.start();
+  r.tasks.recordLifecycle("codex", r.task.id, { stage: "test", repo: "o/r", pr: 1, localHead: head });
+  expect(await until(() => r.state.polls > 0)).toBe(true);
+  r.state.noChecks = true;
+  expect(await until(() => r.watchers().size === 0)).toBe(true);
+  expect(r.ciNotices(r.owner)).toHaveLength(0);
+  expect(r.ciNotices(r.conductor)).toHaveLength(0);
+});
+
+test("#1801 an owner or reviewer can record a draft head without claiming a local result", async () => {
+  for (const actor of ["codex", "claude"]) {
+    const r = rig("advise"); await r.start();
+    r.board.update(r.task.id, "user", "lifecycle", { sdlc: { stage: "build", repo: "o/r", issue: 1 } });
+    r.state.draft = true;
+    const saved = await r.tasks.recordSdlc(actor, r.task.id, { pr: 1, localHead: head });
+    expect(saved.sdlc?.localHead).toBe(head);
+    expect(saved.sdlc?.localResult).toBeUndefined();
+    expect(r.watchers().size).toBe(1);
+    r.state.conclusion = "SUCCESS";
+    r.state.macosConclusion = "FAILURE";
+    expect(await until(() => r.ciNotices(r.owner).length === 1)).toBe(true);
+    expect(r.ciNotices(r.owner)[0]!.body).toContain(`${head.slice(0, 12)} passed`);
+    expect(r.ciNotices(r.reviewer)).toHaveLength(0);
+  }
 });
 
 test("#1801 approved readiness waits for zero unresolved threads and names the failed job", async () => {
