@@ -110,8 +110,8 @@ for (const scenario of [
     else {
       expect(await hello(16)).toEqual({ closeCode: 4426 });
       const log = readFileSync(join(stateDir, "hub.log"), "utf8");
-      expect(log).toContain("refused bridge wire offer 16–16; hub accepts 17–17; check upgrade.bridge_window_days and upgrade.bridge_window_min");
-      expect(log).toContain("refused bridge wire offer 15–15; hub accepts 17–17; update the agent-hub plugin");
+      expect(log).toContain("refused tools claude: bridge wire offer 16–16; hub accepts 17–17; check upgrade.bridge_window_days and upgrade.bridge_window_min");
+      expect(log).toContain("refused tools claude: bridge wire offer 15–15; hub accepts 17–17; update the agent-hub plugin");
     }
     expect(await hello(17)).toMatchObject({ protocol: 17, protocolMin: scenario.minimum, protocolMax: 17 });
 

@@ -11945,7 +11945,7 @@ export async function startDaemon(opts: DaemonOptions) {
         const next = implemented
           ? "check upgrade.bridge_window_days and upgrade.bridge_window_min"
           : "update the agent-hub plugin (claude plugin update agent-hub@agent-hub)";
-        log(`refused bridge wire offer ${offered ? `${offered.vMin}–${offered.v}` : "invalid"}; hub accepts ${acceptedBridgeWindow.vMin}–${acceptedBridgeWindow.v}; ${next}`);
+        log(`refused ${msg.role} ${msg.peer ?? ""}: bridge wire offer ${offered ? `${offered.vMin}–${offered.v}` : "invalid"}; hub accepts ${acceptedBridgeWindow.vMin}–${acceptedBridgeWindow.v}; ${next}`);
         return sock.close(4426, `wire version mismatch: hub speaks ${PROTOCOL}; update the agent-hub plugin`);
       }
       if ((msg.projectId && msg.projectId !== projectId) || (msg.instanceId && msg.instanceId !== instanceId) ||
