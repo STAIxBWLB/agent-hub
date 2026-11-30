@@ -2075,6 +2075,158 @@
         }
       ],
       "unverifiedFollowups": []
+    },
+    "kimi-capabilities": {
+      "receipt": "docs/verification/2026-11-30-capability-listing-shape-1808.md",
+      "runnerOS": [
+        "macos"
+      ],
+      "nativePlatform": "macos-arm64",
+      "install": {
+        "method": "github-release-asset-checksum",
+        "repository": "MoonshotAI/kimi-code",
+        "tagTemplate": "@moonshot-ai/kimi-code@{version}",
+        "asset": "kimi-code-darwin-arm64.tar.gz",
+        "checksumAsset": "kimi-code-darwin-arm64.tar.gz.sha256",
+        "integrityPolicy": "verify SHA-256 against the versioned checksum asset and GitHub asset digest before bounded extraction",
+        "referenceTag": "@moonshot-ai/kimi-code@2.3.2",
+        "metadataUrl": "https://github.com/MoonshotAI/kimi-code/releases/tag/%40moonshot-ai/kimi-code%402.3.2",
+        "observedAt": "2026-11-30"
+      },
+      "autoAdmit": false,
+      "autoAdmitReason": "The listing replay needs a fixture-model ACP session; a person reviews the shape comparison before a version is added to verified.",
+      "legs": [
+        {
+          "id": "listing-shape",
+          "label": "Replay available_commands_update against the candidate and compare the entry shape and the skill: prefix",
+          "category": "macos-runner",
+          "runnerOS": [
+            "macos"
+          ],
+          "requiredForAdmission": true,
+          "evidence": {
+            "path": "docs/verification/2026-10-30-445-capability-probes.md",
+            "section": "## Leg 1a: Kimi 2.3.2 ACP `available_commands_update`",
+            "quote": "`available_commands_update` SUPPORTED"
+          }
+        }
+      ],
+      "unverifiedFollowups": [
+        {
+          "id": "skill-execution",
+          "label": "A skill /name input starts a model turn",
+          "category": "account-or-model",
+          "runnerOS": [
+            "macos"
+          ],
+          "requiredForAdmission": false,
+          "evidence": {
+            "path": "docs/verification/2026-10-30-445-capability-probes.md",
+            "section": "## Leg 1a: Kimi 2.3.2 ACP `available_commands_update`",
+            "quote": "Skill `/name input` execution UNVERIFIED"
+          }
+        }
+      ]
+    },
+    "qwen-capabilities": {
+      "receipt": "docs/verification/2026-11-30-capability-listing-shape-1808.md",
+      "runnerOS": [
+        "macos"
+      ],
+      "nativePlatform": "macos-arm64",
+      "install": {
+        "method": "npm-exact",
+        "package": "@qwen-code/qwen-code",
+        "versionPolicy": "exact requested version, never latest or a range",
+        "integrityPolicy": "verify the exact-version npm dist.integrity before use",
+        "referenceVersion": "0.26.1",
+        "metadataUrl": "https://registry.npmjs.org/@qwen-code/qwen-code/0.26.1",
+        "observedAt": "2026-11-30"
+      },
+      "autoAdmit": false,
+      "autoAdmitReason": "The listing replay needs a fixture-auth ACP session; a person reviews the shape comparison before a version is added to verified.",
+      "legs": [
+        {
+          "id": "listing-shape",
+          "label": "Replay available_commands_update against the candidate and compare _meta.source of each entry",
+          "category": "macos-runner",
+          "runnerOS": [
+            "macos"
+          ],
+          "requiredForAdmission": true,
+          "evidence": {
+            "path": "docs/verification/2026-10-30-445-capability-probes.md",
+            "section": "## Leg 1b: Qwen Code 0.26.1 ACP `available_commands_update`",
+            "quote": "`available_commands_update` SUPPORTED"
+          }
+        }
+      ],
+      "unverifiedFollowups": [
+        {
+          "id": "skill-execution",
+          "label": "A skill /name input starts a model turn",
+          "category": "account-or-model",
+          "runnerOS": [
+            "macos"
+          ],
+          "requiredForAdmission": false,
+          "evidence": {
+            "path": "docs/verification/2026-10-30-445-capability-probes.md",
+            "section": "## Leg 1b: Qwen Code 0.26.1 ACP `available_commands_update`",
+            "quote": "Skill `/name input` execution UNVERIFIED"
+          }
+        }
+      ]
+    },
+    "codex-capabilities": {
+      "receipt": "docs/verification/2026-11-30-capability-listing-shape-1808.md",
+      "runnerOS": [
+        "macos"
+      ],
+      "nativePlatform": "macos-arm64",
+      "install": {
+        "method": "npm-exact",
+        "package": "@openai/codex",
+        "versionPolicy": "exact requested version, never latest or a range",
+        "integrityPolicy": "verify the exact-version npm dist.integrity before use",
+        "referenceVersion": "0.166.0",
+        "metadataUrl": "https://registry.npmjs.org/@openai/codex/0.166.0",
+        "observedAt": "2026-11-30"
+      },
+      "autoAdmit": false,
+      "autoAdmitReason": "The skills/list replay needs a live app-server; a person reviews the shape comparison before a version is added to verified.",
+      "legs": [
+        {
+          "id": "skills-list-shape",
+          "label": "Replay skills/list against the candidate app-server (no thread, no account) and compare the SkillMetadata fields and enabled",
+          "category": "macos-runner",
+          "runnerOS": [
+            "macos"
+          ],
+          "requiredForAdmission": true,
+          "evidence": {
+            "path": "docs/verification/2026-10-30-445-capability-probes.md",
+            "section": "## Leg 2: Codex 0.166.0 app-server",
+            "quote": "Verdict: SUPPORTED (live)."
+          }
+        }
+      ],
+      "unverifiedFollowups": [
+        {
+          "id": "skill-input-item",
+          "label": "A turn started with a skill input item loads the skill",
+          "category": "account-or-model",
+          "runnerOS": [
+            "macos"
+          ],
+          "requiredForAdmission": false,
+          "evidence": {
+            "path": "docs/verification/2026-10-30-445-capability-probes.md",
+            "section": "## Leg 2: Codex 0.166.0 app-server",
+            "quote": "UNVERIFIED: it is a model turn and needs an account"
+          }
+        }
+      ]
     }
   }
 }

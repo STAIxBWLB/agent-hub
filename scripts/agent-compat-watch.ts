@@ -21,6 +21,10 @@ export const SOURCES: Record<CompatId, WatchSource> & Record<string, WatchSource
   qwen: { kind: "npm", pkg: "@qwen-code/qwen-code" },
   "qwen-dual": { kind: "npm", pkg: "@qwen-code/qwen-code" },
   pi: { kind: "npm", pkg: "@earendil-works/pi-coding-agent" },
+  // #1808: the capability listings follow the published CLIs of kimi-review, qwen and codex-review; the id limit is sixteen now, so they are watched.
+  "kimi-capabilities": { kind: "npm", pkg: "@moonshot-ai/kimi-code" },
+  "qwen-capabilities": { kind: "npm", pkg: "@qwen-code/qwen-code" },
+  "codex-capabilities": { kind: "npm", pkg: "@openai/codex" },
 };
 
 const sourceLabel = (source: WatchSource): string =>
