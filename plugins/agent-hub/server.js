@@ -985,7 +985,9 @@ function claudeArgvNextStep(args, position) {
   return `${generated} and report it on #1798`;
 }
 function printLaunchCheck(snapshot, peer, definition, form = "tui") {
-  const candidate = snapshot && "peers" in snapshot ? snapshot : snapshot?.hubCheck;
+  if (process.stderr.isTTY !== true)
+    return;
+  const candidate = snapshot?.hubCheck;
   const check = candidate && Array.isArray(candidate.peers) ? candidate : undefined;
   for (const line of renderLaunchCheck(check, peer, definition, form))
     console.error(cleanLine(line));
@@ -22662,7 +22664,11 @@ async function runClaudeEntry(ctx) {
     }
     if (launch.warning)
       console.error(launch.warning);
-    const beforeSpawn = async () => printLaunchCheck(await readLaunchCheck((timeoutMs) => ctx.connectOnce(timeoutMs)), peer, ctx.definition, "tui");
+    const beforeSpawn = async () => {
+      if (process.stderr.isTTY !== true)
+        return;
+      printLaunchCheck({ hubCheck: await readLaunchCheck((timeoutMs) => ctx.connectOnce(timeoutMs)) }, peer, ctx.definition, "tui");
+    };
     const env = nativeLaunchEnv("claude", childEnv());
     if (ctx.instance)
       env.AGENTHUB_PEER_ID = peer;
