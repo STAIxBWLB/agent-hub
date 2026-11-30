@@ -50,6 +50,10 @@ export interface FrontendProxyPort {
 
 export interface PeerAdapter {
   readonly id: PeerId;
+  /** Synchronously compare a caller's home in memory. Undefined delegates to the next-launch comparison. */
+  compareQuotaHome?(callerHome: string | undefined): "same" | "different" | "unknown" | undefined;
+  /** Ask the current process for a bounded quota reading after a saved renewal. */
+  readQuotaNow?(): void;
   /** Live waiting sessions, for display only; ids and pids grant no native identity or authority. */
   readonly standbySessions?: readonly PeerStandbySession[];
   /** The current owner's attachment facts, for display only; absent unless a socket is attached and no newer claim is arriving (#1310). */

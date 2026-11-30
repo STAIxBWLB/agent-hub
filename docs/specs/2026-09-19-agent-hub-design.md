@@ -420,7 +420,13 @@ times are within the existing 15-minute jitter bound or either time is missing. 
 requires a proved post-renewal app-server for soft quota. Switched Claude
 keeps provider quota unknown and disables the soft gate while native account
 evidence is unverified. An in-flight Codex reviewer attempt makes its home
-comparison unknown, so the account renewal changes nothing. A hard refusal
+comparison unknown, including during cleanup, so the account renewal changes
+nothing. The hub compares each home through the optional synchronous
+`PeerAdapter.compareQuotaHome` port before renewal and again at the save
+boundary. An absent port or undefined result uses the next launch environment.
+A thrown comparison stays unknown. After saving, the optional `readQuotaNow`
+port requests an immediate read. A read failure leaves the saved renewal and
+its success reply intact. A hard refusal
 counts unless the turn can be proved to have started before renewal. A
 whole-second timestamp proves this only if that entire second predates
 renewal. The person's manual reading can trigger the gate in either mode and

@@ -140,11 +140,11 @@ function forecastSource(reporter: PeerId, origin?: QuotaOrigin): string | undefi
   const session = origin?.forecastSession;
   if (session) {
     if (!isClaudeSessionUuid(session.sessionId) || (session.launchId !== undefined && !isClaudeSessionUuid(session.launchId))) return;
-    return JSON.stringify(["claude", session.sessionId.toLowerCase(), typeof session.launchId === "string" ? session.launchId.toLowerCase() : null]);
+    return JSON.stringify(["session", session.sessionId.toLowerCase(), typeof session.launchId === "string" ? session.launchId.toLowerCase() : null]);
   }
   const stamp = origin?.processStamp;
   if (stamp && isClaudeSessionUuid(stamp.runtime) && Number.isSafeInteger(stamp.order) && stamp.order > 0) {
-    return JSON.stringify(["codex", reporter, stamp.runtime, stamp.order]);
+    return JSON.stringify(["process", reporter, stamp.runtime, stamp.order]);
   }
 }
 

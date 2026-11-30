@@ -67,23 +67,24 @@ test("take-back guidance names the recorded source instance and leaves legacy mo
   expect(view.lines.join("\n")).not.toContain("assign 44");
 });
 
-const runWithControlReply = (json: boolean, scenario: string, error = "") => {
+const runWithControlReply = (json: boolean, scenario: string, error = "", renewalPeer?: string) => {
   const fixture = `
     import { run } from "./src/cli/commands/budget.ts";
     import { createProjectAdapterCatalog } from "./src/adapters/registry.ts";
     const scenario = ${JSON.stringify(scenario)};
-    const instances = { "codex-review": { kind: "codex", roles: ["reviewer"], start_mode: "headless", review_mode: "fresh" } };
+    const instances = { "codex-review": { kind: "codex", roles: ["reviewer"], start_mode: "headless", review_mode: "fresh" }, "codex-extra": { kind: "codex", roles: ["verifier"] } };
     const catalog = createProjectAdapterCatalog();
     const peerDefinition = id => catalog.definitionOf(id, instances);
     if (peerDefinition("codex-review")?.start.daemonPort !== "reviewer-print") throw new Error("expected a configured print reviewer");
-    const peer = scenario.startsWith("claude-") ? "claude" : "codex";
+    const requestedPeer = ${JSON.stringify(renewalPeer)};
+    const peer = requestedPeer ?? (scenario.startsWith("claude-") ? "claude" : "codex");
     const args = ["renew", peer, scenario === "claude-reset" ? "--reset" : "--switched"];
     await run({
       caller: { role: "console" }, args, peerDefinition,
       outputArguments: () => args, outputOptions: () => ({ json: ${json} }),
       printOutput: rows => { for (const row of rows) console.log(row[0].text); },
       connect: async () => ({
-        request: async ({ t }) => {
+        request: async ({ t, callerHome }) => {
           if (t === "status") {
             if (scenario === "status-timeout") return { ok: false, error: "no answer from the hub within 30 s" };
             if (scenario === "status-closed") return { ok: false, error: "hub connection closed" };
@@ -93,6 +94,7 @@ const runWithControlReply = (json: boolean, scenario: string, error = "") => {
           if (scenario === "renew-timeout") return { ok: false, error: "no answer from the hub within 30 s" };
           if (scenario === "renew-closed") return { ok: false, error: "hub connection closed" };
           if (scenario === "renew-rejected") throw new Error("hub request failed /PRIVATE_HOME");
+          if (requestedPeer && callerHome !== (requestedPeer === "claude" ? undefined : "/fixture-quota-home")) throw new Error("incorrect home evidence");
           if (scenario === "refused") return { t, ok: false, error: ${JSON.stringify(error)} };
           if (scenario === "different") return { t, ok: false, homes: [{ peer: "codex", result: "different" }] };
           return { t, ok: true, account: peer, ...(scenario === "claude-switched" ? { softQuota: "unknown" } : {}) };
@@ -102,7 +104,7 @@ const runWithControlReply = (json: boolean, scenario: string, error = "") => {
     });
   `;
   const result = Bun.spawnSync([process.execPath, "--eval", fixture], {
-    env: { PATH: "/usr/bin:/bin" }, timeout: 3000,
+    env: { PATH: "/usr/bin:/bin", ...(renewalPeer ? { CODEX_HOME: "/fixture-quota-home" } : {}) }, timeout: 3000,
     cwd: join(import.meta.dir, ".."),
   });
   expect(result.stderr.toString()).toBe("");
@@ -157,3 +159,10 @@ test("the configured fresh reviewer has no session to reopen, and Claude launch 
   expect(claude).toBeGreaterThanOrEqual(0);
   expect(lines[claude + 1]).toBe("This Claude command does not request the earlier conversation.");
 }, 5000);
+
+
+for (const peer of ["codex", "codex-review", "codex-extra", "claude"]) {
+  test(`renewal sends caller home evidence according to the canonical account for ${peer}`, () => {
+    expect(runWithControlReply(true, "account-home", "", peer).code).toBe(0);
+  }, 5000);
+}

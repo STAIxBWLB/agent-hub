@@ -201,3 +201,84 @@ test("#1806 the daemon keeps Claude forecast sources and their cached warnings s
     person?.close(); await hub?.stop(); rmSync(cwd, { recursive: true, force: true });
   }
 }, CLAUDE_FIXTURE_TIMEOUT_MS);
+
+test("#1806 renewal ports fail closed at both home checks and keep a saved renewal on read failure", async () => {
+  const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-renew-ports-")));
+  const stateDir = join(cwd, "state"), home = join(cwd, "fixture-home");
+  const previous = process.env.CODEX_HOME;
+  let hub: Awaited<ReturnType<typeof startDaemon>> | undefined, person: ControlClient | undefined;
+  let comparisons = 0, reads = 0;
+  let mode: "throw" | "change" | "same" = "throw";
+  try {
+    mkdirSync(stateDir); mkdirSync(home);
+    process.env.CODEX_HOME = home;
+    hub = await startDaemon({ cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+      config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false },
+        pi: { ...DEFAULT_CONFIG.pi, auto_start: false } } });
+    person = await ControlClient.connect(stateDir, { role: "console", projectRoot: cwd });
+    const renew = () => person!.request({ t: "budget_renew", peer: "codex", mode: "switched", callerHome: home });
+    expect(await renew()).toMatchObject({ ok: true, homeComparison: "same" });
+    hub.bus.add({
+      id: "codex", state: "offline", async start() {}, async stop() {}, async deliver() {},
+      compareQuotaHome() {
+        comparisons++;
+        if (mode === "throw") throw new Error(home);
+        return mode === "change" && comparisons === 2 ? "different" : "same";
+      },
+      readQuotaNow() { reads++; throw new Error(home); },
+    });
+    const unknown = await renew();
+    expect(unknown).toMatchObject({ ok: false, homes: [{ peer: "codex", result: "unknown" }] });
+    expect(JSON.stringify(unknown)).not.toContain(home);
+    expect(comparisons).toBe(1);
+    expect(reads).toBe(0);
+    mode = "change"; comparisons = 0;
+    expect(await renew()).toMatchObject({ ok: false, homes: [{ peer: "codex", result: "different" }] });
+    expect(comparisons).toBe(2);
+    expect(reads).toBe(0);
+    mode = "same"; comparisons = 0;
+    expect(await renew()).toMatchObject({ ok: true, account: "codex", homeComparison: "same" });
+    expect(comparisons).toBe(2);
+    expect(reads).toBe(1);
+  } finally {
+    person?.close();
+    await hub?.stop();
+    if (previous === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = previous;
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}, 10000);
+
+test("#1806 real Codex runtime port compares live process homes", async () => {
+  const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-renew-live-port-")));
+  const stateDir = join(cwd, "state"), home = join(cwd, "fixture-home"), other = join(cwd, "other-home");
+  const fake = join(import.meta.dir, "../src/adapters/conformance/fakes/app-server.ts");
+  const bin = join(cwd, "codex"), script = join(cwd, "codex.ts");
+  const previous = process.env.CODEX_HOME;
+  let hub: Awaited<ReturnType<typeof startDaemon>> | undefined, person: ControlClient | undefined;
+  try {
+    mkdirSync(stateDir); mkdirSync(home); mkdirSync(other);
+    writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, { mode: 0o755 });
+    writeFileSync(script, `import { startFakeAppServer } from ${JSON.stringify(fake)};
+      const url = new URL(process.argv[process.argv.indexOf("--listen") + 1]!);
+      startFakeAppServer(1, Number(url.port));`);
+    process.env.CODEX_HOME = home;
+    hub = await startDaemon({ cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+      config: { ...DEFAULT_CONFIG, codex_bin: bin, instances: { "codex-renewal": { kind: "codex", roles: ["verifier"] } },
+        roster: { ...DEFAULT_CONFIG.roster, "codex-renewal": true }, memory: { ...DEFAULT_CONFIG.memory, enabled: false },
+        pi: { ...DEFAULT_CONFIG.pi, auto_start: false } } });
+    person = await ControlClient.connect(stateDir, { role: "console", projectRoot: cwd });
+    expect(await person.request({ t: "start", peer: "codex-renewal" })).toMatchObject({ ok: true });
+    const renew = (callerHome: string) => person!.request({ t: "budget_renew", peer: "codex-renewal", mode: "switched", callerHome });
+    expect(await renew(home)).toMatchObject({ ok: true, homeComparison: "same" });
+    process.env.CODEX_HOME = other;
+    expect(await renew(other)).toMatchObject({ ok: false, homes: [{ peer: "codex-renewal", result: "different" }] });
+    expect((await renew(join(cwd, "missing"))).homes).toContainEqual({ peer: "codex-renewal", result: "unknown" });
+  } finally {
+    person?.close();
+    await hub?.stop();
+    if (previous === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = previous;
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}, 10000);

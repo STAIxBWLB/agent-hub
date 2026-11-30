@@ -3835,12 +3835,14 @@ export async function startDaemon(opts: DaemonOptions) {
   budget.seedResets(startupEvents.flatMap(e => e.type === "quota_reset" ? [{ peer: e.peer, window: e.window, ...(e.resetsAt !== undefined ? { resetsAt: e.resetsAt } : {}) }] : []));
   // #285 phase 2: Kimi's consumption is the hub's own count of its session wire log (`src/adapters/kimi-wire-usage.ts`), not an ACP total.
   const softTokenAccount = (peer: string): boolean => definitionOf(accountOf(peer))?.budget?.resetSoftTokensOnResume === true;
+  const softTokenBudget = adapterCatalog.definitions.find(def => def.budget?.resetSoftTokensOnResume)?.budget;
+  const softTokenRenewalAt = () => softTokenBudget && budget.renewalAt(softTokenBudget.account);
   const kimiEvents = new KimiEventWriter({ append: event, read: () => readEvents(join(opts.stateDir, "events.jsonl")) }, startupEvents);
   const kimiUsage = new KimiUsage({
     home: opts.kimiHome ?? process.env.KIMI_CODE_HOME ?? join(homedir(), ".kimi-code"),
     now: () => Date.now(),
     ceiling: () => config.budget.kimi_tokens_5h,
-    renewalAt: () => budget.renewalAt("kimi"),
+    renewalAt: softTokenRenewalAt,
     session: peer => contextSession(peer),
     schedule: opts.kimiUsageScheduler ?? ((delay, run) => {
       const timer = setTimeout(run, delay); timer.unref?.();
@@ -3856,7 +3858,7 @@ export async function startDaemon(opts: DaemonOptions) {
   });
   startupCleanup.push(() => kimiUsage.stop());
   const kimiResumedAt = Math.max(0, ...startupEvents.flatMap(e => e.type === "budget_resume" && definitionOf(e.peer)?.budget?.resetSoftTokensOnResume ? [Date.parse(e.at)] : []).filter(Number.isFinite));
-  kimiUsage.seed(kimiSeedRows(startupEvents, kimiResumedAt, budget.renewalAt("kimi")));
+  kimiUsage.seed(kimiSeedRows(startupEvents, kimiResumedAt, softTokenRenewalAt()));
   if (!reviewerJournalComplete) {
     // ponytail: a damaged journal cannot prove which owned attempts settled. Keep soft counts unknown;
     // recovery needs a verified settlement, not a guessed expiry from a host start/cap timestamp.
@@ -13840,11 +13842,12 @@ export async function startDaemon(opts: DaemonOptions) {
           if (!compareHomes) return [];
           const caller = typeof msg.callerHome === "string" ? msg.callerHome : undefined;
           return accountMembers(account).map(id => {
-            const runtime = bus.peers.get(id);
-            const result = isCodexPeer(runtime) ? runtime.compareQuotaHome(caller)
-              : isReviewerPrintPeer(runtime) && runtime.quotaLaunchInFlight() ? "unknown"
-              : compareNextCodexQuotaHome(id, caller);
-            return { peer: id, result };
+            try {
+              const result = bus.peers.get(id)?.compareQuotaHome?.(caller) ?? compareNextCodexQuotaHome(id, caller);
+              return { peer: id, result };
+            } catch {
+              return { peer: id, result: "unknown" as const };
+            }
           });
         };
         const refused = (matches: ReturnType<typeof compare>) => {
@@ -13862,8 +13865,8 @@ export async function startDaemon(opts: DaemonOptions) {
           const members = accountMembers(account);
           if (definitionOf(account)?.start.daemonPort === "codex-appserver") {
             for (const id of members) {
-              const runtime = bus.peers.get(id);
-              if (isCodexPeer(runtime)) runtime.readQuotaNow();
+              try { bus.peers.get(id)?.readQuotaNow?.(); }
+              catch { /* The renewal is already saved. A failed read must not replace its reply. */ }
             }
           }
           reply({ t: "budget_renew", ok: true, ...result, ...(compareHomes ? { homeComparison: "same" } : {}),

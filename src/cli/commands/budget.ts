@@ -27,7 +27,8 @@ export async function run(context: CommandContext) {
       try { return context.peerDefinition(id); } catch { return undefined; }
     };
     let callerHome: string | undefined, callerHomeIssue: string | undefined;
-    if (mode === "switched" && definition(peer)?.budget?.account === "codex") {
+    const account = definition(peer)?.budget?.account ?? peer;
+    if (mode === "switched" && definition(account)?.start.daemonPort === "codex-appserver") {
       callerHome = effectiveAppServerHome(process.env);
       if (!callerHome) callerHomeIssue = "The selected Codex home is relative or its base HOME is missing. Select an absolute home in this shell and retry.";
       else try { realPath(callerHome); } catch { callerHomeIssue = "The selected Codex home could not be resolved. Correct the home in this shell and retry."; }

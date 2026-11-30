@@ -568,3 +568,54 @@ test("#1806 new handoff source survives a hub restart alongside legacy moves", a
     ]);
   } finally { budget.close(); f.clean(); }
 });
+
+test("#1806 reviewer home port stays unknown through launch and cleanup", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "ahub-renew-review-port-"));
+  const preparation = Promise.withResolvers<void>(), allowLaunch = Promise.withResolvers<void>();
+  const cleanup = Promise.withResolvers<void>(), allowCleanup = Promise.withResolvers<void>();
+  const deadline = performance.now() + 5000;
+  const within = async (condition: Promise<unknown>) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("review port fixture deadline")), Math.max(0, deadline - performance.now()));
+    });
+    try { await Promise.race([condition, expired]); } finally { clearTimeout(timer); }
+  };
+  const peer = new ReviewerPrintPeer("fixture-review", {
+    cwd, mcpConfig: "{}", systemPrompt: "role", watchdogMs: 3500,
+    backend: {
+      id: "fixture",
+      async prepare(ctx) {
+        if (ctx.task !== undefined) { preparation.resolve(); await allowLaunch.promise; }
+        return {
+          command: [process.execPath, join(import.meta.dir, "fakes/fake-reviewer-print.ts"), join(cwd, "calls.jsonl")],
+          args: ["--fresh", ctx.sessionId, "--mcp", ctx.mcpConfig],
+          isolation: { backend: "fixture", version: "test", binary: process.execPath, profile: "fixture-profile",
+            readOnly: true, strictMcp: true, ephemeral: true, evidence: ["fixture"] },
+          cleanup: ctx.task === undefined ? undefined : async () => { cleanup.resolve(); await allowCleanup.promise; },
+        };
+      },
+      failure: () => "quota",
+    },
+    verdictSince: () => false,
+  });
+  try {
+    await peer.start();
+    expect(peer.compareQuotaHome()).toBeUndefined();
+    await peer.deliver([newEnvelope(HUB, "Review fixture", {
+      kind: "review", to: ["fixture-review"], refs: { task: "21", commit: "a".repeat(40), reviewRevision: "7" },
+    })], "quota");
+    await within(preparation.promise);
+    expect(peer.compareQuotaHome()).toBe("unknown");
+    allowLaunch.resolve();
+    await within(cleanup.promise);
+    expect(peer.compareQuotaHome()).toBe("unknown");
+    allowCleanup.resolve();
+    while (peer.compareQuotaHome() === "unknown" && performance.now() < deadline) await Bun.sleep(5);
+    expect(peer.compareQuotaHome()).toBeUndefined();
+  } finally {
+    allowLaunch.resolve(); allowCleanup.resolve();
+    await peer.stop();
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}, 12000);

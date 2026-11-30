@@ -224,6 +224,10 @@ export class ReviewerPrintPeer extends BasePeer {
   get isolationReceipt(): ReviewerIsolationReceipt | undefined { return this.receipt; }
   reviewObserverInputHeld(): boolean { return this.opts.reviewObserverHeld?.() ?? false; }
 
+  compareQuotaHome(): "unknown" | undefined {
+    return this.quotaLaunchInFlight() ? "unknown" : undefined;
+  }
+
   /** An active attempt can still use a prior spawn environment, including during child cleanup. */
   quotaLaunchInFlight(): boolean {
     return this.activeDeliveryId !== undefined || this.preparation !== undefined
