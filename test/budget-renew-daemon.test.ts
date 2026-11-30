@@ -69,8 +69,8 @@ test("#1806 person control renewal compares the next Codex home before changing 
   }
 });
 
-test("#1806 a declared Codex peer compares the environment of its actual app-server", async () => {
-  for (const configured of ["set", "blank", "missing"] as const) {
+for (const configured of ["set", "blank", "missing"] as const) {
+  test(`#1806 a declared Codex peer compares its actual app-server home (${configured})`, async () => {
     const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-renew-codex-instance-")));
     const stateDir = join(cwd, "state"), capture = join(cwd, "spawn.json");
     const home = join(cwd, "fixture-home"), otherHome = join(cwd, "changed-home"), override = join(cwd, "fixture-override");
@@ -114,13 +114,15 @@ test("#1806 a declared Codex peer compares the environment of its actual app-ser
       if (savedCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = savedCodexHome;
       rmSync(cwd, { recursive: true, force: true });
     }
-  }
-});
+  }, 10_000);
+}
 
+const CLAUDE_FIXTURE_TIMEOUT_MS = 10_000;
 test("#1806 the daemon keeps Claude forecast sources and their cached warnings separate", async () => {
   const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-renew-warning-")));
   const stateDir = join(cwd, "state"), minute = 60_000, hour = 60 * minute;
   const baselineAt = Date.now() - 16 * minute;
+  const pollUntil = performance.now() + CLAUDE_FIXTURE_TIMEOUT_MS - 1500; // Reserve the end of the test for cleanup.
   mkdirSync(stateDir);
   const seed = new Budget(join(stateDir, "hub.db"), DEFAULT_BUDGET, {
     pause() {}, resume() {}, resumed() {}, requestCheckpoint: async () => undefined, platformContext: async () => undefined,
@@ -131,7 +133,7 @@ test("#1806 the daemon keeps Claude forecast sources and their cached warnings s
   let hub: Awaited<ReturnType<typeof startDaemon>> | undefined, person: ControlClient | undefined;
   try {
     hub = await startDaemon({ cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
-      config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false },
+      claudeUsagePollMs: 20, config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false },
         pi: { ...DEFAULT_CONFIG.pi, auto_start: false } } });
     person = await ControlClient.connect(stateDir, { role: "console", projectRoot: cwd });
     const reset = Math.ceil((baselineAt + 2 * hour) / 1000);
@@ -143,17 +145,17 @@ test("#1806 the daemon keeps Claude forecast sources and their cached warnings s
         at, sessionId, rate_limits: { five_hour: { used_percentage: percentage, resets_at: reset },
           seven_day: { used_percentage: marker, resets_at: reset + 24 * 3600 } },
       }));
-      const end = performance.now() + 6000;
-      while (performance.now() < end) {
-        const { budget } = await person!.request({ t: "budget" });
-        const row = budget.claude, window = row?.windows.find((w: { id: string }) => w.id === "5h");
+      for (let left = pollUntil - performance.now(); left > 0; left = pollUntil - performance.now()) {
+        const reply = await person!.request({ t: "budget" }, Math.ceil(left));
+        if (!reply.ok) throw new Error(`Claude quota fixture budget request failed for sample ${marker}`);
+        const row = reply.budget.claude, window = row?.windows.find((w: { id: string }) => w.id === "5h");
         if (clearsPause && !row?.paused) return { window, warnings: row?.warnings, paused: undefined };
         if (window && row.windows.some((w: { id: string; used: number }) => w.id === "week" && Math.round(w.used * 100) === marker)) {
           return { window, warnings: row.warnings, paused: row.paused };
         }
-        await Bun.sleep(50);
+        await Bun.sleep(10);
       }
-      throw new Error("fixture did not observe the Claude quota sample");
+      throw new Error(`Claude quota fixture timed out waiting for sample ${marker}`);
     };
     const first = await report(baselineAt, 40);
     expect(first.window.projection).toEqual({ state: "unknown", cause: "unknown_usage" });
@@ -198,4 +200,4 @@ test("#1806 the daemon keeps Claude forecast sources and their cached warnings s
   } finally {
     person?.close(); await hub?.stop(); rmSync(cwd, { recursive: true, force: true });
   }
-}, 56000);
+}, CLAUDE_FIXTURE_TIMEOUT_MS);

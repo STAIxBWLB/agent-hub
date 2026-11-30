@@ -519,8 +519,10 @@ test("Codex reviewer preparation and quota-home comparison use the same configur
   }
 });
 
-test("Codex reviewer launch uses the compared home and marks its active attempt", async () => {
-  for (const configured of ["set", "blank", "missing"] as const) {
+const REVIEW_HOME_TEST_TIMEOUT_MS = 10_000;
+for (const configured of ["set", "blank", "missing"] as const) {
+  test(`Codex reviewer launch uses the compared home and marks its active attempt (${configured})`, async () => {
+    const pollUntil = performance.now() + REVIEW_HOME_TEST_TIMEOUT_MS - 1500; // Reserve the end of the test for cleanup.
     const f = fixture("capture-home"), home = join(f.root, "home"), otherHome = join(f.root, "other-home");
     const override = join(f.root, "quota-home"), capture = f.calls + ".env", stateDir = join(f.root, "state");
     let hub: Awaited<ReturnType<typeof startDaemon>> | undefined, person: ControlClient | undefined;
@@ -549,7 +551,8 @@ test("Codex reviewer launch uses the compared home and marks its active attempt"
       await peer.deliver([newEnvelope(HUB, "Review fixture", {
         kind: "review", to: [f.ctx.peer], refs: { task: "21", commit: "a".repeat(40), reviewRevision: "7" },
       })], "home-proof");
-      for (let i = 0; i < 300 && !await Bun.file(capture).exists(); i++) await Bun.sleep(5);
+      while (performance.now() < pollUntil && !await Bun.file(capture).exists()) await Bun.sleep(5);
+      if (!await Bun.file(capture).exists()) throw new Error("Codex reviewer fixture did not capture the launch environment");
       const expectedCodexHome = configured === "set" ? override : configured === "blank" ? "" : undefined;
       expect(JSON.parse(readFileSync(capture, "utf8"))).toEqual({ HOME: home, ...(expectedCodexHome === undefined ? {} : { CODEX_HOME: expectedCodexHome }) });
       expect(peer.quotaLaunchInFlight()).toBe(true);
@@ -557,7 +560,7 @@ test("Codex reviewer launch uses the compared home and marks its active attempt"
       expect(refused).toMatchObject({ ok: false, homes: [{ peer: f.ctx.peer, result: "unknown" }] });
       expect(JSON.stringify(refused)).not.toContain(f.root);
       writeFileSync(f.calls + ".release", "");
-      for (let i = 0; i < 300 && peer.quotaLaunchInFlight(); i++) await Bun.sleep(5);
+      while (performance.now() < pollUntil && peer.quotaLaunchInFlight()) await Bun.sleep(5);
       expect(peer.quotaLaunchInFlight()).toBe(false);
       expect(await renew()).toMatchObject({ ok: true, homeComparison: "same" });
     } finally {
@@ -568,5 +571,5 @@ test("Codex reviewer launch uses the compared home and marks its active attempt"
       if (savedCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = savedCodexHome;
       f.close();
     }
-  }
-});
+  }, REVIEW_HOME_TEST_TIMEOUT_MS);
+}

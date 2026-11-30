@@ -382,6 +382,8 @@ export interface DaemonOptions {
   kimiHome?: string;
   /** Host-only delayed-drain scheduler; tests fire it explicitly. Production leaves it unset and uses unreferenced timers. */
   kimiUsageScheduler?: KimiUsageScheduler;
+  /** Test seam for the Claude usage-file poll only. Production uses the default interval. */
+  claudeUsagePollMs?: number;
   /** Host-only replay-window test ceiling (1..512); never read from project config or a tool. */
   toolWriteReplayMaxEntries?: number;
   /** Host-only evidence seam; never supplied by project config or control messages. */
@@ -4835,7 +4837,7 @@ export async function startDaemon(opts: DaemonOptions) {
       } catch {
         // no tee in this session, or a half-written file: next round
       }
-    }, 5_000),
+    }, opts.claudeUsagePollMs ?? 5_000),
   ];
   let sweepTimer: ReturnType<typeof setInterval> | undefined;
   const rescheduleSweep = () => {
