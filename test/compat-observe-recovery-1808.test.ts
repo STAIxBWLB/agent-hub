@@ -36,3 +36,56 @@ test("only an ok observed verdict is accepted: refused, malformed and not-ok obs
   expect((await fixture("not JSON")())[0]).toMatchObject({ state: "unknown" });
   expect((await fixture({ ok: false, state: "unknown" })())[0]).toMatchObject({ state: "unknown" });
 });
+
+// ---- a failed version probe of an observe entry (claude's review of 29b201510) ----
+type Probe = "ok" | "exit" | "throw" | "huge";
+function probeFixture(policy: unknown, probe: Probe, opts: { currentAfterProbe?: boolean } = {}) {
+  let state = true;
+  const run: RunCommand = async argv => {
+    if (argv[2]?.startsWith("// recovery-version-policy")) return { code: 0, stdout: JSON.stringify(policy), stderr: "" };
+    if (argv[2]?.startsWith("// recovery-version-assess")) return { code: 0, stdout: JSON.stringify({ ok: true, state: "observed", version: "999.0.0" }), stderr: "" };
+    if (probe === "throw") { if (opts.currentAfterProbe === false) state = false; throw new Error("NATIVE_EXCEPTION_CANARY /secret/path"); }
+    if (probe === "exit") return { code: 1, stdout: "", stderr: "x" };
+    if (probe === "huge") return { code: 0, stdout: "9".repeat(70_000), stderr: "" };
+    return { code: 0, stdout: "999.0.0\n", stderr: "" };
+  };
+  return () => readRecoveryVersionPreflight(target, project, [gate], { run, current: () => state });
+}
+const observePolicy = { probe: ["pi", "--version"], gate: "observe" };
+
+test("an observe target whose version probe fails, exits non-zero, overflows or throws is accepted with no version, and says the version could not be read", async () => {
+  for (const probe of ["exit", "throw", "huge"] as const) {
+    const [row] = await probeFixture(observePolicy, probe)();
+    expect(row, probe).toMatchObject({ state: "accepted" });
+    expect(row, probe).not.toHaveProperty("version");
+    expect(row!.message, probe).toContain("could not be read");
+    expect(JSON.stringify(row), probe).not.toContain("CANARY");
+  }
+});
+
+test("an older target (no gate in its policy), another gate or an unreadable policy stays unknown when the probe fails", async () => {
+  for (const policy of [{ probe: ["pi", "--version"] }, { probe: ["pi", "--version"], gate: "contract" }, { probe: ["pi", "--version"], gate: "isolation" }, { probe: ["pi", "--version"], gate: "Observe" }, { probe: ["pi", "--version"], gate: ["observe"] }])
+    for (const probe of ["exit", "throw", "huge"] as const) expect((await probeFixture(policy, probe)())[0], `${JSON.stringify(policy)} ${probe}`).toMatchObject({ state: "unknown" });
+  for (const policy of [null, "text", { gate: "observe" }, { probe: [], gate: "observe" }]) expect((await probeFixture(policy, "exit")())[0], JSON.stringify(policy)).toMatchObject({ state: "unknown" });
+});
+
+test("a changed authority or target after a failed observe probe is unknown, never accepted", async () => {
+  expect((await probeFixture(observePolicy, "throw", { currentAfterProbe: false })())[0]).toMatchObject({ state: "unknown" });
+  let calls = 0;
+  const run: RunCommand = async argv => {
+    if (argv[2]?.startsWith("// recovery-version-policy")) return { code: 0, stdout: JSON.stringify(observePolicy), stderr: "" };
+    return { code: 1, stdout: "", stderr: "" };
+  };
+  const rows = await readRecoveryVersionPreflight(target, project, [gate], { run, current: () => ++calls < 4 });
+  expect(rows[0]).toMatchObject({ state: "unknown" });
+});
+
+test("an observe target with a readable version but a failed or malformed assessment stays unknown", async () => {
+  const run = (assess: () => { code: number; stdout: string; stderr: string }): RunCommand => async argv => {
+    if (argv[2]?.startsWith("// recovery-version-policy")) return { code: 0, stdout: JSON.stringify(observePolicy), stderr: "" };
+    if (argv[2]?.startsWith("// recovery-version-assess")) return assess();
+    return { code: 0, stdout: "999.0.0\n", stderr: "" };
+  };
+  for (const assess of [() => ({ code: 1, stdout: "", stderr: "" }), () => ({ code: 0, stdout: "not json", stderr: "" }), () => ({ code: 0, stdout: "null", stderr: "" })])
+    expect((await readRecoveryVersionPreflight(target, project, [gate], { run: run(assess), current: () => true }))[0]).toMatchObject({ state: "unknown" });
+});
