@@ -53,6 +53,13 @@ const leg = async (kind: Kind, fault?: string, options?: Parameters<typeof fixtu
   const result = await runCapabilityProofs(f.context);
   return { result: result["listing-shape"], f, whole: result };
 };
+const helpersGone = async () => {
+  for (let i = 0; i < 120; i++) {
+    if (Bun.spawnSync(["pgrep", "-f", "process.on('SIGTERM'"]).stdout.toString().trim() === "") return;
+    await Bun.sleep(100);
+  }
+  throw new Error("a fake helper is still running");
+};
 const PASS = { status: "pass", cause: "ok" } as const;
 const kinds: Kind[] = ["kimi", "qwen"];
 
@@ -126,7 +133,7 @@ for (const kind of kinds) {
       const calls = JSON.parse(readFileSync(record, "utf8")) as { signal: number; reapedBefore: boolean }[];
       expect(calls.filter(call => call.signal !== 0 && call.reapedBefore)).toEqual([]);
       expect(calls.some(call => call.signal === 15)).toBe(true);
-      if (fault) await Bun.sleep(3600);
+      if (fault) await helpersGone();
     }
   }, 40_000);
 
@@ -165,9 +172,8 @@ for (const kind of kinds) {
     const { result, f } = await leg(kind, "survivor");
     expect(result?.status).toBe("fail");
     expect(JSON.parse(readFileSync(join(f.root, `capabilities-${kind}`, "result.json"), "utf8"))).toMatchObject({ survivor: true, status: "fail", cause: "cleanup" });
-    // The driver signals no group after the leader is reaped, so a helper may live on until it ends by itself (3 s). Nothing may remain afterwards.
-    await Bun.sleep(3600);
-    expect(Bun.spawnSync(["pgrep", "-f", "process.on('SIGTERM'"]).stdout.toString().trim()).toBe("");
+    // No group signal follows the reap, so the helper lives on until it ends by itself (about 8 s). Wait, bounded, until it is gone.
+    await helpersGone();
   }, 40_000);
 
   test(`${kind}: the driver itself fails a surviving helper even when the command port reports a clean stop`, async () => {
@@ -175,8 +181,22 @@ for (const kind of kinds) {
     const inner = f.context.run;
     f.context.run = async (argv, options): Promise<CommandResult> => ({ ...(await inner(argv, options)), ownedStopConfirmed: true, survivorDetected: false });
     expect((await runCapabilityProofs(f.context))["listing-shape"]).toEqual({ status: "fail", cause: "cleanup" });
-    await Bun.sleep(3600);
+    await helpersGone();
   }, 40_000);
+
+  test(`${kind}: a candidate that needs about 300 ms to exit after SIGTERM still passes`, async () => {
+    expect((await leg(kind, "term-slow")).result).toEqual(PASS);
+  }, 20_000);
+
+  test(`${kind}: a leader that ignores SIGTERM is killed while it is unreaped, and the leg fails with cleanup`, async () => {
+    const f = fixture(kind, "leader-ignores-term");
+    const inner = f.context.run, record = join(f.root, "killpg.json");
+    f.context.run = async (argv, options) => inner([argv[0]!, join(import.meta.dir, "fakes/compat-driver-killpg-record.py"), argv[argv.length - 2]!, argv[argv.length - 1]!, record], options);
+    expect((await runCapabilityProofs(f.context))["listing-shape"]).toEqual({ status: "fail", cause: "cleanup" });
+    const calls = JSON.parse(readFileSync(record, "utf8")) as { signal: number; reapedBefore: boolean }[];
+    expect(calls.map(call => call.signal).filter(n => n !== 0).slice(0, 2)).toEqual([15, 9]);
+    expect(calls.filter(call => call.signal !== 0 && call.reapedBefore)).toEqual([]);
+  }, 20_000);
 
   test(`${kind}: a cleanup the command port cannot confirm fails the leg`, async () => {
     const f = fixture(kind);

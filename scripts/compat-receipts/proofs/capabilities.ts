@@ -75,7 +75,7 @@ export async function runCapabilityProofs(context: ProofContext): Promise<ProofR
       : { PATH: context.env.PATH ?? "", HOME: home, QWEN_HOME: home, QWEN_RUNTIME_DIR: home, TMPDIR: tmp, XDG_CONFIG_HOME: join(home, ".config"), OPENAI_API_KEY: "fixture-not-a-real-key",
         NODE_OPTIONS: preload, PROBE_NETWORK_LOG: network, PROBE_GUARD_MARKER: marker, NO_COLOR: "1", CI: "1" };
     writeFileSync(config, JSON.stringify({ root: directory, marker, network, output, kind, version: context.version, agentName: AGENT[kind], argv, env, cwd,
-      maxBytes: context.limits.outputBytes, rpcSeconds: Math.max(1, Math.min(30, Math.floor(context.limits.legMs / 2000))) }), { flag: "wx", mode: 0o600 });
+      maxBytes: context.limits.outputBytes, rpcSeconds: Math.max(1, Math.min(30, Math.floor(context.limits.legMs / 1000) - 14)) }), { flag: "wx", mode: 0o600 });
     const run = await context.run([python, "-I", here("capabilities-acp.py"), config], {
       cwd: context.cwd, env: { PATH: context.env.PATH ?? "", HOME: context.home, TMPDIR: context.env.TMPDIR ?? tmp, LANG: "C", LC_ALL: "C" }, signal: context.signal,
       timeoutMs: context.limits.legMs, maxBytes: context.limits.outputBytes,

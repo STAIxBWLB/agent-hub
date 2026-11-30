@@ -88,14 +88,6 @@ def compare_qwen(update, commands):
     return {'builtins': len(by_name) - len(skills), 'skills': len(skills), 'extras': 0}
 
 
-def leader_exited(pid):
-    """True once the child is a zombie, False while it runs, None when that cannot be told. It never reaps: waitid with WNOWAIT only looks."""
-    try:
-        return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is not None
-    except (AttributeError, ChildProcessError):
-        return None
-
-
 def open_regular(path, limit):
     """Open once without following links; return (size, bytes) of a regular file within the limit, or None when absent. Anything else raises Mismatch."""
     try:
@@ -179,7 +171,7 @@ def run_listing(config):
                     raise Mismatch('oversized')
                 if key.data == 'out':
                     buffer += data
-            if leader_exited(p.pid) and not sel.get_map():
+            if p.poll() is not None and not sel.get_map():
                 raise Mismatch('exited')
 
     try:
@@ -247,21 +239,17 @@ def run_listing(config):
         if p is None:
             result['groupGone'] = True
         else:
-            # Containment rule: the group is signalled only while the UNREAPED leader holds its id (an exited, unreaped leader still does). The
-            # leader is never reaped (no poll, no wait) before the last group signal: waitid with WNOWAIT looks at it without reaping. After the
-            # reap only signal 0 probes are sent. Everything here fits the runner's own 250 ms SIGTERM grace, which can SIGKILL this driver.
+            # Containment rule (the stop of qwen-acp.py): the group is signalled only while the leader is still unreaped (poll() is None) and still leads
+            # its group. After the leader is reaped only signal 0 probes are sent, so a reused group id is never signalled. A member that outlives its
+            # leader is reported (groupGone false, cleanup) and left to the disposable runner; the runner's own stop also records and stops what the
+            # driver started, when the process table can be read.
             group = p.pid
 
-            def drain(until):
-                # What still holds the candidate's pipes open is alive: pipes at EOF mean no member kept them.
-                while sel.get_map() and time.monotonic() < until:
-                    for key, _ in sel.select(.01):
-                        try:
-                            data = os.read(key.fileobj.fileno(), 16384)
-                        except OSError:
-                            data = b''
-                        if not data:
-                            sel.unregister(key.fileobj)
+            def owns_group():
+                try:
+                    return p.poll() is None and os.getpgid(group) == group
+                except (ProcessLookupError, PermissionError):
+                    return False
 
             def send(number):
                 try:
@@ -269,35 +257,31 @@ def run_listing(config):
                 except (ProcessLookupError, PermissionError):
                     pass
 
-            if leader_exited(group) is None:
-                result['survivor'] = True  # nothing is known about the leader, so nothing is signalled
-            else:
+            if owns_group():
                 send(signal.SIGTERM)
-                until = time.monotonic() + .08
-                while not leader_exited(group) and time.monotonic() < until:
-                    time.sleep(.01)
-                drain(until)
-                if not leader_exited(group) or sel.get_map():
-                    # The leader ignored SIGTERM, or a member still holds a pipe. It is still unreaped, so it still holds the group id and this last group signal is safe.
-                    result['survivor'] = True
-                    send(signal.SIGKILL)
             try:
-                p.wait(timeout=.05)
+                p.wait(timeout=3)
             except subprocess.TimeoutExpired:
-                pass
-            # Reaped (or not): from here only signal 0 probes. A member that lives on keeps the id reserved and is reported as cleanup, never signalled.
-            for _ in range(3):
+                result['survivor'] = True
+                if owns_group():
+                    send(signal.SIGKILL)
                 try:
-                    os.killpg(group, 0)
-                    result['survivor'] = True
-                except ProcessLookupError:
-                    result['groupGone'] = True
-                    break
-                except PermissionError:
-                    break
-                time.sleep(.02)
-            if p.returncode is None:
-                result['groupGone'] = False
+                    p.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    pass
+            if p.returncode is not None:
+                for _ in range(30):
+                    try:
+                        os.killpg(group, 0)
+                    except ProcessLookupError:
+                        result['groupGone'] = True
+                        break
+                    except PermissionError:
+                        break
+                    time.sleep(.1)
+                if not result['groupGone']:
+                    result['survivor'] = True  # a member outlived its leader: reported, never signalled
+            # A leader that never exited, or a group that is still there, is not a stop: the leg fails with cleanup, never a pass.
         result['marker'] = p is not None and read_regular(marker, 4096, 'pid=%d' % p.pid)
         result['networkAttempts'] = network_attempts(network)
         sel.close()
