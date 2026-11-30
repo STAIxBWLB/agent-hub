@@ -137,6 +137,8 @@ function startHookWords(peer: string, reading: StartHookReading | undefined): St
  * read or a failed callback prints the unavailable warning. Stderr, so a wrapper's own stdout stays what it was.
  */
 export function printLaunchCheck(snapshot: { hubCheck?: HubCheck } | undefined, peer: string, definition?: Pick<AdapterDefinition, "transport" | "attach">, form: StartForm = "tui"): void {
+  // #1798 says the wrappers print the check to the terminal: with stderr redirected nothing prints (`ahub status` shows the same state).
+  if (process.stderr.isTTY !== true) return;
   // A status snapshot has its own `peers` map: only its `hubCheck` field is the check.
   const candidate = snapshot?.hubCheck;
   const check = candidate && Array.isArray(candidate.peers) ? candidate : undefined;

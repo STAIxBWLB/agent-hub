@@ -9,11 +9,26 @@ import { runClaudeEntry } from "../src/adapters/definitions/native-cli-entry-cla
 import { previewClaude } from "../src/adapters/definitions/native-cli-preview-claude.ts";
 import { START_HOOK_TIMEOUT_S, START_HOOK_TOTAL_MS, claudeArgvNextStep, printLaunchCheck, readLaunchCheck, startHookNotice, startHookShows, type StartHookReading } from "../src/cli/launch-check.ts";
 import { buildHubCheck, type HubCheck } from "../src/hub/hub-check.ts";
+import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
+import { ControlClient } from "../src/hub/control-client.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 const scratch = () => { const dir = mkdtempSync(join(tmpdir(), "ahub-launch-check-")); dirs.push(dir); return dir; };
 const check = (peers: Parameters<typeof buildHubCheck>[0]["peers"]): HubCheck => buildHubCheck({ version: "9.9.9", controlPort: 1, peers });
+/** #1798: the check prints only when stderr is a terminal. Bun's test runner pipes stderr, so a test that wants the terminal case says so. */
+function withStderrTty<T>(tty: boolean | undefined, run: () => T): T {
+  const had = Object.getOwnPropertyDescriptor(process.stderr, "isTTY");
+  Object.defineProperty(process.stderr, "isTTY", { value: tty, configurable: true, writable: true });
+  try { return run(); } finally { if (had) Object.defineProperty(process.stderr, "isTTY", had); else delete (process.stderr as { isTTY?: boolean }).isTTY; }
+}
+/** A child that must see a terminal on stderr gets this preload (its stderr stays a pipe, so the test can read it). */
+function ttyPreload(dir: string, streams: Array<"stderr" | "stdin" | "stdout"> = ["stderr"]): string {
+  const file = join(dir, "stderr-tty.preload.ts");
+  // Qwen's own gate also wants stdin and stdout to be terminals before it reaches the check. The check itself reads stderr alone.
+  writeFileSync(file, `for (const stream of [${streams.map(name => `process.${name}`).join(", ")}]) Object.defineProperty(stream, "isTTY", { value: true, configurable: true });\n`);
+  return file;
+}
 const okPush = { id: "claude", expected: "push" as const, attached: true, queued: 0 };
 
 // ---- settings: opt-in, exact, never for the headless implementer -------------------------------------------------------------------------------
@@ -221,7 +236,8 @@ test("the failing-argv advice names the cause", () => {
 type HubMode = "ok" | "never-welcome" | "never-status";
 function fixtureHub(dir: string, mode: HubMode) {
   const statusRequests: unknown[] = [];
-  const server = Bun.serve<{}>({ hostname: "127.0.0.1", port: 0, fetch(req, s) { return s.upgrade(req, { data: {} }) ? undefined : new Response("no"); },
+  let connections = 0;
+  const server = Bun.serve<{}>({ hostname: "127.0.0.1", port: 0, fetch(req, s) { connections++; return s.upgrade(req, { data: {} }) ? undefined : new Response("no"); },
     websocket: { message(ws, data) {
       const msg = JSON.parse(String(data));
       if (msg.t === "hello") { if (mode !== "never-welcome") ws.send(JSON.stringify({ rid: msg.rid, t: "welcome", ok: true, projectId: "p1", instanceId: "i1", cwd: dir, protocol: PROTOCOL, features: [] })); return; }
@@ -232,9 +248,9 @@ function fixtureHub(dir: string, mode: HubMode) {
   mkdirSync(stateDir, { recursive: true });
   writeFileSync(join(stateDir, "control-token"), "fixture-token\n");
   writeFileSync(join(stateDir, "status.json"), JSON.stringify({ controlPort: server.port, protocol: PROTOCOL, projectId: "p1", instanceId: "i1", cwd: dir }));
-  return { statusRequests, stop: () => server.stop(true) };
+  return { statusRequests, connections: () => connections, stop: () => server.stop(true) };
 }
-async function launchClaude(args: string[], mode: HubMode | "none", config?: object, preview = false) {
+async function launchClaude(args: string[], mode: HubMode | "none", config?: object, preview = false, tty = true) {
   const dir = realPath(scratch());
   mkdirSync(join(dir, ".agenthub"), { recursive: true });
   if (config) writeFileSync(join(dir, ".agenthub/config.json"), JSON.stringify(config));
@@ -247,14 +263,15 @@ async function launchClaude(args: string[], mode: HubMode | "none", config?: obj
   for (const [key, value] of Object.entries(process.env)) if (value !== undefined && !key.startsWith("AGENTHUB_") && !key.startsWith("ORCA_") && !["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"].includes(key)) env[key] = value;
   Object.assign(env, { PATH: `${bin}:${process.env.PATH}`, HOME: join(dir, "home"), AGENTHUB_HOME: join(dir, "hub-home"), AMEM_HOME: join(dir, "amem"), CLAUDE_CONFIG_DIR: join(dir, "claude-config"), CODEX_HOME: join(dir, "codex") });
   const started = Date.now();
-  const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "--project", dir, "claude", ...(preview ? ["--print-command"] : []), ...args], { cwd: dir, env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+  const child = Bun.spawn([process.execPath, ...(tty ? ["--preload", ttyPreload(dir)] : []), join(import.meta.dir, "../src/cli/main.ts"), "--project", dir, "claude", ...(preview ? ["--print-command"] : []), ...args], { cwd: dir, env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
   const guard = setTimeout(() => child.kill("SIGKILL"), 30_000);
   const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]).finally(() => clearTimeout(guard));
   const took = Date.now() - started;
   const seen = existsSync(capture) ? JSON.parse(readFileSync(capture, "utf8")) as { args: string[]; env: string[]; at: number; settings?: { hooks?: Record<string, unknown> } } : undefined;
   const statusRequests = hub?.statusRequests.length ?? 0;
+  const connections = hub?.connections() ?? 0;
   hub?.stop();
-  return { stdout, stderr, code, took, seen, statusRequests, dir };
+  return { stdout, stderr, code, took, seen, statusRequests, connections, dir };
 }
 /** The settings file and the generated session id differ on every launch; everything else must match. */
 const stable = (args: string[] | undefined) => args?.map((arg, i, all) => /claude-settings-.*\.json$/.test(arg) ? "<settings>" : all[i - 1] === "--session-id" ? "<id>" : arg);
@@ -339,10 +356,10 @@ test("a callback that throws prints the unavailable warning and Claude still sta
 // ---- the pre-launch lines: neutral, never a mark, never the command that is already running --------------------------------------------------------
 const PUSH_DEFINITION = { transport: "channel", attach: undefined } as never;
 const PULL_DEFINITION = { transport: "ws-pull", attach: undefined } as never;
-function printed(snapshot: unknown, peer: string, definition: unknown = PUSH_DEFINITION): string[] {
+function printed(snapshot: unknown, peer: string, definition: unknown = PUSH_DEFINITION, tty: boolean | "unset" = true): string[] {
   const out: string[] = [];
   const spy = spyOn(console, "error").mockImplementation((line?: unknown) => { out.push(String(line)); });
-  try { printLaunchCheck(snapshot as never, peer, definition as never, "tui"); } finally { spy.mockRestore(); }
+  try { withStderrTty(tty === "unset" ? undefined : tty, () => printLaunchCheck(snapshot as never, peer, definition as never, "tui")); } finally { spy.mockRestore(); }
   return out;
 }
 const rowFor = (id: string, expected: "push" | "pull", attached: boolean, queued: number, extra: Record<string, unknown> = {}) => ({ id, expected, attached, queued, ...extra });
@@ -426,7 +443,7 @@ test("the real ahub codex prints the neutral line from the one status it already
   for (const [key, value] of Object.entries(process.env)) if (value !== undefined && !key.startsWith("AGENTHUB_") && !key.startsWith("ORCA_") && !["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"].includes(key)) env[key] = value;
   Object.assign(env, { HOME: join(dir, "home"), AGENTHUB_HOME: join(dir, "hub-home"), AMEM_HOME: join(dir, "amem"), CLAUDE_CONFIG_DIR: join(dir, "claude-config"), CODEX_HOME: join(dir, "codex") });
   try {
-    const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "--project", dir, "codex"], { cwd: dir, env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+    const child = Bun.spawn([process.execPath, "--preload", ttyPreload(dir), join(import.meta.dir, "../src/cli/main.ts"), "--project", dir, "codex"], { cwd: dir, env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
     const guard = setTimeout(() => child.kill("SIGKILL"), 30_000);
     const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]).finally(() => clearTimeout(guard));
     expect(stdout).toBe("");
@@ -437,6 +454,93 @@ test("the real ahub codex prints the neutral line from the one status it already
     expect(requests.indexOf("status")).toBeLessThan(requests.indexOf("start"));
   } finally { server.stop(true); }
 }, 60_000);
+
+// ---- #1798 ruling: the check appears only when stderr is a terminal ------------------------------------------------------------------------------
+test("claude with stderr piped: nothing from the check, no connection at all, and the argv warning still prints", async () => {
+  const quiet = await launchClaude([], "ok", undefined, false, false);
+  expect(quiet.code).toBe(7);
+  expect(quiet.stderr).not.toContain("Hub check");
+  expect(quiet.stderr).not.toContain("starting, expected link");
+  expect(quiet.stderr).toContain("FAKE-STARTED");
+  expect(quiet.connections).toBe(0);
+  expect(quiet.statusRequests).toBe(0);
+  const warned = await launchClaude(["-p", "hello"], "ok", undefined, false, false);
+  expect(warned.stderr.split("Hub check failed for Claude channel").length).toBe(2); // the #1800 warning is unconditional
+  expect(warned.stderr).not.toContain(CHECK_HEADER);
+  expect(warned.connections).toBe(0);
+  const shown = await launchClaude(["-p", "hello"], "ok", undefined, false, true);
+  expect(shown.connections).toBeGreaterThan(0); // the same launch on a terminal does connect
+  expect(shown.stderr).toContain(CHECK_HEADER);
+}, 120_000);
+
+test("every wrapper prints exactly its line on a terminal and nothing when stderr is not one", () => {
+  const snapshot = { peers: { x: {} }, hubCheck: check([rowFor("claude", "push", false, 1)]) };
+  for (const [peer, definition, line] of [
+    ["claude", PUSH_DEFINITION, "claude: starting, expected link push, 1 queued; check again after it starts: ahub status"],
+    ["agy", PULL_DEFINITION, "agy: starting, expected link pull, queue unknown; check again after it starts: ahub status"],
+  ] as const) {
+    expect(printed(snapshot, peer, definition, true)[1]).toBe(`  ${line}`);
+    for (const tty of [false, "unset"] as const) {
+      expect(printed(snapshot, peer, definition, tty)).toEqual([]);
+      expect(printed(undefined, peer, definition, tty)).toEqual([]); // the unreadable-check warning is part of the same output
+    }
+  }
+});
+
+// Every wrapper against the status a real daemon answers (its own `peers` map beside `hubCheck`), on a terminal and with stderr piped.
+async function realStatus(): Promise<unknown> {
+  const dir = realPath(scratch());
+  const daemon = await startDaemon({ cwd: dir, stateDir: dir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, config: { ...DEFAULT_CONFIG, roster: { codex: true, kimi: true, jcode: true, pi: true, qwen: true, agy: true }, batch_ms: 0, memory: { ...DEFAULT_CONFIG.memory, enabled: false }, inference: { ...DEFAULT_CONFIG.inference, enabled: false } } });
+  try {
+    const client = await ControlClient.connect(dir, { role: "console" });
+    try { return (await client.request({ t: "status" })).status; } finally { client.close(); }
+  } finally { await daemon.stop(); }
+}
+async function wrapperRun(peer: string, args: string[], status: unknown, tty: boolean) {
+  const streams: Array<"stderr" | "stdin" | "stdout"> = [...(tty ? ["stderr" as const] : []), ...(peer === "qwen" ? ["stdin" as const, "stdout" as const] : [])];
+  const dir = realPath(scratch());
+  mkdirSync(join(dir, ".agenthub"), { recursive: true });
+  const requests: string[] = [];
+  const server = Bun.serve<{}>({ hostname: "127.0.0.1", port: 0, fetch(req, s) { return s.upgrade(req, { data: {} }) ? undefined : new Response("no"); },
+    websocket: { message(ws, data) {
+      const msg = JSON.parse(String(data));
+      requests.push(msg.t);
+      if (msg.t === "hello") ws.send(JSON.stringify({ rid: msg.rid, t: "welcome", ok: true, projectId: "p1", instanceId: "i1", cwd: dir, protocol: PROTOCOL, features: ["native_hook_launch"] }));
+      else if (msg.t === "status") ws.send(JSON.stringify({ rid: msg.rid, ok: true, status }));
+      else ws.send(JSON.stringify({ rid: msg.rid, ok: false, error: "fixture stops the launch here" }));
+    } } });
+  const stateDir = stateDirFor(dir);
+  mkdirSync(stateDir, { recursive: true });
+  writeFileSync(join(stateDir, "control-token"), "fixture-token\n");
+  writeFileSync(join(stateDir, "status.json"), JSON.stringify({ controlPort: server.port, protocol: PROTOCOL, projectId: "p1", instanceId: "i1", cwd: dir }));
+  const bin = join(dir, "bin"); mkdirSync(bin);
+  for (const name of ["agy", "kimi", "jcode", "pi", "qwen"]) { writeFileSync(join(bin, name), `#!/bin/sh\necho "${name === "agy" ? "1.4.12" : `${name} 1.0.0`}"\n`); chmodSync(join(bin, name), 0o755); }
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) if (value !== undefined && !key.startsWith("AGENTHUB_") && !key.startsWith("ORCA_") && !["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"].includes(key)) env[key] = value;
+  Object.assign(env, { PATH: `${bin}:${process.env.PATH}`, HOME: join(dir, "home"), AGENTHUB_HOME: join(dir, "hub-home"), AMEM_HOME: join(dir, "amem"), CLAUDE_CONFIG_DIR: join(dir, "claude-config"), CODEX_HOME: join(dir, "codex") });
+  try {
+    const child = Bun.spawn([process.execPath, ...(streams.length ? ["--preload", ttyPreload(dir, streams)] : []), join(import.meta.dir, "../src/cli/main.ts"), "--project", dir, peer, ...args], { cwd: dir, env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+    const guard = setTimeout(() => child.kill("SIGKILL"), 30_000);
+    const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]).finally(() => clearTimeout(guard));
+    return { stdout, stderr, requests };
+  } finally { server.stop(true); }
+}
+test("every real wrapper prints its line from a real daemon's status on a terminal, and nothing when stderr is piped", async () => {
+  const real = await realStatus() as { peers?: unknown; hubCheck?: HubCheck };
+  expect(real.peers).toBeDefined(); // the shape that hid the first bug: a peers map next to hubCheck
+  expect(real.hubCheck).toBeDefined();
+  for (const [peer, args] of [["codex", []], ["kimi", ["--mode", "tui"]], ["jcode", ["--mode", "tui"]], ["pi", ["--mode", "tui"]], ["qwen", ["--mode", "tui"]], ["agy", []]] as const) {
+    const on = await wrapperRun(peer, [...args], real, true);
+    const off = await wrapperRun(peer, [...args], real, false);
+    const mine = `${peer}: starting, expected link `;
+    if (!on.stderr.includes(mine)) throw new Error(`${peer} printed no check on a terminal (requests ${on.requests.join(",")}): ${on.stderr.slice(0, 400)}`);
+    expect(on.stderr).toContain("check again after it starts: ahub status");
+    expect(on.stderr).not.toContain("could not be read");
+    expect(on.stdout).not.toContain("starting, expected link");
+    expect(off.stderr).not.toContain("Hub check");
+    expect(off.stderr).not.toContain("starting, expected link");
+  }
+}, 240_000);
 
 test("a real interactive launch and its --print-command preview carry the same hooks, with the session-start check, whether or not native observation is on", async () => {
   for (const config of [{ coordination: "advisory" }, { coordination: "turn-free" }]) {
