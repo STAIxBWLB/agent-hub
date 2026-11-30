@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Budget, DEFAULT_BUDGET } from "../src/hub/budget.ts";
@@ -116,3 +116,86 @@ test("#1806 a declared Codex peer compares the environment of its actual app-ser
     }
   }
 });
+
+test("#1806 the daemon keeps Claude forecast sources and their cached warnings separate", async () => {
+  const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-renew-warning-")));
+  const stateDir = join(cwd, "state"), minute = 60_000, hour = 60 * minute;
+  const baselineAt = Date.now() - 16 * minute;
+  mkdirSync(stateDir);
+  const seed = new Budget(join(stateDir, "hub.db"), DEFAULT_BUDGET, {
+    pause() {}, resume() {}, resumed() {}, requestCheckpoint: async () => undefined, platformContext: async () => undefined,
+    attached: () => false, canHandOff: () => false, handoff: async () => [], notify() {},
+  }, () => baselineAt - 1);
+  await seed.renew("claude", "reset"); seed.close();
+
+  let hub: Awaited<ReturnType<typeof startDaemon>> | undefined, person: ControlClient | undefined;
+  try {
+    hub = await startDaemon({ cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+      config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false },
+        pi: { ...DEFAULT_CONFIG.pi, auto_start: false } } });
+    person = await ControlClient.connect(stateDir, { role: "console", projectRoot: cwd });
+    const reset = Math.ceil((baselineAt + 2 * hour) / 1000);
+    const current = "00000000-0000-4000-8000-000000000011", old = "00000000-0000-4000-8000-000000000022";
+    let serial = 0;
+    const report = async (at: number, percentage: number, sessionId = current, clearsPause = false) => {
+      const marker = ++serial;
+      writeFileSync(join(stateDir, "claude-usage.json"), JSON.stringify({
+        at, sessionId, rate_limits: { five_hour: { used_percentage: percentage, resets_at: reset },
+          seven_day: { used_percentage: marker, resets_at: reset + 24 * 3600 } },
+      }));
+      const end = performance.now() + 6000;
+      while (performance.now() < end) {
+        const { budget } = await person!.request({ t: "budget" });
+        const row = budget.claude, window = row?.windows.find((w: { id: string }) => w.id === "5h");
+        if (clearsPause && !row?.paused) return { window, warnings: row?.warnings, paused: undefined };
+        if (window && row.windows.some((w: { id: string; used: number }) => w.id === "week" && Math.round(w.used * 100) === marker)) {
+          return { window, warnings: row.warnings, paused: row.paused };
+        }
+        await Bun.sleep(50);
+      }
+      throw new Error("fixture did not observe the Claude quota sample");
+    };
+    const first = await report(baselineAt, 40);
+    expect(first.window.projection).toEqual({ state: "unknown", cause: "unknown_usage" });
+    expect(first.warnings ?? []).toEqual([]);
+    const second = await report(Date.now(), 45);
+    expect(second.window.projection).toEqual({ state: "unknown", cause: "reset_first" });
+    expect(second.warnings ?? []).toEqual([]);
+    const sameStamp = Date.now();
+    const oldSample = await report(sameStamp, 90, old);
+    expect(oldSample.window.projection).toEqual({ state: "unknown", cause: "unknown_usage" });
+    expect(oldSample.warnings ?? []).toEqual([]);
+    const warning = await report(sameStamp, 90);
+    expect(warning.window.projection).toMatchObject({ state: "projected", basis: "renewal" });
+    expect(warning.warnings).toEqual([{ window: "5h", at: warning.window.projection.at }]);
+    expect(warning.window.projection.at - Date.now()).toBeLessThan(hour);
+    for (let i = 0; i < 2; i++) {
+      const { status } = await person.request({ t: "status" });
+      expect(status.attentionItems.filter((item: { kind: string; peer: string; id: string }) =>
+        item.kind === "budget" && item.peer === "claude" && item.id === "5h")).toHaveLength(1);
+      expect(JSON.stringify(status)).not.toContain(current);
+      expect(JSON.stringify(status)).not.toContain(old);
+    }
+    const oldAgain = await report(sameStamp, 90, old);
+    expect(oldAgain.window.projection).toEqual({ state: "unknown", cause: "unknown_usage" });
+    expect(oldAgain.warnings ?? []).toEqual([]);
+
+    const high = await report(Date.now(), 99, old);
+    expect(high.paused).toBeDefined();
+    expect((await report(Date.now(), 95)).paused).toEqual(high.paused);
+    expect((await report(Date.now(), 45, current, true)).paused).toBeUndefined();
+    expect((await report(Date.now(), 99, old)).paused).toBeDefined();
+    const resumed = await person.request({ t: "budget", resume: "claude" });
+    expect(resumed.ok).toBe(true);
+    expect(resumed.budget.claude?.paused).toBeUndefined();
+    for (const name of ["hub.db", "hub.db-wal", "events.jsonl", "hub.log"]) {
+      const path = join(stateDir, name);
+      if (!existsSync(path)) continue;
+      const raw = readFileSync(path);
+      expect(raw.includes(current)).toBe(false);
+      expect(raw.includes(old)).toBe(false);
+    }
+  } finally {
+    person?.close(); await hub?.stop(); rmSync(cwd, { recursive: true, force: true });
+  }
+}, 56000);

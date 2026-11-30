@@ -415,7 +415,8 @@ clear the account's earlier readings and forecast evidence, cancel soft
 checkpoint admission and resume an open budget pause through the existing
 moved-task notice. Manual pauses and conductor holds remain. Until an
 admissible reading arrives, quota is unknown. A renewal never overrides the
-next gate. Switched Codex compares its members' effective homes in memory and
+next gate. Equal provider usage repeats discarded evidence when the reset
+times are within the existing 15-minute jitter bound or either time is missing. Switched Codex compares its members' effective homes in memory and
 requires a proved post-renewal app-server for soft quota. Switched Claude
 keeps provider quota unknown and disables the soft gate while native account
 evidence is unverified. An in-flight Codex reviewer attempt makes its home
@@ -424,8 +425,23 @@ counts unless the turn can be proved to have started before renewal. A
 whole-second timestamp proves this only if that entire second predates
 renewal. The person's manual reading can trigger the gate in either mode and
 never supplies provider evidence. If a provider window began before renewal,
-a forecast requires a fresh provider baseline and a measurable increase in
-usage that covers the same span as the tokens used to estimate capacity.
+a forecast requires a fresh provider baseline, at least five percentage
+points of increase and at least 15 minutes since the baseline. Divide that
+increase by elapsed time for the rate. The resulting forecast uses the
+`renewal` basis. Adjacent reset-time jitter and small dips preserve the
+provider baseline. A confirmed new window, an expired reset bound or a
+reset-sized drop takes a new baseline. Track eight sources per account and
+window in memory, using the Claude session and optional launch or the Codex
+peer and process. Pair the forecast with the shown reading's own source.
+Missing or malformed source evidence cannot support this forecast. These IDs
+confer no authority over reading admission or budget pauses.
+The Kimi hub counter uses the saved canonical account renewal time in either
+mode. Only rows measured strictly after it count toward the new soft window.
+Replay also retains the resume filter on recording time. Excluded rows keep
+their event ids for deduplication, and usage totals are unchanged. A future
+measurement cannot establish post-renewal use. Clock changes can therefore
+delay a soft pause. A Kimi count window predating renewal has no native
+baseline for this forecast.
 
 
 - Sources (amended in M5). Codex: `account/rateLimits/read` sent through the TUI's

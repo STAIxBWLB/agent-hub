@@ -15,6 +15,11 @@ import { earlyBudgetWarning, projectExhaustion } from "../src/hub/budget-project
 import { consoleNeeds, attentionCommand } from "../src/cli/attention.ts";
 import { needs } from "../src/ui/needs.ts";
 
+function currentBaseline(budget: Budget, peer = "codex") {
+  const window = budget.status()[peer]?.windows.find(reading => reading.kind === "native");
+  return window && budget.forecastBaseline(peer, window);
+}
+
 const turn = () => new Promise<void>(resolve => setImmediate(resolve));
 
 function fixture(add: Partial<BudgetHooks> = {}) {
@@ -38,7 +43,7 @@ function fixture(add: Partial<BudgetHooks> = {}) {
   };
   const open = () => new Budget(file, DEFAULT_BUDGET, hooks, () => clock.now);
   const sample = (used: number, offset = 0) => [{ id: "5h" as const, used, resetsAt: 1_900_000_000_000 + offset, source: "fixture" }];
-  return { clock, ledger, transitions, open, sample, clean: () => rmSync(dir, { recursive: true, force: true }) };
+  return { clock, ledger, transitions, open, sample, file, clean: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 test("#1806 reset keeps the gate active and orders the resume notice ahead of the resumed peer", async () => {
@@ -55,7 +60,7 @@ test("#1806 reset keeps the gate active and orders the resume notice ahead of th
     budget.report("codex-sibling", f.sample(1)); // repeated discarded value
     await turn();
     expect(budget.record("codex")).toBeUndefined();
-    budget.report("codex", f.sample(1, 1000));
+    budget.report("codex", f.sample(1, 60 * 60_000));
     await turn();
     expect(budget.record("codex")).toBeDefined();
     expect(f.transitions.slice(-2)).toEqual(["checkpoint", "pause"]);
@@ -181,7 +186,7 @@ test("#1806 spawn issuance, equal timestamps and rollback cannot cross a saved r
   } finally { budget.close(); f.clean(); }
 });
 
-test("#1806 forecast discards every bucket before the latest renewal and warns at the inclusive horizon", () => {
+test("#1806 forecast requires a provider baseline after the latest renewal and warns at the inclusive horizon", () => {
   const hour = 60 * 60_000, now = 5 * hour, resetsAt = now + 2 * hour;
   const input = { used: 0.9, windowStart: hour, resetsAt, now, lookbackMs: 5 * hour,
     points: [{ at: hour, tokens: 80 }, { at: 2 * hour, tokens: 20 }, { at: 4 * hour, tokens: 400 }] };
@@ -220,25 +225,36 @@ test("#1806 the Claude tee keeps only quota fields and opaque launch/session ids
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("#1806 the forecast never attributes old provider spend to post-renewal tokens", () => {
-  const minute = 60_000, hour = 60 * minute, now = 96 * hour;
-  const renewedAt = now - 30 * minute;
-  const input = { windowStart: 0, resetsAt: now + 72 * hour, now, lookbackMs: 24 * hour, renewedAt,
-    points: [25, 15, 5].map(before => ({ at: now - before * minute, tokens: 2000 })) };
-  for (const used of [0.02, 0.4, 0.8]) {
-    expect(projectExhaustion({ ...input, used })).toEqual({ state: "unknown", cause: "unknown_usage" });
-    expect(projectExhaustion({ ...input, used, baseline: { at: renewedAt, used } })).toEqual({ state: "unknown", cause: "unknown_usage" });
+test("#1806 older windows use only the post-renewal provider rate", () => {
+  const minute = 60_000, hour = 60 * minute, baselineAt = 96 * hour + 20 * minute;
+  const input = { windowStart: 0, resetsAt: baselineAt + 72 * hour, lookbackMs: 24 * hour,
+    renewedAt: baselineAt - minute, baseline: { at: baselineAt, used: 0.4 } };
+  const hourStart = baselineAt - 20 * minute;
+  for (const [span, used, remaining] of [[3.5, 0.55, 10.5], [10.5, 0.90, 2.1], [30.5, 0.97, 30.5 * 0.03 / 0.57]] as const) {
+    const now = baselineAt + span * hour;
+    const expected = { state: "projected", at: Math.round(now + remaining * hour), basis: "renewal" } as const;
+    for (const points of [[], [{ at: hourStart, tokens: 5000 }], [{ at: hourStart + hour, tokens: 1_000_000 }]]) {
+      expect(projectExhaustion({ ...input, now, used, points })).toEqual(expected);
+    }
   }
-  expect(projectExhaustion({ ...input, used: 0.8, baseline: { at: renewedAt, used: 0.78 } })).toEqual({ state: "unknown", cause: "unknown_usage" });
-  const rise = projectExhaustion({ ...input, used: 0.8, baseline: { at: renewedAt, used: 0.6 } });
-  expect(rise.state).toBe("projected");
-  expect(earlyBudgetWarning(rise, input.resetsAt, now)).toBeDefined();
-  expect(projectExhaustion({ ...input, used: 0.8, baseline: { at: renewedAt, used: 0.6 },
-    points: [{ at: renewedAt - minute, tokens: 2000 }, ...input.points],
-  })).toEqual({ state: "unknown", cause: "unknown_usage" });
-  expect(projectExhaustion({ ...input, used: 0.8, windowStart: renewedAt })).toEqual(
-    projectExhaustion({ ...input, used: 0.8, windowStart: renewedAt, renewedAt: undefined }),
-  );
+  const now = baselineAt + 30 * minute;
+  for (const used of [0.02, 0.4, 0.8]) {
+    const unknown = projectExhaustion({ ...input, now, used, points: [], baseline: { at: baselineAt, used } });
+    expect(unknown).toEqual({ state: "unknown", cause: "unknown_usage" });
+    expect(earlyBudgetWarning(unknown, input.resetsAt, now)).toBeUndefined();
+  }
+  const inputAt = (elapsed: number, used = 0.45) => ({ ...input, now: baselineAt + elapsed, used, points: [] });
+  expect(projectExhaustion(inputAt(minute))).toEqual({ state: "unknown", cause: "few_points" });
+  expect(projectExhaustion(inputAt(15 * minute - 1))).toEqual({ state: "unknown", cause: "few_points" });
+  expect(projectExhaustion(inputAt(15 * minute, 0.449999))).toEqual({ state: "unknown", cause: "unknown_usage" });
+  expect(projectExhaustion(inputAt(15 * minute))).toEqual({ state: "projected", at: baselineAt + 3 * hour, basis: "renewal" });
+  expect(projectExhaustion(inputAt(30 * minute))).toEqual({ state: "projected", at: baselineAt + 6 * hour, basis: "renewal" });
+  expect(projectExhaustion({ ...inputAt(15 * minute), resetsAt: baselineAt + hour })).toEqual({ state: "unknown", cause: "reset_first" });
+  expect(projectExhaustion({ ...inputAt(15 * minute), stale: true })).toEqual({ state: "unknown", cause: "unknown_usage" });
+  expect(projectExhaustion({ ...inputAt(15 * minute), baseline: { at: input.renewedAt - 1, used: 0.4 } })).toEqual({ state: "unknown", cause: "unknown_usage" });
+  const newWindow = { ...inputAt(30 * minute), windowStart: input.renewedAt,
+    points: [{ at: baselineAt, tokens: 100 }, { at: baselineAt + minute, tokens: 200 }] };
+  expect(projectExhaustion(newWindow)).toEqual(projectExhaustion({ ...newWindow, renewedAt: undefined }));
 });
 
 test("#1806 rounded hard-refusal starts are dropped only when the whole second predates renewal", async () => {
@@ -258,6 +274,7 @@ test("#1806 rounded hard-refusal starts are dropped only when the whole second p
 
 test("#1806 manual readings never establish the provider forecast baseline after restart or reset", async () => {
   const f = fixture(); let budget = f.open();
+  const origin = { processStamp: stampQuotaBoundary() };
   try {
     budget.report("codex", f.sample(0.2));
     f.clock.now++;
@@ -265,19 +282,17 @@ test("#1806 manual readings never establish the provider forecast baseline after
     f.clock.now++;
     const window = f.sample(0.4)[0]!;
     budget.report("codex", [{ ...window, kind: "manual" }]);
-    expect(budget.forecastBaseline("codex", window)).toBeUndefined();
-    budget.report("codex", [window]);
-    expect(budget.forecastBaseline("codex", window)).toMatchObject({ at: f.clock.now, used: 0.4 });
+    expect(currentBaseline(budget)).toBeUndefined();
+    budget.report("codex", [window], false, f.clock.now, undefined, origin);
+    expect(currentBaseline(budget)).toEqual({ at: f.clock.now, used: 0.4 });
     budget.close(); budget = f.open();
-    expect(budget.forecastBaseline("codex", window)).toBeUndefined();
+    expect(currentBaseline(budget)).toBeUndefined();
     f.clock.now++;
-    budget.report("codex", f.sample(0.8));
-    expect(budget.forecastBaseline("codex", window)).toMatchObject({ at: f.clock.now, used: 0.8 });
+    budget.report("codex", f.sample(0.8), false, f.clock.now, undefined, origin);
+    expect(currentBaseline(budget)).toEqual({ at: f.clock.now, used: 0.8 });
     f.clock.now++;
-    const reset = f.sample(0.3, 3000)[0]!;
-    budget.report("codex", [reset]);
-    expect(budget.forecastBaseline("codex", window)).toBeUndefined();
-    expect(budget.forecastBaseline("codex", reset)).toMatchObject({ at: f.clock.now, used: 0.3 });
+    budget.report("codex", f.sample(0.3, 60 * 60_000), false, f.clock.now, undefined, origin);
+    expect(currentBaseline(budget)).toEqual({ at: f.clock.now, used: 0.3 });
   } finally { budget.close(); f.clean(); }
 });
 
@@ -292,7 +307,7 @@ test("#1806 a manual reading does not admit an old provider observation", async 
       budget.report("codex", f.sample(0.4).map(window => ({ ...window, kind: "manual" })));
       budget.report("codex", f.sample(1), false, mode === "reset" ? old : f.clock.now);
       expect(budget.record("codex")).toBeUndefined();
-      expect(budget.forecastBaseline("codex", f.sample(1)[0]!)).toBeUndefined();
+      expect(currentBaseline(budget)).toBeUndefined();
     } finally { budget.close(); f.clean(); }
   }
 });
@@ -352,4 +367,181 @@ test("#1806 budget guidance renders separate runnable commands only for renewabl
     expect.stringContaining("ahub budget renew codex --reset"),
     expect.stringContaining("ahub budget renew codex --switched"),
   ]);
+});
+
+test("#1806 repeats within reset jitter stay refused across restart and account siblings", async () => {
+  const jitter = 15 * 60_000;
+  for (const mode of ["reset", "switched"] as const) {
+    for (const offset of [0, 1000, -1000, jitter, -jitter, jitter + 1, -jitter - 1, "before missing", "after missing"] as const) {
+      const f = fixture({ allowSwitchedReading: () => true });
+      let budget = f.open();
+      try {
+        const makeWindow = (resetsAt: number | undefined) => [{ id: "5h" as const, used: 1, source: "fixture", resetsAt }];
+        const resetsAt = f.sample(1)[0]!.resetsAt;
+        budget.report("codex", makeWindow(offset === "before missing" ? undefined : resetsAt), true);
+        expect(budget.record("codex")).toBeDefined();
+        f.clock.now++;
+        await budget.renew("codex-sibling", mode);
+        budget.close(); budget = f.open();
+        f.clock.now++;
+        const next = offset === "after missing" ? undefined : resetsAt + (typeof offset === "number" ? offset : 0);
+        budget.report("codex-sibling", makeWindow(next));
+        await turn();
+        const differentWindow = typeof offset === "number" && Math.abs(offset) > jitter;
+        expect(!!budget.record("codex")).toBe(differentWindow);
+        if (!differentWindow) {
+          budget.report("codex-sibling", makeWindow(next).map(window => ({ ...window, kind: "manual" })));
+          await turn();
+          expect(budget.record("codex")).toBeDefined();
+        }
+      } finally { budget.close(); f.clean(); }
+    }
+  }
+});
+
+
+test("#1806 forecast baseline survives jitter, gradual timing drift and rounding dips", async () => {
+  const f = fixture(), budget = f.open();
+  const origin = { processStamp: stampQuotaBoundary() };
+  try {
+    await budget.renew("codex", "reset");
+    const first = f.sample(0.35)[0]!, time = ++f.clock.now;
+    budget.report("codex", [first], false, f.clock.now, undefined, origin);
+    expect(currentBaseline(budget)).toEqual({ at: time, used: 0.35 });
+    for (const next of [
+      f.sample(0.34)[0]!, f.sample(0.40, 1000)[0]!, f.sample(0.45, -60_000)[0]!, f.sample(0.44)[0]!,
+      { ...first, used: 0.5, resetsAt: undefined },
+      f.sample(0.55, 10 * 60_000)[0]!, f.sample(0.6, 20 * 60_000)[0]!,
+      { ...first, used: 0.61, resetsAt: undefined },
+    ]) {
+      f.clock.now++;
+      budget.report("codex", [next], false, f.clock.now, undefined, origin);
+      expect(currentBaseline(budget)).toEqual({ at: time, used: 0.35 });
+    }
+    const moved = f.sample(0.55, 60 * 60_000)[0]!;
+    f.clock.now++;
+    budget.report("codex", [moved], false, f.clock.now, undefined, origin);
+    expect(currentBaseline(budget)).toEqual({ at: f.clock.now, used: 0.55 });
+    const nearFull = { ...moved, used: 0.9 }, emptied = { ...moved, used: 0.05 };
+    f.clock.now++;
+    budget.report("codex", [nearFull], false, f.clock.now, undefined, origin);
+    f.clock.now++;
+    budget.report("codex", [emptied], false, f.clock.now, undefined, origin);
+    expect(currentBaseline(budget)).toEqual({ at: f.clock.now, used: 0.05 });
+  } finally { budget.close(); f.clean(); }
+});
+
+test("#1806 older same-process samples cannot move or borrow a newer baseline", async () => {
+  const f = fixture(), budget = f.open();
+  const origin = { processStamp: stampQuotaBoundary() };
+  try {
+    await budget.renew("codex", "reset");
+    const first = f.sample(0.4)[0]!, baselineAt = ++f.clock.now;
+    budget.report("codex", [first], false, f.clock.now, undefined, origin);
+    const lateAt = ++f.clock.now;
+    const latest = f.sample(0.45)[0]!, latestAt = ++f.clock.now;
+    budget.report("codex", [latest], false, latestAt, undefined, origin);
+    const current = budget.status().codex!.windows[0]!;
+    budget.report("codex", f.sample(0.9, 60 * 60_000), false, lateAt, undefined, origin);
+    expect(currentBaseline(budget)).toBeUndefined();
+    expect(budget.forecastBaseline("codex", current)).toEqual({ at: baselineAt, used: 0.4 });
+  } finally { budget.close(); f.clean(); }
+});
+
+test("#1806 forecast retakes a materially earlier or expired reset time and a five-point dip", async () => {
+  const minute = 60_000, f = fixture(), budget = f.open();
+  const origin = { processStamp: stampQuotaBoundary() };
+  try {
+    await budget.renew("codex", "reset");
+    const first = { ...f.sample(0.55)[0]!, resetsAt: f.clock.now + 30 * minute };
+    budget.report("codex", [first], false, ++f.clock.now, undefined, origin);
+    const dip = { ...first, used: 0.5 };
+    budget.report("codex", [dip], false, ++f.clock.now, undefined, origin);
+    expect(currentBaseline(budget)).toEqual({ at: f.clock.now, used: 0.5 });
+    const earlier = { ...first, used: 0.6, resetsAt: first.resetsAt - 16 * minute };
+    budget.report("codex", [earlier], false, ++f.clock.now, undefined, origin);
+    expect(currentBaseline(budget)).toEqual({ at: f.clock.now, used: 0.6 });
+    const unknownTime = { ...earlier, used: 0.63, resetsAt: undefined };
+    f.clock.now = earlier.resetsAt + 15 * minute + 1;
+    budget.report("codex", [unknownTime], false, f.clock.now, undefined, origin);
+    expect(currentBaseline(budget)).toEqual({ at: f.clock.now, used: 0.63 });
+  } finally { budget.close(); f.clean(); }
+});
+
+test("#1806 gradual drift that conceals a reset only delays the provider forecast", async () => {
+  const minute = 60_000, hour = 60 * minute, f = fixture(), budget = f.open();
+  const origin = { processStamp: stampQuotaBoundary() };
+  try {
+    await budget.renew("codex", "reset");
+    const original = { ...f.sample(0.35)[0]!, resetsAt: f.clock.now + 7 * hour };
+    const baselineAt = ++f.clock.now;
+    budget.report("codex", [original], false, f.clock.now, undefined, origin);
+    const realReset = baselineAt + hour;
+    for (const [elapsed, used, drift] of [[1.25, 0.34, 10], [1.5, 0.4, 20], [2, 0.55, 30]] as const) {
+      f.clock.now = baselineAt + elapsed * hour;
+      const current = { ...original, used, resetsAt: original.resetsAt + drift * minute };
+      budget.report("codex", [current], false, f.clock.now, undefined, origin);
+    }
+    const row = budget.status().codex!.windows[0]!, now = f.clock.now;
+    const input = { used: row.used, windowStart: baselineAt - hour, resetsAt: row.resetsAt!, now,
+      lookbackMs: hour, points: [], renewedAt: baselineAt - 1 };
+    const retained = projectExhaustion({ ...input, baseline: budget.forecastBaseline("codex", row) });
+    const knownReset = projectExhaustion({ ...input, baseline: { at: realReset, used: 0 } });
+    expect(retained.state).toBe("projected");
+    expect(knownReset.state).toBe("projected");
+    if (retained.state === "projected" && knownReset.state === "projected") expect(retained.at).toBeGreaterThan(knownReset.at);
+  } finally { budget.close(); f.clean(); }
+});
+
+test("#1806 forecast separates Claude sessions and launches and bounds its private history", async () => {
+  const f = fixture(), budget = f.open();
+  const uuid = (n: number) => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
+  const sample = (used: number, sessionId: unknown, launchId?: unknown) => {
+    budget.report("claude", f.sample(used), false, ++f.clock.now, undefined, { forecastSession: { sessionId, launchId } });
+    const read = budget.status().claude!.windows[0]!;
+    if (typeof sessionId === "string" && sessionId.length > 0) expect(JSON.stringify(read)).not.toContain(sessionId);
+    return budget.forecastBaseline("claude", read);
+  };
+  try {
+    await budget.renew("claude", "reset");
+    expect(sample(0.4, uuid(1))).toEqual({ at: f.clock.now, used: 0.4 });
+    expect(sample(0.2, uuid(2))).toEqual({ at: f.clock.now, used: 0.2 });
+    expect(sample(0.5, uuid(1))?.used).toBe(0.4);
+    expect(sample(0.35, uuid(2))?.used).toBe(0.2);
+    expect(sample(0.6, uuid(1), uuid(100))?.used).toBe(0.6);
+    expect(sample(0.7, uuid(1), uuid(101))?.used).toBe(0.7);
+    expect(sample(0.8, uuid(1), uuid(100))?.used).toBe(0.6);
+    for (const invalid of [undefined, 3, "malformed", "x".repeat(8192)]) expect(sample(0.5, invalid)).toBeUndefined();
+    expect(sample(0.5, uuid(1), 7)).toBeUndefined();
+
+    // After another renewal only eight active series fit. Updating the first makes the second the oldest.
+    await budget.renew("claude", "reset");
+    expect(sample(0.55, uuid(1))?.used).toBe(0.55);
+    for (let i = 1; i <= 8; i++) expect(sample(0.2, uuid(i))?.used).toBe(0.2);
+    expect(sample(0.35, uuid(1))?.used).toBe(0.2);
+    expect(sample(0.2, uuid(9))?.used).toBe(0.2);
+    expect(sample(0.4, uuid(1))?.used).toBe(0.2);
+    expect(sample(0.35, uuid(2))?.used).toBe(0.35);
+  } finally { budget.close(); f.clean(); }
+});
+
+test("#1806 Codex processes and siblings have distinct forecast series", async () => {
+  const f = fixture(), budget = f.open();
+  const runtime = "00000000-0000-4000-8000-000000001819";
+  const before = { runtime, order: 1 }, after = { runtime, order: 2 };
+  const sample = (peer: string, used: number, processStamp: typeof before) => {
+    budget.report(peer, f.sample(used), false, ++f.clock.now, undefined, { processStamp });
+    return currentBaseline(budget)?.used;
+  };
+  try {
+    await budget.renew("codex", "reset");
+    expect(sample("codex", 0.2, before)).toBe(0.2);
+    expect(sample("codex", 0.4, before)).toBe(0.2);
+    expect(sample("codex", 0.5, after)).toBe(0.5);
+    expect(sample("codex-sibling", 0.6, after)).toBe(0.6);
+    expect(sample("codex", 0.7, after)).toBe(0.5);
+    expect(sample("codex-sibling", 0.75, after)).toBe(0.6);
+    expect(JSON.stringify([budget.status(), f.ledger])).not.toContain(runtime);
+    expect(readFileSync(f.file).includes(runtime)).toBe(false);
+  } finally { budget.close(); f.clean(); }
 });

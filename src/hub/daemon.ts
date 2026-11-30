@@ -3818,7 +3818,7 @@ export async function startDaemon(opts: DaemonOptions) {
       }
       for (const move of record.moved) moves.set(JSON.stringify([move.id, move.role, move.to, move.title]), move);
       const unreadMoves = [...moves.values()];
-      if (definitionOf(record.peer)?.budget?.resetSoftTokensOnResume) kimiUsage.reset(); // a new window: the old counts would pause it again at once
+      if (!renewal && definitionOf(record.peer)?.budget?.resetSoftTokensOnResume) kimiUsage.reset(); // a new window: the old counts would pause it again at once
       const moved = unreadMoves.length ? `While you were paused these moved: ${unreadMoves.map((m) => `${m.title} (${m.role} -> ${m.to ?? "nobody"})`).join("; ")}. They stay where they are; ask the user if you should take one back.` : earlier.length ? "Moves from earlier pauses are preserved in the unread notices below." : "Nothing was moved while you were paused.";
       bus.publish(newEnvelope(HUB, `${renewal ? "Your quota readings were renewed and the hub has resumed you" : "Your quota window has reset and the hub has resumed you"} (paused since ${new Date(record.since).toLocaleTimeString()}, ${record.reason}). ${moved}${earlier.length ? ` Earlier unread resume notices: ${earlier.join("\n")}` : ""} Messages queued for you follow.`, { to: [record.peer], kind: "budget", priority: "important", refs: { budgetResume: record.peer, budgetResumeMoves: unreadMoves, ...(earlier.length ? { budgetResumeEarlier: earlier } : {}) } }));
       // Publish the complete replacement before removing its evidence. A failed write keeps the old notices.
@@ -3838,6 +3838,7 @@ export async function startDaemon(opts: DaemonOptions) {
     home: opts.kimiHome ?? process.env.KIMI_CODE_HOME ?? join(homedir(), ".kimi-code"),
     now: () => Date.now(),
     ceiling: () => config.budget.kimi_tokens_5h,
+    renewalAt: () => budget.renewalAt("kimi"),
     session: peer => contextSession(peer),
     schedule: opts.kimiUsageScheduler ?? ((delay, run) => {
       const timer = setTimeout(run, delay); timer.unref?.();
@@ -3847,12 +3848,13 @@ export async function startDaemon(opts: DaemonOptions) {
       kimiEvents.write(peer, row, counted, attributed);
       applyKimiTokens(peer, counted, attributed);
     },
-    report: (peer, window) => budget.report(peer, [{ id: "tokens", kind: "count", used: window.used, resetsAt: window.resetsAt, source: `hub count, kimi wire log, of kimi_tokens_5h ${window.ceiling}` }]),
+    report: (peer, window) => budget.reportKimiCount(peer, window),
     forget: peer => budget.forget(peer, "tokens", "count"),
     notice: line => notify(line),
   });
   startupCleanup.push(() => kimiUsage.stop());
-  kimiUsage.seed(kimiSeedRows(startupEvents, Math.max(0, ...startupEvents.flatMap(e => e.type === "budget_resume" && definitionOf(e.peer)?.budget?.resetSoftTokensOnResume ? [Date.parse(e.at)] : []).filter(Number.isFinite))));
+  const kimiResumedAt = Math.max(0, ...startupEvents.flatMap(e => e.type === "budget_resume" && definitionOf(e.peer)?.budget?.resetSoftTokensOnResume ? [Date.parse(e.at)] : []).filter(Number.isFinite));
+  kimiUsage.seed(kimiSeedRows(startupEvents, kimiResumedAt, budget.renewalAt("kimi")));
   if (!reviewerJournalComplete) {
     // ponytail: a damaged journal cannot prove which owned attempts settled. Keep soft counts unknown;
     // recovery needs a verified settlement, not a guessed expiry from a host start/cap timestamp.
@@ -3945,13 +3947,15 @@ export async function startDaemon(opts: DaemonOptions) {
     const windowStart = resetsAt !== null && windowMins > 0 ? resetsAt - windowMins * 60_000 : null;
     // A stale reading is no usable reading, so its forecast is never served from the cache, never cached, and never
     // computed from points it would not look at (the page polls every second, and a stale row is what a pause leaves).
-    const key = `${peer}\0${window.id}\0${window.at}\0${budget.renewalAt(peer) ?? ""}`;
+    const renewedAt = budget.renewalAt(peer);
+    const key = `${peer}\0${window.id}\0${window.kind}\0${window.at}\0${window.used}\0${resetsAt ?? ""}\0${renewedAt ?? ""}\0${budget.forecastReadingVersion(window) ?? ""}`;
     const cached = window.stale ? undefined : projectionCache.get(key);
     const projection = cached && now - cached.at < PROJECTION_TTL_MS ? cached.value : (() => {
       const value = projectExhaustion({
-        used: window.used, windowStart, resetsAt, now, stale: window.stale, renewedAt: budget.renewalAt(peer), baseline: budget.forecastBaseline(peer, window),
+        used: window.used, windowStart, resetsAt, now, stale: window.stale, renewedAt, baseline: budget.forecastBaseline(peer, window),
         lookbackMs: windowMins > 0 ? Math.min(PROJECTION_LOOKBACK_MS, windowMins * 60_000) : PROJECTION_LOOKBACK_MS,
-        points: windowStart === null || window.stale ? [] : usageRollup.points(peer, windowStart, now),
+        points: windowStart === null || window.stale || (renewedAt !== undefined && windowStart < renewedAt)
+          ? [] : usageRollup.points(peer, windowStart, now),
       });
       /* ponytail: the cache is per reading and cleared whole past 256 entries; a per-window expiry is the upgrade if a project ever holds more. */
       if (!window.stale) {
@@ -4825,7 +4829,8 @@ export async function startDaemon(opts: DaemonOptions) {
         // The file's own timestamp, not "now": a file left behind by yesterday's session is a stale reading, not a fresh one.
         for (const adapter of ADAPTERS.filter(adapter => adapter.transport === "claude-channel")) {
           const windows = readNativeQuota(adapter, usage.rate_limits);
-          if (windows) budget.report(adapter.kind, windows, false, Number(usage.at) || mtime);
+          if (windows) budget.report(adapter.kind, windows, false, Number(usage.at) || mtime, undefined,
+            { forecastSession: { sessionId: usage.sessionId, launchId: usage.launchId } });
         }
       } catch {
         // no tee in this session, or a half-written file: next round

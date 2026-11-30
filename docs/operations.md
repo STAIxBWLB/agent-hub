@@ -5924,15 +5924,38 @@ continue and check the task board for work already handed over. Use reset for
 the same account and switched for a different one. Either mode can be used
 before or during a budget pause. Renewal keeps manual and conductor holds,
 leaves moved work with its current owner and clears earlier quota evidence.
-An old or repeated provider value cannot establish a new baseline. A quota value
+An old provider value cannot establish a new baseline. The hub treats equal
+usage as a repeat when the reset times are within 15 minutes or either time
+is missing. A quota value
 set explicitly through the authenticated console at or after renewal can trigger
 the gate. It provides no evidence about which process produced a provider reading.
 
 When the provider window predates renewal, the first accepted provider reading
-sets the forecast baseline. The forecast uses later token buckets and requires
-usage to rise by at least five percentage points because the provider values are
-coarse. A bucket that straddles the baseline can leave the forecast unknown.
-After a hub restart, the hub needs a fresh baseline for that window.
+for each source sets its own forecast baseline. The forecast uses the rise in
+provider usage over the time since that source's baseline. It needs at least five percentage points of
+increase and at least 15 minutes of elapsed time. The dashboard and CLI label
+this projection `rate since the renewal`, and JSON uses `basis: "renewal"`.
+Reset-time jitter and small dips leave the baseline in place. A materially
+different reset time, an expired reset bound or a reset-sized usage drop starts
+a fresh baseline. A hub restart also needs a fresh provider reading. The average
+can reflect a recent speed-up late, especially in a weekly window.
+
+Claude observations are grouped by session and, when present, launch. Codex
+observations are grouped by peer and app-server process. These IDs stay in
+memory. A source with too little evidence can temporarily hide a warning while
+its reading is shown. When a source with enough evidence is shown again, the
+same account and window has one Attention item without a separate push notice.
+A source can still report a
+cached value with a newer timestamp. Without a renewal, the usual forecast
+can still treat a cached value from another source as current.
+
+After `--reset`, a cached value that differs from the discarded reading can
+still open a budget pause. A fresher reading clears it when every fresh
+gating window is more than ten percentage points under the gate. At the
+default 99% gate, all those windows must be below 89%. Otherwise the pause
+can end on the first budget tick at least one minute after the saved reset
+time once the peer is attached. The person can end it earlier through
+`ahub budget resume`, which applies its normal override.
 
 Claude's in-session account change remains unverified. After a switched renewal,
 Claude's provider quota stays unknown and its soft gate is off. A hard quota
@@ -5944,6 +5967,15 @@ its home comparison as unknown and leaves the account unchanged. Matching homes 
 before soft quota is accepted. The model-free fixture verified an offline
 Codex relaunch can replace that process without restarting the hub. Native
 thread continuation and the complete account-switch procedure remain unverified.
+
+The Kimi 5-hour hub count starts a fresh window after either renewal mode,
+with or without a pause. It counts usage measured strictly after the saved
+renewal, including reviewer usage and eligible rows replayed after a restart.
+An unreadable or future measurement cannot restore the soft count. A clock
+change can leave out real use and delay a soft pause. Usage events, totals and
+hard refusals keep their normal behavior. The count has no provider baseline,
+so its forecast stays unknown while its window predates renewal. The hub
+counts Kimi work it observes, including work from a session on the old login.
 
 ## Automatic CI shard retries
 

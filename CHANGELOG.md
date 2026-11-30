@@ -4,7 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
-- Quota renewal clears stale account readings without overriding the next budget gate. Early quota warnings show reset and switch options (Refs #1806).
+- Quota renewal clears stale account readings and rejects repeated provider readings within reset-time jitter. The next budget gate still applies. Kimi counts only usage measured after renewal in its new window. Early quota warnings show reset and switch options and use a separate provider baseline for each reading source in windows open at renewal (Refs #1806).
 
 ## 0.51.0
 
