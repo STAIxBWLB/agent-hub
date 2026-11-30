@@ -9,11 +9,11 @@ import { START_HOOK_TOTAL_MS, startHookNotice, startHookShows, type StartHookNot
  * or turn and turns on no idle, facts or sweep behavior. Total time, process start excluded, is bounded by START_HOOK_TOTAL_MS, clearly below the
  * 5 s timeout of its settings entry. A failure or a timeout is a warning with its next step, never an OK, and the process always exits 0.
  */
-function startCheckPayload(notice: StartHookNotice): string {
-  return JSON.stringify({ systemMessage: notice.line, hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: notice.lines.join("\n") } });
+function startCheckPayload(notice: StartHookNotice): object {
+  return { systemMessage: notice.line, hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: notice.lines.join("\n") } };
 }
 
-async function startCheck(stdin: string, stateDir: string, peer: string, totalMs = START_HOOK_TOTAL_MS): Promise<string | undefined> {
+async function startCheck(stdin: string, stateDir: string, peer: string, totalMs = START_HOOK_TOTAL_MS): Promise<object | undefined> {
   let source: unknown;
   try { source = (JSON.parse(stdin) as { source?: unknown }).source; } catch { return undefined; }
   if (!startHookShows(source)) return undefined;
@@ -33,7 +33,7 @@ if (import.meta.main) {
     const stateDir = process.env.AGENTHUB_STATE_DIR;
     const peer = process.env.AGENTHUB_PEER_ID ?? defaultChannelPeer(undefined);
     const out = stateDir ? await startCheck(await Bun.stdin.text(), stateDir, peer) : undefined;
-    if (out) console.log(out);
+    if (out) console.log(JSON.stringify(out));
   } catch {
     // A start notice never gets in the way of the session.
   }

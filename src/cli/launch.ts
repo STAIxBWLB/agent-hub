@@ -257,7 +257,12 @@ function directNativeExecutable(command: string, cwd: string, env: NodeJS.Proces
 }
 
 /** Same native stdio/environment and exit result as spawnSync, with a live child identity before it exits. */
-export async function runClaudeLaunch(launch: Launch, options: { cwd: string; env: NodeJS.ProcessEnv; stateDir: string; record?: ClaudeLaunchRecord }): Promise<{ status: number | null; signal: NodeJS.Signals | null; error?: Error }> {
+export async function runClaudeLaunch(launch: Launch, options: { cwd: string; env: NodeJS.ProcessEnv; stateDir: string; record?: ClaudeLaunchRecord; beforeSpawn?: () => Promise<void> | void }): Promise<{ status: number | null; signal: NodeJS.Signals | null; error?: Error }> {
+  // #1798 T3: the pre-launch Hub check runs here, at the spawn boundary, next to the executable check it must not outlive. Without the callback there is no added await.
+  if (options.beforeSpawn) {
+    try { await options.beforeSpawn(); }
+    catch { warnLine("the Hub check could not run before the launch", "ahub status"); }
+  }
   const direct = directNativeExecutable(launch.cmd, options.cwd, options.env);
   return new Promise(resolveResult => {
     let attestation: Promise<unknown> | undefined;

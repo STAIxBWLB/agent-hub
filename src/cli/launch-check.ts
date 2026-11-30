@@ -9,23 +9,33 @@ import { HUB_CHECK_UNAVAILABLE, renderHubCheck, renderHubCheckUnavailable } from
 /** One total bound for a launch-time read: connect, request and any retry share it. A slow or silent hub costs at most this long. */
 const LAUNCH_CHECK_TOTAL_MS = 3_000;
 
-type StatusReader = (timeoutMs: number) => Promise<{ status?: { hubCheck?: HubCheck } } | undefined>;
+/** One connection attempt (no retry, no instance check, no retry message) that gives up after `timeoutMs`. */
+export interface LaunchCheckClient { request(msg: { t: "status" }, timeoutMs?: number): Promise<{ status?: { hubCheck?: HubCheck } } | undefined>; close(): void }
+export type LaunchCheckConnect = (timeoutMs: number) => Promise<LaunchCheckClient>;
 
 /**
- * Read the check once, under one total deadline. A reader that never answers is abandoned at the deadline (the timer, not the reader,
- * ends the wait), so a hub that accepts the connection and stays silent cannot hold the launch.
+ * Read the check once under one total deadline: connecting gets the time left, the status request gets what is left after that. At the
+ * deadline any open client is closed, and a connection that opens late is closed at once with no request sent. It never throws and leaves
+ * no timer or socket behind, so nothing of it can outlive the launch it precedes.
  */
-export async function readLaunchCheck(read: StatusReader, totalMs = LAUNCH_CHECK_TOTAL_MS): Promise<HubCheck | undefined> {
+export async function readLaunchCheck(connectOnce: LaunchCheckConnect, totalMs = LAUNCH_CHECK_TOTAL_MS): Promise<HubCheck | undefined> {
+  const deadline = Date.now() + totalMs;
+  let expired = false;
+  let open: LaunchCheckClient | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const reply = await Promise.race([
-      read(totalMs).catch(() => undefined),
-      new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), totalMs); }),
-    ]);
+  const closeOpen = () => { const client = open; open = undefined; try { client?.close(); } catch { /* already closed */ } };
+  const attempt = (async (): Promise<HubCheck | undefined> => {
+    const client = await connectOnce(Math.max(1, deadline - Date.now()));
+    if (expired) { try { client.close(); } catch { /* already closed */ } return undefined; }
+    open = client;
+    const reply = await client.request({ t: "status" }, Math.max(1, deadline - Date.now()));
     const check = reply?.status?.hubCheck;
     return check && Array.isArray(check.peers) ? check : undefined;
+  })().catch(() => undefined);
+  try {
+    return await Promise.race([attempt, new Promise<undefined>(resolve => { timer = setTimeout(() => { expired = true; closeOpen(); resolve(undefined); }, totalMs); })]);
   } catch { return undefined; }
-  finally { if (timer) clearTimeout(timer); }
+  finally { if (timer) clearTimeout(timer); closeOpen(); }
 }
 
 /**
@@ -130,8 +140,9 @@ function startHookWords(peer: string, reading: StartHookReading | undefined, ses
  * Pre-launch print from a status snapshot the wrapper already read for this launch (no second read). A snapshot without the check (an older hub)
  * prints the unavailable warning, never an OK. Stderr, so a wrapper's own stdout stays what it was.
  */
-export function printLaunchCheck(snapshot: { hubCheck?: HubCheck } | HubCheck | undefined, peer: string, write: (line: string) => void = line => console.error(line)): void {
+export function printLaunchCheck(snapshot: { hubCheck?: HubCheck } | HubCheck | undefined, peer: string, write?: (line: string) => void): void {
   const candidate = snapshot && "peers" in snapshot ? snapshot : (snapshot as { hubCheck?: HubCheck } | undefined)?.hubCheck;
   const check = candidate && Array.isArray(candidate.peers) ? candidate : undefined;
-  for (const line of renderLaunchCheck(check, peer)) write(line);
+  if (write) { for (const line of renderLaunchCheck(check, peer)) write(line); return; }
+  for (const line of renderLaunchCheck(check, peer)) console.error(line);
 }

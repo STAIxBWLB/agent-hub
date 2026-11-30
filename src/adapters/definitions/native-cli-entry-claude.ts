@@ -99,12 +99,11 @@ export async function runClaudeEntry(ctx: NativeCliEntryContext): Promise<void> 
       console.error(`Hub check failed for Claude channel (${evidence} at ${cause}). ${claudeArgvNextStep(launch.args, rejectedPosition)}`);
     }
     if (launch.warning) console.error(launch.warning);
-    // #1798 T3: the pre-launch Hub check, before the agent starts. The Claude TUI path reads no status of its own, so this is one read under one total bound
-    // (connect, request and retries share it); a slow or silent hub cannot hold the launch, and an unanswered read prints a warning with its next step.
-    printLaunchCheck(await readLaunchCheck(async timeoutMs => { const hub = await ctx.connect(); try { return await hub.request({ t: "status" }, timeoutMs); } finally { hub.close(); } }), peer);
+    // #1798 T3: the pre-launch Hub check runs inside runClaudeLaunch, just before the spawn. One read, one 3 s total deadline, no retry.
+    const beforeSpawn = async () => printLaunchCheck(await readLaunchCheck(timeoutMs => ctx.connectOnce(timeoutMs)), peer);
     const env = nativeLaunchEnv("claude", childEnv());
     if (ctx.instance) env.AGENTHUB_PEER_ID = peer; // the channel plugin and the statusline tee write for this instance
-    result = await runClaudeLaunch(launch, { cwd: executionCwd, stateDir, env: { ...env, AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd }, ...(launchRecord ? { record: launchRecord } : {}) });
+    result = await runClaudeLaunch(launch, { cwd: executionCwd, stateDir, env: { ...env, AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd }, ...(launchRecord ? { record: launchRecord } : {}), beforeSpawn });
   } finally {
     cleanupClaudeSettings(stateDir, launch.settingsFile);
   }

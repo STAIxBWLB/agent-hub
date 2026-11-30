@@ -424,6 +424,13 @@ const connect = async (timeoutMs = 3000) => {
 };
 
 const connectLaunch = () => retryLaunchConnect(connect, () => warn("hub busy: retrying"));
+/** #1798 T3: one attempt with the caller's normal identity: no retry, no retry message, and never the delegated audit connection (it is neither taken nor closed). */
+const connectOnce = (timeoutMs: number) => {
+  assertDelegatedAuditConsumer();
+  return ControlClient.connect(stateDir, identity.role === "tools" ? { role: "tools", peer: identity.peer, projectRoot: cwd,
+      ...(process.env.CLAUDECODE === "1" && process.env.CLAUDE_CODE_SESSION_ID ? { claudeSessionId: process.env.CLAUDE_CODE_SESSION_ID } : {}) }
+    : { role: "console", projectRoot: cwd, ...(delegatedAuditHub ? { instanceId: delegatedAuditHub.instanceId } : {}) }, timeoutMs);
+};
 
 /** #1627 A: what init does for the hub-owned jcode home, read-only. */
 function initJcodeHome() {
@@ -1466,7 +1473,7 @@ const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<vo
     }
     const context: NativeCliEntryContext = { args, cwd, stateDir, cliDir: import.meta.dir, unattendedEnv, person: caller.role === "console", definition: entry.definition,
       ...(selectedInstance ? { instance: selectedInstance } : {}), ...(nativeSelection.hubStarted ? { hubStarted: true as const } : {}),
-      projectConfig, connect: nativeConnect, fail,
+      projectConfig, connect: nativeConnect, connectOnce, fail,
       exec: (bin, argv, tool) => exec(bin, argv, tool, context.executionCwd),
       execWithEnv: (bin, argv, env) => execWithEnv(bin, argv, env, selectedInstance ?? entry.command, context.executionCwd), takeFlags,
       helpers: { resolveExecutionCwd: peer => {

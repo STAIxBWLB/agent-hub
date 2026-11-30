@@ -1,8 +1,10 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildLaunch, claudeObservationHooks, sessionSettings } from "../src/cli/launch.ts";
+import { buildLaunch, claudeObservationHooks, runClaudeLaunch, sessionSettings } from "../src/cli/launch.ts";
+import { PROTOCOL, stateDirFor } from "../src/hub/control-client.ts";
+import { realPath } from "../src/hub/project.ts";
 import { runClaudeEntry } from "../src/adapters/definitions/native-cli-entry-claude.ts";
 import { previewClaude } from "../src/adapters/definitions/native-cli-preview-claude.ts";
 import { START_HOOK_TIMEOUT_S, START_HOOK_TOTAL_MS, claudeArgvNextStep, printLaunchCheck, readLaunchCheck, startHookNotice, startHookShows, type StartHookReading } from "../src/cli/launch-check.ts";
@@ -183,4 +185,122 @@ test("the failing-argv advice names the cause", () => {
   expect(claudeArgvNextStep(["--output-format", "json"], 4)).toContain("--output-format");
   expect(claudeArgvNextStep([], undefined)).toContain("Shorten the arguments");
   expect(claudeArgvNextStep(["--model", "x"], 1)).toContain("--session-id");
+});
+
+// ---- the real CLI, a fixture hub and a harmless fake `claude` ------------------------------------------------------------------------------------
+// The older entry tests replace runClaudeLaunch, so only these prove the check is printed. Each fails if the entry's `beforeSpawn` or the main.ts `connectOnce` wiring is removed.
+type HubMode = "ok" | "never-welcome" | "never-status";
+function fixtureHub(dir: string, mode: HubMode) {
+  const statusRequests: unknown[] = [];
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req, s) { return s.upgrade(req, { data: {} }) ? undefined : new Response("no"); },
+    websocket: { message(ws, data) {
+      const msg = JSON.parse(String(data));
+      if (msg.t === "hello") { if (mode !== "never-welcome") ws.send(JSON.stringify({ rid: msg.rid, t: "welcome", ok: true, projectId: "p1", instanceId: "i1", cwd: dir, protocol: PROTOCOL, features: [] })); return; }
+      if (msg.t === "status") { statusRequests.push(msg); if (mode === "ok") ws.send(JSON.stringify({ rid: msg.rid, ok: true, status: { hubCheck: check([{ id: "claude", expected: "push", attached: false, queued: 0 }]) } })); return; }
+      ws.send(JSON.stringify({ rid: msg.rid, ok: true }));
+    } } });
+  const stateDir = stateDirFor(dir);
+  mkdirSync(stateDir, { recursive: true });
+  writeFileSync(join(stateDir, "control-token"), "fixture-token\n");
+  writeFileSync(join(stateDir, "status.json"), JSON.stringify({ controlPort: server.port, protocol: PROTOCOL, projectId: "p1", instanceId: "i1", cwd: dir }));
+  return { statusRequests, stop: () => server.stop(true) };
+}
+async function launchClaude(args: string[], mode: HubMode | "none") {
+  const dir = realPath(scratch());
+  mkdirSync(join(dir, ".agenthub"), { recursive: true });
+  const hub = mode === "none" ? undefined : fixtureHub(dir, mode);
+  const bin = join(dir, "bin"), capture = join(dir, "capture.json");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "claude"), `#!${process.execPath}\nimport { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(capture)}, JSON.stringify({ args: process.argv.slice(2), env: Object.keys(process.env).filter(name => name.startsWith("AGENTHUB_")).sort(), at: Date.now() }));\nconsole.error("FAKE-STARTED"); console.log("FAKE-OUT"); process.exit(7);\n`);
+  chmodSync(join(bin, "claude"), 0o755);
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) if (value !== undefined && !key.startsWith("AGENTHUB_") && !key.startsWith("ORCA_") && !["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"].includes(key)) env[key] = value;
+  Object.assign(env, { PATH: `${bin}:${process.env.PATH}`, HOME: join(dir, "home"), AGENTHUB_HOME: join(dir, "hub-home"), AMEM_HOME: join(dir, "amem"), CLAUDE_CONFIG_DIR: join(dir, "claude-config"), CODEX_HOME: join(dir, "codex") });
+  const started = Date.now();
+  const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "--project", dir, "claude", ...args], { cwd: dir, env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+  const guard = setTimeout(() => child.kill("SIGKILL"), 30_000);
+  const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]).finally(() => clearTimeout(guard));
+  const took = Date.now() - started;
+  const seen = existsSync(capture) ? JSON.parse(readFileSync(capture, "utf8")) as { args: string[]; env: string[]; at: number } : undefined;
+  const statusRequests = hub?.statusRequests.length ?? 0;
+  hub?.stop();
+  return { stdout, stderr, code, took, seen, statusRequests };
+}
+/** The settings file and the generated session id differ on every launch; everything else must match. */
+const stable = (args: string[] | undefined) => args?.map((arg, i, all) => /claude-settings-.*\.json$/.test(arg) ? "<settings>" : all[i - 1] === "--session-id" ? "<id>" : arg);
+const CHECK_HEADER = "Hub check (agent-hub 9.9.9, control port 1)";
+
+test("the real ahub claude prints the check on stderr, before the agent starts, and leaves stdout alone", async () => {
+  const run = await launchClaude([], "ok");
+  expect(run.code).toBe(7);
+  expect(run.stdout).toBe("FAKE-OUT\n");
+  expect(run.stderr).toContain(CHECK_HEADER);
+  expect(run.stderr).toContain("claude: not attached yet");
+  expect(run.stderr.indexOf(CHECK_HEADER)).toBeLessThan(run.stderr.indexOf("FAKE-STARTED"));
+  expect(run.statusRequests).toBe(1);
+  const bare = await launchClaude([], "never-status"); // same control path, no readable check: only the printing differs
+  expect(stable(run.seen?.args)).toEqual(stable(bare.seen?.args));
+  expect(run.seen?.env).toEqual(bare.seen?.env);
+  expect(bare.code).toBe(7);
+}, 60_000);
+
+test("a displaced channel flag prints one argv warning, then the check, then the agent starts with the same arguments", async () => {
+  const run = await launchClaude(["-p", "hello"], "ok");
+  const failed = run.stderr.indexOf("Hub check failed for Claude channel");
+  expect(failed).toBeGreaterThanOrEqual(0);
+  expect(run.stderr.split("Hub check failed for Claude channel").length).toBe(2);
+  expect(failed).toBeLessThan(run.stderr.indexOf(CHECK_HEADER));
+  expect(run.stderr.indexOf(CHECK_HEADER)).toBeLessThan(run.stderr.indexOf("FAKE-STARTED"));
+  const bare = await launchClaude(["-p", "hello"], "never-status");
+  expect(stable(run.seen?.args)).toEqual(stable(bare.seen?.args));
+  expect(run.code).toBe(bare.code);
+}, 60_000);
+
+test("no hub, a hub that never welcomes and a hub that never answers status: one warning, and the agent still starts within the bound", async () => {
+  for (const mode of ["none", "never-welcome", "never-status"] as const) {
+    const run = await launchClaude([], mode);
+    expect(run.seen).toBeDefined();
+    expect(run.code).toBe(7);
+    expect(run.stderr).toContain("Hub check: ⚠ the hub check could not be read from the hub; next: ahub status");
+    expect(run.stderr).not.toContain("✓");
+    expect(run.stderr.indexOf("could not be read")).toBeLessThan(run.stderr.indexOf("FAKE-STARTED"));
+    expect(run.took).toBeLessThan(15_000); // 3 s check plus a slow machine's start-up; the 15 s retry loop of a normal launch connect is not used
+    expect(run.stderr).not.toContain("hub busy");
+  }
+}, 120_000);
+
+test("a connection that opens after the deadline is closed at once and no status request is sent", async () => {
+  let closed = 0, requests = 0;
+  const started = Date.now();
+  const result = await readLaunchCheck(() => new Promise(resolve => setTimeout(() => resolve({ request: async () => { requests++; return undefined; }, close: () => { closed++; } }), 400)), 150);
+  expect(result).toBeUndefined();
+  expect(Date.now() - started).toBeLessThan(1500);
+  await Bun.sleep(600);
+  expect(requests).toBe(0);
+  expect(closed).toBe(1);
+});
+
+test("an open client is closed at the deadline and the request is given only the time that is left", async () => {
+  let closed = 0, seen: number | undefined;
+  const result = await readLaunchCheck(async () => ({ request: (_msg, timeoutMs) => { seen = timeoutMs; return never(); }, close: () => { closed++; } }), 200);
+  expect(result).toBeUndefined();
+  expect(seen).toBeLessThanOrEqual(200);
+  expect(closed).toBe(1);
+});
+
+test("a callback that throws prints the unavailable warning and Claude still starts; without a callback there is no added wait", async () => {
+  const dir = scratch();
+  const script = join(dir, "fake");
+  writeFileSync(script, `#!${process.execPath}\nconsole.log("RAN");\n`);
+  chmodSync(script, 0o755);
+  const launch = { cmd: script, args: [] } as unknown as Parameters<typeof runClaudeLaunch>[0];
+  const warned = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const result = await runClaudeLaunch(launch, { cwd: dir, env: { PATH: process.env.PATH ?? "" }, stateDir: dir, beforeSpawn: () => { throw new Error("boom"); } });
+    expect(result.status).toBe(0);
+    expect(warned.mock.calls.flat().join("\n")).toContain("the Hub check could not run before the launch");
+    warned.mockClear();
+    expect((await runClaudeLaunch(launch, { cwd: dir, env: { PATH: process.env.PATH ?? "" }, stateDir: dir })).status).toBe(0);
+    expect(warned).not.toHaveBeenCalled();
+  } finally { warned.mockRestore(); }
 });
