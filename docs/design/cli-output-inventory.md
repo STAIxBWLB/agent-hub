@@ -96,7 +96,7 @@ Overview width: 79 cells. Dispatch entries: 91. Help command words: 93.
 | turns | main.ts | 74 | History and reports / recent turns and the files each changed (39) | Yes | --limit --json --color | Repeated forms |
 | ui | main.ts | 78 | Dashboard / open the local dashboard (24) | Yes | --no-open --json --settings --all --stop | Repeated forms |
 | undo | main.ts | 79 | History and reports / put back the files a turn changed (33) | Yes | --yes --context | Repeated forms |
-| up | main.ts | 79 | Daemon and runtime / start the daemon and this project's default agents (50) | Yes | --unattended --no-console --no-agents --wait --json | Repeated forms |
+| up | main.ts | 80 | Daemon and runtime / start the daemon and this project's default agents (50) | Yes | --unattended --no-console --no-agents --wait --json | Repeated forms |
 | upgrade | main.ts | 79 | Daemon and runtime / review and upgrade this project (31) | Yes | --project --all-stopped --to --dry-run --yes --json --verbose --color | Repeated forms |
 | usage | main.ts | 79 | History and reports / tokens per group from the roll-up (33) | Yes | --since --by --json --color --peer --limit | Repeated forms |
 | version | main.ts | 40 | Projects / print the installed version (27) | Yes | --version | Repeated forms |
@@ -125,7 +125,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | init | fail (5), console.log (11), console.error (1) |
 | daemon | console.error (2) |
 | console | fail (2) |
-| up | console.error (2), console.log (4), fail (1), renderHubCheck (1) |
+| up | fail (1), console.error (2), process.stderr.write (1), console.log (4), renderHubCheck (1), renderHubCheckUnavailable (1) |
 | claude | Delegated / no direct output call |
 | codex | Delegated / no direct output call |
 | kimi | Delegated / no direct output call |
@@ -214,15 +214,15 @@ Interpolated and daemon-supplied strings require runtime fixtures. They are coun
 | projects | src/cli/main.ts:1177 | stdout | 45 |
 | ui | src/cli/main.ts:1201 | stdout | 57 |
 | ui | src/cli/main.ts:1224 | stdout | 76 |
-| models | src/cli/main.ts:1623 | stdout | 11 |
-| say | src/cli/main.ts:1647 | stdout | 46 |
-| roadmap | src/cli/main.ts:1851 | stdout | 46 |
-| deliverables | src/cli/main.ts:2095 | stdout | 70 |
-| roster | src/cli/main.ts:2646 | stdout | 19 |
-| roster | src/cli/main.ts:2653 | stdout | 19 |
-| autonomy | src/cli/main.ts:2704 | stdout | 75 |
-| bench | src/cli/main.ts:3011 | stdout | 107 |
-| usage | src/cli/main.ts:3195 | stderr | 121 |
+| models | src/cli/main.ts:1638 | stdout | 11 |
+| say | src/cli/main.ts:1662 | stdout | 46 |
+| roadmap | src/cli/main.ts:1866 | stdout | 46 |
+| deliverables | src/cli/main.ts:2110 | stdout | 70 |
+| roster | src/cli/main.ts:2661 | stdout | 19 |
+| roster | src/cli/main.ts:2668 | stdout | 19 |
+| autonomy | src/cli/main.ts:2719 | stdout | 75 |
+| bench | src/cli/main.ts:3026 | stdout | 107 |
+| usage | src/cli/main.ts:3210 | stderr | 121 |
 
 ## Renderer candidates
 
@@ -348,6 +348,7 @@ The separate report-by-task fixture measures 79 cells.
 | src/hub/envelope.ts:renderDigest | Hub | - | Inline / indirect | 1483 |
 | src/hub/guidance-variants.ts:renderGuidanceVariantV1 | Hub | - | Inline / indirect | Guidance payload for agents |
 | src/hub/hub-check.ts:renderHubCheck | Hub | - | Inline / indirect | Unmeasured |
+| src/hub/hub-check.ts:renderHubCheckUnavailable | Hub | - | Inline / indirect | Unmeasured |
 | src/hub/invocations.ts:renderInvocationResult | Hub | - | Inline / indirect | 109 |
 | src/hub/memory-profile-check.ts:formatMemoryProfileCheck | Hub | - | Inline / indirect | 27 |
 | src/hub/memory-stale-anchors.ts:formatMemoryStaleAnchors | Hub | - | Inline / indirect | 59 |

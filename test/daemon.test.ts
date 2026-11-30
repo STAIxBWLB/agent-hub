@@ -290,6 +290,16 @@ test("the status reply carries one hubCheck: a Claude hello with launch-unverifi
   await plain.client.close();
 });
 
+test("hubCheck expects a push link from a non-Claude push peer and a pull link from a pull-only-by-design form (#1798)", async () => {
+  const { daemon, console_ } = await hub();
+  const check = (await console_.request({ t: "status" })).status.hubCheck;
+  const byId = (id: string) => check.peers.find((peer: { id: string }) => peer.id === id);
+  // codex pushes through its app-server; agy is a ws-pull transport, pull-only by design.
+  if (byId("codex")) expect(byId("codex").expected).toBe("push");
+  if (byId("agy")) expect(byId("agy").expected).toBe("pull");
+  expect(daemon.bus.peers.has("codex") || byId("codex") === undefined).toBe(true);
+});
+
 test("Claude marker inherited by a non-channel parent stays tools-only and queued for hub_inbox (#1171)", async () => {
   const { stateDir, daemon, console_ } = await hub();
   const plain = await fakeClaude(stateDir, "1", true, false); // actual parent is Bun, not an ahub claude TUI

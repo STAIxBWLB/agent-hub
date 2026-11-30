@@ -4,7 +4,7 @@
  * queued count and a command, never task text or a message body.
  */
 type ExpectedLink = "push" | "pull";
-type ObservedLink = "push" | "tools-only" | "pull-only" | "detached" | "unverified" | "pending" | "offline";
+type ObservedLink = "push" | "tools-only" | "pull-only" | "detached" | "unverified" | "pending" | "offline" | "refused";
 
 interface HubCheckPeerInput {
   id: string;
@@ -85,19 +85,33 @@ export function renderHubCheck(check: HubCheck, only?: readonly string[]): strin
   const rows = only ? check.peers.filter(peer => only.includes(peer.id)) : check.peers.filter(peer => peer.observed !== "offline" || !peer.ok);
   const lines = [`Hub check (agent-hub ${check.version}, control port ${check.controlPort})`];
   for (const peer of rows) {
-    if (peer.ok) { lines.push(`  ✓ ${peer.id}: ${peer.observed}${peer.queued ? `, ${peer.queued} queued` : ""}`); continue; }
-    lines.push(`  ⚠ ${peer.id}: ${peer.observed === "pending" ? "pending" : peer.observed}${peer.cause ? `, ${peer.cause}` : ""}${peer.queued ? `, ${peer.queued} queued` : ""}${peer.nextStep ? `; next: ${peer.nextStep}` : ""}`);
+    if (peer.ok && peer.observed !== "offline") { lines.push(`  ✓ ${peer.id}: ${peer.observed}${peer.queued ? `, ${peer.queued} queued` : ""}`); continue; }
+    lines.push(`  ⚠ ${peer.id}: ${peer.observed}${peer.cause ? `, ${peer.cause}` : ""}${peer.queued ? `, ${peer.queued} queued` : ""}${peer.nextStep ? `; next: ${peer.nextStep}` : ""}`);
   }
   if (rows.length === 0) lines.push("  no agents attached");
   return lines;
 }
 
 /**
- * `ahub up` started these agents and the hub has not seen them attach: an offline row for one of them is `pending`, never OK. This only relabels
- * rows of the one check the daemon returned; it reads nothing else.
+ * `ahub up` asked these agents to start. `started` ids really started (their start reply was ok): an offline row for one is `pending`, never OK.
+ * `refused` ids were refused with the hub's own reason: they are `refused` (a warning with that reason and the next step), never `pending`, never OK.
+ * This only relabels rows of the one check the daemon returned; it reads nothing else.
  */
-export function markPending(check: HubCheck, started: readonly string[]): HubCheck {
-  const peers = check.peers.map((peer): HubCheckPeer => started.includes(peer.id) && peer.observed === "offline"
-    ? { ...peer, observed: "pending", ok: false, cause: "started, not attached yet" } : peer);
+export function markStarted(check: HubCheck, started: readonly string[], refused: Readonly<Record<string, { cause: string; nextStep?: string }>> = {}): HubCheck {
+  // A peer `ahub up` asked for that the hub has not seen yet has no row: it is offline, nothing more (no link state is invented for it).
+  const missing = [...started, ...Object.keys(refused)].filter((id, index, all) => all.indexOf(id) === index && !check.peers.some(peer => peer.id === id))
+    .map((id): HubCheckPeer => ({ id, expected: "push", observed: "offline", evidence: "unreported", pullOnly: false, detached: false, queued: 0, ok: true, nextStep: `ahub ${id}` }));
+  const peers = [...check.peers, ...missing].map((peer): HubCheckPeer => {
+    const refusal = refused[peer.id];
+    if (refusal) return { ...peer, observed: "refused", ok: false, cause: refusal.cause, ...(refusal.nextStep ?? peer.nextStep ? { nextStep: refusal.nextStep ?? peer.nextStep } : {}) };
+    return started.includes(peer.id) && peer.observed === "offline" ? { ...peer, observed: "pending", ok: false, cause: "started, not attached yet" } : peer;
+  });
   return { ...check, peers, degraded: peers.filter(peer => !peer.ok && peer.observed !== "pending").map(peer => peer.id), pending: peers.filter(peer => peer.observed === "pending").map(peer => peer.id) };
+}
+
+/** The check could not be read in time: one warning line with `ahub status` as the next step, and an explicit result for `--json`. */
+interface HubCheckUnavailable { unavailable: true; cause: string; nextStep: string }
+export const HUB_CHECK_UNAVAILABLE: HubCheckUnavailable = { unavailable: true, cause: "the hub check could not be read from the hub", nextStep: "ahub status" };
+export function renderHubCheckUnavailable(result: HubCheckUnavailable = HUB_CHECK_UNAVAILABLE): string[] {
+  return [`Hub check: ⚠ ${result.cause}; next: ${result.nextStep}`];
 }

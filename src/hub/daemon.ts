@@ -7617,13 +7617,17 @@ export async function startDaemon(opts: DaemonOptions) {
     const attention = needs(attentionInput, Date.now());
     // #1798: the one hub check, built from the finished peer rows; every surface renders this result.
     const hubCheck = buildHubCheck({ version: VERSION, controlPort: server.port ?? 0, peers: peerIds.map(id => {
-      const row = view.peers[id] as Record<string, any> | undefined, def = definitionOf(id), peer = bus.peers.get(id);
-      const attached = !!peer && ["idle", "busy", "paused"].includes(bus.stateOf(id)) && row?.attached !== false;
+      const row = view.peers[id] as Record<string, any> | undefined, def = definitionOf(id);
+      const attached = !!bus.peers.get(id) && ["idle", "busy", "paused"].includes(bus.stateOf(id)) && row?.attached !== false;
       const detached = jcodeDetached.get(id);
-      const push = def?.transport === "claude-channel" || jcodeDetached.has(id) || row?.pullOnly !== true;
-      const nextStep = detached?.command ?? (def?.transport === "claude-channel" ? `ahub claude` : undefined);
-      return { id, expected: push ? "push" as const : "pull" as const, attached, starting: starting.has(id), pullOnly: row?.pullOnly === true,
-        ...(typeof row?.attachEvidence === "string" ? { evidence: row.attachEvidence } : {}), detached: !!detached, queued: Number(row?.queued ?? 0), ...(nextStep ? { nextStep } : {}) };
+      // The expected link comes from the adapter definition and the form the peer is started in, never from the observed link: a push peer that
+      // drops to pull-only must still be expected to push. Pull-only by design: a ws-pull transport (agy), and a form the definition lists in
+      // attach.pullOnlyForms (the Kimi TUI). The hub keeps no launch form for any other peer, so those are expected to push.
+      const form = id === "kimi" || definitionOf(id)?.attach?.admission ? (kimiSessionMode ?? startMode(id)) : startMode(id);
+      const pullByDesign = def?.transport === "ws-pull" || (def?.attach?.pullOnlyForms ?? []).includes(form as never);
+      const nextStep = detached?.command ?? startCommand(id);
+      return { id, expected: pullByDesign ? "pull" as const : "push" as const, attached, starting: starting.has(id), pullOnly: row?.pullOnly === true,
+        ...(typeof row?.attachEvidence === "string" ? { evidence: row.attachEvidence } : {}), detached: !!detached, queued: Number(row?.queued ?? 0), nextStep };
     }) });
     return { ...view, hubCheck, ...(includeAttentionInput ? { attentionInput } : {}), needs: { act: attention.act, watch: attention.watch, state: attention.state, ...(attention.items[0] ? { first: attention.items[0] } : {}) },
       ...(includeAttentionItems ? { attentionItems: attention.items } : {}) };

@@ -218,3 +218,55 @@ test("review P2: a live-test dashboard session's start never opens the default a
     expect(written[0]).not.toContain("\n");                                                 // one log line, whatever the text held
   } finally { console.error = original; }
 });
+
+// #1798: the hub check after `ahub up`.
+test("#1798: a bad --wait is refused before the hub or any agent starts, naming the cause and the next step", async () => {
+  const p = await project();
+  for (const wait of [["--wait"], ["--wait", ""], ["--wait", "abc"], ["--wait", "-1"], ["--wait", "601"]]) {
+    const up = await ahub(p.root, p.home, ["up", ...wait]);
+    expect(up.code, wait.join(" ")).not.toBe(0);
+    expect(up.stderr).toContain("--wait needs a whole number of seconds from 0 to 600");
+    expect(up.stderr).toContain("nothing was started");
+    expect(up.stderr).toContain("Next: ahub up --wait 15");
+    expect(up.stdout).not.toContain("ahub up (ws://");
+  }
+  expect(p.opened()).toEqual([]);
+}, 120_000);
+
+test("#1798: a refused agent is a warning with its refusal, never OK or pending (no terminal provider)", async () => {
+  const p = await project({ start: { agents: ["claude"] } }, false);
+  const up = await ahub(p.root, p.home, ["up", "--wait", "1", "--no-console"]);
+  expect(up.code, up.stderr).toBe(0);
+  expect(up.stdout).toMatch(/Hub check \(agent-hub [^)]+, control port \d+\)/);
+  expect(up.stdout).toMatch(/⚠ claude: refused, claude starts in its TUI and the hub could not open a terminal for it/);
+  expect(up.stdout).toContain("next: ahub claude");
+  expect(up.stdout).not.toMatch(/✓ claude/);
+  expect(up.stdout).not.toMatch(/claude: pending/);
+}, 120_000);
+
+test("#1798: a started agent that never attaches is pending after the bound, never OK", async () => {
+  const p = await project({ start: { agents: ["claude"] } });
+  const up = await ahub(p.root, p.home, ["up", "--wait", "1", "--no-console"]);
+  expect(up.code, up.stderr).toBe(0);
+  expect(up.stdout).toMatch(/⚠ claude: pending, started, not attached yet/);
+  expect(up.stdout).not.toMatch(/✓ claude/);
+}, 120_000);
+
+test("#1798: --json prints exactly one JSON document on stdout, with and without agents, and the progress lines go to stderr", async () => {
+  const withAgents = await project({ start: { agents: ["claude"] } });
+  const one = await ahub(withAgents.root, withAgents.home, ["up", "--json", "--wait", "1"]);
+  expect(one.code, one.stderr).toBe(0);
+  const doc = JSON.parse(one.stdout);
+  expect(Object.keys(doc)).toEqual(["hubCheck"]);
+  expect(doc.hubCheck.peers.find((peer: { id: string }) => peer.id === "claude")).toMatchObject({ observed: "pending", ok: false });
+  expect(one.stderr).toContain("ahub up (ws://127.0.0.1:");
+  expect(one.stderr).toMatch(/^claude: /m);
+  for (const args of [["up", "--json", "--no-agents"], ["up", "--json"]]) {
+    const none = await project({ start: { agents: [] } });
+    const out = await ahub(none.root, none.home, args);
+    expect(out.code, out.stderr).toBe(0);
+    const parsed = JSON.parse(out.stdout);
+    expect(parsed.hubCheck.version).toBeString();
+    expect(out.stdout.trim().startsWith("{")).toBe(true);
+  }
+}, 180_000);
