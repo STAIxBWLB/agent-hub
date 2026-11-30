@@ -567,7 +567,7 @@ export class AcpPeer extends BasePeer {
       }
     } catch (error) {
       if (error instanceof RpcTimeoutError && current()) {
-        if (this.activeDeliveryId) this.delivery({ id: this.activeDeliveryId, state: "failed_safe", reason: "ACP model acknowledgement timed out before a prompt was sent; restart this peer before retrying" });
+        if (this.activeDeliveryId) this.delivery({ id: this.activeDeliveryId, state: "failed_safe", reason: "ACP model acknowledgement timed out before a prompt was sent; restart this peer before retrying", failureCause: "timeout" });
         this.activeDeliveryId = undefined; this.activeLegacy = undefined;
         this.modelUnknown = true; this.turn++; this.setState("offline");
         await this.stop();
@@ -646,7 +646,7 @@ export class AcpPeer extends BasePeer {
     // invalidates its generation, while stopping still prevents a drain.
     if (legacy?.turn === this.turn) this.onFailed?.(legacy.envs);
     if (reason !== undefined) this.turn++; // a requested stop cannot escalate or complete the cancelled turn
-    if (this.activeDeliveryId) this.delivery({ id: this.activeDeliveryId, state: "needs_review", reason: reason ?? "ACP session stopped before settlement" });
+    if (this.activeDeliveryId) this.delivery({ id: this.activeDeliveryId, state: "needs_review", reason: reason ?? "ACP session stopped before settlement", failureCause: "turn aborted" });
     this.settleSteers("needs_review", reason ?? "ACP session stopped before settlement");
     this.activeDeliveryId = undefined;
     const proc = this.proc;
@@ -669,19 +669,19 @@ export class AcpPeer extends BasePeer {
   /** Resolves once the prompt is in flight; the turn result arrives on its own. */
   async deliver(envs: Envelope[], deliveryId?: string): Promise<void> {
     if (this.state !== "idle" || this.stopping) {
-      if (deliveryId) this.delivery({ id: deliveryId, state: "failed_safe", reason: `${this.id} is ${this.state}` });
+      if (deliveryId) this.delivery({ id: deliveryId, state: "failed_safe", reason: `${this.id} is ${this.state}`, failureCause: this.state === "offline" ? "peer offline" : "adapter refused" });
       throw new Error(`${this.id} is ${this.state}`);
     }
     let selection: ModelOverrideSelection | undefined;
     try { selection = this.opts.getModelOverride?.(); }
     catch {
-      if (deliveryId) this.delivery({ id: deliveryId, state: "failed_safe", reason: "ACP retained model selection is unavailable; inspect model status, clear the override or restart before retrying" });
+      if (deliveryId) this.delivery({ id: deliveryId, state: "failed_safe", reason: "ACP retained model selection is unavailable; inspect model status, clear the override or restart before retrying", failureCause: "adapter refused" });
       throw new Error("ACP retained model selection is unavailable; inspect model status, clear the override or restart before retrying");
     }
     const target = selection?.model ?? this.modelBaseline;
     if (selection && (!target || !this.acceptsModelOverride(target))) {
       selection.rejected?.();
-      if (deliveryId) this.delivery({ id: deliveryId, state: "failed_safe", reason: "ACP model is not advertised by this verified session; inspect model status and retry" });
+      if (deliveryId) this.delivery({ id: deliveryId, state: "failed_safe", reason: "ACP model is not advertised by this verified session; inspect model status and retry", failureCause: "adapter refused" });
       throw new Error("ACP model is not advertised by this verified session; inspect model status and retry");
     }
     const turn = ++this.turn;
@@ -709,7 +709,7 @@ export class AcpPeer extends BasePeer {
       catch (error) {
         if (turn === this.turn && !this.modelTurn?.sent) {
           selection.rejected?.();
-          if (deliveryId && this.activeDeliveryId === deliveryId) this.delivery({ id: deliveryId, state: "failed_safe", reason: "ACP model change did not admit a prompt; inspect status and retry" });
+          if (deliveryId && this.activeDeliveryId === deliveryId) this.delivery({ id: deliveryId, state: "failed_safe", reason: "ACP model change did not admit a prompt; inspect status and retry", failureCause: "adapter refused" });
           this.activeDeliveryId = undefined; this.activeLegacy = undefined; this.modelTurn = undefined;
           this.endActivity("model change refused", true);
           if (!this.stopping && (this.state as PeerState) === "busy") this.setState("idle");
@@ -744,9 +744,9 @@ export class AcpPeer extends BasePeer {
         if (result?.stopReason !== "end_turn") this.reportTurnFailure(envs, `ACP prompt ended without normal completion (${String(result?.stopReason ?? "unknown")})`);
         if (deliveryId && this.activeDeliveryId === deliveryId) {
           this.acceptDelivery();
-          this.delivery({ id: deliveryId, state: result?.stopReason === "end_turn" ? "completed" : "needs_review", ...(result?.stopReason === "end_turn" ? {} : { reason: "ACP prompt ended without normal completion" }) });
+          this.delivery({ id: deliveryId, state: result?.stopReason === "end_turn" ? "completed" : "needs_review", ...(result?.stopReason === "end_turn" ? {} : { reason: "ACP prompt ended without normal completion", failureCause: "turn aborted" as const }) });
         }
-        this.settleSteers(result?.stopReason === "end_turn" ? "completed" : "needs_review", "ACP prompt ended without normal completion");
+        this.settleSteers(result?.stopReason === "end_turn" ? "completed" : "needs_review", "ACP prompt ended without normal completion", "turn aborted");
       })
       .catch((e: Error) => {
         if (turn !== this.turn) {
@@ -756,7 +756,7 @@ export class AcpPeer extends BasePeer {
         if (!this.modelTurn?.acknowledged) this.modelTurn?.selection.rejected?.();
         this.endActivity("failed", true);
         const reason = this.nativePolicy !== undefined || this.opts.requireOwnedGroup ? "Configured ACP prompt failed" : sanitize(e.message);
-        this.settleSteers("needs_review", reason);
+        this.settleSteers("needs_review", reason, "push error");
         this.opts.log?.(this.nativePolicy !== undefined || this.opts.requireOwnedGroup ? "Configured ACP prompt failed; native details withheld" : `[${this.id}] prompt failed: ${reason}`);
         const quota = !this.stopping && this.kimiAgent ? acpQuotaRefusal(e.message) : undefined;
         if (quota) {
@@ -764,12 +764,12 @@ export class AcpPeer extends BasePeer {
           try { paused = this.opts.onQuotaRefusal?.(quota) === true; }
           catch (error) { this.opts.log?.(`[${this.id}] quota pause failed: ${sanitize(error instanceof Error ? error.message : String(error))}`); }
           const safe = paused && !this.deliveryAccepted && !this.promptActivity;
-          if (deliveryId && this.activeDeliveryId === deliveryId) this.delivery({ id: deliveryId, state: safe ? "failed_safe" : "needs_review", reason, ...(safe ? { quota: true as const } : {}) });
+          if (deliveryId && this.activeDeliveryId === deliveryId) this.delivery({ id: deliveryId, state: safe ? "failed_safe" : "needs_review", reason, failureCause: safe ? "adapter refused" : "push error", ...(safe ? { quota: true as const } : {}) });
           else if (!deliveryId && this.activeLegacy?.turn === turn) { this.activeLegacy = undefined; this.onFailed?.(envs, safe ? { quota: true } : undefined); }
           return; // quota relay owns reassignment, not the ordinary turn-failure path
         }
         this.reportTurnFailure(envs, reason);
-        if (deliveryId && this.activeDeliveryId === deliveryId) this.delivery({ id: deliveryId, state: "needs_review", reason });
+        if (deliveryId && this.activeDeliveryId === deliveryId) this.delivery({ id: deliveryId, state: "needs_review", reason, failureCause: "push error" });
         else if (!deliveryId && this.activeLegacy?.turn === turn) { this.activeLegacy = undefined; this.onFailed?.(envs); }
       })
       .finally(() => {
@@ -890,8 +890,8 @@ export class AcpPeer extends BasePeer {
     this.opts.log?.(`[${this.id}] ${reason}`);
     for (const p of this.pending.values()) p.reject(new Error(reason));
     this.pending.clear();
-    if (this.activeDeliveryId) this.delivery({ id: this.activeDeliveryId, state: "needs_review", reason });
-    this.settleSteers("needs_review", reason);
+    if (this.activeDeliveryId) this.delivery({ id: this.activeDeliveryId, state: "needs_review", reason, failureCause: "push error" });
+    this.settleSteers("needs_review", reason, "push error");
     this.activeDeliveryId = undefined;
     this.setState("offline");
   }
