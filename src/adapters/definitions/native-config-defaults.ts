@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { HubConfig } from "../../hub/daemon.ts";
+import type { HubConfig } from "../../hub/config.ts";
 import type { Routing } from "../../hub/routing.ts";
 
 /** Preserve the legacy config block order and shallow native merges. */

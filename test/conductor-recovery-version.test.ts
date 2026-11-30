@@ -58,7 +58,7 @@ async function versionFixture() {
     const replaceOne = (file: string, before: string, after: string) => {
       const text = readFileSync(file, "utf8"); expect(text.split(before)).toHaveLength(2); writeFileSync(file, text.replace(before, after));
     };
-    replaceOne(join(targetRoot, "src/hub/daemon.ts"), "  batch_max: 3,", "  batch_max: 4,");
+    replaceOne(join(targetRoot, "src/hub/config.ts"), "  batch_max: 3,", "  batch_max: 4,");
     replaceOne(join(targetRoot, "src/hub/hub-tools.ts"), "export const DEFAULT_ROLES: Record<string, string[]> = defaultPeerRoles(true);",
       'export const DEFAULT_ROLES: Record<string, string[]> = { ...defaultPeerRoles(true), qwen: ["reviewer"] };');
     replaceOne(join(targetRoot, "templates/routing.toml"), 'fixed_model = "coding"', 'fixed_model = "version-drift-model"');

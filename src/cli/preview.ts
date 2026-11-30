@@ -1,5 +1,5 @@
 import { definitionOf, builtinPreviewOf } from "../adapters/registry.ts";
-import { loadConfig } from "../hub/daemon.ts";
+import { loadConfig } from "../hub/config.ts";
 import { childEnv } from "../hub/child-process.ts";
 import { startModeOf } from "../hub/start-mode.ts";
 import { instanceLaunchArguments, buildLaunch, buildKimiLaunch, buildKimiTuiLaunch, nativeLaunchEnv, claudeObservationHooks } from "./launch.ts";

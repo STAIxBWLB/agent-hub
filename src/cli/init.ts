@@ -12,7 +12,7 @@ import { realPath } from "../hub/project.ts";
 import { hubGitArgv, hubGitEnv, hubGitSync } from "../hub/git.ts";
 import { KIMI_MCP_FILE } from "./kimi-mcp.ts";
 import { AGY_PLUGIN_FILES } from "./agy-mcp.ts";
-import { DEFAULT_CONFIG, loadConfig } from "../hub/daemon.ts";
+import { DEFAULT_CONFIG, loadConfig } from "../hub/config.ts";
 import { ALL_MACHINE_LOCAL } from "../hub/config-trust.ts";
 import { requiredChecksFor } from "../hub/sdlc-merge.ts";
 import { githubOriginRepository } from "../hub/task-repository.ts";

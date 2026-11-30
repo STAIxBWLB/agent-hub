@@ -1,6 +1,4 @@
 [
-  "src/cli/claude-profile-hook.ts -> src/adapters/definitions/builtin-metadata.ts",
-  "src/cli/facts-hook.ts -> src/adapters/definitions/builtin-metadata.ts",
   "src/cli/help.ts -> src/adapters/definitions/builtin-metadata.ts",
   "src/cli/main.ts -> src/adapters/definitions/builtin-metadata.ts",
   "src/cli/main.ts -> src/cli/console.ts",

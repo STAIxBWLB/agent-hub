@@ -1,4 +1,4 @@
-import type { HubConfig } from "../../hub/daemon.ts";
+import type { HubConfig } from "../../hub/config.ts";
 import type { ControlClient } from "../../hub/control-client.ts";
 import type { AdapterDefinition } from "../registry-types.ts";
 

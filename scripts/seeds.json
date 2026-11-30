@@ -387,7 +387,7 @@
     },
     {
       "id": "kimi-code-scoped-grant",
-      "file": "src/hub/permission-mode.ts",
+      "file": "src/hub/permission-paths.ts",
       "search": "export const AGENT_CONFIG_SEGMENTS: ReadonlySet<string> = new Set([\".claude\", \".codex\", \".qwen\", \".kimi\", \".kimi-code\", \".jcode\", \".pi\", \".mcp.json\", \".agents\", \".agent\", \"_agents\", \"_agent\", \".gemini\", \".grok\", \".claude.json\"]);",
       "replacement": "export const AGENT_CONFIG_SEGMENTS: ReadonlySet<string> = new Set([\".claude\", \".codex\", \".qwen\", \".kimi\", \".jcode\", \".pi\", \".mcp.json\", \".agents\", \".agent\", \"_agents\", \"_agent\", \".gemini\", \".grok\", \".claude.json\"]);",
       "testFile": "test/permission-modes.test.ts",
@@ -483,7 +483,7 @@
     },
     {
       "id": "original-config-path-grant",
-      "file": "src/hub/permission-mode.ts",
+      "file": "src/hub/permission-paths.ts",
       "search": "&& !isAgentConfigPath(original) && !isHubWritePath(original)",
       "replacement": "&& !isHubWritePath(original)",
       "testFile": "test/permission-modes.test.ts",
@@ -579,7 +579,7 @@
     },
     {
       "id": "jcode-config-path",
-      "file": "src/hub/permission-mode.ts",
+      "file": "src/hub/permission-paths.ts",
       "search": "\".kimi-code\", \".jcode\",",
       "replacement": "\".kimi-code\",",
       "testFile": "test/jcode-peer.test.ts",
@@ -2003,7 +2003,7 @@
     },
     {
       "id": "planner-layered-wip-limits",
-      "file": "src/hub/daemon.ts",
+      "file": "src/hub/config.ts",
       "search": "if (wipLayers.length) file.tasks =",
       "replacement": "if (false) file.tasks =",
       "testFile": "test/planner-wip-settings.test.ts",
