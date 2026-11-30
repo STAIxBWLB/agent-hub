@@ -2094,11 +2094,11 @@
         "observedAt": "2026-11-30"
       },
       "autoAdmit": false,
-      "autoAdmitReason": "No producer is committed for this leg and nothing is measured. A version is added to verified only after a person reviews a receipt that a producer writes later.",
+      "autoAdmitReason": "The listing-shape producer was tested only with fake executables and no real candidate has been measured. A pass adds a drift row and never a PR, a verified version or a line; a person reviews the receipt before verified changes.",
       "legs": [
         {
           "id": "listing-shape",
-          "label": "Declared only, no producer: the entry shape and the skill: prefix of available_commands_update are not measured",
+          "label": "Producer tested only with fake executables, no real candidate measured: compares the available_commands_update entry shape and the skill: prefix with the recorded C0 shape",
           "category": "macos-runner",
           "runnerOS": [
             "macos"
@@ -2144,11 +2144,11 @@
         "observedAt": "2026-11-30"
       },
       "autoAdmit": false,
-      "autoAdmitReason": "No producer is committed for this leg and nothing is measured. A version is added to verified only after a person reviews a receipt that a producer writes later.",
+      "autoAdmitReason": "The listing-shape producer was tested only with fake executables and no real candidate has been measured. A pass adds a drift row and never a PR, a verified version or a line; a person reviews the receipt before verified changes.",
       "legs": [
         {
           "id": "listing-shape",
-          "label": "Declared only, no producer: _meta.source of each available_commands_update entry is not measured",
+          "label": "Producer tested only with fake executables, no real candidate measured: compares the available_commands_update entry shape and _meta.source of each entry with the recorded C0 shape",
           "category": "macos-runner",
           "runnerOS": [
             "macos"
