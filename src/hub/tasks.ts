@@ -138,7 +138,7 @@ import type { SpecsCheckReport, SpecsCoverReport } from "./specs.ts";
 import { definitionOf as builtinDefinitionOf } from "../adapters/registry.ts";
 import { ADAPTERS, DEFAULT_REVIEW_POOL, definitionOf, familyOf, type ProjectAdapterCatalog } from "../adapters/registry.ts";
 import { plannerGrooming, nextSweep, plannedStartPending, taskSweepConfig, taskWait, TASK_WAIT_MAX_MS, TASK_WAIT_REASON_MAX, type TaskSweepConfig, type SweepRecord } from "./task-sweep.ts";
-import { CiWatchers, pollCi, type CiOutcome, type CiSnapshot, type CiWatch } from "./ci-watch.ts";
+import { CiWatchers, pollCi, type CiOutcome, type CiRetryDecision, type CiShardRetry, type CiSnapshot, type CiWatch } from "./ci-watch.ts";
 import { acceptedSpecEdit, planningIssueReceipt, linkedReceipt, openPrFor, readPrCostHistory, readReviewReadiness, reviewReadinessFromEvidence, type PrEvidence, type ReviewReadiness, readPlanIssueMetadata, canonicalStage, checklistOf, readSdlcPr, readSdlcPrHead, readSpecEdit, sdlcConfig, sdlcReceipt, sdlcStatus, specState, SPEC_STATE_TEXT, stageDefinition, lifecycleStage, type SdlcConfig, type MergeRecord, type ReadbackMergeRecord, type PlanIssueMetadata, sdlcGh, type SdlcGh, type SdlcStatus, type SpecEdit, type SpecState, localSupersedingTask, storedSpecAcceptance, carriedSpecAcceptance } from "./sdlc.ts";
 import { missingReadbackRefs, parseSpecReadbackReport, type ReadbackView, type SpecReadbackReport } from "./spec-readback.ts";
 
@@ -938,6 +938,7 @@ export class Tasks {
       ...d.ciWatch,
       poll: watch => pollCi(watch, watch.head, d.sdlc ? requiredChecksFor(d.sdlc.config(), watch.repo) : [], d.sdlc?.gh ?? sdlcGh, true),
       current: watch => this.ciWatchCurrent(watch),
+      retry: (watch, retry, completed, mergeable) => this.retryCiShard(watch, retry, completed, mergeable),
       finish: (watch, outcome, snapshot) => this.ciCompleted(watch, outcome, snapshot),
     });
     d.board.trackPlanRevisions = () => (d.sdlc?.config().mode ?? "off") !== "off";
@@ -10779,6 +10780,61 @@ export class Tasks {
     return !!target && target.head === watch.head && target.repo === watch.repo && target.pr === watch.pr && target.phase === watch.phase;
   }
 
+  private async retryCiShard(watch: CiWatch, retry: CiShardRetry, completed: boolean, mergeable: boolean): Promise<CiRetryDecision> {
+    const task = this.d.board.get(watch.id);
+    const limit = this.d.sdlc?.config().ciShardRetries ?? 0;
+    if (!task || watch.phase === "draft" || !this.ciWatchCurrent(watch)
+      || this.d.repository?.toLowerCase() !== watch.repo.toLowerCase() || !this.publicMetadataText(retry.job)) return "ineligible";
+    const scope = `${watch.repo.toLowerCase()} PR #${watch.pr} head ${watch.head} job `;
+    const key = `${scope}${retry.job} run `;
+    const attemptKey = `${key}${retry.run} attempt ${retry.attempt}`;
+    const attempts = task.history.flatMap(entry => {
+      const note = entry.note;
+      if (entry.by !== HUB || entry.event !== "ci shard rerun" || !note?.startsWith(scope)) return [];
+      if (retry.aggregateOnly) {
+        if (!note.includes(` run ${retry.run} attempt `) || !note.includes(`; aggregate ${retry.job};`)) return [];
+      } else if (!note.startsWith(key)) return [];
+      return [note];
+    });
+    const last = attempts.at(-1);
+    if (last) {
+      const stamp = retry.aggregateOnly ? /; aggregateStartedAt (\d+);/ : /; startedAt (\d+);/;
+      const previous = Number(stamp.exec(last)?.[1]);
+      if (!Number.isSafeInteger(previous) || retry.startedAt === undefined || retry.startedAt <= previous) {
+        const reservation = last.split(";")[0];
+        return task.history.some(entry => entry.by === HUB && entry.event === "ci shard rerun unconfirmed" && entry.note === reservation)
+          ? "stale-unconfirmed" : "stale";
+      }
+    }
+    if (!limit || !mergeable || attempts.length >= limit || retry.aggregateOnly || attempts.some(note => note.startsWith(`${attemptKey};`))) return last ? "final" : "ineligible";
+    if (retry.startedAt === undefined) return "ineligible";
+    if (!completed) return "waiting";
+    const number = attempts.length + 1;
+    const aggregateEvidence = retry.aggregateStartedAt === undefined ? "" : ` aggregateStartedAt ${retry.aggregateStartedAt};`;
+    const evidence = `startedAt ${retry.startedAt}; aggregate ${retry.aggregate};${aggregateEvidence}`;
+    // Save the check's own start before dispatch. GitHub stamps copied check rows with the current run attempt.
+    this.d.board.update(task.id, HUB, "ci shard rerun", {}, `${attemptKey}; ${evidence} retry ${number} of ${limit}`, undefined, task.history.length);
+    if (!this.ciWatchCurrent(watch)) return "reserved";
+    let confirmed = false;
+    try {
+      const response = await (this.d.sdlc?.gh ?? sdlcGh)(["run", "rerun", String(retry.run), "--failed", "--repo", watch.repo], 10_000);
+      confirmed = response.code === 0;
+    } catch { /* The reserved attempt stays counted when dispatch cannot be confirmed. */ }
+    if (!this.ciWatchCurrent(watch)) return "reserved";
+    if (!confirmed) this.d.board.update(task.id, HUB, "ci shard rerun unconfirmed", {}, attemptKey);
+    const outcome = confirmed ? "requested" : "unconfirmed";
+    this.tellCi(watch, [task.owner, conductorPeer(this.d.roles) ?? USER], `ci_rerun: #${task.id} head ${watch.head} PR #${watch.pr} ${retry.job} retry ${number} of ${limit} ${outcome}`);
+    return confirmed ? "confirmed" : "unconfirmed";
+  }
+
+  private tellCi(watch: CiWatch, recipients: readonly (PeerId | null | undefined)[], line: string): void {
+    for (const peer of new Set(recipients)) {
+      if (!peer || peer === HUB) continue;
+      if (peer === USER) { this.releaseNotice(line); continue; }
+      this.releaseNotice(`task #${watch.id}: could not tell ${peer} the CI result`, () => this.d.bus.publish(newEnvelope(HUB, sanitize(`${line}\nRead hub_task_show for the task before acting.`), { to: [peer], kind: "task", priority: "status", refs: { task: String(watch.id), commit: watch.head } })));
+    }
+  }
+
   /** #1801: report exact-head metadata only, with one set of recipients per phase. */
   private async ciCompleted(watch: CiWatch, outcome: CiOutcome, snapshot?: CiSnapshot): Promise<void> {
     const task = this.d.board.get(watch.id);
@@ -10786,7 +10842,8 @@ export class Tasks {
     const label = `#${task.id} head ${watch.head.slice(0, 12)}`;
     if (outcome === "deadline") { this.releaseNotice(`task ${label}: CI did not finish within the watch deadline; no further reads`); return; }
     const conductor = conductorPeer(this.d.roles) ?? USER;
-    const headNotice = outcome === "conflicting" || outcome === "missing-run";
+    const headNotice = outcome === "conflicting" || outcome === "missing-run"
+      || outcome === "failed" && snapshot?.retryWorkflowFailure === true;
     const recipients = headNotice ? [task.owner, conductor]
       : watch.phase === "approved" ? [task.reviewer, conductor] : watch.phase === "draft" ? [task.owner] : [task.owner, task.reviewer];
     const safeChecks = snapshot?.failedChecks?.filter(name => /^[a-z0-9 _().:/-]+$/i.test(name) && this.publicMetadataText(name));
@@ -10795,11 +10852,7 @@ export class Tasks {
       : watch.phase === "approved" && outcome === "passed" ? `PR #${watch.pr} is merge ready; required checks passed and no review thread is unresolved.`
       : outcome === "failed" ? `PR #${watch.pr} failed ${safeChecks?.length ? safeChecks.join(", ") : "a required check"}.` : "";
     const line = `ci_completed: ${label} ${outcome}${details ? `\n${details}` : ""}`;
-    for (const peer of new Set(recipients)) {
-      if (!peer || peer === HUB) continue;
-      if (peer === USER) { this.releaseNotice(line); continue; }
-      this.releaseNotice(`task ${label}: could not tell ${peer} the CI result`, () => this.d.bus.publish(newEnvelope(HUB, sanitize(`${line}\nRead hub_task_show for the task before acting.`), { to: [peer], kind: "task", priority: "status", refs: { task: String(task.id), commit: watch.head } })));
-    }
+    this.tellCi(watch, recipients, line);
     if (watch.phase === "review" && (outcome === "passed" || outcome === "incomplete")) await this.reofferHeldReview(task, watch);
   }
 

@@ -5907,6 +5907,36 @@ session may turn protection on but cannot weaken it. No agent surface changes it
 Like other machine-local security defaults, loading it requires git to establish
 that the file is untracked; a dropped value is reported by the settings result.
 
+## Automatic CI shard retries
+
+Set `ci_shard_retries` in `.agenthub/sdlc.toml` and restart the hub. The setting
+accepts integers from 0 through 3 and defaults to 0 (off). Older hubs refuse a
+file containing this key. Set it only after every hub reading the file supports
+it. The budget applies per required shard and exact PR head. The hub retries only a ready PR
+in review or approved for the project's GitHub origin, when the watcher can
+attribute one failed required shard to that PR's completed `pull_request`
+workflow run. It reports the failed check when the retry budget is used or the
+evidence cannot safely identify a single failed shard. Draft deferrals never
+trigger a retry. When an eligible run is still active, the watcher waits for it
+to finish before deciding whether to rerun. Each confirmed rerun grants one new
+phase deadline. The owner and conductor receive a final failure even if the
+watcher reported an earlier failure for that head.
+
+A `ci_rerun` notice names the shard and the requested retry number. An
+`unconfirmed` attempt still counts. The task history records the reservation
+before GitHub is called, including the failed shard's start time. A copied check
+row keeps its original start time even when GitHub labels it with a newer run
+attempt. The watcher treats that row as the same failure. A restart preserves
+the reservation, and pushing a new head starts a new count. A failed outcome
+tells the owner and conductor which shard or required check needs attention.
+
+- If another required check fails and is reported during a rerun, the watcher
+  reports the rerun shard's final failure separately only after the other check
+  clears.
+- If GitHub reports mergeability as `UNKNOWN` when the shard fails, the failed
+  notice can arrive before the rerun. Once GitHub reports `MERGEABLE`, the watcher
+  can request the rerun and report its final failure.
+
 ## SDLC artifact receipts and gates
 
 The playbook lifecycle (#257, #481) is off without `.agenthub/sdlc.toml`. When enabled its stages are intent, spec, plan, build, test, review, merge, release and maintain, grouped as Plan, Design, Build, Test, Deploy and Maintain. Advise shows blockers; enforce checks implemented head-bound review and approval gates. Stored implement/verify receipts read as build/test; new enabled receipts use canonical ids. See [the SDLC contract](sdlc.md) for gates, required check names, local receipts, console-only readbacks and the S0-S8 delivery table. A person accepts a spec issue with `ahub sdlc accept <task> --issue <n>` (S1). A PR merged outside the hub is recorded with `ahub sdlc adopt-merge <task> --pr <n>` (person or current conductor), which approves the task and releases dependents only at its recorded head with green required checks ([adoption](sdlc.md#adopting-a-pr-merged-outside-the-hub-1328-t3)). The planner records plan reviews with review and CI scope (`hub_plan_review`, `ahub sdlc plan-review`) and grooms with `ahub backlog groom`; `ahub backlog return <task> <revision> <reason>` returns accepted, untouched work (S9). `ahub sdlc costs [owner/repo]` reports review rounds and CI runs of merged PRs without writing the board (S10). `ahub sdlc metrics [--since <YYYY-MM-DD|ISO time>]` (the planner tool `hub_sdlc_metrics`, planner or person, read-only) reports lead times, first-pass approval and check rates, rework rounds, stale-head re-reviews and open stalls from board history, with `unknown` counted and never 0; optional `[bands.<metric>]` in `sdlc.toml` add control bands that the daemon checks every five minutes in advise or enforce, writing a hub notice (`log`), a read-only `triage` backlog task (`diagnose`) or a `plan` backlog card (`propose`), one per breach episode and never a GitHub issue (S7, see [metrics](sdlc.md#sdlc-metrics-and-control-bands-481-s7)). With the lifecycle on, a task's issue identity is linked when it is proposed or accepted, from the one issue it names (an imported GitHub issue, or a `#N`, `owner/repo#N` or issue URL in its title); a title that names a sibling repository (`agent-mem#13`) links only when `refs.repo` names it, and without `refs.repo` the propose result says to set it. `ahub backlog groom` also backfills up to 32 links per call, within 1 s (#723). S11 release trains ship in 0.12.37 (see [release scheduling](#planner-release-scheduling)). S3 structured review findings (an open Important finding blocks approval in enforce; `max_nits` in `sdlc.toml` caps nits) and S2 literal-path plan conformance with the person-only `ahub sdlc accept-departure <task> <head> <reason...>` are in source; see [findings](sdlc.md#structured-review-findings-481-s3) and [plan conformance](sdlc.md#plan-conformance-481-s2). S4 [test integrity](sdlc.md#test-integrity-481-s4) and S6 [release authorization](#release-approval-and-optional-tag-guard) are in source too. S5 is in source as an [eval gate mechanism](sdlc.md#eval-gate-for-agent-configuration-481-s5) with no suite chosen, and S7 adds merge-time readback, [release metrics](sdlc.md#release-metrics-481-ac12) and an opt-in security baseline; a full live advise/release cycle and the per-release gates-run record remain pending. Owners/reviewers record bounded identities through `hub_sdlc_record`; these grant no additional authority. Off output, receipt and schema shapes stay unchanged. #1403 adds a `[security]` table whose paths need a recorded `security_pass` on the approving review ([security pass](sdlc.md#security-pass-for-sensitive-paths-hub-task-895-1403-a2)), `ahub sdlc audit start|show` with a hub-written coverage ledger ([audit](sdlc.md#security-audit-with-a-coverage-ledger-hub-task-896-1403-a4-a5)), plan intent fields with advisory base drift on accept and done, and `ahub sdlc survey start|show` ([surveys](sdlc.md#advisor-surveys-and-considered-findings-1403-t7)); while survey or considered-finding state exists, a restart, upgrade or recovery onto a target without `advisor_surveys` is refused. The person may instruct the configured conductor in its own session to run `ahub sdlc configure` for `off`/`advise` and required checks ([#1432](sdlc.md#instructed-conductor-configuration-1432)). In `advise` or `enforce`, `ahub sdlc readback start|show <task>` (person or current conductor) asks a reviewer-role peer that neither proposed nor owns the task to state the spec issue back, a report that never gates acceptance ([spec read-back](sdlc.md#spec-read-back-1658)), and an optional `[risk]` table in `sdlc.toml` derives a risk tier from a filed change's paths, a `high` change owing a verifier card from a peer other than the implementer ([risk tier](sdlc.md#minimum-review-by-risk-tier-1645)).

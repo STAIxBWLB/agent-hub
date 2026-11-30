@@ -11,7 +11,10 @@ import { loadSdlc } from "../src/hub/sdlc.ts";
 
 // #1065 T1: the init settings table, its plan rows, validated writes, flags and help.
 /** #1645 T4: a newly created sdlc.toml carries the `[risk]` table commented out, after the keys `ahub init` writes. */
-const RISK_SCAFFOLD = `# Minimum review by risk tier (#1645): globs that make a change high, or that keep it low. A path no pattern names is medium, and a
+const RISK_SCAFFOLD = `# Automatic reruns for one failed required shard on a ready PR (#1801). Default is 0 (off).
+# ci_shard_retries = 0
+
+# Minimum review by risk tier (#1645): globs that make a change high, or that keep it low. A path no pattern names is medium, and a
 # path under [security] is always high. With this table commented out no tier is derived and every review stays as it is today.
 # [risk]
 # high = ["src/hub/sdlc-merge.ts", "src/local/**"]
