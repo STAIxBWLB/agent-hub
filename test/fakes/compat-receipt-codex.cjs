@@ -51,6 +51,8 @@ rl.on("line", line => {
     if (fault === "unrelated-then-exit") { process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: 99, result: {} }) + "\n", () => process.exit(0)); return; }
     if (fault === "request-then-exit") { process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "server/ask", params: {} }) + "\n", () => process.exit(0)); return; }
     if (fault === "request-first") send({ id: 1, method: "server/ask", params: {} });
+    if (fault === "request-with-result-first") send({ id: 1, method: "server/ask", result: { userAgent: "ahub-compat-receipt/0.0.1 (x)" } });
+    if (fault === "both-then-exit") { process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {}, error: { code: 1, message: "x" } }) + "\n", () => process.exit(0)); return; }
     if (fault === "oversized") { const chunk = "x".repeat(65536) + "\n"; for (let i = 0; i < 40; i++) process.stdout.write(chunk); return; }
     if (fault === "exit-after-init") { process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { userAgent: `ahub-compat-receipt/${fixture.version} (Mac OS; arm64)` } }) + "\n", () => process.exit(0)); return; }
     const version = fault === "wrong-version" ? "0.0.1" : fixture.version;

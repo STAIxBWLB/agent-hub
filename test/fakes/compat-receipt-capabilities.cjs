@@ -68,7 +68,7 @@ rl.on("line", line => {
     const name = fault === "wrong-identity" ? "other-agent" : qwen ? "qwen-code" : "Kimi Code CLI";
     const version = fault === "wrong-version" ? "0.0.1" : fixture.version;
     if (fault === "malformed") { process.stdout.write("this is not json\n"); return; }
-    const caps = fault === "no-load-session" ? { loadSession: false, sessionCapabilities: {} } : fault === "no-session-caps" ? { loadSession: true, sessionCapabilities: { list: {} } }
+    const caps = fault === "no-load-session" ? { loadSession: false, sessionCapabilities: { list: {}, resume: {}, close: {}, delete: {}, fork: {}, additionalDirectories: {} } } : fault === "no-session-caps" ? { loadSession: true, sessionCapabilities: { list: {} } }
       : { loadSession: true, sessionCapabilities: { list: {}, resume: {}, close: {}, delete: {}, fork: {}, additionalDirectories: {} } };
     send({ id: request.id, result: { protocolVersion: 1, agentInfo: qwen ? { name, title: "Qwen Code", version } : { name, version }, ...(qwen ? {} : { agentCapabilities: caps }) } });
   } else if (request.method === "session/new") {

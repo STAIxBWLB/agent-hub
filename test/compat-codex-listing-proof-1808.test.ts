@@ -130,6 +130,8 @@ real("only a response to a request we sent counts as an answer: an unrelated id 
   expect((await runCodexCapabilityProofs(fixture("unrelated-then-exit").context, REAL))["skills-list-shape"]).toEqual({ status: "not-run", cause: "input" });
   expect((await runCodexCapabilityProofs(fixture("request-then-exit").context, REAL))["skills-list-shape"]).toEqual({ status: "not-run", cause: "input" });
   expect((await runCodexCapabilityProofs(fixture("request-first").context, REAL))["skills-list-shape"]).toEqual(PASS);
+  expect((await runCodexCapabilityProofs(fixture("request-with-result-first").context, REAL))["skills-list-shape"]).toEqual(PASS); // a message with a method is never the response, whatever else it carries
+  expect((await runCodexCapabilityProofs(fixture("both-then-exit").context, REAL))["skills-list-shape"]).toEqual({ status: "not-run", cause: "input" }); // result and error together is no response
 }, 20_000);
 
 real("a symlinked temp root that still names the fixture file is accepted", async () => {
