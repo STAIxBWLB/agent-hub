@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, copyFileSync, fstatSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CLAUDE_CHANNEL } from "../../../src/cli/launch.ts"; // loaded first: the launch definition below needs this module initialized (a module cycle)
 import { realPath } from "../../../src/hub/project.ts";
 import { profile, sandboxAvailable } from "../../../src/local/sandbox.ts";
 import { type Cause, type ProofContext, type ProofResult, type ProofResults } from "../types.ts";
@@ -32,11 +33,10 @@ interface Driver { status: unknown; cause: unknown; version: unknown; promptsSen
 
 /** The flag and its value exactly as the launcher builds them. */
 export async function launcherChannelArguments(): Promise<[string, string] | undefined> {
-  await import("../../../src/cli/launch.ts");
   const { claudeNativeLaunch } = await import("../../../src/adapters/definitions/native-cli-claude-launch.ts");
   const plan = claudeNativeLaunch({ instance: "compat", form: "interactive", projectRoot: "/", stateDir: "/", entrypoint: "compat", userArgs: [], unattended: false, preview: true, env: {} } as never);
   const [flag, value] = plan.args;
-  return typeof flag === "string" && typeof value === "string" && /^--[a-z][a-z-]*$/.test(flag) && value.length > 0 && value.length <= 256 ? [flag, value] : undefined;
+  return typeof flag === "string" && typeof value === "string" && /^--[a-z][a-z-]*$/.test(flag) && value === CLAUDE_CHANNEL && value.length <= 256 ? [flag, value] : undefined;
 }
 
 export async function runClaudeChannelProofs(context: ProofContext, sandboxExec = "/usr/bin/sandbox-exec"): Promise<ProofResults> {

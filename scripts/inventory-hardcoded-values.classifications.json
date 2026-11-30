@@ -3396,5 +3396,12 @@
   "src/ui/plugin.ts:title:inline:#${p.task}: ${String(p.action).slice(0, 32)}.slice=200#0": "safety floor",
   "src/ui/plugin.ts:title:inline:String(p.action).slice=32#0": "safety floor",
   "src/ui/task-progress.ts:waiting:inline:waiting=0#0": "contract",
-  "src/version.ts:displayVersion:inline:value.length <= 64=64#0": "safety floor"
+  "src/version.ts:displayVersion:inline:value.length <= 64=64#0": "safety floor",
+  "scripts/compat-receipts/proofs/claude-channel-parse.py:one_run:inline:timeout=2#0": "safety floor",
+  "scripts/compat-receipts/proofs/claude-channel-parse.py:one_run:inline:timeout=3#0": "safety floor",
+  "scripts/compat-receipts/proofs/claude-channel-parse.py:send:inline:timeout=3#0": "safety floor",
+  "scripts/compat-receipts/proofs/claude-channel-parse.py:send:inline:timeout=3#1": "safety floor",
+  "scripts/compat-receipts/proofs/claude-channel.ts:launcherChannelArguments:inline:value.length <= 256=256#0": "safety floor",
+  "scripts/compat-receipts/proofs/claude-channel.ts:runSeconds:inline:Math.max=1#0": "safety floor",
+  "scripts/compat-receipts/proofs/claude-channel.ts:runSeconds:inline:Math.min=10#0": "safety floor"
 }
