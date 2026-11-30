@@ -1575,6 +1575,181 @@ var init_version = __esm(() => {
   VERSION = package_default.version;
 });
 
+// src/hub/hub-check.ts
+function expectedHubLink(definition, form) {
+  return definition?.transport === "ws-pull" || form !== undefined && definition?.attach?.pullOnlyForms?.includes(form) ? "pull" : "push";
+}
+function renderHubCheck(check, only) {
+  const rows = only ? check.peers.filter((peer) => only.includes(peer.id)) : check.peers.filter((peer) => peer.observed !== "offline" || !peer.ok);
+  const lines = [`Hub check (agent-hub ${check.version}, control port ${check.controlPort})`];
+  for (const peer of rows) {
+    if (peer.ok && peer.observed !== "offline") {
+      lines.push(`  \u2713 ${peer.id}: ${peer.observed}${peer.queued ? `, ${peer.queued} queued` : ""}`);
+      continue;
+    }
+    lines.push(`  \u26A0 ${peer.id}: ${peer.observed}${peer.cause ? `, ${peer.cause}` : ""}${peer.queued ? `, ${peer.queued} queued` : ""}${peer.nextStep ? `; next: ${peer.nextStep}` : ""}`);
+  }
+  if (rows.length === 0)
+    lines.push("  no agents attached");
+  return lines;
+}
+function renderHubCheckUnavailable(result = HUB_CHECK_UNAVAILABLE) {
+  return [`Hub check: \u26A0 ${result.cause}; next: ${result.nextStep}`];
+}
+var UNVERIFIED, HUB_CHECK_UNAVAILABLE;
+var init_hub_check = __esm(() => {
+  UNVERIFIED = new Set(["launch-unverified", "unknown", "unreported"]);
+  HUB_CHECK_UNAVAILABLE = { unavailable: true, cause: "the hub check could not be read from the hub", nextStep: "ahub status" };
+});
+
+// node_modules/@staix/cli-output/src/index.ts
+function terminalText(value, options = {}) {
+  const text = String(value ?? "").replace(/\r\n?/g, `
+`).replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)/g, "").replace(/\x1b[P_X^][\s\S]*?(?:\x1b\\|$)/g, "").replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*(?:[@-~]|(?=\n|$))/g, "").replace(/\x1b[^\n]?/g, "");
+  return options.singleLine ? text.replace(/[\x00-\x1f\x7f-\x9f]/g, " ") : text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
+}
+function paint(spans, color, styles = {}) {
+  return spans.map((span) => {
+    const text = terminalText(span.text);
+    const role = span.role && Object.hasOwn(ROLE_SGR, span.role) ? ROLE_SGR[span.role] : undefined;
+    const custom = span.style && Object.hasOwn(styles, span.style) ? styles[span.style] : undefined;
+    if (custom && !/^\x1b\[[0-9;]+m$/.test(custom))
+      throw new Error(`invalid SGR for style ${span.style}`);
+    const sgr = role !== undefined ? role : custom;
+    return color && sgr && text ? sgr + text + SGR_RESET : text;
+  }).join("");
+}
+var SGR_RESET = "\x1B[0m", ROLE_SGR, MARKERS, EXIT;
+var init_src = __esm(() => {
+  ROLE_SGR = Object.freeze({
+    header: "\x1B[1;34m",
+    section: "\x1B[1;35m",
+    key: "\x1B[34m",
+    value: "",
+    success: "\x1B[1;32m",
+    warning: "\x1B[1;33m",
+    error: "\x1B[1;31m",
+    hint: "\x1B[90m",
+    accent: "\x1B[36m"
+  });
+  MARKERS = Object.freeze({
+    ok: { glyph: "\u2713", ascii: "ok", role: "success" },
+    fail: { glyph: "\u2717", ascii: "x", role: "error" },
+    warn: { glyph: "\u26A0", ascii: "!", role: "warning" },
+    absent: { glyph: "-", ascii: "-", role: "hint" },
+    unknown: { glyph: "?", ascii: "?", role: "hint" },
+    pending: { glyph: "~", ascii: "~", role: "hint" },
+    active: { glyph: "*", ascii: "*", role: "success" },
+    next: { glyph: "\u2192", ascii: "->", role: "accent" }
+  });
+  EXIT = Object.freeze({ ok: 0, fail: 1, usage: 2, tempfail: 75 });
+});
+
+// src/cli/output-standard.ts
+var TONE_SGR;
+var init_output_standard = __esm(() => {
+  init_src();
+  TONE_SGR = Object.freeze({ strong: "\x1B[1;36m", failure: "\x1B[31m", number: "\x1B[1m", issueRef: "\x1B[4m", taskRef: "\x1B[4;35m" });
+});
+
+// src/cli/warn-line.ts
+var plain = (text) => text.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)/g, "").replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
+var init_warn_line = __esm(() => {
+  init_output_standard();
+});
+
+// src/cli/launch-check.ts
+async function readLaunchCheck(connectOnce, totalMs = LAUNCH_CHECK_TOTAL_MS) {
+  const deadline = Date.now() + totalMs;
+  let expired = false;
+  let open;
+  let timer;
+  const closeOpen = () => {
+    const client = open;
+    open = undefined;
+    try {
+      client?.close();
+    } catch {}
+  };
+  const attempt = (async () => {
+    const client = await connectOnce(Math.max(1, deadline - Date.now()));
+    if (expired) {
+      try {
+        client.close();
+      } catch {}
+      return;
+    }
+    open = client;
+    const reply = await client.request({ t: "status" }, Math.max(1, deadline - Date.now()));
+    const check = reply?.status?.hubCheck;
+    return check && Array.isArray(check.peers) ? check : undefined;
+  })().catch(() => {
+    return;
+  });
+  try {
+    return await Promise.race([attempt, new Promise((resolve) => {
+      timer = setTimeout(() => {
+        expired = true;
+        closeOpen();
+        resolve(undefined);
+      }, totalMs);
+    })]);
+  } catch {
+    return;
+  } finally {
+    if (timer)
+      clearTimeout(timer);
+    closeOpen();
+  }
+}
+function cleanLine(line) {
+  return plain(line.replace(/[\r\n]+/g, " "));
+}
+function renderLaunchCheck(check, peer, definition, form) {
+  if (!check)
+    return renderHubCheckUnavailable(HUB_CHECK_UNAVAILABLE);
+  const row = check.peers.find((item) => item.id === peer);
+  const expected = row?.expected ?? expectedHubLink(definition, form);
+  const lines = [renderHubCheck(check, [])[0], `  ${peer}: starting, expected link ${expected}, ${row ? `${row.queued} queued` : "queue unknown"}; check again after it starts: ahub status`];
+  if (row && row.observed !== "offline")
+    lines.push(`  state before this launch: ${row.observed}${row.cause ? `, ${row.cause}` : ""}`);
+  return lines;
+}
+function fixedName(token) {
+  if (token === undefined)
+    return;
+  if (token.startsWith("-p"))
+    return "-p";
+  for (const flag of ["--print", "--output-format", "--dangerously-load-development-channels"])
+    if (token.startsWith(flag))
+      return flag;
+  return FIXED_WORDS.has(token) ? token : undefined;
+}
+function claudeArgvNextStep(command, position) {
+  if (position === undefined)
+    return "Shorten the arguments passed to ahub claude (long command lines and control characters are not attested), then run it again.";
+  if (position <= 2)
+    return `Try ahub claude --session-id "$(uuidgen | tr 'A-Z' 'a-z')" and report it on #1798`;
+  const name = fixedName(command.trim().split(/\s+/)[position]);
+  if (name === undefined)
+    return "Remove the argument at that position, or start ahub claude without your prompt and type it in the session; the channel is not attested while it is there.";
+  return `${name} runs Claude without its channel or changes which channels load, so no hub link can attach; start without ${name}, and if it is a word in your prompt, start ahub claude without the prompt and type it in the session.`;
+}
+function printLaunchCheck(snapshot, peer, definition, form = "tui") {
+  if (process.stderr.isTTY !== true)
+    return;
+  const candidate = snapshot?.hubCheck;
+  const check = candidate && Array.isArray(candidate.peers) ? candidate : undefined;
+  for (const line of renderLaunchCheck(check, peer, definition, form))
+    console.error(cleanLine(line));
+}
+var LAUNCH_CHECK_TOTAL_MS = 3000, FIXED_WORDS, START_HOOK_TIMEOUT_S = 5;
+var init_launch_check = __esm(() => {
+  init_hub_check();
+  init_warn_line();
+  FIXED_WORDS = new Set(["--background", "--detach", "--daemon", "daemon", "bg", "bg-spare"]);
+});
+
 // src/cli/facts-hook.ts
 init_claude_state();
 init_native_facts_hooks();
@@ -2110,6 +2285,9 @@ class ControlClient {
     Promise.allSettled([...this.invocations].map((request) => this.request({ t: "request_cancel", request }, 3000))).finally(() => this.ws.close());
   }
 }
+
+// src/cli/start-check.ts
+init_launch_check();
 
 // src/cli/facts-hook.ts
 function nativeHookIdentity(stateDir, peer, env = process.env) {

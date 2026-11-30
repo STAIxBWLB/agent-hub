@@ -1,4 +1,5 @@
 import { retainedLaunchWarning } from "./native-cli-retained.ts";
+import { printLaunchCheck } from "../../cli/launch-check.ts";
 import type { NativeCliEntryContext } from "./native-cli-entry-types.ts";
 
 export async function runCodexEntry(ctx: NativeCliEntryContext): Promise<void> {
@@ -26,6 +27,7 @@ export async function runCodexEntry(ctx: NativeCliEntryContext): Promise<void> {
   const hub = await connect();
   const snapshot = (await hub.request({ t: "status" })).status;
   const warning = retainedLaunchWarning(snapshot, peer, ctx.definition); if (warning) console.error(warning);
+  printLaunchCheck(snapshot, peer, ctx.definition, "tui");
   const res = await hub.request({ t: "start", peer, args: { unattended: launch0.unattended === true }, operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
   if (!res.ok) { hub.close(); fail(res.error); }
   if (ctx.instance) {

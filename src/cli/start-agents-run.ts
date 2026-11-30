@@ -24,18 +24,10 @@ export function startLine(id: string, reply: Record<string, any>): string {
   return `${id}: not started: ${String(reply.error ?? "the hub refused")}`;
 }
 
-/** Asks for every listed peer at once and returns the lines in list order. A refusal or a failed request never stops the others. */
-export async function startDefaultAgents(client: StartRequester, agents: readonly string[]): Promise<string[]> {
-  return Promise.all(agents.map(async id => {
-    try { return startLine(id, await client.request({ t: "peer_start", peer: id }, MAX_COMMAND_MS + 5_000)); }
-    catch (error) { return `${id}: not started: ${(error as Error).message}`; }
-  }));
-}
-
 /** One agent's start outcome, kept as data so the hub check never parses a printed line. */
 interface StartResult { id: string; line: string; started: boolean; expected?: ExpectedLink; /** The hub's own refusal text and manual command, when the start was refused. */ refusal?: { cause: string; nextStep?: string } }
 
-/** Like `startDefaultAgents`, but each outcome keeps its `ok` and its refusal (#1798). `startLine` stays the one place a line is worded. */
+/** Asks for every listed peer at once; each outcome keeps its `ok` and its refusal (#1798). `startLine` stays the one place a line is worded. */
 async function startDefaultAgentResults(client: StartRequester, agents: readonly string[]): Promise<StartResult[]> {
   return Promise.all(agents.map(async (id): Promise<StartResult> => {
     try {

@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import type { ClaudeLaunchRecord } from "../../cli/launch.ts";
 import type { NativeCliEntryContext } from "./native-cli-entry-types.ts";
 import { claudeStateFile, isClaudeSessionUuid } from "../../hub/claude-state.ts";
+import { claudeArgvNextStep, printLaunchCheck, readLaunchCheck } from "../../cli/launch-check.ts";
 
 /** Preserve native selectors. A picker, continuation or fork without an explicit id stays unattested. */
 function managedSession(nativeArgs: string[]): string | undefined {
@@ -75,6 +76,7 @@ export async function runClaudeEntry(ctx: NativeCliEntryContext): Promise<void> 
   }
   // Turn-free facts and opted-in task sweeps share native PreToolUse/PostToolUse/Stop observations.
   const facts = claudeObservationHooks(projectConfig(), { script: join(cliDir, "facts-hook.ts"), stateDir });
+  if (facts) facts.startCheck = true; // #1798 T3: the interactive entry alone opts in to the session-start Hub check
   let previousLaunch: unknown;
   try { previousLaunch = JSON.parse(readFileSync(join(stateDir, claudeStateFile("claude-launch", peer)), "utf8")); } catch { /* no previous managed launch */ }
   const launch = buildLaunch("claude", args, { unattended: unattendedEnv, statusLine: { script: join(cliDir, "statusline-tee.ts"), stateDir, ...(original ? { original } : {}) }, ...(facts ? { facts } : {}) });
@@ -94,12 +96,17 @@ export async function runClaudeEntry(ctx: NativeCliEntryContext): Promise<void> 
     const evidence = classifyClaudeParentCommand([launch.cmd, ...launch.args].join(" "), position => { rejectedPosition = position; });
     if (evidence !== "development-channel-launch") {
       const cause = rejectedPosition === undefined ? "command length or control characters" : `argv[${rejectedPosition}]`;
-      console.error(`Hub check failed for Claude channel (${evidence} at ${cause}). Try ahub claude --session-id "$(uuidgen | tr 'A-Z' 'a-z')" and report it on #1798.`);
+      console.error(`Hub check failed for Claude channel (${evidence} at ${cause}). ${claudeArgvNextStep([launch.cmd, ...launch.args].join(" "), rejectedPosition)}`);
     }
     if (launch.warning) console.error(launch.warning);
+    // #1798 T3: the pre-launch Hub check runs inside runClaudeLaunch, just before the spawn. One read, one 3 s total deadline, no retry.
+    const beforeSpawn = async () => {
+      if (process.stderr.isTTY !== true) return; // nothing would print, so make no connection
+      printLaunchCheck({ hubCheck: await readLaunchCheck(timeoutMs => ctx.connectOnce(timeoutMs)) }, peer, ctx.definition, "tui");
+    };
     const env = nativeLaunchEnv("claude", childEnv());
     if (ctx.instance) env.AGENTHUB_PEER_ID = peer; // the channel plugin and the statusline tee write for this instance
-    result = await runClaudeLaunch(launch, { cwd: executionCwd, stateDir, env: { ...env, AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd }, ...(launchRecord ? { record: launchRecord } : {}) });
+    result = await runClaudeLaunch(launch, { cwd: executionCwd, stateDir, env: { ...env, AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd }, ...(launchRecord ? { record: launchRecord } : {}), beforeSpawn });
   } finally {
     cleanupClaudeSettings(stateDir, launch.settingsFile);
   }

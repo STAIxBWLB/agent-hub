@@ -13359,15 +13359,21 @@ export async function startDaemon(opts: DaemonOptions) {
       case "status": {
         const sendStatus = () => {
           const current = status(c.role === "console", false, true, c.role === "console" || (c.role === "tools" || c.role === "peer") && c.peer === conductorPeer(config.roles), c.role === "console");
+          // #1798 T3, display only: whether this tools connection runs under the launch the peer's current channel socket attached with. It labels a startup
+          // notice and decides nothing: not admission, routing, delivery or permissions. Anyone holding the control token can send any launch id, so it is
+          // a hint, never evidence. Per request, never cached or stored; the launch id itself is never returned, logged or recorded. Absent for every
+          // other requester: a console, a minted session, a hub-owned tools child, a connection with no launch id, or a peer that is not a Claude channel.
+          const thisLaunch = c.role === "tools" && !c.session && !c.toolsOwner && c.peer && c.launchId && definitionOf(c.peer)?.transport === "claude-channel"
+            ? { thisLaunch: (bus.peers.get(c.peer) as { managedLaunchId?: unknown } | undefined)?.managedLaunchId === c.launchId } : {};
           if ((c.role === "console" || c.role === "tools") && msg.specs === true) {
             const summary = projectSpecs.status();
             if (summary) {
               const missingBlockHint = !specsMissingBlockHintShown && projectSpecs.missingBlock() === true;
               if (missingBlockHint) specsMissingBlockHintShown = true;
-              return void reply({ t: "status", status: { ...current, specs: { ...summary, ...(missingBlockHint ? { missingBlockHint: true } : {}) } } });
+              return void reply({ t: "status", status: { ...current, ...thisLaunch, specs: { ...summary, ...(missingBlockHint ? { missingBlockHint: true } : {}) } } });
             }
           }
-          return void reply({ t: "status", status: current });
+          return void reply({ t: "status", status: { ...current, ...thisLaunch } });
         };
         if (orphanChecks && !startupSpecPending()) return sendStatus();
         void Promise.all([orphanSweep, firstSpecProbe]).then(() => {

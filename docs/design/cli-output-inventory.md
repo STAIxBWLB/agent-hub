@@ -209,20 +209,20 @@ Interpolated and daemon-supplied strings require runtime fixtures. They are coun
 
 | Command | Text source | Stream | Literal width |
 | --- | --- | --- | ---: |
-| recovery | src/cli/main.ts:1065 | stdout | 29 |
-| recovery | src/cli/main.ts:1098 | stdout | 60 |
-| projects | src/cli/main.ts:1192 | stdout | 45 |
-| ui | src/cli/main.ts:1216 | stdout | 57 |
-| ui | src/cli/main.ts:1239 | stdout | 76 |
-| models | src/cli/main.ts:1638 | stdout | 11 |
-| say | src/cli/main.ts:1662 | stdout | 46 |
-| roadmap | src/cli/main.ts:1866 | stdout | 46 |
-| deliverables | src/cli/main.ts:2110 | stdout | 70 |
-| roster | src/cli/main.ts:2661 | stdout | 19 |
+| recovery | src/cli/main.ts:1072 | stdout | 29 |
+| recovery | src/cli/main.ts:1105 | stdout | 60 |
+| projects | src/cli/main.ts:1199 | stdout | 45 |
+| ui | src/cli/main.ts:1223 | stdout | 57 |
+| ui | src/cli/main.ts:1246 | stdout | 76 |
+| models | src/cli/main.ts:1645 | stdout | 11 |
+| say | src/cli/main.ts:1669 | stdout | 46 |
+| roadmap | src/cli/main.ts:1873 | stdout | 46 |
+| deliverables | src/cli/main.ts:2117 | stdout | 70 |
 | roster | src/cli/main.ts:2668 | stdout | 19 |
-| autonomy | src/cli/main.ts:2719 | stdout | 75 |
-| bench | src/cli/main.ts:3026 | stdout | 107 |
-| usage | src/cli/main.ts:3210 | stderr | 121 |
+| roster | src/cli/main.ts:2675 | stdout | 19 |
+| autonomy | src/cli/main.ts:2726 | stdout | 75 |
+| bench | src/cli/main.ts:3033 | stdout | 107 |
+| usage | src/cli/main.ts:3217 | stderr | 121 |
 
 ## Renderer candidates
 
@@ -248,6 +248,7 @@ The separate report-by-task fixture measures 79 cells.
 | src/cli/help.ts:renderOverview | CLI | Direct | LayoutReport, blank, paint, wrap | 79 |
 | src/cli/intake-output.ts:renderIntake | CLI | Direct | Report, grid | 76 |
 | src/cli/intake-output.ts:renderIntakeChange | CLI | Direct | Report, grid | 54 |
+| src/cli/launch-check.ts:renderLaunchCheck | CLI | - | Inline / indirect | Unmeasured |
 | src/cli/learn-output.ts:renderLearnList | CLI | Direct | Report, grid | 55 |
 | src/cli/learn-output.ts:renderLearnAccepted | CLI | Direct | Report, grid | Unmeasured |
 | src/cli/learn-output.ts:renderLearnChange | CLI | Direct | Report | 70 |

@@ -268,7 +268,6 @@
   "src/cli/specs.ts#SpecsStampTerminal",
   "src/cli/start-agents-run.ts#SetupStartPorts",
   "src/cli/start-agents-run.ts#StartRequester",
-  "src/cli/start-agents-run.ts#startDefaultAgents",
   "src/cli/start-agents-run.ts#startLine",
   "src/cli/status-lines.ts#BackendRow",
   "src/cli/status-lines.ts#MemorySyncRow",

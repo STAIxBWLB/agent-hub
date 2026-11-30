@@ -11,6 +11,8 @@ export interface NativeCliEntryContext {
   args: string[]; cwd: string; stateDir: string; cliDir: string; unattendedEnv: boolean; definition: AdapterDefinition;
   projectConfig(): HubConfig;
   connect(): Promise<ControlClient>;
+  /** #1798 T3: one connection attempt as the caller's own identity, no retry, no instance check, no retry message and never the delegated audit connection. */
+  connectOnce(timeoutMs: number): Promise<ControlClient>;
   fail(message: string): never;
   exec(bin: string, argv: string[], tool?: "claude" | "codex" | "kimi"): never;
   execWithEnv(bin: string, argv: string[], extra: NodeJS.ProcessEnv): never;

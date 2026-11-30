@@ -9,6 +9,7 @@ import { matchesPolicy } from "../hub/path-policy.ts";
 import { realPath } from "../hub/project.ts";
 import { isAgentConfigPath, isInstructionPath, isPermissionMode, hardLinked, isHubWritePath } from "../hub/permission-paths.ts";
 import { ControlClient } from "../hub/control-client.ts";
+import { startCheck } from "./start-check.ts";
 
 /** A library call may target another hub; only the managed command hook inherits that target's native identity. */
 export function nativeHookIdentity(stateDir: string, peer: string, env: NodeJS.ProcessEnv = process.env): { nativeInstanceId?: string; nativeLaunchId?: string; hookPurpose?: string } {
@@ -110,7 +111,13 @@ export async function factsHook(stdin: string, stateDir: string, peer: string, t
 if (import.meta.main) {
   try {
     const stateDir = process.env.AGENTHUB_STATE_DIR;
-    const out = stateDir ? await factsHook(await Bun.stdin.text(), stateDir, process.env.AGENTHUB_PEER_ID ?? defaultChannelPeer(undefined), 2000, process.env.AGENTHUB_HOOK_EVENT) : undefined;
+    const peer = process.env.AGENTHUB_PEER_ID ?? defaultChannelPeer(undefined);
+    let out: string | undefined;
+    if (process.env.AGENTHUB_HOOK_PURPOSE === "start-check") {
+      // #1798 T3: this exact purpose runs the session-start Hub check and never reaches `factsHook`, even on an error: it sends no facts or native_facts request.
+      const document = stateDir ? await startCheck(await Bun.stdin.text(), stateDir, peer, process.env.AGENTHUB_LAUNCH_ID || undefined) : undefined; // display only: the daemon compares it with the attached socket's own launch id
+      out = document ? JSON.stringify(document) : undefined;
+    } else out = stateDir ? await factsHook(await Bun.stdin.text(), stateDir, peer, 2000, process.env.AGENTHUB_HOOK_EVENT) : undefined;
     if (out) console.log(out);
   } catch {
     // a hook that fails must not get in the way of the tool call
