@@ -14,7 +14,6 @@ import { negotiateProtocol, protocolWindow } from "./protocol-window.ts";
 import { assertHubDbCompatible } from "./db-schema.ts";
 import { verifyPackage, verifyRecoveryTarget } from "../cli/recovery-package.ts";
 import { VERSION } from "../version.ts";
-import { startDaemon } from "./daemon.ts";
 import { terminalOpener } from "./terminal-open.ts";
 import { Registry, type Project } from "./registry.ts";
 import { CODEX_APP, CODEX_PROXY, CONTROL } from "./ports.ts";
@@ -120,7 +119,7 @@ export async function runProjectDaemon(project: Project, unattended = false): Pr
   const registry = new Registry();
   const instanceId = randomUUID();
   let claimed = false;
-  let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined;
+  let daemon: Awaited<ReturnType<typeof import("./daemon.ts").startDaemon>> | undefined;
   // ponytail: shutdown is bounded as a whole, not per peer; a peer whose stop never settles
   // escapes only through this process-level deadline (issue #56). 15 s leaves the amem
   // SessionEnd capture row each peer's stop() awaits (`Capture.end`) its chance. Upgrade path: per-peer stop deadlines.
@@ -139,6 +138,7 @@ export async function runProjectDaemon(project: Project, unattended = false): Pr
     const before = await inspectProject(registry.get(project.id) ?? project);
     if (before.state === "running" || before.state === "starting") return;
     if (before.state !== "stopped") throw new Error(before.error ?? before.state);
+    const { startDaemon } = await import("./daemon.ts");
     claimed = registry.claim(project.id, instanceId, process.pid, processSignature(process.pid));
     if (!claimed) return;
     registry.runtimeCaptureLocked(() => {

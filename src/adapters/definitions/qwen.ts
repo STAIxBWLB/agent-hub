@@ -1,4 +1,4 @@
-import { describe } from "../compat.ts";
+import { NATIVE_CLI_HELP } from "./native-help.ts";
 import { runQwenEntry } from "./native-cli-entry-qwen.ts";
 import { previewQwen } from "./native-cli-preview-qwen.ts";
 import { QWEN_DISPLAY } from "./native-display.ts";
@@ -12,8 +12,8 @@ import { createQwenDual } from "./native-factories.ts";
 /** Production Qwen policy. Legacy AcpPeer callers opt in separately through qwen025. */
 export const QWEN_DEFINITION: AdapterDefinition = {
   api: 1,
-  kind: "qwen",
-  projection: { roleRank: 5, helpRank: 5, plannerEligible: true, conductorEligible: false, reviewerEligible: true },
+  kind: NATIVE_CLI_HELP.qwen.kind,
+  projection: { roleRank: 5, helpRank: NATIVE_CLI_HELP.qwen.projection.helpRank, plannerEligible: true, conductorEligible: false, reviewerEligible: true },
   displayName: "Qwen Code",
   family: "qwen",
   transport: "acp",
@@ -48,7 +48,7 @@ export const QWEN_DEFINITION: AdapterDefinition = {
     conductorStartArgs: args => args.length ? new Error("conductor starts accept no launch overrides; use ahub qwen") : {},
   },
   identity: { mcp: "acp-session" },
-  instances: { mode: "headless" },
+  instances: NATIVE_CLI_HELP.qwen.instances,
   permission: {
     grants: {
       ask: "every write, edit and shell command asks",
@@ -74,7 +74,7 @@ export const QWEN_DEFINITION: AdapterDefinition = {
   settle: { signal: "message-stop" },
   budget: { account: "qwen" },
   capabilities: { watch: true },
-  cli: { command: "qwen", entry: { lifecycleAdmission: true, execute: runQwenEntry }, preview: previewQwen, usage: [["ahub qwen [--mode headless|tui] [--model <alias>] [--session-id <id>] [--print-command]", `start optional Qwen Code ACP (${describe("qwen")}; roster.qwen, default off); --mode tui runs Qwen's own TUI in this terminal, driven through its dual-output files (${describe("qwen-dual")}); a hub deny ends the turn without an answer and a stalled turn is stopped with Esc in the Qwen terminal`, "start optional Qwen Code, headless or in its TUI"]], launchConfigKeys: ["qwen_cmd"], startWords: () => ["qwen"] },
+  cli: { command: "qwen", entry: { lifecycleAdmission: true, execute: runQwenEntry }, preview: previewQwen, usage: NATIVE_CLI_HELP.qwen.cli.usage, launchConfigKeys: ["qwen_cmd"], startWords: () => ["qwen"] },
   display: QWEN_DISPLAY,
   hooks: { recallPlatform: "qwen" },
 };

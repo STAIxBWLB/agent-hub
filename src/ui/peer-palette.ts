@@ -1,5 +1,4 @@
-import { definitionOf, OFFICE_PEER_ORDER } from "../adapters/registry.ts";
-import type { NATIVE_DISPLAYS } from "../adapters/definitions/native-display.ts";
+import { NATIVE_DISPLAYS } from "../adapters/definitions/native-display.ts";
 
 type NativePalette = { [Kind in keyof typeof NATIVE_DISPLAYS]: {
   tone: (typeof NATIVE_DISPLAYS)[Kind]["palette"]["tone"];
@@ -7,8 +6,7 @@ type NativePalette = { [Kind in keyof typeof NATIVE_DISPLAYS]: {
   css: (typeof NATIVE_DISPLAYS)[Kind]["palette"]["fg"];
 } };
 const other = { tone: "muted", ansi: "\x1b[90m", css: "#8a8f99" } as const;
-const nativePalette = Object.fromEntries(OFFICE_PEER_ORDER.map(kind => {
-  const palette = definitionOf(kind)!.display.palette;
+const nativePalette = Object.fromEntries(Object.entries(NATIVE_DISPLAYS).map(([kind, { palette }]) => {
   return [kind, { tone: palette.tone ?? other.tone, ansi: palette.ansi ?? other.ansi, css: palette.fg }];
 })) as NativePalette;
 

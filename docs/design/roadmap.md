@@ -23,6 +23,7 @@ paths:
   - src/hub/daemon.ts
   - src/hub/restart.ts
   - src/cli/roadmap.ts
+  - src/cli/roadmap-usage.ts
   - src/cli/roadmap-write.ts
   - src/cli/console.ts
   - src/cli/console-state.ts

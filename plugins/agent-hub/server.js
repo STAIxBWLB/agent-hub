@@ -638,34 +638,6 @@ var init_project = __esm(() => {
   init_platform();
 });
 
-// src/adapters/definitions/native-cli-preview-common.ts
-function publicArg(arg) {
-  const flags = new Set(["--settings", "--model", "--mcp-config", "--session-id", "--session-file", "--resume", "--continue", "--print", "--safe", "--new"]);
-  const key = arg.split("=", 1)[0];
-  return flags.has(key) ? arg.includes("=") ? key + "=" + REDACTED : key : REDACTED;
-}
-function nativeCommand(command, trusted) {
-  return command.map((value, i) => value === trusted[i] ? value : REDACTED);
-}
-function previewState(args, baseEnvNames) {
-  const unresolved = [];
-  const envNames = [...baseEnvNames];
-  const value = (flag) => {
-    const at = args.indexOf(flag);
-    if (at < 0)
-      return;
-    const next = args[at + 1];
-    if (!next || next.startsWith("--"))
-      throw new Error("missing option value");
-    return next;
-  };
-  return { unresolved, envNames, value };
-}
-function finishPreview(ctx, launch, envNames, unresolved, metadata, settings) {
-  return { tool: ctx.tool, ...metadata ?? {}, cmd: launch.cmd, args: launch.args, settings, envNames: [...new Set(envNames)].sort(), ...launch.warning ? { warning: launch.warning } : {}, unresolved, redaction: "Arbitrary user arguments, settings, commands and configured executable overrides are redacted. Environment values are never displayed.", needs: ["Native executable, accounts and runtime readiness are not checked."] };
-}
-var REDACTED = "[redacted]", UNRESOLVED = "[unresolved]";
-
 // src/adapters/compat.ts
 import { closeSync, constants, fstatSync, lstatSync as lstatSync3, mkdirSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from "fs";
 import { dirname as dirname3, join as join3 } from "path";
@@ -821,6 +793,50 @@ var init_compat = __esm(() => {
   };
   MAX_BYTES = 64 * 1024;
 });
+
+// src/adapters/definitions/native-help.ts
+var NATIVE_CLI_HELP;
+var init_native_help = __esm(() => {
+  init_compat();
+  NATIVE_CLI_HELP = {
+    claude: { kind: "claude", projection: { helpRank: 0 }, cli: { usage: [["ahub claude [--print-command] [--unattended] [args...]", "launch Claude Code with the hub channel", "launch Claude Code with the hub channel"]] }, instances: { mode: "external", roles: ["planner", "implementer", "verifier", "reviewer"] } },
+    codex: { kind: "codex", projection: { helpRank: 1 }, cli: { usage: [["ahub codex [--print-command] [--unattended] [args...]", "start the Codex adapter and attach the TUI", "start the Codex adapter and attach the TUI"]] }, instances: { mode: "headless" } },
+    kimi: { kind: "kimi", projection: { helpRank: 2 }, cli: { usage: [["ahub kimi [--print-command] [--mode tui|headless] [--model <alias>]", "default: Kimi's own TUI, pull-only via hub_inbox; no push, steer, watchdog, console approvals or automatic quota handoff. Select headless for ACP", "start Kimi in its own TUI, or headless over ACP"]] }, instances: { mode: "headless" } },
+    pi: { kind: "pi", projection: { helpRank: 6 }, cli: { usage: [["ahub pi [--print-command] [--mode headless|tui | --headless] [--backend auto|dgx|mlx] [--model <alias>] [--session-id <id>] [--session-file <path>] [--replace-session]", "start Pi: its TUI in this terminal unless --headless or the start mode setting (peers.pi.start_mode) says headless; without a terminal the hub opens one or says how", "start Pi in a terminal, or headless"]] }, instances: { mode: "headless" } },
+    local: { kind: "local", projection: { helpRank: 7 }, cli: { usage: [["ahub local [--route <id> | --model <id>]", "start the hub-native worker on the self-hosted models (routing.toml)", "start the hub-native worker on self-hosted models"]] }, instances: { mode: "headless" } },
+    jcode: { kind: "jcode", projection: { helpRank: 3 }, cli: { usage: [["ahub jcode [--mode tui|headless] [--model <alias>] [--provider-profile <name>] [--session-id <id>] [--print-command]", "optional Jcode (roster.jcode, default off): its TUI on the hub-owned ACP session, opened once that session is saved; --mode headless for ACP only; native policy unmanaged, no hub sandbox", "start optional Jcode, in its TUI or headless"]] }, instances: { mode: "headless", nativeHome: true } },
+    qwen: { kind: "qwen", projection: { helpRank: 5 }, cli: { usage: [["ahub qwen [--mode headless|tui] [--model <alias>] [--session-id <id>] [--print-command]", `start optional Qwen Code ACP (${describe("qwen")}; roster.qwen, default off); --mode tui runs Qwen's own TUI in this terminal, driven through its dual-output files (${describe("qwen-dual")}); a hub deny ends the turn without an answer and a stalled turn is stopped with Esc in the Qwen terminal`, "start optional Qwen Code, headless or in its TUI"]] }, instances: { mode: "headless" } },
+    agy: { kind: "agy", projection: { helpRank: 4 }, cli: { usage: [["ahub agy [--print-command | --dry-run] [args...]", "optional Antigravity CLI 1.4.x TUI (1.4.2 verified) in this terminal (roster.agy, default off): pull-only via hub_inbox, implementer/verifier only; native permissions unmanaged, no hub sandbox", "start optional Antigravity CLI in this terminal"]] } }
+  };
+});
+
+// src/adapters/definitions/native-cli-preview-common.ts
+function publicArg(arg) {
+  const flags = new Set(["--settings", "--model", "--mcp-config", "--session-id", "--session-file", "--resume", "--continue", "--print", "--safe", "--new"]);
+  const key = arg.split("=", 1)[0];
+  return flags.has(key) ? arg.includes("=") ? key + "=" + REDACTED : key : REDACTED;
+}
+function nativeCommand(command, trusted) {
+  return command.map((value, i) => value === trusted[i] ? value : REDACTED);
+}
+function previewState(args, baseEnvNames) {
+  const unresolved = [];
+  const envNames = [...baseEnvNames];
+  const value = (flag) => {
+    const at = args.indexOf(flag);
+    if (at < 0)
+      return;
+    const next = args[at + 1];
+    if (!next || next.startsWith("--"))
+      throw new Error("missing option value");
+    return next;
+  };
+  return { unresolved, envNames, value };
+}
+function finishPreview(ctx, launch, envNames, unresolved, metadata, settings) {
+  return { tool: ctx.tool, ...metadata ?? {}, cmd: launch.cmd, args: launch.args, settings, envNames: [...new Set(envNames)].sort(), ...launch.warning ? { warning: launch.warning } : {}, unresolved, redaction: "Arbitrary user arguments, settings, commands and configured executable overrides are redacted. Environment values are never displayed.", needs: ["Native executable, accounts and runtime readiness are not checked."] };
+}
+var REDACTED = "[redacted]", UNRESOLVED = "[unresolved]";
 
 // src/hub/status-roster.ts
 function rosterInStatus(status, peer) {
@@ -22542,14 +22558,15 @@ function agyLaunch(ctx) {
 }
 var DISPLAY, shellQuote2 = (value) => `'${value.replace(/'/g, `'\\''`)}'`, AGY_DEFINITION;
 var init_definition = __esm(() => {
+  init_native_help();
   init_entry();
   init_reviewer_variants();
   init_native_facts_hooks();
   DISPLAY = { palette: { fg: "#6558a6", bg: "#f1effa" } };
   AGY_DEFINITION = {
     api: 1,
-    kind: "agy",
-    projection: { roleRank: 7, helpRank: 4, plannerEligible: false, conductorEligible: false, reviewerEligible: false },
+    kind: NATIVE_CLI_HELP.agy.kind,
+    projection: { roleRank: 7, helpRank: NATIVE_CLI_HELP.agy.projection.helpRank, plannerEligible: false, conductorEligible: false, reviewerEligible: false },
     displayName: "Antigravity",
     family: "agy",
     transport: "ws-pull",
@@ -22588,7 +22605,7 @@ var init_definition = __esm(() => {
       recoveryRefusal: () => "Antigravity session continuity and resume are unavailable until native behavior is verified"
     },
     turnEnd: "native-hook",
-    cli: { command: "agy", entry: { lifecycleAdmission: true, execute: runAgyEntry }, usage: [["ahub agy [--print-command | --dry-run] [args...]", "optional Antigravity CLI 1.4.x TUI (1.4.2 verified) in this terminal (roster.agy, default off): pull-only via hub_inbox, implementer/verifier only; native permissions unmanaged, no hub sandbox", "start optional Antigravity CLI in this terminal"]], authority: "person", startWords: () => ["agy"] },
+    cli: { command: "agy", entry: { lifecycleAdmission: true, execute: runAgyEntry }, usage: NATIVE_CLI_HELP.agy.cli.usage, authority: "person", startWords: () => ["agy"] },
     display: DISPLAY,
     routing: { allowedRoles: ["implementer", "verifier"] },
     reviewer: { defaultPool: false, declaration: "automatic", unavailable: "agy is an implementer peer (#485)" },
@@ -24234,6 +24251,7 @@ function sessionId(field) {
 }
 var switches, implementerRoles, dualForms, headlessForms, hubGrants, CLAUDE_REVIEWER_VARIANT, CLAUDE_IMPLEMENTER_VARIANT, NATIVE_BUILTIN_DEFINITIONS_WITHOUT_QWEN;
 var init_builtin_metadata = __esm(() => {
+  init_native_help();
   init_native_cli_entry_claude();
   init_native_cli_entry_codex();
   init_native_cli_entry_kimi();
@@ -24310,9 +24328,9 @@ var init_builtin_metadata = __esm(() => {
   };
   NATIVE_BUILTIN_DEFINITIONS_WITHOUT_QWEN = Object.freeze([
     {
-      projection: { roleRank: 0, helpRank: 0, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
+      projection: { roleRank: 0, helpRank: NATIVE_CLI_HELP.claude.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
       api: 1,
-      kind: "claude",
+      kind: NATIVE_CLI_HELP.claude.kind,
       questionWaitMs: 45000,
       displayName: "Claude Code",
       family: "claude",
@@ -24333,7 +24351,7 @@ var init_builtin_metadata = __esm(() => {
         ownedFlags: Object.freeze(["--dangerously-load-development-channels", "--dangerously-skip-permissions"])
       },
       identity: { mcp: "channel-plugin" },
-      instances: { mode: "external", roles: ["planner", "implementer", "verifier", "reviewer"] },
+      instances: NATIVE_CLI_HELP.claude.instances,
       attach: { externalHello: true, recoveryLaunch: claudeRecoveryLaunch },
       permission: { grants: {
         ask: "Claude's own permission rules decide",
@@ -24344,7 +24362,7 @@ var init_builtin_metadata = __esm(() => {
       turnEnd: "native-hook",
       settle: { signal: "native-stop" },
       budget: { account: "claude", checkpoint: true, reader: { source: "claude status line", read: claudeWindows }, context: { source: "claude_statusline", read: claudeContext } },
-      cli: { command: "claude", entry: { lifecycleAdmission: true, execute: runClaudeEntry }, preview: previewClaude, usage: [["ahub claude [--print-command] [--unattended] [args...]", "launch Claude Code with the hub channel", "launch Claude Code with the hub channel"]], retainedTerminalNotice: claudeRetainedTerminalNotice, stopNotice: () => "this peer belongs to a native terminal; end it in its terminal", startWords: () => ["claude"] },
+      cli: { command: "claude", entry: { lifecycleAdmission: true, execute: runClaudeEntry }, preview: previewClaude, usage: NATIVE_CLI_HELP.claude.cli.usage, retainedTerminalNotice: claudeRetainedTerminalNotice, stopNotice: () => "this peer belongs to a native terminal; end it in its terminal", startWords: () => ["claude"] },
       display: CLAUDE_DISPLAY,
       hooks: { recallPlatform: "claude", recallSource: "claude", recallInjected: true, pluginInventory: claudePluginInventory },
       reviewerVariant: CLAUDE_REVIEWER_VARIANT,
@@ -24352,9 +24370,9 @@ var init_builtin_metadata = __esm(() => {
     },
     {
       reviewerVariant: CODEX_REVIEWER_VARIANT,
-      projection: { roleRank: 1, startRank: 1, helpRank: 1, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
+      projection: { roleRank: 1, startRank: 1, helpRank: NATIVE_CLI_HELP.codex.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
       api: 1,
-      kind: "codex",
+      kind: NATIVE_CLI_HELP.codex.kind,
       questionWaitMs: 45000,
       displayName: "Codex",
       family: "codex",
@@ -24378,21 +24396,21 @@ var init_builtin_metadata = __esm(() => {
         ownedFlags: Object.freeze(["--remote", "--remote-auth-token-env", "--yolo", "--dangerously-bypass-approvals-and-sandbox"])
       },
       identity: { mcp: "env" },
-      instances: { mode: "headless" },
+      instances: NATIVE_CLI_HELP.codex.instances,
       permission: { trackUnattended: true, grants: { ask: "the session's own approval policy applies again", "ask-when-needed": "approval policy on-request on every turn", "never-ask": "approval policy never on every turn: nothing asks" } },
       session: { nativeRevert: true, idField: "threadId", currentId: sessionId("threadId"), configDirEnv: "CODEX_HOME", zeroTurnFresh: true, launchKind: "codex", launchRecord: true, ...CODEX_RECOVERY_SESSION, crashPlan: codexCrashPlan, unrecordedTerminal: "always" },
       turnEnd: "adapter",
       settle: { signal: "turn-completed" },
       budget: { account: "codex", checkpoint: true, reader: { source: "codex rateLimits", read: codexWindows }, context: { source: "codex_token_usage", read: codexContext } },
-      cli: { command: "codex", entry: { lifecycleAdmission: true, execute: runCodexEntry }, preview: previewCodex, usage: [["ahub codex [--print-command] [--unattended] [args...]", "start the Codex adapter and attach the TUI", "start the Codex adapter and attach the TUI"]], launchConfigKeys: ["codex_bin"], retainedTerminalNotice: codexRetainedTerminalNotice, rosterReturnNotice: codexRosterReturnNotice, stopNotice: () => "this peer belongs to a native terminal; end it in its terminal", startWords: () => ["codex"] },
+      cli: { command: "codex", entry: { lifecycleAdmission: true, execute: runCodexEntry }, preview: previewCodex, usage: NATIVE_CLI_HELP.codex.cli.usage, launchConfigKeys: ["codex_bin"], retainedTerminalNotice: codexRetainedTerminalNotice, rosterReturnNotice: codexRosterReturnNotice, stopNotice: () => "this peer belongs to a native terminal; end it in its terminal", startWords: () => ["codex"] },
       display: CODEX_DISPLAY,
       hooks: { recallPlatform: "codex", recallSource: "codex", recallInjected: true, pluginInventory: codexPluginInventory, classifyTool: codexToolSemantic }
     },
     {
       reviewerVariant: KIMI_REVIEWER_VARIANT,
-      projection: { roleRank: 2, startRank: 2, helpRank: 2, plannerEligible: true, conductorEligible: false, reviewerEligible: true },
+      projection: { roleRank: 2, startRank: 2, helpRank: NATIVE_CLI_HELP.kimi.projection.helpRank, plannerEligible: true, conductorEligible: false, reviewerEligible: true },
       api: 1,
-      kind: "kimi",
+      kind: NATIVE_CLI_HELP.kimi.kind,
       questionWaitMs: 45000,
       displayName: "Kimi Code",
       family: "kimi",
@@ -24410,7 +24428,7 @@ var init_builtin_metadata = __esm(() => {
       trust: { onPrem: false, hubSandboxed: false },
       start: { create: createKimi, acpCommand: kimiAcpCommand, explicitHeadlessMode: true, planCommand: () => "ahub kimi", daemonPort: "acp", forms: dualForms, defaultForm: "tui", conductorStartable: true, upStart: { allowed: true }, hubSwitches: [], ownedFlags: [] },
       identity: { mcp: "acp-session" },
-      instances: { mode: "headless" },
+      instances: NATIVE_CLI_HELP.kimi.instances,
       attach: {
         pullOnlyForms: Object.freeze(["tui"]),
         recoveryLaunch: kimiRecoveryLaunch,
@@ -24429,13 +24447,13 @@ var init_builtin_metadata = __esm(() => {
       budget: { account: "kimi", resetSoftTokensOnResume: true, context: { source: "acp_usage_update", read: acpContextValue } },
       capabilities: { watch: true },
       hooks: { factsHook: NATIVE_FACTS_HOOKS.kimi, recallPlatform: "kimi", recallSource: "kimi" },
-      cli: { command: "kimi", entry: { lifecycleAdmission: true, execute: runKimiEntry }, preview: previewKimi, usage: [["ahub kimi [--print-command] [--mode tui|headless] [--model <alias>]", "default: Kimi's own TUI, pull-only via hub_inbox; no push, steer, watchdog, console approvals or automatic quota handoff. Select headless for ACP", "start Kimi in its own TUI, or headless over ACP"]], launchConfigKeys: ["kimi_cmd", "peers.kimi.start_mode"], stopNotice: (form) => form === "tui" ? "Kimi belongs to its own TUI terminal; end it in that terminal" : "", startWords: (form) => ["kimi", "--mode", form] },
+      cli: { command: "kimi", entry: { lifecycleAdmission: true, execute: runKimiEntry }, preview: previewKimi, usage: NATIVE_CLI_HELP.kimi.cli.usage, launchConfigKeys: ["kimi_cmd", "peers.kimi.start_mode"], stopNotice: (form) => form === "tui" ? "Kimi belongs to its own TUI terminal; end it in that terminal" : "", startWords: (form) => ["kimi", "--mode", form] },
       display: KIMI_DISPLAY
     },
     {
-      projection: { roleRank: 4, startRank: 0, helpRank: 6, plannerEligible: false, conductorEligible: true, reviewerEligible: true },
+      projection: { roleRank: 4, startRank: 0, helpRank: NATIVE_CLI_HELP.pi.projection.helpRank, plannerEligible: false, conductorEligible: true, reviewerEligible: true },
       api: 1,
-      kind: "pi",
+      kind: NATIVE_CLI_HELP.pi.kind,
       questionWaitMs: 300000,
       title: "hub",
       titlePersistence: "native",
@@ -24449,7 +24467,7 @@ var init_builtin_metadata = __esm(() => {
       trust: { onPrem: false, hubSandboxed: true },
       start: { create: createPi, exclusiveStartRefusal: "Pi start is in progress; inspect status before retrying", refreshTools: true, explicitHeadlessMode: true, daemonPort: "pi-rpc", forms: dualForms, defaultForm: "tui", conductorStartable: true, upStart: { allowed: true }, autoStart: "pi.auto_start", conductorStartArgs: piConductorStartArgs, hubSwitches: [], ownedFlags: [] },
       identity: { mcp: "env" },
-      instances: { mode: "headless" },
+      instances: NATIVE_CLI_HELP.pi.instances,
       permission: { grants: { ...hubGrants } },
       session: { idField: "sessionId", currentId: sessionId("sessionId"), restoreOnStart: true, launchKind: "pi", launchRecord: true, ...PI_RECOVERY_SESSION, crashPlan: piCrashPlan, unrecordedTerminal: "tui", continuityBookmark: piRecoveryContinuity, continuity: { key: "pi", parse: parsePiContinuity } },
       turnEnd: "adapter",
@@ -24458,13 +24476,13 @@ var init_builtin_metadata = __esm(() => {
       reporting: { tokensNotReported: true },
       configuration: { schema: piConfigSchema, routingSchema: piRoutingSchema, settings: PI_SETTINGS, restartReasons: PI_RESTART_REASONS, validateEffective: piEffectiveConfig },
       routing: { localAllowedRefusal: "local_allowed = false also excludes pi for this class", longContext: "backend-limit", preferredTier: true, handoffPriority: 0, trace: "backend", backendLabel: "pi" },
-      cli: { command: "pi", entry: { lifecycleAdmission: false, execute: runPiEntry }, preview: previewPi, usage: [["ahub pi [--print-command] [--mode headless|tui | --headless] [--backend auto|dgx|mlx] [--model <alias>] [--session-id <id>] [--session-file <path>] [--replace-session]", "start Pi: its TUI in this terminal unless --headless or the start mode setting (peers.pi.start_mode) says headless; without a terminal the hub opens one or says how", "start Pi in a terminal, or headless"]], launchConfigKeys: ["pi.cmd", "pi.backend", "pi.dgx_coding", "pi.dgx_fast", "pi.max_steps", "routing.pi", "peers.pi.start_mode"], previewArgs: ["--mode", "tui"], retainedTerminalNotice: piRetainedTerminalNotice, personOnlyFlags: ["--replace-session"], startWords: (form) => ["pi", "--mode", form] },
+      cli: { command: "pi", entry: { lifecycleAdmission: false, execute: runPiEntry }, preview: previewPi, usage: NATIVE_CLI_HELP.pi.cli.usage, launchConfigKeys: ["pi.cmd", "pi.backend", "pi.dgx_coding", "pi.dgx_fast", "pi.max_steps", "routing.pi", "peers.pi.start_mode"], previewArgs: ["--mode", "tui"], retainedTerminalNotice: piRetainedTerminalNotice, personOnlyFlags: ["--replace-session"], startWords: (form) => ["pi", "--mode", form] },
       display: PI_DISPLAY
     },
     {
-      projection: { roleRank: 3, helpRank: 7, plannerEligible: false, conductorEligible: false, reviewerEligible: true },
+      projection: { roleRank: 3, helpRank: NATIVE_CLI_HELP.local.projection.helpRank, plannerEligible: false, conductorEligible: false, reviewerEligible: true },
       api: 1,
-      kind: "local",
+      kind: NATIVE_CLI_HELP.local.kind,
       questionWaitMs: 300000,
       title: "hub",
       displayName: "Local worker",
@@ -24476,7 +24494,7 @@ var init_builtin_metadata = __esm(() => {
       trust: { onPrem: true, hubSandboxed: true },
       start: { create: createLocal, reconfigureWhileAttached: true, refreshTools: true, daemonPort: "local-worker", forms: headlessForms, defaultForm: "headless", conductorStartable: true, upStart: { allowed: true }, hubSwitches: [], ownedFlags: [] },
       identity: { mcp: "env" },
-      instances: { mode: "headless" },
+      instances: NATIVE_CLI_HELP.local.instances,
       permission: { grants: { ...hubGrants } },
       session: { idField: "sessionId", currentId: sessionId("sessionId"), freshOnRestore: true, launchKind: "local", ...LOCAL_RECOVERY_SESSION, crashPlan: localCrashPlan },
       turnEnd: "adapter",
@@ -24484,13 +24502,13 @@ var init_builtin_metadata = __esm(() => {
       budget: { account: "local", quotaExempt: true, instrumented: true, noQuotaReason: "on-prem gateway has no provider quota" },
       configuration: { schema: localConfigSchema, routingSchema: localRoutingSchema, restartReasons: LOCAL_RESTART_REASONS },
       routing: { localAllowedRefusal: "local_allowed = false for this class", longContext: "skip-owner", preferredTier: true, handoffPriority: 1, trace: "route" },
-      cli: { command: "local", entry: { lifecycleAdmission: false, execute: runLocalEntry }, usage: [["ahub local [--route <id> | --model <id>]", "start the hub-native worker on the self-hosted models (routing.toml)", "start the hub-native worker on self-hosted models"]], launchConfigKeys: ["local.deny", "local.bash_network", "local.network_allow", "local.max_steps", "local.read_allow", "routing.local"], startWords: () => ["local"] },
+      cli: { command: "local", entry: { lifecycleAdmission: false, execute: runLocalEntry }, usage: NATIVE_CLI_HELP.local.cli.usage, launchConfigKeys: ["local.deny", "local.bash_network", "local.network_allow", "local.max_steps", "local.read_allow", "routing.local"], startWords: () => ["local"] },
       display: LOCAL_DISPLAY
     },
     {
-      projection: { roleRank: 6, startRank: 3, helpRank: 3, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
+      projection: { roleRank: 6, startRank: 3, helpRank: NATIVE_CLI_HELP.jcode.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
       api: 1,
-      kind: "jcode",
+      kind: NATIVE_CLI_HELP.jcode.kind,
       questionWaitMs: 45000,
       displayName: "Jcode",
       family: "jcode",
@@ -24501,7 +24519,7 @@ var init_builtin_metadata = __esm(() => {
       trust: { onPrem: false, hubSandboxed: false },
       start: { create: createJcode, preflight: jcodeStartPreflight, daemonPort: "owned-acp", forms: dualForms, defaultForm: "tui", explicitHeadlessMode: true, conductorStartable: true, upStart: { allowed: true }, hubSwitches: [], ownedFlags: [] },
       identity: { mcp: "project-file" },
-      instances: { mode: "headless", nativeHome: true },
+      instances: NATIVE_CLI_HELP.jcode.instances,
       permission: { unmanaged: "Jcode native policy is unmanaged; no hub mode mapping", grants: {
         ask: "no verified hub mode mapping; native policy only",
         "ask-when-needed": "no verified hub mode mapping; native policy only",
@@ -24511,7 +24529,7 @@ var init_builtin_metadata = __esm(() => {
       turnEnd: "adapter",
       settle: { signal: "prompt-response" },
       budget: { account: "jcode", context: { source: "jcode_usage_update", read: jcodeContextValue } },
-      cli: { command: "jcode", entry: { lifecycleAdmission: true, execute: runJcodeEntry }, preview: previewJcode, usage: [["ahub jcode [--mode tui|headless] [--model <alias>] [--provider-profile <name>] [--session-id <id>] [--print-command]", "optional Jcode (roster.jcode, default off): its TUI on the hub-owned ACP session, opened once that session is saved; --mode headless for ACP only; native policy unmanaged, no hub sandbox", "start optional Jcode, in its TUI or headless"]], authority: "person", launchConfigKeys: ["jcode_cmd", "jcode_home", "jcode_provider_profile"], startWords: (mode) => ["jcode", "--mode", mode] },
+      cli: { command: "jcode", entry: { lifecycleAdmission: true, execute: runJcodeEntry }, preview: previewJcode, usage: NATIVE_CLI_HELP.jcode.cli.usage, authority: "person", launchConfigKeys: ["jcode_cmd", "jcode_home", "jcode_provider_profile"], startWords: (mode) => ["jcode", "--mode", mode] },
       display: JCODE_DISPLAY,
       hooks: { recallPlatform: "jcode" }
     }
@@ -24637,7 +24655,7 @@ var init_native_cli_preview_qwen = __esm(() => {
 // src/adapters/definitions/qwen.ts
 var QWEN_DEFINITION;
 var init_qwen = __esm(() => {
-  init_compat();
+  init_native_help();
   init_native_cli_entry_qwen();
   init_native_cli_preview_qwen();
   init_native_display();
@@ -24647,8 +24665,8 @@ var init_qwen = __esm(() => {
   init_native_factories();
   QWEN_DEFINITION = {
     api: 1,
-    kind: "qwen",
-    projection: { roleRank: 5, helpRank: 5, plannerEligible: true, conductorEligible: false, reviewerEligible: true },
+    kind: NATIVE_CLI_HELP.qwen.kind,
+    projection: { roleRank: 5, helpRank: NATIVE_CLI_HELP.qwen.projection.helpRank, plannerEligible: true, conductorEligible: false, reviewerEligible: true },
     displayName: "Qwen Code",
     family: "qwen",
     transport: "acp",
@@ -24683,7 +24701,7 @@ var init_qwen = __esm(() => {
       conductorStartArgs: (args) => args.length ? new Error("conductor starts accept no launch overrides; use ahub qwen") : {}
     },
     identity: { mcp: "acp-session" },
-    instances: { mode: "headless" },
+    instances: NATIVE_CLI_HELP.qwen.instances,
     permission: {
       grants: {
         ask: "every write, edit and shell command asks",
@@ -24709,7 +24727,7 @@ var init_qwen = __esm(() => {
     settle: { signal: "message-stop" },
     budget: { account: "qwen" },
     capabilities: { watch: true },
-    cli: { command: "qwen", entry: { lifecycleAdmission: true, execute: runQwenEntry }, preview: previewQwen, usage: [["ahub qwen [--mode headless|tui] [--model <alias>] [--session-id <id>] [--print-command]", `start optional Qwen Code ACP (${describe("qwen")}; roster.qwen, default off); --mode tui runs Qwen's own TUI in this terminal, driven through its dual-output files (${describe("qwen-dual")}); a hub deny ends the turn without an answer and a stalled turn is stopped with Esc in the Qwen terminal`, "start optional Qwen Code, headless or in its TUI"]], launchConfigKeys: ["qwen_cmd"], startWords: () => ["qwen"] },
+    cli: { command: "qwen", entry: { lifecycleAdmission: true, execute: runQwenEntry }, preview: previewQwen, usage: NATIVE_CLI_HELP.qwen.cli.usage, launchConfigKeys: ["qwen_cmd"], startWords: () => ["qwen"] },
     display: QWEN_DISPLAY,
     hooks: { recallPlatform: "qwen" }
   };

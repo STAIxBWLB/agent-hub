@@ -10,6 +10,7 @@ tags: [agent-hub, cli, contract]
 paths:
   - src/cli/output-standard.ts
   - src/cli/console-state.ts
+  - src/cli/report-layout.ts
   - src/cli/output.ts
   - test/cli-output-conformance.test.ts
 verified-against: 2db80cdd539b9c7032f2ea53e905d7a5f709a7b4
