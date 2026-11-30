@@ -8,6 +8,12 @@ const fault = fixture.fault;
 const send = value => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...value }) + "\n");
 if (fault === "exit-early") process.exit(3);
 const codexHome = process.env.CODEX_HOME;
+// The driver writes before it signals, so whatever it sent is already in the pipe: on SIGTERM read what is left and record its methods, so an extra send is never lost to the stop.
+if (!["survivor", "leader-exits", "term-slow", "leader-ignores-term"].includes(fault)) process.on("SIGTERM", () => {
+  try { const buffer = Buffer.alloc(65536); for (;;) { const n = fs.readSync(0, buffer, 0, buffer.length, null); if (n <= 0) break;
+    for (const row of buffer.subarray(0, n).toString("utf8").split("\n")) if (row.trim()) { try { fs.appendFileSync(path.join(codexHome, "methods.log"), `${JSON.parse(row).method}\n`); } catch { /* not JSON */ } } } } catch { /* nothing more to read */ }
+  process.exit(0);
+});
 if (fault === "network") {
   // Try the listener the TEST holds (its port is in fixture.json, the environment is scrubbed) and record what happened under CODEX_HOME, which the sandbox lets this process write.
   const socket = require("node:net").connect(fixture.port, "127.0.0.1");

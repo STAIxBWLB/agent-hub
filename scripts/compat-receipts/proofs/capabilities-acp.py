@@ -204,10 +204,8 @@ def run_listing(config):
                 params = message.get('params')
                 if isinstance(params, dict) and isinstance(params.get('update'), dict) and params['update'].get('sessionUpdate') == 'available_commands_update':
                     held.append(params)
-            elif 'method' in message:
-                pass  # a server request or another notification: never answered here and never counted as the answer to ours
             elif not is_response(message, 1 if stage == 'initialize' else 2):
-                pass  # a response to an id we never sent, or not exactly one of result and error
+                pass  # a server request (it has a method), a response to an id we never sent or not exactly one of result and error: never answered and never counted
             elif message.get('id') == 1 and stage == 'initialize':
                 check('error' not in message and isinstance(message.get('result'), dict), 'initialize')
                 info = message['result'].get('agentInfo')

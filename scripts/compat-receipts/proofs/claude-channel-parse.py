@@ -221,12 +221,10 @@ def run_all(config):
             else:
                 good = first in found and flag not in found
             if name == 'channel' and flag in found:
-                if result['runs']['first-only'] == 'pass' and result['runs']['single'] == 'pass':
-                    result['runs'][name] = 'names-flag'
-                    result['status'], result['cause'] = 'fail', 'proof-failed'
-                    return result
+                # Reaching this run means both control runs passed: any earlier unexpected outcome raised NotRun.
                 result['runs'][name] = 'names-flag'
-                raise NotRun('controls')
+                result['status'], result['cause'] = 'fail', 'proof-failed'
+                return result
             if not good:
                 result['runs'][name] = 'unexpected'
                 raise NotRun('unexpected')

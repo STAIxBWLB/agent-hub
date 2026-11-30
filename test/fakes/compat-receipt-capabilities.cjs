@@ -9,6 +9,12 @@ const fault = fixture.fault, qwen = process.argv.includes("--acp");
 const send = value => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...value }) + "\n");
 
 if (fault === "network") { try { require("node:https").get("https://receipt.invalid"); } catch { /* the preload refuses and logs it */ } }
+// The driver writes before it signals, so whatever it sent is already in the pipe: on SIGTERM read what is left and record its methods, so an extra send is never lost to the stop.
+if (!["survivor", "leader-exits", "term-slow", "leader-ignores-term"].includes(fault)) process.on("SIGTERM", () => {
+  try { const buffer = Buffer.alloc(65536); for (;;) { const n = fs.readSync(0, buffer, 0, buffer.length, null); if (n <= 0) break;
+    for (const row of buffer.subarray(0, n).toString("utf8").split("\n")) if (row.trim()) { try { fs.appendFileSync(path.join(__dirname, "methods-late.log"), `${JSON.parse(row).method}\n`); } catch { /* not JSON */ } } } } catch { /* nothing more to read */ }
+  process.exit(0);
+});
 const logPath = process.env.PROBE_NETWORK_LOG;
 if (fault === "log-junk") fs.writeFileSync(logPath, "something else\n");
 if (fault === "log-symlink") { const empty = logPath + ".target"; fs.writeFileSync(empty, ""); fs.symlinkSync(empty, logPath); }

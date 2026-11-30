@@ -22,10 +22,12 @@ if (fault === "hang") { setTimeout(() => {}, 60000); return; }
 if (fault === "zero-exit") { process.stderr.write(`error: unknown option '${unknown[0]}'\n`); process.exit(0); }
 if (fault === "oversized") { const chunk = "x".repeat(65536) + "\n"; for (let i = 0; i < 4; i++) process.stderr.write(chunk); process.exit(1); }
 if (fault === "silent" || unknown.length === 0) process.exit(1);
+if (fault === "needs-two" && unknown.length === 1) process.exit(1); // the first control passes, the single-option control does not
 let named = [unknown[0]];
 if (fault === "last-only") named = [unknown[unknown.length - 1]];
 if (fault === "all") named = unknown;
 let text = `error: unknown option '${named.join("' and '")}'\n`;
+if (fault === "glued-second" && unknown.length > 1) text += `no${unknown[1]}\n`; // the second name appears only glued to letters: not a token of its own
 if (fault === "suffix-second" && unknown.length > 1) text += `(did you mean ${unknown[1]}x?)\n`;
 if (fault === "flag-substring") text += `(see ${FLAG}-extra)\n`;
 process.stderr.write(text);

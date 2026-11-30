@@ -314,7 +314,7 @@ test("kimi-acp: the marker, network, early exit and survivor rules of the listin
 
 // Only a RESPONSE to a request we sent is the answer: no `method`, the expected id as a JSON integer (never true or 1.0), exactly one of result or error. Anything else is skipped and never answered.
 const IGNORED = ["req1-first", "req2-first", "bool-first", "float-first", "bool-session-first", "both-keys"];
-const methodsOf = (f: { dir: string }) => readFileSync(join(f.dir, "methods.log"), "utf8").trim().split("\n"); // read after the run: the candidate is gone once the leg returned
+const methodsOf = (f: { dir: string }) => [...readFileSync(join(f.dir, "methods.log"), "utf8").trim().split("\n"), ...(existsSync(join(f.dir, "methods-late.log")) ? readFileSync(join(f.dir, "methods-late.log"), "utf8").trim().split("\n") : [])]; // read after the run: the candidate is gone once the leg returned
 for (const kind of ["kimi", "qwen"] as const) {
   test(`${kind}: a server request, a non-integer id or a message with both result and error before the real answer is skipped, in the listing leg`, async () => {
     for (const fault of IGNORED) {

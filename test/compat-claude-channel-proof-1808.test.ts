@@ -78,6 +78,8 @@ real("an error that names the channel flag fails the leg, because both controls 
 }, 40_000);
 
 real("a zero exit is not-run", async () => { expect((await leg("zero-exit")).got).toEqual(NOT_RUN); }, 40_000);
+real("a parser that passes the first control but names nothing for a single invalid option is not-run: control (ii)", async () => { expect((await leg("needs-two")).got).toEqual(NOT_RUN); }, 40_000);
+real("a second name glued to letters is not that name: tokens are whole", async () => { expect((await leg("glued-second")).got).toEqual({ status: "pass", cause: "ok" }); }, 40_000);
 real("neither option named is not-run", async () => { expect((await leg("silent")).got).toEqual(NOT_RUN); }, 40_000);
 
 real("a start that hangs is not-run once the bound passes, and its group is stopped", async () => {
