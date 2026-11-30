@@ -212,7 +212,7 @@ def run_listing(config):
             # Only a RESPONSE to a request we sent counts: no `method`, the id we are waiting for at this stage, and exactly one of result or error. A notification, a server request
             # (id plus method, never answered here) and a response to an id we never sent are ignored and prove nothing about the candidate.
             expected = 1 if stage == 'initialize' else 2
-            if 'method' in message or message.get('id') != expected or ('result' in message) == ('error' in message):
+            if 'method' in message or type(message.get('id')) is not int or message.get('id') != expected or ('result' in message) == ('error' in message):
                 continue
             state['answered'] = True
             if message.get('id') == 1 and stage == 'initialize':

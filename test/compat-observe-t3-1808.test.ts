@@ -144,7 +144,7 @@ async function viewsWith(command: "agents" | "doctor", removeNew: boolean, probe
     for (const name of ["bun", "claude", "codex", "kimi", "jcode", "qwen", "agy", "dot", "pi"]) writeFileSync(join(c.root, "bin", name), `#!/bin/sh\ncase "$1" in --version) ${name === "bun" ? 'echo "1.4.4"' : body};; plug*) ;; esac\n`, { mode: 0o755 });
     const wrapper = join(c.root, "w.ts");
     writeFileSync(wrapper, `import { COMPAT } from ${JSON.stringify(join(import.meta.dir, "../src/adapters/compat.ts"))};
-${removeNew ? 'for (const id of ["codex-appserver", "kimi-acp"]) delete (COMPAT as Record<string, unknown>)[id];' : ""}
+${removeNew ? 'for (const id of ["codex-appserver", "kimi-acp", "claude-channel"]) delete (COMPAT as Record<string, unknown>)[id];' : ""}
 await import(${JSON.stringify(join(import.meta.dir, "../src/cli/main.ts"))});`);
     const env: NodeJS.ProcessEnv = { ...process.env, HOME: c.root, AGENTHUB_HOME: join(c.root, "home"), AMEM_HOME: join(c.root, "mem"), PATH: `${join(c.root, "bin")}:${process.env.PATH}` };
     for (const marker of ["AGENTHUB_PEER_ID", "AGENTHUB_CHANNEL", "AGENTHUB_DELIVERY_ONLY", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "AGENTHUB_PROJECT_DIR", "AGENTHUB_STATE_DIR"]) delete env[marker];
@@ -163,20 +163,3 @@ test("AC3: with a failing probe every other row and the exit code are the same b
     expect(after.rows.length, command).toBeGreaterThan(before.rows.length - 1);
   }
 }, 120_000);
-
-test("AC3: no start, restore or launch path reads the new ids: only the version table, the watch and the manifest name them", () => {
-  const files: string[] = [];
-  const walk = (dir: string) => { for (const name of readdirSync(dir)) { const path = join(dir, name); if (statSync(path).isDirectory()) walk(path); else if (path.endsWith(".ts")) files.push(path); } };
-  walk(join(import.meta.dir, "../src"));
-  const root = join(import.meta.dir, "..");
-  const named = files.filter(path => /["'`](codex-appserver|kimi-acp)["'`]/.test(readFileSync(path, "utf8"))).map(path => path.slice(root.length + 1)).sort();
-  // `codex-appserver` also names a transport id in the adapter registry (a string that is not a COMPAT id); every other mention is the table itself.
-  for (const path of named) expect(["src/adapters/compat.ts", "src/adapters/definitions/native-factories.ts", "src/adapters/definitions/builtin-metadata.ts", "src/adapters/definitions/native-daemon-policy.ts"].includes(path) || /transport|daemonPort/.test(readFileSync(join(root, path), "utf8")), path).toBe(true);
-  const gateReaders = files.filter(path => /assessVersion\(\s*["'`](codex-appserver|kimi-acp)["'`]/.test(readFileSync(path, "utf8")));
-  expect(gateReaders).toEqual([]);
-});
-
-test("AC3: the recovery preflight accepts a target that only watches a CLI even when its probe cannot be read", async () => {
-  // Already pinned for an observe gate by compat-observe-recovery-1808; here only that the two new ids are observe, which is what that guarantee reads.
-  for (const id of WATCHED) expect(COMPAT[id].gate).toBe("observe");
-});

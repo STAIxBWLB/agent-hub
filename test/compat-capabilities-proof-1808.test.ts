@@ -282,9 +282,9 @@ test("kimi-acp: a fake with the recorded identity and capability keys passes the
   expect(resultFile(f)).toMatchObject({ status: "pass", marker: true, networkAttempts: 0, groupGone: true, promptsSent: 0, counts: {} });
 }, 20_000);
 
-test("kimi-acp: it adds only the capability keys, so a fake whose listing is wrong still passes while a missing capability fails", async () => {
+test("kimi-acp: it adds only loadSession, so a fake whose listing is wrong still passes while a missing loadSession fails", async () => {
   expect((await handshake("builtins-order")).result).toEqual(PASS); // the listing is not compared by this leg
-  for (const fault of ["no-load-session", "no-session-caps"]) {
+  for (const fault of ["no-load-session"]) {
     const { result, f } = await handshake(fault);
     expect(result, fault).toEqual({ status: "fail", cause: "proof-failed" });
     expect(resultFile(f).shape, fault).toBe("capabilities");
@@ -311,3 +311,25 @@ test("kimi-acp: the marker, network, early exit and survivor rules of the listin
   expect(survivor.result).toEqual({ status: "fail", cause: "cleanup" });
   await helpersGone(survivor.f.dir);
 }, 20_000);
+
+// Only a RESPONSE to a request we sent is the answer: no `method`, the expected id as a JSON integer (never true or 1.0), exactly one of result or error. Anything else is skipped and never answered.
+const IGNORED = ["req1-first", "req2-first", "bool-first", "float-first", "bool-session-first", "both-keys"];
+const methodsOf = (f: { dir: string }) => readFileSync(join(f.dir, "methods.log"), "utf8").trim().split("\n"); // read after the run: the candidate is gone once the leg returned
+for (const kind of ["kimi", "qwen"] as const) {
+  test(`${kind}: a server request, a non-integer id or a message with both result and error before the real answer is skipped, in the listing leg`, async () => {
+    for (const fault of IGNORED) {
+      const f = fixture(kind, fault);
+      expect((await runCapabilityProofs(f.context))["listing-shape"], `${kind} ${fault}`).toEqual(PASS);
+      expect(methodsOf(f), fault).toEqual(["initialize", "session/new"]);
+    }
+  }, 60_000);
+}
+test("kimi-acp: the same skipped messages change nothing in the handshake, and exactly initialize and session/new are sent", async () => {
+  for (const fault of IGNORED) {
+    const { result, f } = await handshake(fault);
+    expect(result, fault).toEqual(PASS);
+    expect(methodsOf(f), fault).toEqual(["initialize", "session/new"]);
+  }
+  const { f } = await handshake();
+  expect(methodsOf(f)).toEqual(["initialize", "session/new"]);
+}, 60_000);

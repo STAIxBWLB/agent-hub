@@ -22,8 +22,7 @@ import sys
 import time
 
 # Mode `handshake` (kimi-acp): the same start, marker, network-log, artifact and cleanup rules, but the listing is neither waited for nor compared. After `initialize` and
-# `session/new` it checks the recorded capability keys (C0 leg 1a: `agentCapabilities.loadSession` true and the `sessionCapabilities` names), the exact agent name and version and a session id.
-KIMI_SESSION_CAPABILITIES = ['list', 'resume', 'close', 'delete', 'fork', 'additionalDirectories']
+# `session/new` it checks `agentCapabilities.loadSession` true (the one capability the hub reads, acp.ts), the exact agent name and version and a session id.
 KIMI_BUILTINS = ['compact', 'status', 'usage', 'mcp', 'tasks', 'help']
 KIMI_FIXTURE = 'skill:probe-fixture'
 QWEN_FIXTURE = 'probe-fixture'
@@ -34,6 +33,12 @@ QWEN_META_KEYS = {'source', 'sourceLabel', 'supportedModes', 'subcommands', 'mod
 BARE = re.compile(r'^[a-z0-9][a-z0-9._-]{0,63}$')
 MAX_ENTRIES = 256
 MAX_TEXT = 1024
+
+
+def is_response(message, expected):
+    """A response to a request we sent: the expected id as a JSON integer (never true or 1.0), no `method`, exactly one of result or error."""
+    identifier = message.get('id')
+    return 'method' not in message and type(identifier) is int and identifier == expected and ('result' in message) != ('error' in message)
 
 
 class Mismatch(Exception):
@@ -199,6 +204,10 @@ def run_listing(config):
                 params = message.get('params')
                 if isinstance(params, dict) and isinstance(params.get('update'), dict) and params['update'].get('sessionUpdate') == 'available_commands_update':
                     held.append(params)
+            elif 'method' in message:
+                pass  # a server request or another notification: never answered here and never counted as the answer to ours
+            elif not is_response(message, 1 if stage == 'initialize' else 2):
+                pass  # a response to an id we never sent, or not exactly one of result and error
             elif message.get('id') == 1 and stage == 'initialize':
                 check('error' not in message and isinstance(message.get('result'), dict), 'initialize')
                 info = message['result'].get('agentInfo')
@@ -206,8 +215,6 @@ def run_listing(config):
                 if config.get('mode') == 'handshake':
                     capabilities = message['result'].get('agentCapabilities')
                     check(isinstance(capabilities, dict) and capabilities.get('loadSession') is True, 'capabilities')
-                    sessions = capabilities.get('sessionCapabilities')
-                    check(isinstance(sessions, dict) and all(name in sessions for name in KIMI_SESSION_CAPABILITIES), 'capabilities')
                 check(info.get('name') == config['agentName'] and info.get('version') == config['version'], 'identity')
                 if kind == 'qwen':
                     check(info.get('title') == 'Qwen Code', 'identity')

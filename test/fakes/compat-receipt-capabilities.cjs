@@ -64,17 +64,23 @@ function commands() {
 const rl = readline.createInterface({ input: process.stdin });
 rl.on("line", line => {
   const request = JSON.parse(line);
+  fs.appendFileSync(path.join(__dirname, "methods.log"), `${request.method}\n`); // every method this fake receives, for the test to read once the candidate is gone
   if (request.method === "initialize") {
     const name = fault === "wrong-identity" ? "other-agent" : qwen ? "qwen-code" : "Kimi Code CLI";
     const version = fault === "wrong-version" ? "0.0.1" : fixture.version;
     if (fault === "malformed") { process.stdout.write("this is not json\n"); return; }
-    const caps = fault === "no-load-session" ? { loadSession: false, sessionCapabilities: { list: {}, resume: {}, close: {}, delete: {}, fork: {}, additionalDirectories: {} } } : fault === "no-session-caps" ? { loadSession: true, sessionCapabilities: { list: {} } }
-      : { loadSession: true, sessionCapabilities: { list: {}, resume: {}, close: {}, delete: {}, fork: {}, additionalDirectories: {} } };
+    const caps = { loadSession: fault !== "no-load-session" };
+    if (fault === "req1-first") send({ id: 1, method: "server/ask", params: {} }); // a server request that carries the id of our request: never the answer
+    if (fault === "bool-first") send({ id: true, result: { protocolVersion: 1, agentInfo: { name: "other-agent", version: "0.0.1" } } }); // true == 1 in Python
+    if (fault === "float-first") process.stdout.write('{"jsonrpc":"2.0","id":1.0,"result":{"protocolVersion":1,"agentInfo":{"name":"other-agent","version":"0.0.1"}}}\n'); // raw text: JSON.stringify prints 1.0 as 1
+    if (fault === "both-keys") send({ id: 1, result: {}, error: { code: 1, message: "x" } });
     send({ id: request.id, result: { protocolVersion: 1, agentInfo: qwen ? { name, title: "Qwen Code", version } : { name, version }, ...(qwen ? {} : { agentCapabilities: caps }) } });
   } else if (request.method === "session/new") {
     const update = { sessionUpdate: "available_commands_update", availableCommands: commands() };
     if (qwen) update._meta = { availableSkills: [] };
     const list = sessionId => send({ method: "session/update", params: { sessionId, update } });
+    if (fault === "req2-first") send({ id: 2, method: "server/ask", params: {} });
+    if (fault === "bool-session-first") send({ id: true, result: { sessionId: "other" } });
     if (fault === "foreign-session") { list("some-other-session"); send({ id: request.id, result: { sessionId: "fixture-session" } }); return; }
     if (fault === "early") list("fixture-session");
     send({ id: request.id, result: { sessionId: "fixture-session" } });

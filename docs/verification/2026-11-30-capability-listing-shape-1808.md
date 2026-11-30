@@ -38,7 +38,7 @@ The `listing-shape` legs of `kimi-capabilities` and `qwen-capabilities` have a p
 
 ## One CLI release, several entries
 
-One published CLI feeds several `COMPAT` ids: `@moonshot-ai/kimi-code` feeds `kimi-review`, `kimi-tui` and `kimi-capabilities`, `@qwen-code/qwen-code` feeds `qwen`, `qwen-dual` and `qwen-capabilities`, and `@openai/codex` feeds `codex-review` and `codex-capabilities`. A new release makes the watch list each id as a candidate and run one matrix job per id. It opens a pull request only for an id whose manifest entry has `autoAdmit` true, whose required legs all pass, and which is not `codex-review` or `agy`. The three listing ids, `kimi-tui`, `qwen-dual` and `codex-review` never open one: each gets a drift row. The eleven watched ids fit under the limit of sixteen.
+One published CLI feeds several `COMPAT` ids: `@moonshot-ai/kimi-code` feeds `kimi-review`, `kimi-tui`, `kimi-capabilities` and `kimi-acp`, `@qwen-code/qwen-code` feeds `qwen`, `qwen-dual` and `qwen-capabilities`, `@openai/codex` feeds `codex-review`, `codex-capabilities` and `codex-appserver`, and `@anthropic-ai/claude-code` feeds `claude-implementer` and `claude-channel`. A new release makes the watch list each id as a candidate and run one matrix job per id. It opens a pull request only for an id whose manifest entry has `autoAdmit` true, whose required legs all pass, and which is not `codex-review` or `agy`. The three listing ids, `kimi-acp`, `codex-appserver`, `claude-channel`, `kimi-tui`, `qwen-dual` and `codex-review` never open one: each gets a drift row. `COMPAT` has 15 ids. The daily watch cannot list `agy`, so at most 14 ids are candidates (`agy` is not counted), under the limit of sixteen.
 
 ## The claude-channel leg
 

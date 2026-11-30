@@ -228,7 +228,16 @@ real("codex-appserver: a wrong listing still passes, a wrong version or identity
   expect((await runCodexCapabilityProofs(open.context, wrapped("open")))["appserver-handshake"]).toEqual({ status: "not-run", cause: "input" });
 }, 20_000);
 
-real("codex-appserver: the handshake sends nothing after initialize: no initialized, no skills/list, no thread", async () => {
-  const f = fixture("late", { id: "codex-appserver" });
-  expect((await runCodexCapabilityProofs(f.context, REAL))["appserver-handshake"]).toEqual(PASS); // `late` withholds only the skills/list answer, which this leg never asks for
+real("codex-appserver: the handshake sends exactly initialize and nothing else: no initialized, no skills/list, no thread", async () => {
+  const f = fixture(undefined, { id: "codex-appserver" });
+  expect((await runCodexCapabilityProofs(f.context, REAL))["appserver-handshake"]).toEqual(PASS);
+  const record = readFileSync(join(f.root, "capabilities-codex", "work", "codex-home", "methods.log"), "utf8").trim().split("\n"); // read after the run: the candidate is gone once the leg returned
+  expect(record).toEqual(["initialize"]);
 }, 20_000);
+
+real("a non-integer id (true, 1.0) or a server request before the real answer is skipped, in both modes", async () => {
+  for (const id of ["codex-capabilities", "codex-appserver"]) {
+    const leg = id === "codex-appserver" ? "appserver-handshake" : "skills-list-shape";
+    for (const fault of ["bool-first", "float-first", "request-first"]) expect((await runCodexCapabilityProofs(fixture(fault, { id }).context, REAL))[leg], `${id} ${fault}`).toEqual(PASS);
+  }
+}, 40_000);

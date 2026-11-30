@@ -46,6 +46,7 @@ function listing() {
 const rl = readline.createInterface({ input: process.stdin });
 rl.on("line", line => {
   const request = JSON.parse(line);
+  fs.appendFileSync(path.join(codexHome, "methods.log"), `${request.method}\n`); // every method this fake receives, for the test to read once the candidate is gone
   if (request.method === "initialize") {
     if (fault === "malformed") { process.stdout.write("not json\n"); return; }
     if (fault === "unrelated-then-exit") { process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: 99, result: {} }) + "\n", () => process.exit(0)); return; }
@@ -56,6 +57,8 @@ rl.on("line", line => {
     if (fault === "oversized") { const chunk = "x".repeat(65536) + "\n"; for (let i = 0; i < 40; i++) process.stdout.write(chunk); return; }
     if (fault === "exit-after-init") { process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { userAgent: `ahub-compat-receipt/${fixture.version} (Mac OS; arm64)` } }) + "\n", () => process.exit(0)); return; }
     const version = fault === "wrong-version" ? "0.0.1" : fixture.version;
+    if (fault === "bool-first") send({ id: true, result: { userAgent: "ahub-compat-receipt/0.0.1 (x)" } }); // true == 1 in Python
+    if (fault === "float-first") process.stdout.write('{"jsonrpc":"2.0","id":1.0,"result":{"userAgent":"ahub-compat-receipt/0.0.1 (x)"}}\n'); // raw text: JSON.stringify prints 1.0 as 1
     send({ method: "remoteControl/status/changed", params: { status: "disabled" } });
     send({ id: request.id, result: { userAgent: fault === "wrong-identity" ? "nonsense" : `ahub-compat-receipt/${version} (Mac OS; arm64)` } });
   } else if (request.method === "skills/list") {
