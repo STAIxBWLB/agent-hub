@@ -7623,7 +7623,7 @@ export async function startDaemon(opts: DaemonOptions) {
       // The expected link comes from the adapter definition and the form the peer is started in, never from the observed link: a push peer that
       // drops to pull-only must still be expected to push. Pull-only by design: a ws-pull transport (agy), and a form the definition lists in
       // attach.pullOnlyForms (the Kimi TUI). The hub keeps no launch form for any other peer, so those are expected to push.
-      const form = id === "kimi" || definitionOf(id)?.attach?.admission ? (kimiSessionMode ?? startMode(id)) : startMode(id);
+      const form = def?.attach?.admission ? (kimiSessionMode ?? startMode(id)) : startMode(id); // a definition with native admission keeps its pending launch form
       const pullByDesign = def?.transport === "ws-pull" || (def?.attach?.pullOnlyForms ?? []).includes(form as never);
       const nextStep = detached?.command ?? startCommand(id);
       return { id, expected: pullByDesign ? "pull" as const : "push" as const, attached, starting: starting.has(id), pullOnly: row?.pullOnly === true,
