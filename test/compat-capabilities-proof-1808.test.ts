@@ -141,7 +141,9 @@ for (const kind of kinds) {
     const { result, f } = await leg(kind, "survivor");
     expect(result?.status).toBe("fail");
     expect(JSON.parse(readFileSync(join(f.root, `capabilities-${kind}`, "result.json"), "utf8"))).toMatchObject({ survivor: true, status: "fail", cause: "cleanup" });
-    await Bun.sleep(6500);
+    // The helper would end by itself after 9 s. It must already be gone: the driver killed the whole group.
+    const alive = Bun.spawnSync(["pgrep", "-f", "process.on('SIGTERM'"]).stdout.toString().trim();
+    expect(alive).toBe("");
   }, 40_000);
 
   test(`${kind}: the driver itself fails a surviving helper even when the command port reports a clean stop`, async () => {

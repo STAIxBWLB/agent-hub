@@ -231,8 +231,11 @@ def run_listing(config):
             if alive():
                 # A member outlived the polite stop. It is still killed so nothing is left behind, but the leg can never pass: the candidate did not stop cleanly.
                 result['survivor'] = True
-                if p.poll() is None and leader_owns_group():
+                # The group still answers a probe, so a member is alive, and no process group id is reused while one exists: signalling it cannot reach an unrelated group.
+                try:
                     os.killpg(group, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
             try:
                 p.wait(timeout=3)
             except subprocess.TimeoutExpired:
