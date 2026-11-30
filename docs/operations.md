@@ -4292,7 +4292,10 @@ capabilities still require their own labels. A disjoint window refuses with 4426
 The compatibility-floor `protocol` field remains readable by old clients.
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.50.x, N-1 is 0.49.1,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.51.x, N-1 is 0.50.0,
+the latest published patch of 0.50.x (declared `@staix/agent-mem` `>=0.42.0 <1.0.0`,
+0.43.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
+patch on 0.51.x keeps that release baseline. For 0.50.x, N-1 is 0.49.1,
 the latest published patch of 0.49.x (declared `@staix/agent-mem` `>=0.42.0 <1.0.0`,
 0.42.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
 patch on 0.50.x keeps that release baseline. For 0.49.x, N-1 is 0.48.4,
