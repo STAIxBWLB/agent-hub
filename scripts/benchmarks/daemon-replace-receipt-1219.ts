@@ -1,7 +1,7 @@
 // #1807 AC1 receipt probe: what a channel session's tools/call returns while its daemon is replaced.
 // Scratch only: a mkdtemp project with its own HOME and AGENTHUB_HOME, an in-process daemon, the repository's own channel entry.
 // It never touches a running hub, a real agent home or a live session. Run: bun scripts/benchmarks/daemon-replace-receipt-1219.ts
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -49,6 +49,60 @@ try {
   const settled = await pending;
   rows.push({ label: "C. tools/call issued while stopped, daemon restarted 0.5 s later", ms: settled.ms, reattached, text: textOf(settled.r).slice(0, 240) });
   await timed("D. tools/call after reattach", () => client.callTool({ name: "hub_inbox", arguments: {} }));
+
+  // E/F: a call the daemon has received AND answered, whose reply is lost because the connection closes.
+  // A loopback proxy sits between this channel and the real scratch daemon. It forwards one chosen request, withholds the
+  // daemon's reply to it, then closes the channel's socket. The hold is the reply, not a sleep. src/ is unchanged.
+  const upstreamPort = (JSON.parse(readFileSync(join(dir, "status.json"), "utf8")) as { controlPort: number }).controlPort;
+  const held: { t?: string; reply?: Record<string, unknown> } = {};
+  const heldReply = (): Record<string, unknown> => held.reply ?? {};
+  let arm: string | undefined;
+  const proxy = Bun.serve<{ up: WebSocket; queue: string[]; rid?: number }>({
+    port: 0,
+    fetch: (req, server) => server.upgrade(req, { data: { up: undefined as unknown as WebSocket, queue: [] } }) ? undefined : new Response("upgrade required", { status: 426 }),
+    websocket: {
+      open(ws) {
+        const up = new WebSocket(`ws://127.0.0.1:${upstreamPort}`);
+        ws.data.up = up;
+        up.onopen = () => { for (const frame of ws.data.queue) up.send(frame); ws.data.queue = []; };
+        up.onmessage = event => {
+          const frame = String(event.data);
+          const reply = JSON.parse(frame) as Record<string, unknown>;
+          if (ws.data.rid !== undefined && reply.rid === ws.data.rid) { held.reply = reply; ws.data.rid = undefined; ws.close(); return; }
+          ws.send(frame);
+        };
+        up.onclose = () => ws.close();
+      },
+      message(ws, raw) {
+        const frame = String(raw), msg = JSON.parse(frame) as Record<string, unknown>;
+        if (arm !== undefined && msg.t === arm) { held.t = arm; ws.data.rid = msg.rid as number; arm = undefined; }
+        if (ws.data.up.readyState === WebSocket.OPEN) ws.data.up.send(frame); else ws.data.queue.push(frame);
+      },
+      close(ws) { ws.data.up?.close(); },
+    },
+  });
+  const viaState = join(dir, "via-proxy");
+  mkdirSync(viaState, { recursive: true });
+  const status = JSON.parse(readFileSync(join(dir, "status.json"), "utf8")) as Record<string, unknown>;
+  writeFileSync(join(viaState, "status.json"), JSON.stringify({ ...status, controlPort: proxy.port }));
+  copyFileSync(join(dir, "control-token"), join(viaState, "control-token"));
+  await client.close().catch(() => {}); // free the peer id: a second session as the same peer would stand by instead of attaching
+  await until(() => daemon.bus.peers.get("claude")?.state !== "idle", 5_000);
+  const proxied = new Client({ name: "receipt-1219-proxied", version: "1" });
+  await proxied.connect(new StdioClientTransport({ command: process.execPath, args: [wrapper], env: { ...env, AGENTHUB_STATE_DIR: viaState, AGENTHUB_PEER_ID: "claude", AGENTHUB_CHANNEL: "1" }, cwd: dir, stderr: "ignore" }));
+  const attachedViaProxy = await until(() => daemon.bus.peers.get("claude")?.state === "idle", 10_000);
+  rows.push({ label: "E0. a second channel session attaches through the proxy", attachedViaProxy });
+  const warm = async () => { for (let i = 0; i < 100; i++) { const r = textOf(await proxied.callTool({ name: "hub_inbox", arguments: {} })); if (!r.includes("not running")) return r; await Bun.sleep(100); } return "never attached"; };
+  rows.push({ label: "E1. warm-up read through the proxy (not armed)", text: (await warm()).slice(0, 80) });
+  arm = "inbox";
+  await timed("E. read (hub_inbox): daemon received and answered, reply lost, socket closed", () => proxied.callTool({ name: "hub_inbox", arguments: {} }));
+  rows.push({ label: "E-daemon. what the daemon answered to the read the caller never saw", daemonReplyOk: heldReply().ok, daemonReplyError: heldReply().error, daemonReplyKeys: Object.keys(heldReply()).slice(0, 8) });
+  held.reply = undefined;
+  await warm();
+  arm = "send";
+  await timed("F. write (hub_send): daemon received and applied, reply lost, socket closed", () => proxied.callTool({ name: "hub_send", arguments: { text: "[FYI] receipt 1219 probe" } }));
+  rows.push({ label: "F-daemon. what the daemon answered to the write the caller never saw (the write took effect if ok is true)", daemonReplyOk: heldReply().ok, daemonReplyError: heldReply().error, daemonReplyRecorded: heldReply().recorded, daemonReplyTargets: heldReply().targets });
+  await proxied.close().catch(() => {}); proxy.stop(true);
 } finally {
   await client.close().catch(() => {}); await daemon.stop().catch(() => {}); rmSync(dir, { recursive: true, force: true });
 }
