@@ -4301,12 +4301,19 @@ does not restore compatibility, run `ahub setup` and restart the session.
 Set `upgrade.bridge_window_days` (default 90) and `upgrade.bridge_window_min`
 (default three prior protocols) to change the accepted window on restart.
 The wider of the two settings applies, bounded by the implemented floor.
-`ahub status` shows the accepted range and reports when settings reach below
-that floor. The descriptor retains `protocol`, `protocolMin` and
+`ahub status` shows the accepted range. It reports the floor limit only
+when at least one setting exceeds its default and the requested range
+reaches below that floor. The descriptor retains `protocol`, `protocolMin` and
 `protocolMax` fields. Its legacy scalar is 16 by default and follows the
 accepted minimum when the window narrows. A v0.50.0 hub's config validation
 refuses the `upgrade` key. Apply those settings after installing a hub that
-supports them.
+supports them. When a bridge offers an implemented version outside the accepted
+range, the hub log reports that range and names both settings to check.
+
+The upgrade planner checks the implemented range. With a narrower configured
+range, it can classify a protocol-16 session as reconnect-only even though the
+restarted hub will refuse it. If this happens, run `ahub setup` and restart
+that session.
 
 In each release PR, update the current protocol row's latest stable tag and
 planned UTC publication date in `src/hub/protocol-window.ts`. When the wire

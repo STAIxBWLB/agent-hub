@@ -74,9 +74,12 @@ test("bridge settings merge across layers, validate at startup and require a tie
 });
 
 for (const scenario of [
-  { label: "default", settings: DEFAULT_BRIDGE_WINDOW, minimum: 16, limited: true },
+  { label: "default", settings: DEFAULT_BRIDGE_WINDOW, minimum: 16, limited: false },
   { label: "narrowed", settings: { bridge_window_days: 0, bridge_window_min: 0 }, minimum: 17, limited: false },
-  { label: "widened", settings: { bridge_window_days: 365, bridge_window_min: 40 }, minimum: 16, limited: true },
+  { label: "days reduced", settings: { ...DEFAULT_BRIDGE_WINDOW, bridge_window_days: 30 }, minimum: 16, limited: false },
+  { label: "days widened", settings: { ...DEFAULT_BRIDGE_WINDOW, bridge_window_days: 365 }, minimum: 16, limited: true },
+  { label: "count widened", settings: { ...DEFAULT_BRIDGE_WINDOW, bridge_window_min: 40 }, minimum: 16, limited: true },
+  { label: "both widened", settings: { bridge_window_days: 365, bridge_window_min: 40 }, minimum: 16, limited: true },
 ]) test(`the ${scenario.label} bridge window governs descriptor, welcome and status`, async () => {
   const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-bridge-admission-")));
   const stateDir = join(cwd, "state");
@@ -104,7 +107,12 @@ for (const scenario of [
     });
     expect(await hello(15)).toEqual({ closeCode: 4426 });
     if (scenario.minimum === 16) expect(await hello(16)).toMatchObject({ protocol: 16, protocolMin: 16, protocolMax: 17 });
-    else expect(await hello(16)).toEqual({ closeCode: 4426 });
+    else {
+      expect(await hello(16)).toEqual({ closeCode: 4426 });
+      const log = readFileSync(join(stateDir, "hub.log"), "utf8");
+      expect(log).toContain("refused bridge wire offer 16–16; hub accepts 17–17; check upgrade.bridge_window_days and upgrade.bridge_window_min");
+      expect(log).toContain("refused bridge wire offer 15–15; hub accepts 17–17; update the agent-hub plugin");
+    }
     expect(await hello(17)).toMatchObject({ protocol: 17, protocolMin: scenario.minimum, protocolMax: 17 });
 
     client = await ControlClient.connect(stateDir, { role: "console", projectRoot: cwd });

@@ -888,6 +888,7 @@ The release age and prior-protocol count determine an accepted startup
 window. Use the wider window subject to the implemented floor of 16.
 The default is 16–17. Protocol 15 or older needs a fresh session.
 The settings accept nonnegative integers and require a restart. Status
-publishes the accepted range and reports when a requested range reaches
-below the implementation floor. Retain the scalar field at the accepted
+publishes the accepted range. It reports the floor limit only when at least
+one setting exceeds its default and the requested range reaches below the
+implementation floor. Retain the scalar field at the accepted
 minimum so published clients can still read the descriptor.
