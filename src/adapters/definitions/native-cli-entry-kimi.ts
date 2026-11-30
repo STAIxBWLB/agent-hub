@@ -70,7 +70,7 @@ export async function runKimiEntry(ctx: NativeCliEntryContext): Promise<void> {
       if (rostered === undefined) fail("cannot read kimi's roster membership from the running hub; upgrade or restart it, then retry (nothing was started)");
       if (!rostered) fail("kimi is off roster; add it with ahub roster add kimi");
       const warning = retainedLaunchWarning(snapshot, peer, ctx.definition); if (warning) console.error(warning);
-      printLaunchCheck(snapshot, peer);
+      printLaunchCheck(snapshot, peer, ctx.definition, "tui");
       const owner = snapshot?.peers?.[peer];
       if (owner && !["offline"].includes(owner.state) && !owner.pullOnly) fail("Kimi is running headless; run ahub stop kimi before starting its TUI");
       const admission = await hub.request({ t: "start", peer, args: { mode: "tui" }, operationId: process.env.AGENTHUB_RECOVERY_OPERATION });

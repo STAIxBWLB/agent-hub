@@ -67,7 +67,7 @@ test("a tools-only link with the same launch id keeps the row's warning (d)", as
     const row = reading.hubCheck.peers.find((item: { id: string }) => item.id === "claude");
     expect(row.ok).toBe(false);
     const read = async (): Promise<StartHookReading> => ({ hubCheck: reading.hubCheck, thisLaunch: reading.thisLaunch });
-    const notice = await startHookNotice("claude", read, "matched", 200);
+    const notice = await startHookNotice("claude", read, 200);
     expect(notice.ok).toBe(false);
     expect(notice.line).toContain("⚠");
     expect(notice.line).not.toContain("✓");
@@ -128,7 +128,7 @@ test("a reading without the field is never reported as OK (g)", async () => {
     await until(() => f.daemon.bus.peers.get("claude")?.state === "idle");
     const reading = await status(await hook(f, "launch-one"));
     const older: StartHookReading = { hubCheck: reading.hubCheck }; // an older hub sends no thisLaunch
-    const notice = await startHookNotice("claude", async () => older, "matched", 200);
+    const notice = await startHookNotice("claude", async () => older, 200);
     expect(notice.ok).toBe(false);
     expect(notice.line).toContain("could not be verified");
     expect(notice.line).not.toContain("✓");

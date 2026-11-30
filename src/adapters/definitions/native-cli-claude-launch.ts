@@ -21,7 +21,9 @@ function claudeChannel(userArgs: string[]): string {
   return CLAUDE_CHANNEL;
 }
 
-export function claudeNativeLaunch(ctx: LaunchContext): LaunchPlan {
+export function claudeNativeLaunch(input: LaunchContext): LaunchPlan {
+  // #1798 T3: a preview shows what the interactive entry launches, so its hooks carry the session-start check the entry opts in to. A copy, never the caller's object.
+  const ctx: LaunchContext = input.preview && input.facts ? { ...input, facts: { ...input.facts, startCheck: true } } : input;
   const { passthrough, unattended } = nativeLaunchArguments("claude", ctx, CLAUDE_LAUNCH_POLICY);
   const build = (): Launch => {
     // `--settings` takes one value, so a user-supplied one wins and Claude has no quota source for that session.

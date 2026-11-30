@@ -105,7 +105,7 @@ export async function runJcodeEntry(ctx: NativeCliEntryContext): Promise<void> {
     if (rostered === undefined) fail(`cannot read ${peer}'s roster membership from the running hub; upgrade or restart it, then retry (nothing was started)`);
     if (!rostered) fail(`${peer} is off roster; add it with ahub roster add ${peer}`);
     const warning = retainedLaunchWarning(snapshot, peer, ctx.definition); if (warning) console.error(warning);
-    if (mode === "tui" && !print) printLaunchCheck(snapshot, peer);
+    if (mode === "tui" && !print) printLaunchCheck(snapshot, peer, ctx.definition, "tui");
     const options = { model: one["--model"], providerProfile: one["--provider-profile"], sessionId: one["--session-id"] };
     if (print) {
       if (!hub.features.includes("native_tui_launch") || mode !== "tui") return console.log(JSON.stringify(launcherPreview("jcode", args, cwd, stateDir, unattendedEnv), null, 2));

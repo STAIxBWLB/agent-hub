@@ -38,7 +38,7 @@ export async function runPiEntry(ctx: NativeCliEntryContext): Promise<void> {
   const hub = await connect();
   const snapshot = (await hub.request({ t: "status" })).status;
   const warning = retainedLaunchWarning(snapshot, peer, ctx.definition); if (warning) console.error(warning);
-  if (options.mode === "tui") printLaunchCheck(snapshot, peer);
+  if (options.mode === "tui") printLaunchCheck(snapshot, peer, ctx.definition, "tui");
   const res = await hub.request({ t: "start", peer, args: options, operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
   hub.close();
   if (!res.ok) fail(res.error);

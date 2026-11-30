@@ -30,7 +30,7 @@ export async function runQwenEntry(ctx: NativeCliEntryContext): Promise<void> {
   try {
     const snapshot = (await hub.request({ t: "status" })).status;
     const warning = retainedLaunchWarning(snapshot, peer, ctx.definition); if (warning) console.error(warning);
-    if (mode === "tui") printLaunchCheck(snapshot, peer);
+    if (mode === "tui") printLaunchCheck(snapshot, peer, ctx.definition, "tui");
     const reply = await hub.request({ t: "start", peer, args: { mode, ...(one["--model"] ? { model: one["--model"] } : {}), ...(one["--session-id"] ? { sessionId: one["--session-id"] } : {}) }, operationId: process.env.AGENTHUB_RECOVERY_OPERATION }, 35_000);
     if (!reply.ok) fail(reply.error);
     if (mode === "tui") {

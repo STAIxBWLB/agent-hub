@@ -321,7 +321,7 @@ export interface FactsHook {
    * #1798 T3: add the session-start Hub check entry. Opt-in: only the interactive `ahub claude` entry and its preview set it.
    * `claudeObservationHooks` never does, and the headless implementer and benchmarks call `sessionSettings` without it.
    */
-  startCheck?: { script: string };
+  startCheck?: boolean;
 }
 
 /** Shared by actual launch and preview; permissions are always enabled, advisory facts remain disabled. */
@@ -347,7 +347,7 @@ export function sessionSettings(tee?: StatusLineTee, facts?: FactsHook): string 
   if (facts?.startCheck) {
     // Reads and prints only: its own command, so it records no native session or turn facts and turns on no idle, facts or sweep behavior. Where the
     // observation entry also fires on SessionStart the notice is a second, separate entry in the same array (the check appears once per session start).
-    const check = { type: "command", command: `AGENTHUB_STATE_DIR=${sh(facts.stateDir)} bun ${sh(facts.startCheck.script)}`, timeout: START_HOOK_TIMEOUT_S };
+    const check = { type: "command", command: `AGENTHUB_STATE_DIR=${sh(facts.stateDir)} AGENTHUB_HOOK_PURPOSE='start-check' bun ${sh(facts.script)}`, timeout: START_HOOK_TIMEOUT_S };
     const hooks = (settings.hooks ?? (settings.hooks = {})) as Record<string, unknown[]>;
     hooks.SessionStart = [...(hooks.SessionStart ?? []), { matcher: "startup|resume", hooks: [check] }];
   }

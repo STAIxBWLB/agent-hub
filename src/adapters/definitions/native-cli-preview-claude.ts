@@ -15,7 +15,6 @@ export function previewClaude(ctx: NativePreviewContext) {
   }
   // Build with original inputs so channel selection and owned-flag validation match normal launch.
   const facts = claudeObservationHooks(config, { script: join(cliDir, "facts-hook.ts"), stateDir });
-  if (facts) facts.startCheck = { script: join(cliDir, "start-check-hook.ts") }; // the preview matches the real interactive launch
   launch = buildLaunch("claude", args, { preview: true, unattended, statusLine: { script: join(cliDir, "statusline-tee.ts"), stateDir, ...(original ? { original: { command: original.command ? REDACTED : "", ...(typeof original.refreshInterval === "number" && Number.isFinite(original.refreshInterval) ? { refreshInterval: original.refreshInterval } : {}), ...(typeof original.padding === "number" && Number.isFinite(original.padding) ? { padding: original.padding } : {}) } } : {}) }, ...(facts ? { facts } : {}) });
   // Merged caller settings change the native argument count. Rebuild a redacted preview,
   // retaining the managed hooks but never serializing caller settings or their file path.
