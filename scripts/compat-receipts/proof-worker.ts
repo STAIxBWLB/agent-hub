@@ -52,6 +52,9 @@ async function main(): Promise<void> {
   } else if (data.id === "jcode") {
     const { runJcodeProofs } = await import("./proofs/jcode.ts");
     result = await runJcodeProofs(context);
+  } else if (data.id === "kimi-capabilities" || data.id === "qwen-capabilities") {
+    const { runCapabilityProofs } = await import("./proofs/capabilities.ts");
+    result = await runCapabilityProofs(context);
   }
   process.stdout.write(JSON.stringify(result));
 }

@@ -1,0 +1,262 @@
+"""#1808 listing-shape producer for the Kimi and Qwen capability listings.
+
+It starts the candidate as an ACP agent with a fixture model, opens one session, sends no prompt, waits for the
+`available_commands_update` of that session and compares its shape with the shape the C0 receipt recorded
+(docs/verification/2026-10-30-445-capability-probes.md, legs 1a and 1b). It reports fixed causes and bounded counts only:
+never listing text, paths or environment values. Importing this file runs nothing.
+
+What a pass means: the exact agent name and the candidate version were reported, the update has the recorded fields, no entry has a field,
+source or prefix the record does not know, the recorded builtins precede everything else in the recorded order, exactly one fixture skill is classified as a
+skill, no network attempt was logged, the process group is gone, and a preload ran INSIDE the candidate process (its marker names the candidate's pid).
+Without that marker the result is never a pass.
+"""
+import json
+import os
+import pathlib
+import re
+import selectors
+import signal
+import subprocess
+import sys
+import time
+
+KIMI_BUILTINS = ['compact', 'status', 'usage', 'mcp', 'tasks', 'help']
+KIMI_FIXTURE = 'skill:probe-fixture'
+QWEN_FIXTURE = 'probe-fixture'
+QWEN_BUILTIN_SAMPLE = ['status', 'config', 'export']
+QWEN_SKILL_SAMPLE = ['review', 'simplify', 'batch']
+QWEN_SOURCES = {'builtin-command', 'bundled-skill', 'skill-dir-command'}
+QWEN_META_KEYS = {'source', 'sourceLabel', 'supportedModes', 'subcommands', 'modelInvocable', 'argumentHint', 'altNames'}
+BARE = re.compile(r'^[a-z0-9][a-z0-9._-]{0,63}$')
+MAX_ENTRIES = 256
+MAX_TEXT = 1024
+
+
+class Mismatch(Exception):
+    """A difference from the recorded shape. The code is one of a fixed set, never listing text."""
+
+
+def text(value):
+    return isinstance(value, str) and len(value) <= MAX_TEXT
+
+
+def check(condition, code):
+    if not condition:
+        raise Mismatch(code)
+
+
+def compare_kimi(commands):
+    names = []
+    for entry in commands:
+        check(isinstance(entry, dict) and set(entry) <= {'name', 'description', 'input'}, 'entry-keys')
+        check(text(entry.get('name')) and text(entry.get('description')), 'entry-text')
+        if 'input' in entry:
+            check(isinstance(entry['input'], dict) and set(entry['input']) <= {'hint'}, 'entry-input')
+        names.append(entry['name'])
+    check(len(set(names)) == len(names), 'duplicate')
+    check(names[:len(KIMI_BUILTINS)] == KIMI_BUILTINS, 'builtins-order')
+    skills = [name for name in names if name.startswith('skill:')]
+    check(skills == [KIMI_FIXTURE], 'skill-prefix')
+    for name in names[len(KIMI_BUILTINS):]:
+        check(name == KIMI_FIXTURE or BARE.match(name) is not None, 'name-form')
+    return {'builtins': len(KIMI_BUILTINS), 'skills': 1, 'extras': len(names) - len(KIMI_BUILTINS) - 1}
+
+
+def compare_qwen(update, commands):
+    check(set(update) <= {'sessionUpdate', 'availableCommands', '_meta'} and 'sessionUpdate' in update and 'availableCommands' in update, 'update-keys')
+    if '_meta' in update:
+        check(isinstance(update['_meta'], dict), 'update-meta')
+    by_name = {}
+    for entry in commands:
+        check(isinstance(entry, dict) and set(entry) <= {'name', 'description', 'input', '_meta'}, 'entry-keys')
+        check(text(entry.get('name')) and text(entry.get('description')) and 'name' in entry, 'entry-text')
+        meta = entry.get('_meta')
+        check(isinstance(meta, dict) and set(meta) <= QWEN_META_KEYS, 'meta-keys')
+        check(meta.get('source') in QWEN_SOURCES, 'unknown-source')
+        modes = meta.get('supportedModes')
+        check(isinstance(modes, list) and 'acp' in modes, 'modes')
+        check(entry['name'] not in by_name, 'duplicate')
+        by_name[entry['name']] = meta['source']
+    for name in QWEN_BUILTIN_SAMPLE:
+        check(by_name.get(name) == 'builtin-command', 'builtin-sample')
+    for name in QWEN_SKILL_SAMPLE:
+        check(by_name.get(name) == 'bundled-skill', 'skill-sample')
+    user = [name for name, source in by_name.items() if source == 'skill-dir-command']
+    check(user == [QWEN_FIXTURE], 'fixture-skill')
+    skills = [name for name, source in by_name.items() if source != 'builtin-command']
+    return {'builtins': len(by_name) - len(skills), 'skills': len(skills), 'extras': 0}
+
+
+def run_listing(config):
+    root = pathlib.Path(config['root'])
+    marker = pathlib.Path(config['marker'])
+    network = pathlib.Path(config['network'])
+    kind = config['kind']
+    result = {'schemaVersion': 1, 'kind': kind, 'version': config['version'], 'promptsSent': 0, 'status': 'fail', 'cause': 'proof-failed',
+              'marker': False, 'networkAttempts': -1, 'groupGone': False, 'shape': 'none', 'counts': {}}
+    maximum = min(config['maxBytes'], 1048576)
+    p = None
+    sel = selectors.DefaultSelector()
+    buffer, total = b'', 0
+    interrupted = False
+
+    def interrupt(_number, _frame):
+        nonlocal interrupted
+        interrupted = True
+        raise InterruptedError('producer interrupted')
+
+    previous = {number: signal.signal(number, interrupt) for number in [signal.SIGTERM, signal.SIGINT]}
+
+    def messages(deadline):
+        """Yield one decoded JSON-RPC message at a time. Anything that is not one is a mismatch: this stream carries protocol only."""
+        nonlocal buffer, total
+        while True:
+            while b'\n' in buffer:
+                line, buffer = buffer.split(b'\n', 1)
+                if not line.strip():
+                    continue
+                try:
+                    value = json.loads(line)
+                except (ValueError, UnicodeDecodeError):
+                    raise Mismatch('malformed')
+                if not isinstance(value, dict) or value.get('jsonrpc') != '2.0':
+                    raise Mismatch('malformed')
+                yield value
+            if time.monotonic() > deadline:
+                raise TimeoutError('deadline')
+            for key, _ in sel.select(.1):
+                data = os.read(key.fileobj.fileno(), 16384)
+                if not data:
+                    sel.unregister(key.fileobj)
+                    continue
+                total += len(data)
+                if total > maximum:
+                    raise Mismatch('oversized')
+                if key.data == 'out':
+                    buffer += data
+            if p.poll() is not None and not sel.get_map():
+                raise Mismatch('exited')
+
+    try:
+        if marker.exists() or network.exists():
+            raise Mismatch('stale-state')
+        env = dict(config['env'])
+        cwd = pathlib.Path(config['cwd'])
+        p = subprocess.Popen(config['argv'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, env=env, start_new_session=True)
+        sel.register(p.stdout, selectors.EVENT_READ, 'out')
+        sel.register(p.stderr, selectors.EVENT_READ, 'err')
+        limit = time.monotonic() + config['rpcSeconds']
+
+        def send(identifier, method, params):
+            p.stdin.write((json.dumps({'jsonrpc': '2.0', 'id': identifier, 'method': method, 'params': params}) + '\n').encode())
+            p.stdin.flush()
+
+        held, sid, listing = [], None, None
+        send(1, 'initialize', {'protocolVersion': 1, 'clientCapabilities': {'fs': {'readTextFile': False, 'writeTextFile': False}, 'terminal': False}})
+        stage = 'initialize'
+        for message in messages(limit):
+            if message.get('method') == 'session/update':
+                params = message.get('params')
+                if isinstance(params, dict) and isinstance(params.get('update'), dict) and params['update'].get('sessionUpdate') == 'available_commands_update':
+                    held.append(params)
+            elif message.get('id') == 1 and stage == 'initialize':
+                check('error' not in message and isinstance(message.get('result'), dict), 'initialize')
+                info = message['result'].get('agentInfo')
+                check(isinstance(info, dict), 'identity')
+                check(info.get('name') == config['agentName'] and info.get('version') == config['version'], 'identity')
+                if kind == 'qwen':
+                    check(info.get('title') == 'Qwen Code', 'identity')
+                stage = 'session'
+                send(2, 'session/new', {'cwd': str(cwd), 'mcpServers': []})
+            elif message.get('id') == 2 and stage == 'session':
+                check('error' not in message and isinstance(message.get('result'), dict), 'session')
+                sid = message['result'].get('sessionId')
+                check(isinstance(sid, str) and 0 < len(sid) <= 256, 'session')
+                stage = 'listing'
+            # The update of OUR session may arrive before or after the answer that names it. A list for another session is never taken.
+            if stage == 'listing':
+                mine = [params for params in held if params.get('sessionId') == sid]
+                if mine:
+                    listing = mine[0]
+                    break
+        update = listing['update']
+        commands = update.get('availableCommands')
+        check(isinstance(commands, list) and 0 < len(commands) <= MAX_ENTRIES, 'count')
+        if kind == 'kimi':
+            check(set(update) == {'sessionUpdate', 'availableCommands'}, 'update-keys')
+            result['counts'] = compare_kimi(commands)
+        else:
+            result['counts'] = compare_qwen(update, commands)
+        result['status'], result['cause'], result['shape'] = 'pass', 'ok', 'match'
+    except TimeoutError:
+        result['cause'], result['shape'] = 'timeout', 'late-or-missing'
+    except Mismatch as error:
+        result['cause'], result['shape'] = 'proof-failed', str(error)
+    except InterruptedError:
+        result['cause'], result['shape'] = 'cancelled', 'interrupted'
+    except Exception:
+        result['cause'], result['shape'] = 'proof-failed', 'protocol'
+    finally:
+        for number in previous:
+            signal.signal(number, signal.SIG_IGN)
+        if p is None:
+            result['groupGone'] = True
+        else:
+            # Never signal a group after reaping its leader: that PGID may be reused. A live Popen child and its current PGID are the fence.
+            if p.poll() is None:
+                try:
+                    if os.getpgid(p.pid) == p.pid:
+                        os.killpg(p.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                try:
+                    p.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    if p.poll() is None and os.getpgid(p.pid) == p.pid:
+                        os.killpg(p.pid, signal.SIGKILL)
+                    p.wait(timeout=3)
+            for _ in range(30):
+                try:
+                    os.killpg(p.pid, 0)
+                except ProcessLookupError:
+                    result['groupGone'] = True
+                    break
+                except PermissionError:
+                    break
+                time.sleep(.1)
+        try:
+            lines = marker.read_text().splitlines() if marker.is_file() and marker.stat().st_size <= 4096 else []
+            result['marker'] = p is not None and ('pid=%d' % p.pid) in lines
+        except OSError:
+            result['marker'] = False
+        try:
+            result['networkAttempts'] = network.read_text().count('blocked') if network.is_file() and network.stat().st_size <= maximum else (0 if not network.exists() else -1)
+        except OSError:
+            result['networkAttempts'] = -1
+        sel.close()
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+    # A candidate that cannot be shown to have loaded the guard is never a pass, and never a failure of the candidate either: the run proved nothing.
+    if not result['marker'] and result['cause'] != 'cancelled':
+        result['status'], result['cause'] = 'not-run', 'input'
+    elif result['status'] == 'pass' and (result['networkAttempts'] != 0 or not result['groupGone']):
+        result['status'], result['cause'] = 'fail', 'proof-failed' if result['groupGone'] else 'cleanup'
+    elif result['status'] != 'pass' and result['cause'] != 'cancelled':
+        result['status'] = 'fail'
+    if result['status'] == 'fail' and not result['groupGone']:
+        result['cause'] = 'cleanup'
+    fd = os.open(config['output'], os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'w') as output:
+        json.dump(result, output)
+    return result
+
+
+def main():
+    config = json.loads(pathlib.Path(sys.argv[1]).read_text())
+    result = run_listing(config)
+    print(json.dumps({'status': result['status'], 'cause': result['cause']}))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
