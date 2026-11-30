@@ -37,14 +37,23 @@ without attesting to a different account. A different home needs an explicit
 restart and a checkpoint or new-thread path when continuation is unverified.
 No model-free result contradicted these decisions.
 
-A no-agent rehearsal ran `init --yes --no-jcode-home --no-memory`,
-`up --no-agents --no-console`, `status --json`, and `kill` on a new scratch
-project and hub under the same isolation. The status filter returned the hub
-version and null Claude attachment fields, as expected with no peer. The only
-hub stopped was the one the rehearsal started. A second rehearsal used the
-documented setup, observer and cleanup with a synthetic launcher failure in
-place of Claude. The observer stopped, the scratch hub stopped and cleanup
-removed the marked directory.
+The first scratch rehearsal in a fresh worktree without its frozen
+dependencies reached `up` and exited 1 with
+`ahub: memory runtime dependency identity/version mismatch`. After
+`bun install --frozen-lockfile` in that worktree, the no-agent rehearsal ran
+`init --yes --no-jcode-home --no-memory`, `up --no-agents --no-console`,
+`status --json` and `kill` successfully. The filter returned the hub version
+and null Claude attachment fields.
+
+The documented Claude block was rehearsed in a pseudoterminal using a fake
+`claude`. The fake received the scratch `HOME` and `CLAUDE_CONFIG_DIR`.
+Normal exit, a short rehearsal timeout (exit 124), nonzero exit and a failed
+status sample followed by a successful one all left the shell and the
+observations available. In each case the observer and scratch hub stopped,
+and explicit cleanup removed only the marked scratch folder. A failed fake
+Codex command also left the shell and the Claude observations in place.
+These checks cover the scripts, the hub launcher and environment forwarding.
+Claude's use of the Keychain rests on the official documentation below.
 
 ## Person-run observations (not run)
 
@@ -82,33 +91,19 @@ Bash if needed. Success is the isolated binary paths and exact versions,
 Claude `2.1.332 (Claude Code)` and Codex `codex-cli 0.172.0`. The block stops
 before any probe on an absent prerequisite or a version mismatch. The paths
 printed at the terminal are for the person and stay out of the receipt.
+Each probe runs in its own subshell. A failed block keeps the interactive
+shell and scratch results available. Run each block separately, reviewing its
+exit report before starting another. The checkout must have its frozen Bun
+dependencies installed.
 
 ```bash
-set -euo pipefail
+set +e
 repo="$(pwd -P)"
-test -f "$repo/src/cli/main.js" && test -f "$repo/plugins/agent-hub/server.js" || exit 1
-for bin in bun git jq python3 timeout; do
-  command -v "$bin" >/dev/null || { printf 'Missing %s; stop.\n' "$bin"; exit 1; }
-done
 probe_parent="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
-probe="$(mktemp -d "$probe_parent/ahub-1806.XXXXXX")"
-touch "$probe/.ahub-1806-owned"
-remove_probe() {
-  python3 -c 'import pathlib, shutil, sys
-p = pathlib.Path(sys.argv[1])
-parent = pathlib.Path(sys.argv[2])
-if p.is_symlink() or p.parent != parent or not p.name.startswith("ahub-1806.") or not (p / ".ahub-1806-owned").is_file():
-    raise SystemExit("refuse to remove an unmarked scratch directory")
-if (p / ".ahub-1806-hub-running").exists():
-    raise SystemExit("scratch hub stop is unconfirmed; keep the directory")
-shutil.rmtree(p)' "$probe" "$probe_parent"
-}
-trap remove_probe EXIT
-mkdir -p "$probe"/{project,home,claude,hub,codex-a,codex-b}
-timeout -k 5s 20s git -C "$probe/project" init -q
-for scratch_codex in "$probe/codex-a" "$probe/codex-b"; do
-  printf 'cli_auth_credentials_store = "file"\n' > "$scratch_codex/config.toml"
-done
+probe=
+if [ -n "$probe_parent" ]; then
+  probe="$(mktemp -d "$probe_parent/ahub-1806.XXXXXX")"
+fi
 clean() {
   local codex_home="$1"
   shift
@@ -116,16 +111,37 @@ clean() {
     CODEX_HOME="$codex_home" CLAUDE_CONFIG_DIR="$probe/claude" \
     AGENTHUB_HOME="$probe/hub" "$@"
 }
-(cd "$probe/project" && clean "$probe/codex-a" timeout -k 5s 20s bash -c '
-  set -eu
-  command -v codex
-  command -v claude
-  codex_version="$(codex --version)"
-  claude_version="$(claude --version)"
-  printf "%s\n%s\n" "$codex_version" "$claude_version"
-  test "$codex_version" = "codex-cli 0.172.0"
-  test "$claude_version" = "2.1.332 (Claude Code)"
-')
+probe_ready() {
+  test -n "$probe" && test -f "$probe/.ahub-1806-ready" ||
+    { printf 'Scratch setup or version check did not pass. Stop.\n' >&2; return 1; }
+}
+(
+  set -euo pipefail
+  test -n "$probe"
+  touch "$probe/.ahub-1806-owned"
+  test -f "$repo/src/cli/main.js" && test -f "$repo/plugins/agent-hub/server.js" || exit 1
+  for bin in bun git jq python3 timeout; do
+    command -v "$bin" >/dev/null || { printf 'Missing %s; stop.\n' "$bin"; exit 1; }
+  done
+  mkdir -p "$probe"/{project,home,claude,hub,codex-a,codex-b}
+  timeout -k 5s 20s git -C "$probe/project" init -q
+  for scratch_codex in "$probe/codex-a" "$probe/codex-b"; do
+    printf 'cli_auth_credentials_store = "file"\n' > "$scratch_codex/config.toml"
+  done
+  cd "$probe/project"
+  clean "$probe/codex-a" timeout -k 5s 20s bash -c '
+    set -eu
+    command -v codex
+    command -v claude
+    codex_version="$(codex --version)"
+    claude_version="$(claude --version)"
+    printf "%s\n%s\n" "$codex_version" "$claude_version"
+    test "$codex_version" = "codex-cli 0.172.0"
+    test "$claude_version" = "2.1.332 (Claude Code)"
+  '
+  touch "$probe/.ahub-1806-ready"
+)
+printf 'Scratch setup exit %s. Run a probe only after exit 0.\n' "$?"
 ```
 
 ### Claude statusline and channel
@@ -139,48 +155,78 @@ the setup block are required.
 
 ```bash
 (
-  cd "$probe/project" || exit 1
+  set -euo pipefail
+  probe_ready
+  cd "$probe/project"
+  test ! -e "$probe/.ahub-1806-hub-running"
   observer=
-  scratch_started=
   finish() {
+    local result=$?
+    trap - EXIT
     if [ -n "$observer" ]; then
       kill "$observer" 2>/dev/null || true
       wait "$observer" 2>/dev/null || true
     fi
-    if [ -n "$scratch_started" ]; then
+    if [ -f "$probe/.ahub-1806-hub-running" ]; then
       clean "$probe/codex-a" timeout -k 5s 30s bun "$repo/src/cli/main.js" kill ||
-        { trap - EXIT; printf 'Scratch hub stop failed; keep the fixture for diagnosis.\n' >&2; exit 1; }
+        { printf 'Scratch hub stop failed. Keep the marker and check this scratch project with status.\n' >&2; exit 1; }
       unlink "$probe/.ahub-1806-hub-running"
     fi
+    exit "$result"
   }
   trap finish EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
   clean "$probe/codex-a" timeout -k 5s 30s bun "$repo/src/cli/main.js" init --yes --no-jcode-home --no-memory
   touch "$probe/.ahub-1806-hub-running"
-  scratch_started=1
   clean "$probe/codex-a" timeout -k 5s 30s bun "$repo/src/cli/main.js" up --no-agents --no-console
   jq -n --arg bundle "$repo/plugins/agent-hub/server.js" \
     '{mcpServers:{"agent-hub":{command:"bun",args:[$bundle]}}}' > "$probe/claude-mcp.json"
+
+  duration=900
+  deadline=$((SECONDS + duration))
   (
-    set -o pipefail
     trap 'exit 0' TERM
-    for ((sample = 0; sample < 150; sample++)); do
-      clean "$probe/codex-a" timeout -k 1s 5s bun "$repo/src/cli/main.js" status --json |
-        jq -ce 'if (.peers|type) == "object" and (.hubCheck.version|type) == "string"
-          then {claude:(.peers.claude | {state,attachMode,attachEvidence}), hubCheck:(.hubCheck|{version})}
-          else error("unexpected status shape") end' || exit 1
+    sample_error() {
+      jq -cn --argjson at "$sampled_at" --arg reason "$1" \
+        '{kind:"sample_error",sampledAt:$at,reason:$reason}'
+    }
+    while (( SECONDS < deadline )); do
+      sampled_at="$(date +%s)"
+      if raw="$(clean "$probe/codex-a" timeout -k 1s 5s bun "$repo/src/cli/main.js" status --json 2>/dev/null)"; then
+        if filtered="$(printf '%s\n' "$raw" | jq -ces --argjson at "$sampled_at" '
+          if length == 1 and (.[0].peers|type) == "object" and (.[0].hubCheck.version|type) == "string"
+          then .[0] | {kind:"status",sampledAt:$at,claude:(.peers.claude | {state,attachMode,attachEvidence}),hubCheck:(.hubCheck|{version})}
+          else error("unexpected status shape") end' 2>/dev/null)"; then
+          printf '%s\n' "$filtered"
+        else
+          sample_error 'unexpected status shape'
+        fi
+      else
+        sample_error 'status call failed or timed out'
+      fi
       if [ -f "$probe/project/.agenthub/state/claude-usage.json" ]; then
-        jq -c '{at,five_hour:(.rate_limits.five_hour | {used_percentage,resets_at}),
+        jq -c --argjson at "$sampled_at" '{kind:"quota",sampledAt:$at,measuredAt:.at,
+          five_hour:(.rate_limits.five_hour | {used_percentage,resets_at}),
           seven_day:(.rate_limits.seven_day | {used_percentage,resets_at})}' \
-          "$probe/project/.agenthub/state/claude-usage.json"
+          "$probe/project/.agenthub/state/claude-usage.json" 2>/dev/null ||
+          sample_error 'quota sample unreadable'
       fi
       sleep 2
     done
   ) > "$probe/claude-observations.jsonl" &
   observer=$!
-  clean "$probe/codex-a" timeout --foreground -k 5s 300s bun "$repo/src/cli/main.js" claude --mcp-config "$probe/claude-mcp.json"
+  set -m
+  result=0
+  clean "$probe/codex-a" timeout -k 5s "${duration}s" bun "$repo/src/cli/main.js" claude --mcp-config "$probe/claude-mcp.json" || result=$?
+  case "$result" in
+    0) printf 'Claude exited normally. Keeping observations.\n' ;;
+    124) printf 'Claude hit the 15-minute limit. Keeping observations.\n' ;;
+    *) printf 'Claude exited with status %s. Keeping observations.\n' "$result" ;;
+  esac
+  exit "$result"
 )
+printf 'Claude probe exit %s. Inspect the observations before another block.\n' "$?"
 ```
 
 In the scratch TUI, authenticate A and send one neutral prompt. Confirm channel
@@ -189,7 +235,9 @@ render before sending another prompt. Compare samples before login, after login
 but before a response, and after the first response. To prove uninterrupted
 attachment rather than sampling an attached peer after a reconnect, check only
 scratch attach/detach evidence for that interval. No live login or channel
-continuity check was run for this receipt.
+continuity check was run for this receipt. A failed or missing sample is a gap
+in evidence and does not establish uninterrupted attachment. The 15-minute
+observer keeps sampling after a recorded status failure or unexpected shape.
 
 ### Codex login change with the same app-server
 
@@ -200,6 +248,9 @@ notification by when it was received relative to the switch starting.
 A notification alone is not proof that the quota reflects B.
 
 ```bash
+(
+set -euo pipefail
+probe_ready
 cat > "$probe/switch.py" <<'PYCODE'
 import json
 import queue
@@ -300,6 +351,8 @@ finally:
 PYCODE
 (cd "$probe/project" && clean "$probe/codex-a" timeout --foreground -k 5s 190s codex -c 'cli_auth_credentials_store="file"' login --device-auth)
 (cd "$probe/project" && clean "$probe/codex-a" timeout --foreground -k 15s 405s python3 "$probe/switch.py")
+)
+printf 'Codex switch probe exit %s. Stop this case on a nonzero exit.\n' "$?"
 ```
 
 Choose A on the first device login and B when the script prompts. After the
@@ -319,6 +372,9 @@ opening the second TUI. If resume is refused or opens a fresh thread, record
 that result without exporting credentials, raw output or the fixture ID.
 
 ```bash
+(
+set -euo pipefail
+probe_ready
 (cd "$probe/project" && clean "$probe/codex-a" timeout --foreground -k 5s 190s codex -c 'cli_auth_credentials_store="file"' login --device-auth)
 (cd "$probe/project" && clean "$probe/codex-b" timeout --foreground -k 5s 190s codex -c 'cli_auth_credentials_store="file"' login --device-auth)
 (
@@ -331,18 +387,59 @@ test "$(wc -l < "$probe/thread-id" | tr -d ' ')" = 1
 thread="$(cat "$probe/thread-id")"
 test -n "$thread"
 (cd "$probe/project" && clean "$probe/codex-b" timeout --foreground -k 5s 90s codex -c 'cli_auth_credentials_store="file"' resume "$thread")
+)
+printf 'Codex resume probe exit %s. Stop this case on a nonzero exit.\n' "$?"
 ```
 
-### Remove the scratch directory
+### Read the observations and remove the scratch directory
 
-After all probe processes have stopped, run the following in the same Bash
-shell. Success is an absent scratch directory. If the scratch hub stop failed,
-stop here and retain the fixture for diagnosis. The cleanup removes the marked
-scratch directory and its local Codex files. It leaves the checkout, existing
-agent homes and Keychain entries alone, including any new directory-keyed
-Claude credential. Remote sign-ins are also left alone.
+Run the summary before cleanup. It prints the last sampled time, the failure
+count and the selected records only.
 
 ```bash
-remove_probe && test ! -e "$probe"
-trap - EXIT
+(
+  set -euo pipefail
+  test -n "$probe"
+  jq -s '{lastSampleAt:(map(.sampledAt)|max), failureCount:(map(select(.kind=="sample_error"))|length),
+    observations:map({kind,sampledAt,reason,claude,hubCheck,measuredAt,five_hour,seven_day})}' \
+    "$probe/claude-observations.jsonl"
+)
+printf 'Observation summary exit %s.\n' "$?"
+```
+
+Closing the shell leaves the folder and observations. To recover it in a new
+Bash shell, list the marked scratch directories and paste one printed directory
+at the prompt. Use the same temporary parent as the setup.
+
+```bash
+probe_parent="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
+(find "$probe_parent" -mindepth 2 -maxdepth 2 -type f -name .ahub-1806-owned -exec dirname {} \;)
+IFS= read -r -p 'Paste the scratch directory from the list: ' probe
+```
+
+Use the final command after all probe processes have stopped and after reading
+the summary. Success is an absent scratch directory. If the hub marker remains,
+keep the directory and inspect the scratch hub's status, process ownership and
+logs before retrying its stop. Never remove the marker to bypass that check.
+Cleanup removes the marked scratch directory and its local Codex files. It
+leaves the checkout, existing agent homes, macOS Keychain entries and remote
+sign-ins alone.
+
+```bash
+(
+  set -euo pipefail
+  python3 -c 'import os, pathlib, shutil, sys
+p = pathlib.Path(sys.argv[1])
+parent = pathlib.Path(sys.argv[2])
+marker = p / ".ahub-1806-owned"
+if (p.is_symlink() or p.parent != parent or not p.name.startswith("ahub-1806.")
+    or not p.is_dir() or p.stat().st_uid != os.getuid() or marker.is_symlink() or not marker.is_file()):
+    raise SystemExit("refuse to remove an unmarked scratch directory")
+hub_marker = p / ".ahub-1806-hub-running"
+if hub_marker.exists() or hub_marker.is_symlink():
+    raise SystemExit("scratch hub stop is unconfirmed; keep the directory")
+shutil.rmtree(p)' "$probe" "$probe_parent"
+  test ! -e "$probe"
+)
+printf 'Scratch cleanup exit %s.\n' "$?"
 ```
