@@ -4,17 +4,9 @@ import { accessSync, constants, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, relative, resolve, isAbsolute } from "node:path";
 import { realPath } from "./project.ts";
-
-/**
- * #248: which add-ons a peer works with, from a closed list. Names and versions only, read from the machine's plugin
- * inventory and launch settings (Claude Code's installed plugins and `enabledPlugins`, Codex's `config.toml`) and from
- * the executables on PATH; never a plugin's content, settings values, hooks or paths.
- * ponytail: the inventory is the machine's, not the session's: a session started with its own `--settings` or plugin
- * flags can differ. Reading the launch record of each `ahub claude` / `ahub codex` would make it exact.
- */
-export const ADDONS = ["claude-mem", "ponytail", "ripwire", "open-code-review", "codex-plugin", "dot-admit"] as const;
-export type AddonName = (typeof ADDONS)[number];
-export interface Addon { name: AddonName; version: string | null }
+import { ADDONS, addonState, isAddon, type Addon, type AddonName } from "./addons.ts";
+// #1778 T2b: the add-on names and their state moved to addons.ts (no registry import); re-exported so every other importer is unchanged.
+export { ADDONS, addonState, isAddon, type Addon, type AddonName };
 
 /**
  * Executables any peer with a shell can run, and how each is told apart from another program of the same name: the
@@ -104,11 +96,3 @@ export async function detectTooling(peer: string, src: ToolingSources = {}): Pro
   }
   return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
-
-/** `on` when any of the peers has the add-on, `off` when every peer's fingerprint is known and none has it, else unknown. */
-export function addonState(name: AddonName, fingerprints: (Addon[] | undefined)[]): "on" | "off" | "unknown" {
-  if (fingerprints.some((f) => f?.some((a) => a.name === name))) return "on";
-  return fingerprints.length && fingerprints.every((f) => f !== undefined) ? "off" : "unknown";
-}
-
-export const isAddon = (name: string): name is AddonName => (ADDONS as readonly string[]).includes(name);
