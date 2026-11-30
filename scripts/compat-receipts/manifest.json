@@ -2250,7 +2250,7 @@
       "legs": [
         {
           "id": "acp-handshake",
-          "label": "The ACP initialize answer names Kimi Code CLI at the exact version with the recorded capability keys and session/new returns a session id (producer tested only with fake executables, no real candidate measured)",
+          "label": "The ACP initialize answer names Kimi Code CLI at the exact version with loadSession true and session/new returns a session id (producer tested only with fake executables, no real candidate measured)",
           "category": "macos-runner",
           "runnerOS": [
             "macos"

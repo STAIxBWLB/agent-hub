@@ -136,7 +136,7 @@ test("ahub doctor never fails on an observed row, and a probe that cannot be rea
   }
 }, 60_000);
 
-// AC3, before and after: the same fake CLIs and a failing probe, once with the two new entries removed from COMPAT (the "before" world) and once with them present. Every other row must be identical.
+// AC3, before and after: the same fake CLIs and a failing probe, once with the three new entries removed from COMPAT (the "before" world) and once with them present. Every other row must be identical.
 async function viewsWith(command: "agents" | "doctor", removeNew: boolean, probe: "fail" | "ok") {
   const c = child("");
   try {

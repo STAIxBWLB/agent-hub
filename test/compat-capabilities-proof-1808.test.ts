@@ -275,7 +275,7 @@ const handshake = async (fault?: string, options: { version?: string } = {}) => 
 };
 const resultFile = (f: { root: string }) => JSON.parse(readFileSync(join(f.root, "capabilities-kimi", "result.json"), "utf8"));
 
-test("kimi-acp: a fake with the recorded identity and capability keys passes the handshake, sends no prompt and compares no listing", async () => {
+test("kimi-acp: a fake with the recorded identity and loadSession passes the handshake, sends no prompt and compares no listing", async () => {
   const { result, whole, f } = await handshake();
   expect(result).toEqual(PASS);
   expect(Object.keys(whole)).toEqual(["acp-handshake"]);
