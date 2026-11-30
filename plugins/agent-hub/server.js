@@ -42071,14 +42071,15 @@ function sessionRoles() {
   }
 }
 var MAX_RECONNECT_DELAY_MS = 30000;
+var WIRE_MISMATCH_RETRY_MS = 5 * 60000;
+var WIRE_MISMATCH_CLOSE = 4426;
 var TERMINAL_CLOSES = {
   4401: "the hub refused the control token",
   4404: "the hub belongs to a different project or instance; restart this session from the intended project",
   4403: `the hub refused "${peerId}": the id is reserved or malformed, or this process is not an owned launch of that peer (start it with ahub jcode)`,
   4405: "detached by the person",
   4409: `the peer id "${peerId}" is taken by a hub-managed adapter`,
-  4430: "this Claude launch ended; start a new session with ahub claude, or use a plain session with hub_inbox",
-  4426: "wire version mismatch with the running hub: update the agent-hub plugin (ahub setup) and restart this session"
+  4430: "this Claude launch ended; start a new session with ahub claude, or use a plain session with hub_inbox"
 };
 var HELD_CLOSE = 4000;
 var HELD = `another session is attached to the hub as "${peerId}"; this one is standing by and takes the peer back when that session leaves`;
@@ -42312,6 +42313,14 @@ async function connectLoop() {
       closeReason = e.message;
       if (attempt === 0)
         log(e.message);
+    }
+    if (code === WIRE_MISMATCH_CLOSE) {
+      const reason = "wire version mismatch with the running hub; this session retries every 5 minutes. Check the project hub with ahub status. If the hub upgrade does not restore compatibility, run ahub setup and restart this session.";
+      if (detached !== reason)
+        log(reason);
+      detached = reason;
+      await Bun.sleep(WIRE_MISMATCH_RETRY_MS);
+      continue;
     }
     if (code !== undefined && TERMINAL_CLOSES[code]) {
       detached = TERMINAL_CLOSES[code];
