@@ -38,6 +38,7 @@ export interface Moved {
   id: number;
   title: string;
   to: PeerId | null;
+  from?: PeerId;
   role: "owner" | "reviewer";
 }
 export interface PauseRecord {
@@ -74,7 +75,7 @@ export interface QuotaOrigin {
 }
 interface BudgetRenewalResult {
   account: PeerId;
-  moved: Pick<Moved, "id" | "to" | "role">[];
+  moved: Pick<Moved, "id" | "to" | "from" | "role">[];
 }
 
 export type BudgetLedgerEntry =
@@ -529,7 +530,7 @@ export class Budget {
         { used: value.used, ...(value.resetsAt === undefined ? {} : { resetsAt: value.resetsAt }) }]),
     );
     const record = this.resume(peer, "quota readings renewed by the console user", "person", { at: this.now(), mode, discarded, stamp: stampQuotaBoundary() });
-    return { account: peer, moved: (record?.moved ?? []).map(({ id, role, to }) => ({ id, role, to })) };
+    return { account: peer, moved: (record?.moved ?? []).map(({ id, role, to, from }) => ({ id, role, to, ...(from === undefined ? {} : { from }) })) };
   }
 
   private async waitForRenewalHandoff(peer: PeerId): Promise<void> {

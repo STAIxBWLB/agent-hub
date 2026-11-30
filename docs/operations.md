@@ -5923,7 +5923,8 @@ Use `ahub budget renew <peer> --reset` in a person terminal after refreshing
 the same account, or `ahub budget renew <peer> --switched` after switching.
 Add `--json` for one document with the outcome and any guidance. Both forms
 keep the budget gate active. Any moved tasks stay assigned where they are.
-Check the task board before running a printed assignment command.
+Check the task board before running a printed assignment command. An older
+pause without a recorded source peer points to the task for inspection.
 
 Before changing accounts or resetting a window, checkpoint any turn that must
 continue and check the task board for work already handed over. Use reset for

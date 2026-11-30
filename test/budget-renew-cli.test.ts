@@ -51,3 +51,18 @@ for (const failAt of ["down", "up", "budget", "codex", "never"]) {
     } finally { rmSync(root, { recursive: true, force: true }); }
   }, 5000);
 }
+
+test("take-back guidance names the recorded source instance and leaves legacy moves for inspection", () => {
+  const view = budgetRenewalView({ ...input, definition: id => id === "codex-sibling" ? definitionOf("codex") : definitionOf(id), reply: {
+    ok: true, account: "codex", moved: [
+      { id: 42, to: "kimi", from: "codex-sibling", role: "reviewer" },
+      { id: 43, to: "claude", role: "owner" },
+      { id: 44, to: "claude", from: "codex-removed", role: "owner" },
+    ],
+  } });
+  expect(view.lines.join("\n")).toContain(`${scope} task assign 42 codex-sibling --role reviewer`);
+  expect(view.lines.join("\n")).toContain(`${scope} task show 43`);
+  expect(view.lines.join("\n")).not.toContain("assign 43");
+  expect(view.lines.join("\n")).toContain(`${scope} task show 44`);
+  expect(view.lines.join("\n")).not.toContain("assign 44");
+});

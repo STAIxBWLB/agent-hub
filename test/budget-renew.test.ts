@@ -545,3 +545,26 @@ test("#1806 Codex processes and siblings have distinct forecast series", async (
     expect(readFileSync(f.file).includes(runtime)).toBe(false);
   } finally { budget.close(); f.clean(); }
 });
+
+test("#1806 new handoff source survives a hub restart alongside legacy moves", async () => {
+  const f = fixture({
+    canHandOff: () => true,
+    handoff: async () => [
+      { id: 7, title: "old fixture", role: "owner", to: "kimi" },
+      { id: 8, title: "new fixture", role: "reviewer", to: "claude", from: "codex-sibling" },
+    ],
+  });
+  let budget = f.open();
+  try {
+    budget.report("codex", f.sample(1), true);
+    await turn();
+    expect(budget.record("codex")?.moved).toHaveLength(2);
+    budget.close();
+    budget = f.open();
+    f.clock.now++;
+    expect((await budget.renew("codex", "reset")).moved).toEqual([
+      { id: 7, role: "owner", to: "kimi" },
+      { id: 8, role: "reviewer", to: "claude", from: "codex-sibling" },
+    ]);
+  } finally { budget.close(); f.clean(); }
+});

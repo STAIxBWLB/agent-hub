@@ -20,7 +20,7 @@ export interface BudgetRenewalView {
   account?: string;
   mode: "reset" | "switched";
   homes?: { peer: string; result: "different" | "unknown" }[];
-  moved?: { id: number; role: "owner" | "reviewer"; to: string | null }[];
+  moved?: { id: number; role: "owner" | "reviewer"; to: string | null; from?: string }[];
   lines: string[];
 }
 
@@ -95,12 +95,13 @@ export function budgetRenewalView(input: {
 
   const moved: NonNullable<BudgetRenewalView["moved"]> = Array.isArray(reply.moved)
     ? reply.moved.flatMap((row: any) => Number.isSafeInteger(row?.id) && row.id > 0 && (row.role === "owner" || row.role === "reviewer")
-      ? [{ id: row.id, role: row.role, to: peerId(row.to) ? row.to : null }] : [])
+      ? [{ id: row.id, role: row.role, to: peerId(row.to) ? row.to : null, ...(peerId(row.from) ? { from: row.from } : {}) }] : [])
     : [];
   lines.push(`${account ?? peer} quota renewed. The budget gate remains active.`);
   for (const row of moved) {
     lines.push(`Task ${row.id}: ${row.role} stays with ${row.to ?? "no assigned peer"}.`);
-    if (scope) lines.push(`After checking the board, take it back with: ${scope} task assign ${row.id} ${account ?? peer} --role ${row.role}`);
+    if (scope && row.from && definition(row.from)) lines.push(`After checking the board, take it back with: ${scope} task assign ${row.id} ${row.from} --role ${row.role}`);
+    else if (scope) lines.push(`The earlier peer is unavailable or was not recorded. Check the task before reassigning: ${scope} task show ${row.id}`);
   }
   if (mode === "switched" && typeof reply.softQuota === "string") {
     lines.push("Claude quota stays unknown after switching. Its soft gate is off. A hard refusal still pauses Claude, and you can supply a value with ahub budget set.");

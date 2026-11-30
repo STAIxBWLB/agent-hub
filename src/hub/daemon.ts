@@ -3804,7 +3804,7 @@ export async function startDaemon(opts: DaemonOptions) {
     // #683 U1: pauses, resumes and derived resets go to the event log, ids and numbers only.
     ledger: entry => event(entry),
     reading: (peer, windows, hard, at) => { queueMicrotask(() => tasks.refreshReviewerQuotaWaits()); quotaEvents.record(peer, windows.map((w) => ({ id: w.id, used: w.used, ...(w.resetsAt ? { resetsAt: w.resetsAt } : {}) })), hard, at); },
-    handoff: (peer, context, urgentOnly) => tasks.reassignForPause(peer, context, urgentOnly),
+    handoff: async (peer, context, urgentOnly) => (await tasks.reassignForPause(peer, context, urgentOnly)).map(move => ({ ...move, from: peer })),
     resumed: (record, renewal) => {
       // Coalesce unread notices without forgetting the public moves they carried.
       const moves = new Map<string, typeof record.moved[number]>();
