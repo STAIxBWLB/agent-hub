@@ -137,6 +137,13 @@ for (const kind of kinds) {
     expect((await runCapabilityProofs(f.context))["listing-shape"]).toEqual({ status: "not-run", cause: "input" });
   }, 30_000);
 
+  test(`${kind}: a helper of the candidate that outlives its stop is a cleanup failure, never a pass`, async () => {
+    const { result, f } = await leg(kind, "survivor");
+    expect(result?.status).toBe("fail");
+    expect(JSON.parse(readFileSync(join(f.root, `capabilities-${kind}`, "result.json"), "utf8"))).toMatchObject({ survivor: true, status: "fail", cause: "cleanup" });
+    await Bun.sleep(6500);
+  }, 40_000);
+
   test(`${kind}: a cleanup the command port cannot confirm fails the leg`, async () => {
     const f = fixture(kind);
     const inner = f.context.run;

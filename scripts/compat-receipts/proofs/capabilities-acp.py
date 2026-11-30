@@ -93,7 +93,7 @@ def run_listing(config):
     network = pathlib.Path(config['network'])
     kind = config['kind']
     result = {'schemaVersion': 1, 'kind': kind, 'version': config['version'], 'promptsSent': 0, 'status': 'fail', 'cause': 'proof-failed',
-              'marker': False, 'networkAttempts': -1, 'groupGone': False, 'shape': 'none', 'counts': {}}
+              'marker': False, 'networkAttempts': -1, 'groupGone': False, 'survivor': False, 'shape': 'none', 'counts': {}}
     maximum = min(config['maxBytes'], 1048576)
     p = None
     sel = selectors.DefaultSelector()
@@ -202,26 +202,44 @@ def run_listing(config):
         if p is None:
             result['groupGone'] = True
         else:
-            # Never signal a group after reaping its leader: that PGID may be reused. A live Popen child and its current PGID are the fence.
-            if p.poll() is None:
+            # Never signal a group after reaping its leader: that PGID may be reused. While the leader is still unreaped it holds the group id, so the
+            # group can be signalled safely: SIGTERM first, then SIGKILL to the whole group if any member (a helper that ignores SIGTERM) is still there.
+            group = p.pid
+
+            def alive():
+                # An exited but unreaped leader still answers a group probe, so it is reaped first. Its group id then stays ours only while a member remains.
+                p.poll()
                 try:
-                    if os.getpgid(p.pid) == p.pid:
-                        os.killpg(p.pid, signal.SIGTERM)
+                    os.killpg(group, 0)
+                    return True
                 except ProcessLookupError:
-                    pass
-                try:
-                    p.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    if p.poll() is None and os.getpgid(p.pid) == p.pid:
-                        os.killpg(p.pid, signal.SIGKILL)
-                    p.wait(timeout=3)
-            for _ in range(30):
-                try:
-                    os.killpg(p.pid, 0)
-                except ProcessLookupError:
-                    result['groupGone'] = True
-                    break
+                    return False
                 except PermissionError:
+                    return True
+
+            def leader_owns_group():
+                try:
+                    return os.getpgid(group) == group
+                except ProcessLookupError:
+                    return False
+
+            if alive() and (p.poll() is None and leader_owns_group()):
+                os.killpg(group, signal.SIGTERM)
+            deadline = time.monotonic() + 3
+            while alive() and time.monotonic() < deadline:
+                time.sleep(.05)
+            if alive():
+                # A member outlived the polite stop. It is still killed so nothing is left behind, but the leg can never pass: the candidate did not stop cleanly.
+                result['survivor'] = True
+                if p.poll() is None and leader_owns_group():
+                    os.killpg(group, signal.SIGKILL)
+            try:
+                p.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                pass
+            for _ in range(30):
+                if not alive():
+                    result['groupGone'] = True
                     break
                 time.sleep(.1)
         try:
@@ -239,11 +257,11 @@ def run_listing(config):
     # A candidate that cannot be shown to have loaded the guard is never a pass, and never a failure of the candidate either: the run proved nothing.
     if not result['marker'] and result['cause'] != 'cancelled':
         result['status'], result['cause'] = 'not-run', 'input'
-    elif result['status'] == 'pass' and (result['networkAttempts'] != 0 or not result['groupGone']):
-        result['status'], result['cause'] = 'fail', 'proof-failed' if result['groupGone'] else 'cleanup'
+    elif result['status'] == 'pass' and (result['networkAttempts'] != 0 or not result['groupGone'] or result.get('survivor')):
+        result['status'], result['cause'] = 'fail', 'cleanup' if (result.get('survivor') or not result['groupGone']) else 'proof-failed'
     elif result['status'] != 'pass' and result['cause'] != 'cancelled':
         result['status'] = 'fail'
-    if result['status'] == 'fail' and not result['groupGone']:
+    if result['status'] == 'fail' and (not result['groupGone'] or result.get('survivor')):
         result['cause'] = 'cleanup'
     fd = os.open(config['output'], os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, 'w') as output:

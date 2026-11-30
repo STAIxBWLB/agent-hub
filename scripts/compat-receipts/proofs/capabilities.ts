@@ -26,7 +26,7 @@ function read(file: string, maximum: number): Buffer {
   finally { closeSync(fd); }
 }
 const digest = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
-interface Driver { status: unknown; cause: unknown; marker: unknown; networkAttempts: unknown; groupGone: unknown; version: unknown; promptsSent: unknown; shape: unknown; kind: unknown; counts: unknown }
+interface Driver { status: unknown; cause: unknown; marker: unknown; networkAttempts: unknown; groupGone: unknown; survivor: unknown; version: unknown; promptsSent: unknown; shape: unknown; kind: unknown; counts: unknown }
 
 /** One listing-shape leg. Never starts anything but the exact installed candidate and the private driver; never reads a real home, account or network. */
 export async function runCapabilityProofs(context: ProofContext): Promise<ProofResults> {
@@ -91,7 +91,7 @@ export async function runCapabilityProofs(context: ProofContext): Promise<ProofR
     if (result.status === "not-run") return result.cause === "input" && result.marker === false ? fail("input", "not-run") : fail("proof-failed");
     const cause = typeof result.cause === "string" && (FAILURE_CAUSES as readonly string[]).includes(result.cause) ? result.cause as Cause : "proof-failed";
     // A pass needs every observation, so a driver that says pass while the marker, the network log or the group disagrees is a failure.
-    if (result.status === "pass" && result.cause === "ok" && result.shape === "match" && result.marker === true && result.networkAttempts === 0 && result.groupGone === true && run.exitCode === 0) return { [LEG]: proof("pass", "ok") };
-    return fail(result.groupGone === false ? "cleanup" : cause);
+    if (result.status === "pass" && result.cause === "ok" && result.shape === "match" && result.marker === true && result.networkAttempts === 0 && result.groupGone === true && result.survivor === false && run.exitCode === 0) return { [LEG]: proof("pass", "ok") };
+    return fail(result.groupGone === false || result.survivor === true ? "cleanup" : cause);
   } catch { return fail(context.signal.aborted ? "cancelled" : "proof-failed"); }
 }
