@@ -1,4 +1,7 @@
 import { readFileSync } from "node:fs";
+import { effectiveAppServerHome } from "../../adapters/codex-appserver.ts";
+import { realPath } from "../../hub/project.ts";
+import { budgetRenewalView, type BudgetRenewalView } from "../budget-renew-guidance.ts";
 import { renderBudgetResult } from "../upgrade-output.ts";
 import { renderBudget, renderExecutionBudgetStatus } from "../output.ts";
 import type { CommandContext } from "../command-context.ts";
@@ -7,6 +10,37 @@ export async function run(context: CommandContext) {
   const { args, connect, outputArguments, outputOptions, printOutput, takeFlags } = context;
   const fail: CommandContext["fail"] = context.fail;
   const options = outputOptions();
+  if (outputArguments()[0] === "renew") {
+    const reply = (data: BudgetRenewalView | { ok: false; lines: string[] }, exitCode = 1) => {
+      if (!data.ok) process.exitCode = exitCode;
+      if (options.json) return console.log(JSON.stringify(data, null, 2));
+      printOutput(data.lines.map(text => [{ text }]), options.color);
+    };
+    // Check the original caller before resolving home or contacting the hub.
+    if (context.caller.role !== "console") return reply({ ok: false, lines: ["Only the person may renew quota. Run ahub budget renew in a person terminal."] });
+    const [, peer, modeFlag, ...extra] = outputArguments();
+    const mode = modeFlag === "--reset" ? "reset" : modeFlag === "--switched" ? "switched" : undefined;
+    if (!peer || !/^[a-z][a-z0-9-]*$/.test(peer) || !mode || extra.length) {
+      return reply({ ok: false, lines: ["Choose a peer and exactly one mode. Use ahub budget renew <peer> --reset or ahub budget renew <peer> --switched."] }, 2);
+    }
+    const definition = (id: string) => {
+      try { return context.peerDefinition(id); } catch { return undefined; }
+    };
+    let callerHome: string | undefined, callerHomeIssue: string | undefined;
+    if (mode === "switched" && definition(peer)?.budget?.account === "codex") {
+      callerHome = effectiveAppServerHome(process.env);
+      if (!callerHome) callerHomeIssue = "The selected Codex home is relative or its base HOME is missing. Select an absolute home in this shell and retry.";
+      else try { realPath(callerHome); } catch { callerHomeIssue = "The selected Codex home could not be resolved. Correct the home in this shell and retry."; }
+    }
+    let hub: Awaited<ReturnType<typeof connect>>;
+    try { hub = await connect(); }
+    catch { return reply({ ok: false, lines: ["Quota was not renewed because the project hub could not be reached. Run ahub status and start the project hub before retrying."] }); }
+    try {
+      const response = await hub.request({ t: "status" });
+      const result = await hub.request({ t: "budget_renew", peer, mode, ...(callerHome ? { callerHome } : {}) });
+      return reply(budgetRenewalView({ peer, mode, reply: result, status: response.status ?? {}, callerHomeIssue, definition }));
+    } finally { hub.close(); }
+  }
   const hub = await connect();
   if (outputArguments()[0] === "execution") {
     const op = outputArguments()[1] ?? "status";

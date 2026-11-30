@@ -5919,6 +5919,12 @@ that the file is untracked; a dropped value is reported by the settings result.
 
 ## Quota renewal
 
+Use `ahub budget renew <peer> --reset` in a person terminal after refreshing
+the same account, or `ahub budget renew <peer> --switched` after switching.
+Add `--json` for one document with the outcome and any guidance. Both forms
+keep the budget gate active. Any moved tasks stay assigned where they are.
+Check the task board before running a printed assignment command.
+
 Before changing accounts or resetting a window, checkpoint any turn that must
 continue and check the task board for work already handed over. Use reset for
 the same account and switched for a different one. Either mode can be used
@@ -5966,7 +5972,25 @@ the paths private. While a Codex reviewer attempt is in flight, the hub reports
 its home comparison as unknown and leaves the account unchanged. Matching homes still require a newly launched app-server
 before soft quota is accepted. The model-free fixture verified an offline
 Codex relaunch can replace that process without restarting the hub. Native
-thread continuation and the complete account-switch procedure remain unverified.
+thread continuation remains unverified. Check the checkpoint and board first.
+
+For a matching home, finish or stop the current Codex turn and exit its TUI.
+Wait for the printed project-scoped status command to show the peer offline,
+then run the printed start command. If it ran before detach, the hub can
+reuse the old app-server. Quota remains unknown until a newly started process
+reports a usable reading.
+
+For differing homes, renewal refuses and leaves the pause in place. Run the
+printed chain from the shell that selects the new home, outside any agent
+session. It stops the whole project hub, starts it without default agents or
+the console, renews quota, then launches Codex. Each successful step is
+required before the next starts. Down waits for shutdown without waiting for running turns to finish. It can
+refuse if hub ownership or lifecycle admission is unavailable. Finish active turns before proceeding and check the printed recovery step on a
+failure. Reopen any listed other sessions after renewing, in a separate
+terminal if Codex takes over the first one. A displayed start command is
+scoped by project ID, so it works from another folder using the same hub
+registry and carries no home path. For an unverified home, correct the cause and run the printed renewal
+retry. Wait for an active Codex reviewer to settle if it blocks comparison.
 
 The Kimi 5-hour hub count starts a fresh window after either renewal mode,
 with or without a pause. It counts usage measured strictly after the saved

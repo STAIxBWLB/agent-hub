@@ -22,7 +22,7 @@ import type { CapabilityManifest } from "../hub/capabilities.ts";
 import { codexSkillsManifest, NATIVE_PINS } from "./native-capabilities.ts";
 import { ACTION_BUDGET_OPTION, type ActionGateVerdict, type PermissionRequest } from "./acp.ts";
 
-function effectiveAppServerHome(env: NodeJS.ProcessEnv): string | undefined {
+export function effectiveAppServerHome(env: NodeJS.ProcessEnv): string | undefined {
   const configured = env.CODEX_HOME;
   if (configured?.trim()) return isAbsolute(configured) ? configured : undefined;
   return env.HOME && isAbsolute(env.HOME) ? join(env.HOME, ".codex") : undefined;
