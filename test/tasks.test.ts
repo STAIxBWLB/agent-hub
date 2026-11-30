@@ -818,6 +818,36 @@ test("a board from before plans gains the column with its tasks intact", () => {
   board.close();
 });
 
+// #1801 AC4: an approved dependency tells the owner of each owned dependent that nothing is left to wait for.
+test("approving a dependency tells each owned dependent's owner once, never one still waiting, and again after a reopen (#1801)", async () => {
+  const { tasks, board, peers } = await setup(undefined, undefined, undefined, 4);
+  const a = await tasks.propose("claude", { title: "schema", class: "implement" });
+  const b = await tasks.propose("claude", { title: "api", class: "implement" });
+  const ready = await tasks.propose("claude", { title: "client", class: "implement", after: [a.id] });
+  const waiting = await tasks.propose("claude", { title: "docs", class: "implement", after: [a.id, b.id] });
+  // Owners set directly: the dependents were taken while a dependency was open.
+  board.update(ready.id, USER, "fixture owner", { owner: "kimi", reserved: null });
+  board.update(waiting.id, USER, "fixture owner", { owner: "codex", reserved: null });
+  const readyLines = (peer: string) => peers[peer]!.got.filter(e => e.refs?.task === String(ready.id) && e.body.startsWith("ready: hub task"));
+  const approve = async (id: number, refiled = false) => {
+    if (!refiled) await tasks.done(board.get(id)!.owner!, id, "done");
+    await tasks.review(board.get(id)!.reviewer!, id, "approved");
+    await tick();
+  };
+  await approve(a.id);
+  expect(readyLines("kimi").map(e => [e.priority, e.body.split("\n")[0]])).toEqual([["status", `ready: hub task ${a.id} approved; nothing left to wait for`]]);
+  // The dependent that still waits for b hears nothing.
+  expect(peers.codex!.got.some(e => e.refs?.task === String(waiting.id) && e.body.startsWith("ready: hub task"))).toBe(false);
+  // Reopened and approved again: told again, once more.
+  await tasks.done(board.get(a.id)!.owner!, a.id, "again", { commit: "b".repeat(40) });
+  expect(board.get(a.id)!.state).not.toBe("approved");
+  await approve(a.id, true);
+  expect(readyLines("kimi")).toHaveLength(2);
+  // b approved: the waiting one is now ready.
+  await approve(b.id);
+  expect(peers.codex!.got.filter(e => e.refs?.task === String(waiting.id) && e.body === `ready: hub task ${b.id} approved; nothing left to wait for\nRead hub_task_show for the task before acting.`)).toHaveLength(1);
+});
+
 // issue #34: dependencies and the ready queue.
 test("a task that waits is offered to nobody and cannot be claimed or worked; approving the last dependency assigns it", async () => {
   const { tasks, board, peers, notices } = await setup(undefined, undefined, undefined, 2);

@@ -3273,12 +3273,13 @@ export class Tasks {
   private writePlannerNotices(task: Task, before: ReadonlyMap<PeerId, number>, approved = false): void {
     this.releaseNotice(`task #${task.id}: could not notify planner about ready work`, () => {
       const now = this.d.now?.() ?? Date.now();
-      const changes = new Map<PeerId, { capacity: Set<PeerId>; ready: Set<number> }>();
-      const add = (planner: PeerId, peer?: PeerId, id?: number) => {
+      const changes = new Map<PeerId, { capacity: Set<PeerId>; ready: Set<number>; owned: Set<number> }>();
+      const add = (planner: PeerId, peer?: PeerId, id?: number, owned?: number) => {
         if (!this.d.bus.isRostered(planner)) return;
-        const change = changes.get(planner) ?? { capacity: new Set<PeerId>(), ready: new Set<number>() };
+        const change = changes.get(planner) ?? { capacity: new Set<PeerId>(), ready: new Set<number>(), owned: new Set<number>() };
         if (peer) change.capacity.add(peer);
         if (id !== undefined) change.ready.add(id);
+        if (owned !== undefined) change.owned.add(owned);
         changes.set(planner, change);
       };
       const released = new Set<PeerId>();
@@ -3290,6 +3291,8 @@ export class Tasks {
           if (card.reserved) readied.add(card.reserved);
         }
       }
+      // #1801: a dependent that already has an owner is ready too; the planner sees it beside the reserved ready ones.
+      if (approved) for (const card of this.ownedReadyDependents(task)) for (const planner of this.taskPlanner(card)) add(planner, undefined, undefined, card.id);
       for (const [planner, change] of changes) this.releaseNotice(`could not notify planner ${planner} about ready work`, () => {
         const pending = this.d.bus.pendingEnvelopes(planner).filter(env => env.from === HUB && env.kind === "task" && env.body.startsWith("Planner work ready:"));
         // The bus retains these hub-written lines across restart; an in-memory cache would lose unsettled events.
@@ -3298,6 +3301,8 @@ export class Tasks {
           if (capacity) change.capacity.add(capacity[1]!);
           const ready = /^backlog_ready: #(\d+)$/.exec(line);
           if (ready && Number.isSafeInteger(Number(ready[1]))) change.ready.add(Number(ready[1]));
+          const owned = /^owned_ready: #(\d+) \(\S+\)$/.exec(line);
+          if (owned && Number.isSafeInteger(Number(owned[1]))) change.owned.add(Number(owned[1]));
         }
         const lines: string[] = [];
         for (const peer of change.capacity) {
@@ -3309,6 +3314,11 @@ export class Tasks {
           if (card?.state === "backlog" && this.taskPlanner(card).includes(planner) && !this.waitsFor(card).length && !plannedStartPending(card, now)) lines.push(`backlog_ready: #${id}`);
           else change.ready.delete(id);
         }
+        for (const id of change.owned) {
+          const card = this.d.board.get(id);
+          if (card?.owner && this.ownedReadyNow(card) && this.taskPlanner(card).includes(planner)) lines.push(`owned_ready: #${id} (${card.owner})`);
+          else change.owned.delete(id);
+        }
         for (const env of pending) this.d.bus.withdraw(env.id);
         const env = newEnvelope(HUB, sanitize(`Planner work ready:\n${lines.join("\n")}\nRead the current board before planning or pulling work.`), { to: [planner], kind: "task" });
         if (!this.d.bus.publish(env).includes(planner)) throw new Error("the notice was not queued");
@@ -3317,6 +3327,16 @@ export class Tasks {
       if (this.d.autoPull?.() === true) this.queueAutoPulls(released);
       if (this.d.autoPull?.() === true) this.queueAutoPulls(new Set([...readied].filter(peer => !released.has(peer))), "backlog ready");
     });
+  }
+
+  /** #1801: an owned dependent that has not started and has nothing left to wait for. */
+  private ownedReadyNow(card: Task): boolean {
+    return !!card.owner && (card.state === "proposed" || card.state === "in_progress") && !taskHasStarted(card) && !this.waitsFor(card).length
+      && !plannedStartPending(card, this.d.now?.() ?? Date.now());
+  }
+
+  private ownedReadyDependents(approved: Task): Task[] {
+    return this.d.board.list().filter(card => card.deps?.includes(approved.id) && this.ownedReadyNow(card));
   }
 
   /** The top card explicitly reserved for `peer` that this planner may pull now; the notice and the opt-in pull read the same rule. `pullable` keeps the staged backlog cards only. */
@@ -5927,9 +5947,16 @@ export class Tasks {
   private async releaseDependents(approved: Task): Promise<void> {
     try {
       // Its dependents and, as its owner's slot just freed (#655), that owner's held ready tasks: one list in priority order.
+      const alreadyOwned = this.ownedReadyDependents(approved); // before the offers below give unowned dependents an owner
       const ready = this.d.board.list("proposed").filter(t => !t.owner && !this.waitsFor(t).length
         && (t.deps?.includes(approved.id) || !!approved.owner && t.reserved === approved.owner && this.isHeld(t))).sort(this.readyOrder);
       for (const t of ready) await this.offerReady(t, t.deps?.includes(approved.id) ? `#${approved.id} approved` : "owner slot freed");
+      // #1801: an owned dependent is never offered again; its owner hears once per approval that nothing is left to wait for.
+      for (const t of alreadyOwned) {
+        if (!t.owner || t.owner === HUB || t.owner === USER) continue;
+        this.releaseNotice(`task #${t.id}: could not tell ${t.owner} it is ready`, () => this.d.bus.publish(newEnvelope(HUB,
+          `ready: hub task ${approved.id} approved; nothing left to wait for\nRead hub_task_show for the task before acting.`, { to: [t.owner!], kind: "task", priority: "status", refs: { task: String(t.id) } })));
+      }
     } catch (e) {
       this.releaseNotice(`task #${approved.id}: could not release dependents: ${e instanceof Error ? e.message : String(e)}`);
     }
