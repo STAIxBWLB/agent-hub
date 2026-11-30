@@ -835,6 +835,110 @@ function bundleInStatus(status) {
   return typeof value === "string" && value.startsWith("/") && /[\\/]plugins[\\/]agent-hub[\\/]server\.js$/.test(value) ? value : undefined;
 }
 
+// src/hub/hub-check.ts
+function renderHubCheck(check, only) {
+  const rows = only ? check.peers.filter((peer) => only.includes(peer.id)) : check.peers.filter((peer) => peer.observed !== "offline" || !peer.ok);
+  const lines = [`Hub check (agent-hub ${check.version}, control port ${check.controlPort})`];
+  for (const peer of rows) {
+    if (peer.ok && peer.observed !== "offline") {
+      lines.push(`  \u2713 ${peer.id}: ${peer.observed}${peer.queued ? `, ${peer.queued} queued` : ""}`);
+      continue;
+    }
+    lines.push(`  \u26A0 ${peer.id}: ${peer.observed}${peer.cause ? `, ${peer.cause}` : ""}${peer.queued ? `, ${peer.queued} queued` : ""}${peer.nextStep ? `; next: ${peer.nextStep}` : ""}`);
+  }
+  if (rows.length === 0)
+    lines.push("  no agents attached");
+  return lines;
+}
+function renderHubCheckUnavailable(result = HUB_CHECK_UNAVAILABLE) {
+  return [`Hub check: \u26A0 ${result.cause}; next: ${result.nextStep}`];
+}
+var UNVERIFIED, HUB_CHECK_UNAVAILABLE;
+var init_hub_check = __esm(() => {
+  UNVERIFIED = new Set(["launch-unverified", "unknown", "unreported"]);
+  HUB_CHECK_UNAVAILABLE = { unavailable: true, cause: "the hub check could not be read from the hub", nextStep: "ahub status" };
+});
+
+// src/cli/launch-check.ts
+async function readLaunchCheck(connectOnce, totalMs = LAUNCH_CHECK_TOTAL_MS) {
+  const deadline = Date.now() + totalMs;
+  let expired = false;
+  let open;
+  let timer;
+  const closeOpen = () => {
+    const client = open;
+    open = undefined;
+    try {
+      client?.close();
+    } catch {}
+  };
+  const attempt = (async () => {
+    const client = await connectOnce(Math.max(1, deadline - Date.now()));
+    if (expired) {
+      try {
+        client.close();
+      } catch {}
+      return;
+    }
+    open = client;
+    const reply = await client.request({ t: "status" }, Math.max(1, deadline - Date.now()));
+    const check = reply?.status?.hubCheck;
+    return check && Array.isArray(check.peers) ? check : undefined;
+  })().catch(() => {
+    return;
+  });
+  try {
+    return await Promise.race([attempt, new Promise((resolve) => {
+      timer = setTimeout(() => {
+        expired = true;
+        closeOpen();
+        resolve(undefined);
+      }, totalMs);
+    })]);
+  } catch {
+    return;
+  } finally {
+    if (timer)
+      clearTimeout(timer);
+    closeOpen();
+  }
+}
+function renderLaunchCheck(check, peer) {
+  if (!check)
+    return renderHubCheckUnavailable(HUB_CHECK_UNAVAILABLE);
+  const row = check.peers.find((item) => item.id === peer);
+  const lines = renderHubCheck(check, row ? [peer] : []).filter((line, index) => index === 0 || line.trim().length > 0);
+  if (!row)
+    return [lines[0], `  \u26A0 ${peer}: not attached yet; next: ahub ${peer}`];
+  if (row.ok && row.observed === "offline")
+    return [lines[0], `  \u26A0 ${peer}: not attached yet${row.queued ? `, ${row.queued} queued` : ""}; next: ${row.nextStep ?? `ahub ${peer}`}`];
+  return lines;
+}
+function claudeArgvNextStep(args, position) {
+  const generated = `Try ahub claude --session-id "$(uuidgen | tr 'A-Z' 'a-z')"`;
+  if (position === undefined)
+    return "Shorten the arguments passed to ahub claude (long command lines and control characters are not attested), then run it again.";
+  const flagged = args.find((arg) => arg === "-p" || arg === "--print" || arg.startsWith("--print=") || arg === "--output-format" || arg.startsWith("--output-format="));
+  if (flagged !== undefined)
+    return `${flagged} runs Claude without its channel, so no hub link can attach; start it without ${flagged.split("=")[0]} to get an interactive session.`;
+  return `${generated} and report it on #1798`;
+}
+function printLaunchCheck(snapshot, peer, write) {
+  const candidate = snapshot && "peers" in snapshot ? snapshot : snapshot?.hubCheck;
+  const check = candidate && Array.isArray(candidate.peers) ? candidate : undefined;
+  if (write) {
+    for (const line of renderLaunchCheck(check, peer))
+      write(line);
+    return;
+  }
+  for (const line of renderLaunchCheck(check, peer))
+    console.error(line);
+}
+var LAUNCH_CHECK_TOTAL_MS = 3000, START_HOOK_TIMEOUT_S = 5;
+var init_launch_check = __esm(() => {
+  init_hub_check();
+});
+
 // src/adapters/same-directory.ts
 function sameDirectory(named, directory) {
   if (typeof named !== "string" || !named || named.length > 4096 || /[\u0000-\u001f\u007f]/.test(named))
@@ -1613,6 +1717,7 @@ async function runAgyEntry(ctx) {
     const status = (await hub.request({ t: "status" })).status;
     if (rosterInStatus(status, "agy") !== true)
       fail("agy is off roster; add it with ahub roster add agy");
+    printLaunchCheck(status, "agy");
     const admitted = await hub.request({ t: "native_hook_launch", op: "begin", peer: "agy" });
     if (!admitted.ok || typeof admitted.launchId !== "string" || typeof admitted.instanceId !== "string")
       fail(admitted.error ?? "native hook launch was not admitted");
@@ -1646,6 +1751,7 @@ async function runAgyEntry(ctx) {
 var AGY_LAUNCH_NOTICE = "Antigravity: pull-only TUI; native permissions unmanaged, no hub sandbox; hub tools appear from the second turn (send any first prompt, then ask for hub work)";
 var init_entry = __esm(() => {
   init_compat();
+  init_launch_check();
   init_agy_mcp();
   init_child_process();
 });
@@ -21127,6 +21233,11 @@ function sessionSettings(tee, facts) {
     if (facts.observeNative)
       Object.assign(settings.hooks, { SessionStart: [{ matcher: "*", hooks }], UserPromptSubmit: [{ hooks }] });
   }
+  if (facts?.startCheck) {
+    const check = { type: "command", command: `AGENTHUB_STATE_DIR=${sh(facts.stateDir)} bun ${sh(facts.startCheck.script)}`, timeout: START_HOOK_TIMEOUT_S };
+    const hooks = settings.hooks ?? (settings.hooks = {});
+    hooks.SessionStart = [...hooks.SessionStart ?? [], { matcher: "startup|resume", hooks: [check] }];
+  }
   return JSON.stringify(settings);
 }
 var CLAUDE_CHANNEL = "plugin:agent-hub@agent-hub", UNATTENDED_WARNING = "WARNING: --unattended disables permission prompts. Other agents' messages are untrusted input and this agent will act on its own judgment without asking you.", sh = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -21137,6 +21248,7 @@ var init_launch2 = __esm(() => {
   init_project();
   init_child_process();
   init_registry();
+  init_launch_check();
   init_warn_line();
   init_qwen_native();
 });
@@ -22520,6 +22632,8 @@ async function runClaudeEntry(ctx) {
     } catch {}
   }
   const facts = claudeObservationHooks(projectConfig(), { script: join25(cliDir, "facts-hook.ts"), stateDir });
+  if (facts)
+    facts.startCheck = { script: join25(cliDir, "start-check-hook.ts") };
   let previousLaunch;
   try {
     previousLaunch = JSON.parse(readFileSync11(join25(stateDir, claudeStateFile("claude-launch", peer)), "utf8"));
@@ -22542,14 +22656,15 @@ async function runClaudeEntry(ctx) {
     });
     if (evidence !== "development-channel-launch") {
       const cause = rejectedPosition === undefined ? "command length or control characters" : `argv[${rejectedPosition}]`;
-      console.error(`Hub check failed for Claude channel (${evidence} at ${cause}). Try ahub claude --session-id "$(uuidgen | tr 'A-Z' 'a-z')" and report it on #1798.`);
+      console.error(`Hub check failed for Claude channel (${evidence} at ${cause}). ${claudeArgvNextStep(launch.args, rejectedPosition)}`);
     }
     if (launch.warning)
       console.error(launch.warning);
+    const beforeSpawn = async () => printLaunchCheck(await readLaunchCheck((timeoutMs) => ctx.connectOnce(timeoutMs)), peer);
     const env = nativeLaunchEnv("claude", childEnv());
     if (ctx.instance)
       env.AGENTHUB_PEER_ID = peer;
-    result = await runClaudeLaunch(launch, { cwd: executionCwd, stateDir, env: { ...env, AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd }, ...launchRecord ? { record: launchRecord } : {} });
+    result = await runClaudeLaunch(launch, { cwd: executionCwd, stateDir, env: { ...env, AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd }, ...launchRecord ? { record: launchRecord } : {}, beforeSpawn });
   } finally {
     cleanupClaudeSettings(stateDir, launch.settingsFile);
   }
@@ -22560,6 +22675,7 @@ async function runClaudeEntry(ctx) {
 var init_native_cli_entry_claude = __esm(() => {
   init_claude_channel_evidence();
   init_claude_state();
+  init_launch_check();
 });
 
 // src/adapters/definitions/native-cli-entry-codex.ts
@@ -22597,6 +22713,7 @@ async function runCodexEntry(ctx) {
   const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
   if (warning)
     console.error(warning);
+  printLaunchCheck(snapshot, peer);
   const res = await hub.request({ t: "start", peer, args: { unattended: launch0.unattended === true }, operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
   if (!res.ok) {
     hub.close();
@@ -22626,7 +22743,9 @@ async function runCodexEntry(ctx) {
     console.error(launch0.warning);
   exec(launch.cmd, launch.args, "codex");
 }
-var init_native_cli_entry_codex = () => {};
+var init_native_cli_entry_codex = __esm(() => {
+  init_launch_check();
+});
 
 // src/cli/kimi-plugin.ts
 import { randomUUID as randomUUID11 } from "crypto";
@@ -22920,6 +23039,7 @@ async function runKimiEntry(ctx) {
       const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
       if (warning)
         console.error(warning);
+      printLaunchCheck(snapshot, peer);
       const owner = snapshot?.peers?.[peer];
       if (owner && !["offline"].includes(owner.state) && !owner.pullOnly)
         fail("Kimi is running headless; run ahub stop kimi before starting its TUI");
@@ -23016,6 +23136,7 @@ async function runKimiEntry(ctx) {
   }
 }
 var init_native_cli_entry_kimi = __esm(() => {
+  init_launch_check();
   init_compat();
   init_kimi_plugin();
 });
@@ -23104,6 +23225,8 @@ async function runPiEntry(ctx) {
   const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
   if (warning)
     console.error(warning);
+  if (options.mode === "tui")
+    printLaunchCheck(snapshot, peer);
   const res = await hub.request({ t: "start", peer, args: options, operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
   hub.close();
   if (!res.ok)
@@ -23131,7 +23254,9 @@ async function runPiEntry(ctx) {
   }
   console.log(res.already ? `${peer} is already attached` : `${peer} attached (headless). Talk to it with: ahub say @${peer} "..."`);
 }
-var init_native_cli_entry_pi = () => {};
+var init_native_cli_entry_pi = __esm(() => {
+  init_launch_check();
+});
 
 // src/adapters/definitions/native-cli-entry-local.ts
 async function runLocalEntry(ctx) {
@@ -23293,6 +23418,8 @@ async function runJcodeEntry(ctx) {
     const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
     if (warning)
       console.error(warning);
+    if (mode === "tui" && !print)
+      printLaunchCheck(snapshot, peer);
     const options = { model: one["--model"], providerProfile: one["--provider-profile"], sessionId: one["--session-id"] };
     if (print) {
       if (!hub.features.includes("native_tui_launch") || mode !== "tui")
@@ -23347,6 +23474,7 @@ async function runJcodeEntry(ctx) {
 }
 var WAITING = "jcode's TUI opens after its first hub turn; send it work, or Ctrl-C";
 var init_native_cli_entry_jcode = __esm(() => {
+  init_launch_check();
   init_jcode();
 });
 
@@ -23366,6 +23494,8 @@ function previewClaude(ctx) {
     } catch {}
   }
   const facts = claudeObservationHooks(config, { script: join28(cliDir, "facts-hook.ts"), stateDir });
+  if (facts)
+    facts.startCheck = { script: join28(cliDir, "start-check-hook.ts") };
   launch = buildLaunch("claude", args, { preview: true, unattended, statusLine: { script: join28(cliDir, "statusline-tee.ts"), stateDir, ...original ? { original: { command: original.command ? REDACTED : "", ...typeof original.refreshInterval === "number" && Number.isFinite(original.refreshInterval) ? { refreshInterval: original.refreshInterval } : {}, ...typeof original.padding === "number" && Number.isFinite(original.padding) ? { padding: original.padding } : {} } } : {} }, ...facts ? { facts } : {} });
   const safeArgs = args.map((arg, i) => {
     if (args[i - 1] === "--settings")
@@ -24311,6 +24441,8 @@ async function runQwenEntry(ctx) {
     const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
     if (warning)
       console.error(warning);
+    if (mode === "tui")
+      printLaunchCheck(snapshot, peer);
     const reply = await hub.request({ t: "start", peer, args: { mode, ...one["--model"] ? { model: one["--model"] } : {}, ...one["--session-id"] ? { sessionId: one["--session-id"] } : {} }, operationId: process.env.AGENTHUB_RECOVERY_OPERATION }, 35000);
     if (!reply.ok)
       fail(reply.error);
@@ -24339,6 +24471,7 @@ async function runQwenEntry(ctx) {
 }
 var init_native_cli_entry_qwen = __esm(() => {
   init_child_process();
+  init_launch_check();
 });
 
 // src/adapters/definitions/native-cli-preview-qwen.ts
