@@ -77,11 +77,11 @@ export const COMPAT = {
   // Receipt: docs/verification/2026-10-30-445-capability-probes.md (C0 `initialize` of Codex 0.166.0 and Kimi 2.3.2). The legs run a handshake without a model and were tested only with fake executables.
   "codex-appserver": { label: "Codex app-server handshake", verified: ["0.166.0"], gate: "observe", probe: ["codex", "--version"], config: "codex_bin",
     parse: out => plain(out.trim().replace(/^codex-cli /, "")),
-    trustNote: "Only the app-server `initialize` answer of 0.166.0 was probed (no account). This entry is watched, never a gate: another version is reported and nothing is refused.",
+    trustNote: "Only the app-server initialize answer of 0.166.0 was probed (no account). This entry is watched, never a gate: another version is reported and nothing is refused.",
     receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md" },
   "kimi-acp": { label: "Kimi ACP handshake", verified: ["2.3.2"], gate: "observe", probe: ["kimi", "--version"],
     parse: out => plain(out.trim()),
-    trustNote: "Only the ACP `initialize` and `session/new` answers of 2.3.2 were probed (fixture model, no account). This entry is watched, never a gate: another version is reported and nothing is refused.",
+    trustNote: "Only the ACP initialize and session/new answers of 2.3.2 were probed (fixture model, no account). This entry is watched, never a gate: another version is reported and nothing is refused.",
     receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md" },
   jcode: { label: "Jcode", verified: ["0.98.1", "0.99.0", "0.99.1", "1.0.3"], line: { min: "0.98.0", below: "1.1.0" }, gate: "contract", probe: ["jcode", "--quiet", "version", "--json"], config: "jcode_cmd",
     parse: out => { try { const v = JSON.parse(out).semver; return typeof v === "string" ? plain(v) : undefined; } catch { return undefined; } },

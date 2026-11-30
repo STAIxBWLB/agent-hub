@@ -15,7 +15,7 @@ const FAKE = join(import.meta.dir, "fakes/compat-receipt-capabilities.cjs");
 const VERSION = "9.8.7";
 type Kind = "kimi" | "qwen";
 
-function fixture(kind: Kind, fault?: string, options: { marker?: boolean; version?: string; run?: ProofContext["run"]; id?: string } = {}): { context: ProofContext; root: string; dir: string } {
+function fixture(kind: Kind, fault?: string, options: { marker?: boolean; version?: string; run?: ProofContext["run"]; id?: ProofContext["id"] } = {}): { context: ProofContext; root: string; dir: string } {
   const root = mkdtempSync(join(tmpdir(), "ahub-capabilities-receipt-")); roots.push(root);
   const home = join(root, "home"), prefix = join(root, "prefix"), cwd = join(root, "project");
   for (const folder of [home, cwd]) mkdirSync(folder, { recursive: true, mode: 0o700 });
