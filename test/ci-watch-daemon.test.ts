@@ -31,13 +31,19 @@ async function rig(initial: "IN_PROGRESS" | "SUCCESS" = "IN_PROGRESS") {
   const task = board.propose("user", { title: "watched implementation", class: "implement" });
   board.update(task.id, "user", "accepted", { owner: "codex", reviewer: "pi", state: "in_progress", refs: { commit: head }, sdlc: { stage: "build", repo: "o/r", issue: 1, pr: 1, head, localHead: head, localResult: "passed" } });
   board.close();
-  // gh: `pr view ... headRefOid,state,statusCheckRollup` is the watcher's poll; `api graphql` is the review admission's readiness read.
+  // gh: READY_FOR_REVIEW_EVENT identifies the watcher's GraphQL read, separately from review admission.
   const shim = `#!${process.execPath}
 const fs = require("node:fs"), args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + "\\n");
 const running = fs.readFileSync(${JSON.stringify(conclusion)}, "utf8").trim() === "IN_PROGRESS", names = ${JSON.stringify(NAMES)};
 const rows = names.map(name => ({ name, status: running ? "IN_PROGRESS" : "COMPLETED", conclusion: running ? "" : "SUCCESS" }));
-if (args[0] === "pr") process.stdout.write(JSON.stringify(args.some(a => a.includes("statusCheckRollup") && !a.includes("files")) && args.join(" ").includes("headRefOid,state,statusCheckRollup")
+if (args[0] === "api" && args[1] === "graphql" && args.some(arg => arg.startsWith("query=") && arg.includes("READY_FOR_REVIEW_EVENT")))
+  process.stdout.write(JSON.stringify({ data: { repository: { pullRequest: {
+    headRefOid: ${JSON.stringify(head)}, state: "OPEN", isDraft: false, mergeable: "MERGEABLE", timelineItems: { nodes: [] },
+    commits: { nodes: [{ commit: { oid: ${JSON.stringify(head)}, statusCheckRollup: { contexts: { nodes: rows, pageInfo: { hasNextPage: false } } } } }] },
+    reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } },
+  } } } }));
+else if (args[0] === "pr") process.stdout.write(JSON.stringify(args.some(a => a.includes("statusCheckRollup") && !a.includes("files")) && args.join(" ").includes("headRefOid,state,statusCheckRollup")
   ? { headRefOid: ${JSON.stringify(head)}, state: "OPEN", statusCheckRollup: rows }
   : { headRefOid: ${JSON.stringify(head)}, state: "OPEN", statusCheckRollup: [], reviewRequests: [], files: [], changedFiles: 0 }));
 else process.stdout.write(JSON.stringify({ data: { repository: { pullRequest: { headRefOid: ${JSON.stringify(head)}, state: "OPEN",
@@ -55,7 +61,7 @@ else process.stdout.write(JSON.stringify({ data: { repository: { pullRequest: { 
   let stopped = false;
   cleanup.push(async () => { if (!stopped) await daemon.stop(); rmSync(root, { recursive: true, force: true }); });
   const owner = await ControlClient.connect(stateDir, { role: "tools", peer: "codex" }); cleanup.push(() => owner.close());
-  const pollCount = () => existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").filter(line => line.includes("headRefOid,state,statusCheckRollup")).length : 0;
+  const pollCount = () => existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").filter(line => line.includes("READY_FOR_REVIEW_EVENT")).length : 0;
   // The daemon logs every published envelope as `msg <from> -> <to> ...: <body>`: the hub's own record of what it told whom.
   const ciNotices = async (peer: string) => {
     const log = existsSync(join(stateDir, "hub.log")) ? readFileSync(join(stateDir, "hub.log"), "utf8") : "";
@@ -64,7 +70,7 @@ else process.stdout.write(JSON.stringify({ data: { repository: { pullRequest: { 
   return { daemon, owner, conclusion, pollCount, ciNotices, task, markStopped: () => { stopped = true; } };
 }
 
-test("a real daemon starts one watcher at hub_task_done, tells owner and reviewer once on green, reads nothing after (#785 AC3, AC5)", async () => {
+test("a real daemon starts one watcher at hub_task_done, tells owner and reviewer once on green, keeps polling (#785 AC3, AC5)", async () => {
   const { owner, conclusion, pollCount, ciNotices, task } = await rig("IN_PROGRESS");
   const done = await owner.request({ t: "task", op: "hub_task_done", args: { id: task.id, summary: "ready", refs: { commit: head, branch: "fix/watched" } } });
   expect(done.ok, JSON.stringify(done)).toBe(true);
@@ -75,8 +81,7 @@ test("a real daemon starts one watcher at hub_task_done, tells owner and reviewe
   const got = await until(async () => await ciNotices("codex") === 1 && await ciNotices("pi") === 1);
   expect(got).toBe(true); // once each, through the real bus and journal
   const settled = pollCount();
-  await sleep(300);
-  expect(pollCount()).toBe(settled); // the watcher ended on the result: no periodic gh read
+  expect(await until(() => pollCount() > settled)).toBe(true); // Later reads of the same result do not send another notice.
   expect(await ciNotices("codex")).toBe(1); expect(await ciNotices("pi")).toBe(1);
 
   // A second hub_task_done at the same head after the result starts no new watcher and sends no second notice.
