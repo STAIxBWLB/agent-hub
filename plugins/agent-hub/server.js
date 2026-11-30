@@ -17681,13 +17681,8 @@ var init_events = __esm(() => {
   init_log_rotation();
 });
 
-// src/hub/tooling.ts
-var identities;
-var init_tooling = __esm(() => {
-  init_registry();
-  init_project();
-  identities = new Map;
-});
+// src/hub/addons.ts
+var init_addons = () => {};
 
 // src/hub/bench.ts
 var TASK_FIELDS, CLASSES3, HEAD;
@@ -17731,7 +17726,7 @@ var init_research2 = __esm(() => {
   init_log_rotation();
   init_events();
   init_project();
-  init_tooling();
+  init_addons();
   init_bench();
   init_research_memory();
   init_person_figures();
@@ -25320,12 +25315,6 @@ var init_registry = __esm(() => {
   }));
 });
 
-// src/hub/peer-doing.ts
-var TITLE_READ_MAX, TITLE_LINE_MAX;
-var init_peer_doing = __esm(() => {
-  TITLE_READ_MAX = 1024 * 1024;
-  TITLE_LINE_MAX = 64 * 1024;
-});
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS(function(exports) {
   Object.defineProperty(exports, "__esModule", { value: true });
@@ -32946,369 +32935,11 @@ class ControlClient {
   }
 }
 
-// src/hub/conductor.ts
-init_registry();
-init_db_schema();
-init_hub_tools();
-init_envelope();
-
-// src/hub/tasks.ts
-init_instructed_exact();
-
-// src/hub/github-import.ts
-init_sdlc();
-
-// src/hub/tasks.ts
-init_roadmap();
-
-// src/hub/roadmap-view.ts
-init_envelope();
-
-// src/hub/roadmap-sync.ts
-init_roadmap();
-
-// src/hub/roadmap-issue-states.ts
-init_sdlc();
-
-// src/hub/roadmap-unplaced.ts
-init_envelope();
-
-// src/hub/roadmap-decompose.ts
-init_board();
-init_roadmap();
-
-// src/hub/tasks.ts
-init_src2();
-init_guidance_variants();
-
-// src/hub/guidance-probe-store.ts
-init_db_schema();
-init_guidance_variants();
-init_execution_reference();
-init_guidance_probes();
-
-// src/hub/tasks.ts
-init_guidance_probes();
-init_guidance_variants();
-
-// src/hub/execution-lineage-owner.ts
-init_deliverables();
-init_memory_policy();
-init_envelope();
-init_execution_links();
-init_execution_reference();
-
-// src/hub/execution-lineage.ts
-init_execution_reference();
-var LINEAGE_LIMITS = Object.freeze({ nodes: 100, edges: 200, bytes: 256 * 1024, sourceNodes: 2048, sourceEdges: 4096, sourceBytes: 4 * 1024 * 1024, token: 128, state: 64, cursor: 512, minimumBytes: 4096 });
-
-// src/hub/tasks.ts
-init_execution_links();
-init_execution_reference();
-
-// src/hub/synthesis-readiness.ts
-init_research_evidence();
-var SYNTHESIS_LIMITS = Object.freeze({ manifestBytes: 64 * 1024, claims: 50, links: 128, citationKeyChars: 128 });
-
-// src/hub/tasks.ts
-init_research_evidence();
-init_review_anchor();
-init_memory_policy();
-init_review_brief();
-init_review_comments();
-
-// src/hub/source-read.ts
-init_envelope();
+// src/hub/conductor-peer.ts
 init_tool_refusal();
-init_sources();
-init_sources();
-init_research_evidence();
-var MAX_SOURCE_READ_BYTES = 32 * 1024;
 
-// src/hub/tasks.ts
-init_research_runner();
-init_queue_backpressure();
-
-// src/memory/record-provenance.ts
-init_src2();
-var GENERATED_NOTE_LIMITS = Object.freeze({ notes: 1024, anchors: 64, anchorBytes: 512, queryAnchors: 1024, matches: 32 });
-
-// src/hub/memory-symbols.ts
-init_deny();
+// src/hub/instance-config.ts
 init_permission_mode();
-init_path_policy();
-init_src2();
-
-// src/hub/tasks.ts
-init_packs();
-init_research_experiments();
-init_research_experiments();
-init_research_campaign();
-
-// src/hub/handoff.ts
-init_board();
-var HANDOFF_LIMITS = Object.freeze({ title: 300, detail: 4000, paths: 16, path: 512, issue: 2000000000, bodyBytes: 8 * 1024, duplicateOk: 300 });
-var HANDOFF_FIELDS = Object.freeze(["project", "title", "class", "detail", "paths", "issue", "task", "duplicate_ok", "handoffKey"]);
-var HANDOFF_EVENTS = Object.freeze(["accepted", "in_review", "approved", "declined", "cancelled", "changes_requested", "reopened"]);
-var HANDOFF_APPROVED_GRACE_MS = 7 * 24 * 3600000;
-
-// src/hub/tasks.ts
-init_task_code_symbols();
-init_test_integrity();
-init_eval_gate();
-init_security_pass();
-init_risk_tier();
-
-// src/hub/security-audit.ts
-init_envelope();
-init_eval_gate();
-
-// src/hub/tasks.ts
-init_advisor_survey();
-init_considered_findings();
-init_eval_gate();
-init_plan_conformance();
-
-// src/hub/sdlc-release.ts
-init_child_process();
-init_git();
-init_project();
-import { fileURLToPath as fileURLToPath2 } from "url";
-var CHECKER_PATH = fileURLToPath2(new URL("../../scripts/check-docs.mjs", import.meta.url));
-
-// src/hub/tasks.ts
-init_cost_governance();
-init_spec_read();
-
-// src/hub/schedules.ts
-init_db_schema();
-var MIN_EVERY_MS = 15 * 60000;
-var MAX_EVERY_MS = 365 * 86400000;
-var KEYS = new Set(["id", "every", "cron", "tz", "class", "title", "detail", "sources", "owner", "queue"]);
-var zoneFormats = new Map;
-var parsedCrons = new Map;
-var FOLDER_KEYS = new Set(["id", "folder", "glob", "class", "title", "detail", "owner", "queue"]);
-
-// src/hub/intake.ts
-var INTAKE_MAX_ANSWER = 64 * 1024;
-
-// src/hub/tasks.ts
-init_sdlc_metrics();
-init_security_baseline();
-init_cost_governance();
-init_version();
-
-// src/hub/no-writes.ts
-var OWNER_TOOL_EFFECTS = new Set(["hub_task_propose", "hub_task_decline", "hub_task_done", "hub_task_cancel", "hub_task_assign", "hub_task_escalate", "hub_review", "hub_checkpoint", "hub_remember", "hub_memory_correct", "hub_check_start", "hub_check_cancel", "hub_sdlc_record", "hub_plan_review", "hub_backlog_plan", "hub_backlog_pull", "hub_backlog_undo", "hub_backlog_split", "hub_backlog_return_untouched", "hub_release_new", "hub_release_configure", "hub_release_assign", "hub_release_cut", "hub_study_handoff", "hub_experiment_record", "hub_evidence_record"]);
-OWNER_TOOL_EFFECTS.add("hub_survey_report");
-OWNER_TOOL_EFFECTS.add("hub_roadmap_edit");
-OWNER_TOOL_EFFECTS.add("hub_roadmap_triage");
-OWNER_TOOL_EFFECTS.add("hub_roadmap_decompose");
-
-// src/hub/tasks.ts
-init_planning();
-
-// src/hub/sdlc-queue.ts
-init_test_integrity();
-init_plan_conformance();
-init_eval_gate();
-init_review_findings();
-init_security_pass();
-init_sdlc();
-
-// src/hub/sdlc-merge.ts
-init_review_findings();
-init_risk_tier();
-init_eval_gate();
-init_cost_governance();
-init_sdlc();
-var MERGE_READBACK_INTERVAL_MS = 5 * 60000;
-
-// src/hub/sdlc-mirror.ts
-init_envelope();
-var inFlight = new Set;
-
-// src/hub/review-scope.ts
-var isReviewScope = (value) => value === "full" || value === "code";
-
-// src/hub/tasks.ts
-init_review_findings();
-init_roles();
-init_path_policy();
-init_deny();
-init_permission_mode();
-
-// src/hub/memory-candidates.ts
-init_src2();
-init_tool_refusal();
-
-// src/hub/memory-review.ts
-var KEYS2 = new Set(["enabled", "every", "projects", "peer", "max_notes", "max_tokens_run", "max_tokens_week"]);
-var MEMORY_REVIEW_HUB_OPS = new Set([
-  "hub_memory_search",
-  "hub_memory_show",
-  "hub_memory_graph",
-  "hub_memory_correct",
-  "hub_remember",
-  "hub_task_show",
-  "hub_task_list",
-  "hub_task_accept",
-  "hub_task_decline",
-  "hub_task_done",
-  "hub_task_wait",
-  "hub_checkpoint",
-  "hub_task_escalate",
-  "hub_send",
-  "hub_inbox",
-  "hub_specs",
-  "hub_set_title",
-  "hub_ask",
-  "hub_delivery_retry",
-  "hub_delivery_resolve",
-  "hub_check_result",
-  "hub_check_cancel",
-  "hub_source_read",
-  "hub_study_show",
-  "hub_experiment_show",
-  "hub_evidence_read",
-  "hub_lineage_show",
-  "hub_guidance_list",
-  "hub_guidance_show",
-  "hub_supervision_list",
-  "hub_supervision_dismiss",
-  "hub_permission_request"
-]);
-var REVIEW_READS = new Set([
-  "amem_search",
-  "amem_show",
-  "amem_related",
-  "amem_work_state_read",
-  "amem_brief",
-  "amem_consolidate",
-  "amem_consolidate_preview",
-  "vmem_search",
-  "vmem_show",
-  "vmem_list",
-  "vmem_read",
-  "vmem_get",
-  "vmem_report",
-  "vmem_links",
-  "vmem_graph",
-  "vmem_backlinks"
-]);
-var MEMORY_MUTATIONS = new Set([
-  "memory_promote",
-  "memory_demote",
-  "memory_forget",
-  "memory_supersede",
-  "memory_accept",
-  "amem_promote",
-  "amem_demote",
-  "amem_forget",
-  "amem_supersede",
-  "amem_accept",
-  "amem_review_accept",
-  "amem_review_reject",
-  "hub_memory_promote",
-  "hub_memory_demote",
-  "hub_memory_forget",
-  "hub_memory_supersede",
-  "hub_memory_accept",
-  "hub_learn_accept",
-  "hub_learn_reject"
-]);
-var VAULT_WRITES = new Set(["vmem_create", "vmem_patch", "vmem_move", "vmem_delete", "vmem_promote", "vmem_demote", "vmem_merge", "vmem_rewrite", "vmem_archive"]);
-var CODE_EDITS = new Set(["edit", "write", "multiedit", "notebookedit", "str_replace_editor", "apply_patch", "hub_check_start"]);
-var PEER_STARTS = new Set(["peer_start", "hub_peer_start", "hub_peer_hold", "hub_peer_release"]);
-
-// src/hub/tasks.ts
-init_memory_policy();
-
-// src/hub/memory-sync-policy.ts
-init_src2();
-var GENERATED2 = new Set(["id", "schema", "op", "at", "machine", "actor", "target", "promotedFrom", "supersedes", "expires", "by", "tier", "scope", "kind", "source"]);
-
-// src/hub/tasks.ts
-init_profiles();
-init_workflow();
-
-// src/hub/learning.ts
-var LEARNING_DEFAULTS = { windowMs: 30 * 24 * 3600000, threshold: 3, maxGroups: 64 };
-
-// src/hub/learn-followup.ts
-var FOLLOWUP_DEFAULTS = { windowMs: LEARNING_DEFAULTS.windowMs, minReviewed: 5 };
-
-// src/hub/tasks.ts
-init_deliverables();
-
-// src/hub/deliverable-files.ts
-import { constants as constants13, lstatSync as lstatSync27 } from "fs";
-init_tools();
-init_deny();
-init_permission_mode();
-init_project();
-init_path_policy();
-init_deliverables();
-var CHUNK = 1024 * 1024;
-var NOFOLLOW = constants13.O_NOFOLLOW ?? 0;
-
-// src/hub/tasks.ts
-init_src2();
-init_board();
-init_envelope();
-init_routing();
-init_project();
-
-// src/hub/task-repository.ts
-init_git();
-init_host_executable();
-init_project();
-init_spec_read();
-var GIT_MAX_BYTES = 16 * 1024;
-
-// src/hub/main-checkout.ts
-init_child_process();
-init_git();
-
-// src/hub/tasks.ts
-init_tool_refusal();
-init_review_brief();
-init_specs_config();
-init_registry();
-init_registry();
-// src/hub/task-sweep.ts
-var TASK_WAIT_MAX_MS = 14 * 24 * 3600000;
-var WAIT_KEEPING_EVENTS = new Set(["wait recorded", "idle sweep", "answer", "reviewer changed", "memory reference started", "ready held", "plan observed", "planner changed", "claim verdict", "invocation", "shell branch bound", "check run passed", "check run failed"]);
-var GROOMING_CODES = new Set(["tests", "spec", "roster", "pull-only", "not-attached", "excluded", "owner-admission", "offline", "paused", "failing", "pii", "policy", "cancelled", "unavailable", "runner", "approvals", "quota", "dependency", "no-writes"]);
-
-// src/hub/ci-watch.ts
-init_sdlc();
-var CI_WATCH_DEADLINE_MS = 45 * 60000;
-var CI_MISSING_RUN_MS = 10 * 60000;
-
-// src/hub/tasks.ts
-init_sdlc();
-init_spec_readback();
-init_routing();
-var DEMOTION_HALF_LIFE_MS = 24 * 3600000;
-var CONTRADICTION_WINDOW_MS = 7 * 86400000;
-var QUIET_EVENTS = new Set(["answer", "reviewer changed", "idle sweep", "memory reference started"]);
-QUIET_EVENTS.add("ready held");
-QUIET_EVENTS.add("plan observed");
-QUIET_EVENTS.add("planner changed");
-QUIET_EVENTS.add("claim verdict");
-QUIET_EVENTS.add("invocation");
-QUIET_EVENTS.add("check run passed");
-QUIET_EVENTS.add("check run failed");
-QUIET_EVENTS.add("wait recorded");
-QUIET_EVENTS.add("shell branch bound");
-var OWNERSHIP_EVENTS = new Set(["assigned", "escalated", "reassigned", "unassigned"]);
-var GROOM_FYI_WINDOW_MS = 10 * 60000;
-var MANAGED_HANDOFF = Symbol("managed worktree handoff");
-
-// src/hub/conductor.ts
-init_tool_refusal();
-init_peer_doing();
 
 // src/hub/instances.ts
 import { types as types10 } from "util";
@@ -33316,6 +32947,11 @@ init_project();
 init_registry();
 init_permission_mode();
 import { dirname as dirname18, isAbsolute as isAbsolute12, sep as sep4 } from "path";
+
+// src/hub/review-scope.ts
+var isReviewScope = (value) => value === "full" || value === "code";
+
+// src/hub/instances.ts
 init_model_token();
 init_model_token();
 var JCODE_FIELDS = ["jcode_home", "jcode_mcp_allow", "provider", "model", "provider_profile"];
@@ -33552,7 +33188,6 @@ function effectiveInstanceRoles(id, declarations, policyRoles, catalog) {
 }
 
 // src/hub/instance-config.ts
-init_permission_mode();
 var INSTANCE_CONFIG_FILES = ["config.json", "config.local.json"];
 function readInstanceConfigLayers(cwd) {
   return INSTANCE_CONFIG_FILES.flatMap((name) => {
@@ -41958,7 +41593,7 @@ init_registry();
 // src/hub/instance-execution.ts
 init_git();
 init_project();
-import { lstatSync as lstatSync28 } from "fs";
+import { lstatSync as lstatSync27 } from "fs";
 import { join as join39, resolve as resolve20 } from "path";
 var refuse = (reason) => {
   throw new Error(`instance execution workspace refused: ${reason}`);
@@ -42001,7 +41636,7 @@ function resolveInstanceExecutionCwd(projectRoot, id, declarations, roles, adapt
   try {
     root = realPath(projectRoot);
     cwd = realPath(resolve20(root, declaration.worktree));
-    if (!lstatSync28(root).isDirectory() || !lstatSync28(cwd).isDirectory())
+    if (!lstatSync27(root).isDirectory() || !lstatSync27(cwd).isDirectory())
       return refuse("workspace is not a directory");
   } catch {
     return refuse("workspace paths are unavailable");
