@@ -1,6 +1,6 @@
 import { ADAPTERS, deriveAdapterLists, type AdapterDefinition } from "../adapters/registry.ts";
 import { VERSION } from "../version.ts";
-import { ROADMAP_FORMS } from "./roadmap.ts";
+import { ROADMAP_FORMS } from "./roadmap-usage.ts";
 import { paint, wrap, Report as LayoutReport, type Span } from "./console-state.ts";
 
 /** One usage form of `ahub help`: the usage starts with `ahub <command>`, alternatives joined by `|`. */
