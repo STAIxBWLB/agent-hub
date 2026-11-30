@@ -2,6 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readProcessTable } from "../src/hub/child-process.ts";
+import { realPath } from "../src/hub/project.ts";
 import { Board } from "../src/hub/board.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
@@ -17,9 +19,28 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const until = async (condition: () => boolean | Promise<boolean>, ms = 8000) => { const end = Date.now() + ms; while (!(await condition()) && Date.now() < end) await sleep(20); return await condition(); };
 
 async function rig(initial: "IN_PROGRESS" | "SUCCESS" = "IN_PROGRESS") {
-  const root = mkdtempSync(join(tmpdir(), "ahub-ci-watch-daemon-")), project = join(root, "project"), bin = join(root, "bin"), stateDir = join(project, "state");
+  const root = realPath(mkdtempSync(join(tmpdir(), "ahub-ci-watch-daemon-"))), project = join(root, "project"), bin = join(root, "bin"), stateDir = join(project, "state");
   mkdirSync(stateDir, { recursive: true }); mkdirSync(bin);
   const conclusion = join(root, "conclusion"), calls = join(root, "calls.jsonl");
+  const mergedReply = join(root, "merged-reply"), ghFile = join(bin, "gh"), oldPath = process.env.PATH;
+  let stop: (() => Promise<void>) | undefined, stopped = false;
+  const waitForGhExit = async () => {
+    const exited = await until(async () => {
+      const rows = await readProcessTable();
+      return rows !== undefined && !rows.some(row => row.ppid === process.pid && row.command.includes(ghFile));
+    });
+    if (!exited) throw new Error("fixture gh still running at cleanup; keeping its working directory");
+  };
+  cleanup.push(async () => {
+    try {
+      if (!stopped) await stop?.();
+      // Stop further spawns before observing the process table. Startup logging alone misses a child that has not run its shim yet.
+      await waitForGhExit();
+      rmSync(root, { recursive: true, force: true });
+    } finally {
+      if (oldPath === undefined) delete process.env.PATH; else process.env.PATH = oldPath;
+    }
+  });
   writeFileSync(conclusion, initial);
   const git = (args: string[]) => expect(hubGitSync(args, { cwd: project, encoding: "utf8", timeout: 5000 }).status).toBe(0);
   git(["init", "-q"]);
@@ -35,31 +56,29 @@ async function rig(initial: "IN_PROGRESS" | "SUCCESS" = "IN_PROGRESS") {
   const shim = `#!${process.execPath}
 const fs = require("node:fs"), args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + "\\n");
-const running = fs.readFileSync(${JSON.stringify(conclusion)}, "utf8").trim() === "IN_PROGRESS", names = ${JSON.stringify(NAMES)};
+const result = fs.readFileSync(${JSON.stringify(conclusion)}, "utf8").trim(), running = result === "IN_PROGRESS", names = ${JSON.stringify(NAMES)};
 const rows = names.map(name => ({ name, status: running ? "IN_PROGRESS" : "COMPLETED", conclusion: running ? "" : "SUCCESS" }));
-if (args[0] === "api" && args[1] === "graphql" && args.some(arg => arg.startsWith("query=") && arg.includes("READY_FOR_REVIEW_EVENT")))
+if (args[0] === "api" && args[1] === "graphql" && args.some(arg => arg.startsWith("query=") && arg.includes("READY_FOR_REVIEW_EVENT"))) {
+  if (result === "MERGED") process.on("exit", () => fs.writeFileSync(${JSON.stringify(mergedReply)}, ""));
   process.stdout.write(JSON.stringify({ data: { repository: { pullRequest: {
-    headRefOid: ${JSON.stringify(head)}, state: "OPEN", isDraft: false, mergeable: "MERGEABLE", timelineItems: { nodes: [] },
+    headRefOid: ${JSON.stringify(head)}, state: result === "MERGED" ? "MERGED" : "OPEN", isDraft: false, mergeable: "MERGEABLE", timelineItems: { nodes: [] },
     commits: { nodes: [{ commit: { oid: ${JSON.stringify(head)}, statusCheckRollup: { contexts: { nodes: rows, pageInfo: { hasNextPage: false } } } } }] },
     reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } },
   } } } }));
-else if (args[0] === "pr") process.stdout.write(JSON.stringify(args.some(a => a.includes("statusCheckRollup") && !a.includes("files")) && args.join(" ").includes("headRefOid,state,statusCheckRollup")
+} else if (args[0] === "pr") process.stdout.write(JSON.stringify(args.some(a => a.includes("statusCheckRollup") && !a.includes("files")) && args.join(" ").includes("headRefOid,state,statusCheckRollup")
   ? { headRefOid: ${JSON.stringify(head)}, state: "OPEN", statusCheckRollup: rows }
   : { headRefOid: ${JSON.stringify(head)}, state: "OPEN", statusCheckRollup: [], reviewRequests: [], files: [], changedFiles: 0 }));
 else process.stdout.write(JSON.stringify({ data: { repository: { pullRequest: { headRefOid: ${JSON.stringify(head)}, state: "OPEN",
   commits: { nodes: [{ commit: { oid: ${JSON.stringify(head)}, tree: { oid: ${JSON.stringify("c".repeat(40))} }, statusCheckRollup: { contexts: { nodes: rows, pageInfo: { hasNextPage: false } } } } }] },
   reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } } } } } }));
 `;
-  writeFileSync(join(bin, "gh"), shim); chmodSync(join(bin, "gh"), 0o755);
-  const oldPath = process.env.PATH;
+  writeFileSync(ghFile, shim); chmodSync(ghFile, 0o755);
   process.env.PATH = `${bin}:${oldPath ?? ""}`;
-  cleanup.push(() => { if (oldPath === undefined) delete process.env.PATH; else process.env.PATH = oldPath; });
   const daemon = await startDaemon({ cwd: project, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, notifier: () => {}, ciWatch: { pollMs: 40, deadlineMs: 20_000 }, config: {
     ...DEFAULT_CONFIG, roles: { codex: ["implementer"], pi: ["reviewer"], claude: ["planner"] }, roster: { ...DEFAULT_CONFIG.roster, codex: true, pi: true, claude: false, kimi: false, qwen: false, jcode: false, local: false }, batch_ms: 0,
     memory: { ...DEFAULT_CONFIG.memory, enabled: false, native: false }, inference: { ...DEFAULT_CONFIG.inference, enabled: false }, mlx: { ...DEFAULT_CONFIG.mlx, enabled: false },
     snapshots: { enabled: false, keep: 1 }, pi: { ...DEFAULT_CONFIG.pi, enabled: false, auto_start: false }, research: { ...DEFAULT_CONFIG.research, enabled: false } } });
-  let stopped = false;
-  cleanup.push(async () => { if (!stopped) await daemon.stop(); rmSync(root, { recursive: true, force: true }); });
+  stop = daemon.stop;
   const owner = await ControlClient.connect(stateDir, { role: "tools", peer: "codex" }); cleanup.push(() => owner.close());
   const pollCount = () => existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").filter(line => line.includes("READY_FOR_REVIEW_EVENT")).length : 0;
   // The daemon logs every published envelope as `msg <from> -> <to> ...: <body>`: the hub's own record of what it told whom.
@@ -67,11 +86,20 @@ else process.stdout.write(JSON.stringify({ data: { repository: { pullRequest: { 
     const log = existsSync(join(stateDir, "hub.log")) ? readFileSync(join(stateDir, "hub.log"), "utf8") : "";
     return log.split("\n").filter(line => line.includes(`msg hub -> ${peer} `) && line.includes("ci_completed: #")).length;
   };
-  return { daemon, owner, conclusion, pollCount, ciNotices, task, markStopped: () => { stopped = true; } };
+  const finishWatch = async () => {
+    writeFileSync(conclusion, "MERGED");
+    expect(await until(() => existsSync(mergedReply))).toBe(true);
+    const finalPoll = pollCount(), quietUntil = Date.now() + 120;
+    await waitForGhExit();
+    // The merge response was sent and its process exited. Observe that no new poll is scheduled across the next poll intervals.
+    expect(await until(() => Date.now() >= quietUntil || pollCount() > finalPoll)).toBe(true);
+    expect(pollCount()).toBe(finalPoll);
+  };
+  return { daemon, owner, conclusion, pollCount, ciNotices, task, finishWatch, markStopped: () => { stopped = true; } };
 }
 
 test("a real daemon starts one watcher at hub_task_done, tells owner and reviewer once on green, keeps polling (#785 AC3, AC5)", async () => {
-  const { owner, conclusion, pollCount, ciNotices, task } = await rig("IN_PROGRESS");
+  const { owner, conclusion, pollCount, ciNotices, task, finishWatch } = await rig("IN_PROGRESS");
   const done = await owner.request({ t: "task", op: "hub_task_done", args: { id: task.id, summary: "ready", refs: { commit: head, branch: "fix/watched" } } });
   expect(done.ok, JSON.stringify(done)).toBe(true);
   expect(await until(() => pollCount() >= 2)).toBe(true); // the daemon's own watcher is reading while CI is pending
@@ -88,6 +116,7 @@ test("a real daemon starts one watcher at hub_task_done, tells owner and reviewe
   await owner.request({ t: "task", op: "hub_task_done", args: { id: task.id, summary: "again", refs: { commit: head } } }).catch(() => undefined);
   await sleep(300);
   expect(await ciNotices("codex")).toBe(1);
+  await finishWatch();
 
 }, 40_000);
 
