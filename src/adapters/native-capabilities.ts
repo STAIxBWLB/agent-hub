@@ -1,14 +1,15 @@
 // #445 C1: what the hub can read of a native peer's own skills and commands, and the only versions it was probed on (C0 receipt, 2026-10-30).
 // Vendor identities and listing shapes live here, in the adapter layer, never in the core rules of `src/hub/capabilities.ts` (the #451 registry guard).
+import { CAPABILITY_PROBED } from "./compat.ts";
 import { buildManifest, type Candidate, type CapabilityManifest, type FlatSchema } from "../hub/capabilities.ts";
 
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 
 /** The only native versions whose listings were probed (C0 receipt, 2026-10-30). Any other version lists nothing until a new receipt covers it. */
 export const NATIVE_PINS = Object.freeze({
-  kimi: { agent: "Kimi Code CLI", version: "2.3.2" },
-  qwen: { agent: "qwen-code", version: "0.26.1" },
-  codex: { agent: "codex", version: "0.166.0" },
+  kimi: { agent: "Kimi Code CLI", version: CAPABILITY_PROBED.kimi },
+  qwen: { agent: "qwen-code", version: CAPABILITY_PROBED.qwen },
+  codex: { agent: "codex", version: CAPABILITY_PROBED.codex },
 } as const);
 const STRING_INPUT: FlatSchema = { type: "object", properties: { input: { type: "string" } }, additionalProperties: false };
 const QWEN_SKILL_SOURCES = ["bundled-skill", "skill-dir-command"];
