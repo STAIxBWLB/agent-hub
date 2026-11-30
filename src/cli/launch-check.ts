@@ -10,8 +10,8 @@ import { HUB_CHECK_UNAVAILABLE, renderHubCheck, renderHubCheckUnavailable } from
 const LAUNCH_CHECK_TOTAL_MS = 3_000;
 
 /** One connection attempt (no retry, no instance check, no retry message) that gives up after `timeoutMs`. */
-export interface LaunchCheckClient { request(msg: { t: "status" }, timeoutMs?: number): Promise<{ status?: { hubCheck?: HubCheck } } | undefined>; close(): void }
-export type LaunchCheckConnect = (timeoutMs: number) => Promise<LaunchCheckClient>;
+interface LaunchCheckClient { request(msg: { t: "status" }, timeoutMs?: number): Promise<{ status?: { hubCheck?: HubCheck } } | undefined>; close(): void }
+type LaunchCheckConnect = (timeoutMs: number) => Promise<LaunchCheckClient>;
 
 /**
  * Read the check once under one total deadline: connecting gets the time left, the status request gets what is left after that. At the
