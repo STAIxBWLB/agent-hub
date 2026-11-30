@@ -125,7 +125,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | init | fail (5), console.log (11), console.error (1) |
 | daemon | console.error (2) |
 | console | fail (2) |
-| up | fail (1), console.error (2), process.stderr.write (1), console.log (4), renderHubCheck (1), renderHubCheckUnavailable (1) |
+| up | fail (1), console.error (2), process.stderr.write (1), console.log (2) |
 | claude | Delegated / no direct output call |
 | codex | Delegated / no direct output call |
 | kimi | Delegated / no direct output call |
@@ -209,20 +209,20 @@ Interpolated and daemon-supplied strings require runtime fixtures. They are coun
 
 | Command | Text source | Stream | Literal width |
 | --- | --- | --- | ---: |
-| recovery | src/cli/main.ts:1050 | stdout | 29 |
-| recovery | src/cli/main.ts:1083 | stdout | 60 |
-| projects | src/cli/main.ts:1177 | stdout | 45 |
-| ui | src/cli/main.ts:1201 | stdout | 57 |
-| ui | src/cli/main.ts:1224 | stdout | 76 |
-| models | src/cli/main.ts:1638 | stdout | 11 |
-| say | src/cli/main.ts:1662 | stdout | 46 |
-| roadmap | src/cli/main.ts:1866 | stdout | 46 |
-| deliverables | src/cli/main.ts:2110 | stdout | 70 |
-| roster | src/cli/main.ts:2661 | stdout | 19 |
-| roster | src/cli/main.ts:2668 | stdout | 19 |
-| autonomy | src/cli/main.ts:2719 | stdout | 75 |
-| bench | src/cli/main.ts:3026 | stdout | 107 |
-| usage | src/cli/main.ts:3210 | stderr | 121 |
+| recovery | src/cli/main.ts:1068 | stdout | 29 |
+| recovery | src/cli/main.ts:1101 | stdout | 60 |
+| projects | src/cli/main.ts:1195 | stdout | 45 |
+| ui | src/cli/main.ts:1219 | stdout | 57 |
+| ui | src/cli/main.ts:1242 | stdout | 76 |
+| models | src/cli/main.ts:1640 | stdout | 11 |
+| say | src/cli/main.ts:1664 | stdout | 46 |
+| roadmap | src/cli/main.ts:1868 | stdout | 46 |
+| deliverables | src/cli/main.ts:2112 | stdout | 70 |
+| roster | src/cli/main.ts:2663 | stdout | 19 |
+| roster | src/cli/main.ts:2670 | stdout | 19 |
+| autonomy | src/cli/main.ts:2721 | stdout | 75 |
+| bench | src/cli/main.ts:3028 | stdout | 107 |
+| usage | src/cli/main.ts:3212 | stderr | 121 |
 
 ## Renderer candidates
 

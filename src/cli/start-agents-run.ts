@@ -152,9 +152,6 @@ export function inheritMachineStart(projectRoot: string, home: string, roots: re
   return [`Inherited the machine's agent set for ahub up: ${show(machine.startAgents)}.`];
 }
 
-/** #1798: how long `ahub up` waits for the agents it started to attach, when `--wait` does not say. */
-export const UP_ATTACH_WAIT_S = 15;
-
 /**
  * The hub check after `ahub up` asked for `results`: read the daemon's one `hubCheck` until every agent that really started has attached (any link) or
  * the bound passes, then relabel the ones still offline `pending` and the refused ones `refused`. A refused agent is never waited for. Every read is

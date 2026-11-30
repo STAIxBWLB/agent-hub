@@ -115,7 +115,7 @@ import { readRecoveryPresentationFlags } from "./upgrade-presentation-flags.ts";
 import { renderOperation, renderBlocked, renderSummary, type RecoveryPresentationOptions } from "./upgrade-presentation.ts";
 import { renderBudgetResult, renderRecoveryStatus, renderStoppedPlan, renderStoppedResults, renderUpgradePlan } from "./upgrade-output.ts";
 import { recordTerminalLaunch, prepareTerminalLaunch, registerTerminalLaunch, type TerminalPeer } from "./terminal-recovery.ts";
-import { UP_ATTACH_WAIT_S, effectiveStartAgents, inheritMachineStart, setupStartAgents, startProjectAgents, takeStartResults, waitForHubCheck } from "./start-agents-run.ts";
+import { effectiveStartAgents, inheritMachineStart, setupStartAgents, startProjectAgents, takeStartResults, waitForHubCheck } from "./start-agents-run.ts";
 import { HUB_CHECK_UNAVAILABLE, renderHubCheck, renderHubCheckUnavailable } from "../hub/hub-check.ts";
 import { ensureMlx, inspectMlx, stopMlx } from "../models/mlx.ts";
 import { setupOllamaModel } from "./models-setup.ts";
@@ -593,6 +593,24 @@ function startupDiagnostic(error: unknown): string {
 
 /** A stderr warning that does not end the command (standard v1, Messages). */
 function warn(message: string, next?: string): void { warnLine(message, next); }
+/** The hub check after `ahub up` asked for its agents: the per-agent outcomes of that start, a bounded wait, then the printed block (text mode only). */
+async function upHubCheck(agents: readonly string[], waitS: number, json: boolean): Promise<unknown> {
+  const results = takeStartResults();
+  if (!results.length) return undefined;
+  const hub = await connect();
+  try {
+    const check = await waitForHubCheck(hub, results, waitS);
+    if (!json) for (const line of check ? renderHubCheck(check, agents) : renderHubCheckUnavailable()) console.log(terminalText(line));
+    return check ?? null;
+  } finally { hub.close(); }
+}
+/** `ahub up --json`: exactly one JSON document, read once when no agent was started. */
+async function upJsonDocument(check: unknown): Promise<void> {
+  let value = check;
+  if (value === undefined) { const hub = await connect(); try { value = await waitForHubCheck(hub, [], 0); } finally { hub.close(); } }
+  if (args.includes("--json")) console.log(JSON.stringify({ hubCheck: value ?? HUB_CHECK_UNAVAILABLE }, null, 2));
+}
+
 /**
  * CLI output standard v1, Messages: `ahub: <what failed>: <why>` on stderr; with a terminal on stderr it leads with the fail marker, and a piped line
  * keeps the plain `ahub: ` form so a script or agent matching it still works. `next` is a complete, copyable command printed on a second line (ASCII
@@ -1411,17 +1429,15 @@ const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<vo
   },
 
   up: async () => {
-    // #1798: --wait is checked before the hub or any agent starts, so a bad value costs nothing.
+    // #1798: --wait is checked before the hub or any agent starts, so a bad value costs nothing (`upWait` is the one place it is read).
     const waitIndex = args.indexOf("--wait"), waitText = waitIndex >= 0 ? args[waitIndex + 1] : undefined;
-    const upWaitS = waitIndex >= 0 ? (waitText === undefined || waitText === "" || waitText.startsWith("-") && !/^-?\d/.test(waitText) ? NaN : Number(waitText)) : UP_ATTACH_WAIT_S;
-    if (!Number.isFinite(upWaitS) || upWaitS < 0 || upWaitS > 600) return fail(`--wait needs a whole number of seconds from 0 to 600, got ${waitText === undefined || waitText === "" ? "nothing" : `"${terminalText(waitText)}"`}; nothing was started. Next: ahub up --wait 15`);
+    const upWaitS = waitIndex < 0 ? 15 : waitText === undefined || !/^\d+$/.test(waitText) ? NaN : Number(waitText);
+    if (!(upWaitS <= 600)) return fail(`--wait needs a whole number of seconds from 0 to 600, got ${waitText === undefined || waitText === "" ? "nothing" : `"${terminalText(waitText)}"`}; nothing was started. Next: ahub up --wait 15`);
     const unattended = unattendedEnv || args.includes("--unattended");
     if (unattended) console.error(UNATTENDED_WARNING);
     const status = await startProject(registeredProject(), { unattended, liveTest, starting: pid => console.error(`ahub: hub is still starting, pid ${pid}; waiting for readiness, run ahub status in another terminal to inspect progress`), ...(recoveryLauncherCurrent ? { current: recoveryLauncherCurrent, env: { ...personEnv(process.env), AGENTHUB_RECOVERY_OPERATION: continuationId, AGENTHUB_PEER_ID: continuationPeer, AGENTHUB_RECOVERY_CONDUCTOR: continuationPeer, AGENTHUB_RECOVERY_CONTINUATION: continuationId } } : {}) });
-    // #1798: under --json stdout holds exactly one JSON document, so the banner and the start lines go to stderr; the printed lines are unchanged otherwise.
-    const upJson = args.includes("--json") && !recoveryLauncherCurrent;
-    // The banner and start lines keep their text. Under --json they go to stderr so stdout stays one document: `console.log` is rebound for this command only.
-    const stdoutLog = console.log;
+    // #1798: under --json stdout holds exactly one JSON document, so the banner and the start lines go to stderr; their text is unchanged.
+    const upJson = args.includes("--json") && !recoveryLauncherCurrent, stdoutLog = console.log;
     if (upJson) console.log = (...parts: unknown[]) => { process.stderr.write(`${parts.join(" ")}\n`); };
     console.log(`ahub up (ws://127.0.0.1:${status.controlPort}), state in ${stateDir}`);
     if (recoveryLauncherCurrent) { recoveryLauncherCurrent(); return; }
@@ -1432,24 +1448,10 @@ const commands: Record<string, (receiptOutput?: SdlcReceiptOutput) => Promise<vo
         const chosen = effectiveStartAgents(cwd, loadConfig(cwd).start.agents, hubHome(), [cwd]);
         if (chosen.notice) warn(chosen.notice);
         for (const line of await startProjectAgents({ root: cwd, stateDir }, chosen.agents)) console.log(terminalText(line));
-        const results = takeStartResults(); // the same per-agent outcomes the printed lines came from, never parsed back from them
-        if (results.length) {
-          const hub = await connect();
-          try {
-            const check = await waitForHubCheck(hub, results, upWaitS);
-            upCheck = check;
-            if (!upJson) for (const line of check ? renderHubCheck(check, chosen.agents) : renderHubCheckUnavailable()) console.log(terminalText(line));
-          } finally { hub.close(); }
-        }
+        upCheck = await upHubCheck(chosen.agents, upWaitS, upJson);
       } catch (error) { warn(`default agents were not started: ${terminalText((error as Error).message)}`); }
     }
-    // #1798: one JSON document on stdout on every path that reaches the check (an empty agent list or --no-agents reads the check once, with nothing to wait for).
-    if (upJson) {
-      console.log = stdoutLog;
-      if (upCheck === undefined) { const hub = await connect(); try { upCheck = await waitForHubCheck(hub, [], 0); } finally { hub.close(); } }
-      if (args.includes("--json")) console.log(JSON.stringify({ hubCheck: upCheck ?? HUB_CHECK_UNAVAILABLE }, null, 2));
-      return;
-    }
+    if (upJson) { console.log = stdoutLog; await upJsonDocument(upCheck); return; }
     if (process.stdin.isTTY && process.stdout.isTTY && !args.includes("--no-console")) await runConsole({ client: await connect(), cwd, stateDir, liveTest, installed: consoleInstalled() });
   },
 
