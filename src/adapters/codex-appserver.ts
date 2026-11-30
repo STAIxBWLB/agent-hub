@@ -19,7 +19,7 @@ import { codexContext, type ContextReading } from "../hub/context-window.ts";
 import { peerChildEnv, stopOwnedProcess, trackGroup } from "../hub/child-process.ts";
 import type { ContextReader } from "./registry-types.ts";
 import type { CapabilityManifest } from "../hub/capabilities.ts";
-import { codexSkillsManifest, NATIVE_PINS } from "./native-capabilities.ts";
+import { codexSkillsManifest, listable } from "./native-capabilities.ts";
 import { ACTION_BUDGET_OPTION, type ActionGateVerdict, type PermissionRequest } from "./acp.ts";
 
 export function effectiveAppServerHome(env: NodeJS.ProcessEnv): string | undefined {
@@ -971,7 +971,7 @@ export class CodexPeer extends BasePeer {
    * the pin is older, so a pinned install lists nothing until a receipt covers it). Offline, unattached or unanswered rejects: the caller shows no list, never a stale one.
    */
   capabilityManifest(): Promise<CapabilityManifest> {
-    if (this.version !== NATIVE_PINS.codex.version) return Promise.resolve({ capabilities: [], observedAt: Date.now() });
+    if (!listable("codex-capabilities", this.version)) return Promise.resolve({ capabilities: [], observedAt: Date.now() });
     const link = this.link;
     if (this.state === "offline" || !link || link.up.readyState !== WebSocket.OPEN) return Promise.reject(new Error(`${this.id} has no attached app-server`));
     const id = this.nextId--;

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
-import { CAPABILITY_PROBED } from "../src/adapters/compat.ts";
+import { COMPAT } from "../src/adapters/compat.ts";
 import { NATIVE_PINS } from "../src/adapters/native-capabilities.ts";
 import { treeVersionConstants, versionConstants } from "../scripts/check-compat-single-source.ts";
 
@@ -27,9 +27,9 @@ test("a classified non-CLI constant passes only at its exact file, symbol and va
   expect(versionConstants("src/rooms/other.ts", 'export const ROOM_MIN_BUN_VERSION = "1.4.2";\n')).toHaveLength(1);
 });
 
-test("the capability listings read their probed versions from compat.ts", () => {
-  expect(NATIVE_PINS.kimi.version).toBe(CAPABILITY_PROBED.kimi);
-  expect(NATIVE_PINS.qwen.version).toBe(CAPABILITY_PROBED.qwen);
-  expect(NATIVE_PINS.codex.version).toBe(CAPABILITY_PROBED.codex);
-  expect([CAPABILITY_PROBED.kimi, CAPABILITY_PROBED.qwen, CAPABILITY_PROBED.codex]).toEqual(["2.3.2", "0.26.1", "0.166.0"]);
+test("the capability listings read their probed versions from the COMPAT entries", () => {
+  expect(NATIVE_PINS.kimi.version).toBe(COMPAT["kimi-capabilities"].verified[0]);
+  expect(NATIVE_PINS.qwen.version).toBe(COMPAT["qwen-capabilities"].verified[0]);
+  expect(NATIVE_PINS.codex.version).toBe(COMPAT["codex-capabilities"].verified[0]);
+  expect([NATIVE_PINS.kimi.version, NATIVE_PINS.qwen.version, NATIVE_PINS.codex.version]).toEqual(["2.3.2", "0.26.1", "0.166.0"]);
 });
