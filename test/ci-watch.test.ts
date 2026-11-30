@@ -596,9 +596,9 @@ async function retryRig(limit: number) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-ci-retry-")), file = join(cwd, "hub.db"), bus = new Bus({ batchMs: 0 });
   let board = new Board(file);
   const calls: string[][] = [], notices: string[] = [];
-  const state = { head, attempt: 1, polls: 0, draft: false, failures: [UBUNTU_SHARD], matchedPr: 1, event: "pull_request", readyAt: undefined as string | undefined, refuse: false };
+  const state = { head, attempt: 1, polls: 0, draft: false, failures: [UBUNTU_SHARD], matchedPr: 1, event: "pull_request", readyAt: undefined as string | undefined, refuse: false, suiteStatus: "COMPLETED", macRunning: false, mergeable: "MERGEABLE" };
   const suite = () => ({
-    status: "COMPLETED", matchingPullRequests: { nodes: [{ number: state.matchedPr }], pageInfo: { hasNextPage: false } },
+    status: state.suiteStatus, matchingPullRequests: { nodes: [{ number: state.matchedPr }], pageInfo: { hasNextPage: false } },
     workflowRun: { databaseId: 54321, runAttempt: state.attempt, event: state.event, createdAt: "2026-11-30T00:01:00Z",
       workflow: { resourcePath: "/o/r/actions/workflows/check.yml" } },
   });
@@ -611,11 +611,11 @@ async function retryRig(limit: number) {
     if (failed.has("seeded guards (1/4)")) failed.add("seeded guards");
     if (state.failures.some(name => name.startsWith("check (macos-latest) shard "))) failed.add(MAC_AGGREGATE);
     const nodes = [...new Set([...NAMES, ...state.failures])].map(name => ({
-      name, status: "COMPLETED", conclusion: failed.has(name) ? "FAILURE" : failed.has("decision") ? "SKIPPED" : "SUCCESS",
+      name, status: state.macRunning && name === MAC_AGGREGATE ? "IN_PROGRESS" : "COMPLETED", conclusion: failed.has(name) ? "FAILURE" : failed.has("decision") ? "SKIPPED" : "SUCCESS",
       startedAt: "2026-11-30T00:01:01Z", checkSuite: suite(),
     }));
     return { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: {
-      headRefOid: state.head, state: "OPEN", isDraft: state.draft, mergeable: "MERGEABLE", timelineItems: { nodes: state.readyAt ? [{ createdAt: state.readyAt }] : [] },
+      headRefOid: state.head, state: "OPEN", isDraft: state.draft, mergeable: state.mergeable, timelineItems: { nodes: state.readyAt ? [{ createdAt: state.readyAt }] : [] },
       commits: { nodes: [{ commit: { oid: state.head, statusCheckRollup: { contexts: { nodes, pageInfo: { hasNextPage: false } } } } }] },
       reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } },
     } } } }) };
@@ -767,4 +767,94 @@ test("#1801 ci_shard_retries accepts integers 0 through 3 with actionable valida
   for (const n of [0, 1, 2, 3]) expect(sdlcConfig({ mode: "advise", ci_shard_retries: n }).ciShardRetries).toBe(n);
   for (const n of [-1, 1.5, 4, "1"])
     expect(() => sdlcConfig({ mode: "advise", ci_shard_retries: n })).toThrow("expected an integer from 0 to 3; set it in .agenthub/sdlc.toml");
+});
+
+test("#1801 waits for one attributable active run, then tells the final failure after its retry", async () => {
+  for (const passes of [false, true]) {
+    const r = await retryRig(1);
+    Object.assign(r.state, { suiteStatus: "IN_PROGRESS", macRunning: true });
+    r.start();
+    expect(await until(() => r.state.polls >= 3)).toBe(true);
+    expect(r.calls).toHaveLength(0);
+    expect(failedNotices(r.owner)).toHaveLength(0);
+    expect(failedNotices(r.conductor)).toHaveLength(0);
+    Object.assign(r.state, { suiteStatus: "COMPLETED", macRunning: false });
+    expect(await until(() => retryNotices(r.owner).length === 1)).toBe(true);
+    r.state.attempt++;
+    if (passes) r.state.failures = [];
+    expect(await until(() => passes ? passedNotices(r.owner).length === 1 : failedNotices(r.conductor).length === 1)).toBe(true);
+    const polls = r.state.polls;
+    expect(await until(() => r.state.polls >= polls + 2)).toBe(true);
+    expect(r.calls).toHaveLength(1);
+    expect(failedNotices(r.owner)).toHaveLength(passes ? 0 : 1);
+    expect(failedNotices(r.conductor)).toHaveLength(passes ? 0 : 1);
+  }
+});
+
+test("#1801 an active run reports failures immediately when a rerun is ineligible", async () => {
+  for (const limit of [0, 1]) {
+    const r = await retryRig(limit);
+    Object.assign(r.state, { suiteStatus: "IN_PROGRESS", macRunning: true });
+    if (limit) r.state.failures.push("check (ubuntu-latest) shard 2/6");
+    r.start();
+    expect(await until(() => failedNotices(r.owner).length === 1 && failedNotices(r.conductor).length === 1)).toBe(true);
+    expect(r.calls).toHaveLength(0);
+  }
+});
+
+test("#1801 a prior failed notice does not suppress the final rerun failure", async () => {
+  const r = await retryRig(1);
+  r.state.mergeable = "UNKNOWN";
+  r.start();
+  expect(await until(() => failedNotices(r.owner).length === 1 && failedNotices(r.conductor).length === 1)).toBe(true);
+  r.state.mergeable = "MERGEABLE";
+  expect(await until(() => retryNotices(r.owner).length === 1)).toBe(true);
+  r.state.attempt++;
+  expect(await until(() => failedNotices(r.owner).length === 2 && failedNotices(r.conductor).length === 2)).toBe(true);
+  const polls = r.state.polls;
+  expect(await until(() => r.state.polls >= polls + 2)).toBe(true);
+  expect(failedNotices(r.owner)).toHaveLength(2);
+  expect(failedNotices(r.conductor)).toHaveLength(2);
+  expect(r.calls).toHaveLength(1);
+});
+
+test("#1801 only a confirmed rerun renews its deadline once", async () => {
+  for (const scenario of ["passes", "no-attempt", "unconfirmed"]) {
+    let now = 0, retries = 0, polls = 0;
+    const reports: string[] = [];
+    const watcher = new CiWatchers({
+      now: () => now, pollMs: 5, deadlineMs: 400, current: () => true,
+      poll: async () => {
+        polls++;
+        if (now < 250) return "pending";
+        if (scenario === "passes" && now >= 550) return "passed";
+        return { result: "failed", mergeable: "MERGEABLE", retry: { job: UBUNTU_SHARD, run: 1, attempt: 1 } };
+      },
+      retry: async () => {
+        if (scenario === "unconfirmed") return "unconfirmed";
+        return ++retries === 1 ? "confirmed" : "reserved";
+      },
+      finish: (_watch, outcome) => { reports.push(outcome); },
+    });
+    try {
+      watcher.start({ id: 1, head, repo: "o/r", pr: 1 });
+      expect(await until(() => polls >= 1)).toBe(true);
+      now = 250;
+      const atStart = polls;
+      expect(await until(() => polls > atStart)).toBe(true);
+      now = 401;
+      if (scenario === "unconfirmed") {
+        expect(await until(() => watcher.size === 0)).toBe(true);
+        expect(reports).toEqual(["failed"]);
+        continue;
+      }
+      const afterOriginal = polls;
+      expect(await until(() => polls > afterOriginal)).toBe(true);
+      expect(reports).toEqual([]);
+      now = scenario === "passes" ? 550 : 651;
+      expect(await until(() => reports.length === 1)).toBe(true);
+      expect(reports).toEqual([scenario === "passes" ? "passed" : "deadline"]);
+      if (scenario === "no-attempt") expect(watcher.size).toBe(0);
+    } finally { watcher.stopAll(); }
+  }
 });

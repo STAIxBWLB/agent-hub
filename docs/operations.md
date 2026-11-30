@@ -5910,13 +5910,17 @@ that the file is untracked; a dropped value is reported by the settings result.
 ## Automatic CI shard retries
 
 Set `ci_shard_retries` in `.agenthub/sdlc.toml` and restart the hub. The setting
-accepts integers from 0 through 3. The default is 0, and this repository opts in
-to 1 retry per required shard and exact PR head. The hub retries only a ready PR
+accepts integers from 0 through 3 and defaults to 0 (off). Older hubs refuse a
+file containing this key. Set it only after every hub reading the file supports
+it. The budget applies per required shard and exact PR head. The hub retries only a ready PR
 in review or approved for the project's GitHub origin, when the watcher can
 attribute one failed required shard to that PR's completed `pull_request`
 workflow run. It reports the failed check when the retry budget is used or the
 evidence cannot safely identify a single failed shard. Draft deferrals never
-trigger a retry.
+trigger a retry. When an eligible run is still active, the watcher waits for it
+to finish before deciding whether to rerun. Each confirmed rerun grants one new
+phase deadline. The owner and conductor receive a final failure even if the
+watcher reported an earlier failure for that head.
 
 A `ci_rerun` notice names the shard and the requested retry number. An
 `unconfirmed` attempt still counts. The task history records the reservation

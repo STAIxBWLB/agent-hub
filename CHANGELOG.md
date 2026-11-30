@@ -9,7 +9,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - Restore channel push for managed Claude launches by keeping the development-channel flag ahead of the generated session ID (Refs #1794).
 - Verify Kimi Code 2.8.1 for fresh reviewers on macOS arm64. Interactive TUI completion stays verified at 2.5.2 (Refs #888).
 - Release authorization can use a committed project documentation checker and bind it to the candidate receipt (Refs #1775).
-- Allow a configured number of automatic retries for one failed required CI shard on ready PRs. Retry counts are tied to the PR head and survive hub restarts (Refs #1801).
+- Add opt-in automatic retries for one failed required CI shard on ready PRs. Retry counts are tied to the PR head and survive hub restarts (Refs #1801).
 - Notify owners when draft CI finishes and tell reviewers and conductors when an approved PR is ready to merge. The same watcher reports conflicts and missing runs (Refs #1801).
 
 - Claude profile hooks installed by `ahub setup` skip Bun outside hub sessions and refresh older hook commands in place (Refs #1783).

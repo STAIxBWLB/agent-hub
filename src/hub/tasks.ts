@@ -138,7 +138,7 @@ import type { SpecsCheckReport, SpecsCoverReport } from "./specs.ts";
 import { definitionOf as builtinDefinitionOf } from "../adapters/registry.ts";
 import { ADAPTERS, DEFAULT_REVIEW_POOL, definitionOf, familyOf, type ProjectAdapterCatalog } from "../adapters/registry.ts";
 import { plannerGrooming, nextSweep, plannedStartPending, taskSweepConfig, taskWait, TASK_WAIT_MAX_MS, TASK_WAIT_REASON_MAX, type TaskSweepConfig, type SweepRecord } from "./task-sweep.ts";
-import { CiWatchers, pollCi, type CiOutcome, type CiShardRetry, type CiSnapshot, type CiWatch } from "./ci-watch.ts";
+import { CiWatchers, pollCi, type CiOutcome, type CiRetryDecision, type CiShardRetry, type CiSnapshot, type CiWatch } from "./ci-watch.ts";
 import { acceptedSpecEdit, planningIssueReceipt, linkedReceipt, openPrFor, readPrCostHistory, readReviewReadiness, reviewReadinessFromEvidence, type PrEvidence, type ReviewReadiness, readPlanIssueMetadata, canonicalStage, checklistOf, readSdlcPr, readSdlcPrHead, readSpecEdit, sdlcConfig, sdlcReceipt, sdlcStatus, specState, SPEC_STATE_TEXT, stageDefinition, lifecycleStage, type SdlcConfig, type MergeRecord, type ReadbackMergeRecord, type PlanIssueMetadata, sdlcGh, type SdlcGh, type SdlcStatus, type SpecEdit, type SpecState, localSupersedingTask, storedSpecAcceptance, carriedSpecAcceptance } from "./sdlc.ts";
 import { missingReadbackRefs, parseSpecReadbackReport, type ReadbackView, type SpecReadbackReport } from "./spec-readback.ts";
 
@@ -938,7 +938,7 @@ export class Tasks {
       ...d.ciWatch,
       poll: watch => pollCi(watch, watch.head, d.sdlc ? requiredChecksFor(d.sdlc.config(), watch.repo) : [], d.sdlc?.gh ?? sdlcGh, true),
       current: watch => this.ciWatchCurrent(watch),
-      retry: (watch, retry) => this.retryCiShard(watch, retry),
+      retry: (watch, retry, completed) => this.retryCiShard(watch, retry, completed),
       finish: (watch, outcome, snapshot) => this.ciCompleted(watch, outcome, snapshot),
     });
     d.board.trackPlanRevisions = () => (d.sdlc?.config().mode ?? "off") !== "off";
@@ -10780,32 +10780,33 @@ export class Tasks {
     return !!target && target.head === watch.head && target.repo === watch.repo && target.pr === watch.pr && target.phase === watch.phase;
   }
 
-  private async retryCiShard(watch: CiWatch, retry: CiShardRetry): Promise<boolean> {
+  private async retryCiShard(watch: CiWatch, retry: CiShardRetry, completed: boolean): Promise<CiRetryDecision> {
     const task = this.d.board.get(watch.id);
     const limit = this.d.sdlc?.config().ciShardRetries ?? 0;
     if (!task || !limit || watch.phase === "draft" || !this.ciWatchCurrent(watch)
-      || this.d.repository?.toLowerCase() !== watch.repo.toLowerCase() || !this.publicMetadataText(retry.job)) return false;
+      || this.d.repository?.toLowerCase() !== watch.repo.toLowerCase() || !this.publicMetadataText(retry.job)) return "ineligible";
     const key = `${watch.repo.toLowerCase()} PR #${watch.pr} head ${watch.head} job ${retry.job} run `;
     const attemptKey = `${key}${retry.run} attempt ${retry.attempt}`;
     const attempts = task.history.filter(entry => entry.by === HUB && entry.event === "ci shard rerun" && entry.note?.startsWith(key));
     // A reservation is written before dispatch. The same GitHub run attempt never earns a second write, even after restart.
     if (attempts.some(entry => entry.note?.startsWith(`${attemptKey};`))) {
-      return !task.history.some(entry => entry.by === HUB && entry.event === "ci shard rerun unconfirmed" && entry.note === attemptKey);
+      return task.history.some(entry => entry.by === HUB && entry.event === "ci shard rerun unconfirmed" && entry.note === attemptKey) ? "unconfirmed" : "reserved";
     }
-    if (attempts.length >= limit) return false;
+    if (attempts.length >= limit) return "ineligible";
+    if (!completed) return "waiting";
     const number = attempts.length + 1;
     this.d.board.update(task.id, HUB, "ci shard rerun", {}, `${attemptKey}; retry ${number} of ${limit}`, undefined, task.history.length);
-    if (!this.ciWatchCurrent(watch)) return true;
+    if (!this.ciWatchCurrent(watch)) return "reserved";
     let confirmed = false;
     try {
       const response = await (this.d.sdlc?.gh ?? sdlcGh)(["run", "rerun", String(retry.run), "--failed", "--repo", watch.repo], 10_000);
       confirmed = response.code === 0;
     } catch { /* The reserved attempt stays counted when dispatch cannot be confirmed. */ }
-    if (!this.ciWatchCurrent(watch)) return true;
+    if (!this.ciWatchCurrent(watch)) return "reserved";
     if (!confirmed) this.d.board.update(task.id, HUB, "ci shard rerun unconfirmed", {}, attemptKey);
     const outcome = confirmed ? "requested" : "unconfirmed";
     this.tellCi(watch, [task.owner, conductorPeer(this.d.roles) ?? USER], `ci_rerun: #${task.id} head ${watch.head} PR #${watch.pr} ${retry.job} retry ${number} of ${limit} ${outcome}`);
-    return confirmed;
+    return confirmed ? "confirmed" : "unconfirmed";
   }
 
   private tellCi(watch: CiWatch, recipients: readonly (PeerId | null | undefined)[], line: string): void {
