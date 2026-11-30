@@ -208,8 +208,11 @@ def run_listing(config):
         send(1, 'initialize', {'clientInfo': {'name': 'ahub-compat-receipt', 'title': None, 'version': '0'}})
         stage, listing = 'initialize', None
         for message in messages(limit):
-            if 'id' not in message:
-                continue  # an unsolicited notification (the recorded run saw remoteControl/status/changed)
+            # Only a RESPONSE to a request we sent counts: no `method`, the id we are waiting for at this stage, and exactly one of result or error. A notification, a server request
+            # (id plus method, never answered here) and a response to an id we never sent are ignored and prove nothing about the candidate.
+            expected = 1 if stage == 'initialize' else 2
+            if 'method' in message or message.get('id') != expected or ('result' in message) == ('error' in message):
+                continue
             state['answered'] = True
             if message.get('id') == 1 and stage == 'initialize':
                 check('error' not in message and isinstance(message.get('result'), dict), 'initialize')

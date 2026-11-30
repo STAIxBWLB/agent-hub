@@ -126,6 +126,12 @@ real("an exit before any answer is not-run, an exit after a valid answer is a fa
   expect((await runCodexCapabilityProofs(fixture("oversized").context, REAL))["skills-list-shape"]).toEqual({ status: "fail", cause: "proof-failed" });
 }, 20_000);
 
+real("only a response to a request we sent counts as an answer: an unrelated id or a server request then an exit is not-run, and a server request with our id first changes nothing", async () => {
+  expect((await runCodexCapabilityProofs(fixture("unrelated-then-exit").context, REAL))["skills-list-shape"]).toEqual({ status: "not-run", cause: "input" });
+  expect((await runCodexCapabilityProofs(fixture("request-then-exit").context, REAL))["skills-list-shape"]).toEqual({ status: "not-run", cause: "input" });
+  expect((await runCodexCapabilityProofs(fixture("request-first").context, REAL))["skills-list-shape"]).toEqual(PASS);
+}, 20_000);
+
 real("a symlinked temp root that still names the fixture file is accepted", async () => {
   const f = fixture("fixture-via-link");
   expect((await runCodexCapabilityProofs(f.context, REAL))["skills-list-shape"]).toEqual(PASS);
