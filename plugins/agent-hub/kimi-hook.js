@@ -1715,14 +1715,25 @@ function renderLaunchCheck(check, peer, definition, form) {
     lines.push(`  state before this launch: ${row.observed}${row.cause ? `, ${row.cause}` : ""}`);
   return lines;
 }
-function claudeArgvNextStep(args, position) {
-  const generated = `Try ahub claude --session-id "$(uuidgen | tr 'A-Z' 'a-z')"`;
+function fixedName(token) {
+  if (token === undefined)
+    return;
+  if (token.startsWith("-p"))
+    return "-p";
+  for (const flag of ["--print", "--output-format", "--dangerously-load-development-channels"])
+    if (token.startsWith(flag))
+      return flag;
+  return FIXED_WORDS.has(token) ? token : undefined;
+}
+function claudeArgvNextStep(command, position) {
   if (position === undefined)
     return "Shorten the arguments passed to ahub claude (long command lines and control characters are not attested), then run it again.";
-  const flagged = args.find((arg) => arg === "-p" || arg === "--print" || arg.startsWith("--print=") || arg === "--output-format" || arg.startsWith("--output-format="));
-  if (flagged !== undefined)
-    return `${flagged} runs Claude without its channel, so no hub link can attach; start it without ${flagged.split("=")[0]} to get an interactive session.`;
-  return `${generated} and report it on #1798`;
+  if (position <= 2)
+    return `Try ahub claude --session-id "$(uuidgen | tr 'A-Z' 'a-z')" and report it on #1798`;
+  const name = fixedName(command.trim().split(/\s+/)[position]);
+  if (name === undefined)
+    return "Remove the argument at that position, or start ahub claude without your prompt and type it in the session; the channel is not attested while it is there.";
+  return `${name} runs Claude without its channel or changes which channels load, so no hub link can attach; start without ${name}, and if it is a word in your prompt, start ahub claude without the prompt and type it in the session.`;
 }
 function printLaunchCheck(snapshot, peer, definition, form = "tui") {
   if (process.stderr.isTTY !== true)
@@ -1732,10 +1743,11 @@ function printLaunchCheck(snapshot, peer, definition, form = "tui") {
   for (const line of renderLaunchCheck(check, peer, definition, form))
     console.error(cleanLine(line));
 }
-var LAUNCH_CHECK_TOTAL_MS = 3000, START_HOOK_TIMEOUT_S = 5;
+var LAUNCH_CHECK_TOTAL_MS = 3000, FIXED_WORDS, START_HOOK_TIMEOUT_S = 5;
 var init_launch_check = __esm(() => {
   init_hub_check();
   init_warn_line();
+  FIXED_WORDS = new Set(["--background", "--detach", "--daemon", "daemon", "bg", "bg-spare"]);
 });
 
 // src/cli/facts-hook.ts
