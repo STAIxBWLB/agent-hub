@@ -89,7 +89,7 @@ export type CompatId = keyof typeof COMPAT;
 /** The Kimi version whose `set_config_option` model setter has a receipt (docs/verification/2026-11-08-kimi-252-model-setter-1317.md). */
 export const KIMI_SETTER_VERSION = "2.5.2";
 /** The Claude versions whose transcript record shape the instruction receipt was probed on. */
-export const INSTRUCTION_PROBED_VERSIONS: readonly string[] = ["2.1.328", "2.1.329"];
+export const INSTRUCTION_PROBED_VERSIONS: readonly string[] = Object.freeze(["2.1.328", "2.1.329"]);
 /**
  * The one version each native capability listing was probed on (C0, docs/verification/2026-10-30-445-capability-probes.md). A listing matches it exactly: any other
  * version lists nothing. Exact data and not COMPAT entries for now (a COMPAT id needs a watch source, and the watch is at its eight-id limit, #1808); the entries replace this when that is settled.

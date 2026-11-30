@@ -55,7 +55,7 @@ if (import.meta.main) {
   const found = treeVersionConstants(root);
   if (found.length === 0) console.log("compat single source: OK");
   else {
-    for (const item of found) console.error(`${item.file}:${item.line}: ${item.symbol} holds the version constant "${item.value}"; move it under COMPAT in src/adapters/compat.ts`);
+    for (const item of found) console.error(`${item.file}:${item.line}: ${item.symbol} holds the version constant "${item.value}". A native CLI version belongs in src/adapters/compat.ts; any other kind of version is classified by file, symbol and value with a reason in NOT_A_CLI_VERSION`);
     console.error(`compat single source: FAILED (${found.length})`);
     process.exit(1);
   }
