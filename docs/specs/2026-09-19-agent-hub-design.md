@@ -423,7 +423,10 @@ evidence is unverified. An in-flight Codex reviewer attempt makes its home
 comparison unknown, including during cleanup, so the account renewal changes
 nothing. The hub compares each home through the optional synchronous
 `PeerAdapter.compareQuotaHome` port before renewal and again at the save
-boundary. An absent port or undefined result uses the next launch environment.
+boundary. Only fixed builtin definitions can provide either quota port. The
+hub checks definition identity before reading either member, and rejects a
+foreign product with either member present, even if undefined. A foreign
+definition, absent port or undefined result uses the next launch environment.
 A thrown comparison stays unknown. After saving, the optional `readQuotaNow`
 port requests an immediate read. A read failure leaves the saved renewal and
 its success reply intact. A hard refusal

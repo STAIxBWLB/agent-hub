@@ -13838,12 +13838,13 @@ export async function startDaemon(opts: DaemonOptions) {
         if (!def.budget || def.budget.quotaExempt) return void reply({ t: "budget_renew", ok: false, error: "this peer has no renewable quota; inspect ahub budget" });
         const account = accountOf(peer);
         const compareHomes = mode === "switched" && definitionOf(account)?.start.daemonPort === "codex-appserver";
+        const quotaRuntime = (id: string) => isFixedBuiltinDefinition(definitionOf(id)) ? bus.peers.get(id) : undefined;
         const compare = () => {
           if (!compareHomes) return [];
           const caller = typeof msg.callerHome === "string" ? msg.callerHome : undefined;
           return accountMembers(account).map(id => {
             try {
-              const result = bus.peers.get(id)?.compareQuotaHome?.(caller) ?? compareNextCodexQuotaHome(id, caller);
+              const result = quotaRuntime(id)?.compareQuotaHome?.(caller) ?? compareNextCodexQuotaHome(id, caller);
               return { peer: id, result };
             } catch {
               return { peer: id, result: "unknown" as const };
@@ -13865,7 +13866,7 @@ export async function startDaemon(opts: DaemonOptions) {
           const members = accountMembers(account);
           if (definitionOf(account)?.start.daemonPort === "codex-appserver") {
             for (const id of members) {
-              try { bus.peers.get(id)?.readQuotaNow?.(); }
+              try { quotaRuntime(id)?.readQuotaNow?.(); }
               catch { /* The renewal is already saved. A failed read must not replace its reply. */ }
             }
           }

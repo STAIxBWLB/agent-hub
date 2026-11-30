@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { createProjectAdapterCatalog, definitionOf, isFixedBuiltinDefinition } from "../src/adapters/registry.ts";
+import { assertNativeProofPorts } from "../src/adapters/native-proof-ports.ts";
 import { isCodexPeer } from "../src/adapters/codex-appserver.ts";
 import { createClaudeLaunchProof } from "../src/hub/claude-launch-proof.ts";
 import { BasePeer } from "../src/hub/peers.ts";
@@ -99,3 +100,69 @@ test("#625 a non-channel adapter cannot reuse a verified Claude generation throu
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+test("#1806 foreign same-account products never expose quota port getters to renewal", async () => {
+  const builtin = definitionOf("codex")!;
+  const foreign = { ...builtin, kind: "foreign", budget: { account: "codex" } };
+  expect(isFixedBuiltinDefinition(foreign)).toBe(false);
+  let getterReads = 0, saved = 0;
+  const product = {
+    get compareQuotaHome() { getterReads++; throw new Error("untrusted quota getter"); },
+    get readQuotaNow() { getterReads++; throw new Error("untrusted read getter"); },
+  };
+  const start = source.indexOf('      case "budget_renew":');
+  const end = source.indexOf('      case "budget":', start);
+  expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
+  const run = runInNewContext(new Bun.Transpiler({ loader: "ts" }).transformSync(
+    `function renewCase(msg, reply) { const c = { role: "console" }; switch (msg.t) { ${source.slice(start, end)} } }`,
+  ) + "\nrenewCase", {
+    PEER_ID: /^[a-z-]+$/,
+    isFixedBuiltinDefinition,
+    definitionOf: (id: string) => id === "foreign" ? foreign : builtin,
+    accountOf: () => "codex",
+    accountMembers: () => ["codex", "foreign"],
+    bus: { peers: new Map([["foreign", product]]) },
+    compareNextCodexQuotaHome: (id: string) => id === "foreign" ? "different" : "same",
+    recoveryActive: () => false,
+    stopping: false,
+    budget: { async renew(_peer: string, _mode: string, beforeSave: () => void) {
+      beforeSave();
+      saved++;
+      return { account: "codex", moved: [] };
+    } },
+  });
+  const renew = (mode: string) => new Promise(resolve =>
+    run({ t: "budget_renew", peer: "codex", mode, callerHome: "/fixture-private-home" }, resolve));
+  expect(await renew("switched")).toMatchObject({ ok: false, homes: [{ peer: "foreign", result: "different" }] });
+  expect(getterReads).toBe(0);
+  expect(saved).toBe(0);
+  expect(await renew("reset")).toMatchObject({ ok: true, account: "codex" });
+  expect(getterReads).toBe(0);
+  expect(saved).toBe(1);
+});
+
+for (const port of ["compareQuotaHome", "readQuotaNow"] as const) {
+  test(`#1806 native proof admission reserves ${port} for fixed builtin products`, () => {
+    const builtin = definitionOf("codex")!;
+    const foreign = { ...builtin, kind: "foreign", budget: { account: "codex" } };
+    const bare = { id: "fixture", state: "offline" as const, async start() {}, async stop() {}, async deliver() {} };
+    for (const descriptor of [{ value: undefined }, { get() { throw new Error("getter must not run"); } }]) {
+      const product = Object.defineProperty({ ...bare }, port, descriptor);
+      expect(() => assertNativeProofPorts(foreign, product)).toThrow(`${port} is restricted to fixed builtin adapter products`);
+      const catalog = createProjectAdapterCatalog();
+      const instances = {
+        "codex-extra": { kind: "codex", roles: ["verifier"] },
+        "codex-review": { kind: "codex", roles: ["reviewer"], start_mode: "headless", review_mode: "fresh" },
+      } as const;
+      const instance = catalog.definitionOf("codex-extra", instances);
+      const reviewer = catalog.definitionOf("codex-review", instances);
+      expect(instance).toBe(builtin);
+      expect(reviewer).toBe(builtin.reviewerVariant);
+      expect(reviewer?.start.daemonPort).toBe("reviewer-print");
+      for (const definition of [builtin, instance, reviewer]) {
+        expect(isFixedBuiltinDefinition(definition)).toBe(true);
+        expect(() => assertNativeProofPorts(definition, product)).not.toThrow();
+      }
+    }
+  });
+}
