@@ -55,6 +55,7 @@
         "src/adapters/conformance/",
         "test/conformance/",
         "src/hub/permission-mode.ts",
+        "src/hub/permission-paths.ts",
         "src/hub/peer-catalog.ts",
         "src/hub/start-mode.ts",
         "src/hub/peers.ts",
@@ -296,6 +297,7 @@
         "scripts/benchmarks/teardown.ts",
         "src/hub/daemon.ts",
         "src/hub/permission-mode.ts",
+        "src/hub/permission-paths.ts",
         "src/hub/tool-refusal.ts",
         "src/cli/identity.ts",
         "src/local/tools.ts",
@@ -378,6 +380,7 @@
       "verifiedAgainst": "6013ade1ba7ee949ad205757d192c920476a1aa7",
       "paths": [
         "src/hub/daemon.ts",
+        "src/hub/config.ts",
         "src/hub/control-client.ts",
         "src/adapters/claude-channel.ts",
         "src/hub/restart.ts",
@@ -475,6 +478,7 @@
         "src/memory/capture.ts",
         "src/hub/facts.ts",
         "src/hub/permission-mode.ts",
+        "src/hub/permission-paths.ts",
         "src/hub/git.ts",
         "src/hub/instance-execution.ts"
       ]

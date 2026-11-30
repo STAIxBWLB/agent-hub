@@ -493,7 +493,8 @@ example the parent of a retry, whose redelivery is a separate row) is refused as
 `already resolved`, never `stale revision`. `ahub queue show` on a failed row says
 that nothing is left to do, or, if the row is unsettled, prints the full `ahub queue
 resolve` command with the project directory, revision, `--action discard` and a
-prefilled reason, and names `completed` as the other choice (#1098, #1399).
+prefilled reason, and names `completed` as the other choice (#1098, #1399). It also
+prints the stored failure reason; a private delivery shows a fixed stub instead (#1795).
 
 `ahub queue discard --peer <id> --reason <text> [--state queued|needs_review|failed] [--yes] [--json]` clears one peer's backlog and is for the person or the configured conductor (any other agent identity is
 refused, and a remote `peer@label` queue is the person's only). Without `--yes` it only says how many deliveries it would discard; with `--yes` it discards each delivery of that peer through the
