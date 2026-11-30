@@ -496,6 +496,13 @@ an observed empty check rollup, notify the owner and conductor once per head.
 Each notice carries identifiers and check names only. Merge remains a
 separate guarded action.
 
+Approving a dependency sends one `ready` task notice to the owner of each
+owned, unstarted dependent with no remaining dependency or planned-start
+hold. Reopening and approving the dependency again sends a new notice if the
+dependent still qualifies. The planner's `Planner work ready:` notice lists
+these cards as `owned_ready: #id (owner)`. Unowned dependents still use the normal
+offer path.
+
 ## Entry diagnostics (#1328 T2)
 
 Build-entry guidance is pure snapshot data, ordered as missing issue identity,
