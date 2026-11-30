@@ -2094,11 +2094,11 @@
         "observedAt": "2026-11-30"
       },
       "autoAdmit": false,
-      "autoAdmitReason": "The listing replay needs a fixture-model ACP session; a person reviews the shape comparison before a version is added to verified.",
+      "autoAdmitReason": "No producer is committed for this leg and nothing is measured. A version is added to verified only after a person reviews a receipt that a producer writes later.",
       "legs": [
         {
           "id": "listing-shape",
-          "label": "Replay available_commands_update against the candidate and compare the entry shape and the skill: prefix",
+          "label": "Declared only, no producer: the entry shape and the skill: prefix of available_commands_update are not measured",
           "category": "macos-runner",
           "runnerOS": [
             "macos"
@@ -2144,11 +2144,11 @@
         "observedAt": "2026-11-30"
       },
       "autoAdmit": false,
-      "autoAdmitReason": "The listing replay needs a fixture-auth ACP session; a person reviews the shape comparison before a version is added to verified.",
+      "autoAdmitReason": "No producer is committed for this leg and nothing is measured. A version is added to verified only after a person reviews a receipt that a producer writes later.",
       "legs": [
         {
           "id": "listing-shape",
-          "label": "Replay available_commands_update against the candidate and compare _meta.source of each entry",
+          "label": "Declared only, no producer: _meta.source of each available_commands_update entry is not measured",
           "category": "macos-runner",
           "runnerOS": [
             "macos"
@@ -2194,11 +2194,11 @@
         "observedAt": "2026-11-30"
       },
       "autoAdmit": false,
-      "autoAdmitReason": "The skills/list replay needs a live app-server; a person reviews the shape comparison before a version is added to verified.",
+      "autoAdmitReason": "No producer is committed for this leg and nothing is measured. A version is added to verified only after a person reviews a receipt that a producer writes later.",
       "legs": [
         {
           "id": "skills-list-shape",
-          "label": "Replay skills/list against the candidate app-server (no thread, no account) and compare the SkillMetadata fields and enabled",
+          "label": "Declared only, no producer: the skills/list SkillMetadata fields and enabled are not measured",
           "category": "macos-runner",
           "runnerOS": [
             "macos"
