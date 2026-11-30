@@ -2194,11 +2194,11 @@
         "observedAt": "2026-11-30"
       },
       "autoAdmit": false,
-      "autoAdmitReason": "No producer is committed for this leg and nothing is measured. A version is added to verified only after a person reviews a receipt that a producer writes later.",
+      "autoAdmitReason": "The skills-list-shape producer runs codex app-server under the macOS seatbelt with all network denied and a same-process control, and was tested only with fake executables: no real Codex was measured and a real Codex may not start under that profile. The sandbox logs no denied network attempt. A pass adds a drift row, never a PR or a verified version; a person reviews before verified changes.",
       "legs": [
         {
           "id": "skills-list-shape",
-          "label": "Declared only, no producer: the skills/list SkillMetadata fields and enabled are not measured",
+          "label": "The skills/list answer has the recorded SkillMetadata fields, one fixture user skill and no thread (producer tested only with fake executables, no real Codex measured)",
           "category": "macos-runner",
           "runnerOS": [
             "macos"

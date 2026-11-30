@@ -1,0 +1,304 @@
+"""#1808 listing-shape producer for the Codex `skills/list` answer.
+
+The candidate (`codex app-server`, stdio) runs under the macOS seatbelt sandbox with every network operation denied, loopback included. A launcher
+(codex-sandbox-launcher.py) runs in the same process that becomes the candidate: it tries a connection to this driver's loopback listener, reports the
+outcome on a pipe only this driver reads, closes the pipe and execs the candidate. So the control is made by the candidate's own process under the same profile.
+
+A leg can pass only when, in this run: the same listener accepted a connection from this driver (outside the sandbox), the launcher's attempt failed with
+EPERM (a permission refusal; refused, timeout or any other error proves nothing), the listener received nothing from the launcher, and the launcher's pid is the
+candidate's pid. Otherwise the leg is not-run. Then `initialize`, the `initialized` notification and `skills/list` are sent (no thread, no turn) and the answer is
+compared with what the C0 receipt recorded (docs/verification/2026-10-30-445-capability-probes.md, leg 2). Output carries fixed codes and counts only.
+The sandbox does not log denied network attempts, so only the launcher's own attempt is evidence. Importing this file runs nothing.
+"""
+import json
+import os
+import pathlib
+import re
+import selectors
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+
+SCOPES = {'user', 'repo', 'system', 'admin'}
+SKILL_KEYS = {'name', 'description', 'path', 'scope', 'enabled', 'pluginId', 'interface', 'shortDescription', 'dependencies'}
+ENTRY_KEYS = {'cwd', 'errors', 'skills'}
+FIXTURE = 'probe-fixture'
+MAX_SKILLS = 64
+MAX_TEXT = 4096
+AGENT = re.compile(r'^[^/\s]+/(\d+\.\d+\.\d+(?:-[\w.]+)?)')
+
+
+class Mismatch(Exception):
+    """A difference from the recorded shape. The code is one of a fixed set, never listing text."""
+
+
+class NotRun(Exception):
+    """The run proved nothing about the candidate (no sandbox, no control, no first answer)."""
+
+
+def check(condition, code):
+    if not condition:
+        raise Mismatch(code)
+
+
+def text(value):
+    return isinstance(value, str) and len(value) <= MAX_TEXT
+
+
+def compare_skills(result, codex_home):
+    check(isinstance(result, dict) and set(result) == {'data'} and isinstance(result['data'], list), 'result-keys')
+    check(len(result['data']) == 1, 'entries')
+    entry = result['data'][0]
+    check(isinstance(entry, dict) and set(entry) == ENTRY_KEYS, 'entry-keys')
+    check(text(entry['cwd']) and entry['errors'] == [], 'entry-errors')
+    skills = entry['skills']
+    check(isinstance(skills, list) and 0 < len(skills) <= MAX_SKILLS, 'count')
+    users, names = [], set()
+    for skill in skills:
+        check(isinstance(skill, dict) and set(skill) <= SKILL_KEYS and {'name', 'description', 'path', 'scope', 'enabled'} <= set(skill), 'skill-keys')
+        check(text(skill['name']) and text(skill['description']) and text(skill['path']), 'skill-text')
+        check(skill['scope'] in SCOPES and isinstance(skill['enabled'], bool), 'skill-fields')
+        check(skill['name'] not in names, 'duplicate')
+        names.add(skill['name'])
+        if skill['scope'] == 'user':
+            users.append(skill)
+    check(len(users) == 1 and users[0]['name'] == FIXTURE, 'fixture-skill')
+    check(users[0]['path'].startswith(codex_home + os.sep), 'fixture-path')
+    return {'skills': len(skills), 'user': 1, 'system': sum(1 for s in skills if s['scope'] == 'system')}
+
+
+def run_listing(config):
+    kind = 'codex'
+    result = {'schemaVersion': 1, 'kind': kind, 'version': config['version'], 'promptsSent': 0, 'status': 'not-run', 'cause': 'input',
+              'control': {'outside': False, 'launcher': 'none', 'inbound': -1, 'pid': False}, 'groupGone': False, 'survivor': False, 'shape': 'none', 'counts': {}}
+    maximum = min(config['maxBytes'], 1048576)
+    p, listener = None, None
+    sel = selectors.DefaultSelector()
+    buffer, total = b'', 0
+    interrupted = False
+    report_read = report_write = None
+
+    def interrupt(_number, _frame):
+        nonlocal interrupted
+        interrupted = True
+        raise InterruptedError('producer interrupted')
+
+    previous = {number: signal.signal(number, interrupt) for number in [signal.SIGTERM, signal.SIGINT]}
+
+    def messages(deadline):
+        nonlocal buffer, total
+        while True:
+            while b'\n' in buffer:
+                line, buffer = buffer.split(b'\n', 1)
+                if not line.strip():
+                    continue
+                try:
+                    value = json.loads(line)
+                except (ValueError, UnicodeDecodeError):
+                    raise Mismatch('malformed')
+                if not isinstance(value, dict):
+                    raise Mismatch('malformed')
+                yield value
+            if time.monotonic() > deadline:
+                raise TimeoutError('deadline')
+            for key, _ in sel.select(.1):
+                try:
+                    data = os.read(key.fileobj.fileno(), 16384)
+                except OSError:
+                    data = b''
+                if not data:
+                    sel.unregister(key.fileobj)
+                    continue
+                total += len(data)
+                if total > maximum:
+                    raise Mismatch('oversized')
+                if key.data == 'out':
+                    buffer += data
+            if p.poll() is not None and not sel.get_map():
+                raise NotRun('exited')
+
+    try:
+        sandbox = config['sandboxExec']
+        if not os.path.exists(sandbox):
+            result['cause'] = 'platform'
+            raise NotRun('no-sandbox')
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.bind(('127.0.0.1', 0))
+        listener.listen(8)
+        listener.setblocking(False)
+        port = config.get('portOverride') or listener.getsockname()[1]
+        # Control, outside the sandbox: this very listener must accept a connection, or a refusal later would prove nothing.
+        outside = socket.create_connection(('127.0.0.1', listener.getsockname()[1]), timeout=2)
+        sel_l = selectors.DefaultSelector()
+        sel_l.register(listener, selectors.EVENT_READ)
+        accepted = 0
+        if sel_l.select(2):
+            listener.accept()[0].close()
+            accepted += 1
+        outside.close()
+        result['control']['outside'] = accepted == 1
+        report_read, report_write = os.pipe()
+        env = dict(config['env'])
+        cwd = pathlib.Path(config['cwd'])
+        argv = [sandbox, '-p', config['profile'], config['python'], '-I', config['launcher'], str(report_write), str(port)] + config['argv']
+        p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, env=env, start_new_session=True, pass_fds=(report_write,))
+        os.close(report_write)
+        report_write = None
+        sel.register(p.stdout, selectors.EVENT_READ, 'out')
+        sel.register(p.stderr, selectors.EVENT_READ, 'err')
+        limit = time.monotonic() + config['rpcSeconds']
+        # The report arrives once the launcher has tried and closed its end; EOF with no line means it never ran.
+        raw = b''
+        deadline = time.monotonic() + 8
+        rsel = selectors.DefaultSelector()
+        rsel.register(report_read, selectors.EVENT_READ)
+        while time.monotonic() < deadline and b'\n' not in raw:
+            if not rsel.select(.2):
+                if p.poll() is not None:
+                    break
+                continue
+            chunk = os.read(report_read, 1024)
+            if not chunk:
+                break
+            raw += chunk
+        try:
+            report = json.loads(raw.split(b'\n')[0]) if raw else None
+        except ValueError:
+            report = None
+        # What the listener received after the launcher's attempt.
+        inbound = 0
+        while sel_l.select(.2):
+            try:
+                listener.accept()[0].close()
+                inbound += 1
+            except BlockingIOError:
+                break
+        result['control']['inbound'] = inbound
+        if isinstance(report, dict):
+            result['control']['launcher'] = report.get('errno') if report.get('errno') in ('EPERM', 'ECONNREFUSED', 'connected', 'timeout') else 'other'
+            result['control']['pid'] = report.get('pid') == p.pid
+        if not (result['control']['outside'] and result['control']['launcher'] == 'EPERM' and inbound == 0 and result['control']['pid']):
+            raise NotRun('control')
+
+        def send(identifier, method, params=None, notification=False):
+            body = {'jsonrpc': '2.0', 'method': method}
+            if params is not None:
+                body['params'] = params
+            if not notification:
+                body['id'] = identifier
+            try:
+                p.stdin.write((json.dumps(body) + '\n').encode())
+                p.stdin.flush()
+            except OSError:
+                raise NotRun('exited')  # the candidate left before its first answer: nothing was learned about it
+
+        send(1, 'initialize', {'clientInfo': {'name': 'ahub-compat-receipt', 'title': None, 'version': '0'}})
+        stage, listing = 'initialize', None
+        for message in messages(limit):
+            if 'id' not in message:
+                continue  # an unsolicited notification (the recorded run saw remoteControl/status/changed)
+            if message.get('id') == 1 and stage == 'initialize':
+                check('error' not in message and isinstance(message.get('result'), dict), 'initialize')
+                agent = message['result'].get('userAgent')
+                match = AGENT.match(agent) if isinstance(agent, str) and len(agent) <= 512 else None
+                check(match is not None and match.group(1) == config['version'], 'identity')
+                send(None, 'initialized', notification=True)
+                send(2, 'skills/list', {'cwds': [str(cwd)], 'forceReload': True})
+                stage = 'listing'
+            elif message.get('id') == 2 and stage == 'listing':
+                check('error' not in message, 'listing-error')
+                listing = message.get('result')
+                break
+        result['counts'] = compare_skills(listing, config['codexHome'])
+        result['status'], result['cause'], result['shape'] = 'pass', 'ok', 'match'
+    except NotRun:
+        if result['cause'] != 'platform':
+            result['cause'] = 'input'
+        result['status'] = 'not-run'
+    except TimeoutError:
+        result['status'], result['cause'], result['shape'] = 'fail', 'timeout', 'late-or-missing'
+    except Mismatch as error:
+        result['status'], result['cause'], result['shape'] = 'fail', 'proof-failed', str(error)
+    except InterruptedError:
+        result['status'], result['cause'], result['shape'] = 'fail', 'cancelled', 'interrupted'
+    except Exception:
+        result['status'], result['cause'], result['shape'] = 'fail', 'proof-failed', 'protocol'
+    finally:
+        for number in previous:
+            signal.signal(number, signal.SIG_IGN)
+        for fd in (report_read, report_write):
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        if listener is not None:
+            listener.close()
+        if p is None:
+            result['groupGone'] = True
+        else:
+            # The stop of capabilities-acp.py: the group is signalled only while the leader is unreaped and still leads it; afterwards only signal 0 probes.
+            group = p.pid
+
+            def owns_group():
+                try:
+                    return p.poll() is None and os.getpgid(group) == group
+                except (ProcessLookupError, PermissionError):
+                    return False
+
+            def send_group(number):
+                try:
+                    os.killpg(group, number)
+                except (ProcessLookupError, PermissionError):
+                    pass
+
+            if owns_group():
+                send_group(signal.SIGTERM)
+            try:
+                p.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                result['survivor'] = True
+                if owns_group():
+                    send_group(signal.SIGKILL)
+                try:
+                    p.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    pass
+            if p.returncode is not None:
+                for _ in range(30):
+                    try:
+                        os.killpg(group, 0)
+                    except ProcessLookupError:
+                        result['groupGone'] = True
+                        break
+                    except PermissionError:
+                        break
+                    time.sleep(.1)
+                if not result['groupGone']:
+                    result['survivor'] = True
+        sel.close()
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+    # A cleanup problem is never a pass, whatever else was observed.
+    if result['status'] == 'pass' and (not result['groupGone'] or result['survivor']):
+        result['status'], result['cause'] = 'fail', 'cleanup'
+    elif result['status'] == 'fail' and result['cause'] != 'cancelled' and (not result['groupGone'] or result['survivor']):
+        result['cause'] = 'cleanup'
+    fd = os.open(config['output'], os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'w') as output:
+        json.dump(result, output)
+    return result
+
+
+def main():
+    config = json.loads(pathlib.Path(sys.argv[1]).read_text())
+    result = run_listing(config)
+    print(json.dumps({'status': result['status'], 'cause': result['cause']}))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
