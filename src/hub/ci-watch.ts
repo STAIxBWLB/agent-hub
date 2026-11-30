@@ -1,24 +1,27 @@
 import { latestCheckRuns, requiredCheckNames, parsePrEvidence, type SdlcGh } from "./sdlc.ts";
 
-/**
- * #785 P1b: one bounded watcher per exact PR head. It starts when `hub_task_done` names a head whose CI was not green,
- * ends on a passed CI result or on this deadline (a failed or incomplete one is told and then watched for a rerun), and is cancelled by a newer head or any task move. It is a timer in the
- * hub, never a peer turn, and its gh reads (one `gh pr view` per poll) are the only periodic gh calls the hub makes.
- * The longest hosted run is about 30 minutes (the job limits in `.github/workflows/check.yml` are 35 and 40 minutes).
- */
+/** #1801: a single bounded snapshot per PR head and poll; each task phase gets its own deadline. */
 export const CI_WATCH_DEADLINE_MS = 45 * 60_000;
 export const CI_WATCH_POLL_MS = 60_000;
+const CI_MISSING_RUN_MS = 10 * 60_000;
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 /** How many finished heads are remembered, so one head never tells the same outcome twice. */
 const SETTLED_CAP = 256;
 
 /** What one poll found. `incomplete` is every required check finished with none failed and not all passed (skipped, neutral, duplicated). */
 export type CiPoll = "pending" | "passed" | "failed" | "incomplete" | "superseded" | "closed";
-export type CiOutcome = "passed" | "failed" | "incomplete" | "deadline";
+export type CiOutcome = "passed" | "failed" | "incomplete" | "deadline" | "conflicting" | "missing-run";
+type CiPhase = "draft" | "review" | "approved";
 
-export interface CiWatch { id: number; head: string; repo: string; pr: number; deadlineAt: number }
-/** `reported`: a result was told, so a deadline ends silently. `renew`: the next pending read may renew the deadline once (set by each new told result). */
-type Entry = { watch: CiWatch; timer?: ReturnType<typeof setTimeout>; reported?: boolean; renew?: boolean };
+export interface CiSnapshot {
+  result: CiPoll;
+  mergeable?: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
+  hasRuns?: boolean;
+  failedChecks?: readonly string[];
+}
+
+export interface CiWatch { id: number; head: string; repo: string; pr: number; deadlineAt: number; phase: CiPhase }
+type Entry = { watch: CiWatch; timer?: ReturnType<typeof setTimeout>; reading?: boolean; renew?: boolean; conflicts: number };
 
 /**
  * #1490: the required check a draft PR defers. Its aggregate fails with "macOS deferred" until `gh pr ready` (check.yml), which is not a CI failure of the head.
@@ -39,13 +42,34 @@ function awaitingDeferredReplacement(check: Record<string, unknown>, rows: reado
     && typeof row.startedAt === "string" && Date.parse(row.startedAt) > at);
 }
 
-/**
- * One read of the PR: the head, its state and the required checks of that head. A failed or unreadable read is `pending`; the deadline bounds the retries.
- * #1490: a cancelled check (a superseded run, or the draft run that `gh pr ready` replaces) and a draft PR's deferred macOS check are `pending`, never `failed`: nobody has to fix them.
- * After a PR becomes ready, a later same-workflow macOS shard also keeps the older aggregate pending until the replacement aggregate appears.
- * A cancelled run of an older head never gets here (the head differs: `superseded`).
- */
-export async function pollCi(target: { repo: string; pr: number }, head: string, required: readonly string[], run: SdlcGh): Promise<CiPoll> {
+/** A ready PR can still contain an aggregate from a workflow run created before it became ready. */
+function readyAggregatePending(check: Record<string, unknown>, readyAt: number | undefined): boolean {
+  if (readyAt === undefined || !DEFERRED_ON_DRAFT.includes(String(check.name ?? check.context)) || check.conclusion !== "FAILURE") return false;
+  const at = typeof check.runCreatedAt === "string" ? Date.parse(check.runCreatedAt) : NaN;
+  return !Number.isFinite(at) || at <= readyAt;
+}
+
+function evaluateCi(body: { headRefOid: string; state: string; isDraft?: boolean; statusCheckRollup: Record<string, unknown>[] }, names: readonly string[], draftOnly: boolean, readyAt?: number): CiSnapshot {
+  const draft = body.isDraft === true, allRows = body.statusCheckRollup;
+  const rollup = latestCheckRuns(allRows).map(check => {
+    const native = String(check?.conclusion ?? check?.state ?? "");
+    return native === "CANCELLED" || draft && DEFERRED_ON_DRAFT.includes(String(check?.name ?? check?.context)) && native !== "SUCCESS"
+      || !draft && readyAggregatePending(check, readyAt) || awaitingDeferredReplacement(check, allRows) ? { ...check, status: "PENDING" } : check;
+  });
+  const evidence = parsePrEvidence({ ...body, statusCheckRollup: rollup, files: [], changedFiles: 0 });
+  const required = draft && draftOnly ? names.filter(name => !DEFERRED_ON_DRAFT.includes(name)) : names;
+  const rows = required.map(name => evidence.checks.filter(check => check.name === name));
+  const failedChecks = rows.flat().filter(check => check.state === "failed").map(check => check.name);
+  if (failedChecks.length) return { result: "failed", failedChecks };
+  if (rows.some(row => row.length === 0 || row.some(check => check.state === "pending"))) return { result: "pending" };
+  return { result: rows.length && rows.every(row => row.length === 1 && row[0]!.state === "passed") ? "passed" : "incomplete" };
+}
+
+/** Legacy PR evidence reader; the lifecycle watcher uses the same evaluator with a fuller snapshot. */
+export function pollCi(target: { repo: string; pr: number }, head: string, required: readonly string[], run: SdlcGh): Promise<CiPoll>;
+export function pollCi(target: CiWatch, head: string, required: readonly string[], run: SdlcGh, lifecycle: true): Promise<CiSnapshot>;
+export async function pollCi(target: { repo: string; pr: number }, head: string, required: readonly string[], run: SdlcGh, lifecycle?: true): Promise<CiPoll | CiSnapshot> {
+  if (lifecycle) return pollCiSnapshot(target as CiWatch, required, run);
   if (!REPO.test(target.repo) || !Number.isSafeInteger(target.pr) || target.pr < 1) return "closed";
   const names = requiredCheckNames(target.repo, required);
   if (!names.length) return "incomplete";
@@ -55,81 +79,132 @@ export async function pollCi(target: { repo: string; pr: number }, head: string,
     const body = JSON.parse(view.stdout);
     if (body?.headRefOid !== head) return "superseded";
     if (body.state !== "OPEN") return "closed";
-    const draft = body.isDraft === true;
-    const allRows: Record<string, unknown>[] = Array.isArray(body.statusCheckRollup) ? body.statusCheckRollup : [];
-    const rollup = Array.isArray(body.statusCheckRollup) ? latestCheckRuns(allRows).map((check: Record<string, unknown>) => {
-      const native = String(check?.conclusion ?? check?.state ?? "");
-      return native === "CANCELLED" || draft && DEFERRED_ON_DRAFT.includes(String(check?.name ?? check?.context)) && native !== "SUCCESS" || awaitingDeferredReplacement(check, allRows) ? { ...check, status: "PENDING" } : check;
-    }) : body.statusCheckRollup;
-    // The same check-state mapping as every other PR read; files are not requested here.
-    const evidence = parsePrEvidence({ ...body, statusCheckRollup: rollup, files: [], changedFiles: 0 });
-    const rows = names.map(name => evidence.checks.filter(check => check.name === name));
-    if (rows.some(row => row.some(check => check.state === "failed"))) return "failed";
-    if (rows.some(row => row.length === 0 || row.some(check => check.state === "pending"))) return "pending";
-    return rows.every(row => row.length === 1 && row[0]!.state === "passed") ? "passed" : "incomplete";
+    return evaluateCi(body, names, false).result;
   } catch { return "pending"; }
+}
+
+const CI_QUERY = `query($owner:String!,$name:String!,$number:Int!){
+  repository(owner:$owner,name:$name){pullRequest(number:$number){
+    headRefOid state isDraft mergeable
+    timelineItems(last:1,itemTypes:[READY_FOR_REVIEW_EVENT]){nodes{... on ReadyForReviewEvent{createdAt}}}
+    commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){nodes{
+      ... on CheckRun{name status conclusion startedAt checkSuite{workflowRun{createdAt workflow{resourcePath}}}}
+      ... on StatusContext{context state}
+    }pageInfo{hasNextPage}}}}}}
+    reviewThreads(first:100){nodes{isResolved}pageInfo{hasNextPage}}
+  }}
+}`;
+
+/** Read exact-head checks, conflicts and thread resolution in one metadata-only GraphQL call. */
+async function pollCiSnapshot(watch: CiWatch, required: readonly string[], run: SdlcGh): Promise<CiSnapshot> {
+  const { repo, pr, head, phase } = watch;
+  if (!REPO.test(repo) || !Number.isSafeInteger(pr) || pr < 1) return { result: "closed" };
+  const names = requiredCheckNames(repo, required);
+  const pending: CiSnapshot = { result: "pending" };
+  const [owner, name] = repo.split("/");
+  try {
+    const reply = await run(["api", "graphql", "-f", `query=${CI_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${pr}`], 10_000, undefined, 512 * 1024);
+    if (reply.code !== 0 || Buffer.byteLength(reply.stdout) > 512 * 1024) return pending;
+    const parsed = JSON.parse(reply.stdout), body = parsed?.data?.repository?.pullRequest;
+    if (parsed.errors || !body || !/^[a-f0-9]{40}$/.test(body.headRefOid ?? "")) return pending;
+    if (body.headRefOid !== head) return { result: "superseded" };
+    if (body.state === "MERGED" || body.state === "CLOSED") return { result: "closed" };
+    if (body.state !== "OPEN" || typeof body.isDraft !== "boolean") return pending;
+    const mergeable = ["MERGEABLE", "CONFLICTING", "UNKNOWN"].includes(body.mergeable) ? body.mergeable as CiSnapshot["mergeable"] : undefined;
+    const commit = body.commits?.nodes?.[0]?.commit, rollup = commit?.statusCheckRollup, threads = body.reviewThreads;
+    if (commit?.oid !== head) return { ...pending, mergeable };
+    const rows = rollup === null ? [] : rollup?.contexts?.nodes;
+    const hasRuns = Array.isArray(rows) && (rows.length > 0 || rollup?.contexts?.pageInfo?.hasNextPage === true);
+    if ((rollup !== null && rollup?.contexts?.pageInfo?.hasNextPage !== false) || !Array.isArray(rows) || rows.length > 100
+      || threads?.pageInfo?.hasNextPage !== false || !Array.isArray(threads.nodes) || threads.nodes.length > 100
+      || !threads.nodes.every((thread: { isResolved?: unknown } | null) => typeof thread?.isResolved === "boolean")) return { ...pending, mergeable, ...(hasRuns ? { hasRuns } : {}) };
+    const timeline = body.timelineItems?.nodes;
+    if (!Array.isArray(timeline) || timeline.length > 1) return { ...pending, mergeable, ...(hasRuns ? { hasRuns } : {}) };
+    const readyAt = timeline.length ? Date.parse(timeline[0]?.createdAt ?? "") : undefined;
+    if (readyAt !== undefined && !Number.isFinite(readyAt)) return { ...pending, mergeable, ...(hasRuns ? { hasRuns } : {}) };
+    if (phase === "approved" && body.isDraft) return { ...pending, mergeable, hasRuns };
+    const statusCheckRollup = rows.map(row => ({ ...row, workflowName: row?.checkSuite?.workflowRun?.workflow?.resourcePath, runCreatedAt: row?.checkSuite?.workflowRun?.createdAt }));
+    const result = evaluateCi({ ...body, statusCheckRollup }, names, phase === "draft", readyAt);
+    if (phase === "approved" && result.result === "passed" && (mergeable !== "MERGEABLE" || threads.nodes.some((thread: { isResolved: boolean }) => !thread.isResolved))) {
+      return { ...pending, mergeable, hasRuns };
+    }
+    return { ...result, mergeable, hasRuns };
+  } catch { return pending; }
 }
 
 export interface CiWatchersOptions {
   deadlineMs?: number;
+  missingRunMs?: number;
   pollMs?: number;
   now?: () => number;
-  poll: (watch: CiWatch) => Promise<CiPoll>;
-  /** False once the task moved or its head changed: the watcher ends without a notice. */
+  poll: (watch: CiWatch) => Promise<CiPoll | CiSnapshot>;
   current: (watch: CiWatch) => boolean;
-  finish: (watch: CiWatch, outcome: CiOutcome) => void | Promise<void>;
+  finish: (watch: CiWatch, outcome: CiOutcome, snapshot?: CiSnapshot) => void | Promise<void>;
 }
 
-/**
- * At most one watcher per task, and one per exact head. Only `passed` settles a head for good (#540): after `failed` or
- * `incomplete` the watcher keeps reading until its deadline, so a rerun of the same head (a new run attempt reads as pending,
- * which renews the deadline once per newly told result) is reported too, and a later `start` at that head watches again. Each (head, outcome) is told once. Timers are chained `setTimeout`s (never an interval), unref'd, and cleared
- * on every end, so nothing outlives its deadline, a newer head or `stopAll`. Watchers are not restored after a hub restart:
- * the next `hub_task_done` starts one (ponytail: persist them only if restarts during CI turn out to be common).
- */
+type Reports = { head: string; repo: string; pr: number; keys: Set<string>; missingRunAt: number; sawRuns: boolean; last?: CiOutcome };
+
+/** Keep one timer and one in-flight read per task PR head; phase changes renew its deadline, not its head-wide notices. */
 export class CiWatchers {
   private readonly active = new Map<number, Entry>();
-  private readonly settled = new Map<number, { head: string; outcomes: Set<CiOutcome>; last: CiOutcome }>();
+  private readonly settled = new Map<number, Reports>();
   private readonly deadlineMs: number;
+  private readonly missingRunMs: number;
   private readonly pollMs: number;
   private readonly now: () => number;
 
   constructor(private readonly o: CiWatchersOptions) {
     this.deadlineMs = o.deadlineMs ?? CI_WATCH_DEADLINE_MS;
+    this.missingRunMs = o.missingRunMs ?? CI_MISSING_RUN_MS;
     this.pollMs = o.pollMs ?? CI_WATCH_POLL_MS;
     this.now = o.now ?? Date.now;
   }
 
   get size(): number { return this.active.size; }
 
-  /** Starts a watcher for this exact head; false when this head is already watched or already passed. A different head replaces the old watcher. */
-  start(target: { id: number; head: string; repo: string; pr: number }): boolean {
-    const have = this.active.get(target.id), done = this.reported(target.id, target.head);
-    if (have?.watch.head === target.head || done?.has("passed")) return false;
+  start(target: Omit<CiWatch, "deadlineAt" | "phase"> & { phase?: CiPhase }, alreadyPassed = false): boolean {
+    const have = this.active.get(target.id), phase = target.phase ?? "review";
+    const watch: CiWatch = { ...target, phase, deadlineAt: this.now() + this.deadlineMs };
+    const saved = this.reports(watch);
+    if (alreadyPassed) saved.keys.add(this.key(watch, "passed"));
+    if (have?.watch.head === target.head && have.watch.repo === target.repo && have.watch.pr === target.pr) {
+      if (have.watch.phase === phase) return false;
+      have.watch = watch;
+      have.renew = false;
+      if (!have.reading) { clearTimeout(have.timer); this.schedule(have); }
+      return true;
+    }
     if (have) this.cancel(target.id);
-    const entry: Entry = { watch: { ...target, deadlineAt: this.now() + this.deadlineMs }, reported: !!done?.size };
+    const entry: Entry = { watch, conflicts: 0 };
     this.active.set(target.id, entry);
     this.schedule(entry);
     return true;
   }
 
-  /** The latest result reported for this exact head, if any. */
+  /** The most recent reported outcome at this head. */
   outcomeOf(id: number, head: string): CiOutcome | undefined {
     const done = this.settled.get(id);
     return done?.head === head ? done.last : undefined;
   }
 
-  private reported(id: number, head: string): Set<CiOutcome> | undefined {
-    const done = this.settled.get(id);
-    return done?.head === head ? done.outcomes : undefined;
+  private reports(watch: CiWatch): Reports {
+    const previous = this.settled.get(watch.id);
+    if (previous?.head === watch.head && previous.repo === watch.repo && previous.pr === watch.pr) return previous;
+    const next: Reports = { head: watch.head, repo: watch.repo, pr: watch.pr, keys: new Set(), missingRunAt: this.now() + this.missingRunMs, sawRuns: false };
+    this.settled.delete(watch.id);
+    this.settled.set(watch.id, next);
+    while (this.settled.size > SETTLED_CAP) this.settled.delete(this.settled.keys().next().value as number);
+    return next;
   }
 
-  /** Ends the task's watcher (a given head only when `head` is named). No notice. */
+  private key(watch: CiWatch, outcome: CiOutcome): string {
+    return outcome === "conflicting" || outcome === "missing-run" ? outcome : `${watch.phase}:${outcome}`;
+  }
+
   cancel(id: number, head?: string): void {
     const entry = this.active.get(id);
     if (!entry || head !== undefined && entry.watch.head !== head) return;
-    clearTimeout(entry.timer);
-    this.active.delete(id);
+    this.end(entry);
   }
 
   stopAll(): void {
@@ -150,43 +225,55 @@ export class CiWatchers {
     return true;
   }
 
-  private report(entry: Entry, outcome: CiOutcome): void {
-    if (outcome !== "deadline") {
-      const outcomes = this.reported(entry.watch.id, entry.watch.head) ?? new Set<CiOutcome>();
-      outcomes.add(outcome);
-      entry.reported = true;
-      entry.renew = true;
-      this.settled.delete(entry.watch.id);
-      this.settled.set(entry.watch.id, { head: entry.watch.head, outcomes, last: outcome });
-      while (this.settled.size > SETTLED_CAP) this.settled.delete(this.settled.keys().next().value as number);
-    }
-    void Promise.resolve().then(() => this.o.finish(entry.watch, outcome)).catch(() => { /* the finisher guards its own notices */ });
+  private report(watch: CiWatch, outcome: CiOutcome, snapshot?: CiSnapshot): boolean {
+    const saved = this.reports(watch), key = this.key(watch, outcome);
+    if (saved.keys.has(key)) return false;
+    saved.keys.add(key);
+    if (outcome === "passed" || outcome === "failed" || outcome === "incomplete") saved.last = outcome;
+    void Promise.resolve().then(() => this.o.finish(watch, outcome, snapshot)).catch(() => { /* the finisher guards its own notices */ });
+    return true;
   }
 
-  /** A watcher never throws out of its timer: a `current` or `finish` that fails (a closed board at shutdown) ends it. */
   private async tick(entry: Entry): Promise<void> {
     try { await this.step(entry); } catch { this.end(entry); }
   }
 
+  private expire(entry: Entry): boolean {
+    const { watch } = entry;
+    if (this.now() < watch.deadlineAt) return false;
+    if (this.end(entry) && !(["passed", "failed", "incomplete", "conflicting", "missing-run"] as const)
+      .some(outcome => this.reports(watch).keys.has(this.key(watch, outcome)))) this.report(watch, "deadline");
+    return true;
+  }
+
   private async step(entry: Entry): Promise<void> {
     entry.timer = undefined;
-    if (this.active.get(entry.watch.id) !== entry) return;
-    if (!this.o.current(entry.watch)) { this.end(entry); return; }
-    // A deadline after a reported result ends silently: that result was already told.
-    if (this.now() >= entry.watch.deadlineAt) { if (this.end(entry) && !entry.reported) this.report(entry, "deadline"); return; }
-    let result: CiPoll;
-    try { result = await this.o.poll(entry.watch); } catch { result = "pending"; }
-    if (this.active.get(entry.watch.id) !== entry) return; // cancelled or replaced during the read
-    if (!this.o.current(entry.watch) || result === "superseded" || result === "closed") { this.end(entry); return; }
+    const watch = entry.watch;
+    if (this.active.get(watch.id) !== entry) return;
+    if (!this.o.current(watch)) { this.end(entry); return; }
+    if (this.expire(entry)) return;
+    let snapshot: CiSnapshot;
+    entry.reading = true;
+    try {
+      const value = await this.o.poll(watch);
+      snapshot = typeof value === "string" ? { result: value } : value;
+    } catch { snapshot = { result: "pending" }; }
+    finally { entry.reading = false; }
+    if (this.active.get(watch.id) !== entry) return;
+    if (entry.watch !== watch) { this.schedule(entry); return; }
+    const result = snapshot.result;
+    if (!this.o.current(watch) || result === "superseded" || result === "closed") { this.end(entry); return; }
+    const reports = this.reports(watch);
+    if (snapshot.hasRuns) reports.sawRuns = true;
+    if (this.expire(entry)) return;
+    if (snapshot.mergeable !== "CONFLICTING" && snapshot.hasRuns === false && !reports.sawRuns && this.now() >= reports.missingRunAt) this.report(watch, "missing-run", snapshot);
+    entry.conflicts = snapshot.mergeable === "CONFLICTING" ? entry.conflicts + 1 : 0;
+    if (entry.conflicts >= 2) this.report(watch, "conflicting", snapshot);
     if (result === "pending") {
-      // The first pending read after a newly told result is a new run attempt of this head: it gets one full deadline of its own.
-      // Later pending reads (an unreadable gh is pending too) and an unchanged failed result keep that deadline, so the watcher always ends.
-      if (entry.renew) { entry.renew = false; entry.watch.deadlineAt = this.now() + this.deadlineMs; }
-      this.schedule(entry); return;
+      if (entry.renew) { entry.renew = false; watch.deadlineAt = this.now() + this.deadlineMs; }
+    } else if (snapshot.mergeable !== "CONFLICTING" && this.report(watch, result, snapshot)) {
+      entry.renew = result !== "passed";
     }
-    if (result === "passed") { if (this.end(entry)) this.report(entry, result); return; }
-    // failed or incomplete: told once per outcome, then keep reading for a rerun of the same head.
-    if (!this.reported(entry.watch.id, entry.watch.head)?.has(result)) this.report(entry, result);
     this.schedule(entry);
   }
 }

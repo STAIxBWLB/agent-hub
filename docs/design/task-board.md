@@ -481,6 +481,32 @@ without adding writable settings or widening caller authority. See
 [SDLC required checks](../sdlc.md#required-checks-at-initialization) for bounds and
 unsupported workflow shapes.
 
+A task's CI watcher starts at the first exact-head PR lifecycle record, recorded
+wait or submission. It remains attached across draft work, review and
+approval, with a deadline per phase, and stops on a different head, merge,
+close or cancellation. Each poll is one bounded, metadata-only
+`gh api graphql` read. It reads check contexts, draft and conflict state,
+the latest ReadyForReview timestamp and unresolved thread flags. Missing,
+errored or paginated proof is pending. A macOS aggregate from a pre-ready
+workflow run cannot report a ready failure. Draft results go to the owner,
+in-review results to the owner and reviewer, and approved results to the
+reviewer and conductor. Merge readiness requires exact-head required checks
+and zero unresolved threads. Two consecutive conflicts notify the owner and conductor once per head.
+After ten minutes, a successful empty rollup tells them that no run has been
+observed if the watcher has never seen a run on that head. An unreadable
+response does not establish absence. Suppress the missing-run notice while the
+PR is conflicting. If the conflict clears on the same head, report a still-missing
+run after a successful read. The watcher keeps running until its phase deadline.
+Each notice carries identifiers and check names only. Merge remains a
+separate guarded action.
+
+Approving a dependency sends one `ready` task notice to the owner of each
+owned, unstarted dependent with no remaining dependency or planned-start
+hold. Reopening and approving the dependency again sends a new notice if the
+dependent still qualifies. The planner's `Planner work ready:` notice lists
+these cards as `owned_ready: #id (owner)`. Unowned dependents still use the normal
+offer path.
+
 ## Entry diagnostics (#1328 T2)
 
 Build-entry guidance is pure snapshot data, ordered as missing issue identity,

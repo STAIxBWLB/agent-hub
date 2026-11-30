@@ -33132,6 +33132,7 @@ var GROOMING_CODES = new Set(["tests", "spec", "roster", "pull-only", "not-attac
 // src/hub/ci-watch.ts
 init_sdlc();
 var CI_WATCH_DEADLINE_MS = 45 * 60000;
+var CI_MISSING_RUN_MS = 10 * 60000;
 
 // src/hub/tasks.ts
 init_sdlc();

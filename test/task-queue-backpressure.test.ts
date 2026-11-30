@@ -375,11 +375,15 @@ test("a queue-held review moving to its new reviewer keeps the pending CI notifi
   const pendingRead = deferred(), releaseRead = deferred(), readFinished = deferred();
   const checks = () => names.map(name => ({ name, status: state.conclusion === "IN_PROGRESS" ? "IN_PROGRESS" : "COMPLETED", conclusion: state.conclusion === "IN_PROGRESS" ? "" : state.conclusion }));
   const gh: SdlcGh = async args => {
-    if (args[0] === "pr" && args.includes("headRefOid,state,statusCheckRollup,isDraft")) {
+    if (args[0] === "api" && args[1] === "graphql" && args.some(arg => arg.startsWith("query=") && arg.includes("READY_FOR_REVIEW_EVENT"))) {
       pendingRead.resolve();
       // Hold a real watcher read while queue admission assigns the reviewer.
       await releaseRead.promise;
-      const reply = { code: 0, stdout: JSON.stringify({ headRefOid: head, state: "OPEN", statusCheckRollup: checks() }) };
+      const reply = { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: {
+        headRefOid: head, state: "OPEN", isDraft: false, mergeable: "MERGEABLE", timelineItems: { nodes: [] },
+        commits: { nodes: [{ commit: { oid: head, statusCheckRollup: { contexts: { nodes: checks(), pageInfo: { hasNextPage: false } } } } }] },
+        reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } },
+      } } } }) };
       readFinished.resolve(); return reply;
     }
     if (args[0] === "pr") return { code: 0, stdout: JSON.stringify({ headRefOid: head, state: "OPEN", statusCheckRollup: checks(), reviewRequests: [], files: [], changedFiles: 0 }) };
