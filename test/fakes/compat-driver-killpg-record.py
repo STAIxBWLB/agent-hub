@@ -23,6 +23,12 @@ def recording(group, number):
 
 
 os.killpg = recording
+if os.environ.get('RECORD_PAUSE_AFTER_COMPARE'):
+    # Let a leader that exits by itself be gone before the stop starts, so the case is not a race.
+    import time
+    for name in ('compare_kimi', 'compare_qwen'):
+        inner = getattr(module, name)
+        setattr(module, name, (lambda inner: lambda *a: (time.sleep(.6), inner(*a))[1])(inner))
 sys.argv = [driver, config]
 try:
     module.main()

@@ -301,8 +301,6 @@
   "scripts/compat-receipts/proofs/capabilities-acp.py:send:inline:timeout=3#0": "safety floor",
   "scripts/compat-receipts/proofs/capabilities-acp.py:send:inline:timeout=3#1": "safety floor",
   "scripts/compat-receipts/proofs/capabilities-acp.py:MAX_TEXT:constant:MAX_TEXT=1024#0": "safety floor",
-  "scripts/compat-receipts/proofs/capabilities-acp.py:leader_owns_group:inline:st_size=4096#0": "safety floor",
-  "scripts/compat-receipts/proofs/capabilities-acp.py:leader_owns_group:inline:timeout=3#0": "operational",
   "scripts/compat-receipts/proofs/capabilities-acp.py:send:inline:len=256#0": "safety floor",
   "scripts/compat-receipts/proofs/capabilities.ts:rpcSeconds:inline:Math.max=1#0": "operational",
   "scripts/compat-receipts/proofs/capabilities.ts:rpcSeconds:inline:Math.min=30#0": "operational",

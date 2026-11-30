@@ -15,11 +15,11 @@ if (fault === "log-symlink") { const empty = logPath + ".target"; fs.writeFileSy
 if (fault === "log-dir") fs.mkdirSync(logPath);
 if (fault === "log-huge") fs.writeFileSync(logPath, Buffer.alloc(2 * 1024 * 1024));
 if (fault === "foreign-marker") fs.appendFileSync(process.env.PROBE_GUARD_MARKER, "pid=1\n");
-if (fault === "survivor") {
+if (fault === "survivor" || fault === "leader-exits") {
   // A helper in the candidate's own process group that ignores SIGTERM and ends by itself within 8 s, so the test leaves nothing behind. The fake does not answer anything until the helper
   // has installed its handler, otherwise a fast exchange would stop the group before the helper could ignore the signal.
   const ready = path.join(__dirname, "helper-ready");
-  const helper = require("node:child_process").spawn(process.execPath, ["-e", "/*ahub-fake-helper-1808*/process.on('SIGTERM',()=>{});require('node:fs').writeFileSync(process.argv[1],'1');setTimeout(()=>process.exit(0),8000)", ready], { stdio: "ignore" });
+  const helper = require("node:child_process").spawn(process.execPath, ["-e", "process.on('SIGTERM',()=>{});require('node:fs').writeFileSync(process.argv[1],'1');setTimeout(()=>process.exit(0),8000)", ready], { stdio: "ignore" });
   helper.unref();
   const gate = new Int32Array(new SharedArrayBuffer(4));
   for (let i = 0; i < 100 && !fs.existsSync(ready); i++) Atomics.wait(gate, 0, 0, 50);
@@ -78,6 +78,7 @@ rl.on("line", line => {
     send({ id: request.id, result: { sessionId: "fixture-session" } });
     if (fault === "late") return;
     if (fault !== "early") list("fixture-session");
+    if (fault === "leader-exits") setTimeout(() => process.exit(0), 20);
   } else if (request.method === "session/prompt") {
     fs.appendFileSync(path.join(__dirname, "prompt-seen.log"), "prompt\n");
     send({ id: request.id, error: { code: -1, message: "fixture refuses prompts" } });
