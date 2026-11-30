@@ -639,7 +639,6 @@
   "src/hub/instructed-intent.ts#IntentForm",
   "src/hub/instruction-receipt.ts#ConfirmedInstruction",
   "src/hub/instruction-receipt.ts#INSTRUCTION_PREFIX",
-  "src/hub/instruction-receipt.ts#INSTRUCTION_PROBED_VERSIONS",
   "src/hub/instruction-receipt.ts#InstructionEvidence",
   "src/hub/instruction-receipt.ts#InstructionSessionEvidence",
   "src/hub/instruction-receipt.ts#PendingInstruction",

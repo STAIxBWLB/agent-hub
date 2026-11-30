@@ -1,4 +1,5 @@
 import { NATIVE_CLI_HELP } from "./native-help.ts";
+import { KIMI_SETTER_VERSION } from "../compat.ts";
 import { runClaudeEntry } from "./native-cli-entry-claude.ts";
 import { runCodexEntry } from "./native-cli-entry-codex.ts";
 import { runKimiEntry } from "./native-cli-entry-kimi.ts";
@@ -109,7 +110,7 @@ export const NATIVE_BUILTIN_DEFINITIONS_WITHOUT_QWEN: readonly AdapterDefinition
     reviewerVariant: KIMI_REVIEWER_VARIANT,
     projection: { roleRank: 2, startRank: 2, helpRank: NATIVE_CLI_HELP.kimi.projection.helpRank, plannerEligible: true, conductorEligible: false, reviewerEligible: true },
     api: 1, kind: NATIVE_CLI_HELP.kimi.kind, questionWaitMs: 45000, displayName: "Kimi Code", family: "kimi", transport: "acp",
-    modelOverride: { boundary: "turn", acp: { admission: { nativeIdentity: true }, agentName: "Kimi Code CLI", version: "2.5.2",
+    modelOverride: { boundary: "turn", acp: { admission: { nativeIdentity: true }, agentName: "Kimi Code CLI", version: KIMI_SETTER_VERSION,
       setter: "set_config_option", modelUpdate: "config_option_update", receipt: "docs/verification/2026-11-08-kimi-252-model-setter-1317.md" } },
     roles: implementerRoles, defaultOnRoster: true, trust: { onPrem: false, hubSandboxed: false },
     start: { create: createKimi, acpCommand: kimiAcpCommand, explicitHeadlessMode: true, planCommand: () => "ahub kimi", daemonPort: "acp", forms: dualForms, defaultForm: "tui", conductorStartable: true, upStart: { allowed: true }, hubSwitches: [], ownedFlags: [] },

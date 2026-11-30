@@ -80,6 +80,16 @@ export const COMPAT = {
     receipt: "docs/verification/2026-11-22-qwen-0283-dual-output.md" },
 } as const satisfies Record<string, CompatPolicy>;
 export type CompatId = keyof typeof COMPAT;
+
+/**
+ * #1808: exact versions that decide something other than a launch gate. They live here so no other file holds a native CLI version, and they are
+ * deliberately NOT `COMPAT` entries: a person's trust, a `line` or an `observe` gate would widen a model setter and an instruction receipt.
+ * Each check is an exact `includes` or `===` on the observed version and never goes through `assessVersion`.
+ */
+/** The Kimi version whose `set_config_option` model setter has a receipt (docs/verification/2026-11-08-kimi-252-model-setter-1317.md). */
+export const KIMI_SETTER_VERSION = "2.5.2";
+/** The Claude versions whose transcript record shape the instruction receipt was probed on. */
+export const INSTRUCTION_PROBED_VERSIONS: readonly string[] = ["2.1.328", "2.1.329"];
 type CommandConfig = { codex_bin: string; jcode_cmd: string[]; qwen_cmd: string[]; pi?: { cmd: string[] } };
 /** The configured executables the native gates use; the rest probe their PATH default. */
 export function configuredCommands(config: CommandConfig): Partial<Record<CompatId, readonly string[]>> {
