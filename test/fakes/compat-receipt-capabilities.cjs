@@ -11,7 +11,7 @@ const send = value => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...v
 if (fault === "network") { try { require("node:https").get("https://receipt.invalid"); } catch { /* the preload refuses and logs it */ } }
 const logPath = process.env.PROBE_NETWORK_LOG;
 if (fault === "log-junk") fs.writeFileSync(logPath, "something else\n");
-if (fault === "log-symlink") fs.symlinkSync("/dev/null", logPath);
+if (fault === "log-symlink") { const empty = logPath + ".target"; fs.writeFileSync(empty, ""); fs.symlinkSync(empty, logPath); }
 if (fault === "log-dir") fs.mkdirSync(logPath);
 if (fault === "log-huge") fs.writeFileSync(logPath, Buffer.alloc(2 * 1024 * 1024));
 if (fault === "foreign-marker") fs.appendFileSync(process.env.PROBE_GUARD_MARKER, "pid=1\n");
