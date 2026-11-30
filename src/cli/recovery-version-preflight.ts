@@ -80,12 +80,19 @@ export async function readRecoveryVersionPreflight(
     let observation = unknown(gate);
     try {
       // This target import is allowed only after the caller verified the package's retained root and digest.
-      const policyText = await run([process.execPath, "-e", `// recovery-version-policy\nimport { COMPAT } from ${module}; const id = ${JSON.stringify(gate.compatId)}; const p = Object.hasOwn(COMPAT, id) ? COMPAT[id] : undefined; console.log(JSON.stringify(p ? { probe: p.probe } : null));`]);
+      const policyText = await run([process.execPath, "-e", `// recovery-version-policy\nimport { COMPAT } from ${module}; const id = ${JSON.stringify(gate.compatId)}; const p = Object.hasOwn(COMPAT, id) ? COMPAT[id] : undefined; console.log(JSON.stringify(p ? { probe: p.probe, gate: p.gate } : null));`]);
       const policy: unknown = policyText === undefined ? undefined : JSON.parse(policyText);
       if (!plain(policy) || !words(policy.probe)) { results.push(observation); continue; }
       const [executable, ...prefix] = gate.command ?? [policy.probe[0]!];
-      const native = await run([executable!, ...prefix, ...policy.probe.slice(1)]);
-      if (native === undefined) { results.push(observation); continue; }
+      // #1808: an `observe` entry never refuses, so a version probe that fails, times out or throws must not block a restore. Only the target's own policy says "observe";
+      // a missing gate (an older target), any other gate or an unreadable policy stays unknown. The authority is checked again before anything is accepted.
+      const watched = policy.gate === "observe";
+      const unreadable = (): RecoveryVersionObservation => ports.current()
+        ? { ...observation, state: "accepted", message: `${gate.peer}: target only watches this CLI and its version could not be read; nothing is refused` } : observation;
+      let native: string | undefined;
+      try { native = await run([executable!, ...prefix, ...policy.probe.slice(1)]); }
+      catch { if (watched) { results.push(unreadable()); continue; } throw new Error("version probe failed"); }
+      if (native === undefined) { results.push(watched ? unreadable() : observation); continue; }
       const assessment = await run([process.execPath, "-e", `// recovery-version-assess\nimport { COMPAT, assessVersion, readTrust } from ${module}; const id = ${JSON.stringify(gate.compatId)}; const p = Object.hasOwn(COMPAT, id) ? COMPAT[id] : undefined; const observed = await Bun.stdin.text(); const v = p ? assessVersion(id, p.parse(observed), readTrust()) : undefined; console.log(JSON.stringify(v ? { ok: v.ok, state: v.state, version: v.version } : null));`], native);
       const verdict: unknown = assessment === undefined ? undefined : JSON.parse(assessment);
       // #1808: an `observe` entry never refuses, so an observed verdict (even one whose version could not be read) never blocks recovery.
