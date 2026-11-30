@@ -153,8 +153,9 @@ test("a status request that never answers uses only the five-second read budget 
 test("up reports an unreachable check separately from a successful start and keeps results after a reconnect (#1798)", async () => {
   const source = readFileSync(new URL("../src/cli/main.ts", import.meta.url), "utf8");
   const helpers = source.slice(source.indexOf("async function upHubCheck("), source.indexOf("/**\n * CLI output standard v1"));
-  const begin = source.indexOf("  up: async () => {") + "  up: async () => {".length;
-  const body = source.slice(begin, source.indexOf("\n  },\n\n  ...Object.fromEntries", begin));
+  const up = readFileSync(new URL("../src/cli/commands/up.ts", import.meta.url), "utf8");
+  const begin = up.indexOf("    // #1798: --wait");
+  const body = up.slice(begin, up.lastIndexOf("}"));
   const compiled = new Bun.Transpiler({ loader: "ts" }).transformSync(`
     async function invoke(ports) {
       const { args, console, process, connect, startProjectAgents, takeStartResults, hubCheckRequester, waitForHubCheck,

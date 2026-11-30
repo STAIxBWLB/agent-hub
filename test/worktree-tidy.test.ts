@@ -60,7 +60,11 @@ test("the daemon, the shelf and the UI never import or call the tidy module or i
     const text = code(src(file));
     expect(text, file).not.toMatch(/worktree-tidy|confirmTidy|removalArgv|assertRemovalArgv|realTidyGit/);
   }
-  const main = src("src/cli/main.ts");
+  const commandFiles = (dir: string): string[] => readdirSync(join(import.meta.dir, "..", dir), { withFileTypes: true }).flatMap(entry => {
+    const path = `${dir}/${entry.name}`;
+    return entry.isDirectory() ? commandFiles(path) : entry.isFile() ? [path] : [];
+  });
+  const main = ["src/cli/main.ts", "src/cli/command-table.ts", "src/cli/command-context.ts", ...commandFiles("src/cli/commands")].map(src).join("\n");
   expect(main.match(/worktree-tidy/g)?.length).toBe(1);   // imported by the CLI process only
 });
 
@@ -329,5 +333,5 @@ test("the renderers print live and settled rows, refusals, the fingerprint line 
 
 test("help lists the command and the command table has an entry for it", () => {
   expect(src("src/cli/help.ts")).toContain("ahub worktrees [--json] | tidy [--json] | tidy --confirm <fingerprint>");
-  expect(src("src/cli/main.ts")).toContain("worktrees: async () => {");
+  expect(src("src/cli/command-table.ts")).toContain('worktrees: () => import("./commands/worktrees.ts")');
 });

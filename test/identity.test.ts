@@ -360,10 +360,11 @@ test("session title audit labels never contain the peer or sensitive title opera
 });
 
 test("no command in the CLI command table is labelled unknown, in the refusal or the audit line (#1084)", () => {
-  const source = parseSource("src/cli/main.ts", readFileSync(join(import.meta.dir, "../src/cli/main.ts"), "utf8"));
-  const table = findSymbol(source, "commands").find(span => ts.isVariableDeclaration(span.node));
+  const source = parseSource("src/cli/command-table.ts", readFileSync(join(import.meta.dir, "../src/cli/command-table.ts"), "utf8"));
+  const table = findSymbol(source, "commandLoaders").find(span => ts.isVariableDeclaration(span.node));
   expect(table).toBeDefined();
-  const literal = (table!.node as ts.VariableDeclaration).initializer;
+  const initializer = (table!.node as ts.VariableDeclaration).initializer;
+  const literal = initializer && ts.isCallExpression(initializer) ? initializer.arguments[0] : initializer;
   expect(literal && ts.isObjectLiteralExpression(literal)).toBe(true);
   const names = (literal as ts.ObjectLiteralExpression).properties.flatMap(property => ts.isPropertyAssignment(property) && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) ? [property.name.text] : []);
   expect(names.length).toBeGreaterThan(60);

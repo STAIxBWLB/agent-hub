@@ -1,0 +1,19 @@
+import { INSTRUCTION_CONTROL_TIMEOUT_MS } from "../../hub/instructed-exact.ts";
+import type { CommandContext } from "../command-context.ts";
+
+export async function run(context: CommandContext) {
+    const { args, caller, connect, liveTest } = context;
+    const fail: CommandContext["fail"] = context.fail;
+    if (args[0] === "run") {
+      const session = process.env.CLAUDE_CODE_SESSION_ID;
+      if (caller.role !== "tools" || !session || liveTest) return fail("instruction requires the current managed Claude session");
+      const hub = await connect();
+      try {
+        const result = await hub.request({ t: "instruction_execute", session, ...(args.length > 1 ? { argv: args.slice(1) } : {}) }, INSTRUCTION_CONTROL_TIMEOUT_MS);
+        if (typeof result.output === "string") process.stdout.write(result.output);
+        if (result.ok !== true) fail(String(result.error ?? "instruction was not completed"));
+      } finally { hub.close(); }
+      return;
+    }
+    return fail("usage: ahub instructed run [<operation> <args...>]");
+  }

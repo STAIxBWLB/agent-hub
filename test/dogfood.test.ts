@@ -111,7 +111,7 @@ test("readDogfood handles wholly missing sources with an injected read-only GitH
 test("help advertises dogfood and report retains the read-only agent authority",()=>{
   expect(classifyPeerCommand("report",["--dogfood","--since","7d","--json"])).toBe("allowed");
   expect(readFileSync(join(import.meta.dir,"../src/cli/help.ts"),"utf8")).toContain("ahub report --dogfood [--since 7d|<iso>] [--json]");
-  expect(readFileSync(join(import.meta.dir,"../src/cli/main.ts"),"utf8")).toContain('readDogfood(cwd, stateDir, from)');
+  expect(readFileSync(join(import.meta.dir,"../src/cli/commands/report.ts"),"utf8")).toContain('readDogfood(cwd, stateDir, from)');
 });
 
 test("dogfood CI metadata stays useful without a board link; a rerun does not invent first-pass success",()=>{

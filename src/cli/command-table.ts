@@ -1,8 +1,49 @@
-import type { CommandContext } from "./command-context.ts";
+import type { BUILTIN_CLI_ENTRIES } from "../adapters/registry.ts";
+import type { CommandContext, SdlcReceiptOutput } from "./command-context.ts";
 
-type Loader = () => Promise<{ run(context: CommandContext): void | Promise<void> }>;
+type Loader = () => Promise<{ run(context: CommandContext, receiptOutput?: SdlcReceiptOutput): void | Promise<void> }>;
 
-export const commandLoaders: Readonly<Partial<Record<string, Loader>>> = Object.freeze({
+const commandLoaders: Readonly<Partial<Record<string, Loader>>> = Object.freeze({
+  ui: () => import("./commands/ui.ts"),
+  setup: () => import("./commands/setup.ts"),
+  sdlc: () => import("./commands/sdlc.ts"),
+  down: () => import("./commands/down.ts"),
+  doctor: () => import("./commands/doctor.ts"),
+  recovery: () => import("./commands/recovery.ts"),
+  up: () => import("./commands/up.ts"),
+  backlog: () => import("./commands/backlog.ts"),
+  roadmap: () => import("./commands/roadmap.ts"),
+  study: () => import("./commands/study.ts"),
+  task: () => import("./commands/task.ts"),
+  permission: () => import("./commands/permission.ts"),
+  autonomy: () => import("./commands/autonomy.ts"),
+  settings: () => import("./commands/settings.ts"),
+  permit: () => import("./commands/permit.ts"),
+  answer: () => import("./commands/answer.ts"),
+  results: () => import("./commands/results.ts"),
+  pet: () => import("./commands/pet.ts"),
+  roles: () => import("./commands/roles.ts"),
+  status: () => import("./commands/status.ts"),
+  logs: () => import("./commands/logs.ts"),
+  export: () => import("./commands/export.ts"),
+  bench: () => import("./commands/bench.ts"),
+  memory: () => import("./commands/memory.ts"),
+  goal: () => import("./commands/goal.ts"),
+  research: () => import("./commands/research.ts"),
+  report: () => import("./commands/report.ts"),
+  specs: () => import("./commands/specs.ts"),
+  worktrees: () => import("./commands/worktrees.ts"),
+  usage: () => import("./commands/usage.ts"),
+  instructed: () => import("./commands/instructed.ts"),
+  "instruction-hook": () => import("./commands/instruction-hook.ts"),
+  facts: () => import("./commands/facts.ts"),
+  "check-path": () => import("./commands/check-path.ts"),
+  turns: () => import("./commands/turns.ts"),
+  undo: () => import("./commands/undo.ts"),
+  kill: () => import("./commands/kill.ts"),
+  reset: () => import("./commands/reset.ts"),
+  role: () => import("./commands/role.ts"),
+  agents: () => import("./commands/agents.ts"),
   upgrade: () => import("./commands/upgrade.ts"),
   restart: () => import("./commands/restart.ts"),
   "recovery-run": () => import("./commands/recovery-run.ts"),
@@ -47,6 +88,17 @@ export const commandLoaders: Readonly<Partial<Record<string, Loader>>> = Object.
   "--version": () => import("./commands/version.ts"),
   version: () => import("./commands/version.ts"),
 });
+
+/** Resolve built-in commands and native entry keys without importing a command body. */
+export function commandLoader(name: string, nativeEntries: typeof BUILTIN_CLI_ENTRIES): Loader | undefined {
+  if (Object.hasOwn(commandLoaders, name)) return commandLoaders[name];
+  const native = nativeEntries.find(entry => entry.command === name);
+  if (!native) return undefined;
+  return async () => {
+    const { runNative } = await import("./commands/native.ts");
+    return { run: context => runNative(context, native) };
+  };
+}
 
 type Refuse = (message: string) => never;
 export function selectCommand(raw: readonly string[], fail: Refuse,

@@ -101,20 +101,7 @@ const width = (text: string) => Math.max(0, ...text.split("\n").map(line => Bun.
 const cell = (text: string) => text.replaceAll("|", "&#124;").replaceAll("\n", " ");
 const row = (...cells: string[]) => "| " + cells.map(cell).join(" | ") + " |";
 
-const main = parse("src/cli/main.ts");
-const declaration = main.statements.flatMap(statement => ts.isVariableStatement(statement) ? [...statement.declarationList.declarations] : [])
-  .find(item => item.name.getText(main) === "commands");
-if (!declaration?.initializer || !ts.isObjectLiteralExpression(declaration.initializer)) throw new Error("CLI commands declaration not found");
-
 const dispatch = new Map<string, { source: string; handler?: ts.Node }>();
-for (const property of declaration.initializer.properties) {
-  if (ts.isPropertyAssignment(property) && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))) {
-    dispatch.set(property.name.text, { source: "main.ts", handler: property.initializer });
-  } else if (ts.isSpreadAssignment(property) && property.expression.getText(main).includes("BUILTIN_CLI_ENTRIES")) {
-    for (const entry of BUILTIN_CLI_ENTRIES) dispatch.set(entry.command, { source: "adapter", handler: property.expression });
-  } else throw new Error("Unhandled command declaration: " + property.getText(main).slice(0, 80));
-}
-
 const dispatcher = parse("src/cli/command-table.ts");
 const loaderDeclaration = dispatcher.statements.flatMap(statement => ts.isVariableStatement(statement) ? [...statement.declarationList.declarations] : [])
   .find(item => item.name.getText(dispatcher) === "commandLoaders")?.initializer;
@@ -132,6 +119,11 @@ for (const property of loaders.properties) {
   if (!handler) throw new Error(`CLI command handler not found in ${relative}`);
   dispatch.set(property.name.text, { source: relative, handler });
 }
+
+const native = parse("src/cli/commands/native.ts");
+const nativeHandler = native.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === "runNative");
+if (!nativeHandler) throw new Error("Native CLI command handler not found");
+for (const entry of BUILTIN_CLI_ENTRIES) dispatch.set(entry.command, { source: "adapter", handler: nativeHandler });
 
 const overview = helpOverviewRows();
 const documented = new Set(HELP.flatMap(helpCommands));

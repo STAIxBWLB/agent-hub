@@ -7,15 +7,15 @@ import { HELP } from "../src/cli/help.ts";
 const head = "a".repeat(40);
 function handler() {
   // main.ts dispatches at import; run its actual SDLC command closure with a recording control port.
-  const source = readFileSync(new URL("../src/cli/main.ts", import.meta.url), "utf8");
-  const ast = ts.createSourceFile("main.ts", source, ts.ScriptTarget.Latest, true);
-  let body: ts.Node | undefined;
+  const source = readFileSync(new URL("../src/cli/commands/sdlc.ts", import.meta.url), "utf8");
+  const ast = ts.createSourceFile("sdlc.ts", source, ts.ScriptTarget.Latest, true);
+  let body: ts.FunctionDeclaration | undefined;
   const visit = (node: ts.Node) => {
-    if (ts.isPropertyAssignment(node) && node.name.getText(ast) === "sdlc" && ts.isArrowFunction(node.initializer)) body = node.initializer;
+    if (ts.isFunctionDeclaration(node) && node.name?.text === "run") body = node;
     ts.forEachChild(node, visit);
   };
   visit(ast); expect(body).toBeDefined();
-  return ts.transpileModule(`const execute = ${body!.getText(ast)}; execute();`, { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }).outputText;
+  return ts.transpileModule(`const execute = async (receiptOutput) => { ${body!.body!.statements.slice(2).map(node => node.getText(ast)).join("\n")} }; execute();`, { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }).outputText;
 }
 const source = handler();
 async function run(args: string[], ok = true) {

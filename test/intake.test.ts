@@ -535,8 +535,8 @@ test("ahub help documents intake with its flags and subcommands, and the command
   expect(entry!.usage).toBe("ahub intake \"<text>\" [--source <id>...] | approve <id> | discard <id> [--json] [--color=auto|always|never]");
   for (const word of ["person only", "draft backlog card", "hub_backlog_split", "never to a planner", "registered src:", "task cancel"]) expect(entry!.description, word).toContain(word);
   expect(renderHelp(100, false, "intake").replace(/\s+/g, " ")).toContain("ahub intake");
-  const src = readFileSync(join(import.meta.dir, "../src/cli/main.ts"), "utf8"), at = src.indexOf("const commands: Record<");
-  expect(src.slice(at, src.indexOf("\n};\n", at))).toMatch(/^  intake: /m);
+  const src = readFileSync(join(import.meta.dir, "../src/cli/command-table.ts"), "utf8"), at = src.indexOf("const commandLoaders:");
+  expect(src.slice(at, src.indexOf("\n});\n", at))).toMatch(/^  intake: /m);
 });
 
 test("the human output names the draft, who splits it, the reason and the next commands", () => {

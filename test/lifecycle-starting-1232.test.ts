@@ -185,10 +185,10 @@ test("progress observer failure changes neither late confirmation nor the return
 });
 
 test("the actual up body prints pending progress only to stderr and preserves its eventual stdout", async () => {
-  const source = readFileSync(join(import.meta.dir, "../src/cli/main.ts"), "utf8");
-  const start = source.indexOf("  up: async () => {"), end = source.indexOf("\n  },\n\n  ...Object.fromEntries", start);
+  const source = readFileSync(join(import.meta.dir, "../src/cli/commands/up.ts"), "utf8");
+  const start = source.indexOf("    // #1798: --wait"), end = source.lastIndexOf("}");
   expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
-  const body = source.slice(start + "  up: async () => {".length, end);
+  const body = source.slice(start, end);
   const stdout: string[] = [], stderr: string[] = [];
   const compiled = new Bun.Transpiler({ loader: "ts" }).transformSync(`async function invoke(ports) { const { startProject,registeredProject,unattendedEnv,args,liveTest,recoveryLauncherCurrent,console,stateDir,process,UNATTENDED_WARNING,personEnv,continuationId,continuationPeer,caller,identity,effectiveStartAgents,cwd,loadConfig,hubHome,startProjectAgents,terminalText,runConsole,connect } = ports; ${body} }`);
   const invoke = new Function(`${compiled}; return invoke;`)() as (ports: Record<string, unknown>) => Promise<void>;

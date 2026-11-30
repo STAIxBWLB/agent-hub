@@ -123,7 +123,7 @@ describe("ahub status --verbose keeps every detail the older view printed", () =
   });
   test("the help names --verbose and the CLI wires it", () => {
     expect(HELP.find(entry => entry.usage.startsWith("ahub status [--json]"))?.usage).toContain("[--verbose]");
-    const main = readFileSync(join(import.meta.dir, "../src/cli/main.ts"), "utf8");
+    const main = ["main.ts", "commands/status.ts"].map(file => readFileSync(join(import.meta.dir, "../src/cli", file), "utf8")).join("\n");
     expect(main).toContain("options.verbose || options.full ? renderStatus(");
     expect(main).toContain("verbose: source.includes(\"--verbose\")");
   });

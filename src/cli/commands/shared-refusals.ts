@@ -15,3 +15,11 @@ export function refuseRepeatedProjectSelector(fail: Refuse): never {
 export function refuseMissingProjectSelector(fail: Refuse): never {
   return fail("--project needs a path or project ID");
 }
+
+export function refuseUnsupportedExportFormat(fail: Refuse): never {
+  return fail("--format takes jsonl or csv");
+}
+
+export function refuseMissingFlagValue(fail: Refuse, flag: string | undefined): never {
+  return fail(`${flag} needs a value`);
+}

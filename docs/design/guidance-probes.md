@@ -18,6 +18,7 @@ paths:
   - src/hub/control-client.ts
   - src/hub/restart.ts
   - src/cli/main.ts
+  - src/cli/commands/guidance.ts
   - src/cli/help.ts
   - test/guidance-probes.test.ts
   - test/guidance-probes-control.test.ts

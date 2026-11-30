@@ -6,7 +6,7 @@ test("the CLI inventory renders the host-free help and output measurements", () 
   const run = Bun.spawnSync([process.execPath, script]);
   expect(run.exitCode, run.stderr.toString()).toBe(0);
   const report = run.stdout.toString();
-  expect(report).toContain("| roadmap | main.ts |");
+  expect(report).toContain("| roadmap | commands/roadmap.ts |");
   expect(report).toMatch(/src\/cli\/output.ts:renderDoctor \| CLI \| Direct \|[^\n]+\| \d+ \|/);
 });
 

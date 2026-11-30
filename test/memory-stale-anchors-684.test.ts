@@ -184,7 +184,7 @@ test("#684 doctor never bootstraps absent memory or a missing project shard", as
 });
 
 test("#684 doctor flag dispatches the host report only and preserves console identity and default behavior", async () => {
-  const source = readFileSync(new URL("../src/cli/main.ts", import.meta.url), "utf8"), marker = "doctor: async () => {", start = source.indexOf(marker) + marker.length, end = source.indexOf('    if (args.includes("--orphans"))', start);
+  const source = readFileSync(new URL("../src/cli/commands/doctor.ts", import.meta.url), "utf8"), marker = 'const fail: CommandContext["fail"] = context.fail;', start = source.indexOf(marker) + marker.length, end = source.indexOf('    if (args.includes("--orphans"))', start);
   expect(start).toBeGreaterThan(marker.length); expect(end).toBeGreaterThan(start);
   async function run(args: string[]) {
     const seen: unknown[] = [], out: string[] = [];

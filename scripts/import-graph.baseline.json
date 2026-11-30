@@ -1,6 +1,5 @@
 [
   "src/cli/help.ts -> src/adapters/definitions/builtin-metadata.ts",
   "src/cli/main.ts -> src/adapters/definitions/builtin-metadata.ts",
-  "src/cli/main.ts -> src/cli/console.ts",
   "src/cli/main.ts -> src/hub/daemon.ts"
 ]

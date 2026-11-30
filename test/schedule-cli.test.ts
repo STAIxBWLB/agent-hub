@@ -379,8 +379,8 @@ test("ahub help documents schedule and the command is in the dispatch table", ()
   expect(entry!.usage).toBe("ahub schedule list | run <id> | pause <id> | resume <id> [--json] [--color=auto|always|never]");
   for (const word of ["person only", "next run", "same hold", "pause", "fresh period"]) expect(entry!.description, word).toContain(word);
   expect(renderHelp(100, false, "schedule").replace(/\s+/g, " ")).toContain("ahub schedule list");
-  const src = readFileSync(join(import.meta.dir, "../src/cli/main.ts"), "utf8"), at = src.indexOf("const commands: Record<");
-  expect(src.slice(at, src.indexOf("\n};\n", at))).toMatch(/^  schedule: /m);
+  const src = readFileSync(join(import.meta.dir, "../src/cli/command-table.ts"), "utf8"), at = src.indexOf("const commandLoaders:");
+  expect(src.slice(at, src.indexOf("\n});\n", at))).toMatch(/^  schedule: /m);
 });
 
 test("the human output shows next run, state, last run and task, and never a title", () => {

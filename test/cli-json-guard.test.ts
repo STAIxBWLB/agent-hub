@@ -14,11 +14,11 @@ const CLI_DIR = join(import.meta.dir, "../src/cli");
 /** `file :: enclosing function :: first 90 characters of the call #n`, n counting identical calls in the file: an entry survives line drift but not a rewrite of the call, and a new identical call is not covered by its twin. */
 type Key = string;
 const DATA_FORMAT: Record<Key, string> = {
-  "main.ts :: commands.sdlc :: console.log(JSON.stringify(reply, null, 2)) #2": "sdlc export: a data format by purpose (#814)",
-  "main.ts :: commands.export :: console.log(JSON.stringify(row)) #1": "export through the conductor: JSON lines, a data format by purpose (#814)",
-  "main.ts :: commands.export :: console.log(JSON.stringify(e)) #1": "export: JSON lines, a data format by purpose (#814)",
-  "main.ts :: commands.bench :: console.log(JSON.stringify(record)) #1": "bench export: JSON lines, a data format by purpose (#814)",
-  "main.ts :: commands.check-path :: console.log(JSON.stringify({ systemMessage: text.split(\"\\n\")[0], hookSpecificOutput: { hoo #1": "check-path --hook: the PreToolUse reply Claude Code parses; a hook payload, like the facts hook (#814)",
+  "commands/sdlc.ts :: run :: console.log(JSON.stringify(reply, null, 2)) #2": "sdlc export: a data format by purpose (#814)",
+  "commands/export.ts :: run :: console.log(JSON.stringify(row)) #1": "export through the conductor: JSON lines, a data format by purpose (#814)",
+  "commands/export.ts :: run :: console.log(JSON.stringify(e)) #1": "export: JSON lines, a data format by purpose (#814)",
+  "commands/bench.ts :: run :: console.log(JSON.stringify(record)) #1": "bench export: JSON lines, a data format by purpose (#814)",
+  "commands/check-path.ts :: run :: console.log(JSON.stringify({ systemMessage: text.split(\"\\n\")[0], hookSpecificOutput: { hoo #1": "check-path --hook: the PreToolUse reply Claude Code parses; a hook payload, like the facts hook (#814)",
 };
 /** Not-yet-converted sites from #814 Context. Remove an entry in the PR that converts it; empty since #899 converted the last two (sdlc merge, doctor --orphans --kill). */
 const NOT_YET_CONVERTED: Record<Key, string> = {};
@@ -132,11 +132,11 @@ test("AC2 the scanner sees the real CLI: it finds the converted sdlc sites guard
   const sites = allSites();
   expect(sites.length).toBeGreaterThan(10);
   expect(sites.filter(site => site.guarded).length).toBeGreaterThan(5);
-  const sdlc = sites.filter(site => site.key.includes("commands.sdlc"));
+  const sdlc = sites.filter(site => site.key.includes("commands/sdlc.ts :: run"));
   expect(sdlc.length).toBeGreaterThan(0);
   // the converted commands (status, explain, queue, release, authorize-release, and merge since #899) print JSON only through --json: what stays
   // unguarded in sdlc is `export` (a data format), named
-  const named = [...Object.keys(DATA_FORMAT), ...Object.keys(NOT_YET_CONVERTED)].filter(key => key.includes("commands.sdlc")).sort();
+  const named = [...Object.keys(DATA_FORMAT), ...Object.keys(NOT_YET_CONVERTED)].filter(key => key.includes("commands/sdlc.ts :: run")).sort();
   expect(sdlc.filter(site => !site.guarded).map(site => site.key).sort()).toEqual(named);
   expect(sdlc.filter(site => site.guarded).length).toBeGreaterThanOrEqual(3);
 });
@@ -172,8 +172,8 @@ const daemonCase = (daemon: string, op: string): string | undefined => {
 interface TaskPrint { ops: string[]; where: string; site: string; guarded: boolean; refusalContext: string }
 /** Refusal prints are keyed to their exact parse-failure branch as well as op/function. An occurrence number also prevents a copied branch from inheriting its twin's exception. */
 const REFUSAL_FALLBACK: Record<string, string> = {
-  "hub_backlog_list in main.ts :: commands.backlog :: try { cards = JSON.parse(raw); } catch { return console.log(raw); } #1": "backlog list: the same raw reply failed JSON parsing",
-  "hub_backlog_list in main.ts :: commands.backlog :: if (!Array.isArray(cards)) return console.log(raw); #1": "backlog list: the parsed reply is not an array",
+  "hub_backlog_list in commands/backlog.ts :: run :: try { cards = JSON.parse(raw); } catch { return console.log(raw); } #1": "backlog list: the same raw reply failed JSON parsing",
+  "hub_backlog_list in commands/backlog.ts :: run :: if (!Array.isArray(cards)) return console.log(raw); #1": "backlog list: the parsed reply is not an array",
 };
 const refusalKey = (print: TaskPrint, op: string) => `${op} in ${print.site} :: ${print.refusalContext}`;
 /** True when the call sits on the true side of a condition that proves `--json` (the same walk the JSON.stringify scan uses). */
@@ -329,14 +329,14 @@ test("#500 regression: a plain assignment preserves the task-result binding", ()
 });
 
 test("#500 regression: refusal fallback does not exempt a new unconditional print in backlog", () => {
-  const code = `const commands = { backlog: async () => {
+  const code = `export async function run() {
     const raw = await taskOp("hub_backlog_list", {});
     let cards: unknown;
     try { cards = JSON.parse(raw); } catch { return console.log(raw); }
     if (!Array.isArray(cards)) return console.log(raw);
     console.log(raw);
-  } };`;
-  expect(unlistedTaskFixture("main.ts", code)).toEqual(["hub_backlog_list"]);
+  }`;
+  expect(unlistedTaskFixture("commands/backlog.ts", code)).toEqual(["hub_backlog_list"]);
 });
 
 test("#500 supported result wrappers remain visible and JSON branches stay valid", () => {
@@ -347,16 +347,16 @@ test("#500 supported result wrappers remain visible and JSON branches stay valid
 });
 
 test("#500 only the exact approved refusal branches retain their exception", () => {
-  const allowed = `const commands = { backlog: async () => {
+  const allowed = `export async function run() {
     const raw = await taskOp("hub_backlog_list", {});
     let cards: unknown;
     try { cards = JSON.parse(raw); } catch { return console.log(raw); }
     if (!Array.isArray(cards)) return console.log(raw);
-  } };`;
-  expect(unlistedTaskFixture("main.ts", allowed)).toEqual([]);
-  expect(taskOpPrints("main.ts", allowed).filter(print => refusalKey(print, "hub_backlog_list") in REFUSAL_FALLBACK)).toHaveLength(2);
+  }`;
+  expect(unlistedTaskFixture("commands/backlog.ts", allowed)).toEqual([]);
+  expect(taskOpPrints("commands/backlog.ts", allowed).filter(print => refusalKey(print, "hub_backlog_list") in REFUSAL_FALLBACK)).toHaveLength(2);
   const duplicate = allowed.replace("if (!Array.isArray(cards)) return console.log(raw);", "if (!Array.isArray(cards)) return console.log(raw); if (!Array.isArray(cards)) return console.log(raw);");
-  expect(unlistedTaskFixture("main.ts", duplicate)).toEqual(["hub_backlog_list"]);
+  expect(unlistedTaskFixture("commands/backlog.ts", duplicate)).toEqual(["hub_backlog_list"]);
   const changed = allowed.replace("catch { return console.log(raw); }", "catch { console.log(raw); return console.log(raw); }");
-  expect(unlistedTaskFixture("main.ts", changed)).toEqual(["hub_backlog_list", "hub_backlog_list"]);
+  expect(unlistedTaskFixture("commands/backlog.ts", changed)).toEqual(["hub_backlog_list", "hub_backlog_list"]);
 });
