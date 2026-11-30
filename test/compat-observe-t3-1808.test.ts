@@ -26,7 +26,7 @@ test("the new entries are watch-only: observe gate, never auto-admitted, one sou
     expect(SOURCES[id]).toBeDefined();
     expect(assessVersion(id, "99.0.0", [])).toMatchObject({ ok: true, state: "observed" });
     expect(assessVersion(id, undefined, [])).toMatchObject({ ok: true, state: "observed", version: "unknown" });
-    if (COMPAT[id].verified.length) expect(assessVersion(id, COMPAT[id].verified[0], [])).toMatchObject({ ok: true, state: "verified" });
+    if (!("referenceOnly" in COMPAT[id])) expect(assessVersion(id, COMPAT[id].verified[0], [])).toMatchObject({ ok: true, state: "verified" }); // a reference-only entry reads observed at its reference
   }
   expect(Object.keys(COMPAT)).toHaveLength(15);
 });

@@ -18,7 +18,7 @@ function validVersion(value: unknown): value is string {
 function validReceipt(value: unknown): value is string {
   return typeof value === "string" && value.trim() === value && value.length <= 200 && RECEIPT.test(value) && !value.includes("..");
 }
-interface Row { id: string; versions: string[]; arrayStart: number; arrayEnd: number; array: string; receiptStart: number; receiptEnd: number }
+interface Row { id: string; referenceOnly: boolean; versions: string[]; arrayStart: number; arrayEnd: number; array: string; receiptStart: number; receiptEnd: number }
 function rows(source: string): Row[] {
   if (typeof source !== "string") return fail();
   const lines = source.match(/[^\n]*\n|[^\n]+$/g) ?? [];
@@ -45,7 +45,7 @@ function rows(source: string): Row[] {
         try { versions = JSON.parse(start[2]!); } catch { return fail(); }
         if (!Array.isArray(versions) || !versions.every(validVersion) || new Set(versions).size !== versions.length) return fail();
         const arrayStart = offset + text.indexOf(start[2]!, text.indexOf("verified:"));
-        current = { id, versions, arrayStart, arrayEnd: arrayStart + start[2]!.length, array: start[2]! };
+        current = { id, referenceOnly: /,\s*referenceOnly: true,/.test(text), versions, arrayStart, arrayEnd: arrayStart + start[2]!.length, array: start[2]! };
         seen.add(id);
       } else {
         const end = /^    receipt: ("(?:[^"\\]|\\.)*") \},$/.exec(text);
@@ -79,6 +79,8 @@ export function patchCompatSource(source: string, id: string, version: string, r
   if (!validVersion(version) || !validReceipt(receiptPath)) return fail();
   const row = selected(source, id);
   let array = row.array;
+  // #1808: an entry whose `verified` is only an install reference never takes a version: the publisher opens no pull request for an observe entry, and a patch would turn a reference into a claim.
+  if (!row.versions.includes(version) && row.referenceOnly) return fail();
   if (!row.versions.includes(version)) {
     const end = array.search(/\s*\]$/);
     if (end < 0) return fail();

@@ -4,7 +4,7 @@
 // Prints a markdown report on stdout and exits 3 when some kind is ahead (1 is Bun's own crash code, so it is never a
 // verdict). Model-free, no install, no account.
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
-import { assessVersion, COMPAT, describe, isCompatId, type CompatId } from "../src/adapters/compat.ts";
+import { assessVersion, COMPAT, describe, isCompatId, type CompatId, type CompatPolicy } from "../src/adapters/compat.ts";
 import { MAX_COMPAT_IDS } from "./compat-publish.ts";
 
 export type WatchSource = { kind: "npm"; pkg: string } | { kind: "github"; repo: string } | { kind: "none" };
@@ -89,6 +89,9 @@ export async function watchRows(fetchImpl: FetchLike = fetch): Promise<{ drift: 
     const latest = await latestVersion(source, fetchImpl);
     const verdict = assessVersion(id, latest, []);
     if (verdict.ok && verdict.state === "verified") { verified.push(id); continue; }
+    // #1808: a `referenceOnly` entry has no verified version. Its latest published version equal to the install reference is settled (nothing new to prove); a newer one is ahead like any other.
+    const policy: CompatPolicy = COMPAT[id];
+    if (policy.referenceOnly === true && latest !== undefined && policy.verified.includes(latest)) { verified.push(id); continue; }
     // A source that cannot be read reads as unknown, never as a refusal or a crash.
     const state = latest === undefined ? "unknown" : verdict.state;
     if (latest !== undefined) ahead.push({ id, version: latest });

@@ -52,7 +52,7 @@ test("trust is written atomically, revocable, and an invalid record trusts nothi
 test("every gated kind declares its verified set; contract lines are well-formed (#691)", () => {
   for (const [id, policy] of Object.entries(COMPAT)) {
     expect(policy.verified.length).toBeGreaterThan(0);
-    for (const v of policy.verified) expect(assessVersion(id as keyof typeof COMPAT, v, [])).toMatchObject({ ok: true, state: "verified" });
+    if (!("referenceOnly" in policy)) for (const v of policy.verified) expect(assessVersion(id as keyof typeof COMPAT, v, [])).toMatchObject({ ok: true, state: "verified" }); // person decision 2026-12-01, 1222 A2: a reference-only entry reads observed
     if ("line" in policy) expect(policy.gate).toBe("contract");
   }
   expect(COMPAT["codex-review"].parse("codex-cli 0.165.0\n")).toBe("0.165.0");

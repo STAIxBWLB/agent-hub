@@ -26,6 +26,11 @@ export interface CompatPolicy {
   trustNote: string;
   /** The last receipt in docs/verification whose model-free procedure a new version repeats (#843). */
   receipt: string;
+  /**
+   * #1808: `verified` holds an install reference that no leg proved. The entry must be gate `observe`: `assessVersion` reports every version as `observed`, the reference included,
+   * and `describe` says "reference ... (not verified)". The daily watch treats the reference as settled and a newer version as ahead; the publisher never adds a version to it.
+   */
+  referenceOnly?: true;
   /** The config key that selects this kind's executable, when one exists. */
   config?: "codex_bin" | "jcode_cmd" | "qwen_cmd" | "pi.cmd";
 }
@@ -83,9 +88,11 @@ export const COMPAT = {
     parse: out => plain(out.trim()),
     trustNote: "Only the ACP initialize and session/new answers of 2.3.2 were probed (fixture model, no account). This entry is watched, never a gate: another version is reported and nothing is refused.",
     receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md" },
-  "claude-channel": { label: "Claude Code channel flag", verified: ["2.1.332"], gate: "observe", probe: ["claude", "--version"],
+  // ponytail: for this entry `verified` holds an unproven install reference (2.1.332), not a verified version. The upgrade path is allowing an empty `verified` for observe entries, which needs the
+  // step-list and verified-length tests changed with the person's permission (test/compat.test.ts "every gated kind declares its verified set", the publisher patcher test and the watch test).
+  "claude-channel": { label: "Claude Code channel flag", verified: ["2.1.332"], referenceOnly: true, gate: "observe", probe: ["claude", "--version"],
     parse: out => plain(out.trim().replace(/ \(Claude Code\)$/, "")),
-    trustNote: "Watched only, never a gate. 2.1.332 is only the reference version of the install pin (the table needs one entry), not something this leg proved. The leg checks that the installed parser still takes the launcher's development-channel flag (it is not named as an unknown option); it does not prove that a live session accepts channel messages. No real Claude parse error is recorded, so a real candidate may always come back not-run.",
+    trustNote: "Watched only, never a gate, and no version is verified (2.1.332 is only the install reference, not something this leg proved). The leg checks that the installed parser still takes the launcher's development-channel flag (it is not named as an unknown option); it does not prove that a live session accepts channel messages. No real Claude parse error is recorded, so a real candidate may always come back not-run.",
     receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md" },
   jcode: { label: "Jcode", verified: ["0.98.1", "0.99.0", "0.99.1", "1.0.3"], line: { min: "0.98.0", below: "1.1.0" }, gate: "contract", probe: ["jcode", "--quiet", "version", "--json"], config: "jcode_cmd",
     parse: out => { try { const v = JSON.parse(out).semver; return typeof v === "string" ? plain(v) : undefined; } catch { return undefined; } },
@@ -108,6 +115,12 @@ export const COMPAT = {
     receipt: "docs/verification/2026-11-22-qwen-0283-dual-output.md" },
 } as const satisfies Record<string, CompatPolicy>;
 export type CompatId = keyof typeof COMPAT;
+/** #1808: a `referenceOnly` entry must be gate `observe`. Run once over the table below, and by the test over a bad one. */
+export function referenceOnlyProblems(table: Record<string, CompatPolicy>): string[] {
+  return Object.entries(table).filter(([, policy]) => policy.referenceOnly === true && policy.gate !== "observe").map(([id]) => id);
+}
+const referenceOnlyBad = referenceOnlyProblems(COMPAT);
+if (referenceOnlyBad.length) throw new Error(`COMPAT referenceOnly needs gate observe: ${referenceOnlyBad.join(", ")}`);
 
 /**
  * #1808: exact versions that decide something other than a launch gate. They live here so no other file holds a native CLI version, and they are
@@ -151,7 +164,7 @@ function lineText(line: { min: string; below: string }): string {
 }
 export function describe(id: CompatId): string {
   const p: CompatPolicy = COMPAT[id];
-  return `verified ${p.verified.join(", ")}${p.line ? `; compatible: ${lineText(p.line)}` : ""}`;
+  return `${p.referenceOnly ? `reference ${p.verified.join(", ")} (not verified)` : `verified ${p.verified.join(", ")}`}${p.line ? `; compatible: ${lineText(p.line)}` : ""}`;
 }
 
 /** `trusted` defaults to this machine's record; tests and the CLI pass their own. */
@@ -160,6 +173,7 @@ export function assessVersion(id: CompatId, observed: unknown, trusted: readonly
   const version = typeof observed === "string" ? plain(observed) : undefined;
   if (!version && policy.gate === "observe") return { ok: true, state: "observed", version: "unknown", note: `${policy.label} version could not be read; nothing is refused` };
   if (!version) return { ok: false, state: "unknown", reason: `${VERSION_REFUSAL}${policy.label} version unknown (${describe(id)}); check that the executable runs` };
+  if (policy.referenceOnly) return { ok: true, state: "observed", version, note: `${policy.label} ${version} is watched; ${policy.verified.join(", ")} is only a reference version, not verified; nothing is refused` };
   if (policy.verified.includes(version)) return { ok: true, state: "verified", version };
   if (policy.gate === "observe") return { ok: true, state: "observed", version, note: `${policy.label} ${version} is watched, not verified (${describe(id)}); nothing is refused` };
   if (trusted.some(entry => entry.id === id && entry.version === version)) return { ok: true, state: "trusted", version, note: `${policy.label} ${version} is untested; trusted on this machine by the person` };
