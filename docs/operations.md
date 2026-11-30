@@ -4311,8 +4311,10 @@ supports them.
 In each release PR, update the current protocol row's latest stable tag and
 planned UTC publication date in `src/hub/protocol-window.ts`. When the wire
 version changes, append its first/latest row and retain the earlier row.
-Correct the date before tagging if publication moves to another UTC day,
-then run `bun scripts/bridge-protocol-table.ts --write` in the release PR.
+Run `bun scripts/bridge-protocol-table.ts --write` in the release PR.
+`release-prepare` does not perform this step. If publication moves to a
+later UTC date, correct the date and rerender before tagging. The 90-day
+compatibility window uses that date, so an earlier date would end support early.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:BEGIN -->
 
