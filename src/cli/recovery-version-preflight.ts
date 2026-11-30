@@ -85,10 +85,9 @@ export async function readRecoveryVersionPreflight(
       if (!plain(policy) || !words(policy.probe)) { results.push(observation); continue; }
       const [executable, ...prefix] = gate.command ?? [policy.probe[0]!];
       // #1808: an `observe` entry never refuses, so a version probe that fails, times out or throws must not block a restore. Only the target's own policy says "observe";
-      // a missing gate (an older target), any other gate or an unreadable policy stays unknown. The authority is checked again before anything is accepted.
+      // a missing gate (an older target), any other gate or an unreadable policy stays unknown. The authority and target are checked again after every gate (`ports.current()` below), so a changed one turns every row unknown.
       const watched = policy.gate === "observe";
-      const unreadable = (): RecoveryVersionObservation => ports.current()
-        ? { ...observation, state: "accepted", message: `${gate.peer}: target only watches this CLI and its version could not be read; nothing is refused` } : observation;
+      const unreadable = (): RecoveryVersionObservation => ({ ...observation, state: "accepted", message: `${gate.peer}: target only watches this CLI and its version could not be read; nothing is refused` });
       let native: string | undefined;
       try { native = await run([executable!, ...prefix, ...policy.probe.slice(1)]); }
       catch { if (watched) { results.push(unreadable()); continue; } throw new Error("version probe failed"); }
