@@ -143,6 +143,22 @@ The Claude plugin's inherited launcher marker is insufficient to enable push. In
 
 The flattened process row is a conservative launch observation, not authentication or proof of registration or model consumption. Unsupported invocation layouts remain pull-only. An attached peer's status reports its mode and a closed evidence label without command text. Evidence belongs to that socket's attachment and is omitted when no current attachment exists. Older clients that omit the optional evidence field retain their prior behavior and report `unreported`; no control protocol version changes. The separate delivery-settlement contract handles an accepted notification that remains unconfirmed. The [investigation report](../verification/2026-11-04-1171-channel-client-evidence.md) distinguishes static client inspection, passive process observation and synthetic fixtures.
 
+## Hub check at an agent's start (#1798 T3)
+
+Every `ahub <agent>` TUI wrapper prints a short `Hub check` to stderr before it execs or spawns the agent, from the `hubCheck` the daemon returned in the status read the wrapper already makes for this launch (the Claude TUI path has none, so it makes one read under one total bound of 3 seconds covering connect, request and retries). The peer has not attached yet, so its own row is never shown as OK: it reads `not attached yet` with the command that fixes it. A hub that is unreachable or silent prints one warning with `ahub status` as the next step and never blocks the launch. The check renders the one `hubCheck`; `expectedHubLink` stays the only expected-link rule.
+
+| Agent | Before launch | Inside the session | Verified for this session |
+|---|---|---|---|
+| Claude | wrapper line | `SessionStart` entry (startup and resume only) | yes: the daemon's `thisLaunch` display hint |
+| agy | wrapper line | `SessionStart` `ephemeralMessage` through the existing hook encoder | no: a neutral line |
+| Codex, Kimi, jcode, Pi, Qwen | wrapper line | none | not applicable |
+
+Claude's entry is opt-in (`FactsHook.startCheck`, set only by the interactive `ahub claude` entry and its preview) and is its own command: it reads the check and prints it, sends no facts request, records no native session or turn and turns on no idle, facts or sweep behavior. Where the observation entry also fires on `SessionStart`, the check is a second, separate entry. Its total time (process start included) stays clearly below the entry's 5-second timeout, any error or timeout prints a warning with its next step and exits 0 with a valid document, and an unanswered check is never shown as OK. `clear` and `compact` print nothing new.
+
+The daemon answers one optional boolean on the existing plain `status` request, `thisLaunch`, only to a tools connection that acts as its own named Claude channel peer (not a minted session, not a hub-owned child) and carries a non-empty launch id. It is true only if that peer is attached and its current socket (not a standby) holds the same launch id, and false otherwise; everyone else gets no field. It is computed per request, never cached, never part of `hubCheck` or the status file, and the launch id is never returned or logged. It is a display hint: anyone who holds the control token can send any launch id, so it never decides admission, routing, delivery or permissions. The hook shows OK only when `thisLaunch` is true and its `hubCheck` row is OK in the same reply; false re-reads within the bound and then shows `pending`; a missing field (an older hub) reads `this session's link could not be verified`. agy's link carries no launch identity, so an attached row is a neutral line (`cannot confirm it belongs to this session`) and a degraded or missing row is a warning.
+
+Kimi's managed plugin registers no start event, and no user-visible start output is confirmed for Kimi, so Kimi relies on its wrapper output.
+
 ## Person takeover of a channel peer (#1174)
 
 An opted-in channel process may retain a live, non-owning standby connection when

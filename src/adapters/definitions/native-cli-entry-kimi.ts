@@ -1,4 +1,5 @@
 import { retainedLaunchWarning } from "./native-cli-retained.ts";
+import { printLaunchCheck } from "../../cli/launch-check.ts";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { spawn, spawnSync } from "node:child_process";
@@ -69,6 +70,7 @@ export async function runKimiEntry(ctx: NativeCliEntryContext): Promise<void> {
       if (rostered === undefined) fail("cannot read kimi's roster membership from the running hub; upgrade or restart it, then retry (nothing was started)");
       if (!rostered) fail("kimi is off roster; add it with ahub roster add kimi");
       const warning = retainedLaunchWarning(snapshot, peer, ctx.definition); if (warning) console.error(warning);
+      printLaunchCheck(snapshot, peer);
       const owner = snapshot?.peers?.[peer];
       if (owner && !["offline"].includes(owner.state) && !owner.pullOnly) fail("Kimi is running headless; run ahub stop kimi before starting its TUI");
       const admission = await hub.request({ t: "start", peer, args: { mode: "tui" }, operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
@@ -133,6 +135,7 @@ export async function runKimiEntry(ctx: NativeCliEntryContext): Promise<void> {
     }
     const snapshot = (await hub.request({ t: "status" })).status;
     const warning = retainedLaunchWarning(snapshot, peer, ctx.definition); if (warning) console.error(warning);
+    printLaunchCheck(snapshot, peer);
     const owner = snapshot?.peers?.[peer];
     if (owner?.pullOnly && owner.state !== "offline") fail("Kimi runs in a terminal; end it there before starting a headless one");
     if (!ctx.instance) configureKimiMcp(cwd, stateDir, resolve(cliDir, "../../plugins/agent-hub/server.js"), "headless");

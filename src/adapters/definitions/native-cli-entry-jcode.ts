@@ -1,4 +1,5 @@
 import { retainedLaunchWarning } from "./native-cli-retained.ts";
+import { printLaunchCheck } from "../../cli/launch-check.ts";
 import { resolve } from "node:path";
 import type { NativeCliEntryContext } from "./native-cli-entry-types.ts";
 import type { ControlClient } from "../../hub/control-client.ts";
@@ -104,6 +105,7 @@ export async function runJcodeEntry(ctx: NativeCliEntryContext): Promise<void> {
     if (rostered === undefined) fail(`cannot read ${peer}'s roster membership from the running hub; upgrade or restart it, then retry (nothing was started)`);
     if (!rostered) fail(`${peer} is off roster; add it with ahub roster add ${peer}`);
     const warning = retainedLaunchWarning(snapshot, peer, ctx.definition); if (warning) console.error(warning);
+    printLaunchCheck(snapshot, peer);
     const options = { model: one["--model"], providerProfile: one["--provider-profile"], sessionId: one["--session-id"] };
     if (print) {
       if (!hub.features.includes("native_tui_launch") || mode !== "tui") return console.log(JSON.stringify(launcherPreview("jcode", args, cwd, stateDir, unattendedEnv), null, 2));

@@ -1,4 +1,5 @@
 import { retainedLaunchWarning } from "./native-cli-retained.ts";
+import { printLaunchCheck } from "../../cli/launch-check.ts";
 import { parsePiFlags } from "./native-cli-pi.ts";
 import type { NativeCliEntryContext } from "./native-cli-entry-types.ts";
 
@@ -37,6 +38,7 @@ export async function runPiEntry(ctx: NativeCliEntryContext): Promise<void> {
   const hub = await connect();
   const snapshot = (await hub.request({ t: "status" })).status;
   const warning = retainedLaunchWarning(snapshot, peer, ctx.definition); if (warning) console.error(warning);
+  printLaunchCheck(snapshot, peer);
   const res = await hub.request({ t: "start", peer, args: options, operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
   hub.close();
   if (!res.ok) fail(res.error);

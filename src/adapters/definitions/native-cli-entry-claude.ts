@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import type { ClaudeLaunchRecord } from "../../cli/launch.ts";
 import type { NativeCliEntryContext } from "./native-cli-entry-types.ts";
 import { claudeStateFile, isClaudeSessionUuid } from "../../hub/claude-state.ts";
+import { claudeArgvNextStep, printLaunchCheck, readLaunchCheck } from "../../cli/launch-check.ts";
 
 /** Preserve native selectors. A picker, continuation or fork without an explicit id stays unattested. */
 function managedSession(nativeArgs: string[]): string | undefined {
@@ -75,6 +76,7 @@ export async function runClaudeEntry(ctx: NativeCliEntryContext): Promise<void> 
   }
   // Turn-free facts and opted-in task sweeps share native PreToolUse/PostToolUse/Stop observations.
   const facts = claudeObservationHooks(projectConfig(), { script: join(cliDir, "facts-hook.ts"), stateDir });
+  if (facts) facts.startCheck = { script: join(cliDir, "start-check-hook.ts") }; // #1798 T3: the interactive entry alone opts in to the session-start Hub check
   let previousLaunch: unknown;
   try { previousLaunch = JSON.parse(readFileSync(join(stateDir, claudeStateFile("claude-launch", peer)), "utf8")); } catch { /* no previous managed launch */ }
   const launch = buildLaunch("claude", args, { unattended: unattendedEnv, statusLine: { script: join(cliDir, "statusline-tee.ts"), stateDir, ...(original ? { original } : {}) }, ...(facts ? { facts } : {}) });
@@ -94,9 +96,12 @@ export async function runClaudeEntry(ctx: NativeCliEntryContext): Promise<void> 
     const evidence = classifyClaudeParentCommand([launch.cmd, ...launch.args].join(" "), position => { rejectedPosition = position; });
     if (evidence !== "development-channel-launch") {
       const cause = rejectedPosition === undefined ? "command length or control characters" : `argv[${rejectedPosition}]`;
-      console.error(`Hub check failed for Claude channel (${evidence} at ${cause}). Try ahub claude --session-id "$(uuidgen | tr 'A-Z' 'a-z')" and report it on #1798.`);
+      console.error(`Hub check failed for Claude channel (${evidence} at ${cause}). ${claudeArgvNextStep(launch.args, rejectedPosition)}`);
     }
     if (launch.warning) console.error(launch.warning);
+    // #1798 T3: the pre-launch Hub check, before the agent starts. The Claude TUI path reads no status of its own, so this is one read under one total bound
+    // (connect, request and retries share it); a slow or silent hub cannot hold the launch, and an unanswered read prints a warning with its next step.
+    printLaunchCheck(await readLaunchCheck(async timeoutMs => { const hub = await ctx.connect(); try { return await hub.request({ t: "status" }, timeoutMs); } finally { hub.close(); } }), peer);
     const env = nativeLaunchEnv("claude", childEnv());
     if (ctx.instance) env.AGENTHUB_PEER_ID = peer; // the channel plugin and the statusline tee write for this instance
     result = await runClaudeLaunch(launch, { cwd: executionCwd, stateDir, env: { ...env, AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd }, ...(launchRecord ? { record: launchRecord } : {}) });

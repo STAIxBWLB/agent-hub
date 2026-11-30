@@ -9,6 +9,7 @@ import { processLiveness, processSignature } from "../pi/process-signature.ts";
 import { realPath } from "../hub/project.ts";
 import { peerChildEnv, processTable } from "../hub/child-process.ts";
 import { definitionOf } from "../adapters/registry.ts";
+import { START_HOOK_TIMEOUT_S } from "./launch-check.ts";
 import type { InstancesConfig } from "../hub/instances.ts";
 import { kimiAcpCommand } from "../adapters/definitions/native-daemon-kimi.ts";
 import { warnLine } from "./warn-line.ts";
@@ -311,6 +312,11 @@ export interface FactsHook {
   purpose?: "facts" | "idle" | "facts-and-idle" | "permission";
   /** Observe native sessions/turns for every enabled facts, idle or conductor hook configuration. */
   observeNative?: boolean;
+  /**
+   * #1798 T3: add the session-start Hub check entry. Opt-in: only the interactive `ahub claude` entry and its preview set it.
+   * `claudeObservationHooks` never does, and the headless implementer and benchmarks call `sessionSettings` without it.
+   */
+  startCheck?: { script: string };
 }
 
 /** Shared by actual launch and preview; permissions are always enabled, advisory facts remain disabled. */
@@ -332,6 +338,13 @@ export function sessionSettings(tee?: StatusLineTee, facts?: FactsHook): string 
     const hooks = [{ type: "command", command: `AGENTHUB_STATE_DIR=${sh(facts.stateDir)} AGENTHUB_HOOK_PURPOSE=${sh(facts.purpose ?? "facts")} bun ${sh(facts.script)}`, timeout: 5 }];
     settings.hooks = { PreToolUse: [{ matcher: "*", hooks }], ...(facts.purpose !== "permission" ? { PostToolUse: [{ matcher: "*", hooks }], Stop: [{ hooks }] } : {}) };
     if (facts.observeNative) Object.assign(settings.hooks as object, { SessionStart: [{ matcher: "*", hooks }], UserPromptSubmit: [{ hooks }] });
+  }
+  if (facts?.startCheck) {
+    // Reads and prints only: its own command, so it records no native session or turn facts and turns on no idle, facts or sweep behavior. Where the
+    // observation entry also fires on SessionStart the notice is a second, separate entry in the same array (the check appears once per session start).
+    const check = { type: "command", command: `AGENTHUB_STATE_DIR=${sh(facts.stateDir)} bun ${sh(facts.startCheck.script)}`, timeout: START_HOOK_TIMEOUT_S };
+    const hooks = (settings.hooks ?? (settings.hooks = {})) as Record<string, unknown[]>;
+    hooks.SessionStart = [...(hooks.SessionStart ?? []), { matcher: "startup|resume", hooks: [check] }];
   }
   return JSON.stringify(settings);
 }

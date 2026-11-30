@@ -5,6 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import type { NativeCliEntryContext } from "../definitions/native-cli-entry-types.ts";
 import { bundleInStatus, rosterInStatus } from "../../hub/status-roster.ts";
+import { printLaunchCheck } from "../../cli/launch-check.ts";
 import { ensureAgyMcp, cleanupAgyMcp, type AgyMcpOptions } from "../../cli/agy-mcp.ts";
 import { peerChildEnv } from "../../hub/child-process.ts";
 
@@ -68,6 +69,7 @@ export async function runAgyEntry(ctx: NativeCliEntryContext): Promise<void> {
     if (!hub.features.includes("native_hook_launch")) fail("running hub lacks the verified native hook launcher; upgrade or restart it before launching agy");
     const status = (await hub.request({ t: "status" })).status;
     if (rosterInStatus(status, "agy") !== true) fail("agy is off roster; add it with ahub roster add agy");
+    printLaunchCheck(status, "agy");
     const admitted = await hub.request({ t: "native_hook_launch", op: "begin", peer: "agy" });
     if (!admitted.ok || typeof admitted.launchId !== "string" || typeof admitted.instanceId !== "string") fail(admitted.error ?? "native hook launch was not admitted");
     const serverJs = bundleInStatus(status) ?? resolve(cliDir, "../../plugins/agent-hub/server.js");

@@ -1,5 +1,6 @@
 import { peerChildEnv } from "../../hub/child-process.ts";
 import { retainedLaunchWarning } from "./native-cli-retained.ts";
+import { printLaunchCheck } from "../../cli/launch-check.ts";
 import type { NativeCliEntryContext } from "./native-cli-entry-types.ts";
 
 function verifiedLaunch(value: unknown): { cmd: string; args: string[]; env: NodeJS.ProcessEnv } | undefined {
@@ -29,6 +30,7 @@ export async function runQwenEntry(ctx: NativeCliEntryContext): Promise<void> {
   try {
     const snapshot = (await hub.request({ t: "status" })).status;
     const warning = retainedLaunchWarning(snapshot, peer, ctx.definition); if (warning) console.error(warning);
+    printLaunchCheck(snapshot, peer);
     const reply = await hub.request({ t: "start", peer, args: { mode, ...(one["--model"] ? { model: one["--model"] } : {}), ...(one["--session-id"] ? { sessionId: one["--session-id"] } : {}) }, operationId: process.env.AGENTHUB_RECOVERY_OPERATION }, 35_000);
     if (!reply.ok) fail(reply.error);
     if (mode === "tui") {
