@@ -114,7 +114,7 @@ export interface PeerAdapter {
   readonly statusNotice?: { code: "unidentified-cancellation" | "qwen-detached" | "qwen-stalled" | "qwen-deny-quiescence" | "jcode-headless-after-recovery"; message: string };
   /** Fixed builtins with session.nativeRevert only. Native conversation effects remain in the adapter. */
   revertTurn?(nativeTurn: string): Promise<void>;
-  /** #445 C1: what this peer's native source lists right now (a probed version only), or an empty manifest. Never throws for an unprobed version; a transport failure rejects. */
+  /** #445 C1: what this peer's native source lists right now (a verified version, or an exact version the person trusted with `ahub agents trust`), or an empty manifest. Never throws for an unprobed version; a transport failure rejects. */
   capabilityManifest?(): Promise<CapabilityManifest>;
   /** Leave the roster without stopping a person's terminal. */
   detachForRoster?(resetMode: PermissionMode): void | Promise<void>;

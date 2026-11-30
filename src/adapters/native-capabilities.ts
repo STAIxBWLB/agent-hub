@@ -44,7 +44,7 @@ export function acpManifest(agent: unknown, version: unknown, update: unknown, o
   return buildManifest(candidates, observedAt);
 }
 
-/** A Codex `skills/list` answer as capabilities, on the probed version only. Only a skill that says `enabled: true` is listed: a flag that is missing or unreadable is not consent. */
+/** A Codex `skills/list` answer as capabilities, on a verified version, or an exact version the person trusted with `ahub agents trust`, only. Only a skill that says `enabled: true` is listed: a flag that is missing or unreadable is not consent. */
 export function codexSkillsManifest(version: unknown, result: unknown, observedAt: number): CapabilityManifest {
   const candidates: Candidate[] = [];
   if (listable("codex-capabilities", version) && object(result) && Array.isArray(result.data)) {

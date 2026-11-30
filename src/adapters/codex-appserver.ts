@@ -967,8 +967,8 @@ export class CodexPeer extends BasePeer {
   revertTurn(nativeTurn: string): Promise<void> { return this.revert(nativeTurn); }
 
   /**
-   * #445 C1: `skills/list` through the attached connection with a hub id (the answer never reaches the TUI). Only the probed version lists (C0 proved 0.166.0;
-   * the pin is older, so a pinned install lists nothing until a receipt covers it). Offline, unattached or unanswered rejects: the caller shows no list, never a stale one.
+   * #445 C1: `skills/list` through the attached connection with a hub id (the answer never reaches the TUI). Only a verified version, or an exact version the person trusted with `ahub agents trust`, lists (C0 proved 0.166.0;
+   * the pin is older, so a pinned install lists nothing until a receipt covers it or the person trusts it). Offline, unattached or unanswered rejects: the caller shows no list, never a stale one.
    */
   capabilityManifest(): Promise<CapabilityManifest> {
     if (!listable("codex-capabilities", this.version)) return Promise.resolve({ capabilities: [], observedAt: Date.now() });
