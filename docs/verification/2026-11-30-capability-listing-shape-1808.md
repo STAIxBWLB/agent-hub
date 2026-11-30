@@ -30,4 +30,8 @@ Result: the schema of the `skills/list` request and answer at 0.172.0 matches th
 
 ## Verdict
 
-No `line` is added to `kimi-capabilities`, `qwen-capabilities` or `codex-capabilities`. Each stays on its one C0 version, so another version lists nothing, as before. A kind gets a `line` or another exact version only with a receipt that repeats the C0 leg against it (the manifest legs added with these entries describe that replay).
+No `line` is added to `kimi-capabilities`, `qwen-capabilities` or `codex-capabilities`. Each stays on its one C0 version, so another version lists nothing unless the person trusts that exact version with `ahub agents trust` (owner choice, #1808; its note says what trust covers). A kind gets a `line` or another exact version only with a receipt that repeats the C0 leg against it (the manifest legs added with these entries describe that replay).
+
+## One CLI release, several entries
+
+One published CLI feeds several `COMPAT` ids: `@moonshot-ai/kimi-code` feeds `kimi-review`, `kimi-tui` and `kimi-capabilities`, `@qwen-code/qwen-code` feeds `qwen`, `qwen-dual` and `qwen-capabilities`, and `@openai/codex` feeds `codex-review` and `codex-capabilities`. A new release therefore opens one candidate per id, each with its own receipt legs, and the three listing ids never auto-admit (`autoAdmit: false`). The id limit of the watch, preparation and publish scripts is sixteen, so eleven watched ids fit with room for the T3 `observe` entries.

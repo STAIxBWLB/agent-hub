@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - Quota renewal clears stale account readings and rejects repeated provider readings within reset-time jitter. The next budget gate still applies. Kimi counts only usage measured after renewal in its new window. Early quota warnings show reset and switch options and use a separate provider baseline for each reading source in windows open at renewal (Refs #1806).
+- Watch the capability listings of Kimi, Qwen and Codex as three `COMPAT` entries without a `line`, so a newer CLI is reported, and let the person trust an exact untested version with `ahub agents trust` (the note says what trust covers). Raise the id limit of the daily watch, preparation and publish scripts from eight to sixteen. An `observe` gate entry never refuses, and a recovery preflight accepts it even when its version probe fails (Refs #1808).
 
 ## 0.51.0
 
