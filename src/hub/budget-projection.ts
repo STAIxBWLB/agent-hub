@@ -34,9 +34,13 @@ export interface ProjectionInput {
   stale?: boolean;
   /** Last explicit account renewal. Drop whole buckets that overlap its beginning. */
   renewedAt?: number;
+  baseline?: { at: number; used: number };
   points: readonly ProjectionPoint[];
 }
 
+// Provider percentages are rounded. A gain under five percentage points is too coarse to estimate capacity.
+const MIN_RENEWED_USAGE_GAIN = 0.05;
+const PROJECTION_BUCKET_MS = 60 * 60_000;
 const finite = (v: number | null | undefined): v is number => typeof v === "number" && Number.isFinite(v);
 
 /**
@@ -44,7 +48,7 @@ const finite = (v: number | null | undefined): v is number => typeof v === "numb
  * projection that lands after the window's own reset each answer `unknown` with the cause named, never a time.
  */
 export function projectExhaustion(input: ProjectionInput): ExhaustionProjection {
-  const { used, windowStart, resetsAt, now, lookbackMs, points, stale, renewedAt } = input;
+  const { used, windowStart, resetsAt, now, lookbackMs, points, stale, renewedAt, baseline } = input;
   // A stale reading is no usable reading, exactly like a window whose reset has passed: the numbers it still carries
   // describe an earlier window, so no time is claimed from them.
   if (stale === true || !finite(used) || used < 0 || used > 1) return { state: "unknown", cause: "unknown_usage" };
@@ -53,7 +57,15 @@ export function projectExhaustion(input: ProjectionInput): ExhaustionProjection 
   // A reset inside the lookback: the window opened after the lookback did, so the rate is measured from the window
   // start and never across the reset. The projection says which span it used.
   const lookbackFrom = now - lookbackMs;
-  const windowEvidenceStart = Math.max(windowStart, renewedAt ?? windowStart);
+  const needsBaseline = renewedAt !== undefined && windowStart < renewedAt;
+  const gained = needsBaseline && baseline ? used - baseline.used : used;
+  if (needsBaseline && (!baseline || baseline.at < renewedAt! || baseline.at >= now || gained < MIN_RENEWED_USAGE_GAIN)) {
+    return { state: "unknown", cause: "unknown_usage" };
+  }
+  const windowEvidenceStart = needsBaseline ? baseline!.at : windowStart;
+  // The rise in provider usage includes the partial bucket. Without its exact burn the two spans would differ.
+  if (needsBaseline && points.some(point => point.tokens > 0 && point.at < windowEvidenceStart
+    && point.at + PROJECTION_BUCKET_MS > windowEvidenceStart)) return { state: "unknown", cause: "unknown_usage" };
   const from = Math.max(windowEvidenceStart, lookbackFrom);
   const basis: "lookback" | "window" = windowEvidenceStart === windowStart && from > lookbackFrom ? "window" : "lookback";
   const inside = points.filter(p => finite(p.at) && finite(p.tokens) && p.tokens >= 0 && p.at >= from && p.at <= now).sort((a, b) => a.at - b.at);
@@ -69,7 +81,7 @@ export function projectExhaustion(input: ProjectionInput): ExhaustionProjection 
   // No tokens at all in the window is no data, not a zero rate: a window nobody used cannot be projected either way.
   if (total <= 0 || burned <= 0) return { state: "unknown", cause: "no_burn" };
   // The window's own numbers give its capacity: what is burnt now is `used` of it.
-  const capacity = total / used, remaining = (1 - used) * capacity;
+  const capacity = total / gained, remaining = (1 - used) * capacity;
   const at = now + remaining / (burned / elapsed);
   if (!Number.isFinite(at)) return { state: "unknown", cause: "few_points" };
   if (at > resetsAt) return { state: "unknown", cause: "reset_first" };

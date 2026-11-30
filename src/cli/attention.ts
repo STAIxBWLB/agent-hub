@@ -72,7 +72,7 @@ export function attentionCommand(item: NeedItem): string {
   if (item.kind === "offline") return `ahub status; ahub task show ${item.id}; ahub task assign ${item.id} <peer>`;
   if (item.kind === "storage") return "ahub doctor";
   if (item.kind === "recovery") return `ahub recovery status${item.id ? ` ${item.id}` : ""}`;
-  if (item.kind === "budget") return item.peer ? `ahub budget renew ${item.peer} --reset or ahub budget renew ${item.peer} --switched` : "ahub budget";
+  if (item.kind === "budget") return "ahub budget";
   if (item.kind === "default") return "ahub permission";
   if (item.kind === "question") return `A answers it here; ahub answer lists it and ${item.id ? `ahub answer ${item.id} <question>=<option>` : "ahub answer <set> <question>=<option>"} answers`;
   return item.peer ? `ahub say @${item.peer} <message>` : "ahub console";

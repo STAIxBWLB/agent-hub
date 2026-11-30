@@ -67,6 +67,7 @@ export interface QuotaOrigin {
   processStartedAt?: number;
   processStamp?: QuotaStamp;
   turnStartedAt?: number;
+  turnStartedAtLatest?: number;
 }
 interface BudgetRenewalResult {
   account: PeerId;
@@ -143,6 +144,7 @@ export class Budget {
   private readonly pauseObservers = new Map<PeerId, Set<() => void>>();
   private readonly handingOff = new Map<PeerId, Promise<void>>();
   private readonly renewals = new Map<PeerId, Renewal>();
+  private readonly forecastBaselines = new Map<PeerId, Map<string, { at: number; used: number; resetsAt?: number }>>();
   /** The last reading of each window of an account, for the derived `quota_reset` (see `deriveResets`). */
   private readonly lastSeen = new Map<PeerId, Map<string, { used: number; resetsAt?: number; at: number }>>();
   /** `peer|window|resetsAt` of every reset already written this run, so a duplicate reading adds no reset. */
@@ -308,20 +310,33 @@ export class Budget {
     if (reporter === "user" || reporter === "hub" || peer === "user" || peer === "hub" || adapter && (!adapter.budget || adapter.budget.quotaExempt === true) || this.closed) return;
     const renewal = this.renewals.get(peer);
     if (renewal) {
-      if (!Number.isFinite(at) || at < renewal.at) return;
-      if (hard && origin?.turnStartedAt !== undefined && origin.turnStartedAt < renewal.at) return;
+      if (!Number.isFinite(at) || !hard && at < renewal.at) return;
+      const latestTurnStart = origin?.turnStartedAtLatest ?? origin?.turnStartedAt;
+      if (hard && latestTurnStart !== undefined && latestTurnStart < renewal.at) return;
       if (!hard) {
-        if (renewal.mode === "switched") {
-          if ((origin?.processStamp !== undefined || origin?.processStartedAt !== undefined)
-            && (!origin.processStamp || origin.processStartedAt === undefined || origin.processStartedAt <= renewal.at
-              || !quotaStampAfter(renewal.stamp, origin.processStamp))) return;
-          if (this.hooks.allowSwitchedReading?.(reporter, renewal.at, origin) !== true) return;
-        }
+        const processProved = origin?.processStamp === undefined && origin?.processStartedAt === undefined
+          || !!origin.processStamp && origin.processStartedAt !== undefined && origin.processStartedAt > renewal.at
+            && quotaStampAfter(renewal.stamp, origin.processStamp);
+        const providerAllowed = renewal.mode === "reset" || processProved && this.hooks.allowSwitchedReading?.(reporter, renewal.at, origin) === true;
         windows = windows.filter(w => {
-          const discarded = renewal.discarded[readingKey(w.id, windowKind(w))];
+          const kind = windowKind(w);
+          if (kind === "manual") return true; // Only the authenticated console path supplies this kind.
+          if (!providerAllowed) return false;
+          const discarded = renewal.discarded[readingKey(w.id, kind)];
           return !discarded || discarded.used !== quotaFraction(w.used) || discarded.resetsAt !== w.resetsAt;
         });
         if (!windows.length) return;
+        const baselines = this.forecastBaselines.get(peer) ?? new Map();
+        for (const window of windows) {
+          if (windowKind(window) !== "native" || !Number.isFinite(window.used)) continue;
+          const baseline = baselines.get(window.id);
+          if (baseline && at < baseline.at) continue;
+          if (!baseline || baseline.resetsAt !== window.resetsAt || quotaFraction(window.used) < baseline.used) {
+            baselines.set(window.id, { at, used: quotaFraction(window.used), resetsAt: window.resetsAt });
+          }
+        }
+        this.forecastBaselines.set(peer, baselines);
+        if (!windows.some(window => windowKind(window) === "native")) accountUsage = undefined;
       }
     }
     if (accountUsage !== undefined && Number.isFinite(at)) {
@@ -422,6 +437,12 @@ export class Budget {
     // A new refusal may end the override before this same window has reset.
     if (bounds) this.resetBounds.set(peer, bounds);
     return true;
+  }
+
+  forecastBaseline(peer: PeerId, window: UsageWindow): { at: number; used: number } | undefined {
+    if (windowKind(window) !== "native") return undefined;
+    const baseline = this.forecastBaselines.get(this.account(peer))?.get(window.id);
+    return baseline?.resetsAt === window.resetsAt ? baseline : undefined;
   }
 
   renewalAt(peer: PeerId): number | undefined {
@@ -602,6 +623,7 @@ export class Budget {
         if (record) this.db.query("DELETE FROM budget_pauses WHERE peer = ?").run(peer);
       }).immediate();
       this.renewals.set(peer, renewal);
+      this.forecastBaselines.delete(peer);
       this.pausing.delete(peer);
       this.readings.delete(peer);
       this.lastSeen.delete(peer);

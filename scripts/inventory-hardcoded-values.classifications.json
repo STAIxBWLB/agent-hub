@@ -1118,6 +1118,8 @@
   "src/hub/board.ts:variants:inline:variants=0#0": "operational",
   "src/hub/budget-projection.ts:\"5h\":inline:5h=300#0": "safety floor",
   "src/hub/budget-projection.ts:EARLY_WARNING_MS:constant:EARLY_WARNING_MS=60 * 60000#0": "operational",
+  "src/hub/budget-projection.ts:MIN_RENEWED_USAGE_GAIN:constant:MIN_RENEWED_USAGE_GAIN=0.05#0": "safety floor",
+  "src/hub/budget-projection.ts:PROJECTION_BUCKET_MS:constant:PROJECTION_BUCKET_MS=60 * 60000#0": "contract",
   "src/hub/budget-projection.ts:projectExhaustion:inline:inside.length < 2=2#0": "safety floor",
   "src/hub/budget-projection.ts:tokens:inline:tokens=300#0": "safety floor",
   "src/hub/budget-projection.ts:total:inline:points.filter(p => finite(p.at) && finite(p.tokens) && p.tokens > 0 && p.at >= windowEvidenceStart && p.at <= now).reduce=0#0": "contract",

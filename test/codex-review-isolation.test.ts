@@ -4,6 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { realPath } from "../src/hub/project.ts";
 import { codexCoreDenyGlobs, codexReviewerBackend, denyCoversDirectory } from "../src/adapters/codex-review-isolation.ts";
+import { compareNextCodexQuotaHome } from "../src/adapters/codex-appserver.ts";
 import { writeTrust } from "../src/adapters/compat.ts";
 import type { ReviewerPrepareContext } from "../src/adapters/reviewer-print.ts";
 
@@ -485,4 +486,26 @@ test("#1493 when no usable base exists the refusal is fixture_root_denied, names
     expect(readFileSync(f.calls, "utf8")).not.toContain('["sandbox"');
     expect(readdirSync(join(denied, "tmp"))).toEqual([]);
   } finally { f.close(); }
+});
+
+test("Codex reviewer preparation and quota-home comparison use the same configured home", async () => {
+  const f = fixture(), home = join(f.root, "home"), codexHome = join(f.root, "codex-home");
+  const previousHome = process.env.HOME, previousCodexHome = process.env.CODEX_HOME;
+  try {
+    mkdirSync(home); mkdirSync(codexHome);
+    process.env.HOME = home;
+    process.env.CODEX_HOME = codexHome;
+    const launch = await codexReviewerBackend.prepare(f.ctx);
+    if ("unavailable" in launch) throw new Error(launch.unavailable);
+    try {
+      expect(launch.env?.HOME).toBe(home);
+      expect(launch.env?.CODEX_HOME).toBe(codexHome);
+      expect(compareNextCodexQuotaHome(f.ctx.peer, codexHome)).toBe("same");
+      expect(compareNextCodexQuotaHome(f.ctx.peer, home)).toBe("different");
+    } finally { await launch.cleanup?.(); }
+  } finally {
+    if (previousHome === undefined) delete process.env.HOME; else process.env.HOME = previousHome;
+    if (previousCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = previousCodexHome;
+    f.close();
+  }
 });

@@ -1,3 +1,5 @@
+import type { NeedItem } from "../ui/needs.ts";
+import { attentionCommand } from "./attention.ts";
 import type { ReviewGate, ReviewUnknownQuota } from "../hub/review-budget.ts";
 import { projectionText } from "../hub/budget-projection.ts";
 import { quotaAccountReading } from "../hub/quota-account.ts";
@@ -19,8 +21,6 @@ import type { SpecsStatus } from "../hub/specs-task.ts";
 import { queueResolveChoices, queueResolveCommand } from "../hub/person-command.ts";
 
 export interface DoctorCheck { section: "Tools" | "Hub" | "Config" | "Models" | "Memory"; level: "ok" | "warn" | "fail" | "unknown"; name: string; detail: string }
-import { attentionCommand } from "./attention.ts";
-import type { NeedItem } from "../ui/needs.ts";
 
 export interface StatusOutput {
   attentionItems?: readonly NeedItem[];
@@ -656,6 +656,11 @@ export function renderBudget(data: BudgetOutput, columns?: number, now = Date.no
   // A peer with no number says why, in its own line, so a peer without quota is not mistaken for one that has not reported.
   for (const note of data.peers ?? []) out.push(...detail(note.peer, note.note, columns, peerTone(note.peer)));
   for (const [peer, b] of Object.entries(data.budget)) if (b.paused) out.push(...detail(`paused ${peer}`, `${b.paused.reason ?? "budget"}${typeof b.paused.resetsAt === "number" ? `; resumes ${relative(b.paused.resetsAt, now)}` : ""}`, columns, "attention"));
+  for (const [peer, b] of Object.entries(data.budget)) {
+    if (b.renewable !== true || !/^[a-z0-9][a-z0-9-]*$/.test(peer) || !(b.paused || b.warnings?.length)) continue;
+    out.push(...detail("Same account after resetting its quota", `ahub budget renew ${peer} --reset`, columns));
+    out.push(...detail("After switching accounts", `ahub budget renew ${peer} --switched`, columns));
+  }
   for (const [peer, b] of Object.entries(data.budget)) {
     const info = b.paused ? quotaAccountReading(b.accountUsage) : undefined;
     if (!info) continue;

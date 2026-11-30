@@ -417,8 +417,13 @@ moved-task notice. Manual pauses and conductor holds remain. Until an
 admissible reading arrives, quota is unknown. A renewal never overrides the
 next gate. Switched Codex compares its members' effective homes in memory and
 requires a proved post-renewal app-server for soft quota. Switched Claude
-remains unknown while native account evidence is unverified. Provider refusals
-from a turn known to predate the renewal cannot set its baseline.
+remains unknown while native account evidence is unverified. A hard refusal
+counts unless the turn can be proved to have started before renewal. A
+whole-second timestamp proves this only if that entire second predates
+renewal. The person's manual reading can trigger the gate in either mode and
+never supplies provider evidence. If a provider window began before renewal,
+a forecast requires a fresh provider baseline and a measurable increase in
+usage that covers the same span as the tokens used to estimate capacity.
 
 
 - Sources (amended in M5). Codex: `account/rateLimits/read` sent through the TUI's

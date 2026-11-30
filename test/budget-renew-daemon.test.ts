@@ -43,6 +43,18 @@ test("#1806 person control renewal compares the next Codex home before changing 
     const renewed = await person.request({ t: "budget_renew", peer: "codex", mode: "switched", callerHome: alias });
     expect(renewed).toMatchObject({ ok: true, account: "codex", homeComparison: "same", moved: [] });
     expect((await person.request({ t: "budget" })).budget.codex?.paused).toBeUndefined();
+    for (const peer of ["claude", "codex"]) for (const mode of ["reset", "switched"]) {
+      expect((await person.request({ t: "budget_renew", peer, mode, callerHome: alias })).ok).toBe(true);
+      const manual = await person.request({ t: "budget", set: { peer, used: 1 } });
+      expect(manual.ok).toBe(true);
+      expect(manual.budget[peer].windows).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "manual", used: 1 })]));
+      let paused = manual.budget[peer].paused;
+      for (let attempt = 0; attempt < 30 && !paused; attempt++) {
+        await Bun.sleep(10);
+        paused = (await person.request({ t: "budget" })).budget[peer].paused;
+      }
+      expect(paused).toBeDefined();
+    }
     expect(readFileSync(join(stateDir, "events.jsonl"), "utf8")).not.toContain("RENEW_HOME");
   } finally {
     tools?.close(); person?.close(); await hub?.stop();

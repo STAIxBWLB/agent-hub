@@ -3949,7 +3949,7 @@ export async function startDaemon(opts: DaemonOptions) {
     const cached = window.stale ? undefined : projectionCache.get(key);
     const projection = cached && now - cached.at < PROJECTION_TTL_MS ? cached.value : (() => {
       const value = projectExhaustion({
-        used: window.used, windowStart, resetsAt, now, stale: window.stale, renewedAt: budget.renewalAt(peer),
+        used: window.used, windowStart, resetsAt, now, stale: window.stale, renewedAt: budget.renewalAt(peer), baseline: budget.forecastBaseline(peer, window),
         lookbackMs: windowMins > 0 ? Math.min(PROJECTION_LOOKBACK_MS, windowMins * 60_000) : PROJECTION_LOOKBACK_MS,
         points: windowStart === null || window.stale ? [] : usageRollup.points(peer, windowStart, now),
       });
@@ -3971,7 +3971,9 @@ export async function startDaemon(opts: DaemonOptions) {
       const at = earlyBudgetWarning(window.projection, window.resetsAt, now);
       return at === undefined ? [] : [{ window: window.id, at }];
     });
-    return { ...row, windows, ...(warnings.length ? { warnings } : {}) };
+    const def = definitionOf(peer);
+    return { ...row, windows, ...(warnings.length ? { warnings } : {}),
+      ...(def?.budget && !def.budget.quotaExempt ? { renewable: true } : {}) };
   }
   function budgetViews(status: ReturnType<Budget["status"]>): ReturnType<Budget["status"]> {
     return Object.fromEntries(Object.entries(status).map(([peer, row]) => [peer, windowRow(peer, row)]));
@@ -9565,11 +9567,11 @@ export async function startDaemon(opts: DaemonOptions) {
         },
         facts: env => env.private ? undefined : reviewDiff(executionCwd, env.refs?.commit, { privatePath: path => isDenied(path, config.local.deny) || matchesPolicy(executionCwd, path, config.pii?.paths ?? [], true), nameable: tasks.nameable }),
         verdictSince: (task, since) => board.get(task)?.history.some(h => h.by === peer && h.at >= since && (h.event === "approved" || h.event === "changes_requested")) === true,
-        onQuota: (value, attempt, current) => {
+        onQuota: (value, attempt, current, turnStartedAt) => {
           const reading = nativeReviewerQuota(value);
           if (!reading || !current() || bus.peers.get(peer) !== reviewer || !/^[a-f0-9]{32}$/.test(attempt)) return false;
-          const turnStartedAt = turns.get(peer)?.start, renewedAt = budget.renewalAt(peer);
-          if (turnStartedAt !== undefined && renewedAt !== undefined && turnStartedAt < renewedAt) return false;
+          const renewedAt = budget.renewalAt(peer);
+          if (renewedAt !== undefined && turnStartedAt < renewedAt) return false;
           unsettledReviewerQuota.set(attempt, { account: accountOf(peer), peer });
           budget.report(peer, [reading], true, Date.now(), undefined, { turnStartedAt });
           return budget.record(peer) !== undefined;
@@ -9606,14 +9608,14 @@ export async function startDaemon(opts: DaemonOptions) {
           const safe = visible && hostSafe && diagnostic.refusal !== undefined && boundedSafe(diagnostic.refusal) && tasks.publicMetadataText(diagnostic.refusal) ? diagnostic.refusal : undefined;
           log(reviewerNoVerdictLine(peer, diagnostic, safe, !visible));
         },
-        onUnavailable: (failure, current) => {
+        onUnavailable: (failure, current, turnStartedAt) => {
           const attached = () => current() && bus.peers.get(peer) === reviewer;
           if (!attached()) return false;
           if (failure.cause === "quota") {
             const readings = (failure.quota ?? []).map(nativeReviewerQuota).filter((row): row is NonNullable<typeof row> => row !== undefined);
             // ponytail: reviewer-only children have no attached native quota transport. Only an attached account sibling
             // or Budget's existing evaluate/expiry paths can end a pause; never infer an early reset here.
-            if (readings.length && !budget.record(peer)) budget.report(peer, readings, true);
+            if (readings.length && !budget.record(peer)) budget.report(peer, readings, true, Date.now(), undefined, { turnStartedAt });
             // Canonical account handoff may already have moved this exact review while applying the hard pause.
             if (!tasks.reviewBindingCurrent(peer, failure.task, failure)) return true;
           }
@@ -13873,8 +13875,9 @@ export async function startDaemon(opts: DaemonOptions) {
         if (msg.resume) {
           if (!budget.override(String(msg.resume))) return void reply({ t: "budget", ok: false, error: `${msg.resume} is not paused by the budget coordinator` });
         } else if (msg.set) {
+          if (c.instructed) return void reply({ t: "budget", ok: false, error: "only the person may set quota; use ahub budget in a person terminal" });
           const used = Number(msg.set.used);
-          if (!bus.peers.has(String(msg.set.peer)) && !budget.record(String(msg.set.peer))) return void reply({ t: "budget", ok: false, error: `unknown peer: ${msg.set.peer}` });
+          if (!bus.peers.has(String(msg.set.peer)) && !budget.record(String(msg.set.peer)) && budget.renewalAt(String(msg.set.peer)) === undefined) return void reply({ t: "budget", ok: false, error: `unknown peer: ${msg.set.peer}` });
           if (!(used >= 0 && used <= 1)) return void reply({ t: "budget", ok: false, error: "used must be between 0 and 1" });
           budget.report(String(msg.set.peer), [{ id: msg.set.window === "week" ? "week" : "5h", kind: "manual", used, ...(msg.set.resetsInMs ? { resetsAt: Date.now() + Number(msg.set.resetsInMs) } : {}), source: "ahub budget set" }]);
         }

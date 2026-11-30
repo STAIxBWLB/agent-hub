@@ -22,7 +22,6 @@ import type { CapabilityManifest } from "../hub/capabilities.ts";
 import { codexSkillsManifest, NATIVE_PINS } from "./native-capabilities.ts";
 import { ACTION_BUDGET_OPTION, type ActionGateVerdict, type PermissionRequest } from "./acp.ts";
 
-// ponytail: paused quota reads use a fixed 60s cadence; a validated operational cadence setting is the upgrade path if tuning is needed.
 function effectiveAppServerHome(env: NodeJS.ProcessEnv): string | undefined {
   const configured = env.CODEX_HOME;
   if (configured?.trim()) return isAbsolute(configured) ? configured : undefined;
@@ -40,6 +39,7 @@ export function compareNextCodexQuotaHome(peer: string, callerHome: string | und
   return compareQuotaHomes(callerHome, effectiveAppServerHome(peerChildEnv(peer)));
 }
 
+// ponytail: paused quota reads use a fixed 60s cadence; a validated operational cadence setting is the upgrade path if tuning is needed.
 const PAUSED_USAGE_POLL_MS = 60_000;
 const QUOTA_TURN_HISTORY = 128;
 
@@ -1046,7 +1046,7 @@ export class CodexPeer extends BasePeer {
       const key = typeof params.threadId === "string" && typeof params.turnId === "string" ? `${params.threadId}\0${params.turnId}` : undefined;
       const turnStartedAt = key ? this.quotaTurnStarts.get(key) : undefined;
       this.opts.onUsage?.({ rateLimitReachedType: "usageLimitExceeded" }, true, undefined,
-        turnStartedAt === undefined ? undefined : { turnStartedAt });
+        turnStartedAt === undefined ? undefined : { turnStartedAt, turnStartedAtLatest: turnStartedAt + 999 });
     }
     if (link !== this.link || params.threadId !== this.threadId) return;
     // #878: the bound thread's name and its plan's in-progress step, for the hub's DOING column only.

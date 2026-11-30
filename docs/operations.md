@@ -5924,7 +5924,15 @@ continue and check the task board for work already handed over. Use reset for
 the same account and switched for a different one. Either mode can be used
 before or during a budget pause. Renewal keeps manual and conductor holds,
 leaves moved work with its current owner and clears earlier quota evidence.
-An old or repeated value cannot establish a new baseline.
+An old or repeated provider value cannot establish a new baseline. A quota value
+set explicitly through the authenticated console at or after renewal can trigger
+the gate. It provides no evidence about which process produced a provider reading.
+
+When the provider window predates renewal, the first accepted provider reading
+sets the forecast baseline. The forecast uses later token buckets and requires
+usage to rise by at least five percentage points because the provider values are
+coarse. A bucket that straddles the baseline can leave the forecast unknown.
+After a hub restart, the hub needs a fresh baseline for that window.
 
 Claude's in-session account change remains unverified. After a switch, a
 statusline value stays unknown until the hub can prove its session is using the

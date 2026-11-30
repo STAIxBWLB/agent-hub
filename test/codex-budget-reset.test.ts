@@ -182,7 +182,7 @@ test("#1806 a stopped Codex compares the next spawn home without returning eithe
 test("#1806 a Codex hard refusal carries the native start time of its own turn", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-codex-hard-origin-"));
   cleanup.push(() => rmSync(cwd, { recursive: true, force: true }));
-  const hard: { turnStartedAt?: number }[] = [];
+  const hard: { turnStartedAt?: number; turnStartedAtLatest?: number }[] = [];
   const fake = startFakeAppServer();
   cleanup.push(fake.stop);
   const peer = new CodexPeer("codex", { proxyPort: 0, appPort: 0, upstreamUrl: fake.url, cwd,
@@ -201,5 +201,6 @@ test("#1806 a Codex hard refusal carries the native start time of its own turn",
     fake.notify("error", { threadId: "th1", turnId, error: { codexErrorInfo: "usageLimitExceeded" } });
   }
   await until(() => hard.length === 2);
-  expect(hard).toEqual([{ turnStartedAt: 1_800_000_000_000 }, { turnStartedAt: 1_800_000_001_000 }]);
+  expect(hard).toEqual([{ turnStartedAt: 1_800_000_000_000, turnStartedAtLatest: 1_800_000_000_999 },
+    { turnStartedAt: 1_800_000_001_000, turnStartedAtLatest: 1_800_000_001_999 }]);
 });
