@@ -106,6 +106,30 @@ for (const kind of kinds) {
     expect(existsSync(log) && readFileSync(log, "utf8").includes("blocked")).toBe(true);
   }, 30_000);
 
+  for (const fault of ["log-junk", "log-symlink", "log-dir", "log-huge"]) {
+    test(`${kind}: a network log that is not absent or an empty regular file (${fault}) is never a pass`, async () => {
+      const { result, f } = await leg(kind, fault);
+      expect(result).toMatchObject({ status: "fail" });
+      expect(JSON.parse(readFileSync(join(f.root, `capabilities-${kind}`, "result.json"), "utf8")).networkAttempts).toBe(-1);
+    }, 30_000);
+  }
+
+  test(`${kind}: the driver sends no group signal once the leader is reaped (only signal 0 probes)`, async () => {
+    for (const fault of [undefined, "survivor"]) {
+      const f = fixture(kind, fault);
+      const inner = f.context.run, record = join(f.root, "killpg.json");
+      f.context.run = async (argv, options) => {
+        const wrapped = [argv[0]!, join(import.meta.dir, "fakes/compat-driver-killpg-record.py"), argv[argv.length - 2]!, argv[argv.length - 1]!, record];
+        return inner(wrapped, options);
+      };
+      await runCapabilityProofs(f.context);
+      const calls = JSON.parse(readFileSync(record, "utf8")) as { signal: number; reapedBefore: boolean }[];
+      expect(calls.filter(call => call.signal !== 0 && call.reapedBefore)).toEqual([]);
+      expect(calls.some(call => call.signal === 15)).toBe(true);
+      if (fault) await Bun.sleep(3600);
+    }
+  }, 40_000);
+
   test(`${kind}: a candidate that cannot be shown to have loaded the marker preload is not-run, never a pass`, async () => {
     const f = fixture(kind);
     // The native binary ignores NODE_OPTIONS: the command port is told to drop it from the environment the driver hands the candidate.
@@ -141,9 +165,9 @@ for (const kind of kinds) {
     const { result, f } = await leg(kind, "survivor");
     expect(result?.status).toBe("fail");
     expect(JSON.parse(readFileSync(join(f.root, `capabilities-${kind}`, "result.json"), "utf8"))).toMatchObject({ survivor: true, status: "fail", cause: "cleanup" });
-    // The helper would end by itself after 9 s. It must already be gone: the driver killed the whole group.
-    const alive = Bun.spawnSync(["pgrep", "-f", "process.on('SIGTERM'"]).stdout.toString().trim();
-    expect(alive).toBe("");
+    // The driver signals no group after the leader is reaped, so a helper may live on until it ends by itself (3 s). Nothing may remain afterwards.
+    await Bun.sleep(3600);
+    expect(Bun.spawnSync(["pgrep", "-f", "process.on('SIGTERM'"]).stdout.toString().trim()).toBe("");
   }, 40_000);
 
   test(`${kind}: the driver itself fails a surviving helper even when the command port reports a clean stop`, async () => {
@@ -151,7 +175,7 @@ for (const kind of kinds) {
     const inner = f.context.run;
     f.context.run = async (argv, options): Promise<CommandResult> => ({ ...(await inner(argv, options)), ownedStopConfirmed: true, survivorDetected: false });
     expect((await runCapabilityProofs(f.context))["listing-shape"]).toEqual({ status: "fail", cause: "cleanup" });
-    await Bun.sleep(6500);
+    await Bun.sleep(3600);
   }, 40_000);
 
   test(`${kind}: a cleanup the command port cannot confirm fails the leg`, async () => {

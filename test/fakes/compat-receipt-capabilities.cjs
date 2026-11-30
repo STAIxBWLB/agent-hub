@@ -9,12 +9,17 @@ const fault = fixture.fault, qwen = process.argv.includes("--acp");
 const send = value => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...value }) + "\n");
 
 if (fault === "network") { try { require("node:https").get("https://receipt.invalid"); } catch { /* the preload refuses and logs it */ } }
+const logPath = process.env.PROBE_NETWORK_LOG;
+if (fault === "log-junk") fs.writeFileSync(logPath, "something else\n");
+if (fault === "log-symlink") fs.symlinkSync("/dev/null", logPath);
+if (fault === "log-dir") fs.mkdirSync(logPath);
+if (fault === "log-huge") fs.writeFileSync(logPath, Buffer.alloc(2 * 1024 * 1024));
 if (fault === "foreign-marker") fs.appendFileSync(process.env.PROBE_GUARD_MARKER, "pid=1\n");
 if (fault === "survivor") {
-  // A helper in the candidate's own process group that ignores SIGTERM and ends by itself, so the test leaves nothing behind. The fake does not answer anything until the helper
+  // A helper in the candidate's own process group that ignores SIGTERM and ends by itself within 3 s, so the test leaves nothing behind. The fake does not answer anything until the helper
   // has installed its handler, otherwise a fast exchange would stop the group before the helper could ignore the signal.
   const ready = path.join(__dirname, "helper-ready");
-  const helper = require("node:child_process").spawn(process.execPath, ["-e", "process.on('SIGTERM',()=>{});require('node:fs').writeFileSync(process.argv[1],'1');setTimeout(()=>process.exit(0),9000)", ready], { stdio: "ignore" });
+  const helper = require("node:child_process").spawn(process.execPath, ["-e", "process.on('SIGTERM',()=>{});require('node:fs').writeFileSync(process.argv[1],'1');setTimeout(()=>process.exit(0),3000)", ready], { stdio: "ignore" });
   helper.unref();
   const gate = new Int32Array(new SharedArrayBuffer(4));
   for (let i = 0; i < 100 && !fs.existsSync(ready); i++) Atomics.wait(gate, 0, 0, 50);

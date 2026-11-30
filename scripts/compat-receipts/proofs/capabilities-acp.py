@@ -16,6 +16,7 @@ import pathlib
 import re
 import selectors
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -87,6 +88,50 @@ def compare_qwen(update, commands):
     return {'builtins': len(by_name) - len(skills), 'skills': len(skills), 'extras': 0}
 
 
+def leader_exited(pid):
+    """True once the child is a zombie, False while it runs, None when that cannot be told. It never reaps: waitid with WNOWAIT only looks."""
+    try:
+        return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is not None
+    except (AttributeError, ChildProcessError):
+        return None
+
+
+def open_regular(path, limit):
+    """Open once without following links; return (size, bytes) of a regular file within the limit, or None when absent. Anything else raises Mismatch."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise Mismatch('unreadable')
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise Mismatch('unreadable')
+        return os.read(fd, limit + 1) if info.st_size else b''
+    except OSError:
+        raise Mismatch('unreadable')
+    finally:
+        os.close(fd)
+
+
+def network_attempts(path):
+    """0 only for an absent or zero-byte regular file. Any content, link, other type, oversize or read failure is -1: never a pass."""
+    try:
+        data = open_regular(path, 1048576)
+    except Mismatch:
+        return -1
+    return 0 if data is None or data == b'' else -1
+
+
+def read_regular(path, limit, line):
+    try:
+        data = open_regular(path, limit)
+    except Mismatch:
+        return False
+    return data is not None and line in data.decode('utf-8', 'replace').splitlines()
+
+
 def run_listing(config):
     root = pathlib.Path(config['root'])
     marker = pathlib.Path(config['marker'])
@@ -134,7 +179,7 @@ def run_listing(config):
                     raise Mismatch('oversized')
                 if key.data == 'out':
                     buffer += data
-            if p.poll() is not None and not sel.get_map():
+            if leader_exited(p.pid) and not sel.get_map():
                 raise Mismatch('exited')
 
     try:
@@ -202,58 +247,59 @@ def run_listing(config):
         if p is None:
             result['groupGone'] = True
         else:
-            # Never signal a group after reaping its leader: that PGID may be reused. While the leader is still unreaped it holds the group id, so the
-            # group can be signalled safely: SIGTERM first, then SIGKILL to the whole group if any member (a helper that ignores SIGTERM) is still there.
+            # Containment rule: the group is signalled only while the UNREAPED leader holds its id (an exited, unreaped leader still does). The
+            # leader is never reaped (no poll, no wait) before the last group signal: waitid with WNOWAIT looks at it without reaping. After the
+            # reap only signal 0 probes are sent. Everything here fits the runner's own 250 ms SIGTERM grace, which can SIGKILL this driver.
             group = p.pid
 
-            def alive():
-                # An exited but unreaped leader still answers a group probe, so it is reaped first. Its group id then stays ours only while a member remains.
-                p.poll()
-                try:
-                    os.killpg(group, 0)
-                    return True
-                except ProcessLookupError:
-                    return False
-                except PermissionError:
-                    return True
+            def drain(until):
+                # What still holds the candidate's pipes open is alive: pipes at EOF mean no member kept them.
+                while sel.get_map() and time.monotonic() < until:
+                    for key, _ in sel.select(.01):
+                        try:
+                            data = os.read(key.fileobj.fileno(), 16384)
+                        except OSError:
+                            data = b''
+                        if not data:
+                            sel.unregister(key.fileobj)
 
-            def leader_owns_group():
+            def send(number):
                 try:
-                    return os.getpgid(group) == group
-                except ProcessLookupError:
-                    return False
-
-            if alive() and (p.poll() is None and leader_owns_group()):
-                os.killpg(group, signal.SIGTERM)
-            deadline = time.monotonic() + 3
-            while alive() and time.monotonic() < deadline:
-                time.sleep(.05)
-            if alive():
-                # A member outlived the polite stop. It is still killed so nothing is left behind, but the leg can never pass: the candidate did not stop cleanly.
-                result['survivor'] = True
-                # The group still answers a probe, so a member is alive, and no process group id is reused while one exists: signalling it cannot reach an unrelated group.
-                try:
-                    os.killpg(group, signal.SIGKILL)
-                except ProcessLookupError:
+                    os.killpg(group, number)
+                except (ProcessLookupError, PermissionError):
                     pass
+
+            if leader_exited(group) is None:
+                result['survivor'] = True  # nothing is known about the leader, so nothing is signalled
+            else:
+                send(signal.SIGTERM)
+                until = time.monotonic() + .08
+                while not leader_exited(group) and time.monotonic() < until:
+                    time.sleep(.01)
+                drain(until)
+                if not leader_exited(group) or sel.get_map():
+                    # The leader ignored SIGTERM, or a member still holds a pipe. It is still unreaped, so it still holds the group id and this last group signal is safe.
+                    result['survivor'] = True
+                    send(signal.SIGKILL)
             try:
-                p.wait(timeout=3)
+                p.wait(timeout=.05)
             except subprocess.TimeoutExpired:
                 pass
-            for _ in range(30):
-                if not alive():
+            # Reaped (or not): from here only signal 0 probes. A member that lives on keeps the id reserved and is reported as cleanup, never signalled.
+            for _ in range(3):
+                try:
+                    os.killpg(group, 0)
+                    result['survivor'] = True
+                except ProcessLookupError:
                     result['groupGone'] = True
                     break
-                time.sleep(.1)
-        try:
-            lines = marker.read_text().splitlines() if marker.is_file() and marker.stat().st_size <= 4096 else []
-            result['marker'] = p is not None and ('pid=%d' % p.pid) in lines
-        except OSError:
-            result['marker'] = False
-        try:
-            result['networkAttempts'] = network.read_text().count('blocked') if network.is_file() and network.stat().st_size <= maximum else (0 if not network.exists() else -1)
-        except OSError:
-            result['networkAttempts'] = -1
+                except PermissionError:
+                    break
+                time.sleep(.02)
+            if p.returncode is None:
+                result['groupGone'] = False
+        result['marker'] = p is not None and read_regular(marker, 4096, 'pid=%d' % p.pid)
+        result['networkAttempts'] = network_attempts(network)
         sel.close()
         for number, handler in previous.items():
             signal.signal(number, handler)
