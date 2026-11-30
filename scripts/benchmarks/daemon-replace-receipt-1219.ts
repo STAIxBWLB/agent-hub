@@ -13,6 +13,7 @@ import { syntheticClaudeParentEvidenceSetup } from "../../test/fakes/claude-chan
 const config = { ...DEFAULT_CONFIG, batch_ms: 0, memory: { ...DEFAULT_CONFIG.memory, enabled: false }, inference: { ...DEFAULT_CONFIG.inference, enabled: false } };
 const dir = realPath(mkdtempSync(join(tmpdir(), "ahub-receipt-1219-")));
 // The in-process daemon reads these from this process, so isolate the parent too (HOME alone does not isolate the hub home).
+for (const key of Object.keys(process.env)) if (key.startsWith("AGENTHUB_") || key === "CLAUDECODE" || key === "CLAUDE_CODE_SESSION_ID") delete process.env[key];
 Object.assign(process.env, { HOME: dir, AGENTHUB_HOME: join(dir, "hub-home"), AMEM_HOME: join(dir, "memory-home"), CLAUDE_CONFIG_DIR: join(dir, "claude-home") });
 const start = () => startDaemon({ cwd: dir, stateDir: dir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, config });
 const until = async (check: () => boolean, ms: number) => { const t = Date.now(); while (!check() && Date.now() - t < ms) await Bun.sleep(10); return check(); };
