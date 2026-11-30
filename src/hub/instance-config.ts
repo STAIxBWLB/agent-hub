@@ -4,7 +4,7 @@ import { createProjectAdapterCatalog, defaultPeerRoles, definitionOf, type Proje
 import { readAdapterModuleDeclarations, type AdapterModuleDeclaration } from "../adapters/external-modules.ts";
 import { externalMetadataDefinitions, moduleArray, moduleDataObject, moduleText } from "../adapters/external-metadata.ts";
 import { readControl, stateDirFor } from "./control-client.ts";
-import { conductorPeer } from "./conductor.ts";
+import { conductorPeer } from "./conductor-peer.ts";
 import { configRefusal } from "./config-trust.ts";
 import { isPermissionMode } from "./permission-mode.ts";
 import { validateInstances, type InstancesConfig } from "./instances.ts";

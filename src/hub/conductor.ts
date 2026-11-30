@@ -7,6 +7,8 @@ import { CONDUCTOR_TOOL_NAMES } from "./hub-tools.ts";
 import { HUB, sanitize, USER } from "./envelope.ts";
 import { OWNERSHIP_EVENTS, type TaskAssignmentRole } from "./tasks.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
+import { conductorPeer, peerId } from "./conductor-peer.ts";
+export { conductorPeer };
 import type { StartMode } from "./start-mode.ts";
 import type { HubEvent } from "./events.ts";
 import type { SupervisionFeed } from "./supervision.ts";
@@ -35,27 +37,6 @@ export function publicPeerBudget(status: PublicBudgetStatus, nameable: (text: st
     ...(value.paused ? { paused: { since: value.paused.since, resetsAt: value.paused.resetsAt, reason: "quota" } } : {}),
     ...(value.paused && quotaAccountReading(value.accountUsage) ? { accountUsage: quotaAccountReading(value.accountUsage) } : {}),
   }]));
-}
-
-const PEER = /^[a-z][a-z0-9-]{0,31}$/;
-const peerId = (value: unknown, preEffect = false): string => {
-  if (typeof value !== "string" || /\s/.test(value) || !PEER.test(value) || ["user", "hub", "digest"].includes(value)) throw new (preEffect ? PreEffectToolRefusal : Error)("peer must be a valid agent peer id");
-  return value;
-};
-
-/** Validate before listening; missing configuration grants nobody the conductor role. */
-export function conductorPeer(roles: unknown): string | null {
-  if (roles === undefined) return null;
-  if (!roles || typeof roles !== "object" || Array.isArray(roles)) throw new Error("roles must be an object of peer role lists");
-  let conductor: string | null = null;
-  for (const [peer, list] of Object.entries(roles)) {
-    peerId(peer);
-    if (!Array.isArray(list) || list.some((r) => typeof r !== "string")) throw new Error(`roles.${peer} must be a list of role names`);
-    if (!list.includes("conductor")) continue;
-    if (conductor !== null) throw new Error("roles may name at most one conductor peer");
-    conductor = peer;
-  }
-  return conductor;
 }
 
 /** The role check always comes first; default-allow capabilities cannot grant a role. */
