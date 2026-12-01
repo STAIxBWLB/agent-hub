@@ -5,13 +5,14 @@ Snapshot recorded 2026-11-25 for #1654 T1.
 Generated from the built-in dispatch table, adapter entries and HELP. Width is measured in terminal cells on color-off help at 80 columns.
 Overview summaries are recorded verbatim for the T2 grammar pass. Help-only entries include global forms.
 
-Overview width: 79 cells. Dispatch entries: 92. Help command words: 94.
+Overview width: 79 cells. Dispatch entries: 93. Help command words: 95.
 
 | Command | Dispatch | Help width | Overview summary (cells) | Example | Flags | Observed help deviations |
 | --- | --- | ---: | --- | --- | --- | --- |
 | --live-test | Help only | 76 | Projects / user-authorized console delegation (person only) (48) | Yes | --project | Repeated forms |
 | --project | Help only | 44 | Projects / run a command against another project (37) | Yes | - | Repeated forms |
 | --version | commands/version.ts | 40 | Projects / print the installed version (27) | Yes | --version | Repeated forms |
+| accounts | commands/accounts.ts | 73 | Daemon and runtime / person only (11) | No | --from | Repeated forms |
 | agents | commands/agents.ts | 80 | Daemon and runtime / show each agent CLI's version and verdict (41) | Yes | --json --latest --revoke --as --pull | Repeated forms |
 | agy | adapter | 80 | Agents / start optional Antigravity CLI in this terminal (47) | Yes | --print-command --dry-run | Repeated forms |
 | answer | commands/answer.ts | 80 | Messages and approvals / list and answer open hub_ask questions (38) | Yes | --other --instructed --json --color | Repeated forms |
@@ -152,6 +153,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | reset | fail (7), printOutput (3), renderLifecycleReceipt (2), renderResetPlan (1) |
 | role | fail (7), console.log (3) |
 | agents | Delegated / no direct output call |
+| accounts | Delegated / no direct output call |
 | upgrade | Delegated / no direct output call |
 | restart | Delegated / no direct output call |
 | recovery-run | fail (1) |
@@ -234,6 +236,7 @@ The separate report-by-task fixture measures 79 cells.
 
 | File and renderer | Text source | Report | Direct layout references | Fixture width or scope |
 | --- | --- | --- | --- | --- |
+| src/cli/accounts-import.ts:renderBlock | CLI | - | Inline / indirect | Unmeasured |
 | src/cli/agents-output.ts:renderAgents | CLI | Direct | Report, grid | Unmeasured |
 | src/cli/agents-output.ts:renderAgentsLatest | CLI | Direct | Report, grid | Unmeasured |
 | src/cli/answer-output.ts:renderAskAnswer | CLI | Direct | Report | Unmeasured |
