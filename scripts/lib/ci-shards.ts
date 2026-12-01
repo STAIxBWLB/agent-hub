@@ -6,6 +6,8 @@ export const BUDGET_SLACK = 0.25;
 /** The weights are regenerated about monthly (issue #1257): older than this reads as stale. */
 export const TIMINGS_MAX_AGE_DAYS = 35;
 
+export const MACOS_SHARD_COUNT = 5;
+
 export interface ShardJob { id: number; name: string; conclusion: string | null; startedAt: string | null; completedAt: string | null }
 export interface ShardTime { id: number; name: string; ms: number }
 
@@ -18,6 +20,14 @@ export function shardTimes(jobs: readonly ShardJob[]): ShardTime[] {
     .map((job) => ({ id: job.id, name: job.name, ms: Date.parse(job.completedAt!) - Date.parse(job.startedAt!) }))
     .filter((time) => Number.isFinite(time.ms) && time.ms >= 0)
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Require every distinct macOS shard from the current workflow matrix. */
+export function completeMacosShardTimes(times: readonly ShardTime[]): ShardTime[] | undefined {
+  const macos = times.filter(time => time.name.startsWith("check (macos-latest)")).sort((a, b) => a.name.localeCompare(b.name));
+  if (macos.length !== MACOS_SHARD_COUNT
+    || !macos.every((time, index) => time.name === `check (macos-latest) shard ${index + 1}/${MACOS_SHARD_COUNT}`)) return;
+  return macos;
 }
 
 /** The shards whose time exceeds the budget by more than `slack`. */

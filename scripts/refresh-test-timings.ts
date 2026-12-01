@@ -1,12 +1,12 @@
 // #1257 item 4: regenerate scripts/test-timings.json from one green main run of check.yml, and say whether a shard is over its budget.
 // Usage: bun scripts/refresh-test-timings.ts [run id] [--check]
-//   no run id: the newest completed, successful `push` run of check.yml on main whose four macOS shard jobs were timed (a reused gate has none).
+//   no run id: the newest completed, successful `push` run of check.yml on main whose five macOS shard jobs were timed (a reused gate has none).
 //   --check: only report (shard times, the 25 % rule, the age of the weights file); write nothing. Exit 1 when a shard is over budget or the weights are older than 35 days.
 // Cadence: monthly, or when a shard exceeds its budget by 25 % (docs/agent-notes/tests.md). Needs GITHUB_TOKEN or GH_TOKEN, or `gh auth token`.
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { GitHubApi, githubToken } from "./lib/github-api.ts";
-import { BUDGET_SLACK, SHARD_BUDGET_MS, shardTimes, shardsOverBudget, timingsStale, type ShardJob } from "./lib/ci-shards.ts";
+import { BUDGET_SLACK, SHARD_BUDGET_MS, MACOS_SHARD_COUNT, completeMacosShardTimes, shardTimes, shardsOverBudget, timingsStale, type ShardJob } from "./lib/ci-shards.ts";
 import { mergeTimings, timingsFromLog } from "./make-test-timings.ts";
 
 const root = resolve(import.meta.dir, "..");
@@ -32,13 +32,13 @@ else {
   const runs = await api.json<RunsPage>(`/repos/${repo}/actions/workflows/check.yml/runs?branch=main&event=push&status=success&per_page=20`);
   for (const run of runs.workflow_runs) {
     const found = await jobsOf(run.id);
-    if (shardTimes(found).filter((time) => time.name.startsWith("check (macos-latest)")).length === 4) { runId = run.id; jobs = found; break; }
+    if (completeMacosShardTimes(shardTimes(found))) { runId = run.id; jobs = found; break; }
   }
 }
-if (!runId) { console.error("refresh-test-timings: no recent green main run with four timed macOS shards; name a run id"); process.exit(1); }
+if (!runId) { console.error(`refresh-test-timings: no recent green main run with ${MACOS_SHARD_COUNT} timed macOS shards; wait for one or name its run id`); process.exit(1); }
 
 const times = shardTimes(jobs);
-const macos = times.filter((time) => time.name.startsWith("check (macos-latest)"));
+const macos = completeMacosShardTimes(times);
 console.log(`run ${runId}: ${times.map((time) => `${time.name.replace("check ", "")} ${(time.ms / 60000).toFixed(1)} min`).join(", ")}`);
 const over = shardsOverBudget(times);
 console.log(over.length ? `over budget (${SHARD_BUDGET_MS / 60000} min + ${BUDGET_SLACK * 100} %): ${over.join(", ")}` : `no shard over ${(SHARD_BUDGET_MS * (1 + BUDGET_SLACK)) / 60000} min`);
@@ -48,7 +48,7 @@ const stale = timingsStale(last, new Date());
 console.log(`scripts/test-timings.json last changed ${last ?? "unknown"}${stale ? " (older than 35 days: regenerate)" : ""}`);
 
 if (checkOnly) process.exit(over.length || stale ? 1 : 0);
-if (macos.length !== 4) { console.error(`refresh-test-timings: run ${runId} has ${macos.length} timed macOS shard jobs, need 4`); process.exit(1); }
+if (!macos) { console.error(`refresh-test-timings: run ${runId} does not have a complete set of ${MACOS_SHARD_COUNT} timed macOS shard jobs`); process.exit(1); }
 const logs = [];
 for (const shard of macos) {
   const rows = timingsFromLog(await api.log(shard.id, MAX_LOG_BYTES));

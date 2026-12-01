@@ -288,14 +288,16 @@ test("#548 a scratch check.sh spawned from a test in a sharded gate runs its own
   expect(leaked.err).not.toContain("check-docs.mjs");
 });
 
-// #1490 AC6: the Ubuntu leg runs six shards and the macOS leg four. The matrix, the name and the denominator agree (the generic #548 tests above read the count from the workflow), every
+// person decision 2026-12-01, macOS shard A
+// #1490 AC6: the Ubuntu leg runs six shards and the macOS leg five. The matrix, the name and the denominator agree (the generic #548 tests above read the count from the workflow), every
 // file runs in exactly one of six shards, and check.sh runs the once-only steps on shard 1 of six only.
-test("#1490 AC6 the Ubuntu leg has six shards and the macOS leg four, with the stable aggregate names unchanged", () => {
+// person decision 2026-12-01, macOS shard A
+test("#1490 AC6 the Ubuntu leg has six shards and the macOS leg five, with the stable aggregate names unchanged", () => {
   expect(jobs["ubuntu-shard"]!.strategy!.matrix.shard).toEqual([1, 2, 3, 4, 5, 6]);
-  expect(jobs["macos-shard"]!.strategy!.matrix.shard).toEqual([1, 2, 3, 4]);
+  expect(jobs["macos-shard"]!.strategy!.matrix.shard).toEqual([1, 2, 3, 4, 5]); // person decision 2026-12-01, macOS shard A
   expect(jobs["ubuntu-shard"]!.name).toBe("check (ubuntu-latest) shard ${{ matrix.shard }}/6");
   expect(gateEnv(jobs["ubuntu-shard"]!).AHUB_CHECK_SHARD).toBe("${{ matrix.shard }}/6");
-  expect(gateEnv(jobs["macos-shard"]!).AHUB_CHECK_SHARD).toBe("${{ matrix.shard }}/4");
+  expect(gateEnv(jobs["macos-shard"]!).AHUB_CHECK_SHARD).toBe("${{ matrix.shard }}/5"); // person decision 2026-12-01, macOS shard A
   expect(shownNames().filter(name => name.startsWith("check (ubuntu-latest) shard"))).toEqual([1, 2, 3, 4, 5, 6].map(index => `check (ubuntu-latest) shard ${index}/6`));
   expect(jobs.ubuntu!.name).toBe("check (ubuntu-latest)");
 });
