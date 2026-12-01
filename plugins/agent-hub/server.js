@@ -21778,162 +21778,6 @@ var init_claude_state = __esm(() => {
   init_native_channel_state();
 });
 
-// src/adapters/definitions/native-launch-policy.ts
-var hubSwitches, CLAUDE_LAUNCH_POLICY, CODEX_LAUNCH_POLICY;
-var init_native_launch_policy = __esm(() => {
-  hubSwitches = Object.freeze(["--unattended", "--safe", "--new"]);
-  CLAUDE_LAUNCH_POLICY = Object.freeze({ hubSwitches, ownedFlags: Object.freeze(["--dangerously-load-development-channels", "--dangerously-skip-permissions"]), unattended: true, passthrough: true });
-  CODEX_LAUNCH_POLICY = Object.freeze({ hubSwitches, ownedFlags: Object.freeze(["--remote", "--remote-auth-token-env", "--yolo", "--dangerously-bypass-approvals-and-sandbox"]), unattended: true, passthrough: true });
-});
-
-// src/cli/shell-quote.ts
-function shellQuote2(value) {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
-// src/adapters/definitions/native-cli-launch-common.ts
-function nativeLaunchArguments(tool, ctx, policy) {
-  const passthrough = ctx.userArgs.filter((arg) => !policy.hubSwitches.includes(arg));
-  const dup = passthrough.find((arg) => policy.ownedFlags.some((flag) => arg === flag || arg.startsWith(`${flag}=`)));
-  if (dup)
-    throw new Error(`${dup} is managed by the hub; use "hub ${tool} --unattended" or drop the flag`);
-  const unattended = ctx.unattended || ctx.userArgs.includes("--unattended");
-  return { passthrough, unattended, warning: unattended ? { warning: UNATTENDED_WARNING } : {} };
-}
-function nativeLaunchPlan(launch, ctx) {
-  const argv = [launch.cmd, ...launch.args];
-  return { ...launch, metadata: { packageEntrypoint: ctx.entrypoint, argv, env: {}, command: argv.map(shellQuote2).join(" ") } };
-}
-var init_native_cli_launch_common = __esm(() => {
-  init_launch2();
-});
-
-// src/adapters/definitions/native-cli-claude-launch.ts
-import { mkdirSync as mkdirSync11, writeFileSync as writeFileSync9, renameSync as renameSync6, unlinkSync as unlinkSync4, readFileSync as readFileSync10 } from "fs";
-import { randomUUID as randomUUID9 } from "crypto";
-import { resolve as resolve14, join as join23 } from "path";
-function claudeChannel(userArgs) {
-  const bundle = resolve14(import.meta.dir, "../../../plugins/agent-hub/server.js");
-  for (let i = 0;i < userArgs.length; i++) {
-    const arg = userArgs[i];
-    const path = arg === "--mcp-config" ? userArgs[i + 1] : arg.startsWith("--mcp-config=") ? arg.slice("--mcp-config=".length) : undefined;
-    if (!path)
-      continue;
-    try {
-      const server = JSON.parse(readFileSync10(resolve14(path), "utf8")).mcpServers?.["agent-hub"];
-      if (server?.command === "bun" && Array.isArray(server.args) && server.args.some((value) => typeof value === "string" && resolve14(value) === bundle))
-        return "server:agent-hub";
-    } catch {}
-  }
-  return CLAUDE_CHANNEL;
-}
-function claudeNativeLaunch(input) {
-  const ctx = input.preview && input.facts ? { ...input, facts: { ...input.facts, startCheck: true } } : input;
-  const { passthrough, unattended } = nativeLaunchArguments("claude", ctx, CLAUDE_LAUNCH_POLICY);
-  const build = () => {
-    const own = passthrough.some((a) => a === "--settings" || a.startsWith("--settings="));
-    let settingsArgs = ctx.statusLine && !own ? ["--settings", sessionSettings(ctx.statusLine, ctx.facts)] : [];
-    let nativeArgs = passthrough;
-    let settingsFile;
-    if (own) {
-      if (passthrough.filter((a) => a === "--settings" || a.startsWith("--settings=")).length > 1)
-        throw new Error("pass --settings only once so the hub permission hook stays installed");
-      const index = passthrough.findIndex((a) => a === "--settings" || a.startsWith("--settings="));
-      const arg = passthrough[index];
-      const value = arg === "--settings" ? passthrough[index + 1] : arg.slice("--settings=".length);
-      if (!value)
-        throw new Error("--settings requires a JSON object or readable file so the hub permission hook can be installed");
-      let caller;
-      try {
-        caller = JSON.parse(value.trim().startsWith("{") ? value : readFileSync10(resolve14(value), "utf8"));
-        if (!caller || typeof caller !== "object" || Array.isArray(caller))
-          throw new Error("not an object");
-      } catch {
-        throw new Error("cannot read --settings as a JSON object; the hub permission hook must be installed");
-      }
-      if (ctx.facts && caller.disableAllHooks === true)
-        throw new Error("--settings disableAllHooks prevents the required hub permission hook; enable hooks to launch");
-      const injected = JSON.parse(sessionSettings(undefined, ctx.facts));
-      const callerHooks = caller.hooks;
-      if (callerHooks !== undefined && (!callerHooks || typeof callerHooks !== "object" || Array.isArray(callerHooks)))
-        throw new Error("--settings hooks must be an object");
-      const hooks = { ...callerHooks };
-      for (const [event, entries] of Object.entries(injected.hooks ?? {})) {
-        const existing = hooks[event];
-        if (existing !== undefined && !Array.isArray(existing))
-          throw new Error(`--settings ${event} hooks must be an array`);
-        hooks[event] = [...existing ?? [], ...entries];
-      }
-      settingsArgs = ["--settings", JSON.stringify({ ...caller, ...ctx.facts ? { hooks } : {} })];
-      nativeArgs = passthrough.filter((_, i) => i !== index && (arg !== "--settings" || i !== index + 1));
-    } else if (ctx.facts && !ctx.statusLine) {
-      const injected = JSON.parse(sessionSettings(undefined, ctx.facts));
-      settingsArgs = ["--settings", JSON.stringify({ hooks: injected.hooks })];
-    }
-    if (settingsArgs.length && !ctx.preview) {
-      const stateDir = ctx.facts?.stateDir ?? ctx.statusLine?.stateDir;
-      if (!stateDir)
-        throw new Error("Claude session settings require the hub state directory");
-      const file = join23(stateDir, `claude-settings-${randomUUID9()}.json`);
-      try {
-        mkdirSync11(stateDir, { recursive: true, mode: 448 });
-        writeFileSync9(`${file}.tmp`, settingsArgs[1], { mode: 384, flag: "wx" });
-        renameSync6(`${file}.tmp`, file);
-      } catch {
-        try {
-          unlinkSync4(`${file}.tmp`);
-        } catch {}
-        throw new Error("cannot write private Claude session settings in the hub state directory");
-      }
-      settingsArgs[1] = file;
-      settingsFile = file;
-    }
-    const notes = [
-      unattended ? UNATTENDED_WARNING : "",
-      ctx.statusLine && own ? "note: you passed --settings, so the hub's status line tee is off and the budget coordinator cannot see Claude's quota (ahub budget set claude <0..1> still works)." : ""
-    ].filter(Boolean);
-    return {
-      cmd: "claude",
-      args: ["--dangerously-load-development-channels", claudeChannel(passthrough), ...unattended ? ["--dangerously-skip-permissions"] : [], ...settingsArgs, ...nativeArgs],
-      ...settingsFile ? { settingsFile } : {},
-      permissionHook: !!ctx.facts,
-      ...ctx.facts ? { hookPurpose: ctx.facts.purpose ?? "facts" } : {},
-      unattended,
-      ...notes.length ? { warning: notes.join(`
-`) } : {}
-    };
-  };
-  return nativeLaunchPlan(build(), ctx);
-}
-var init_native_cli_claude_launch = __esm(() => {
-  init_native_launch_policy();
-  init_launch2();
-  init_native_cli_launch_common();
-});
-
-// src/adapters/definitions/native-cli-codex-launch.ts
-function codexNativeLaunch(ctx) {
-  const { passthrough, unattended, warning } = nativeLaunchArguments("codex", ctx, CODEX_LAUNCH_POLICY);
-  if (!ctx.proxyUrl)
-    throw new Error("codex proxy url is missing");
-  return nativeLaunchPlan({
-    cmd: ctx.codexBin ?? "codex",
-    args: ["--enable", "tui_app_server", "--remote", ctx.proxyUrl, ...ctx.launchTokenEnv ? ["--remote-auth-token-env", ctx.launchTokenEnv] : [], ...unattended ? ["--dangerously-bypass-approvals-and-sandbox"] : [], ...passthrough],
-    unattended,
-    ...warning
-  }, ctx);
-}
-var init_native_cli_codex_launch = __esm(() => {
-  init_native_launch_policy();
-  init_native_cli_launch_common();
-});
-
-// src/adapters/definitions/native-wrapper-launch.ts
-var init_native_wrapper_launch = __esm(() => {
-  init_native_cli_claude_launch();
-  init_native_cli_codex_launch();
-});
-
 // src/adapters/definitions/native-daemon-kimi.ts
 function kimiAcpCommand(command, model) {
   const [cmd, ...args] = command;
@@ -21984,20 +21828,19 @@ var init_launch2 = __esm(() => {
   init_project();
   init_child_process();
   init_registry();
-  init_native_wrapper_launch();
   init_launch_check();
   init_warn_line();
   init_qwen_native();
 });
 
 // src/adapters/claude-task-sessions.ts
-import { randomUUID as randomUUID10 } from "crypto";
-import { mkdirSync as mkdirSync12, readFileSync as readFileSync11 } from "fs";
+import { randomUUID as randomUUID9 } from "crypto";
+import { mkdirSync as mkdirSync11, readFileSync as readFileSync10 } from "fs";
 import { dirname as dirname14 } from "path";
 function readState(file) {
   let text;
   try {
-    text = readFileSync11(file, "utf8");
+    text = readFileSync10(file, "utf8");
   } catch (error) {
     if (error.code === "ENOENT")
       return { version: 1, sessions: {} };
@@ -22030,17 +21873,17 @@ class ClaudeTaskSessions {
   }
   write(sessions) {
     const next = { version: 1, sessions };
-    mkdirSync12(dirname14(this.file), { recursive: true, mode: 448 });
+    mkdirSync11(dirname14(this.file), { recursive: true, mode: 448 });
     atomicPrivateJSON(this.file, next);
     this.state = next;
   }
   session(task) {
     if (task === undefined)
-      return { sessionId: randomUUID10(), resume: false, persistent: false };
+      return { sessionId: randomUUID9(), resume: false, persistent: false };
     const key = taskKey(task);
     let entry = this.state.sessions[key];
     if (!entry) {
-      entry = { sessionId: randomUUID10(), started: false };
+      entry = { sessionId: randomUUID9(), started: false };
       this.write({ ...this.state.sessions, [key]: entry });
     }
     return { sessionId: entry.sessionId, resume: entry.started, persistent: true };
@@ -22123,10 +21966,10 @@ var exports_claude_implementer = {};
 __export(exports_claude_implementer, {
   ClaudeImplementerPeer: () => ClaudeImplementerPeer
 });
-import { randomUUID as randomUUID11 } from "crypto";
-import { lstatSync as lstatSync22, mkdtempSync as mkdtempSync6, rmSync as rmSync8, writeFileSync as writeFileSync10 } from "fs";
+import { randomUUID as randomUUID10 } from "crypto";
+import { lstatSync as lstatSync22, mkdtempSync as mkdtempSync6, rmSync as rmSync8, writeFileSync as writeFileSync9 } from "fs";
 import { tmpdir as tmpdir5 } from "os";
-import { join as join24 } from "path";
+import { join as join23 } from "path";
 function provenVersion(binding) {
   return provenVersions.get(binding);
 }
@@ -22185,7 +22028,7 @@ async function proveClaudeImplementer(peer, command) {
     const file = realPath(binary), stat = lstatSync22(file);
     return [file, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
   };
-  const binding = fingerprint(), home = mkdtempSync6(join24(tmpdir5(), "ahub-claude-proof-"));
+  const binding = fingerprint(), home = mkdtempSync6(join23(tmpdir5(), "ahub-claude-proof-"));
   let version = "", timedOut = false;
   const child = new OwnedPrintChild({
     peer,
@@ -22194,7 +22037,7 @@ async function proveClaudeImplementer(peer, command) {
     cwd: home,
     input: "",
     envMode: "replace",
-    env: { PATH: process.env.PATH, HOME: home, CLAUDE_CONFIG_DIR: join24(home, ".claude") },
+    env: { PATH: process.env.PATH, HOME: home, CLAUDE_CONFIG_DIR: join23(home, ".claude") },
     maxFrameBytes: 4096,
     maxOutputBytes: 4096,
     onLine: (line) => {
@@ -22281,7 +22124,7 @@ var init_claude_implementer = __esm(() => {
       if (options.mode !== undefined && options.mode !== "ask" && options.mode !== "ask-when-needed")
         throw new Error("Claude implementer refuses unsupported permission mode");
       this.mode = options.mode ?? "ask";
-      this.sessions = new ClaudeTaskSessions(join24(options.stateDir, claudeStateFile("claude-task-sessions", id)));
+      this.sessions = new ClaudeTaskSessions(join23(options.stateDir, claudeStateFile("claude-task-sessions", id)));
     }
     get permissionModeState() {
       return this.mode;
@@ -22446,14 +22289,14 @@ var init_claude_implementer = __esm(() => {
               this.options.notify?.(`${this.id}: task #${group.task} session fresh; recorded transcript is missing`);
             }
           }
-          const inputContext = Object.freeze({ sessionId: turn.sessionId, inputId: randomUUID11() });
+          const inputContext = Object.freeze({ sessionId: turn.sessionId, inputId: randomUUID10() });
           this.observerSessionIdValue = turn.sessionId;
           this.currentInputContext = inputContext;
           this.options.beforeInput?.(inputContext, group.envs);
-          const launchId = randomUUID11(), directory = mkdtempSync6(join24(this.options.stateDir, "claude-child-")), settings = join24(directory, "settings.json");
+          const launchId = randomUUID10(), directory = mkdtempSync6(join23(this.options.stateDir, "claude-child-")), settings = join23(directory, "settings.json");
           let launchFailureTrace;
           this.cleanup = () => rmSync8(directory, { recursive: true, force: true });
-          writeFileSync10(settings, sessionSettings(undefined, { script: this.options.factsHook, stateDir: this.options.stateDir, purpose: "permission" }), { mode: 384, flag: "wx" });
+          writeFileSync9(settings, sessionSettings(undefined, { script: this.options.factsHook, stateDir: this.options.stateDir, purpose: "permission" }), { mode: 384, flag: "wx" });
           const env = {
             AGENTHUB_MODE: "tools",
             AGENTHUB_PEER_ID: this.id,
@@ -22783,7 +22626,7 @@ var init_reviewer_variants = __esm(() => {
 // src/adapters/agy/hooks.ts
 import { closeSync as closeSync13, constants as constants10, fstatSync as fstatSync12, lstatSync as lstatSync23, openSync as openSync13, readSync as readSync10 } from "fs";
 import { homedir as homedir5 } from "os";
-import { isAbsolute as isAbsolute8, join as join25, relative as relative5 } from "path";
+import { isAbsolute as isAbsolute8, join as join24, relative as relative5 } from "path";
 import { createHash as createHash12 } from "crypto";
 function agyModel(value) {
   const model = safeModelLabel(value);
@@ -22838,14 +22681,14 @@ function readAgyTranscript(session, transcript, options) {
   if (!UUID2.test(session))
     return empty;
   const home = process.env.HOME ?? homedir5();
-  const candidates = ["antigravity-cli", "antigravity", "antigravity-ide"].map((surface) => join25(home, ".gemini", surface, "brain", session, ".system_generated/logs/transcript_full.jsonl"));
+  const candidates = ["antigravity-cli", "antigravity", "antigravity-ide"].map((surface) => join24(home, ".gemini", surface, "brain", session, ".system_generated/logs/transcript_full.jsonl"));
   if (!candidates.includes(transcript))
     return empty;
   let fd;
   try {
     let cursor = home;
     for (const name of relative5(home, transcript).split("/")) {
-      cursor = join25(cursor, name);
+      cursor = join24(cursor, name);
       if (lstatSync23(cursor).isSymbolicLink())
         return empty;
     }
@@ -22939,7 +22782,7 @@ var init_hooks2 = __esm(() => {
 // src/adapters/kimi-tui-facts.ts
 import { closeSync as closeSync14, constants as constants11, fstatSync as fstatSync13, lstatSync as lstatSync24, openSync as openSync14, readSync as readSync11, readdirSync as readdirSync5 } from "fs";
 import { createHash as createHash13 } from "crypto";
-import { basename as basename6, dirname as dirname15, isAbsolute as isAbsolute9, join as join26, relative as relative6 } from "path";
+import { basename as basename6, dirname as dirname15, isAbsolute as isAbsolute9, join as join25, relative as relative6 } from "path";
 import { homedir as homedir6 } from "os";
 function decodeKimiTuiHook(event, value) {
   if (!EVENTS3.includes(event) || !record7(value) || value.hook_event_name !== event || value.client_type !== "kimi_code_cli" || typeof value.session_id !== "string" || !SESSION.test(value.session_id) || typeof value.cwd !== "string" || !isAbsolute9(value.cwd) || value.cwd.length > 4096)
@@ -22948,8 +22791,8 @@ function decodeKimiTuiHook(event, value) {
     return;
   if (event === "TaskStarted" && (typeof value.task_id !== "string" || !TASK.test(value.task_id)))
     return;
-  const home = process.env.KIMI_CODE_HOME ?? join26(process.env.HOME ?? homedir6(), ".kimi-code");
-  const transcriptPath = value.agentHubTranscriptPath ?? join26(home, "session_index.jsonl");
+  const home = process.env.KIMI_CODE_HOME ?? join25(process.env.HOME ?? homedir6(), ".kimi-code");
+  const transcriptPath = value.agentHubTranscriptPath ?? join25(home, "session_index.jsonl");
   if (typeof transcriptPath !== "string" || !isAbsolute9(transcriptPath) || transcriptPath.length > 4096)
     return;
   const phase = { TurnStarted: "start", Stop: "stop", StopFailure: "stop", Interrupt: "stop", SessionEnd: "session", TaskStarted: "pre", Notification: "post" }[event];
@@ -22982,7 +22825,7 @@ function readBytes(path, cap, tail = false) {
   }
 }
 function sessionDirectory(index, session) {
-  const home = dirname15(index), sessions = realPath(join26(home, "sessions"));
+  const home = dirname15(index), sessions = realPath(join25(home, "sessions"));
   let listed;
   for (const line of readBytes(index, INDEX_CAP2).toString("utf8").split(`
 `)) {
@@ -23017,7 +22860,7 @@ function taskInventory(agents) {
       continue;
     if (!entry.isDirectory())
       continue;
-    const tasks = join26(agents, entry.name, "tasks");
+    const tasks = join25(agents, entry.name, "tasks");
     const dir = lstatSync24(tasks, { throwIfNoEntry: false });
     if (!dir)
       continue;
@@ -23029,7 +22872,7 @@ function taskInventory(agents) {
     for (const name of files) {
       if (!TASK.test(name.slice(0, -5)))
         throw new Error("invalid task name");
-      const row = JSON.parse(readBytes(join26(tasks, name), TASK_CAP).toString("utf8"));
+      const row = JSON.parse(readBytes(join25(tasks, name), TASK_CAP).toString("utf8"));
       if (!record7(row) || row.taskId !== name.slice(0, -5) || typeof row.status !== "string")
         throw new Error("invalid task");
       if (row.status === "running" && row.endedAt === null) {
@@ -23048,7 +22891,7 @@ function readKimiTuiTranscript(session, index) {
     return empty();
   try {
     const directory = sessionDirectory(index, session);
-    const wire = join26(directory, "agents", "main", "wire.jsonl");
+    const wire = join25(directory, "agents", "main", "wire.jsonl");
     if (!inside3(directory, realPath(wire)))
       return empty();
     const bytes = readBytes(wire, WIRE_CAP, true);
@@ -23102,7 +22945,7 @@ function readKimiTuiTranscript(session, index) {
     }
     let background;
     try {
-      background = taskInventory(join26(directory, "agents"));
+      background = taskInventory(join25(directory, "agents"));
     } catch {}
     return {
       factIds: [],
@@ -23146,11 +22989,11 @@ var init_native_facts_hooks = __esm(() => {
 
 // src/adapters/agy/definition.ts
 function agyLaunch(ctx) {
-  const argv = ["agy", ...ctx.userArgs], command = argv.map(shellQuote3).join(" ");
+  const argv = ["agy", ...ctx.userArgs], command = argv.map(shellQuote2).join(" ");
   const metadata = { packageEntrypoint: ctx.entrypoint, command, argv, env: {}, kind: "agy", peer: ctx.instance };
   return { cmd: "agy", args: ctx.userArgs, metadata };
 }
-var DISPLAY, shellQuote3 = (value) => `'${value.replace(/'/g, `'\\''`)}'`, AGY_DEFINITION;
+var DISPLAY, shellQuote2 = (value) => `'${value.replace(/'/g, `'\\''`)}'`, AGY_DEFINITION;
 var init_definition = __esm(() => {
   init_native_adapter_policy();
   init_entry();
@@ -23192,9 +23035,17 @@ var init_definition = __esm(() => {
 function builtinCliEntries(definitions) {
   return Object.freeze(definitions.flatMap((definition) => definition.cli.entry ? [Object.freeze({ ...definition.cli.entry, command: definition.cli.command })] : []));
 }
+// src/adapters/definitions/native-launch-policy.ts
+var hubSwitches, CLAUDE_LAUNCH_POLICY, CODEX_LAUNCH_POLICY;
+var init_native_launch_policy = __esm(() => {
+  hubSwitches = Object.freeze(["--unattended", "--safe", "--new"]);
+  CLAUDE_LAUNCH_POLICY = Object.freeze({ hubSwitches, ownedFlags: Object.freeze(["--dangerously-load-development-channels", "--dangerously-skip-permissions"]), unattended: true, passthrough: true });
+  CODEX_LAUNCH_POLICY = Object.freeze({ hubSwitches, ownedFlags: Object.freeze(["--remote", "--remote-auth-token-env", "--yolo", "--dangerously-bypass-approvals-and-sandbox"]), unattended: true, passthrough: true });
+});
+
 // src/adapters/definitions/native-cli-preview-claude.ts
-import { readFileSync as readFileSync12 } from "fs";
-import { join as join27 } from "path";
+import { readFileSync as readFileSync11 } from "fs";
+import { join as join26 } from "path";
 function previewClaude(ctx) {
   const { args, cwd, stateDir, cliDir, unattended, config } = ctx;
   const { buildLaunch, claudeObservationHooks } = ctx.helpers;
@@ -23202,13 +23053,13 @@ function previewClaude(ctx) {
   let envNames = state.envNames;
   let launch;
   let original;
-  for (const file of [join27(cwd, ".claude/settings.local.json"), join27(cwd, ".claude/settings.json"), join27(process.env.HOME ?? "", ".claude/settings.json")]) {
+  for (const file of [join26(cwd, ".claude/settings.local.json"), join26(cwd, ".claude/settings.json"), join26(process.env.HOME ?? "", ".claude/settings.json")]) {
     try {
-      original ??= JSON.parse(readFileSync12(file, "utf8")).statusLine;
+      original ??= JSON.parse(readFileSync11(file, "utf8")).statusLine;
     } catch {}
   }
-  const facts = claudeObservationHooks(config, { script: join27(cliDir, "facts-hook.ts"), stateDir });
-  launch = buildLaunch("claude", args, { preview: true, unattended, statusLine: { script: join27(cliDir, "statusline-tee.ts"), stateDir, ...original ? { original: { command: original.command ? REDACTED : "", ...typeof original.refreshInterval === "number" && Number.isFinite(original.refreshInterval) ? { refreshInterval: original.refreshInterval } : {}, ...typeof original.padding === "number" && Number.isFinite(original.padding) ? { padding: original.padding } : {} } } : {} }, ...facts ? { facts } : {} });
+  const facts = claudeObservationHooks(config, { script: join26(cliDir, "facts-hook.ts"), stateDir });
+  launch = buildLaunch("claude", args, { preview: true, unattended, statusLine: { script: join26(cliDir, "statusline-tee.ts"), stateDir, ...original ? { original: { command: original.command ? REDACTED : "", ...typeof original.refreshInterval === "number" && Number.isFinite(original.refreshInterval) ? { refreshInterval: original.refreshInterval } : {}, ...typeof original.padding === "number" && Number.isFinite(original.padding) ? { padding: original.padding } : {} } } : {} }, ...facts ? { facts } : {} });
   const safeArgs = args.map((arg, i) => {
     if (args[i - 1] === "--settings")
       return "{}";
@@ -23219,7 +23070,7 @@ function previewClaude(ctx) {
     return publicArg(arg);
   });
   const publicLaunch = buildLaunch("claude", safeArgs, { preview: true, unattended, statusLine: {
-    script: join27(cliDir, "statusline-tee.ts"),
+    script: join26(cliDir, "statusline-tee.ts"),
     stateDir,
     ...original ? { original: { command: original.command ? REDACTED : "", ...typeof original.refreshInterval === "number" && Number.isFinite(original.refreshInterval) ? { refreshInterval: original.refreshInterval } : {}, ...typeof original.padding === "number" && Number.isFinite(original.padding) ? { padding: original.padding } : {} } } : {}
   }, facts });
@@ -23252,16 +23103,16 @@ function previewCodex(ctx) {
 var init_native_cli_preview_codex = () => {};
 
 // src/cli/kimi-plugin.ts
-import { randomUUID as randomUUID12 } from "crypto";
-import { closeSync as closeSync15, lstatSync as lstatSync25, mkdirSync as mkdirSync13, openSync as openSync15, readFileSync as readFileSync13, renameSync as renameSync7, rmdirSync as rmdirSync4, unlinkSync as unlinkSync5, writeFileSync as writeFileSync11 } from "fs";
-import { dirname as dirname16, isAbsolute as isAbsolute10, join as join28 } from "path";
+import { randomUUID as randomUUID11 } from "crypto";
+import { closeSync as closeSync15, lstatSync as lstatSync25, mkdirSync as mkdirSync12, openSync as openSync15, readFileSync as readFileSync12, renameSync as renameSync6, rmdirSync as rmdirSync4, unlinkSync as unlinkSync4, writeFileSync as writeFileSync10 } from "fs";
+import { dirname as dirname16, isAbsolute as isAbsolute10, join as join27 } from "path";
 function file(path, cap) {
   const stat = lstatSync25(path, { throwIfNoEntry: false });
   if (!stat)
     return;
   if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > cap)
     throw new Error(`${path} must be a bounded regular file`);
-  return { stat, bytes: readFileSync13(path) };
+  return { stat, bytes: readFileSync12(path) };
 }
 function parse2(value, name) {
   if (!value)
@@ -23279,27 +23130,27 @@ function atomic(path, bytes, before) {
   const current = lstatSync25(path, { throwIfNoEntry: false });
   if (before ? !current || current.dev !== before.dev || current.ino !== before.ino : current)
     throw new Error(`${path} changed before its managed write`);
-  const temporary = `${path}.${randomUUID12()}.tmp`;
+  const temporary = `${path}.${randomUUID11()}.tmp`;
   let fd;
   try {
     fd = openSync15(temporary, "wx", 384);
-    writeFileSync11(fd, bytes);
+    writeFileSync10(fd, bytes);
     closeSync15(fd);
     fd = undefined;
-    renameSync7(temporary, path);
+    renameSync6(temporary, path);
   } finally {
     if (fd !== undefined)
       closeSync15(fd);
     try {
-      unlinkSync5(temporary);
+      unlinkSync4(temporary);
     } catch {}
   }
 }
 function removeFile(path, expected) {
   const current = lstatSync25(path, { throwIfNoEntry: false });
-  if (!current || !current.isFile() || current.isSymbolicLink() || current.nlink !== 1 || !readFileSync13(path).equals(expected))
+  if (!current || !current.isFile() || current.isSymbolicLink() || current.nlink !== 1 || !readFileSync12(path).equals(expected))
     return;
-  unlinkSync5(path);
+  unlinkSync4(path);
 }
 function manifest() {
   return { name: ID2, version: "1.0.0", description: "Managed by the ahub kimi launcher for this launch only.", hooks: EVENTS4.map((event) => ({ event, command: `bun ./kimi-hook.js ${event}`, timeout: 5 })) };
@@ -23327,7 +23178,7 @@ function plan2(options) {
   const hook = file(options.hookScript, MAX_HOOK);
   if (!hook)
     throw new Error("Kimi hook bundle is missing");
-  const root = join28(options.home, "plugins"), managed = join28(root, "managed", ID2), installed = join28(root, "installed.json");
+  const root = join27(options.home, "plugins"), managed = join27(root, "managed", ID2), installed = join27(root, "installed.json");
   const installedBefore = file(installed, MAX_INSTALLED), document = parse2(installedBefore, installed);
   if (document && (document.version !== 1 || !Array.isArray(document.plugins)))
     throw new Error(`${installed} has an unsupported shape`);
@@ -23340,7 +23191,7 @@ function plan2(options) {
   if (record && (record.root !== managed || record.source !== "local-path" || record.origin !== "custom" || record.enabled !== true || typeof record.originalSource !== "string" || record.agentHubLaunch !== options.launchId && options.replaceStale !== true)) {
     throw new Error("Kimi's agent-hub plugin belongs to another launch or is disabled; it was not changed");
   }
-  const manifestBefore = file(join28(managed, "kimi.plugin.json"), MAX_INSTALLED), hookBefore = file(join28(managed, "kimi-hook.js"), MAX_HOOK);
+  const manifestBefore = file(join27(managed, "kimi.plugin.json"), MAX_INSTALLED), hookBefore = file(join27(managed, "kimi-hook.js"), MAX_HOOK);
   const nextManifest = Buffer.from(`${JSON.stringify(manifest(), null, 2)}
 `);
   const now = new Date(options.now ?? Date.now()).toISOString();
@@ -23365,8 +23216,8 @@ function plan2(options) {
     ...record ? { record } : {},
     changed,
     targets: [
-      { path: join28(managed, "kimi.plugin.json"), next: nextManifest, ...manifestBefore ? { before: manifestBefore } : {} },
-      { path: join28(managed, "kimi-hook.js"), next: hook.bytes, ...hookBefore ? { before: hookBefore } : {} },
+      { path: join27(managed, "kimi.plugin.json"), next: nextManifest, ...manifestBefore ? { before: manifestBefore } : {} },
+      { path: join27(managed, "kimi-hook.js"), next: hook.bytes, ...hookBefore ? { before: hookBefore } : {} },
       { path: installed, next: Buffer.from(`${JSON.stringify(nextDocument, null, 2)}
 `), ...installedBefore ? { before: installedBefore } : {} }
     ]
@@ -23378,13 +23229,13 @@ function kimiPluginPreview(home, hookScript) {
   directory(home, false);
   if (!file(hookScript, MAX_HOOK))
     throw new Error("Kimi hook bundle is missing");
-  return { file: join28(home, "plugins", "managed", ID2), changed: true, action: "only after Kimi 2.5.2 is confirmed, install the launch-scoped completion plugin and remove it on exit; other versions keep the existing TUI with no plugin" };
+  return { file: join27(home, "plugins", "managed", ID2), changed: true, action: "only after Kimi 2.5.2 is confirmed, install the launch-scoped completion plugin and remove it on exit; other versions keep the existing TUI with no plugin" };
 }
 function locked(options, run) {
   if (!isAbsolute10(options.home))
     throw new Error("Kimi home must be an absolute path");
   directory(options.home);
-  const path = join28(options.home, "agent-hub-plugin.lock");
+  const path = join27(options.home, "agent-hub-plugin.lock");
   let fd;
   try {
     fd = openSync15(path, "wx", 384);
@@ -23395,7 +23246,7 @@ function locked(options, run) {
     return run();
   } finally {
     closeSync15(fd);
-    unlinkSync5(path);
+    unlinkSync4(path);
   }
 }
 function ensureKimiPlugin(options) {
@@ -23403,9 +23254,9 @@ function ensureKimiPlugin(options) {
     const current = plan2(options);
     if (!current.changed)
       return { changed: false };
-    for (const path of [join28(options.home, "plugins"), join28(options.home, "plugins", "managed"), current.managed]) {
+    for (const path of [join27(options.home, "plugins"), join27(options.home, "plugins", "managed"), current.managed]) {
       if (!directory(path, false))
-        mkdirSync13(path, { mode: 448 });
+        mkdirSync12(path, { mode: 448 });
     }
     for (const target of current.targets)
       atomic(target.path, target.next, target.before?.stat);
@@ -23428,8 +23279,8 @@ function cleanupKimiPlugin(options) {
     atomic(current.installed, Buffer.from(`${JSON.stringify(next, null, 2)}
 `), installedBefore?.stat);
     const [manifestTarget, hookTarget] = current.targets;
-    removeFile(join28(current.managed, "kimi.plugin.json"), manifestTarget.next);
-    removeFile(join28(current.managed, "kimi-hook.js"), hookTarget.next);
+    removeFile(join27(current.managed, "kimi.plugin.json"), manifestTarget.next);
+    removeFile(join27(current.managed, "kimi-hook.js"), hookTarget.next);
     try {
       rmdirSync4(current.managed);
     } catch {}
@@ -23451,7 +23302,7 @@ var init_kimi_plugin = __esm(() => {
 });
 
 // src/adapters/definitions/native-cli-preview-kimi.ts
-import { join as join29 } from "path";
+import { join as join28 } from "path";
 import { homedir as homedir7 } from "os";
 function previewKimi(ctx) {
   const { args, cwd, stateDir, cliDir, config } = ctx;
@@ -23477,10 +23328,10 @@ function previewKimi(ctx) {
     const nativeEnv = nativeLaunchEnv("kimi", childEnv());
     envNames = Object.keys(nativeEnv).concat(["AGENTHUB_STATE_DIR", "AGENTHUB_PROJECT_DIR", "AGENTHUB_INSTANCE_ID", "AGENTHUB_LAUNCH_ID", "AGENTHUB_HOOK_PURPOSE"]);
     unresolved.push({ field: "nativeLaunchId", reason: "native completion facts bind to the launch admitted by the running hub" });
-    const home = nativeEnv.KIMI_CODE_HOME ?? join29(nativeEnv.HOME ?? homedir7(), ".kimi-code");
-    completionPlugin = kimiPluginPreview(home, join29(cliDir, "../../plugins/agent-hub/kimi-hook.js"));
+    const home = nativeEnv.KIMI_CODE_HOME ?? join28(nativeEnv.HOME ?? homedir7(), ".kimi-code");
+    completionPlugin = kimiPluginPreview(home, join28(cliDir, "../../plugins/agent-hub/kimi-hook.js"));
   }
-  const { file, action, changed, tracked } = kimiMcpPlan(cwd, stateDir, join29(cliDir, "../../plugins/agent-hub/server.js"), mode);
+  const { file, action, changed, tracked } = kimiMcpPlan(cwd, stateDir, join28(cliDir, "../../plugins/agent-hub/server.js"), mode);
   kimiMetadata = { mode, mcp: { file, action, changed, tracked }, ...completionPlugin ? { completionPlugin } : {} };
   return finishPreview(ctx, launch, envNames, unresolved, kimiMetadata);
 }
@@ -23489,7 +23340,7 @@ var init_native_cli_preview_kimi = __esm(() => {
 });
 
 // src/adapters/definitions/native-cli-preview-pi.ts
-import { join as join30, resolve as resolve15 } from "path";
+import { join as join29, resolve as resolve14 } from "path";
 function previewPi(ctx) {
   const { args, stateDir, cliDir, config } = ctx;
   const { relayModelIds, buildPiLaunch, startModeOf } = ctx.helpers;
@@ -23524,7 +23375,7 @@ function previewPi(ctx) {
     tools: [],
     preamble: REDACTED,
     maxSteps: config.pi.max_steps
-  }, {}, resolve15(join30(cliDir, "../pi/extension.ts")), UNRESOLVED, UNRESOLVED);
+  }, {}, resolve14(join29(cliDir, "../pi/extension.ts")), UNRESOLVED, UNRESOLVED);
   launch = pi;
   envNames = Object.keys(pi.env).concat(["PATH", "HOME", "USER", "SHELL", "TMPDIR", "TERM", "TERM_PROGRAM", "LANG", "LC_ALL", "LC_CTYPE", "NO_COLOR", "CODEX_HOME"].filter((key) => process.env[key] !== undefined));
   if (mode === "tui")
@@ -23633,8 +23484,8 @@ var init_native_configuration = __esm(() => {
 });
 
 // src/adapters/definitions/native-policy-aux.ts
-import { closeSync as closeSync16, constants as constants12, fstatSync as fstatSync14, openSync as openSync16, readdirSync as readdirSync6, readFileSync as readFileSync14 } from "fs";
-import { isAbsolute as isAbsolute11, join as join31, normalize } from "path";
+import { closeSync as closeSync16, constants as constants12, fstatSync as fstatSync14, openSync as openSync16, readdirSync as readdirSync6, readFileSync as readFileSync13 } from "fs";
+import { isAbsolute as isAbsolute11, join as join30, normalize } from "path";
 function claudeCrashPlan(_meta) {
   return { how: "claude: the Claude Code plugin reconnects by itself while that session is still open" };
 }
@@ -23679,13 +23530,13 @@ function localCrashPlan(meta) {
 }
 function claudePlugins(root, cwd) {
   const enabled = new Map;
-  for (const file of [join31(root, "settings.json"), ...cwd ? [join31(cwd, ".claude", "settings.json"), join31(cwd, ".claude", "settings.local.json")] : []]) {
+  for (const file of [join30(root, "settings.json"), ...cwd ? [join30(cwd, ".claude", "settings.json"), join30(cwd, ".claude", "settings.local.json")] : []]) {
     const map = json(file)?.enabledPlugins;
     if (map && typeof map === "object")
       for (const [key, on] of Object.entries(map))
         enabled.set(key, on === true);
   }
-  const installed = json(join31(root, "plugins", "installed_plugins.json"))?.plugins ?? {};
+  const installed = json(join30(root, "plugins", "installed_plugins.json"))?.plugins ?? {};
   const out = [];
   for (const [key, on] of enabled) {
     if (!on)
@@ -23699,7 +23550,7 @@ function claudePlugins(root, cwd) {
   return out;
 }
 function codexPlugins(root) {
-  const config = text2(join31(root, "config.toml"));
+  const config = text2(join30(root, "config.toml"));
   if (config === undefined)
     return [];
   const found = new Map, disabled = new Set;
@@ -23718,7 +23569,7 @@ function codexPlugins(root) {
       continue;
     let versions = [];
     try {
-      versions = readdirSync6(join31(root, "plugins", "cache", market, plugin));
+      versions = readdirSync6(join30(root, "plugins", "cache", market, plugin));
     } catch {}
     out.push({ name, version: versions.length === 1 ? version2(versions[0]) : null });
   }
@@ -23742,7 +23593,7 @@ var str3 = (value) => typeof value === "string" && value ? value : undefined, PL
     const st = fstatSync14(fd);
     if (!st.isFile() || st.size > 1024 * 1024)
       return;
-    return readFileSync14(fd, "utf8");
+    return readFileSync13(fd, "utf8");
   } catch {
     return;
   } finally {
@@ -23756,7 +23607,7 @@ var str3 = (value) => typeof value === "string" && value ? value : undefined, PL
   } catch {
     return;
   }
-}, version2 = (v) => typeof v === "string" && /^[0-9A-Za-z.+_-]{1,40}$/.test(v) ? v : null, claudePluginInventory = (ctx) => claudePlugins(ctx.env.CLAUDE_CONFIG_DIR?.trim() || join31(ctx.home, ".claude"), ctx.cwd), codexPluginInventory = (ctx) => codexPlugins(ctx.env.CODEX_HOME?.trim() || join31(ctx.home, ".codex")), codexToolSemantic = (name, _command) => name.toLowerCase() === "filechange" ? "edit" : undefined;
+}, version2 = (v) => typeof v === "string" && /^[0-9A-Za-z.+_-]{1,40}$/.test(v) ? v : null, claudePluginInventory = (ctx) => claudePlugins(ctx.env.CLAUDE_CONFIG_DIR?.trim() || join30(ctx.home, ".claude"), ctx.cwd), codexPluginInventory = (ctx) => codexPlugins(ctx.env.CODEX_HOME?.trim() || join30(ctx.home, ".codex")), codexToolSemantic = (name, _command) => name.toLowerCase() === "filechange" ? "edit" : undefined;
 var init_native_policy_aux = __esm(() => {
   PLUGINS = new Map([["claude-mem", "claude-mem"], ["ponytail", "ponytail"], ["open-code-review", "open-code-review"]]);
   CLAUDE_ONLY = new Map([["codex@openai-codex", "codex-plugin"]]);
@@ -23816,6 +23667,148 @@ function piConductorStartArgs(args) {
     return new Error("conductor starts accept no launch overrides; use ahub pi [--mode headless|tui]");
   return args[1] ? { mode: args[1] } : {};
 }
+
+// src/cli/shell-quote.ts
+function shellQuote3(value) {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+// src/adapters/definitions/native-cli-launch-common.ts
+function nativeLaunchArguments(tool, ctx, policy) {
+  const passthrough = ctx.userArgs.filter((arg) => !policy.hubSwitches.includes(arg));
+  const dup = passthrough.find((arg) => policy.ownedFlags.some((flag) => arg === flag || arg.startsWith(`${flag}=`)));
+  if (dup)
+    throw new Error(`${dup} is managed by the hub; use "hub ${tool} --unattended" or drop the flag`);
+  const unattended = ctx.unattended || ctx.userArgs.includes("--unattended");
+  return { passthrough, unattended, warning: unattended ? { warning: UNATTENDED_WARNING } : {} };
+}
+function nativeLaunchPlan(launch, ctx) {
+  const argv = [launch.cmd, ...launch.args];
+  return { ...launch, metadata: { packageEntrypoint: ctx.entrypoint, argv, env: {}, command: argv.map(shellQuote3).join(" ") } };
+}
+var init_native_cli_launch_common = __esm(() => {
+  init_launch2();
+});
+
+// src/adapters/definitions/native-cli-claude-launch.ts
+import { mkdirSync as mkdirSync13, writeFileSync as writeFileSync11, renameSync as renameSync7, unlinkSync as unlinkSync5, readFileSync as readFileSync14 } from "fs";
+import { randomUUID as randomUUID12 } from "crypto";
+import { resolve as resolve15, join as join31 } from "path";
+function claudeChannel(userArgs) {
+  const bundle = resolve15(import.meta.dir, "../../../plugins/agent-hub/server.js");
+  for (let i = 0;i < userArgs.length; i++) {
+    const arg = userArgs[i];
+    const path = arg === "--mcp-config" ? userArgs[i + 1] : arg.startsWith("--mcp-config=") ? arg.slice("--mcp-config=".length) : undefined;
+    if (!path)
+      continue;
+    try {
+      const server = JSON.parse(readFileSync14(resolve15(path), "utf8")).mcpServers?.["agent-hub"];
+      if (server?.command === "bun" && Array.isArray(server.args) && server.args.some((value) => typeof value === "string" && resolve15(value) === bundle))
+        return "server:agent-hub";
+    } catch {}
+  }
+  return CLAUDE_CHANNEL;
+}
+function claudeNativeLaunch(input) {
+  const ctx = input.preview && input.facts ? { ...input, facts: { ...input.facts, startCheck: true } } : input;
+  const { passthrough, unattended } = nativeLaunchArguments("claude", ctx, CLAUDE_LAUNCH_POLICY);
+  const build = () => {
+    const own = passthrough.some((a) => a === "--settings" || a.startsWith("--settings="));
+    let settingsArgs = ctx.statusLine && !own ? ["--settings", sessionSettings(ctx.statusLine, ctx.facts)] : [];
+    let nativeArgs = passthrough;
+    let settingsFile;
+    if (own) {
+      if (passthrough.filter((a) => a === "--settings" || a.startsWith("--settings=")).length > 1)
+        throw new Error("pass --settings only once so the hub permission hook stays installed");
+      const index = passthrough.findIndex((a) => a === "--settings" || a.startsWith("--settings="));
+      const arg = passthrough[index];
+      const value = arg === "--settings" ? passthrough[index + 1] : arg.slice("--settings=".length);
+      if (!value)
+        throw new Error("--settings requires a JSON object or readable file so the hub permission hook can be installed");
+      let caller;
+      try {
+        caller = JSON.parse(value.trim().startsWith("{") ? value : readFileSync14(resolve15(value), "utf8"));
+        if (!caller || typeof caller !== "object" || Array.isArray(caller))
+          throw new Error("not an object");
+      } catch {
+        throw new Error("cannot read --settings as a JSON object; the hub permission hook must be installed");
+      }
+      if (ctx.facts && caller.disableAllHooks === true)
+        throw new Error("--settings disableAllHooks prevents the required hub permission hook; enable hooks to launch");
+      const injected = JSON.parse(sessionSettings(undefined, ctx.facts));
+      const callerHooks = caller.hooks;
+      if (callerHooks !== undefined && (!callerHooks || typeof callerHooks !== "object" || Array.isArray(callerHooks)))
+        throw new Error("--settings hooks must be an object");
+      const hooks = { ...callerHooks };
+      for (const [event, entries] of Object.entries(injected.hooks ?? {})) {
+        const existing = hooks[event];
+        if (existing !== undefined && !Array.isArray(existing))
+          throw new Error(`--settings ${event} hooks must be an array`);
+        hooks[event] = [...existing ?? [], ...entries];
+      }
+      settingsArgs = ["--settings", JSON.stringify({ ...caller, ...ctx.facts ? { hooks } : {} })];
+      nativeArgs = passthrough.filter((_, i) => i !== index && (arg !== "--settings" || i !== index + 1));
+    } else if (ctx.facts && !ctx.statusLine) {
+      const injected = JSON.parse(sessionSettings(undefined, ctx.facts));
+      settingsArgs = ["--settings", JSON.stringify({ hooks: injected.hooks })];
+    }
+    if (settingsArgs.length && !ctx.preview) {
+      const stateDir = ctx.facts?.stateDir ?? ctx.statusLine?.stateDir;
+      if (!stateDir)
+        throw new Error("Claude session settings require the hub state directory");
+      const file = join31(stateDir, `claude-settings-${randomUUID12()}.json`);
+      try {
+        mkdirSync13(stateDir, { recursive: true, mode: 448 });
+        writeFileSync11(`${file}.tmp`, settingsArgs[1], { mode: 384, flag: "wx" });
+        renameSync7(`${file}.tmp`, file);
+      } catch {
+        try {
+          unlinkSync5(`${file}.tmp`);
+        } catch {}
+        throw new Error("cannot write private Claude session settings in the hub state directory");
+      }
+      settingsArgs[1] = file;
+      settingsFile = file;
+    }
+    const notes = [
+      unattended ? UNATTENDED_WARNING : "",
+      ctx.statusLine && own ? "note: you passed --settings, so the hub's status line tee is off and the budget coordinator cannot see Claude's quota (ahub budget set claude <0..1> still works)." : ""
+    ].filter(Boolean);
+    return {
+      cmd: "claude",
+      args: ["--dangerously-load-development-channels", claudeChannel(passthrough), ...unattended ? ["--dangerously-skip-permissions"] : [], ...settingsArgs, ...nativeArgs],
+      ...settingsFile ? { settingsFile } : {},
+      permissionHook: !!ctx.facts,
+      ...ctx.facts ? { hookPurpose: ctx.facts.purpose ?? "facts" } : {},
+      unattended,
+      ...notes.length ? { warning: notes.join(`
+`) } : {}
+    };
+  };
+  return nativeLaunchPlan(build(), ctx);
+}
+var init_native_cli_claude_launch = __esm(() => {
+  init_native_launch_policy();
+  init_launch2();
+  init_native_cli_launch_common();
+});
+
+// src/adapters/definitions/native-cli-codex-launch.ts
+function codexNativeLaunch(ctx) {
+  const { passthrough, unattended, warning } = nativeLaunchArguments("codex", ctx, CODEX_LAUNCH_POLICY);
+  if (!ctx.proxyUrl)
+    throw new Error("codex proxy url is missing");
+  return nativeLaunchPlan({
+    cmd: ctx.codexBin ?? "codex",
+    args: ["--enable", "tui_app_server", "--remote", ctx.proxyUrl, ...ctx.launchTokenEnv ? ["--remote-auth-token-env", ctx.launchTokenEnv] : [], ...unattended ? ["--dangerously-bypass-approvals-and-sandbox"] : [], ...passthrough],
+    unattended,
+    ...warning
+  }, ctx);
+}
+var init_native_cli_codex_launch = __esm(() => {
+  init_native_launch_policy();
+  init_native_cli_launch_common();
+});
 
 // src/cli/recovery-session-file.ts
 import { statSync as statSync6 } from "fs";
@@ -25010,7 +25003,7 @@ var init_qwen = __esm(() => {
           throw new Error("the Qwen TUI is launched from the files the daemon prepares; use ahub qwen --mode tui");
         const launch = buildQwenLaunch(context.nativeCommand ?? ["qwen", "--acp"], context.model);
         const argv = [launch.cmd, ...launch.args];
-        return { ...launch, metadata: { packageEntrypoint: context.entrypoint, argv, command: argv.map(shellQuote2).join(" "), env: {} } };
+        return { ...launch, metadata: { packageEntrypoint: context.entrypoint, argv, command: argv.map(shellQuote3).join(" "), env: {} } };
       },
       create: (context) => {
         if (!("acp" in context.daemon))
@@ -25347,7 +25340,7 @@ function configuredPullDefinition(kind, declaration) {
       conductorStartable: false,
       hubSwitches: [],
       ownedFlags: [],
-      launch: (context) => ({ cmd: command, args: [...args, ...context.userArgs], metadata: { packageEntrypoint: context.entrypoint, argv: [...argv, ...context.userArgs], command: [...argv, ...context.userArgs].map(shellQuote2).join(" "), env: {} } }),
+      launch: (context) => ({ cmd: command, args: [...args, ...context.userArgs], metadata: { packageEntrypoint: context.entrypoint, argv: [...argv, ...context.userArgs], command: [...argv, ...context.userArgs].map(shellQuote3).join(" "), env: {} } }),
       conductorStartArgs: (given) => given.length ? new Error(`conductor starts accept no launch overrides; use ahub ${kind}`) : {}
     },
     attach: { externalHello: true, pullOnlyForms: ["tui"], pullOnlyNotice: CONFIGURED_PULL_NOTICE },
@@ -25604,7 +25597,7 @@ function configuredAcpDefinitions(raw, builtinKinds) {
         launch: (context) => {
           if (context.form !== "headless")
             throw new Error(`${kind}: configured ACP supports headless only`);
-          return { cmd: command, args: [...args], metadata: { packageEntrypoint: context.entrypoint, argv: [...argv], command: argv.map(shellQuote2).join(" "), env: {} } };
+          return { cmd: command, args: [...args], metadata: { packageEntrypoint: context.entrypoint, argv: [...argv], command: argv.map(shellQuote3).join(" "), env: {} } };
         },
         create: (context) => {
           if (!("acp" in context.daemon))
