@@ -1192,7 +1192,7 @@ const runConfiguredPull = configuredPull ? async () => {
   const preview = args.includes("--print-command") || args.includes("--dry-run");
   if (!preview) assertLifecycleAvailable(cwd);
   const { runConfiguredPullEntry } = await import("./configured-pull-entry.ts");
-  const code = await runConfiguredPullEntry({ kind: cmd, raw: args, catalog: projectCatalog, projectRoot: cwd, stateDir, env: process.env, declared: declared!, connect: connectLaunch, print: text => console.log(text), warn,
+  const code = await runConfiguredPullEntry({ kind: cmd, raw: args, catalog: projectCatalog, projectRoot: cwd, stateDir, env: process.env, declared: declared!, connect: connectLaunch, preview: document => console.log(JSON.stringify(document, null, 2)), warn,
     run: (command, argv, env) => { const res = spawnSync(command, argv, { cwd, stdio: "inherit", env }); if (res.error) fail(`cannot run ${command}: ${res.error.message}`); return res.status ?? 1; } });
   if (code !== 0) process.exitCode = code;
 } : undefined;

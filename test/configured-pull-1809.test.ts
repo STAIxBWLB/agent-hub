@@ -95,7 +95,7 @@ async function launch(adapters: unknown, options: { roster?: boolean; raw?: stri
   const printed: string[] = [], warned: string[] = [];
   const connect = async () => ControlClient.connect(stateDir, { role: "console", projectRoot: project });
   const result = await runConfiguredPullEntry({ kind: "fixture", raw: options.raw ?? [], catalog, projectRoot: project, stateDir, env: { ...process.env, AGENTHUB_MODE: "tools", AGENTHUB_CHANNEL: "1", AGENTHUB_PEER_ID: "claude", AGENTHUB_UNATTENDED: "1" },
-    declared: pullDeclarationOf(catalog.definitionOf("fixture"))!, connect, print: text => printed.push(text), warn: text => warned.push(text),
+    declared: pullDeclarationOf(catalog.definitionOf("fixture"))!, connect, preview: document => printed.push(JSON.stringify(document)), warn: text => warned.push(text),
     run: async (command, args, env) => {
       calls.push({ command, args, env });
       if (options.message) void (async () => {
