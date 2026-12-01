@@ -37,6 +37,8 @@ export function scanStructure(root: string, rules: StructureRules): StructureFil
   const files = new Map<string, StructureFile>();
 
   function visit(path: string): void {
+    // Published-package fixtures install dependency trees below test/. Those files are not project code.
+    if (path.split("/").includes("node_modules")) return;
     const fullPath = join(root, path);
     const stat = lstatSync(fullPath, { throwIfNoEntry: false });
     if (!stat || stat.isSymbolicLink() || path === rules.baseline + ".lock") return;

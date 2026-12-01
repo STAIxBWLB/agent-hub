@@ -270,6 +270,7 @@ export function cliCommandLabel(command: string, args: readonly string[], catalo
   if (command === "usage") return args[0] === "limits" || args[0] === "total" ? `usage ${args[0]}` : "usage";
   if (command === "deliverables") return "deliverables";
   if (command === "title") return "title";
+  if (command === "structure") return args[0] === "check" || args[0] === "baseline" ? `structure ${args[0]}` : "structure";
   // #1054: a result id is the hub's, but the audit names the action only, never the id.
   if (command === "results") return ["--read-all", "--unread-last"].find(flag => args.includes(flag))?.slice(2) ? `results ${["--read-all", "--unread-last"].find(flag => args.includes(flag))!.slice(2)}` : args.includes("--read") || args.some(arg => arg.startsWith("--read=")) ? "results read" : "results";
   if (command === "specs") return ["list", "check", "covers", "stamp"].includes(args[0] ?? "") ? `specs ${args[0]}` : "specs";

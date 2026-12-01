@@ -330,6 +330,7 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
   instructed: ["ahub instructed run", "ahub instructed run task assign 12 claude"],
   help: ["ahub help task"], version: ["ahub version"], "--version": ["ahub --version"], completion: ["ahub completion zsh"],
   up: ["ahub up --no-console"], console: ["ahub console --panels"], pet: ["ahub pet --short"],
+  structure: ["ahub structure check", "ahub structure baseline --write"],
   sdlc: ["ahub sdlc status 12", "ahub sdlc explain 12 --json"], backlog: ["ahub backlog list --full", "ahub backlog return 12 3 waiting on a spec"],
   status: ["ahub status --verbose"], logs: ["ahub logs -f"], doctor: ["ahub doctor --json"], agents: ["ahub agents --json"],
   kill: ["ahub kill"], down: ["ahub down"], tail: ["ahub tail"],

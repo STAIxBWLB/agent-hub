@@ -89,7 +89,7 @@ Overview width: 79 cells. Dispatch entries: 92. Help command words: 94.
 | specs | commands/specs.ts | 80 | Projects / read design specs and check their freshness (43) | Yes | --json --require-fresh --base --yes | Repeated forms |
 | status | commands/status.ts | 80 | Daemon and runtime / is the hub OK, and what to do next (34) | Yes | --json --full --verbose --ascii --color --all | Repeated forms |
 | stop | commands/stop.ts | 80 | Agents / stop a hub-owned headless peer (30) | Yes | - | Repeated forms |
-| structure | commands/structure.ts | 74 | Tasks and review / check project file budgets and shared names using... (52) | No | --json --write | Repeated forms |
+| structure | commands/structure.ts | 74 | Tasks and review / check project file budgets and shared names using... (52) | Yes | --json --write | Repeated forms |
 | study | commands/study.ts | 80 | Tasks and review / research campaign contracts (27) | Yes | --reason --json --color --revision --task --after --campaign --attempt --events-after --plan --baseline --variant | Repeated forms |
 | tail | commands/tail.ts | 57 | Messages and approvals / live stream of messages and states (34) | Yes | - | Repeated forms |
 | task | commands/task.ts | 80 | Tasks and review / put tasks on the board and move them along (42) | Yes | --class --owner --path --after --urgent --needs-network --needs-worktree --backlog --detail --list --sync --project --issue --task --duplicate-ok --key --json --color --full --role --revision --model --model-said --manifest --disposition --reason --superseded-by --created | Repeated forms |
