@@ -23,3 +23,12 @@ test("baseline updates lower ceilings, remove stale entries and never grandfathe
   expect(findings.map(({ kind }) => kind)).toEqual(["size", "shared-name"]);
   expect(warnings.map(({ kind }) => kind)).toEqual(["growth"]);
 });
+
+test("initial baseline records the current tree while an existing empty baseline stays empty", () => {
+  expect(updateStructureBaseline(rules, undefined, fixture.files)).toEqual({
+    sizes: { "src/new.ts": { lines: 11, bytes: 80 }, "src/old.ts": { lines: 21, bytes: 140 } },
+    sharedNames: ['["test/new.test.ts","fixture"]'],
+  });
+  const empty = { sizes: {}, sharedNames: [] };
+  expect(updateStructureBaseline(rules, empty, fixture.files)).toEqual(empty);
+});

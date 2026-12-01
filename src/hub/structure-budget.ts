@@ -99,11 +99,16 @@ export function checkStructureBudget(rules: StructureRules, baseline: StructureB
   return { findings, warnings };
 }
 
-export function updateStructureBaseline(rules: StructureRules, baseline: StructureBaseline, files: readonly StructureFile[]): StructureBaseline {
-  const sizes = Object.fromEntries(oversizedFiles(rules, files).flatMap(file => {
+export function updateStructureBaseline(rules: StructureRules, baseline: StructureBaseline | undefined, files: readonly StructureFile[]): StructureBaseline {
+  const oversized = oversizedFiles(rules, files);
+  const shared = sharedRedeclarations(rules, files);
+  if (!baseline) return {
+    sizes: Object.fromEntries(oversized.map(({ path, lines, bytes }) => [path, { lines, bytes }])),
+    sharedNames: [...shared.keys()].sort(),
+  };
+  const sizes = Object.fromEntries(oversized.flatMap(file => {
     const before = Object.hasOwn(baseline.sizes, file.path) ? baseline.sizes[file.path] : undefined;
     return before ? [[file.path, { lines: Math.min(before.lines, file.lines), bytes: Math.min(before.bytes, file.bytes) }]] : [];
   }));
-  const shared = sharedRedeclarations(rules, files);
   return { sizes, sharedNames: baseline.sharedNames.filter(key => shared.has(key)) };
 }
