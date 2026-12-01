@@ -111,9 +111,12 @@ real("a failed network control is not-run: no sandbox, a refusal that is not a p
   }
 }, 120_000);
 
-test("an id other than claude-channel, a wrong package and a wrong version run nothing", async () => {
+test("an id other than claude-channel runs nothing", async () => {
+  expect(await runClaudeChannelProofs({ ...fixture().context, id: "pi" })).toEqual({});
+});
+
+real("a wrong package version fails as integrity before anything runs (needs the real sandbox)", async () => {
   const f = fixture();
-  expect(await runClaudeChannelProofs({ ...f.context, id: "pi" })).toEqual({});
   writeFileSync(join(f.dir, "package.json"), JSON.stringify({ name: "@anthropic-ai/claude-code", version: "1.0.0" }));
   expect((await runClaudeChannelProofs(f.context, REAL))[LEG]).toEqual({ status: "fail", cause: "integrity" });
 });
