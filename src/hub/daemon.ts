@@ -267,7 +267,8 @@ import { Limiter, PROJECT_LIMITS, type LimitsConfig } from "./limits.ts";
 import { soleWorktree, branchHeads, changedPaths, dirtySubmodules, submodulePaths, knownChangedPaths, hasTree, headState, headMoveCursor, incomingHeadPaths, repoOf, snapshot, SnapshotBudgetExceeded, SnapshotCooldown, budgetNow, Turns, type SnapshotBudget, type HeadMoveCursor, type Repo, type TurnRecord } from "./snapshots.ts";
 import { archiveRestartSnapshot, compactRestartBus, readRecoveryWaivers, readRestartSnapshot, removeRestartSnapshot, restartPath, writeRestartSnapshot, type RecoveryPhase, type RestartPeerSnapshot, type RestartSnapshot } from "./restart.ts";
 import { consumeRecoveryContinuity, readRecoveryContinuity, retireRecoveryContinuity } from "./recovery-continuity.ts";
-import { shellQuote, publishTerminalLaunch, terminalLaunchCandidate, launcherOf } from "../cli/terminal-recovery.ts";
+import { shellQuote, publishTerminalLaunch, terminalLaunchCandidate, launcherOf, orcaExecutable } from "../cli/terminal-recovery.ts";
+import { OrcaPaneWatch, orcaAgentRunner } from "./orca-state.ts";
 import { TerminalLaunches, terminalOwnerReads } from "./terminal-launch.ts";
 
 import { peerStartConfig, PEER_START_RETRY_MS, startModeOf, type PeerStartConfig, type StartMode } from "./start-mode.ts";
@@ -390,6 +391,8 @@ export interface DaemonOptions {
   releaseDocEvidence?: (root: string) => Promise<DocEvidence | undefined>;
   projectId?: string;
   instanceId?: string;
+  /** #1811 T2: how often a peer with an unaccepted delivery is checked for a pane that waits for the person; default 30 s. */
+  orcaPaneEveryMs?: number;
   cwd: string;
   stateDir: string;
   controlPort: number;
@@ -4752,7 +4755,25 @@ export async function startDaemon(opts: DaemonOptions) {
     if (mergeReadbackTimer) clearInterval(mergeReadbackTimer);
   };
   startupCleanup.push(async () => { stopMergeReadbackSchedule(); await mergeReadbackPass; });
+  // #1811 T2: a delivery unaccepted for two minutes in a peer's recorded Orca pane asks Orca for that pane's state, at most once a minute per peer.
+  const paneWatch = new OrcaPaneWatch({ run: orcaAgentRunner(orcaExecutable) });
+  const paneTick = async () => {
+    if (stopping || recoveryActive()) return;
+    const before = JSON.stringify(paneWatch.blocked());
+    for (const id of [...bus.peers.keys()]) {
+      const oldest = bus.queueSummary(id).oldestQueuedAt;
+      let pane: { handle: string; paneKey: string; worktreeId: string } | undefined;
+      if (oldest !== undefined) {
+        const found = await launcherOf(id, opts.cwd, { stateDir: opts.stateDir, instanceId }).catch(() => undefined);
+        const record = found?.state === "live" ? found.record : undefined;
+        if (record?.paneKey) pane = { handle: record.handle, paneKey: record.paneKey, worktreeId: record.worktreeId };
+      }
+      await paneWatch.check(id, oldest, pane);
+    }
+    if (before !== JSON.stringify(paneWatch.blocked())) writeStatus();
+  };
   const intervals = [
+    setInterval(() => { void paneTick().catch(() => log("orca pane check failed; the item keeps its state")); }, opts.orcaPaneEveryMs ?? 30_000),
     setInterval(() => {
       try { sweepInvocations(); } catch { log("invocation deadline sweep failed; the rows keep their state"); }
       try { sweepAcceptedChannelDeliveries(); } catch { log("accepted channel delivery sweep failed; the rows keep their state"); }
@@ -7637,6 +7658,7 @@ export async function startDaemon(opts: DaemonOptions) {
       recovery: recoveryOperationId ? { id: recoveryOperationId, running: true } : undefined,
       tasks: taskNeeds,
       results: unreadResults().map(result => ({ id: result.id, peer: result.peer, since: result.settledAt })),
+      panes: paneWatch.blocked().map(pane => ({ peer: pane.peer, handle: pane.handle, since: pane.since })),
       facts: [...taskStalls.map(stall => ({ kind: "stall" as const, id: stall.task })), ...pendingTaskOffers.map(offer => ({ kind: "offer" as const, id: offer.task, peer: offer.peer }))],
       budget: Object.fromEntries(Object.entries(budget.status()).map(([peer, row]) => [peer, row.paused
         ? { paused: { since: row.paused.since, resetsAt: row.paused.resetsAt } }
