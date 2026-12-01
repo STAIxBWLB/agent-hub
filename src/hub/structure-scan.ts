@@ -1,5 +1,6 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { hubGitEnv, hubGitSync } from "./git.ts";
 import type { StructureFile, StructureRules } from "./structure-budget.ts";
 
 const typescript = new Bun.Transpiler({ loader: "ts" });
@@ -36,14 +37,12 @@ export function scanStructure(root: string, rules: StructureRules): StructureFil
   const scopes = [...new Set([...rules.roots, ...sharedScopes])];
   const files = new Map<string, StructureFile>();
 
-  function visit(path: string): void {
-    // Published-package fixtures install dependency trees below test/. Those files are not project code.
-    if (path.split("/").includes("node_modules")) return;
+  function visit(path: string, walk: boolean): void {
     const fullPath = join(root, path);
     const stat = lstatSync(fullPath, { throwIfNoEntry: false });
     if (!stat || stat.isSymbolicLink() || path === rules.baseline + ".lock") return;
     if (stat.isDirectory()) {
-      for (const entry of readdirSync(fullPath).sort()) visit(`${path}/${entry}`);
+      if (walk) for (const entry of readdirSync(fullPath).sort()) visit(`${path}/${entry}`, true);
       return;
     }
     if (!stat.isFile() || files.has(path) || path === rules.baseline) return;
@@ -58,11 +57,30 @@ export function scanStructure(root: string, rules: StructureRules): StructureFil
     files.set(path, { path, bytes: buffer.byteLength, lines, ...names });
   }
 
-  for (const scope of scopes.sort()) {
-    const parts = scope.split("/");
-    if (parts.slice(0, -1).some((_, index) =>
-      !lstatSync(join(root, ...parts.slice(0, index + 1)), { throwIfNoEntry: false })?.isDirectory())) continue;
-    visit(scope);
+  const directories = new Map<string, boolean>();
+  function safeParents(path: string): boolean {
+    const parts = path.split("/");
+    for (const [index] of parts.slice(0, -1).entries()) {
+      const dir = parts.slice(0, index + 1).join("/");
+      let safe = directories.get(dir);
+      if (safe === undefined) {
+        safe = lstatSync(join(root, dir), { throwIfNoEntry: false })?.isDirectory() === true;
+        directories.set(dir, safe);
+      }
+      if (!safe) return false;
+    }
+    return true;
+  }
+
+  const tracked = hubGitSync(["--literal-pathspecs", "ls-files", "-z", "--cached", "--", ...scopes], {
+    cwd: root, encoding: "utf8", env: hubGitEnv({ ...process.env, LC_ALL: "C" }, { readOnlyDiagnostic: true }),
+  });
+  if (tracked.status === 0) {
+    for (const path of tracked.stdout.split("\0")) if (path && safeParents(path)) visit(path, false);
+  } else if (tracked.status === 128 && tracked.stderr.includes("not a git repository")) {
+    for (const scope of scopes.sort()) if (safeParents(scope)) visit(scope, true);
+  } else {
+    throw new Error("Could not list tracked structure files. Check Git and the worktree index, then rerun ahub structure check.");
   }
   return [...files.values()].sort((a, b) => a.path.localeCompare(b.path));
 }

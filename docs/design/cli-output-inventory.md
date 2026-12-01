@@ -120,7 +120,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | up | fail (1), console.error (2), process.stderr.write (1), console.log (2) |
 | backlog | showToolText (1), console.log (5), printOutput (1), renderBacklog (1), fail (7), renderBacklogResult (5) |
 | roadmap | fail (2), console.log (3), renderRoadmap (1) |
-| structure | fail (3), printOutput (1) |
+| structure | fail (4), printOutput (1) |
 | study | fail (1), showToolText (6), renderStudyEvidence (2), renderSynthesisReadiness (1), renderExperiments (1), renderStudyShow (1), renderStudyList (1), renderStudyReceipt (1) |
 | task | showToolText (3), fail (14), console.log (7), renderHandoffs (1), renderHandoffReceipt (1) |
 | permission | fail (2), console.log (3) |

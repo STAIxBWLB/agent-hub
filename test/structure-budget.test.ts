@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { hubGitSync } from "../src/hub/git.ts";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { checkShrinkOnly } from "../scripts/lib/inventory-check.ts";
@@ -135,6 +136,15 @@ test("the CLI bootstraps only a missing baseline and reports new violations afte
     expect(later.stdout.toString()).not.toContain("initial baseline");
     expect(JSON.parse(readFileSync(saved, "utf8"))).toEqual(firstBaseline);
 
+    const lock = saved + ".lock";
+    mkdirSync(lock);
+    const locked = cli("baseline", "--write");
+    expect(locked.exitCode).toBe(1);
+    expect(locked.stderr.toString()).toContain(lock);
+    expect(locked.stderr.toString()).toContain("Once no other ahub structure baseline --write is running, remove that lock");
+    expect(statSync(lock).isDirectory()).toBe(true);
+    expect(JSON.parse(readFileSync(saved, "utf8"))).toEqual(firstBaseline);
+
     const checked = cli("check", "--json");
     expect(checked.exitCode).toBe(1);
     const { findings } = JSON.parse(checked.stdout.toString());
@@ -158,5 +168,25 @@ test("replacing a fixture's back edge clears its cycle and requires retiring sta
     expect(checkShrinkOnly(repaired, new Set())).toEqual({ fresh: [], gone: [] });
   } finally {
     rmSync(project, { recursive: true });
+  }
+});
+
+test("Git structure scans ignore untracked and ignored files under configured roots", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "structure-tracked-"));
+  try {
+    const git = (...args: string[]) => {
+      const result = hubGitSync(args, { cwd: scratch, encoding: "utf8" });
+      expect(result.status, result.stderr).toBe(0);
+    };
+    git("init");
+    mkdirSync(join(scratch, "src"));
+    writeFileSync(join(scratch, ".gitignore"), "src/ignored.ts\n");
+    for (const file of ["tracked.ts", "untracked.ts", "ignored.ts"]) {
+      writeFileSync(join(scratch, "src", file), "const helper = () => 1;\n");
+    }
+    git("add", "--", "src/tracked.ts");
+    expect(scanStructure(scratch, rules).map(file => file.path)).toEqual(["src/tracked.ts"]);
+  } finally {
+    rmSync(scratch, { recursive: true });
   }
 });

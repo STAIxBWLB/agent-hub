@@ -42,7 +42,11 @@ export function run({ args, cwd, fail, printOutput }: CommandContext): void {
     }
     if (write) {
       const lock = path + ".lock";
-      mkdirSync(lock);
+      try { mkdirSync(lock); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        return fail(`Structure baseline lock exists at ${lock}. Once no other ahub structure baseline --write is running, remove that lock and rerun ahub structure baseline --write.`);
+      }
       try {
         const baseline = readBaseline(path);
         const next = updateStructureBaseline(rules, baseline, scanStructure(cwd, rules));
