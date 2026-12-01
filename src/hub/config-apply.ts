@@ -2,6 +2,7 @@ import { operationalNumber, OPERATIONAL_NUMBERS } from "./operational-settings.t
 import { parseResearchRunners } from "./research-runner.ts";
 import { QUEUE_BACKPRESSURE_LIMITS } from "./queue-backpressure.ts";
 import { operationalSettingKey } from "./operational-authority.ts";
+import { DEFAULT_BRIDGE_WINDOW, bridgeWindowSettings } from "./protocol-window.ts";
 import { remoteRunnerConfig } from "./check-runner.ts";
 import { ACTION_CLASSES } from "./action-class.ts";
 import { actionPolicyConfig } from "./action-policy.ts";
@@ -253,6 +254,7 @@ const schema: Record<string, Check> = {
   limits: block({ sender_per_min: number(0), pair_per_min: number(0), important_per_hour: number(0), repeat_window_s: number(0) }),
   review: block({ adaptive: bool, min_reviews: number(1, Number.MAX_SAFE_INTEGER, true), pool: v => { reviewerPoolConfig({ pool: v }, DEFAULT_REVIEW_POOL, REVIEW_POOL_KINDS); }, rerotate: bool, same_family: words(["fallback", "never"]),
     gate: value => { reviewerPoolConfig({ gate: value }, DEFAULT_REVIEW_POOL, REVIEW_POOL_KINDS); }, unknown_quota: value => { reviewerPoolConfig({ unknown_quota: value }, DEFAULT_REVIEW_POOL, REVIEW_POOL_KINDS); }, max_minutes: value => { reviewerPoolConfig({ max_minutes: value }, DEFAULT_REVIEW_POOL, REVIEW_POOL_KINDS); } }), recovery: block({ auto_resume_after_crash: bool, reconnect_wait_s: operationalNumberCheck("recovery.reconnect_wait_s"), unmanaged_reconnect_wait_s: operationalNumberCheck("recovery.unmanaged_reconnect_wait_s"), control_timeout_s: operationalNumberCheck("recovery.control_timeout_s"), shutdown_wait_s: operationalNumberCheck("recovery.shutdown_wait_s"), terminal_idle_wait_s: operationalNumberCheck("recovery.terminal_idle_wait_s") }),
+  upgrade: value => { bridgeWindowSettings(value); },
   capabilities: map(strings), invocation: block({ share: map(map(() => {})), timeout_s: number(10, 86_400, true) }), coordination: words(["advisory", "turn-free"]), experiments: block({ stale_notices: words(["drop", "deliver"]) }),
 };
 export const SCHEMA_KEYS: readonly string[] = Object.freeze(Object.keys(schema));
@@ -290,6 +292,7 @@ const restart: Record<string, string> = {
   memory: "Open memory consumers, selected profile, client and sync timer must be quiesced together",
   omniroute: "Credentials and gateway clients are bound to relay ownership", mlx: "Model runtime ownership and device resources belong to this daemon",
   checks: "Bounded runner and completion-check contracts are constructed together",
+  upgrade: "Restart to apply the accepted bridge protocol range, bounded by the implementation floor",
   pii: "Existing native sessions retain their startup privacy boundary", data: "Existing native sessions retain their startup read-only policy",
   profile: "Session tool schemas and profile contracts are bound at startup", profile_overrides: "Session tool schemas and profile contracts are bound at startup",
   text_projection: "Converter and cache ownership are bound at startup", corpus: "The corpus index is bound to its roots at startup", roadmap: "GitHub mirror authority is bound at startup", terminal: "Terminal provider is supplied by the daemon lifecycle", bench: "Benchmark execution environment is selected before work starts",
@@ -303,6 +306,7 @@ export function configApply(key: string, scopes: readonly ConfigIdentityScope[] 
   if (top !== "routing" && top !== "permission" && key.includes(".")) {
     const special: Record<string, readonly string[]> = {
       specs: ["enabled", "review", "roots", "stamps_file"],
+      upgrade: Object.keys(DEFAULT_BRIDGE_WINDOW),
       task_sweep: ["enabled", "auto_reassign", "no_writes_turns", "interval_s", "unaccepted_min", "idle_min", "review_min", "ready_min", "ladder_min"],
       checks: ["timeout_s", "runner", "remote", ...CLASSES], terminal: ["open"], start: ["agents"],
     };

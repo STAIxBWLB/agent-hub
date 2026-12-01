@@ -243,7 +243,7 @@ import { assertHubDbCompatible } from "./db-schema.ts";
 import { startDashboard, dashboardView, type DashboardSession } from "./ui.ts";
 import { codeGroup } from "./task-code-group.ts";
 import { ControlClient, DAEMON_FEATURES, HANDOFF_CONNECT_MS, HANDOFF_LOOKUP_CONNECT_MS, HANDOFF_LOOKUP_REQUEST_MS, HANDOFF_REQUEST_MS, PROTOCOL, PROTOCOL_MIN, readControl, stateDirFor } from "./control-client.ts";
-import { negotiateProtocol, protocolWindow } from "./protocol-window.ts";
+import { BRIDGE_PROTOCOL_RELEASES, DEFAULT_BRIDGE_WINDOW, bridgeProtocolWindow, bridgeWindowSettings, negotiateProtocol, protocolWindow } from "./protocol-window.ts";
 import { attachEvent, originOf, type Origin } from "./provenance.ts";
 import { mintSessionId, sessionGate } from "./session-identity.ts";
 import { MAX_HOP, isInvocationKind, newEnvelope, parseMarker, replyParent, sanitize, USER, type Envelope, type PeerId, type Priority } from "./envelope.ts";
@@ -677,6 +677,13 @@ export async function startDaemon(opts: DaemonOptions) {
     peers: { ...startModesFromInstances, ...peerStartConfig(loadedConfig.peers, declarations, adapterCatalog) },
     ...(extraIds.length ? { permission_default_sources: { ...instancePermissionSources, ...loadedConfig.permission_default_sources } } : {}),
     roles, conductor: { ...DEFAULT_CONFIG.conductor, ...loadedConfig.conductor } };
+  const [[oldestBridgeProtocol]] = BRIDGE_PROTOCOL_RELEASES;
+  const bridgeSettings = bridgeWindowSettings(config.upgrade);
+  const requestedBridgeWindow = bridgeProtocolWindow(bridgeSettings, oldestBridgeProtocol, Date.now());
+  const bridgeProtocolFloorLimited = requestedBridgeWindow.vMin < PROTOCOL_MIN
+    && (bridgeSettings.bridge_window_days > DEFAULT_BRIDGE_WINDOW.bridge_window_days
+      || bridgeSettings.bridge_window_min > DEFAULT_BRIDGE_WINDOW.bridge_window_min);
+  const acceptedBridgeWindow = { v: PROTOCOL, vMin: Math.max(PROTOCOL_MIN, requestedBridgeWindow.vMin) };
   // The resolver and catalogs are bound to this daemon, never published into the process-global builtin registry.
   const definitionOf = (peer: string) => adapterCatalog.definitionOf(peer, declarations);
   const externalInstanceIds = extraIds.filter(id => externalIds.has(declarations[id]!.kind));
@@ -7544,7 +7551,7 @@ export async function startDaemon(opts: DaemonOptions) {
     ...(taskSweepConfig(config.task_sweep).enabled ? { taskWait: true } : {}),
     // Every supported peer's membership, for launchers that run outside the console role (#484).
     roster: [...KNOWN_PEERS, ...OPTIONAL_PEERS].map(peer => ({ peer, on: onRoster(peer) })),
-    protocol: PROTOCOL_MIN, protocolMin: PROTOCOL_MIN, protocolMax: PROTOCOL,
+    protocol: acceptedBridgeWindow.vMin, protocolMin: acceptedBridgeWindow.vMin, protocolMax: acceptedBridgeWindow.v, bridgeProtocolFloorLimited,
     features: DAEMON_FEATURES,
     configuredAdapters: configuredIds,
     ...(externalAdapters.length ? { externalAdapters } : {}),
@@ -11931,10 +11938,16 @@ export async function startDaemon(opts: DaemonOptions) {
     if (!c.authed) {
       if (msg.t !== "hello" || msg.token !== token) return sock.close(4401, "bad token");
       if (typeof msg.peer === "string" && msg.peer.includes("@")) return sock.close(4403, "remote identities have no control connection");
-      const offered = protocolWindow(msg.v, msg.vMin), selectedProtocol = offered && negotiateProtocol({ v: PROTOCOL, vMin: PROTOCOL_MIN }, offered);
+      const offered = protocolWindow(msg.v, msg.vMin), selectedProtocol = offered && negotiateProtocol(acceptedBridgeWindow, offered);
       if (selectedProtocol === undefined) {
         // An outdated plugin would drop every digest without a trace. Refuse it loudly instead.
-        log(`refused ${msg.role} ${msg.peer ?? ""}: wire version ${msg.v ?? 1}, hub speaks ${PROTOCOL} (claude plugin update agent-hub@agent-hub)`);
+        const implemented = offered && negotiateProtocol({ v: PROTOCOL, vMin: PROTOCOL_MIN }, offered) !== undefined;
+        const next = implemented
+          ? "check upgrade.bridge_window_days and upgrade.bridge_window_min"
+          : "update the agent-hub plugin (claude plugin update agent-hub@agent-hub)";
+        const wire = offered ? `bridge wire offer ${offered.vMin}–${offered.v}`
+          : msg.v === undefined ? "wire version 1" : "bridge wire offer invalid";
+        log(`refused ${msg.role} ${msg.peer ?? ""}: ${wire}; hub accepts ${acceptedBridgeWindow.vMin}–${acceptedBridgeWindow.v}; ${next}`);
         return sock.close(4426, `wire version mismatch: hub speaks ${PROTOCOL}; update the agent-hub plugin`);
       }
       if ((msg.projectId && msg.projectId !== projectId) || (msg.instanceId && msg.instanceId !== instanceId) ||
@@ -12058,7 +12071,7 @@ export async function startDaemon(opts: DaemonOptions) {
       // #604 PR B: one attach event per admitted peer or tools hello, with the same fields an envelope's `origin` carries. A refused hello returned above and writes none.
       if (c.role === "tools" && !c.session) toolsSockets.add(sock);
       if (c.role === "peer" || c.role === "tools") event(attachEvent({ role: c.role, peer: c.peer, launchId: c.launchId, ...(c.session ? { session: true } : {}) }));
-      return void reply({ t: "welcome", projectId, instanceId, cwd: opts.cwd, protocol: c.protocol, protocolMin: PROTOCOL_MIN, protocolMax: PROTOCOL, features: DAEMON_FEATURES,
+      return void reply({ t: "welcome", projectId, instanceId, cwd: opts.cwd, protocol: c.protocol, protocolMin: acceptedBridgeWindow.vMin, protocolMax: acceptedBridgeWindow.v, features: DAEMON_FEATURES,
         ...(c.session ? { session: c.peer } : {}), ...(c.standbyId ? { standby: true, standbyId: c.standbyId } : {}) });
     }
     const committedSourceProof = c.role === "tools" && msg.t === "recovery_authority" && msg.op === "verify" && recoveryCommitted

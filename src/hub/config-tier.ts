@@ -1,4 +1,5 @@
 import { NEVER_EDITABLE, SETTINGS } from "./settings.ts";
+import { DEFAULT_BRIDGE_WINDOW } from "./protocol-window.ts";
 
 /**
  * #689: which structural keys a person may edit, and from where.
@@ -23,6 +24,7 @@ const TIER2_BLOCKS: Readonly<Record<string, readonly string[]>> = {
   snapshots: ["keep"],
   approvals: ["timeout_s"],
   context: ["gate"],
+  upgrade: Object.keys(DEFAULT_BRIDGE_WINDOW),
 };
 const SDLC_KEYS = ["mode", "required_checks"] as const;
 /** Registry-owned keys keep their own write path: a roster change moves tasks and stops peers, and a WIP limit applies live. */

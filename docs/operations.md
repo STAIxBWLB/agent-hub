@@ -4288,10 +4288,63 @@ or the plugin is older than the daemon it installed (#1179). It prints nothing w
 | 0.12.20 through 0.25.0 | 16 only | `protocol: 16` |
 | 0.26.0 through 0.47.0 | 16 through 17 | `protocol: 16`, `protocolMin: 16`, `protocolMax: 17` |
 
-New clients choose the highest common protocol. The protocol window remains 16
-through 17, so the published protocol-16 client and channel plugin remain usable; unrelated feature
-capabilities still require their own labels. A disjoint window refuses with 4426.
-The compatibility-floor `protocol` field remains readable by old clients.
+New clients choose the highest common protocol. The default window is 16
+through 17, so the published protocol-16 client and bridge remain usable.
+Unrelated feature capabilities still require their own labels. A disjoint
+window refuses with 4426. Protocol 15 or older needs a fresh session.
+
+A newly built Claude bridge keeps its MCP session on 4426. Tool calls report
+the mismatch, and the bridge rereads the project endpoint every five minutes.
+A compatible hub lets the same session resume hub calls. If the hub upgrade
+does not restore compatibility, run `ahub setup` and restart the session.
+
+Set `upgrade.bridge_window_days` (default 90) and `upgrade.bridge_window_min`
+(default three prior protocols) to change the accepted window on restart.
+The wider of the two settings applies, bounded by the implemented floor.
+`ahub status` shows the accepted range. It reports the floor limit only
+when at least one setting exceeds its default and the requested range
+reaches below that floor. The descriptor retains `protocol`, `protocolMin` and
+`protocolMax` fields. Its legacy scalar is 16 by default and follows the
+accepted minimum when the window narrows. A v0.50.0 hub's config validation
+refuses the `upgrade` key. Apply those settings after installing a hub that
+supports them. When a bridge offers an implemented version outside the accepted
+range, the hub log reports that range and names both settings to check.
+
+The upgrade planner checks the implemented range. With a narrower configured
+range, it can classify a protocol-16 session as reconnect-only even though the
+restarted hub will refuse it. If this happens, run `ahub setup` and restart
+that session.
+
+In each release PR, update the current protocol row's latest stable tag and
+planned UTC publication date in `src/hub/protocol-window.ts`. When the wire
+version changes, append its first/latest row and retain the earlier row.
+Run `bun scripts/bridge-protocol-table.ts --write` in the release PR.
+`release-prepare` does not perform this step. If publication moves to a
+later UTC date, correct the date and rerender before tagging. The 90-day
+compatibility window uses that date, so an earlier date would end support early.
+
+<!-- BRIDGE_PROTOCOL_RELEASES:BEGIN -->
+
+| Bridge protocol | First stable tag | First date (UTC) | Latest stable tag | Latest date (UTC) |
+| --- | --- | --- | --- | --- |
+| 4 | v0.1.0 | 2026-09-19 | v0.1.0 | 2026-09-19 |
+| 5 | v0.2.0 | 2026-09-19 | v0.2.0 | 2026-09-19 |
+| 6 | v0.3.0 | 2026-09-19 | v0.3.2 | 2026-09-19 |
+| 7 | v0.4.0 | 2026-09-19 | v0.4.0 | 2026-09-19 |
+| 8 | v0.5.0 | 2026-09-20 | v0.5.0 | 2026-09-20 |
+| 9 | v0.6.0 | 2026-09-20 | v0.6.4 | 2026-09-20 |
+| 10 | v0.7.0 | 2026-09-20 | v0.12.0 | 2026-10-01 |
+| 11 | v0.12.1 | 2026-10-01 | v0.12.2 | 2026-10-02 |
+| 12 | v0.12.3 | 2026-10-02 | v0.12.3 | 2026-10-02 |
+| 13 | v0.12.4 | 2026-10-03 | v0.12.15 | 2026-10-07 |
+| 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
+| 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
+| 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
+| 17 | v0.26.0 | 2026-11-01 | v0.51.0 | 2026-11-30 |
+
+Through 2026-11-30, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
+
+<!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
 (#1164, family contract entelecheia/ai-workspace#70). For 0.51.x, N-1 is 0.50.0,
