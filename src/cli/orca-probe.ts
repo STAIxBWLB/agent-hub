@@ -6,7 +6,7 @@ import { COMPAT } from "../adapters/compat.ts";
  * appears in a result, a message or a log. It changes nothing in Orca and decides nothing by itself: a caller turns a shape problem into a doctor row or a plan blocker.
  * A command that failed, or an answer that is not Orca's `ok: true` JSON, is `unreadable`, never a shape problem: the recovery's own Orca calls report that.
  */
-export interface OrcaProbeResult {
+interface OrcaProbeResult {
   /** `orca --version` as plain semver, or undefined when it could not be read. */
   version?: string;
   /** The version is newer than the last one in `COMPAT["orca-cli"].verified`. Never a refusal. */
@@ -16,7 +16,7 @@ export interface OrcaProbeResult {
   /** Commands that did not answer with Orca's JSON; they are not shape problems. */
   unreadable: string[];
 }
-export type OrcaProbeRunner = (argv: string[]) => Promise<{ code: number | null | undefined; stdout: string | undefined }>;
+type OrcaProbeRunner = (argv: string[]) => Promise<{ code: number | null | undefined; stdout: string | undefined }>;
 
 const MAX_ROWS = 2000;
 const plain = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
@@ -30,7 +30,7 @@ export const orcaLastChecked = (): string => COMPAT["orca-cli"].verified.reduce(
 });
 
 /** Whether `version` is newer than the last Orca version a receipt checked. An unreadable or non-semver one is never newer. */
-export function orcaVersionIsNewer(version: string | undefined): boolean {
+function orcaVersionIsNewer(version: string | undefined): boolean {
   const seen = version === undefined ? undefined : triple(version), known = triple(orcaLastChecked());
   return !!seen && !!known && (seen[0]! - known[0]! || seen[1]! - known[1]! || seen[2]! - known[2]!) > 0;
 }
@@ -56,7 +56,7 @@ function rowProblems(command: string, list: unknown, names: readonly string[], l
  * else `projectRoot`). `worktree list`: the id and path it matches a project root with. A field that is optional for the recovery (`agentIdentity`, `orphaned`) is not checked.
  * An empty list has no row to check and is not a problem.
  */
-export function orcaShapeProblems(terminalList: unknown, worktreeList: unknown): string[] {
+function orcaShapeProblems(terminalList: unknown, worktreeList: unknown): string[] {
   return [
     ...rowProblems("terminal list --json", terminalList, ["terminals", "items"], ["terminals", "items"], [["handle"], ["incarnationId"], ["worktreeId"], ["worktreePath", "projectRoot"]], true),
     ...rowProblems("worktree list --json", worktreeList, ["worktrees"], ["worktrees"], [["id"], ["path"]], false),

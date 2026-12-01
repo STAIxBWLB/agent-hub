@@ -4,12 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { COMPAT, type CompatId } from "../src/adapters/compat.ts";
 import { agentVersions, type AgentVersionRow } from "../src/cli/agents.ts";
-import { COMPAT_TABLE_PATH, latestRows, parsePublishedTable, publishedCompatTable, publishedCompatText, readLatestTable, runAgentsLatest, type FetchText } from "../src/cli/agents-latest.ts";
+import { latestRows, publishedCompatText, readLatestTable, type FetchText } from "../src/cli/agents-latest-table.ts";
+import { runAgentsLatest } from "../src/cli/agents-latest.ts";
 import { classifyPeerCommand, liveTestRefusal } from "../src/cli/identity.ts";
 import { VERSION } from "../src/version.ts";
 
 // #1808 T5 (AC6, AC7). Every network read here goes through an injected fetch: no request leaves this process and no vendor CLI is started.
 const ROOT = join(import.meta.dir, "..");
+const COMPAT_TABLE_PATH = "plugins/agent-hub/compat.json";
+const publishedCompatTable = (release: string, table: Parameters<typeof publishedCompatText>[1] = COMPAT) => JSON.parse(publishedCompatText(release, table));
+const parsePublishedTable = async (value: unknown) => readLatestTable(fetcher((value as { release?: string } | null)?.release ?? "1.2.3", value).fetchText).then(read => read, () => undefined);
 const answer = (body: unknown, status = 200) => ({ ok: status === 200, status, text: async () => typeof body === "string" ? body : JSON.stringify(body) });
 function fetcher(release: string, table: unknown) {
   const urls: string[] = [];
@@ -39,17 +43,18 @@ test("the build writes the committed COMPAT table as data beside the other plugi
   expect(readdirSync(join(ROOT, "plugins/agent-hub"))).toContain("compat.json");
 });
 
-test("the published table parses back and a malformed or oversized one is refused as a whole", () => {
+test("the published table parses back and a malformed or oversized one is refused as a whole", async () => {
   const good = publishedCompatTable("1.2.3");
-  expect(parsePublishedTable(JSON.parse(JSON.stringify(good)))).toMatchObject({ release: "1.2.3" });
-  expect(parsePublishedTable(null)).toBeUndefined();
-  expect(parsePublishedTable({ ...good, schemaVersion: 2 })).toBeUndefined();
-  expect(parsePublishedTable({ ...good, release: "latest" })).toBeUndefined();
-  expect(parsePublishedTable({ ...good, entries: { "Bad Id": { verified: [], gate: "contract" } } })).toBeUndefined();
-  expect(parsePublishedTable({ ...good, entries: { pi: { verified: ["1.0.0", 7], gate: "contract" } } })).toBeUndefined();
-  expect(parsePublishedTable({ ...good, entries: { pi: { verified: ["not a version"], gate: "contract" } } })).toBeUndefined();
-  expect(parsePublishedTable({ ...good, entries: Object.fromEntries(Array.from({ length: 65 }, (_, n) => [`id-${n}`, { verified: [], gate: "contract" }])) })).toBeUndefined();
-  expect(parsePublishedTable({ ...good, entries: { pi: { verified: Array.from({ length: 513 }, () => "1.0.0"), gate: "contract" } } })).toBeUndefined();
+  expect(await parsePublishedTable(good)).toMatchObject({ release: "1.2.3" });
+  expect(await parsePublishedTable(null)).toBeUndefined();
+  expect(await parsePublishedTable({ ...good, schemaVersion: 2 })).toBeUndefined();
+  expect(await parsePublishedTable({ ...good, release: "latest" })).toBeUndefined();
+  expect(await parsePublishedTable({ ...good, entries: { "Bad Id": { verified: [], gate: "contract" } } })).toBeUndefined();
+  expect(await parsePublishedTable({ ...good, entries: { pi: { verified: ["1.0.0", 7], gate: "contract" } } })).toBeUndefined();
+  expect(await parsePublishedTable({ ...good, entries: { pi: { verified: ["not a version"], gate: "contract" } } })).toBeUndefined();
+  expect(await parsePublishedTable({ ...good, entries: Object.fromEntries(Array.from({ length: 65 }, (_, n) => [`id-${n}`, { verified: [], gate: "contract" }])) })).toBeUndefined();
+  expect(await parsePublishedTable({ ...good, entries: { pi: { verified: Array.from({ length: 513 }, () => "1.0.0"), gate: "contract" } } })).toBeUndefined();
+  expect(await parsePublishedTable({ ...good, entries: { pi: { verified: ["1.0.0"], gate: "contract", referenceOnly: false } } })).toBeUndefined();
 });
 
 test("AC6: a CLI refused here and verified in the newest release names that release; one verified nowhere says so; nothing else is advised", async () => {
@@ -63,8 +68,8 @@ test("AC6: a CLI refused here and verified in the newest release names that rele
   ]);
 });
 
-test("a reference-only version is never reported as verified", () => {
-  const table = parsePublishedTable(JSON.parse(JSON.stringify(publishedCompatTable("9.9.9"))))!;
+test("a reference-only version is never reported as verified", async () => {
+  const table = (await parsePublishedTable(publishedCompatTable("9.9.9")))!;
   expect(latestRows([row("claude-channel", "2.1.332", "refused")], table)[0]!.answer).toBe("not verified in any release");
 });
 
@@ -127,7 +132,7 @@ function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? sources(join(dir, entry.name)) : /\.(ts|js|mjs)$/.test(entry.name) ? [join(dir, entry.name)] : []);
 }
 test("AC7: only src/cli/commands/agents.ts imports the --latest reader, and the daemon-side files make no request for it", () => {
-  const importers = sources(join(ROOT, "src")).filter(file => /agents-latest/.test(readFileSync(file, "utf8")) && !file.endsWith("src/cli/agents-latest.ts"));
+  const importers = sources(join(ROOT, "src")).filter(file => /agents-latest/.test(readFileSync(file, "utf8")) && !/src\/cli\/agents-latest(-table)?\.ts$/.test(file));
   expect(importers.map(file => file.slice(ROOT.length + 1)).sort()).toEqual(["src/cli/commands/agents.ts"]);
   for (const file of ["src/cli/agents.ts", "src/cli/agents-output.ts", "src/hub/agent-drift.ts"]) {
     const text = readFileSync(join(ROOT, file), "utf8");

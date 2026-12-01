@@ -1,7 +1,7 @@
 // Bundles the Claude channel server and native hook/worker entry points into the plugin dir (the marketplace copies
 // only that dir) and stamps the package version into the plugin manifest. `--check` fails when a committed bundle or manifest is stale.
 import { readFileSync, writeFileSync } from "node:fs";
-import { publishedCompatText } from "../src/cli/agents-latest.ts";
+import { publishedCompatText } from "../src/cli/agents-latest-table.ts";
 
 // Bun.build output differs between Bun versions, and CI builds with .bun-version: re-run once under that Bun (#591).
 const pinned = readFileSync(".bun-version", "utf8").trim();

@@ -12,7 +12,7 @@ Overview width: 79 cells. Dispatch entries: 92. Help command words: 94.
 | --live-test | Help only | 76 | Projects / user-authorized console delegation (person only) (48) | Yes | --project | Repeated forms |
 | --project | Help only | 44 | Projects / run a command against another project (37) | Yes | - | Repeated forms |
 | --version | commands/version.ts | 40 | Projects / print the installed version (27) | Yes | --version | Repeated forms |
-| agents | commands/agents.ts | 79 | Daemon and runtime / show each agent CLI's version and verdict (41) | Yes | --json --revoke | Repeated forms |
+| agents | commands/agents.ts | 79 | Daemon and runtime / show each agent CLI's version and verdict (41) | Yes | --json --latest --revoke | Repeated forms |
 | agy | adapter | 80 | Agents / start optional Antigravity CLI in this terminal (47) | Yes | --print-command --dry-run | Repeated forms |
 | answer | commands/answer.ts | 80 | Messages and approvals / list and answer open hub_ask questions (38) | Yes | --other --instructed --json --color | Repeated forms |
 | ask | commands/ask.ts | 79 | Tasks and review / answer from the board, memory and the log (41) | Yes | --remember | Repeated forms |
@@ -235,6 +235,7 @@ The separate report-by-task fixture measures 79 cells.
 | File and renderer | Text source | Report | Direct layout references | Fixture width or scope |
 | --- | --- | --- | --- | --- |
 | src/cli/agents-output.ts:renderAgents | CLI | Direct | Report, grid | Unmeasured |
+| src/cli/agents-output.ts:renderAgentsLatest | CLI | Direct | Report, grid | Unmeasured |
 | src/cli/answer-output.ts:renderAskAnswer | CLI | Direct | Report | Unmeasured |
 | src/cli/answer-output.ts:renderQuestions | CLI | Direct | Report | Unmeasured |
 | src/cli/answer-output.ts:renderAnswerReceipt | CLI | Direct | Report | Unmeasured |
