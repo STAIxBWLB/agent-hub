@@ -25347,7 +25347,7 @@ function configuredPullDefinition(kind, declaration) {
       conductorStartable: false,
       hubSwitches: [],
       ownedFlags: [],
-      launch: (context) => ({ cmd: command, args: [...args, ...context.userArgs], metadata: { packageEntrypoint: context.entrypoint, argv: [...argv, ...context.userArgs], command: [...argv, ...context.userArgs].map(shellQuote3).join(" "), env: {} } }),
+      launch: (context) => ({ cmd: command, args: [...args, ...context.userArgs], metadata: { packageEntrypoint: context.entrypoint, argv: [...argv, ...context.userArgs], command: [...argv, ...context.userArgs].map(shellQuote2).join(" "), env: {} } }),
       conductorStartArgs: (given) => given.length ? new Error(`conductor starts accept no launch overrides; use ahub ${kind}`) : {}
     },
     attach: { externalHello: true, pullOnlyForms: ["tui"], pullOnlyNotice: CONFIGURED_PULL_NOTICE },
