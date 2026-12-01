@@ -21,3 +21,15 @@ test("a declared home maps to its label, anything else to default, and the key s
   expect(homeTag(team)).toMatch(/^[0-9a-f]{16}$/);
   expect(homeTag(team)).not.toBe(homeTag(other));
 });
+
+import { isDeclaredReading } from "../src/hub/accounts.ts";
+test("a 99% bare reading from the declared home is skipped by the bare key, a default-home one is not", () => {
+  const root = mkdtempSync(join(tmpdir(), "acc-"));
+  const team = join(root, "team"), dflt = join(root, "dflt");
+  mkdirSync(team); mkdirSync(dflt);
+  const accounts = { team: { kind: "claude", home: team } } as never;
+  expect(isDeclaredReading(homeTag(team), accounts, homeTag)).toBe(true);
+  expect(isDeclaredReading(homeTag(dflt), accounts, homeTag)).toBe(false);
+  expect(isDeclaredReading(undefined, accounts, homeTag)).toBe(false);
+  expect(isDeclaredReading(homeTag(team), undefined, homeTag)).toBe(false);
+});

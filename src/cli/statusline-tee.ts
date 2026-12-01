@@ -5,6 +5,7 @@
 // command with the same input, so the status line looks exactly as before. It must never fail the render.
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { homeTag } from "../hub/home-tag.ts";
 import { claudePeer, claudeStateFile, isClaudeSessionUuid } from "../hub/claude-state.ts";
@@ -34,7 +35,7 @@ try {
     const rate_limits = { five_hour: quotaWindow(limits.five_hour), seven_day: quotaWindow(limits.seven_day) };
     const launchId = process.env.AGENTHUB_LAUNCH_ID;
     writeFileSync(`${file}.tmp`, JSON.stringify({ at: Date.now(), peer, ...(isClaudeSessionUuid(sessionId) ? { sessionId } : {}),
-      ...(isClaudeSessionUuid(launchId) ? { launchId } : {}), rate_limits }), { mode: 0o600 });
+      ...(isClaudeSessionUuid(launchId) ? { launchId } : {}), home: homeTag(process.env.CLAUDE_CONFIG_DIR && isAbsolute(process.env.CLAUDE_CONFIG_DIR) ? process.env.CLAUDE_CONFIG_DIR : join(homedir(), ".claude")), rate_limits }), { mode: 0o600 });
     renameSync(`${file}.tmp`, file);
     // #1810: a session under a configured home also writes that home's own reading, so each declared account has one file the daemon reads by tag. The path is hashed, never written.
     const configHome = process.env.CLAUDE_CONFIG_DIR;

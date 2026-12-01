@@ -54,7 +54,7 @@ import type { DocEvidence, ReleaseReportPolicy } from "./sdlc-release.ts";
 import { loadExternalAdapterDefinitions, readAdapterModuleDeclarations, externalModuleIdentity, externalModuleIdentityCurrent } from "../adapters/external-modules.ts";
 import { WsPeer, isWsPeer } from "../adapters/channel-peer.ts";
 import { homeTag } from "./home-tag.ts";
-import { accountKey, baseAccount, DEFAULT_ACCOUNT_LABEL, labelForHome } from "./accounts.ts";
+import { accountKey, baseAccount, isDeclaredReading, DEFAULT_ACCOUNT_LABEL, labelForHome } from "./accounts.ts";
 import { ownerToolEffect, canonicalWriteUnknown } from "./no-writes.ts";
 import { NativeHookLaunches, type NativeHookLaunch } from "./native-hook-launch.ts";
 import { InstructionReceipts, MAX_PROMPT_BYTES } from "./instruction-receipt.ts";
@@ -820,9 +820,9 @@ export async function startDaemon(opts: DaemonOptions) {
   const peerAccountLabel = (peer: string): string | undefined => { const owner = bus.peers.get(peer); return owner instanceof WsPeer ? owner.accountLabel : undefined; };
   const accountOf = (peer: string): string => {
     if (peer.includes(":")) return peer;
-    const base = definitionOf(peer)?.budget?.account ?? declarations[peer]?.kind ?? peer;
     const label = peerAccountLabel(peer);
-    return label === undefined ? definitionOf(peer)?.budget?.account ?? peer : accountKey(definitionOf(base)?.budget?.account ?? base, label);
+    const account = definitionOf(peer)?.budget?.account ?? (label === undefined ? undefined : declarations[peer]?.kind) ?? peer;
+    return accountKey(account, label);
   };
   const accountMembers = (account: string) => [...new Set([...SUPPORTED_PEERS, ...Object.keys(declarations)])].filter(peer => accountOf(peer) === account);
   let rosterChanging: string | undefined;
@@ -4902,6 +4902,7 @@ export async function startDaemon(opts: DaemonOptions) {
         if (mtime === claudeUsageSeen) return;
         claudeUsageSeen = mtime;
         const usage = JSON.parse(readFileSync(file, "utf8"));
+        if (isDeclaredReading(usage.home, config.accounts, homeTag)) return; // a declared home has its own key; it must not pause the default one
         // The file's own timestamp, not "now": a file left behind by yesterday's session is a stale reading, not a fresh one.
         for (const adapter of ADAPTERS.filter(adapter => adapter.transport === "claude-channel")) {
           const windows = readNativeQuota(adapter, usage.rate_limits);

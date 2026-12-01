@@ -81,3 +81,9 @@ export function accountKey(account: string, label: string | undefined): string {
 /** The account a key was built from: `claude:team` is `claude`. */
 export const baseAccount = (key: string): string => key.split(":", 1)[0]!;
 export { homeTag } from "./home-tag.ts";
+
+/** #1810: whether a bare `claude-usage.json` reading came from a declared account's home (its `home` tag). That reading is reported under `claude:<label>`, so the bare key must not take it too. */
+export function isDeclaredReading(homeTagOfReading: unknown, accounts: Accounts | undefined, tagOf: (home: string) => string): boolean {
+  if (typeof homeTagOfReading !== "string" || !accounts) return false;
+  return Object.values(accounts).some(declared => declared.kind === "claude" && tagOf(declared.home) === homeTagOfReading);
+}
