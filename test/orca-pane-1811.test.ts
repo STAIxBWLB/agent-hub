@@ -36,15 +36,18 @@ async function launched(paneEnv: Record<string, string>) {
   return { stateDir, row: row!, file: join(stateDir, "terminal-recovery.json") };
 }
 
-/** Orca after the handle changed: the list and show answer for the new handle only, which carries the pane key. */
-const reassigned = (extra: Record<string, unknown>) => {
-  const next = terminal({ handle: "term-new", incarnationId: "inc-new", ...extra });
-  return fake((argv) => argv[1] === "list" ? { result: { terminals: [next] } } : { result: { terminal: next } });
+/**
+ * Orca after the handle changed, in the shape live Orca 1.4.283 answers: the list row carries tabId and leafId (the pane key
+ * is `tabId:leafId`, no paneKey or workspaceId field), and `show` carries neither.
+ */
+const reassigned = (listExtra: Record<string, unknown>, showExtra: Record<string, unknown> = { agentIdentity: "codex" }) => {
+  const next = terminal({ handle: "term-new", incarnationId: "inc-new", ...showExtra });
+  return fake((argv) => argv[1] === "list" ? { result: { terminals: [{ ...next, ...listExtra }] } } : { result: { terminal: next } });
 };
 
 test("#1811 AC2 a launch from an Orca pane records the pane key, tab id and workspace id", async () => {
-  const { row, file } = await launched({ ORCA_PANE_KEY: "pane-1", ORCA_TAB_ID: "tab-1", ORCA_WORKSPACE_ID: "ws-1" });
-  expect(row).toMatchObject({ handle: "term-old", paneKey: "pane-1", tabId: "tab-1", workspaceId: "ws-1" });
+  const { row, file } = await launched({ ORCA_PANE_KEY: "tab-1:leaf-1", ORCA_TAB_ID: "tab-1", ORCA_WORKSPACE_ID: "ws-1" });
+  expect(row).toMatchObject({ handle: "term-old", paneKey: "tab-1:leaf-1", tabId: "tab-1", workspaceId: "ws-1" });
   expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([row]);
 });
 
@@ -57,25 +60,35 @@ test("#1811 AC1 a pane that exports no pane identity records none, and an oversi
 });
 
 test("#1811 AC2 recovery finds the pane by its key when the handle is gone", async () => {
-  const { stateDir } = await launched({ ORCA_PANE_KEY: "pane-1", ORCA_WORKSPACE_ID: "ws-1" });
-  const orca = reassigned({ paneKey: "pane-1", workspaceId: "ws-1" });
+  const { stateDir } = await launched({ ORCA_PANE_KEY: "tab-1:leaf-1" });
+  const orca = reassigned({ tabId: "tab-1", leafId: "leaf-1" });
   const found = await inspectTerminals(root, { codex: session }, { runner: orca.runner, processIdentity: identity, stateDir, instanceId: "instance-1811" });
   expect(found.blockers).toEqual([]);
   expect(found.byPeer.codex).toMatchObject({ handle: "term-new", incarnationId: "inc-new" });
 });
 
-test("#1811 a different pane key, a different workspace or no record binds nothing by pane", async () => {
-  const { stateDir } = await launched({ ORCA_PANE_KEY: "pane-1", ORCA_WORKSPACE_ID: "ws-1" });
-  for (const extra of [{ paneKey: "pane-2", workspaceId: "ws-1" }, { paneKey: "pane-1", workspaceId: "ws-other" }, {}]) {
-    const orca = reassigned(extra);
+test("#1811 a different pane, a row without tab and leaf, or no recorded key binds nothing by pane", async () => {
+  const { stateDir } = await launched({ ORCA_PANE_KEY: "tab-1:leaf-1" });
+  for (const listExtra of [{ tabId: "tab-1", leafId: "leaf-2" }, { tabId: "tab-2", leafId: "leaf-1" }, { tabId: "tab-1" }, {}]) {
+    const orca = reassigned(listExtra);
     const found = await inspectTerminals(root, { codex: session }, { runner: orca.runner, processIdentity: identity, stateDir, instanceId: "instance-1811" });
     expect(found.byPeer.codex).toBeUndefined();
     expect(found.manualRequired).toBe(true);
   }
   const bare = await launched({});
-  const orca = reassigned({ paneKey: "pane-1" });
+  const orca = reassigned({ tabId: "tab-1", leafId: "leaf-1" });
   const none = await inspectTerminals(root, { codex: session }, { runner: orca.runner, processIdentity: identity, stateDir: bare.stateDir, instanceId: "instance-1811" });
   expect(none.byPeer.codex).toBeUndefined();
+});
+
+test("#1811 a pane the person reused for a plain shell is never bound by its key", async () => {
+  const { stateDir } = await launched({ ORCA_PANE_KEY: "tab-1:leaf-1" });
+  for (const showExtra of [{ agentIdentity: undefined }, { agentIdentity: "claude" }]) {
+    const orca = reassigned({ tabId: "tab-1", leafId: "leaf-1" }, showExtra);
+    const found = await inspectTerminals(root, { codex: session }, { runner: orca.runner, processIdentity: identity, stateDir, instanceId: "instance-1811" });
+    expect(found.byPeer.codex).toBeUndefined();
+    expect(found.manualRequired).toBe(true);
+  }
 });
 
 test("#1811 AC5 the opener lands an extra implementer in its own worktree and the base peer in the project's", async () => {

@@ -206,16 +206,26 @@ const paneFieldsOf = (source: Record<string, unknown>): Partial<Record<(typeof P
 const paneFieldsValid = (row: Record<string, unknown>): boolean => PANE_FIELDS.every((name) => row[name] === undefined || typeof row[name] === "string" && row[name].length <= MAX_PANE_FIELD);
 
 /**
- * #1811: the record a listed terminal belongs to. The handle, worktree and incarnation match first; when Orca has
- * reassigned the handle, the pane key matches second, inside the same worktree and (when both name one) workspace.
+ * #1811: Orca's pane key as a terminal row shows it. Verified on Orca 1.4.283: the list rows carry `tabId` and `leafId`, no
+ * `paneKey` and no workspace field, and a pane's `ORCA_PANE_KEY` is its row's `tabId:leafId`. `terminal show` has no pane key.
  */
-function recordFor(records: readonly RecordedTerminalLaunch[], peer: TerminalPeer, terminal: Record<string, unknown>): RecordedTerminalLaunch | undefined {
+const paneKeyOf = (...rows: Record<string, unknown>[]): string | undefined => {
+  for (const row of rows) if (typeof row.tabId === "string" && row.tabId && typeof row.leafId === "string" && row.leafId) return `${row.tabId}:${row.leafId}`;
+  return undefined;
+};
+
+/**
+ * #1811: the record a listed terminal belongs to. The handle, worktree and incarnation match first. When Orca has
+ * reassigned the handle, the pane key matches second, inside the same worktree and only when `paneProved`: a different
+ * incarnation in the same pane is this peer's only if Orca itself names the peer as the agent in it (`identityFrom`), so a
+ * pane the person reused for a plain shell never counts as owned.
+ */
+function recordFor(records: readonly RecordedTerminalLaunch[], peer: TerminalPeer, terminal: Record<string, unknown>, paneProved = false): RecordedTerminalLaunch | undefined {
   const exact = records.find((item) => item.peer === peer && item.handle === terminal.handle && item.worktreeId === terminal.worktreeId && item.incarnationId === terminal.incarnationId);
   if (exact) return exact;
   const key = typeof terminal.paneKey === "string" ? terminal.paneKey : undefined;
-  if (!key) return undefined;
-  const byPane = records.filter((item) => item.peer === peer && item.paneKey === key && item.worktreeId === terminal.worktreeId &&
-    (item.workspaceId === undefined || typeof terminal.workspaceId !== "string" || item.workspaceId === terminal.workspaceId));
+  if (!key || !paneProved) return undefined;
+  const byPane = records.filter((item) => item.peer === peer && item.paneKey === key && item.worktreeId === terminal.worktreeId);
   return byPane.length === 1 ? byPane[0] : undefined;
 }
 
@@ -876,15 +886,17 @@ export async function inspectTerminals(projectRoot: string, sessions: Partial<Re
       }
       // A show readback is required; list can be stale between recovery steps.
       if (!rootMatches(terminal.worktreePath ?? terminal.projectRoot, expectedTerminalRoot)) continue;
+      const paneKey = paneKeyOf(terminal, listedTerminal);
+      if (paneKey) terminal = { ...terminal, paneKey };
       const identity = identityFrom(terminal, instances, catalog);
       const terminalSession = sessionFrom(terminal);
-      const recorded = recordFor(records, peer, terminal);
+      const recorded = recordFor(records, peer, terminal, identity === peer || extra && identity === adapter.kind);
       // A recorded launcher proves ownership; the daemon's supplied session id is the
       // authoritative session id when Orca omits it from terminal metadata.
       if ((!extra && identity === peer && terminalSession === sessionId) || (recorded !== undefined && (identity === undefined || identity === peer || extra && identity === adapter.kind) && (terminalSession === undefined || terminalSession === sessionId))) peerCandidates.push(terminal);
     }
     if (!peerCandidates.length) {
-      const ownershipUnknown = candidates.some((terminal) => identityFrom(terminal, instances, catalog) === undefined && !records.some((item) => item.handle === terminal.handle || recordFor([item], item.peer, terminal) !== undefined));
+      const ownershipUnknown = candidates.some((terminal) => identityFrom(terminal, instances, catalog) === undefined && !records.some((item) => item.handle === terminal.handle));
       blockers.push(ownershipUnknown
         ? blocker("ownership-unknown", `cannot prove ${peer} terminal ownership from Orca metadata`, peer)
         : blocker("missing-terminal", `no ${peer} terminal with session ${sessionId} in ${projectRoot}`, peer));
@@ -911,7 +923,7 @@ export async function inspectTerminals(projectRoot: string, sessions: Partial<Re
       blockers.push(blocker("terminal-unready", `terminal ${handle} is orphaned or disconnected`, peer, handle));
       continue;
     }
-    const recorded = recordFor(records, peer, terminal);
+    const recorded = recordFor(records, peer, terminal, identityFrom(terminal, instances, catalog) === peer || extra && identityFrom(terminal, instances, catalog) === adapter.kind);
     // Orca observation supplies file identity; launch arguments are not observed native session-file evidence.
     const { args: _launchArgs, ...observedTerminal } = terminal;
     const sessionFile = catalog.definitionOf(peer, instances)?.session.crashIdentity?.(observedTerminal).sessionFile;
