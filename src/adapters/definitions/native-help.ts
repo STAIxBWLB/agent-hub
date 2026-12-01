@@ -11,3 +11,10 @@ export const NATIVE_CLI_HELP = {
   qwen: { kind: "qwen", projection: { helpRank: 5 }, cli: { usage: [["ahub qwen [--mode headless|tui] [--model <alias>] [--session-id <id>] [--print-command]", `start optional Qwen Code ACP (${describe("qwen")}; roster.qwen, default off); --mode tui runs Qwen's own TUI in this terminal, driven through its dual-output files (${describe("qwen-dual")}); a hub deny ends the turn without an answer and a stalled turn is stopped with Esc in the Qwen terminal`, "start optional Qwen Code, headless or in its TUI"]] }, instances: { mode: "headless" } },
   agy: { kind: "agy", projection: { helpRank: 4 }, cli: { usage: [["ahub agy [--print-command | --dry-run] [args...]", "optional Antigravity CLI 1.4.x TUI (1.4.2 verified) in this terminal (roster.agy, default off): pull-only via hub_inbox, implementer/verifier only; native permissions unmanaged, no hub sandbox", "start optional Antigravity CLI in this terminal"]] } },
 } as const;
+
+/** Ranked definitions sort before unranked definitions; ties retain source order. */
+export function compareNativeRank(left: number | undefined, right: number | undefined): number {
+  if (left === undefined) return right === undefined ? 0 : 1;
+  if (right === undefined) return -1;
+  return left - right;
+}

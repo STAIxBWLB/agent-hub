@@ -1,4 +1,4 @@
-import { NATIVE_CLI_HELP } from "../definitions/native-help.ts";
+import { NATIVE_ADAPTER_POLICY } from "../definitions/native-adapter-policy.ts";
 import { runAgyEntry } from "./entry.ts";
 import type { AdapterDefinition, LaunchContext, LaunchPlan } from "../registry-types.ts";
 import { AGY_REVIEWER_VARIANT } from "../definitions/reviewer-variants.ts";
@@ -15,37 +15,19 @@ function agyLaunch(ctx: LaunchContext): LaunchPlan {
 
 /** Antigravity is an unmanaged, pull-only peer attached from its native project plugin. */
 export const AGY_DEFINITION: AdapterDefinition = {
-  api: 1,
-  kind: NATIVE_CLI_HELP.agy.kind,
-  projection: { roleRank: 7, helpRank: NATIVE_CLI_HELP.agy.projection.helpRank, plannerEligible: false, conductorEligible: false, reviewerEligible: false },
-  displayName: "Antigravity",
-  family: "agy",
-  transport: "ws-pull",
-  roles: ["implementer", "verifier"],
-  optional: true,
-  defaultOnRoster: false,
-  trust: { onPrem: false, hubSandboxed: false },
+  ...NATIVE_ADAPTER_POLICY.agy.metadata,
   start: {
-    forms: ["tui"],
-    defaultForm: "tui",
+    ...NATIVE_ADAPTER_POLICY.agy.start,
     launch: agyLaunch,
-    conductorStartable: false,
-    hubSwitches: [],
-    ownedFlags: ["--new", "--continue", "--conversation", "--resume"],
     conductorStartArgs: args => args.length ? new Error("conductor starts accept no launch overrides; use ahub agy") : {},
   },
-  identity: { mcp: "channel-plugin" },
+
   attach: { externalHello: true,
     pullOnlyForms: ["tui"],
     recoveryLaunch: instance => ({ kind: "agy", peer: instance }),
     pullOnlyNotice: "pull-only: messages wait for hub_inbox; permission modes and session recovery are not managed",
   },
-  permission: {
-    unmanaged: "Antigravity selects its own permission mode in its TUI; no hub permission mode",
-    unmanagedForms: ["tui"],
-    unmanagedNote: "Antigravity approves tools in its own TUI; no hub permission mode",
-    unmanagedStatusNote: "unmanaged native permission policy",
-  },
+
   session: {
     idField: "sessionId",
     currentId: () => undefined,
@@ -53,7 +35,7 @@ export const AGY_DEFINITION: AdapterDefinition = {
     recoveryRefusal: () => "Antigravity session continuity and resume are unavailable until native behavior is verified",
   },
   turnEnd: "native-hook",
-  cli: { command: "agy", entry: { lifecycleAdmission: true, execute: runAgyEntry }, usage: NATIVE_CLI_HELP.agy.cli.usage, authority: "person", startWords: () => ["agy"] },
+  cli: { ...NATIVE_ADAPTER_POLICY.agy.cli, entry: { lifecycleAdmission: true, execute: runAgyEntry } },
   display: DISPLAY,
   routing: { allowedRoles: ["implementer", "verifier"] },
   reviewer: { defaultPool: false, declaration: "automatic", unavailable: "agy is an implementer peer (#485)" },

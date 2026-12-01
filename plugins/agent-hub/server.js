@@ -866,6 +866,13 @@ var init_compat = __esm(() => {
 });
 
 // src/adapters/definitions/native-help.ts
+function compareNativeRank(left, right) {
+  if (left === undefined)
+    return right === undefined ? 0 : 1;
+  if (right === undefined)
+    return -1;
+  return left - right;
+}
 var NATIVE_CLI_HELP;
 var init_native_help = __esm(() => {
   init_compat();
@@ -878,6 +885,367 @@ var init_native_help = __esm(() => {
     jcode: { kind: "jcode", projection: { helpRank: 3 }, cli: { usage: [["ahub jcode [--mode tui|headless] [--model <alias>] [--provider-profile <name>] [--session-id <id>] [--print-command]", "optional Jcode (roster.jcode, default off): its TUI on the hub-owned ACP session, opened once that session is saved; --mode headless for ACP only; native policy unmanaged, no hub sandbox", "start optional Jcode, in its TUI or headless"]] }, instances: { mode: "headless", nativeHome: true } },
     qwen: { kind: "qwen", projection: { helpRank: 5 }, cli: { usage: [["ahub qwen [--mode headless|tui] [--model <alias>] [--session-id <id>] [--print-command]", `start optional Qwen Code ACP (${describe("qwen")}; roster.qwen, default off); --mode tui runs Qwen's own TUI in this terminal, driven through its dual-output files (${describe("qwen-dual")}); a hub deny ends the turn without an answer and a stalled turn is stopped with Esc in the Qwen terminal`, "start optional Qwen Code, headless or in its TUI"]] }, instances: { mode: "headless" } },
     agy: { kind: "agy", projection: { helpRank: 4 }, cli: { usage: [["ahub agy [--print-command | --dry-run] [args...]", "optional Antigravity CLI 1.4.x TUI (1.4.2 verified) in this terminal (roster.agy, default off): pull-only via hub_inbox, implementer/verifier only; native permissions unmanaged, no hub sandbox", "start optional Antigravity CLI in this terminal"]] } }
+  };
+});
+
+// src/adapters/definitions/native-adapter-policy.ts
+function freshReviewerPolicy(kind, displayName, hasBackend) {
+  return {
+    api: 1,
+    kind,
+    family: kind,
+    displayName,
+    transport: "hub-native",
+    roles: ["reviewer"],
+    defaultOnRoster: false,
+    trust: { onPrem: false, hubSandboxed: false },
+    start: {
+      ...hasBackend ? { daemonPort: "reviewer-print" } : {},
+      forms: ["headless"],
+      defaultForm: "headless",
+      conductorStartable: true,
+      hubSwitches: [],
+      ownedFlags: []
+    },
+    identity: { mcp: "env" },
+    instances: { mode: "headless" },
+    permission: { unmanaged: "fresh read-only reviewer; an isolation receipt is required before startup" },
+    cli: { command: kind, startWords: () => [] }
+  };
+}
+var implementerRoles, dualForms, headlessForms, hubGrants, NATIVE_ADAPTER_POLICY;
+var init_native_adapter_policy = __esm(() => {
+  init_native_help();
+  implementerRoles = Object.freeze(["implementer", "verifier"]);
+  dualForms = Object.freeze(["tui", "headless"]);
+  headlessForms = Object.freeze(["headless"]);
+  hubGrants = {
+    ask: "every write, edit and shell command asks",
+    "ask-when-needed": "write, edit and proven bounded read-only shell commands inside the project run without asking; other shell commands and git writes still ask",
+    "never-ask": "every tool runs without asking, inside the hub sandbox and path guard"
+  };
+  NATIVE_ADAPTER_POLICY = {
+    claudeReviewer: {
+      metadata: {
+        api: 1,
+        kind: "claude",
+        displayName: "Claude Code reviewer",
+        family: "claude",
+        transport: "hub-native",
+        roles: Object.freeze(["reviewer"]),
+        defaultOnRoster: true,
+        trust: { onPrem: false, hubSandboxed: false },
+        identity: { mcp: "env" },
+        instances: { mode: "headless" },
+        permission: { unmanaged: "each review runs read-only (Read, Grep, Glob) and may call only hub_review and hub_task_show" }
+      },
+      start: {
+        daemonPort: "claude-print",
+        forms: headlessForms,
+        defaultForm: "headless",
+        conductorStartable: true,
+        hubSwitches: [],
+        ownedFlags: []
+      },
+      cli: {
+        command: "claude",
+        startWords: () => ["claude"]
+      }
+    },
+    claudeImplementer: {
+      metadata: {
+        api: 1,
+        kind: "claude",
+        displayName: "Claude Code implementer",
+        family: "claude",
+        transport: "hub-native",
+        roles: Object.freeze(["implementer"]),
+        defaultOnRoster: true,
+        trust: { onPrem: false, hubSandboxed: false },
+        identity: { mcp: "env", currentChild: true },
+        instances: { mode: "headless", roles: ["implementer", "verifier"], modelSelect: true },
+        permission: { grants: { ask: "every write, edit and shell command asks", "ask-when-needed": "file tools, proven read-only shell commands and bound task commands inside the owned worktree may run automatically; protected paths and other commands ask" } }
+      },
+      start: {
+        daemonPort: "claude-implementer",
+        forms: headlessForms,
+        defaultForm: "headless",
+        conductorStartable: true,
+        hubSwitches: [],
+        ownedFlags: []
+      },
+      cli: {
+        command: "claude",
+        startWords: () => ["claude"]
+      }
+    },
+    claude: {
+      metadata: {
+        projection: { roleRank: 0, helpRank: NATIVE_CLI_HELP.claude.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
+        api: 1,
+        kind: NATIVE_CLI_HELP.claude.kind,
+        displayName: "Claude Code",
+        family: "claude",
+        transport: "claude-channel",
+        roles: Object.freeze(["planner", "reviewer"]),
+        defaultOnRoster: true,
+        trust: { onPrem: false, hubSandboxed: false },
+        identity: { mcp: "channel-plugin" },
+        instances: NATIVE_CLI_HELP.claude.instances,
+        permission: { grants: {
+          ask: "Claude's own permission rules decide",
+          "ask-when-needed": "file tools on project files run without asking, outside .agenthub, .git and agent configuration; other tools keep Claude's own rules",
+          "never-ask": "every tool runs without asking"
+        } }
+      },
+      start: {
+        forms: Object.freeze(["tui"]),
+        defaultForm: "tui",
+        conductorStartable: true,
+        upStart: { allowed: true, default: true }
+      },
+      cli: {
+        command: "claude",
+        usage: NATIVE_CLI_HELP.claude.cli.usage,
+        startWords: () => ["claude"]
+      }
+    },
+    codex: {
+      metadata: {
+        projection: { roleRank: 1, startRank: 1, helpRank: NATIVE_CLI_HELP.codex.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
+        api: 1,
+        kind: NATIVE_CLI_HELP.codex.kind,
+        displayName: "Codex",
+        family: "codex",
+        transport: "codex-appserver",
+        roles: Object.freeze(["implementer"]),
+        defaultOnRoster: true,
+        trust: { onPrem: false, hubSandboxed: false },
+        identity: { mcp: "env" },
+        instances: NATIVE_CLI_HELP.codex.instances,
+        permission: { trackUnattended: true, grants: { ask: "the session's own approval policy applies again", "ask-when-needed": "approval policy on-request on every turn", "never-ask": "approval policy never on every turn: nothing asks" } }
+      },
+      start: {
+        daemonPort: "codex-appserver",
+        forms: dualForms,
+        defaultForm: "tui",
+        conductorStartable: true,
+        upStart: { allowed: true, default: true }
+      },
+      cli: {
+        command: "codex",
+        usage: NATIVE_CLI_HELP.codex.cli.usage,
+        launchConfigKeys: ["codex_bin"],
+        startWords: () => ["codex"]
+      }
+    },
+    kimi: {
+      metadata: {
+        projection: { roleRank: 2, startRank: 2, helpRank: NATIVE_CLI_HELP.kimi.projection.helpRank, plannerEligible: true, conductorEligible: false, reviewerEligible: true },
+        api: 1,
+        kind: NATIVE_CLI_HELP.kimi.kind,
+        displayName: "Kimi Code",
+        family: "kimi",
+        transport: "acp",
+        roles: implementerRoles,
+        defaultOnRoster: true,
+        trust: { onPrem: false, hubSandboxed: false },
+        identity: { mcp: "acp-session" },
+        instances: NATIVE_CLI_HELP.kimi.instances,
+        permission: {
+          grants: { ask: "Kimi asks as it does on its own", "ask-when-needed": "Kimi's yolo mode: it asks only where it judges it must", "never-ask": "Kimi's auto mode: nothing asks" },
+          unmanagedForms: Object.freeze(["tui"]),
+          unmanagedStatusNote: "Kimi approves tools in its own TUI; no hub permission mode",
+          unmanagedNote: "Kimi approves tools and selects its permission mode in its own TUI; no hub permission mode"
+        }
+      },
+      cli: {
+        command: "kimi",
+        usage: NATIVE_CLI_HELP.kimi.cli.usage,
+        launchConfigKeys: ["kimi_cmd", "peers.kimi.start_mode"],
+        startWords: (form) => ["kimi", "--mode", form]
+      }
+    },
+    pi: {
+      metadata: {
+        projection: { roleRank: 4, startRank: 0, helpRank: NATIVE_CLI_HELP.pi.projection.helpRank, plannerEligible: false, conductorEligible: true, reviewerEligible: true },
+        api: 1,
+        kind: NATIVE_CLI_HELP.pi.kind,
+        enabledSwitchStartOnly: true,
+        displayName: "Pi",
+        family: "pi",
+        transport: "hub-native",
+        roles: implementerRoles,
+        defaultOnRoster: false,
+        trust: { onPrem: false, hubSandboxed: true },
+        identity: { mcp: "env" },
+        instances: NATIVE_CLI_HELP.pi.instances,
+        permission: { grants: { ...hubGrants } }
+      },
+      start: {
+        exclusiveStartRefusal: "Pi start is in progress; inspect status before retrying",
+        refreshTools: true,
+        explicitHeadlessMode: true,
+        daemonPort: "pi-rpc",
+        forms: dualForms,
+        defaultForm: "tui",
+        conductorStartable: true,
+        upStart: { allowed: true },
+        autoStart: "pi.auto_start",
+        hubSwitches: [],
+        ownedFlags: []
+      },
+      cli: {
+        command: "pi",
+        usage: NATIVE_CLI_HELP.pi.cli.usage,
+        launchConfigKeys: ["pi.cmd", "pi.backend", "pi.dgx_coding", "pi.dgx_fast", "pi.max_steps", "routing.pi", "peers.pi.start_mode"],
+        previewArgs: ["--mode", "tui"],
+        personOnlyFlags: ["--replace-session"],
+        startWords: (form) => ["pi", "--mode", form]
+      }
+    },
+    local: {
+      metadata: {
+        projection: { roleRank: 3, helpRank: NATIVE_CLI_HELP.local.projection.helpRank, plannerEligible: false, conductorEligible: false, reviewerEligible: true },
+        api: 1,
+        kind: NATIVE_CLI_HELP.local.kind,
+        displayName: "Local worker",
+        family: "local",
+        transport: "hub-native",
+        roles: implementerRoles,
+        defaultOnRoster: true,
+        trust: { onPrem: true, hubSandboxed: true },
+        identity: { mcp: "env" },
+        instances: NATIVE_CLI_HELP.local.instances,
+        permission: { grants: { ...hubGrants } }
+      },
+      start: {
+        reconfigureWhileAttached: true,
+        refreshTools: true,
+        daemonPort: "local-worker",
+        forms: headlessForms,
+        defaultForm: "headless",
+        conductorStartable: true,
+        upStart: { allowed: true },
+        hubSwitches: [],
+        ownedFlags: []
+      },
+      cli: {
+        command: "local",
+        usage: NATIVE_CLI_HELP.local.cli.usage,
+        launchConfigKeys: ["local.deny", "local.bash_network", "local.network_allow", "local.max_steps", "local.read_allow", "routing.local"],
+        startWords: () => ["local"]
+      }
+    },
+    jcode: {
+      metadata: {
+        projection: { roleRank: 6, startRank: 3, helpRank: NATIVE_CLI_HELP.jcode.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
+        api: 1,
+        kind: NATIVE_CLI_HELP.jcode.kind,
+        displayName: "Jcode",
+        family: "jcode",
+        transport: "acp",
+        roles: implementerRoles,
+        optional: true,
+        defaultOnRoster: false,
+        trust: { onPrem: false, hubSandboxed: false },
+        identity: { mcp: "project-file" },
+        instances: NATIVE_CLI_HELP.jcode.instances,
+        permission: { unmanaged: "Jcode native policy is unmanaged; no hub mode mapping", grants: {
+          ask: "no verified hub mode mapping; native policy only",
+          "ask-when-needed": "no verified hub mode mapping; native policy only",
+          "never-ask": "no verified hub mode mapping; native policy only"
+        } }
+      },
+      start: {
+        daemonPort: "owned-acp",
+        forms: dualForms,
+        defaultForm: "tui",
+        explicitHeadlessMode: true,
+        conductorStartable: true,
+        upStart: { allowed: true },
+        hubSwitches: [],
+        ownedFlags: []
+      },
+      cli: {
+        command: "jcode",
+        usage: NATIVE_CLI_HELP.jcode.cli.usage,
+        authority: "person",
+        launchConfigKeys: ["jcode_cmd", "jcode_home", "jcode_provider_profile"],
+        startWords: (mode) => ["jcode", "--mode", mode]
+      }
+    },
+    qwen: {
+      metadata: {
+        api: 1,
+        kind: NATIVE_CLI_HELP.qwen.kind,
+        projection: { roleRank: 5, helpRank: NATIVE_CLI_HELP.qwen.projection.helpRank, plannerEligible: true, conductorEligible: false, reviewerEligible: true },
+        displayName: "Qwen Code",
+        family: "qwen",
+        transport: "acp",
+        roles: ["implementer", "verifier"],
+        optional: true,
+        trust: { onPrem: false, hubSandboxed: false },
+        identity: { mcp: "acp-session" },
+        instances: NATIVE_CLI_HELP.qwen.instances,
+        permission: {
+          grants: {
+            ask: "every write, edit and shell command asks",
+            "ask-when-needed": "Qwen auto-edit approves file edits; shell commands ask; NO hub sandbox",
+            "never-ask": "Qwen yolo approves every tool; NO hub sandbox"
+          }
+        }
+      },
+      start: {
+        daemonPort: "acp",
+        forms: ["headless"],
+        defaultForm: "headless",
+        conductorStartable: true,
+        upStart: { allowed: false, refusal: "the hub never opens its TUI, and a Qwen is started only by ahub qwen" },
+        hubSwitches: [],
+        ownedFlags: []
+      },
+      cli: {
+        command: "qwen",
+        usage: NATIVE_CLI_HELP.qwen.cli.usage,
+        launchConfigKeys: ["qwen_cmd"],
+        startWords: () => ["qwen"]
+      }
+    },
+    agy: {
+      metadata: {
+        api: 1,
+        kind: NATIVE_CLI_HELP.agy.kind,
+        projection: { roleRank: 7, helpRank: NATIVE_CLI_HELP.agy.projection.helpRank, plannerEligible: false, conductorEligible: false, reviewerEligible: false },
+        displayName: "Antigravity",
+        family: "agy",
+        transport: "ws-pull",
+        roles: ["implementer", "verifier"],
+        optional: true,
+        defaultOnRoster: false,
+        trust: { onPrem: false, hubSandboxed: false },
+        identity: { mcp: "channel-plugin" },
+        permission: {
+          unmanaged: "Antigravity selects its own permission mode in its TUI; no hub permission mode",
+          unmanagedForms: ["tui"],
+          unmanagedNote: "Antigravity approves tools in its own TUI; no hub permission mode",
+          unmanagedStatusNote: "unmanaged native permission policy"
+        }
+      },
+      start: {
+        forms: ["tui"],
+        defaultForm: "tui",
+        conductorStartable: false,
+        hubSwitches: [],
+        ownedFlags: ["--new", "--continue", "--conversation", "--resume"]
+      },
+      cli: {
+        command: "agy",
+        usage: NATIVE_CLI_HELP.agy.cli.usage,
+        authority: "person",
+        startWords: () => ["agy"]
+      }
+    }
   };
 });
 
@@ -22213,26 +22581,10 @@ var init_native_display = __esm(() => {
 
 // src/adapters/definitions/reviewer-variants.ts
 function reviewerVariant(kind, displayName, reviewer, display) {
+  const policy = freshReviewerPolicy(kind, displayName, !!reviewer.backend);
   return {
-    api: 1,
-    kind,
-    family: kind,
-    displayName,
-    transport: "hub-native",
-    roles: ["reviewer"],
-    defaultOnRoster: false,
-    trust: { onPrem: false, hubSandboxed: false },
-    start: {
-      ...reviewer.backend ? { create: createReviewer, daemonPort: "reviewer-print" } : {},
-      forms: ["headless"],
-      defaultForm: "headless",
-      conductorStartable: true,
-      hubSwitches: [],
-      ownedFlags: []
-    },
-    identity: { mcp: "env" },
-    instances: { mode: "headless" },
-    permission: { unmanaged: "fresh read-only reviewer; an isolation receipt is required before startup" },
+    ...policy,
+    start: { ...policy.start, ...reviewer.backend ? { create: createReviewer } : {} },
     session: { idField: "sessionId", currentId: () => {
       return;
     }, freshOnRestore: true, launchKind: "reviewer-print", crashPlan: () => ({ resume: {}, how: "starts a fresh isolated review session" }) },
@@ -22241,12 +22593,12 @@ function reviewerVariant(kind, displayName, reviewer, display) {
     routing: { reviewOnly: true },
     modelOverride: undefined,
     reviewer,
-    cli: { command: kind, startWords: () => [] },
     display
   };
 }
 var codexVariant, CODEX_REVIEWER_VARIANT, KIMI_REVIEWER_VARIANT, AGY_REVIEWER_VARIANT;
 var init_reviewer_variants = __esm(() => {
+  init_native_adapter_policy();
   init_claude_print();
   init_codex_review_isolation();
   init_kimi_review();
@@ -22633,43 +22985,23 @@ function agyLaunch(ctx) {
 }
 var DISPLAY, shellQuote2 = (value) => `'${value.replace(/'/g, `'\\''`)}'`, AGY_DEFINITION;
 var init_definition = __esm(() => {
-  init_native_help();
+  init_native_adapter_policy();
   init_entry();
   init_reviewer_variants();
   init_native_facts_hooks();
   DISPLAY = { palette: { fg: "#6558a6", bg: "#f1effa" } };
   AGY_DEFINITION = {
-    api: 1,
-    kind: NATIVE_CLI_HELP.agy.kind,
-    projection: { roleRank: 7, helpRank: NATIVE_CLI_HELP.agy.projection.helpRank, plannerEligible: false, conductorEligible: false, reviewerEligible: false },
-    displayName: "Antigravity",
-    family: "agy",
-    transport: "ws-pull",
-    roles: ["implementer", "verifier"],
-    optional: true,
-    defaultOnRoster: false,
-    trust: { onPrem: false, hubSandboxed: false },
+    ...NATIVE_ADAPTER_POLICY.agy.metadata,
     start: {
-      forms: ["tui"],
-      defaultForm: "tui",
+      ...NATIVE_ADAPTER_POLICY.agy.start,
       launch: agyLaunch,
-      conductorStartable: false,
-      hubSwitches: [],
-      ownedFlags: ["--new", "--continue", "--conversation", "--resume"],
       conductorStartArgs: (args) => args.length ? new Error("conductor starts accept no launch overrides; use ahub agy") : {}
     },
-    identity: { mcp: "channel-plugin" },
     attach: {
       externalHello: true,
       pullOnlyForms: ["tui"],
       recoveryLaunch: (instance) => ({ kind: "agy", peer: instance }),
       pullOnlyNotice: "pull-only: messages wait for hub_inbox; permission modes and session recovery are not managed"
-    },
-    permission: {
-      unmanaged: "Antigravity selects its own permission mode in its TUI; no hub permission mode",
-      unmanagedForms: ["tui"],
-      unmanagedNote: "Antigravity approves tools in its own TUI; no hub permission mode",
-      unmanagedStatusNote: "unmanaged native permission policy"
     },
     session: {
       idField: "sessionId",
@@ -22680,7 +23012,7 @@ var init_definition = __esm(() => {
       recoveryRefusal: () => "Antigravity session continuity and resume are unavailable until native behavior is verified"
     },
     turnEnd: "native-hook",
-    cli: { command: "agy", entry: { lifecycleAdmission: true, execute: runAgyEntry }, usage: NATIVE_CLI_HELP.agy.cli.usage, authority: "person", startWords: () => ["agy"] },
+    cli: { ...NATIVE_ADAPTER_POLICY.agy.cli, entry: { lifecycleAdmission: true, execute: runAgyEntry } },
     display: DISPLAY,
     routing: { allowedRoles: ["implementer", "verifier"] },
     reviewer: { defaultPool: false, declaration: "automatic", unavailable: "agy is an implementer peer (#485)" },
@@ -22693,6 +23025,14 @@ var init_definition = __esm(() => {
 function builtinCliEntries(definitions) {
   return Object.freeze(definitions.flatMap((definition) => definition.cli.entry ? [Object.freeze({ ...definition.cli.entry, command: definition.cli.command })] : []));
 }
+// src/adapters/definitions/native-launch-policy.ts
+var hubSwitches, CLAUDE_LAUNCH_POLICY, CODEX_LAUNCH_POLICY;
+var init_native_launch_policy = __esm(() => {
+  hubSwitches = Object.freeze(["--unattended", "--safe", "--new"]);
+  CLAUDE_LAUNCH_POLICY = Object.freeze({ hubSwitches, ownedFlags: Object.freeze(["--dangerously-load-development-channels", "--dangerously-skip-permissions"]), unattended: true, passthrough: true });
+  CODEX_LAUNCH_POLICY = Object.freeze({ hubSwitches, ownedFlags: Object.freeze(["--remote", "--remote-auth-token-env", "--yolo", "--dangerously-bypass-approvals-and-sandbox"]), unattended: true, passthrough: true });
+});
+
 // src/adapters/claude-channel-evidence.ts
 import { spawnSync as spawnSync4 } from "child_process";
 function classifyClaudeParentCommand(command, rejectedArgument) {
@@ -23907,6 +24247,25 @@ var init_native_config_policy = __esm(() => {
   };
 });
 
+// src/adapters/definitions/native-configuration.ts
+var PI_CONFIGURATION, LOCAL_CONFIGURATION, NATIVE_CONFIGURATION;
+var init_native_configuration = __esm(() => {
+  init_native_config_policy();
+  PI_CONFIGURATION = Object.freeze({
+    schema: piConfigSchema,
+    routingSchema: piRoutingSchema,
+    settings: PI_SETTINGS,
+    restartReasons: PI_RESTART_REASONS,
+    validateEffective: piEffectiveConfig
+  });
+  LOCAL_CONFIGURATION = Object.freeze({
+    schema: localConfigSchema,
+    routingSchema: localRoutingSchema,
+    restartReasons: LOCAL_RESTART_REASONS
+  });
+  NATIVE_CONFIGURATION = Object.freeze([PI_CONFIGURATION, LOCAL_CONFIGURATION]);
+});
+
 // src/adapters/definitions/native-policy-aux.ts
 import { closeSync as closeSync16, constants as constants12, fstatSync as fstatSync14, openSync as openSync16, readdirSync as readdirSync6, readFileSync as readFileSync14 } from "fs";
 import { isAbsolute as isAbsolute11, join as join32, normalize } from "path";
@@ -24170,11 +24529,10 @@ function claudeNativeLaunch(input) {
   };
   return nativeLaunchPlan(build(), ctx);
 }
-var CLAUDE_LAUNCH_POLICY;
 var init_native_cli_claude_launch = __esm(() => {
+  init_native_launch_policy();
   init_launch2();
   init_native_cli_launch_common();
-  CLAUDE_LAUNCH_POLICY = Object.freeze({ hubSwitches: Object.freeze(["--unattended", "--safe", "--new"]), ownedFlags: Object.freeze(["--dangerously-load-development-channels", "--dangerously-skip-permissions"]), unattended: true, passthrough: true });
 });
 
 // src/adapters/definitions/native-cli-codex-launch.ts
@@ -24189,10 +24547,9 @@ function codexNativeLaunch(ctx) {
     ...warning
   }, ctx);
 }
-var CODEX_LAUNCH_POLICY;
 var init_native_cli_codex_launch = __esm(() => {
+  init_native_launch_policy();
   init_native_cli_launch_common();
-  CODEX_LAUNCH_POLICY = Object.freeze({ hubSwitches: Object.freeze(["--unattended", "--safe", "--new"]), ownedFlags: Object.freeze(["--remote", "--remote-auth-token-env", "--yolo", "--dangerously-bypass-approvals-and-sandbox"]), unattended: true, passthrough: true });
 });
 
 // src/cli/recovery-session-file.ts
@@ -24324,9 +24681,10 @@ function sessionId(field) {
     return typeof value === "string" && value ? value : undefined;
   };
 }
-var switches, implementerRoles, dualForms, headlessForms, hubGrants, CLAUDE_REVIEWER_VARIANT, CLAUDE_IMPLEMENTER_VARIANT, NATIVE_BUILTIN_DEFINITIONS_WITHOUT_QWEN;
+var CLAUDE_REVIEWER_VARIANT, CLAUDE_IMPLEMENTER_VARIANT, NATIVE_BUILTIN_DEFINITIONS_WITHOUT_QWEN;
 var init_builtin_metadata = __esm(() => {
-  init_native_help();
+  init_native_launch_policy();
+  init_native_adapter_policy();
   init_compat();
   init_native_cli_entry_claude();
   init_native_cli_entry_codex();
@@ -24340,7 +24698,7 @@ var init_builtin_metadata = __esm(() => {
   init_native_cli_preview_pi();
   init_native_cli_preview_jcode();
   init_reviewer_variants();
-  init_native_config_policy();
+  init_native_configuration();
   init_native_policy_aux();
   init_native_cli_claude_launch();
   init_native_cli_codex_launch();
@@ -24349,28 +24707,9 @@ var init_builtin_metadata = __esm(() => {
   init_native_recovery();
   init_native_quota();
   init_native_facts_hooks();
-  switches = Object.freeze(["--unattended", "--safe", "--new"]);
-  implementerRoles = Object.freeze(["implementer", "verifier"]);
-  dualForms = Object.freeze(["tui", "headless"]);
-  headlessForms = Object.freeze(["headless"]);
-  hubGrants = {
-    ask: "every write, edit and shell command asks",
-    "ask-when-needed": "write, edit and proven bounded read-only shell commands inside the project run without asking; other shell commands and git writes still ask",
-    "never-ask": "every tool runs without asking, inside the hub sandbox and path guard"
-  };
   CLAUDE_REVIEWER_VARIANT = {
-    api: 1,
-    kind: "claude",
-    displayName: "Claude Code reviewer",
-    family: "claude",
-    transport: "hub-native",
-    roles: Object.freeze(["reviewer"]),
-    defaultOnRoster: true,
-    trust: { onPrem: false, hubSandboxed: false },
-    start: { create: createClaudeReviewer, daemonPort: "claude-print", forms: headlessForms, defaultForm: "headless", conductorStartable: true, hubSwitches: [], ownedFlags: [] },
-    identity: { mcp: "env" },
-    instances: { mode: "headless" },
-    permission: { unmanaged: "each review runs read-only (Read, Grep, Glob) and may call only hub_review and hub_task_show" },
+    ...NATIVE_ADAPTER_POLICY.claudeReviewer.metadata,
+    start: { create: createClaudeReviewer, ...NATIVE_ADAPTER_POLICY.claudeReviewer.start },
     session: { idField: "sessionId", currentId: () => {
       return;
     }, freshOnRestore: true, launchKind: "claude-print", crashPlan: () => ({ resume: {}, how: "claude reviewer: starts again; every review runs in a new session" }) },
@@ -24378,67 +24717,31 @@ var init_builtin_metadata = __esm(() => {
     budget: { account: "claude" },
     routing: { reviewOnly: true },
     reviewer: { backend: claudeReviewerBackend, defaultPool: true, declaration: "automatic" },
-    cli: { command: "claude", startWords: () => ["claude"] },
+    cli: { ...NATIVE_ADAPTER_POLICY.claudeReviewer.cli },
     display: CLAUDE_DISPLAY
   };
   CLAUDE_IMPLEMENTER_VARIANT = {
-    api: 1,
-    kind: "claude",
-    displayName: "Claude Code implementer",
-    family: "claude",
-    transport: "hub-native",
+    ...NATIVE_ADAPTER_POLICY.claudeImplementer.metadata,
     modelOverride: { boundary: "turn" },
-    roles: Object.freeze(["implementer"]),
-    defaultOnRoster: true,
-    trust: { onPrem: false, hubSandboxed: false },
-    start: { create: createClaudeImplementer, daemonPort: "claude-implementer", forms: headlessForms, defaultForm: "headless", conductorStartable: true, hubSwitches: [], ownedFlags: [] },
-    identity: { mcp: "env", currentChild: true },
-    instances: { mode: "headless", roles: ["implementer", "verifier"], modelSelect: true },
-    permission: { grants: { ask: "every write, edit and shell command asks", "ask-when-needed": "file tools, proven read-only shell commands and bound task commands inside the owned worktree may run automatically; protected paths and other commands ask" } },
+    start: { create: createClaudeImplementer, ...NATIVE_ADAPTER_POLICY.claudeImplementer.start },
     session: { idField: "sessionId", currentId: sessionId("sessionId"), freshOnRestore: false, launchKind: "claude-implementer", crashPlan: () => ({ resume: {}, how: "Claude implementer resumes its recorded per-task sessions" }) },
     turnEnd: "adapter",
     settle: { signal: "prompt-response" },
     budget: { account: "claude" },
-    cli: { command: "claude", startWords: () => ["claude"] },
+    cli: { ...NATIVE_ADAPTER_POLICY.claudeImplementer.cli },
     display: CLAUDE_DISPLAY
   };
   NATIVE_BUILTIN_DEFINITIONS_WITHOUT_QWEN = Object.freeze([
     {
-      projection: { roleRank: 0, helpRank: NATIVE_CLI_HELP.claude.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
-      api: 1,
-      kind: NATIVE_CLI_HELP.claude.kind,
+      ...NATIVE_ADAPTER_POLICY.claude.metadata,
       questionWaitMs: 45000,
-      displayName: "Claude Code",
-      family: "claude",
-      transport: "claude-channel",
-      roles: Object.freeze(["planner", "reviewer"]),
-      defaultOnRoster: true,
-      trust: { onPrem: false, hubSandboxed: false },
-      start: {
-        forms: Object.freeze(["tui"]),
-        defaultForm: "tui",
-        launch: claudeNativeLaunch,
-        version: claudeObservedVersion,
-        ...CLAUDE_LAUNCH_POLICY,
-        conductorStartable: true,
-        upStart: { allowed: true, default: true },
-        unattended: true,
-        hubSwitches: switches,
-        ownedFlags: Object.freeze(["--dangerously-load-development-channels", "--dangerously-skip-permissions"])
-      },
-      identity: { mcp: "channel-plugin" },
-      instances: NATIVE_CLI_HELP.claude.instances,
+      start: { ...NATIVE_ADAPTER_POLICY.claude.start, launch: claudeNativeLaunch, version: claudeObservedVersion, ...CLAUDE_LAUNCH_POLICY },
       attach: { externalHello: true, recoveryLaunch: claudeRecoveryLaunch },
-      permission: { grants: {
-        ask: "Claude's own permission rules decide",
-        "ask-when-needed": "file tools on project files run without asking, outside .agenthub, .git and agent configuration; other tools keep Claude's own rules",
-        "never-ask": "every tool runs without asking"
-      } },
       session: { idField: "sessionId", currentId: sessionId("sessionId"), configDirEnv: "CLAUDE_CONFIG_DIR", zeroTurnFresh: true, launchKind: "claude-channel", launchRecord: true, ...CLAUDE_RECOVERY_SESSION, crashPlan: claudeCrashPlan, unrecordedTerminal: "always" },
       turnEnd: "native-hook",
       settle: { signal: "native-stop" },
       budget: { account: "claude", checkpoint: true, reader: { source: "claude status line", read: claudeWindows }, context: { source: "claude_statusline", read: claudeContext } },
-      cli: { command: "claude", entry: { lifecycleAdmission: true, execute: runClaudeEntry }, preview: previewClaude, usage: NATIVE_CLI_HELP.claude.cli.usage, retainedTerminalNotice: claudeRetainedTerminalNotice, stopNotice: () => "this peer belongs to a native terminal; end it in its terminal", startWords: () => ["claude"] },
+      cli: { ...NATIVE_ADAPTER_POLICY.claude.cli, entry: { lifecycleAdmission: true, execute: runClaudeEntry }, preview: previewClaude, retainedTerminalNotice: claudeRetainedTerminalNotice, stopNotice: () => "this peer belongs to a native terminal; end it in its terminal" },
       display: CLAUDE_DISPLAY,
       hooks: { recallPlatform: "claude", recallSource: "claude", recallInjected: true, pluginInventory: claudePluginInventory },
       reviewerVariant: CLAUDE_REVIEWER_VARIANT,
@@ -24446,51 +24749,22 @@ var init_builtin_metadata = __esm(() => {
     },
     {
       reviewerVariant: CODEX_REVIEWER_VARIANT,
-      projection: { roleRank: 1, startRank: 1, helpRank: NATIVE_CLI_HELP.codex.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
-      api: 1,
-      kind: NATIVE_CLI_HELP.codex.kind,
+      ...NATIVE_ADAPTER_POLICY.codex.metadata,
       questionWaitMs: 45000,
-      displayName: "Codex",
-      family: "codex",
-      transport: "codex-appserver",
       modelOverride: { boundary: "turn" },
-      roles: Object.freeze(["implementer"]),
-      defaultOnRoster: true,
-      trust: { onPrem: false, hubSandboxed: false },
-      start: {
-        create: createCodex,
-        daemonPort: "codex-appserver",
-        forms: dualForms,
-        defaultForm: "tui",
-        launch: codexNativeLaunch,
-        version: codexObservedVersion,
-        ...CODEX_LAUNCH_POLICY,
-        conductorStartable: true,
-        upStart: { allowed: true, default: true },
-        unattended: true,
-        hubSwitches: switches,
-        ownedFlags: Object.freeze(["--remote", "--remote-auth-token-env", "--yolo", "--dangerously-bypass-approvals-and-sandbox"])
-      },
-      identity: { mcp: "env" },
-      instances: NATIVE_CLI_HELP.codex.instances,
-      permission: { trackUnattended: true, grants: { ask: "the session's own approval policy applies again", "ask-when-needed": "approval policy on-request on every turn", "never-ask": "approval policy never on every turn: nothing asks" } },
+      start: { create: createCodex, ...NATIVE_ADAPTER_POLICY.codex.start, launch: codexNativeLaunch, version: codexObservedVersion, ...CODEX_LAUNCH_POLICY },
       session: { nativeRevert: true, idField: "threadId", currentId: sessionId("threadId"), configDirEnv: "CODEX_HOME", zeroTurnFresh: true, launchKind: "codex", launchRecord: true, ...CODEX_RECOVERY_SESSION, crashPlan: codexCrashPlan, unrecordedTerminal: "always" },
       turnEnd: "adapter",
       settle: { signal: "turn-completed" },
       budget: { account: "codex", checkpoint: true, reader: { source: "codex rateLimits", read: codexWindows }, context: { source: "codex_token_usage", read: codexContext } },
-      cli: { command: "codex", entry: { lifecycleAdmission: true, execute: runCodexEntry }, preview: previewCodex, usage: NATIVE_CLI_HELP.codex.cli.usage, launchConfigKeys: ["codex_bin"], retainedTerminalNotice: codexRetainedTerminalNotice, rosterReturnNotice: codexRosterReturnNotice, stopNotice: () => "this peer belongs to a native terminal; end it in its terminal", startWords: () => ["codex"] },
+      cli: { ...NATIVE_ADAPTER_POLICY.codex.cli, entry: { lifecycleAdmission: true, execute: runCodexEntry }, preview: previewCodex, retainedTerminalNotice: codexRetainedTerminalNotice, rosterReturnNotice: codexRosterReturnNotice, stopNotice: () => "this peer belongs to a native terminal; end it in its terminal" },
       display: CODEX_DISPLAY,
       hooks: { recallPlatform: "codex", recallSource: "codex", recallInjected: true, pluginInventory: codexPluginInventory, classifyTool: codexToolSemantic }
     },
     {
       reviewerVariant: KIMI_REVIEWER_VARIANT,
-      projection: { roleRank: 2, startRank: 2, helpRank: NATIVE_CLI_HELP.kimi.projection.helpRank, plannerEligible: true, conductorEligible: false, reviewerEligible: true },
-      api: 1,
-      kind: NATIVE_CLI_HELP.kimi.kind,
+      ...NATIVE_ADAPTER_POLICY.kimi.metadata,
       questionWaitMs: 45000,
-      displayName: "Kimi Code",
-      family: "kimi",
-      transport: "acp",
       modelOverride: { boundary: "turn", acp: {
         admission: { nativeIdentity: true },
         agentName: "Kimi Code CLI",
@@ -24499,23 +24773,12 @@ var init_builtin_metadata = __esm(() => {
         modelUpdate: "config_option_update",
         receipt: "docs/verification/2026-11-08-kimi-252-model-setter-1317.md"
       } },
-      roles: implementerRoles,
-      defaultOnRoster: true,
-      trust: { onPrem: false, hubSandboxed: false },
       start: { create: createKimi, acpCommand: kimiAcpCommand, explicitHeadlessMode: true, planCommand: () => "ahub kimi", daemonPort: "acp", forms: dualForms, defaultForm: "tui", conductorStartable: true, upStart: { allowed: true }, hubSwitches: [], ownedFlags: [] },
-      identity: { mcp: "acp-session" },
-      instances: NATIVE_CLI_HELP.kimi.instances,
       attach: {
         pullOnlyForms: Object.freeze(["tui"]),
         recoveryLaunch: kimiRecoveryLaunch,
         pullOnlyNotice: "pull-only: messages wait for hub_inbox; no push, steer, watchdog or automatic quota handoff",
         admission: { reservedRefusal: "Kimi attaches pull-only in TUI mode; run ahub kimi", watchRefusal: "Kimi is in pull-only TUI mode; use its native terminal or start headless" }
-      },
-      permission: {
-        grants: { ask: "Kimi asks as it does on its own", "ask-when-needed": "Kimi's yolo mode: it asks only where it judges it must", "never-ask": "Kimi's auto mode: nothing asks" },
-        unmanagedForms: Object.freeze(["tui"]),
-        unmanagedStatusNote: "Kimi approves tools in its own TUI; no hub permission mode",
-        unmanagedNote: "Kimi approves tools and selects its permission mode in its own TUI; no hub permission mode"
       },
       session: { idField: "sessionId", currentId: sessionId("sessionId"), freshOnRestore: true, launchKind: "acp", ...KIMI_RECOVERY_SESSION, crashPlan: kimiCrashPlan },
       turnEnd: "adapter",
@@ -24523,89 +24786,50 @@ var init_builtin_metadata = __esm(() => {
       budget: { account: "kimi", resetSoftTokensOnResume: true, context: { source: "acp_usage_update", read: acpContextValue } },
       capabilities: { watch: true },
       hooks: { factsHook: NATIVE_FACTS_HOOKS.kimi, recallPlatform: "kimi", recallSource: "kimi" },
-      cli: { command: "kimi", entry: { lifecycleAdmission: true, execute: runKimiEntry }, preview: previewKimi, usage: NATIVE_CLI_HELP.kimi.cli.usage, launchConfigKeys: ["kimi_cmd", "peers.kimi.start_mode"], stopNotice: (form) => form === "tui" ? "Kimi belongs to its own TUI terminal; end it in that terminal" : "", startWords: (form) => ["kimi", "--mode", form] },
+      cli: { ...NATIVE_ADAPTER_POLICY.kimi.cli, entry: { lifecycleAdmission: true, execute: runKimiEntry }, preview: previewKimi, stopNotice: (form) => form === "tui" ? "Kimi belongs to its own TUI terminal; end it in that terminal" : "" },
       display: KIMI_DISPLAY
     },
     {
-      projection: { roleRank: 4, startRank: 0, helpRank: NATIVE_CLI_HELP.pi.projection.helpRank, plannerEligible: false, conductorEligible: true, reviewerEligible: true },
-      api: 1,
-      kind: NATIVE_CLI_HELP.pi.kind,
+      ...NATIVE_ADAPTER_POLICY.pi.metadata,
       questionWaitMs: 300000,
       title: "hub",
       titlePersistence: "native",
-      enabledSwitchStartOnly: true,
-      displayName: "Pi",
-      family: "pi",
-      transport: "hub-native",
       modelOverride: { boundary: "turn" },
-      roles: implementerRoles,
-      defaultOnRoster: false,
-      trust: { onPrem: false, hubSandboxed: true },
-      start: { create: createPi, exclusiveStartRefusal: "Pi start is in progress; inspect status before retrying", refreshTools: true, explicitHeadlessMode: true, daemonPort: "pi-rpc", forms: dualForms, defaultForm: "tui", conductorStartable: true, upStart: { allowed: true }, autoStart: "pi.auto_start", conductorStartArgs: piConductorStartArgs, hubSwitches: [], ownedFlags: [] },
-      identity: { mcp: "env" },
-      instances: NATIVE_CLI_HELP.pi.instances,
-      permission: { grants: { ...hubGrants } },
+      start: { create: createPi, ...NATIVE_ADAPTER_POLICY.pi.start, conductorStartArgs: piConductorStartArgs },
       session: { idField: "sessionId", currentId: sessionId("sessionId"), restoreOnStart: true, launchKind: "pi", launchRecord: true, ...PI_RECOVERY_SESSION, crashPlan: piCrashPlan, unrecordedTerminal: "tui", continuityBookmark: piRecoveryContinuity, continuity: { key: "pi", parse: parsePiContinuity } },
       turnEnd: "adapter",
       settle: { signal: "agent-settled" },
       budget: { account: "pi", instrumented: true, noQuotaReason: "on-prem backends have no provider quota", context: { source: "pi_usage", read: piContext } },
       reporting: { tokensNotReported: true },
-      configuration: { schema: piConfigSchema, routingSchema: piRoutingSchema, settings: PI_SETTINGS, restartReasons: PI_RESTART_REASONS, validateEffective: piEffectiveConfig },
+      configuration: PI_CONFIGURATION,
       routing: { localAllowedRefusal: "local_allowed = false also excludes pi for this class", longContext: "backend-limit", preferredTier: true, handoffPriority: 0, trace: "backend", backendLabel: "pi" },
-      cli: { command: "pi", entry: { lifecycleAdmission: false, execute: runPiEntry }, preview: previewPi, usage: NATIVE_CLI_HELP.pi.cli.usage, launchConfigKeys: ["pi.cmd", "pi.backend", "pi.dgx_coding", "pi.dgx_fast", "pi.max_steps", "routing.pi", "peers.pi.start_mode"], previewArgs: ["--mode", "tui"], retainedTerminalNotice: piRetainedTerminalNotice, personOnlyFlags: ["--replace-session"], startWords: (form) => ["pi", "--mode", form] },
+      cli: { ...NATIVE_ADAPTER_POLICY.pi.cli, entry: { lifecycleAdmission: false, execute: runPiEntry }, preview: previewPi, retainedTerminalNotice: piRetainedTerminalNotice },
       display: PI_DISPLAY
     },
     {
-      projection: { roleRank: 3, helpRank: NATIVE_CLI_HELP.local.projection.helpRank, plannerEligible: false, conductorEligible: false, reviewerEligible: true },
-      api: 1,
-      kind: NATIVE_CLI_HELP.local.kind,
+      ...NATIVE_ADAPTER_POLICY.local.metadata,
       questionWaitMs: 300000,
       title: "hub",
-      displayName: "Local worker",
-      family: "local",
-      transport: "hub-native",
       modelOverride: { boundary: "turn" },
-      roles: implementerRoles,
-      defaultOnRoster: true,
-      trust: { onPrem: true, hubSandboxed: true },
-      start: { create: createLocal, reconfigureWhileAttached: true, refreshTools: true, daemonPort: "local-worker", forms: headlessForms, defaultForm: "headless", conductorStartable: true, upStart: { allowed: true }, hubSwitches: [], ownedFlags: [] },
-      identity: { mcp: "env" },
-      instances: NATIVE_CLI_HELP.local.instances,
-      permission: { grants: { ...hubGrants } },
+      start: { create: createLocal, ...NATIVE_ADAPTER_POLICY.local.start },
       session: { idField: "sessionId", currentId: sessionId("sessionId"), freshOnRestore: true, launchKind: "local", ...LOCAL_RECOVERY_SESSION, crashPlan: localCrashPlan },
       turnEnd: "adapter",
       settle: { signal: "route-outcome" },
       budget: { account: "local", quotaExempt: true, instrumented: true, noQuotaReason: "on-prem gateway has no provider quota" },
-      configuration: { schema: localConfigSchema, routingSchema: localRoutingSchema, restartReasons: LOCAL_RESTART_REASONS },
+      configuration: LOCAL_CONFIGURATION,
       routing: { localAllowedRefusal: "local_allowed = false for this class", longContext: "skip-owner", preferredTier: true, handoffPriority: 1, trace: "route" },
-      cli: { command: "local", entry: { lifecycleAdmission: false, execute: runLocalEntry }, usage: NATIVE_CLI_HELP.local.cli.usage, launchConfigKeys: ["local.deny", "local.bash_network", "local.network_allow", "local.max_steps", "local.read_allow", "routing.local"], startWords: () => ["local"] },
+      cli: { ...NATIVE_ADAPTER_POLICY.local.cli, entry: { lifecycleAdmission: false, execute: runLocalEntry } },
       display: LOCAL_DISPLAY
     },
     {
-      projection: { roleRank: 6, startRank: 3, helpRank: NATIVE_CLI_HELP.jcode.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
-      api: 1,
-      kind: NATIVE_CLI_HELP.jcode.kind,
+      ...NATIVE_ADAPTER_POLICY.jcode.metadata,
       questionWaitMs: 45000,
-      displayName: "Jcode",
-      family: "jcode",
-      transport: "acp",
-      roles: implementerRoles,
-      optional: true,
-      defaultOnRoster: false,
-      trust: { onPrem: false, hubSandboxed: false },
-      start: { create: createJcode, preflight: jcodeStartPreflight, daemonPort: "owned-acp", forms: dualForms, defaultForm: "tui", explicitHeadlessMode: true, conductorStartable: true, upStart: { allowed: true }, hubSwitches: [], ownedFlags: [] },
-      identity: { mcp: "project-file" },
-      instances: NATIVE_CLI_HELP.jcode.instances,
-      permission: { unmanaged: "Jcode native policy is unmanaged; no hub mode mapping", grants: {
-        ask: "no verified hub mode mapping; native policy only",
-        "ask-when-needed": "no verified hub mode mapping; native policy only",
-        "never-ask": "no verified hub mode mapping; native policy only"
-      } },
+      start: { create: createJcode, preflight: jcodeStartPreflight, ...NATIVE_ADAPTER_POLICY.jcode.start },
       session: { idField: "sessionId", currentId: sessionId("sessionId"), launchKind: "jcode", ...JCODE_RECOVERY_SESSION, crashPlan: jcodeCrashPlan },
       turnEnd: "adapter",
       settle: { signal: "prompt-response" },
       budget: { account: "jcode", context: { source: "jcode_usage_update", read: jcodeContextValue } },
-      cli: { command: "jcode", entry: { lifecycleAdmission: true, execute: runJcodeEntry }, preview: previewJcode, usage: NATIVE_CLI_HELP.jcode.cli.usage, authority: "person", launchConfigKeys: ["jcode_cmd", "jcode_home", "jcode_provider_profile"], startWords: (mode) => ["jcode", "--mode", mode] },
+      cli: { ...NATIVE_ADAPTER_POLICY.jcode.cli, entry: { lifecycleAdmission: true, execute: runJcodeEntry }, preview: previewJcode },
       display: JCODE_DISPLAY,
       hooks: { recallPlatform: "jcode" }
     }
@@ -24731,7 +24955,7 @@ var init_native_cli_preview_qwen = __esm(() => {
 // src/adapters/definitions/qwen.ts
 var QWEN_DEFINITION;
 var init_qwen = __esm(() => {
-  init_native_help();
+  init_native_adapter_policy();
   init_native_cli_entry_qwen();
   init_native_cli_preview_qwen();
   init_native_display();
@@ -24740,24 +24964,10 @@ var init_qwen = __esm(() => {
   init_qwen_native();
   init_native_factories();
   QWEN_DEFINITION = {
-    api: 1,
-    kind: NATIVE_CLI_HELP.qwen.kind,
-    projection: { roleRank: 5, helpRank: NATIVE_CLI_HELP.qwen.projection.helpRank, plannerEligible: true, conductorEligible: false, reviewerEligible: true },
-    displayName: "Qwen Code",
-    family: "qwen",
-    transport: "acp",
-    roles: ["implementer", "verifier"],
-    optional: true,
+    ...NATIVE_ADAPTER_POLICY.qwen.metadata,
     defaultOnRoster: false,
-    trust: { onPrem: false, hubSandboxed: false },
     start: {
-      daemonPort: "acp",
-      forms: ["headless"],
-      defaultForm: "headless",
-      conductorStartable: true,
-      upStart: { allowed: false, refusal: "the hub never opens its TUI, and a Qwen is started only by ahub qwen" },
-      hubSwitches: [],
-      ownedFlags: [],
+      ...NATIVE_ADAPTER_POLICY.qwen.start,
       preflight: (request) => request.form !== undefined && request.form !== "headless" && request.form !== "tui" ? "unknown Qwen mode; usage: ahub qwen [--mode headless|tui]" : undefined,
       createTui: createQwenDual,
       launch: (context) => {
@@ -24775,15 +24985,6 @@ var init_qwen = __esm(() => {
         return new AcpPeer(context.instance, { ...context.daemon.acp, qwen025: true, permissionMode: context.permission, mcpServers: context.mcpServers });
       },
       conductorStartArgs: (args) => args.length ? new Error("conductor starts accept no launch overrides; use ahub qwen") : {}
-    },
-    identity: { mcp: "acp-session" },
-    instances: NATIVE_CLI_HELP.qwen.instances,
-    permission: {
-      grants: {
-        ask: "every write, edit and shell command asks",
-        "ask-when-needed": "Qwen auto-edit approves file edits; shell commands ask; NO hub sandbox",
-        "never-ask": "Qwen yolo approves every tool; NO hub sandbox"
-      }
     },
     session: {
       idField: "sessionId",
@@ -24803,7 +25004,7 @@ var init_qwen = __esm(() => {
     settle: { signal: "message-stop" },
     budget: { account: "qwen" },
     capabilities: { watch: true },
-    cli: { command: "qwen", entry: { lifecycleAdmission: true, execute: runQwenEntry }, preview: previewQwen, usage: NATIVE_CLI_HELP.qwen.cli.usage, launchConfigKeys: ["qwen_cmd"], startWords: () => ["qwen"] },
+    cli: { ...NATIVE_ADAPTER_POLICY.qwen.cli, entry: { lifecycleAdmission: true, execute: runQwenEntry }, preview: previewQwen },
     display: QWEN_DISPLAY,
     hooks: { recallPlatform: "qwen" }
   };
@@ -24975,7 +25176,7 @@ ${tail}` : cause, reply, false);
   };
 });
 
-// src/adapters/configured-acp.ts
+// src/adapters/configured-adapter-policy.ts
 import { basename as basename8 } from "path";
 import { types as types7 } from "util";
 function fields(raw, at) {
@@ -25013,7 +25214,7 @@ function freeze(value) {
   }
   return value;
 }
-function configuredPrintDefinition(kind, input, at) {
+function parsePrint(input, at) {
   if (Object.keys(input).some((key) => !["transport", "command", "args", "stdin", "versionArgs", "versionPin", "timeoutS", "displayName", "roles"].includes(key)))
     return fail(at, "unknown or privileged print field");
   const command = text4(input.command?.value, `${at}.command`);
@@ -25034,42 +25235,9 @@ function configuredPrintDefinition(kind, input, at) {
   const advisory = roles.filter((role) => role === "reviewer" || role === "advisor");
   if (!roles.length || advisory.length !== roles.length || new Set(roles).size !== roles.length)
     return fail(`${at}.roles`, "only unique reviewer and advisor roles are supported");
-  const declaration = freeze({ transport: "print", command, args, ...stdin === true ? { stdin } : {}, versionArgs, versionPin, timeoutS, displayName, roles: advisory });
-  return freeze({
-    api: 1,
-    kind,
-    family: kind,
-    displayName,
-    roles: advisory,
-    transport: "hub-native",
-    optional: true,
-    defaultOnRoster: false,
-    trust: { onPrem: false, hubSandboxed: true },
-    identity: { mcp: "none" },
-    start: {
-      daemonPort: "configured-print",
-      forms: ["headless"],
-      defaultForm: "headless",
-      conductorStartable: false,
-      hubSwitches: [],
-      ownedFlags: [],
-      preflight: (request) => request.form && request.form !== "headless" ? "configured print supports headless only" : undefined,
-      create: (context) => {
-        if (!("configuredPrint" in context.daemon))
-          throw new Error("configured print transport options required");
-        return new ConfiguredPrintPeer(context.instance, { ...context.daemon.configuredPrint, declaration });
-      }
-    },
-    permission: { unmanaged: "configured print has no native approval channel; read-only sandbox applies" },
-    session: { idField: "sessionId", currentId: () => {
-      return;
-    }, recoveryRefusal: () => "configured print has no retained session; stop it before recovery and start it again afterwards" },
-    turnEnd: "adapter",
-    cli: { command: kind, launchConfigKeys: [`adapters.${kind}.command`, `adapters.${kind}.args`], startWords: () => [kind] },
-    display: { palette: { fg: "white", bg: "black" } }
-  });
+  return freeze({ transport: "print", command, args, ...stdin === true ? { stdin } : {}, versionArgs, versionPin, timeoutS, displayName, roles: advisory });
 }
-function configuredAcpDefinitions(raw, builtinKinds) {
+function readConfiguredAdapters(raw, builtinKinds) {
   if (raw === undefined)
     return Object.freeze([]);
   const declarations = fields(raw, "adapters");
@@ -25082,7 +25250,7 @@ function configuredAcpDefinitions(raw, builtinKinds) {
       return fail(at, "kind is invalid, reserved or collides with a builtin");
     const input = fields(descriptor.value, at);
     if (input.transport?.value === "print")
-      return configuredPrintDefinition(kind, input, at);
+      return { type: "print", kind, declaration: parsePrint(input, at) };
     if (Object.keys(input).some((key) => !["transport", "command", "args", "displayName", "roles", "identity", "permission", "readOnly"].includes(key)))
       return fail(at, "unknown or privileged field");
     if (input.transport?.value !== "acp")
@@ -25123,6 +25291,60 @@ function configuredAcpDefinitions(raw, builtinKinds) {
     const nativePolicy = freeze({ ...modes ? { modes } : {}, ...readOnly ? { readOnly } : {} });
     const argv = freeze([command, ...args]);
     identity = identity && freeze(identity);
+    return { type: "acp", kind, command, args, argv, displayName, roles, identity, modes, readOnly, nativePolicy };
+  }));
+}
+var fail = (field, reason) => {
+  throw new Error(`${field}: ${reason}`);
+}, CONFIGURED_ACP_RESERVED_COMMANDS, MODES, ROLES;
+var init_configured_adapter_policy = __esm(() => {
+  CONFIGURED_ACP_RESERVED_COMMANDS = Object.freeze(["help", "version", "completion", "projects", "ui", "manager", "setup", "init", "daemon", "up", "console", "recovery-run", "upgrade", "restart", "recovery", "models", "say", "queue", "watch", "tail", "budget", "backlog", "release", "board", "sdlc", "task", "review", "remember", "ask", "route", "pause", "resume", "stop", "permission", "roster", "settings", "permit", "pet", "status", "logs", "export", "bench", "memory", "goal", "research", "report", "facts", "check-path", "turns", "undo", "kill", "reset", "role", "doctor"]);
+  MODES = ["ask", "ask-when-needed", "never-ask"];
+  ROLES = ["planner", "implementer", "verifier", "reviewer"];
+});
+
+// src/adapters/configured-acp.ts
+function configuredPrintDefinition(kind, declaration) {
+  const { displayName, roles: advisory } = declaration;
+  return freeze({
+    api: 1,
+    kind,
+    family: kind,
+    displayName,
+    roles: advisory,
+    transport: "hub-native",
+    optional: true,
+    defaultOnRoster: false,
+    trust: { onPrem: false, hubSandboxed: true },
+    identity: { mcp: "none" },
+    start: {
+      daemonPort: "configured-print",
+      forms: ["headless"],
+      defaultForm: "headless",
+      conductorStartable: false,
+      hubSwitches: [],
+      ownedFlags: [],
+      preflight: (request) => request.form && request.form !== "headless" ? "configured print supports headless only" : undefined,
+      create: (context) => {
+        if (!("configuredPrint" in context.daemon))
+          throw new Error("configured print transport options required");
+        return new ConfiguredPrintPeer(context.instance, { ...context.daemon.configuredPrint, declaration });
+      }
+    },
+    permission: { unmanaged: "configured print has no native approval channel; read-only sandbox applies" },
+    session: { idField: "sessionId", currentId: () => {
+      return;
+    }, recoveryRefusal: () => "configured print has no retained session; stop it before recovery and start it again afterwards" },
+    turnEnd: "adapter",
+    cli: { command: kind, launchConfigKeys: [`adapters.${kind}.command`, `adapters.${kind}.args`], startWords: () => [kind] },
+    display: { palette: { fg: "white", bg: "black" } }
+  });
+}
+function configuredAcpDefinitions(raw, builtinKinds) {
+  return Object.freeze(readConfiguredAdapters(raw, builtinKinds).map((policy) => {
+    if (policy.type === "print")
+      return configuredPrintDefinition(policy.kind, policy.declaration);
+    const { kind, command, args, argv, displayName, roles, identity, modes, readOnly, nativePolicy } = policy;
     const definition = {
       api: 1,
       kind,
@@ -25184,16 +25406,12 @@ function configuredAcpDefinitions(raw, builtinKinds) {
     return freeze(definition);
   }));
 }
-var fail = (field, reason) => {
-  throw new Error(`${field}: ${reason}`);
-}, CONFIGURED_ACP_RESERVED_COMMANDS, MODES, ROLES;
 var init_configured_acp = __esm(() => {
   init_native_activity();
   init_acp();
   init_configured_print();
-  CONFIGURED_ACP_RESERVED_COMMANDS = Object.freeze(["help", "version", "completion", "projects", "ui", "manager", "setup", "init", "daemon", "up", "console", "recovery-run", "upgrade", "restart", "recovery", "models", "say", "queue", "watch", "tail", "budget", "backlog", "release", "board", "sdlc", "task", "review", "remember", "ask", "route", "pause", "resume", "stop", "permission", "roster", "settings", "permit", "pet", "status", "logs", "export", "bench", "memory", "goal", "research", "report", "facts", "check-path", "turns", "undo", "kill", "reset", "role", "doctor"]);
-  MODES = ["ask", "ask-when-needed", "never-ask"];
-  ROLES = ["planner", "implementer", "verifier", "reviewer"];
+  init_configured_adapter_policy();
+  init_configured_adapter_policy();
 });
 
 // src/adapters/adapter-api.ts
@@ -25232,12 +25450,7 @@ function isFixedBuiltinDefinition(definition) {
 }
 function deriveAdapterLists(definitions) {
   const ordered = (field, eligible = (_definition) => true) => definitions.map((definition, index) => ({ definition, index })).filter(({ definition }) => eligible(definition)).sort((left, right) => {
-    const a = left.definition.projection?.[field], b = right.definition.projection?.[field];
-    if (a === undefined)
-      return b === undefined ? left.index - right.index : 1;
-    if (b === undefined)
-      return -1;
-    return a - b || left.index - right.index;
+    return compareNativeRank(left.definition.projection?.[field], right.definition.projection?.[field]) || left.index - right.index;
   }).map(({ definition }) => definition.kind);
   const KNOWN_PEERS = definitions.filter((definition) => !definition.optional).map((definition) => definition.kind);
   const OPTIONAL_PEERS = definitions.filter((definition) => definition.optional).map((definition) => definition.kind);
@@ -25451,6 +25664,7 @@ var fixedBuiltinDefinitions, ADAPTERS, KNOWN_PEERS, OPTIONAL_PEERS, SUPPORTED_PE
 var init_registry = __esm(() => {
   init_definition();
   init_reviewer_variants();
+  init_native_help();
   init_native_factories();
   init_builtin_metadata();
   init_qwen();

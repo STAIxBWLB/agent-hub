@@ -1,3 +1,4 @@
+import { CLAUDE_LAUNCH_POLICY } from "./native-launch-policy.ts";
 import { mkdirSync, writeFileSync, renameSync, unlinkSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { resolve, join } from "node:path";
@@ -5,7 +6,7 @@ import { CLAUDE_CHANNEL, sessionSettings, UNATTENDED_WARNING, type Launch } from
 import type { LaunchContext, LaunchPlan } from "../registry-types.ts";
 import { nativeLaunchArguments, nativeLaunchPlan } from "./native-cli-launch-common.ts";
 
-export const CLAUDE_LAUNCH_POLICY = Object.freeze({ hubSwitches: Object.freeze(["--unattended", "--safe", "--new"]), ownedFlags: Object.freeze(["--dangerously-load-development-channels", "--dangerously-skip-permissions"]), unattended: true, passthrough: true });
+export { CLAUDE_LAUNCH_POLICY };
 
 function claudeChannel(userArgs: string[]): string {
   const bundle = resolve(import.meta.dir, "../../../plugins/agent-hub/server.js");

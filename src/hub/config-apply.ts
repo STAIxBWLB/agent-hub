@@ -12,7 +12,8 @@ import { reviewerPoolConfig } from "./reviewer-pool-config.ts";
 import type { HubConfig } from "./config.ts";
 import { ALL_MACHINE_LOCAL, configRepositoryPresent, configTracked } from "./config-trust.ts";
 import { structuralLeaf } from "./config-tier.ts";
-import { createProjectAdapterCatalog, type ProjectAdapterCatalog, ADAPTERS, DEFAULT_REVIEW_POOL, REVIEW_POOL_KINDS, SUPPORTED_PEERS, PLANNER_PEERS, START_MODE_PEERS } from "../adapters/registry.ts";
+import { NATIVE_CONFIGURATION } from "../adapters/definitions/native-configuration.ts";
+import { createProjectAdapterCatalog, type ProjectAdapterCatalog, DEFAULT_REVIEW_POOL, REVIEW_POOL_KINDS, SUPPORTED_PEERS, PLANNER_PEERS, START_MODE_PEERS } from "../adapters/registry.ts";
 import { CLASSES } from "./board.ts";
 import { permissionDefaults } from "./permission-mode.ts";
 import { peerStartConfig, terminalTemplate } from "./start-mode.ts";
@@ -198,7 +199,7 @@ const researchRunners: Check = value => { parseResearchRunners(value); };
 shapes.set(researchRunners, { item: block({ publicKey: text, projects: strings, revoked: bool }) });
 const schema: Record<string, Check> = {
   _autonomy: v => { autonomyOwnership(v); },
-  ...Object.assign({}, ...ADAPTERS.map(adapter => adapter.configuration?.schema?.(nativeValidators) ?? {})),
+  ...Object.assign({}, ...NATIVE_CONFIGURATION.map(policy => policy.schema?.(nativeValidators) ?? {})),
   watchdog_ms: number(1, 2_147_483_647), kimi_cmd: argv, qwen_cmd: argv, jcode_cmd: argv, codex_bin: text, jcode_home: text, jcode_mcp_allow: strings, jcode_provider_profile: text,
   action_policy: block({ enabled: bool, floor: bool, always_ask: (v, k) => { actionPolicyConfig({ always_ask: v }); }, budgets: map(number(0, 1000, true), ACTION_CLASSES) }),
   permission_modes: v => { permissionDefaults(v); }, protect_instruction_files: bool,
@@ -281,14 +282,14 @@ export function validateEffectiveConfig(value: unknown, catalog?: ProjectAdapter
   validateRawConfig(raw, undefined, catalog);
   const profile = resolveProfile(raw.profile, raw.profile_overrides);
   for (const key of Object.keys(object(raw.checks, "checks"))) if (!["timeout_s", "runner", "remote", ...CLASSES, ...Object.keys(profile.classes)].includes(key)) fail(`checks.${key}`, "unknown task class");
-  for (const adapter of ADAPTERS) adapter.configuration?.validateEffective?.(raw, fail);
+  for (const policy of NATIVE_CONFIGURATION) policy.validateEffective?.(raw, fail);
 }
 
 const restart: Record<string, string> = {
   adapter_modules: "External adapter modules are verified and imported only at daemon startup",
   adapters: "Configured adapter identity, commands and capability policy are fixed at daemon startup",
   instances: "Native instance identity, worktree, ports and account bindings are fixed at daemon startup",
-  ...Object.assign({}, ...ADAPTERS.map(adapter => adapter.configuration?.restartReasons ?? {})),
+  ...Object.assign({}, ...NATIVE_CONFIGURATION.map(policy => policy.restartReasons ?? {})),
   memory: "Open memory consumers, selected profile, client and sync timer must be quiesced together",
   omniroute: "Credentials and gateway clients are bound to relay ownership", mlx: "Model runtime ownership and device resources belong to this daemon",
   checks: "Bounded runner and completion-check contracts are constructed together",
@@ -320,7 +321,7 @@ export function configApply(key: string, scopes: readonly ConfigIdentityScope[] 
       else return fail(key, "unknown configuration key");
     }
   }
-  if (top === "routing" && !ADAPTERS.some(adapter => Object.keys(adapter.configuration?.restartReasons ?? {}).some(prefix => prefix.startsWith("routing.") && key.startsWith(prefix))) && key !== "routing") {
+  if (top === "routing" && !NATIVE_CONFIGURATION.some(policy => Object.keys(policy.restartReasons ?? {}).some(prefix => prefix.startsWith("routing.") && key.startsWith(prefix))) && key !== "routing") {
     return { applies: ["classes", "stay_switch", "signals", "constraints", "hub_routes", "max_switch_prefill_tokens"].includes(key.split(".")[1]!) ? "live" : "next use" };
   }
   const operational = operationalNumber(key);
