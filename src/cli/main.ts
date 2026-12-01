@@ -1159,6 +1159,7 @@ async function runConductorCommand(): Promise<void> {
     input = { peer: args[0] };
   } else {
     // Native TUIs return a human launch command through the daemon; an agent shell never executes it.
+    // refusal:by-design human-authority: a pull session is the person's own terminal program, so no command an agent runs can start it.
     if (configuredPull) fail(`${cmd} is a pull-only TUI: a person starts it in their own terminal with ahub ${cmd}`);
     if (configuredCommand) {
       const selection = parseConfiguredAcpArguments(cmd, args, projectCatalog, declaredInstances, peerConfig.declaredExternalInstances);
@@ -1187,7 +1188,7 @@ async function runConductorCommand(): Promise<void> {
 const runConfiguredPull = configuredPull ? async () => {
   const { pullDeclarationOf } = await import("../adapters/configured-pull.ts");
   const declared = pullDeclarationOf(projectCatalog.definitionOf(cmd));
-  if (!declared) fail(`${cmd} has no pull declaration`);
+  if (!declared) fail(`${cmd} has no pull declaration; run ahub agents presets to see what can be added`);
   const preview = args.includes("--print-command") || args.includes("--dry-run");
   if (!preview) assertLifecycleAvailable(cwd);
   const { runConfiguredPullEntry } = await import("./configured-pull-entry.ts");
