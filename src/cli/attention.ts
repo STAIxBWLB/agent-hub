@@ -70,6 +70,7 @@ export function attentionCommand(item: NeedItem): string {
   if (item.kind === "delivery") return `ahub queue list${item.id ? `; ahub queue show ${item.id}` : ""}`;
   if (item.kind === "review") return `ahub task show ${item.id}; ahub review ${item.id} approved|changes_requested`;
   if (item.kind === "offline") return `ahub status; ahub task show ${item.id}; ahub task assign ${item.id} <peer>`;
+  if (item.kind === "pane") return `${item.peer} waits for you in Orca: orca terminal switch --terminal ${item.id}`;
   if (item.kind === "storage") return "ahub doctor";
   if (item.kind === "recovery") return `ahub recovery status${item.id ? ` ${item.id}` : ""}`;
   if (item.kind === "budget") return "ahub budget";
