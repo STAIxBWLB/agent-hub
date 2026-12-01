@@ -184,7 +184,7 @@ export function assessVersion(id: CompatId, observed: unknown, trusted: readonly
   if (policy.gate === "observe") return { ok: true, state: "observed", version, note: `${policy.label} ${version} is watched, not verified (${describe(id)}); nothing is refused` };
   if (trusted.some(entry => entry.id === id && entry.version === version)) return { ok: true, state: "trusted", version, note: `${policy.label} ${version} is untested; trusted on this machine by the person` };
   if (policy.gate === "contract" && inLine(version, policy.line)) return { ok: true, state: "in-line", version, note: `${policy.label} ${version} is untested (${describe(id)}); launching on the compatible line` };
-  return { ok: false, state: "refused", version, reason: `${VERSION_REFUSAL}${policy.label} ${version} (${describe(id)}). Install a verified version, or accept this one on this machine with: ahub agents trust ${id} ${version}` };
+  return { ok: false, state: "refused", version, reason: `${VERSION_REFUSAL}${policy.label} ${version} (${describe(id)}). Install a verified version, or accept this one on this machine with: ahub agents trust ${id} ${version} (ahub agents --latest says which release verifies it)` };
 }
 
 export interface TrustEntry { id: CompatId; version: string; at: number }

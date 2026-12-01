@@ -1,0 +1,155 @@
+{
+  "schemaVersion": 1,
+  "release": "0.51.0",
+  "entries": {
+    "pi": {
+      "verified": [
+        "1.4.0",
+        "1.5.0",
+        "1.5.2",
+        "1.6.0",
+        "1.6.1"
+      ],
+      "gate": "contract"
+    },
+    "claude-implementer": {
+      "verified": [
+        "2.1.309",
+        "2.1.310",
+        "2.1.314",
+        "2.1.316",
+        "2.1.318",
+        "2.1.319",
+        "2.1.322",
+        "2.1.323",
+        "2.1.328",
+        "2.1.329",
+        "2.1.332"
+      ],
+      "gate": "contract"
+    },
+    "codex-review": {
+      "verified": [
+        "0.146.0",
+        "0.163.0",
+        "0.164.0",
+        "0.166.0",
+        "0.169.0"
+      ],
+      "gate": "isolation"
+    },
+    "kimi-review": {
+      "verified": [
+        "2.2.0",
+        "2.3.0",
+        "2.3.1",
+        "2.3.2",
+        "2.4.1",
+        "2.5.1",
+        "2.7.2",
+        "2.8.1"
+      ],
+      "gate": "isolation"
+    },
+    "kimi-tui": {
+      "verified": [
+        "2.5.2"
+      ],
+      "gate": "contract"
+    },
+    "kimi-capabilities": {
+      "verified": [
+        "2.3.2"
+      ],
+      "gate": "contract"
+    },
+    "qwen-capabilities": {
+      "verified": [
+        "0.26.1"
+      ],
+      "gate": "contract"
+    },
+    "codex-capabilities": {
+      "verified": [
+        "0.166.0"
+      ],
+      "gate": "contract"
+    },
+    "codex-appserver": {
+      "verified": [
+        "0.166.0"
+      ],
+      "gate": "observe"
+    },
+    "kimi-acp": {
+      "verified": [
+        "2.3.2"
+      ],
+      "gate": "observe"
+    },
+    "claude-channel": {
+      "verified": [
+        "2.1.332"
+      ],
+      "gate": "observe",
+      "referenceOnly": true
+    },
+    "orca-cli": {
+      "verified": [
+        "1.4.245",
+        "1.4.250"
+      ],
+      "gate": "observe"
+    },
+    "jcode": {
+      "verified": [
+        "0.98.1",
+        "0.99.0",
+        "0.99.1",
+        "1.0.3"
+      ],
+      "gate": "contract",
+      "line": {
+        "min": "0.98.0",
+        "below": "1.1.0"
+      }
+    },
+    "agy": {
+      "verified": [
+        "1.4.2",
+        "1.4.7",
+        "1.4.12",
+        "1.5.3"
+      ],
+      "gate": "contract",
+      "line": {
+        "min": "1.4.0",
+        "below": "1.5.0"
+      }
+    },
+    "qwen": {
+      "verified": [
+        "0.25.0",
+        "0.26.0",
+        "0.26.1",
+        "0.26.4",
+        "0.26.5",
+        "0.26.8",
+        "0.26.9",
+        "0.27.0",
+        "0.27.1",
+        "0.28.3"
+      ],
+      "gate": "contract"
+    },
+    "qwen-dual": {
+      "verified": [
+        "0.26.1",
+        "0.27.0",
+        "0.27.1",
+        "0.28.3"
+      ],
+      "gate": "contract"
+    }
+  }
+}

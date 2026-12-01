@@ -1,6 +1,7 @@
 // Bundles the Claude channel server and native hook/worker entry points into the plugin dir (the marketplace copies
 // only that dir) and stamps the package version into the plugin manifest. `--check` fails when a committed bundle or manifest is stale.
 import { readFileSync, writeFileSync } from "node:fs";
+import { publishedCompatText } from "../src/cli/agents-latest.ts";
 
 // Bun.build output differs between Bun versions, and CI builds with .bun-version: re-run once under that Bun (#591).
 const pinned = readFileSync(".bun-version", "utf8").trim();
@@ -20,7 +21,10 @@ const policyWorkerOut = "plugins/agent-hub/kimi-review-policy-worker.js";
 const manifest = "plugins/agent-hub/.claude-plugin/plugin.json";
 const roleNotice = readFileSync("templates/roles/NOTICE.md", "utf8");
 const roleNoticeOut = "plugins/agent-hub/ROLE-NOTICE.md";
+// #1808 T5: the release publishes its COMPAT table as data; `ahub agents --latest` reads the newest release's copy. It sits beside the other plugin outputs, so the package contents check already lists it.
+const compatOut = "plugins/agent-hub/compat.json";
 const version = JSON.parse(readFileSync("package.json", "utf8")).version;
+const compatTable = publishedCompatText(version);
 
 const result = await Bun.build({ entrypoints: ["src/adapters/claude-channel.ts", "src/cli/kimi-facts-hook.ts"], target: "bun", minify: false });
 if (!result.success) {
@@ -51,13 +55,14 @@ const read = (file) => {
 };
 
 if (process.argv.includes("--check")) {
-  const stale = [[out, code], [kimiHookOut, kimiHook], [policyWorkerOut, policyWorkerCode], [manifest, stamped], [roleNoticeOut, roleNotice]].filter(([file, want]) => read(file) !== want).map(([file]) => file);
+  const stale = [[out, code], [kimiHookOut, kimiHook], [policyWorkerOut, policyWorkerCode], [manifest, stamped], [roleNoticeOut, roleNotice], [compatOut, compatTable]].filter(([file, want]) => read(file) !== want).map(([file]) => file);
   if (stale.length) {
     console.error(`${stale.join(", ")} stale against package.json ${version}: run "bun run build" and commit the result`);
     process.exit(1);
   }
 } else {
   writeFileSync(roleNoticeOut, roleNotice);
+  writeFileSync(compatOut, compatTable);
   writeFileSync(out, code);
   writeFileSync(kimiHookOut, kimiHook);
   writeFileSync(policyWorkerOut, policyWorkerCode);
