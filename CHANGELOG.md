@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- A corrupt stored budget renewal marker still stops the hub, and its error now names the recovery step (stop the hub and restore a trusted `hub.db` backup before retrying) without printing the row (Refs #1806).
 - Watch the Orca CLI the upgrade recovery depends on: `ahub doctor` and the plan of `ahub restart` and `ahub upgrade` check that `orca terminal list --json` and `orca worktree list --json` still carry the fields the recovery reads. A missing field fails the doctor row and blocks that project's Orca rows before anything is closed, and an Orca newer than 1.4.250 is only a note (Refs #1808).
 - Each release now publishes its compatibility table as `plugins/agent-hub/compat.json`, and `ahub agents --latest` (person only, reads the network) says which release verifies each refused or trusted agent CLI version. It writes nothing and the hub makes no request for it (Refs #1808).
 - Quota renewal clears stale account readings and rejects repeated provider readings within reset-time jitter. The next budget gate still applies. Kimi counts only usage measured after renewal in its new window. Early quota warnings show reset and switch options and use a separate provider baseline for each reading source in windows open at renewal (Refs #1806).
