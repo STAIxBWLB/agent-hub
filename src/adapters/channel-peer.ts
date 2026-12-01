@@ -7,7 +7,7 @@ import type { ClaudeChannelEvidence } from "./claude-channel-evidence.ts";
 /** Only the control socket operations the peer owns; authentication remains in the daemon. */
 export interface ChannelSocket {
   readyState: number;
-  data: { launchId?: string; claudeSessionId?: string; protocol?: number; standbyId?: string; retainStandby?: boolean; clientPid?: number; clientVersion?: string; channel?: boolean; channelEvidence?: ClaudeChannelEvidence; cwd?: string; peerGeneration?: string | number; detachedByPerson?: boolean };
+  data: { launchId?: string; claudeSessionId?: string; protocol?: number; standbyId?: string; retainStandby?: boolean; clientPid?: number; clientVersion?: string; channel?: boolean; channelEvidence?: ClaudeChannelEvidence; cwd?: string; peerGeneration?: string | number; detachedByPerson?: boolean; accountLabel?: string };
   send(data: string): unknown;
   close(code?: number, reason?: string): void;
 }
@@ -224,6 +224,8 @@ export class WsPeer extends BasePeer {
     if (!this.sock || !this.pullOnly) return;
     this.sock.send(JSON.stringify({ t: "queued", queued: counts.queued, important: counts.important }));
   }
+  /** #1810: the declared account label of the session that owns this peer, if it reported a declared home; never the path. */
+  get accountLabel(): string | undefined { return this.sock?.data.accountLabel; }
   owns(sock: ChannelSocket): boolean { return this.sock === sock; }
   ownsSocket(socket: object): boolean { return this.sock === socket; }
   bindNativeSession(session: string): void {

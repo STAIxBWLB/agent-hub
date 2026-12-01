@@ -58,3 +58,26 @@ export function readAccounts(raw: unknown): Accounts {
   }
   return Object.freeze(out);
 }
+
+/**
+ * The label of the declared account whose home is `home` for a kind, or `default` for an undeclared home. The path is compared and discarded here:
+ * only a label comes back, so no caller can store, log or show it (#1806 AC7).
+ */
+export function labelForHome(home: unknown, kind: string, accounts: Accounts | undefined): string {
+  if (!accounts || typeof home !== "string" || !isAbsolute(home) || Buffer.byteLength(home) > 4096 || /\p{Cc}/u.test(home)) return DEFAULT_ACCOUNT_LABEL;
+  const mine = canonicalHome(home);
+  for (const [label, declared] of Object.entries(accounts)) {
+    if (declared.kind !== kind) continue;
+    const other = canonicalHome(declared.home);
+    if (mine.key === other.key || (mine.identity !== undefined && mine.identity === other.identity)) return label;
+  }
+  return DEFAULT_ACCOUNT_LABEL;
+}
+
+/** A budget key: the bare account for the default label (today's key, so a project without accounts is unchanged), `<account>:<label>` otherwise. A peer id never contains a colon. */
+export function accountKey(account: string, label: string | undefined): string {
+  return label === undefined || label === DEFAULT_ACCOUNT_LABEL ? account : `${account}:${label}`;
+}
+/** The account a key was built from: `claude:team` is `claude`. */
+export const baseAccount = (key: string): string => key.split(":", 1)[0]!;
+export { homeTag } from "./home-tag.ts";

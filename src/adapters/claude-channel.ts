@@ -12,7 +12,8 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
+import { homedir } from "node:os";
 import { ControlClient, INVOCATION_CONTROL_TIMEOUT_MS, QUESTION_CONTROL_TIMEOUT_MS } from "../hub/control-client.ts";
 import { toolWriteOperation } from "../hub/tool-request.ts";
 import { channelProject } from "../hub/channel-project.ts";
@@ -64,6 +65,8 @@ const deliveryOnly = process.env.AGENTHUB_DELIVERY_ONLY === "true";
  * "tools-only" (as status calls it; unrelated to toolsMode): no channel capability, its messages wait at the hub for
  * hub_inbox, and it never reports a delivery `accepted`.
  */
+/** #1810: the configuration home this session runs under. The daemon maps it to a declared account label and keeps no path. */
+const claudeHome = process.env.CLAUDE_CONFIG_DIR && isAbsolute(process.env.CLAUDE_CONFIG_DIR) ? process.env.CLAUDE_CONFIG_DIR : join(homedir(), ".claude");
 const channelEvidence = !toolsMode ? currentClaudeChannelEvidence() : "unknown";
 const channel = !toolsMode && channelEvidence === "development-channel-launch";
 
@@ -314,7 +317,7 @@ async function connectLoop(): Promise<void> {
         catch { /* A removed native cwd revokes root evidence, never the messaging connection. */ }
       }
       const client = await ControlClient.connect(stateDir, { role: toolsMode || sessionJoin ? "tools" : "peer", peer: peerId, ...(toolsMode || sessionJoin ? {} : { channel, channelEvidence }),
-        ...(!toolsMode && !sessionJoin ? { retainStandby: true, clientPid: process.pid } : {}),
+        ...(!toolsMode && !sessionJoin ? { retainStandby: true, clientPid: process.pid, home: claudeHome } : {}),
         ...(sessionJoin ? { session: sessionJoin.label } : {}),
         ...(process.env.CLAUDE_CODE_SESSION_ID ? { claudeSessionId: process.env.CLAUDE_CODE_SESSION_ID } : {}),
         ...(process.env.AGENTHUB_LAUNCH_ID ? { launchId: process.env.AGENTHUB_LAUNCH_ID } : {}),

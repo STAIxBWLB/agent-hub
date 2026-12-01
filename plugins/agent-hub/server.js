@@ -33580,10 +33580,11 @@ init_tool_refusal();
 init_permission_mode();
 
 // src/hub/instances.ts
-import { types as types10 } from "util";
 init_project();
 init_registry();
 init_permission_mode();
+import { types as types10 } from "util";
+import { statSync as statSync9 } from "fs";
 import { dirname as dirname18, isAbsolute as isAbsolute13, sep as sep4 } from "path";
 
 // src/hub/review-scope.ts
@@ -33649,6 +33650,29 @@ function jcodeInstanceFields(entry, path) {
   if (entry.start_mode && entry.start_mode.value !== "headless")
     return fail4(`${path}.start_mode`, "a Jcode instance starts headless");
   return out;
+}
+function canonicalHome(home) {
+  let path;
+  try {
+    path = realPath(home);
+  } catch {
+    path = canonicalPath(home);
+  }
+  const stat = (target) => {
+    try {
+      return statSync9(target);
+    } catch {
+      return;
+    }
+  };
+  let existing = path;
+  while (!stat(existing) && dirname18(existing) !== existing)
+    existing = dirname18(existing);
+  const info = stat(path), anchor = stat(existing);
+  const swapped = existing.replace(/[A-Za-z]/g, (letter) => letter === letter.toLowerCase() ? letter.toUpperCase() : letter.toLowerCase());
+  const alias = swapped !== existing ? stat(swapped) : undefined;
+  const folds = !!anchor && !!alias && alias.ino === anchor.ino && alias.dev === anchor.dev;
+  return { path, key: folds ? path.toLowerCase() : path, ...info ? { identity: `${info.dev}:${info.ino}` } : {} };
 }
 function isPlannerOnly(roles) {
   return roles.includes("planner") && !roles.includes("implementer") && !roles.includes("verifier");
@@ -33825,6 +33849,70 @@ function effectiveInstanceRoles(id, declarations, policyRoles, catalog) {
   return roles.filter((role) => role !== "planner" || definition.projection?.plannerEligible === true);
 }
 
+// src/hub/accounts.ts
+import { types as types11 } from "util";
+import { statSync as statSync10 } from "fs";
+import { isAbsolute as isAbsolute14, sep as sep5 } from "path";
+
+// src/hub/home-tag.ts
+init_project();
+
+// src/hub/accounts.ts
+var DEFAULT_ACCOUNT_LABEL = "default";
+var ACCOUNT_KINDS = ["claude", "codex"];
+var MAX_ACCOUNTS_PER_KIND = 8;
+var LABEL = /^[a-z][a-z0-9-]{0,31}$/;
+var fail5 = (field, reason) => {
+  throw new Error(`${field}: ${reason}`);
+};
+function plain4(value, field) {
+  if (!value || typeof value !== "object" || types11.isProxy(value) || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
+    return fail5(field, "must be a plain own-data object");
+  const descriptors = Object.assign(Object.create(null), Object.getOwnPropertyDescriptors(value));
+  if (Object.values(descriptors).some((entry) => !Object.hasOwn(entry, "value") || !entry.enumerable))
+    return fail5(field, "must contain enumerable data fields only");
+  return descriptors;
+}
+function readAccounts(raw) {
+  if (raw === undefined)
+    return Object.freeze({});
+  const declared = plain4(raw, "accounts");
+  const out = {};
+  const seen = [];
+  const perKind = {};
+  for (const [label, descriptor] of Object.entries(declared)) {
+    const at = `accounts.${label}`;
+    if (!LABEL.test(label) || label === DEFAULT_ACCOUNT_LABEL)
+      return fail5(at, `the label must be a lowercase word of at most 32 characters and not "${DEFAULT_ACCOUNT_LABEL}"`);
+    const entry = plain4(descriptor.value, at);
+    if (Object.keys(entry).some((key) => key !== "kind" && key !== "home"))
+      return fail5(at, "only kind and home are accepted");
+    const kind = entry.kind?.value, home = entry.home?.value;
+    if (typeof kind !== "string" || !ACCOUNT_KINDS.includes(kind))
+      return fail5(`${at}.kind`, `must be one of ${ACCOUNT_KINDS.join(", ")}`);
+    if (typeof home !== "string" || !isAbsolute14(home) || !home.trim() || Buffer.byteLength(home) > 4096 || /\p{Cc}/u.test(home))
+      return fail5(`${at}.home`, "must be a nonempty control-free absolute path of at most 4096 bytes");
+    let info;
+    try {
+      info = statSync10(home);
+    } catch {}
+    if (!info?.isDirectory())
+      return fail5(`${at}.home`, "is not an existing directory; the person creates it and signs in there first");
+    if ((perKind[kind] = (perKind[kind] ?? 0) + 1) > MAX_ACCOUNTS_PER_KIND)
+      return fail5(`accounts`, `at most ${MAX_ACCOUNTS_PER_KIND} ${kind} accounts are supported`);
+    const canonical = canonicalHome(home);
+    for (const other of seen) {
+      if (canonical.key === other.key || canonical.identity !== undefined && canonical.identity === other.identity)
+        return fail5(`${at}.home`, `is the same directory as accounts.${other.label}`);
+      if (canonical.key.startsWith(`${other.key}${sep5}`) || other.key.startsWith(`${canonical.key}${sep5}`))
+        return fail5(`${at}.home`, `is nested inside or around accounts.${other.label}`);
+    }
+    seen.push({ label, ...canonical });
+    out[label] = Object.freeze({ kind, home });
+  }
+  return Object.freeze(out);
+}
+
 // src/hub/instance-config.ts
 var INSTANCE_CONFIG_FILES = ["config.json", "config.local.json"];
 function readInstanceConfigLayers(cwd) {
@@ -33841,9 +33929,9 @@ function readInstanceConfigLayers(cwd) {
 function readInstanceConfig(cwd, layers = readInstanceConfigLayers(cwd), externalDefinitions) {
   const moduleConfig = readAdapterModuleDeclarations(cwd, layers);
   const ignored = [...moduleConfig.ignored];
-  let adapters, rawInstances;
+  let adapters, rawInstances, rawAccounts;
   for (const { name, raw } of layers) {
-    const keys = ["adapters", "instances"].filter((key) => raw[key] !== undefined);
+    const keys = ["adapters", "instances", "accounts"].filter((key) => raw[key] !== undefined);
     if (!keys.length)
       continue;
     const refusal = name !== "config.local.json" ? "declarations are machine-local config.local.json values" : configRefusal(cwd, name);
@@ -33855,7 +33943,10 @@ function readInstanceConfig(cwd, layers = readInstanceConfigLayers(cwd), externa
       adapters = raw.adapters;
     if (raw.instances !== undefined)
       rawInstances = raw.instances;
+    if (raw.accounts !== undefined)
+      rawAccounts = raw.accounts;
   }
+  const accounts = readAccounts(rawAccounts);
   let external = externalDefinitions;
   if (external === undefined) {
     let metadata;
@@ -33905,7 +33996,7 @@ function readInstanceConfig(cwd, layers = readInstanceConfigLayers(cwd), externa
     executableInstances = executable;
   }
   const instances = validateInstances(executableInstances, catalog);
-  return { ...moduleConfig.modules.length ? { adapter_modules: moduleConfig.modules } : {}, ...adapters !== undefined ? { adapters } : {}, ...Object.keys(instances).length ? { instances } : {}, ...declaredExternalInstances.length ? { declaredExternalInstances: Object.freeze(declaredExternalInstances) } : {}, catalog, ignored };
+  return { ...moduleConfig.modules.length ? { adapter_modules: moduleConfig.modules } : {}, ...adapters !== undefined ? { adapters } : {}, ...Object.keys(accounts).length ? { accounts } : {}, ...Object.keys(instances).length ? { instances } : {}, ...declaredExternalInstances.length ? { declaredExternalInstances: Object.freeze(declaredExternalInstances) } : {}, catalog, ignored };
 }
 
 // src/hub/lifecycle-schema.ts
@@ -42223,7 +42314,8 @@ class StdioServerTransport {
 
 // src/adapters/claude-channel.ts
 import { readFileSync as readFileSync19 } from "fs";
-import { join as join42 } from "path";
+import { isAbsolute as isAbsolute15, join as join42 } from "path";
+import { homedir as homedir10 } from "os";
 
 // src/hub/channel-project.ts
 init_registry();
@@ -42350,7 +42442,7 @@ init_hub_tools();
 init_envelope();
 
 // src/hub/native-permission-request.ts
-import { types as types11 } from "util";
+import { types as types12 } from "util";
 var NATIVE_PERMISSION_PROBE_MAX_BYTES = 4096;
 var NATIVE_PERMISSION_PROBE_MAX_PER_LAUNCH = 4;
 var MAX_DEPTH = 8;
@@ -42385,7 +42477,7 @@ function buildNativePermissionProbe(request) {
         charge(value === null ? 4 : typeof value === "boolean" ? value ? 4 : 5 : String(value).length);
         return value;
       }
-      if (!value || typeof value !== "object" || types11.isProxy(value) || ancestors.has(value))
+      if (!value || typeof value !== "object" || types12.isProxy(value) || ancestors.has(value))
         throw new Error;
       const array = Array.isArray(value), prototype = Object.getPrototypeOf(value);
       if (array ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null)
@@ -42447,6 +42539,7 @@ var unidentified = toolsMode && !process.env.AGENTHUB_PEER_ID;
 var peerId = process.env.AGENTHUB_PEER_ID ?? (toolsMode ? "" : "claude");
 var UNIDENTIFIED = "agent-hub tools refused: this process was not started by the hub (no AGENTHUB_PEER_ID), so it has no peer identity. Start the agent with ahub jcode (or the hub's own start) to use hub tools.";
 var deliveryOnly = process.env.AGENTHUB_DELIVERY_ONLY === "true";
+var claudeHome = process.env.CLAUDE_CONFIG_DIR && isAbsolute15(process.env.CLAUDE_CONFIG_DIR) ? process.env.CLAUDE_CONFIG_DIR : join42(homedir10(), ".claude");
 var channelEvidence = !toolsMode ? currentClaudeChannelEvidence() : "unknown";
 var channel = !toolsMode && channelEvidence === "development-channel-launch";
 function roles2() {
@@ -42702,7 +42795,7 @@ async function connectLoop() {
         role: toolsMode || sessionJoin ? "tools" : "peer",
         peer: peerId,
         ...toolsMode || sessionJoin ? {} : { channel, channelEvidence },
-        ...!toolsMode && !sessionJoin ? { retainStandby: true, clientPid: process.pid } : {},
+        ...!toolsMode && !sessionJoin ? { retainStandby: true, clientPid: process.pid, home: claudeHome } : {},
         ...sessionJoin ? { session: sessionJoin.label } : {},
         ...process.env.CLAUDE_CODE_SESSION_ID ? { claudeSessionId: process.env.CLAUDE_CODE_SESSION_ID } : {},
         ...process.env.AGENTHUB_LAUNCH_ID ? { launchId: process.env.AGENTHUB_LAUNCH_ID } : {},
