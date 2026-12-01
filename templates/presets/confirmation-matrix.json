@@ -227,7 +227,7 @@
       "note": "In a managed launch (ahub claude) the PreToolUse hook sees every call. ask gives no hook decision, so Claude's own rules ask. ask-when-needed lets project file tools run outside .agenthub, .git and agent configuration. never-ask returns a hook allow for every tool. A session not started by ahub claude has no hub hook, and an --unattended launch skips every permission check, hooks included: the hub sees nothing there.",
       "evidence": [
         { "file": "docs/operations.md", "needle": "Hook allow for every tool" },
-        { "file": "src/adapters/definitions/builtin-metadata.ts", "needle": "Claude's own permission rules decide" }
+        { "file": "src/adapters/definitions/native-adapter-policy.ts", "needle": "Claude's own permission rules decide" }
       ]
     },
     {
@@ -276,7 +276,7 @@
       "unknowns": ["whether the confirmation appears on every ordinary ahub claude start", "whether Orca profile homes differ"],
       "evidence": [
         { "file": "docs/smoke.md", "needle": "development-channel confirmation" },
-        { "file": "src/adapters/definitions/builtin-metadata.ts", "needle": "--dangerously-load-development-channels" }
+        { "file": "src/adapters/definitions/native-launch-policy.ts", "needle": "--dangerously-load-development-channels" }
       ]
     },
     {
@@ -401,7 +401,7 @@
       "askedBy": "native-tui",
       "note": "Pull-only: no hub permission mode, busy state, watchdog or console approval. The status row says Kimi approves tools in its own TUI.",
       "evidence": [
-        { "file": "src/adapters/definitions/builtin-metadata.ts", "needle": "Kimi approves tools and selects its permission mode in its own TUI" }
+        { "file": "src/adapters/definitions/native-adapter-policy.ts", "needle": "Kimi approves tools and selects its permission mode in its own TUI" }
       ]
     },
     {
@@ -615,7 +615,7 @@
       "note": "permission_modes.jcode is refused by the config loader. unknown: who asks and where, in the TUI and in headless ACP. The source establishes only that the policy is unmanaged by the hub, not that a native TUI prompt appears, and in headless there is no TUI.",
       "unknowns": ["who asks and where, in the TUI form", "who asks and where, in headless ACP"],
       "evidence": [
-        { "file": "src/adapters/definitions/builtin-metadata.ts", "needle": "Jcode native policy is unmanaged" },
+        { "file": "src/adapters/definitions/native-adapter-policy.ts", "needle": "Jcode native policy is unmanaged" },
         { "file": "src/hub/permission-mode.ts", "needle": "approvals belong to its native tools" }
       ]
     },
@@ -708,7 +708,7 @@
       "askedBy": "native-tui",
       "note": "Pull-only and started only by the person's own ahub agy: conductor starts are refused, so terminal.open and Orca never open it. --dangerously-skip-permissions and --unattended are refused until their native mapping is verified.",
       "evidence": [
-        { "file": "src/adapters/agy/definition.ts", "needle": "Antigravity approves tools in its own TUI" }
+        { "file": "src/adapters/definitions/native-adapter-policy.ts", "needle": "Antigravity approves tools in its own TUI" }
       ]
     },
     {
@@ -722,7 +722,7 @@
       "hubSeesBeforeRun": "no",
       "askedBy": "native-tui",
       "evidence": [
-        { "file": "src/adapters/agy/definition.ts", "needle": "unmanaged native permission policy" }
+        { "file": "src/adapters/definitions/native-adapter-policy.ts", "needle": "unmanaged native permission policy" }
       ]
     },
     {
