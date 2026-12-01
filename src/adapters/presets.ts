@@ -55,7 +55,7 @@ export function loadPresets(raw: unknown = presetsJson): readonly AgentPreset[] 
 
 /** `verified` only when the row says so and its receipt file is there; every other preset is `untested`, whatever the row claims. */
 function presetStatus(preset: AgentPreset, root: URL = REPOSITORY_ROOT): "verified" | "untested" {
-  return preset.status === "verified" && preset.receipt !== null && !preset.receipt.includes("..") && existsSync(new URL(preset.receipt, root)) ? "verified" : "untested";
+  return preset.status === "verified" && preset.receipt !== null && preset.receipt.startsWith("docs/verification/") && !preset.receipt.includes("..") && existsSync(new URL(preset.receipt, root)) ? "verified" : "untested";
 }
 
 /** The status word of a preset id; an id the presets file does not know is `untested`, never an error. */

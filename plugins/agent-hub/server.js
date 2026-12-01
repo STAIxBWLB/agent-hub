@@ -25427,7 +25427,7 @@ function loadPresets(raw = agents_default) {
   }));
 }
 function presetStatus(preset, root = REPOSITORY_ROOT) {
-  return preset.status === "verified" && preset.receipt !== null && !preset.receipt.includes("..") && existsSync11(new URL(preset.receipt, root)) ? "verified" : "untested";
+  return preset.status === "verified" && preset.receipt !== null && preset.receipt.startsWith("docs/verification/") && !preset.receipt.includes("..") && existsSync11(new URL(preset.receipt, root)) ? "verified" : "untested";
 }
 function presetStatusById(id, presets = loadPresets()) {
   const row = presets.find((preset) => preset.id === id);

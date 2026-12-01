@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { loadPresets, presetRows, type AgentPreset } from "../src/adapters/presets.ts";
 import { readConfiguredAdapters } from "../src/adapters/configured-adapter-policy.ts";
 import { KNOWN_PEERS } from "../src/adapters/registry.ts";
+import { ADAPTER_API } from "../src/adapters/adapter-api.ts";
+import { validateExternalDefinition } from "../src/adapters/external-modules.ts";
 import { runAgentsAdd } from "../src/cli/agents-presets.ts";
 import { DEFAULT_CONFIG, startDaemon, type HubConfig } from "../src/hub/daemon.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
@@ -53,6 +55,8 @@ test("#1809 AC1 the shipped presets list every preset with a status, and a prese
   expect(presetRows([claimed])[0]?.status).toBe("untested");
   expect(presetRows([{ ...claimed, receipt: "docs/verification/2026-10-02-0.12.3.md" }])[0]?.status).toBe("verified");
   expect(presetRows([{ ...claimed, receipt: "../package.json" }])[0]?.status).toBe("untested");
+  expect(presetRows([{ ...claimed, receipt: "/etc/hosts" }])[0]?.status).toBe("untested");
+  expect(presetRows([{ ...claimed, receipt: "package.json" }])[0]?.status).toBe("untested");
   // the loader refuses an unknown field and a repeated id, so a typo never becomes a launch line
   expect(() => loadPresets({ schemaVersion: 1, presets: [{ ...presets[0], surprise: 1 }] })).toThrow("unknown field");
   expect(() => loadPresets({ schemaVersion: 1, presets: [presets[0], presets[0]] })).toThrow("repeated");
@@ -128,3 +132,39 @@ test("#1809 AC3 a fixture ACP agent added from a preset starts headless, answers
     expect((await client.request({ t: "peer_stop", peer: "fixture" })).ok).toBe(true);
   } finally { untap(); client.close(); await daemon.stop(); }
 }, 30_000);
+
+/** The cells of one row of the "Four ways" table in docs/adding-an-ai-tool.md, by column name. */
+function wayRow(name: string): Record<string, string> {
+  const lines = readFileSync(join(import.meta.dir, "../docs/adding-an-ai-tool.md"), "utf8").split("\n").filter(line => line.startsWith("|"));
+  const cells = (line: string) => line.split("|").slice(1, -1).map(cell => cell.trim());
+  const head = cells(lines.find(line => line.startsWith("| Way |"))!);
+  const row = cells(lines.find(line => line.startsWith(`| ${name} |`))!);
+  return Object.fromEntries(head.map((column, index) => [column, row[index]!]));
+}
+
+const acp = (extra: Record<string, unknown>) => ({ a: { transport: "acp", command: "x", args: [], displayName: "X", roles: ["implementer"], ...extra } });
+const print = (extra: Record<string, unknown>) => ({ a: { transport: "print", command: "x", args: ["{prompt}"], versionArgs: ["--version"], versionPin: "1", timeoutS: 5, displayName: "X", roles: ["reviewer"], ...extra } });
+const external = (extra: Record<string, unknown>) => ({ api: ADAPTER_API, kind: "xmod", family: "xmod", displayName: "X", roles: ["implementer"], optional: true, defaultOnRoster: false, trust: { onPrem: false, hubSandboxed: false }, ...extra });
+
+test("#1809 AC7 every forbidden combination is refused by the loader and the table row says the same", () => {
+  const kinds = [...KNOWN_PEERS];
+  const acpRows = [wayRow("Preset"), wayRow("Config-only ACP")];
+  for (const row of acpRows) {
+    expect(() => readConfiguredAdapters(acp({ roles: ["conductor"] }), kinds)).toThrow(); expect(row.Roles).toContain("no conductor");
+    expect(() => readConfiguredAdapters(acp({ args: ["--attach"] }), kinds)).toThrow(); expect(row.Transport).toContain("no attach or leader selector");
+    expect(() => readConfiguredAdapters(acp({ instances: { mode: "tui" } }), kinds)).toThrow(); expect(row.Surface).toContain("headless only");
+    expect(() => readConfiguredAdapters(acp({ trust: { onPrem: true } }), kinds)).toThrow(); expect(row.PII).toContain("no PII");
+    expect(row.Quota).toContain("quota unknown"); expect(row.Instances).toContain("headless instances");
+  }
+  const printRow = wayRow("Config-only print");
+  expect(() => readConfiguredAdapters(print({ roles: ["implementer"] }), kinds)).toThrow(); expect(printRow.Roles).toContain("reviewer and advisor only");
+  expect(() => readConfiguredAdapters(print({ instances: { mode: "headless" } }), kinds)).toThrow(); expect(printRow.Instances).toContain("no instances");
+  expect(() => readConfiguredAdapters(print({ trust: { onPrem: true } }), kinds)).toThrow(); expect(printRow.PII).toContain("no PII");
+  expect(printRow.Surface).toContain("headless only"); expect(printRow.Quota).toContain("quota unknown");
+  const moduleRow = wayRow("External module");
+  expect(() => validateExternalDefinition(external({ trust: { onPrem: true, hubSandboxed: false } }))).toThrow(); expect(moduleRow.PII).toContain("no PII");
+  expect(() => validateExternalDefinition(external({ instances: { mode: "headless" } }))).toThrow("headlessInstances"); expect(moduleRow.Instances).toContain("headlessInstances only");
+  expect(() => validateExternalDefinition(external({ roles: ["conductor"] }))).toThrow(); expect(moduleRow.Roles).toContain("no conductor");
+  expect(() => validateExternalDefinition(external({ budget: { reader: {} } }))).toThrow(); expect(moduleRow.Quota).toContain("quota unknown");
+  expect(() => validateExternalDefinition(external({ transport: "own-protocol" }))).toThrow(); expect(moduleRow.Transport).toContain("headless ACP host port only");
+});
