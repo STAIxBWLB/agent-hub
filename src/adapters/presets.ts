@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { shellQuote } from "../cli/shell-quote.ts";
 import presetsJson from "../../templates/presets/agents.json";
 
@@ -84,6 +85,9 @@ export function presetDeclaration(preset: AgentPreset, resolvedExecutable: strin
   };
 }
 
+/** The bridge bundle a pull CLI registers, in the installed package; `agents add --pull` and `ahub doctor` print the same path. */
+export const BRIDGE_BUNDLE = fileURLToPath(new URL("../../plugins/agent-hub/server.js", import.meta.url));
+
 /** The name the hub's bridge is registered under in a pull CLI's MCP settings. */
 const BRIDGE_NAME = "agent-hub";
 
@@ -114,12 +118,12 @@ function registrationState(preset: AgentPreset, home: string): "present" | "miss
 }
 
 /** One doctor row for each configured pull kind written from a known preset. */
-export function pullRegistrationChecks(adapters: unknown, home: string, presets: readonly AgentPreset[] = loadPresets()): { kind: string; preset: string; state: "present" | "missing" | "unknown" }[] {
+export function pullRegistrationChecks(adapters: unknown, home: string, presets: readonly AgentPreset[] = loadPresets()): { kind: string; preset: string; state: "present" | "missing" | "unknown"; command: string }[] {
   if (!adapters || typeof adapters !== "object") return [];
   return Object.entries(adapters as Record<string, unknown>).flatMap(([kind, raw]) => {
     const declared = raw as { transport?: unknown; preset?: unknown } | null;
     const preset = declared?.transport === "pull" && typeof declared.preset === "string" ? presets.find(row => row.id === declared.preset) : undefined;
-    return preset ? [{ kind, preset: preset.id, state: registrationState(preset, home) }] : [];
+    return preset ? [{ kind, preset: preset.id, state: registrationState(preset, home), command: registrationText(preset, process.execPath, BRIDGE_BUNDLE) }] : [];
   });
 }
 

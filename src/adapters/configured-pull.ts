@@ -13,7 +13,7 @@ export function pullDeclarationOf(definition: AdapterDefinition | undefined): Co
   return definition === undefined ? undefined : declarations.get(definition);
 }
 
-/** #1809: a person's own TUI that reaches the hub through the MCP bridge in tools mode. Cloud trust, off roster, never pushed to, never an owner. */
+/** #1809: a person's own TUI that reaches the hub through the MCP bridge in its pull-only peer mode (as agy does). Cloud trust, off roster, never pushed to, never an owner. */
 export function configuredPullDefinition(kind: string, declaration: ConfiguredPullAdapterConfig): AdapterDefinition {
   const { command, args, roles, preset } = declaration;
   const displayName = preset === undefined ? declaration.displayName : `${declaration.displayName} (${presetStatusById(preset)})`;

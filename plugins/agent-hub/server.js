@@ -25240,6 +25240,7 @@ var init_agents = __esm(() => {
 
 // src/adapters/presets.ts
 import { existsSync as existsSync11, readFileSync as readFileSync16 } from "fs";
+import { fileURLToPath as fileURLToPath2 } from "url";
 function text5(value, at) {
   if (typeof value !== "string" || !value || value.length > 512)
     throw new Error(`presets: ${at} must be a short nonempty string`);
@@ -25290,11 +25291,12 @@ function presetStatusById(id, presets = loadPresets()) {
   const row = presets.find((preset) => preset.id === id);
   return row ? presetStatus(row) : "untested";
 }
-var REPOSITORY_ROOT, KIND;
+var REPOSITORY_ROOT, KIND, BRIDGE_BUNDLE;
 var init_presets = __esm(() => {
   init_agents();
   REPOSITORY_ROOT = new URL("../../", import.meta.url);
   KIND = /^[a-z][a-z0-9-]{0,31}$/;
+  BRIDGE_BUNDLE = fileURLToPath2(new URL("../../plugins/agent-hub/server.js", import.meta.url));
 });
 
 // src/adapters/configured-pull.ts

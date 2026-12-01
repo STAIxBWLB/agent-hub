@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { loadPresets, parseProbeVersion, presetDeclaration, presetPullDeclaration, presetRows, readJsonFile, registrationText, type AgentPreset } from "../adapters/presets.ts";
+import { join } from "node:path";
+import { BRIDGE_BUNDLE, loadPresets, parseProbeVersion, presetDeclaration, presetPullDeclaration, presetRows, readJsonFile, registrationText, type AgentPreset } from "../adapters/presets.ts";
 import { readConfiguredAdapters } from "../adapters/configured-adapter-policy.ts";
 import { KNOWN_PEERS } from "../adapters/registry.ts";
 import { childEnv } from "../hub/child-process.ts";
@@ -83,11 +83,10 @@ export function runAgentsAdd(args: string[], cwd: string, fail: Fail, presets: r
   const { print, columns, ascii } = printer();
   if (pull) {
     // The hub never writes another tool's configuration: the registration is printed for the person to run (#1809 AC6).
-    const bridge = resolve(import.meta.dir, "../../plugins/agent-hub/server.js");
     print(new Report(columns, ascii).titled("ahub", "Agent preset (pull)")
       .section("Result").bullet("ok", `wrote adapters.${kind} as a pull kind from the ${preset.id} preset (${preset.status === "verified" ? "verified" : "untested"})`)
       .kv([["file", ".agenthub/config.local.json"], ["command", found.path]])
-      .note(`Register the hub's bridge in ${preset.displayName} yourself; this command ran nothing and wrote nothing outside .agenthub: ${registrationText(preset, process.execPath, bridge)}`)
+      .note(`Register the hub's bridge in ${preset.displayName} yourself; this command ran nothing and wrote nothing outside .agenthub: ${registrationText(preset, process.execPath, BRIDGE_BUNDLE)}`)
       .note("Restart the hub (ahub restart) to load the kind. It starts off roster, as a cloud peer that owns no task and is never pushed to.")
       .next(`ahub roster add ${kind}`));
     return;

@@ -191,7 +191,9 @@ test("#1809 AC6 doctor reports a missing registration and is satisfied by a pres
   const home = join(root, "home"); mkdirSync(join(home, ".fixture"), { recursive: true });
   const preset = presetFixture(home);
   const adapters = { fixture: { transport: "pull", preset: "fixture" }, acp: { transport: "acp", preset: "fixture" }, plain: { transport: "pull" } };
-  expect(pullRegistrationChecks(adapters, home, [preset])).toEqual([{ kind: "fixture", preset: "fixture", state: "missing" }]);
+  const missing = pullRegistrationChecks(adapters, home, [preset]);
+  expect(missing).toEqual([{ kind: "fixture", preset: "fixture", state: "missing", command: registrationText(preset, process.execPath, join(import.meta.dir, "../plugins/agent-hub/server.js")) }]);
+  expect(missing[0]!.command).toContain("'mcp' 'add' 'agent-hub'");
   writeFileSync(join(home, ".fixture/settings.json"), JSON.stringify({ mcpServers: { other: {} } }));
   expect(pullRegistrationChecks(adapters, home, [preset])[0]?.state).toBe("missing");
   writeFileSync(join(home, ".fixture/settings.json"), JSON.stringify({ mcpServers: { "agent-hub": {} } }));
