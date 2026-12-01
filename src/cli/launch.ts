@@ -9,7 +9,6 @@ import { processLiveness, processSignature } from "../pi/process-signature.ts";
 import { realPath } from "../hub/project.ts";
 import { peerChildEnv, processTable } from "../hub/child-process.ts";
 import { definitionOf } from "../adapters/registry.ts";
-import { nativeWrapperLaunch } from "../adapters/definitions/native-wrapper-launch.ts";
 import { START_HOOK_TIMEOUT_S } from "./launch-check.ts";
 import type { InstancesConfig } from "../hub/instances.ts";
 import { kimiAcpCommand } from "../adapters/definitions/native-daemon-kimi.ts";
@@ -360,7 +359,9 @@ export function buildLaunch(
   userArgs: string[],
   ctx: { instance?: string; unattended: boolean; proxyUrl?: string; launchTokenEnv?: string; codexBin?: string; statusLine?: StatusLineTee; facts?: FactsHook; preview?: boolean },
 ): Launch {
-  const { metadata: _metadata, ...launch } = nativeWrapperLaunch(tool, {
+  const adapter = definitionOf(tool);
+  if (!adapter) throw new Error("native launch definition unavailable");
+  const { metadata: _metadata, ...launch } = adapter.start.launch!({
     instance: ctx.instance ?? tool, form: "tui", projectRoot: process.cwd(), stateDir: ctx.facts?.stateDir ?? ctx.statusLine?.stateDir ?? "",
     entrypoint: resolve(import.meta.dir, "main.js"), userArgs, env: {}, ...ctx,
   });
