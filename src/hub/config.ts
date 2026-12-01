@@ -57,6 +57,8 @@ import { DEFAULT_SPECS_CONFIG, parseSpecsConfig, type SpecsConfig } from "./spec
 export interface HubConfig {
   adapter_modules?: readonly AdapterModuleDeclaration[];
   adapters?: Readonly<Record<string, import("../adapters/configured-acp.ts").ConfiguredAdapterConfig>>;
+  /** #1810: declared accounts. The home paths stay in this object and in `config.local.json`; settings, status and logs show labels only. */
+  accounts?: import("./accounts.ts").Accounts;
   /** Person-owned declarations, read only from an untracked machine-local file. Bound for this daemon lifetime. */
   instances?: InstancesConfig;
   watchdog_ms: number;
@@ -343,6 +345,7 @@ export function loadConfig(cwd: string, layers?: readonly ConfigLayer[], routing
     }
     delete file.adapter_modules; // Code provenance is captured separately and never evaluated by configuration reads.
     delete file.adapters; // Adapter provenance is compiled by the same project-local loader.
+    delete file.accounts; // #1810: declared accounts come only from the trusted loader, never from a file spread.
     delete file.instances; // Declaration authority was checked against its exact captured origin above.
     peerRosterConfig(file.roster, instances, adapterCatalog, inertModuleRoster);
     catalogAssignments(file.catalog_roles);
@@ -457,6 +460,7 @@ export function loadConfig(cwd: string, layers?: readonly ConfigLayer[], routing
     ...DEFAULT_CONFIG,
     ...file,
     ...(instanceConfig.adapters ? { adapters: instanceConfig.adapters } : {}),
+    ...(instanceConfig.accounts ? { accounts: instanceConfig.accounts } : {}),
     ...(instanceConfig.adapter_modules ? { adapter_modules: instanceConfig.adapter_modules } : {}),
     ...(instances ? { instances } : {}),
     ...(file.text_projection !== undefined ? { text_projection: projectionConfig(file.text_projection) } : {}),

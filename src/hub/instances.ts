@@ -88,7 +88,7 @@ function jcodeInstanceFields(entry: Record<string, PropertyDescriptor>, path: st
  * `realPath` (never `realpathSync`, which Bun fails on a backslash path), and for a home that does not exist yet the nearest existing
  * ancestor resolved the same way. Compared case-folded when the volume folds case, so a case-only alias is the same home.
  */
-function canonicalHome(home: string): { path: string; key: string; identity?: string } {
+export function canonicalHome(home: string): { path: string; key: string; identity?: string } {
   let path: string;
   try { path = realPath(home); } catch { path = canonicalPath(home); }
   const stat = (target: string) => { try { return statSync(target); } catch { return undefined; } };
