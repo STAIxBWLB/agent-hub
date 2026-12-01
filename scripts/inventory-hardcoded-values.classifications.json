@@ -692,6 +692,7 @@
   "src/broker/server.ts:timer:inline:setInterval=1000#0": "operational",
   "src/broker/store.ts:BROKER_DB_BUSY_TIMEOUT_MS:constant:BROKER_DB_BUSY_TIMEOUT_MS=1#0": "operational",
   "src/broker/store.ts:GRACE_MS:constant:GRACE_MS=60000#0": "safety floor",
+  "src/cli/accounts-import.ts:readOrcaAccounts:inline:timeoutMs=5_000#0": "operational",
   "src/cli/agents-latest-table.ts:<anonymous>:inline:version.length > 64=64#0": "safety floor",
   "src/cli/agents-latest-table.ts:MAX_BYTES:constant:MAX_BYTES=256 * 1024#0": "safety floor",
   "src/cli/agents-latest-table.ts:MAX_ENTRIES:constant:MAX_ENTRIES=64#0": "safety floor",

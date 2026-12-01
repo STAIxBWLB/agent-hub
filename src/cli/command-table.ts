@@ -45,6 +45,7 @@ const commandLoaders: Readonly<Partial<Record<string, Loader>>> = Object.freeze(
   reset: () => import("./commands/reset.ts"),
   role: () => import("./commands/role.ts"),
   agents: () => import("./commands/agents.ts"),
+  accounts: () => import("./commands/accounts.ts"),
   upgrade: () => import("./commands/upgrade.ts"),
   restart: () => import("./commands/restart.ts"),
   "recovery-run": () => import("./commands/recovery-run.ts"),
