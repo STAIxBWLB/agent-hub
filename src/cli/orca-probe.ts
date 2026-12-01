@@ -88,7 +88,7 @@ export async function readOrcaProbe(run: OrcaProbeRunner): Promise<OrcaProbeResu
 
 const PROBE_OUTPUT_CAP = 4 * 1024 * 1024;
 /** A runner over one Orca executable with a deadline and an output cap, for `ahub doctor`. The upgrade preflight passes its own command port instead. */
-export function orcaProbeRunner(executable: string, timeoutMs = 15_000): OrcaProbeRunner {
+export function orcaProbeRunner(executable: string, timeoutMs = 5_000): OrcaProbeRunner {
   return async argv => {
     const child = Bun.spawn([executable, ...argv], { stdout: "pipe", stderr: "ignore", stdin: "ignore", timeout: timeoutMs, killSignal: "SIGKILL" });
     const reader = child.stdout.getReader();

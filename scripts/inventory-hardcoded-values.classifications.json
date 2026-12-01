@@ -903,7 +903,7 @@
   "src/cli/models-setup.ts:signal:inline:AbortSignal.timeout=30 * 60_000#0": "operational",
   "src/cli/orca-probe.ts:MAX_ROWS:constant:MAX_ROWS=2000#0": "safety floor",
   "src/cli/orca-probe.ts:PROBE_OUTPUT_CAP:constant:PROBE_OUTPUT_CAP=4 * 1024 * 1024#0": "safety floor",
-  "src/cli/orca-probe.ts:orcaProbeRunner:inline:timeoutMs=15_000#0": "operational",
+  "src/cli/orca-probe.ts:orcaProbeRunner:inline:timeoutMs=5_000#0": "operational",
   "src/cli/orca-probe.ts:read:inline:argv.slice=2#0": "contract",
   "src/cli/orca-probe.ts:rowProblems:inline:alternatives[0]=0#0": "contract",
   "src/cli/output-standard.ts:MARKER_COLUMN:constant:MARKER_COLUMN=2#0": "contract",

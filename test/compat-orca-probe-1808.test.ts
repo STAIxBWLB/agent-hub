@@ -3,14 +3,15 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { COMPAT } from "../src/adapters/compat.ts";
-import { orcaDoctorRow, orcaLastChecked, orcaShapeProblems, orcaVersionIsNewer, readOrcaProbe, type OrcaProbeRunner } from "../src/cli/orca-probe.ts";
+import { orcaDoctorRow, orcaLastChecked, readOrcaProbe } from "../src/cli/orca-probe.ts";
 import { realPath } from "../src/hub/project.ts";
 
 // #1808 T4 (AC5). Fakes only: a runner that answers from a table, and a fixture `orca` script in a temp dir. No real Orca is started and the real Orca directory is never on PATH.
 const terminal = { handle: "term-1", incarnationId: "inc-1", worktreeId: "wt-1", worktreePath: "/p", connected: true };
 const worktree = { id: "wt-1", path: "/p", isArchived: false };
 const ok = (result: unknown) => JSON.stringify({ ok: true, result });
-function runner(answers: Record<string, { code?: number; stdout?: string } | "throw">): { run: OrcaProbeRunner; calls: string[][] } {
+type Runner = Parameters<typeof readOrcaProbe>[0];
+function runner(answers: Record<string, { code?: number; stdout?: string } | "throw">): { run: Runner; calls: string[][] } {
   const calls: string[][] = [];
   return { calls, run: async argv => {
     calls.push(argv);
@@ -18,6 +19,15 @@ function runner(answers: Record<string, { code?: number; stdout?: string } | "th
     if (answer === "throw") throw new Error("spawn failed");
     return { code: answer?.code ?? 1, stdout: answer?.stdout };
   } };
+}
+
+/** The two pure checks, reached through the one public probe so no export exists for tests only. `undefined` stands for a command that did not answer. */
+const answerOf = (value: unknown) => value === undefined ? { code: 1, stdout: "" } : { code: 0, stdout: JSON.stringify(value) };
+async function orcaShapeProblems(terminals: unknown, worktrees: unknown): Promise<string[]> {
+  return (await readOrcaProbe(async argv => argv[0] === "--version" ? { code: 0, stdout: "1.4.250" } : answerOf(argv[0] === "terminal" ? terminals : worktrees))).problems;
+}
+async function orcaVersionIsNewer(version: string | undefined): Promise<boolean> {
+  return (await readOrcaProbe(async argv => argv[0] === "--version" ? (version === undefined ? { code: 1, stdout: "" } : { code: 0, stdout: version }) : { code: 1, stdout: "" })).newer;
 }
 const healthy = { "--version": { code: 0, stdout: "1.4.250\n" }, "terminal list": { code: 0, stdout: ok({ terminals: [terminal] }) }, "worktree list": { code: 0, stdout: ok({ worktrees: [worktree] }) } };
 
@@ -30,36 +40,36 @@ test("orca-cli is a watched entry: gate observe, both receipts, never refuses", 
   expect(assessVersion("orca-cli", undefined, [])).toMatchObject({ ok: true, state: "observed" });
 });
 
-test("a newer Orca than the last one checked is noted, an equal, older or unreadable one is not", () => {
-  expect(orcaVersionIsNewer("1.4.281")).toBe(true);
-  expect(orcaVersionIsNewer("1.5.0")).toBe(true);
-  expect(orcaVersionIsNewer("2.0.0")).toBe(true);
-  expect(orcaVersionIsNewer("1.4.250")).toBe(false);
-  expect(orcaVersionIsNewer("1.4.245")).toBe(false);
-  expect(orcaVersionIsNewer("1.3.999")).toBe(false);
-  expect(orcaVersionIsNewer(undefined)).toBe(false);
-  expect(orcaVersionIsNewer("1.4.281-beta")).toBe(false);
+test("a newer Orca than the last one checked is noted, an equal, older or unreadable one is not", async () => {
+  expect(await orcaVersionIsNewer("1.4.281")).toBe(true);
+  expect(await orcaVersionIsNewer("1.5.0")).toBe(true);
+  expect(await orcaVersionIsNewer("2.0.0")).toBe(true);
+  expect(await orcaVersionIsNewer("1.4.250")).toBe(false);
+  expect(await orcaVersionIsNewer("1.4.245")).toBe(false);
+  expect(await orcaVersionIsNewer("1.3.999")).toBe(false);
+  expect(await orcaVersionIsNewer(undefined)).toBe(false);
+  expect(await orcaVersionIsNewer("1.4.281-beta")).toBe(false);
 });
 
-test("AC5: a terminal list that lacks a field the recovery reads is a problem naming the field, never a value", () => {
+test("AC5: a terminal list that lacks a field the recovery reads is a problem naming the field, never a value", async () => {
   for (const field of ["handle", "incarnationId", "worktreeId"] as const) {
     const { [field]: _gone, ...rest } = terminal;
-    const problems = orcaShapeProblems({ ok: true, result: { terminals: [terminal, rest] } }, { ok: true, result: { worktrees: [worktree] } });
+    const problems = await orcaShapeProblems({ ok: true, result: { terminals: [terminal, rest] } }, { ok: true, result: { worktrees: [worktree] } });
     expect(problems).toEqual([`orca terminal list --json: field ${field} is missing or not text on 1 of 2 rows`]);
   }
   const { worktreePath: _p, ...noPath } = terminal;
-  expect(orcaShapeProblems({ ok: true, result: { terminals: [noPath] } }, undefined)).toEqual(["orca terminal list --json: field worktreePath or projectRoot is missing or not text on 1 of 1 rows"]);
-  expect(orcaShapeProblems({ ok: true, result: { terminals: [{ ...noPath, projectRoot: "/p" }] } }, undefined)).toEqual([]);
-  expect(orcaShapeProblems({ ok: true, result: { terminals: [{ ...terminal, handle: 7 }] } }, undefined)).toEqual(["orca terminal list --json: field handle is missing or not text on 1 of 1 rows"]);
-  expect(orcaShapeProblems({ ok: true, result: { terminals: "none" } }, undefined)).toEqual(["orca terminal list --json: the answer has no terminals or items list"]);
-  expect(orcaShapeProblems(undefined, { ok: true, result: { worktrees: [{ id: "x" }] } })).toEqual(["orca worktree list --json: field path is missing or not text on 1 of 1 rows"]);
-  const text = JSON.stringify(orcaShapeProblems({ ok: true, result: { terminals: [{ handle: "secret-handle-value" }] } }, undefined));
+  expect(await orcaShapeProblems({ ok: true, result: { terminals: [noPath] } }, undefined)).toEqual(["orca terminal list --json: field worktreePath or projectRoot is missing or not text on 1 of 1 rows"]);
+  expect(await orcaShapeProblems({ ok: true, result: { terminals: [{ ...noPath, projectRoot: "/p" }] } }, undefined)).toEqual([]);
+  expect(await orcaShapeProblems({ ok: true, result: { terminals: [{ ...terminal, handle: 7 }] } }, undefined)).toEqual(["orca terminal list --json: field handle is missing or not text on 1 of 1 rows"]);
+  expect(await orcaShapeProblems({ ok: true, result: { terminals: "none" } }, undefined)).toEqual(["orca terminal list --json: the answer has no terminals or items list"]);
+  expect(await orcaShapeProblems(undefined, { ok: true, result: { worktrees: [{ id: "x" }] } })).toEqual(["orca worktree list --json: field path is missing or not text on 1 of 1 rows"]);
+  const text = JSON.stringify(await orcaShapeProblems({ ok: true, result: { terminals: [{ handle: "secret-handle-value" }] } }, undefined));
   expect(text).not.toContain("secret-handle-value");
 });
 
-test("an empty list, optional fields and extra fields are not problems", () => {
-  expect(orcaShapeProblems({ ok: true, result: { terminals: [] } }, { ok: true, result: { worktrees: [] } })).toEqual([]);
-  expect(orcaShapeProblems({ ok: true, result: { terminals: [{ ...terminal, agentIdentity: null, orphaned: true, brandNew: { x: 1 } }] } }, { ok: true, result: { worktrees: [{ ...worktree, extra: 1 }] } })).toEqual([]);
+test("an empty list, optional fields and extra fields are not problems", async () => {
+  expect(await orcaShapeProblems({ ok: true, result: { terminals: [] } }, { ok: true, result: { worktrees: [] } })).toEqual([]);
+  expect(await orcaShapeProblems({ ok: true, result: { terminals: [{ ...terminal, agentIdentity: null, orphaned: true, brandNew: { x: 1 } }] } }, { ok: true, result: { worktrees: [{ ...worktree, extra: 1 }] } })).toEqual([]);
 });
 
 test("an answer that is not Orca's ok:true JSON is unreadable, never a shape problem", async () => {
