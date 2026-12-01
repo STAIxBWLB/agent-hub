@@ -109,7 +109,8 @@ async function doctor(orcaScript: string | undefined) {
     writeFileSync(join(root, ".agenthub/config.json"), "{}");
     writeFileSync(join(root, ".agenthub/config.local.json"), JSON.stringify({ memory: { enabled: false }, mlx: { enabled: false }, omniroute: { urls: [], access_hosts: [] } }));
     for (const name of ["bun", "claude", "codex", "kimi", "jcode", "qwen", "agy", "pi", "dot"]) writeFileSync(join(root, "bin", name), '#!/bin/sh\ncase "$1" in --version) echo "fixture 1.0";; plugin) echo "[]";; esac\n', { mode: 0o755 });
-    if (orcaScript) { writeFileSync(join(root, "bin", "orca"), orcaScript); chmodSync(join(root, "bin", "orca"), 0o755); }
+    // The Orca executable is `orca-ide` on Linux and `orca` elsewhere (resolveOrcaExecutable), so the fixture takes both names.
+    if (orcaScript) for (const name of ["orca", "orca-ide"]) { writeFileSync(join(root, "bin", name), orcaScript); chmodSync(join(root, "bin", name), 0o755); }
     const env: NodeJS.ProcessEnv = { ...process.env, HOME: root, AGENTHUB_HOME: join(root, "home"), AMEM_HOME: join(root, "mem"), PATH: `${join(root, "bin")}:/usr/bin:/bin` };
     for (const name of Object.keys(env)) if (name.startsWith("ORCA_")) delete env[name];
     for (const marker of ["AGENTHUB_PEER_ID", "AGENTHUB_CHANNEL", "AGENTHUB_DELIVERY_ONLY", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "AGENTHUB_PROJECT_DIR", "AGENTHUB_STATE_DIR", "AGENTHUB_INSTANCE_ID", "AGENTHUB_LAUNCH_ID", "AGENTHUB_OMNIROUTE_URL"]) delete env[marker];
