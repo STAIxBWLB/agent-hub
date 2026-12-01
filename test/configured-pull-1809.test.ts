@@ -7,7 +7,7 @@ import { pullDeclarationOf } from "../src/adapters/configured-pull.ts";
 import { loadPresets, pullRegistrationChecks, registrationText, type AgentPreset } from "../src/adapters/presets.ts";
 import { createProjectAdapterCatalog, KNOWN_PEERS } from "../src/adapters/registry.ts";
 import { runAgentsAdd } from "../src/cli/agents-presets.ts";
-import { configuredPullEnv, runConfiguredPullEntry } from "../src/cli/configured-pull-entry.ts";
+import { configuredPullEnv, runConfiguredPullEntry } from "../src/adapters/configured-pull-entry.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon, type HubConfig } from "../src/hub/daemon.ts";
 import { newEnvelope } from "../src/hub/envelope.ts";
@@ -94,8 +94,9 @@ async function launch(adapters: unknown, options: { roster?: boolean; raw?: stri
   const calls: { command: string; args: string[]; env: NodeJS.ProcessEnv }[] = [];
   const printed: string[] = [], warned: string[] = [];
   const connect = async () => ControlClient.connect(stateDir, { role: "console", projectRoot: project });
+  const log = console.log; console.log = (line?: unknown) => { printed.push(String(line)); };
   const result = await runConfiguredPullEntry({ kind: "fixture", raw: options.raw ?? [], catalog, projectRoot: project, stateDir, env: { ...process.env, AGENTHUB_MODE: "tools", AGENTHUB_CHANNEL: "1", AGENTHUB_PEER_ID: "claude", AGENTHUB_UNATTENDED: "1" },
-    declared: pullDeclarationOf(catalog.definitionOf("fixture"))!, connect, preview: document => printed.push(JSON.stringify(document)), warn: text => warned.push(text),
+    declared: pullDeclarationOf(catalog.definitionOf("fixture"))!, connect, warn: text => warned.push(text),
     run: async (command, args, env) => {
       calls.push({ command, args, env });
       if (options.message) void (async () => {
@@ -105,7 +106,7 @@ async function launch(adapters: unknown, options: { roster?: boolean; raw?: stri
       // the daemon runs in this process, so the TUI is an asynchronous child
       const child = Bun.spawn([command, ...args], { cwd: project, env, stdout: "ignore", stderr: "ignore" });
       return await child.exited;
-    } }).then(code => ({ code }), error => ({ error: (error as Error).message }));
+    } }).then(code => ({ code }), error => ({ error: (error as Error).message })).finally(() => { console.log = log; });
   return { root, project, out, daemon, calls, printed, warned, result, stop: () => daemon.stop() };
 }
 

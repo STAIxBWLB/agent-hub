@@ -1191,8 +1191,8 @@ const runConfiguredPull = configuredPull ? async () => {
   if (!declared) fail(`${cmd} has no pull declaration; run ahub agents presets to see what can be added`);
   const preview = args.includes("--print-command") || args.includes("--dry-run");
   if (!preview) assertLifecycleAvailable(cwd);
-  const { runConfiguredPullEntry } = await import("./configured-pull-entry.ts");
-  const code = await runConfiguredPullEntry({ kind: cmd, raw: args, catalog: projectCatalog, projectRoot: cwd, stateDir, env: process.env, declared: declared!, connect: connectLaunch, preview: document => console.log(JSON.stringify(document, null, 2)), warn,
+  const { runConfiguredPullEntry } = await import("../adapters/configured-pull-entry.ts");
+  const code = await runConfiguredPullEntry({ kind: cmd, raw: args, catalog: projectCatalog, projectRoot: cwd, stateDir, env: process.env, declared: declared!, connect: connectLaunch, warn,
     run: (command, argv, env) => { const res = spawnSync(command, argv, { cwd, stdio: "inherit", env }); if (res.error) fail(`cannot run ${command}: ${res.error.message}`); return res.status ?? 1; } });
   if (code !== 0) process.exitCode = code;
 } : undefined;

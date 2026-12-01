@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
-import type { ProjectAdapterCatalog } from "../adapters/registry.ts";
-import { CONFIGURED_PULL_NOTICE } from "../adapters/configured-pull.ts";
+import type { ProjectAdapterCatalog } from "./registry.ts";
+import { CONFIGURED_PULL_NOTICE } from "./configured-pull.ts";
 import { peerChildEnv } from "../hub/child-process.ts";
 import { rosterInStatus } from "../hub/status-roster.ts";
 
@@ -31,12 +31,12 @@ export function configuredPullEnv(kind: string, source: NodeJS.ProcessEnv, state
 export async function runConfiguredPullEntry(context: {
   kind: string; raw: readonly string[]; catalog: ProjectAdapterCatalog; projectRoot: string; stateDir: string; env: NodeJS.ProcessEnv;
   declared: { command: string; args: readonly string[]; versionArgs: readonly string[] };
-  connect(): Promise<ConfiguredPullControl>; preview(document: object): void; warn(text: string): void;
+  connect(): Promise<ConfiguredPullControl>; warn(text: string): void;
   run(command: string, args: string[], env: NodeJS.ProcessEnv): number | Promise<number>;
 }): Promise<number> {
   const launch = parseConfiguredPullArguments(context.raw, context.declared);
   if (launch.preview) {
-    context.preview({ command: launch.command, args: launch.args, mode: "tui", peer: context.kind, env: ["AGENTHUB_PEER_ID", "AGENTHUB_STATE_DIR", "AGENTHUB_PROJECT_DIR"], writes: false });
+    console.log(JSON.stringify({ command: launch.command, args: launch.args, mode: "tui", peer: context.kind, env: ["AGENTHUB_PEER_ID", "AGENTHUB_STATE_DIR", "AGENTHUB_PROJECT_DIR"], writes: false }, null, 2));
     return 0;
   }
   const probe = spawnSync(context.declared.command, [...context.declared.versionArgs], { encoding: "utf8", timeout: 5000, maxBuffer: 4096, env: peerChildEnv(context.kind, context.env) });
