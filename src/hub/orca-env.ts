@@ -8,6 +8,12 @@
  */
 export const ORCA_LAUNCHER_ENV: readonly string[] = Object.freeze(["ORCA_CLI_COMMAND", "ORCA_DEV_REPO_ROOT", "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID"]);
 
+/**
+ * #1811: the pane identity an Orca agent process carries beside the launcher's four names. Recorded with a launch and never
+ * read to decide anything about Orca itself, so it stays out of the launcher list; `withoutOrcaEnv` still scrubs it.
+ */
+export const ORCA_PANE_ENV = Object.freeze({ paneKey: "ORCA_PANE_KEY", tabId: "ORCA_TAB_ID", workspaceId: "ORCA_WORKSPACE_ID" } as const);
+
 /** Every variable an Orca terminal exports: the launcher's four and the rest of the pane's environment. */
 export const isOrcaEnvName = (name: string): boolean => name.startsWith("ORCA_");
 

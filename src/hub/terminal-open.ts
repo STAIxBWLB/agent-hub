@@ -8,7 +8,7 @@ export interface TerminalOpener {
   /** Whether a start could open a terminal now; opens nothing. */
   available(): TerminalOpened;
   /** A terminal running `argv`, which the caller assembled from fixed words: nothing here adds to it. */
-  open(title: string, argv: readonly string[]): Promise<TerminalOpened>;
+  open(title: string, argv: readonly string[], worktreeRoot?: string): Promise<TerminalOpened>;
 }
 
 // ponytail: a template command still running after this long is taken to be the terminal itself, so one that fails
@@ -32,7 +32,7 @@ export function terminalOpener(opts: { template: string[]; cwd: string; stateDir
   };
   return {
     available,
-    async open(title, argv) {
+    async open(title, argv, worktreeRoot) {
       const can = available();
       if (!can.ok) return can;
       // One command line, each word quoted for a POSIX shell: the terminal's shell runs exactly these words.
@@ -41,7 +41,9 @@ export function terminalOpener(opts: { template: string[]; cwd: string; stateDir
         if (can.via === "orca") {
           // The worktree comes from Orca by this project's root, never from the environment of whatever terminal started this hub (#1089).
           const orca = opts.run ? { runner: opts.run } : undefined;
-          const target = await resolveStartTerminalWorktree(opts.cwd, orca);
+          // #1811: the worktree of the peer's own execution root when Orca has one, else the project root's.
+          const own = worktreeRoot && worktreeRoot !== opts.cwd ? await resolveStartTerminalWorktree(worktreeRoot, orca) : undefined;
+          const target = own?.ok ? own : await resolveStartTerminalWorktree(opts.cwd, orca);
           if (!target.ok) return target;
           await openStartTerminal(target.worktreeId, command, title, orca);
           return can;

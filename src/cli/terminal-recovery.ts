@@ -1,6 +1,7 @@
 import type { RecoveryLaunchFailure } from "./recovery-launch.ts";
 import { shellQuote } from "./shell-quote.ts";
 export { shellQuote } from "./shell-quote.ts";
+import { ORCA_PANE_ENV } from "../hub/orca-env.ts";
 import { createProjectAdapterCatalog, definitionOf, type ProjectAdapterCatalog, type KindMap } from "../adapters/registry.ts";
 import { readInstanceConfig, readInstanceRoleConfig } from "../hub/instance-config.ts";
 import { effectiveInstanceRoles } from "../hub/instances.ts";
@@ -190,7 +191,42 @@ export interface RecordedTerminalLaunch {
   handle: string;
   incarnationId: string;
   worktreeId: string;
+  /** #1811: Orca's stable pane identity, which survives a reassigned handle. Absent outside an Orca pane that exports them. */
+  paneKey?: string;
+  tabId?: string;
+  workspaceId?: string;
   env: Partial<Record<AllowedEnvName, string>>;
+}
+
+/** #1811: the optional pane identity of a record, each field a bounded string or absent. */
+const PANE_FIELDS = ["paneKey", "tabId", "workspaceId"] as const;
+const MAX_PANE_FIELD = 256;
+const paneFieldsOf = (source: Record<string, unknown>): Partial<Record<(typeof PANE_FIELDS)[number], string>> =>
+  Object.fromEntries(PANE_FIELDS.flatMap((name) => { const v = source[name]; return typeof v === "string" && v.length > 0 && v.length <= MAX_PANE_FIELD ? [[name, v]] : []; }));
+const paneFieldsValid = (row: Record<string, unknown>): boolean => PANE_FIELDS.every((name) => row[name] === undefined || typeof row[name] === "string" && row[name].length <= MAX_PANE_FIELD);
+
+/**
+ * #1811: Orca's pane key as a terminal row shows it. Verified on Orca 1.4.283: the list rows carry `tabId` and `leafId`, no
+ * `paneKey` and no workspace field, and a pane's `ORCA_PANE_KEY` is its row's `tabId:leafId`. `terminal show` has no pane key.
+ */
+const paneKeyOf = (...rows: Record<string, unknown>[]): string | undefined => {
+  for (const row of rows) if (typeof row.tabId === "string" && row.tabId && typeof row.leafId === "string" && row.leafId) return `${row.tabId}:${row.leafId}`;
+  return undefined;
+};
+
+/**
+ * #1811: the record a listed terminal belongs to. The handle, worktree and incarnation match first. When Orca has
+ * reassigned the handle, the pane key matches second, inside the same worktree and only when `paneProved`: a different
+ * incarnation in the same pane is this peer's only if Orca itself names the peer as the agent in it (`identityFrom`), so a
+ * pane the person reused for a plain shell never counts as owned.
+ */
+function recordFor(records: readonly RecordedTerminalLaunch[], peer: TerminalPeer, terminal: Record<string, unknown>, paneProved = false): RecordedTerminalLaunch | undefined {
+  const exact = records.find((item) => item.peer === peer && item.handle === terminal.handle && item.worktreeId === terminal.worktreeId && item.incarnationId === terminal.incarnationId);
+  if (exact) return exact;
+  const key = typeof terminal.paneKey === "string" ? terminal.paneKey : undefined;
+  if (!key || !paneProved) return undefined;
+  const byPane = records.filter((item) => item.peer === peer && item.paneKey === key && item.worktreeId === terminal.worktreeId);
+  return byPane.length === 1 ? byPane[0] : undefined;
 }
 
 const MAX_WAIT_MS = 10 * 60 * 1000;
@@ -413,7 +449,7 @@ function savedTerminalRoot(binding: Pick<TerminalBinding, "peer" | "projectRoot"
 
 function validRecord(item: unknown): item is RecordedTerminalLaunch {
   const row = object(item);
-  return typeof row.peer === "string" && typeof row.projectRoot === "string" && (row.executionCwd === undefined || typeof row.executionCwd === "string") && (row.terminalRoot === undefined || typeof row.terminalRoot === "string") && typeof row.instanceId === "string" && typeof row.handle === "string" && typeof row.incarnationId === "string" && typeof row.worktreeId === "string" && typeof row.launcherPid === "number" && typeof row.launcherSignature === "string" && row.launcherSignature.length > 0 && typeof row.launchId === "string" && row.launchId.length > 0;
+  return typeof row.peer === "string" && typeof row.projectRoot === "string" && (row.executionCwd === undefined || typeof row.executionCwd === "string") && (row.terminalRoot === undefined || typeof row.terminalRoot === "string") && typeof row.instanceId === "string" && typeof row.handle === "string" && typeof row.incarnationId === "string" && typeof row.worktreeId === "string" && typeof row.launcherPid === "number" && typeof row.launcherSignature === "string" && row.launcherSignature.length > 0 && typeof row.launchId === "string" && row.launchId.length > 0 && paneFieldsValid(row);
 }
 
 /**
@@ -525,7 +561,7 @@ export async function prepareTerminalLaunch(peer: TerminalPeer, projectRoot: str
   const launchId = randomUUID();
   process.env.AGENTHUB_LAUNCH_ID = launchId;
   process.env.AGENTHUB_INSTANCE_ID = instanceId;
-  const row: RecordedTerminalLaunch = { peer, projectRoot, ...(!definitionOf(peer) ? { executionCwd: expectedRoot, terminalRoot: actualRoot } : {}), stateDir, instanceId, launcherPid: process.pid, launcherSignature, launchId, handle, incarnationId, worktreeId: actualWorktree, env: allowedEnv({ env: process.env }) };
+  const row: RecordedTerminalLaunch = { peer, projectRoot, ...(!definitionOf(peer) ? { executionCwd: expectedRoot, terminalRoot: actualRoot } : {}), stateDir, instanceId, launcherPid: process.pid, launcherSignature, launchId, handle, incarnationId, worktreeId: actualWorktree, ...paneFieldsOf(Object.fromEntries(Object.entries(ORCA_PANE_ENV).map(([field, name]) => [field, process.env[name]]))), env: allowedEnv({ env: process.env }) };
   return row;
 }
 
@@ -538,7 +574,7 @@ export function terminalLaunchCandidate(value: unknown, projectRoot: string, sta
     if (value.executionCwd !== undefined && value.executionCwd !== expected || value.terminalRoot !== undefined && value.terminalRoot !== projectRoot && value.terminalRoot !== expected) return undefined;
     return { peer: value.peer, projectRoot, stateDir, instanceId, launcherPid: value.launcherPid, launcherSignature: value.launcherSignature,
       launchId: value.launchId, handle: value.handle, incarnationId: value.incarnationId, worktreeId: value.worktreeId,
-      ...(value.executionCwd ? { executionCwd: value.executionCwd } : {}), ...(value.terminalRoot ? { terminalRoot: value.terminalRoot } : {}), env: allowedEnv({ env: object(value.env) }) };
+      ...(value.executionCwd ? { executionCwd: value.executionCwd } : {}), ...(value.terminalRoot ? { terminalRoot: value.terminalRoot } : {}), ...paneFieldsOf(value as unknown as Record<string, unknown>), env: allowedEnv({ env: object(value.env) }) };
   } catch { return undefined; }
 }
 
@@ -850,9 +886,11 @@ export async function inspectTerminals(projectRoot: string, sessions: Partial<Re
       }
       // A show readback is required; list can be stale between recovery steps.
       if (!rootMatches(terminal.worktreePath ?? terminal.projectRoot, expectedTerminalRoot)) continue;
+      const paneKey = paneKeyOf(terminal, listedTerminal);
+      if (paneKey) terminal = { ...terminal, paneKey };
       const identity = identityFrom(terminal, instances, catalog);
       const terminalSession = sessionFrom(terminal);
-      const recorded = records.find((item) => item.peer === peer && item.handle === handle && item.worktreeId === terminal.worktreeId && item.incarnationId === terminal.incarnationId);
+      const recorded = recordFor(records, peer, terminal, identity === peer || extra && identity === adapter.kind);
       // A recorded launcher proves ownership; the daemon's supplied session id is the
       // authoritative session id when Orca omits it from terminal metadata.
       if ((!extra && identity === peer && terminalSession === sessionId) || (recorded !== undefined && (identity === undefined || identity === peer || extra && identity === adapter.kind) && (terminalSession === undefined || terminalSession === sessionId))) peerCandidates.push(terminal);
@@ -885,7 +923,7 @@ export async function inspectTerminals(projectRoot: string, sessions: Partial<Re
       blockers.push(blocker("terminal-unready", `terminal ${handle} is orphaned or disconnected`, peer, handle));
       continue;
     }
-    const recorded = records.find((item) => item.peer === peer && item.handle === handle && item.worktreeId === terminal.worktreeId && item.incarnationId === terminal.incarnationId);
+    const recorded = recordFor(records, peer, terminal, identityFrom(terminal, instances, catalog) === peer || extra && identityFrom(terminal, instances, catalog) === adapter.kind);
     // Orca observation supplies file identity; launch arguments are not observed native session-file evidence.
     const { args: _launchArgs, ...observedTerminal } = terminal;
     const sessionFile = catalog.definitionOf(peer, instances)?.session.crashIdentity?.(observedTerminal).sessionFile;

@@ -7783,6 +7783,10 @@ metadata. A healthy online link needs no broker repair advice.
 
 The optional Orca companion moved to [STAIxBWLB/ahub-orca](https://github.com/STAIxBWLB/ahub-orca) (#1387). Its code, tests and receipts live there; nothing of it remains in this repository. (The two Orca CLI verification records under `docs/verification/` stay here: they are ahub's own terminal-recovery evidence, cited by `src/cli/terminal-recovery.ts`.) It is an Orca plugin (`orca-plugin.json` at that repository's root, tagged `vX.Y.Z`), not an ahub dependency. It stays off here, and its native receipts are person-run and not run.
 
+### Orca pane identity and instance worktrees (#1811)
+
+A launch from an Orca pane records `ORCA_PANE_KEY`, `ORCA_TAB_ID` and `ORCA_WORKSPACE_ID` in `terminal-recovery.json` beside the handle (each optional, at most 256 characters; absent when the pane exports none). Recovery matches a terminal to its record by handle, worktree and incarnation first; when Orca has reassigned the handle, it matches by the pane key inside the same worktree (and workspace, when both name one), and only when exactly one record carries that key. The hub's terminal opener asks Orca for the worktree whose root is the peer's own execution root (an extra implementer's `.worktrees/<id>`) and falls back to the project root's worktree when Orca has none; the base peer always uses the project root. Both are reads and creates through the public `orca` CLI that recovery already used; outside an Orca pane, or without `orca` on the path, nothing is read.
+
 ## Herdr companion (moved, #1199)
 
 The Herdr companion moved to [STAIxBWLB/ahub-herdr](https://github.com/STAIxBWLB/ahub-herdr) (#1387). Its code, tests and receipts live there; nothing of it remains in this repository. It is a mod folder the person copies into Herdr, not an ahub dependency. It stays off here, and its native receipts are person-run and not run.

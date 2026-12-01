@@ -1905,9 +1905,10 @@ function withoutOrcaEnv(env) {
       delete out[name];
   return out;
 }
-var ORCA_LAUNCHER_ENV, isOrcaEnvName = (name) => name.startsWith("ORCA_");
+var ORCA_LAUNCHER_ENV, ORCA_PANE_ENV, isOrcaEnvName = (name) => name.startsWith("ORCA_");
 var init_orca_env = __esm(() => {
   ORCA_LAUNCHER_ENV = Object.freeze(["ORCA_CLI_COMMAND", "ORCA_DEV_REPO_ROOT", "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID"]);
+  ORCA_PANE_ENV = Object.freeze({ paneKey: "ORCA_PANE_KEY", tabId: "ORCA_TAB_ID", workspaceId: "ORCA_WORKSPACE_ID" });
 });
 
 // src/hub/child-process.ts
