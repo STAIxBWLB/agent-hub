@@ -8524,7 +8524,10 @@ export async function startDaemon(opts: DaemonOptions) {
     opening.set(peer, Date.now());
     if (resume && (stopping || recoveryActive() || !membershipAllowed(peer) || rosterChanging === peer || requestedPeerStops.has(peer))) { opening.delete(peer); return { ok: false, error: "Pi lifecycle changed before its continuity terminal opened; bookmark retained" }; }
     // Every word is the hub's own: its runtime, its entry point, this project and a peer from the closed list.
-    const opened = await opener.open(`${peer} (agent-hub)`, [process.execPath, CLI_ENTRY, "--project", opts.cwd, ...words]).catch((error: Error) => ({ ok: false as const, why: "the terminal provider failed", detail: error.message }));
+    // #1811: an extra implementer's terminal lands in the Orca workspace of its own worktree; the base peer, and any peer whose root cannot be resolved, use the project root.
+    let terminalRoot: string | undefined;
+    try { const root = resolveExecutionCwd(peer, declarations, config.roles[peer] ?? [], adapterCatalog); if (root !== opts.cwd) terminalRoot = root; } catch { /* the opener falls back to the project root */ }
+    const opened = await opener.open(`${peer} (agent-hub)`, [process.execPath, CLI_ENTRY, "--project", opts.cwd, ...words], terminalRoot).catch((error: Error) => ({ ok: false as const, why: "the terminal provider failed", detail: error.message }));
     if (!opened.ok) {
       opening.delete(peer); // nothing was opened: the next request may try again at once
       if (opened.detail) log(`terminal provider for ${peer}: ${opened.detail}`);
