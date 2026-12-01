@@ -22,6 +22,7 @@ import { awaitStopped, inspectProject } from "../hub/lifecycle.ts";
 import type { Project } from "../hub/registry.ts";
 import { canonicalPath, hubHome, realPath } from "../hub/project.ts";
 import { packageDigest, recoveryTargetDigest, preserveRuntimePackage, preserveRuntimeSource, stageCurrentRuntime, registryRelease, runCommand, stageRelease, verifyPackage, type RunCommand } from "./recovery-package.ts";
+import { orcaLastChecked, readOrcaProbe } from "./orca-probe.ts";
 import { inspectSavedTerminal, inspectTerminals, closeTerminal, createTerminal, launcherOf, recordPath, reattachOrphanedTerminal, REATTACH_BOUND_MS, waitForIdle, shellQuote, type OrphanedTerminal, type SessionRef, type TerminalBinding, type TerminalRecoveryOptions } from "./terminal-recovery.ts";
 import { ReattachmentRequired, MissingRecordedSession, FinalRefusal, planFingerprint, recoveryScope, registeredProjects, targetReadsWaivers, type Inspection, type PlannedProject, type ProjectProgress, type RecoveryDriver, type RecoveryOperation, type RecoveryPeer, type UpgradePlan } from "./upgrade.ts";
 import { SHARED_CHANNEL_VERSION_ARGV, nativeRecordedSessionState } from "../adapters/definitions/native-recovery.ts";
@@ -343,6 +344,7 @@ export async function makeUpgradePlan(kind: "restart" | "upgrade", version: stri
       if (recoveryProtocol(manager) === undefined) body.blockers.push("manager requires manual bootstrap with its matching CLI before current-protocol recovery");
     } catch { body.blockers.push("manager ownership manifest is unreadable"); }
   }
+  const orcaProjects = new Set<string>();
   for (const project of projects) {
     if (kind === "restart" && selected === undefined || selected !== undefined && project.root !== selected) continue;
     let source: Inspection;
@@ -403,6 +405,7 @@ export async function makeUpgradePlan(kind: "restart" | "upgrade", version: stri
         if (!session) blockers.push(`${peer.id}: saved ACP session identity unavailable; end the peer and make a new recovery plan`);
       } else if (!adapter?.session.freshOnRestore && !adapter?.session.restoreArgs) blockers.push(`${peer.id}: no automatic recovery adapter`);
     }
+    if (Object.keys(sessions).length) orcaProjects.add(project.id);
     const terminals = await inspectTerminals(project.root, sessions, {
       ...terminalOptions(run), stateDir: project.stateDir, instanceId: source.instanceId,
     });
@@ -427,6 +430,14 @@ export async function makeUpgradePlan(kind: "restart" | "upgrade", version: stri
         : `${unresumable(binding)}, and the hub cannot show that no turn ran on it, so its conversation may not come back after the restart; manual-required; next action: end that Codex session and close its Orca terminal ${binding.handle} (ahub codex starts a new one later), then make a new plan`);
     }
     body.projects.push({ project, source, terminals: terminals.bindings, blockers, ...(reconnectOnly.length ? { reconnectOnly } : {}), ...(unrecordedTerminals.length ? { unrecordedTerminals } : {}), ...(freshStart.length ? { freshStart } : {}), ...(terminals.orphaned?.length ? { orphanedTerminals: terminals.orphaned } : {}) });
+  }
+  // #1808 T4: only a plan with Orca rows (a project with a peer whose terminal the recovery looks up) reads Orca's own answers, and only before anything is closed. A failed shape check of the commands
+  // the recovery uses blocks those rows; a newer Orca than the last one checked is a note and blocks nothing. A plan with no Orca rows runs no Orca command here.
+  const orcaRows = body.projects.filter(planned => orcaProjects.has(planned.project.id));
+  if (orcaRows.length) {
+    const orca = await readOrcaProbe(async argv => { const result = await run([orcaExecutable(), ...argv], { timeoutMs: 15_000 }); return { code: result.code, stdout: result.stdout }; });
+    if (orca.problems.length) for (const planned of orcaRows) planned.blockers.push(`Orca ${orca.version ?? "(version unreadable)"} answers differently from what the recovery reads (${orca.problems.join("; ")}); its Orca terminals cannot be closed or restored safely; next action: update ahub, or install an Orca whose CLI the recovery supports (ahub doctor shows the same check), then make a new plan`);
+    else if (orca.newer) body.notices = [`Orca ${orca.version} is newer than ${orcaLastChecked()}, the last version checked; the commands the recovery reads still have the fields it needs`];
   }
   const gated = body.projects.map(planned => ({ planned, gates: recoveryVersionGates(planned, peer => projectDefinition(peer, planned.project.root), configuredCommands(loadConfig(planned.project.root))) })).filter(item => item.gates.length);
   if (gated.length) {

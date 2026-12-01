@@ -141,6 +141,7 @@ export function planLines(plan: UpgradePlan, current: string): string[] {
   }
   if (plan.blockers.length) lines.push("");
   for (const blocker of plan.blockers) lines.push(`blocker: ${blocker}`);
+  for (const notice of plan.notices ?? []) lines.push(`note: ${notice}`);
   return lines;
 }
 

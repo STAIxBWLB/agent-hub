@@ -16,10 +16,11 @@ test("the manifest marks exactly the observe entries of COMPAT, in both directio
   // So the marker is the trusted copy of the gate, and this test is what keeps it equal to COMPAT[id].gate for every id.
   for (const id of Object.keys(COMPAT)) expect(manifest[id]?.observe === true, id).toBe(COMPAT[id as CompatId].gate === "observe");
   for (const [id, entry] of Object.entries(manifest)) if (entry.observe === true) expect(COMPAT[id as CompatId]?.gate, id).toBe("observe");
-  expect(Object.keys(manifest).filter(id => manifest[id]!.observe === true).sort()).toEqual([...WATCHED].sort());
+  // person decision 2026-12-01, 1223 A: orca-cli joins the observe set
+  expect(Object.keys(manifest).filter(id => manifest[id]!.observe === true).sort()).toEqual([...WATCHED, "orca-cli"].sort());
 });
 
-test("the new entries are watch-only: observe gate, never auto-admitted, one source, and the id count is 15", () => {
+test("the new entries are watch-only: observe gate, never auto-admitted, one source, and the id count is 16", () => {
   for (const id of WATCHED) {
     expect(COMPAT[id].gate).toBe("observe");
     expect(manifest[id]!.autoAdmit).toBe(false);
@@ -28,7 +29,7 @@ test("the new entries are watch-only: observe gate, never auto-admitted, one sou
     expect(assessVersion(id, undefined, [])).toMatchObject({ ok: true, state: "observed", version: "unknown" });
     if (!("referenceOnly" in COMPAT[id])) expect(assessVersion(id, COMPAT[id].verified[0], [])).toMatchObject({ ok: true, state: "verified" }); // a reference-only entry reads observed at its reference
   }
-  expect(Object.keys(COMPAT)).toHaveLength(15);
+  expect(Object.keys(COMPAT)).toHaveLength(16); // person decision 2026-12-01, 1223 A
 });
 
 function input(id: string, legs: { cause: string; status: string }[], extra: { ownedStopConfirmed?: boolean; installation?: string; outcome?: string } = {}): CompatPublishInput {

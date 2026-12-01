@@ -673,7 +673,7 @@ function assessVersion(id, observed, trusted = readTrust()) {
     return { ok: true, state: "trusted", version, note: `${policy.label} ${version} is untested; trusted on this machine by the person` };
   if (policy.gate === "contract" && inLine(version, policy.line))
     return { ok: true, state: "in-line", version, note: `${policy.label} ${version} is untested (${describe(id)}); launching on the compatible line` };
-  return { ok: false, state: "refused", version, reason: `${VERSION_REFUSAL}${policy.label} ${version} (${describe(id)}). Install a verified version, or accept this one on this machine with: ahub agents trust ${id} ${version}` };
+  return { ok: false, state: "refused", version, reason: `${VERSION_REFUSAL}${policy.label} ${version} (${describe(id)}). Install a verified version, or accept this one on this machine with: ahub agents trust ${id} ${version} (ahub agents --latest says which release verifies it)` };
 }
 function readTrust(file = trustFile()) {
   let fd;
@@ -808,6 +808,15 @@ var init_compat = __esm(() => {
       parse: (out) => plain(out.trim().replace(/ \(Claude Code\)$/, "")),
       trustNote: "Watched only, never a gate, and no version is verified (2.1.332 is only the install reference, not something this leg proved). The leg checks that the installed parser still takes the launcher's development-channel flag (it is not named as an unknown option); it does not prove that a live session accepts channel messages. No real Claude parse error is recorded, so a real candidate may always come back not-run.",
       receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md"
+    },
+    "orca-cli": {
+      label: "Orca CLI",
+      verified: ["1.4.245", "1.4.250"],
+      gate: "observe",
+      probe: ["orca", "--version"],
+      parse: (out) => plain(out.trim()),
+      trustNote: "Only read-only commands were checked on 1.4.245 and 1.4.250: terminal list, show and wait, and worktree current. Create, close and switch commands stay unchecked. This entry is watched, never a gate: another version is reported and nothing is refused.",
+      receipt: "docs/verification/2026-11-06-orca-1.4.250-cli-contract.md"
     },
     jcode: {
       label: "Jcode",

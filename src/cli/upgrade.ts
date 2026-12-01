@@ -82,6 +82,8 @@ export interface UpgradePlan {
   projects: PlannedProject[];
   fingerprint: string;
   blockers: string[];
+  /** #1808 T4: notes that block nothing (an Orca newer than the last one checked). Absent unless there is one. */
+  notices?: string[];
 }
 export interface ProjectProgress {
   id: string;
