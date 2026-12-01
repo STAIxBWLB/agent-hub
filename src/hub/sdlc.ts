@@ -1,3 +1,4 @@
+import type { StructureRules } from "./structure-budget.ts";
 import { parseIssueLabels, parseRedFirst, testIntegrityBlockers, type RedFirstReceipt, type TestIntegrity } from "./test-integrity.ts";
 import { planConformanceBlockers, type PlanConformance } from "./plan-conformance.ts";
 import { riskPolicy, type RiskPolicy, type RiskRecord } from "./risk-tier.ts";
@@ -47,7 +48,7 @@ export const AUTO_MERGE_MODES: readonly AutoMergeMode[] = ["off", "dry-run", "on
 export interface SecurityScanConfig { everyH: number; sources: SecuritySource[]; repo?: string }
 /** #786: one repository's own gate: its required checks (before the top-level list) and its own merge mode. */
 export interface RepoMergePolicy { requiredChecks?: string[]; autoMerge?: AutoMergeMode }
-export interface SdlcConfig { workflow?: "gsd-lite"; maxNits?: number; /** #481 S7: optional control bands per metric; absent means none. */ bands?: BandsConfig; /** #481 S7: the scheduled security-scan baseline; absent means none is scheduled. */ securityScan?: SecurityScanConfig; /** #481 S5: the one check a configuration PR needs; no default, the person names it. */ evalCheck?: string; /** #481 S5: patterns that mark a PR as a configuration change; absent reads as the defaults in eval-gate.ts, an empty list turns the gate off. */ configPaths?: string[]; /** #1403 A2: sensitive paths that need a recorded security pass, and the review companions that apply; absent means the feature is off. */ security?: SecurityPolicy; /** #1645 T1: paths that make a filed change high or low; absent means no tier is derived and nothing else changes. */ risk?: RiskPolicy; mode: SdlcMode; requiredChecks: string[]; ciShardRetries?: number; /** #786: absent reads as "off"; written only when the file names it. */ autoMerge?: AutoMergeMode; /** #786: per-repository tables, keyed by lowercase owner/name. */ repos?: Record<string, RepoMergePolicy>; stages: SdlcStage[]; definitions?: Record<string, StageDefinition>; deprecations?: string[]; }
+export interface SdlcConfig { workflow?: "gsd-lite"; maxNits?: number; /** #481 S7: optional control bands per metric; absent means none. */ bands?: BandsConfig; /** #481 S7: the scheduled security-scan baseline; absent means none is scheduled. */ securityScan?: SecurityScanConfig; /** #481 S5: the one check a configuration PR needs; no default, the person names it. */ evalCheck?: string; /** #481 S5: patterns that mark a PR as a configuration change; absent reads as the defaults in eval-gate.ts, an empty list turns the gate off. */ configPaths?: string[]; /** #1403 A2: sensitive paths that need a recorded security pass, and the review companions that apply; absent means the feature is off. */ security?: SecurityPolicy; /** #1645 T1: paths that make a filed change high or low; absent means no tier is derived and nothing else changes. */ risk?: RiskPolicy; structure?: StructureRules; mode: SdlcMode; requiredChecks: string[]; ciShardRetries?: number; /** #786: absent reads as "off"; written only when the file names it. */ autoMerge?: AutoMergeMode; /** #786: per-repository tables, keyed by lowercase owner/name. */ repos?: Record<string, RepoMergePolicy>; stages: SdlcStage[]; definitions?: Record<string, StageDefinition>; deprecations?: string[]; }
 export interface PlanReviewReceipt {
   planner: string;
   planAuthor?: string | null;
@@ -208,12 +209,39 @@ function mergeRepos(value: unknown): Record<string, RepoMergePolicy> | undefined
   return result;
 }
 
+function structureRules(value: unknown): StructureRules {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("sdlc.structure: expected a table");
+  const raw = value as Record<string, unknown>;
+  for (const key of Object.keys(raw)) {
+    if (!["roots", "max_lines", "max_bytes", "shared", "baseline", "grow"].includes(key)) {
+      throw new Error(`sdlc.structure.${key}: unknown field`);
+    }
+  }
+  const roots = configPathList(raw.roots, "sdlc.structure.roots");
+  if (!roots.length || roots.some(root => /[*?]/.test(root))) {
+    throw new Error("sdlc.structure.roots: name at least one literal repository-relative root");
+  }
+  const shared = configPathList(raw.shared, "sdlc.structure.shared");
+  const [baseline] = configPathList([raw.baseline], "sdlc.structure.baseline");
+  if (!baseline || /[*?]/.test(baseline)) throw new Error("sdlc.structure.baseline: expected a literal repository-relative path");
+  const positive = (key: "max_lines" | "max_bytes"): number => {
+    const limit = raw[key];
+    if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit <= 0) {
+      throw new Error(`sdlc.structure.${key}: expected a positive integer`);
+    }
+    return limit;
+  };
+  const grow = raw.grow;
+  if (grow !== "warn" && grow !== "refuse") throw new Error("sdlc.structure.grow: expected warn or refuse");
+  return { roots, maxLines: positive("max_lines"), maxBytes: positive("max_bytes"), shared, baseline, grow };
+}
+
 /** `version` is the running hub's, which closes the #481 S8 window; the daemon and Tasks pass it. Without one the window is open. */
 export function sdlcConfig(value: unknown, version?: string): SdlcConfig {
   if (value === undefined) return { mode: "off", requiredChecks: [], stages: [...SDLC_STAGES] };
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("sdlc: expected a table");
   const raw = value as Record<string, unknown>;
-  for (const key of Object.keys(raw)) if (!["mode", "required_checks", "stages", "workflow", "definitions", "max_nits", "bands", "auto_merge", "repos", "eval_check", "config_paths", "security_scan", "security", "risk", "ci_shard_retries"].includes(key)) throw new Error(`sdlc.${key}: unknown field`);
+  for (const key of Object.keys(raw)) if (!["mode", "required_checks", "stages", "workflow", "definitions", "max_nits", "bands", "auto_merge", "repos", "eval_check", "config_paths", "security_scan", "security", "risk", "structure", "ci_shard_retries"].includes(key)) throw new Error(`sdlc.${key}: unknown field`);
   const ciShardRetries = raw.ci_shard_retries;
   if (ciShardRetries !== undefined && (typeof ciShardRetries !== "number" || !Number.isSafeInteger(ciShardRetries) || ciShardRetries < 0 || ciShardRetries > 3)) {
     throw new Error("sdlc.ci_shard_retries: expected an integer from 0 to 3; set it in .agenthub/sdlc.toml and restart the hub (0 disables automatic retries)");
@@ -226,6 +254,7 @@ export function sdlcConfig(value: unknown, version?: string): SdlcConfig {
     ...(raw.config_paths === undefined ? {} : { configPaths: configPathList(raw.config_paths, "sdlc.config_paths") }),
   };
   const findingConfig = { ...(raw.max_nits === undefined ? {} : { maxNits }), ...bandConfig, ...evalConfig, ...(raw.security_scan === undefined ? {} : { securityScan: securityScanConfig(raw.security_scan) }), ...(raw.security === undefined ? {} : { security: securityPolicy(raw.security) }), ...(raw.risk === undefined ? {} : { risk: riskPolicy(raw.risk) }) };
+  const structure = raw.structure === undefined ? {} : { structure: structureRules(raw.structure) };
   const mode = raw.mode ?? "off";
   if (mode !== "off" && mode !== "advise" && mode !== "enforce") throw new Error("sdlc.mode: expected off, advise or enforce");
   // ponytail: the #481 S8 window is a fixed version; delete `workflow`, the phase aliases and their tests once it passes.
@@ -241,7 +270,7 @@ export function sdlcConfig(value: unknown, version?: string): SdlcConfig {
   if (raw.definitions !== undefined) {
     const custom = definitions(raw.definitions, raw.stages, phaseAlias);
     if (phaseAlias.used) notes.push(`the sdlc phase gate is deprecated and stops loading in ${RETIRED_WORKFLOW_FROM} (#481): name it criteria`);
-    return { mode, ...findingConfig, ...mergeConfig, requiredChecks: [...checks] as string[], ...custom, ...(workflow === "gsd-lite" ? { workflow } : {}), ...(notes.length ? { deprecations: notes } : {}) };
+    return { mode, ...findingConfig, ...structure, ...mergeConfig, requiredChecks: [...checks] as string[], ...custom, ...(workflow === "gsd-lite" ? { workflow } : {}), ...(notes.length ? { deprecations: notes } : {}) };
   }
   // Off keeps the #257 seven stages byte for byte; an enabled lifecycle defaults to the playbook (#481 S0).
   const given = raw.stages ?? (mode === "off" ? [...SDLC_STAGES] : [...PLAYBOOK_STAGES]);
@@ -249,7 +278,7 @@ export function sdlcConfig(value: unknown, version?: string): SdlcConfig {
   // An enabled #257 list keeps its order under canonical ids, so implement/verify stay read-only aliases there too.
   const stages = mode !== "off" && exactly(SDLC_STAGES) ? SDLC_STAGES.map(canonicalStage) : given;
   if (!exactly(SDLC_STAGES) && !exactly(PLAYBOOK_STAGES)) throw new Error(`sdlc.stages: use ${PLAYBOOK_STAGES.join(", ")} in that order (or the #257 list ${SDLC_STAGES.join(", ")}); other lists need definitions`);
-  return { mode, ...findingConfig, ...mergeConfig, requiredChecks: [...checks] as string[], stages: [...stages as string[]], ...(workflow === "gsd-lite" ? { workflow } : {}), ...(notes.length ? { deprecations: notes } : {}) };
+  return { mode, ...findingConfig, ...structure, ...mergeConfig, requiredChecks: [...checks] as string[], stages: [...stages as string[]], ...(workflow === "gsd-lite" ? { workflow } : {}), ...(notes.length ? { deprecations: notes } : {}) };
 }
 
 export function loadSdlc(cwd: string, version?: string): SdlcConfig {
