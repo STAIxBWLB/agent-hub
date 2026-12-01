@@ -162,15 +162,14 @@ const WAIT_NOTE = "; keeps its work:";
 const WAITED_NOTE = "; waited, then the reset moved to";
 const waitedNote = (min: number, max: number) => `${WAITED_NOTE} ${min} min, beyond wait_max_min ${max}`;
 const FALLBACK_WINDOW_MINS = 300;
+// #1234: fail closed on a corrupt marker, with the recovery step board.ts gives for the same kind of failure; never the row contents.
+const CORRUPT_RENEWAL_MARKER = "invalid stored budget renewal marker; stop the hub and restore a trusted hub.db backup before retrying";
 
 /**
  * Budget relay. Readings come from the adapters (Codex rate limits, Claude's status line, Kimi tokens) or from
  * `ahub budget set`. Over the gate: checkpoint first, pause second, hand the open work over, and resume when the window
  * resets. One open record per peer, kept in hub.db, so repeated readings do nothing and a restart keeps the pause.
  */
-// #1234: fail closed on a corrupt marker, with the recovery step board.ts gives for the same kind of failure; never the row contents.
-const CORRUPT_RENEWAL_MARKER = "invalid stored budget renewal marker; stop the hub and restore a trusted hub.db backup before retrying";
-
 export class Budget {
   private readonly db: Database;
   private readonly readings = new Map<PeerId, Map<string, Reading>>();
