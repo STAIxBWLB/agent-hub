@@ -1,5 +1,6 @@
 import { AGY_DEFINITION } from "./agy/definition.ts";
 import { AGY_REVIEWER_VARIANT } from "./definitions/reviewer-variants.ts";
+import { compareNativeRank } from "./definitions/native-help.ts";
 import { builtinCliEntries } from "./definitions/native-cli-entry.ts";
 import { builtinPreview } from "./definitions/native-cli-preview.ts";
 import { DAEMON_PORTS } from "./definitions/native-factories.ts";
@@ -50,10 +51,7 @@ export function deriveAdapterLists(definitions: readonly AdapterDefinition[]): A
   const ordered = (field: "roleRank" | "startRank" | "helpRank", eligible = (_definition: AdapterDefinition) => true) => definitions
     .map((definition, index) => ({ definition, index })).filter(({ definition }) => eligible(definition))
     .sort((left, right) => {
-      const a = left.definition.projection?.[field], b = right.definition.projection?.[field];
-      if (a === undefined) return b === undefined ? left.index - right.index : 1;
-      if (b === undefined) return -1;
-      return a - b || left.index - right.index;
+      return compareNativeRank(left.definition.projection?.[field], right.definition.projection?.[field]) || left.index - right.index;
     }).map(({ definition }) => definition.kind);
   const KNOWN_PEERS = definitions.filter(definition => !definition.optional).map(definition => definition.kind);
   const OPTIONAL_PEERS = definitions.filter(definition => definition.optional).map(definition => definition.kind);

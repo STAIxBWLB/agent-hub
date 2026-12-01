@@ -1,3 +1,4 @@
+import { freshReviewerPolicy } from "./native-adapter-policy.ts";
 import type { AdapterDefinition } from "../registry-types.ts";
 import { claudeReviewerBackend } from "../claude-print.ts";
 import { codexReviewerBackend } from "../codex-review-isolation.ts";
@@ -7,18 +8,15 @@ import { CODEX_DISPLAY, KIMI_DISPLAY } from "./native-display.ts";
 
 export { claudeReviewerBackend };
 function reviewerVariant(kind: string, displayName: string, reviewer: NonNullable<AdapterDefinition["reviewer"]>, display: AdapterDefinition["display"]): AdapterDefinition {
+  const policy = freshReviewerPolicy(kind, displayName, !!reviewer.backend);
   return {
-    api: 1, kind, family: kind, displayName, transport: "hub-native", roles: ["reviewer"],
-    defaultOnRoster: false, trust: { onPrem: false, hubSandboxed: false },
-    start: { ...(reviewer.backend ? { create: createReviewer, daemonPort: "reviewer-print" as const } : {}), forms: ["headless"], defaultForm: "headless",
-      conductorStartable: true, hubSwitches: [], ownedFlags: [] },
-    identity: { mcp: "env" }, instances: { mode: "headless" },
-    permission: { unmanaged: "fresh read-only reviewer; an isolation receipt is required before startup" },
+    ...policy,
+    start: { ...policy.start, ...(reviewer.backend ? { create: createReviewer } : {}) },
     session: { idField: "sessionId", currentId: () => undefined, freshOnRestore: true, launchKind: "reviewer-print", crashPlan: () => ({ resume: {}, how: "starts a fresh isolated review session" }) },
     turnEnd: "adapter", budget: { account: kind }, routing: { reviewOnly: true },
     // A fresh reviewer never inherits a long-lived ACP setter through a base/variant merge.
     modelOverride: undefined,
-    reviewer, cli: { command: kind, startWords: () => [] }, display,
+    reviewer, display,
   };
 }
 const codexVariant = reviewerVariant("codex", "Codex reviewer", { backend: codexReviewerBackend, defaultPool: true, declaration: "explicit", scope: "code" }, CODEX_DISPLAY);

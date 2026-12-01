@@ -1,7 +1,8 @@
+import { CODEX_LAUNCH_POLICY } from "./native-launch-policy.ts";
 import type { LaunchContext, LaunchPlan } from "../registry-types.ts";
 import { nativeLaunchArguments, nativeLaunchPlan } from "./native-cli-launch-common.ts";
 
-export const CODEX_LAUNCH_POLICY = Object.freeze({ hubSwitches: Object.freeze(["--unattended", "--safe", "--new"]), ownedFlags: Object.freeze(["--remote", "--remote-auth-token-env", "--yolo", "--dangerously-bypass-approvals-and-sandbox"]), unattended: true, passthrough: true });
+export { CODEX_LAUNCH_POLICY };
 export function codexNativeLaunch(ctx: LaunchContext): LaunchPlan {
   const { passthrough, unattended, warning } = nativeLaunchArguments("codex", ctx, CODEX_LAUNCH_POLICY);
   if (!ctx.proxyUrl) throw new Error("codex proxy url is missing");

@@ -1,8 +1,12 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { resolve } from "node:path";
+import { findForbiddenChains } from "../scripts/check-import-graph.ts";
 import { ADAPTERS, deriveAdapterLists, isFixedBuiltinDefinition } from "../src/adapters/registry.ts";
 import type { AdapterDefinition } from "../src/adapters/registry-types.ts";
 import { helpEntries } from "../src/cli/help.ts";
+import { NATIVE_CONFIGURATION } from "../src/adapters/definitions/native-configuration.ts";
+
 
 function policy(definition: AdapterDefinition) {
   const { kind, family, displayName, transport, projection, roles, optional, defaultOnRoster, trust,
@@ -59,5 +63,36 @@ test("the registry and host-free help agree on builtin usage and rank order", ()
   const agents = helpEntries().filter(entry => entry.section === "Agents" && entry.usage.startsWith("ahub "));
   const known = new Set(ADAPTERS.map(definition => definition.kind));
   const named = agents.map(entry => entry.usage.split(" ")[1]!).filter(kind => known.has(kind));
-  expect([...new Set(named)]).toEqual(deriveAdapterLists(ADAPTERS).HELP_ORDER);
+  expect([...new Set(named)]).toEqual([...deriveAdapterLists(ADAPTERS).HELP_ORDER]);
+});
+
+test("configuration leaves retain the builtin registry provider identities and order", () => {
+  expect(ADAPTERS.flatMap(adapter => adapter.configuration ? [adapter.configuration] : [])).toEqual([...NATIVE_CONFIGURATION]);
+  for (const provider of NATIVE_CONFIGURATION) expect(ADAPTERS.some(adapter => adapter.configuration === provider)).toBe(true);
+});
+
+
+test("native policy and configured validation do not import executable adapters", () => {
+  const leaves = [
+    "src/adapters/configured-adapter-policy.ts",
+    "src/adapters/definitions/native-adapter-policy.ts",
+    "src/adapters/definitions/native-configuration.ts",
+    "src/adapters/definitions/native-config-defaults.ts",
+    "src/adapters/definitions/native-launch-policy.ts",
+  ];
+  const drivers = [
+    "src/adapters/registry.ts",
+    "src/adapters/configured-acp.ts",
+    "src/adapters/configured-print.ts",
+    "src/adapters/definitions/builtin-metadata.ts",
+    "src/adapters/definitions/native-factories.ts",
+    "src/adapters/definitions/reviewer-variants.ts",
+    "src/adapters/acp.ts",
+    "src/adapters/pi.ts",
+    "src/adapters/claude-print.ts",
+    "src/adapters/codex-appserver.ts",
+    "src/adapters/local-worker.ts",
+    "src/hub/daemon.ts",
+  ];
+  expect(findForbiddenChains(resolve(import.meta.dir, ".."), leaves, drivers)).toEqual([]);
 });

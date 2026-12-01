@@ -1,4 +1,4 @@
-import { NATIVE_CLI_HELP } from "./native-help.ts";
+import { NATIVE_ADAPTER_POLICY } from "./native-adapter-policy.ts";
 import { runQwenEntry } from "./native-cli-entry-qwen.ts";
 import { previewQwen } from "./native-cli-preview-qwen.ts";
 import { QWEN_DISPLAY } from "./native-display.ts";
@@ -11,25 +11,11 @@ import { createQwenDual } from "./native-factories.ts";
 
 /** Production Qwen policy. Legacy AcpPeer callers opt in separately through qwen025. */
 export const QWEN_DEFINITION: AdapterDefinition = {
-  api: 1,
-  kind: NATIVE_CLI_HELP.qwen.kind,
-  projection: { roleRank: 5, helpRank: NATIVE_CLI_HELP.qwen.projection.helpRank, plannerEligible: true, conductorEligible: false, reviewerEligible: true },
-  displayName: "Qwen Code",
-  family: "qwen",
-  transport: "acp",
-  roles: ["implementer", "verifier"],
-  optional: true,
+  ...NATIVE_ADAPTER_POLICY.qwen.metadata,
   defaultOnRoster: false,
-  trust: { onPrem: false, hubSandboxed: false },
+
   start: {
-    daemonPort: "acp",
-    forms: ["headless"],
-    defaultForm: "headless",
-    conductorStartable: true,
-    // #608: the TUI is explicit only, so `ahub up` never starts Qwen from the start set; the text names why.
-    upStart: { allowed: false, refusal: "the hub never opens its TUI, and a Qwen is started only by ahub qwen" },
-    hubSwitches: [],
-    ownedFlags: [],
+    ...NATIVE_ADAPTER_POLICY.qwen.start,
     // The TUI (#286 Part 3) is explicit only: forms stays headless, so Qwen never becomes a start-mode peer and the hub never opens it by itself.
     preflight: request => request.form !== undefined && request.form !== "headless" && request.form !== "tui"
       ? "unknown Qwen mode; usage: ahub qwen [--mode headless|tui]" : undefined,
@@ -46,15 +32,6 @@ export const QWEN_DEFINITION: AdapterDefinition = {
       return new AcpPeer(context.instance, { ...context.daemon.acp, qwen025: true, permissionMode: context.permission, mcpServers: context.mcpServers });
     },
     conductorStartArgs: args => args.length ? new Error("conductor starts accept no launch overrides; use ahub qwen") : {},
-  },
-  identity: { mcp: "acp-session" },
-  instances: NATIVE_CLI_HELP.qwen.instances,
-  permission: {
-    grants: {
-      ask: "every write, edit and shell command asks",
-      "ask-when-needed": "Qwen auto-edit approves file edits; shell commands ask; NO hub sandbox",
-      "never-ask": "Qwen yolo approves every tool; NO hub sandbox",
-    },
   },
   session: {
     idField: "sessionId",
@@ -74,7 +51,7 @@ export const QWEN_DEFINITION: AdapterDefinition = {
   settle: { signal: "message-stop" },
   budget: { account: "qwen" },
   capabilities: { watch: true },
-  cli: { command: "qwen", entry: { lifecycleAdmission: true, execute: runQwenEntry }, preview: previewQwen, usage: NATIVE_CLI_HELP.qwen.cli.usage, launchConfigKeys: ["qwen_cmd"], startWords: () => ["qwen"] },
+  cli: { ...NATIVE_ADAPTER_POLICY.qwen.cli, entry: { lifecycleAdmission: true, execute: runQwenEntry }, preview: previewQwen },
   display: QWEN_DISPLAY,
   hooks: { recallPlatform: "qwen" },
 };
