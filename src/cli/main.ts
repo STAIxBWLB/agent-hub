@@ -47,7 +47,7 @@ import { HUB_CHECK_UNAVAILABLE, renderHubCheck, renderHubCheckUnavailable } from
 
 import { parseSince } from "../hub/events.ts";
 import { MEMORY_MODES } from "../hub/bench.ts";
-import { ADDONS, isAddon, type AddonName } from "../hub/tooling.ts";
+import { ADDONS, isAddon, type AddonName } from "../hub/addons.ts";
 import { Turns } from "../hub/snapshots.ts";
 import { agentShellCause, classifyPeerCommand, cliCommandLabel, detectCliIdentity, LIVE_TEST_PERSON_REFUSAL, liveTestRefusal, peerCommandRefusal } from "./identity.ts";
 import type { SdlcReceiptOutput } from "./command-context.ts";
