@@ -93,6 +93,15 @@ test("every failed read is one short sentence and never the body of the answer",
   }
 });
 
+test("a release from before compat.json existed says there is no table and what shows the local verdicts", async () => {
+  const old: FetchText = async url => url.includes("api.github.com") ? answer({ tag_name: "v0.51.0" }) : answer("404: Not Found", 404);
+  await expect(readLatestTable(old)).rejects.toThrow("release 0.51.0 has no compat.json: releases before the first one that publishes it have no table, so there is nothing to compare yet; ahub agents shows the local verdicts meanwhile");
+  await expect(runAgentsLatest(["--latest"], {}, message => { throw new Error(message); }, old)).rejects.toThrow("ahub agents shows the local verdicts meanwhile; nothing was changed");
+  // Any other failure keeps its cause.
+  const down: FetchText = async url => url.includes("api.github.com") ? answer({ tag_name: "v0.51.0" }) : answer("x", 503);
+  await expect(readLatestTable(down)).rejects.toThrow("could not read compat.json of 0.51.0 (raw.githubusercontent.com answered 503)");
+});
+
 test("AC6: the command writes nothing, admits nothing, and prints through its own output", async () => {
   const home = mkdtempSync(join(tmpdir(), "ahub-agents-latest-"));
   const previous = process.env.AGENTHUB_HOME;

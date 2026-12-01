@@ -66,7 +66,11 @@ export async function readLatestTable(fetchText: FetchText = realFetch): Promise
   const release = await readJson(fetchText, `https://api.github.com/repos/${REPO}/releases/latest`).catch((error: Error) => { throw new Error(`could not read the newest release (${error.message})`); });
   const name = plain(release) && typeof release.tag_name === "string" ? release.tag_name.replace(/^v/, "") : "";
   if (!SEMVER.test(name) || name.length > 64) throw new Error("the newest release has no usable version tag");
-  const table = parsePublishedTable(await readJson(fetchText, `https://raw.githubusercontent.com/${REPO}/v${name}/${COMPAT_TABLE_PATH}`).catch((error: Error) => { throw new Error(`could not read compat.json of ${name} (${error.message})`); }));
+  const table = parsePublishedTable(await readJson(fetchText, `https://raw.githubusercontent.com/${REPO}/v${name}/${COMPAT_TABLE_PATH}`).catch((error: Error) => {
+    // A 404 is a release from before the first one that published compat.json: say so and name what shows the local verdicts meanwhile.
+    if (/ answered 404$/.test(error.message)) throw new Error(`release ${name} has no compat.json: releases before the first one that publishes it have no table, so there is nothing to compare yet; ahub agents shows the local verdicts meanwhile`);
+    throw new Error(`could not read compat.json of ${name} (${error.message})`);
+  }));
   if (!table) throw new Error(`compat.json of ${name} is not a table this ahub can read`);
   if (table.release !== name) throw new Error(`compat.json of ${name} names another release`);
   return table;
