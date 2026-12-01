@@ -33853,13 +33853,22 @@ function effectiveInstanceRoles(id, declarations, policyRoles, catalog) {
 import { types as types11 } from "util";
 import { statSync as statSync10 } from "fs";
 import { isAbsolute as isAbsolute14, sep as sep5 } from "path";
+init_registry();
 
 // src/hub/home-tag.ts
 init_project();
 
 // src/hub/accounts.ts
 var DEFAULT_ACCOUNT_LABEL = "default";
-var ACCOUNT_KINDS = ["claude", "codex"];
+var isClaudeKind = (kind) => {
+  const def = definitionOf(kind);
+  return isFixedBuiltinDefinition(def) && def?.transport === "claude-channel";
+};
+var isCodexKind = (kind) => {
+  const def = definitionOf(kind);
+  return isFixedBuiltinDefinition(def) && def?.start.daemonPort === "codex-appserver";
+};
+var accountKinds = () => ADAPTERS.map((adapter) => adapter.kind).filter((kind) => isClaudeKind(kind) || isCodexKind(kind));
 var MAX_ACCOUNTS_PER_KIND = 8;
 var LABEL = /^[a-z][a-z0-9-]{0,31}$/;
 var fail5 = (field, reason) => {
@@ -33888,8 +33897,8 @@ function readAccounts(raw) {
     if (Object.keys(entry).some((key) => key !== "kind" && key !== "home"))
       return fail5(at, "only kind and home are accepted");
     const kind = entry.kind?.value, home = entry.home?.value;
-    if (typeof kind !== "string" || !ACCOUNT_KINDS.includes(kind))
-      return fail5(`${at}.kind`, `must be one of ${ACCOUNT_KINDS.join(", ")}`);
+    if (typeof kind !== "string" || !accountKinds().includes(kind))
+      return fail5(`${at}.kind`, `must be one of ${accountKinds().join(", ")}`);
     if (typeof home !== "string" || !isAbsolute14(home) || !home.trim() || Buffer.byteLength(home) > 4096 || /\p{Cc}/u.test(home))
       return fail5(`${at}.home`, "must be a nonempty control-free absolute path of at most 4096 bytes");
     let info;

@@ -54,7 +54,7 @@ import type { DocEvidence, ReleaseReportPolicy } from "./sdlc-release.ts";
 import { loadExternalAdapterDefinitions, readAdapterModuleDeclarations, externalModuleIdentity, externalModuleIdentityCurrent } from "../adapters/external-modules.ts";
 import { WsPeer, isWsPeer } from "../adapters/channel-peer.ts";
 import { homeTag } from "./home-tag.ts";
-import { accountKey, baseAccount, isDeclaredReading, DEFAULT_ACCOUNT_LABEL, labelForHome } from "./accounts.ts";
+import { accountKey, baseAccount, isClaudeAccountKind, isDeclaredReading, DEFAULT_ACCOUNT_LABEL, labelForHome } from "./accounts.ts";
 import { ownerToolEffect, canonicalWriteUnknown } from "./no-writes.ts";
 import { NativeHookLaunches, type NativeHookLaunch } from "./native-hook-launch.ts";
 import { InstructionReceipts, MAX_PROMPT_BYTES } from "./instruction-receipt.ts";
@@ -817,7 +817,8 @@ export async function startDaemon(opts: DaemonOptions) {
   const undoableDef = (key: unknown): SettingDef | string => key === AUTONOMY_UNDO.key ? AUTONOMY_UNDO : key === LEARN_CHECKLIST.key ? LEARN_CHECKLIST : settingDef(key);
   // #1810: the budget key of a peer is its account, plus `:<label>` when its session runs under a declared account. An undeclared home keeps the bare key (today's), a key built here
   // resolves to itself (the budget requires an idempotent resolver), and no peer id contains a colon.
-  const peerAccountLabel = (peer: string): string | undefined => { const owner = bus.peers.get(peer); return owner instanceof WsPeer ? owner.accountLabel : undefined; };
+  // Any peer that carries an `accountLabel` (the channel peer does) reports it; this is a read of a display label, not a host branch on the peer class.
+  const peerAccountLabel = (peer: string): string | undefined => (bus.peers.get(peer) as { accountLabel?: string } | undefined)?.accountLabel;
   const accountOf = (peer: string): string => {
     if (peer.includes(":")) return peer;
     const label = peerAccountLabel(peer);
@@ -4693,7 +4694,7 @@ export async function startDaemon(opts: DaemonOptions) {
   const pollAccountUsage = () => {
   // #1810: one reading per declared claude account, from the file its home's sessions tee. Keyed `claude:<label>`; a reading for an undeclared home stays with the bare key above.
     for (const [label, declared] of Object.entries(config.accounts ?? {})) {
-      if (declared.kind !== "claude") continue;
+      if (!isClaudeAccountKind(declared.kind)) continue;
       try {
         const file = join(opts.stateDir, `claude-usage.${homeTag(declared.home)}.json`);
         const mtime = statSync(file).mtimeMs;
@@ -13922,7 +13923,8 @@ export async function startDaemon(opts: DaemonOptions) {
         if (!def) return void reply({ t: "budget_renew", ok: false, error: "unknown peer; choose a peer shown by ahub budget" });
         if (!def.budget || def.budget.quotaExempt) return void reply({ t: "budget_renew", ok: false, error: "this peer has no renewable quota; inspect ahub budget" });
         const account = accountOf(peer);
-        const compareHomes = mode === "switched" && definitionOf(baseAccount(account))?.start.daemonPort === "codex-appserver";
+        const accountBase = def.budget.account;
+        const compareHomes = mode === "switched" && definitionOf(accountBase)?.start.daemonPort === "codex-appserver";
         const quotaRuntime = (id: string) => isFixedBuiltinDefinition(definitionOf(id)) ? bus.peers.get(id) : undefined;
         const compare = () => {
           if (!compareHomes) return [];
@@ -13949,7 +13951,7 @@ export async function startDaemon(opts: DaemonOptions) {
           if (refused(compare())) throw changed;
         }).then(result => {
           const members = accountMembers(account);
-          if (definitionOf(baseAccount(account))?.start.daemonPort === "codex-appserver") {
+          if (definitionOf(accountBase)?.start.daemonPort === "codex-appserver") {
             for (const id of members) {
               try { quotaRuntime(id)?.readQuotaNow?.(); }
               catch { /* The renewal is already saved. A failed read must not replace its reply. */ }
@@ -13957,7 +13959,7 @@ export async function startDaemon(opts: DaemonOptions) {
           }
           reply({ t: "budget_renew", ok: true, ...result, ...(compareHomes ? { homeComparison: "same" } : {}),
             ...(compareHomes ? { pending: members.filter(id => definitionOf(id)?.start.daemonPort === "codex-appserver") } : {}),
-            ...(mode === "switched" && definitionOf(baseAccount(account))?.transport === "claude-channel" ? {
+            ...(mode === "switched" && definitionOf(accountBase)?.transport === "claude-channel" ? {
               softQuota: "Claude quota stays unknown after switching. Its soft gate is off. A hard refusal still pauses Claude, and you can supply a value with ahub budget set.",
             } : {}) });
         }, error => {

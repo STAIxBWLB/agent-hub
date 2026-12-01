@@ -2,6 +2,7 @@ import { types } from "node:util";
 import { statSync } from "node:fs";
 import { isAbsolute, sep } from "node:path";
 import { canonicalHome } from "./instances.ts";
+import { ADAPTERS, definitionOf, isFixedBuiltinDefinition } from "../adapters/registry.ts";
 
 /**
  * #1810: an account is a label the person declares for a kind and a home, never an identity. The label is what the hub stores, shows and logs. The path stays
@@ -13,7 +14,11 @@ export type Accounts = Readonly<Record<string, AccountDeclaration>>;
 /** The label of a peer without a declared account: its budget key stays the bare kind, exactly as before accounts existed. */
 export const DEFAULT_ACCOUNT_LABEL = "default";
 /** The kinds whose home variable the hub already handles (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). A kind with no confirmed variable stays out. */
-export const ACCOUNT_KINDS = ["claude", "codex"] as const;
+/** The fixed builtin kinds with a native account home: the Claude channel and the Codex app-server. Read from the registry, never named here. */
+export const isClaudeAccountKind = (kind: string): boolean => isClaudeKind(kind);
+const isClaudeKind = (kind: string): boolean => { const def = definitionOf(kind); return isFixedBuiltinDefinition(def) && def?.transport === "claude-channel"; };
+const isCodexKind = (kind: string): boolean => { const def = definitionOf(kind); return isFixedBuiltinDefinition(def) && def?.start.daemonPort === "codex-appserver"; };
+const accountKinds = (): string[] => ADAPTERS.map(adapter => adapter.kind).filter(kind => isClaudeKind(kind) || isCodexKind(kind));
 const MAX_ACCOUNTS_PER_KIND = 8;
 const LABEL = /^[a-z][a-z0-9-]{0,31}$/;
 const fail = (field: string, reason: string): never => { throw new Error(`${field}: ${reason}`); };
@@ -42,7 +47,7 @@ export function readAccounts(raw: unknown): Accounts {
     const entry = plain(descriptor.value, at);
     if (Object.keys(entry).some(key => key !== "kind" && key !== "home")) return fail(at, "only kind and home are accepted");
     const kind: unknown = entry.kind?.value, home: unknown = entry.home?.value;
-    if (typeof kind !== "string" || !(ACCOUNT_KINDS as readonly string[]).includes(kind)) return fail(`${at}.kind`, `must be one of ${ACCOUNT_KINDS.join(", ")}`);
+    if (typeof kind !== "string" || !accountKinds().includes(kind)) return fail(`${at}.kind`, `must be one of ${accountKinds().join(", ")}`);
     if (typeof home !== "string" || !isAbsolute(home) || !home.trim() || Buffer.byteLength(home) > 4096 || /\p{Cc}/u.test(home)) return fail(`${at}.home`, "must be a nonempty control-free absolute path of at most 4096 bytes");
     let info;
     try { info = statSync(home); } catch { /* reported below, without the path */ }
@@ -85,5 +90,5 @@ export { homeTag } from "./home-tag.ts";
 /** #1810: whether a bare `claude-usage.json` reading came from a declared account's home (its `home` tag). That reading is reported under `claude:<label>`, so the bare key must not take it too. */
 export function isDeclaredReading(homeTagOfReading: unknown, accounts: Accounts | undefined, tagOf: (home: string) => string): boolean {
   if (typeof homeTagOfReading !== "string" || !accounts) return false;
-  return Object.values(accounts).some(declared => declared.kind === "claude" && tagOf(declared.home) === homeTagOfReading);
+  return Object.values(accounts).some(declared => isClaudeKind(declared.kind) && tagOf(declared.home) === homeTagOfReading);
 }
