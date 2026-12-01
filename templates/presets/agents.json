@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "presets": [
+    {
+      "id": "gemini",
+      "displayName": "Gemini CLI",
+      "executable": "gemini",
+      "acp": { "args": ["--acp"], "identity": { "name": "gemini-cli" } },
+      "versionArgs": ["--version"],
+      "mcp": {
+        "add": ["gemini", "mcp", "add", "--scope", "user", "{name}", "{command}", "{args}"],
+        "check": { "file": "~/.gemini/settings.json", "key": "mcpServers" }
+      },
+      "recorded": "gemini 0.67.0, 2026-12-01: launch line from `gemini --help`, ACP identity from `initialize`, registration from `gemini mcp add --help`",
+      "status": "untested",
+      "receipt": null
+    },
+    {
+      "id": "opencode",
+      "displayName": "opencode",
+      "executable": "opencode",
+      "acp": { "args": ["acp"], "identity": { "name": "OpenCode" } },
+      "versionArgs": ["--version"],
+      "mcp": {
+        "add": null,
+        "check": { "file": "~/.config/opencode/opencode.json", "key": "mcp" }
+      },
+      "recorded": "opencode 1.19.5, 2026-12-01: launch line from `opencode acp --help`, ACP identity from `initialize`; `opencode mcp add` is interactive, so the registration is made in that menu or by editing the file",
+      "status": "untested",
+      "receipt": null
+    },
+    {
+      "id": "kiro",
+      "displayName": "Kiro CLI",
+      "executable": "kiro-cli",
+      "acp": { "args": ["acp"], "identity": { "name": "Kiro CLI Agent" } },
+      "versionArgs": ["--version"],
+      "mcp": {
+        "add": ["kiro-cli", "mcp", "add", "--name", "{name}", "--scope", "global", "--command", "{command}", "--args", "{args}"],
+        "check": { "file": "~/.kiro/settings/mcp.json", "key": "mcpServers" }
+      },
+      "recorded": "kiro-cli 3.7.1, 2026-12-01: launch line from `kiro-cli acp --help`, ACP identity from `initialize`, registration from `kiro-cli mcp add --help`",
+      "status": "untested",
+      "receipt": null
+    },
+    {
+      "id": "copilot",
+      "displayName": "GitHub Copilot CLI",
+      "executable": "copilot",
+      "versionArgs": ["--version"],
+      "mcp": {
+        "add": ["copilot", "mcp", "add", "{name}", "--", "{command}", "{args}"],
+        "check": { "file": "~/.copilot/mcp-config.json", "key": "mcpServers" }
+      },
+      "recorded": "copilot 1.0.107, 2026-12-01: `copilot --help` lists no ACP mode, so there is no headless launch line; registration from `copilot mcp add --help`",
+      "status": "untested",
+      "receipt": null
+    }
+  ]
+}

@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Add agent presets (#1809): `ahub agents presets` lists gemini, opencode, kiro and copilot with their recorded CLI version and a `verified` or `untested` status (verified only when a receipt file exists), `ahub agents add <preset> [--as <kind>]` writes the launch line as a configured kind into the untracked `.agenthub/config.local.json`, and `ahub status` shows the preset and its status beside the kind.
 - A corrupt stored budget renewal marker still stops the hub, and its error now names the recovery step (stop the hub and restore a trusted `hub.db` backup before retrying) without printing the row (Refs #1806).
 - Watch the Orca CLI the upgrade recovery depends on: `ahub doctor` and the plan of `ahub restart` and `ahub upgrade` check that `orca terminal list --json` and `orca worktree list --json` still carry the fields the recovery reads. A missing field fails the doctor row and blocks that project's Orca rows before anything is closed, and an Orca newer than 1.4.250 is only a note (Refs #1808).
 - Each release now publishes its compatibility table as `plugins/agent-hub/compat.json`, and `ahub agents --latest` (person only, reads the network) says which release verifies each refused or trusted agent CLI version. It writes nothing and the hub makes no request for it (Refs #1808).

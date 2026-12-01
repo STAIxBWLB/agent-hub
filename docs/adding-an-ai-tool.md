@@ -127,6 +127,15 @@ resume or native launch overrides. AC5 remains a person-run receipt.
 
 ---
 
+### Four ways to add a tool (#1809)
+
+| Way | Use it when | What you write |
+| --- | --- | --- |
+| Preset | the tool is gemini, opencode, kiro or copilot | `ahub agents add <preset>` writes the configured kind for you; check `ahub agents presets` for `verified` or `untested` |
+| Config-only | the tool speaks ACP over stdio | an `adapters.<kind>` entry by hand, as above |
+| External module | it needs its own protocol or hooks | a module, section 5 |
+| Built-in definition | it ships with the hub | an `AdapterDefinition`, section 3 |
+
 ## 5. External Adapter Modules (#451 A4)
 
 A person can authorize a bundled adapter in an untracked
