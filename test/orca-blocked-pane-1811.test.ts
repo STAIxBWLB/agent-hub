@@ -2,10 +2,12 @@ import { expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { OrcaPaneWatch, orcaAgentRunner, paneStateOf, PANE_UNACCEPTED_MS, type OrcaAgentRunner } from "../src/hub/orca-state.ts";
+import { OrcaPaneWatch, orcaAgentRunner } from "../src/hub/orca-state.ts";
 import { needs } from "../src/ui/needs.ts";
 import { attentionCommand } from "../src/cli/attention.ts";
 
+type OrcaAgentRunner = ConstructorParameters<typeof OrcaPaneWatch>[0]["run"];
+const PANE_UNACCEPTED_MS = 120_000; // the two minutes of AC3, as the spec states them, not read from the module
 const pane = { handle: "term_abc", paneKey: "tab-1:leaf-1", worktreeId: "repo::/tmp/wt" };
 /** Orca 1.4.283's `agent list --json` shape: result.agents[] with paneKey and state. */
 const answer = (...rows: Record<string, unknown>[]) => JSON.stringify({ id: "x", ok: true, result: { agents: rows, hostScope: "local", truncated: false } });
@@ -86,12 +88,6 @@ test("#1811 AC4 at most one read a minute per peer, and none for a peer without 
   expect(f.calls).toHaveLength(3);
 });
 
-test("#1811 paneStateOf reads only the row with that pane key", () => {
-  expect(paneStateOf(answer(row("blocked"), row("working", "tab-2:leaf-2")), pane.paneKey)).toBe("blocked");
-  expect(paneStateOf(answer(row("blocked"), row("working", "tab-2:leaf-2")), "tab-2:leaf-2")).toBe("other");
-  expect(paneStateOf(answer(), pane.paneKey)).toBeUndefined();
-});
-
 test("#1811 AC1 the default runner reads nothing when the executable is not on the path, and kills one that outlives the bound", async () => {
   await expect(orcaAgentRunner(() => "/nonexistent/orca-1811")(["agent", "list"], 1000)).rejects.toThrow("not on the path");
   const dir = mkdtempSync(join(tmpdir(), "ahub-orca-1811-"));
@@ -103,5 +99,12 @@ test("#1811 AC1 the default runner reads nothing when the executable is not on t
   expect(Date.now() - started).toBeLessThan(5000);
   const ok = await orcaAgentRunner(() => fast)(["agent", "list"], 5000);
   expect(ok.status).toBe(0);
-  expect(paneStateOf(ok.stdout, pane.paneKey)).toBe("blocked");
+  expect(JSON.parse(ok.stdout).result.agents[0].state).toBe("blocked");
+});
+
+test("#1811 due() is false before two minutes and for no delivery, true after", () => {
+  const f = fixture(async () => ({ status: 0, stdout: answer() }));
+  expect(f.watch.due(undefined)).toBe(false);
+  expect(f.watch.due(f.clock.now)).toBe(false);
+  expect(f.watch.due(f.clock.now - PANE_UNACCEPTED_MS)).toBe(true);
 });

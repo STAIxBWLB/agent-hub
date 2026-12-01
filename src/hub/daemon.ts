@@ -4763,7 +4763,8 @@ export async function startDaemon(opts: DaemonOptions) {
     for (const id of [...bus.peers.keys()]) {
       const oldest = bus.queueSummary(id).oldestQueuedAt;
       let pane: { handle: string; paneKey: string; worktreeId: string } | undefined;
-      if (oldest !== undefined) {
+      if (stopping || recoveryActive()) return;
+      if (paneWatch.due(oldest)) {
         const found = await launcherOf(id, opts.cwd, { stateDir: opts.stateDir, instanceId }).catch(() => undefined);
         const record = found?.state === "live" ? found.record : undefined;
         if (record?.paneKey) pane = { handle: record.handle, paneKey: record.paneKey, worktreeId: record.worktreeId };

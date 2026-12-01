@@ -8,20 +8,20 @@
  * takes `id:<worktreeId>`, which the launch record holds.
  */
 
-export type OrcaPaneState = "blocked" | "waiting";
-export interface OrcaRead { status: number; stdout: string }
+type OrcaPaneState = "blocked" | "waiting";
+interface OrcaRead { status: number; stdout: string }
 /** Runs the Orca CLI with `argv`; rejects or answers a nonzero status when it cannot. Replaced in tests. */
-export type OrcaAgentRunner = (argv: readonly string[], boundMs: number) => Promise<OrcaRead>;
-export interface WatchedPane { handle: string; paneKey: string; worktreeId: string }
-export interface BlockedPane { peer: string; handle: string; state: OrcaPaneState; since: number }
+type OrcaAgentRunner = (argv: readonly string[], boundMs: number) => Promise<OrcaRead>;
+interface WatchedPane { handle: string; paneKey: string; worktreeId: string }
+interface BlockedPane { peer: string; handle: string; state: OrcaPaneState; since: number }
 
 /** How long a delivery stays unaccepted before the pane is asked, the bound of one read, and the least gap between two reads for a peer. */
-export const PANE_UNACCEPTED_MS = 120_000;
-export const PANE_READ_BOUND_MS = 5_000;
-export const PANE_READ_GAP_MS = 60_000;
+const PANE_UNACCEPTED_MS = 120_000;
+const PANE_READ_BOUND_MS = 5_000;
+const PANE_READ_GAP_MS = 60_000;
 
 /** The state of the agent in `paneKey`, or undefined when the answer has no such row or is not the shape read here. */
-export function paneStateOf(stdout: string, paneKey: string): OrcaPaneState | "other" | undefined {
+function paneStateOf(stdout: string, paneKey: string): OrcaPaneState | "other" | undefined {
   let value: unknown;
   try { value = JSON.parse(stdout); } catch { return undefined; }
   const result = (value as { result?: { agents?: unknown } } | null)?.result;
@@ -51,6 +51,11 @@ export class OrcaPaneWatch {
   private readonly blockedBy = new Map<string, BlockedPane>();
   private readonly reading = new Set<string>();
   constructor(private readonly options: { run: OrcaAgentRunner; now?: () => number; unacceptedMs?: number; boundMs?: number; gapMs?: number }) {}
+
+  /** Whether a delivery queued at `oldestUnacceptedAt` has waited long enough to ask Orca about its pane; the daemon checks it before it reads a launch record. */
+  due(oldestUnacceptedAt: number | undefined): boolean {
+    return oldestUnacceptedAt !== undefined && (this.options.now ?? Date.now)() - oldestUnacceptedAt >= (this.options.unacceptedMs ?? PANE_UNACCEPTED_MS);
+  }
 
   /** The panes that wait for the person now, one per peer. */
   blocked(): BlockedPane[] { return [...this.blockedBy.values()]; }
