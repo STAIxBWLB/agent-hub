@@ -13,6 +13,8 @@ import { jcodeExtraMcpServers, splitJcodeMcpServers } from "../jcode-mcp.ts";
 import { rolesRow } from "../role-doctor.ts";
 import { classListRow, loadRouting } from "../../hub/routing.ts";
 import { spawnSync } from "node:child_process";
+import { orcaDoctorRow, orcaProbeRunner, readOrcaProbe } from "../orca-probe.ts";
+import { orcaExecutable } from "../terminal-recovery.ts";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -187,6 +189,9 @@ export async function run(context: CommandContext) {
       for (const agent of agentVersions(configuredCommands(config))) {
         if (agent.executable && !(agent.verdict.ok && agent.verdict.state === "verified")) row(agent.verdict.ok ? undefined : false, `${agent.id} version`, agent.verdict.ok ? agent.verdict.note ?? agent.verdict.state : agent.verdict.reason);
       }
+      // #1808 T4: when Orca is installed, a read-only shape check of the answers the upgrade recovery reads (names and types, never a value); it never refuses anything.
+      const orca = Bun.which(orcaExecutable());
+      if (orca) { const found = orcaDoctorRow(await readOrcaProbe(orcaProbeRunner(orca))); row(found.ok, found.name, found.detail); }
       const omni = new OmniRoute(config.omniroute);
       const gateway = await omni.base();
       row(gateway ? true : config.omniroute.urls.length || process.env.AGENTHUB_OMNIROUTE_URL ? false : undefined, "omniroute", gateway ? `${new URL(gateway).host} healthy` : config.omniroute.urls.length || process.env.AGENTHUB_OMNIROUTE_URL ? "no candidate reachable (VPN off?); ahub local cannot run" : "not configured: set omniroute.urls in .agenthub/config.local.json (any OpenAI-compatible gateway); ahub local cannot run");
