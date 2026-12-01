@@ -5,21 +5,30 @@ import type { StructureFile, StructureRules } from "./structure-budget.ts";
 const typescript = new Bun.Transpiler({ loader: "ts" });
 const jsx = new Bun.Transpiler({ loader: "tsx" });
 
-// Bun's printer puts top-level statements at column zero. Feed its declarations back
-// to the parser as named exports so it resolves binding patterns without executing code.
+// Bun's printer removes types and puts top-level declarations at column zero.
+// The parser supplies the module's exported names without evaluating any initializer.
 function structureNames(source: string, path: string): Pick<StructureFile, "declared" | "exported"> {
   const transpiler = /[jt]sx$/.test(path) ? jsx : typescript;
   const printed = transpiler.transformSync(source);
-  // CommonJS scripts can return from the module wrapper. The export probe parses as ESM.
-  const moduleBody = path.endsWith(".cjs") ? printed.replace(/^(\s*)return(?=[ ;])/gm, "$1void 0,").replace(/void 0,;/g, "void 0;") : printed;
-  const declarations = moduleBody
-    .replace(/^export (?:\{[^\n]*|\*[^\n]*)$/gm, "")
-    .replace(/^export (?:default )?/gm, "")
-    .replace(/^(const |(?:async )?function(?:\s*\*\s*|\s+)(?=[\p{ID_Start}_$])|class (?=[\p{ID_Start}_$]))/gmu, "export $1");
-  return {
-    declared: transpiler.scan(declarations).exports,
-    exported: transpiler.scan(printed).exports,
-  };
+  const declared = new Set<string>(), exported = new Set<string>();
+  const publicNames = new Set(transpiler.scan(printed).exports);
+  const declaration = /^(export (?:default )?)?(?:(?:async )?function\s*\*?\s*|class\s+)([\p{ID_Start}_$][\p{ID_Continue}$]*)/u;
+  const callable = /^(export )?const ([\p{ID_Start}_$][\p{ID_Continue}$]*) = (?:async )?(?:function(?:\s|\*|\()|[\p{ID_Start}_$][\p{ID_Continue}$]* =>|\([^;\n]*\) =>)/u;
+  for (const line of printed.split("\n")) {
+    const match = declaration.exec(line) ?? callable.exec(line);
+    if (!match) continue;
+    const [, prefix, name] = match;
+    declared.add(name!);
+    if (prefix && publicNames.has(name!)) exported.add(name!);
+  }
+  for (const line of printed.split("\n")) {
+    if (!/^export \{[^}]*\};$/.test(line)) continue;
+    for (const binding of line.slice("export {".length, -2).split(",")) {
+      const [local, alias = local] = binding.trim().split(" as ");
+      if (local && alias && declared.has(local) && publicNames.has(alias)) exported.add(alias);
+    }
+  }
+  return { declared: [...declared], exported: [...exported] };
 }
 
 export function scanStructure(root: string, rules: StructureRules): StructureFile[] {

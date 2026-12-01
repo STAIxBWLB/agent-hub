@@ -43,7 +43,7 @@ test("initial baseline records the current tree while an existing empty baseline
   expect(updateStructureBaseline(rules, empty, fixture.files)).toEqual(empty);
 });
 
-test("structure names include top-level bindings and separate named exports from aliases", () => {
+test("structure names include only top-level functions and classes and follow export aliases", () => {
   const scratch = mkdtempSync(join(tmpdir(), "structure-names-"));
   try {
     mkdirSync(join(scratch, "src"));
@@ -52,11 +52,15 @@ test("structure names include top-level bindings and separate named exports from
       function local() { const nested = 1; }
       export { local as alias };
       export default class Default {}
+      export class Shared {}
+      export const arrow = async (name: string) => name;
+      export const expression = function () {};
+      export const fake = make(() => 1);
       let variable = 1;
     `);
     const [result] = scanStructure(scratch, { ...rules, shared: ["src/module.ts"] });
-    expect([...result!.declared].sort()).toEqual(["Default", "binding", "local", "other"]);
-    expect([...result!.exported].sort()).toEqual(["alias", "binding", "default", "other"]);
+    expect([...result!.declared].sort()).toEqual(["Default", "Shared", "arrow", "expression", "local"]);
+    expect([...result!.exported].sort()).toEqual(["Shared", "alias", "arrow", "expression"]);
   } finally {
     rmSync(scratch, { recursive: true });
   }
@@ -111,7 +115,7 @@ test("the CLI bootstraps only a missing baseline and reports new violations afte
     writeFileSync(config, valid);
     writeFileSync(join(project, "src/old.ts"), "first\nsecond\n");
     writeFileSync(join(project, "test/helpers/example.ts"), "export function helper() {}\n");
-    writeFileSync(join(project, "test/old.ts"), "const helper = 1;\n");
+    writeFileSync(join(project, "test/old.ts"), "const helper = () => 1;\n");
 
     const first = cli("baseline", "--write");
     expect(first.exitCode).toBe(0);
@@ -125,7 +129,7 @@ test("the CLI bootstraps only a missing baseline and reports new violations afte
 
     writeFileSync(join(project, "src/old.ts"), "first\nsecond\nthird\n");
     writeFileSync(join(project, "src/new.ts"), "first\nsecond\n");
-    writeFileSync(join(project, "test/new.ts"), "const helper = 1;\n");
+    writeFileSync(join(project, "test/new.ts"), "const helper = () => 1;\n");
     const later = cli("baseline", "--write");
     expect(later.exitCode).toBe(0);
     expect(later.stdout.toString()).not.toContain("initial baseline");
