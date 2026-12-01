@@ -48,7 +48,7 @@ const stale = timingsStale(last, new Date());
 console.log(`scripts/test-timings.json last changed ${last ?? "unknown"}${stale ? " (older than 35 days: regenerate)" : ""}`);
 
 if (checkOnly) process.exit(over.length || stale ? 1 : 0);
-if (!macos) { console.error(`refresh-test-timings: run ${runId} does not have a complete set of ${MACOS_SHARD_COUNT} timed macOS shard jobs`); process.exit(1); }
+if (!macos) { console.error(`refresh-test-timings: run ${runId} does not have a complete set of ${MACOS_SHARD_COUNT} timed macOS shard jobs; name a green main run with all macOS shards completed, or omit the run id`); process.exit(1); }
 const logs = [];
 for (const shard of macos) {
   const rows = timingsFromLog(await api.log(shard.id, MAX_LOG_BYTES));

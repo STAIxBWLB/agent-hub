@@ -1,5 +1,6 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
-import { completeMacosShardTimes, shardTimes, type ShardJob } from "../scripts/lib/ci-shards.ts";
+import { completeMacosShardTimes, MACOS_SHARD_COUNT, shardTimes, type ShardJob } from "../scripts/lib/ci-shards.ts";
 
 const job = (index: number, count = 5): ShardJob => ({
   id: index,
@@ -27,4 +28,11 @@ test("timing refresh rejects incomplete, mixed, reused or duplicate shard result
     [...macos.slice(0, -1), { ...job(5), completedAt: null }],
   ];
   for (const jobs of bad) expect(completeMacosShardTimes(shardTimes(jobs))).toBeUndefined();
+});
+
+test("timing refresh expects the macOS shard count in the check workflow", () => {
+  const workflow = Bun.YAML.parse(readFileSync(new URL("../.github/workflows/check.yml", import.meta.url), "utf8")) as {
+    jobs: { "macos-shard": { strategy: { matrix: { shard: number[] } } } };
+  };
+  expect(MACOS_SHARD_COUNT).toBe(workflow.jobs["macos-shard"].strategy.matrix.shard.length);
 });
