@@ -1,4 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { shellQuote } from "../cli/shell-quote.ts";
 import presetsJson from "../../templates/presets/agents.json";
 
 /** #1809 T1: a known agent CLI as data. A preset names no code; `ahub agents add` turns it into the same declaration a person could write by hand. */
@@ -80,6 +82,45 @@ export function presetDeclaration(preset: AgentPreset, resolvedExecutable: strin
     transport: "acp", command: resolvedExecutable, args: [...preset.acp.args], displayName: preset.displayName,
     roles: ["implementer", "verifier"], identity: { name: preset.acp.identity.name, version }, preset: preset.id,
   };
+}
+
+/** The name the hub's bridge is registered under in a pull CLI's MCP settings. */
+const BRIDGE_NAME = "agent-hub";
+
+/** The `adapters.<kind>` declaration of a pull kind for a preset: the person's own TUI, `tasks: false`, the same fields a hand-written one has. */
+export function presetPullDeclaration(preset: AgentPreset, resolvedExecutable: string): Record<string, unknown> {
+  return { transport: "pull", command: resolvedExecutable, args: [], displayName: preset.displayName, roles: ["implementer", "verifier"], versionArgs: [...preset.versionArgs], tasks: false, preset: preset.id };
+}
+
+/**
+ * What the person runs to register the hub's bridge in the CLI, printed and never run. `{name}`, `{command}` and `{args}` of the preset's template take
+ * the bridge name, the Bun that runs it and the bundle path; a preset with no scripted form (`add: null`) says where to put the entry instead.
+ */
+export function registrationText(preset: AgentPreset, bun: string, bridge: string): string {
+  if (preset.mcp.add === null) return `${preset.displayName} has no scripted registration: add an MCP server named ${BRIDGE_NAME} that runs ${shellQuote(bun)} ${shellQuote(bridge)} to ${preset.mcp.check.file} under ${preset.mcp.check.key}`;
+  const words = preset.mcp.add.flatMap(word => word === "{args}" ? [bridge] : [word.replace("{name}", BRIDGE_NAME).replace("{command}", bun)]);
+  return words.map(shellQuote).join(" ");
+}
+
+/** Whether the CLI's settings file names the bridge: `present`, `missing` (a readable file without it, or no file) or `unknown` (a file this check cannot read). Reads one file, writes nothing. */
+function registrationState(preset: AgentPreset, home: string): "present" | "missing" | "unknown" {
+  const file = preset.mcp.check.file.startsWith("~/") ? join(home, preset.mcp.check.file.slice(2)) : preset.mcp.check.file;
+  if (!existsSync(file)) return "missing";
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    const block = parsed?.[preset.mcp.check.key];
+    return block && typeof block === "object" && !Array.isArray(block) ? (Object.hasOwn(block, BRIDGE_NAME) ? "present" : "missing") : "missing";
+  } catch { return "unknown"; }
+}
+
+/** One doctor row for each configured pull kind written from a known preset. */
+export function pullRegistrationChecks(adapters: unknown, home: string, presets: readonly AgentPreset[] = loadPresets()): { kind: string; preset: string; state: "present" | "missing" | "unknown" }[] {
+  if (!adapters || typeof adapters !== "object") return [];
+  return Object.entries(adapters as Record<string, unknown>).flatMap(([kind, raw]) => {
+    const declared = raw as { transport?: unknown; preset?: unknown } | null;
+    const preset = declared?.transport === "pull" && typeof declared.preset === "string" ? presets.find(row => row.id === declared.preset) : undefined;
+    return preset ? [{ kind, preset: preset.id, state: registrationState(preset, home) }] : [];
+  });
 }
 
 /** Reads a JSON file that may not exist: absent is undefined; a file that is not valid JSON throws, so a write never replaces what it cannot read. */

@@ -775,6 +775,7 @@
   "src/cli/commands/usage.ts:run:inline:limit >= 1=1#0": "contract",
   "src/cli/commands/worktrees.ts:timeout:inline:timeout=20_000#0": "operational",
   "src/cli/completion.ts:value:inline:parts.length >= 3=3#0": "contract",
+  "src/cli/configured-pull-entry.ts:timeout:inline:timeout=5000#0": "operational",
   "src/cli/console-config.ts:text:inline:(current.text + key.replace(/[\\x00-\\x1f\\x7f]/g, )).slice=4000#0": "safety floor",
   "src/cli/console-review.ts:MAX_TITLE:constant:MAX_TITLE=40#0": "safety floor",
   "src/cli/console-review.ts:choiceTitle:inline:text.slice=3#0": "contract",

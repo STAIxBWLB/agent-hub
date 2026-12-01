@@ -15,10 +15,22 @@ interface ConfiguredAcpAdapterConfig {
   permission?: Partial<Record<PermissionMode, string>>;
   readOnly?: string;
 }
-export type ConfiguredAdapterConfig = ConfiguredAcpAdapterConfig | ConfiguredPrintAdapterConfig;
+/** #1809: a pull kind runs the person's own TUI; it reads its inbox through the bridge and is never pushed to. `tasks` only ever reads `false`. */
+export interface ConfiguredPullAdapterConfig {
+  transport: "pull";
+  command: string;
+  args: readonly string[];
+  displayName: string;
+  roles: readonly string[];
+  versionArgs: readonly string[];
+  tasks: false;
+  preset?: string;
+}
+export type ConfiguredAdapterConfig = ConfiguredAcpAdapterConfig | ConfiguredPrintAdapterConfig | ConfiguredPullAdapterConfig;
 
 type ConfiguredPolicy =
   | { type: "print"; kind: string; declaration: ConfiguredPrintAdapterConfig }
+  | { type: "pull"; kind: string; declaration: ConfiguredPullAdapterConfig }
   | { type: "acp"; kind: string; command: string; args: string[]; argv: string[]; displayName: string; roles: string[];
       identity: ConfiguredAcpAdapterConfig["identity"]; preset: string | undefined; modes: ConfiguredAcpAdapterConfig["permission"]; readOnly: string | undefined;
       nativePolicy: { modes?: ConfiguredAcpAdapterConfig["permission"]; readOnly?: string } };
@@ -75,6 +87,22 @@ function parsePrint(input: Record<string, PropertyDescriptor>, at: string): Conf
   return freeze<ConfiguredPrintAdapterConfig>({ transport: "print", command, args, ...(stdin === true ? { stdin } : {}), versionArgs, versionPin, timeoutS, displayName, roles: advisory });
 }
 
+function parsePull(input: Record<string, PropertyDescriptor>, at: string): ConfiguredPullAdapterConfig {
+  if (Object.keys(input).some(key => !["transport", "command", "args", "displayName", "roles", "versionArgs", "tasks", "preset"].includes(key))) return fail(at, "unknown or privileged pull field");
+  // The way to let a pull peer own tasks later stays open (#1809): every ownership check reads this field, so allowing it is a validation change.
+  if (input.tasks && input.tasks.value !== false) return fail(`${at}.tasks`, "a pull peer cannot own tasks; only false is accepted (spec #1809, decision on pull ownership)");
+  const command = text(input.command?.value, `${at}.command`), args = input.args ? list(input.args.value, `${at}.args`, 128) : [];
+  if ([command, ...args].some(arg => /^--(?:leader|attach|connect|remote)(?:-|=|$)/.test(arg))) return fail(`${at}.args`, "attach/leader selectors are unsupported");
+  const versionArgs = list(input.versionArgs?.value, `${at}.versionArgs`, 128);
+  if (!versionArgs.length) return fail(`${at}.versionArgs`, "requires fixed version probe arguments");
+  const displayName = text(input.displayName?.value, `${at}.displayName`, 256), roles = list(input.roles?.value, `${at}.roles`, 3);
+  if (roles.includes("reviewer")) return fail(`${at}.roles`, "a pull kind cannot be a reviewer (spec #1809): it reads only when it asks, so it cannot meet a review deadline");
+  if (!roles.length || new Set(roles).size !== roles.length || roles.some(role => !["planner", "implementer", "verifier"].includes(role))) return fail(`${at}.roles`, "pull roles must be unique planner, implementer or verifier");
+  const preset = input.preset ? text(input.preset.value, `${at}.preset`, 32) : undefined;
+  if (preset !== undefined && !/^[a-z][a-z0-9-]{0,31}$/.test(preset)) return fail(`${at}.preset`, "must be a preset id");
+  return freeze<ConfiguredPullAdapterConfig>({ transport: "pull", command, args, displayName, roles, versionArgs, tasks: false, ...(preset ? { preset } : {}) });
+}
+
 /** Pure local declaration compiler; file provenance and runtime process ownership remain host checks. */
 export function readConfiguredAdapters(raw: unknown, builtinKinds: readonly string[]): readonly ConfiguredPolicy[] {
   if (raw === undefined) return Object.freeze([]);
@@ -86,8 +114,9 @@ export function readConfiguredAdapters(raw: unknown, builtinKinds: readonly stri
     if (!/^[a-z][a-z0-9-]{0,31}$/.test(kind) || reserved.has(kind)) return fail(at, "kind is invalid, reserved or collides with a builtin");
     const input = fields(descriptor.value, at);
     if (input.transport?.value === "print") return { type: "print", kind, declaration: parsePrint(input, at) };
+    if (input.transport?.value === "pull") return { type: "pull", kind, declaration: parsePull(input, at) };
     if (Object.keys(input).some(key => !["transport", "command", "args", "displayName", "roles", "identity", "permission", "readOnly", "preset"].includes(key))) return fail(at, "unknown or privileged field");
-    if (input.transport?.value !== "acp") return fail(`${at}.transport`, "must be acp or print");
+    if (input.transport?.value !== "acp") return fail(`${at}.transport`, "must be acp, print or pull");
     const command = text(input.command?.value, `${at}.command`), args = input.args ? list(input.args.value, `${at}.args`, 128) : [];
     // The supported contract is a foreground owned stdio process, never an attachment/proxy selector.
     if ([command, ...args].some(arg => /^--(?:leader|attach|connect|remote)(?:-|=|$)/.test(arg))) return fail(`${at}.args`, "attach/leader selectors are unsupported; command must run foreground owned ACP stdio");
