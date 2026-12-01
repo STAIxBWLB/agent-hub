@@ -1,6 +1,7 @@
 import type { RecoveryLaunchFailure } from "./recovery-launch.ts";
 import { shellQuote } from "./shell-quote.ts";
 export { shellQuote } from "./shell-quote.ts";
+import { ORCA_PANE_ENV } from "../hub/orca-env.ts";
 import { createProjectAdapterCatalog, definitionOf, type ProjectAdapterCatalog, type KindMap } from "../adapters/registry.ts";
 import { readInstanceConfig, readInstanceRoleConfig } from "../hub/instance-config.ts";
 import { effectiveInstanceRoles } from "../hub/instances.ts";
@@ -550,7 +551,7 @@ export async function prepareTerminalLaunch(peer: TerminalPeer, projectRoot: str
   const launchId = randomUUID();
   process.env.AGENTHUB_LAUNCH_ID = launchId;
   process.env.AGENTHUB_INSTANCE_ID = instanceId;
-  const row: RecordedTerminalLaunch = { peer, projectRoot, ...(!definitionOf(peer) ? { executionCwd: expectedRoot, terminalRoot: actualRoot } : {}), stateDir, instanceId, launcherPid: process.pid, launcherSignature, launchId, handle, incarnationId, worktreeId: actualWorktree, ...paneFieldsOf({ paneKey: process.env.ORCA_PANE_KEY, tabId: process.env.ORCA_TAB_ID, workspaceId: process.env.ORCA_WORKSPACE_ID }), env: allowedEnv({ env: process.env }) };
+  const row: RecordedTerminalLaunch = { peer, projectRoot, ...(!definitionOf(peer) ? { executionCwd: expectedRoot, terminalRoot: actualRoot } : {}), stateDir, instanceId, launcherPid: process.pid, launcherSignature, launchId, handle, incarnationId, worktreeId: actualWorktree, ...paneFieldsOf(Object.fromEntries(Object.entries(ORCA_PANE_ENV).map(([field, name]) => [field, process.env[name]]))), env: allowedEnv({ env: process.env }) };
   return row;
 }
 
