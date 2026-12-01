@@ -162,6 +162,8 @@ const WAIT_NOTE = "; keeps its work:";
 const WAITED_NOTE = "; waited, then the reset moved to";
 const waitedNote = (min: number, max: number) => `${WAITED_NOTE} ${min} min, beyond wait_max_min ${max}`;
 const FALLBACK_WINDOW_MINS = 300;
+// #1234: fail closed on a corrupt marker, with the recovery step board.ts gives for the same kind of failure; never the row contents.
+const CORRUPT_RENEWAL_MARKER = "invalid stored budget renewal marker; stop the hub and restore a trusted hub.db backup before retrying";
 
 /**
  * Budget relay. Readings come from the adapters (Codex rate limits, Claude's status line, Kimi tokens) or from
@@ -211,10 +213,10 @@ export class Budget {
       for (const row of this.db.query("SELECT peer, at, mode, discarded, runtime, ordering FROM budget_renewals").all() as
         { peer: string; at: number; mode: RenewalMode; discarded: string; runtime: string; ordering: number }[]) {
         let discarded: unknown;
-        try { discarded = JSON.parse(row.discarded); } catch { throw new Error("invalid stored budget renewal marker"); }
+        try { discarded = JSON.parse(row.discarded); } catch { throw new Error(CORRUPT_RENEWAL_MARKER); }
         if (!Number.isSafeInteger(row.at) || (row.mode !== "reset" && row.mode !== "switched")
           || !discarded || typeof discarded !== "object" || Array.isArray(discarded)
-          || typeof row.runtime !== "string" || !row.runtime || !Number.isSafeInteger(row.ordering)) throw new Error("invalid stored budget renewal marker");
+          || typeof row.runtime !== "string" || !row.runtime || !Number.isSafeInteger(row.ordering)) throw new Error(CORRUPT_RENEWAL_MARKER);
         const account = this.account(row.peer);
         const previous = this.renewals.get(account);
         if (!previous || previous.at <= row.at) {

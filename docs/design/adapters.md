@@ -293,6 +293,10 @@ until another native read. Older clients may omit the additive accountUsage
 projection. Native/account effectiveness remains separate from fake-clock and
 fake app-server fixtures.
 
+## Quota ports (#1806)
+
+`PeerAdapter.compareQuotaHome` (a synchronous comparison of two members' quota homes before and at the save of an explicit renewal) and `PeerAdapter.readQuotaNow` (an immediate quota read after the renewal is saved) are optional ports. Only fixed builtin definitions may provide either; the hub checks definition identity before it reads either member. The behavior is in the #1806 text of [docs/specs/2026-09-19-agent-hub-design.md](../specs/2026-09-19-agent-hub-design.md) ("Budget relay") and is not repeated here.
+
 ## Observed turn model (#1402)
 
 An optional `PeerAdapter.onActivity` callback reports a closed category for the
