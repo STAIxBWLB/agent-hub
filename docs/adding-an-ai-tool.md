@@ -127,6 +127,18 @@ resume or native launch overrides. AC5 remains a person-run receipt.
 
 ---
 
+### Four ways to add a tool (#1809)
+
+| Way | Use it when | You write | Transport | Surface | Roles | PII | Quota | Instances |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Preset | the tool is gemini, opencode, kiro or copilot | `ahub agents add <preset>` (check `ahub agents presets` for `verified` or `untested`) | ACP stdio, no attach or leader selector; copilot has no ACP line | headless only, no TUI | planner, implementer, verifier, reviewer; no conductor | no PII (cloud trust) | quota unknown | headless instances |
+| Config-only ACP | the tool speaks ACP over stdio | an `adapters.<kind>` entry by hand, as above | ACP stdio, no attach or leader selector | headless only, no TUI | planner, implementer, verifier, reviewer; no conductor | no PII (cloud trust) | quota unknown | headless instances |
+| Config-only print | the tool answers one prompt per run | a `transport: "print"` entry, as above | print, one sandboxed process per message | headless only, no TUI | reviewer and advisor only, never owns a task | no PII (cloud trust) | quota unknown | no instances |
+| External module | it needs its own start or session code | a module, section 5 | the headless ACP host port only, no own protocol | headless only | planner, implementer, verifier, reviewer; no conductor | no PII (cloud trust) | quota unknown | headlessInstances only |
+| Built-in definition | it ships with the hub | an `AdapterDefinition`, section 3 | any the hub supports | any | any | on-prem allowed | readers allowed | any |
+
+`test/agent-presets-1809.test.ts` tries each forbidden combination in this table and checks that its row says the same.
+
 ## 5. External Adapter Modules (#451 A4)
 
 A person can authorize a bundled adapter in an untracked
@@ -178,8 +190,7 @@ a host default rather than isolation from a module that overrides its options. T
 fields rather than silently ignoring them. See `validateExternalDefinition` for
 the exact accepted subset.
 
-External kind instances are explicitly unsupported in A4. Follow-up board task
-#287 owns execution roots, CLI identity and recovery for them. Broadening the
+External kinds may declare `headlessInstances` (a headless form and its roles); the loader refuses the builtin `instances` field and says to use `headlessInstances`. Execution roots, CLI identity and recovery for those instances were follow-up board task #287. Broadening the
 module transport beyond the existing headless ACP host port also needs a reviewed
 host contract (#625 phase 6); selecting a different native engine is not a generic extension.
 

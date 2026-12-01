@@ -7941,6 +7941,10 @@ Kimi reviewer usage is read from its isolated native session index/wire usage th
 
 Controlled recovery advertises `reviewer_quota`. A target needs it only when reviewer accounting/wait history is retained or the project explicitly configures `review.gate`, `review.unknown_quota` or `review.max_minutes` (including `unknown_quota = "skip"` and `gate = "off"`); legacy empty state remains compatible with older targets. Snapshot integrity binds ordered safe accounting fields, complete/pending/unknown counts and replay completeness, with no native session/home/text. Missing or changed journal state refuses target restoration. Ending a quota wait at its original deadline is separate from native review readiness: failed enforce-mode CI cannot extend the quota wait, and no premature native review is sent.
 
+## Agent presets (#1809)
+
+`ahub agents presets` lists the presets shipped in `templates/presets/agents.json`: the executable, the headless launch line (if any), the CLI version it was recorded against and a status. A preset is `verified` only when its `receipt` names an existing file under `docs/verification/`; every other preset is `untested`, and an untested preset is a recorded starting point, not a claim that it works. `ahub agents add <preset> [--as <kind>]` is person only. It resolves the executable on `PATH`, then writes `adapters.<kind>` into `.agenthub/config.local.json` after git confirms that file is untracked. It refuses an existing kind, a reserved kind name, a missing executable, a preset with no headless launch line (copilot) and a config file it cannot parse, and in each case writes nothing. `ahub status` shows `preset: <id> (<status>)` for such a kind. Remove the kind by deleting its entry from that file.
+
 ## Hub skills on other hosts (#1622)
 
 The hub's own skills (`ahub-status`, `ahub-manage`, `ahub-use` and the person-only `ahub`) ship in the Claude

@@ -25261,7 +25261,7 @@ function readConfiguredAdapters(raw, builtinKinds) {
     const input = fields(descriptor.value, at);
     if (input.transport?.value === "print")
       return { type: "print", kind, declaration: parsePrint(input, at) };
-    if (Object.keys(input).some((key) => !["transport", "command", "args", "displayName", "roles", "identity", "permission", "readOnly"].includes(key)))
+    if (Object.keys(input).some((key) => !["transport", "command", "args", "displayName", "roles", "identity", "permission", "readOnly", "preset"].includes(key)))
       return fail(at, "unknown or privileged field");
     if (input.transport?.value !== "acp")
       return fail(`${at}.transport`, "must be acp or print");
@@ -25298,10 +25298,13 @@ function readConfiguredAdapters(raw, builtinKinds) {
         modes = undefined;
     }
     const readOnly = input.readOnly ? text4(input.readOnly.value, `${at}.readOnly`, 256) : undefined;
+    const preset = input.preset ? text4(input.preset.value, `${at}.preset`, 32) : undefined;
+    if (preset !== undefined && !/^[a-z][a-z0-9-]{0,31}$/.test(preset))
+      return fail(`${at}.preset`, "must be a preset id");
     const nativePolicy = freeze({ ...modes ? { modes } : {}, ...readOnly ? { readOnly } : {} });
     const argv = freeze([command, ...args]);
     identity = identity && freeze(identity);
-    return { type: "acp", kind, command, args, argv, displayName, roles, identity, modes, readOnly, nativePolicy };
+    return { type: "acp", kind, command, args, argv, displayName, roles, identity, preset, modes, readOnly, nativePolicy };
   }));
 }
 var fail = (field, reason) => {
@@ -25311,6 +25314,130 @@ var init_configured_adapter_policy = __esm(() => {
   CONFIGURED_ACP_RESERVED_COMMANDS = Object.freeze(["help", "version", "completion", "projects", "ui", "manager", "setup", "init", "daemon", "up", "console", "recovery-run", "upgrade", "restart", "recovery", "models", "say", "queue", "watch", "tail", "budget", "backlog", "release", "board", "sdlc", "task", "review", "remember", "ask", "route", "pause", "resume", "stop", "permission", "roster", "settings", "permit", "pet", "status", "logs", "export", "bench", "memory", "goal", "research", "report", "facts", "check-path", "turns", "undo", "kill", "reset", "role", "doctor"]);
   MODES = ["ask", "ask-when-needed", "never-ask"];
   ROLES = ["planner", "implementer", "verifier", "reviewer"];
+});
+
+// templates/presets/agents.json
+var agents_default;
+var init_agents = __esm(() => {
+  agents_default = {
+    schemaVersion: 1,
+    presets: [
+      {
+        id: "gemini",
+        displayName: "Gemini CLI",
+        executable: "gemini",
+        acp: { args: ["--acp"], identity: { name: "gemini-cli" } },
+        versionArgs: ["--version"],
+        mcp: {
+          add: ["gemini", "mcp", "add", "--scope", "user", "{name}", "{command}", "{args}"],
+          check: { file: "~/.gemini/settings.json", key: "mcpServers" }
+        },
+        recorded: "gemini 0.67.0, 2026-12-01: launch line from `gemini --help`, ACP identity from `initialize`, registration from `gemini mcp add --help`",
+        status: "untested",
+        receipt: null
+      },
+      {
+        id: "opencode",
+        displayName: "opencode",
+        executable: "opencode",
+        acp: { args: ["acp"], identity: { name: "OpenCode" } },
+        versionArgs: ["--version"],
+        mcp: {
+          add: null,
+          check: { file: "~/.config/opencode/opencode.json", key: "mcp" }
+        },
+        recorded: "opencode 1.19.5, 2026-12-01: launch line from `opencode acp --help`, ACP identity from `initialize`; `opencode mcp add` is interactive, so the registration is made in that menu or by editing the file",
+        status: "untested",
+        receipt: null
+      },
+      {
+        id: "kiro",
+        displayName: "Kiro CLI",
+        executable: "kiro-cli",
+        acp: { args: ["acp"], identity: { name: "Kiro CLI Agent" } },
+        versionArgs: ["--version"],
+        mcp: {
+          add: ["kiro-cli", "mcp", "add", "--name", "{name}", "--scope", "global", "--command", "{command}", "--args", "{args}"],
+          check: { file: "~/.kiro/settings/mcp.json", key: "mcpServers" }
+        },
+        recorded: "kiro-cli 3.7.1, 2026-12-01: launch line from `kiro-cli acp --help`, ACP identity from `initialize`, registration from `kiro-cli mcp add --help`",
+        status: "untested",
+        receipt: null
+      },
+      {
+        id: "copilot",
+        displayName: "GitHub Copilot CLI",
+        executable: "copilot",
+        versionArgs: ["--version"],
+        mcp: {
+          add: ["copilot", "mcp", "add", "{name}", "--", "{command}", "{args}"],
+          check: { file: "~/.copilot/mcp-config.json", key: "mcpServers" }
+        },
+        recorded: "copilot 1.0.107, 2026-12-01: `copilot --help` lists no ACP mode, so there is no headless launch line; registration from `copilot mcp add --help`",
+        status: "untested",
+        receipt: null
+      }
+    ]
+  };
+});
+
+// src/adapters/presets.ts
+import { existsSync as existsSync11, readFileSync as readFileSync16 } from "fs";
+function text5(value, at) {
+  if (typeof value !== "string" || !value || value.length > 512)
+    throw new Error(`presets: ${at} must be a short nonempty string`);
+  return value;
+}
+function words(value, at) {
+  if (!Array.isArray(value) || value.length > 32)
+    throw new Error(`presets: ${at} must be a short list`);
+  return value.map((item, index) => text5(item, `${at}[${index}]`));
+}
+function loadPresets(raw = agents_default) {
+  const file = raw;
+  if (file?.schemaVersion !== 1 || !Array.isArray(file.presets))
+    throw new Error("presets: unsupported file");
+  const seen = new Set;
+  return Object.freeze(file.presets.map((entry, index) => {
+    const at = `presets[${index}]`;
+    const unknown = Object.keys(entry).filter((key) => !["id", "displayName", "executable", "acp", "versionArgs", "mcp", "recorded", "status", "receipt"].includes(key));
+    if (unknown.length)
+      throw new Error(`presets: ${at} has unknown field ${unknown[0]}`);
+    const id = text5(entry.id, `${at}.id`);
+    if (!KIND.test(id) || seen.has(id))
+      throw new Error(`presets: ${at}.id is invalid or repeated`);
+    seen.add(id);
+    const acp = entry.acp;
+    const mcp = entry.mcp;
+    if (entry.status !== "verified" && entry.status !== "untested")
+      throw new Error(`presets: ${at}.status must be verified or untested`);
+    if (entry.receipt !== null && typeof entry.receipt !== "string")
+      throw new Error(`presets: ${at}.receipt must be a path or null`);
+    return {
+      id,
+      displayName: text5(entry.displayName, `${at}.displayName`),
+      executable: text5(entry.executable, `${at}.executable`),
+      ...acp ? { acp: { args: words(acp.args, `${at}.acp.args`), identity: { name: text5(acp.identity?.name, `${at}.acp.identity.name`) } } } : {},
+      versionArgs: words(entry.versionArgs, `${at}.versionArgs`),
+      mcp: { add: mcp?.add === null ? null : words(mcp?.add, `${at}.mcp.add`), check: { file: text5(mcp?.check?.file, `${at}.mcp.check.file`), key: text5(mcp?.check?.key, `${at}.mcp.check.key`) } },
+      recorded: text5(entry.recorded, `${at}.recorded`),
+      status: entry.status,
+      receipt: entry.receipt
+    };
+  }));
+}
+function presetStatus(preset, root = REPOSITORY_ROOT) {
+  return preset.status === "verified" && preset.receipt !== null && preset.receipt.startsWith("docs/verification/") && !preset.receipt.includes("..") && existsSync11(new URL(preset.receipt, root)) ? "verified" : "untested";
+}
+function presetStatusById(id, presets = loadPresets()) {
+  const row = presets.find((preset) => preset.id === id);
+  return row ? presetStatus(row) : "untested";
+}
+var REPOSITORY_ROOT, KIND;
+var init_presets = __esm(() => {
+  init_agents();
+  REPOSITORY_ROOT = new URL("../../", import.meta.url);
+  KIND = /^[a-z][a-z0-9-]{0,31}$/;
 });
 
 // src/adapters/configured-acp.ts
@@ -25354,7 +25481,8 @@ function configuredAcpDefinitions(raw, builtinKinds) {
   return Object.freeze(readConfiguredAdapters(raw, builtinKinds).map((policy) => {
     if (policy.type === "print")
       return configuredPrintDefinition(policy.kind, policy.declaration);
-    const { kind, command, args, argv, displayName, roles, identity, modes, readOnly, nativePolicy } = policy;
+    const { kind, command, args, argv, roles, identity, preset, modes, readOnly, nativePolicy } = policy;
+    const displayName = preset === undefined ? policy.displayName : `${policy.displayName} (${presetStatusById(preset)})`;
     const definition = {
       api: 1,
       kind,
@@ -25421,6 +25549,7 @@ var init_configured_acp = __esm(() => {
   init_acp();
   init_configured_print();
   init_configured_adapter_policy();
+  init_presets();
   init_configured_adapter_policy();
 });
 
@@ -32709,7 +32838,7 @@ init_project();
 
 // src/hub/instance-config.ts
 init_registry();
-import { readFileSync as readFileSync17 } from "fs";
+import { readFileSync as readFileSync18 } from "fs";
 import { join as join39 } from "path";
 
 // src/adapters/external-metadata.ts
@@ -32930,7 +33059,7 @@ function readAdapterModuleDeclarations(cwd, layers) {
 }
 
 // src/hub/control-client.ts
-import { readFileSync as readFileSync16 } from "fs";
+import { readFileSync as readFileSync17 } from "fs";
 
 // src/hub/instructed-ipc.ts
 class InstructedIpcSocket {
@@ -33089,8 +33218,8 @@ function controlProtocolWindow(descriptor) {
 }
 function readControl(stateDir) {
   try {
-    const status = JSON.parse(readFileSync16(join38(stateDir, "status.json"), "utf8"));
-    const token = readFileSync16(join38(stateDir, "control-token"), "utf8").trim();
+    const status = JSON.parse(readFileSync17(join38(stateDir, "status.json"), "utf8"));
+    const token = readFileSync17(join38(stateDir, "control-token"), "utf8").trim();
     if (!Number.isInteger(status.controlPort) || status.controlPort < 1 || status.controlPort > 65535 || !token)
       return;
     const startModes = status.startModes && typeof status.startModes === "object" && !Array.isArray(status.startModes) ? Object.fromEntries(Object.entries(status.startModes).filter((entry) => entry[1] === "tui" || entry[1] === "headless")) : undefined;
@@ -33610,7 +33739,7 @@ var INSTANCE_CONFIG_FILES = ["config.json", "config.local.json"];
 function readInstanceConfigLayers(cwd) {
   return INSTANCE_CONFIG_FILES.flatMap((name) => {
     try {
-      return [{ name, raw: JSON.parse(readFileSync17(join39(cwd, ".agenthub", name), "utf8")) }];
+      return [{ name, raw: JSON.parse(readFileSync18(join39(cwd, ".agenthub", name), "utf8")) }];
     } catch (error) {
       if (error.code === "ENOENT")
         return [];
@@ -42002,7 +42131,7 @@ class StdioServerTransport {
 }
 
 // src/adapters/claude-channel.ts
-import { readFileSync as readFileSync18 } from "fs";
+import { readFileSync as readFileSync19 } from "fs";
 import { join as join42 } from "path";
 
 // src/hub/channel-project.ts
@@ -42088,7 +42217,7 @@ function resolveInstanceExecutionCwd(projectRoot, id, declarations, roles, adapt
 
 // src/hub/channel-project.ts
 init_project();
-import { existsSync as existsSync11 } from "fs";
+import { existsSync as existsSync12 } from "fs";
 import { join as join41 } from "path";
 function channelProject(cwd, env, policyRoles) {
   const override = env.AGENTHUB_STATE_DIR?.trim(), declared = env.AGENTHUB_PROJECT_DIR?.trim();
@@ -42119,7 +42248,7 @@ function channelProject(cwd, env, policyRoles) {
   const inherited = inheritedStateDir(own.root, env);
   if (inherited)
     return { root: own.root, stateDir: inherited, inherited: true };
-  if (override && !existsSync11(join41(own.root, ".agenthub", "config.json")))
+  if (override && !existsSync12(join41(own.root, ".agenthub", "config.json")))
     return asSession();
   return { root: own.root, stateDir: own.stateDir, inherited: false };
 }
@@ -42206,7 +42335,7 @@ init_claude_channel_evidence();
 var own5 = channelProject(process.cwd(), process.env, (root) => {
   const read = (name) => {
     try {
-      return JSON.parse(readFileSync18(join42(root, ".agenthub", name), "utf8")).roles ?? {};
+      return JSON.parse(readFileSync19(join42(root, ".agenthub", name), "utf8")).roles ?? {};
     } catch {
       return {};
     }
@@ -42232,7 +42361,7 @@ var channel = !toolsMode && channelEvidence === "development-channel-launch";
 function roles2() {
   const read = (name) => {
     try {
-      return JSON.parse(readFileSync18(join42(projectRoot2, ".agenthub", name), "utf8")).roles ?? {};
+      return JSON.parse(readFileSync19(join42(projectRoot2, ".agenthub", name), "utf8")).roles ?? {};
     } catch {
       return {};
     }
@@ -42251,7 +42380,7 @@ function sessionProfile() {
     for (const name of ["config.json", "config.local.json"]) {
       let data;
       try {
-        data = JSON.parse(readFileSync18(join42(projectRoot2, ".agenthub", name), "utf8"));
+        data = JSON.parse(readFileSync19(join42(projectRoot2, ".agenthub", name), "utf8"));
       } catch (error) {
         if (error.code === "ENOENT")
           continue;
@@ -42278,7 +42407,7 @@ function sessionRoles() {
     const read = (name) => {
       let raw;
       try {
-        raw = JSON.parse(readFileSync18(join42(projectRoot2, ".agenthub", name), "utf8")).catalog_roles;
+        raw = JSON.parse(readFileSync19(join42(projectRoot2, ".agenthub", name), "utf8")).catalog_roles;
       } catch {
         return {};
       }
@@ -42310,14 +42439,14 @@ var HELD = `another session is attached to the hub as "${peerId}"; this one is s
 var INBOX_CAP = 200;
 function sessionSupported() {
   try {
-    return (JSON.parse(readFileSync18(join42(stateDir, "status.json"), "utf8")).features ?? []).includes("session_identity");
+    return (JSON.parse(readFileSync19(join42(stateDir, "status.json"), "utf8")).features ?? []).includes("session_identity");
   } catch {
     return false;
   }
 }
 function peerHeld() {
   try {
-    const status = JSON.parse(readFileSync18(join42(stateDir, "status.json"), "utf8"));
+    const status = JSON.parse(readFileSync19(join42(stateDir, "status.json"), "utf8"));
     const peer = status.peers?.[peerId];
     if (channel && peer?.toolsOnly && !peer.claiming)
       return false;
@@ -42352,14 +42481,14 @@ var INSTRUCTIONS = [
 var TOOLS_INSTRUCTIONS = ["agent-hub task tools for this project. Messages from other agents reach you as prompts, not through this server.", ACTIONABLE_MESSAGE_INSTRUCTION, roleContract(peerId, roles2(), [], profile2)].join(`
 `);
 var log = (line) => console.error(`[agent-hub] ${line}`);
-var text5 = (s) => ({ content: [{ type: "text", text: s }] });
+var text6 = (s) => ({ content: [{ type: "text", text: s }] });
 var server = new Server({ name: "agent-hub", version: VERSION }, toolsMode ? { capabilities: { tools: { listChanged: true } }, instructions: TOOLS_INSTRUCTIONS } : { capabilities: channel ? { experimental: { "claude/channel": {} }, tools: { listChanged: true } } : { tools: { listChanged: true } }, instructions: INSTRUCTIONS });
 var inbox = [];
 var hub;
 var detached;
 var offline = () => detached === "detached by the person" ? `detached by the person; this session no longer acts as ${peerId}. Stop here and tell the person. If they want this session back, start a fresh ahub claude.` : detached ?? "hub is not running for this project (start it with: ahub up).";
 var offlineToolResult = (suffix = "") => {
-  const result = text5(`${offline()}${suffix}`);
+  const result = text6(`${offline()}${suffix}`);
   return detached === "detached by the person" ? { ...result, isError: true } : result;
 };
 var pendingQueued;
@@ -42624,17 +42753,17 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
 async function callTool(req, signal) {
   const { name, arguments: args } = req.params;
   if (hub?.standby)
-    return text5(detached ?? HELD);
+    return text6(detached ?? HELD);
   if (unidentified)
-    return { ...text5(UNIDENTIFIED), isError: true };
+    return { ...text6(UNIDENTIFIED), isError: true };
   if (!own5)
-    return { ...text5(NO_PROJECT), isError: true };
+    return { ...text6(NO_PROJECT), isError: true };
   if (sessionJoin && !sessionSupported())
-    return { ...text5(NO_SESSION_SUPPORT), isError: true };
+    return { ...text6(NO_SESSION_SUPPORT), isError: true };
   if (permissionTool && !IMPLEMENTER_HUB_TOOL_NAMES.includes(name))
-    return { ...text5("tool unavailable to this owned implementer child"), isError: true };
+    return { ...text6("tool unavailable to this owned implementer child"), isError: true };
   if (name === "hub_permission_request") {
-    const deny = (message) => text5(JSON.stringify({ behavior: "deny", message }));
+    const deny = (message) => text6(JSON.stringify({ behavior: "deny", message }));
     if (!permissionTool || !hub)
       return deny("hub permission unavailable");
     if (!acceptsNativePermissionRequest(args)) {
@@ -42656,7 +42785,7 @@ async function callTool(req, signal) {
       const updated = res.wrapperProtocol === 1 ? res.updatedInput : undefined;
       if (res.wrapperProtocol === 1 && (args?.tool_name !== "Bash" || !updated || typeof updated !== "object" || Array.isArray(updated) || typeof updated.command !== "string"))
         return deny("invalid host execution response");
-      return text5(JSON.stringify({ behavior: "allow", updatedInput: updated ?? args?.input }));
+      return text6(JSON.stringify({ behavior: "allow", updatedInput: updated ?? args?.input }));
     } catch {
       return deny("hub permission unavailable");
     }
@@ -42667,8 +42796,8 @@ async function callTool(req, signal) {
     const a = args ?? {};
     const result = await hub.request({ t: "delivery_complete", deliveryId: a.delivery_id, generation: a.delivery_generation });
     if (result.outcome === "unknown")
-      return text5(typeof result.error === "string" ? result.error : "Write outcome unknown. Inspect the delivery before another write; call again only if it is absent, with the same delivery id and generation.");
-    return text5(result.ok ? "delivery completed" : `not completed: ${result.error}`);
+      return text6(typeof result.error === "string" ? result.error : "Write outcome unknown. Inspect the delivery before another write; call again only if it is absent, with the same delivery id and generation.");
+    return text6(result.ok ? "delivery completed" : `not completed: ${result.error}`);
   }
   if (name === "hub_inbox" && (!toolsMode || permissionTool)) {
     let remote = [], notice = "", polling = "", counted = false, heldHint = "", metadataWarning = "", heldBodies = "", heldMetadata;
@@ -42720,7 +42849,7 @@ Nothing is waiting. Do not poll: if you have no assigned task, report and end yo
 
 ${body}`;
     }
-    const result = text5(polling ? `${body}
+    const result = text6(polling ? `${body}
 ${polling}` : body);
     if (heldBodies)
       result.content.push({ type: "text", text: heldBodies });
@@ -42736,21 +42865,21 @@ ${polling}` : body);
       return offlineToolResult(" Message not sent.");
     const res = await hub.request({ t: "send", body, to, reply_to });
     if (!res.ok)
-      return text5(`not sent: ${res.error}`);
+      return text6(`not sent: ${res.error}`);
     if (res.recorded)
-      return text5("recorded only ([FYI]): it is on the hub console and log, and no peer spent a turn on it");
+      return text6("recorded only ([FYI]): it is on the hub console and log, and no peer spent a turn on it");
     if (res.dropped === "hop")
-      return text5(res.notice);
+      return text6(res.notice);
     const sent = `sent to: ${res.targets.join(", ") || "(no other peers attached)"}`;
-    return text5(typeof res.notice === "string" ? `${sent}; ${res.notice}` : sent);
+    return text6(typeof res.notice === "string" ? `${sent}; ${res.notice}` : sent);
   }
   if (TASK_TOOL_NAMES.has(name) || CONDUCTOR_TOOL_NAMES.has(name)) {
     if (!hub)
       return offlineToolResult();
     if (name === "hub_invoke" && !hub.features.includes("invocation"))
-      return { ...text5("error: this hub does not support invocations; restart it with the current agent-hub release (ahub restart)"), isError: true };
+      return { ...text6("error: this hub does not support invocations; restart it with the current agent-hub release (ahub restart)"), isError: true };
     if (name === "hub_ask" && !hub.features.includes("questions"))
-      return { ...text5("error: this hub does not support questions; restart it with the current agent-hub release (ahub restart), or ask the person with hub_send"), isError: true };
+      return { ...text6("error: this hub does not support questions; restart it with the current agent-hub release (ahub restart), or ask the person with hub_send"), isError: true };
     const rawArgs = args ?? {}, operation = toolWriteOperation({ t: "task", op: name });
     let taskArgs = rawArgs, requestId;
     if (operation && Object.hasOwn(rawArgs, "request_id")) {
@@ -42760,10 +42889,10 @@ ${polling}` : body);
     }
     const res = await hub.request({ t: "task", op: name, args: taskArgs, ...requestId !== undefined ? { requestId } : {} }, name === "hub_invoke" ? INVOCATION_CONTROL_TIMEOUT_MS : name === "hub_ask" ? QUESTION_CONTROL_TIMEOUT_MS : undefined, name === "hub_invoke" || name === "hub_ask" ? signal : undefined);
     if (res.outcome === "unknown")
-      return text5(typeof res.error === "string" ? res.error : "Write outcome unknown. Inspect the task before another write; call again only if it is absent, with the same request_id and arguments.");
-    return { ...text5(res.ok ? res.text : `error: ${res.error}`), ...res.ok ? {} : { isError: true } };
+      return text6(typeof res.error === "string" ? res.error : "Write outcome unknown. Inspect the task before another write; call again only if it is absent, with the same request_id and arguments.");
+    return { ...text6(res.ok ? res.text : `error: ${res.error}`), ...res.ok ? {} : { isError: true } };
   }
-  return text5(`unknown tool ${name}`);
+  return text6(`unknown tool ${name}`);
 }
 server.setRequestHandler(CallToolRequestSchema, async (req, extra) => withPendingHint(await callTool(req, extra.signal), req.params.name !== "hub_inbox" && req.params.name !== "hub_source_read"));
 await server.connect(new StdioServerTransport);

@@ -5,6 +5,7 @@ import type { AdapterDefinition } from "./registry-types.ts";
 import type { PermissionMode } from "../hub/permission-mode.ts";
 import { shellQuote } from "../cli/shell-quote.ts";
 import { readConfiguredAdapters, MODES, freeze } from "./configured-adapter-policy.ts";
+import { presetStatusById } from "./presets.ts";
 export { CONFIGURED_ACP_RESERVED_COMMANDS, type ConfiguredAdapterConfig } from "./configured-adapter-policy.ts";
 
 function configuredPrintDefinition(kind: string, declaration: ConfiguredPrintAdapterConfig): AdapterDefinition {
@@ -31,7 +32,9 @@ function configuredPrintDefinition(kind: string, declaration: ConfiguredPrintAda
 export function configuredAcpDefinitions(raw: unknown, builtinKinds: readonly string[]): readonly AdapterDefinition[] {
   return Object.freeze(readConfiguredAdapters(raw, builtinKinds).map(policy => {
     if (policy.type === "print") return configuredPrintDefinition(policy.kind, policy.declaration);
-    const { kind, command, args, argv, displayName, roles, identity, modes, readOnly, nativePolicy } = policy;
+    const { kind, command, args, argv, roles, identity, preset, modes, readOnly, nativePolicy } = policy;
+    // #1809: a kind written from a preset carries its status word wherever its name is shown; a preset the file does not know is untested.
+    const displayName = preset === undefined ? policy.displayName : `${policy.displayName} (${presetStatusById(preset)})`;
     const definition: AdapterDefinition = {
       api: 1, kind, family: kind, displayName, transport: "acp", roles, optional: true, defaultOnRoster: false,
       trust: { onPrem: false, hubSandboxed: false }, identity: { mcp: "acp-session" }, instances: { mode: "headless" },

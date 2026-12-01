@@ -106,7 +106,7 @@ export function runAgents(args: string[], commands: Partial<Record<CompatId, rea
     print(receipt);
     return;
   }
-  if (sub !== undefined) fail("usage: ahub agents [--json] | ahub agents --latest [--json] | ahub agents trust <id> <version> [--revoke]");
+  if (sub !== undefined) fail("usage: ahub agents [--json] | ahub agents --latest [--json] | ahub agents trust <id> <version> [--revoke] | ahub agents presets [--json] | ahub agents add <preset> [--as <kind>]");
   const rows = agentVersions(commands);
   if (args.includes("--json")) return console.log(JSON.stringify(rows.map(row => ({ id: row.id, executable: row.executable ?? null, ...row.verdict, policy: row.policy })), null, 2));
   print(new Report(columns, ascii).append(renderAgents(rows, columns, ascii)));

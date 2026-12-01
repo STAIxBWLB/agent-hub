@@ -10,6 +10,8 @@ interface ConfiguredAcpAdapterConfig {
   displayName: string;
   roles: readonly string[];
   identity?: { name: string; version: string };
+  /** #1809: the preset this declaration was written from; the status word shown beside the kind comes from it. */
+  preset?: string;
   permission?: Partial<Record<PermissionMode, string>>;
   readOnly?: string;
 }
@@ -18,7 +20,7 @@ export type ConfiguredAdapterConfig = ConfiguredAcpAdapterConfig | ConfiguredPri
 type ConfiguredPolicy =
   | { type: "print"; kind: string; declaration: ConfiguredPrintAdapterConfig }
   | { type: "acp"; kind: string; command: string; args: string[]; argv: string[]; displayName: string; roles: string[];
-      identity: ConfiguredAcpAdapterConfig["identity"]; modes: ConfiguredAcpAdapterConfig["permission"]; readOnly: string | undefined;
+      identity: ConfiguredAcpAdapterConfig["identity"]; preset: string | undefined; modes: ConfiguredAcpAdapterConfig["permission"]; readOnly: string | undefined;
       nativePolicy: { modes?: ConfiguredAcpAdapterConfig["permission"]; readOnly?: string } };
 
 const fail = (field: string, reason: string): never => { throw new Error(`${field}: ${reason}`); };
@@ -84,7 +86,7 @@ export function readConfiguredAdapters(raw: unknown, builtinKinds: readonly stri
     if (!/^[a-z][a-z0-9-]{0,31}$/.test(kind) || reserved.has(kind)) return fail(at, "kind is invalid, reserved or collides with a builtin");
     const input = fields(descriptor.value, at);
     if (input.transport?.value === "print") return { type: "print", kind, declaration: parsePrint(input, at) };
-    if (Object.keys(input).some(key => !["transport", "command", "args", "displayName", "roles", "identity", "permission", "readOnly"].includes(key))) return fail(at, "unknown or privileged field");
+    if (Object.keys(input).some(key => !["transport", "command", "args", "displayName", "roles", "identity", "permission", "readOnly", "preset"].includes(key))) return fail(at, "unknown or privileged field");
     if (input.transport?.value !== "acp") return fail(`${at}.transport`, "must be acp or print");
     const command = text(input.command?.value, `${at}.command`), args = input.args ? list(input.args.value, `${at}.args`, 128) : [];
     // The supported contract is a foreground owned stdio process, never an attachment/proxy selector.
@@ -114,9 +116,11 @@ export function readConfiguredAdapters(raw: unknown, builtinKinds: readonly stri
       if (!Object.keys(modes).length) modes = undefined; // `permission: {}` maps nothing: unmanaged, exactly like an omitted map
     }
     const readOnly = input.readOnly ? text(input.readOnly.value, `${at}.readOnly`, 256) : undefined;
+    const preset = input.preset ? text(input.preset.value, `${at}.preset`, 32) : undefined;
+    if (preset !== undefined && !/^[a-z][a-z0-9-]{0,31}$/.test(preset)) return fail(`${at}.preset`, "must be a preset id");
     const nativePolicy = freeze({ ...(modes ? { modes } : {}), ...(readOnly ? { readOnly } : {}) });
     const argv = freeze([command, ...args]);
     identity = identity && freeze(identity);
-    return { type: "acp", kind, command, args, argv, displayName, roles, identity, modes, readOnly, nativePolicy };
+    return { type: "acp", kind, command, args, argv, displayName, roles, identity, preset, modes, readOnly, nativePolicy };
   }));
 }
