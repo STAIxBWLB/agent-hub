@@ -26,11 +26,11 @@ test("#1811 AC6 the command prints the block, writes nothing and fails plainly w
   try {
     const ok = run(`${bin}:${process.env.PATH}`);
     expect(ok.status).toBe(0);
-    expect(Object.keys(JSON.parse(ok.stdout).accounts).sort()).toEqual(["claude-1", "claude-2", "team-lab"]);
+    expect(Object.keys(JSON.parse(ok.stdout).accounts).sort()).toEqual(["claude-1", "claude-2", "codex-1"]);
     expect(ok.stdout + ok.stderr).not.toContain("example.test");
     expect(readdirSync(project)).toEqual([]);
     const block = JSON.parse(ok.stdout).accounts as Record<string, { kind: string; home: string }>;
-    expect(block["team-lab"]).toEqual({ kind: "codex", home: "/REPLACE/WITH/THE/ABSOLUTE/HOME" });
+    expect(block["codex-1"]).toEqual({ kind: "codex", home: "/REPLACE/WITH/THE/ABSOLUTE/HOME" });
     for (const secret of ["SECRET", "example.test", "Org Two", "WS-", "PROV"]) expect(ok.stdout + ok.stderr).not.toContain(secret);
     expect(Object.values(block).some(account => account.kind === "opencode")).toBe(false);
     expect(ok.stderr).toContain("replace");
@@ -38,10 +38,17 @@ test("#1811 AC6 the command prints the block, writes nothing and fails plainly w
     expect(() => readAccounts(block)).toThrow();
     const filled: Record<string, { kind: string; home: string }> = {};
     for (const [label, account] of Object.entries(block)) { const home = join(dir, `home-${label}`); mkdirSync(home); filled[label] = { kind: account.kind, home }; }
-    expect(Object.keys(readAccounts(filled)).sort()).toEqual(["claude-1", "claude-2", "team-lab"]);
+    expect(Object.keys(readAccounts(filled)).sort()).toEqual(["claude-1", "claude-2", "codex-1"]);
     const missing = run("/usr/bin:/bin");
     expect(missing.status).not.toBe(0);
     expect(missing.stderr).toContain("orca command is not on the PATH");
+    expect(block["codex-1"]).toBeDefined();
+    expect(Object.keys(block).some(label => label.includes("team"))).toBe(false);
+    writeFileSync(join(bin, "orca"), "#!/bin/sh\nexit 1\n");
+    const failed = run(`${bin}:${process.env.PATH}`);
+    expect(failed.status).not.toBe(0);
+    expect(failed.stderr).toContain("exited with status 1");
+    expect(failed.stderr).toContain("orca account list --json");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

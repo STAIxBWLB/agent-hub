@@ -5,20 +5,13 @@ import { withoutOrcaEnv } from "../hub/orca-env.ts";
 
 /**
  * #1811 T4: `ahub accounts import --from orca` (person only, src/cli/identity.ts). One read of `orca account list --json`, then a printed `accounts` block for the accounts spec
- * (#1810) in `.agenthub/config.local.json`. It writes nothing, and it prints no email, no account id, no organization and no workspace id: a label is Orca's workspace label
- * when that is a plain word, else `<kind>-<n>`. A home is printed only when Orca's own output carries one; otherwise a placeholder the person must replace, which
+ * (#1810) in `.agenthub/config.local.json`. It writes nothing, and it prints no email, no account id, no organization and no workspace id: a label is `<kind>-<n>` only: Orca's workspace
+ * label can be a team or organization name, and the label is shown in status. A home is printed only when Orca's own output carries one; otherwise a placeholder the person must replace, which
  * `readAccounts` refuses until they do.
  */
-const LABEL = /^[a-z][a-z0-9-]{0,31}$/;
 const HOME_PLACEHOLDER = "/REPLACE/WITH/THE/ABSOLUTE/HOME";
 
 interface ImportedAccounts { readonly accounts: Record<string, { kind: string; home: string }>; readonly notes: string[] }
-
-const slug = (value: unknown): string | undefined => {
-  if (typeof value !== "string" || value.includes("@")) return undefined;
-  const text = value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-  return LABEL.test(text) && text !== "default" ? text : undefined;
-};
 
 /** Pure: Orca's `result` object (kind to `{ accounts: [...] }`) to a declaration. Only a kind the hub can bind to a home is read; the rest is ignored. */
 function importOrcaAccounts(result: unknown): ImportedAccounts {
@@ -34,8 +27,7 @@ function importOrcaAccounts(result: unknown): ImportedAccounts {
       if (counter >= MAX_ACCOUNTS_PER_KIND) { notes.push(`${kind}: only the first ${MAX_ACCOUNTS_PER_KIND} accounts are listed (the limit per kind)`); break; }
       counter++;
       const row = entry as Record<string, unknown>;
-      let label = slug(row.workspaceLabel) ?? `${kind}-${counter}`;
-      for (let n = 2; accounts[label]; n++) label = `${kind}-${counter}-${n}`;
+      const label = `${kind}-${counter}`;
       const home = typeof row.home === "string" && row.home.startsWith("/") ? row.home : HOME_PLACEHOLDER;
       accounts[label] = { kind, home };
     }
@@ -47,12 +39,18 @@ function importOrcaAccounts(result: unknown): ImportedAccounts {
 
 function readOrcaAccounts(timeoutMs = 5_000): { ok: true; result: unknown } | { ok: false; reason: string } {
   const run = spawnSync("orca", ["account", "list", "--json"], { encoding: "utf8", timeout: timeoutMs, maxBuffer: 1024 * 1024, env: withoutOrcaEnv(childEnv(process.env)) });
-  if (run.error) return { ok: false, reason: (run.error as NodeJS.ErrnoException).code === "ENOENT" ? "the orca command is not on the PATH" : "the orca command did not answer in time" };
-  if (run.status !== 0) return { ok: false, reason: "the orca command failed" };
+  const NEXT = "run `orca account list --json` to see Orca's own answer";
+  if (run.error) {
+    const code = (run.error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return { ok: false, reason: "the orca command is not on the PATH; install Orca or add its command to the PATH" };
+    if (code === "ETIMEDOUT" || run.signal) return { ok: false, reason: `the orca command did not answer within ${Math.round(timeoutMs / 1000)} seconds; ${NEXT}` };
+    return { ok: false, reason: `the orca command could not be started (${code ?? "unknown error"}); ${NEXT}` };
+  }
+  if (run.status !== 0) return { ok: false, reason: `the orca command exited with status ${run.status}; ${NEXT}` };
   try {
     const parsed = JSON.parse(run.stdout) as { ok?: unknown; result?: unknown };
-    return parsed && parsed.ok !== false && parsed.result !== undefined ? { ok: true, result: parsed.result } : { ok: false, reason: "orca answered without a result" };
-  } catch { return { ok: false, reason: "orca answered with something that is not JSON" }; }
+    return parsed && parsed.ok !== false && parsed.result !== undefined ? { ok: true, result: parsed.result } : { ok: false, reason: "orca answered without a result; run `orca account list --json` and check that it prints { ok: true, result }" };
+  } catch { return { ok: false, reason: "orca answered with something that is not JSON; run `orca account list --json` and check that it prints { ok: true, result }" }; }
 }
 
 /** The block as pretty JSON text, built here so the print is plain text for the person to paste, not a data reply. */
