@@ -1,0 +1,94 @@
+import { types } from "node:util";
+import { statSync } from "node:fs";
+import { isAbsolute, sep } from "node:path";
+import { canonicalHome } from "./instances.ts";
+import { ADAPTERS, definitionOf, isFixedBuiltinDefinition } from "../adapters/registry.ts";
+
+/**
+ * #1810: an account is a label the person declares for a kind and a home, never an identity. The label is what the hub stores, shows and logs. The path stays
+ * in `config.local.json` and in this module's return value; no event, log, status reply or CLI output carries it (#1806 AC7).
+ */
+interface AccountDeclaration { readonly kind: string; readonly home: string }
+export type Accounts = Readonly<Record<string, AccountDeclaration>>;
+
+/** The label of a peer without a declared account: its budget key stays the bare kind, exactly as before accounts existed. */
+export const DEFAULT_ACCOUNT_LABEL = "default";
+/** The kinds whose home variable the hub already handles (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). A kind with no confirmed variable stays out. */
+/** The fixed builtin kinds with a native account home: the Claude channel and the Codex app-server. Read from the registry, never named here. */
+export const isClaudeAccountKind = (kind: string): boolean => isClaudeKind(kind);
+const isClaudeKind = (kind: string): boolean => { const def = definitionOf(kind); return isFixedBuiltinDefinition(def) && def?.transport === "claude-channel"; };
+const isCodexKind = (kind: string): boolean => { const def = definitionOf(kind); return isFixedBuiltinDefinition(def) && def?.start.daemonPort === "codex-appserver"; };
+const accountKinds = (): string[] => ADAPTERS.map(adapter => adapter.kind).filter(kind => isClaudeKind(kind) || isCodexKind(kind));
+const MAX_ACCOUNTS_PER_KIND = 8;
+const LABEL = /^[a-z][a-z0-9-]{0,31}$/;
+const fail = (field: string, reason: string): never => { throw new Error(`${field}: ${reason}`); };
+
+/** Own data descriptors only: an accessor, a proxy, a symbol or a custom prototype is not configuration. */
+function plain(value: unknown, field: string): Record<string, PropertyDescriptor> {
+  if (!value || typeof value !== "object" || types.isProxy(value) || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length) return fail(field, "must be a plain own-data object");
+  const descriptors: Record<string, PropertyDescriptor> = Object.assign(Object.create(null), Object.getOwnPropertyDescriptors(value));
+  if (Object.values(descriptors).some(entry => !Object.hasOwn(entry, "value") || !entry.enumerable)) return fail(field, "must contain enumerable data fields only");
+  return descriptors;
+}
+
+/**
+ * Validate `accounts` as `jcode_home` is: each home absolute and an existing directory, no two the same directory however they are spelled
+ * and none nested in another, at most 8 per kind, and every label a plain word that is not `default`. Throws a message that names the label, never a path.
+ */
+export function readAccounts(raw: unknown): Accounts {
+  if (raw === undefined) return Object.freeze({});
+  const declared = plain(raw, "accounts");
+  const out: Record<string, AccountDeclaration> = {};
+  const seen: { label: string; key: string; identity?: string }[] = [];
+  const perKind: Record<string, number> = {};
+  for (const [label, descriptor] of Object.entries(declared)) {
+    const at = `accounts.${label}`;
+    if (!LABEL.test(label) || label === DEFAULT_ACCOUNT_LABEL) return fail(at, `the label must be a lowercase word of at most 32 characters and not "${DEFAULT_ACCOUNT_LABEL}"`);
+    const entry = plain(descriptor.value, at);
+    if (Object.keys(entry).some(key => key !== "kind" && key !== "home")) return fail(at, "only kind and home are accepted");
+    const kind: unknown = entry.kind?.value, home: unknown = entry.home?.value;
+    if (typeof kind !== "string" || !accountKinds().includes(kind)) return fail(`${at}.kind`, `must be one of ${accountKinds().join(", ")}`);
+    if (typeof home !== "string" || !isAbsolute(home) || !home.trim() || Buffer.byteLength(home) > 4096 || /\p{Cc}/u.test(home)) return fail(`${at}.home`, "must be a nonempty control-free absolute path of at most 4096 bytes");
+    let info;
+    try { info = statSync(home); } catch { /* reported below, without the path */ }
+    if (!info?.isDirectory()) return fail(`${at}.home`, "is not an existing directory; the person creates it and signs in there first");
+    if ((perKind[kind] = (perKind[kind] ?? 0) + 1) > MAX_ACCOUNTS_PER_KIND) return fail(`accounts`, `at most ${MAX_ACCOUNTS_PER_KIND} ${kind} accounts are supported`);
+    const canonical = canonicalHome(home);
+    for (const other of seen) {
+      if (canonical.key === other.key || (canonical.identity !== undefined && canonical.identity === other.identity)) return fail(`${at}.home`, `is the same directory as accounts.${other.label}`);
+      if (canonical.key.startsWith(`${other.key}${sep}`) || other.key.startsWith(`${canonical.key}${sep}`)) return fail(`${at}.home`, `is nested inside or around accounts.${other.label}`);
+    }
+    seen.push({ label, ...canonical });
+    out[label] = Object.freeze({ kind, home });
+  }
+  return Object.freeze(out);
+}
+
+/**
+ * The label of the declared account whose home is `home` for a kind, or `default` for an undeclared home. The path is compared and discarded here:
+ * only a label comes back, so no caller can store, log or show it (#1806 AC7).
+ */
+export function labelForHome(home: unknown, kind: string, accounts: Accounts | undefined): string {
+  if (!accounts || typeof home !== "string" || !isAbsolute(home) || Buffer.byteLength(home) > 4096 || /\p{Cc}/u.test(home)) return DEFAULT_ACCOUNT_LABEL;
+  const mine = canonicalHome(home);
+  for (const [label, declared] of Object.entries(accounts)) {
+    if (declared.kind !== kind) continue;
+    const other = canonicalHome(declared.home);
+    if (mine.key === other.key || (mine.identity !== undefined && mine.identity === other.identity)) return label;
+  }
+  return DEFAULT_ACCOUNT_LABEL;
+}
+
+/** A budget key: the bare account for the default label (today's key, so a project without accounts is unchanged), `<account>:<label>` otherwise. A peer id never contains a colon. */
+export function accountKey(account: string, label: string | undefined): string {
+  return label === undefined || label === DEFAULT_ACCOUNT_LABEL ? account : `${account}:${label}`;
+}
+/** The account a key was built from: `claude:team` is `claude`. */
+export const baseAccount = (key: string): string => key.split(":", 1)[0]!;
+export { homeTag } from "./home-tag.ts";
+
+/** #1810: whether a bare `claude-usage.json` reading came from a declared account's home (its `home` tag). That reading is reported under `claude:<label>`, so the bare key must not take it too. */
+export function isDeclaredReading(homeTagOfReading: unknown, accounts: Accounts | undefined, tagOf: (home: string) => string): boolean {
+  if (typeof homeTagOfReading !== "string" || !accounts) return false;
+  return Object.values(accounts).some(declared => isClaudeKind(declared.kind) && tagOf(declared.home) === homeTagOfReading);
+}

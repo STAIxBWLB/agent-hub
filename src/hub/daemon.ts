@@ -53,6 +53,8 @@ import { parseReleaseGuardArgv, parseReleasePushUpdates } from "../cli/sdlc-rele
 import type { DocEvidence, ReleaseReportPolicy } from "./sdlc-release.ts";
 import { loadExternalAdapterDefinitions, readAdapterModuleDeclarations, externalModuleIdentity, externalModuleIdentityCurrent } from "../adapters/external-modules.ts";
 import { WsPeer, isWsPeer } from "../adapters/channel-peer.ts";
+import { homeTag } from "./home-tag.ts";
+import { accountKey, baseAccount, isClaudeAccountKind, isDeclaredReading, DEFAULT_ACCOUNT_LABEL, labelForHome } from "./accounts.ts";
 import { ownerToolEffect, canonicalWriteUnknown } from "./no-writes.ts";
 import { NativeHookLaunches, type NativeHookLaunch } from "./native-hook-launch.ts";
 import { InstructionReceipts, MAX_PROMPT_BYTES } from "./instruction-receipt.ts";
@@ -503,6 +505,8 @@ interface Client {
   channel?: boolean;
   channelEvidence?: "development-channel-launch" | "inherited-marker" | "launch-unverified" | "unknown" | "unreported";
   clientPid?: number;
+  /** #1810: the declared account label of the session home; absent for an undeclared home. Never a path. */
+  accountLabel?: string;
   /** #1385: the agent-hub version the client's hello reported, kept only when `displayVersion` accepts it. Display only. */
   clientVersion?: string;
   cwd?: string;
@@ -811,8 +815,17 @@ export async function startDaemon(opts: DaemonOptions) {
   };
   // #514b: undo resolves the managed checklist key, which is not a settings row, and every other key through the project-scoped lookup above (declared instances, the adapter catalog, a stale roster key).
   const undoableDef = (key: unknown): SettingDef | string => key === AUTONOMY_UNDO.key ? AUTONOMY_UNDO : key === LEARN_CHECKLIST.key ? LEARN_CHECKLIST : settingDef(key);
-  const accountOf = (peer: string) => definitionOf(peer)?.budget?.account ?? peer;
-  const accountMembers = (account: string) => SUPPORTED_PEERS.filter(peer => accountOf(peer) === account);
+  // #1810: the budget key of a peer is its account, plus `:<label>` when its session runs under a declared account. An undeclared home keeps the bare key (today's), a key built here
+  // resolves to itself (the budget requires an idempotent resolver), and no peer id contains a colon.
+  // Any peer that carries an `accountLabel` (the channel peer does) reports it; this is a read of a display label, not a host branch on the peer class.
+  const peerAccountLabel = (peer: string): string | undefined => (bus.peers.get(peer) as { accountLabel?: string } | undefined)?.accountLabel;
+  const accountOf = (peer: string): string => {
+    if (peer.includes(":")) return peer;
+    const label = peerAccountLabel(peer);
+    const account = definitionOf(peer)?.budget?.account ?? (label === undefined ? undefined : declarations[peer]?.kind) ?? peer;
+    return accountKey(account, label);
+  };
+  const accountMembers = (account: string) => [...new Set([...SUPPORTED_PEERS, ...Object.keys(declarations)])].filter(peer => accountOf(peer) === account);
   let rosterChanging: string | undefined;
   let kimiSessionMode: StartMode | undefined;
   let kimiAdmissionId: string | undefined;
@@ -3854,7 +3867,7 @@ export async function startDaemon(opts: DaemonOptions) {
   const startupEvents = startupSeeds.events;
   budget.seedResets(startupEvents.flatMap(e => e.type === "quota_reset" ? [{ peer: e.peer, window: e.window, ...(e.resetsAt !== undefined ? { resetsAt: e.resetsAt } : {}) }] : []));
   // #285 phase 2: Kimi's consumption is the hub's own count of its session wire log (`src/adapters/kimi-wire-usage.ts`), not an ACP total.
-  const softTokenAccount = (peer: string): boolean => definitionOf(accountOf(peer))?.budget?.resetSoftTokensOnResume === true;
+  const softTokenAccount = (peer: string): boolean => definitionOf(baseAccount(accountOf(peer)))?.budget?.resetSoftTokensOnResume === true;
   const softTokenBudget = adapterCatalog.definitions.find(def => def.budget?.resetSoftTokensOnResume)?.budget;
   const softTokenRenewalAt = () => softTokenBudget && budget.renewalAt(softTokenBudget.account);
   const kimiEvents = new KimiEventWriter({ append: event, read: () => readEvents(join(opts.stateDir, "events.jsonl")) }, startupEvents);
@@ -4677,6 +4690,26 @@ export async function startDaemon(opts: DaemonOptions) {
   };
   // Claude's numbers arrive through the status line tee `ahub claude` installs (src/cli/statusline-tee.ts).
   let claudeUsageSeen = 0;
+  const accountUsageSeen = new Map<string, number>();
+  const pollAccountUsage = () => {
+  // #1810: one reading per declared claude account, from the file its home's sessions tee. Keyed `claude:<label>`; a reading for an undeclared home stays with the bare key above.
+    for (const [label, declared] of Object.entries(config.accounts ?? {})) {
+      if (!isClaudeAccountKind(declared.kind)) continue;
+      try {
+        const file = join(opts.stateDir, `claude-usage.${homeTag(declared.home)}.json`);
+        const mtime = statSync(file).mtimeMs;
+        if (accountUsageSeen.get(label) === mtime) continue;
+        accountUsageSeen.set(label, mtime);
+        const usage = JSON.parse(readFileSync(file, "utf8"));
+        for (const adapter of ADAPTERS.filter(adapter => adapter.transport === "claude-channel")) {
+          const windows = readNativeQuota(adapter, usage.rate_limits);
+          if (windows) budget.report(accountKey(adapter.kind, label), windows, false, Number(usage.at) || mtime, undefined);
+        }
+      } catch {
+        // this account has no session yet, or a half-written file: next round
+      }
+    }
+  };
   let bandsRevision = ""; // #481 S7: the board revision and band configuration the last band evaluation that ran saw
   let bandEvaluations = 0; // evaluations that ran (not skipped for an unchanged board); read by tests through the daemon
   const claudeContextSeen = new Map<string, string>();
@@ -4863,12 +4896,14 @@ export async function startDaemon(opts: DaemonOptions) {
     // A verified context path whose hooks stopped altogether has no boundary left to notice it at (issue #108).
     setInterval(() => { for (const peer of [...capable]) checkCapability(peer); }, 30_000),
     setInterval(() => {
+      pollAccountUsage();
       try {
         const file = join(opts.stateDir, "claude-usage.json");
         const mtime = statSync(file).mtimeMs;
         if (mtime === claudeUsageSeen) return;
         claudeUsageSeen = mtime;
         const usage = JSON.parse(readFileSync(file, "utf8"));
+        if (isDeclaredReading(usage.home, config.accounts, homeTag)) return; // a declared home has its own key; it must not pause the default one
         // The file's own timestamp, not "now": a file left behind by yesterday's session is a stale reading, not a fresh one.
         for (const adapter of ADAPTERS.filter(adapter => adapter.transport === "claude-channel")) {
           const windows = readNativeQuota(adapter, usage.rate_limits);
@@ -12076,6 +12111,8 @@ export async function startDaemon(opts: DaemonOptions) {
         if (typeof msg.cwd === "string" && msg.cwd.length <= 4096) sock.data.cwd = msg.cwd;
         const clientPid = Number.isSafeInteger(msg.clientPid) && msg.clientPid > 0 && msg.clientPid <= 2_147_483_647 ? msg.clientPid as number : undefined;
         sock.data.clientPid = clientPid;
+        // #1810: the session's home becomes a declared label here and the path goes no further; an undeclared home is the default label, which sets nothing.
+        { const label = labelForHome(msg.home, definitionOf(c.peer)?.budget?.account ?? declarations[c.peer]?.kind ?? c.peer, config.accounts); if (label !== DEFAULT_ACCOUNT_LABEL) sock.data.accountLabel = label; else delete sock.data.accountLabel; }
         sock.data.clientVersion = c.clientVersion;
         const pushOverPullOnly = msg.channel !== false && ws.attached && ws.pullOnly && !ws.claiming;
         const hasLiveHolder = ws.attached || ws.claiming;
@@ -13886,7 +13923,8 @@ export async function startDaemon(opts: DaemonOptions) {
         if (!def) return void reply({ t: "budget_renew", ok: false, error: "unknown peer; choose a peer shown by ahub budget" });
         if (!def.budget || def.budget.quotaExempt) return void reply({ t: "budget_renew", ok: false, error: "this peer has no renewable quota; inspect ahub budget" });
         const account = accountOf(peer);
-        const compareHomes = mode === "switched" && definitionOf(account)?.start.daemonPort === "codex-appserver";
+        const accountBase = def.budget.account;
+        const compareHomes = mode === "switched" && definitionOf(accountBase)?.start.daemonPort === "codex-appserver";
         const quotaRuntime = (id: string) => isFixedBuiltinDefinition(definitionOf(id)) ? bus.peers.get(id) : undefined;
         const compare = () => {
           if (!compareHomes) return [];
@@ -13913,7 +13951,7 @@ export async function startDaemon(opts: DaemonOptions) {
           if (refused(compare())) throw changed;
         }).then(result => {
           const members = accountMembers(account);
-          if (definitionOf(account)?.start.daemonPort === "codex-appserver") {
+          if (definitionOf(accountBase)?.start.daemonPort === "codex-appserver") {
             for (const id of members) {
               try { quotaRuntime(id)?.readQuotaNow?.(); }
               catch { /* The renewal is already saved. A failed read must not replace its reply. */ }
@@ -13921,7 +13959,7 @@ export async function startDaemon(opts: DaemonOptions) {
           }
           reply({ t: "budget_renew", ok: true, ...result, ...(compareHomes ? { homeComparison: "same" } : {}),
             ...(compareHomes ? { pending: members.filter(id => definitionOf(id)?.start.daemonPort === "codex-appserver") } : {}),
-            ...(mode === "switched" && definitionOf(account)?.transport === "claude-channel" ? {
+            ...(mode === "switched" && definitionOf(accountBase)?.transport === "claude-channel" ? {
               softQuota: "Claude quota stays unknown after switching. Its soft gate is off. A hard refusal still pauses Claude, and you can supply a value with ahub budget set.",
             } : {}) });
         }, error => {

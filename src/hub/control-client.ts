@@ -80,6 +80,8 @@ export interface Hello {
   retainStandby?: true;
   /** Display-only process id, never native-session or authorization evidence. */
   clientPid?: number;
+  /** #1810: the configuration home the session runs under (`CLAUDE_CONFIG_DIR` or the default home). The daemon maps it to a declared label and keeps no path. */
+  home?: string;
   /** #1385: the agent-hub version this client was built from. `connect` always sets it from `VERSION`; display only, never admission, compatibility or authorization evidence. */
   clientVersion?: string;
   projectId?: string;
