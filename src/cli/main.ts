@@ -125,6 +125,8 @@ function localDeclarations(): { scope: Pick<InstanceRoleConfig, "instances" | "c
 }
 const projectCatalog = peerConfig.catalog;
 const configuredCommand = !definitionOf(given) && (projectCatalog.definitionOf(given)?.permission.genericAcp !== undefined || projectCatalog.definitionOf(given)?.start.daemonPort === "configured-print" || peerConfig.declaredExternalInstances?.some(row => row.kind === given) === true);
+// #1809: a configured pull kind (the definition declares `tasks: false`) is a person-run TUI, not a hub start; it has its own launcher below.
+const configuredPull = !definitionOf(given) && projectCatalog.definitionOf(given)?.tasks === false;
 const unboundCaller = detectCliIdentity(process.env);
 const markerNeedsDeclaration = unboundCaller.role === "invalid" && unboundCaller.reason === "AGENTHUB_PEER_ID conflicts with native agent marker"
   && process.env.AGENTHUB_PEER_ID !== undefined && !definitionOf(process.env.AGENTHUB_PEER_ID);
@@ -136,7 +138,8 @@ try {
   if (configuredCommand && !(rest.length === 1 && ["--help", "-h"].includes(rest[0]!))) {
     const selection = parseConfiguredAcpArguments(given, rest, projectCatalog, declaredInstances, peerConfig.declaredExternalInstances);
     nativeSelection = { ...(selection.peer !== given ? { instance: selection.peer } : {}), args: [...rest] };
-  } else nativeSelection = instanceLaunchArguments(given, rest, declaredInstances);
+  } else if (configuredPull) nativeSelection = { args: [...rest] };
+  else nativeSelection = instanceLaunchArguments(given, rest, declaredInstances);
 } catch (error) { fail(startupDiagnostic(error)); }
 const selectedInstance = nativeSelection.instance;
 // `ahub <command> -h` alone asks for that command's help instead of running it, and so does `ahub <command> <sub> -h` when the help lists that subcommand (#1433: `ahub task propose --help` once
@@ -1156,6 +1159,8 @@ async function runConductorCommand(): Promise<void> {
     input = { peer: args[0] };
   } else {
     // Native TUIs return a human launch command through the daemon; an agent shell never executes it.
+    // refusal:by-design human-authority: a pull session is the person's own terminal program, so no command an agent runs can start it.
+    if (configuredPull) fail(`${cmd} is a pull-only TUI: a person starts it in their own terminal with ahub ${cmd}`);
     if (configuredCommand) {
       const selection = parseConfiguredAcpArguments(cmd, args, projectCatalog, declaredInstances, peerConfig.declaredExternalInstances);
       if (selection.preview) return runConfiguredAcpEntry({ kind: cmd, raw: args, catalog: projectCatalog, instances: declaredInstances, declaredExternalInstances: peerConfig.declaredExternalInstances, projectRoot: cwd, connect, print: text => console.log(text) });
@@ -1180,12 +1185,23 @@ async function runConductorCommand(): Promise<void> {
   if (selectedInstance) { const hub = await connect(); try { requirePeerInstances(hub.features); } finally { hub.close(); } }
   console.log(await taskOp(op, input));
 }
+const runConfiguredPull = configuredPull ? async () => {
+  const { pullDeclarationOf } = await import("../adapters/configured-pull.ts");
+  const declared = pullDeclarationOf(projectCatalog.definitionOf(cmd));
+  if (!declared) fail(`${cmd} has no pull declaration; run ahub agents presets to see what can be added`);
+  const preview = args.includes("--print-command") || args.includes("--dry-run");
+  if (!preview) assertLifecycleAvailable(cwd);
+  const { runConfiguredPullEntry } = await import("../adapters/configured-pull-entry.ts");
+  const code = await runConfiguredPullEntry({ kind: cmd, raw: args, catalog: projectCatalog, projectRoot: cwd, stateDir, env: process.env, declared: declared!, connect: connectLaunch, warn,
+    run: (command, argv, env) => { const res = spawnSync(command, argv, { cwd, stdio: "inherit", env }); if (res.error) fail(`cannot run ${command}: ${res.error.message}`); return res.status ?? 1; } });
+  if (code !== 0) process.exitCode = code;
+} : undefined;
 const runConfigured = configuredCommand ? async () => {
   const selection = parseConfiguredAcpArguments(cmd, args, projectCatalog, declaredInstances, peerConfig.declaredExternalInstances);
   if (!selection.preview) assertLifecycleAvailable(cwd);
   await runConfiguredAcpEntry({ kind: cmd, raw: args, catalog: projectCatalog, instances: declaredInstances, declaredExternalInstances: peerConfig.declaredExternalInstances, projectRoot: cwd, connect: connectLaunch, print: text => console.log(text), operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
 } : undefined;
-const run = identity.role === "tools" && commandAccess === "conductor" ? runConductorCommand : (cmd === "sdlc" ? runSdlcCommand : commandLoader(cmd, BUILTIN_CLI_ENTRIES) ? () => dispatchCommand(cmd) : undefined) ?? runConfigured ?? (() => fail(`unknown command "${cmd}"; run ahub help`));
+const run = identity.role === "tools" && commandAccess === "conductor" ? runConductorCommand : (cmd === "sdlc" ? runSdlcCommand : commandLoader(cmd, BUILTIN_CLI_ENTRIES) ? () => dispatchCommand(cmd) : undefined) ?? runConfiguredPull ?? runConfigured ?? (() => fail(`unknown command "${cmd}"; run ahub help`));
 try {
   assertDelegatedAuditConsumer(); // Local command paths must not begin after the authenticated consumer was replaced either.
   await run();

@@ -110,6 +110,16 @@ Configured kinds are headless and off roster by default. Before a start can succ
 
 Grok declarations require explicit `--no-leader`, since native defaults can inherit ambient `[cli] use_leader`. Grok 1.0.62 remains unsupported: its isolated probe lacked initialize identity and refused session creation. The [T0 receipt](verification/2026-10-21-grok-config-acp-t0.md) records the remaining evidence. The full A3 schema and proof boundary are in the [spec amendment](specs/2026-09-19-agent-hub-design.md#amendment-config-only-acp-adapters-a3-451-486).
 
+For `transport: "pull"` (#1809), declare `command`, `args`, `displayName`, `roles` and `versionArgs`;
+`tasks` is optional and only `false` is accepted. `ahub <kind>` runs the command in the person's
+terminal with `AGENTHUB_PEER_ID` and the project context set, after a version probe and a check that the
+running hub loaded the kind and has it on the roster. The session reaches the hub through the bridge
+(`plugins/agent-hub/server.js`) the person registered in that CLI, in the pull-only peer mode agy uses:
+it reads `hub_inbox` and calls hub tools, and nothing is pushed. A `reviewer` role is refused at
+configuration load, and routing refuses the kind as an owner of any task, whoever names it, because
+the definition carries `tasks: false`. The hub never writes another tool's configuration:
+`ahub agents add <preset> --pull` prints the registration command and `ahub doctor` reports a missing one.
+
 For `transport: "print"`, declare `command`, `args`, `displayName`, `roles`,
 `versionArgs`, `versionPin` and `timeoutS` (1 to 300 seconds). Supply one
 `{prompt}` placeholder in `args` or set `stdin: true` with no placeholder.
@@ -133,6 +143,7 @@ resume or native launch overrides. AC5 remains a person-run receipt.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Preset | the tool is gemini, opencode, kiro or copilot | `ahub agents add <preset>` (check `ahub agents presets` for `verified` or `untested`) | ACP stdio, no attach or leader selector; copilot has no ACP line | headless only, no TUI | planner, implementer, verifier, reviewer; no conductor | no PII (cloud trust) | quota unknown | headless instances |
 | Config-only ACP | the tool speaks ACP over stdio | an `adapters.<kind>` entry by hand, as above | ACP stdio, no attach or leader selector | headless only, no TUI | planner, implementer, verifier, reviewer; no conductor | no PII (cloud trust) | quota unknown | headless instances |
+| Config-only pull | you run the tool in your own terminal and it has an MCP client | a `transport: "pull"` entry, or `ahub agents add <preset> --pull`, then register the bridge in the tool yourself | the tool's own TUI over the hub bridge, no hub launch of an agent process | the person's TUI, pull-only, never pushed to | planner, implementer, verifier are recorded but grant no board role while `tasks` is false; no reviewer, owns no task (`tasks: false`) | no PII (cloud trust) | quota unknown | no instances |
 | Config-only print | the tool answers one prompt per run | a `transport: "print"` entry, as above | print, one sandboxed process per message | headless only, no TUI | reviewer and advisor only, never owns a task | no PII (cloud trust) | quota unknown | no instances |
 | External module | it needs its own start or session code | a module, section 5 | the headless ACP host port only, no own protocol | headless only | planner, implementer, verifier, reviewer; no conductor | no PII (cloud trust) | quota unknown | headlessInstances only |
 | Built-in definition | it ships with the hub | an `AdapterDefinition`, section 3 | any the hub supports | any | any | on-prem allowed | readers allowed | any |

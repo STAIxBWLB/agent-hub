@@ -84,7 +84,8 @@ test("#1809 AC2 add refuses an existing kind, a missing executable, no launch li
   expect(f.add(["fixture"]).failures[0]).toContain("already exists");
   expect(f.add(["fixture", "--as", "codex"]).failures[0]).toContain("collides with a builtin");
   expect(f.add(["nope"]).failures[0]).toContain("unknown preset");
-  expect(f.add(["fixture", "--pull"]).failures[0]).toContain("not available in this release");
+  // --pull (hub task 1225) writes a pull kind; it refuses an existing kind like any add
+  expect(f.add(["fixture", "--pull"]).failures[0]).toContain("already exists");
   expect(f.add([]).failures[0]).toContain("usage");
   expect(readFileSync(f.localFile, "utf8")).toBe(before);
   const missing = { ...f.preset, id: "ghost", executable: "ahub-no-such-agent-1809" };
@@ -161,6 +162,13 @@ test("#1809 AC7 every forbidden combination is refused by the loader and the tab
   expect(() => readConfiguredAdapters(print({ instances: { mode: "headless" } }), kinds)).toThrow(); expect(printRow.Instances).toContain("no instances");
   expect(() => readConfiguredAdapters(print({ trust: { onPrem: true } }), kinds)).toThrow(); expect(printRow.PII).toContain("no PII");
   expect(printRow.Surface).toContain("headless only"); expect(printRow.Quota).toContain("quota unknown");
+  const pullRow = wayRow("Config-only pull");
+  const pullDeclaration = (extra: Record<string, unknown>) => ({ a: { transport: "pull", command: "x", args: [], displayName: "X", roles: ["implementer"], versionArgs: ["--version"], ...extra } });
+  expect(() => readConfiguredAdapters(pullDeclaration({ roles: ["reviewer"] }), kinds)).toThrow(); expect(pullRow.Roles).toContain("no reviewer");
+  expect(() => readConfiguredAdapters(pullDeclaration({ tasks: true }), kinds)).toThrow("#1809"); expect(pullRow.Roles).toContain("owns no task");
+  expect(() => readConfiguredAdapters(pullDeclaration({ trust: { onPrem: true } }), kinds)).toThrow(); expect(pullRow.PII).toContain("no PII");
+  expect(() => readConfiguredAdapters(pullDeclaration({ instances: { mode: "headless" } }), kinds)).toThrow(); expect(pullRow.Instances).toContain("no instances");
+  expect(pullRow.Surface).toContain("pull-only, never pushed to"); expect(pullRow.Quota).toContain("quota unknown");
   const moduleRow = wayRow("External module");
   expect(() => validateExternalDefinition(external({ trust: { onPrem: true, hubSandboxed: false } }))).toThrow(); expect(moduleRow.PII).toContain("no PII");
   expect(() => validateExternalDefinition(external({ instances: { mode: "headless" } }))).toThrow("headlessInstances"); expect(moduleRow.Instances).toContain("headlessInstances only");

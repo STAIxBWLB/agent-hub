@@ -25020,6 +25020,330 @@ var init_qwen = __esm(() => {
   };
 });
 
+// src/adapters/configured-adapter-policy.ts
+import { basename as basename8 } from "path";
+import { types as types7 } from "util";
+function fields(raw, at) {
+  if (!raw || typeof raw !== "object" || types7.isProxy(raw) || Array.isArray(raw) || ![Object.prototype, null].includes(Object.getPrototypeOf(raw)) || Object.getOwnPropertySymbols(raw).length)
+    return fail(at, "must be a plain own-data object");
+  const result = Object.assign(Object.create(null), Object.getOwnPropertyDescriptors(raw));
+  if (Object.values(result).some((d) => !Object.hasOwn(d, "value") || !d.enumerable))
+    return fail(at, "enumerable data fields required");
+  return result;
+}
+function text4(raw, at, max = 4096) {
+  if (typeof raw !== "string" || !raw.trim() || Buffer.byteLength(raw) > max || /[\p{Cc}\p{Cf}]/u.test(raw))
+    return fail(at, `must be nonempty control-free text of at most ${max} bytes`);
+  return raw;
+}
+function list3(raw, at, max) {
+  if (!Array.isArray(raw) || types7.isProxy(raw) || Object.getPrototypeOf(raw) !== Array.prototype || Object.getOwnPropertySymbols(raw).length)
+    return fail(at, "must be a string array");
+  const descriptors = Object.assign(Object.create(null), Object.getOwnPropertyDescriptors(raw));
+  const length = descriptors.length?.value;
+  if (!Number.isSafeInteger(length) || length > max || Object.keys(descriptors).length !== length + 1)
+    return fail(at, "array is sparse or too large");
+  return Array.from({ length }, (_, index) => {
+    const d = descriptors[String(index)];
+    if (!d || !Object.hasOwn(d, "value") || !d.enumerable)
+      return fail(at, "array data fields required");
+    return text4(d.value, `${at}.${index}`);
+  });
+}
+function freeze(value) {
+  if (value && typeof value === "object") {
+    for (const item of Object.values(value))
+      freeze(item);
+    Object.freeze(value);
+  }
+  return value;
+}
+function parsePrint(input, at) {
+  if (Object.keys(input).some((key) => !["transport", "command", "args", "stdin", "versionArgs", "versionPin", "timeoutS", "displayName", "roles"].includes(key)))
+    return fail(at, "unknown or privileged print field");
+  const command = text4(input.command?.value, `${at}.command`);
+  const args = input.args ? list3(input.args.value, `${at}.args`, 128) : [];
+  const stdin = input.stdin?.value;
+  const placeholders = args.reduce((count, arg) => count + arg.split("{prompt}").length - 1, 0);
+  if (input.stdin && stdin !== true || (stdin === true ? placeholders !== 0 : placeholders !== 1))
+    return fail(at, "choose stdin: true or exactly one {prompt} placeholder");
+  const versionArgs = list3(input.versionArgs?.value, `${at}.versionArgs`, 128);
+  if (!versionArgs.length || versionArgs.some((arg) => arg.includes("{prompt}")))
+    return fail(`${at}.versionArgs`, "requires fixed version probe arguments");
+  const versionPin = text4(input.versionPin?.value, `${at}.versionPin`, 256).trim();
+  const timeoutS = input.timeoutS?.value;
+  if (!Number.isInteger(timeoutS) || timeoutS < 1 || timeoutS > 300)
+    return fail(`${at}.timeoutS`, "must be an integer from 1 to 300");
+  const displayName = text4(input.displayName?.value, `${at}.displayName`, 256);
+  const roles = list3(input.roles?.value, `${at}.roles`, 2);
+  const advisory = roles.filter((role) => role === "reviewer" || role === "advisor");
+  if (!roles.length || advisory.length !== roles.length || new Set(roles).size !== roles.length)
+    return fail(`${at}.roles`, "only unique reviewer and advisor roles are supported");
+  return freeze({ transport: "print", command, args, ...stdin === true ? { stdin } : {}, versionArgs, versionPin, timeoutS, displayName, roles: advisory });
+}
+function parsePull(input, at) {
+  if (Object.keys(input).some((key) => !["transport", "command", "args", "displayName", "roles", "versionArgs", "tasks", "preset"].includes(key)))
+    return fail(at, "unknown or privileged pull field");
+  if (input.tasks && input.tasks.value !== false)
+    return fail(`${at}.tasks`, "a pull peer cannot own tasks; only false is accepted (spec #1809, decision on pull ownership)");
+  const command = text4(input.command?.value, `${at}.command`), args = input.args ? list3(input.args.value, `${at}.args`, 128) : [];
+  if ([command, ...args].some((arg) => /^--(?:leader|attach|connect|remote)(?:-|=|$)/.test(arg)))
+    return fail(`${at}.args`, "attach/leader selectors are unsupported");
+  const versionArgs = list3(input.versionArgs?.value, `${at}.versionArgs`, 128);
+  if (!versionArgs.length)
+    return fail(`${at}.versionArgs`, "requires fixed version probe arguments");
+  const displayName = text4(input.displayName?.value, `${at}.displayName`, 256), roles = list3(input.roles?.value, `${at}.roles`, 3);
+  if (roles.includes("reviewer"))
+    return fail(`${at}.roles`, "a pull kind cannot be a reviewer (spec #1809): it reads only when it asks, so it cannot meet a review deadline");
+  if (!roles.length || new Set(roles).size !== roles.length || roles.some((role) => !["planner", "implementer", "verifier"].includes(role)))
+    return fail(`${at}.roles`, "pull roles must be unique planner, implementer or verifier");
+  const preset = input.preset ? text4(input.preset.value, `${at}.preset`, 32) : undefined;
+  if (preset !== undefined && !/^[a-z][a-z0-9-]{0,31}$/.test(preset))
+    return fail(`${at}.preset`, "must be a preset id");
+  return freeze({ transport: "pull", command, args, displayName, roles, versionArgs, tasks: false, ...preset ? { preset } : {} });
+}
+function readConfiguredAdapters(raw, builtinKinds) {
+  if (raw === undefined)
+    return Object.freeze([]);
+  const declarations = fields(raw, "adapters");
+  if (Object.keys(declarations).length > 64)
+    return fail("adapters", "at most 64 configured kinds supported");
+  const reserved = new Set([...builtinKinds, ...CONFIGURED_ACP_RESERVED_COMMANDS, "user", "hub", "digest", "constructor", "prototype", "__proto__"]);
+  return Object.freeze(Object.entries(declarations).map(([kind, descriptor]) => {
+    const at = `adapters.${kind}`;
+    if (!/^[a-z][a-z0-9-]{0,31}$/.test(kind) || reserved.has(kind))
+      return fail(at, "kind is invalid, reserved or collides with a builtin");
+    const input = fields(descriptor.value, at);
+    if (input.transport?.value === "print")
+      return { type: "print", kind, declaration: parsePrint(input, at) };
+    if (input.transport?.value === "pull")
+      return { type: "pull", kind, declaration: parsePull(input, at) };
+    if (Object.keys(input).some((key) => !["transport", "command", "args", "displayName", "roles", "identity", "permission", "readOnly", "preset"].includes(key)))
+      return fail(at, "unknown or privileged field");
+    if (input.transport?.value !== "acp")
+      return fail(`${at}.transport`, "must be acp, print or pull");
+    const command = text4(input.command?.value, `${at}.command`), args = input.args ? list3(input.args.value, `${at}.args`, 128) : [];
+    if ([command, ...args].some((arg) => /^--(?:leader|attach|connect|remote)(?:-|=|$)/.test(arg)))
+      return fail(`${at}.args`, "attach/leader selectors are unsupported; command must run foreground owned ACP stdio");
+    const displayName = text4(input.displayName?.value, `${at}.displayName`, 256), roles = list3(input.roles?.value, `${at}.roles`, ROLES.length);
+    if (roles.includes("conductor"))
+      return fail(`${at}.roles`, "conductor requires explicit project role policy, not adapter defaults");
+    if (!roles.length || new Set(roles).size !== roles.length || roles.some((role) => !ROLES.includes(role)))
+      return fail(`${at}.roles`, "roles must be nonempty, known and unique");
+    let identity;
+    if (input.identity) {
+      const value = fields(input.identity.value, `${at}.identity`);
+      if (Object.keys(value).some((key) => !["name", "version"].includes(key)))
+        return fail(`${at}.identity`, "unknown identity field");
+      identity = { name: text4(value.name?.value, `${at}.identity.name`, 256), version: text4(value.version?.value, `${at}.identity.version`, 256) };
+    }
+    const grokContract = kind === "grok" || /^grok(?:\.exe)?$/i.test(basename8(command)) || identity?.name.toLowerCase() === "grok";
+    const noLeader = args.indexOf("--no-leader"), endOptions = args.indexOf("--");
+    if (grokContract && (noLeader < 0 || endOptions >= 0 && noLeader > endOptions || args.some((arg) => arg.startsWith("--no-leader=")))) {
+      return fail(`${at}.args`, "Grok requires explicit --no-leader before argv termination; valued opt-outs are unsupported");
+    }
+    let modes;
+    if (input.permission) {
+      const value = fields(input.permission.value, `${at}.permission`);
+      modes = {};
+      for (const [mode, d] of Object.entries(value)) {
+        if (!MODES.includes(mode))
+          return fail(`${at}.permission.${mode}`, "unknown hub mode");
+        modes[mode] = text4(d.value, `${at}.permission.${mode}`, 256);
+      }
+      if (!Object.keys(modes).length)
+        modes = undefined;
+    }
+    const readOnly = input.readOnly ? text4(input.readOnly.value, `${at}.readOnly`, 256) : undefined;
+    const preset = input.preset ? text4(input.preset.value, `${at}.preset`, 32) : undefined;
+    if (preset !== undefined && !/^[a-z][a-z0-9-]{0,31}$/.test(preset))
+      return fail(`${at}.preset`, "must be a preset id");
+    const nativePolicy = freeze({ ...modes ? { modes } : {}, ...readOnly ? { readOnly } : {} });
+    const argv = freeze([command, ...args]);
+    identity = identity && freeze(identity);
+    return { type: "acp", kind, command, args, argv, displayName, roles, identity, preset, modes, readOnly, nativePolicy };
+  }));
+}
+var fail = (field, reason) => {
+  throw new Error(`${field}: ${reason}`);
+}, CONFIGURED_ACP_RESERVED_COMMANDS, MODES, ROLES;
+var init_configured_adapter_policy = __esm(() => {
+  CONFIGURED_ACP_RESERVED_COMMANDS = Object.freeze(["help", "version", "completion", "projects", "ui", "manager", "setup", "init", "daemon", "up", "console", "recovery-run", "upgrade", "restart", "recovery", "models", "say", "queue", "watch", "tail", "budget", "backlog", "release", "board", "sdlc", "task", "review", "remember", "ask", "route", "pause", "resume", "stop", "permission", "roster", "settings", "permit", "pet", "status", "logs", "export", "bench", "memory", "goal", "research", "report", "facts", "check-path", "turns", "undo", "kill", "reset", "role", "doctor"]);
+  MODES = ["ask", "ask-when-needed", "never-ask"];
+  ROLES = ["planner", "implementer", "verifier", "reviewer"];
+});
+
+// templates/presets/agents.json
+var agents_default;
+var init_agents = __esm(() => {
+  agents_default = {
+    schemaVersion: 1,
+    presets: [
+      {
+        id: "gemini",
+        displayName: "Gemini CLI",
+        executable: "gemini",
+        acp: { args: ["--acp"], identity: { name: "gemini-cli" } },
+        versionArgs: ["--version"],
+        mcp: {
+          add: ["gemini", "mcp", "add", "--scope", "user", "{name}", "{command}", "{args}"],
+          check: { file: "~/.gemini/settings.json", key: "mcpServers" }
+        },
+        recorded: "gemini 0.67.0, 2026-12-01: launch line from `gemini --help`, ACP identity from `initialize`, registration from `gemini mcp add --help`",
+        status: "untested",
+        receipt: null
+      },
+      {
+        id: "opencode",
+        displayName: "opencode",
+        executable: "opencode",
+        acp: { args: ["acp"], identity: { name: "OpenCode" } },
+        versionArgs: ["--version"],
+        mcp: {
+          add: null,
+          check: { file: "~/.config/opencode/opencode.json", key: "mcp" }
+        },
+        recorded: "opencode 1.19.5, 2026-12-01: launch line from `opencode acp --help`, ACP identity from `initialize`; `opencode mcp add` is interactive, so the registration is made in that menu or by editing the file",
+        status: "untested",
+        receipt: null
+      },
+      {
+        id: "kiro",
+        displayName: "Kiro CLI",
+        executable: "kiro-cli",
+        acp: { args: ["acp"], identity: { name: "Kiro CLI Agent" } },
+        versionArgs: ["--version"],
+        mcp: {
+          add: ["kiro-cli", "mcp", "add", "--name", "{name}", "--scope", "global", "--command", "{command}", "--args", "{args}"],
+          check: { file: "~/.kiro/settings/mcp.json", key: "mcpServers" }
+        },
+        recorded: "kiro-cli 3.7.1, 2026-12-01: launch line from `kiro-cli acp --help`, ACP identity from `initialize`, registration from `kiro-cli mcp add --help`",
+        status: "untested",
+        receipt: null
+      },
+      {
+        id: "copilot",
+        displayName: "GitHub Copilot CLI",
+        executable: "copilot",
+        versionArgs: ["--version"],
+        mcp: {
+          add: ["copilot", "mcp", "add", "{name}", "--", "{command}", "{args}"],
+          check: { file: "~/.copilot/mcp-config.json", key: "mcpServers" }
+        },
+        recorded: "copilot 1.0.107, 2026-12-01: `copilot --help` lists no ACP mode, so there is no headless launch line; registration from `copilot mcp add --help`",
+        status: "untested",
+        receipt: null
+      }
+    ]
+  };
+});
+
+// src/adapters/presets.ts
+import { existsSync as existsSync11, readFileSync as readFileSync16 } from "fs";
+import { fileURLToPath as fileURLToPath2 } from "url";
+function text5(value, at) {
+  if (typeof value !== "string" || !value || value.length > 512)
+    throw new Error(`presets: ${at} must be a short nonempty string`);
+  return value;
+}
+function words(value, at) {
+  if (!Array.isArray(value) || value.length > 32)
+    throw new Error(`presets: ${at} must be a short list`);
+  return value.map((item, index) => text5(item, `${at}[${index}]`));
+}
+function loadPresets(raw = agents_default) {
+  const file = raw;
+  if (file?.schemaVersion !== 1 || !Array.isArray(file.presets))
+    throw new Error("presets: unsupported file");
+  const seen = new Set;
+  return Object.freeze(file.presets.map((entry, index) => {
+    const at = `presets[${index}]`;
+    const unknown = Object.keys(entry).filter((key) => !["id", "displayName", "executable", "acp", "versionArgs", "mcp", "recorded", "status", "receipt"].includes(key));
+    if (unknown.length)
+      throw new Error(`presets: ${at} has unknown field ${unknown[0]}`);
+    const id = text5(entry.id, `${at}.id`);
+    if (!KIND.test(id) || seen.has(id))
+      throw new Error(`presets: ${at}.id is invalid or repeated`);
+    seen.add(id);
+    const acp = entry.acp;
+    const mcp = entry.mcp;
+    if (entry.status !== "verified" && entry.status !== "untested")
+      throw new Error(`presets: ${at}.status must be verified or untested`);
+    if (entry.receipt !== null && typeof entry.receipt !== "string")
+      throw new Error(`presets: ${at}.receipt must be a path or null`);
+    return {
+      id,
+      displayName: text5(entry.displayName, `${at}.displayName`),
+      executable: text5(entry.executable, `${at}.executable`),
+      ...acp ? { acp: { args: words(acp.args, `${at}.acp.args`), identity: { name: text5(acp.identity?.name, `${at}.acp.identity.name`) } } } : {},
+      versionArgs: words(entry.versionArgs, `${at}.versionArgs`),
+      mcp: { add: mcp?.add === null ? null : words(mcp?.add, `${at}.mcp.add`), check: { file: text5(mcp?.check?.file, `${at}.mcp.check.file`), key: text5(mcp?.check?.key, `${at}.mcp.check.key`) } },
+      recorded: text5(entry.recorded, `${at}.recorded`),
+      status: entry.status,
+      receipt: entry.receipt
+    };
+  }));
+}
+function presetStatus(preset, root = REPOSITORY_ROOT) {
+  return preset.status === "verified" && preset.receipt !== null && preset.receipt.startsWith("docs/verification/") && !preset.receipt.includes("..") && existsSync11(new URL(preset.receipt, root)) ? "verified" : "untested";
+}
+function presetStatusById(id, presets = loadPresets()) {
+  const row = presets.find((preset) => preset.id === id);
+  return row ? presetStatus(row) : "untested";
+}
+var REPOSITORY_ROOT, KIND, BRIDGE_BUNDLE;
+var init_presets = __esm(() => {
+  init_agents();
+  REPOSITORY_ROOT = new URL("../../", import.meta.url);
+  KIND = /^[a-z][a-z0-9-]{0,31}$/;
+  BRIDGE_BUNDLE = fileURLToPath2(new URL("../../plugins/agent-hub/server.js", import.meta.url));
+});
+
+// src/adapters/configured-pull.ts
+function configuredPullDefinition(kind, declaration) {
+  const { command, args, roles, preset } = declaration;
+  const displayName = preset === undefined ? declaration.displayName : `${declaration.displayName} (${presetStatusById(preset)})`;
+  const argv = [command, ...args];
+  const definition = freeze({
+    api: 1,
+    kind,
+    family: kind,
+    displayName,
+    roles,
+    tasks: false,
+    transport: "ws-pull",
+    optional: true,
+    defaultOnRoster: false,
+    trust: { onPrem: false, hubSandboxed: false },
+    identity: { mcp: "channel-plugin" },
+    start: {
+      forms: ["tui"],
+      defaultForm: "tui",
+      conductorStartable: false,
+      hubSwitches: [],
+      ownedFlags: [],
+      launch: (context) => ({ cmd: command, args: [...args, ...context.userArgs], metadata: { packageEntrypoint: context.entrypoint, argv: [...argv, ...context.userArgs], command: [...argv, ...context.userArgs].map(shellQuote3).join(" "), env: {} } }),
+      conductorStartArgs: (given) => given.length ? new Error(`conductor starts accept no launch overrides; use ahub ${kind}`) : {}
+    },
+    attach: { externalHello: true, pullOnlyForms: ["tui"], pullOnlyNotice: CONFIGURED_PULL_NOTICE },
+    permission: { unmanaged: `${kind} selects its own permission mode in its TUI; no hub permission mode`, unmanagedForms: ["tui"], unmanagedNote: `${kind} approves tools in its own TUI; no hub permission mode`, unmanagedStatusNote: "unmanaged native permission policy" },
+    session: { idField: "sessionId", currentId: () => {
+      return;
+    }, freshOnRestore: true, recoveryRefusal: () => `${kind} is a pull-only session with no retained state; start it again with ahub ${kind}` },
+    turnEnd: "adapter",
+    cli: { command: kind, startWords: () => [kind] },
+    display: { palette: { fg: "white", bg: "black" } }
+  });
+  declarations.set(definition, declaration);
+  return definition;
+}
+var CONFIGURED_PULL_NOTICE = "pull-only TUI: messages wait for hub_inbox; no pushed delivery, no task ownership, no hub permission mode or session recovery", declarations;
+var init_configured_pull = __esm(() => {
+  init_configured_adapter_policy();
+  init_presets();
+  declarations = new WeakMap;
+});
+
 // src/adapters/configured-print.ts
 import { statSync as statSync7 } from "fs";
 import { isAbsolute as isAbsolute12 } from "path";
@@ -25186,260 +25510,6 @@ ${tail}` : cause, reply, false);
   };
 });
 
-// src/adapters/configured-adapter-policy.ts
-import { basename as basename8 } from "path";
-import { types as types7 } from "util";
-function fields(raw, at) {
-  if (!raw || typeof raw !== "object" || types7.isProxy(raw) || Array.isArray(raw) || ![Object.prototype, null].includes(Object.getPrototypeOf(raw)) || Object.getOwnPropertySymbols(raw).length)
-    return fail(at, "must be a plain own-data object");
-  const result = Object.assign(Object.create(null), Object.getOwnPropertyDescriptors(raw));
-  if (Object.values(result).some((d) => !Object.hasOwn(d, "value") || !d.enumerable))
-    return fail(at, "enumerable data fields required");
-  return result;
-}
-function text4(raw, at, max = 4096) {
-  if (typeof raw !== "string" || !raw.trim() || Buffer.byteLength(raw) > max || /[\p{Cc}\p{Cf}]/u.test(raw))
-    return fail(at, `must be nonempty control-free text of at most ${max} bytes`);
-  return raw;
-}
-function list3(raw, at, max) {
-  if (!Array.isArray(raw) || types7.isProxy(raw) || Object.getPrototypeOf(raw) !== Array.prototype || Object.getOwnPropertySymbols(raw).length)
-    return fail(at, "must be a string array");
-  const descriptors = Object.assign(Object.create(null), Object.getOwnPropertyDescriptors(raw));
-  const length = descriptors.length?.value;
-  if (!Number.isSafeInteger(length) || length > max || Object.keys(descriptors).length !== length + 1)
-    return fail(at, "array is sparse or too large");
-  return Array.from({ length }, (_, index) => {
-    const d = descriptors[String(index)];
-    if (!d || !Object.hasOwn(d, "value") || !d.enumerable)
-      return fail(at, "array data fields required");
-    return text4(d.value, `${at}.${index}`);
-  });
-}
-function freeze(value) {
-  if (value && typeof value === "object") {
-    for (const item of Object.values(value))
-      freeze(item);
-    Object.freeze(value);
-  }
-  return value;
-}
-function parsePrint(input, at) {
-  if (Object.keys(input).some((key) => !["transport", "command", "args", "stdin", "versionArgs", "versionPin", "timeoutS", "displayName", "roles"].includes(key)))
-    return fail(at, "unknown or privileged print field");
-  const command = text4(input.command?.value, `${at}.command`);
-  const args = input.args ? list3(input.args.value, `${at}.args`, 128) : [];
-  const stdin = input.stdin?.value;
-  const placeholders = args.reduce((count, arg) => count + arg.split("{prompt}").length - 1, 0);
-  if (input.stdin && stdin !== true || (stdin === true ? placeholders !== 0 : placeholders !== 1))
-    return fail(at, "choose stdin: true or exactly one {prompt} placeholder");
-  const versionArgs = list3(input.versionArgs?.value, `${at}.versionArgs`, 128);
-  if (!versionArgs.length || versionArgs.some((arg) => arg.includes("{prompt}")))
-    return fail(`${at}.versionArgs`, "requires fixed version probe arguments");
-  const versionPin = text4(input.versionPin?.value, `${at}.versionPin`, 256).trim();
-  const timeoutS = input.timeoutS?.value;
-  if (!Number.isInteger(timeoutS) || timeoutS < 1 || timeoutS > 300)
-    return fail(`${at}.timeoutS`, "must be an integer from 1 to 300");
-  const displayName = text4(input.displayName?.value, `${at}.displayName`, 256);
-  const roles = list3(input.roles?.value, `${at}.roles`, 2);
-  const advisory = roles.filter((role) => role === "reviewer" || role === "advisor");
-  if (!roles.length || advisory.length !== roles.length || new Set(roles).size !== roles.length)
-    return fail(`${at}.roles`, "only unique reviewer and advisor roles are supported");
-  return freeze({ transport: "print", command, args, ...stdin === true ? { stdin } : {}, versionArgs, versionPin, timeoutS, displayName, roles: advisory });
-}
-function readConfiguredAdapters(raw, builtinKinds) {
-  if (raw === undefined)
-    return Object.freeze([]);
-  const declarations = fields(raw, "adapters");
-  if (Object.keys(declarations).length > 64)
-    return fail("adapters", "at most 64 configured kinds supported");
-  const reserved = new Set([...builtinKinds, ...CONFIGURED_ACP_RESERVED_COMMANDS, "user", "hub", "digest", "constructor", "prototype", "__proto__"]);
-  return Object.freeze(Object.entries(declarations).map(([kind, descriptor]) => {
-    const at = `adapters.${kind}`;
-    if (!/^[a-z][a-z0-9-]{0,31}$/.test(kind) || reserved.has(kind))
-      return fail(at, "kind is invalid, reserved or collides with a builtin");
-    const input = fields(descriptor.value, at);
-    if (input.transport?.value === "print")
-      return { type: "print", kind, declaration: parsePrint(input, at) };
-    if (Object.keys(input).some((key) => !["transport", "command", "args", "displayName", "roles", "identity", "permission", "readOnly", "preset"].includes(key)))
-      return fail(at, "unknown or privileged field");
-    if (input.transport?.value !== "acp")
-      return fail(`${at}.transport`, "must be acp or print");
-    const command = text4(input.command?.value, `${at}.command`), args = input.args ? list3(input.args.value, `${at}.args`, 128) : [];
-    if ([command, ...args].some((arg) => /^--(?:leader|attach|connect|remote)(?:-|=|$)/.test(arg)))
-      return fail(`${at}.args`, "attach/leader selectors are unsupported; command must run foreground owned ACP stdio");
-    const displayName = text4(input.displayName?.value, `${at}.displayName`, 256), roles = list3(input.roles?.value, `${at}.roles`, ROLES.length);
-    if (roles.includes("conductor"))
-      return fail(`${at}.roles`, "conductor requires explicit project role policy, not adapter defaults");
-    if (!roles.length || new Set(roles).size !== roles.length || roles.some((role) => !ROLES.includes(role)))
-      return fail(`${at}.roles`, "roles must be nonempty, known and unique");
-    let identity;
-    if (input.identity) {
-      const value = fields(input.identity.value, `${at}.identity`);
-      if (Object.keys(value).some((key) => !["name", "version"].includes(key)))
-        return fail(`${at}.identity`, "unknown identity field");
-      identity = { name: text4(value.name?.value, `${at}.identity.name`, 256), version: text4(value.version?.value, `${at}.identity.version`, 256) };
-    }
-    const grokContract = kind === "grok" || /^grok(?:\.exe)?$/i.test(basename8(command)) || identity?.name.toLowerCase() === "grok";
-    const noLeader = args.indexOf("--no-leader"), endOptions = args.indexOf("--");
-    if (grokContract && (noLeader < 0 || endOptions >= 0 && noLeader > endOptions || args.some((arg) => arg.startsWith("--no-leader=")))) {
-      return fail(`${at}.args`, "Grok requires explicit --no-leader before argv termination; valued opt-outs are unsupported");
-    }
-    let modes;
-    if (input.permission) {
-      const value = fields(input.permission.value, `${at}.permission`);
-      modes = {};
-      for (const [mode, d] of Object.entries(value)) {
-        if (!MODES.includes(mode))
-          return fail(`${at}.permission.${mode}`, "unknown hub mode");
-        modes[mode] = text4(d.value, `${at}.permission.${mode}`, 256);
-      }
-      if (!Object.keys(modes).length)
-        modes = undefined;
-    }
-    const readOnly = input.readOnly ? text4(input.readOnly.value, `${at}.readOnly`, 256) : undefined;
-    const preset = input.preset ? text4(input.preset.value, `${at}.preset`, 32) : undefined;
-    if (preset !== undefined && !/^[a-z][a-z0-9-]{0,31}$/.test(preset))
-      return fail(`${at}.preset`, "must be a preset id");
-    const nativePolicy = freeze({ ...modes ? { modes } : {}, ...readOnly ? { readOnly } : {} });
-    const argv = freeze([command, ...args]);
-    identity = identity && freeze(identity);
-    return { type: "acp", kind, command, args, argv, displayName, roles, identity, preset, modes, readOnly, nativePolicy };
-  }));
-}
-var fail = (field, reason) => {
-  throw new Error(`${field}: ${reason}`);
-}, CONFIGURED_ACP_RESERVED_COMMANDS, MODES, ROLES;
-var init_configured_adapter_policy = __esm(() => {
-  CONFIGURED_ACP_RESERVED_COMMANDS = Object.freeze(["help", "version", "completion", "projects", "ui", "manager", "setup", "init", "daemon", "up", "console", "recovery-run", "upgrade", "restart", "recovery", "models", "say", "queue", "watch", "tail", "budget", "backlog", "release", "board", "sdlc", "task", "review", "remember", "ask", "route", "pause", "resume", "stop", "permission", "roster", "settings", "permit", "pet", "status", "logs", "export", "bench", "memory", "goal", "research", "report", "facts", "check-path", "turns", "undo", "kill", "reset", "role", "doctor"]);
-  MODES = ["ask", "ask-when-needed", "never-ask"];
-  ROLES = ["planner", "implementer", "verifier", "reviewer"];
-});
-
-// templates/presets/agents.json
-var agents_default;
-var init_agents = __esm(() => {
-  agents_default = {
-    schemaVersion: 1,
-    presets: [
-      {
-        id: "gemini",
-        displayName: "Gemini CLI",
-        executable: "gemini",
-        acp: { args: ["--acp"], identity: { name: "gemini-cli" } },
-        versionArgs: ["--version"],
-        mcp: {
-          add: ["gemini", "mcp", "add", "--scope", "user", "{name}", "{command}", "{args}"],
-          check: { file: "~/.gemini/settings.json", key: "mcpServers" }
-        },
-        recorded: "gemini 0.67.0, 2026-12-01: launch line from `gemini --help`, ACP identity from `initialize`, registration from `gemini mcp add --help`",
-        status: "untested",
-        receipt: null
-      },
-      {
-        id: "opencode",
-        displayName: "opencode",
-        executable: "opencode",
-        acp: { args: ["acp"], identity: { name: "OpenCode" } },
-        versionArgs: ["--version"],
-        mcp: {
-          add: null,
-          check: { file: "~/.config/opencode/opencode.json", key: "mcp" }
-        },
-        recorded: "opencode 1.19.5, 2026-12-01: launch line from `opencode acp --help`, ACP identity from `initialize`; `opencode mcp add` is interactive, so the registration is made in that menu or by editing the file",
-        status: "untested",
-        receipt: null
-      },
-      {
-        id: "kiro",
-        displayName: "Kiro CLI",
-        executable: "kiro-cli",
-        acp: { args: ["acp"], identity: { name: "Kiro CLI Agent" } },
-        versionArgs: ["--version"],
-        mcp: {
-          add: ["kiro-cli", "mcp", "add", "--name", "{name}", "--scope", "global", "--command", "{command}", "--args", "{args}"],
-          check: { file: "~/.kiro/settings/mcp.json", key: "mcpServers" }
-        },
-        recorded: "kiro-cli 3.7.1, 2026-12-01: launch line from `kiro-cli acp --help`, ACP identity from `initialize`, registration from `kiro-cli mcp add --help`",
-        status: "untested",
-        receipt: null
-      },
-      {
-        id: "copilot",
-        displayName: "GitHub Copilot CLI",
-        executable: "copilot",
-        versionArgs: ["--version"],
-        mcp: {
-          add: ["copilot", "mcp", "add", "{name}", "--", "{command}", "{args}"],
-          check: { file: "~/.copilot/mcp-config.json", key: "mcpServers" }
-        },
-        recorded: "copilot 1.0.107, 2026-12-01: `copilot --help` lists no ACP mode, so there is no headless launch line; registration from `copilot mcp add --help`",
-        status: "untested",
-        receipt: null
-      }
-    ]
-  };
-});
-
-// src/adapters/presets.ts
-import { existsSync as existsSync11, readFileSync as readFileSync16 } from "fs";
-function text5(value, at) {
-  if (typeof value !== "string" || !value || value.length > 512)
-    throw new Error(`presets: ${at} must be a short nonempty string`);
-  return value;
-}
-function words(value, at) {
-  if (!Array.isArray(value) || value.length > 32)
-    throw new Error(`presets: ${at} must be a short list`);
-  return value.map((item, index) => text5(item, `${at}[${index}]`));
-}
-function loadPresets(raw = agents_default) {
-  const file = raw;
-  if (file?.schemaVersion !== 1 || !Array.isArray(file.presets))
-    throw new Error("presets: unsupported file");
-  const seen = new Set;
-  return Object.freeze(file.presets.map((entry, index) => {
-    const at = `presets[${index}]`;
-    const unknown = Object.keys(entry).filter((key) => !["id", "displayName", "executable", "acp", "versionArgs", "mcp", "recorded", "status", "receipt"].includes(key));
-    if (unknown.length)
-      throw new Error(`presets: ${at} has unknown field ${unknown[0]}`);
-    const id = text5(entry.id, `${at}.id`);
-    if (!KIND.test(id) || seen.has(id))
-      throw new Error(`presets: ${at}.id is invalid or repeated`);
-    seen.add(id);
-    const acp = entry.acp;
-    const mcp = entry.mcp;
-    if (entry.status !== "verified" && entry.status !== "untested")
-      throw new Error(`presets: ${at}.status must be verified or untested`);
-    if (entry.receipt !== null && typeof entry.receipt !== "string")
-      throw new Error(`presets: ${at}.receipt must be a path or null`);
-    return {
-      id,
-      displayName: text5(entry.displayName, `${at}.displayName`),
-      executable: text5(entry.executable, `${at}.executable`),
-      ...acp ? { acp: { args: words(acp.args, `${at}.acp.args`), identity: { name: text5(acp.identity?.name, `${at}.acp.identity.name`) } } } : {},
-      versionArgs: words(entry.versionArgs, `${at}.versionArgs`),
-      mcp: { add: mcp?.add === null ? null : words(mcp?.add, `${at}.mcp.add`), check: { file: text5(mcp?.check?.file, `${at}.mcp.check.file`), key: text5(mcp?.check?.key, `${at}.mcp.check.key`) } },
-      recorded: text5(entry.recorded, `${at}.recorded`),
-      status: entry.status,
-      receipt: entry.receipt
-    };
-  }));
-}
-function presetStatus(preset, root = REPOSITORY_ROOT) {
-  return preset.status === "verified" && preset.receipt !== null && preset.receipt.startsWith("docs/verification/") && !preset.receipt.includes("..") && existsSync11(new URL(preset.receipt, root)) ? "verified" : "untested";
-}
-function presetStatusById(id, presets = loadPresets()) {
-  const row = presets.find((preset) => preset.id === id);
-  return row ? presetStatus(row) : "untested";
-}
-var REPOSITORY_ROOT, KIND;
-var init_presets = __esm(() => {
-  init_agents();
-  REPOSITORY_ROOT = new URL("../../", import.meta.url);
-  KIND = /^[a-z][a-z0-9-]{0,31}$/;
-});
-
 // src/adapters/configured-acp.ts
 function configuredPrintDefinition(kind, declaration) {
   const { displayName, roles: advisory } = declaration;
@@ -25481,6 +25551,8 @@ function configuredAcpDefinitions(raw, builtinKinds) {
   return Object.freeze(readConfiguredAdapters(raw, builtinKinds).map((policy) => {
     if (policy.type === "print")
       return configuredPrintDefinition(policy.kind, policy.declaration);
+    if (policy.type === "pull")
+      return configuredPullDefinition(policy.kind, policy.declaration);
     const { kind, command, args, argv, roles, identity, preset, modes, readOnly, nativePolicy } = policy;
     const displayName = preset === undefined ? policy.displayName : `${policy.displayName} (${presetStatusById(preset)})`;
     const definition = {
@@ -25547,6 +25619,7 @@ function configuredAcpDefinitions(raw, builtinKinds) {
 var init_configured_acp = __esm(() => {
   init_native_activity();
   init_acp();
+  init_configured_pull();
   init_configured_print();
   init_configured_adapter_policy();
   init_presets();

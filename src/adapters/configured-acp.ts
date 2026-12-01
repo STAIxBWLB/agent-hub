@@ -1,5 +1,6 @@
 import { ACP_ACTIVITY } from "./definitions/native-activity.ts";
 import { AcpPeer } from "./acp.ts";
+import { configuredPullDefinition } from "./configured-pull.ts";
 import { ConfiguredPrintPeer, type ConfiguredPrintAdapterConfig } from "./configured-print.ts";
 import type { AdapterDefinition } from "./registry-types.ts";
 import type { PermissionMode } from "../hub/permission-mode.ts";
@@ -32,6 +33,7 @@ function configuredPrintDefinition(kind: string, declaration: ConfiguredPrintAda
 export function configuredAcpDefinitions(raw: unknown, builtinKinds: readonly string[]): readonly AdapterDefinition[] {
   return Object.freeze(readConfiguredAdapters(raw, builtinKinds).map(policy => {
     if (policy.type === "print") return configuredPrintDefinition(policy.kind, policy.declaration);
+    if (policy.type === "pull") return configuredPullDefinition(policy.kind, policy.declaration);
     const { kind, command, args, argv, roles, identity, preset, modes, readOnly, nativePolicy } = policy;
     // #1809: a kind written from a preset carries its status word wherever its name is shown; a preset the file does not know is untested.
     const displayName = preset === undefined ? policy.displayName : `${policy.displayName} (${presetStatusById(preset)})`;

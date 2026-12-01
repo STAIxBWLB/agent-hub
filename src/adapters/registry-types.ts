@@ -209,6 +209,8 @@ export interface AdapterDefinition {
   family: string;
   transport: "acp" | "codex-appserver" | "claude-channel" | "ws-pull" | "hub-native";
   roles: readonly string[];
+  /** #1809: `false` means the kind owns no task. Every ownership view reads this field, never the transport; only a configured pull kind sets it, and nothing sets it to `true` yet. */
+  tasks?: false;
   optional?: boolean;
   defaultOnRoster?: boolean;
   /** A legacy enable switch gates new starts, not retained sockets or queues. */

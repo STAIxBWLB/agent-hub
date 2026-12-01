@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { loadPresets, parseProbeVersion, presetDeclaration, presetRows, readJsonFile, type AgentPreset } from "../adapters/presets.ts";
+import { BRIDGE_BUNDLE, loadPresets, parseProbeVersion, presetDeclaration, presetPullDeclaration, presetRows, readJsonFile, registrationText, type AgentPreset } from "../adapters/presets.ts";
 import { readConfiguredAdapters } from "../adapters/configured-adapter-policy.ts";
 import { KNOWN_PEERS } from "../adapters/registry.ts";
 import { childEnv } from "../hub/child-process.ts";
@@ -50,23 +50,23 @@ export function runAgentsPresets(args: string[], fail: Fail): void {
  * declaration gets, and writes nothing when any check fails. The hub reads the declaration at start, so the person restarts it.
  */
 export function runAgentsAdd(args: string[], cwd: string, fail: Fail, presets: readonly AgentPreset[] = loadPresets()): void {
-  const usage = "usage: ahub agents add <preset> [--as <kind>]";
-  let id: string | undefined, as: string | undefined;
+  const usage = "usage: ahub agents add <preset> [--as <kind>] [--pull]";
+  let id: string | undefined, as: string | undefined, pull = false;
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!;
     if (arg === "--as") { as = args[++index]; if (!as) fail(usage); }
     else if (arg.startsWith("--as=")) as = arg.slice(5);
-    else if (arg === "--pull" || arg.startsWith("--pull=")) fail("--pull is not available in this release: the pull kind is not built yet (#1809 T2, T3)");
+    else if (arg === "--pull") pull = true;
     else if (arg.startsWith("-") || id !== undefined) fail(usage);
     else id = arg;
   }
   const preset = presets.find(row => row.id === id);
   if (!id) fail(usage);
   if (!preset) return fail(`unknown preset ${id}: the presets are ${presets.map(row => row.id).join(", ")} (ahub agents presets)`);
-  if (!preset.acp) return fail(`${preset.id} has no headless launch line: ${preset.displayName} lists no ACP mode, so it can only join as a pull peer (ahub agents add ${preset.id} --pull, not available in this release)`);
+  if (!preset.acp && !pull) return fail(`${preset.id} has no headless launch line: ${preset.displayName} lists no ACP mode, so it can only join as a pull peer (ahub agents add ${preset.id} --pull)`);
   const found = installed(preset);
   if (!found.path) return fail(`${preset.executable} was not found on PATH, so nothing was written; install ${preset.displayName} first`);
-  if (!found.version) return fail(`${preset.executable} printed no version this command could read, so no identity pin can be written and nothing was written`);
+  if (!found.version && !pull) return fail(`${preset.executable} printed no version this command could read, so no identity pin can be written and nothing was written`);
   const kind = as ?? preset.id;
   const file = join(cwd, ".agenthub", "config.local.json");
   // The hub ignores `adapters` in any file git does not confirm as untracked, so a write it would ignore is refused, never made.
@@ -76,11 +76,22 @@ export function runAgentsAdd(args: string[], cwd: string, fail: Fail, presets: r
   const adapters = (existing?.adapters ?? {}) as Record<string, unknown>;
   if (!adapters || typeof adapters !== "object" || Array.isArray(adapters)) return fail("adapters in .agenthub/config.local.json is not an object, so nothing was written");
   if (Object.hasOwn(adapters, kind)) return fail(`adapters.${kind} already exists in .agenthub/config.local.json; nothing was changed (use --as <kind> for another name)`);
-  const merged = { ...adapters, [kind]: presetDeclaration(preset, found.path, found.version) };
+  const merged = { ...adapters, [kind]: pull ? presetPullDeclaration(preset, found.path) : presetDeclaration(preset, found.path, found.version!) };
   try { readConfiguredAdapters(merged, [...KNOWN_PEERS]); } catch (error) { return fail(`${(error as Error).message}; nothing was written`); }
   mkdirSync(join(cwd, ".agenthub"), { recursive: true });
   atomicPrivateJSON(file, { ...(existing ?? {}), adapters: merged });
   const { print, columns, ascii } = printer();
+  if (pull) {
+    // The hub never writes another tool's configuration: the registration is printed for the person to run (#1809 AC6).
+    print(new Report(columns, ascii).titled("ahub", "Agent preset (pull)")
+      .section("Result").bullet("ok", `wrote adapters.${kind} as a pull kind from the ${preset.id} preset (${preset.status === "verified" ? "verified" : "untested"})`)
+      .kv([["file", ".agenthub/config.local.json"], ["command", found.path]])
+      .note(`Register the hub's bridge in ${preset.displayName} yourself; this command ran nothing and wrote nothing outside .agenthub: ${registrationText(preset, process.execPath, BRIDGE_BUNDLE)}`)
+      .note("Restart the hub (ahub restart) to load the kind. It starts off roster, as a cloud peer that owns no task and is never pushed to.")
+      .next(`ahub roster add ${kind}`));
+    return;
+  }
+  if (!preset.acp) return fail(`${preset.id} has no headless launch line`);
   print(new Report(columns, ascii).titled("ahub", "Agent preset")
     .section("Result").bullet("ok", `wrote adapters.${kind} from the ${preset.id} preset (${preset.status === "verified" ? "verified" : "untested"})`)
     .kv([["file", ".agenthub/config.local.json"], ["command", found.path], ["pinned identity", `${preset.acp.identity.name} ${found.version}`]])

@@ -755,7 +755,8 @@ export async function startDaemon(opts: DaemonOptions) {
   const STARTABLE_PEERS: readonly string[] = [...BASE_STARTABLE_PEERS, ...configuredIds, ...extraIds.filter(id => !channelExtras.includes(id))];
   const isSupportedPeer = (peer: unknown): peer is string => adapterCatalog.isSupportedPeer(peer, declarations);
   const isStartablePeer = (peer: unknown): peer is string => typeof peer === "string" && !channelExtras.includes(peer) && definitionOf(peer)?.start.conductorStartable === true;
-  const RESERVED_IDS = new Set([...BASE_RESERVED_IDS, ...configuredIds, ...extraIds.filter(id => !channelExtras.includes(id))]);
+  // #1809: a configured pull kind attaches from the person's terminal (externalHello), so its id is no more reserved than a builtin pull peer's.
+  const RESERVED_IDS = new Set([...BASE_RESERVED_IDS, ...configuredIds.filter(id => definitionOf(id)?.attach?.externalHello !== true), ...extraIds.filter(id => !channelExtras.includes(id))]);
   // #223 R2: a declared instance whose effective roles are exactly reviewer gets review requests and its own task notices only.
   const reviewOnlyPeer = (peer: string): boolean => Object.hasOwn(declarations, peer) && config.roles[peer]?.length === 1 && config.roles[peer]![0] === "reviewer";
   /** Display the same runtime form/role ceilings used by declarations; these fields grant no authority. */
@@ -2905,8 +2906,10 @@ export async function startDaemon(opts: DaemonOptions) {
     offerPullOnly: (id) => { const peer = bus.peers.get(id); return peer?.pullOnly === true; },
     stallNotice: stall => { supervision.taskStalled(stall); },
     get roles() {
-      if (!configuredIds.some(id => definitionOf(id)?.start.daemonPort === "configured-print")) return config.roles;
-      return Object.fromEntries(Object.entries(config.roles).filter(([id]) => definitionOf(id)?.start.daemonPort !== "configured-print"));
+      // #1809: a kind that declares `tasks: false` (a configured pull kind) is read by the board as having no role at all, so no ownership check can admit it.
+      const owns = (id: string): boolean => definitionOf(id)?.start.daemonPort !== "configured-print" && definitionOf(id)?.tasks !== false;
+      if (configuredIds.every(id => owns(id))) return config.roles;
+      return Object.fromEntries(Object.entries(config.roles).filter(([id]) => owns(id)));
     },
     turnFree,
     coordination: () => config.coordination === "turn-free",

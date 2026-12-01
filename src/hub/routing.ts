@@ -512,6 +512,8 @@ export function assign(
     if (isRemotePeerId(peer)) return deny("policy", "remote peers cannot hold local roles");
     const definition = (opts.adapterCatalog?.definitionOf ?? definitionOf)(peer, opts.instances);
     if (definition?.start.daemonPort === "configured-print") return deny("policy", "print peers return advisory answers and cannot own tasks or submit verdicts");
+    // #1809: `tasks: false` (a configured pull kind) is read here, never the transport, so allowing pull ownership later is a validation change.
+    if (definition?.tasks === false) return deny("policy", "a pull peer owns no task: its declaration has tasks: false");
     const ceiling = definition?.routing?.allowedRoles;
     const requiredRole = role === "reviewer" ? "reviewer" : ownerRoleOfClass(task.class);
     if (ceiling && !ceiling.includes(requiredRole)) return deny("policy", "adapter role ceiling excludes this assignment");
