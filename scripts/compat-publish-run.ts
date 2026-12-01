@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { closeSync, constants, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, readSync, readdirSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { planCompatPublish, type CompatPublishAction, type CompatPublishPlan, type CompatPullRequest, type PublishManifestEntry } from "./compat-publish.ts";
+import { MAX_COMPAT_IDS, planCompatPublish, type CompatPublishAction, type CompatPublishPlan, type CompatPullRequest, type PublishManifestEntry } from "./compat-publish.ts";
 import { patchCompatSource, renderPublishedReceipt } from "./compat-publish-files.ts";
 import { AGENT_COMPAT_ISSUE_TITLE, selectAgentCompatIssue } from "./agent-compat-issue.ts";
 import type { PreparedCompatArtifact, PreparedBundleDescriptor } from "./compat-prepare.ts";
@@ -74,13 +74,13 @@ function load(input: CompatPublisherInput): { index: PreparedCompatArtifact; bun
   const index = object(parse(read(join(root, "index.json"), JSON_CAP)));
   exact(index, ["schemaVersion", "sourceBaseSha", "dryRun", "watch", "artifacts", "rejectedBatch", "plan", "projections", "bundles"]);
   if (index.schemaVersion !== 1 || index.sourceBaseSha !== input.sourceBaseSha || typeof index.dryRun !== "boolean" || !Array.isArray(index.artifacts)
-    || typeof index.rejectedBatch !== "boolean" || !Array.isArray(index.bundles) || index.bundles.length > 8) fail("index");
+    || typeof index.rejectedBatch !== "boolean" || !Array.isArray(index.bundles) || index.bundles.length > MAX_COMPAT_IDS) fail("index");
   const watch = object(index.watch); exact(watch, ["code", "report", "candidates", "verified"]);
   if (watch.code !== 0 && watch.code !== 3 || !Array.isArray(watch.candidates) || !Array.isArray(watch.verified)) fail("watch");
   const report = string(watch.report);
   if (/[<>]|```|[\p{Cc}\p{Cf}]/u.test(report.replaceAll("\n", ""))) fail("watch-report");
   const bundles = new Map<string, Bundle>(); let total = 0;
-  for (const raw of array(index.bundles, 8, "index")) {
+  for (const raw of array(index.bundles, MAX_COMPAT_IDS, "index")) {
     const row = object(raw); exact(row, ["id", "version", "directory", "descriptorSha256", "descriptorSize"]); identity(row.id, row.version);
     const key = `${row.id}-${row.version}`;
     if (row.directory !== key || bundles.has(key)) fail("bundle");
@@ -186,7 +186,7 @@ async function verifyOwned(api: GithubAPI, base: string, pull: BotPull): Promise
 }
 type Drift = Extract<CompatPublishAction, { kind: "update-drift" }>;
 const ROW_START = "<!-- agent-compat-receipt:start ", ROW_END = "<!-- agent-compat-receipt:end -->";
-const NEXT: Record<Drift["cause"], string> = { "missing-artifact": "Run the committed model-free procedure on its required runner.", "malformed-artifact": "Inspect the native summary schema, then rerun the committed procedure.", "proof-failed": "Repair the failed proof leg, then rerun the committed procedure.", "not-run": "Run each required leg on its supported runner; retain manual boundaries.", policy: "Obtain the separately authorized native, account, model or human review evidence.", "newer-pr": "Review the newer bot-owned compatibility PR.", "already-published": "Keep the existing merged compatibility receipt." };
+const NEXT: Record<Drift["cause"], string> = { "missing-artifact": "Run the committed model-free procedure on its required runner.", "malformed-artifact": "Inspect the native summary schema, then rerun the committed procedure.", "proof-failed": "Repair the failed proof leg, then rerun the committed procedure.", "contract-drift": "A surface the hub only watches may have changed on the CLI (a timeout can also be a slow runner): read the failed leg and rerun it if it timed out, then decide whether the hub needs a change before any version is verified.", "not-run": "Run each required leg on its supported runner; retain manual boundaries.", policy: "Obtain the separately authorized native, account, model or human review evidence.", "newer-pr": "Review the newer bot-owned compatibility PR.", "already-published": "Keep the existing merged compatibility receipt." };
 const PROOF_CAUSES = new Set(["ok", "proof-failed", "timeout", "cancelled", "platform", "model-required", "tui-required", "producer-not-committed", "producer-not-importable", "not-applicable", "disposable-required", "process-cleanup-unproven", "source-review-required", "install-unavailable", "integrity", "input", "cleanup"]);
 function driftBlock(action: Drift): string {
   identity(action.id, action.version);
@@ -206,7 +206,7 @@ function receiptBlocks(body: string): Map<string, { start: number; end: number; 
   while (true) {
     const start = body.indexOf(ROW_START, cursor); if (start < 0) break;
     const markerEnd = body.indexOf(" -->", start), endAt = body.indexOf(ROW_END, markerEnd), end = endAt + ROW_END.length;
-    if (markerEnd < 0 || endAt < 0 || ++count > 8) fail("issue-marker");
+    if (markerEnd < 0 || endAt < 0 || ++count > MAX_COMPAT_IDS) fail("issue-marker");
     let value: unknown; try { value = JSON.parse(body.slice(start + ROW_START.length, markerEnd)); } catch { return fail("issue-marker"); }
     const row = object(value); exact(row, ["id", "version", "cause", "legs"]);
     const canonical = driftBlock({ kind: "update-drift", ...row } as Drift);
@@ -225,7 +225,7 @@ function replaceRows(body: string, changes: Map<string, string | undefined>): st
 }
 function confirmedVerified(value: unknown, knownIds: readonly string[], candidateIds: readonly string[]): string[] {
   const verified: string[] = [], seen = new Set<string>();
-  for (const item of array(value, 8, "verified-ids")) {
+  for (const item of array(value, MAX_COMPAT_IDS, "verified-ids")) {
     if (typeof item !== "string" || !ID.test(item) || !knownIds.includes(item) || candidateIds.includes(item) || seen.has(item)) return fail("verified-ids");
     seen.add(item); verified.push(item);
   }

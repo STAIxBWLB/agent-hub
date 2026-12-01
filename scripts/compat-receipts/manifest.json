@@ -2075,6 +2075,268 @@
         }
       ],
       "unverifiedFollowups": []
+    },
+    "kimi-capabilities": {
+      "receipt": "docs/verification/2026-11-30-capability-listing-shape-1808.md",
+      "runnerOS": [
+        "macos"
+      ],
+      "nativePlatform": "macos-arm64",
+      "install": {
+        "method": "github-release-asset-checksum",
+        "repository": "MoonshotAI/kimi-code",
+        "tagTemplate": "@moonshot-ai/kimi-code@{version}",
+        "asset": "kimi-code-darwin-arm64.tar.gz",
+        "checksumAsset": "kimi-code-darwin-arm64.tar.gz.sha256",
+        "integrityPolicy": "verify SHA-256 against the versioned checksum asset and GitHub asset digest before bounded extraction",
+        "referenceTag": "@moonshot-ai/kimi-code@2.3.2",
+        "metadataUrl": "https://github.com/MoonshotAI/kimi-code/releases/tag/%40moonshot-ai/kimi-code%402.3.2",
+        "observedAt": "2026-11-30"
+      },
+      "autoAdmit": false,
+      "autoAdmitReason": "The listing-shape producer was tested only with fake executables and no real candidate has been measured. A pass adds a drift row and never a PR, a verified version or a line; a person reviews the receipt before verified changes.",
+      "legs": [
+        {
+          "id": "listing-shape",
+          "label": "Producer tested only with fake executables, no real candidate measured: compares the available_commands_update entry shape and the skill: prefix with the recorded C0 shape",
+          "category": "macos-runner",
+          "runnerOS": [
+            "macos"
+          ],
+          "requiredForAdmission": true,
+          "evidence": {
+            "path": "docs/verification/2026-10-30-445-capability-probes.md",
+            "section": "## Leg 1a: Kimi 2.3.2 ACP `available_commands_update`",
+            "quote": "`available_commands_update` SUPPORTED"
+          }
+        }
+      ],
+      "unverifiedFollowups": [
+        {
+          "id": "skill-execution",
+          "label": "A skill /name input starts a model turn",
+          "category": "account-or-model",
+          "runnerOS": [
+            "macos"
+          ],
+          "requiredForAdmission": false,
+          "evidence": {
+            "path": "docs/verification/2026-10-30-445-capability-probes.md",
+            "section": "## Leg 1a: Kimi 2.3.2 ACP `available_commands_update`",
+            "quote": "Skill `/name input` execution UNVERIFIED"
+          }
+        }
+      ]
+    },
+    "qwen-capabilities": {
+      "receipt": "docs/verification/2026-11-30-capability-listing-shape-1808.md",
+      "runnerOS": [
+        "macos"
+      ],
+      "nativePlatform": "macos-arm64",
+      "install": {
+        "method": "npm-exact",
+        "package": "@qwen-code/qwen-code",
+        "versionPolicy": "exact requested version, never latest or a range",
+        "integrityPolicy": "verify the exact-version npm dist.integrity before use",
+        "referenceVersion": "0.26.1",
+        "metadataUrl": "https://registry.npmjs.org/@qwen-code/qwen-code/0.26.1",
+        "observedAt": "2026-11-30"
+      },
+      "autoAdmit": false,
+      "autoAdmitReason": "The listing-shape producer was tested only with fake executables and no real candidate has been measured. A pass adds a drift row and never a PR, a verified version or a line; a person reviews the receipt before verified changes.",
+      "legs": [
+        {
+          "id": "listing-shape",
+          "label": "Producer tested only with fake executables, no real candidate measured: compares the available_commands_update entry shape and _meta.source of each entry with the recorded C0 shape",
+          "category": "macos-runner",
+          "runnerOS": [
+            "macos"
+          ],
+          "requiredForAdmission": true,
+          "evidence": {
+            "path": "docs/verification/2026-10-30-445-capability-probes.md",
+            "section": "## Leg 1b: Qwen Code 0.26.1 ACP `available_commands_update`",
+            "quote": "`available_commands_update` SUPPORTED"
+          }
+        }
+      ],
+      "unverifiedFollowups": [
+        {
+          "id": "skill-execution",
+          "label": "A skill /name input starts a model turn",
+          "category": "account-or-model",
+          "runnerOS": [
+            "macos"
+          ],
+          "requiredForAdmission": false,
+          "evidence": {
+            "path": "docs/verification/2026-10-30-445-capability-probes.md",
+            "section": "## Leg 1b: Qwen Code 0.26.1 ACP `available_commands_update`",
+            "quote": "Skill `/name input` execution UNVERIFIED"
+          }
+        }
+      ]
+    },
+    "codex-capabilities": {
+      "receipt": "docs/verification/2026-11-30-capability-listing-shape-1808.md",
+      "runnerOS": [
+        "macos"
+      ],
+      "nativePlatform": "macos-arm64",
+      "install": {
+        "method": "npm-exact",
+        "package": "@openai/codex",
+        "versionPolicy": "exact requested version, never latest or a range",
+        "integrityPolicy": "verify the exact-version npm dist.integrity before use",
+        "referenceVersion": "0.166.0",
+        "metadataUrl": "https://registry.npmjs.org/@openai/codex/0.166.0",
+        "observedAt": "2026-11-30"
+      },
+      "autoAdmit": false,
+      "autoAdmitReason": "The skills-list-shape producer runs codex app-server under the macOS seatbelt with all network denied and a same-process control, and was tested only with fake executables: no real Codex was measured and a real Codex may not start under that profile. The sandbox logs no denied network attempt. A pass adds a drift row, never a PR or a verified version; a person reviews before verified changes.",
+      "legs": [
+        {
+          "id": "skills-list-shape",
+          "label": "The skills/list answer has the recorded SkillMetadata fields, one fixture user skill and no thread (producer tested only with fake executables, no real Codex measured)",
+          "category": "macos-runner",
+          "runnerOS": [
+            "macos"
+          ],
+          "requiredForAdmission": true,
+          "evidence": {
+            "path": "docs/verification/2026-10-30-445-capability-probes.md",
+            "section": "## Leg 2: Codex 0.166.0 app-server",
+            "quote": "Verdict: SUPPORTED (live)."
+          }
+        }
+      ],
+      "unverifiedFollowups": [
+        {
+          "id": "skill-input-item",
+          "label": "A turn started with a skill input item loads the skill",
+          "category": "account-or-model",
+          "runnerOS": [
+            "macos"
+          ],
+          "requiredForAdmission": false,
+          "evidence": {
+            "path": "docs/verification/2026-10-30-445-capability-probes.md",
+            "section": "## Leg 2: Codex 0.166.0 app-server",
+            "quote": "UNVERIFIED: it is a model turn and needs an account"
+          }
+        }
+      ]
+    },
+    "kimi-acp": {
+      "receipt": "docs/verification/2026-11-30-capability-listing-shape-1808.md",
+      "runnerOS": [
+        "macos"
+      ],
+      "nativePlatform": "macos-arm64",
+      "install": {
+        "method": "github-release-asset-checksum",
+        "repository": "MoonshotAI/kimi-code",
+        "tagTemplate": "@moonshot-ai/kimi-code@{version}",
+        "asset": "kimi-code-darwin-arm64.tar.gz",
+        "checksumAsset": "kimi-code-darwin-arm64.tar.gz.sha256",
+        "integrityPolicy": "verify SHA-256 against the versioned checksum asset and GitHub asset digest before bounded extraction",
+        "referenceTag": "@moonshot-ai/kimi-code@2.3.2",
+        "metadataUrl": "https://github.com/MoonshotAI/kimi-code/releases/tag/%40moonshot-ai/kimi-code%402.3.2",
+        "observedAt": "2026-11-30"
+      },
+      "autoAdmit": false,
+      "autoAdmitReason": "The acp-handshake producer reuses the Kimi listing producer's isolation and was tested only with fake executables: no real candidate has been measured. This entry is watched only (gate observe): a failed leg adds a contract-drift row and a pass adds a drift row, never a PR, a verified version or a line.",
+      "legs": [
+        {
+          "id": "acp-handshake",
+          "label": "The ACP initialize answer names Kimi Code CLI at the exact version with loadSession true and session/new returns a session id (producer tested only with fake executables, no real candidate measured)",
+          "category": "macos-runner",
+          "runnerOS": [
+            "macos"
+          ],
+          "requiredForAdmission": true,
+          "evidence": {
+            "path": "docs/verification/2026-10-30-445-capability-probes.md",
+            "section": "## Leg 1a: Kimi 2.3.2 ACP `available_commands_update`",
+            "quote": "agentInfo { name: \"Kimi Code CLI\", version: \"2.3.2\" }"
+          }
+        }
+      ],
+      "unverifiedFollowups": [],
+      "observe": true
+    },
+    "codex-appserver": {
+      "receipt": "docs/verification/2026-11-30-capability-listing-shape-1808.md",
+      "runnerOS": [
+        "macos"
+      ],
+      "nativePlatform": "macos-arm64",
+      "install": {
+        "method": "npm-exact",
+        "package": "@openai/codex",
+        "versionPolicy": "exact requested version, never latest or a range",
+        "integrityPolicy": "verify the exact-version npm dist.integrity before use",
+        "referenceVersion": "0.166.0",
+        "metadataUrl": "https://registry.npmjs.org/@openai/codex/0.166.0",
+        "observedAt": "2026-11-30"
+      },
+      "autoAdmit": false,
+      "autoAdmitReason": "The appserver-handshake producer runs codex app-server under the macOS seatbelt with all network denied and a same-process control, and was tested only with fake executables: no real Codex was measured and a real Codex may not start under that profile. The sandbox logs no denied network attempt. This entry is watched only (gate observe): a failed leg adds a contract-drift row and a pass adds a drift row, never a PR, a verified version or a line.",
+      "legs": [
+        {
+          "id": "appserver-handshake",
+          "label": "The app-server initialize answer carries a userAgent at the exact version (producer tested only with fake executables, no real Codex measured)",
+          "category": "macos-runner",
+          "runnerOS": [
+            "macos"
+          ],
+          "requiredForAdmission": true,
+          "evidence": {
+            "path": "docs/verification/2026-10-30-445-capability-probes.md",
+            "section": "## Leg 2: Codex 0.166.0 app-server",
+            "quote": "Sent `initialize { clientInfo }`"
+          }
+        }
+      ],
+      "unverifiedFollowups": [],
+      "observe": true
+    },
+    "claude-channel": {
+      "receipt": "docs/verification/2026-11-30-capability-listing-shape-1808.md",
+      "runnerOS": [
+        "macos"
+      ],
+      "nativePlatform": "macos-arm64",
+      "install": {
+        "method": "npm-exact",
+        "package": "@anthropic-ai/claude-code",
+        "versionPolicy": "exact requested version, never latest or a range",
+        "integrityPolicy": "verify the exact-version npm dist.integrity before use",
+        "referenceVersion": "2.1.332",
+        "metadataUrl": "https://registry.npmjs.org/@anthropic-ai/claude-code/2.1.332",
+        "observedAt": "2026-11-30"
+      },
+      "autoAdmit": false,
+      "autoAdmitReason": "The channel-flag-parse producer starts the installed claude three times under the macOS seatbelt with all network denied, no account and no prompt, with a same-process control and two control runs, and was tested only with fake executables: no real Claude was run and no real parse error is recorded, so a real candidate may always be not-run. It does not prove that a live session accepts channel messages. This entry is watched only (gate observe): a failed leg adds a contract-drift row and a pass adds a drift row, never a PR, a verified version or a line.",
+      "legs": [
+        {
+          "id": "channel-flag-parse",
+          "label": "The installed parser does not name the launcher's development-channel flag as an unknown option, with two control runs (producer tested only with fake executables, no real Claude run)",
+          "category": "macos-runner",
+          "runnerOS": [
+            "macos"
+          ],
+          "requiredForAdmission": true,
+          "evidence": {
+            "path": "docs/verification/2026-11-30-capability-listing-shape-1808.md",
+            "section": "## The claude-channel leg",
+            "quote": "It does not prove that a live session accepts channel messages."
+          }
+        }
+      ],
+      "unverifiedFollowups": [],
+      "observe": true
     }
   }
 }

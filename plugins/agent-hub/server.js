@@ -641,6 +641,9 @@ var init_project = __esm(() => {
 // src/adapters/compat.ts
 import { closeSync, constants, fstatSync, lstatSync as lstatSync3, mkdirSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from "fs";
 import { dirname as dirname3, join as join3 } from "path";
+function referenceOnlyProblems(table) {
+  return Object.entries(table).filter(([, policy]) => policy.referenceOnly === true && policy.gate !== "observe").map(([id]) => id);
+}
 function inLine(version, line) {
   const v = parts(version);
   return !!line && !!v && compare(v, parts(line.min)) >= 0 && compare(v, parts(line.below)) < 0;
@@ -651,15 +654,21 @@ function lineText(line) {
 }
 function describe(id) {
   const p = COMPAT[id];
-  return `verified ${p.verified.join(", ")}${p.line ? `; compatible: ${lineText(p.line)}` : ""}`;
+  return `${p.referenceOnly ? `reference ${p.verified.join(", ")} (not verified)` : `verified ${p.verified.join(", ")}`}${p.line ? `; compatible: ${lineText(p.line)}` : ""}`;
 }
 function assessVersion(id, observed, trusted = readTrust()) {
   const policy = COMPAT[id];
   const version = typeof observed === "string" ? plain(observed) : undefined;
+  if (!version && policy.gate === "observe")
+    return { ok: true, state: "observed", version: "unknown", note: `${policy.label} version could not be read; nothing is refused` };
   if (!version)
     return { ok: false, state: "unknown", reason: `${VERSION_REFUSAL}${policy.label} version unknown (${describe(id)}); check that the executable runs` };
+  if (policy.referenceOnly)
+    return { ok: true, state: "observed", version, note: `${policy.label} ${version} is watched; ${policy.verified.join(", ")} is only a reference version, not verified; nothing is refused` };
   if (policy.verified.includes(version))
     return { ok: true, state: "verified", version };
+  if (policy.gate === "observe")
+    return { ok: true, state: "observed", version, note: `${policy.label} ${version} is watched, not verified (${describe(id)}); nothing is refused` };
   if (trusted.some((entry) => entry.id === id && entry.version === version))
     return { ok: true, state: "trusted", version, note: `${policy.label} ${version} is untested; trusted on this machine by the person` };
   if (policy.gate === "contract" && inLine(version, policy.line))
@@ -691,7 +700,7 @@ function readTrust(file = trustFile()) {
       closeSync(fd);
   }
 }
-var plain = (text) => text.length <= 64 && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(text) ? text : undefined, COMPAT, isCompatId = (id) => typeof id === "string" && Object.hasOwn(COMPAT, id), parts = (v) => /^(\d+)\.(\d+)\.(\d+)$/.exec(v)?.slice(1).map(Number), compare = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2], VERSION_REFUSAL = "Version not verified: ", MAX_TRUST = 64, trustFile = (home = hubHome()) => join3(home, "agent-compat.json"), MAX_BYTES;
+var plain = (text) => text.length <= 64 && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(text) ? text : undefined, COMPAT, referenceOnlyBad, KIMI_SETTER_VERSION = "2.5.2", INSTRUCTION_PROBED_VERSIONS, isCompatId = (id) => typeof id === "string" && Object.hasOwn(COMPAT, id), parts = (v) => /^(\d+)\.(\d+)\.(\d+)$/.exec(v)?.slice(1).map(Number), compare = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2], VERSION_REFUSAL = "Version not verified: ", MAX_TRUST = 64, trustFile = (home = hubHome()) => join3(home, "agent-compat.json"), MAX_BYTES;
 var init_compat = __esm(() => {
   init_project();
   COMPAT = {
@@ -742,6 +751,64 @@ var init_compat = __esm(() => {
       trustNote: "Only 2.5.2 has a live receipt for turn.prompt/turn.ended/prompt completion rows, background task inventory and launcher-bound plugin hooks. Another version keeps completion receipts disabled.",
       receipt: "docs/verification/2026-11-08-kimi-tui-completion-1282.md"
     },
+    "kimi-capabilities": {
+      label: "Kimi capability listing",
+      verified: ["2.3.2"],
+      gate: "contract",
+      probe: ["kimi", "--version"],
+      parse: (out) => plain(out.trim()),
+      trustNote: "Only the available_commands_update shape of 2.3.2 was probed (fixture model, no account). Another version lists nothing unless you trust it. An untested listing of this version may miss or misclassify entries. A capability you shared earlier can be invoked again without a new share if its digest still matches, because the digest covers neither the CLI version nor the skill content.",
+      receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md"
+    },
+    "qwen-capabilities": {
+      label: "Qwen capability listing",
+      verified: ["0.26.1"],
+      gate: "contract",
+      probe: ["qwen", "--version"],
+      config: "qwen_cmd",
+      parse: (out) => plain(out.trim()),
+      trustNote: "Only the available_commands_update shape and the _meta.source field of 0.26.1 were probed (fixture auth, no account). Another version lists nothing unless you trust it. An untested listing of this version may miss or misclassify entries. A capability you shared earlier can be invoked again without a new share if its digest still matches, because the digest covers neither the CLI version nor the skill content.",
+      receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md"
+    },
+    "codex-capabilities": {
+      label: "Codex capability listing",
+      verified: ["0.166.0"],
+      gate: "contract",
+      probe: ["codex", "--version"],
+      config: "codex_bin",
+      parse: (out) => plain(out.trim().replace(/^codex-cli /, "")),
+      trustNote: "Only the skills/list answer of 0.166.0 was probed live (no account). Another version lists nothing unless you trust it. An untested listing of this version may miss or misclassify entries. A capability you shared earlier can be invoked again without a new share if its digest still matches, because the digest covers neither the CLI version nor the skill content.",
+      receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md"
+    },
+    "codex-appserver": {
+      label: "Codex app-server handshake",
+      verified: ["0.166.0"],
+      gate: "observe",
+      probe: ["codex", "--version"],
+      config: "codex_bin",
+      parse: (out) => plain(out.trim().replace(/^codex-cli /, "")),
+      trustNote: "Only the app-server initialize answer of 0.166.0 was probed (no account). This entry is watched, never a gate: another version is reported and nothing is refused.",
+      receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md"
+    },
+    "kimi-acp": {
+      label: "Kimi ACP handshake",
+      verified: ["2.3.2"],
+      gate: "observe",
+      probe: ["kimi", "--version"],
+      parse: (out) => plain(out.trim()),
+      trustNote: "Only the ACP initialize and session/new answers of 2.3.2 were probed (fixture model, no account). This entry is watched, never a gate: another version is reported and nothing is refused.",
+      receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md"
+    },
+    "claude-channel": {
+      label: "Claude Code channel flag",
+      verified: ["2.1.332"],
+      referenceOnly: true,
+      gate: "observe",
+      probe: ["claude", "--version"],
+      parse: (out) => plain(out.trim().replace(/ \(Claude Code\)$/, "")),
+      trustNote: "Watched only, never a gate, and no version is verified (2.1.332 is only the install reference, not something this leg proved). The leg checks that the installed parser still takes the launcher's development-channel flag (it is not named as an unknown option); it does not prove that a live session accepts channel messages. No real Claude parse error is recorded, so a real candidate may always come back not-run.",
+      receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md"
+    },
     jcode: {
       label: "Jcode",
       verified: ["0.98.1", "0.99.0", "0.99.1", "1.0.3"],
@@ -791,6 +858,10 @@ var init_compat = __esm(() => {
       receipt: "docs/verification/2026-11-22-qwen-0283-dual-output.md"
     }
   };
+  referenceOnlyBad = referenceOnlyProblems(COMPAT);
+  if (referenceOnlyBad.length)
+    throw new Error(`COMPAT referenceOnly needs gate observe: ${referenceOnlyBad.join(", ")}`);
+  INSTRUCTION_PROBED_VERSIONS = Object.freeze(["2.1.328", "2.1.329"]);
   MAX_BYTES = 64 * 1024;
 });
 
@@ -5292,9 +5363,12 @@ var init_capabilities = __esm(() => {
 });
 
 // src/adapters/native-capabilities.ts
+function listable(id, version) {
+  return assessVersion(id, version).ok;
+}
 function acpManifest(agent, version, update, observedAt) {
   const empty = { capabilities: [], observedAt };
-  const kind = agent === NATIVE_PINS.kimi.agent && version === NATIVE_PINS.kimi.version ? "kimi" : agent === NATIVE_PINS.qwen.agent && version === NATIVE_PINS.qwen.version ? "qwen" : undefined;
+  const kind = agent === NATIVE_PINS.kimi.agent && listable("kimi-capabilities", version) ? "kimi" : agent === NATIVE_PINS.qwen.agent && listable("qwen-capabilities", version) ? "qwen" : undefined;
   if (!kind || !object6(update) || !Array.isArray(update.availableCommands))
     return empty;
   const candidates = [];
@@ -5310,7 +5384,7 @@ function acpManifest(agent, version, update, observedAt) {
 }
 function codexSkillsManifest(version, result, observedAt) {
   const candidates = [];
-  if (version === NATIVE_PINS.codex.version && object6(result) && Array.isArray(result.data)) {
+  if (listable("codex-capabilities", version) && object6(result) && Array.isArray(result.data)) {
     for (const entry of result.data) {
       if (!object6(entry) || !Array.isArray(entry.skills))
         continue;
@@ -5325,11 +5399,12 @@ function codexSkillsManifest(version, result, observedAt) {
 }
 var object6 = (value) => !!value && typeof value === "object" && !Array.isArray(value), NATIVE_PINS, STRING_INPUT, QWEN_SKILL_SOURCES;
 var init_native_capabilities = __esm(() => {
+  init_compat();
   init_capabilities();
   NATIVE_PINS = Object.freeze({
-    kimi: { agent: "Kimi Code CLI", version: "2.3.2" },
-    qwen: { agent: "qwen-code", version: "0.26.1" },
-    codex: { agent: "codex", version: "0.166.0" }
+    kimi: { agent: "Kimi Code CLI", version: COMPAT["kimi-capabilities"].verified[0] },
+    qwen: { agent: "qwen-code", version: COMPAT["qwen-capabilities"].verified[0] },
+    codex: { agent: "codex", version: COMPAT["codex-capabilities"].verified[0] }
   });
   STRING_INPUT = { type: "object", properties: { input: { type: "string" } }, additionalProperties: false };
   QWEN_SKILL_SOURCES = ["bundled-skill", "skill-dir-command"];
@@ -7649,7 +7724,7 @@ ${renderDigest(envs, this.primed)}` : renderDigest(envs, this.primed);
       return this.revert(nativeTurn);
     }
     capabilityManifest() {
-      if (this.version !== NATIVE_PINS.codex.version)
+      if (!listable("codex-capabilities", this.version))
         return Promise.resolve({ capabilities: [], observedAt: Date.now() });
       const link = this.link;
       if (this.state === "offline" || !link || link.up.readyState !== WebSocket.OPEN)
@@ -24252,6 +24327,7 @@ function sessionId(field) {
 var switches, implementerRoles, dualForms, headlessForms, hubGrants, CLAUDE_REVIEWER_VARIANT, CLAUDE_IMPLEMENTER_VARIANT, NATIVE_BUILTIN_DEFINITIONS_WITHOUT_QWEN;
 var init_builtin_metadata = __esm(() => {
   init_native_help();
+  init_compat();
   init_native_cli_entry_claude();
   init_native_cli_entry_codex();
   init_native_cli_entry_kimi();
@@ -24418,7 +24494,7 @@ var init_builtin_metadata = __esm(() => {
       modelOverride: { boundary: "turn", acp: {
         admission: { nativeIdentity: true },
         agentName: "Kimi Code CLI",
-        version: "2.5.2",
+        version: KIMI_SETTER_VERSION,
         setter: "set_config_option",
         modelUpdate: "config_option_update",
         receipt: "docs/verification/2026-11-08-kimi-252-model-setter-1317.md"

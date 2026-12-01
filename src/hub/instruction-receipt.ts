@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { INSTRUCTION_PROBED_VERSIONS } from "../adapters/compat.ts";
 import { openHubDatabase, type Database } from "./db-schema.ts";
 import { realPath } from "./project.ts";
 
-export const INSTRUCTION_PROBED_VERSIONS = ["2.1.328", "2.1.329"] as const;
 export const INSTRUCTION_PREFIX = "/agent-hub:ahub";
 export const MAX_PROMPT_BYTES = 16 * 1024;
 const MAX_TRANSCRIPT_TAIL = 1024 * 1024;
@@ -62,7 +62,7 @@ function commandRecord(raw: unknown, row: Row, now: number): { uuid: string; arg
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
   const record = raw as Record<string, any>, message = record.message;
   if (record.type !== "user" || (record.isMeta !== undefined && record.isMeta !== false) || record.isSidechain !== false || record.origin?.kind !== "human" || Object.hasOwn(record, "promptSource")
-    || record.sessionId !== row.session || record.cwd !== row.cwd || !INSTRUCTION_PROBED_VERSIONS.includes(record.version as typeof INSTRUCTION_PROBED_VERSIONS[number]) || record.promptId !== row.prompt_id || !UUID.test(record.uuid ?? "") || !message || message.role !== "user" || typeof message.content !== "string") return;
+    || record.sessionId !== row.session || record.cwd !== row.cwd || !INSTRUCTION_PROBED_VERSIONS.includes(record.version) || record.promptId !== row.prompt_id || !UUID.test(record.uuid ?? "") || !message || message.role !== "user" || typeof message.content !== "string") return;
   if (typeof record.timestamp !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(record.timestamp)) return;
   const at = Date.parse(record.timestamp);
   if (!Number.isFinite(at) || at < row.created || at > now) return;

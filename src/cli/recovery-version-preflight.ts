@@ -68,10 +68,13 @@ export async function readRecoveryVersionPreflight(
       || gate.command !== undefined && !words(gate.command))) throw new Error("invalid recovery version preflight scope");
   const module = JSON.stringify(join(targetRoot, "src/adapters/compat.ts"));
   const env = withoutOrcaEnv(childEnv({ ...process.env, JCODE_NO_TELEMETRY: "1", JCODE_DISABLE_CLAUDE_MCP: "1", AGY_CLI_DISABLE_AUTO_UPDATE: "1" }));
+  // A changed authority or target is its own error: nothing below may catch it as a failed probe, and once seen it ends the whole preflight as unknown even if it changes back.
+  class AuthorityChanged extends Error {}
+  const still = () => { if (!ports.current()) throw new AuthorityChanged("recovery version preflight authority changed"); };
   const run = async (argv: string[], input?: string) => {
-    if (!ports.current()) throw new Error("recovery version preflight authority changed");
+    still();
     const result = await ports.run(argv, { cwd: projectRoot, env, timeoutMs: PROBE_TIMEOUT_MS, pipeExitGraceMs: PROBE_EXIT_GRACE_MS, ...(input === undefined ? {} : { input }) });
-    if (!ports.current()) throw new Error("recovery version preflight authority changed");
+    still();
     if (result.code !== 0 || typeof result.stdout !== "string" || Buffer.byteLength(result.stdout) > MAX_OUTPUT_BYTES) return undefined;
     return result.stdout;
   };
@@ -79,24 +82,40 @@ export async function readRecoveryVersionPreflight(
   for (const gate of gates) {
     let observation = unknown(gate);
     try {
+      observation = await (async (): Promise<RecoveryVersionObservation> => {
+      let observation = unknown(gate);
       // This target import is allowed only after the caller verified the package's retained root and digest.
-      const policyText = await run([process.execPath, "-e", `// recovery-version-policy\nimport { COMPAT } from ${module}; const id = ${JSON.stringify(gate.compatId)}; const p = Object.hasOwn(COMPAT, id) ? COMPAT[id] : undefined; console.log(JSON.stringify(p ? { probe: p.probe } : null));`]);
+      const policyText = await run([process.execPath, "-e", `// recovery-version-policy\nimport { COMPAT } from ${module}; const id = ${JSON.stringify(gate.compatId)}; const p = Object.hasOwn(COMPAT, id) ? COMPAT[id] : undefined; console.log(JSON.stringify(p ? { probe: p.probe, gate: p.gate } : null));`]);
       const policy: unknown = policyText === undefined ? undefined : JSON.parse(policyText);
-      if (!plain(policy) || !words(policy.probe)) { results.push(observation); continue; }
+      if (!plain(policy) || !words(policy.probe)) return observation;
       const [executable, ...prefix] = gate.command ?? [policy.probe[0]!];
-      const native = await run([executable!, ...prefix, ...policy.probe.slice(1)]);
-      if (native === undefined) { results.push(observation); continue; }
+      // #1808: an `observe` entry never refuses, so a version probe that fails, times out or throws must not block a restore. Only the target's own policy says "observe";
+      // a missing gate (an older target), any other gate or an unreadable policy stays unknown. An authority change is never a probe failure: it is rethrown, and it is checked again right before an unreadable version is accepted and after every gate.
+      const watched = policy.gate === "observe";
+      const unreadable = (): RecoveryVersionObservation => (still(), { ...observation, state: "accepted", message: `${gate.peer}: target only watches this CLI and its version could not be read; nothing is refused` });
+      let native: string | undefined;
+      try { native = await run([executable!, ...prefix, ...policy.probe.slice(1)]); }
+      catch (error) { if (error instanceof AuthorityChanged) throw error; if (watched) return unreadable(); throw new Error("version probe failed"); }
+      if (native === undefined) return watched ? unreadable() : observation;
       const assessment = await run([process.execPath, "-e", `// recovery-version-assess\nimport { COMPAT, assessVersion, readTrust } from ${module}; const id = ${JSON.stringify(gate.compatId)}; const p = Object.hasOwn(COMPAT, id) ? COMPAT[id] : undefined; const observed = await Bun.stdin.text(); const v = p ? assessVersion(id, p.parse(observed), readTrust()) : undefined; console.log(JSON.stringify(v ? { ok: v.ok, state: v.state, version: v.version } : null));`], native);
       const verdict: unknown = assessment === undefined ? undefined : JSON.parse(assessment);
-      if (plain(verdict) && typeof verdict.version === "string" && verdict.version.length <= 64 && SEMVER.test(verdict.version)) {
+      // #1808: an `observe` entry never refuses, so an observed verdict (even one whose version could not be read) never blocks recovery.
+      if (plain(verdict) && verdict.ok === true && verdict.state === "observed") observation = { ...observation, state: "accepted",
+        ...(typeof verdict.version === "string" && verdict.version.length <= 64 && SEMVER.test(verdict.version) ? { version: verdict.version } : {}),
+        message: `${gate.peer}: target only watches this CLI; nothing is refused` };
+      else if (plain(verdict) && typeof verdict.version === "string" && verdict.version.length <= 64 && SEMVER.test(verdict.version)) {
         const version = verdict.version;
         if (verdict.ok === true && ["verified", "trusted", "in-line"].includes(String(verdict.state))) observation = { ...observation, state: "accepted", version,
           message: `${gate.peer}: target accepts installed version ${version}` };
         else if (verdict.ok === false && verdict.state === "refused") observation = { ...observation, state: "refused", version,
           message: `${gate.peer}: target refuses installed version ${version}; install a verified version, or accept this exact version on this machine with: ahub agents trust ${gate.compatId} ${version}` };
       }
-    } catch { /* A failed policy/probe is unknown, never accepted or a leaked native exception. */ }
-    // A changed target or authority invalidates all earlier observations, not merely the final gate.
+      return observation;
+      })();
+    } catch (error) {
+      // A failed policy/probe is unknown, never accepted or a leaked native exception. A changed authority or target invalidates every observation, earlier ones too.
+      if (error instanceof AuthorityChanged) return gates.map(unknown);
+    }
     if (!ports.current()) return gates.map(unknown);
     results.push(observation);
   }

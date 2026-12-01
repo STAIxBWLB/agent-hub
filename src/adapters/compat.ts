@@ -8,8 +8,11 @@ import { hubHome } from "../hub/project.ts";
  * version constant. `verified` lists versions with a receipt in docs/verification; `line` is a semver window assumed
  * compatible (contract gates only); a person's trust lets an exact other version through on this machine. An isolation
  * gate keeps every runtime proof after trust: trust only lifts the version pin.
+ * #1808: an `observe` entry is for a surface the hub only watches (a launch flag order, a handshake, an external CLI). It never
+ * refuses: no launch decision reads it, the daily watch and `ahub doctor` report a drifted probe, and a version outside `verified`
+ * is `observed` with a note.
  */
-export type CompatGate = "contract" | "isolation";
+export type CompatGate = "contract" | "isolation" | "observe";
 export interface CompatPolicy {
   label: string;
   verified: readonly string[];
@@ -23,6 +26,11 @@ export interface CompatPolicy {
   trustNote: string;
   /** The last receipt in docs/verification whose model-free procedure a new version repeats (#843). */
   receipt: string;
+  /**
+   * #1808: `verified` holds an install reference that no leg proved. The entry must be gate `observe`: `assessVersion` reports every version as `observed`, the reference included,
+   * and `describe` says "reference ... (not verified)". The daily watch treats the reference as settled and a newer version as ahead; the publisher never adds a version to it.
+   */
+  referenceOnly?: true;
   /** The config key that selects this kind's executable, when one exists. */
   config?: "codex_bin" | "jcode_cmd" | "qwen_cmd" | "pi.cmd";
 }
@@ -56,6 +64,36 @@ export const COMPAT = {
     parse: out => plain(out.trim()),
     trustNote: "Only 2.5.2 has a live receipt for turn.prompt/turn.ended/prompt completion rows, background task inventory and launcher-bound plugin hooks. Another version keeps completion receipts disabled.",
     receipt: "docs/verification/2026-11-08-kimi-tui-completion-1282.md" },
+  // #1808 T2: the native capability listings (src/adapters/native-capabilities.ts). Probed on one exact version each by docs/verification/2026-10-30-445-capability-probes.md (C0); the shape record is docs/verification/2026-11-30-capability-listing-shape-1808.md.
+  // No `line` yet: the shape of each listing is shown to hold only for the probed version (Codex's schema comparison to 0.169.0 does not cover these listings), so another version lists nothing unless the person trusts it.
+  "kimi-capabilities": { label: "Kimi capability listing", verified: ["2.3.2"], gate: "contract", probe: ["kimi", "--version"],
+    parse: out => plain(out.trim()),
+    trustNote: "Only the available_commands_update shape of 2.3.2 was probed (fixture model, no account). Another version lists nothing unless you trust it. An untested listing of this version may miss or misclassify entries. A capability you shared earlier can be invoked again without a new share if its digest still matches, because the digest covers neither the CLI version nor the skill content.",
+    receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md" },
+  "qwen-capabilities": { label: "Qwen capability listing", verified: ["0.26.1"], gate: "contract", probe: ["qwen", "--version"], config: "qwen_cmd",
+    parse: out => plain(out.trim()),
+    trustNote: "Only the available_commands_update shape and the _meta.source field of 0.26.1 were probed (fixture auth, no account). Another version lists nothing unless you trust it. An untested listing of this version may miss or misclassify entries. A capability you shared earlier can be invoked again without a new share if its digest still matches, because the digest covers neither the CLI version nor the skill content.",
+    receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md" },
+  "codex-capabilities": { label: "Codex capability listing", verified: ["0.166.0"], gate: "contract", probe: ["codex", "--version"], config: "codex_bin",
+    parse: out => plain(out.trim().replace(/^codex-cli /, "")),
+    trustNote: "Only the skills/list answer of 0.166.0 was probed live (no account). Another version lists nothing unless you trust it. An untested listing of this version may miss or misclassify entries. A capability you shared earlier can be invoked again without a new share if its digest still matches, because the digest covers neither the CLI version nor the skill content.",
+    receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md" },
+  // #1808 T3: surfaces the hub only WATCHES. An `observe` entry never refuses and no launch, start or restore path reads it; the daily watch, `ahub agents` and `ahub doctor` report it.
+  // Receipt: docs/verification/2026-10-30-445-capability-probes.md (C0 `initialize` of Codex 0.166.0 and Kimi 2.3.2). The legs run a handshake without a model and were tested only with fake executables.
+  "codex-appserver": { label: "Codex app-server handshake", verified: ["0.166.0"], gate: "observe", probe: ["codex", "--version"], config: "codex_bin",
+    parse: out => plain(out.trim().replace(/^codex-cli /, "")),
+    trustNote: "Only the app-server initialize answer of 0.166.0 was probed (no account). This entry is watched, never a gate: another version is reported and nothing is refused.",
+    receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md" },
+  "kimi-acp": { label: "Kimi ACP handshake", verified: ["2.3.2"], gate: "observe", probe: ["kimi", "--version"],
+    parse: out => plain(out.trim()),
+    trustNote: "Only the ACP initialize and session/new answers of 2.3.2 were probed (fixture model, no account). This entry is watched, never a gate: another version is reported and nothing is refused.",
+    receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md" },
+  // ponytail: for this entry `verified` holds an unproven install reference (2.1.332), not a verified version. The upgrade path is allowing an empty `verified` for observe entries, which needs the
+  // step-list and verified-length tests changed with the person's permission (test/compat.test.ts "every gated kind declares its verified set", the publisher patcher test and the watch test).
+  "claude-channel": { label: "Claude Code channel flag", verified: ["2.1.332"], referenceOnly: true, gate: "observe", probe: ["claude", "--version"],
+    parse: out => plain(out.trim().replace(/ \(Claude Code\)$/, "")),
+    trustNote: "Watched only, never a gate, and no version is verified (2.1.332 is only the install reference, not something this leg proved). The leg checks that the installed parser still takes the launcher's development-channel flag (it is not named as an unknown option); it does not prove that a live session accepts channel messages. No real Claude parse error is recorded, so a real candidate may always come back not-run.",
+    receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md" },
   jcode: { label: "Jcode", verified: ["0.98.1", "0.99.0", "0.99.1", "1.0.3"], line: { min: "0.98.0", below: "1.1.0" }, gate: "contract", probe: ["jcode", "--quiet", "version", "--json"], config: "jcode_cmd",
     parse: out => { try { const v = JSON.parse(out).semver; return typeof v === "string" ? plain(v) : undefined; } catch { return undefined; } },
     trustNote: "The ACP, serve and MCP contract was verified on 0.98.1, 0.99.1 and 1.0.3, steering on 0.99.0, 0.99.1 and 1.0.3, and a hub delivery was acknowledged on 1.0.3; an untested version inside the line may change them. A real account, provider or model, the TUI form and Linux builds stay unverified.",
@@ -77,6 +115,22 @@ export const COMPAT = {
     receipt: "docs/verification/2026-11-22-qwen-0283-dual-output.md" },
 } as const satisfies Record<string, CompatPolicy>;
 export type CompatId = keyof typeof COMPAT;
+/** #1808: a `referenceOnly` entry must be gate `observe`. Run once over the table below, and by the test over a bad one. */
+export function referenceOnlyProblems(table: Record<string, CompatPolicy>): string[] {
+  return Object.entries(table).filter(([, policy]) => policy.referenceOnly === true && policy.gate !== "observe").map(([id]) => id);
+}
+const referenceOnlyBad = referenceOnlyProblems(COMPAT);
+if (referenceOnlyBad.length) throw new Error(`COMPAT referenceOnly needs gate observe: ${referenceOnlyBad.join(", ")}`);
+
+/**
+ * #1808: exact versions that decide something other than a launch gate. They live here so no other file holds a native CLI version, and they are
+ * deliberately NOT `COMPAT` entries: a person's trust, a `line` or an `observe` gate would widen a model setter and an instruction receipt.
+ * Each check is an exact `includes` or `===` on the observed version and never goes through `assessVersion`.
+ */
+/** The Kimi version whose `set_config_option` model setter has a receipt (docs/verification/2026-11-08-kimi-252-model-setter-1317.md). */
+export const KIMI_SETTER_VERSION = "2.5.2";
+/** The Claude versions whose transcript record shape the instruction receipt was probed on. */
+export const INSTRUCTION_PROBED_VERSIONS: readonly string[] = Object.freeze(["2.1.328", "2.1.329"]);
 type CommandConfig = { codex_bin: string; jcode_cmd: string[]; qwen_cmd: string[]; pi?: { cmd: string[] } };
 /** The configured executables the native gates use; the rest probe their PATH default. */
 export function configuredCommands(config: CommandConfig): Partial<Record<CompatId, readonly string[]>> {
@@ -91,7 +145,7 @@ export function configuredCommands(config: CommandConfig): Partial<Record<Compat
 export const isCompatId = (id: unknown): id is CompatId => typeof id === "string" && Object.hasOwn(COMPAT, id);
 
 export type CompatVerdict =
-  | { ok: true; state: "verified" | "in-line" | "trusted"; version: string; note?: string }
+  | { ok: true; state: "verified" | "in-line" | "trusted" | "observed"; version: string; note?: string }
   | { ok: false; state: "refused" | "unknown"; version?: string; reason: string };
 
 const parts = (v: string) => /^(\d+)\.(\d+)\.(\d+)$/.exec(v)?.slice(1).map(Number);
@@ -110,15 +164,18 @@ function lineText(line: { min: string; below: string }): string {
 }
 export function describe(id: CompatId): string {
   const p: CompatPolicy = COMPAT[id];
-  return `verified ${p.verified.join(", ")}${p.line ? `; compatible: ${lineText(p.line)}` : ""}`;
+  return `${p.referenceOnly ? `reference ${p.verified.join(", ")} (not verified)` : `verified ${p.verified.join(", ")}`}${p.line ? `; compatible: ${lineText(p.line)}` : ""}`;
 }
 
 /** `trusted` defaults to this machine's record; tests and the CLI pass their own. */
 export function assessVersion(id: CompatId, observed: unknown, trusted: readonly TrustEntry[] = readTrust()): CompatVerdict {
   const policy: CompatPolicy = COMPAT[id];
   const version = typeof observed === "string" ? plain(observed) : undefined;
+  if (!version && policy.gate === "observe") return { ok: true, state: "observed", version: "unknown", note: `${policy.label} version could not be read; nothing is refused` };
   if (!version) return { ok: false, state: "unknown", reason: `${VERSION_REFUSAL}${policy.label} version unknown (${describe(id)}); check that the executable runs` };
+  if (policy.referenceOnly) return { ok: true, state: "observed", version, note: `${policy.label} ${version} is watched; ${policy.verified.join(", ")} is only a reference version, not verified; nothing is refused` };
   if (policy.verified.includes(version)) return { ok: true, state: "verified", version };
+  if (policy.gate === "observe") return { ok: true, state: "observed", version, note: `${policy.label} ${version} is watched, not verified (${describe(id)}); nothing is refused` };
   if (trusted.some(entry => entry.id === id && entry.version === version)) return { ok: true, state: "trusted", version, note: `${policy.label} ${version} is untested; trusted on this machine by the person` };
   if (policy.gate === "contract" && inLine(version, policy.line)) return { ok: true, state: "in-line", version, note: `${policy.label} ${version} is untested (${describe(id)}); launching on the compatible line` };
   return { ok: false, state: "refused", version, reason: `${VERSION_REFUSAL}${policy.label} ${version} (${describe(id)}). Install a verified version, or accept this one on this machine with: ahub agents trust ${id} ${version}` };

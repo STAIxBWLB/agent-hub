@@ -9,6 +9,7 @@ const receiptPath = "docs/verification/2026-11-07-candidate-9.8.7.md";
 for (const [id, policy] of Object.entries(COMPAT)) {
   test(`patches only ${id} verified and receipt bytes`, () => {
     expect(readCompatVerified(source, id)).toEqual([...policy.verified]);
+    if ("referenceOnly" in policy) { expect(() => patchCompatSource(source, id, "9.8.7", receiptPath)).toThrow(CompatPublishFilesError); expect(readCompatVerified(source, id)).toEqual([...policy.verified]); return; } // person decision 2026-12-01, 1222 A2
     const patched = patchCompatSource(source, id, "9.8.7", receiptPath);
     expect(readCompatVerified(patched, id)).toEqual([...policy.verified, "9.8.7"]);
     // Build the byte-level expected delta independently from the production parser.

@@ -4,7 +4,8 @@
 // Prints a markdown report on stdout and exits 3 when some kind is ahead (1 is Bun's own crash code, so it is never a
 // verdict). Model-free, no install, no account.
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
-import { assessVersion, COMPAT, describe, isCompatId, type CompatId } from "../src/adapters/compat.ts";
+import { assessVersion, COMPAT, describe, isCompatId, type CompatId, type CompatPolicy } from "../src/adapters/compat.ts";
+import { MAX_COMPAT_IDS } from "./compat-publish.ts";
 
 export type WatchSource = { kind: "npm"; pkg: string } | { kind: "github"; repo: string } | { kind: "none" };
 
@@ -20,6 +21,13 @@ export const SOURCES: Record<CompatId, WatchSource> & Record<string, WatchSource
   qwen: { kind: "npm", pkg: "@qwen-code/qwen-code" },
   "qwen-dual": { kind: "npm", pkg: "@qwen-code/qwen-code" },
   pi: { kind: "npm", pkg: "@earendil-works/pi-coding-agent" },
+  // #1808: the capability listings follow the published CLIs of kimi-review, qwen and codex-review; the id limit is sixteen now, so they are watched.
+  "kimi-capabilities": { kind: "npm", pkg: "@moonshot-ai/kimi-code" },
+  "qwen-capabilities": { kind: "npm", pkg: "@qwen-code/qwen-code" },
+  "codex-capabilities": { kind: "npm", pkg: "@openai/codex" },
+  "codex-appserver": { kind: "npm", pkg: "@openai/codex" },
+  "kimi-acp": { kind: "npm", pkg: "@moonshot-ai/kimi-code" },
+  "claude-channel": { kind: "npm", pkg: "@anthropic-ai/claude-code" },
 };
 
 const sourceLabel = (source: WatchSource): string =>
@@ -46,7 +54,7 @@ export interface HarnessCandidate extends AheadCandidate { runnerOS: "macos" | "
 export type WatchVerdict = { code: 0 | 3; report: string; ahead: AheadCandidate[]; verified: CompatId[] };
 /** Only an explicitly named supported native OS becomes a runnable matrix entry. */
 export function harnessMatrix(ahead: readonly AheadCandidate[], manifest: { entries: Record<string, { runnerOS: string[] }> }): { include: HarnessCandidate[] } {
-  if (ahead.length > 8 || new Set(ahead.map(row => row.id)).size !== ahead.length) throw Error("agent-compat: invalid candidate set");
+  if (ahead.length > MAX_COMPAT_IDS || new Set(ahead.map(row => row.id)).size !== ahead.length) throw Error("agent-compat: invalid candidate set");
   const include: HarnessCandidate[] = [];
   for (const row of ahead) {
     if (!isCompatId(row.id) || typeof row.version !== "string" || row.version.length > 64 || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(row.version)) throw Error("agent-compat: invalid matrix candidate");
@@ -81,6 +89,9 @@ export async function watchRows(fetchImpl: FetchLike = fetch): Promise<{ drift: 
     const latest = await latestVersion(source, fetchImpl);
     const verdict = assessVersion(id, latest, []);
     if (verdict.ok && verdict.state === "verified") { verified.push(id); continue; }
+    // #1808: a `referenceOnly` entry has no verified version. Its latest published version equal to the install reference is settled (nothing new to prove); a newer one is ahead like any other.
+    const policy: CompatPolicy = COMPAT[id];
+    if (policy.referenceOnly === true && latest !== undefined && policy.verified.includes(latest)) { verified.push(id); continue; }
     // A source that cannot be read reads as unknown, never as a refusal or a crash.
     const state = latest === undefined ? "unknown" : verdict.state;
     if (latest !== undefined) ahead.push({ id, version: latest });
