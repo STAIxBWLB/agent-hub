@@ -8,7 +8,7 @@ import { ADAPTERS, definitionOf, isFixedBuiltinDefinition } from "../adapters/re
  * #1810: an account is a label the person declares for a kind and a home, never an identity. The label is what the hub stores, shows and logs. The path stays
  * in `config.local.json` and in this module's return value; no event, log, status reply or CLI output carries it (#1806 AC7).
  */
-export interface AccountDeclaration { readonly kind: string; readonly home: string }
+interface AccountDeclaration { readonly kind: string; readonly home: string }
 export type Accounts = Readonly<Record<string, AccountDeclaration>>;
 
 /** The label of a peer without a declared account: its budget key stays the bare kind, exactly as before accounts existed. */
