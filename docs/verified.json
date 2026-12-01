@@ -607,6 +607,7 @@
         "src/cli/command-table.ts",
         "src/cli/commands",
         "src/cli/launch.ts",
+        "src/adapters/definitions/native-help.ts",
         "src/adapters/definitions/native-cli-entry-claude.ts",
         "src/adapters/definitions/native-cli-entry-codex.ts",
         "src/adapters/definitions/native-cli-entry-jcode.ts",
