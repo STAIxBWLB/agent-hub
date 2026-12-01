@@ -26,7 +26,7 @@ const forbidden = [
 
 type ImportChain = { entry: string; forbidden: string; chain: string[] };
 
-export function findForbiddenChains(root: string, entries: readonly string[], forbidden: readonly string[]): ImportChain[] {
+function staticImports(root: string): (file: string) => string[] {
   const options = { moduleResolution: ts.ModuleResolutionKind.Bundler };
   const resolutions = ts.createModuleResolutionCache(root, file => file, options);
   const edges = new Map<string, string[]>();
@@ -48,7 +48,11 @@ export function findForbiddenChains(root: string, entries: readonly string[], fo
     edges.set(file, targets);
     return targets;
   }
+  return imports;
+}
 
+export function findForbiddenChains(root: string, entries: readonly string[], forbidden: readonly string[]): ImportChain[] {
+  const imports = staticImports(root);
   const chains: ImportChain[] = [];
   for (const entry of entries) {
     const start = resolve(root, entry);
@@ -70,6 +74,45 @@ export function findForbiddenChains(root: string, entries: readonly string[], fo
     }
   }
   return chains;
+}
+
+// Strongly connected components identify cycle membership without enumerating every traversal of one cycle.
+export function findImportCycles(root: string, files: readonly string[]): string[] {
+  const imports = staticImports(root);
+  const allowed = new Set(files.map(file => resolve(root, file)));
+  const indices = new Map<string, number>();
+  const low = new Map<string, number>();
+  const stack: string[] = [];
+  const pending = new Set<string>();
+  const cycles: string[] = [];
+
+  function visit(file: string): void {
+    const index = indices.size;
+    indices.set(file, index);
+    low.set(file, index);
+    stack.push(file);
+    pending.add(file);
+    for (const target of imports(file)) {
+      if (!allowed.has(target)) continue;
+      const unseen = !indices.has(target);
+      if (unseen) visit(target);
+      else if (!pending.has(target)) continue;
+      const reachable = unseen ? low.get(target)! : indices.get(target)!;
+      low.set(file, Math.min(low.get(file)!, reachable));
+    }
+    if (low.get(file) !== index) return;
+    const component: string[] = [];
+    let member: string;
+    do {
+      member = stack.pop()!;
+      pending.delete(member);
+      component.push(relative(root, member));
+    } while (member !== file);
+    if (component.length > 1 || imports(file).includes(file)) cycles.push(component.sort().join(" | "));
+  }
+
+  for (const file of allowed) if (!indices.has(file)) visit(file);
+  return cycles.sort();
 }
 
 function pairKey(entry: string, forbidden: string): string {
