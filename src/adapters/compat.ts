@@ -94,6 +94,12 @@ export const COMPAT = {
     parse: out => plain(out.trim().replace(/ \(Claude Code\)$/, "")),
     trustNote: "Watched only, never a gate, and no version is verified (2.1.332 is only the install reference, not something this leg proved). The leg checks that the installed parser still takes the launcher's development-channel flag (it is not named as an unknown option); it does not prove that a live session accepts channel messages. No real Claude parse error is recorded, so a real candidate may always come back not-run.",
     receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md" },
+  // #1808 T4: the Orca CLI is an external contract the upgrade recovery depends on (src/cli/terminal-recovery.ts). It is watched, never a gate: no start or restore path reads this entry to refuse anything. `ahub doctor` and the upgrade
+  // preflight run a local shape probe (src/cli/orca-probe.ts) and the daily watch lists a newer public release. Receipts: docs/verification/2026-11-02-orca-1.4.245-cli-contract.md and docs/verification/2026-11-06-orca-1.4.250-cli-contract.md.
+  "orca-cli": { label: "Orca CLI", verified: ["1.4.245", "1.4.250"], gate: "observe", probe: ["orca", "--version"],
+    parse: out => plain(out.trim()),
+    trustNote: "Only read-only commands were checked on 1.4.245 and 1.4.250: terminal list, show and wait, and worktree current. Create, close and switch commands stay unchecked. This entry is watched, never a gate: another version is reported and nothing is refused.",
+    receipt: "docs/verification/2026-11-06-orca-1.4.250-cli-contract.md" },
   jcode: { label: "Jcode", verified: ["0.98.1", "0.99.0", "0.99.1", "1.0.3"], line: { min: "0.98.0", below: "1.1.0" }, gate: "contract", probe: ["jcode", "--quiet", "version", "--json"], config: "jcode_cmd",
     parse: out => { try { const v = JSON.parse(out).semver; return typeof v === "string" ? plain(v) : undefined; } catch { return undefined; } },
     trustNote: "The ACP, serve and MCP contract was verified on 0.98.1, 0.99.1 and 1.0.3, steering on 0.99.0, 0.99.1 and 1.0.3, and a hub delivery was acknowledged on 1.0.3; an untested version inside the line may change them. A real account, provider or model, the TUI form and Linux builds stay unverified.",

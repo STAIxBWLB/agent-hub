@@ -2337,6 +2337,37 @@
       ],
       "unverifiedFollowups": [],
       "observe": true
+    },
+    "orca-cli": {
+      "receipt": "docs/verification/2026-11-06-orca-1.4.250-cli-contract.md",
+      "runnerOS": [
+        "unspecified"
+      ],
+      "nativePlatform": "unspecified",
+      "install": {
+        "method": "unavailable",
+        "reason": "Orca is a desktop app with its own updater; its CLI ships inside the app and no npm or checksum install recipe is invented. The check is the local shape probe of ahub doctor and the upgrade preflight (src/cli/orca-probe.ts), run by the person on the machine that has Orca."
+      },
+      "autoAdmit": false,
+      "autoAdmitReason": "Orca has no install source the watcher can use and its CLI talks to a running desktop app, so no runner can start it. This entry is watched only (gate observe): a newer public release is reported as a drift row, never a PR, a verified version or a line. The shape check runs locally in ahub doctor and the upgrade preflight and was tested only with a fake orca.",
+      "legs": [
+        {
+          "id": "orca-cli-shape",
+          "label": "terminal list and worktree list keep the fields the recovery reads (local probe, tested only with a fake orca, no live Orca run)",
+          "category": "tui-desktop",
+          "runnerOS": [
+            "unspecified"
+          ],
+          "requiredForAdmission": true,
+          "evidence": {
+            "path": "docs/verification/2026-11-06-orca-1.4.250-cli-contract.md",
+            "section": "## Observed on 1.4.250",
+            "quote": "`result` keys `hostScope`, `terminals`, `topologyRevisions`, `totalCount`, `truncated`"
+          }
+        }
+      ],
+      "unverifiedFollowups": [],
+      "observe": true
     }
   }
 }

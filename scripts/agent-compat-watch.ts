@@ -28,6 +28,8 @@ export const SOURCES: Record<CompatId, WatchSource> & Record<string, WatchSource
   "codex-appserver": { kind: "npm", pkg: "@openai/codex" },
   "kimi-acp": { kind: "npm", pkg: "@moonshot-ai/kimi-code" },
   "claude-channel": { kind: "npm", pkg: "@anthropic-ai/claude-code" },
+  // #1808 T4: the Orca desktop app publishes GitHub releases, not an npm package; its CLI ships inside the app.
+  "orca-cli": { kind: "github", repo: "stablyai/orca" },
 };
 
 const sourceLabel = (source: WatchSource): string =>
