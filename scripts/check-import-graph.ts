@@ -76,7 +76,7 @@ export function findForbiddenChains(root: string, entries: readonly string[], fo
   return chains;
 }
 
-// Strongly connected components identify cycle membership without enumerating every traversal of one cycle.
+// Each edge inside a strongly connected component participates in a cycle. Track edges so a new shortcut inside an existing cycle also fails.
 export function findImportCycles(root: string, files: readonly string[]): string[] {
   const imports = staticImports(root);
   const allowed = new Set(files.map(file => resolve(root, file)));
@@ -106,13 +106,18 @@ export function findImportCycles(root: string, files: readonly string[]): string
     do {
       member = stack.pop()!;
       pending.delete(member);
-      component.push(relative(root, member));
+      component.push(member);
     } while (member !== file);
-    if (component.length > 1 || imports(file).includes(file)) cycles.push(component.sort().join(" | "));
+    const members = new Set(component);
+    for (const source of component) {
+      for (const target of imports(source)) {
+        if (members.has(target)) cycles.push(`${relative(root, source)} -> ${relative(root, target)}`);
+      }
+    }
   }
 
   for (const file of allowed) if (!indices.has(file)) visit(file);
-  return cycles.sort();
+  return [...new Set(cycles)].sort();
 }
 
 function pairKey(entry: string, forbidden: string): string {

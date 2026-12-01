@@ -13,6 +13,7 @@ const commandLoaders: Readonly<Partial<Record<string, Loader>>> = Object.freeze(
   up: () => import("./commands/up.ts"),
   backlog: () => import("./commands/backlog.ts"),
   roadmap: () => import("./commands/roadmap.ts"),
+  structure: () => import("./commands/structure.ts"),
   study: () => import("./commands/study.ts"),
   task: () => import("./commands/task.ts"),
   permission: () => import("./commands/permission.ts"),

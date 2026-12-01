@@ -1,0 +1,278 @@
+{
+  "sizes": {
+    "scripts/benchmarks/ledger.py": {
+      "lines": 887,
+      "bytes": 62308
+    },
+    "scripts/benchmarks/model-routing-corpus.json": {
+      "lines": 2537,
+      "bytes": 73803
+    },
+    "scripts/benchmarks/native-pi-qwen.ts": {
+      "lines": 1805,
+      "bytes": 130711
+    },
+    "scripts/benchmarks/native.ts": {
+      "lines": 865,
+      "bytes": 73838
+    },
+    "scripts/benchmarks/routing-corpus.json": {
+      "lines": 1112,
+      "bytes": 25031
+    },
+    "scripts/benchmarks/study_audit.py": {
+      "lines": 828,
+      "bytes": 49414
+    },
+    "scripts/compat-receipts/manifest.json": {
+      "lines": 2342,
+      "bytes": 93492
+    },
+    "scripts/inventory-hardcoded-values.baseline.json": {
+      "lines": 989,
+      "bytes": 80408
+    },
+    "scripts/inventory-hardcoded-values.classifications.json": {
+      "lines": 3415,
+      "bytes": 301116
+    },
+    "scripts/refusal-inventory.baseline.json": {
+      "lines": 818,
+      "bytes": 80677
+    },
+    "scripts/seeds.json": {
+      "lines": 4517,
+      "bytes": 248283
+    },
+    "scripts/test-timings.json": {
+      "lines": 1236,
+      "bytes": 51349
+    },
+    "scripts/unused-exports.baseline.json": {
+      "lines": 1449,
+      "bytes": 67463
+    },
+    "src/adapters/acp.ts": {
+      "lines": 1105,
+      "bytes": 75739
+    },
+    "src/adapters/codex-appserver.ts": {
+      "lines": 1166,
+      "bytes": 70992
+    },
+    "src/adapters/local-worker.ts": {
+      "lines": 849,
+      "bytes": 60347
+    },
+    "src/adapters/pi.ts": {
+      "lines": 1218,
+      "bytes": 90178
+    },
+    "src/adapters/qwen-dual.ts": {
+      "lines": 884,
+      "bytes": 55568
+    },
+    "src/cli/console-state.ts": {
+      "lines": 1334,
+      "bytes": 112318
+    },
+    "src/cli/help.ts": {
+      "lines": 622,
+      "bytes": 91269
+    },
+    "src/cli/main.ts": {
+      "lines": 1195,
+      "bytes": 78299
+    },
+    "src/cli/output.ts": {
+      "lines": 941,
+      "bytes": 93117
+    },
+    "src/cli/terminal-recovery.ts": {
+      "lines": 1064,
+      "bytes": 68087
+    },
+    "src/cli/upgrade-runtime.ts": {
+      "lines": 1269,
+      "bytes": 117438
+    },
+    "src/cli/upgrade.ts": {
+      "lines": 1235,
+      "bytes": 89284
+    },
+    "src/hub/board.ts": {
+      "lines": 3529,
+      "bytes": 318716
+    },
+    "src/hub/bus.ts": {
+      "lines": 2279,
+      "bytes": 143735
+    },
+    "src/hub/check-runner.ts": {
+      "lines": 901,
+      "bytes": 67460
+    },
+    "src/hub/daemon.ts": {
+      "lines": 14258,
+      "bytes": 1223762
+    },
+    "src/hub/delivery-journal.ts": {
+      "lines": 1923,
+      "bytes": 120049
+    },
+    "src/hub/facts.ts": {
+      "lines": 1029,
+      "bytes": 58222
+    },
+    "src/hub/guidance-probe-store.ts": {
+      "lines": 1085,
+      "bytes": 92672
+    },
+    "src/hub/hub-tools.ts": {
+      "lines": 519,
+      "bytes": 89469
+    },
+    "src/hub/routing.ts": {
+      "lines": 870,
+      "bytes": 64538
+    },
+    "src/hub/sdlc.ts": {
+      "lines": 891,
+      "bytes": 77009
+    },
+    "src/hub/snapshots.ts": {
+      "lines": 863,
+      "bytes": 53365
+    },
+    "src/hub/specs.ts": {
+      "lines": 1008,
+      "bytes": 65759
+    },
+    "src/hub/tasks.ts": {
+      "lines": 11957,
+      "bytes": 1015523
+    },
+    "src/pet/characters.ts": {
+      "lines": 1438,
+      "bytes": 35039
+    },
+    "src/rooms/link.ts": {
+      "lines": 1110,
+      "bytes": 72058
+    },
+    "src/rooms/service.ts": {
+      "lines": 919,
+      "bytes": 63939
+    },
+    "src/rooms/store.ts": {
+      "lines": 1611,
+      "bytes": 150179
+    },
+    "src/ui/index.html": {
+      "lines": 3356,
+      "bytes": 312748
+    }
+  },
+  "sharedNames": [
+    "[\"test/advisor-survey-tasks.test.ts\",\"Peer\"]",
+    "[\"test/backlog.test.ts\",\"Peer\"]",
+    "[\"test/budget-ledger.test.ts\",\"T0\"]",
+    "[\"test/bus-operational-settings.test.ts\",\"Peer\"]",
+    "[\"test/capabilities-daemon.test.ts\",\"Peer\"]",
+    "[\"test/capacity-decline.test.ts\",\"Peer\"]",
+    "[\"test/checks.test.ts\",\"tempDir\"]",
+    "[\"test/claim-verdicts.test.ts\",\"Peer\"]",
+    "[\"test/config-trust.test.ts\",\"tempDir\"]",
+    "[\"test/criteria-review.test.ts\",\"Peer\"]",
+    "[\"test/deliverables-tasks.test.ts\",\"Peer\"]",
+    "[\"test/delivery-failure-bus-714.test.ts\",\"Peer\"]",
+    "[\"test/delivery-retry.test.ts\",\"Peer\"]",
+    "[\"test/events.test.ts\",\"ev\"]",
+    "[\"test/execution-lineage-performance.test.ts\",\"Peer\"]",
+    "[\"test/execution-link-tasks.test.ts\",\"Peer\"]",
+    "[\"test/external-instance-correction.test.ts\",\"PROJECT\"]",
+    "[\"test/external-instance-review.test.ts\",\"PROJECT\"]",
+    "[\"test/folder-trigger.test.ts\",\"T0\"]",
+    "[\"test/guidance-pagination.test.ts\",\"Peer\"]",
+    "[\"test/guidance-variants-lifecycle.test.ts\",\"Peer\"]",
+    "[\"test/guidance-variants-privacy.test.ts\",\"Peer\"]",
+    "[\"test/headless-record-provenance.test.ts\",\"Peer\"]",
+    "[\"test/headless-records-bus.test.ts\",\"Peer\"]",
+    "[\"test/instance-tasks.test.ts\",\"Peer\"]",
+    "[\"test/kimi-renewal.test.ts\",\"iso\"]",
+    "[\"test/learn-followup.test.ts\",\"Peer\"]",
+    "[\"test/learn.test.ts\",\"Peer\"]",
+    "[\"test/learning.test.ts\",\"Peer\"]",
+    "[\"test/log-rotation.test.ts\",\"ev\"]",
+    "[\"test/memory-candidate-producers.test.ts\",\"PROJECT\"]",
+    "[\"test/memory-code-read-684.test.ts\",\"PROJECT\"]",
+    "[\"test/memory-declined-targets-743.test.ts\",\"PROJECT\"]",
+    "[\"test/memory-review-scope.test.ts\",\"Peer\"]",
+    "[\"test/memory-review.test.ts\",\"T0\"]",
+    "[\"test/overlaps.test.ts\",\"Peer\"]",
+    "[\"test/owner-write-evidence.test.ts\",\"Peer\"]",
+    "[\"test/path-policy.test.ts\",\"Peer\"]",
+    "[\"test/peer-doing.test.ts\",\"tempDir\"]",
+    "[\"test/pi-capabilities-daemon.test.ts\",\"Peer\"]",
+    "[\"test/plan-fields.test.ts\",\"Peer\"]",
+    "[\"test/plan-sources-1144.test.ts\",\"Peer\"]",
+    "[\"test/planner-designation.test.ts\",\"Peer\"]",
+    "[\"test/planner-explain-parity.test.ts\",\"Peer\"]",
+    "[\"test/planner-pull-routing-refusal.test.ts\",\"Peer\"]",
+    "[\"test/planner-pull-surfaces.test.ts\",\"Peer\"]",
+    "[\"test/profiles.test.ts\",\"Peer\"]",
+    "[\"test/projection-surfaces.test.ts\",\"Peer\"]",
+    "[\"test/pull-drain.test.ts\",\"Peer\"]",
+    "[\"test/questions-conductor.test.ts\",\"Peer\"]",
+    "[\"test/queue-pressure-metadata.test.ts\",\"Peer\"]",
+    "[\"test/reliability.test.ts\",\"Peer\"]",
+    "[\"test/report.test.ts\",\"ev\"]",
+    "[\"test/research-campaign.test.ts\",\"Peer\"]",
+    "[\"test/research-comparison-tasks.test.ts\",\"Peer\"]",
+    "[\"test/research-dispatch.test.ts\",\"Peer\"]",
+    "[\"test/research-evidence-tasks.test.ts\",\"Peer\"]",
+    "[\"test/research-experiments-fixture.test.ts\",\"Peer\"]",
+    "[\"test/research-experiments.test.ts\",\"Peer\"]",
+    "[\"test/research-runner-tasks.test.ts\",\"PROJECT\"]",
+    "[\"test/research-runner-tasks.test.ts\",\"Peer\"]",
+    "[\"test/research-runner.test.ts\",\"PROJECT\"]",
+    "[\"test/research-slice.test.ts\",\"ev\"]",
+    "[\"test/review-budget-optouts-daemon.test.ts\",\"Peer\"]",
+    "[\"test/review-comments.test.ts\",\"Peer\"]",
+    "[\"test/review-head-binding.test.ts\",\"Peer\"]",
+    "[\"test/review-scope.test.ts\",\"Peer\"]",
+    "[\"test/reviewer-quota-daemon.test.ts\",\"Peer\"]",
+    "[\"test/roadmap-recovery.test.ts\",\"PROJECT\"]",
+    "[\"test/role-assignment-baseline.test.ts\",\"Peer\"]",
+    "[\"test/role-settings.test.ts\",\"Peer\"]",
+    "[\"test/rooms-bus.test.ts\",\"Peer\"]",
+    "[\"test/routing-network-needs.test.ts\",\"Peer\"]",
+    "[\"test/routing-worktree-needs.test.ts\",\"Peer\"]",
+    "[\"test/schedule-cli.test.ts\",\"T0\"]",
+    "[\"test/schedules-daemon.test.ts\",\"T0\"]",
+    "[\"test/schedules.test.ts\",\"Peer\"]",
+    "[\"test/schedules.test.ts\",\"T0\"]",
+    "[\"test/sdlc-metrics.test.ts\",\"T0\"]",
+    "[\"test/security-audit.test.ts\",\"Peer\"]",
+    "[\"test/security-pass.test.ts\",\"Peer\"]",
+    "[\"test/shadow-daemon.test.ts\",\"Peer\"]",
+    "[\"test/snapshot-cooldown-daemon.test.ts\",\"Peer\"]",
+    "[\"test/spec-readback.test.ts\",\"Peer\"]",
+    "[\"test/supervision-report.test.ts\",\"ev\"]",
+    "[\"test/synthesis-readiness-tasks.test.ts\",\"Peer\"]",
+    "[\"test/task-board-surfaces.test.ts\",\"Peer\"]",
+    "[\"test/task-cancel-core.test.ts\",\"Peer\"]",
+    "[\"test/task-context-admission.test.ts\",\"Peer\"]",
+    "[\"test/task-offer-evidence.test.ts\",\"Peer\"]",
+    "[\"test/task-repository-overlap.test.ts\",\"Peer\"]",
+    "[\"test/task-roles.test.ts\",\"Peer\"]",
+    "[\"test/task-sweep.test.ts\",\"Peer\"]",
+    "[\"test/task-unassign.test.ts\",\"Peer\"]",
+    "[\"test/task-wait.test.ts\",\"Peer\"]",
+    "[\"test/task-wait.test.ts\",\"T0\"]",
+    "[\"test/task-wait.test.ts\",\"iso\"]",
+    "[\"test/task-worktree-tasks.test.ts\",\"Peer\"]",
+    "[\"test/usage-cli.test.ts\",\"ev\"]",
+    "[\"test/usage-op.test.ts\",\"ev\"]"
+  ]
+}

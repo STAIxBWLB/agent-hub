@@ -18,3 +18,11 @@ every_h = 24
 [risk]
 high = ["src/local/**", "src/omniroute/**", "src/hub/envelope.ts", "src/hub/memory-policy.ts", "src/hub/tool-refusal.ts", ".github/workflows/**", "scripts/release-*"]
 low = ["docs/**", "*.md"]
+
+[structure]
+roots = ["src", "scripts"]
+max_lines = 800
+max_bytes = 65536
+shared = ["test/helpers/**"]
+baseline = "scripts/structure-budget.baseline.json"
+grow = "warn"
