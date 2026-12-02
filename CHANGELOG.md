@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Qualify Antigravity CLI 1.5.21 for the agy peer (Refs #843): all five account-free legs passed, the exact provider declaration list is now 18 (run_workflow, swarm and update_steps added) and each new function reached the PreToolUse hook and was refused with no effect. The agy producers moved into `docs/verification/agy/` with a version parameter; receipt `docs/verification/2026-12-02-agy-1.5.21.md`.
 - Add `ahub host --runtime <root>` and the `host.shared` setting (#1779 T3a): a project that sets `host.shared: true` runs inside one host process shared by the projects of its runtime, each keeping its own control port, token and state directory, with errors and `project stop` isolated per project. Off by default; the one-process-per-project path is unchanged.
 - `ahub sdlc status` with no task now lists the unsettled tasks (and those of a release train that has not shipped), at most 100, and names the hidden settled count; `--all` keeps the earlier first-100 view and `status <task>` is unchanged (Refs #1856).
 - Dependencies: @staix/cli-output 0.1.5 and @staix/agent-mem 0.45.0 or later (brings @staix/mcp-stdio 1.1.0). A fresh install no longer resolves an agent-mem whose cli-output pin differs from the hub's, which made 0.51.0's upgrade, restart and recovery checks refuse. Refs STAIxBWLB/cli-output#5.

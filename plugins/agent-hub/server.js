@@ -838,13 +838,13 @@ var init_compat = __esm(() => {
     },
     agy: {
       label: "agy",
-      verified: ["1.4.2", "1.4.7", "1.4.12", "1.5.3"],
+      verified: ["1.4.2", "1.4.7", "1.4.12", "1.5.3", "1.5.21"],
       line: { min: "1.4.0", below: "1.5.0" },
       gate: "contract",
       probe: ["agy", "--version"],
       parse: (out) => plain(out.trim()),
-      trustNote: "Exact 1.5.3 repeats the account-free CLI/plugin MCP, hooks, normal close and actual-launcher nonce legs; existing 1.4.x verified receipts remain unchanged. Other 1.5.x versions, real model/account behavior, headless ACP and native permission mappings remain unverified.",
-      receipt: "docs/verification/2026-11-08-agy-1.5.3.md"
+      trustNote: "Exact 1.5.3 and 1.5.21 repeat the account-free CLI/plugin MCP, hooks, normal close and actual-launcher nonce legs; 1.5.21 also shows that the provider declarations run_workflow, swarm and update_steps reach the PreToolUse hook and are refused natively with no effect. Existing 1.4.x verified receipts remain unchanged. Other 1.5.x versions, real model/account behavior, headless ACP and native permission mappings remain unverified.",
+      receipt: "docs/verification/2026-12-02-agy-1.5.21.md"
     },
     qwen: {
       label: "Qwen Code",

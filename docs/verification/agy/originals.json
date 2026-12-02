@@ -1,0 +1,25 @@
+{
+  "note": "Absolute personal paths in the originals were replaced with <worktree>, <scratch>, <agy>, <home> and <path>. originalSha256 is the hash recorded in the 1.5.3 receipt, scrubbedSha256 is the committed file. Producers verify scrubbedSha256.",
+  "originals": [
+    {
+      "file": "agent-hub-681/cli-surface.ts",
+      "originalSha256": "6cf627ea4be789cb3f9c63b31da43b28cc7fb6ba4dc290ac54f667356d411d16",
+      "scrubbedSha256": "2d0f8c64d2753f3b5833c8aa4db14e82f28dab215891bf0f6bf0aff531901a5d"
+    },
+    {
+      "file": "agent-hub-681/native-hooks-adapted.ts",
+      "originalSha256": "d74c422afa386c66389e33a94d511200c18a8b3519a51b45421f4a1c045cf384",
+      "scrubbedSha256": "4dc00169c8b9f4dde6e94af2a555244d2e14d354d0da237dbed38a677ad890f2"
+    },
+    {
+      "file": "agent-hub-681/tui-actual.ts",
+      "originalSha256": "998f9a3742f8ef2ea42a03b74f58065406b290c48f9c4355b7e4a258f062c3ea",
+      "scrubbedSha256": "1ec5866492dc2ce4ae3a0f9be6cc2b7b1823d420ba9f2e7b649c3e8e8eb393ab"
+    },
+    {
+      "file": "agent-hub-684/probe.ts",
+      "originalSha256": "7b5d2a10e7806024eb343d7fd924fcd2cae951d0691c3e4397b3d847a7c5597e",
+      "scrubbedSha256": "de9807cf407d0cd08eec7bf06416018913e2a65f73913778e527c83aace90e20"
+    }
+  ]
+}
