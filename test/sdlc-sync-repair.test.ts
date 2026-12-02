@@ -12,11 +12,11 @@ import { sdlcConfig } from "../src/hub/sdlc.ts";
 // #1856 T3: the sync repair is written under the real actor and never relinks.
 const clean: (() => void)[] = [];
 afterEach(() => { for (const close of clean.splice(0).reverse()) close(); });
-class Peer extends BasePeer { async start() { this.setState("idle"); } async stop() { this.setState("offline"); } async deliver() {} }
+class RepairPeer extends BasePeer { async start() { this.setState("idle"); } async stop() { this.setState("offline"); } async deliver() {} }
 async function fixture() {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-sync-repair-")), board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0 });
   clean.push(() => { bus.closeJournal(); board.close(); rmSync(cwd, { recursive: true, force: true }); });
-  for (const id of ["claude", "codex", "kimi"]) { const peer = new Peer(id); bus.add(peer); await peer.start(); }
+  for (const id of ["claude", "codex", "kimi"]) { const peer = new RepairPeer(id); bus.add(peer); await peer.start(); }
   const roles = { claude: ["conductor"], codex: ["implementer"], kimi: ["planner"] };
   const tasks = new Tasks({ cwd, project: "sync-fixture", repository: "o/r", board, bus, roles, notify: () => {}, routing: () => loadRouting(cwd), sdlc: { config: () => sdlcConfig({ mode: "advise", required_checks: [] }) } });
   const make = (title: string, sdlc?: Record<string, unknown>) => { const task = board.propose("user", { title, class: "implement" }); board.update(task.id, "user", "accepted", { owner: "codex", reviewer: "kimi", state: "in_progress", ...(sdlc ? { sdlc: sdlc as never } : {}) }); return task.id; };
