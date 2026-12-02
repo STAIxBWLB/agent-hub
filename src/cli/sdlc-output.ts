@@ -35,6 +35,28 @@ export function renderSdlcCheck(value: unknown, columns?: number, _now = Date.no
   if (Number(report?.withheld) > 0) out.note(`${report.withheld} private unsettled task${report.withheld === 1 ? "" : "s"} counted, never described`, "hint");
   return out.lines();
 }
+/** #1856 T3: the sync plan (a preview) or its apply results; every line names what it would write or why it did not. */
+export function renderSdlcSync(value: unknown, columns?: number, _now = Date.now(), ascii = false): Span[][] {
+  const report = value as any, applied = report?.apply === true, operations: any[] = list(report?.operations), results: any[] = list(report?.results);
+  const out = new LayoutReport(columns, ascii).titled("ahub", "SDLC sync", applied ? `${results.filter(row => row.ok).length} applied, ${results.filter(row => !row.ok).length} refused` : `${operations.length} planned`);
+  if (applied) {
+    out.section("Applied");
+    for (const row of results) out.bullet(row.ok ? "ok" : "fail", `task ${row.task} ${row.kind}${row.ok ? "" : `: ${row.error}`}`);
+    if (!results.length) out.note("nothing to apply", "hint");
+  } else {
+    out.section("Planned repairs");
+    for (const op of operations) out.bullet("pending", `task ${op.task} ${op.kind}: ${op.reason}`);
+    if (!operations.length) out.note("no repair is needed", "hint");
+    if (list(report?.unavailable).length) out.note(`not read: ${list(report.unavailable).join(", ")}`, "hint");
+  }
+  const ambiguous: any[] = list(report?.ambiguous), moved: any[] = list(report?.headMoved);
+  if (ambiguous.length) { out.section("Ambiguous, never guessed"); for (const row of ambiguous) out.bullet("warn", `task ${row.task}: ${row.reason}`); }
+  if (moved.length) { out.section("Review head moved, left as recorded"); for (const row of moved) out.bullet("warn", `task ${row.task}: PR #${row.pr} is at ${String(row.head).slice(0, 12)}, the task records ${String(row.recorded).slice(0, 12)}`); }
+  if (Number(report?.withheld) > 0) out.note(`${report.withheld} private task${report.withheld === 1 ? "" : "s"} counted, never described`, "hint");
+  if (!applied && operations.length) out.next(`ahub sdlc sync --apply --confirm ${report.fingerprint}`);
+  else if (!applied) out.note(`fingerprint ${report?.fingerprint}`, "hint");
+  return out.lines();
+}
 /** Survey fields already passed the host's task and security disclosure policy. */
 export function renderSdlcSurvey(value: unknown, columns?: number, _now = Date.now(), ascii = false): Span[][] {
   const row = value as any;

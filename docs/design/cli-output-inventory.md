@@ -83,7 +83,7 @@ Overview width: 79 cells. Dispatch entries: 94. Help command words: 96.
 | route | commands/route.ts | 74 | Tasks and review / why a task went where it did (28) | Yes | --class | Repeated forms |
 | say | commands/say.ts | 79 | Messages and approvals / send a message as the console user (34) | Yes | - | Repeated forms |
 | schedule | commands/schedule.ts | 80 | Tasks and review / list and run machine-local schedules (36) | Yes | --json --color | Repeated forms |
-| sdlc | commands/sdlc.ts | 80 | Daemon and runtime / read lifecycle gates and the next action (40) | Yes | --all --json --color --focus --profile --since --pr --dry-run --mode --required-checks --issue --repo --review --reviewers --ci | Repeated forms |
+| sdlc | commands/sdlc.ts | 80 | Daemon and runtime / read lifecycle gates and the next action (40) | Yes | --all --json --color --apply --confirm --focus --profile --since --pr --dry-run --mode --required-checks --issue --repo --review --reviewers --ci | Repeated forms |
 | settings | commands/settings.ts | 80 | Messages and approvals / list, read and change settings (30) | Yes | --json --yes --preview --now --reason | Repeated forms |
 | setup | commands/setup.ts | 80 | Projects / install the plugin and hooks, choose default agents (51) | Yes | --yes --agents --research --no-research --undo | Repeated forms |
 | smoke | commands/smoke.ts | 80 | Tasks and review / live smoke test in a temporary project (38) | Yes | --project-id --receipt --timeout-ms --json | Repeated forms |
@@ -115,7 +115,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | --- | --- |
 | ui | fail (7), console.log (6) |
 | setup | fail (7), console.log (9) |
-| sdlc | printOutput (2), showToolText (3), fail (54), console.log (13), process.stdout.write (2), renderSdlcCosts (1), renderSdlcMetrics (1), renderSdlcMerge (1) |
+| sdlc | printOutput (2), showToolText (3), fail (57), console.log (14), process.stdout.write (2), renderSdlcCosts (1), renderSdlcMetrics (1), renderSdlcMerge (1) |
 | down | Delegated / no direct output call |
 | doctor | fail (2), console.log (3), formatMemoryStaleAnchors (1), printOutput (2), renderOrphanCleanup (1), renderDoctor (1) |
 | recovery | fail (12), console.error (3), console.log (15), renderOperation (1), renderBlocked (1), renderRecoveryStatus (1), renderSummary (1) |
@@ -297,6 +297,7 @@ The separate report-by-task fixture measures 79 cells.
 | src/cli/schedule-output.ts:renderScheduleChange | CLI | Direct | Report | 23 |
 | src/cli/sdlc-output.ts:renderSdlcConfiguration | CLI | Direct | LayoutReport | 70 |
 | src/cli/sdlc-output.ts:renderSdlcCheck | CLI | Direct | LayoutReport | Unmeasured |
+| src/cli/sdlc-output.ts:renderSdlcSync | CLI | Direct | LayoutReport | Unmeasured |
 | src/cli/sdlc-output.ts:renderSdlcSurvey | CLI | Direct | LayoutReport | 29 |
 | src/cli/sdlc-output.ts:renderSdlcQueue | CLI | Direct | LayoutReport, grid | 36 |
 | src/cli/sdlc-output.ts:renderSdlcAudit | CLI | Direct | LayoutReport | 50 |

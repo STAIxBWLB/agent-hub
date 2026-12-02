@@ -6,7 +6,7 @@ import { ControlClient } from "../../hub/control-client.ts";
 import { asciiMarkers } from "../console-state.ts";
 import { renderTaskShow } from "../task-output.ts";
 import { SURVEY_FOCUS } from "../../hub/advisor-survey.ts";
-import { renderAuthorization, renderSdlcCosts, renderSdlcExplain, renderSdlcMerge, renderSdlcMetrics, renderSdlcQueue, renderSdlcRelease, renderSdlcStatus, renderSdlcAudit, renderSdlcCheck, renderSdlcConfiguration, renderSdlcSurvey, renderSdlcReceipt, renderSdlcReadback, renderSdlcTrain } from "../sdlc-output.ts";
+import { renderAuthorization, renderSdlcCosts, renderSdlcExplain, renderSdlcMerge, renderSdlcMetrics, renderSdlcQueue, renderSdlcRelease, renderSdlcStatus, renderSdlcAudit, renderSdlcCheck, renderSdlcConfiguration, renderSdlcSync, renderSdlcSurvey, renderSdlcReceipt, renderSdlcReadback, renderSdlcTrain } from "../sdlc-output.ts";
 import type { CommandContext, SdlcReceiptOutput } from "../command-context.ts";
 
 export async function run(context: CommandContext, receiptOutput?: SdlcReceiptOutput) {
@@ -46,6 +46,21 @@ export async function run(context: CommandContext, receiptOutput?: SdlcReceiptOu
         const { rid: _transportId, ok: _ok, ...report } = reply;
         if (present!.json) console.log(JSON.stringify(report, null, 2)); else human(renderSdlcCheck, report);
         if (sdlcCheckExitCode(report)) process.exitCode = 1;
+      } finally { hub.close(); }
+      return;
+    }
+    if (sub === "sync") {
+      // #1856 T3: the preview writes nothing; `--apply --confirm <fingerprint>` re-plans first and refuses on any drift.
+      const rest = args.slice(1), apply = rest[0] === "--apply";
+      if (apply ? rest.length !== 3 || rest[1] !== "--confirm" || !/^[a-f0-9]{64}$/.test(rest[2]!) : rest.length) fail("usage: ahub sdlc sync [--json] | ahub sdlc sync --apply --confirm <fingerprint> [--json]");
+      const hub = await connect();
+      try {
+        const reply = await hub.request({ t: "sdlc", op: "sync", ...(apply ? { apply: true, confirm: rest[2] } : {}) }, 90_000);
+        if (!reply.ok && /unknown SDLC operation/.test(String(reply.error))) fail("running hub does not support ahub sdlc sync; upgrade and restart it first");
+        if (!reply.ok) fail(`ahub sdlc sync refused: ${String(reply.error)}`);
+        const { rid: _transportId, ok: _ok, ...report } = reply;
+        if (present!.json) console.log(JSON.stringify(report, null, 2)); else human(renderSdlcSync, report);
+        if (apply && Array.isArray(report.results) && report.results.some((row: { ok: boolean }) => !row.ok)) process.exitCode = 1;
       } finally { hub.close(); }
       return;
     }

@@ -8084,7 +8084,7 @@ export class Tasks {
     return this.recordLifecycle(by, id, receipt, records, spec?.carry);
   }
 
-  recordLifecycle(by: PeerId, id: unknown, input: unknown, deliverables?: DeliverableRecord[], specCarry?: object): Task {
+  recordLifecycle(by: PeerId, id: unknown, input: unknown, deliverables?: DeliverableRecord[], specCarry?: object, syncRepair = false): Task {
     requireLocalTaskPeer(by);
     const task = this.stagedSpec(by, this.need(id, false, true), specCarry);
     const config = this.d.sdlc?.config() ?? sdlcConfig(undefined);
@@ -8093,7 +8093,7 @@ export class Tasks {
     const plannerStage = !!input && typeof input === "object" && !Array.isArray(input) && Object.hasOwn(input, "stage")
       && Object.keys(input).every(key => ["stage", "repo", "issue"].includes(key))
       && (definition?.actor === "planner" || definition?.actor === "owner/planner") && this.taskPlanner(task).includes(by);
-    if (by !== USER && by !== task.owner && by !== task.reviewer && !plannerStage) throw new PreEffectToolRefusal("only the task owner, reviewer or console user may record lifecycle evidence; a stage planner may record stage identity");
+    if (by !== USER && by !== task.owner && by !== task.reviewer && !plannerStage && !syncRepair) throw new PreEffectToolRefusal("only the task owner, reviewer or console user may record lifecycle evidence; a stage planner may record stage identity");
     // The spec identity is person-owned in enforce. No observation cache or restart can reopen a relink bypass.
     const specRelink = (task.sdlc?.repo !== undefined && next.repo !== task.sdlc.repo) || (task.sdlc?.issue !== undefined && next.issue !== task.sdlc.issue);
     if (config.mode === "enforce" && by !== USER && specRelink) throw new PreEffectToolRefusal("only the person may relink an established repository or issue in enforce");
@@ -8752,6 +8752,23 @@ export class Tasks {
     } catch { this.releaseNotice(`task #${task.id}: considered rejection ledger unavailable`); }
     const full = this.d.board.audit(audit.id)!;
     return { ...this.auditView(full, true), ...(skipped.length ? { notUpdated: skipped } : {}) };
+  }
+
+  /**
+   * #1856 T3: one sync repair written under the real actor. Only the person or the one configured conductor on the roster; the entry names that actor.
+   * The writer is admitted past the owner and reviewer rule for exactly a link ({repo, issue}) or a bind ({repo, pr, localHead}), never a relink and never deliverables.
+   */
+  recordSyncRepair(by: PeerId, id: number, input: { repo: string; issue?: number; pr?: number; localHead?: string }): Task {
+    if (by !== USER && (!this.configuredManualConductor(by) || !this.d.bus.isRostered(by)))
+      throw new PreEffectToolRefusal("only the person or the current configured conductor may apply a sync; ask the person to run ahub sdlc sync --apply --confirm <fingerprint>");
+    if (this.d.privateTurn?.(by)) throw new PreEffectToolRefusal("sync is unavailable in a private turn; finish that turn and retry ahub sdlc sync");
+    const keys = Object.keys(input).sort().join(",");
+    if (keys !== "issue,repo" && keys !== "localHead,pr,repo") throw new PreEffectToolRefusal("a sync repair is a link {repo, issue} or a bind {repo, pr, localHead}; record anything else with ahub sdlc record");
+    const task = this.need(id, false, true), had = task.sdlc;
+    if (had?.repo !== undefined && had.repo.toLowerCase() !== input.repo.toLowerCase() || input.issue !== undefined && had?.issue !== undefined)
+      throw new PreEffectToolRefusal("a sync repair never relinks an established repository or issue; record the change with ahub sdlc record");
+    if (input.pr !== undefined && had?.pr !== undefined && had.pr !== input.pr) throw new PreEffectToolRefusal("a sync repair never replaces a recorded PR; record the change with ahub sdlc record");
+    return this.recordLifecycle(by, id, input, undefined, undefined, true);
   }
 
   /** #1328 T3: approve a merge observed outside the hub, without attributing a verdict to a reviewer. */
