@@ -9,7 +9,7 @@ function ownField(value: unknown, key: string): unknown {
   return field && Object.hasOwn(field, "value") && field.enumerable ? field.value : undefined;
 }
 /** Declaration reads never execute caller accessors or inherit another project's mapping. */
-export function declaredKind(id: string, instances: KindMap | undefined, catalog: ReadonlyMap<string, AdapterDefinition>): string | undefined {
+export function declaredKind(id: string, instances: KindMap | undefined, catalog: Pick<ReadonlySet<string>, "has">): string | undefined {
   if (!instances || typeof instances !== "object" || types.isProxy(instances) || Array.isArray(instances)
     || ![Object.prototype, null].includes(Object.getPrototypeOf(instances))) return undefined;
   const field = Object.getOwnPropertyDescriptor(instances, id);

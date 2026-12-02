@@ -5,7 +5,9 @@ import { effectiveInstanceRoles } from "../hub/instances.ts";
 import { resolveInstanceExecutionCwd } from "../hub/instance-execution.ts";
 import { readInstanceRoleConfig, readInstanceConfig, type InstanceRoleConfig } from "../hub/instance-config.ts";
 import { parseConfiguredAcpArguments, runConfiguredAcpEntry, requireActiveConfiguredAcp } from "./configured-acp-entry.ts";
-import { BUILTIN_CLI_ENTRIES, createProjectAdapterCatalog, definitionOf, DOCTOR_PLUGIN_PROBE, type MemorySetupReading } from "../adapters/registry.ts";
+import { BUILTIN_CLI_ENTRIES, createProjectAdapterCatalog, definitionOf } from "../adapters/registry.ts";
+import { isBuiltinAdapterKind } from "../adapters/definitions/native-help.ts";
+import { DOCTOR_PLUGIN_PROBE, type MemorySetupReading } from "../adapters/definitions/native-cli-doctor.ts";
 import { parsePiFlags } from "../adapters/definitions/native-cli-pi.ts";
 import { terminalText } from "./console-state.ts";
 import { configureJcodeMcp } from "./jcode-mcp.ts";
@@ -99,7 +101,7 @@ try {
     }
   } else {
     const markedPeer = process.env.AGENTHUB_PEER_ID, markedRoot = process.env.AGENTHUB_PROJECT_DIR;
-    const markedConfig = markedPeer && markedRoot && !definitionOf(markedPeer) ? readInstanceConfig(realPath(markedRoot)) : undefined;
+    const markedConfig = markedPeer && markedRoot && !isBuiltinAdapterKind(markedPeer) ? readInstanceConfig(realPath(markedRoot)) : undefined;
     const declarations = markedConfig?.instances;
     if (markedPeer && markedRoot && markedConfig && declarations && Object.hasOwn(declarations, markedPeer)) {
       const canonicalRoot = realPath(markedRoot), config = loadConfig(canonicalRoot);
@@ -113,7 +115,7 @@ const cwd = selected.root;
 let peerConfig: ReturnType<typeof readInstanceConfig>;
 const needsProjectDeclarations = cliCommandLabel(given, rest) === "unknown"
   || rest.some(arg => arg === "--as" || arg.startsWith("--as="))
-  || !!process.env.AGENTHUB_PEER_ID && !definitionOf(process.env.AGENTHUB_PEER_ID)
+  || !!process.env.AGENTHUB_PEER_ID && !isBuiltinAdapterKind(process.env.AGENTHUB_PEER_ID)
   || given === "help" && !!rest[0] && cliCommandLabel(rest[0], []) === "unknown";
 try { peerConfig = needsProjectDeclarations ? readInstanceConfig(cwd) : { catalog: createProjectAdapterCatalog(), ignored: [] }; } catch (error) { fail(startupDiagnostic(error)); }
 /** Local declarations for a command the running daemon answers. A config file that is mid-edit or invalid must not
@@ -124,13 +126,13 @@ function localDeclarations(): { scope: Pick<InstanceRoleConfig, "instances" | "c
   catch (error) { return { scope: { catalog: createProjectAdapterCatalog() }, error: startupDiagnostic(error) }; }
 }
 const projectCatalog = peerConfig.catalog;
-const configuredCommand = !definitionOf(given) && (projectCatalog.definitionOf(given)?.permission.genericAcp !== undefined || projectCatalog.definitionOf(given)?.start.daemonPort === "configured-print" || peerConfig.declaredExternalInstances?.some(row => row.kind === given) === true);
+const configuredCommand = !isBuiltinAdapterKind(given) && (projectCatalog.definitionOf(given)?.permission.genericAcp !== undefined || projectCatalog.definitionOf(given)?.start.daemonPort === "configured-print" || peerConfig.declaredExternalInstances?.some(row => row.kind === given) === true);
 // #1809: a configured pull kind (the definition declares `tasks: false`) is a person-run TUI, not a hub start; it has its own launcher below.
-const configuredPull = !definitionOf(given) && projectCatalog.definitionOf(given)?.tasks === false;
+const configuredPull = !isBuiltinAdapterKind(given) && projectCatalog.definitionOf(given)?.tasks === false;
 const unboundCaller = detectCliIdentity(process.env);
 const markerNeedsDeclaration = unboundCaller.role === "invalid" && unboundCaller.reason === "AGENTHUB_PEER_ID conflicts with native agent marker"
-  && process.env.AGENTHUB_PEER_ID !== undefined && !definitionOf(process.env.AGENTHUB_PEER_ID);
-const needsInstances = definitionOf(given) && rest.some(arg => arg === "--as" || arg.startsWith("--as=")) || markerNeedsDeclaration;
+  && process.env.AGENTHUB_PEER_ID !== undefined && !isBuiltinAdapterKind(process.env.AGENTHUB_PEER_ID);
+const needsInstances = isBuiltinAdapterKind(given) && rest.some(arg => arg === "--as" || arg.startsWith("--as=")) || markerNeedsDeclaration;
 let declaredInstances: ReturnType<typeof readInstanceConfig>["instances"];
 let nativeSelection: ReturnType<typeof instanceLaunchArguments>;
 try {
@@ -158,7 +160,7 @@ const peerDefinition = (peer: unknown) => {
   return current.catalog.definitionOf(peer, current.instances);
 };
 const requireNamedPeerFeature = (hub: ControlClient, peer: string | undefined) => {
-  if (peer !== undefined && !definitionOf(peer)) {
+  if (peer !== undefined && !isBuiltinAdapterKind(peer)) {
     const adapter = peerDefinition(peer);
     if (adapter?.permission.genericAcp !== undefined && !hub.features.includes("configured_acp")) throw new Error("running hub lacks configured_acp; upgrade and restart it first");
     if (adapter?.kind !== peer) requirePeerInstances(hub.features);
