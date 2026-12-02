@@ -13,7 +13,7 @@ import { isBuiltinAdapterKind } from "../adapters/definitions/native-help.ts";
 import { NATIVE_CONFIG_BLOCKS, nativeConfigurationDefaults, mergeNativeConfiguration } from "../adapters/definitions/native-config-defaults.ts";
 import { effectiveInstanceRoles, type InstancesConfig } from "./instances.ts";
 import { DEFAULT_BRIDGE_WINDOW, bridgeWindowSettings, type BridgeWindowSettings } from "./protocol-window.ts";
-import { INSTANCE_CONFIG_FILES, readInstanceConfig, withoutInertInstancePolicy, readInstanceConfigLayers } from "./instance-config.ts";
+import { INSTANCE_CONFIG_FILES, readInstanceConfig, readStartupInstanceConfig, withoutInertInstancePolicy, readInstanceConfigLayers } from "./instance-config.ts";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
@@ -37,9 +37,9 @@ import { DEFAULT_REVIEW_GATE, DEFAULT_REVIEW_MAX_MINUTES, DEFAULT_REVIEW_UNKNOWN
 import { DEFAULT_OMNIROUTE, type OmniRouteConfig } from "../omniroute/client.ts";
 import { DEFAULT_BUDGET, type BudgetConfig } from "./budget.ts";
 import { isAbsolute } from "node:path";
-import { DEFAULT_ROLES } from "./hub-tools.ts";
-import { conductorPeer } from "./conductor.ts";
-import { ESCALATE_AFTER } from "./tasks.ts";
+import { DEFAULT_ROLES } from "../adapters/definitions/native-adapter-policy.ts";
+import { conductorPeer } from "./conductor-peer.ts";
+import { ESCALATE_AFTER } from "./operational-settings.ts";
 import { DEFAULT_INFERENCE, type InferenceConfig } from "./inference.ts";
 import { loadRouting } from "./routing.ts";
 import { checkSettingValue, settingDef as instanceSettingDef } from "./settings.ts";
@@ -329,7 +329,9 @@ const questionsConfig = (value: unknown): HubConfig["questions"] => {
 };
 export function loadConfig(cwd: string, layers?: readonly ConfigLayer[], routingRetired: readonly string[] = retiredRoutingSettings(cwd), externalDefinitions?: readonly import("../adapters/registry-types.ts").AdapterDefinition[]): HubConfig {
   const captured = layers ?? readInstanceConfigLayers(cwd);
-  const instanceConfig = readInstanceConfig(cwd, captured, externalDefinitions);
+  const instanceConfig = externalDefinitions === undefined
+    ? readStartupInstanceConfig(cwd, captured)
+    : readInstanceConfig(cwd, captured, externalDefinitions);
   const instances = instanceConfig.instances;
   const adapterCatalog = instanceConfig.catalog;
   const ignored: string[] = [...instanceConfig.ignored];

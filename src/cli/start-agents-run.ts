@@ -5,7 +5,7 @@ import { readAutonomyDefaults, writeMachineStartAgents } from "../hub/autonomy-d
 import { configRefusal } from "../hub/config-trust.ts";
 import { START_AGENTS_DEFAULT, parseStartAgents } from "../hub/start-agents.ts";
 import { MAX_COMMAND_MS } from "./terminal-recovery.ts";
-import { definitionOf } from "../adapters/registry.ts";
+import { builtinDeclarationOf as definitionOf } from "../adapters/declaration-catalog.ts";
 import { expectedHubLink, markStarted, type ExpectedLink, type HubCheck } from "../hub/hub-check.ts";
 
 /**

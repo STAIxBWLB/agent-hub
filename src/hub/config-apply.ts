@@ -13,10 +13,11 @@ import type { HubConfig } from "./config.ts";
 import { ALL_MACHINE_LOCAL, configRepositoryPresent, configTracked } from "./config-trust.ts";
 import { structuralLeaf } from "./config-tier.ts";
 import { NATIVE_CONFIGURATION } from "../adapters/definitions/native-configuration.ts";
-import { createProjectAdapterCatalog, type ProjectAdapterCatalog, DEFAULT_REVIEW_POOL, REVIEW_POOL_KINDS, SUPPORTED_PEERS, PLANNER_PEERS, START_MODE_PEERS } from "../adapters/registry.ts";
+import { createProjectDeclarationCatalog, DECLARATION_DEFAULT_REVIEW_POOL as DEFAULT_REVIEW_POOL, DECLARATION_REVIEW_POOL_KINDS as REVIEW_POOL_KINDS, DECLARATION_SUPPORTED_PEERS as SUPPORTED_PEERS, DECLARATION_PLANNER_PEERS as PLANNER_PEERS } from "../adapters/declaration-catalog.ts";
+import type { ProjectAdapterCatalog } from "../adapters/registry-types.ts";
 import { CLASSES } from "./board.ts";
 import { permissionDefaults } from "./permission-mode.ts";
-import { peerStartConfig, terminalTemplate } from "./start-mode.ts";
+import { START_MODE_PEERS, peerStartConfig, terminalTemplate } from "./start-mode.ts";
 import { checkStartAgents } from "./start-agents.ts";
 import { catalogAssignments } from "./roles.ts";
 import { resolveProfile } from "./profiles.ts";
@@ -38,7 +39,7 @@ export interface ConfigIdentityScope { catalog: ProjectAdapterCatalog; instances
 /** Plain captured metadata stays cloneable with ConfigSources; native callbacks are compiled outside it. */
 export interface ConfigIdentitySnapshot { adapters?: HubConfig["adapters"]; externalAdapters?: readonly ExternalAdapterMetadata[]; instances: InstancesConfig }
 export function configIdentityScope(snapshot: ConfigIdentitySnapshot): ConfigIdentityScope {
-  return { catalog: createProjectAdapterCatalog(snapshot.adapters, externalMetadataDefinitions(snapshot.externalAdapters)), instances: snapshot.instances };
+  return { catalog: createProjectDeclarationCatalog(snapshot.adapters, externalMetadataDefinitions(snapshot.externalAdapters)), instances: snapshot.instances };
 }
 export interface ConfigChange extends ApplyRule { key: string; before: unknown; after: unknown }
 export interface ConfigLayer { name: "config.json" | "config.local.json"; raw: Record<string, unknown> }
@@ -205,7 +206,7 @@ const schema: Record<string, Check> = {
   permission_modes: v => { permissionDefaults(v); }, protect_instruction_files: bool,
   instructed: block({ mode: words(["off", "exact", "intent"]) }),
   adapter_modules: v => { adapterModuleDeclarations(v); },
-  adapters: v => { createProjectAdapterCatalog(v); }, instances: v => { validateInstances(v, createProjectAdapterCatalog()); }, pet: validatePetConfig,
+  adapters: v => { createProjectDeclarationCatalog(v); }, instances: v => { validateInstances(v, createProjectDeclarationCatalog()); }, pet: validatePetConfig,
   batch_max: number(1, 100_000, true), batch_ms: number(0, 2_147_483_647), queue_cap: number(1, 1_000_000, true),
   memory: block({ enabled: bool, worker_url: text, inject_tokens: number(0, 1_000_000, true), brief_items: number(0, 10_000, true), native: bool,
     short_ttl_days: number(1, 3650, true), sync_interval_min: number(0, 1440, true), suggest_edges: bool, preface_unused_after: number(0, 100_000, true),
@@ -261,7 +262,11 @@ const schema: Record<string, Check> = {
 export const SCHEMA_KEYS: readonly string[] = Object.freeze(Object.keys(schema));
 export function validateRawConfig(raw: unknown, declarations?: InstancesConfig, context?: ProjectAdapterCatalog, inertModuleRoster = false): asserts raw is Record<string, unknown> {
   const value = object(raw, "config");
-  const catalog = value.adapters !== undefined ? createProjectAdapterCatalog(value.adapters, context?.externalDefinitions) : context ?? createProjectAdapterCatalog();
+  const catalog = value.adapters !== undefined
+    ? context?.externalDefinitions.some(row => row.start.create !== undefined)
+      ? (require("../adapters/registry.ts") as typeof import("../adapters/registry.ts")).createProjectAdapterCatalog(value.adapters, context.externalDefinitions)
+      : createProjectDeclarationCatalog(value.adapters, context?.externalDefinitions)
+    : context ?? createProjectDeclarationCatalog();
   const instances = validateInstances(value.instances ?? declarations, catalog);
   block({ ...schema,
     instances: v => { validateInstances(v, catalog); },

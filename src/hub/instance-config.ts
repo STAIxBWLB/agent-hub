@@ -1,8 +1,9 @@
+import { createProjectDeclarationCatalog } from "../adapters/declaration-catalog.ts";
 import { defaultPeerRoles } from "../adapters/definitions/native-adapter-policy.ts";
 import { isBuiltinAdapterKind } from "../adapters/definitions/native-help.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createProjectAdapterCatalog, type ProjectAdapterCatalog, type AdapterDefinition } from "../adapters/registry.ts";
+import type { ProjectAdapterCatalog, AdapterDefinition } from "../adapters/registry-types.ts";
 import { readAdapterModuleDeclarations, type AdapterModuleDeclaration } from "../adapters/external-declarations.ts";
 import { externalMetadataDefinitions, moduleArray, moduleDataObject, moduleText } from "../adapters/external-metadata.ts";
 import { readControl, stateDirFor } from "./control-client.ts";
@@ -64,6 +65,19 @@ export function withoutInertInstancePolicy(raw: Record<string, unknown>, rows: r
 }
 
 export function readInstanceConfig(cwd: string, layers: readonly InstanceConfigLayer[] = readInstanceConfigLayers(cwd), externalDefinitions?: readonly AdapterDefinition[]): InstanceRoleConfig {
+  const { createProjectAdapterCatalog } = require("../adapters/registry.ts") as typeof import("../adapters/registry.ts");
+  return readInstanceConfigWithCatalog(cwd, layers, externalDefinitions, createProjectAdapterCatalog);
+}
+
+/** A CLI declaration lookup carries policy, with no external execution authority. */
+export function readStartupInstanceConfig(cwd: string, layers: readonly InstanceConfigLayer[] = readInstanceConfigLayers(cwd)): InstanceRoleConfig {
+  return readInstanceConfigWithCatalog(cwd, layers, undefined, createProjectDeclarationCatalog);
+}
+
+function readInstanceConfigWithCatalog(
+  cwd: string, layers: readonly InstanceConfigLayer[], externalDefinitions: readonly AdapterDefinition[] | undefined,
+  createCatalog: typeof createProjectDeclarationCatalog,
+): InstanceRoleConfig {
   const moduleConfig = readAdapterModuleDeclarations(cwd, layers);
   const ignored: string[] = [...moduleConfig.ignored];
   let adapters: Readonly<Record<string, import("../adapters/configured-acp.ts").ConfiguredAdapterConfig>> | undefined, rawInstances: unknown, rawAccounts: unknown;
@@ -84,7 +98,7 @@ export function readInstanceConfig(cwd: string, layers: readonly InstanceConfigL
     try { metadata = readControl(stateDirFor(cwd))?.externalAdapters; } catch { /* no running catalog available */ }
     external = externalMetadataDefinitions(metadata);
   }
-  const catalog = createProjectAdapterCatalog(adapters, external);
+  const catalog = createCatalog(adapters, external);
   // A descriptor on disk is display evidence only. It cannot turn module kinds into executable
   // definitions or establish live policy. Only the daemon's explicit captured definitions can.
   const runtimeDefinitions = new Set(externalDefinitions?.filter(definition => typeof definition.start.create === "function"));
@@ -124,7 +138,14 @@ export function readInstanceConfig(cwd: string, layers: readonly InstanceConfigL
 
 /** Capture ordinary role policy and trusted instance declarations together, without loading daemon configuration. */
 export function readInstanceRoleConfig(cwd: string, layers: readonly InstanceConfigLayer[] = readInstanceConfigLayers(cwd)): InstanceRoleConfig & { roles: Record<string, string[]> } {
-  const declarationConfig = readInstanceConfig(cwd, layers);
+  return readInstanceRoles(readInstanceConfig(cwd, layers), layers);
+}
+
+export function readStartupInstanceRoleConfig(cwd: string, layers: readonly InstanceConfigLayer[] = readInstanceConfigLayers(cwd)): InstanceRoleConfig & { roles: Record<string, string[]> } {
+  return readInstanceRoles(readStartupInstanceConfig(cwd, layers), layers);
+}
+
+function readInstanceRoles(declarationConfig: InstanceRoleConfig, layers: readonly InstanceConfigLayer[]): InstanceRoleConfig & { roles: Record<string, string[]> } {
   const roles = defaultPeerRoles(false);
   for (const definition of declarationConfig.catalog.definitions) if (!isBuiltinAdapterKind(definition.kind)) roles[definition.kind] = [...definition.roles];
   for (const name of INSTANCE_CONFIG_FILES) {

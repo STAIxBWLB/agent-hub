@@ -1,3 +1,4 @@
+import { DEFAULT_ROLES } from "../adapters/definitions/native-adapter-policy.ts";
 import { EXECUTION_REFERENCE_LIMITS } from "./execution-reference.ts";
 import { CHECKPOINT_FIELDS, CHECKPOINT_FIELDS_SENTENCE, CHECKPOINT_FIELD_MAX_LINES, CHECKPOINT_FIELD_MAX_LINE_CHARS, CHECKPOINT_HEADINGS } from "./checkpoint-fields.ts";
 import { MILESTONE_LIMITS, MILESTONE_STATES, MILESTONE_HORIZONS, MILESTONE_LINK_KINDS } from "./roadmap.ts";
@@ -7,7 +8,7 @@ import { redFirstSchema } from "./test-integrity.ts";
 import { SDLC_STAGES } from "./sdlc.ts";
 import { projectProfile, profileData, PROFILE_CLASS_NAMES, type ProfileName, type ProfileSelection } from "./profiles.ts";
 import { catalogSection, type CatalogRole } from "./roles.ts";
-import { CONDUCTOR_START_PEERS, conductorStartText, defaultPeerRoles } from "../adapters/registry.ts";
+import { CONDUCTOR_START_PEERS, conductorStartText } from "../adapters/registry.ts";
 // The hub's task tools, defined once: the MCP server (Claude plugin, Kimi, Codex) and the local worker both read this.
 import { NOTE_KINDS } from "./envelope.ts";
 
@@ -443,7 +444,7 @@ export const ROLE_TEXT: Record<string, string> = {
   reviewer: "reviewer: when asked to review, read the change itself, then hub_review with approved or changes_requested and a note that says what to fix.",
 };
 
-export const DEFAULT_ROLES: Record<string, string[]> = defaultPeerRoles(true);
+export { DEFAULT_ROLES } from "../adapters/definitions/native-adapter-policy.ts";
 
 export function roleContract(peer: string, roles: Record<string, string[]> = DEFAULT_ROLES, catalog: CatalogRole[] = [], profile: ProfileSelection = "dev", lifecycle = false): string {
   const data = profileData(profile);

@@ -1,4 +1,5 @@
-import { definitionOf, SUPPORTED_PEERS, START_MODE_PEERS as REGISTRY_START_MODE_PEERS, type ProjectAdapterCatalog, type KindMap } from "../adapters/registry.ts";
+import { builtinDeclarationOf as definitionOf, DECLARATION_SUPPORTED_PEERS } from "../adapters/declaration-catalog.ts";
+import type { ProjectAdapterCatalog, KindMap } from "../adapters/registry-types.ts";
 
 /**
  * #269: how a peer comes up when the hub starts it: its own TUI in a terminal, or headless. A person who types
@@ -13,7 +14,7 @@ export type StartMode = typeof START_MODES[number];
 /** The peers with both forms. Kimi's TUI is pull-only; Claude has only a TUI and local only headless. */
 export const START_MODE_PEERS = ["pi", "codex", "kimi", "jcode"] as const;
 /** Every peer the hub can start itself. */
-export const STARTABLE_PEERS = SUPPORTED_PEERS;
+export const STARTABLE_PEERS = DECLARATION_SUPPORTED_PEERS;
 export type StartablePeer = typeof STARTABLE_PEERS[number];
 export const isStartablePeer = (value: unknown): value is StartablePeer => typeof value === "string" && !!definitionOf(value)?.start.conductorStartable;
 
@@ -27,7 +28,7 @@ export function peerStartConfig(value: unknown, instances?: KindMap, catalog?: P
   for (const [peer, block] of Object.entries(value)) {
     const configured = !!catalog?.definitionOf(peer) && !definitionOf(peer);
     const extra = (catalog?.definitionOf ?? definitionOf)(peer, instances)?.kind !== peer && !!(catalog?.definitionOf ?? definitionOf)(peer, instances);
-    if (!(REGISTRY_START_MODE_PEERS as readonly string[]).includes(peer) && !extra && !configured) throw new Error(`peers.${peer}: only ${REGISTRY_START_MODE_PEERS.join(" and ")} have a start mode`);
+    if (!(START_MODE_PEERS as readonly string[]).includes(peer) && !extra && !configured) throw new Error(`peers.${peer}: only ${START_MODE_PEERS.join(" and ")} have a start mode`);
     if (!block || typeof block !== "object" || Array.isArray(block)) throw new Error(`peers.${peer} must be an object`);
     if (Object.keys(block).some(key => key !== "start_mode")) throw new Error(`peers.${peer}: unsupported setting`);
     const mode = (block as { start_mode?: unknown }).start_mode;
@@ -41,7 +42,7 @@ export function peerStartConfig(value: unknown, instances?: KindMap, catalog?: P
 /** The mode a start of `peer` takes when nothing more specific was asked: `tui` wherever the peer has one. */
 export function startModeOf(peers: PeerStartConfig | undefined, peer: string, instances?: KindMap, catalog?: ProjectAdapterCatalog): StartMode {
   if ((catalog?.definitionOf ?? definitionOf)(peer, instances)?.kind !== peer && (catalog?.definitionOf ?? definitionOf)(peer, instances)) return peers?.[peer]?.start_mode ?? "headless";
-  if ((REGISTRY_START_MODE_PEERS as readonly string[]).includes(peer)) return peers?.[peer]?.start_mode ?? definitionOf(peer)?.start.defaultForm ?? "tui";
+  if ((START_MODE_PEERS as readonly string[]).includes(peer)) return peers?.[peer]?.start_mode ?? definitionOf(peer)?.start.defaultForm ?? "tui";
   return (catalog?.definitionOf ?? definitionOf)(peer)?.start.defaultForm ?? "headless";
 }
 

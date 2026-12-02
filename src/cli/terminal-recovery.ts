@@ -2,7 +2,12 @@ import type { RecoveryLaunchFailure } from "./recovery-launch.ts";
 import { shellQuote } from "./shell-quote.ts";
 export { shellQuote } from "./shell-quote.ts";
 import { ORCA_PANE_ENV } from "../hub/orca-env.ts";
-import { createProjectAdapterCatalog, definitionOf, type ProjectAdapterCatalog, type KindMap } from "../adapters/registry.ts";
+import { builtinDeclarationOf } from "../adapters/declaration-catalog.ts";
+import type { ProjectAdapterCatalog, KindMap } from "../adapters/registry-types.ts";
+
+const registry = () => require("../adapters/registry.ts") as typeof import("../adapters/registry.ts");
+const definitionOf: typeof import("../adapters/registry.ts").definitionOf = (...args) => registry().definitionOf(...args);
+const createProjectAdapterCatalog: typeof import("../adapters/registry.ts").createProjectAdapterCatalog = (...args) => registry().createProjectAdapterCatalog(...args);
 import { readInstanceConfig, readInstanceRoleConfig } from "../hub/instance-config.ts";
 import { effectiveInstanceRoles } from "../hub/instances.ts";
 import { resolveInstanceExecutionCwd } from "../hub/instance-execution.ts";
@@ -428,7 +433,7 @@ export function recordPath(stateDir: string): string {
 
 /** Resolve declared terminal roots without treating a launch candidate as daemon ownership proof. */
 function executionRoot(peer: string, projectRoot: string, captured?: string): string {
-  const builtin = definitionOf(peer);
+  const builtin = builtinDeclarationOf(peer);
   if (builtin?.session.launchRecord) return projectRoot;
   const { instances: declarations, roles, catalog } = readInstanceRoleConfig(projectRoot);
   const definition = catalog.definitionOf(peer, declarations);
@@ -441,7 +446,7 @@ function executionRoot(peer: string, projectRoot: string, captured?: string): st
 
 function savedTerminalRoot(binding: Pick<TerminalBinding, "peer" | "projectRoot" | "executionCwd" | "terminalRoot">): string {
   const expected = executionRoot(binding.peer, binding.projectRoot, binding.executionCwd ?? binding.projectRoot);
-  if (definitionOf(binding.peer)) return binding.projectRoot;
+  if (builtinDeclarationOf(binding.peer)) return binding.projectRoot;
   const root = binding.terminalRoot ?? binding.projectRoot;
   if (root !== binding.projectRoot && root !== expected) throw new Error(`${binding.peer}: recorded Orca grouping root is not authorized`);
   return root;
@@ -545,7 +550,7 @@ export async function prepareTerminalLaunch(peer: TerminalPeer, projectRoot: str
   const handle = process.env.ORCA_TERMINAL_HANDLE;
   const worktreeIdFromEnv = process.env.ORCA_WORKTREE_ID;
   if (!handle || !worktreeIdFromEnv) return undefined;
-  if (!definitionOf(peer) && !config.executionCwd) throw new Error(`${peer}: recording an extra terminal requires its authenticated startup execution root`);
+  if (!builtinDeclarationOf(peer) && !config.executionCwd) throw new Error(`${peer}: recording an extra terminal requires its authenticated startup execution root`);
   const expectedRoot = executionRoot(peer, projectRoot, config.executionCwd || undefined);
   const value = await run(config.runner, ["terminal", "show", "--terminal", handle, "--json"]);
   const terminal = terminalObject(value);
@@ -553,7 +558,7 @@ export async function prepareTerminalLaunch(peer: TerminalPeer, projectRoot: str
   const actualHandle = nestedString(terminal, ["handle"]);
   const actualWorktree = nestedString(terminal, ["worktreeId"]);
   const incarnationId = nestedString(terminal, ["incarnationId"]);
-  if (actualHandle !== handle || !actualRoot || !(rootMatches(actualRoot, projectRoot) || !definitionOf(peer) && rootMatches(actualRoot, expectedRoot)) || actualWorktree !== worktreeIdFromEnv || !incarnationId) {
+  if (actualHandle !== handle || !actualRoot || !(rootMatches(actualRoot, projectRoot) || !builtinDeclarationOf(peer) && rootMatches(actualRoot, expectedRoot)) || actualWorktree !== worktreeIdFromEnv || !incarnationId) {
     throw new OrcaCommandError(blocker("project-root-mismatch", "Orca launch terminal failed canonical root/worktree readback", peer, handle));
   }
   const launcherSignature = await config.processIdentity(process.pid);
@@ -561,7 +566,7 @@ export async function prepareTerminalLaunch(peer: TerminalPeer, projectRoot: str
   const launchId = randomUUID();
   process.env.AGENTHUB_LAUNCH_ID = launchId;
   process.env.AGENTHUB_INSTANCE_ID = instanceId;
-  const row: RecordedTerminalLaunch = { peer, projectRoot, ...(!definitionOf(peer) ? { executionCwd: expectedRoot, terminalRoot: actualRoot } : {}), stateDir, instanceId, launcherPid: process.pid, launcherSignature, launchId, handle, incarnationId, worktreeId: actualWorktree, ...paneFieldsOf(Object.fromEntries(Object.entries(ORCA_PANE_ENV).map(([field, name]) => [field, process.env[name]]))), env: allowedEnv({ env: process.env }) };
+  const row: RecordedTerminalLaunch = { peer, projectRoot, ...(!builtinDeclarationOf(peer) ? { executionCwd: expectedRoot, terminalRoot: actualRoot } : {}), stateDir, instanceId, launcherPid: process.pid, launcherSignature, launchId, handle, incarnationId, worktreeId: actualWorktree, ...paneFieldsOf(Object.fromEntries(Object.entries(ORCA_PANE_ENV).map(([field, name]) => [field, process.env[name]]))), env: allowedEnv({ env: process.env }) };
   return row;
 }
 

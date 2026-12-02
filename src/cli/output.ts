@@ -6,7 +6,7 @@ import { quotaAccountReading } from "../hub/quota-account.ts";
 import { projectModelStatus } from "./model.ts";
 import type { RuntimeModelStatus } from "../hub/model-overrides.ts";
 import type { QueueBackpressureStatus } from "../hub/queue-backpressure.ts";
-import { definitionOf } from "../adapters/registry.ts";
+import { builtinDeclarationOf as definitionOf } from "../adapters/declaration-catalog.ts";
 import { windowKind } from "../hub/window-kind.ts";
 import { boardColumns, type BoardPeerInput } from "../ui/task-board.ts";
 import { peerStyle } from "../ui/peer-palette.ts";

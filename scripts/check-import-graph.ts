@@ -6,6 +6,7 @@ import { parseSource } from "./lib/ts-ast.ts";
 
 const entries = [
   "src/cli/main.ts", // direct entry and shared invocation setup
+  "src/cli/commands/help.ts",
   "src/cli/command-table.ts",
   "src/cli/commands/version.ts",
   "src/cli/help.ts",

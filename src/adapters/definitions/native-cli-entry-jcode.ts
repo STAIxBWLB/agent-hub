@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import type { NativeCliEntryContext } from "./native-cli-entry-types.ts";
 import type { ControlClient } from "../../hub/control-client.ts";
 import type { JcodeTuiBinding, JcodeTuiState } from "../jcode.ts";
-import { JCODE_HEADLESS_AFTER_RECOVERY } from "../jcode.ts";
+import { JCODE_HEADLESS_AFTER_RECOVERY } from "./jcode-launch.ts";
 import { bundleInStatus, rosterInStatus } from "../../hub/status-roster.ts";
 
 const WAITING = "jcode's TUI opens after its first hub turn; send it work, or Ctrl-C";

@@ -356,6 +356,8 @@ export function defaultPeerRoles(includeOptional = false): Record<string, string
     .map(row => [row.kind, [...row.roles]]));
 }
 
+export const DEFAULT_ROLES: Record<string, string[]> = defaultPeerRoles(true);
+
 export const NATIVE_FRESH_REVIEWER_FACTORY = Object.freeze({
   codex: true,
   kimi: true,
