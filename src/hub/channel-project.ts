@@ -4,8 +4,8 @@
 // main repository's hub.
 //
 // Limit, stated plainly: this stops accidental and inherited-environment joins. It is not a defence against a same-user process that sets the variables and the launch evidence itself.
-import { definitionOf } from "../adapters/registry.ts";
-import { readInstanceConfig } from "./instance-config.ts";
+import { builtinDeclarationOf as definitionOf } from "../adapters/declaration-catalog.ts";
+import { readStartupInstanceConfig } from "./instance-config.ts";
 import { effectiveInstanceRoles } from "./instances.ts";
 import { resolveInstanceExecutionCwd } from "./instance-execution.ts";
 import { existsSync } from "node:fs";
@@ -43,7 +43,7 @@ export function channelProject(cwd: string, env: NodeJS.ProcessEnv, policyRoles:
   if (peer && declared && !definitionOf(peer)) {
     // A declared extra instance: its workspace is the exact managed worktree the project declares for it, and its hub is the project that declares it.
     try {
-      const root = realPath(declared), config = readInstanceConfig(root);
+      const root = realPath(declared), config = readStartupInstanceConfig(root);
       if (config.instances && Object.hasOwn(config.instances, peer)) {
         const workspace = resolveInstanceExecutionCwd(root, peer, config.instances, effectiveInstanceRoles(peer, config.instances, policyRoles(root), config.catalog), config.catalog);
         if (realPath(projectRoot(cwd)) !== realPath(workspace)) return asSession();
