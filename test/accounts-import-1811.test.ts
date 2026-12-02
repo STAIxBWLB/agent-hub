@@ -34,6 +34,7 @@ test("#1811 AC6 the command prints the block, writes nothing and fails plainly w
     for (const secret of ["SECRET", "example.test", "Org Two", "WS-", "PROV"]) expect(ok.stdout + ok.stderr).not.toContain(secret);
     expect(Object.values(block).some(account => account.kind === "opencode")).toBe(false);
     expect(ok.stderr).toContain("replace");
+    expect(ok.stderr).toContain("wrote nothing");
     // The placeholder is refused until the person fills it in; filled-in homes pass.
     expect(() => readAccounts(block)).toThrow();
     const filled: Record<string, { kind: string; home: string }> = {};

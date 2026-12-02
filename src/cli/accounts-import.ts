@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { accountKinds, MAX_ACCOUNTS_PER_KIND } from "../hub/accounts.ts";
 import { childEnv } from "../hub/child-process.ts";
+import { warnLine } from "./warn-line.ts";
 import { withoutOrcaEnv } from "../hub/orca-env.ts";
 
 /**
@@ -66,6 +67,6 @@ export function runAccountsImport(args: string[], fail: (message: string) => nev
   if (!read.ok) return fail(`accounts import: ${read.reason}; nothing was read and nothing was written`);
   const imported = importOrcaAccounts(read.result);
   console.log(renderBlock(imported.accounts));
-  for (const note of imported.notes) console.error(`note: ${note}`);
-  console.error("Nothing was written. Paste the block into .agenthub/config.local.json (it is never read from the tracked config.json).");
+  for (const note of imported.notes) warnLine("accounts import", note);
+  warnLine("accounts import wrote nothing", "paste the block into .agenthub/config.local.json (it is never read from the tracked config.json)");
 }
