@@ -1187,7 +1187,7 @@
     },
     {
       "id": "lifecycle-native-schema",
-      "file": "src/adapters/claude-channel.ts",
+      "file": "src/hub/mcp-bridge-core.ts",
       "search": "profileTaskTools(profile, lifecycle?.stages, lifecycle?.criteria, lifecycle?.audit, lifecycle?.survey, lifecycle?.wait)",
       "replacement": "profileTaskTools(profile)",
       "testFile": "test/lifecycle-native.test.ts",

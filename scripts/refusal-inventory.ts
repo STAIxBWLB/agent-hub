@@ -40,7 +40,7 @@ for (const property of commands.properties) {
 }
 for (const name of ["--project", "--live-test"]) dispatch.add(name); // processed before dispatch
 const commandFlags = new Map([...dispatch].map(name => [name, new Set(helpFlags(name).map(item => item.flag))]));
-const toolSources = ["src/hub/hub-tools.ts", "src/adapters/claude-channel.ts"]; // the channel also declares its own small set of tools
+const toolSources = ["src/hub/hub-tools.ts", "src/adapters/claude-channel.ts", "src/hub/mcp-bridge-core.ts"]; // the channel also declares its own small set of tools
 const tools = new Set(toolSources.flatMap(file => [...readFileSync(join(root, file), "utf8")
   .matchAll(/\b(?:tool\(\s*|name:\s*)"(hub_[a-z][a-z0-9_]*)"/g)].map(match => match[1]!)));
 const checked = sites.map(site => {

@@ -14379,7 +14379,7 @@ export async function startDaemon(opts: DaemonOptions) {
   chmodSync(tokenFile, 0o600);
   // #1780 T1: the per-project MCP socket. A refusal (a group-accessible directory, a stale or live socket, a path too long) is logged with its fix and the hub runs without the endpoint.
   if (opts.mcpHome) {
-    const started = await startMcpEndpoint({ home: opts.mcpHome, projectId, token, log,
+    const started = await startMcpEndpoint({ home: opts.mcpHome, projectId, token, log, exclusiveOwner: opts.controlPort !== 0,
       accountLabel: (home, peer) => { const label = labelForHome(home, definitionOf(peer)?.budget?.account ?? declarations[peer]?.kind ?? peer, config.accounts); return label === DEFAULT_ACCOUNT_LABEL ? undefined : label; } });
     if (started.ok) mcpEndpoint = started.endpoint; else log(`mcp endpoint unavailable: ${started.refusal}`);
   }
