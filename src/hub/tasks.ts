@@ -14,7 +14,7 @@ import { buildEntryDiagnostic } from "./build-entry.ts";
 import { taskShowAllowed } from "./conductor.ts";
 import type { JournalDelivery } from "./delivery-journal.ts";
 import { inventoryBinding, parseSynthesisManifest, synthesisManifestHash, type SynthesisManifestV1, type SynthesisCurrent, type SynthesisReadiness } from "./synthesis-readiness.ts";
-import { parseEvidenceRecord, parseEvidenceLink, evidenceLinkId, evidenceLinkCanonical, type EvidenceReceipt, type EvidenceLinkV1 } from "./research-evidence.ts";
+import { parseEvidenceRecord, parseEvidenceLink, evidenceLinkId, evidenceLinkCanonical, type EvidenceRecordInput, type EvidenceReceipt, type EvidenceLinkV1 } from "./research-evidence.ts";
 import type { ActionMeta, ReviewAnchor } from "@staix/agent-console/contract";
 import { parseReviewAnchor, reviewAnchorErrorMessage, anchorStatus, type ReviewAnchorStatus } from "./review-anchor.ts";
 import type { ReviewMaterialBatch } from "./review-material.ts";
@@ -43,7 +43,7 @@ import { publicTestIntegrity, readTestIntegrity, testIntegrityBlockers, type Tes
 import { evalAdvice, evalGapBlockers, evalRequiredChecks, readEvalFor } from "./eval-gate.ts";
 import { parseSecurityPass, securityPassBlockers, securityPassView, securityRequestLine, SECURITY_CHECKLIST, type SecurityPassRecord, type SecurityPassView } from "./security-pass.ts";
 import { deriveRiskTier, riskLine, riskPlanFloor, riskView, withoutRisk, type RiskCard, type RiskRecord, type RiskView } from "./risk-tier.ts";
-import { AUDIT_PROFILES, applyUnitReports, auditBrief, auditFindingView, auditIsPartial, auditSummary, parseUnitReports, seedLedger, settlementRefusal, SETTLEMENTS, unitId, verificationRefusal, type AuditProfile, type AuditSummary, type CarryLookup, type PublicAuditFinding } from "./security-audit.ts";
+import { AUDIT_PROFILES, applyUnitReports, auditBrief, auditFindingView, auditIsPartial, auditSummary, needsVerification, parseUnitReports, seedLedger, settlementRefusal, SETTLEMENTS, unitId, verificationRefusal, type AuditProfile, type AuditSummary, type CarryLookup, type PublicAuditFinding } from "./security-audit.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { surveyPath, surveyInputProblem, type SurveyFinding, type SurveyFocus, type SurveyPass } from "./advisor-survey.ts";
 import { consideredFindingMatch, parseConsideredEntry, type ConsideredEntry } from "./considered-findings.ts";
@@ -82,7 +82,7 @@ import { createMemorySyncPolicy } from "./memory-sync-policy.ts";
 import { profileClass, profileData, profileTaskLabel, projectProfile, type ProfileName, type ProfileSelection, type ProjectProfile } from "./profiles.ts";
 import { criteriaView, unmetCriteriaIds, workflowHash } from "./workflow.ts";
 import { candidateCard, CHECKLIST_MAX_LINES, checklistLineMarker, criterionKey, groupUnmetCriteria, LEARNING_DEFAULTS, overridesDiff, parseCandidateCard, parseRemovalCard, removalCard, removalKey, selectGroups, type CriterionGroup } from "./learning.ts";
-import { acceptanceSuffix, FOLLOWUP_DEFAULTS, outcomeOf, rateIn, readAcceptance, removalDue, weakest, type OutcomeView, type Rate } from "./learn-followup.ts";
+import { acceptanceSuffix, FOLLOWUP_DEFAULTS, outcomeOf, rateIn, readAcceptance, removalDue, weakest, type AcceptanceRecord, type OutcomeView, type Rate } from "./learn-followup.ts";
 /** #514b: how a closed candidate card says what the person decided; `learnCandidates` reads them back. */
 const LEARN_ACCEPTED = "candidate accepted", LEARN_REJECTED = "candidate rejected";
 /** What the person decided on a candidate card, read from its cancellation: only an entry the person wrote counts, so no other note can pass for a verdict. Undefined while it is open or closed for another reason. */

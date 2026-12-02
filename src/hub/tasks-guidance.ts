@@ -20,7 +20,7 @@ import { ownerRoleOfClass } from "./routing.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
 import type { TasksDeps } from "./tasks.ts";
 
-export interface GuidanceProbeRuntime {
+interface GuidanceProbeRuntime {
   id: string; by: PeerId; controller: AbortController; current: () => ProbeAdmissionRecheck;
   requestedRevision: number; variantId?: string;
   ports: GuidanceProbeFakePorts;
