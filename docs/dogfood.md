@@ -10,6 +10,7 @@ agent-hub is developed with agent-hub. This page lists every feature, whether it
 
 | Feature | State here | Measured by |
 | --- | --- | --- |
+| Plan and review structure notices (#1829) | source and fixture coverage; active after release and restart | baseline entries and summed excess lines per release |
 | Claude bridge mismatch retry (#1807 T2) | Scratch MCP and loopback fixture only. The installed bridge needs an upgrade before it can retry mismatches. | Count same-session reattachments and the time between attempts after 4426. Tool calls during the gap report the mismatch. |
 | Review draft before macOS (#1576) | source and fixture coverage; active after release and restart | compare macOS shard runs per merged PR before and after rollout; target close to one full set of shards per merged PR |
 | Edit governance guards (#1556 T3) | off by default; fixture coverage, available after release and restart | inspect edit guard availability and text-free evidence counts; compare shadow and advisory proposals and check outcomes |

@@ -1,3 +1,6 @@
+import { spawnSync } from "node:child_process";
+import { checkStructureBudget, updateStructureBaseline, type StructureRules } from "./structure-budget.ts";
+import { parseStructureBaseline, scanStructureRevision } from "./structure-scan.ts";
 import type { CodeFactResult, CodeSymbol } from "./code-facts.ts";
 import { sanitize } from "./envelope.ts";
 import { childEnv } from "./child-process.ts";
@@ -47,6 +50,7 @@ export interface ReviewBrief {
   unlisted: string[];
   /** #1645 T4: the tier this head was filed at and what it still owes, already rendered by `risk-tier.ts`; absent without a `[risk]` table. */
   risk?: string;
+  structure?: string[];
 }
 
 /** A bounded, public summary of the design specs affected by one exact task head. */
@@ -64,7 +68,7 @@ export function renderSpecTaskReport(report: SpecTaskReport): string {
   if (report.complete && report.errors === 0 && report.unchanged.length === 0 && report.changed.length === 0) lines.push("No covering specs were found for the changed files.");
   return sanitize(lines.join("\n"));
 }
-export interface BriefPolicy { privatePath(path: string): boolean; nameable(text: string): boolean }
+export interface BriefPolicy { privatePath(path: string): boolean; nameable(text: string): boolean; structureRules?(config: unknown): StructureRules | undefined }
 
 const MAX_FILES = 500, RULE_BYTES = 32_000, MAX_RULE_FILES = 8;
 const LOCKFILES = new Set(["bun.lock", "bun.lockb", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "poetry.lock", "uv.lock", "go.sum", "composer.lock", "Gemfile.lock"]);
@@ -154,7 +158,47 @@ export function buildReviewBrief(cwd: string, head: unknown, policy: BriefPolicy
   if (plain.status !== 0 || typeof plain.stdout !== "string") return { unavailable: `the name list of ${head} could not be read` };
   const listed = new Set(shown.flatMap(g => g.paths)), hidden = new Set(groups.filter(g => !shown.includes(g)).flatMap(g => g.paths));
   const unlisted = plain.stdout.split("\0").filter(path => path && !listed.has(path) && !hidden.has(path));
-  return { head: commit, base: from, mergeBase, reviewable, excluded, withheld, rules: [...ruleText].map(([source, text]) => ({ source, text })), rulesMissing: [...rulesMissing].map(([source, reason]) => ({ source, reason })), ruleGroups: [...byKey.values()], unlisted };
+  const structure = reviewStructure(cwd, mergeBase, commit, policy);
+  return { ...(structure?.length ? { structure } : {}), head: commit, base: from, mergeBase, reviewable, excluded, withheld, rules: [...ruleText].map(([source, text]) => ({ source, text })), rulesMissing: [...rulesMissing].map(([source, reason]) => ({ source, reason })), ruleGroups: [...byKey.values()], unlisted };
+}
+
+function reviewStructure(cwd: string, base: string, head: string, policy: BriefPolicy): string[] | undefined {
+  if (!policy.structureRules) return;
+  try {
+    const config = git(cwd, ["show", `${base}:.agenthub/sdlc.toml`]);
+    if (config.status !== 0 || typeof config.stdout !== "string") return;
+    const rules = policy.structureRules(Bun.TOML.parse(config.stdout));
+    if (!rules) return;
+    const visible = (path: string) => !policy.privatePath(path) && policy.nameable(path);
+    if (!visible(rules.baseline)) return;
+    const baselineFile = git(cwd, ["show", `${base}:${rules.baseline}`]);
+    const baseline = baselineFile.status === 0 ? parseStructureBaseline(baselineFile.stdout) : undefined;
+    const run = (args: string[], input?: string) => {
+      const result = hubGitSync(["-C", cwd, ...args], { input, env: childEnv(process.env), maxBuffer: 16 * 1024 * 1024, timeout: 15_000 });
+      return result.status === 0 && Buffer.isBuffer(result.stdout) ? result.stdout : undefined;
+    };
+    const before = scanStructureRevision(rules, base, run, visible);
+    const after = before && scanStructureRevision(rules, head, run, visible);
+    if (!before || !after) return;
+    const previous = updateStructureBaseline(rules, undefined, before);
+    const result = checkStructureBudget(rules, previous, after);
+    const rows = [...result.findings, ...result.warnings].filter(finding => {
+      if (finding.kind === "growth") return baseline && Object.hasOwn(baseline.sizes, finding.path)
+        && after.some(file => file.path === finding.path && file.lines > previous.sizes[finding.path]!.lines);
+      return !finding.detail.startsWith("Stale ");
+    }).map(finding => `- ${finding.path}: ${finding.detail}. ${finding.next}`)
+      .filter(line => policy.nameable(line));
+    if (!rows.length) return;
+    const ripwire = Bun.which("ripwire");
+    if (ripwire) {
+      const range = `--quality-delta=${base}..${head}`;
+      const advisory = spawnSync(ripwire, [".", range], { cwd, env: childEnv(process.env), encoding: "utf8", timeout: 5_000, maxBuffer: 16 * 1024 });
+      if (advisory.status === 0 && policy.nameable(advisory.stdout)) rows.push(`Ripwire advisory: ripwire . ${range}`);
+    }
+    return rows;
+  } catch {
+    return;
+  }
 }
 
 function numstat(cwd: string, head: string, base: string, attrSource: string): Map<string, { insertions: number; deletions: number; binary: boolean }> | undefined {
@@ -230,6 +274,7 @@ export function renderReviewBrief(brief: ReviewBrief): string {
     ...(brief.unlisted.length ? ["Not in the brief's list, read directly:", ...brief.unlisted.map(path => `- ${path}`)] : []),
     ...brief.ruleGroups.filter(g => g.sources.length).map(g => `Rules ${g.sources.join(" + ")} apply to: ${brief.ruleGroups.length === 1 ? "every reviewable file" : g.paths.join(", ")}`),
     ...(brief.rulesMissing.length ? ["Configured rules not loaded (read them in the repository):", ...brief.rulesMissing.map(m => `- ${m.source}: ${m.reason}`)] : []),
+    ...(brief.structure?.length ? ["Structure changes:", ...brief.structure] : []),
     ...brief.rules.map(r => `--- ${r.source} ---\n${r.text.trimEnd()}`),
     `Coverage: pass hub_review coverage {reviewed: [paths], skipped: [{path, reason}]} naming every reviewable path above.`,
   ].join("\n");

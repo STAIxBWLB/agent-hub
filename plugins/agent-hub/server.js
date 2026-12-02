@@ -2291,9 +2291,22 @@ var init_entry = __esm(() => {
   init_agy_mcp();
   init_child_process();
 });
+
+// src/hub/structure-budget.ts
+var init_structure_budget = () => {};
+
+// src/hub/structure-scan.ts
+var typescript, jsx;
+var init_structure_scan = __esm(() => {
+  init_git();
+  typescript = new Bun.Transpiler({ loader: "ts" });
+  jsx = new Bun.Transpiler({ loader: "tsx" });
+});
 // src/hub/review-brief.ts
 var LOCKFILES;
 var init_review_brief = __esm(() => {
+  init_structure_budget();
+  init_structure_scan();
   init_envelope();
   init_child_process();
   init_git();
