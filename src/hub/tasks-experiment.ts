@@ -1,6 +1,5 @@
 // #1830 S4c: the experiment, execution lineage and execution link methods of `Tasks`, moved whole. `Tasks` builds one `ExperimentDomain` with its deps and an explicit host (the callbacks the moved bodies reach), keeps a one-line
 // delegating method for each member it or a caller still uses, and stays the only board writer. No module-level state.
-import { taskShowAllowed } from "./conductor.ts";
 import { executionOwnerSnapshot, parseOwnerLineageQuery, type ExecutionLineageOwnerPorts } from "./execution-lineage-owner.ts";
 import { readExecutionLineage, type LineageResult } from "./execution-lineage.ts";
 import { parseExecutionLinkInput, taskExecutionReference, executionLinkActor, type ExecutionLinkInput } from "./execution-links.ts";
@@ -39,6 +38,7 @@ export interface ExperimentView { attempts: ExperimentAttemptView[]; counts: { a
 interface ExperimentContext { task: Task; campaign: ResearchCampaignRecord; private: boolean; key: string; fence: ExperimentWriteFence }
 
 export interface ExperimentHost {
+  taskShowAllowed(actor: string, task: Pick<Task, "state" | "owner" | "reviewer">, roles: unknown, planner: boolean): boolean;
   deliverablePorts: (task: Task, policy?: { failClosedOnDiscoveryLimit?: boolean; }) => DeliverablePorts;
   experimentOutputPrivate: (task: Task, path: string) => boolean;
   isConfiguredPlanner: (peer: PeerId) => boolean;
@@ -370,7 +370,7 @@ export class ExperimentDomain {
       if (this.d.privateTurn?.(by) || this.d.reviewObserverInput?.(by) || this.host.reviewTaskPrivate(task)) return false;
       if (this.d.piiPaths?.length && ((task.refs.paths?.length ?? 0) || (task.plan?.paths?.length ?? 0) || (task.plan?.sections?.length ?? 0))) return false;
       if (this.host.repositories.cachedScope(task.refs)?.key !== this.host.repositories.project.key) return false;
-      return by === USER || this.d.bus.isRostered(by) && taskShowAllowed(by, task, this.d.roles, this.host.isConfiguredPlanner(by));
+      return by === USER || this.d.bus.isRostered(by) && this.host.taskShowAllowed(by, task, this.d.roles, this.host.isConfiguredPlanner(by));
     } catch { return false; }
   }
   lineagePorts(by: PeerId): ExecutionLineageOwnerPorts | undefined {

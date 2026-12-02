@@ -1,5 +1,5 @@
 import { ESCALATE_AFTER } from "./operational-settings.ts";
-import { conductorPeer } from "./conductor.ts";
+import { conductorPeer, requireConductor } from "./conductor.ts";
 import { managedTaskPullRequest } from "./task-pr.ts";
 import { type Milestone, type MilestoneLinkKind, type MilestonePatch, type MilestoneState, type MilestoneSuggestion, type DecomposePart, type DecomposeIntake, type MilestoneDecomposition } from "./roadmap.ts";
 import { type MilestoneView, type RoadmapSnapshot } from "./roadmap-view.ts";
@@ -986,6 +986,7 @@ export class Tasks {
       get screenOn() { return host.screenOn; },
     });
     this.guidance = new GuidanceDomain(d, {
+      requireConductor: (peer, roles) => requireConductor(peer, roles),
       lineageMetadata: (...args: Parameters<GuidanceHost["lineageMetadata"]>) => host.lineageMetadata(...args),
       lineagePorts: (...args: Parameters<GuidanceHost["lineagePorts"]>) => host.lineagePorts(...args),
       lineageVisible: (...args: Parameters<GuidanceHost["lineageVisible"]>) => host.lineageVisible(...args),
@@ -1000,6 +1001,7 @@ export class Tasks {
       studyWrite: <T>(write: () => Promise<T>) => host.studyWrite(write),
     });
     this.experiment = new ExperimentDomain(d, {
+      taskShowAllowed: (actor, task, roles, planner) => taskShowAllowed(actor, task, roles, planner),
       deliverablePorts: (...args: Parameters<ExperimentHost["deliverablePorts"]>) => host.deliverablePorts(...args),
       experimentOutputPrivate: (...args: Parameters<ExperimentHost["experimentOutputPrivate"]>) => host.experimentOutputPrivate(...args),
       isConfiguredPlanner: (...args: Parameters<ExperimentHost["isConfiguredPlanner"]>) => host.isConfiguredPlanner(...args),

@@ -1,6 +1,5 @@
 // #1830 S4c: the guidance variant and guidance probe methods of `Tasks`, moved whole. `Tasks` builds one `GuidanceDomain` with its deps and an explicit host (the callbacks the moved bodies reach), keeps a one-line delegating method
 // for each member it or a caller still uses, and stays the only board writer. The probe timers and the active map are instance state of this domain, not module state.
-import { requireConductor } from "./conductor.ts";
 import { pathCandidates } from "@staix/agent-mem";
 import { renderGuidanceVariantV1 } from "./guidance-variants.ts";
 import { GuidanceProbeFixtureHost, type GuidanceProbeStore } from "./guidance-probe-store.ts";
@@ -30,6 +29,7 @@ interface GuidanceProbeRuntime {
 }
 
 export interface GuidanceHost {
+  requireConductor(peer: string, roles: unknown): void;
   lineageMetadata: (text: string) => boolean;
   lineagePorts: (by: PeerId) => ExecutionLineageOwnerPorts | undefined;
   lineageVisible: (by: PeerId, task: Task) => boolean;
@@ -352,7 +352,7 @@ export class GuidanceDomain {
       if (this.guidanceProbeStopping) throw new PreEffectToolRefusal("guidance probe admission is stopping; inspect retained work after the owned drain");
       if (this.d.reviewOnly?.(by)) throw new PreEffectToolRefusal("guidance probes are unavailable in a review-only context; use a current public operational session");
       if (by !== USER) {
-        try { requireConductor(by, this.d.roles); }
+        try { this.host.requireConductor(by, this.d.roles); }
         catch { throw new PreEffectToolRefusal("guidance probe conductor authority changed; refresh the configured role before retrying"); }
         if (!this.d.bus.isRostered(by)) throw new PreEffectToolRefusal("guidance probe conductor is not currently rostered; restore current membership before retrying");
       }
@@ -368,7 +368,7 @@ export class GuidanceDomain {
   /** Actual probe actor only; the source owner validates/hydrates G1, never an impersonated read or separate SQL parser. */
   guidanceProbeVariantBinding(by: PeerId, task: Task, variantId: string): ProbeChildBinding {
     if (by !== USER) {
-      try { requireConductor(by, this.d.roles); }
+      try { this.host.requireConductor(by, this.d.roles); }
       catch { throw new PreEffectToolRefusal("guidance probe conductor authority changed; reconnect in a current operational session"); }
       if (!this.d.bus.isRostered(by)) throw new PreEffectToolRefusal("guidance probe conductor membership changed; restore current roster membership before retrying");
     }
