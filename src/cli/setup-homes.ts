@@ -25,7 +25,7 @@ export async function setupClaudeHomes(ports: SetupHomesPorts): Promise<void> {
   const initial = [];
   for (const home of ports.homes) initial.push(await checkClaudeHome(home, ports.packageRoot, ports.env, ports.probe, undefined, true, ports.hook));
   for (const check of initial) {
-    ports.print(`Claude home ${check.home.path}: plugin ${check.plugin.state}; hook ${check.hook.state}${check.hook.outdated ? " (outdated)" : ""}.`);
+    ports.print(`Claude home ${check.home.path}${check.home.label !== undefined ? ` (account ${check.home.label})` : ""}: plugin ${check.plugin.state}; hook ${check.hook.state}${check.hook.outdated ? " (outdated)" : ""}.`);
     for (const notice of ("notices" in check.plugin ? check.plugin.notices : undefined) ?? []) ports.print(`${check.home.path}: ${notice}.`);
     if (check.plugin.state === "unknown" || check.hook.state === "refused") throw new Error(`Claude setup cannot safely inspect ${check.home.path}; nothing was changed`);
     if (check.next?.blocked) throw marketplaceRemovalRefusal(check.home.path, check.next.why);

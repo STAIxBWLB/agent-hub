@@ -24,6 +24,8 @@ export interface InstanceConfig {
   provider?: string;
   model?: string;
   provider_profile?: string;
+  /** #1810: the declared account (a label from `accounts`) this instance runs under. Only a kind whose native home variable the hub handles takes it; checked against `accounts` at config load. */
+  account?: string;
 }
 const JCODE_FIELDS = ["jcode_home", "jcode_mcp_allow", "provider", "model", "provider_profile"] as const;
 /** At most this many extra Jcode instances per project (#685). */
@@ -149,7 +151,9 @@ export function validateInstances(raw: unknown, catalog: ProjectAdapterCatalog):
     const jcodeFields = typeof declaredKind === "string" && resolve(declaredKind)?.instances?.nativeHome === true;
     // #844: a kind whose headless variant declares `instances.modelSelect` may name its model; no other kind but Jcode has the field.
     const modelSelect = typeof declaredKind === "string" && resolve(declaredKind)?.headlessVariant?.instances?.modelSelect === true;
-    if (Object.keys(entry).some(key => !["kind", "roles", "start_mode", "permission_mode", "worktree", "review_mode", "readOnly", "review_scope", ...(jcodeFields ? JCODE_FIELDS : []), ...(modelSelect ? ["model"] : [])].includes(key))) return fail(path, "unsupported field");
+    // #1810: the kinds whose home variable the hub already handles (`session.configDirEnv`) may name a declared account.
+    const accountable = typeof declaredKind === "string" && resolve(declaredKind)?.session.configDirEnv !== undefined;
+    if (Object.keys(entry).some(key => !["kind", "roles", "start_mode", "permission_mode", "worktree", "review_mode", "readOnly", "review_scope", ...(jcodeFields ? JCODE_FIELDS : []), ...(modelSelect ? ["model"] : []), ...(accountable ? ["account"] : [])].includes(key))) return fail(path, "unsupported field");
     const kind: unknown = entry.kind?.value;
     if (typeof kind !== "string") return fail(`${path}.kind`, "must name a native kind");
     const definition = resolve(kind), prefix = `${kind}-`;
@@ -221,6 +225,11 @@ export function validateInstances(raw: unknown, catalog: ProjectAdapterCatalog):
     if (jcodeFields) {
       if (++jcodeCount > MAX_JCODE_INSTANCES) return fail("instances", `at most ${MAX_JCODE_INSTANCES} extra Jcode instances are supported per project`);
       Object.assign(value, jcodeInstanceFields(entry, path));
+    }
+    if (entry.account) {
+      const label: unknown = entry.account.value;
+      if (typeof label !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(label) || label === "default") return fail(`${path}.account`, "must name a declared account label (a lowercase word, not default)");
+      value.account = label;
     }
     if (entry.model && modelSelect) {
       if (!headlessWriter) return fail(`${path}.model`, "only a headless implementer takes a model");

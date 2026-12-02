@@ -825,6 +825,13 @@ export async function startDaemon(opts: DaemonOptions) {
     const account = definitionOf(peer)?.budget?.account ?? (label === undefined ? undefined : declarations[peer]?.kind) ?? peer;
     return accountKey(account, label);
   };
+  // The account a handoff compares: the budget key, or just its kind when `budget.cross_account_handoff` is off (two labels of one kind are then siblings).
+  const handoffAccountOf = (peer: string): string => config.budget.cross_account_handoff === false ? baseAccount(accountOf(peer)) : accountOf(peer);
+  // #1810 AC3: a daemon-owned instance that names an account starts with that account's home in its kind's own variable. The home is read here from the loaded config and goes only into the child's environment.
+  const instanceAccountEnv = (peer: string): NodeJS.ProcessEnv | undefined => {
+    const label = declarations[peer]?.account, home = label === undefined ? undefined : config.accounts?.[label]?.home, key = definitionOf(peer)?.session.configDirEnv;
+    return home !== undefined && key !== undefined ? { [key]: home } : undefined;
+  };
   const accountMembers = (account: string) => [...new Set([...SUPPORTED_PEERS, ...Object.keys(declarations)])].filter(peer => accountOf(peer) === account);
   let rosterChanging: string | undefined;
   let kimiSessionMode: StartMode | undefined;
@@ -3832,12 +3839,22 @@ export async function startDaemon(opts: DaemonOptions) {
     },
     attached: (peer) => bus.peers.has(peer),
     // Somebody other than the paused peer has to be there, or the handoff would only leave its tasks without an owner.
-    canHandOff: (peer) => ![...unsettledReviewerQuota.values()].some(row => row.account === accountOf(peer)) && [...bus.peers.keys()].some((id) => accountOf(id) !== accountOf(peer) && ["idle", "busy"].includes(bus.stateOf(id))),
+    canHandOff: (peer) => ![...unsettledReviewerQuota.values()].some(row => row.account === accountOf(peer)) && [...bus.peers.keys()].some((id) => handoffAccountOf(id) !== handoffAccountOf(peer) && ["idle", "busy"].includes(bus.stateOf(id))),
     // A reading that arrived through a file carries the file's time; a stale one must not look fresh in the export.
     // #683 U1: pauses, resumes and derived resets go to the event log, ids and numbers only.
     ledger: entry => event(entry),
     reading: (peer, windows, hard, at) => { queueMicrotask(() => tasks.refreshReviewerQuotaWaits()); quotaEvents.record(peer, windows.map((w) => ({ id: w.id, used: w.used, ...(w.resetsAt ? { resetsAt: w.resetsAt } : {}) })), hard, at); },
-    handoff: async (peer, context, urgentOnly) => (await tasks.reassignForPause(peer, context, urgentOnly)).map(move => ({ ...move, from: peer })),
+    handoff: async (peer, context, urgentOnly) => {
+      // #1810: with `budget.cross_account_handoff` off, a peer of the same kind on another declared account is a sibling and never a target.
+      const siblings = config.budget.cross_account_handoff === false ? [...bus.peers.keys()].filter(id => id !== peer && handoffAccountOf(id) === handoffAccountOf(peer)) : [];
+      const moves = (await tasks.reassignForPause(peer, context, urgentOnly, siblings)).map(move => ({ ...move, from: peer }));
+      // The event names both labels (labels only, never a home). Two peers on one label never reach it: they are one account.
+      for (const move of moves) {
+        const fromLabel = peerAccountLabel(peer) ?? DEFAULT_ACCOUNT_LABEL, toLabel = move.to ? peerAccountLabel(move.to) ?? DEFAULT_ACCOUNT_LABEL : undefined;
+        if (move.to && toLabel !== undefined && accountOf(move.to) !== accountOf(peer) && (fromLabel !== DEFAULT_ACCOUNT_LABEL || toLabel !== DEFAULT_ACCOUNT_LABEL)) event({ type: "budget_handoff", from: peer, to: move.to, fromLabel, toLabel, role: move.role });
+      }
+      return moves;
+    },
     resumed: (record, renewal) => {
       // Coalesce unread notices without forgetting the public moves they carried.
       const moves = new Map<string, typeof record.moved[number]>();
@@ -9048,7 +9065,7 @@ export async function startDaemon(opts: DaemonOptions) {
       actionBudgets.revoke(peer);
       startCurrent?.();
       const codex: CodexPeer = adapter!.start.create!({ instance: peer, projectRoot: opts.cwd, stateDir: opts.stateDir, kindConfig: config, permission: permissionMode(peer), mcpServers: [], daemon: DAEMON_PORTS["codex-appserver"]({
-        activityServers: codexActivityServers(process.env.CODEX_HOME?.trim() || join(homedir(), ".codex"), executionCwd),
+        activityServers: codexActivityServers(instanceAccountEnv(peer)?.CODEX_HOME || process.env.CODEX_HOME?.trim() || join(homedir(), ".codex"), executionCwd),
         getModelOverride: () => modelSelection(peer),
         onNativeModelApplied: model => { if (!stopping && bus.peers.get(peer) === codex && isNativeModelToken(model)) {
           try { modelLatches.observeNative(peer, codex, model); } catch { modelLatches.forget(peer); }
@@ -9124,6 +9141,7 @@ export async function startDaemon(opts: DaemonOptions) {
         usagePause: { current: () => budget.record(peer) !== undefined, subscribe: changed => budget.watchPause(peer, changed) },
         usagePollMs: config.budget.poll_min * 60_000,
         cwd: executionCwd,
+        ...(instanceAccountEnv(peer) ? { env: instanceAccountEnv(peer)! } : {}),
         watchdogMs: config.watchdog_ms,
         log,
       }) }) as CodexPeer;
@@ -9556,7 +9574,7 @@ export async function startDaemon(opts: DaemonOptions) {
       const implementer = adapter.start.create!({ instance: peer, projectRoot: opts.cwd, stateDir: opts.stateDir, kindConfig: config, permission: selected, mcpServers: [], daemon: DAEMON_PORTS["claude-implementer"]({
         getModelOverride: () => modelSelection(peer),
         cwd: executionCwd, stateDir: opts.stateDir, projectRoot: opts.cwd, instanceId, server: SERVER_JS,
-        factsHook: join(import.meta.dir, "..", "cli", "facts-hook.ts"), systemPrompt: sessionRoleContract(peer), mode: selected, watchdogMs: config.watchdog_ms, ...(declarations[peer]?.model ? { model: declarations[peer].model } : {}),
+        factsHook: join(import.meta.dir, "..", "cli", "facts-hook.ts"), systemPrompt: sessionRoleContract(peer), mode: selected, watchdogMs: config.watchdog_ms, ...(declarations[peer]?.model ? { model: declarations[peer].model } : {}), ...(instanceAccountEnv(peer) ? { accountEnv: instanceAccountEnv(peer)! } : {}),
         beforeInput: (context, envs) => beforeOwnedObserverInput(peer, implementer, context, envs),
         inputReleased: (context, envs) => ownedObserverInputReleased(peer, implementer, context, envs),
         admit: env => {

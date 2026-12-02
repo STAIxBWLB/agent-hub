@@ -5,8 +5,9 @@ import { launcherOf, recordPath, MAX_COMMAND_MS, type ProcessIdentity } from "./
 import { CLAUDE_PLUGIN_INVENTORY, PLUGIN, nextStep, pluginState, type InstalledPlugin, type Marketplace, type PluginState, type SetupStep } from "./setup.ts";
 import { checkClaudeProfileHook, type ClaudeProfileHookCheck, type ClaudeProfileHookOptions } from "./claude-profile-hook.ts";
 
-export type ClaudeHomeSource = "environment" | "default" | "recorded-launch";
-export interface ClaudeHome { path: string; exists: boolean; sources: ClaudeHomeSource[] }
+export type ClaudeHomeSource = "environment" | "default" | "recorded-launch" | "declared";
+/** `label` (#1810) is the declared account label of a home the person declared in `accounts`; setup shows it beside the home and the hub never derives one. */
+export interface ClaudeHome { path: string; exists: boolean; sources: ClaudeHomeSource[]; label?: string }
 /** The caller selects Claude channel peers from the resolved project catalog, never from an id spelling. */
 export interface ClaudeHomeProject { root: string; stateDir: string; instanceId: string; claudePeers: readonly string[] }
 export interface ClaudeHomeDiscovery { homes: ClaudeHome[]; notices: string[]; complete: boolean }
@@ -15,6 +16,8 @@ export interface ClaudeHomeDiscoveryInput {
   env: NodeJS.ProcessEnv;
   projects?: readonly ClaudeHomeProject[];
   processIdentity?: ProcessIdentity;
+  /** #1810: declared Claude account homes, added to the homes discovered below. A declared home is selected whether or not it exists yet, and no profile directory is scanned. */
+  declared?: readonly { label: string; home: string }[];
 }
 
 // ponytail: 128 live launch candidates and 1 MiB per private record file bound local discovery;
@@ -28,7 +31,7 @@ export async function discoverClaudeHomes(input: ClaudeHomeDiscoveryInput): Prom
   const homes = new Map<string, ClaudeHome>(), notices: string[] = [];
   let complete = true, candidates = 0;
   const unavailable = (message: string) => { complete = false; if (!notices.includes(message)) notices.push(message); };
-  const add = (value: unknown, source: ClaudeHomeSource, requireExisting = false) => {
+  const add = (value: unknown, source: ClaudeHomeSource, requireExisting = false, label?: string) => {
     if (!validPath(value)) { unavailable("A Claude configuration home path is invalid; no home was selected from that evidence."); return; }
     try {
       const info = statSync(value, { throwIfNoEntry: false });
@@ -36,14 +39,15 @@ export async function discoverClaudeHomes(input: ClaudeHomeDiscoveryInput): Prom
       if (!info && requireExisting) return;
       const path = info ? realPath(value) : value;
       const previous = homes.get(path);
-      if (previous) { if (!previous.sources.includes(source)) previous.sources.push(source); }
-      else homes.set(path, { path, exists: !!info, sources: [source] });
+      if (previous) { if (!previous.sources.includes(source)) previous.sources.push(source); if (label !== undefined && previous.label === undefined) previous.label = label; }
+      else homes.set(path, { path, exists: !!info, sources: [source], ...(label !== undefined ? { label } : {}) });
     } catch { unavailable("A selected Claude configuration home could not be inspected."); }
   };
   if (input.env.CLAUDE_CONFIG_DIR !== undefined && input.env.CLAUDE_CONFIG_DIR !== "") add(input.env.CLAUDE_CONFIG_DIR, "environment");
   else if (validPath(input.home)) add(join(input.home, ".claude"), "default", true);
   else unavailable("The user home is unavailable; no default Claude home was selected.");
 
+  for (const declared of input.declared ?? []) add(declared.home, "declared", false, declared.label);
   for (const project of input.projects ?? []) {
     if (++candidates > MAX_CANDIDATES) { unavailable("Claude home discovery reached its live-launch candidate limit."); break; }
     if (!validPath(project.root) || !validPath(project.stateDir) || !project.instanceId || project.instanceId.length > 256) {

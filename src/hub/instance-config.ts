@@ -8,7 +8,7 @@ import { conductorPeer } from "./conductor-peer.ts";
 import { configRefusal } from "./config-trust.ts";
 import { isPermissionMode } from "./permission-mode.ts";
 import { validateInstances, type InstancesConfig } from "./instances.ts";
-import { readAccounts, type Accounts } from "./accounts.ts";
+import { checkInstanceAccounts, readAccounts, type Accounts } from "./accounts.ts";
 
 export const INSTANCE_CONFIG_FILES = ["config.json", "config.local.json"] as const;
 export interface InstanceConfigLayer { name: typeof INSTANCE_CONFIG_FILES[number]; raw: Record<string, unknown> }
@@ -116,6 +116,7 @@ export function readInstanceConfig(cwd: string, layers: readonly InstanceConfigL
     executableInstances = executable;
   }
   const instances = validateInstances(executableInstances, catalog);
+  checkInstanceAccounts(instances, accounts);
   return { ...(moduleConfig.modules.length ? { adapter_modules: moduleConfig.modules } : {}), ...(adapters !== undefined ? { adapters } : {}), ...(Object.keys(accounts).length ? { accounts } : {}), ...(Object.keys(instances).length ? { instances } : {}), ...(declaredExternalInstances.length ? { declaredExternalInstances: Object.freeze(declaredExternalInstances) } : {}), catalog, ignored };
 }
 

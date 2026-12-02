@@ -92,3 +92,16 @@ export function isDeclaredReading(homeTagOfReading: unknown, accounts: Accounts 
   if (typeof homeTagOfReading !== "string" || !accounts) return false;
   return Object.values(accounts).some(declared => isClaudeKind(declared.kind) && tagOf(declared.home) === homeTagOfReading);
 }
+
+/**
+ * #1810 AC3: every `instances.<id>.account` names a declared account of the instance's own kind. Run at configuration load (so a start with an undeclared account or one of another
+ * kind is refused before the daemon exists). The message names the instance and the label, never a home.
+ */
+export function checkInstanceAccounts(instances: Readonly<Record<string, { kind: string; account?: string }>> | undefined, accounts: Accounts | undefined): void {
+  for (const [id, instance] of Object.entries(instances ?? {})) {
+    if (instance.account === undefined) continue;
+    const declared = accounts?.[instance.account];
+    if (!declared) throw new Error(`instances.${id}.account: "${instance.account}" is not a declared account; the person adds it under accounts in .agenthub/config.local.json`);
+    if (declared.kind !== instance.kind) throw new Error(`instances.${id}.account: "${instance.account}" is an account of another kind than ${instance.kind}`);
+  }
+}
