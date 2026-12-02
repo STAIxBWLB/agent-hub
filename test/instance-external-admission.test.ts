@@ -1,4 +1,4 @@
-import { untilExpectTries300Sleep10P1V4 as until } from "./helpers/until.ts";
+import { untilExpectTries300Sleep10P1 as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";

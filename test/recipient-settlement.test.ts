@@ -1,3 +1,4 @@
+import { until200TriesAt5MsWithLabel as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,10 +16,6 @@ import { WsPeer } from "../src/adapters/channel-peer.ts";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
-const until = async (ready: () => boolean, label: string) => {
-  for (let index = 0; index < 200 && !ready(); index++) await Bun.sleep(5);
-  expect(ready(), label).toBe(true);
-};
 
 class BusyPeer extends BasePeer {
   async start() { this.setState("idle"); }

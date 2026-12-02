@@ -9,7 +9,7 @@ import { ControlClient } from "../src/hub/control-client.ts";
 import { readEvents } from "../src/hub/events.ts";
 import type { InstancesConfig } from "../src/hub/instances.ts";
 import type { Envelope } from "../src/hub/envelope.ts";
-import { untilExpectTries500Sleep10P1V4 as until } from "./helpers/until.ts";
+import { until500TriesAt10MsWithLabel as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });

@@ -20,7 +20,7 @@ import { guardPath } from "../src/local/tools.ts";
 import { renderStatus } from "../src/cli/output.ts";
 import { paint } from "../src/cli/console-state.ts";
 import { startFakeModelServer, toolCall } from "./fakes/model-server.ts";
-import { untilExpectTries300Sleep10P1V2 as until } from "./helpers/until.ts";
+import { untilExpectTries300Sleep10P1 as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });

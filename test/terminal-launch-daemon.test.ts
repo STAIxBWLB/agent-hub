@@ -1,3 +1,4 @@
+import { until600TriesAt5MsWithLabel as until } from "./helpers/until.ts";
 import { FakeMemoryClient } from "./fakes/mem-worker.ts";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -13,10 +14,6 @@ import * as terminalLaunchModule from "../src/hub/terminal-launch.ts";
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => { for (const action of cleanup.splice(0).reverse()) await action(); });
 
-async function until(ready: () => boolean, label: string) {
-  for (let attempt = 0; attempt < 600 && !ready(); attempt++) await Bun.sleep(5);
-  expect(ready(), label).toBe(true);
-}
 
 async function fixture(memoryUrl?: string, ignoreQuerySigterm = false) {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-terminal-launch-daemon-")));

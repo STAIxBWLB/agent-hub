@@ -1,3 +1,4 @@
+import { until2000TriesAt5MsWithLabel as until } from "./helpers/until.ts";
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -13,10 +14,6 @@ import type { PeerAdapter } from "../src/hub/peers.ts";
 import type { InstanceConfig } from "../src/hub/instances.ts";
 import { untilRecord } from "./helpers/jsonl-trace.ts";
 
-const until = async (condition: () => boolean, label: string) => {
-  for (let n = 0; n < 2000 && !condition(); n++) await Bun.sleep(5);
-  expect(condition(), label).toBe(true);
-};
 const rows = (file: string): any[] => existsSync(file)
   ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
 

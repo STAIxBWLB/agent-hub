@@ -9,7 +9,7 @@ import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { newEnvelope } from "../src/hub/envelope.ts";
 import { readEvents } from "../src/hub/events.ts";
-import { untilExpectTries300Sleep10P1V4 as until } from "./helpers/until.ts";
+import { untilExpectTries300Sleep10P1 as until } from "./helpers/until.ts";
 
 // #1402 T4: Pi reports the model of its get_state, Antigravity the modelName its hook payloads carry; both as `session` evidence, and nothing when the source has none.
 

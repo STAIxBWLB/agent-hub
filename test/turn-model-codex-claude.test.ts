@@ -10,7 +10,7 @@ import { Bus } from "../src/hub/bus.ts";
 import { HUB, newEnvelope, type Envelope } from "../src/hub/envelope.ts";
 import { turnModelFields } from "../src/hub/events.ts";
 import { startFakeAppServer } from "./fakes/app-server.ts";
-import { untilExpectTries300Sleep10P1V4 as until } from "./helpers/until.ts";
+import { untilExpectTries300Sleep10P1 as until } from "./helpers/until.ts";
 
 // #1402 T2: Codex and Claude print turns report the model their native surface named, with the grade it supports.
 

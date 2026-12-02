@@ -1,3 +1,4 @@
+import { until5000MsAt10Ms as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,7 +19,6 @@ afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await c
 const reviewer = { "claude-review": { kind: "claude", roles: ["reviewer"], start_mode: "headless" } } as const;
 const FAKE = join(import.meta.dir, "fakes/fake-claude-print.ts");
 const lines = (file: string): any[] => existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
-async function until(check: () => boolean) { for (const end = Date.now() + 5000; !check() && Date.now() < end;) await Bun.sleep(10); expect(check()).toBe(true); }
 
 async function rig(startReviewer = false) {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-planner-rulings-"))), stateDir = join(root, "state"), bin = join(root, "bin"), log = join(root, "review.jsonl");

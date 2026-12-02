@@ -11,7 +11,7 @@ import { hubGitSync } from "../src/hub/git.ts";
 import { realPath } from "../src/hub/project.ts";
 import { initShadow, repoOf, Turns } from "../src/hub/snapshots.ts";
 import { emulatedBoundedTools } from "./fakes/bounded-capabilities.ts";
-import { untilExpectTries500Sleep10P1V2 as until } from "./helpers/until.ts";
+import { until500TriesAt10MsWithLabel as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });

@@ -11,7 +11,7 @@ import { ControlClient, PROTOCOL, PROTOCOL_MIN } from "../src/hub/control-client
 import { classifyPeerCommand } from "../src/cli/identity.ts";
 import { attachWatch, renderActivity, type WatchClient } from "../src/cli/watch.ts";
 import { startFakeMemWorker } from "./fakes/mem-worker.ts";
-import { untilExpectTries300Sleep10P1V3 as until } from "./helpers/until.ts";
+import { untilExpectTries300Sleep10P1 as until } from "./helpers/until.ts";
 const fake = [process.execPath, join(import.meta.dir, "fakes/watch-acp.ts")];
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const f of cleanups.splice(0).reverse()) await f(); });
