@@ -1,3 +1,5 @@
+import { jcodeCommand, jcodeTuiCommand, JCODE_HEADLESS_AFTER_RECOVERY } from "./definitions/jcode-launch.ts";
+export { jcodeCommand, jcodeTuiCommand, JCODE_HEADLESS_AFTER_RECOVERY } from "./definitions/jcode-launch.ts";
 import type { ActivityTable } from "./definitions/native-activity.ts";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { assessVersion, COMPAT, type CompatVerdict } from "./compat.ts";
@@ -23,11 +25,6 @@ export interface JcodeOptions extends Omit<AcpOptions, "cmd" | "qwen025" | "expe
   /** #1085: what the hub knows that the adapter does not, asked when status is built: is this peer's start mode tui, and did this hub run start after a crash report. */
   tuiHintContext?: () => { tui: boolean; afterCrash: boolean };
 }
-export function jcodeCommand(command: string[], kind: "serve" | "acp", socket: string, cwd: string, model?: string, profile?: string, provider?: string, peer = "jcode"): string[] {
-  if (!command.length || command.some(word => typeof word !== "string" || !word)) throw new Error("jcode_cmd must name an executable argv");
-  return [...command, kind, "--socket", socket, "--cwd", cwd, "--no-update", "--no-selfdev", ...(provider ? ["-p", provider] : []), ...(model ? ["--model", model] : []), ...(profile ? ["--provider-profile", profile] : []),
-    ...(kind === "serve" ? ["--temporary-server", "--owner-pid", String(process.pid), "--server-name", `agent-hub-${peer}`] : ["--mcp-tools", "eager"])];
-}
 /**
  * #1601: the one host sentence a configured Jcode may write to hub.log, because the daemon replaces every line this adapter's
  * own `log` port would carry with "Jcode native diagnostic: details withheld". It names the cause class, the ceiling's minutes,
@@ -45,12 +42,6 @@ export function jcodePreamble(roleContract?: string): string {
 export interface JcodeTuiBinding { launchId: string; sessionId: string }
 export type JcodeTuiState = { state: "waiting"; binding: JcodeTuiBinding } |
   { state: "ready"; binding: JcodeTuiBinding; launch: { cmd: string; args: string[]; env: NodeJS.ProcessEnv } };
-
-export function jcodeTuiCommand(command: string[], socket: string, sessionId: string, model?: string, profile?: string, provider?: string): string[] {
-  if (!command.length || command.some(word => typeof word !== "string" || !word)) throw new Error("jcode_cmd must name an executable argv");
-  return [...command, "--socket", socket, "--resume", sessionId, "--no-update", "--no-selfdev", ...(provider ? ["-p", provider] : []),
-    ...(model ? ["--model", model] : []), ...(profile ? ["--provider-profile", profile] : [])];
-}
 
 /** Read native persistence only. Never synthesize a native session or send a save-inducing prompt. */
 function savedSession(home: string, id: string): boolean {
@@ -95,7 +86,7 @@ export class JcodeTuiRefusal extends Error {
   constructor(readonly code: JcodeTuiRefusalCode) { super(`owned Jcode TUI launch refused: ${code}`); }
 }
 /** #1085: said by `ahub status` while a recovered headless Jcode has not yet opened its TUI, and by the launcher when `ahub jcode` finds it running headless. */
-export const JCODE_HEADLESS_AFTER_RECOVERY = "jcode is running headless after recovery; run ahub stop jcode, then ahub jcode to get its TUI back";
+
 /**
  * #1668: what `ahub status` says while a rostered Jcode peer's socket is served by a server the hub did not start, handed to the daemon by the hello that
  * admission refused. It names the cause class and the launch that puts the peer back under the hub, and carries no launch id, socket or path.

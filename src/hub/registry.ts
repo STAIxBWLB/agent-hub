@@ -30,8 +30,8 @@ export interface Project {
  * #226: `pid_signature` holds "<instance id> <signature>". An older daemon's claim rewrites instance_id and pid but not
  * this column, so a signature counts only for the instance that wrote it: under another instance the claim is unsigned.
  */
-export const PROJECT_COLUMNS = "id, root, state_dir as stateDir, base_port as basePort, instance_id as instanceId, pid";
-export function projectFromRow(raw: Record<string, unknown>): Project {
+const PROJECT_COLUMNS = "id, root, state_dir as stateDir, base_port as basePort, instance_id as instanceId, pid";
+function projectFromRow(raw: Record<string, unknown>): Project {
   const { pid_signature: signed, ...row } = raw;
   const project = { ...row } as unknown as Project;
   const prefix = `${project.instanceId} `;
@@ -253,4 +253,17 @@ export class Registry {
     });
     runTx(tx as Tx);
   }
+}
+
+/** Registry reads for planning must not create a registry or run migrations. */
+export function registeredProjects(home = hubHome()): Project[] {
+  const path = join(home, "registry.db");
+  if (!existsSync(path)) return [];
+  const db = new Database(path, { readonly: true });
+  try {
+    db.run(`PRAGMA busy_timeout = ${REGISTRY_DB_BUSY_TIMEOUT_MS}`);
+    // #226: a registry no current release opened yet has no signature column, and this read never migrates.
+    const signed = (db.query("PRAGMA table_info(projects)").all() as { name: string }[]).some((c) => c.name === "pid_signature");
+    return (db.query(`SELECT ${PROJECT_COLUMNS}${signed ? ", pid_signature" : ""} FROM projects ORDER BY root`).all() as Record<string, unknown>[]).map(projectFromRow);
+  } finally { db.close(); }
 }

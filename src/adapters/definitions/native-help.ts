@@ -13,6 +13,10 @@ export const NATIVE_CLI_HELP = {
 } as const;
 
 /** Ranked definitions sort before unranked definitions; ties retain source order. */
+export function isBuiltinAdapterKind(kind: string): kind is keyof typeof NATIVE_CLI_HELP {
+  return Object.hasOwn(NATIVE_CLI_HELP, kind);
+}
+
 export function compareNativeRank(left: number | undefined, right: number | undefined): number {
   if (left === undefined) return right === undefined ? 0 : 1;
   if (right === undefined) return -1;

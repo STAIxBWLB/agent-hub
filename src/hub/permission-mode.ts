@@ -1,4 +1,5 @@
-import { definitionOf, type ProjectAdapterCatalog, type KindMap } from "../adapters/registry.ts";
+import { builtinDeclarationOf as definitionOf } from "../adapters/declaration-catalog.ts";
+import type { ProjectAdapterCatalog, KindMap } from "../adapters/registry-types.ts";
 import { isPermissionMode, type PermissionMode } from "./permission-paths.ts";
 export * from "./permission-paths.ts";
 export { KIMI_MODE_IDS } from "../adapters/definitions/kimi-native.ts";

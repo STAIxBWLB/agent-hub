@@ -104,6 +104,11 @@ function parsePull(input: Record<string, PropertyDescriptor>, at: string): Confi
 }
 
 /** Pure local declaration compiler; file provenance and runtime process ownership remain host checks. */
+/** A configured print or ACP declaration can bind a headless factory. Pull declarations never do. */
+export function configuredHeadlessFactory(policy: { type: "acp" | "print" | "pull" }): boolean {
+  return policy.type !== "pull";
+}
+
 export function readConfiguredAdapters(raw: unknown, builtinKinds: readonly string[]): readonly ConfiguredPolicy[] {
   if (raw === undefined) return Object.freeze([]);
   const declarations = fields(raw, "adapters");

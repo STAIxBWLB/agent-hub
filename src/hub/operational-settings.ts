@@ -262,3 +262,5 @@ export function consoleOperationalSnapshot(rows: unknown) {
   };
   return Object.freeze({ pollMs: read(CONSOLE_POLL_SETTING), noticeMs: read(CONSOLE_NOTICE_SETTING), historyLimit: read(CONSOLE_HISTORY_SETTING), pendingStreamLimit: read(CONSOLE_PENDING_STREAM_SETTING), attentionLimit: read(CONSOLE_ATTENTION_SETTING) });
 }
+
+export const ESCALATE_AFTER = 3;

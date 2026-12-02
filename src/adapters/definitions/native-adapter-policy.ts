@@ -1,5 +1,5 @@
 import type { AdapterDefinition } from "../registry-types.ts";
-import { NATIVE_CLI_HELP } from "./native-help.ts";
+import { compareNativeRank, isBuiltinAdapterKind, NATIVE_CLI_HELP } from "./native-help.ts";
 
 const implementerRoles = Object.freeze(["implementer", "verifier"]);
 export const dualForms = Object.freeze(["tui", "headless"] as const);
@@ -10,6 +10,7 @@ const hubGrants = {
   "never-ask": "every tool runs without asking, inside the hub sandbox and path guard",
 };
 type Policy = {
+  headlessFactory: boolean;
   metadata: Pick<AdapterDefinition, "api" | "kind" | "projection" | "displayName" | "family" | "transport" | "roles"
     | "optional" | "defaultOnRoster" | "trust" | "enabledSwitchStartOnly" | "identity" | "instances" | "permission">;
   start?: Partial<Pick<AdapterDefinition["start"], "forms" | "defaultForm" | "daemonPort" | "conductorStartable"
@@ -22,6 +23,7 @@ type Policy = {
 /** Builtin facts. Only the executable definitions bind launch ports and establish identity. */
 export const NATIVE_ADAPTER_POLICY = {
   claudeReviewer: {
+    headlessFactory: true,
     metadata: {
       api: 1,
       kind: "claude",
@@ -49,6 +51,7 @@ export const NATIVE_ADAPTER_POLICY = {
     },
   },
   claudeImplementer: {
+    headlessFactory: true,
     metadata: {
       api: 1,
       kind: "claude",
@@ -76,6 +79,7 @@ export const NATIVE_ADAPTER_POLICY = {
     },
   },
   claude: {
+    headlessFactory: false,
     metadata: {
       projection: { roleRank: 0, helpRank: NATIVE_CLI_HELP.claude.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
       api: 1,
@@ -105,6 +109,7 @@ export const NATIVE_ADAPTER_POLICY = {
     },
   },
   codex: {
+    headlessFactory: true,
     metadata: {
       projection: { roleRank: 1, startRank: 1, helpRank: NATIVE_CLI_HELP.codex.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
       api: 1,
@@ -134,6 +139,7 @@ export const NATIVE_ADAPTER_POLICY = {
     },
   },
   kimi: {
+    headlessFactory: true,
     metadata: {
       projection: { roleRank: 2, startRank: 2, helpRank: NATIVE_CLI_HELP.kimi.projection.helpRank, plannerEligible: true, conductorEligible: false, reviewerEligible: true },
       api: 1,
@@ -149,6 +155,10 @@ export const NATIVE_ADAPTER_POLICY = {
       permission: { grants: { ask: "Kimi asks as it does on its own", "ask-when-needed": "Kimi's yolo mode: it asks only where it judges it must", "never-ask": "Kimi's auto mode: nothing asks" },
       unmanagedForms: Object.freeze(["tui"] as const), unmanagedStatusNote: "Kimi approves tools in its own TUI; no hub permission mode", unmanagedNote: "Kimi approves tools and selects its permission mode in its own TUI; no hub permission mode" },
     },
+    start: {
+      daemonPort: "acp", forms: dualForms, defaultForm: "tui", conductorStartable: true,
+      upStart: { allowed: true }, hubSwitches: [], ownedFlags: [],
+    },
     cli: {
       command: "kimi",
       usage: NATIVE_CLI_HELP.kimi.cli.usage,
@@ -157,6 +167,7 @@ export const NATIVE_ADAPTER_POLICY = {
     },
   },
   pi: {
+    headlessFactory: true,
     metadata: {
       projection: { roleRank: 4, startRank: 0, helpRank: NATIVE_CLI_HELP.pi.projection.helpRank, plannerEligible: false, conductorEligible: true, reviewerEligible: true },
       api: 1,
@@ -195,6 +206,7 @@ export const NATIVE_ADAPTER_POLICY = {
     },
   },
   local: {
+    headlessFactory: true,
     metadata: {
       projection: { roleRank: 3, helpRank: NATIVE_CLI_HELP.local.projection.helpRank, plannerEligible: false, conductorEligible: false, reviewerEligible: true },
       api: 1,
@@ -228,6 +240,7 @@ export const NATIVE_ADAPTER_POLICY = {
     },
   },
   jcode: {
+    headlessFactory: true,
     metadata: {
       projection: { roleRank: 6, startRank: 3, helpRank: NATIVE_CLI_HELP.jcode.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
       api: 1,
@@ -263,6 +276,7 @@ export const NATIVE_ADAPTER_POLICY = {
     },
   },
   qwen: {
+    headlessFactory: true,
     metadata: {
       api: 1,
       kind: NATIVE_CLI_HELP.qwen.kind,
@@ -301,6 +315,7 @@ export const NATIVE_ADAPTER_POLICY = {
     },
   },
   agy: {
+    headlessFactory: false,
     metadata: {
       api: 1,
       kind: NATIVE_CLI_HELP.agy.kind,
@@ -336,6 +351,23 @@ export const NATIVE_ADAPTER_POLICY = {
   },
 } satisfies Record<string, Policy>;
 
+/** Callers own their role arrays, independent of immutable native policy. */
+export function defaultPeerRoles(includeOptional = false): Record<string, string[]> {
+  const rows = Object.keys(NATIVE_ADAPTER_POLICY).filter(isBuiltinAdapterKind)
+    .map(kind => NATIVE_ADAPTER_POLICY[kind].metadata as Policy["metadata"]);
+  return Object.fromEntries(rows.filter(row => includeOptional || !row.optional)
+    .sort((left, right) => compareNativeRank(left.projection?.roleRank, right.projection?.roleRank))
+    .map(row => [row.kind, [...row.roles]]));
+}
+
+export const DEFAULT_ROLES: Record<string, string[]> = defaultPeerRoles(true);
+
+export const NATIVE_FRESH_REVIEWER_FACTORY = Object.freeze({
+  codex: true,
+  kimi: true,
+  agy: false,
+});
+
 /** Fresh reviewer metadata does not carry its backend or a live factory. */
 export function freshReviewerPolicy(kind: string, displayName: string, hasBackend: boolean) {
   return {
@@ -349,3 +381,10 @@ export function freshReviewerPolicy(kind: string, displayName: string, hasBacken
   } satisfies Pick<AdapterDefinition, "api" | "kind" | "family" | "displayName" | "transport"
     | "roles" | "defaultOnRoster" | "trust" | "start" | "identity" | "instances" | "permission" | "cli">;
 }
+
+export const NATIVE_WATCH_CAPABILITIES = Object.freeze({ watch: true });
+export const NATIVE_ROUTING_POLICY = {
+  agy: { allowedRoles: NATIVE_ADAPTER_POLICY.agy.metadata.roles },
+  pi: { localAllowedRefusal: "local_allowed = false also excludes pi for this class", longContext: "backend-limit", preferredTier: true, handoffPriority: 0, trace: "backend", backendLabel: "pi" },
+  local: { localAllowedRefusal: "local_allowed = false for this class", longContext: "skip-owner", preferredTier: true, handoffPriority: 1, trace: "route" },
+} satisfies Record<string, NonNullable<AdapterDefinition["routing"]>>;

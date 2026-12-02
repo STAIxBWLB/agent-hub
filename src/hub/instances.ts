@@ -2,7 +2,9 @@ import { types } from "node:util";
 import { statSync } from "node:fs";
 import { dirname, isAbsolute, resolve, sep } from "node:path";
 import { canonicalPath, realPath } from "./project.ts";
-import { defaultPeerRoles, definitionOf, type AdapterDefinition, type StartForm, type ProjectAdapterCatalog } from "../adapters/registry.ts";
+import { defaultPeerRoles } from "../adapters/definitions/native-adapter-policy.ts";
+import { isBuiltinAdapterKind } from "../adapters/definitions/native-help.ts";
+import type { AdapterDefinition, StartForm, ProjectAdapterCatalog } from "../adapters/registry-types.ts";
 import { isPermissionMode, type PermissionMode } from "./permission-mode.ts";
 import { isReviewScope } from "./review-scope.ts";
 import { isNativeModelToken } from "../adapters/model-token.ts";
@@ -139,6 +141,11 @@ export function instanceDefinitionOf(id: string, declarations: InstancesConfig |
 /** Pure I2 validation; physical worktree and startup authority stay host-bound. */
 export function validateInstances(raw: unknown, catalog: ProjectAdapterCatalog): InstancesConfig {
   const resolve = catalog.definitionOf;
+  const supportsDeclaredHeadless = (definition: AdapterDefinition): boolean => {
+    const declared = catalog.declaredHeadlessFactory?.(definition);
+    return declared === undefined ? supportsHeadlessInstances(definition)
+      : declared && definition.instances?.mode === "headless" && definition.start.forms.includes("headless");
+  };
   const result: Record<string, InstanceConfig> = Object.create(null);
   if (raw === undefined) return Object.freeze(result);
   const declarations = fields(raw, "instances");
@@ -191,7 +198,7 @@ export function validateInstances(raw: unknown, catalog: ProjectAdapterCatalog):
     if (headlessWriter && entry.permission_mode && entry.permission_mode.value !== "ask" && entry.permission_mode.value !== "ask-when-needed") return fail(`${path}.permission_mode`, "a headless implementer permits only ask or ask-when-needed");
     const runtime = freshReviewer ? definition.reviewerVariant ?? definition : headlessWriter ? definition.headlessVariant! : definition;
     const unavailableReviewer = freshReviewer && !!(definition.reviewerVariant ?? definition).reviewer?.unavailable;
-    if (!unavailableReviewer && runtime.instances?.mode !== "external" && !supportsHeadlessInstances(runtime)) return fail(`${path}.kind`, definition.reviewerVariant ? 'unsupported; this kind only declares headless reviewer instances with roles exactly ["reviewer"]' : "unsupported; explicit external instance policy or a headless instance policy with a headless factory is required");
+    if (!unavailableReviewer && runtime.instances?.mode !== "external" && !supportsDeclaredHeadless(runtime)) return fail(`${path}.kind`, definition.reviewerVariant ? 'unsupported; this kind only declares headless reviewer instances with roles exactly ["reviewer"]' : "unsupported; explicit external instance policy or a headless instance policy with a headless factory is required");
     if (declaredRoles.includes("planner") && definition.projection?.plannerEligible !== true) return fail(`${path}.roles`, "this kind cannot plan");
     if (external) {
       const declared = entry.roles ? roles(entry.roles.value, `${path}.roles`) : [];
@@ -273,7 +280,7 @@ export function instanceCatalog(declarations: InstancesConfig | undefined, catal
 export function instancePeerIds(declarations: InstancesConfig | undefined, catalog: ProjectAdapterCatalog): string[] { return instanceCatalog(declarations, catalog).map(entry => entry.id); }
 export function instanceDefaultRoles(declarations: InstancesConfig | undefined, includeOptional: boolean, catalog: ProjectAdapterCatalog): Record<string, string[]> {
   const result = defaultPeerRoles(includeOptional);
-  for (const definition of catalog.definitions) if (!definitionOf(definition.kind) && (includeOptional || !definition.optional)) result[definition.kind] = [...definition.roles];
+  for (const definition of catalog.definitions) if (!isBuiltinAdapterKind(definition.kind) && (includeOptional || !definition.optional)) result[definition.kind] = [...definition.roles];
   const instances = validateInstances(declarations, catalog);
   for (const [id, config] of Object.entries(instances)) result[id] = [...(config.roles ?? catalog.definitionOf(id, instances)!.roles)];
   return result;

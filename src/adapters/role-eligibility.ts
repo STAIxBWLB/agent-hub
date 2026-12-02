@@ -1,4 +1,5 @@
-import { SUPPORTED_PEERS, definitionOf, type ProjectAdapterCatalog } from "./registry.ts";
+import { DECLARATION_SUPPORTED_PEERS as SUPPORTED_PEERS, builtinDeclarationOf as definitionOf } from "./declaration-catalog.ts";
+import type { ProjectAdapterCatalog } from "./registry-types.ts";
 import type { StartMode } from "../hub/start-mode.ts";
 
 /**

@@ -1,3 +1,4 @@
+import { NATIVE_ADAPTER_POLICY, NATIVE_FRESH_REVIEWER_FACTORY } from "./definitions/native-adapter-policy.ts";
 import { AGY_DEFINITION } from "./agy/definition.ts";
 import { AGY_REVIEWER_VARIANT } from "./definitions/reviewer-variants.ts";
 import { compareNativeRank } from "./definitions/native-help.ts";
@@ -7,9 +8,9 @@ import { DAEMON_PORTS } from "./definitions/native-factories.ts";
 export { DAEMON_PORTS };
 import { NATIVE_BUILTIN_DEFINITIONS_WITHOUT_QWEN } from "./definitions/builtin-metadata.ts";
 import { QWEN_DEFINITION } from "./definitions/qwen.ts";
-import { configuredAcpDefinitions } from "./configured-acp.ts";
+import { configuredAcpDefinitions, declaredConfiguredFactory } from "./configured-acp.ts";
 import type { AdapterDefinition, KindMap, ProjectAdapterCatalog } from "./registry-types.ts";
-import { types } from "node:util";
+import { catalogFromDefinitions, declaredKind, resolvedDefinition } from "./declaration-resolution.ts";
 
 export type * from "./registry-types.ts";
 import { ADAPTER_API } from "./adapter-api.ts";
@@ -85,53 +86,29 @@ export const QUOTA_HANDOFF_PLATFORMS: Readonly<Record<string, string>> = Object.
   ADAPTERS.flatMap(adapter => adapter.hooks?.recallPlatform ? [[adapter.kind, adapter.hooks.recallPlatform]] : []),
 ));
 
-/** Own enumerable data field of a plain object, never a caller accessor or an inherited value. */
-function ownField(value: unknown, key: string): unknown {
-  if (!value || typeof value !== "object" || types.isProxy(value) || Array.isArray(value)
-    || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) return undefined;
-  const field = Object.getOwnPropertyDescriptor(value, key);
-  return field && Object.hasOwn(field, "value") && field.enumerable ? field.value : undefined;
-}
-/** Declaration reads never execute caller accessors or inherit another project's mapping. */
-function declaredKind(id: string, instances: KindMap | undefined, catalog: ReadonlyMap<string, AdapterDefinition> = definitions): string | undefined {
-  if (!instances || typeof instances !== "object" || types.isProxy(instances) || Array.isArray(instances)
-    || ![Object.prototype, null].includes(Object.getPrototypeOf(instances))) return undefined;
-  const field = Object.getOwnPropertyDescriptor(instances, id);
-  if (!field || !Object.hasOwn(field, "value") || !field.enumerable) return undefined;
-  const entry: unknown = field.value;
-  if (!entry || typeof entry !== "object" || types.isProxy(entry) || Array.isArray(entry)
-    || ![Object.prototype, null].includes(Object.getPrototypeOf(entry))) return undefined;
-  const kind = Object.getOwnPropertyDescriptor(entry, "kind");
-  if (!kind || !Object.hasOwn(kind, "value") || !kind.enumerable || typeof kind.value !== "string" || !catalog.has(kind.value)) return undefined;
-  const prefix = `${kind.value}-`;
-  return /^[a-z][a-z0-9-]{0,31}$/.test(id) && id.startsWith(prefix) && /^[a-z0-9][a-z0-9-]*$/.test(id.slice(prefix.length)) ? kind.value : undefined;
-}
 /** Legacy ids retain their identity. Extra instances resolve only through the explicit project map. */
 export function kindOf(id: string, instances?: KindMap): string | undefined {
-  return definitions.has(id) ? id : typeof id === "string" ? declaredKind(id, instances) : undefined;
+  return definitions.has(id) ? id : typeof id === "string" ? declaredKind(id, instances, definitions) : undefined;
 }
 export function definitionOf(id: string, instances?: KindMap): AdapterDefinition | undefined {
   const kind = kindOf(id, instances);
   return resolvedDefinition(id, kind, instances, definitions);
-}
-function resolvedDefinition(id: string, kind: string | undefined, instances: KindMap | undefined, catalog: ReadonlyMap<string, AdapterDefinition>): AdapterDefinition | undefined {
-  const definition = kind === undefined ? undefined : catalog.get(kind);
-  // #223: only a declared extra (never the builtin id) with start_mode "headless" runs as the kind's reviewer variant.
-  const declaration = ownField(instances, id), roles = ownField(declaration, "roles");
-  const reviewerOnly = Array.isArray(roles) && !types.isProxy(roles) && roles.length === 1 && Object.getOwnPropertyDescriptor(roles, "0")?.value === "reviewer";
-  const variant = definition?.reviewerVariant;
-  const fresh = variant?.reviewer?.declaration === "automatic" || ownField(declaration, "review_mode") === "fresh";
-  const headless = kind !== id && ownField(declaration, "start_mode") === "headless";
-  if (variant && headless && reviewerOnly && fresh) return variant;
-  const roleValues = Array.isArray(roles) && !types.isProxy(roles) && roles.length <= 4 ? Array.from({ length: roles.length }, (_, index) => Object.getOwnPropertyDescriptor(roles, String(index))?.value) : [];
-  const writerRoles = roleValues.includes("implementer") && roleValues.every(role => role === "implementer" || role === "verifier");
-  return headless && writerRoles && definition?.headlessVariant ? definition.headlessVariant : definition;
 }
 export function familyOf(id: string, instances?: KindMap): string | undefined {
   return definitionOf(id, instances)?.family;
 }
 
 /** Compile one captured, host-trusted declaration set; never register native policy globally. */
+const builtinFactories = new Map<AdapterDefinition, boolean>();
+for (const definition of ADAPTERS) {
+  const kind = definition.kind as keyof typeof NATIVE_ADAPTER_POLICY;
+  builtinFactories.set(definition, NATIVE_ADAPTER_POLICY[kind].headlessFactory);
+  if (definition.headlessVariant) builtinFactories.set(definition.headlessVariant, NATIVE_ADAPTER_POLICY.claudeImplementer.headlessFactory);
+  if (definition.reviewerVariant) builtinFactories.set(definition.reviewerVariant, kind === "claude"
+    ? NATIVE_ADAPTER_POLICY.claudeReviewer.headlessFactory
+    : NATIVE_FRESH_REVIEWER_FACTORY[kind as keyof typeof NATIVE_FRESH_REVIEWER_FACTORY]);
+}
+
 export function createProjectAdapterCatalog(rawAdapters?: unknown, externalDefinitions: readonly AdapterDefinition[] = []): ProjectAdapterCatalog {
   const configured = configuredAcpDefinitions(rawAdapters, [...definitions.keys()]);
   for (const definition of configured) { assertDefinitionCoherence(definition); assertNativeCapabilityScope(definition); }
@@ -143,27 +120,13 @@ export function createProjectAdapterCatalog(rawAdapters?: unknown, externalDefin
   }
   const external = immutable([...externalDefinitions]);
   const entries = Object.freeze([...ADAPTERS, ...configured, ...external]);
-  const catalog = new Map([...definitions, ...[...configured, ...external].map(definition => [definition.kind, definition] as const)]);
-  const kindOf = (id: string, instances?: KindMap): string | undefined => catalog.has(id) ? id : typeof id === "string" ? declaredKind(id, instances, catalog) : undefined;
-  const definitionOf = (id: string, instances?: KindMap): AdapterDefinition | undefined => resolvedDefinition(id, kindOf(id, instances), instances, catalog);
-  return Object.freeze({ definitions: entries, externalDefinitions: external, kindOf, definitionOf,
-    familyOf: (id: string, instances?: KindMap) => definitionOf(id, instances)?.family,
-    isSupportedPeer: (id: unknown, instances?: KindMap): id is string => {
-      if (typeof id !== "string") return false;
-      const kind = kindOf(id, instances), runtime = kind === undefined ? undefined : catalog.get(kind), resolved = definitionOf(id, instances);
-      return runtime !== undefined && resolved !== undefined && (kind === id || resolved === runtime || resolved.reviewer?.unavailable === undefined);
-    },
-  });
+  return catalogFromDefinitions(entries, external, definition => builtinFactories.get(definition) ?? declaredConfiguredFactory(definition));
 }
 
 /** Compatibility projection order is observable in default role maps and planner selection. */
 
 
-/** Callers own their role arrays, independent of immutable native policy. */
-export function defaultPeerRoles(includeOptional = false): Record<string, string[]> {
-  return Object.fromEntries(ROLE_ORDER.filter(peer => includeOptional || !definitionOf(peer)!.optional)
-    .map(peer => [peer, [...definitionOf(peer)!.roles]]));
-}
+export { defaultPeerRoles } from "./definitions/native-adapter-policy.ts";
 
 /** Preserve the tool schema's legacy preferred order without spreading native names into tools. */
 const CONDUCTOR_START_PRIORITY = ["local", "kimi", "pi"] as const;
@@ -292,7 +255,7 @@ export type SupportedPeer = typeof SUPPORTED_PEERS[number];
 export function isSupportedPeer(peer: unknown, instances?: KindMap): peer is string {
   if (typeof peer !== "string") return false;
   if (ADAPTERS.some(definition => definition.kind === peer)) return true;
-  const kind = declaredKind(peer, instances);
+  const kind = declaredKind(peer, instances, definitions);
   const runtime = ADAPTERS.find(definition => definition.kind === kind), resolved = definitionOf(peer, instances);
   return runtime !== undefined && resolved !== undefined && (resolved === runtime || resolved.reviewer?.unavailable === undefined);
 }

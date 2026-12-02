@@ -1,6 +1,6 @@
 import { queueBackpressurePolicy, type QueueBackpressurePolicy } from "./queue-backpressure.ts";
 import { actionPolicyConfig, type ActionPolicyConfig } from "./action-policy.ts";
-import { type AdapterModuleDeclaration } from "../adapters/external-modules.ts";
+import { type AdapterModuleDeclaration } from "../adapters/external-declarations.ts";
 import { remoteRunnerConfig, type RemoteRunnerConfig } from "./check-runner.ts";
 import { planningWipLimits } from "./planning.ts";
 import { PET_WINDOW_RETIRED_NOTICE, stripLegacyPetWindow } from "../pet/config.ts";
@@ -9,11 +9,11 @@ import { policyPaths } from "./path-policy.ts";
 import { profileName, resolveProfile, mergeProfileOverrides, type ProfileName } from "./profiles.ts";
 import { catalogAssignments } from "./roles.ts";
 import { peerRosterConfig, type PeerRoster } from "./roster.ts";
-import { definitionOf } from "../adapters/registry.ts";
+import { isBuiltinAdapterKind } from "../adapters/definitions/native-help.ts";
 import { NATIVE_CONFIG_BLOCKS, nativeConfigurationDefaults, mergeNativeConfiguration } from "../adapters/definitions/native-config-defaults.ts";
 import { effectiveInstanceRoles, type InstancesConfig } from "./instances.ts";
 import { DEFAULT_BRIDGE_WINDOW, bridgeWindowSettings, type BridgeWindowSettings } from "./protocol-window.ts";
-import { INSTANCE_CONFIG_FILES, readInstanceConfig, withoutInertInstancePolicy, readInstanceConfigLayers } from "./instance-config.ts";
+import { INSTANCE_CONFIG_FILES, readInstanceConfig, readStartupInstanceConfig, withoutInertInstancePolicy, readInstanceConfigLayers } from "./instance-config.ts";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
@@ -37,9 +37,9 @@ import { DEFAULT_REVIEW_GATE, DEFAULT_REVIEW_MAX_MINUTES, DEFAULT_REVIEW_UNKNOWN
 import { DEFAULT_OMNIROUTE, type OmniRouteConfig } from "../omniroute/client.ts";
 import { DEFAULT_BUDGET, type BudgetConfig } from "./budget.ts";
 import { isAbsolute } from "node:path";
-import { DEFAULT_ROLES } from "./hub-tools.ts";
-import { conductorPeer } from "./conductor.ts";
-import { ESCALATE_AFTER } from "./tasks.ts";
+import { DEFAULT_ROLES } from "../adapters/definitions/native-adapter-policy.ts";
+import { conductorPeer } from "./conductor-peer.ts";
+import { ESCALATE_AFTER } from "./operational-settings.ts";
 import { DEFAULT_INFERENCE, type InferenceConfig } from "./inference.ts";
 import { loadRouting } from "./routing.ts";
 import { checkSettingValue, settingDef as instanceSettingDef } from "./settings.ts";
@@ -240,12 +240,12 @@ export interface ConfigLayer { name: typeof CONFIG_FILES[number]; raw: Record<st
 const CONFIG_BLOCKS = ["instructed", "action_policy", "memory", "roster", "roles", "catalog_roles", "pii", "data", "conductor", "budget", "context", "inference", "omniroute", ...NATIVE_CONFIG_BLOCKS, "approvals", "tasks", "task_sweep", "bus", "adapter_timing", "model_relay", "console", "corpus", "specs", "checks", "snapshots", "worktrees", "visuals", "research", "bench", "host", "limits", "review", "recovery", "upgrade", "capabilities", "mlx", "permission_modes", "peers", "terminal", "start", "pet", "questions"];
 
 /** Connection-time policy refresh reads role/feed fields only, never launches or machine-local configuration. */
-export function loadConductorPolicy(cwd: string, layers?: readonly ConfigLayer[], scope: Pick<ReturnType<typeof readInstanceConfig>, "instances" | "catalog"> = readInstanceConfig(cwd, layers)): { roles: Record<string, string[]>; conductor: HubConfig["conductor"]; planner?: string | string[]; notices?: string[] } {
-  const roles: Record<string, string[]> = { ...DEFAULT_ROLES };
+export function loadConductorPolicy(cwd: string, layers?: readonly ConfigLayer[], scope: Pick<ReturnType<typeof readInstanceConfig>, "instances" | "catalog"> = readInstanceConfig(cwd, layers), defaultRoles = DEFAULT_ROLES): { roles: Record<string, string[]>; conductor: HubConfig["conductor"]; planner?: string | string[]; notices?: string[] } {
+  const roles: Record<string, string[]> = { ...defaultRoles };
   const conductor = { ...DEFAULT_CONFIG.conductor };
   const notices: string[] = [];
   // #1063: what the layers declare after the adapter ceiling and before the #1408 eligibility drop. At most one conductor is checked on this map (as on main), so an eligible-ceiling kind that cannot conduct is refused, never ignored, and a conductor the ceiling never allowed does not count.
-  const declaredRoles: Record<string, string[]> = { ...DEFAULT_ROLES };
+  const declaredRoles: Record<string, string[]> = { ...defaultRoles };
   let planner: string | string[] | undefined;
   // #1408 R2: the conductor role needs an interactive session, so the loader reads each peer's effective start mode (config.local.json wins per peer) before it reads roles.
   const startModes: Record<string, StartMode> = {};
@@ -327,9 +327,11 @@ const questionsConfig = (value: unknown): HubConfig["questions"] => {
   if (raw.wait_ms && typeof raw.wait_ms === "object" && !Array.isArray(raw.wait_ms)) for (const [kind, ms] of Object.entries(raw.wait_ms as Record<string, unknown>)) if (/^[a-z][a-z0-9-]{0,31}$/.test(kind) && typeof ms === "number" && Number.isSafeInteger(ms) && ms >= 1000 && ms <= 600_000) wait[kind] = ms;
   return { ttl_s: ttl, wait_ms: wait };
 };
-export function loadConfig(cwd: string, layers?: readonly ConfigLayer[], routingRetired: readonly string[] = retiredRoutingSettings(cwd), externalDefinitions?: readonly import("../adapters/registry-types.ts").AdapterDefinition[]): HubConfig {
+export function loadConfig(cwd: string, layers?: readonly ConfigLayer[], routingRetired: readonly string[] = retiredRoutingSettings(cwd), externalDefinitions?: readonly import("../adapters/registry-types.ts").AdapterDefinition[], defaultRoles = DEFAULT_ROLES): HubConfig {
   const captured = layers ?? readInstanceConfigLayers(cwd);
-  const instanceConfig = readInstanceConfig(cwd, captured, externalDefinitions);
+  const instanceConfig = externalDefinitions === undefined
+    ? readStartupInstanceConfig(cwd, captured)
+    : readInstanceConfig(cwd, captured, externalDefinitions);
   const instances = instanceConfig.instances;
   const adapterCatalog = instanceConfig.catalog;
   const ignored: string[] = [...instanceConfig.ignored];
@@ -439,9 +441,9 @@ export function loadConfig(cwd: string, layers?: readonly ConfigLayer[], routing
     throw new Error("legacy MLX configuration requires explicit mlx.provider=legacy; migrate to provider=ollama to avoid Python serving");
   }
   const mlx = { ...(file.mlx?.provider === "legacy" ? { enabled: true, provider: "legacy" as const, maxInputTokens: 16_000, maxTokens: 2048 } : DEFAULT_CONFIG.mlx), ...file.mlx };
-  const conductorPolicy = loadConductorPolicy(cwd, captured, instanceConfig);
+  const conductorPolicy = loadConductorPolicy(cwd, captured, instanceConfig, defaultRoles);
   retired.push(...conductorPolicy.notices ?? []);
-  const configuredRoles = Object.fromEntries(adapterCatalog.definitions.filter(d => !definitionOf(d.kind)).map(d => [d.kind, [...d.roles]]));
+  const configuredRoles = Object.fromEntries(adapterCatalog.definitions.filter(d => !isBuiltinAdapterKind(d.kind)).map(d => [d.kind, [...d.roles]]));
   const extraRoles = Object.fromEntries(Object.keys(instances ?? {}).map(id => [id, effectiveInstanceRoles(id, instances, conductorPolicy.roles, adapterCatalog)]));
   const instancePermissions: Record<string, PermissionMode> = {};
   const instanceModes: PeerStartConfig = {};

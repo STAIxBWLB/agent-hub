@@ -1,20 +1,25 @@
-import { definitionOf, builtinPreviewOf } from "../adapters/registry.ts";
+import { lightNativePreview } from "../adapters/definitions/native-light-preview.ts";
+import { builtinDeclarationOf } from "../adapters/declaration-catalog.ts";
 import { loadConfig } from "../hub/config.ts";
 import { childEnv } from "../hub/child-process.ts";
 import { startModeOf } from "../hub/start-mode.ts";
 import { instanceLaunchArguments, buildLaunch, buildKimiLaunch, buildKimiTuiLaunch, nativeLaunchEnv, claudeObservationHooks } from "./launch.ts";
 import { kimiMcpPlan } from "./kimi-mcp.ts";
-import { jcodeCommand, jcodeTuiCommand } from "../adapters/jcode.ts";
-import { qwenSessionId } from "../hub/crash.ts";
+import { jcodeCommand, jcodeTuiCommand } from "../adapters/definitions/jcode-launch.ts";
+import { qwenSessionId } from "../adapters/definitions/qwen-native.ts";
 import { relayModelIds } from "../models/relay.ts";
-import { buildPiLaunch } from "../pi/launch.ts";
+const buildPiLaunch: typeof import("../pi/launch.ts").buildPiLaunch =
+  (...args) => (require("../pi/launch.ts") as typeof import("../pi/launch.ts")).buildPiLaunch(...args);
+
 
 /** Read-only builtin preview. Native redaction uses the same launch builders as actual startup. */
 export function launcherPreview(tool: string, raw: string[], cwd: string, stateDir: string, unattended: boolean, requestedInstance?: string) {
   const config = loadConfig(cwd);
   const selected = instanceLaunchArguments(tool, requestedInstance ? ["--as", requestedInstance, ...raw] : raw, config.instances);
   const args = selected.args.filter(arg => !["--print-command", "--dry-run", "--json"].includes(arg));
-  const definition = definitionOf(tool), preview = builtinPreviewOf(tool);
+  const light = lightNativePreview(tool);
+  const runtime = light ? undefined : require("../adapters/registry.ts") as typeof import("../adapters/registry.ts");
+  const definition = light ? builtinDeclarationOf(tool) : runtime?.definitionOf(tool), preview = light ?? runtime?.builtinPreviewOf(tool);
   if (!definition || !preview) throw new Error("native preview definition unavailable");
   if (selected.instance && definition.start.explicitHeadlessMode) {
     const mode = args.indexOf("--mode");

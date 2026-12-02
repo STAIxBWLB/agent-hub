@@ -1,3 +1,4 @@
+import { ESCALATE_AFTER } from "./operational-settings.ts";
 import { conductorPeer, requireConductor } from "./conductor.ts";
 import { instructedExecution, instructedHistory } from "./instructed-exact.ts";
 import { managedTaskPullRequest } from "./task-pr.ts";
@@ -422,7 +423,7 @@ export interface TasksDeps {
 }
 
 /** The `tasks.escalate_after` default (#488): the third consecutive changes_requested escalates. */
-export const ESCALATE_AFTER = 3;
+export { ESCALATE_AFTER } from "./operational-settings.ts";
 // Demotion (issue #36): a failure counts half after a day. A peer is demoted for a class once its decayed failures
 // reach 1.5 (two within about half a day, three within two days) and outweigh its decayed successes there.
 // #489 H2: `tasks.demotion_half_life_h` and `tasks.demote_at` set these; unset they are exactly the constants below (pinned in test/operational-settings.test.ts).

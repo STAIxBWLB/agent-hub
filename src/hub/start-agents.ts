@@ -1,4 +1,4 @@
-import { SUPPORTED_PEERS, definitionOf } from "../adapters/registry.ts";
+import { DECLARATION_SUPPORTED_PEERS as SUPPORTED_PEERS, builtinDeclarationOf as definitionOf } from "../adapters/declaration-catalog.ts";
 
 /**
  * #608 (agent-hub#1040): the agents `ahub up` asks the hub to start, `start.agents`. Pure and free of file-system

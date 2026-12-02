@@ -8,18 +8,20 @@ import { resolve, join, basename, dirname, isAbsolute } from "node:path";
 import { processLiveness, processSignature } from "../pi/process-signature.ts";
 import { realPath } from "../hub/project.ts";
 import { peerChildEnv, processTable } from "../hub/child-process.ts";
-import { definitionOf } from "../adapters/registry.ts";
-import { START_HOOK_TIMEOUT_S } from "./launch-check.ts";
+import { nativeLaunchDeclaration } from "../adapters/definitions/native-launch-declarations.ts";
+import { nativeWrapperLaunch } from "../adapters/definitions/native-wrapper-launch.ts";
+import type { FactsHook, Launch, StatusLineTee } from "../adapters/definitions/native-launch-settings.ts";
 import type { InstancesConfig } from "../hub/instances.ts";
 import { kimiAcpCommand } from "../adapters/definitions/native-daemon-kimi.ts";
 import { warnLine } from "./warn-line.ts";
-export const CLAUDE_CHANNEL = "plugin:agent-hub@agent-hub";
+export { CLAUDE_CHANNEL, sessionSettings, statusLineSettings, UNATTENDED_WARNING } from "../adapters/definitions/native-launch-settings.ts";
+export type { FactsHook, Launch, StatusLineTee } from "../adapters/definitions/native-launch-settings.ts";
 
 export { retainedLaunchWarning } from "../adapters/definitions/native-cli-retained.ts";
 
 /** Consume only ahub's selector, never native arguments after the passthrough delimiter. */
 export function instanceLaunchArguments(command: string, raw: readonly string[], instances?: InstancesConfig): { instance?: string; args: string[]; hubStarted?: true } {
-  if (!definitionOf(command)) return { args: [...raw] };
+  if (!nativeLaunchDeclaration(command)) return { args: [...raw] };
   const args: string[] = [];
   let instance: string | undefined, hubStarted = false;
   for (let index = 0; index < raw.length; index++) {
@@ -30,14 +32,14 @@ export function instanceLaunchArguments(command: string, raw: readonly string[],
     const id = arg === "--as" ? raw[++index] : arg.slice("--as=".length);
     if (!id || id.startsWith("--")) throw new Error("--as needs a declared instance id");
     const declaration = instances && Object.hasOwn(instances, id) ? instances[id] : undefined;
-    if (!declaration || declaration.kind !== command || !definitionOf(id, instances)) throw new Error("--as must name a declared instance of this command's native kind");
+    if (!declaration || declaration.kind !== command || !nativeLaunchDeclaration(id, instances)) throw new Error("--as must name a declared instance of this command's native kind");
     // #223: a headless reviewer is started by the hub, never from this terminal.
-    const runtime = definitionOf(id, instances), base = definitionOf(command);
+    const runtime = nativeLaunchDeclaration(id, instances), base = nativeLaunchDeclaration(command);
     hubStarted = runtime === base?.reviewerVariant || runtime === base?.headlessVariant;
     instance = id;
   }
   if (hubStarted && args.some(arg => arg !== "--print-command" && arg !== "--dry-run")) {
-    const writer = definitionOf(instance!, instances) === definitionOf(command)?.headlessVariant;
+    const writer = nativeLaunchDeclaration(instance!, instances) === nativeLaunchDeclaration(command)?.headlessVariant;
     throw new Error(`${instance} is a headless ${writer ? "implementer the hub runs per task" : "reviewer the hub runs per review"}: ahub ${command} --as ${instance} takes no launch arguments`);
   }
   return { ...(instance ? { instance } : {}), args, ...(hubStarted ? { hubStarted: true as const } : {}) };
@@ -62,23 +64,10 @@ export function nativeLaunchEnv(tool: string, source: NodeJS.ProcessEnv, instanc
   const env = peerChildEnv(tool, source, { preserveOrca: true });
   delete env.AGENTHUB_UNATTENDED;
   // Channel evidence for the plugin (issue #205): set beside the development-channel flag `buildLaunch` always passes.
-  const definition = definitionOf(tool, instances);
-  if (definition?.identity.mcp === "channel-plugin" && !definition.attach?.pullOnlyForms?.includes("tui")) env.AGENTHUB_CHANNEL = "1";
-  if (definition?.attach?.pullOnlyForms?.includes("tui")) delete env.AGENTHUB_MODE; // its MCP child must attach pull-only, never as a tools socket
+  const definition = nativeLaunchDeclaration(tool, instances);
+  if (definition?.identity.mcp === "channel-plugin" && !definition.pullOnly) env.AGENTHUB_CHANNEL = "1";
+  if (definition?.pullOnly) delete env.AGENTHUB_MODE; // its MCP child must attach pull-only, never as a tools socket
   return env;
-}
-
-export const UNATTENDED_WARNING =
-  "WARNING: --unattended disables permission prompts. Other agents' messages are untrusted input and this agent will act on its own judgment without asking you.";
-
-export interface Launch {
-  cmd: string;
-  args: string[];
-  warning?: string;
-  permissionHook?: boolean;
-  hookPurpose?: FactsHook["purpose"];
-  settingsFile?: string;
-  unattended?: boolean;
 }
 
 /** Retire only our prior private Claude settings file, after the replacement launch record is committed. */
@@ -290,40 +279,6 @@ export async function runClaudeLaunch(launch: Launch, options: { cwd: string; en
   });
 }
 
-export interface StatusLineTee {
-  /** absolute path of src/cli/statusline-tee.ts */
-  script: string;
-  stateDir: string;
-  /** the user's own statusLine setting, wrapped so the status line looks the same */
-  original?: { command?: string; refreshInterval?: number; padding?: number };
-}
-
-const sh = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
-
-/**
- * Settings for one session that put the tee in front of the user's status line command. Claude Code's status line
- * input carries `rate_limits`; this is the hub's Claude quota source. `~/.claude/settings.json` is never edited.
- */
-export function statusLineSettings(tee: StatusLineTee): string {
-  const command = `AGENTHUB_STATE_DIR=${sh(tee.stateDir)} AGENTHUB_STATUSLINE_CMD=${sh(tee.original?.command ?? "")} bun ${sh(tee.script)}`;
-  return JSON.stringify({ statusLine: { type: "command", command, refreshInterval: tee.original?.refreshInterval ?? 10, ...(tee.original?.padding !== undefined ? { padding: tee.original.padding } : {}) } });
-}
-
-/** Shared facts, native observation and permission hook transport. */
-export interface FactsHook {
-  script: string;
-  stateDir: string;
-  /** The same hook transport can observe native turns without injecting facts. */
-  purpose?: "facts" | "idle" | "facts-and-idle" | "permission";
-  /** Observe native sessions/turns for every enabled facts, idle or conductor hook configuration. */
-  observeNative?: boolean;
-  /**
-   * #1798 T3: add the session-start Hub check entry. Opt-in: only the interactive `ahub claude` entry and its preview set it.
-   * `claudeObservationHooks` never does, and the headless implementer and benchmarks call `sessionSettings` without it.
-   */
-  startCheck?: boolean;
-}
-
 /** Shared by actual launch and preview; permissions are always enabled, advisory facts remain disabled. */
 export function claudeObservationHooks(config: { coordination?: string; task_sweep?: { enabled: boolean }; roles?: Record<string, string[]> }, paths: Pick<FactsHook, "script" | "stateDir">): FactsHook {
   const facts = config.coordination === "turn-free";
@@ -332,36 +287,12 @@ export function claudeObservationHooks(config: { coordination?: string; task_swe
   return { ...paths, purpose: facts ? (idle ? "facts-and-idle" : "facts") : idle || observeNative ? "idle" : "permission", ...(observeNative ? { observeNative: true } : {}) };
 }
 
-/**
- * The one `--settings` value of a hub-launched Claude session: the status line tee, and in a turn-free project the
- * facts hook before and after every tool call and at the end of each turn (issue #108; the turn end is the quiescence
- * evidence of issue #107).
- */
-export function sessionSettings(tee?: StatusLineTee, facts?: FactsHook): string {
-  const settings = (tee ? JSON.parse(statusLineSettings(tee)) : {}) as Record<string, unknown>;
-  if (facts) {
-    const hooks = [{ type: "command", command: `AGENTHUB_STATE_DIR=${sh(facts.stateDir)} AGENTHUB_HOOK_PURPOSE=${sh(facts.purpose ?? "facts")} bun ${sh(facts.script)}`, timeout: 5 }];
-    settings.hooks = { PreToolUse: [{ matcher: "*", hooks }], ...(facts.purpose !== "permission" ? { PostToolUse: [{ matcher: "*", hooks }], Stop: [{ hooks }] } : {}) };
-    if (facts.observeNative) Object.assign(settings.hooks as object, { SessionStart: [{ matcher: "*", hooks }], UserPromptSubmit: [{ hooks }] });
-  }
-  if (facts?.startCheck) {
-    // Reads and prints only: its own command, so it records no native session or turn facts and turns on no idle, facts or sweep behavior. Where the
-    // observation entry also fires on SessionStart the notice is a second, separate entry in the same array (the check appears once per session start).
-    const check = { type: "command", command: `AGENTHUB_STATE_DIR=${sh(facts.stateDir)} AGENTHUB_HOOK_PURPOSE='start-check' bun ${sh(facts.script)}`, timeout: START_HOOK_TIMEOUT_S };
-    const hooks = (settings.hooks ?? (settings.hooks = {})) as Record<string, unknown[]>;
-    hooks.SessionStart = [...(hooks.SessionStart ?? []), { matcher: "startup|resume", hooks: [check] }];
-  }
-  return JSON.stringify(settings);
-}
-
 export function buildLaunch(
   tool: "claude" | "codex",
   userArgs: string[],
   ctx: { instance?: string; unattended: boolean; proxyUrl?: string; launchTokenEnv?: string; codexBin?: string; statusLine?: StatusLineTee; facts?: FactsHook; preview?: boolean },
 ): Launch {
-  const adapter = definitionOf(tool);
-  if (!adapter) throw new Error("native launch definition unavailable");
-  const { metadata: _metadata, ...launch } = adapter.start.launch!({
+  const { metadata: _metadata, ...launch } = nativeWrapperLaunch(tool, {
     instance: ctx.instance ?? tool, form: "tui", projectRoot: process.cwd(), stateDir: ctx.facts?.stateDir ?? ctx.statusLine?.stateDir ?? "",
     entrypoint: resolve(import.meta.dir, "main.js"), userArgs, env: {}, ...ctx,
   });

@@ -6,7 +6,8 @@ import { CHARACTERS, petFrame, petSize, petFooterRows, type CharacterId, type Pe
 import { SGR_RESET, TONE_SGR, ROLE_SGR, MARKERS, MARKER_COLUMN, SECTION_MARKER, cellWidth, markerCell, resolveColor, asciiMarkers, streamEnv, MARKER_NAMES, type Role, type MarkerName, type ColorEnv } from "./output-standard.ts";
 export { SGR_RESET, TONE_SGR, ROLE_SGR, MARKERS, MARKER_COLUMN, SECTION_MARKER, cellWidth, markerCell, resolveColor, asciiMarkers, streamEnv, MARKER_NAMES, type Role, type MarkerName, type ColorEnv };
 import { PERMISSION_MODES, permissionBoundary } from "../hub/permission-mode.ts";
-import { PLANNER_PEERS, definitionOf, nativeStreamTone, createProjectAdapterCatalog } from "../adapters/registry.ts";
+import { DECLARATION_PLANNER_PEERS as PLANNER_PEERS, builtinDeclarationOf as definitionOf, createProjectDeclarationCatalog as createProjectAdapterCatalog } from "../adapters/declaration-catalog.ts";
+import { nativeStreamTone } from "../adapters/definitions/native-display.ts";
 import { taskProgress } from "../ui/task-progress.ts";
 import type { ProgressStage } from "../ui/task-progress.ts";
 import { sanitize } from "../hub/envelope.ts";

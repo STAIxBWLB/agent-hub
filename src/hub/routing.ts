@@ -2,7 +2,12 @@ import { contextHeadroom, type ContextAdmission } from "./context-window.ts";
 import { queueBackpressure, type QueueBackpressureCode, type QueueBackpressurePolicy, type QueuePressure } from "./queue-backpressure.ts";
 import { selectReviewerPool, type ReviewerPoolSelection } from "./reviewer-pool.ts";
 import type { ReviewBudgetSnapshot } from "./review-budget.ts";
-import { ADAPTERS, definitionOf, kindOf, familyOf, type ProjectAdapterCatalog } from "../adapters/registry.ts";
+import type { ProjectAdapterCatalog } from "../adapters/registry-types.ts";
+
+const runtimeAdapters = () => require("../adapters/registry.ts") as typeof import("../adapters/registry.ts");
+const definitionOf: typeof import("../adapters/registry.ts").definitionOf = (...args) => runtimeAdapters().definitionOf(...args);
+const kindOf: typeof import("../adapters/registry.ts").kindOf = (...args) => runtimeAdapters().kindOf(...args);
+const familyOf: typeof import("../adapters/registry.ts").familyOf = (...args) => runtimeAdapters().familyOf(...args);
 import { readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CLASSES, type Task, type TaskClass } from "./board.ts";
@@ -169,7 +174,7 @@ function orderSiblingSlots(peers: PeerId[], states: Readonly<Record<string, Peer
 
 /** The quota/roster relay keeps its native preference order, then the class's original tail. */
 export function relayCandidates(classPeers: readonly PeerId[], pii: boolean, opts: InstanceRoutingOptions & { states?: Readonly<Record<string, PeerState>> } = {}): PeerId[] {
-  const preferred = (opts.adapterCatalog?.definitions ?? ADAPTERS).filter(adapter => adapter.routing?.handoffPriority !== undefined)
+  const preferred = (opts.adapterCatalog?.definitions ?? runtimeAdapters().ADAPTERS).filter(adapter => adapter.routing?.handoffPriority !== undefined)
     .sort((a, b) => a.routing!.handoffPriority! - b.routing!.handoffPriority!);
   const candidates = [
     ...preferred.filter(adapter => !pii || adapter.trust.onPrem).map(adapter => adapter.kind),

@@ -11,12 +11,11 @@ import { configRefusal } from "../hub/config-trust.ts";
 import { realPath } from "../hub/project.ts";
 import { scanModuleSource } from "./external-module-scan.ts";
 
-export interface AdapterModuleDeclaration { readonly path: string; readonly sha256: string }
-interface ModuleConfigLayer { name: string; raw: Record<string, unknown> }
-const MAX_MODULES = 16, MAX_MODULE_BYTES = 2 * 1024 * 1024;
+import { readAdapterModuleDeclarations, ExternalAdapterRefusal, refuseExternalAdapter as fail, type AdapterModuleDeclaration, type ModuleConfigLayer } from "./external-declarations.ts";
+export { adapterModuleDeclarations, readAdapterModuleDeclarations, type AdapterModuleDeclaration } from "./external-declarations.ts";
+
+const MAX_MODULE_BYTES = 2 * 1024 * 1024;
 const ADAPTER_IMPORT = "@staix/agent-hub/adapter";
-class ExternalAdapterRefusal extends Error {}
-const fail = (reason: string): never => { throw new ExternalAdapterRefusal(`external adapter: ${reason}`); };
 const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 export interface ExternalModuleIdentity {
   readonly projectRoot: string;
@@ -50,30 +49,6 @@ export function externalModuleIdentityCurrent(definition: AdapterDefinition): bo
       && (current.mode & 0o002) === 0 && readFileSync(file, "utf8") === source && !configRefusal(root, "config.local.json");
   } catch { return false; }
 }
-export function adapterModuleDeclarations(raw: unknown): readonly AdapterModuleDeclaration[] {
-  if (raw === undefined) return Object.freeze([]);
-  return Object.freeze(array(raw, MAX_MODULES).map(value => {
-    const row = dataObject(value);
-    if (Object.keys(row).some(key => !["path", "sha256"].includes(key))) return fail("unknown module declaration field");
-    const path = text(row.path, 4096), hash = row.sha256;
-    if (typeof hash !== "string" || !/^[a-f0-9]{64}$/i.test(hash)) return fail("a SHA-256 content pin is required");
-    return Object.freeze({ path, sha256: hash.toLowerCase() });
-  }));
-}
-
-/** This reads declarations only. It never imports code, including for reloads and CLI reads. */
-export function readAdapterModuleDeclarations(cwd: string, layers: readonly ModuleConfigLayer[]) {
-  const ignored: string[] = [];
-  let modules: readonly AdapterModuleDeclaration[] = Object.freeze([]);
-  for (const { name, raw } of layers) {
-    if (raw.adapter_modules === undefined) continue;
-    const refusal = name !== "config.local.json" ? "modules are machine-local config.local.json values" : configRefusal(cwd, name);
-    if (refusal) { ignored.push(`adapter_modules in .agenthub/${name} ignored: ${refusal}`); continue; }
-    modules = adapterModuleDeclarations(raw.adapter_modules);
-  }
-  return { modules, ignored };
-}
-
 const inside = (root: string, file: string) => { const part = relative(root, file); return part !== "" && part !== ".." && !part.startsWith(`..${sep}`) && !isAbsolute(part); };
 function regularPath(root: string, file: string) {
   if (!inside(root, file)) return fail("module must be inside the project root");

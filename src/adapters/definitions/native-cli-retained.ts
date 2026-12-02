@@ -1,7 +1,7 @@
 import type { AdapterDefinition } from "../registry-types.ts";
 
 /** Explain a retained launch setting using only metadata from the selected adapter definition. */
-export function retainedLaunchWarning(status: unknown, peer: string, definition: AdapterDefinition): string | undefined {
+export function retainedLaunchWarning(status: unknown, peer: string, definition: { cli: Pick<AdapterDefinition["cli"], "launchConfigKeys"> }): string | undefined {
   const keys = definition.cli.launchConfigKeys;
   const retained = (status as { retainedConfig?: unknown } | undefined)?.retainedConfig;
   if (!keys?.length || !Array.isArray(retained)) return;

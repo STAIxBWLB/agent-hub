@@ -1,5 +1,5 @@
 import { quotaAccountUsage, type QuotaAccountUsage, type QuotaAccountReading } from "./quota-account.ts";
-import { definitionOf, type AdapterDefinition } from "../adapters/registry.ts";
+import type { AdapterDefinition } from "../adapters/registry-types.ts";
 import type { Database } from "./db-schema.ts";
 import { openHubDatabase } from "./db-schema.ts";
 import { quotaStampAfter, stampQuotaBoundary, type QuotaStamp } from "./quota-origin.ts";
@@ -355,7 +355,7 @@ export class Budget {
     // Explicit quota exemption or absent budget metadata exempts registered kinds; external ids keep accounting.
     const reporter = peer;
     peer = this.account(peer);
-    const resolve = this.hooks.definitionOf ?? definitionOf;
+    const resolve = this.hooks.definitionOf ?? (require("../adapters/registry.ts") as typeof import("../adapters/registry.ts")).definitionOf;
     const adapter = resolve(reporter) ?? resolve(peer);
     if (reporter === "user" || reporter === "hub" || peer === "user" || peer === "hub" || adapter && (!adapter.budget || adapter.budget.quotaExempt === true) || this.closed) return;
     const renewal = this.renewals.get(peer);

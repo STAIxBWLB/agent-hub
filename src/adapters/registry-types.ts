@@ -383,6 +383,7 @@ export type KindMap = Readonly<Record<string, { readonly kind: string; readonly 
 export interface ProjectAdapterCatalog {
   readonly definitions: readonly AdapterDefinition[];
   readonly externalDefinitions: readonly AdapterDefinition[];
+  declaredHeadlessFactory?(definition: AdapterDefinition): boolean | undefined;
   definitionOf(id: string, instances?: KindMap): AdapterDefinition | undefined;
   kindOf(id: string, instances?: KindMap): string | undefined;
   familyOf(id: string, instances?: KindMap): string | undefined;

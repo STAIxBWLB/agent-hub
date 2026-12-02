@@ -1,15 +1,16 @@
 #!/usr/bin/env bun
-import { assertConductorOperationLocal, authorizeConductorOperation, authorizeConductorLaunch, issueConductorOperation, preflightConductorRecovery } from "./conductor-recovery.ts";
 import { conductorLocalOperation, conductorOperation, OPERATIONAL_PERSON_GUIDANCE } from "../hub/operational-authority.ts";
 import { effectiveInstanceRoles } from "../hub/instances.ts";
 import { resolveInstanceExecutionCwd } from "../hub/instance-execution.ts";
-import { readInstanceRoleConfig, readInstanceConfig, type InstanceRoleConfig } from "../hub/instance-config.ts";
+import { readStartupInstanceRoleConfig as readInstanceRoleConfig, readStartupInstanceConfig, type InstanceRoleConfig } from "../hub/instance-config.ts";
 import { parseConfiguredAcpArguments, runConfiguredAcpEntry, requireActiveConfiguredAcp } from "./configured-acp-entry.ts";
-import { BUILTIN_CLI_ENTRIES, createProjectAdapterCatalog, definitionOf, DOCTOR_PLUGIN_PROBE, type MemorySetupReading } from "../adapters/registry.ts";
+import { builtinDeclarationOf as definitionOf, createProjectDeclarationCatalog } from "../adapters/declaration-catalog.ts";
+import { isBuiltinAdapterKind } from "../adapters/definitions/native-help.ts";
+import { DOCTOR_PLUGIN_PROBE, type MemorySetupReading } from "../adapters/definitions/native-cli-doctor.ts";
 import { parsePiFlags } from "../adapters/definitions/native-cli-pi.ts";
 import { terminalText } from "./console-state.ts";
 import { configureJcodeMcp } from "./jcode-mcp.ts";
-import { qwenSessionId } from "../hub/crash.ts";
+import { qwenSessionId } from "../adapters/definitions/qwen-native.ts";
 import { startModeOf } from "../hub/start-mode.ts";
 import { OVERLAY_FILE, parseOverlay, parseRouting, routingText, type Routing, type RoutingOverlay } from "../hub/routing.ts";
 import { spawn, spawnSync } from "node:child_process";
@@ -19,28 +20,23 @@ import { dirname, join, resolve } from "node:path";
 import { retryLaunchConnect, ControlClient, readControl } from "../hub/control-client.ts";
 import { loadConfig } from "../hub/config.ts";
 import { hubHome, projectContext, projectRoot, realPath } from "../hub/project.ts";
-import { Registry, type Project } from "../hub/registry.ts";
-import { inspectProject, startProject, stopProject } from "../hub/lifecycle.ts";
+import { Registry, registeredProjects, type Project } from "../hub/registry.ts";
 import { processLiveness, processSignature } from "../pi/process-signature.ts";
 import { launcherPreview } from "./preview.ts";
 import { instanceLaunchArguments, requirePeerInstances, requireActiveInstance, cleanupStaleClaudeSettings, cleanupClaudeSettings, buildLaunch, buildKimiTuiLaunch, claudeObservationHooks, nativeLaunchEnv, recordClaudeLaunch, runClaudeLaunch } from "./launch.ts";
 import { configureKimiMcp } from "./kimi-mcp.ts";
-import { planJcodeHomeInit } from "../adapters/definitions/native-cli-jcode-home-init.ts";
 import { VERSION } from "../version.ts";
 import { createInterface } from "node:readline/promises";
 import { createInterface as lineReader } from "node:readline";
 import { activeOperation, assertLifecycleAvailable, operationIdPattern, readOperation, writeOperation, recoveryLock, recoveryRunner, signedRunner, stopSignedRunner } from "../hub/recovery-store.ts";
 import { childEnv } from "../hub/child-process.ts";
-import { createOperation, liveProjects, nextActionsText, publicOperation, recoveryCommand, registeredProjects, type RecoveryOperation, type Inspection } from "./upgrade.ts";
-import { endPlannedPeer, makeRecoveryDriver, makeUpgradePlan, preserveSource, reattachPlannedTerminals } from "./upgrade-runtime.ts";
+import type { RecoveryOperation, Inspection } from "./upgrade.ts";
 import { exactVersion, latestRelease, newerVersion } from "./recovery-package.ts";
-import { applyStoppedRetargets, planStoppedRetargets } from "./upgrade-stopped.ts";
 import { awaitOperationEnd } from "./upgrade-wait.ts";
 import { globalUpdateAdvice } from "./runtime-version-warning.ts";
-import { planScreen, type ScreenIO, type UpgradeHost } from "./upgrade-interactive.ts";
+import type { ScreenIO, UpgradeHost } from "./upgrade-interactive.ts";
 import { readRecoveryPresentationFlags } from "./upgrade-presentation-flags.ts";
-import { type RecoveryPresentationOptions } from "./upgrade-presentation.ts";
-import { renderStoppedPlan, renderStoppedResults, renderUpgradePlan } from "./upgrade-output.ts";
+import type { RecoveryPresentationOptions } from "./upgrade-presentation.ts";
 import { recordTerminalLaunch, prepareTerminalLaunch, registerTerminalLaunch, type TerminalPeer } from "./terminal-recovery.ts";
 import { hubCheckRequester, takeStartResults, waitForHubCheck } from "./start-agents-run.ts";
 import { HUB_CHECK_UNAVAILABLE, renderHubCheck, renderHubCheckUnavailable } from "../hub/hub-check.ts";
@@ -53,6 +49,7 @@ import { agentShellCause, classifyPeerCommand, cliCommandLabel, detectCliIdentit
 import type { SdlcReceiptOutput } from "./command-context.ts";
 import { publicSourceView } from "../hub/sources.ts";
 import { commandLoader, selectCommand } from "./command-table.ts";
+import { LIGHT_NATIVE_CLI_ENTRIES } from "../adapters/definitions/native-light-cli.ts";
 import { refuseMissingFlagValue, refuseMissingProjectSelector, refuseRepeatedProjectSelector } from "./commands/shared-refusals.ts";
 import { recordCliAudit, recordDelegatedCliAudit } from "./identity-audit.ts";
 import { installedVersions } from "./console-versions.ts";
@@ -64,6 +61,33 @@ import { listsSubcommand } from "./help.ts";
 import { renderSdlcReceipt } from "./sdlc-output.ts";
 
 /** `--since 7d|24h|<iso>` for export and report; everything when absent. */
+// Recovery and lifecycle implementations are loaded only when their commands use them.
+const assertConductorOperationLocal: typeof import("./conductor-recovery.ts").assertConductorOperationLocal = (...args) => (require("./conductor-recovery.ts") as typeof import("./conductor-recovery.ts")).assertConductorOperationLocal(...args);
+const authorizeConductorOperation: typeof import("./conductor-recovery.ts").authorizeConductorOperation = (...args) => (require("./conductor-recovery.ts") as typeof import("./conductor-recovery.ts")).authorizeConductorOperation(...args);
+const authorizeConductorLaunch: typeof import("./conductor-recovery.ts").authorizeConductorLaunch = (...args) => (require("./conductor-recovery.ts") as typeof import("./conductor-recovery.ts")).authorizeConductorLaunch(...args);
+const issueConductorOperation: typeof import("./conductor-recovery.ts").issueConductorOperation = (...args) => (require("./conductor-recovery.ts") as typeof import("./conductor-recovery.ts")).issueConductorOperation(...args);
+const preflightConductorRecovery: typeof import("./conductor-recovery.ts").preflightConductorRecovery = (...args) => (require("./conductor-recovery.ts") as typeof import("./conductor-recovery.ts")).preflightConductorRecovery(...args);
+const inspectProject: typeof import("../hub/lifecycle.ts").inspectProject = (...args) => (require("../hub/lifecycle.ts") as typeof import("../hub/lifecycle.ts")).inspectProject(...args);
+const startProject: typeof import("../hub/lifecycle.ts").startProject = (...args) => (require("../hub/lifecycle.ts") as typeof import("../hub/lifecycle.ts")).startProject(...args);
+const stopProject: typeof import("../hub/lifecycle.ts").stopProject = (...args) => (require("../hub/lifecycle.ts") as typeof import("../hub/lifecycle.ts")).stopProject(...args);
+const planJcodeHomeInit: typeof import("../adapters/definitions/native-cli-jcode-home-init.ts").planJcodeHomeInit = (...args) => (require("../adapters/definitions/native-cli-jcode-home-init.ts") as typeof import("../adapters/definitions/native-cli-jcode-home-init.ts")).planJcodeHomeInit(...args);
+const createOperation: typeof import("./upgrade.ts").createOperation = (...args) => (require("./upgrade.ts") as typeof import("./upgrade.ts")).createOperation(...args);
+const liveProjects: typeof import("./upgrade.ts").liveProjects = (...args) => (require("./upgrade.ts") as typeof import("./upgrade.ts")).liveProjects(...args);
+const nextActionsText: typeof import("./upgrade.ts").nextActionsText = (...args) => (require("./upgrade.ts") as typeof import("./upgrade.ts")).nextActionsText(...args);
+const publicOperation: typeof import("./upgrade.ts").publicOperation = (...args) => (require("./upgrade.ts") as typeof import("./upgrade.ts")).publicOperation(...args);
+const recoveryCommand: typeof import("./upgrade.ts").recoveryCommand = (...args) => (require("./upgrade.ts") as typeof import("./upgrade.ts")).recoveryCommand(...args);
+const endPlannedPeer: typeof import("./upgrade-runtime.ts").endPlannedPeer = (...args) => (require("./upgrade-runtime.ts") as typeof import("./upgrade-runtime.ts")).endPlannedPeer(...args);
+const makeRecoveryDriver: typeof import("./upgrade-runtime.ts").makeRecoveryDriver = (...args) => (require("./upgrade-runtime.ts") as typeof import("./upgrade-runtime.ts")).makeRecoveryDriver(...args);
+const makeUpgradePlan: typeof import("./upgrade-runtime.ts").makeUpgradePlan = (...args) => (require("./upgrade-runtime.ts") as typeof import("./upgrade-runtime.ts")).makeUpgradePlan(...args);
+const preserveSource: typeof import("./upgrade-runtime.ts").preserveSource = (...args) => (require("./upgrade-runtime.ts") as typeof import("./upgrade-runtime.ts")).preserveSource(...args);
+const reattachPlannedTerminals: typeof import("./upgrade-runtime.ts").reattachPlannedTerminals = (...args) => (require("./upgrade-runtime.ts") as typeof import("./upgrade-runtime.ts")).reattachPlannedTerminals(...args);
+const applyStoppedRetargets: typeof import("./upgrade-stopped.ts").applyStoppedRetargets = (...args) => (require("./upgrade-stopped.ts") as typeof import("./upgrade-stopped.ts")).applyStoppedRetargets(...args);
+const planStoppedRetargets: typeof import("./upgrade-stopped.ts").planStoppedRetargets = (...args) => (require("./upgrade-stopped.ts") as typeof import("./upgrade-stopped.ts")).planStoppedRetargets(...args);
+const planScreen: typeof import("./upgrade-interactive.ts").planScreen = (...args) => (require("./upgrade-interactive.ts") as typeof import("./upgrade-interactive.ts")).planScreen(...args);
+const renderStoppedPlan: typeof import("./upgrade-output.ts").renderStoppedPlan = (...args) => (require("./upgrade-output.ts") as typeof import("./upgrade-output.ts")).renderStoppedPlan(...args);
+const renderStoppedResults: typeof import("./upgrade-output.ts").renderStoppedResults = (...args) => (require("./upgrade-output.ts") as typeof import("./upgrade-output.ts")).renderStoppedResults(...args);
+const renderUpgradePlan: typeof import("./upgrade-output.ts").renderUpgradePlan = (...args) => (require("./upgrade-output.ts") as typeof import("./upgrade-output.ts")).renderUpgradePlan(...args);
+
 const since = (): number => {
   const at = args.indexOf("--since");
   if (at < 0) return 0;
@@ -99,7 +123,7 @@ try {
     }
   } else {
     const markedPeer = process.env.AGENTHUB_PEER_ID, markedRoot = process.env.AGENTHUB_PROJECT_DIR;
-    const markedConfig = markedPeer && markedRoot && !definitionOf(markedPeer) ? readInstanceConfig(realPath(markedRoot)) : undefined;
+    const markedConfig = markedPeer && markedRoot && !isBuiltinAdapterKind(markedPeer) ? readStartupInstanceConfig(realPath(markedRoot)) : undefined;
     const declarations = markedConfig?.instances;
     if (markedPeer && markedRoot && markedConfig && declarations && Object.hasOwn(declarations, markedPeer)) {
       const canonicalRoot = realPath(markedRoot), config = loadConfig(canonicalRoot);
@@ -110,28 +134,28 @@ try {
   }
 } catch (error) { fail(startupDiagnostic(error)); }
 const cwd = selected.root;
-let peerConfig: ReturnType<typeof readInstanceConfig>;
+let peerConfig: ReturnType<typeof readStartupInstanceConfig>;
 const needsProjectDeclarations = cliCommandLabel(given, rest) === "unknown"
   || rest.some(arg => arg === "--as" || arg.startsWith("--as="))
-  || !!process.env.AGENTHUB_PEER_ID && !definitionOf(process.env.AGENTHUB_PEER_ID)
+  || !!process.env.AGENTHUB_PEER_ID && !isBuiltinAdapterKind(process.env.AGENTHUB_PEER_ID)
   || given === "help" && !!rest[0] && cliCommandLabel(rest[0], []) === "unknown";
-try { peerConfig = needsProjectDeclarations ? readInstanceConfig(cwd) : { catalog: createProjectAdapterCatalog(), ignored: [] }; } catch (error) { fail(startupDiagnostic(error)); }
+try { peerConfig = needsProjectDeclarations ? readStartupInstanceConfig(cwd) : { catalog: createProjectDeclarationCatalog(), ignored: [] }; } catch (error) { fail(startupDiagnostic(error)); }
 /** Local declarations for a command the running daemon answers. A config file that is mid-edit or invalid must not
  * block it (lowering a permission, listing or reloading settings): such a read falls back to builtins and keeps its
  * diagnostic for a key that only a declaration could define. */
 function localDeclarations(): { scope: Pick<InstanceRoleConfig, "instances" | "catalog">; error?: string } {
   try { return { scope: readInstanceRoleConfig(cwd) }; }
-  catch (error) { return { scope: { catalog: createProjectAdapterCatalog() }, error: startupDiagnostic(error) }; }
+  catch (error) { return { scope: { catalog: createProjectDeclarationCatalog() }, error: startupDiagnostic(error) }; }
 }
 const projectCatalog = peerConfig.catalog;
-const configuredCommand = !definitionOf(given) && (projectCatalog.definitionOf(given)?.permission.genericAcp !== undefined || projectCatalog.definitionOf(given)?.start.daemonPort === "configured-print" || peerConfig.declaredExternalInstances?.some(row => row.kind === given) === true);
+const configuredCommand = !isBuiltinAdapterKind(given) && (projectCatalog.definitionOf(given)?.permission.genericAcp !== undefined || projectCatalog.definitionOf(given)?.start.daemonPort === "configured-print" || peerConfig.declaredExternalInstances?.some(row => row.kind === given) === true);
 // #1809: a configured pull kind (the definition declares `tasks: false`) is a person-run TUI, not a hub start; it has its own launcher below.
-const configuredPull = !definitionOf(given) && projectCatalog.definitionOf(given)?.tasks === false;
+const configuredPull = !isBuiltinAdapterKind(given) && projectCatalog.definitionOf(given)?.tasks === false;
 const unboundCaller = detectCliIdentity(process.env);
 const markerNeedsDeclaration = unboundCaller.role === "invalid" && unboundCaller.reason === "AGENTHUB_PEER_ID conflicts with native agent marker"
-  && process.env.AGENTHUB_PEER_ID !== undefined && !definitionOf(process.env.AGENTHUB_PEER_ID);
-const needsInstances = definitionOf(given) && rest.some(arg => arg === "--as" || arg.startsWith("--as=")) || markerNeedsDeclaration;
-let declaredInstances: ReturnType<typeof readInstanceConfig>["instances"];
+  && process.env.AGENTHUB_PEER_ID !== undefined && !isBuiltinAdapterKind(process.env.AGENTHUB_PEER_ID);
+const needsInstances = isBuiltinAdapterKind(given) && rest.some(arg => arg === "--as" || arg.startsWith("--as=")) || markerNeedsDeclaration;
+let declaredInstances: ReturnType<typeof readStartupInstanceConfig>["instances"];
 let nativeSelection: ReturnType<typeof instanceLaunchArguments>;
 try {
   declaredInstances = needsInstances || configuredCommand ? peerConfig.instances : undefined;
@@ -154,11 +178,11 @@ const peerDefinition = (peer: unknown) => {
   if (typeof peer !== "string") return undefined;
   const bound = projectCatalog.definitionOf(peer, peerConfig.instances);
   if (bound) return bound;
-  const current = readInstanceConfig(cwd);
+  const current = readStartupInstanceConfig(cwd);
   return current.catalog.definitionOf(peer, current.instances);
 };
 const requireNamedPeerFeature = (hub: ControlClient, peer: string | undefined) => {
-  if (peer !== undefined && !definitionOf(peer)) {
+  if (peer !== undefined && !isBuiltinAdapterKind(peer)) {
     const adapter = peerDefinition(peer);
     if (adapter?.permission.genericAcp !== undefined && !hub.features.includes("configured_acp")) throw new Error("running hub lacks configured_acp; upgrade and restart it first");
     if (adapter?.kind !== peer) requirePeerInstances(hub.features);
@@ -1042,7 +1066,8 @@ export function createCommandContext() {
 }
 
 async function dispatchCommand(name: string, receiptOutput?: SdlcReceiptOutput): Promise<void> {
-  const load = commandLoader(name, BUILTIN_CLI_ENTRIES);
+  const load = commandLoader(name, Object.values(LIGHT_NATIVE_CLI_ENTRIES))
+    ?? (isBuiltinAdapterKind(name) ? commandLoader(name, (await import("../adapters/registry.ts")).BUILTIN_CLI_ENTRIES) : undefined);
   if (!load) fail(`unknown command "${name}"; run ahub help`);
   await (await load()).run(createCommandContext(), receiptOutput);
 }
@@ -1175,7 +1200,9 @@ async function runConductorCommand(): Promise<void> {
       } finally { hub.close(); }
       return;
     }
-    const parseStart = projectCatalog.definitionOf(cmd)?.start.conductorStartArgs;
+    const parseStart = projectCatalog.definitionOf(cmd)?.start.conductorStartArgs
+      ?? (isBuiltinAdapterKind(cmd) && !Object.hasOwn(LIGHT_NATIVE_CLI_ENTRIES, cmd)
+        ? (await import("../adapters/registry.ts")).definitionOf(cmd)?.start.conductorStartArgs : undefined);
     const parsed = parseStart ? parseStart(args) : args.length ? new Error(`conductor starts accept no launch overrides; use ahub ${cmd}`) : {};
     if (parsed instanceof Error) fail(parsed.message);
     op = "hub_peer_start";
@@ -1201,7 +1228,7 @@ const runConfigured = configuredCommand ? async () => {
   if (!selection.preview) assertLifecycleAvailable(cwd);
   await runConfiguredAcpEntry({ kind: cmd, raw: args, catalog: projectCatalog, instances: declaredInstances, declaredExternalInstances: peerConfig.declaredExternalInstances, projectRoot: cwd, connect: connectLaunch, print: text => console.log(text), operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
 } : undefined;
-const run = identity.role === "tools" && commandAccess === "conductor" ? runConductorCommand : (cmd === "sdlc" ? runSdlcCommand : commandLoader(cmd, BUILTIN_CLI_ENTRIES) ? () => dispatchCommand(cmd) : undefined) ?? runConfiguredPull ?? runConfigured ?? (() => fail(`unknown command "${cmd}"; run ahub help`));
+const run = identity.role === "tools" && commandAccess === "conductor" ? runConductorCommand : (cmd === "sdlc" ? runSdlcCommand : (commandLoader(cmd, []) || isBuiltinAdapterKind(cmd)) ? () => dispatchCommand(cmd) : undefined) ?? runConfiguredPull ?? runConfigured ?? (() => fail(`unknown command "${cmd}"; run ahub help`));
 try {
   assertDelegatedAuditConsumer(); // Local command paths must not begin after the authenticated consumer was replaced either.
   await run();

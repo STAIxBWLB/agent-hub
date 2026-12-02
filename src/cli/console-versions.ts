@@ -1,6 +1,6 @@
 import { closeSync, fstatSync, openSync, readSync, constants } from "node:fs";
 import { join } from "node:path";
-import { DOCTOR_PLUGIN_PROBE } from "../adapters/registry.ts";
+import { DOCTOR_PLUGIN_PROBE } from "../adapters/definitions/native-cli-doctor.ts";
 import { childEnv } from "../hub/child-process.ts";
 import { withoutOrcaEnv } from "../hub/orca-env.ts";
 import { displayVersion } from "../version.ts";

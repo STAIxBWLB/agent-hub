@@ -1,4 +1,4 @@
-import { definitionOf } from "../adapters/registry.ts";
+import { builtinDeclarationOf as definitionOf } from "../adapters/declaration-catalog.ts";
 import type { StampedEvent } from "./events.ts";
 import { addPersonEvent, emptyPersonCounts, isPersonEvent, personCoverage, personFigures, personTask, startsAttribution, UNKNOWN_PERSON_FIGURES, type PersonCounts, type PersonFigures } from "./person-figures.ts";
 

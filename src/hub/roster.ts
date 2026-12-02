@@ -1,6 +1,6 @@
-import { definitionOf as builtinDefinitionOf, type ProjectAdapterCatalog, type KindMap } from "../adapters/registry.ts";
+import { builtinDeclarationOf as builtinDefinitionOf, createProjectDeclarationCatalog as builtinCatalog } from "../adapters/declaration-catalog.ts";
+import type { ProjectAdapterCatalog, KindMap } from "../adapters/registry-types.ts";
 import { validateInstances } from "./instances.ts";
-import { defaultRosterEnabled as builtinDefaultRosterEnabled, createProjectAdapterCatalog as builtinCatalog } from "../adapters/registry.ts";
 
 export type PeerRoster = Partial<Record<string, boolean>>;
 
@@ -45,7 +45,10 @@ export function peerRosterConfig(value: unknown, instances?: KindMap, catalog?: 
 /** External ids keep their existing admission rules; Pi's legacy switch is only its default. */
 export function rosterAllows(roster: PeerRoster, peer: string, piEnabled: boolean, instances: KindMap | undefined, catalog: ProjectAdapterCatalog, inertUnknown = false): boolean {
   const definitionOf = catalog.definitionOf;
-  const defaultRosterEnabled = (id: string, enabled: boolean) => !builtinDefinitionOf(id) ? catalog.definitionOf(id)?.defaultOnRoster ?? false : builtinDefaultRosterEnabled(id, enabled);
+  const defaultRosterEnabled = (id: string, enabled: boolean) => {
+    const builtin = builtinDefinitionOf(id);
+    return builtin?.enabledSwitchStartOnly ? enabled : catalog.definitionOf(id)?.defaultOnRoster ?? false;
+  };
   const definition = definitionOf(peer, instances);
   if (!definition) return !inertUnknown || !Object.hasOwn(roster, peer); // Only a captured module scope makes unresolved rows inert; legacy external clients keep their admission rules.
   return roster[peer] ?? (definition.kind === peer ? defaultRosterEnabled(peer, piEnabled) : true);

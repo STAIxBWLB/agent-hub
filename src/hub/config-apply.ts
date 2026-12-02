@@ -1,3 +1,4 @@
+import { DECLARATION_START_MODE_PEERS } from "../adapters/declaration-catalog.ts";
 import { operationalNumber, OPERATIONAL_NUMBERS } from "./operational-settings.ts";
 import { parseResearchRunners } from "./research-runner.ts";
 import { QUEUE_BACKPRESSURE_LIMITS } from "./queue-backpressure.ts";
@@ -6,14 +7,15 @@ import { DEFAULT_BRIDGE_WINDOW, bridgeWindowSettings } from "./protocol-window.t
 import { remoteRunnerConfig } from "./check-runner.ts";
 import { ACTION_CLASSES } from "./action-class.ts";
 import { actionPolicyConfig } from "./action-policy.ts";
-import { adapterModuleDeclarations } from "../adapters/external-modules.ts";
+import { adapterModuleDeclarations } from "../adapters/external-declarations.ts";
 import { externalMetadataDefinitions, type ExternalAdapterMetadata } from "../adapters/external-metadata.ts";
 import { reviewerPoolConfig } from "./reviewer-pool-config.ts";
 import type { HubConfig } from "./config.ts";
 import { ALL_MACHINE_LOCAL, configRepositoryPresent, configTracked } from "./config-trust.ts";
 import { structuralLeaf } from "./config-tier.ts";
 import { NATIVE_CONFIGURATION } from "../adapters/definitions/native-configuration.ts";
-import { createProjectAdapterCatalog, type ProjectAdapterCatalog, DEFAULT_REVIEW_POOL, REVIEW_POOL_KINDS, SUPPORTED_PEERS, PLANNER_PEERS, START_MODE_PEERS } from "../adapters/registry.ts";
+import { createProjectDeclarationCatalog, DECLARATION_DEFAULT_REVIEW_POOL as DEFAULT_REVIEW_POOL, DECLARATION_REVIEW_POOL_KINDS as REVIEW_POOL_KINDS, DECLARATION_SUPPORTED_PEERS as SUPPORTED_PEERS, DECLARATION_PLANNER_PEERS as PLANNER_PEERS } from "../adapters/declaration-catalog.ts";
+import type { ProjectAdapterCatalog } from "../adapters/registry-types.ts";
 import { CLASSES } from "./board.ts";
 import { permissionDefaults } from "./permission-mode.ts";
 import { peerStartConfig, terminalTemplate } from "./start-mode.ts";
@@ -38,7 +40,7 @@ export interface ConfigIdentityScope { catalog: ProjectAdapterCatalog; instances
 /** Plain captured metadata stays cloneable with ConfigSources; native callbacks are compiled outside it. */
 export interface ConfigIdentitySnapshot { adapters?: HubConfig["adapters"]; externalAdapters?: readonly ExternalAdapterMetadata[]; instances: InstancesConfig }
 export function configIdentityScope(snapshot: ConfigIdentitySnapshot): ConfigIdentityScope {
-  return { catalog: createProjectAdapterCatalog(snapshot.adapters, externalMetadataDefinitions(snapshot.externalAdapters)), instances: snapshot.instances };
+  return { catalog: createProjectDeclarationCatalog(snapshot.adapters, externalMetadataDefinitions(snapshot.externalAdapters)), instances: snapshot.instances };
 }
 export interface ConfigChange extends ApplyRule { key: string; before: unknown; after: unknown }
 export interface ConfigLayer { name: "config.json" | "config.local.json"; raw: Record<string, unknown> }
@@ -205,7 +207,7 @@ const schema: Record<string, Check> = {
   permission_modes: v => { permissionDefaults(v); }, protect_instruction_files: bool,
   instructed: block({ mode: words(["off", "exact", "intent"]) }),
   adapter_modules: v => { adapterModuleDeclarations(v); },
-  adapters: v => { createProjectAdapterCatalog(v); }, instances: v => { validateInstances(v, createProjectAdapterCatalog()); }, pet: validatePetConfig,
+  adapters: v => { createProjectDeclarationCatalog(v); }, instances: v => { validateInstances(v, createProjectDeclarationCatalog()); }, pet: validatePetConfig,
   batch_max: number(1, 100_000, true), batch_ms: number(0, 2_147_483_647), queue_cap: number(1, 1_000_000, true),
   memory: block({ enabled: bool, worker_url: text, inject_tokens: number(0, 1_000_000, true), brief_items: number(0, 10_000, true), native: bool,
     short_ttl_days: number(1, 3650, true), sync_interval_min: number(0, 1440, true), suggest_edges: bool, preface_unused_after: number(0, 100_000, true),
@@ -249,7 +251,7 @@ const schema: Record<string, Check> = {
   worktrees: block({ quiet_days: number(0, 3650, true), alert_over: number(0, 100_000, true) }),
   // #1053: how long an unanswered question waits (`ttl_s`, 1 minute to 30 days) and, per adapter kind, how long a `hub_ask` call waits for the person before it answers `pending`.
   questions: block({ ttl_s: number(60, 2_592_000, true), wait_ms: map(number(1000, 600_000, true)) }),
-  peers: (v, k) => { map(block({ start_mode: words(["tui", "headless"]) }), START_MODE_PEERS)(v, k); peerStartConfig(v); },
+  peers: (v, k) => { map(block({ start_mode: words(["tui", "headless"]) }), DECLARATION_START_MODE_PEERS)(v, k); peerStartConfig(v); },
   terminal: (v, k) => { block({ open: strings })(v, k); terminalTemplate(object(v, k).open); },
   start: (v, k) => { block({ agents: strings })(v, k); if (object(v, k).agents !== undefined) checkStartAgents(object(v, k).agents, `${k}.agents`); },
   limits: block({ sender_per_min: number(0), pair_per_min: number(0), important_per_hour: number(0), repeat_window_s: number(0) }),
@@ -261,7 +263,11 @@ const schema: Record<string, Check> = {
 export const SCHEMA_KEYS: readonly string[] = Object.freeze(Object.keys(schema));
 export function validateRawConfig(raw: unknown, declarations?: InstancesConfig, context?: ProjectAdapterCatalog, inertModuleRoster = false): asserts raw is Record<string, unknown> {
   const value = object(raw, "config");
-  const catalog = value.adapters !== undefined ? createProjectAdapterCatalog(value.adapters, context?.externalDefinitions) : context ?? createProjectAdapterCatalog();
+  const catalog = value.adapters !== undefined
+    ? context?.externalDefinitions.some(row => row.start.create !== undefined)
+      ? (require("../adapters/registry.ts") as typeof import("../adapters/registry.ts")).createProjectAdapterCatalog(value.adapters, context.externalDefinitions)
+      : createProjectDeclarationCatalog(value.adapters, context?.externalDefinitions)
+    : context ?? createProjectDeclarationCatalog();
   const instances = validateInstances(value.instances ?? declarations, catalog);
   block({ ...schema,
     instances: v => { validateInstances(v, catalog); },
