@@ -943,6 +943,7 @@ export class Tasks {
     const host = this;
     this.study = new StudyDomain(d, {
       cleanRefs: input => cleanRefs(input),
+      taskShowAllowed: (actor, task, roles, planner) => taskShowAllowed(actor, task, roles, planner),
       get coordinationModes() { return host.coordinationModes; },
       deliverablePorts: (...args: Parameters<StudyHost["deliverablePorts"]>) => host.deliverablePorts(...args),
       experimentOutputPrivate: (...args: Parameters<StudyHost["experimentOutputPrivate"]>) => host.experimentOutputPrivate(...args),

@@ -2,7 +2,6 @@
 // delegating method for each member it or the other domain still uses, and stays the only board writer: every board write here runs inside a `Tasks` callback or a host
 // method. No module-level state: the counters and flags live on the instance. Never imported by adapters, tools or the CLI.
 import { instructedExecution } from "./instructed-exact.ts";
-import { taskShowAllowed } from "./conductor.ts";
 import { checkSynthesis, inventoryBinding, parseSynthesisManifest, type SynthesisManifestV1, type SynthesisCurrent, type SynthesisCurrentClaim, type SynthesisArtifactSnapshot, type SynthesisReadiness } from "./synthesis-readiness.ts";
 import { type EvidenceLinkV1 } from "./research-evidence.ts";
 import { type EvidenceSourceRead } from "./source-read.ts";
@@ -28,6 +27,7 @@ interface StudyReferences { parent: Task; adopted: Map<string, Task>; reused: Ma
 
 /** What the moved methods call back into `Tasks` for: each member is the `Tasks` member of that name, unchanged. */
 export interface StudyHost {
+  taskShowAllowed(actor: string, task: Pick<Task, "state" | "owner" | "reviewer">, roles: unknown, planner: boolean): boolean;
   cleanRefs(input: unknown): TaskRefs;
   readonly coordinationModes: Map<number, boolean>;
   deliverablePorts(task: Task, policy?: { failClosedOnDiscoveryLimit?: boolean }): DeliverablePorts;
@@ -486,7 +486,7 @@ export class StudyDomain {
     this.host.requireLocalTaskPeer(by);
     if (this.d.profile !== "research") throw new PreEffectToolRefusal("synthesis evidence is research-only; use a research profile and a visible task");
     const task = this.studyParent(this.studyNumber(id, "taskId"));
-    if (task.profile !== "research" || by !== USER && !taskShowAllowed(by, task, this.d.roles, this.host.isConfiguredPlanner(by)))
+    if (task.profile !== "research" || by !== USER && !this.host.taskShowAllowed(by, task, this.d.roles, this.host.isConfiguredPlanner(by)))
       throw new PreEffectToolRefusal("synthesis task unavailable; use a research task visible through hub_task_show");
     return task;
   }
