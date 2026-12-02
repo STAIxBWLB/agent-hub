@@ -6,6 +6,7 @@ import { startDaemon, DEFAULT_CONFIG } from "../src/hub/daemon.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { newEnvelope, type Envelope } from "../src/hub/envelope.ts";
+import { untilExpectDeadline3000Sleep5P1 as until } from "./helpers/until.ts";
 
 class RefusingPeer extends BasePeer {
   handed?: string;
@@ -15,11 +16,6 @@ class RefusingPeer extends BasePeer {
     this.setState("busy"); this.handed = id;
     if (id) this.onDelivery?.({ id, state: "failed_safe", reason: "native error text is not a cause" });
   }
-}
-async function until(check: () => boolean) {
-  const deadline = Date.now() + 3000;
-  while (!check() && Date.now() < deadline) await Bun.sleep(5);
-  expect(check()).toBe(true);
 }
 
 test("real queue JSON and status expose fixed cause and unresolved count, then discard clears count without leaking a private body (#1178)", async () => {

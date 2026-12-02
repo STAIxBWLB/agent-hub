@@ -6,6 +6,7 @@ import { Bus } from "../src/hub/bus.ts";
 import { DeliveryJournal, MAX_ENVELOPE_BODY } from "../src/hub/delivery-journal.ts";
 import { newEnvelope, noteLine, type Envelope } from "../src/hub/envelope.ts";
 import { BasePeer } from "../src/hub/peers.ts";
+import { untilExpectTries100Sleep1P1 as until } from "./helpers/until.ts";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const fn of cleanup.splice(0).reverse()) fn(); });
@@ -29,7 +30,6 @@ function rig(priority: "status" | "important" = "status") {
   const reopen = () => { bus.closeJournal(); journal = new DeliveryJournal({ file: join(dir, "hub.db"), projectRoot: dir, projectId: "p", instanceId: "next" }); bus = new Bus({ journal, batchMs: 0, retryMs: 1 }); return { bus, journal }; };
   return { dir, journal, bus, original, reopen };
 }
-async function until(condition: () => boolean) { for (let i = 0; i < 100 && !condition(); i++) await Bun.sleep(1); expect(condition()).toBe(true); }
 
 test("AC5 own retry puts originals back once and pull renders a fixed warning without changing originals", async () => {
   const f = rig(), peer = new Peer("codex"); f.bus.add(peer); await peer.start();

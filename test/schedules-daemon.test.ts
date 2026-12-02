@@ -10,15 +10,11 @@ import { loadConfig, startDaemon } from "../src/hub/daemon.ts";
 import { hubGitSync } from "../src/hub/git.ts";
 import { realPath } from "../src/hub/project.ts";
 import { scheduleKeyOf } from "../src/hub/schedules.ts";
+import { untilExpectDeadlineTimeoutSleep10AsyncP1 as until } from "./helpers/until.ts";
 
 // agent-hub #512 (hub task #330): the schedules timer in a real daemon. Spec: "Schedules and folder triggers (#512)".
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-const until = async (condition: () => boolean | Promise<boolean>, label: string, timeout = 4000) => {
-  const deadline = Date.now() + timeout;
-  while (!(await condition()) && Date.now() < deadline) await Bun.sleep(10);
-  expect(await condition(), label).toBe(true);
-};
 const HOUR = 3_600_000, T0 = 1_800_000_000_000;
 const SHARED = {
   batch_ms: 0, roster: { claude: false, codex: false, kimi: false, qwen: false, jcode: false, pi: false, local: false },

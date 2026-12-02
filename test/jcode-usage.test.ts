@@ -13,6 +13,7 @@ import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { readEvents } from "../src/hub/events.ts";
 import { realPath } from "../src/hub/project.ts";
 import { operationalView } from "../src/hub/operational-view.ts";
+import { untilExpectTries500Sleep10P1V3 as until } from "./helpers/until.ts";
 
 // agent-hub#801: Jcode 0.99.1's structured usage. The shapes below are the ones a live run produced (docs/verification/2026-10-28-jcode-0.99.1-usage.md),
 // counters only. Occupancy is a context reading; a prompt's usage is per-turn consumption; neither is a quota window, and everything else stays unknown.
@@ -184,7 +185,6 @@ test("the adapter ignores an occupancy update that names another session, and a 
 
 const fake = [process.execPath, join(import.meta.dir, "fakes/jcode-agent.ts")];
 const bundle = join(import.meta.dir, "../plugins/agent-hub/server.js");
-const until = async (condition: () => boolean, what: string) => { for (let i = 0; i < 500 && !condition(); i++) await Bun.sleep(10); expect(condition(), what).toBe(true); };
 
 async function hub(script: unknown) {
   const dir = realPath(mkdtempSync(join(tmpdir(), "ahub-jcode-usage-"))), stateDir = join(dir, "state"), home = join(dir, "home"), scriptFile = join(dir, "usage.json");

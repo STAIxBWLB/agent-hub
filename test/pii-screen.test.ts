@@ -15,6 +15,7 @@ import { FakeMemoryClient as MemoryClient } from "./fakes/mem-worker.ts";
 import { OmniRoute } from "../src/omniroute/client.ts";
 import { startFakeMemWorker } from "./fakes/mem-worker.ts";
 import { startFakeModelServer, type Script } from "./fakes/model-server.ts";
+import { untilExpectTries200SleepXP1 as until } from "./helpers/until.ts";
 
 class FakePeer extends BasePeer {
   got: Envelope[] = [];
@@ -36,10 +37,6 @@ afterEach(() => {
   delete process.env.OMNIROUTE_API_KEY;
 });
 const tick = () => new Promise((r) => setTimeout(r, 15));
-const until = async (cond: () => boolean) => {
-  for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setTimeout(r, 5));
-  expect(cond()).toBe(true);
-};
 const NAME = "Minji Seo";
 const TEMPLATE = readFileSync(join(import.meta.dir, "../templates/routing.toml"), "utf8");
 

@@ -12,10 +12,10 @@ import { readEvents } from "../src/hub/events.ts";
 import { assign, currentRouting, loadRouting, OVERLAY_FILE, overlayToml, parseOverlay } from "../src/hub/routing.ts";
 import { checkSettingValue, NEVER_EDITABLE, settingDef, settingRefusal, SETTINGS, undoSetting, writeConfigSetting, writeRoutingSetting, type SettingDef, type SettingRow } from "../src/hub/settings.ts";
 import { SETTINGS_MS, startDashboard, type DashboardSession } from "../src/hub/ui.ts";
+import { untilExpectTries300Sleep10P1V2 as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
-const until = async (check: () => boolean) => { for (let i = 0; i < 300 && !check(); i++) await Bun.sleep(10); expect(check()).toBe(true); };
 const def = (key: string): SettingDef => { const found = settingDef(key); if (typeof found === "string") throw new Error(found); return found; };
 const TEMPLATE = readFileSync(join(import.meta.dir, "../templates/routing.toml"), "utf8");
 const SHARED = `${JSON.stringify({ memory: { enabled: false }, research: { enabled: false }, pi: { auto_start: true } }, null, 2)}\n`;

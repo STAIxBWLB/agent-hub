@@ -9,13 +9,13 @@ import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { researchFile, readStore, type TaskRecord } from "../src/hub/research.ts";
 import { useEnvironmentScope } from "./helpers/env-scope.ts";
+import { untilThrowLoopSleep20P1 as until } from "./helpers/until.ts";
 
 // #1279 through a real daemon: the live record's memory block comes from agent-mem's own sidecar counters, and a done summary or a hub_remember text that names a rendered entry is a citation.
 
 useEnvironmentScope();
 const cleanup: (() => unknown | Promise<unknown>)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
-const until = async (condition: () => boolean, label: string, attempts = 300) => { for (let i = 0; i < attempts && !condition(); i++) await Bun.sleep(20); if (!condition()) throw new Error(`timed out waiting for ${label}`); };
 
 async function world() {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-research-memory-daemon-")));

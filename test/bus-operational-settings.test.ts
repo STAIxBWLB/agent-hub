@@ -12,15 +12,12 @@ import { checkSettingValue, settingDef } from "../src/hub/settings.ts";
 import { loadConfig, startDaemon } from "../src/hub/daemon.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { realPath } from "../src/hub/project.ts";
+import { untilExpectTries400Sleep10P1 as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 const rows = OPERATIONAL_NUMBERS.filter(def => def.key.startsWith("bus."));
 const defaults = [MAX_ATTEMPTS, DIGEST_MAX, PULL_BUDGET_BYTES, NOTES_KEPT, TERMINAL_CAP];
-const until = async (condition: () => boolean) => {
-  for (let n = 0; n < 400 && !condition(); n++) await Bun.sleep(10);
-  expect(condition()).toBe(true);
-};
 class Peer extends BasePeer {
   batches: Envelope[][] = [];
   fail = false;

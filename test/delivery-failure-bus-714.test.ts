@@ -6,6 +6,7 @@ import { Bus } from "../src/hub/bus.ts";
 import { DeliveryJournal } from "../src/hub/delivery-journal.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { newEnvelope, type Envelope, type PeerState } from "../src/hub/envelope.ts";
+import { untilExpectDeadline3000Sleep5P1 as until } from "./helpers/until.ts";
 
 class Peer extends BasePeer {
   readonly acceptedSettlement = "explicit" as const;
@@ -20,11 +21,6 @@ class Peer extends BasePeer {
     this.setState("busy");
     this.receive?.(envs, id);
   }
-}
-async function until(check: () => boolean) {
-  const deadline = Date.now() + 3000;
-  while (!check() && Date.now() < deadline) await Bun.sleep(5);
-  expect(check()).toBe(true);
 }
 for (const scenario of ["adapter refused", "push error", "turn aborted", "peer offline", "timeout"] as const) {
   test(`delivery cause follows ${scenario} lifecycle evidence without classifying native text (#1178)`, async () => {

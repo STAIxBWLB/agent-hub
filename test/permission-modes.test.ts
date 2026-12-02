@@ -20,10 +20,10 @@ import { guardPath } from "../src/local/tools.ts";
 import { renderStatus } from "../src/cli/output.ts";
 import { paint } from "../src/cli/console-state.ts";
 import { startFakeModelServer, toolCall } from "./fakes/model-server.ts";
+import { untilExpectTries300Sleep10P1V2 as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
-const until = async (check: () => boolean) => { for (let i = 0; i < 300 && !check(); i++) await Bun.sleep(10); expect(check()).toBe(true); };
 async function fixture(config: Partial<HubConfig> = {}, state?: { cwd: string; stateDir: string }, native: { codexAppPort?: number; unattended?: boolean } = {}) {
   const cwd = state?.cwd ?? mkdtempSync(join(tmpdir(), "ahub-permission-"));
   const stateDir = state?.stateDir ?? join(cwd, "state");

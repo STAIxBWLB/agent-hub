@@ -9,11 +9,8 @@ import { startDaemon, DEFAULT_CONFIG } from "../src/hub/daemon.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { frame, newEnvelope, type Envelope } from "../src/hub/envelope.ts";
 import { syntheticClaudeParentEvidenceSetup } from "./fakes/claude-channel-parent.ts";
+import { untilExpectTries200Sleep5P1 as until } from "./helpers/until.ts";
 
-async function until(check: () => boolean) {
-  for (let i = 0; i < 200 && !check(); i++) await Bun.sleep(5);
-  expect(check()).toBe(true);
-}
 
 async function rig() {
   const dir = realPath(mkdtempSync(join(tmpdir(), "ahub-channel-pull-")));

@@ -19,6 +19,7 @@ import { PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
 import { Briefs, parseRows } from "../src/memory/brief.ts";
 import { FakeMemoryClient as MemoryClient } from "./fakes/mem-worker.ts";
 import { startFakeMemWorker } from "./fakes/mem-worker.ts";
+import { untilExpectTries200SleepXP1 as until } from "./helpers/until.ts";
 
 class FakePeer extends BasePeer {
   got: Envelope[] = [];
@@ -43,10 +44,6 @@ afterEach(() => {
   }
 });
 const tick = () => new Promise((r) => setTimeout(r, 15));
-const until = async (cond: () => boolean) => {
-  for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setTimeout(r, 5));
-  expect(cond()).toBe(true);
-};
 const PII = "patient 900101-1234567 needs a follow-up";
 
 // These fixtures pin the escalation mechanics at two consecutive changes_requested; the

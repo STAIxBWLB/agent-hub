@@ -23,7 +23,6 @@ class Quiet extends BasePeer {
 }
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); });
-const until = async (condition: () => boolean, ms = 3000) => { const end = Date.now() + ms; while (!condition() && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 5)); return condition(); };
 
 async function rig() {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-person-run-")), board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0 }), notices: string[] = [];
@@ -188,6 +187,7 @@ import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { realPath } from "../src/hub/project.ts";
 import { gitProject } from "./fakes/git-project.ts";
+import { untilReturnDeadlineMsSleep5P1 as until } from "./helpers/until.ts";
 
 test("the real ahub process marks a leg person-run, lists it as waiting on the person, shows it in status, refuses an agent shell, and clears it", async () => {
   const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-person-run-cli-")));

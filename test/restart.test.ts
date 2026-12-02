@@ -11,6 +11,7 @@ import { DeliveryJournal } from "../src/hub/delivery-journal.ts";
 import { newEnvelope, type Envelope, type PeerState } from "../src/hub/envelope.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { abandonRestartSnapshot, readRestartSnapshot, releasedRestartPath, waiveRecoveryPeers, writeRestartSnapshot, type RestartSnapshot } from "../src/hub/restart.ts";
+import { untilThrowLoopSleepIntervalAsyncP1 as until } from "./helpers/until.ts";
 
 class HeldPeer extends BasePeer {
   readonly deliveries: Envelope[][] = [];
@@ -24,10 +25,6 @@ class HeldPeer extends BasePeer {
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const fn of cleanup.splice(0).reverse()) fn(); });
 
-const until = async (condition: () => boolean | Promise<boolean>, label: string, attempts = 100, interval = 10) => {
-  for (let i = 0; i < attempts && !(await condition()); i++) await Bun.sleep(interval);
-  if (!(await condition())) throw new Error(`timed out waiting for ${label}`);
-};
 
 test("journal recovery preserves an offline peer's empty queue without reattachment", () => {
   const stateDir = mkdtempSync(join(tmpdir(), "agenthub-empty-recovery-"));

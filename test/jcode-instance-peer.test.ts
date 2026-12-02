@@ -10,7 +10,6 @@ const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 const root = () => { const dir = mkdtempSync(join(tmpdir(), "ahub-jcode-inst-")); cleanups.push(() => rmSync(dir, { recursive: true, force: true })); return dir; };
 const fake = [process.execPath, join(import.meta.dir, "fakes/jcode-instance-agent.ts")];
-const until = async (condition: () => boolean) => { for (let i = 0; i < 300 && !condition(); i++) await Bun.sleep(10); expect(condition()).toBe(true); };
 const home = (dir: string, name: string) => { const path = join(dir, name); mkdirSync(path); writeFileSync(join(path, "mcp.json"), "{}"); return path; };
 const rows = (file: string) => readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line));
 const launch = (file: string, role: "serve" | "acp") => rows(file).find(row => row.kind === "launch" && row.role === role);
@@ -202,6 +201,7 @@ test("ahub status lists an extra Jcode instance's model source and shows nothing
 
 // A preview must show the argv the daemon starts (#685 review): for `--as <id>`, the instance's own provider, model and profile flags.
 import { launcherPreview } from "../src/cli/preview.ts";
+import { untilExpectTries300Sleep10P1 as until } from "./helpers/until.ts";
 
 test("--print-command and --dry-run with --as preview the instance's own -p, --model and --provider-profile, redacted, and start nothing (#685 review)", () => {
   const dir = root();

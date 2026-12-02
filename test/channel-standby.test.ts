@@ -7,13 +7,10 @@ import { ControlClient, PROTOCOL } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { realPath } from "../src/hub/project.ts";
 import { WsPeer } from "../src/adapters/channel-peer.ts";
+import { untilExpectTries400Sleep5P1 as until } from "./helpers/until.ts";
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
-async function until(ready: () => boolean, label: string) {
-  for (let n = 0; n < 400 && !ready(); n++) await Bun.sleep(5);
-  expect(ready(), label).toBe(true);
-}
 async function fixture(memoryUrl?: string, roster?: Record<string, boolean>) {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-channel-standby-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));

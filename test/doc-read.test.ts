@@ -199,10 +199,10 @@ import { OmniRoute } from "../src/omniroute/client.ts";
 import { FakeMemoryClient as MemoryClient, startFakeMemWorker } from "./fakes/mem-worker.ts";
 import { startFakeModelServer, toolCall, type Script } from "./fakes/model-server.ts";
 import { realpathSync } from "node:fs";
+import { untilThrowTries400Sleep10P1 as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); delete process.env.OMNIROUTE_API_KEY; });
-const until = async (cond: () => boolean, what = "condition") => { for (let i = 0; i < 400 && !cond(); i++) await Bun.sleep(10); if (!cond()) throw new Error(`timed out waiting for ${what}`); };
 
 async function worker(script: Script, tools: Record<string, unknown>, extra: Record<string, unknown> = {}) {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), "agenthub-docworker-")));

@@ -9,14 +9,11 @@ import { newEnvelope } from "../src/hub/envelope.ts";
 import { hubGitSync } from "../src/hub/git.ts";
 import { realPath } from "../src/hub/project.ts";
 import { Turns } from "../src/hub/snapshots.ts";
+import { untilExpectTries500Sleep10P1V2 as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 const freePort = () => { const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() }), port = server.port!; server.stop(true); return port; };
-async function until(condition: () => boolean, label: string): Promise<void> {
-  for (let attempt = 0; attempt < 500 && !condition(); attempt++) await Bun.sleep(10);
-  expect(condition(), label).toBe(true);
-}
 async function fixture(extra = true) {
   const base = realPath(mkdtempSync(join(tmpdir(), "ahub-instance-revert-"))), project = join(base, "project"); mkdirSync(project);
   cleanup.push(() => rmSync(base, { recursive: true, force: true }));

@@ -366,7 +366,6 @@ import { OmniRoute } from "../src/omniroute/client.ts";
 import { FakeMemoryClient as MemoryClient, startFakeMemWorker } from "./fakes/mem-worker.ts";
 import { startFakeModelServer, toolCall, type Script as ModelScript } from "./fakes/model-server.ts";
 
-const until = async (cond: () => boolean, what = "condition") => { for (let i = 0; i < 400 && !cond(); i++) await Bun.sleep(10); if (!cond()) throw new Error(`timed out waiting for ${what}`); };
 async function worker(script: ModelScript, tools: Record<string, unknown>, extra: Record<string, unknown> = {}) {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), "agenthub-webworker-"))); dirs.push(cwd);
   const model = startFakeModelServer({ key: "sk-fake-secret", script });
@@ -447,6 +446,7 @@ test("web_fetch results and URLs reach neither claude-mem capture nor the resear
 // ---- in a real daemon: the wiring from config to the worker and the proxy ----
 import { startDaemon } from "../src/hub/daemon.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
+import { untilThrowTries400Sleep10P1 as until } from "./helpers/until.ts";
 
 async function daemonWith(web: { allow: string[] } | undefined, script: ModelScript, local: Record<string, unknown> = {}, transport?: WebFetchPort["fetch"]) {
   const prior = process.env.OMNIROUTE_API_KEY; process.env.OMNIROUTE_API_KEY = "web-fixture-key";

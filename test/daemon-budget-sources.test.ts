@@ -8,15 +8,12 @@ import { newEnvelope, USER, type Envelope } from "../src/hub/envelope.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { readEvents } from "../src/hub/events.ts";
 import { renderBudget } from "../src/cli/output.ts";
+import { untilExpectTries500Sleep10P1 as until } from "./helpers/until.ts";
 
 // #285 phase 4 through the real daemon: the budget reply names each window's kind, a person's value takes precedence over the hub's count,
 // a peer without a number says why, and the dashboard snapshot carries the same. Same fixture Kimi home as daemon-kimi-wire.test.ts.
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
-async function until(condition: () => boolean, what = "condition"): Promise<void> {
-  for (let n = 0; n < 500 && !condition(); n++) await Bun.sleep(10);
-  expect(condition(), what).toBe(true);
-}
 const plain = (lines: { text: string }[][]) => lines.map(line => line.map(span => span.text).join("")).join("\n");
 
 async function rig(ceiling: number, seed: (stateDir: string) => void = () => {}) {

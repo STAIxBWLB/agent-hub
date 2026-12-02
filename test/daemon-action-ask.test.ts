@@ -6,14 +6,11 @@ import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { newEnvelope, USER } from "../src/hub/envelope.ts";
 import { readEvents } from "../src/hub/events.ts";
+import { untilExpectTries500Sleep10P1 as until } from "./helpers/until.ts";
 
 // #636 slice 2 end to end: Claude's PreToolUse `facts` reply and the ACP request_permission path, under every permission mode.
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
-async function until(condition: () => boolean, what = "condition"): Promise<void> {
-  for (let n = 0; n < 500 && !condition(); n++) await Bun.sleep(10);
-  expect(condition(), what).toBe(true);
-}
 
 async function rig(options: { unattended?: boolean; policy?: unknown; extraKimi?: string[] } = {}) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-action-ask-")); cleanup.push(() => rmSync(cwd, { recursive: true, force: true }));

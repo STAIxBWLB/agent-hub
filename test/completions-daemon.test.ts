@@ -10,6 +10,7 @@ import { readEvents } from "../src/hub/events.ts";
 import { CompletionStore } from "../src/hub/completions-store.ts";
 import { realPath } from "../src/hub/project.ts";
 import { gitProject } from "./fakes/git-project.ts";
+import { untilThrowTries500Sleep10P1 as until } from "./helpers/until.ts";
 
 // #1054 T3 with fake adapters: the real daemon and control protocol, peers whose turns the test ends by hand. AC1 to AC5.
 const cleanup: (() => unknown)[] = [];
@@ -34,7 +35,6 @@ class Manual extends BasePeer {
   end() { const id = this.pending; this.pending = undefined; this.setState("idle"); if (id) this.onDelivery?.({ id, state: "completed" }); }
 }
 
-const until = async (condition: () => boolean, label: string) => { for (let i = 0; i < 500 && !condition(); i++) await Bun.sleep(10); if (!condition()) throw new Error(`timed out waiting for ${label}`); };
 
 async function rig(options: { keep?: { cwd: string }; peers?: string[]; checks?: Record<string, string | number>; store?: (store: CompletionStore) => CompletionStore } = {}) {
   const cwd = options.keep?.cwd ?? realPath(mkdtempSync(join(tmpdir(), "ahub-completions-d-")));

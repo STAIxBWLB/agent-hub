@@ -6,14 +6,11 @@ import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { newEnvelope, USER } from "../src/hub/envelope.ts";
 import { readEvents } from "../src/hub/events.ts";
+import { untilExpectTries500Sleep10P1 as until } from "./helpers/until.ts";
 
 // #285 phase 2 end to end: the fake ACP agent (session "s1") plus a fixture Kimi home in wire protocol 1.5 (Kimi 2.3.0's format; the issue read 2.1.1).
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
-async function until(condition: () => boolean, what = "condition"): Promise<void> {
-  for (let n = 0; n < 500 && !condition(); n++) await Bun.sleep(10);
-  expect(condition(), what).toBe(true);
-}
 const MARKER = "WIRE-PROMPT-MARKER-5521";
 
 async function rig(ceiling: number) {

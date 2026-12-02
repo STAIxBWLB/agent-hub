@@ -13,6 +13,7 @@ import { gitProject } from "./fakes/git-project.ts";
 import { Capture } from "../src/memory/capture.ts";
 import { FakeMemoryClient, startFakeMemWorker } from "./fakes/mem-worker.ts";
 import { readEvents } from "../src/hub/events.ts";
+import { untilThrowTries500Sleep10P1 as until } from "./helpers/until.ts";
 
 // #1053 T4 (console, CLI and status) and T6 (AC6 privacy) against the real daemon, the real control protocol and the real `ahub` entry, with fake peers.
 const cleanup: (() => unknown)[] = [];
@@ -28,7 +29,6 @@ class FakePeer extends BasePeer {
   async deliver(envs: Envelope[], id?: string) { this.got.push(...envs); if (id) this.onDelivery?.({ id, state: "accepted" }); queueMicrotask(() => { if (id) this.onDelivery?.({ id, state: "completed" }); }); }
 }
 const opt = (id: string, label = id) => ({ id, label });
-const until = async (condition: () => boolean, label: string) => { for (let i = 0; i < 500 && !condition(); i++) await Bun.sleep(10); if (!condition()) throw new Error(`timed out waiting for ${label}`); };
 
 async function rig(wait = 1000) {
   const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-questions-c-")));

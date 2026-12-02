@@ -11,6 +11,7 @@ import { newEnvelope, USER } from "../src/hub/envelope.ts";
 import { readEvidence } from "../src/hub/research-record.ts";
 import { familyOf as builtinFamilyOf } from "../src/adapters/registry.ts";
 import { classifyPeerCommand as cliClass } from "../src/cli/identity.ts";
+import { untilThrowLoopSleepIntervalAsyncP1 as until } from "./helpers/until.ts";
 
 // #247: opt-in research records of each approved task, built only from events.jsonl.
 
@@ -27,10 +28,6 @@ const task = (id: number, event: string, state: string, extra: Partial<{ owner: 
   ({ v: 1, at: at(), type: "task", id, event, by: extra.by ?? "hub", state, owner: extra.owner ?? null, reviewer: extra.reviewer ?? null, class: extra.class ?? "implement", pii: extra.pii ?? false, ...(extra.reason ? { reason: extra.reason } : {}) });
 const writer = { version: "test", source: "backfill" as const };
 
-const until = async (condition: () => boolean | Promise<boolean>, label: string, attempts = 100, interval = 10) => {
-  for (let i = 0; i < attempts && !(await condition()); i++) await Bun.sleep(interval);
-  if (!(await condition())) throw new Error(`timed out waiting for ${label}`);
-};
 
 test("one record per approved task: review rounds, rework, checks, owner chain, and the cost of the turns that end after the approval", () => {
   const events: StampedEvent[] = [
