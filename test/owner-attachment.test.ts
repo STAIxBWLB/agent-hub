@@ -7,13 +7,10 @@ import { ControlClient, PROTOCOL } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { realPath } from "../src/hub/project.ts";
 import { renderStatus } from "../src/cli/output.ts";
+import { untilExpectTries400Sleep5P1 as until } from "./helpers/until.ts";
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
-async function until(ready: () => boolean, label: string) {
-  for (let n = 0; n < 400 && !ready(); n++) await Bun.sleep(5);
-  expect(ready(), label).toBe(true);
-}
 const plain = (rows: { text: string }[][]) => rows.map(row => row.map(cell => cell.text).join("")).join("\n");
 
 // #1310 (task #800): the current owner's attachment facts for display. Driven against the real WsPeer with fake sockets, so every lifecycle rule is the adapter's own.

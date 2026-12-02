@@ -9,15 +9,11 @@ import { hubGitSync } from "../src/hub/git.ts";
 import { MEMORY_REVIEW_SCHEDULE_ID, memoryReviewConfig, memoryReviewEntry } from "../src/hub/memory-review.ts";
 import { realPath } from "../src/hub/project.ts";
 import { scheduleKeyOf, scheduledDetail } from "../src/hub/schedules.ts";
+import { untilExpectDeadlineTimeoutSleep10AsyncP1 as until } from "./helpers/until.ts";
 
 // agent-hub #1329 part 1 (hub task 1132): memory.review, its person-only switch and the scheduled review card.
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-const until = async (condition: () => boolean | Promise<boolean>, label: string, timeout = 4000) => {
-  const deadline = Date.now() + timeout;
-  while (!(await condition()) && Date.now() < deadline) await Bun.sleep(10);
-  expect(await condition(), label).toBe(true);
-};
 const HOUR = 3_600_000, T0 = 1_800_000_000_000;
 const CAPS = { max_tokens_run: 4000, max_tokens_week: 20_000 };
 const SHARED = {

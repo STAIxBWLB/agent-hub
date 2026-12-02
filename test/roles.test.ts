@@ -13,11 +13,11 @@ import { realPath } from "../src/hub/project.ts";
 import { AcpPeer } from "../src/adapters/acp.ts";
 import { newEnvelope } from "../src/hub/envelope.ts";
 import { syntheticClaudeParentEvidenceSetup } from "./fakes/claude-channel-parent.ts";
+import { untilExpectTries300Sleep10P1V3 as until } from "./helpers/until.ts";
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const f of cleanups.splice(0).reverse()) await f(); });
 const root = () => { const dir = realPath(mkdtempSync(join(tmpdir(), "ahub-roles-"))); cleanups.push(() => rmSync(dir, { recursive: true, force: true })); return dir; };
 const base = SHIPPED_ROLES["code-reviewer"]!;
-const until = async (f: () => boolean) => { for (let i = 0; i < 300 && !f(); i++) await Bun.sleep(10); expect(f()).toBe(true); };
 
 test("role lint accepts all shipped definitions and rejects every schema/limit rule (#295)", () => {
   const catalog = loadRoleCatalog(); expect(catalog.errors).toEqual([]); expect([...catalog.roles.keys()].sort()).toEqual(Object.keys(SHIPPED_ROLES).sort());

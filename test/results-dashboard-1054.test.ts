@@ -11,6 +11,7 @@ import { readEvents } from "../src/hub/events.ts";
 import { CompletionStore } from "../src/hub/completions-store.ts";
 import { realPath } from "../src/hub/project.ts";
 import { gitProject } from "./fakes/git-project.ts";
+import { untilThrowTries500Sleep10P1 as until } from "./helpers/until.ts";
 
 // #1054 T6/T7 with the real daemon: what a dashboard snapshot says about unread results (and never writes), the person's three receipt actions, and the AC8 canaries: no prompt or reply
 // text reaches hub.db, hub.log or events.jsonl, and a private result shows a stub. Fake adapters only; the acon plugin side is test/results-plugin-1054.test.ts.
@@ -26,7 +27,6 @@ class Manual extends BasePeer {
   async deliver(envs: Envelope[], id?: string) { this.pending = id; if (id) this.onDelivery?.({ id, state: "accepted" }); this.setState("busy"); void envs; }
   end() { const id = this.pending; this.pending = undefined; this.setState("idle"); if (id) this.onDelivery?.({ id, state: "completed" }); }
 }
-const until = async (condition: () => boolean, label: string) => { for (let i = 0; i < 500 && !condition(); i++) await Bun.sleep(10); if (!condition()) throw new Error(`timed out waiting for ${label}`); };
 const PRIVATE = "PRIVATE-CANARY-1054";
 
 async function rig() {

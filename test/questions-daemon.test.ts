@@ -12,6 +12,7 @@ import { QuestionStore } from "../src/hub/questions.ts";
 import { realPath } from "../src/hub/project.ts";
 import { gitProject } from "./fakes/git-project.ts";
 import { redactBusEvent } from "../src/hub/operational-view.ts";
+import { untilThrowTries500Sleep10P1 as until } from "./helpers/until.ts";
 
 // #1053 T3 with fake adapters: the real daemon, the real control protocol, fake peers. AC1 (three peer kinds), AC2, AC3 negatives, AC4, AC5 and the privacy sinks.
 const cleanup: (() => unknown)[] = [];
@@ -34,7 +35,6 @@ class FakePeer extends BasePeer {
 const opt = (id: string, label = id) => ({ id, label });
 const ASK = { questions: [{ id: "db", prompt: "Which database?", options: [opt("pg", "Postgres"), opt("sqlite", "SQLite")] }, { id: "extras", prompt: "Which extras?", options: [opt("a"), opt("b")], multi: true, allowOther: true }] };
 const ANSWER = [{ questionId: "db", optionIds: ["pg"] }, { questionId: "extras", optionIds: ["a"], other: "TOPSECRET-ANSWER-TEXT" }];
-const until = async (condition: () => boolean, label: string) => { for (let i = 0; i < 500 && !condition(); i++) await Bun.sleep(10); if (!condition()) throw new Error(`timed out waiting for ${label}`); };
 
 async function rig(options: { peers?: string[]; wait?: Record<string, number>; unattended?: boolean; sweepMs?: number; keep?: { cwd: string } } = {}) {
   const cwd = options.keep?.cwd ?? realPath(mkdtempSync(join(tmpdir(), "ahub-questions-d-")));

@@ -10,12 +10,12 @@ import { dogfoodTasks } from "../src/hub/dogfood-read.ts";
 import { classifyPeerCommand, liveTestRefusal } from "../src/cli/identity.ts";
 import { personEnv } from "../src/hub/child-process.ts";
 import { realPath } from "../src/hub/project.ts";
+import { untilExpectTries500Sleep10P1V3 as until } from "./helpers/until.ts";
 
 // agent-hub#901 through the real daemon and the real `ahub task claim`: the daemon's own check lookup supplies the key, and only the console may record a verdict.
 const ENTRY = join(import.meta.dir, "../src/cli/main.js");
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
-const until = async (condition: () => boolean, what: string) => { for (let i = 0; i < 500 && !condition(); i++) await Bun.sleep(10); expect(condition(), what).toBe(true); };
 
 async function fixture(check: string) {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-claims-daemon-"))), stateDir = join(root, ".agenthub/state");   // where the CLI looks for the hub

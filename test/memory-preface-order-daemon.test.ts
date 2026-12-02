@@ -7,13 +7,13 @@ import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { readEvents } from "../src/hub/events.ts";
 import { useEnvironmentScope } from "./helpers/env-scope.ts";
+import { untilThrowLoopSleep20P1 as until } from "./helpers/until.ts";
 
 // hub task 976 (#1330) through a real daemon: the session preface orders its long-term section by the sidecar's counters.
 
 useEnvironmentScope();
 const cleanup: (() => unknown | Promise<unknown>)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
-const until = async (condition: () => boolean, label: string, attempts = 300) => { for (let i = 0; i < attempts && !condition(); i++) await Bun.sleep(20); if (!condition()) throw new Error(`timed out waiting for ${label}`); };
 
 /** Three long-term contracts written before the daemon starts; `counters` seeds the sidecar for them in the same order. */
 async function world(counters: (id: (n: number) => string, record: (entryId: string, values: { rendered?: number; delivered?: number; cited?: number }, deliveryId: string) => void) => void, setting?: number) {

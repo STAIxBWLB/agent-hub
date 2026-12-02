@@ -20,12 +20,12 @@ import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { realPath } from "../src/hub/project.ts";
 import { assign, loadRouting } from "../src/hub/routing.ts";
+import { untilExpectTries300Sleep10P1 as until } from "./helpers/until.ts";
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 const root = () => { const dir = mkdtempSync(join(tmpdir(), "ahub-jcode-test-")); cleanups.push(() => rmSync(dir, { recursive: true, force: true })); return dir; };
 const fake = [process.execPath, join(import.meta.dir, "fakes/jcode-agent.ts")];
-const until = async (condition: () => boolean) => { for (let i = 0; i < 300 && !condition(); i++) await Bun.sleep(10); expect(condition()).toBe(true); };
 
 test("Jcode project bridge preserves foreign values, supports both maps, refuses override/link/foreign collisions and stays private (#332)", () => {
   for (const key of ["servers", "mcpServers"]) {

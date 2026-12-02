@@ -6,11 +6,8 @@ import { join } from "node:path";
 import { factsHook } from "../src/cli/facts-hook.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
+import { untilExpectTries600Sleep10P1 as until } from "./helpers/until.ts";
 
-const until = async (condition: () => boolean, label: string) => {
-  for (let i = 0; i < 600 && !condition(); i++) await Bun.sleep(10);
-  expect(condition(), label).toBe(true);
-};
 
 test("advisory production daemon: Claude task sweep requires native Stop, not delivery settlement, and active Pre suppresses it", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ahub-sweep-native-"));

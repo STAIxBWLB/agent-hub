@@ -11,15 +11,12 @@ import { hubGitSync } from "../src/hub/git.ts";
 import { realPath } from "../src/hub/project.ts";
 import { initShadow, repoOf, Turns } from "../src/hub/snapshots.ts";
 import { emulatedBoundedTools } from "./fakes/bounded-capabilities.ts";
+import { untilExpectTries500Sleep10P1V2 as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 const io = () => new Promise<void>(resolve => setImmediate(() => setImmediate(resolve)));
 const freePort = () => { const listener = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() }), port = listener.port!; listener.stop(true); return port; };
-async function until(condition: () => boolean, label: string): Promise<void> {
-  for (let attempt = 0; attempt < 500 && !condition(); attempt++) await Bun.sleep(10);
-  expect(condition(), label).toBe(true);
-}
 class NativeFixturePeer extends BasePeer {
   readonly pullOnly = true;
   async start() { this.setState("idle"); }

@@ -6,6 +6,7 @@ import { ReviewerPrintPeer, type ReviewerBackend, type ReviewerLaunch, type Revi
 import { stopOwnedProcess } from "../src/hub/child-process.ts";
 import { HUB, newEnvelope, type Envelope } from "../src/hub/envelope.ts";
 import type { DeliveryReceipt } from "../src/hub/peers.ts";
+import { untilExpectTries400Sleep5P1V2 as until } from "./helpers/until.ts";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
@@ -14,10 +15,6 @@ const scratch = () => {
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   return root;
 };
-async function until(condition: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 400 && !condition(); attempt++) await Bun.sleep(5);
-  expect(condition()).toBe(true);
-}
 const review = () => newEnvelope(HUB, "Review the fixture task", {
   kind: "review", to: ["fixture-review"], refs: { task: "71", commit: "a".repeat(40), reviewRevision: "3" },
 });

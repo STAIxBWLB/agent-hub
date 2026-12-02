@@ -12,6 +12,7 @@ import { realPath } from "../src/hub/project.ts";
 import { repoOf, Turns } from "../src/hub/snapshots.ts";
 import { snapshotBytes } from "../src/hub/projected-diff.ts";
 import { shellQuote } from "../src/cli/shell-quote.ts";
+import { untilExpectTries500Sleep10P1V2 as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
@@ -22,10 +23,6 @@ class Reviewer extends BasePeer {
   async deliver(envs: Envelope[]) { this.got.push(...envs); }
 }
 const freePort = () => { const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() }), port = server.port!; server.stop(true); return port; };
-async function until(condition: () => boolean, label: string): Promise<void> {
-  for (let attempt = 0; attempt < 500 && !condition(); attempt++) await Bun.sleep(10);
-  expect(condition(), label).toBe(true);
-}
 const document = (body: string) => Buffer.concat([Buffer.from([80, 75, 3, 4, 0]), Buffer.from(body + "\n")]);
 const converter = (view: string) => `#!/bin/sh\nprintf '${view} '\n/usr/bin/tail -c +6 "$1"\n`;
 

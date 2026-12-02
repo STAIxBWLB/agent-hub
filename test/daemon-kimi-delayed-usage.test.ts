@@ -7,13 +7,10 @@ import { ControlClient } from "../src/hub/control-client.ts";
 import { HUB, newEnvelope, USER } from "../src/hub/envelope.ts";
 import { readEvents } from "../src/hub/events.ts";
 import type { KimiUsageScheduler } from "../src/hub/kimi-usage.ts";
+import { untilExpectTries500Sleep10P1 as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
-async function until(condition: () => boolean, what = "condition"): Promise<void> {
-  for (let n = 0; n < 500 && !condition(); n++) await Bun.sleep(10);
-  expect(condition(), what).toBe(true);
-}
 const events = (file: string, type: string) => readEvents(file).filter(event => event.type === type && (event as any).peer === "kimi") as any[];
 
 function manualScheduler() {

@@ -14,15 +14,11 @@ import { realPath } from "../src/hub/project.ts";
 import { checkTriggerFolder, FolderStore, MAX_FOLDER_ENTRIES, MAX_HASH_FILES, readScanned, registerScanned, scanFolder, type FolderPolicy } from "../src/hub/folder-trigger.ts";
 import { folderDetail, folderGlobMatches, foldersConfig, FOLDER_MARKER, type FolderEntry, type ScannedFile } from "../src/hub/schedules.ts";
 import { SourceRegistry } from "../src/hub/sources.ts";
+import { untilExpectDeadlineTimeoutSleep10AsyncP1 as until } from "./helpers/until.ts";
 
 // agent-hub #512c (hub task #336): the polled folder trigger. Spec: "Schedules and folder triggers (#512)".
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-const until = async (condition: () => boolean | Promise<boolean>, label: string, timeout = 4000) => {
-  const deadline = Date.now() + timeout;
-  while (!(await condition()) && Date.now() < deadline) await Bun.sleep(10);
-  expect(await condition(), label).toBe(true);
-};
 const T0 = 1_800_000_000_000;
 const ENTRY: FolderEntry = { id: "inbox", folder: "inbox", class: "plan", title: "A new file arrived", queue: "backlog" };
 

@@ -11,11 +11,8 @@ import { Board } from "../src/hub/board.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { writeRestartSnapshot } from "../src/hub/restart.ts";
+import { untilExpectTries600Sleep10P1 as until } from "./helpers/until.ts";
 
-const until = async (condition: () => boolean, label: string) => {
-  for (let i = 0; i < 600 && !condition(); i++) await Bun.sleep(10);
-  expect(condition(), label).toBe(true);
-};
 
 const row = (id: CompatId, state: "verified" | "in-line" | "trusted" | "refused" | "unknown", version: string | undefined, executable: string | null = `/bin/${id}`): AgentVersionRow => ({
   id, ...(executable ? { executable } : {}), policy: "fixture",

@@ -8,6 +8,7 @@ import { ControlClient } from "../src/hub/control-client.ts";
 import { hubGitSync } from "../src/hub/git.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import type { Envelope } from "../src/hub/envelope.ts";
+import { untilExpectTries500Sleep10P1V4 as until } from "./helpers/until.ts";
 
 class BusyBase extends BasePeer {
   async start() { this.setState("busy"); }
@@ -17,10 +18,6 @@ class BusyBase extends BasePeer {
 function freePort() {
   const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
   const port = probe.port!; probe.stop(true); return port;
-}
-async function until(condition: () => boolean, name: string) {
-  for (let attempt = 0; attempt < 500 && !condition(); attempt++) await Bun.sleep(10);
-  expect(condition(), name).toBe(true);
 }
 
 test("I2 daemon never promotes a canonical reviewer runtime into a write owner through ordinary role reload", async () => {

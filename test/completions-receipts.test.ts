@@ -19,7 +19,6 @@ import { gitProject } from "./fakes/git-project.ts";
 // #1054 T4 and T5: receipts, `result_seen`, mark read and unread, `ahub results`, and the `result` need. AC6 and AC7.
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-const until = async (condition: () => boolean, label: string) => { for (let i = 0; i < 500 && !condition(); i++) await Bun.sleep(10); if (!condition()) throw new Error(`timed out waiting for ${label}`); };
 
 // --- the store ---------------------------------------------------------------------------------------------------------------------------------------------------------
 function store() {
@@ -335,6 +334,7 @@ test("the real ahub process lists, marks read, marks all read and relights, prin
 
 // --- the console ---------------------------------------------------------------------------------------------------------------------------------------------------------
 import { initialConsoleState, renderConsoleLines, paint } from "../src/cli/console-state.ts";
+import { untilThrowTries500Sleep10P1 as until } from "./helpers/until.ts";
 
 test("the console state carries unread results as watch needs, and its status line shows them without changing the state words", () => {
   const state = { ...initialConsoleState(false), results: [{ id: "cmp-0123456789ab", peer: "codex", since: 3 }] };

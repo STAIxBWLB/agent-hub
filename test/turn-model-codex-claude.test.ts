@@ -10,12 +10,12 @@ import { Bus } from "../src/hub/bus.ts";
 import { HUB, newEnvelope, type Envelope } from "../src/hub/envelope.ts";
 import { turnModelFields } from "../src/hub/events.ts";
 import { startFakeAppServer } from "./fakes/app-server.ts";
+import { untilExpectTries300Sleep10P1V4 as until } from "./helpers/until.ts";
 
 // #1402 T2: Codex and Claude print turns report the model their native surface named, with the grade it supports.
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
-const until = async (ok: () => boolean) => { for (let i = 0; i < 300 && !ok(); i++) await Bun.sleep(10); expect(ok()).toBe(true); };
 
 async function codex() {
   const fake = startFakeAppServer(5);

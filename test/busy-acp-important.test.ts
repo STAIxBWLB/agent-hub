@@ -7,12 +7,12 @@ import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { newEnvelope } from "../src/hub/envelope.ts";
 import { realPath } from "../src/hub/project.ts";
 import { renderStatus } from "../src/cli/output.ts";
+import { untilExpectTries300Sleep10P1 as until } from "./helpers/until.ts";
 
 // #572 AC1, the other half: an ACP peer the hub cannot steer (headless Kimi) never gets a turn cancelled to deliver.
 // Its important messages wait, and status says how long once that passes budget.stale_min.
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
-const until = async (condition: () => boolean) => { for (let i = 0; i < 300 && !condition(); i++) await Bun.sleep(10); expect(condition()).toBe(true); };
 
 async function fixture(staleMin: number) {
   const dir = realPath(mkdtempSync(join(tmpdir(), "ahub-busy-acp-"))); cleanups.push(() => rmSync(dir, { recursive: true, force: true }));

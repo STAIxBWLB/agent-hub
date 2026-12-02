@@ -20,15 +20,11 @@ import { renderScheduleChange, renderScheduleList, renderScheduleRun } from "../
 import { renderStatus } from "../src/cli/output.ts";
 import { paint } from "../src/cli/console-state.ts";
 import { HELP, helpCommands, renderHelp } from "../src/cli/help.ts";
+import { untilExpectDeadlineTimeoutSleep10AsyncP1 as until } from "./helpers/until.ts";
 
 // agent-hub #512 AC3 (UI) and AC4 (hub task #335): `ahub schedule list|run|pause|resume`, person-only, and each schedule's next run on the dashboard.
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-const until = async (condition: () => boolean | Promise<boolean>, label: string, timeout = 4000) => {
-  const deadline = Date.now() + timeout;
-  while (!(await condition()) && Date.now() < deadline) await Bun.sleep(10);
-  expect(await condition(), label).toBe(true);
-};
 const HOUR = 3_600_000, T0 = 1_800_000_000_000;
 const SHARED = {
   batch_ms: 0, roster: { claude: false, codex: true, kimi: false, qwen: false, jcode: false, pi: false, local: false }, roles: { codex: ["implementer"] },

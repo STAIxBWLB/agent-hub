@@ -7,6 +7,7 @@ import { Bus } from "../src/hub/bus.ts";
 import { DeliveryJournal } from "../src/hub/delivery-journal.ts";
 import { HUB, newEnvelope, type Envelope } from "../src/hub/envelope.ts";
 import { BasePeer } from "../src/hub/peers.ts";
+import { untilExpectTries100Sleep1P1 as until } from "./helpers/until.ts";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const fn of cleanup.splice(0).reverse()) fn(); });
@@ -28,7 +29,6 @@ function rig(condense?: (envs: Envelope[]) => Promise<Envelope[]>) {
   cleanup.push(() => { bus.closeJournal(); rmSync(dir, { recursive: true, force: true }); });
   return { file, bus, journal, reopen() { bus.closeJournal(); journal = new DeliveryJournal({ file, projectRoot: dir, projectId: "offer", instanceId: "next" }); bus = new Bus({ journal, batchMs: 0 }); return { bus, journal }; } };
 }
-async function until(condition: () => boolean) { for (let i = 0; i < 100 && !condition(); i++) await Bun.sleep(1); expect(condition()).toBe(true); }
 
 test("adapter completion records only the addressed original task offer, never accepted or another assignment (#438)", async () => {
   const f = rig(), peer = new Peer("kimi"); f.bus.add(peer); await peer.start();

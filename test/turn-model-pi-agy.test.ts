@@ -9,12 +9,12 @@ import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { newEnvelope } from "../src/hub/envelope.ts";
 import { readEvents } from "../src/hub/events.ts";
+import { untilExpectTries300Sleep10P1V4 as until } from "./helpers/until.ts";
 
 // #1402 T4: Pi reports the model of its get_state, Antigravity the modelName its hook payloads carry; both as `session` evidence, and nothing when the source has none.
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
-const until = async (ok: () => boolean) => { for (let i = 0; i < 300 && !ok(); i++) await Bun.sleep(10); expect(ok()).toBe(true); };
 
 test("stateModelId reads data.model.id only: a safe id stays whole, the Pi placeholder and hostile shapes name none", () => {
   expect(stateModelId({ model: { id: "dgx/coding", name: "x", provider: "agent-hub-local" } })).toBe("dgx/coding");

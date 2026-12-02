@@ -6,6 +6,7 @@ import { Bus, type BusSnapshot } from "../src/hub/bus.ts";
 import { DeliveryJournal } from "../src/hub/delivery-journal.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { newEnvelope, type Envelope } from "../src/hub/envelope.ts";
+import { untilExpectDeadline3000Sleep5P1 as until } from "./helpers/until.ts";
 
 const remote = "codex@hub-a", room = "room-a", member = "a".repeat(64);
 
@@ -38,11 +39,6 @@ function fixture() {
   return { root, journal, bus };
 }
 
-async function until(check: () => boolean) {
-  const deadline = Date.now() + 3000;
-  while (!check() && Date.now() < deadline) await Bun.sleep(5);
-  expect(check()).toBe(true);
-}
 
 for (const origin of ["known-not-sent", "proof-unavailable"] as const) {
   test(`a fresh ${origin} room hold retains its cause when a person retries the parent (#1178)`, async () => {

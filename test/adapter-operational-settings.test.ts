@@ -9,15 +9,12 @@ import { realPath } from "../src/hub/project.ts";
 import { OPERATIONAL_NUMBERS, adapterOperationalReaders, type AdapterTimingConfig } from "../src/hub/operational-settings.ts";
 import { configApply, validateOperationalConfig, validateRawConfig } from "../src/hub/config-apply.ts";
 import { checkSettingValue, settingDef, settingRefusal, SETTINGS } from "../src/hub/settings.ts";
+import { untilExpectTries400Sleep10P1 as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 const fakeAcp = [process.execPath, join(import.meta.dir, "fakes/acp-server.ts")];
 const rows = OPERATIONAL_NUMBERS.filter(row => row.key.startsWith("adapter_timing."));
-const until = async (condition: () => boolean) => {
-  for (let n = 0; n < 400 && !condition(); n++) await Bun.sleep(10);
-  expect(condition()).toBe(true);
-};
 const acpSnapshot = (read: ReturnType<typeof adapterOperationalReaders>) => ({ toolCeilingMs: read.acpToolCeilingMs(), activityBatchMs: read.acpActivityBatchMs() });
 
 test("#489 H5 pins exactly three legacy defaults and keeps the fixed H1 bounds/apply path", () => {

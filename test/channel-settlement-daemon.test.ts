@@ -7,14 +7,11 @@ import { startDaemon, DEFAULT_CONFIG } from "../src/hub/daemon.ts";
 import { ControlClient, DAEMON_FEATURES } from "../src/hub/control-client.ts";
 import { newEnvelope } from "../src/hub/envelope.ts";
 import { ACCEPTED_SETTLE_TIMEOUT_REASON } from "../src/hub/delivery-journal.ts";
+import { untilExpectTries200Sleep5P1 as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
-async function until(check: () => boolean) {
-  for (let i = 0; i < 200 && !check(); i++) await Bun.sleep(5);
-  expect(check()).toBe(true);
-}
 
 test("#1172 the daemon expires accepted channel deliveries once and sends an ids-only status to the conductor", async () => {
   const dir = realPath(mkdtempSync(join(tmpdir(), "ahub-channel-settlement-")));

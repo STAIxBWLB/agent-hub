@@ -8,6 +8,7 @@ import { appendBench, armRuns, measures, BENCH_SCHEMA, benchCompare, benchCsv, b
 import { processSignature } from "../src/pi/process-signature.ts";
 import { benchPreflight, defaultIo, metricsOf, reset, runBench, type BenchIo } from "../src/cli/bench.ts";
 import { classifyPeerCommand } from "../src/cli/identity.ts";
+import { untilThrowLoopSleepIntervalAsyncP1 as until } from "./helpers/until.ts";
 
 // #251: benchmark suites, runs against the attached peers, reports and arm comparisons.
 
@@ -29,10 +30,6 @@ function benchRepo(): { root: string; head: string } {
   return { root, head: git(root, "rev-parse", "HEAD") };
 }
 
-const until = async (condition: () => boolean | Promise<boolean>, label: string, attempts = 100, interval = 10) => {
-  for (let i = 0; i < attempts && !(await condition()); i++) await Bun.sleep(interval);
-  if (!(await condition())) throw new Error(`timed out waiting for ${label}`);
-};
 
 test("a suite is checked field by field and every refusal names the task and the field", () => {
   const ok = { name: "s", tasks: [{ id: "a", title: "t", ref: "HEAD", verify: "true", timeout_s: 60 }] };

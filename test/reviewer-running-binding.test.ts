@@ -6,13 +6,10 @@ import { join, resolve } from "node:path";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import type { ReviewerPrintPeer } from "../src/adapters/reviewer-print.ts";
+import { untilExpectTries400Sleep5P1V2 as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown | Promise<unknown>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-async function until(condition: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 400 && !condition(); attempt++) await Bun.sleep(5);
-  expect(condition()).toBe(true);
-}
 type Row = { state: string; reviewer: string; refs: string; history: string };
 type Capability = { url: string; headers: Record<string, string> };
 type Rpc = { refused: boolean; reply?: { error?: unknown; result?: { isError?: boolean; content?: unknown[] } } };

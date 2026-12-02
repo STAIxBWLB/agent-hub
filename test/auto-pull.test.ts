@@ -9,6 +9,7 @@ import { type Envelope, USER } from "../src/hub/envelope.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { TASK_TOOLS } from "../src/hub/hub-tools.ts";
 import { loadRouting } from "../src/hub/routing.ts";
+import { untilReturnDeadlineMsSleep5P1 as until } from "./helpers/until.ts";
 
 // #785 P1c: opt-in `tasks.auto_pull`. A freed planner slot pulls the one top backlog card explicitly reserved for that peer, through pullPlanned.
 class Quiet extends BasePeer {
@@ -19,7 +20,6 @@ class Quiet extends BasePeer {
 }
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); });
-const until = async (condition: () => boolean, ms = 3000) => { const end = Date.now() + ms; while (!condition() && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 5)); return condition(); };
 const settle = () => new Promise(resolve => setTimeout(resolve, 80));
 
 async function rig(autoPull: boolean | (() => boolean) = true) {
