@@ -163,7 +163,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | manager | Delegated / no direct output call |
 | init | fail (5), console.log (11), console.error (1) |
 | daemon | console.error (2) |
-| host | console.error (3) |
+| host | process.stderr.write (1) |
 | console | fail (2) |
 | guidance | fail (21), console.log (10), renderGuidanceReceipt (1), renderGuidance (1) |
 | lineage | fail (6), console.log (4), renderExecutionLineage (1) |
@@ -224,8 +224,6 @@ Interpolated and daemon-supplied strings require runtime fixtures. They are coun
 | bench | src/cli/commands/bench.ts:18 | stdout | 107 |
 | usage | src/cli/commands/usage.ts:30 | stderr | 121 |
 | projects | src/cli/commands/projects.ts:43 | stdout | 45 |
-| host | src/cli/commands/host.ts:12 | stderr | 32 |
-| host | src/cli/commands/host.ts:15 | stderr | 62 |
 | models | src/cli/commands/models.ts:27 | stdout | 11 |
 | say | src/cli/commands/say.ts:17 | stdout | 46 |
 | deliverables | src/cli/commands/deliverables.ts:24 | stdout | 70 |
