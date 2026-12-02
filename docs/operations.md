@@ -1132,7 +1132,7 @@ Off by default: each project runs its own daemon. With `"host": { "shared": true
 
 - Stop one project with `ahub down` as usual: only that project's listener, timers and children go, and the others keep serving. The host exits when its last project stops.
 - A signal to the host stops every project in the order they were added, then the host; if that takes longer than 15 s the host exits anyway.
-- An uncaught error that belongs to a project stops that project only. One that belongs to none is logged in the hub log and stops the host, and every project in it comes back through the usual crash recovery.
+- An uncaught error thrown from a timer a project started stops that project only. An error from a socket handler or an unhandled rejection cannot be tied to a project under Bun, so it is logged in the hub log and stops the host (the same as an error that belongs to none), and every project in it comes back through the usual crash recovery.
 - Turn it off by removing the key and restarting the project. Upgrade across hosts and the default switch are later tasks.
 
 ## acon console plugin (#935, #1012)

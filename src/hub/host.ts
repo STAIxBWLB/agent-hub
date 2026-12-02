@@ -3,8 +3,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { connect, createServer, type Server } from "node:net";
 import { join } from "node:path";
-import type { Project } from "./registry.ts";
+import type { Project, Registry } from "./registry.ts";
 import { hubHome } from "./project.ts";
+import { processSignature } from "../pi/process-signature.ts";
 
 /** #1779 T3a: one process that owns several project daemons of the same runtime. Off by default (`host.shared`). */
 
@@ -139,8 +140,11 @@ export function hostSocketPath(runtimeRoot: string, home = hubHome()): string {
 export type HostRequest = { op: "ping" } | { op: "add"; project: Project; unattended?: boolean };
 export type HostReply = { ok: true; hostId: string; ids?: string[] } | { ok: false; error: string };
 
-/** Serve the host's requests on its socket. The directory is owner-only, so the file system is the authority. */
-export function serveHost(host: Host, runtimeRoot: string, home = hubHome()): { path: string; server: Server; close(): void } {
+/**
+ * Serve the host's requests on its socket. The directory is owner-only, so the file system is the authority. Call it only as the holder of the runtime's host claim
+ * (`claimHostSocket`): the holder is the only process that may remove a stale socket file, so no second starter can unlink a live host's socket.
+ */
+export function serveHost(host: Host, runtimeRoot: string, home = hubHome(), admit: (project: Project) => Project = project => project): { path: string; server: Server; listening: Promise<void>; close(): void } {
   const path = hostSocketPath(runtimeRoot, home);
   mkdirSync(join(home, "hosts"), { recursive: true, mode: 0o700 });
   rmSync(path, { force: true });
@@ -153,18 +157,21 @@ export function serveHost(host: Host, runtimeRoot: string, home = hubHome()): { 
       const end = buffer.indexOf("\n");
       if (end < 0) return;
       const line = buffer.slice(0, end); buffer = "";
-      void answer(host, line).then(reply => socket.end(`${JSON.stringify(reply)}\n`));
+      void answer(host, line, admit).then(reply => socket.end(`${JSON.stringify(reply)}\n`));
     });
   });
-  server.listen(path, () => { try { chmodSync(path, 0o600); } catch { /* the owner-only directory still guards it */ } });
-  return { path, server, close() { server.close(); rmSync(path, { force: true }); } };
+  const listening = new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(path, () => { try { chmodSync(path, 0o600); } catch { /* the owner-only directory still guards it */ } resolve(); });
+  });
+  return { path, server, listening, close() { server.close(); rmSync(path, { force: true }); } };
 }
 
-async function answer(host: Host, line: string): Promise<HostReply> {
+async function answer(host: Host, line: string, admit: (project: Project) => Project): Promise<HostReply> {
   try {
     const request = JSON.parse(line) as HostRequest;
     if (request.op === "ping") return { ok: true, hostId: host.id, ids: host.ids };
-    if (request.op === "add") { await host.add(request.project, request.unattended === true); return { ok: true, hostId: host.id }; }
+    if (request.op === "add") { await host.add(admit(request.project), request.unattended === true); return { ok: true, hostId: host.id }; }
     return { ok: false, error: "unknown host request" };
   } catch (error) { return { ok: false, error: (error as Error).message }; }
 }
@@ -187,4 +194,24 @@ export function askHost(runtimeRoot: string, request: HostRequest, home = hubHom
     });
     socket.on("close", () => done(undefined));
   });
+}
+
+export type HostSocket = { served: { close(): void } } | { served?: undefined; holderPid: number };
+
+/**
+ * One host per runtime root, claimed atomically in the registry. The winner serves; a loser gets the holder's pid and must join the host that answers or fail closed.
+ * A project the client names is admitted only as the registry holds it (same root and state directory), as `startProject` requires.
+ */
+export async function claimHostSocket(host: Host, runtimeRoot: string, registry: Registry, home = hubHome()): Promise<HostSocket> {
+  const claim = registry.claimHost(runtimeRoot, host.id, process.pid, processSignature(process.pid));
+  if (!claim.claimed) return { holderPid: claim.holderPid };
+  const admit = (project: Project): Project => {
+    const row = registry.get(project.id);
+    if (!row || row.root !== project.root || row.stateDir !== project.stateDir) throw new Error("project registration changed; refresh before starting");
+    return row;
+  };
+  const server = serveHost(host, runtimeRoot, home, admit);
+  try { await server.listening; }
+  catch (error) { registry.releaseHost(runtimeRoot, host.id); throw error; }
+  return { served: { close() { server.close(); registry.releaseHost(runtimeRoot, host.id); } } };
 }

@@ -158,3 +158,90 @@ test("#1779 the host answers ping and add on its owner-only socket, and refuses 
     expect(await askHost("/other/runtime", { op: "ping" }, home)).toBeUndefined();
   } finally { served.close(); await host.stopAll().catch(() => {}); rmSync(home, { recursive: true, force: true }); for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); }
 }, 60_000);
+
+async function attribution(mode: "timer" | "socket" | "rejection") {
+  const [a, b] = [fixture(`${mode}-a`), fixture(`${mode}-b`)];
+  const child = Bun.spawn(["bun", join(import.meta.dir, "fakes/host-attribution.ts"), mode, a.dir, b.dir], { stdout: "pipe", stderr: "pipe", env: process.env });
+  const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  const rows = out.trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
+  return { code, err, rows, after: rows.find(row => row.after)?.after as { A: boolean; B: boolean; ids: string[] } | undefined, logs: rows.filter(row => row.log).map(row => String(row.log)) };
+}
+
+test("#1779 AC4 a real uncaught error thrown from a timer a project started stops that project only, through the process hook", async () => {
+  try {
+    const run = await attribution("timer");
+    expect(run.code, run.err).toBe(0);
+    expect(run.after).toEqual({ A: false, B: true, ids: ["B"] });
+    expect(run.logs.some(line => line.includes("in project A") && line.includes("timer in A"))).toBe(true);
+  } finally { for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); }
+}, 90_000);
+
+test("#1779 AC4 limit: an error thrown in a node:net socket handler a project started loses its project under Bun, so it is unattributed and stops the host", async () => {
+  try {
+    const run = await attribution("socket");
+    expect(run.code, run.err).toBe(0);
+    expect(run.logs.some(line => line.includes("outside any project") && line.includes("socket handler in A"))).toBe(true);
+    expect(run.after).toEqual({ A: false, B: false, ids: [] });
+  } finally { for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); }
+}, 90_000);
+
+test("#1779 AC4 limit: a rejection loses its project under Bun, so it is unattributed and stops the host (what the test proves, not what the design wants)", async () => {
+  try {
+    const run = await attribution("rejection");
+    expect(run.code, run.err).toBe(0);
+    expect(run.logs.some(line => line.includes("outside any project") && line.includes("rejection in A"))).toBe(true);
+    expect(run.after).toEqual({ A: false, B: false, ids: [] });
+  } finally { for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); }
+}, 90_000);
+
+test("#1779 two starters on the same stale socket and stale claim: exactly one host serves, and the loser is told who holds it", async () => {
+  const { Registry } = await import("../src/hub/registry.ts");
+  const { claimHostSocket, hostSocketPath } = await import("../src/hub/host.ts");
+  const home = realPath(mkdtempSync(join(tmpdir(), "ahub-host-claim-")));
+  const runtime = "/fixture/claim-runtime";
+  const registries = [new Registry(join(home, "registry.db")), new Registry(join(home, "registry.db")), new Registry(join(home, "registry.db"))];
+  const hosts = [new Host({ launch, exit: () => {} }), new Host({ launch, exit: () => {} })];
+  try {
+    // A dead previous holder: a claim whose process is gone, and its socket file left behind.
+    const dead = Bun.spawn(["true"]); await dead.exited;
+    registries[2]!.claimHost(runtime, "dead-host", dead.pid, "stale-signature");
+    mkdirSync(join(home, "hosts"), { recursive: true });
+    writeFileSync(hostSocketPath(runtime, home), "stale");
+    const results = await Promise.all([claimHostSocket(hosts[0]!, runtime, registries[0]!, home), claimHostSocket(hosts[1]!, runtime, registries[1]!, home)]);
+    const winners = results.filter(result => result.served);
+    expect(winners.length).toBe(1);
+    const loser = results.find(result => !result.served)!;
+    expect(loser.served).toBeUndefined();
+    expect("holderPid" in loser && loser.holderPid).toBe(process.pid);
+    const winnerIndex = results.findIndex(result => result.served);
+    const ping = await askHost(runtime, { op: "ping" }, home);
+    expect(ping && ping.ok && ping.hostId).toBe(hosts[winnerIndex]!.id);
+    // The winner's claim holds: a third starter is refused while it lives, and takes over once it releases.
+    expect(registries[2]!.claimHost(runtime, "third", process.pid, "x").claimed).toBe(false);
+    winners[0]!.served!.close();
+    expect(registries[2]!.claimHost(runtime, "third", process.pid, "x").claimed).toBe(true);
+  } finally { for (const registry of registries) registry.close(); rmSync(home, { recursive: true, force: true }); }
+}, 60_000);
+
+test("#1779 the host adds a project only as the registry holds it, and refuses a changed registration", async () => {
+  const { Registry } = await import("../src/hub/registry.ts");
+  const { claimHostSocket } = await import("../src/hub/host.ts");
+  const home = realPath(mkdtempSync(join(tmpdir(), "ahub-host-admit-")));
+  const registry = new Registry(join(home, "registry.db"));
+  const host = new Host({ launch, exit: () => {} });
+  const item = fixture("admit");
+  try {
+    const registered = registry.register(item.dir);
+    const socket = await claimHostSocket(host, "/fixture/admit-runtime", registry, home);
+    expect(socket.served).toBeDefined();
+    const forged = await askHost("/fixture/admit-runtime", { op: "add", project: { ...registered, stateDir: join(item.dir, "elsewhere") } }, home);
+    expect(forged && !forged.ok && forged.error).toContain("registration changed");
+    expect(host.ids).toEqual([]);
+    const unknown = await askHost("/fixture/admit-runtime", { op: "add", project: { ...registered, id: "p_unknown" } }, home);
+    expect(unknown && !unknown.ok).toBe(true);
+    const honest = await askHost("/fixture/admit-runtime", { op: "add", project: registered }, home);
+    expect(honest && honest.ok).toBe(true);
+    expect(host.ids).toEqual([registered.id]);
+    socket.served!.close();
+  } finally { await host.stopAll().catch(() => {}); registry.close(); rmSync(home, { recursive: true, force: true }); for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); }
+}, 60_000);

@@ -64,6 +64,8 @@ export class Registry {
       base_port INTEGER NOT NULL UNIQUE, instance_id TEXT, pid INTEGER, claimed_at INTEGER
     )`);
     this.db.run("CREATE TABLE IF NOT EXISTS registry_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    // #1779 T3a: one host process per runtime root, claimed here so a second starter cannot take over a live host's socket.
+    this.db.run("CREATE TABLE IF NOT EXISTS host_claims (runtime_root TEXT PRIMARY KEY, host_id TEXT NOT NULL, pid INTEGER NOT NULL, pid_signature TEXT, claimed_at INTEGER NOT NULL)");
     const columns = this.db.query("PRAGMA table_info(projects)").all() as { name: string }[];
     if (!columns.some((c) => c.name === "pid_signature")) {
       try { this.db.run("ALTER TABLE projects ADD COLUMN pid_signature TEXT"); }
@@ -154,6 +156,25 @@ export class Registry {
     });
     this.runtimeCaptureLocked(tx);
     return claimed;
+  }
+
+  /**
+   * #1779 T3a: claim the host of a runtime root. Atomic in one immediate transaction: the claim is refused while another host's process is live or uncertain,
+   * and taken over only when that process is gone. Only the winner may remove a stale socket file and listen; a loser joins the answering host or fails closed.
+   */
+  claimHost(runtimeRoot: string, hostId: string, pid: number, signature?: string): { claimed: true } | { claimed: false; holderPid: number } {
+    let outcome: { claimed: true } | { claimed: false; holderPid: number } = { claimed: true };
+    const tx = this.db.transaction(() => {
+      const row = this.db.query("SELECT host_id, pid, pid_signature FROM host_claims WHERE runtime_root = ?").get(runtimeRoot) as { host_id: string; pid: number; pid_signature: string | null } | null;
+      if (row && row.host_id !== hostId && processLiveness(row.pid, row.pid_signature) !== "gone") { outcome = { claimed: false, holderPid: row.pid }; return; }
+      this.db.query("INSERT OR REPLACE INTO host_claims (runtime_root, host_id, pid, pid_signature, claimed_at) VALUES (?, ?, ?, ?, ?)").run(runtimeRoot, hostId, pid, signature ?? null, Date.now());
+    });
+    this.runtimeCaptureLocked(tx);
+    return outcome;
+  }
+
+  releaseHost(runtimeRoot: string, hostId: string): void {
+    this.db.query("DELETE FROM host_claims WHERE runtime_root = ? AND host_id = ?").run(runtimeRoot, hostId);
   }
 
   release(id: string, instanceId: string): void {
