@@ -23321,753 +23321,6 @@ var init_definition = __esm(() => {
 function builtinCliEntries(definitions) {
   return Object.freeze(definitions.flatMap((definition) => definition.cli.entry ? [Object.freeze({ ...definition.cli.entry, command: definition.cli.command })] : []));
 }
-// src/adapters/definitions/native-cli-preview-claude.ts
-import { readFileSync as readFileSync12 } from "fs";
-import { join as join27 } from "path";
-function previewClaude(ctx) {
-  const { args, cwd, stateDir, cliDir, unattended, config } = ctx;
-  const { buildLaunch, claudeObservationHooks } = ctx.helpers;
-  const state = previewState(args, ctx.baseEnvNames), { unresolved } = state;
-  let envNames = state.envNames;
-  let launch;
-  let original;
-  for (const file of [join27(cwd, ".claude/settings.local.json"), join27(cwd, ".claude/settings.json"), join27(process.env.HOME ?? "", ".claude/settings.json")]) {
-    try {
-      original ??= JSON.parse(readFileSync12(file, "utf8")).statusLine;
-    } catch {}
-  }
-  const facts = claudeObservationHooks(config, { script: join27(cliDir, "facts-hook.ts"), stateDir });
-  launch = buildLaunch("claude", args, { preview: true, unattended, statusLine: { script: join27(cliDir, "statusline-tee.ts"), stateDir, ...original ? { original: { command: original.command ? REDACTED : "", ...typeof original.refreshInterval === "number" && Number.isFinite(original.refreshInterval) ? { refreshInterval: original.refreshInterval } : {}, ...typeof original.padding === "number" && Number.isFinite(original.padding) ? { padding: original.padding } : {} } } : {} }, ...facts ? { facts } : {} });
-  const safeArgs = args.map((arg, i) => {
-    if (args[i - 1] === "--settings")
-      return "{}";
-    if (arg.startsWith("--settings="))
-      return "--settings={}";
-    if (["--unattended", "--safe", "--new"].includes(arg))
-      return arg;
-    return publicArg(arg);
-  });
-  const publicLaunch = buildLaunch("claude", safeArgs, { preview: true, unattended, statusLine: {
-    script: join27(cliDir, "statusline-tee.ts"),
-    stateDir,
-    ...original ? { original: { command: original.command ? REDACTED : "", ...typeof original.refreshInterval === "number" && Number.isFinite(original.refreshInterval) ? { refreshInterval: original.refreshInterval } : {}, ...typeof original.padding === "number" && Number.isFinite(original.padding) ? { padding: original.padding } : {} } } : {}
-  }, facts });
-  publicLaunch.args.splice(0, 2, ...launch.args.slice(0, 2));
-  launch = publicLaunch;
-  envNames.push("AGENTHUB_CHANNEL");
-  envNames.push("AGENTHUB_INSTANCE_ID", "AGENTHUB_LAUNCH_ID");
-  unresolved.push({ field: "env.AGENTHUB_INSTANCE_ID", reason: "injected when an existing daemon instance is read at launch; preview does not read runtime state" });
-  unresolved.push({ field: "env.AGENTHUB_LAUNCH_ID", reason: "allocated only for a verified Orca terminal launch; preview does not query Orca, allocate identity or write launch records" });
-  return finishPreview(ctx, launch, envNames, unresolved, undefined, launch.args.includes("--settings") ? launch.args[launch.args.indexOf("--settings") + 1] : undefined);
-}
-var init_native_cli_preview_claude = () => {};
-
-// src/adapters/definitions/native-cli-preview-codex.ts
-function previewCodex(ctx) {
-  const { args, unattended, config } = ctx;
-  const { buildLaunch } = ctx.helpers;
-  const state = previewState(args, ctx.baseEnvNames), { unresolved } = state;
-  let envNames = state.envNames;
-  let launch;
-  launch = buildLaunch("codex", args, { unattended, proxyUrl: UNRESOLVED, codexBin: config.codex_bin === "codex" ? "codex" : REDACTED });
-  const passthrough = args.filter((arg) => !["--unattended", "--safe", "--new"].includes(arg));
-  launch.args = launch.args.slice(0, launch.args.length - passthrough.length).concat(passthrough.map(publicArg));
-  unresolved.push({ field: "proxyUrl", reason: "assigned when the native adapter starts; preview does not start it" });
-  envNames.push("AGENTHUB_INSTANCE_ID", "AGENTHUB_LAUNCH_ID");
-  unresolved.push({ field: "env.AGENTHUB_INSTANCE_ID", reason: "injected when a verified Orca terminal launch is recorded against the daemon; preview does not record it" });
-  unresolved.push({ field: "env.AGENTHUB_LAUNCH_ID", reason: "allocated only for a verified Orca terminal launch; preview does not query Orca, allocate identity or write launch records" });
-  return finishPreview(ctx, launch, envNames, unresolved, undefined);
-}
-var init_native_cli_preview_codex = () => {};
-
-// src/cli/kimi-plugin.ts
-import { randomUUID as randomUUID12 } from "crypto";
-import { closeSync as closeSync15, lstatSync as lstatSync25, mkdirSync as mkdirSync13, openSync as openSync15, readFileSync as readFileSync13, renameSync as renameSync7, rmdirSync as rmdirSync4, unlinkSync as unlinkSync5, writeFileSync as writeFileSync11 } from "fs";
-import { dirname as dirname16, isAbsolute as isAbsolute10, join as join28 } from "path";
-function file(path, cap) {
-  const stat = lstatSync25(path, { throwIfNoEntry: false });
-  if (!stat)
-    return;
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > cap)
-    throw new Error(`${path} must be a bounded regular file`);
-  return { stat, bytes: readFileSync13(path) };
-}
-function parse2(value, name) {
-  if (!value)
-    return;
-  try {
-    const row = JSON.parse(value.bytes.toString("utf8"));
-    if (!object8(row))
-      throw new Error("not an object");
-    return row;
-  } catch {
-    throw new Error(`${name} is not valid JSON`);
-  }
-}
-function atomic(path, bytes, before) {
-  const current = lstatSync25(path, { throwIfNoEntry: false });
-  if (before ? !current || current.dev !== before.dev || current.ino !== before.ino : current)
-    throw new Error(`${path} changed before its managed write`);
-  const temporary = `${path}.${randomUUID12()}.tmp`;
-  let fd;
-  try {
-    fd = openSync15(temporary, "wx", 384);
-    writeFileSync11(fd, bytes);
-    closeSync15(fd);
-    fd = undefined;
-    renameSync7(temporary, path);
-  } finally {
-    if (fd !== undefined)
-      closeSync15(fd);
-    try {
-      unlinkSync5(temporary);
-    } catch {}
-  }
-}
-function removeFile(path, expected) {
-  const current = lstatSync25(path, { throwIfNoEntry: false });
-  if (!current || !current.isFile() || current.isSymbolicLink() || current.nlink !== 1 || !readFileSync13(path).equals(expected))
-    return;
-  unlinkSync5(path);
-}
-function manifest() {
-  return { name: ID2, version: "1.0.0", description: "Managed by the ahub kimi launcher for this launch only.", hooks: EVENTS4.map((event) => ({ event, command: `bun ./kimi-hook.js ${event}`, timeout: 5 })) };
-}
-function ownerProof(options) {
-  const pid = options.ownerPid ?? process.pid, signature = options.ownerSignature ?? processSignature(pid);
-  if (!Number.isSafeInteger(pid) || pid <= 0 || !signature)
-    throw new Error("Kimi plugin ownership cannot be proven");
-  return { pid, signature };
-}
-function staleOwner(record, options) {
-  const owner = record.agentHubOwner;
-  if (!object8(owner) || !Number.isSafeInteger(owner.pid) || owner.pid <= 0 || typeof owner.signature !== "string" || !owner.signature)
-    return false;
-  try {
-    return (options.liveness ?? processLiveness)(owner.pid, owner.signature) === "gone";
-  } catch {
-    return false;
-  }
-}
-function plan2(options) {
-  if (!isAbsolute10(options.home) || !isAbsolute10(options.hookScript) || !/^[A-Za-z0-9._:-]{1,128}$/.test(options.launchId))
-    throw new Error("Kimi home, hook bundle and launch identity must be valid");
-  directory(options.home);
-  const hook = file(options.hookScript, MAX_HOOK);
-  if (!hook)
-    throw new Error("Kimi hook bundle is missing");
-  const root = join28(options.home, "plugins"), managed = join28(root, "managed", ID2), installed = join28(root, "installed.json");
-  const installedBefore = file(installed, MAX_INSTALLED), document = parse2(installedBefore, installed);
-  if (document && (document.version !== 1 || !Array.isArray(document.plugins)))
-    throw new Error(`${installed} has an unsupported shape`);
-  const records = document?.plugins ?? [];
-  if (records.some((row) => !object8(row)))
-    throw new Error(`${installed} has an invalid plugin row`);
-  const record = records.find((row) => row.id === ID2);
-  if (record && record.agentHubLaunch !== options.launchId && options.replaceStale === true && !staleOwner(record, options))
-    throw new Error("Kimi's agent-hub plugin owner is active or unknown; it was not changed");
-  if (record && (record.root !== managed || record.source !== "local-path" || record.origin !== "custom" || record.enabled !== true || typeof record.originalSource !== "string" || record.agentHubLaunch !== options.launchId && options.replaceStale !== true)) {
-    throw new Error("Kimi's agent-hub plugin belongs to another launch or is disabled; it was not changed");
-  }
-  const manifestBefore = file(join28(managed, "kimi.plugin.json"), MAX_INSTALLED), hookBefore = file(join28(managed, "kimi-hook.js"), MAX_HOOK);
-  const nextManifest = Buffer.from(`${JSON.stringify(manifest(), null, 2)}
-`);
-  const now = new Date(options.now ?? Date.now()).toISOString();
-  const changed = !record || record.agentHubLaunch !== options.launchId || !record.agentHubOwner || !manifestBefore?.bytes.equals(nextManifest) || !hookBefore?.bytes.equals(hook.bytes) || record.originalSource !== dirname16(options.hookScript);
-  const nextRecord = {
-    id: ID2,
-    root: managed,
-    source: "local-path",
-    origin: "custom",
-    enabled: true,
-    installedAt: typeof record?.installedAt === "string" ? record.installedAt : now,
-    updatedAt: changed ? now : typeof record?.updatedAt === "string" ? record.updatedAt : now,
-    originalSource: dirname16(options.hookScript),
-    agentHubLaunch: options.launchId,
-    agentHubOwner: record && record.agentHubLaunch === options.launchId && record.agentHubOwner ? record.agentHubOwner : ownerProof(options)
-  };
-  const nextDocument = { version: 1, plugins: [...records.filter((row) => row.id !== ID2), nextRecord] };
-  return {
-    root,
-    managed,
-    installed,
-    ...record ? { record } : {},
-    changed,
-    targets: [
-      { path: join28(managed, "kimi.plugin.json"), next: nextManifest, ...manifestBefore ? { before: manifestBefore } : {} },
-      { path: join28(managed, "kimi-hook.js"), next: hook.bytes, ...hookBefore ? { before: hookBefore } : {} },
-      { path: installed, next: Buffer.from(`${JSON.stringify(nextDocument, null, 2)}
-`), ...installedBefore ? { before: installedBefore } : {} }
-    ]
-  };
-}
-function kimiPluginPreview(home, hookScript) {
-  if (!isAbsolute10(home) || !isAbsolute10(hookScript))
-    throw new Error("Kimi home and hook bundle must be absolute paths");
-  directory(home, false);
-  if (!file(hookScript, MAX_HOOK))
-    throw new Error("Kimi hook bundle is missing");
-  return { file: join28(home, "plugins", "managed", ID2), changed: true, action: "only after Kimi 2.5.2 is confirmed, install the launch-scoped completion plugin and remove it on exit; other versions keep the existing TUI with no plugin" };
-}
-function locked(options, run) {
-  if (!isAbsolute10(options.home))
-    throw new Error("Kimi home must be an absolute path");
-  directory(options.home);
-  const path = join28(options.home, "agent-hub-plugin.lock");
-  let fd;
-  try {
-    fd = openSync15(path, "wx", 384);
-  } catch {
-    throw new Error(`Another Kimi plugin replacement is active or left a stale lock; retry after it exits or inspect ${path}`);
-  }
-  try {
-    return run();
-  } finally {
-    closeSync15(fd);
-    unlinkSync5(path);
-  }
-}
-function ensureKimiPlugin(options) {
-  return locked(options, () => {
-    const current = plan2(options);
-    if (!current.changed)
-      return { changed: false };
-    for (const path of [join28(options.home, "plugins"), join28(options.home, "plugins", "managed"), current.managed]) {
-      if (!directory(path, false))
-        mkdirSync13(path, { mode: 448 });
-    }
-    for (const target of current.targets)
-      atomic(target.path, target.next, target.before?.stat);
-    return { changed: true };
-  });
-}
-function cleanupKimiPlugin(options) {
-  locked(options, () => {
-    const current = plan2({ ...options, replaceStale: false });
-    const installedBefore = file(current.installed, MAX_INSTALLED), document = parse2(installedBefore, current.installed);
-    const records = document?.plugins;
-    if (!document || !Array.isArray(records) || records.some((row) => !object8(row)))
-      throw new Error(`${current.installed} changed during the launch`);
-    const record = records.find((row) => row.id === ID2);
-    if (!record)
-      return;
-    if (record.root !== current.managed || record.enabled !== true)
-      throw new Error("Kimi's agent-hub plugin changed during the launch; leaving it installed");
-    const next = { version: 1, plugins: records.filter((row) => row.id !== ID2) };
-    atomic(current.installed, Buffer.from(`${JSON.stringify(next, null, 2)}
-`), installedBefore?.stat);
-    const [manifestTarget, hookTarget] = current.targets;
-    removeFile(join28(current.managed, "kimi.plugin.json"), manifestTarget.next);
-    removeFile(join28(current.managed, "kimi-hook.js"), hookTarget.next);
-    try {
-      rmdirSync4(current.managed);
-    } catch {}
-  });
-}
-var EVENTS4, ID2 = "agent-hub", MAX_INSTALLED, MAX_HOOK, object8 = (value) => !!value && typeof value === "object" && !Array.isArray(value), directory = (path, required = true) => {
-  const stat = lstatSync25(path, { throwIfNoEntry: false });
-  if (stat && (!stat.isDirectory() || stat.isSymbolicLink()))
-    throw new Error(`${path} must be a plain directory`);
-  if (!stat && required)
-    throw new Error(`${path} must exist`);
-  return stat;
-};
-var init_kimi_plugin = __esm(() => {
-  init_process_signature();
-  EVENTS4 = ["TurnStarted", "Stop", "StopFailure", "Interrupt", "SessionEnd", "TaskStarted", "Notification"];
-  MAX_INSTALLED = 1024 * 1024;
-  MAX_HOOK = 8 * 1024 * 1024;
-});
-
-// src/adapters/definitions/native-cli-preview-kimi.ts
-import { join as join29 } from "path";
-import { homedir as homedir7 } from "os";
-function previewKimi(ctx) {
-  const { args, cwd, stateDir, cliDir, config } = ctx;
-  const { childEnv, startModeOf, buildKimiLaunch, buildKimiTuiLaunch, nativeLaunchEnv, kimiMcpPlan } = ctx.helpers;
-  const state = previewState(args, ctx.baseEnvNames), { unresolved, value } = state;
-  let envNames = state.envNames;
-  let launch;
-  let kimiMetadata;
-  let completionPlugin;
-  const model = value("--model");
-  const mode = value("--mode") ?? startModeOf(config.peers, "kimi");
-  if (mode !== "tui" && mode !== "headless")
-    throw new Error("invalid Kimi mode");
-  for (let i = 0;i < args.length; i += 2)
-    if (!["--model", "--mode"].includes(args[i]) || !args[i + 1])
-      throw new Error("unknown Kimi option");
-  if (mode === "headless") {
-    launch = buildKimiLaunch(nativeCommand(config.kimi_cmd, ["kimi", "acp"]), model ? REDACTED : undefined);
-    unresolved.push({ field: "sessionId", reason: "ACP session identity is available only after native initialization" });
-  } else {
-    const native = buildKimiTuiLaunch(config.kimi_cmd, model ? REDACTED : undefined);
-    launch = { ...native, cmd: native.cmd === "kimi" ? "kimi" : REDACTED, args: native.args.map((arg) => arg === "--model" || arg === REDACTED ? arg : REDACTED) };
-    const nativeEnv = nativeLaunchEnv("kimi", childEnv());
-    envNames = Object.keys(nativeEnv).concat(["AGENTHUB_STATE_DIR", "AGENTHUB_PROJECT_DIR", "AGENTHUB_INSTANCE_ID", "AGENTHUB_LAUNCH_ID", "AGENTHUB_HOOK_PURPOSE"]);
-    unresolved.push({ field: "nativeLaunchId", reason: "native completion facts bind to the launch admitted by the running hub" });
-    const home = nativeEnv.KIMI_CODE_HOME ?? join29(nativeEnv.HOME ?? homedir7(), ".kimi-code");
-    completionPlugin = kimiPluginPreview(home, join29(cliDir, "../../plugins/agent-hub/kimi-hook.js"));
-  }
-  const { file, action, changed, tracked } = kimiMcpPlan(cwd, stateDir, join29(cliDir, "../../plugins/agent-hub/server.js"), mode);
-  kimiMetadata = { mode, mcp: { file, action, changed, tracked }, ...completionPlugin ? { completionPlugin } : {} };
-  return finishPreview(ctx, launch, envNames, unresolved, kimiMetadata);
-}
-var init_native_cli_preview_kimi = __esm(() => {
-  init_kimi_plugin();
-});
-
-// src/adapters/definitions/native-cli-preview-pi.ts
-import { join as join30, resolve as resolve15 } from "path";
-function previewPi(ctx) {
-  const { args, stateDir, cliDir, config } = ctx;
-  const { relayModelIds, buildPiLaunch, startModeOf } = ctx.helpers;
-  const state = previewState(args, ctx.baseEnvNames), { unresolved, value } = state;
-  let envNames = state.envNames;
-  let launch;
-  const mode = value("--mode") ?? startModeOf(config.peers, "pi");
-  const backend = value("--backend") ?? config.pi.backend;
-  if (!["headless", "tui"].includes(mode) || !["auto", "dgx", "mlx"].includes(backend) || value("--session-id") && value("--session-file"))
-    throw new Error("invalid Pi options");
-  if (args.includes("--replace-session") && (!value("--session-file") || value("--session-id")))
-    throw new Error("--replace-session requires --session-file, without --session-id");
-  for (let i = 0;i < args.length; i++) {
-    if (args[i] === "--replace-session")
-      continue;
-    if (!["--mode", "--backend", "--model", "--session-id", "--session-file"].includes(args[i]) || !value(args[i]))
-      throw new Error("unknown Pi option");
-    i++;
-  }
-  if (args.includes("--replace-session"))
-    unresolved.push({ field: "session replacement", reason: "requires a person, a validated managed file and an offline settled owner at runtime; preview changes nothing" });
-  const models = relayModelIds({ enableHubAuto: true, mlx: config.mlx.enabled === false ? undefined : config.mlx, mlxAlias: "mlx/fast", allowedDGXmodels: { "dgx/coding": config.pi.dgx_coding, "dgx/fast": config.pi.dgx_fast } });
-  const pi = buildPiLaunch({
-    stateDir,
-    cmd: nativeCommand(config.pi.cmd, ["pi"]),
-    mode,
-    backend,
-    ...value("--model") ? { model: REDACTED } : {},
-    ...value("--session-id") ? { sessionId: REDACTED } : {},
-    ...value("--session-file") ? { sessionFile: REDACTED } : {},
-    relay: { url: UNRESOLVED, token: UNRESOLVED, models: models.map((id) => ({ id })) },
-    tools: [],
-    preamble: REDACTED,
-    maxSteps: config.pi.max_steps
-  }, {}, resolve15(join30(cliDir, "../pi/extension.ts")), UNRESOLVED, UNRESOLVED);
-  launch = pi;
-  envNames = Object.keys(pi.env).concat(["PATH", "HOME", "USER", "SHELL", "TMPDIR", "TERM", "TERM_PROGRAM", "LANG", "LC_ALL", "LC_CTYPE", "NO_COLOR", "CODEX_HOME"].filter((key) => process.env[key] !== undefined));
-  if (mode === "tui")
-    envNames.push("AGENTHUB_STATE_DIR", "AGENTHUB_PROJECT_DIR");
-  unresolved.push({ field: "bridge/relay endpoints and owner credentials", reason: "assigned at runtime; preview does not bind a server or start a model" });
-  if (!value("--session-id") && !value("--session-file"))
-    unresolved.push({ field: "sessionId", reason: "new native session identity is not allocated by preview" });
-  return finishPreview(ctx, launch, envNames, unresolved, undefined);
-}
-var init_native_cli_preview_pi = () => {};
-
-// src/adapters/definitions/native-cli-preview-jcode.ts
-function previewJcode(ctx) {
-  const { args, config, instance } = ctx;
-  const { jcodeCommand, jcodeTuiCommand, qwenSessionId, startModeOf } = ctx.helpers;
-  const state = previewState(args, ctx.baseEnvNames), { unresolved, value } = state;
-  let envNames = state.envNames;
-  let launch;
-  const mode = value("--mode") ?? startModeOf(config.peers, "jcode"), model = value("--model"), profile = value("--provider-profile"), session = value("--session-id");
-  if (mode !== "headless" && mode !== "tui")
-    throw new Error("invalid Jcode start mode");
-  for (let i = 0;i < args.length; i += 2)
-    if (!["--model", "--mode", "--provider-profile", "--session-id"].includes(args[i]) || !args[i + 1])
-      throw new Error("unknown Jcode option");
-  if (session !== undefined && !qwenSessionId(session))
-    throw new Error("invalid Jcode session identity");
-  const declared = instance ? config.instances?.[instance] : undefined;
-  const provider = declared?.provider ? REDACTED : undefined, modelWord = model || declared?.model ? REDACTED : undefined;
-  const profileWord = profile || declared?.provider_profile || config.jcode_provider_profile ? REDACTED : undefined;
-  const cmd = mode === "tui" ? jcodeTuiCommand(nativeCommand(config.jcode_cmd, ["jcode"]), UNRESOLVED, UNRESOLVED, modelWord, profileWord, provider) : jcodeCommand(nativeCommand(config.jcode_cmd, ["jcode"]), "acp", UNRESOLVED, UNRESOLVED, modelWord, profileWord, provider, instance ?? "jcode");
-  launch = { cmd: cmd[0], args: cmd.slice(1) };
-  unresolved.push({ field: "ownedDaemon", reason: "private daemon/socket and source-pinned native identity verified at start; preview starts nothing" });
-  unresolved.push({ field: "hubTools", reason: "project MCP bridge required; native tool-call receipt remains unverified" });
-  return { ...finishPreview(ctx, launch, envNames, unresolved), mode };
-}
-var init_native_cli_preview_jcode = () => {};
-
-// src/adapters/definitions/native-daemon-policy.ts
-var claudeRecoveryLaunch = (instance) => ({ kind: "claude-channel", peer: instance }), kimiRecoveryLaunch = (instance) => ({ kind: "kimi-tui", peer: instance, mode: "tui" }), claudeRetainedTerminalNotice = (instance) => `Stop ${instance}'s existing work in its retained terminal; removal detaches the hub connection and does not stop that terminal's work.`, piRetainedTerminalNotice = (instance, form) => form === "tui" ? claudeRetainedTerminalNotice(instance) : undefined, codexRetainedTerminalNotice = (_instance, _form, resumeCommand) => `Check codex's existing terminal and stop any remaining work. Its app-server and proxy stay available, but Codex 0.146.0 exits its TUI on disconnect and does not reconnect automatically; after ahub roster add codex, resume the previous session with ${resumeCommand}.`, codexRosterReturnNotice = (resumeCommand) => `Codex 0.146.0 needs a manual return: resume the previous native session with ${resumeCommand}.`, jcodeStartPreflight = (request) => request.form !== undefined && request.form !== "headless" && request.form !== "tui" ? "invalid Jcode start mode" : undefined, claudeObservedVersion = (context) => context.observedVersion, codexObservedVersion = (context) => context.peer?.version ?? context.observedVersion;
-
-// src/adapters/definitions/native-config-policy.ts
-function piConfigSchema(v) {
-  return { pi: v.block({ enabled: v.bool, auto_start: v.bool, cmd: v.argv, backend: v.words(["auto", "dgx", "mlx"]), dgx_coding: v.text, dgx_fast: v.text, max_steps: v.number(1, 1e6, true), max_continuations: v.number(0, 10, true) }) };
-}
-function localConfigSchema(v) {
-  return { local: v.block({ deny: v.strings, bash_network: (value, key) => {
-    if (value !== "direct")
-      v.bool(value, key);
-  }, network_allow: v.strings, max_steps: v.number(1, 1e6, true), read_allow: v.strings, doc_read: v.bool, web_fetch: v.block({ allow: (value, key) => {
-    webFetchAllow(value);
-  } }) }) };
-}
-function piRoutingSchema(v) {
-  return { pi: v.block({ dgx_max_context_tokens: v.number(), mlx_max_context_tokens: v.number(), efficient_wait_ms: v.number(0, 119999) }) };
-}
-function localRoutingSchema(v) {
-  return { local: v.block({ route: v.text, fixed_model: v.text }) };
-}
-function piEffectiveConfig(raw, fail) {
-  const object = (value, key) => {
-    if (!value || typeof value !== "object" || Array.isArray(value))
-      return fail(key, "must be an object");
-    return value;
-  };
-  if (object(raw.mlx, "mlx").enabled === false && object(raw.pi, "pi").backend === "mlx")
-    fail("pi.backend", "conflicts with disabled mlx");
-}
-var PI_SETTINGS, PI_RESTART_REASONS, LOCAL_RESTART_REASONS;
-var init_native_config_policy = __esm(() => {
-  init_web_fetch_config();
-  PI_SETTINGS = [
-    { key: "pi.auto_start", group: "Start", label: "Start Pi with the hub", type: "boolean", store: "config", applies: "next use", risk: "raises", floor: false, path: ["pi", "auto_start"] }
-  ];
-  PI_RESTART_REASONS = {
-    "pi.dgx_coding": "Published Pi relay model catalogue requires a new daemon relay",
-    "pi.dgx_fast": "Published Pi relay model catalogue requires a new daemon relay",
-    "routing.pi": "Pi relay context and model publication are bound to the running relay"
-  };
-  LOCAL_RESTART_REASONS = {
-    "local.deny": "Existing native sessions retain their sandbox deny policy",
-    "local.read_allow": "Existing native sessions retain their sandbox read grants",
-    "local.bash_network": "Existing sandbox and egress proxy contracts require a new instance",
-    "local.network_allow": "Existing egress proxy ownership requires a new instance",
-    "local.doc_read": "The worker's tool list is bound when its session starts",
-    "local.web_fetch": "The worker's tool list and its web egress proxy are bound when the hub starts"
-  };
-});
-
-// src/adapters/definitions/native-configuration.ts
-var PI_CONFIGURATION, LOCAL_CONFIGURATION, NATIVE_CONFIGURATION;
-var init_native_configuration = __esm(() => {
-  init_native_config_policy();
-  PI_CONFIGURATION = Object.freeze({
-    schema: piConfigSchema,
-    routingSchema: piRoutingSchema,
-    settings: PI_SETTINGS,
-    restartReasons: PI_RESTART_REASONS,
-    validateEffective: piEffectiveConfig
-  });
-  LOCAL_CONFIGURATION = Object.freeze({
-    schema: localConfigSchema,
-    routingSchema: localRoutingSchema,
-    restartReasons: LOCAL_RESTART_REASONS
-  });
-  NATIVE_CONFIGURATION = Object.freeze([PI_CONFIGURATION, LOCAL_CONFIGURATION]);
-});
-
-// src/adapters/definitions/native-policy-aux.ts
-import { closeSync as closeSync16, constants as constants12, fstatSync as fstatSync14, openSync as openSync16, readdirSync as readdirSync6, readFileSync as readFileSync14 } from "fs";
-import { isAbsolute as isAbsolute11, join as join31, normalize } from "path";
-function claudeCrashPlan(_meta) {
-  return { how: "claude: the Claude Code plugin reconnects by itself while that session is still open" };
-}
-function codexCrashPlan(meta) {
-  return { how: `codex: its app-server died with the hub; run ahub codex again${str3(meta.threadId) ? ` (its conversation was thread ${meta.threadId})` : ""}` };
-}
-function jcodeCrashPlan(_meta) {
-  return { how: "jcode: native ACP load (verified on 0.94.0 and 0.98.1) does not prove the restored id; reopen the original conversation with its native client, no automatic fresh replacement" };
-}
-function kimiCrashPlan(meta) {
-  const launch = meta.launch && typeof meta.launch === "object" ? meta.launch : {};
-  const model = str3(launch.model);
-  const sessionId = str3(meta.sessionId);
-  if (!sessionId)
-    return { how: "kimi: no session id was recorded; start it again with ahub kimi" };
-  return { resume: { sessionId, ...model ? { model } : {} }, how: `kimi: session ${sessionId} can be loaded again (ACP session/load)` };
-}
-function piCrashPlan(meta) {
-  const launch = meta.launch && typeof meta.launch === "object" ? meta.launch : {};
-  const model = str3(launch.model);
-  const fresh = {};
-  for (const k of ["backend", "model"])
-    if (str3(launch[k]))
-      fresh[k] = str3(launch[k]);
-  const sessionFile = str3(meta.sessionFile) ?? str3(launch.sessionFile);
-  if (!sessionFile)
-    return { fresh, ...str3(launch.mode) === "tui" ? { tui: true } : {}, how: "pi: no session file was recorded; start it again with ahub pi" };
-  if (str3(launch.mode) === "tui")
-    return { fresh, tui: true, how: `pi: it ran in a terminal; start it again with ahub pi --mode tui --session-file ${sessionFile}` };
-  const args = { sessionFile };
-  for (const k of ["mode", "backend", "model"])
-    if (str3(launch[k]))
-      args[k] = str3(launch[k]);
-  return { fresh, resume: args, how: `pi: its session file can be resumed (${sessionFile})` };
-}
-function localCrashPlan(meta) {
-  const launch = meta.launch && typeof meta.launch === "object" ? meta.launch : {};
-  const model = str3(launch.model);
-  const route = str3(launch.route);
-  const args = route ? { route } : model ? { model } : {};
-  return { resume: args, how: "local: starts again without its history (the worker keeps none across a hub stop)" };
-}
-function claudePlugins(root, cwd) {
-  const enabled = new Map;
-  for (const file of [join31(root, "settings.json"), ...cwd ? [join31(cwd, ".claude", "settings.json"), join31(cwd, ".claude", "settings.local.json")] : []]) {
-    const map = json(file)?.enabledPlugins;
-    if (map && typeof map === "object")
-      for (const [key, on] of Object.entries(map))
-        enabled.set(key, on === true);
-  }
-  const installed = json(join31(root, "plugins", "installed_plugins.json"))?.plugins ?? {};
-  const out = [];
-  for (const [key, on] of enabled) {
-    if (!on)
-      continue;
-    const name = CLAUDE_ONLY.get(key) ?? PLUGINS.get(key.split("@")[0]);
-    const entries = Array.isArray(installed[key]) ? installed[key] : [];
-    const entry = entries.find((e) => e?.scope === "user") ?? entries.find((e) => e?.projectPath === cwd);
-    if (name && entry)
-      out.push({ name, version: version2(entry.version) });
-  }
-  return out;
-}
-function codexPlugins(root) {
-  const config = text2(join31(root, "config.toml"));
-  if (config === undefined)
-    return [];
-  const found = new Map, disabled = new Set;
-  for (const m of config.matchAll(/^\[plugins\."([^"@]+)@([^"]+)"\]\s*\n((?:(?!\[)[^\n]*\n?)*)/gm))
-    if (!/^\s*enabled\s*=\s*false\b/m.test(m[3] ?? ""))
-      found.set(m[1], m[2]);
-    else
-      disabled.add(m[1] + "@" + m[2]);
-  for (const m of config.matchAll(/^\[hooks\.state\."([^"@]+)@([^":]+):/gm))
-    if (!disabled.has(m[1] + "@" + m[2]))
-      found.set(m[1], m[2]);
-  const out = [];
-  for (const [plugin, market] of found) {
-    const name = PLUGINS.get(plugin);
-    if (!name)
-      continue;
-    let versions = [];
-    try {
-      versions = readdirSync6(join31(root, "plugins", "cache", market, plugin));
-    } catch {}
-    out.push({ name, version: versions.length === 1 ? version2(versions[0]) : null });
-  }
-  return out;
-}
-function parsePiContinuity(value) {
-  const record = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-  const text = (v, max) => typeof v === "string" && v.length > 0 && v.length <= max && !/[\x00-\x1f\x7f]/.test(v);
-  const id = (v) => text(v, 256) && /^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(v);
-  if (!record(value) || Object.keys(value).some((key) => !["sessionId", "sessionFile", "backend", "model"].includes(key)) || !id(value.sessionId) || value.sessionFile !== undefined && !absoluteContinuityPath(value.sessionFile) || value.backend !== undefined && !["auto", "dgx", "mlx"].includes(String(value.backend)) || value.model !== undefined && !text(value.model, 4096))
-    return;
-  return { sessionId: value.sessionId, ...value.sessionFile === undefined ? {} : { sessionFile: value.sessionFile }, ...value.backend === undefined ? {} : { backend: value.backend }, ...value.model === undefined ? {} : { model: value.model } };
-}
-function absoluteContinuityPath(value) {
-  return typeof value === "string" && value.length > 0 && value.length <= 4096 && !/[\x00-\x1f\x7f]/.test(value) && isAbsolute11(value) && normalize(value) === value;
-}
-var str3 = (value) => typeof value === "string" && value ? value : undefined, PLUGINS, CLAUDE_ONLY, text2 = (file) => {
-  let fd;
-  try {
-    fd = openSync16(file, constants12.O_RDONLY | constants12.O_NONBLOCK);
-    const st = fstatSync14(fd);
-    if (!st.isFile() || st.size > 1024 * 1024)
-      return;
-    return readFileSync14(fd, "utf8");
-  } catch {
-    return;
-  } finally {
-    if (fd !== undefined)
-      closeSync16(fd);
-  }
-}, json = (file) => {
-  try {
-    const v = JSON.parse(text2(file) ?? "");
-    return v && typeof v === "object" ? v : undefined;
-  } catch {
-    return;
-  }
-}, version2 = (v) => typeof v === "string" && /^[0-9A-Za-z.+_-]{1,40}$/.test(v) ? v : null, claudePluginInventory = (ctx) => claudePlugins(ctx.env.CLAUDE_CONFIG_DIR?.trim() || join31(ctx.home, ".claude"), ctx.cwd), codexPluginInventory = (ctx) => codexPlugins(ctx.env.CODEX_HOME?.trim() || join31(ctx.home, ".codex")), codexToolSemantic = (name, _command) => name.toLowerCase() === "filechange" ? "edit" : undefined;
-var init_native_policy_aux = __esm(() => {
-  PLUGINS = new Map([["claude-mem", "claude-mem"], ["ponytail", "ponytail"], ["open-code-review", "open-code-review"]]);
-  CLAUDE_ONLY = new Map([["codex@openai-codex", "codex-plugin"]]);
-});
-
-// src/adapters/definitions/native-recovery-continuity.ts
-function piRecoveryContinuity(peer, binding) {
-  const sessionId = binding?.sessionId ?? peer.sessionId;
-  if (!sessionId)
-    throw new Error("Pi recorded session unavailable; archive continuity bookmark was not written");
-  const backend = binding?.backend ?? peer.args?.backend;
-  return { pi: {
-    sessionId,
-    sessionFile: binding?.sessionFile ?? peer.sessionFile ?? peer.args?.sessionFile,
-    ...backend === "auto" || backend === "dgx" || backend === "mlx" ? { backend } : {},
-    model: binding?.model ?? peer.args?.model
-  } };
-}
-
-// src/adapters/definitions/native-cli-pi.ts
-function parsePiFlags(args, fail) {
-  const usage = "usage: ahub pi [--mode headless|tui | --headless] [--backend auto|dgx|mlx] [--model <alias>] [--session-id <id> | --session-file <path>] [--replace-session --session-file <path>]";
-  if (args.includes("--headless")) {
-    if (args.includes("--mode"))
-      fail(usage);
-    args.splice(args.indexOf("--headless"), 1, "--mode", "headless");
-  }
-  for (const flag of ["--mode", "--backend", "--model", "--session-id", "--session-file"]) {
-    const index = args.indexOf(flag);
-    if (index >= 0 && (!args[index + 1] || args[index + 1].startsWith("--")))
-      fail(`${flag} needs a value`);
-  }
-  const mode = args.includes("--mode") ? args[args.indexOf("--mode") + 1] : undefined;
-  const backend = args.includes("--backend") ? args[args.indexOf("--backend") + 1] : undefined;
-  const model = args.includes("--model") ? args[args.indexOf("--model") + 1] : undefined;
-  const sessionId = args.includes("--session-id") ? args[args.indexOf("--session-id") + 1] : undefined;
-  const sessionFile = args.includes("--session-file") ? args[args.indexOf("--session-file") + 1] : undefined;
-  const replaceSession = args.includes("--replace-session");
-  if (replaceSession && (!sessionFile || sessionId))
-    fail("--replace-session requires --session-file, without --session-id");
-  const valueFlags = new Set(["--mode", "--backend", "--model", "--session-id", "--session-file"]);
-  for (let i = 0;i < args.length; i++) {
-    if (args[i] === "--replace-session")
-      continue;
-    if (!valueFlags.has(args[i]))
-      fail(`unknown Pi option: ${args[i]}`);
-    i++;
-  }
-  if (mode !== undefined && !["headless", "tui"].includes(mode) || backend !== undefined && !["auto", "dgx", "mlx"].includes(backend) || sessionId && sessionFile)
-    fail(usage);
-  return { ...replaceSession ? { replaceSession: true } : {}, ...mode ? { mode } : {}, ...backend ? { backend } : {}, ...model ? { model } : {}, ...sessionId ? { sessionId } : {}, ...sessionFile ? { sessionFile } : {} };
-}
-function piConductorStartArgs(args) {
-  if (args.length === 1 && args[0] === "--headless")
-    args.splice(0, 1, "--mode", "headless");
-  if (args.length && !(args.length === 2 && args[0] === "--mode" && ["headless", "tui"].includes(args[1] ?? "")))
-    return new Error("conductor starts accept no launch overrides; use ahub pi [--mode headless|tui]");
-  return args[1] ? { mode: args[1] } : {};
-}
-
-// src/cli/recovery-session-file.ts
-import { statSync as statSync6 } from "fs";
-import { homedir as homedir8 } from "os";
-import { join as join32 } from "path";
-function checkedSessionPath(binding, kind) {
-  if (kind === "rollout")
-    return join32(binding.launch.env.CODEX_HOME ?? join32(homedir8(), ".codex"), "sessions");
-  const config = binding.launch.env.CLAUDE_CONFIG_DIR ?? join32(homedir8(), ".claude");
-  const slug = binding.projectRoot.replace(/[^a-zA-Z0-9]/g, "-");
-  return join32(config, "projects", slug, `${binding.sessionId}.jsonl`);
-}
-function recordedFileState(file) {
-  try {
-    return statSync6(file).isFile() ? "found" : "unknown";
-  } catch (error) {
-    return error.code === "ENOENT" ? "missing" : "unknown";
-  }
-}
-var init_recovery_session_file = () => {};
-
-// src/adapters/definitions/native-recovery.ts
-import { readdirSync as readdirSync7 } from "fs";
-import { basename as basename7, join as join33 } from "path";
-var rolloutState = (binding) => {
-  try {
-    return readdirSync7(checkedSessionPath(binding, "rollout"), { recursive: true }).some((name) => String(name).endsWith(".jsonl") && basename7(String(name)).includes(binding.sessionId));
-  } catch (error) {
-    return error.code === "ENOENT" ? false : "unknown";
-  }
-}, transcriptState = (binding) => {
-  const state = recordedFileState(checkedSessionPath(binding, "transcript"));
-  return state === "unknown" ? "unknown" : state === "found";
-}, startupArgs = (peer) => Object.fromEntries(["mode", "backend", "model", "route"].flatMap((key) => typeof peer.args?.[key] === "string" ? [[key, peer.args[key]]] : [])), text3 = (value) => typeof value === "string" && value.length > 0, object9 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : {}, CODEX_RECOVERY_SESSION, CLAUDE_RECOVERY_SESSION, PI_RECOVERY_SESSION, KIMI_RECOVERY_SESSION, LOCAL_RECOVERY_SESSION, JCODE_RECOVERY_SESSION, QWEN_RECOVERY_SESSION;
-var init_native_recovery = __esm(() => {
-  init_events();
-  init_recovery_session_file();
-  CODEX_RECOVERY_SESSION = {
-    resumeArgv: (binding, fresh) => ["codex", ...fresh ? [] : ["resume", binding.sessionId]],
-    transcriptPath: (binding) => checkedSessionPath(binding, "rollout"),
-    transcriptExists: rolloutState,
-    personFresh: true,
-    missingEvidence: "rollout",
-    zeroTurn: ({ stateDir, binding, phase }) => {
-      if (phase !== "plan")
-        return false;
-      let current, started = false, turned = false;
-      for (const e of readEvents(join33(stateDir, "events.jsonl"))) {
-        if (e.type === "native_thread" && e.peer === binding.peer) {
-          current = e.thread;
-          if (e.thread === binding.sessionId && e.fresh)
-            started = true;
-        } else if (e.type === "turn_start" && e.peer === binding.peer && current === binding.sessionId)
-          turned = true;
-      }
-      return started && !turned;
-    }
-  };
-  CLAUDE_RECOVERY_SESSION = {
-    resumeArgv: (binding, fresh) => ["claude", ...fresh ? [] : ["--resume", binding.sessionId]],
-    transcriptPath: (binding) => checkedSessionPath(binding, "transcript"),
-    transcriptExists: transcriptState,
-    zeroTurn: ({ binding, phase }) => phase !== "plan" && transcriptState(binding) !== true,
-    personFresh: true,
-    missingEvidence: "transcript"
-  };
-  PI_RECOVERY_SESSION = {
-    restoreVersionGate: "pi",
-    resumeArgv: (binding) => [
-      "pi",
-      "--mode",
-      "tui",
-      ...binding.backend ? ["--backend", binding.backend] : [],
-      ...binding.model ? ["--model", binding.model] : [],
-      ...binding.sessionFile ? ["--session-file", binding.sessionFile] : ["--session-id", binding.sessionId]
-    ],
-    personFresh: false,
-    restoreArgs: (peer) => {
-      const args = startupArgs(peer);
-      if (typeof peer.args?.mode !== "string")
-        args.mode = "headless";
-      const file = peer.sessionFile ?? peer.args?.sessionFile;
-      if (typeof file === "string")
-        args["session-file"] = file;
-      else if (peer.sessionId)
-        args["session-id"] = peer.sessionId;
-      return args;
-    },
-    crashIdentity: (row) => {
-      const value = object9(row), args = object9(value.args), session = object9(value.session);
-      const sessionId = [value.sessionId, value.agentSessionId, value.resumeSessionId, session.id, session.sessionId].find(text3);
-      const sessionFile = [value.sessionFile, value.sessionPath, args.sessionFile, session.file, session.path].find(text3);
-      return { ...sessionId ? { sessionId } : {}, ...sessionFile ? { sessionFile } : {} };
-    }
-  };
-  KIMI_RECOVERY_SESSION = {
-    legacyHeadlessArgv: { file: "src/hub/start-mode.ts", exportName: "START_MODE_PEERS", argv: ["--mode", "headless"] },
-    restoreArgs: (peer) => {
-      const args = startupArgs(peer);
-      delete args.mode;
-      return args;
-    },
-    recoveryRefusal: (peer, phase = "plan") => peer.args?.mode === "tui" ? phase === "restore" ? "Kimi's pull-only terminal cannot be restored as a headless worker; end it in that terminal and make a new recovery plan" : "kimi: its pull-only terminal has no automatic restore; end it in that terminal, then make a new recovery plan (its session is not resumed by the hub)" : undefined
-  };
-  LOCAL_RECOVERY_SESSION = { restoreArgs: startupArgs };
-  JCODE_RECOVERY_SESSION = {
-    restoreVersionGate: "jcode",
-    legacyTargetSupport: { file: "src/hub/peer-catalog.ts", exportName: "OPTIONAL_PEERS", refusal: "target does not support Jcode; end it and make a new plan, or choose a supporting target; runtimes unchanged" },
-    recoveryRefusal: (_peer, phase = "plan") => phase === "restore" ? undefined : "jcode: source-pinned native load cannot prove conversation identity; end the peer and make a new recovery plan before effects",
-    restoreArgs: (peer) => ({ ...startupArgs(peer), ...peer.sessionId ? { "session-id": peer.sessionId } : {}, ...peer.args?.providerProfile ? { "provider-profile": peer.args.providerProfile } : {} })
-  };
-  QWEN_RECOVERY_SESSION = {
-    restoreVersionGate: "qwen",
-    legacyTargetSupport: { file: "src/hub/peer-catalog.ts", exportName: "OPTIONAL_PEERS", refusal: "target does not support Qwen; end Qwen and make a new plan, or choose a supporting target; runtimes unchanged" },
-    restoreArgs: (peer) => ({ ...startupArgs(peer), ...peer.sessionId ? { "session-id": peer.sessionId } : {} }),
-    recoveryRefusal: (peer, phase = "plan") => {
-      if (peer.args?.mode !== "tui")
-        return;
-      return phase === "restore" ? "Qwen's own terminal cannot be restored as a headless worker; end it in that terminal and make a new recovery plan" : "qwen: its own terminal has no automatic restore; end it in that terminal, then make a new recovery plan (restart it with ahub qwen --mode tui, which resumes its session)";
-    }
-  };
-});
-
 // src/adapters/claude-channel-evidence.ts
 import { spawnSync as spawnSync4 } from "child_process";
 function classifyClaudeParentCommand(command, rejectedArgument) {
@@ -24135,9 +23388,9 @@ var exports_native_cli_entry_claude = {};
 __export(exports_native_cli_entry_claude, {
   runClaudeEntry: () => runClaudeEntry
 });
-import { readFileSync as readFileSync15 } from "fs";
-import { join as join34 } from "path";
-import { randomUUID as randomUUID13 } from "crypto";
+import { readFileSync as readFileSync12 } from "fs";
+import { join as join27 } from "path";
+import { randomUUID as randomUUID12 } from "crypto";
 function managedSession(nativeArgs) {
   const separator = nativeArgs.indexOf("--");
   const options = separator < 0 ? nativeArgs : nativeArgs.slice(0, separator);
@@ -24155,7 +23408,7 @@ function managedSession(nativeArgs) {
     return;
   if (resume.length)
     return resume.length === 1 && isClaudeSessionUuid(resume[0]) ? resume[0] : undefined;
-  const id = randomUUID13();
+  const id = randomUUID12();
   nativeArgs.splice(options.length, 0, "--session-id", id);
   return id;
 }
@@ -24197,7 +23450,7 @@ async function runClaudeEntry(ctx) {
     process.env.AGENTHUB_INSTANCE_ID = control.instanceId;
     const terminal = await prepareTerminalLaunch(peer, cwd, stateDir, control.instanceId, ctx.instance ? { executionCwd } : undefined);
     if (!terminal)
-      process.env.AGENTHUB_LAUNCH_ID = randomUUID13();
+      process.env.AGENTHUB_LAUNCH_ID = randomUUID12();
     else {
       const hub = await ctx.connect();
       try {
@@ -24208,19 +23461,19 @@ async function runClaudeEntry(ctx) {
     }
   }
   let original;
-  for (const file of [join34(executionCwd, ".claude", "settings.local.json"), join34(executionCwd, ".claude", "settings.json"), join34(process.env.HOME ?? "", ".claude", "settings.json")]) {
+  for (const file of [join27(executionCwd, ".claude", "settings.local.json"), join27(executionCwd, ".claude", "settings.json"), join27(process.env.HOME ?? "", ".claude", "settings.json")]) {
     try {
-      original ??= JSON.parse(readFileSync15(file, "utf8")).statusLine;
+      original ??= JSON.parse(readFileSync12(file, "utf8")).statusLine;
     } catch {}
   }
-  const facts = claudeObservationHooks(projectConfig(), { script: join34(cliDir, "facts-hook.ts"), stateDir });
+  const facts = claudeObservationHooks(projectConfig(), { script: join27(cliDir, "facts-hook.ts"), stateDir });
   if (facts)
     facts.startCheck = true;
   let previousLaunch;
   try {
-    previousLaunch = JSON.parse(readFileSync15(join34(stateDir, claudeStateFile("claude-launch", peer)), "utf8"));
+    previousLaunch = JSON.parse(readFileSync12(join27(stateDir, claudeStateFile("claude-launch", peer)), "utf8"));
   } catch {}
-  const launch = buildLaunch("claude", args, { unattended: unattendedEnv, statusLine: { script: join34(cliDir, "statusline-tee.ts"), stateDir, ...original ? { original } : {} }, ...facts ? { facts } : {} });
+  const launch = buildLaunch("claude", args, { unattended: unattendedEnv, statusLine: { script: join27(cliDir, "statusline-tee.ts"), stateDir, ...original ? { original } : {} }, ...facts ? { facts } : {} });
   let result;
   try {
     let launchRecord;
@@ -24337,320 +23590,12 @@ var init_native_cli_entry_codex = __esm(() => {
   init_launch_check();
 });
 
-// src/adapters/definitions/native-cli-entry-kimi.ts
-var exports_native_cli_entry_kimi = {};
-__export(exports_native_cli_entry_kimi, {
-  runKimiEntry: () => runKimiEntry
-});
-import { join as join35, resolve as resolve16 } from "path";
-import { homedir as homedir9 } from "os";
-import { spawn as spawn10, spawnSync as spawnSync5 } from "child_process";
-import { mkdirSync as mkdirSync14 } from "fs";
-function kimiTuiVersionGate(stdout) {
-  const verdict = assessVersion("kimi-tui", COMPAT["kimi-tui"].parse(stdout));
-  if (!verdict.ok)
-    return { ok: false, message: verdict.reason };
-  return verdict.note ? { ok: true, message: verdict.note } : { ok: true };
-}
-function kimiTuiSpawnOptions(cwd, env) {
-  return { cwd, env, stdio: "inherit" };
-}
-function kimiTuiVersionProbe(launch) {
-  return { cmd: launch.cmd, args: [...launch.args, "--version"] };
-}
-function runKimiTui(cmd, args, cwd, env) {
-  const child = spawn10(cmd, args, kimiTuiSpawnOptions(cwd, env));
-  return new Promise((resolveExit) => {
-    const forward = (signal) => {
-      if (child.exitCode !== null || child.signalCode !== null)
-        return;
-      try {
-        child.kill(signal);
-      } catch {}
-    };
-    const onInterrupt = () => forward("SIGINT"), onTerminate = () => forward("SIGTERM"), onHangup = () => forward("SIGHUP");
-    const cleanup = () => {
-      process.off("SIGINT", onInterrupt);
-      process.off("SIGTERM", onTerminate);
-      process.off("SIGHUP", onHangup);
-    };
-    process.on("SIGINT", onInterrupt);
-    process.on("SIGTERM", onTerminate);
-    process.on("SIGHUP", onHangup);
-    child.once("error", (error) => {
-      cleanup();
-      resolveExit({ error, status: null });
-    });
-    child.once("close", (code) => {
-      cleanup();
-      resolveExit({ status: code });
-    });
-  });
-}
-async function runKimiEntry(ctx) {
-  const peer = ctx.instance ?? "kimi";
-  const { args, cwd, stateDir, cliDir, unattendedEnv, projectConfig, connect, fail, takeFlags } = ctx;
-  const { launcherPreview, readControl, startModeOf, buildKimiTuiLaunch, configureKimiMcp, nativeLaunchEnv, childEnv } = ctx.helpers;
-  if (args.includes("--print-command") || args.includes("--dry-run")) {
-    try {
-      return console.log(JSON.stringify(launcherPreview("kimi", args, cwd, stateDir, unattendedEnv), null, 2));
-    } catch {
-      fail("cannot preview launch: invalid arguments or configuration (details withheld to protect credentials)");
-    }
-  }
-  const { one, rest } = takeFlags(args, ["--mode", "--model"], []);
-  const acceptedMode = readControl(stateDir)?.startModes?.[peer];
-  const mode = one["--mode"] ?? (ctx.instance ? "headless" : acceptedMode ?? startModeOf(projectConfig().peers, "kimi")), model = one["--model"];
-  if (ctx.instance && mode !== "headless")
-    fail("extra Kimi instances require headless mode");
-  if (rest.length || !["tui", "headless"].includes(mode))
-    fail("usage: ahub kimi [--mode tui|headless] [--model <alias>]");
-  if (mode === "tui" && one["--mode"] === undefined && !(process.stdin.isTTY && process.stdout.isTTY)) {
-    if (model)
-      fail("Kimi's TUI needs a terminal for these options; run in a terminal or add --mode headless");
-    const hub = await connect();
-    try {
-      const snapshot = (await hub.request({ t: "status" })).status;
-      const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
-      if (warning)
-        console.error(warning);
-      const reply = await hub.request({ t: "peer_start", peer }, 35000);
-      if (!reply.ok)
-        fail(reply.error);
-      return console.log(reply.already ? "kimi is already attached" : `kimi: opened a terminal running ${reply.command}; it attaches pull-only when its TUI is ready`);
-    } finally {
-      hub.close();
-    }
-  }
-  const hub = await connect();
-  try {
-    if (mode === "tui") {
-      const snapshot = (await hub.request({ t: "status" })).status;
-      const rostered = rosterInStatus(snapshot, peer);
-      if (rostered === undefined)
-        fail("cannot read kimi's roster membership from the running hub; upgrade or restart it, then retry (nothing was started)");
-      if (!rostered)
-        fail("kimi is off roster; add it with ahub roster add kimi");
-      const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
-      if (warning)
-        console.error(warning);
-      printLaunchCheck(snapshot, peer, ctx.definition, "tui");
-      const owner = snapshot?.peers?.[peer];
-      if (owner && !["offline"].includes(owner.state) && !owner.pullOnly)
-        fail("Kimi is running headless; run ahub stop kimi before starting its TUI");
-      const admission = await hub.request({ t: "start", peer, args: { mode: "tui" }, operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
-      if (!admission.ok)
-        fail(admission.error);
-      const runningCommand = admission.retainedLaunchConfig?.kimi_cmd;
-      let launch;
-      let result;
-      try {
-        const running = Array.isArray(runningCommand) && runningCommand.every((arg) => typeof arg === "string");
-        const command = running ? runningCommand : projectConfig().kimi_cmd;
-        try {
-          launch = buildKimiTuiLaunch(command, model);
-        } catch (error) {
-          throw running ? new Error(`${error.message} (the command is the running hub's kimi_cmd: the value in the config file is retained until ahub settings reload)`) : error;
-        }
-        const probe = kimiTuiVersionProbe(buildKimiTuiLaunch(command));
-        const version = spawnSync5(probe.cmd, probe.args, { encoding: "utf8", timeout: 5000, maxBuffer: 4096, env: nativeLaunchEnv("kimi", childEnv()) });
-        const gate = kimiTuiVersionGate(version.status === 0 ? version.stdout : "");
-        if (version.status === 0 && version.stdout.trim() && gate.message)
-          console.error(`${gate.message}. Completion receipts are off; the TUI launches as before.`);
-        const serverBundle = bundleInStatus(snapshot) ?? resolve16(cliDir, "../../plugins/agent-hub/server.js");
-        const written = configureKimiMcp(cwd, stateDir, serverBundle, "tui");
-        if (written.tracked)
-          console.error(".kimi-code/mcp.json is tracked; the agent-hub entry contains machine paths. Review this local change before committing it.");
-        const nativeEnv = { ...nativeLaunchEnv("kimi", childEnv()), AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd };
-        if (!gate.ok) {
-          result = await runKimiTui(launch.cmd, launch.args, cwd, nativeEnv);
-        } else {
-          const nativeHome = nativeEnv.KIMI_CODE_HOME ?? join35(nativeEnv.HOME ?? homedir9(), ".kimi-code");
-          let nativeLaunchId, completionEnv, plugin;
-          try {
-            mkdirSync14(nativeHome, { recursive: true, mode: 448 });
-            const native = await hub.request({ t: "native_hook_launch", op: "begin", peer, nativeHome });
-            if (!native.ok || typeof native.launchId !== "string" || typeof native.instanceId !== "string")
-              throw new Error(native.error ?? "native hook launch was not admitted");
-            nativeLaunchId = native.launchId;
-            plugin = { home: nativeHome, hookScript: resolve16(serverBundle, "../kimi-hook.js"), launchId: native.launchId, replaceStale: true };
-            console.error(`Kimi TUI completion facts: installing a launch-scoped native plugin under ${join35(nativeHome, "plugins", "managed", "agent-hub")}; it will be removed after this TUI exits`);
-            ensureKimiPlugin(plugin);
-            completionEnv = { ...nativeEnv, AGENTHUB_INSTANCE_ID: native.instanceId, AGENTHUB_LAUNCH_ID: native.launchId, AGENTHUB_HOOK_PURPOSE: "facts" };
-          } catch (error) {
-            console.error(`Kimi TUI completion facts are unavailable: ${error.message}. Continuing without completion receipts; resolve the cause and restart to enable them.`);
-            if (nativeLaunchId)
-              await hub.request({ t: "native_hook_launch", op: "end", peer, launchId: nativeLaunchId }).catch(() => {});
-            if (plugin)
-              try {
-                cleanupKimiPlugin(plugin);
-              } catch {
-                console.error(`Managed Kimi plugin cleanup refused: files or ownership changed; inspect ${join35(nativeHome, "plugins", "managed", "agent-hub")} before removing it`);
-              }
-          }
-          if (completionEnv) {
-            try {
-              result = await runKimiTui(launch.cmd, launch.args, cwd, completionEnv);
-            } finally {
-              if (nativeLaunchId)
-                await hub.request({ t: "native_hook_launch", op: "end", peer, launchId: nativeLaunchId }).catch(() => {});
-              if (plugin)
-                try {
-                  cleanupKimiPlugin(plugin);
-                } catch {
-                  console.error(`Managed Kimi plugin cleanup refused: files or ownership changed; inspect ${join35(nativeHome, "plugins", "managed", "agent-hub")} before removing it`);
-                }
-            }
-          } else {
-            result = await runKimiTui(launch.cmd, launch.args, cwd, nativeEnv);
-          }
-        }
-      } finally {
-        if (admission.admissionId)
-          await hub.request({ t: "kimi_launch_end", admissionId: admission.admissionId }).catch(() => {});
-      }
-      if (result.error)
-        fail(`cannot run ${launch.cmd}: ${result.error.message}`);
-      process.exit(result.status ?? 1);
-    }
-    const snapshot = (await hub.request({ t: "status" })).status;
-    const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
-    if (warning)
-      console.error(warning);
-    const owner = snapshot?.peers?.[peer];
-    if (owner?.pullOnly && owner.state !== "offline")
-      fail("Kimi runs in a terminal; end it there before starting a headless one");
-    if (!ctx.instance)
-      configureKimiMcp(cwd, stateDir, resolve16(cliDir, "../../plugins/agent-hub/server.js"), "headless");
-    const res = await hub.request({ t: "start", peer, args: { mode: "headless", model }, operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
-    if (!res.ok)
-      fail(res.error);
-    console.log(res.already ? `${peer} is already attached` : `${peer} attached (headless). Talk to it with: ahub say @${peer} "..."`);
-  } finally {
-    hub.close();
-  }
-}
-var init_native_cli_entry_kimi = __esm(() => {
-  init_launch_check();
-  init_compat();
-  init_kimi_plugin();
-});
-
-// src/adapters/definitions/native-cli-entry-pi.ts
-var exports_native_cli_entry_pi = {};
-__export(exports_native_cli_entry_pi, {
-  runPiEntry: () => runPiEntry
-});
-async function runPiEntry(ctx) {
-  const peer = ctx.instance ?? "pi";
-  const { args, cwd, stateDir, unattendedEnv, projectConfig, connect, fail, execWithEnv } = ctx;
-  const { launcherPreview, startModeOf, readControl, prepareTerminalLaunch, registerTerminalLaunch } = ctx.helpers;
-  if (args.includes("--headless") && !args.includes("--mode"))
-    args.splice(args.indexOf("--headless"), 1, "--mode", "headless");
-  if (args.includes("--print-command") || args.includes("--dry-run")) {
-    try {
-      return console.log(JSON.stringify(launcherPreview("pi", args, cwd, stateDir, unattendedEnv), null, 2));
-    } catch {
-      fail("cannot preview launch: invalid arguments or configuration (details withheld to protect credentials)");
-    }
-  }
-  const flags = parsePiFlags(args, fail);
-  const acceptedMode = ctx.helpers.readControl(stateDir)?.startModes?.[peer];
-  const options = { ...flags, mode: flags.mode ?? (ctx.instance ? "headless" : acceptedMode ?? startModeOf(projectConfig().peers, "pi")) };
-  if (ctx.instance && options.mode !== "headless")
-    fail("extra Pi instances require headless mode");
-  if (flags.mode === undefined && options.mode === "tui" && !(process.stdin.isTTY && process.stdout.isTTY)) {
-    if (Object.keys(flags).length)
-      fail("Pi's TUI needs a terminal, and these options are not passed to one the hub opens: run this in a terminal, or add --mode headless");
-    const hub = await connect();
-    try {
-      const snapshot = (await hub.request({ t: "status" })).status;
-      const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
-      if (warning)
-        console.error(warning);
-      const reply = await hub.request({ t: "peer_start", peer }, 35000);
-      if (reply.ok !== true) {
-        const error = String(reply.error ?? "pi start refused");
-        fail(/unknown (?:control )?(?:message|request|command)(?:\b|:)|this hub does not know "peer_start"/i.test(error) ? `${error}; upgrade the running hub, or run ahub pi --mode headless` : error);
-      }
-      return console.log(reply.already ? "pi is already attached" : reply.opened ? `pi: opened a terminal running ${reply.command}; it attaches when its TUI is ready` : 'pi attached (headless). Talk to it with: ahub say @pi "..."');
-    } finally {
-      hub.close();
-    }
-  }
-  const hub = await connect();
-  const snapshot = (await hub.request({ t: "status" })).status;
-  const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
-  if (warning)
-    console.error(warning);
-  if (options.mode === "tui")
-    printLaunchCheck(snapshot, peer, ctx.definition, "tui");
-  const res = await hub.request({ t: "start", peer, args: options, operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
-  hub.close();
-  if (!res.ok)
-    fail(res.error);
-  if (options.mode === "tui") {
-    const launch = res.launch;
-    if (!launch || typeof launch.cmd !== "string" || !Array.isArray(launch.args) || !launch.args.every((a) => typeof a === "string") || !launch.env || typeof launch.env !== "object")
-      fail("Pi TUI launch metadata was not verified");
-    const launchEnv = { ...launch.env };
-    delete launchEnv.AGENTHUB_RECOVERY_OPERATION;
-    delete launchEnv.AGENTHUB_UNATTENDED;
-    const control = readControl(stateDir);
-    if (control?.instanceId) {
-      const terminal = await prepareTerminalLaunch(peer, cwd, stateDir, control.instanceId);
-      if (terminal) {
-        const registration = await connect();
-        try {
-          await registerTerminalLaunch(registration, terminal, process.env.AGENTHUB_RECOVERY_OPERATION);
-        } finally {
-          registration.close();
-        }
-      }
-    }
-    return execWithEnv(launch.cmd, launch.args, launchEnv);
-  }
-  console.log(res.already ? `${peer} is already attached` : `${peer} attached (headless). Talk to it with: ahub say @${peer} "..."`);
-}
-var init_native_cli_entry_pi = __esm(() => {
-  init_launch_check();
-});
-
-// src/adapters/definitions/native-cli-entry-local.ts
-var exports_native_cli_entry_local = {};
-__export(exports_native_cli_entry_local, {
-  runLocalEntry: () => runLocalEntry
-});
-async function runLocalEntry(ctx) {
-  const peer = ctx.instance ?? "local";
-  const { args, connect, fail } = ctx;
-  const opt = (flag) => args.includes(flag) ? args[args.indexOf(flag) + 1] ?? fail(`${flag} needs a value`) : undefined;
-  for (const flag of ["--route", "--model"])
-    if (args.includes(flag) && (!opt(flag) || opt(flag).startsWith("--")))
-      fail(`${flag} needs a value`);
-  if (args.includes("--route") && args.includes("--model"))
-    fail("use --route or --model, not both");
-  if (args.some((a, i) => i % 2 === 0 && !["--route", "--model"].includes(a)))
-    fail("usage: ahub local [--route <id> | --model <id>]");
-  const hub = await connect();
-  const snapshot = (await hub.request({ t: "status" })).status;
-  const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
-  if (warning)
-    console.error(warning);
-  const res = await hub.request({ t: "start", peer, args: { route: opt("--route"), model: opt("--model") }, operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
-  hub.close();
-  if (!res.ok)
-    fail(res.error);
-  console.log(res.already ? `${peer} is already attached` : `${peer} attached on ${res.model}. Give it work with: ahub say @${peer} "..."`);
-}
-var init_native_cli_entry_local = () => {};
-
 // src/adapters/definitions/native-cli-entry-jcode.ts
 var exports_native_cli_entry_jcode = {};
 __export(exports_native_cli_entry_jcode, {
   runJcodeEntry: () => runJcodeEntry
 });
-import { resolve as resolve17 } from "path";
+import { resolve as resolve15 } from "path";
 function jcodeTuiCauseMessage(code, resumed = false) {
   const recoveredStep = `${JCODE_HEADLESS_AFTER_RECOVERY}`;
   const step = (own) => resumed ? recoveredStep : own;
@@ -24810,7 +23755,7 @@ async function runJcodeEntry(ctx) {
         return;
       }
     }
-    const written = configureJcodeMcp(cwd, stateDir, bundleInStatus(snapshot) ?? resolve17(cliDir, "../../plugins/agent-hub/server.js"));
+    const written = configureJcodeMcp(cwd, stateDir, bundleInStatus(snapshot) ?? resolve15(cliDir, "../../plugins/agent-hub/server.js"));
     if (written.tracked)
       console.error(".jcode/mcp.json is tracked; review this local machine-path change before committing it");
     const reply = await hub.request({ t: "start", peer, args: { mode, ...options }, operationId: process.env.AGENTHUB_RECOVERY_OPERATION }, 65000);
@@ -24844,6 +23789,1081 @@ var init_native_cli_entry_jcode = __esm(() => {
   init_jcode();
 });
 
+// src/adapters/definitions/native-light-cli.ts
+function entry(kind, execute) {
+  const { metadata, cli } = NATIVE_ADAPTER_POLICY[kind];
+  return Object.freeze({
+    command: cli.command,
+    lifecycleAdmission: true,
+    execute,
+    definition: Object.freeze({ transport: metadata.transport, cli, session: {} })
+  });
+}
+var LIGHT_NATIVE_CLI_ENTRIES;
+var init_native_light_cli = __esm(() => {
+  init_native_adapter_policy();
+  LIGHT_NATIVE_CLI_ENTRIES = Object.freeze({
+    claude: entry("claude", async (context) => (await Promise.resolve().then(() => (init_native_cli_entry_claude(), exports_native_cli_entry_claude))).runClaudeEntry(context)),
+    codex: entry("codex", async (context) => (await Promise.resolve().then(() => (init_native_cli_entry_codex(), exports_native_cli_entry_codex))).runCodexEntry(context)),
+    jcode: entry("jcode", async (context) => (await Promise.resolve().then(() => (init_native_cli_entry_jcode(), exports_native_cli_entry_jcode))).runJcodeEntry(context))
+  });
+});
+
+// src/adapters/definitions/native-cli-preview-claude.ts
+import { readFileSync as readFileSync13 } from "fs";
+import { join as join28 } from "path";
+function previewClaude(ctx) {
+  const { args, cwd, stateDir, cliDir, unattended, config } = ctx;
+  const { buildLaunch, claudeObservationHooks } = ctx.helpers;
+  const state = previewState(args, ctx.baseEnvNames), { unresolved } = state;
+  let envNames = state.envNames;
+  let launch;
+  let original;
+  for (const file of [join28(cwd, ".claude/settings.local.json"), join28(cwd, ".claude/settings.json"), join28(process.env.HOME ?? "", ".claude/settings.json")]) {
+    try {
+      original ??= JSON.parse(readFileSync13(file, "utf8")).statusLine;
+    } catch {}
+  }
+  const facts = claudeObservationHooks(config, { script: join28(cliDir, "facts-hook.ts"), stateDir });
+  launch = buildLaunch("claude", args, { preview: true, unattended, statusLine: { script: join28(cliDir, "statusline-tee.ts"), stateDir, ...original ? { original: { command: original.command ? REDACTED : "", ...typeof original.refreshInterval === "number" && Number.isFinite(original.refreshInterval) ? { refreshInterval: original.refreshInterval } : {}, ...typeof original.padding === "number" && Number.isFinite(original.padding) ? { padding: original.padding } : {} } } : {} }, ...facts ? { facts } : {} });
+  const safeArgs = args.map((arg, i) => {
+    if (args[i - 1] === "--settings")
+      return "{}";
+    if (arg.startsWith("--settings="))
+      return "--settings={}";
+    if (["--unattended", "--safe", "--new"].includes(arg))
+      return arg;
+    return publicArg(arg);
+  });
+  const publicLaunch = buildLaunch("claude", safeArgs, { preview: true, unattended, statusLine: {
+    script: join28(cliDir, "statusline-tee.ts"),
+    stateDir,
+    ...original ? { original: { command: original.command ? REDACTED : "", ...typeof original.refreshInterval === "number" && Number.isFinite(original.refreshInterval) ? { refreshInterval: original.refreshInterval } : {}, ...typeof original.padding === "number" && Number.isFinite(original.padding) ? { padding: original.padding } : {} } } : {}
+  }, facts });
+  publicLaunch.args.splice(0, 2, ...launch.args.slice(0, 2));
+  launch = publicLaunch;
+  envNames.push("AGENTHUB_CHANNEL");
+  envNames.push("AGENTHUB_INSTANCE_ID", "AGENTHUB_LAUNCH_ID");
+  unresolved.push({ field: "env.AGENTHUB_INSTANCE_ID", reason: "injected when an existing daemon instance is read at launch; preview does not read runtime state" });
+  unresolved.push({ field: "env.AGENTHUB_LAUNCH_ID", reason: "allocated only for a verified Orca terminal launch; preview does not query Orca, allocate identity or write launch records" });
+  return finishPreview(ctx, launch, envNames, unresolved, undefined, launch.args.includes("--settings") ? launch.args[launch.args.indexOf("--settings") + 1] : undefined);
+}
+var init_native_cli_preview_claude = () => {};
+
+// src/adapters/definitions/native-cli-preview-codex.ts
+function previewCodex(ctx) {
+  const { args, unattended, config } = ctx;
+  const { buildLaunch } = ctx.helpers;
+  const state = previewState(args, ctx.baseEnvNames), { unresolved } = state;
+  let envNames = state.envNames;
+  let launch;
+  launch = buildLaunch("codex", args, { unattended, proxyUrl: UNRESOLVED, codexBin: config.codex_bin === "codex" ? "codex" : REDACTED });
+  const passthrough = args.filter((arg) => !["--unattended", "--safe", "--new"].includes(arg));
+  launch.args = launch.args.slice(0, launch.args.length - passthrough.length).concat(passthrough.map(publicArg));
+  unresolved.push({ field: "proxyUrl", reason: "assigned when the native adapter starts; preview does not start it" });
+  envNames.push("AGENTHUB_INSTANCE_ID", "AGENTHUB_LAUNCH_ID");
+  unresolved.push({ field: "env.AGENTHUB_INSTANCE_ID", reason: "injected when a verified Orca terminal launch is recorded against the daemon; preview does not record it" });
+  unresolved.push({ field: "env.AGENTHUB_LAUNCH_ID", reason: "allocated only for a verified Orca terminal launch; preview does not query Orca, allocate identity or write launch records" });
+  return finishPreview(ctx, launch, envNames, unresolved, undefined);
+}
+var init_native_cli_preview_codex = () => {};
+
+// src/cli/kimi-plugin.ts
+import { randomUUID as randomUUID13 } from "crypto";
+import { closeSync as closeSync15, lstatSync as lstatSync25, mkdirSync as mkdirSync13, openSync as openSync15, readFileSync as readFileSync14, renameSync as renameSync7, rmdirSync as rmdirSync4, unlinkSync as unlinkSync5, writeFileSync as writeFileSync11 } from "fs";
+import { dirname as dirname16, isAbsolute as isAbsolute10, join as join29 } from "path";
+function file(path, cap) {
+  const stat = lstatSync25(path, { throwIfNoEntry: false });
+  if (!stat)
+    return;
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > cap)
+    throw new Error(`${path} must be a bounded regular file`);
+  return { stat, bytes: readFileSync14(path) };
+}
+function parse2(value, name) {
+  if (!value)
+    return;
+  try {
+    const row = JSON.parse(value.bytes.toString("utf8"));
+    if (!object8(row))
+      throw new Error("not an object");
+    return row;
+  } catch {
+    throw new Error(`${name} is not valid JSON`);
+  }
+}
+function atomic(path, bytes, before) {
+  const current = lstatSync25(path, { throwIfNoEntry: false });
+  if (before ? !current || current.dev !== before.dev || current.ino !== before.ino : current)
+    throw new Error(`${path} changed before its managed write`);
+  const temporary = `${path}.${randomUUID13()}.tmp`;
+  let fd;
+  try {
+    fd = openSync15(temporary, "wx", 384);
+    writeFileSync11(fd, bytes);
+    closeSync15(fd);
+    fd = undefined;
+    renameSync7(temporary, path);
+  } finally {
+    if (fd !== undefined)
+      closeSync15(fd);
+    try {
+      unlinkSync5(temporary);
+    } catch {}
+  }
+}
+function removeFile(path, expected) {
+  const current = lstatSync25(path, { throwIfNoEntry: false });
+  if (!current || !current.isFile() || current.isSymbolicLink() || current.nlink !== 1 || !readFileSync14(path).equals(expected))
+    return;
+  unlinkSync5(path);
+}
+function manifest() {
+  return { name: ID2, version: "1.0.0", description: "Managed by the ahub kimi launcher for this launch only.", hooks: EVENTS4.map((event) => ({ event, command: `bun ./kimi-hook.js ${event}`, timeout: 5 })) };
+}
+function ownerProof(options) {
+  const pid = options.ownerPid ?? process.pid, signature = options.ownerSignature ?? processSignature(pid);
+  if (!Number.isSafeInteger(pid) || pid <= 0 || !signature)
+    throw new Error("Kimi plugin ownership cannot be proven");
+  return { pid, signature };
+}
+function staleOwner(record, options) {
+  const owner = record.agentHubOwner;
+  if (!object8(owner) || !Number.isSafeInteger(owner.pid) || owner.pid <= 0 || typeof owner.signature !== "string" || !owner.signature)
+    return false;
+  try {
+    return (options.liveness ?? processLiveness)(owner.pid, owner.signature) === "gone";
+  } catch {
+    return false;
+  }
+}
+function plan2(options) {
+  if (!isAbsolute10(options.home) || !isAbsolute10(options.hookScript) || !/^[A-Za-z0-9._:-]{1,128}$/.test(options.launchId))
+    throw new Error("Kimi home, hook bundle and launch identity must be valid");
+  directory(options.home);
+  const hook = file(options.hookScript, MAX_HOOK);
+  if (!hook)
+    throw new Error("Kimi hook bundle is missing");
+  const root = join29(options.home, "plugins"), managed = join29(root, "managed", ID2), installed = join29(root, "installed.json");
+  const installedBefore = file(installed, MAX_INSTALLED), document = parse2(installedBefore, installed);
+  if (document && (document.version !== 1 || !Array.isArray(document.plugins)))
+    throw new Error(`${installed} has an unsupported shape`);
+  const records = document?.plugins ?? [];
+  if (records.some((row) => !object8(row)))
+    throw new Error(`${installed} has an invalid plugin row`);
+  const record = records.find((row) => row.id === ID2);
+  if (record && record.agentHubLaunch !== options.launchId && options.replaceStale === true && !staleOwner(record, options))
+    throw new Error("Kimi's agent-hub plugin owner is active or unknown; it was not changed");
+  if (record && (record.root !== managed || record.source !== "local-path" || record.origin !== "custom" || record.enabled !== true || typeof record.originalSource !== "string" || record.agentHubLaunch !== options.launchId && options.replaceStale !== true)) {
+    throw new Error("Kimi's agent-hub plugin belongs to another launch or is disabled; it was not changed");
+  }
+  const manifestBefore = file(join29(managed, "kimi.plugin.json"), MAX_INSTALLED), hookBefore = file(join29(managed, "kimi-hook.js"), MAX_HOOK);
+  const nextManifest = Buffer.from(`${JSON.stringify(manifest(), null, 2)}
+`);
+  const now = new Date(options.now ?? Date.now()).toISOString();
+  const changed = !record || record.agentHubLaunch !== options.launchId || !record.agentHubOwner || !manifestBefore?.bytes.equals(nextManifest) || !hookBefore?.bytes.equals(hook.bytes) || record.originalSource !== dirname16(options.hookScript);
+  const nextRecord = {
+    id: ID2,
+    root: managed,
+    source: "local-path",
+    origin: "custom",
+    enabled: true,
+    installedAt: typeof record?.installedAt === "string" ? record.installedAt : now,
+    updatedAt: changed ? now : typeof record?.updatedAt === "string" ? record.updatedAt : now,
+    originalSource: dirname16(options.hookScript),
+    agentHubLaunch: options.launchId,
+    agentHubOwner: record && record.agentHubLaunch === options.launchId && record.agentHubOwner ? record.agentHubOwner : ownerProof(options)
+  };
+  const nextDocument = { version: 1, plugins: [...records.filter((row) => row.id !== ID2), nextRecord] };
+  return {
+    root,
+    managed,
+    installed,
+    ...record ? { record } : {},
+    changed,
+    targets: [
+      { path: join29(managed, "kimi.plugin.json"), next: nextManifest, ...manifestBefore ? { before: manifestBefore } : {} },
+      { path: join29(managed, "kimi-hook.js"), next: hook.bytes, ...hookBefore ? { before: hookBefore } : {} },
+      { path: installed, next: Buffer.from(`${JSON.stringify(nextDocument, null, 2)}
+`), ...installedBefore ? { before: installedBefore } : {} }
+    ]
+  };
+}
+function kimiPluginPreview(home, hookScript) {
+  if (!isAbsolute10(home) || !isAbsolute10(hookScript))
+    throw new Error("Kimi home and hook bundle must be absolute paths");
+  directory(home, false);
+  if (!file(hookScript, MAX_HOOK))
+    throw new Error("Kimi hook bundle is missing");
+  return { file: join29(home, "plugins", "managed", ID2), changed: true, action: "only after Kimi 2.5.2 is confirmed, install the launch-scoped completion plugin and remove it on exit; other versions keep the existing TUI with no plugin" };
+}
+function locked(options, run) {
+  if (!isAbsolute10(options.home))
+    throw new Error("Kimi home must be an absolute path");
+  directory(options.home);
+  const path = join29(options.home, "agent-hub-plugin.lock");
+  let fd;
+  try {
+    fd = openSync15(path, "wx", 384);
+  } catch {
+    throw new Error(`Another Kimi plugin replacement is active or left a stale lock; retry after it exits or inspect ${path}`);
+  }
+  try {
+    return run();
+  } finally {
+    closeSync15(fd);
+    unlinkSync5(path);
+  }
+}
+function ensureKimiPlugin(options) {
+  return locked(options, () => {
+    const current = plan2(options);
+    if (!current.changed)
+      return { changed: false };
+    for (const path of [join29(options.home, "plugins"), join29(options.home, "plugins", "managed"), current.managed]) {
+      if (!directory(path, false))
+        mkdirSync13(path, { mode: 448 });
+    }
+    for (const target of current.targets)
+      atomic(target.path, target.next, target.before?.stat);
+    return { changed: true };
+  });
+}
+function cleanupKimiPlugin(options) {
+  locked(options, () => {
+    const current = plan2({ ...options, replaceStale: false });
+    const installedBefore = file(current.installed, MAX_INSTALLED), document = parse2(installedBefore, current.installed);
+    const records = document?.plugins;
+    if (!document || !Array.isArray(records) || records.some((row) => !object8(row)))
+      throw new Error(`${current.installed} changed during the launch`);
+    const record = records.find((row) => row.id === ID2);
+    if (!record)
+      return;
+    if (record.root !== current.managed || record.enabled !== true)
+      throw new Error("Kimi's agent-hub plugin changed during the launch; leaving it installed");
+    const next = { version: 1, plugins: records.filter((row) => row.id !== ID2) };
+    atomic(current.installed, Buffer.from(`${JSON.stringify(next, null, 2)}
+`), installedBefore?.stat);
+    const [manifestTarget, hookTarget] = current.targets;
+    removeFile(join29(current.managed, "kimi.plugin.json"), manifestTarget.next);
+    removeFile(join29(current.managed, "kimi-hook.js"), hookTarget.next);
+    try {
+      rmdirSync4(current.managed);
+    } catch {}
+  });
+}
+var EVENTS4, ID2 = "agent-hub", MAX_INSTALLED, MAX_HOOK, object8 = (value) => !!value && typeof value === "object" && !Array.isArray(value), directory = (path, required = true) => {
+  const stat = lstatSync25(path, { throwIfNoEntry: false });
+  if (stat && (!stat.isDirectory() || stat.isSymbolicLink()))
+    throw new Error(`${path} must be a plain directory`);
+  if (!stat && required)
+    throw new Error(`${path} must exist`);
+  return stat;
+};
+var init_kimi_plugin = __esm(() => {
+  init_process_signature();
+  EVENTS4 = ["TurnStarted", "Stop", "StopFailure", "Interrupt", "SessionEnd", "TaskStarted", "Notification"];
+  MAX_INSTALLED = 1024 * 1024;
+  MAX_HOOK = 8 * 1024 * 1024;
+});
+
+// src/adapters/definitions/native-cli-preview-kimi.ts
+import { join as join30 } from "path";
+import { homedir as homedir7 } from "os";
+function previewKimi(ctx) {
+  const { args, cwd, stateDir, cliDir, config } = ctx;
+  const { childEnv, startModeOf, buildKimiLaunch, buildKimiTuiLaunch, nativeLaunchEnv, kimiMcpPlan } = ctx.helpers;
+  const state = previewState(args, ctx.baseEnvNames), { unresolved, value } = state;
+  let envNames = state.envNames;
+  let launch;
+  let kimiMetadata;
+  let completionPlugin;
+  const model = value("--model");
+  const mode = value("--mode") ?? startModeOf(config.peers, "kimi");
+  if (mode !== "tui" && mode !== "headless")
+    throw new Error("invalid Kimi mode");
+  for (let i = 0;i < args.length; i += 2)
+    if (!["--model", "--mode"].includes(args[i]) || !args[i + 1])
+      throw new Error("unknown Kimi option");
+  if (mode === "headless") {
+    launch = buildKimiLaunch(nativeCommand(config.kimi_cmd, ["kimi", "acp"]), model ? REDACTED : undefined);
+    unresolved.push({ field: "sessionId", reason: "ACP session identity is available only after native initialization" });
+  } else {
+    const native = buildKimiTuiLaunch(config.kimi_cmd, model ? REDACTED : undefined);
+    launch = { ...native, cmd: native.cmd === "kimi" ? "kimi" : REDACTED, args: native.args.map((arg) => arg === "--model" || arg === REDACTED ? arg : REDACTED) };
+    const nativeEnv = nativeLaunchEnv("kimi", childEnv());
+    envNames = Object.keys(nativeEnv).concat(["AGENTHUB_STATE_DIR", "AGENTHUB_PROJECT_DIR", "AGENTHUB_INSTANCE_ID", "AGENTHUB_LAUNCH_ID", "AGENTHUB_HOOK_PURPOSE"]);
+    unresolved.push({ field: "nativeLaunchId", reason: "native completion facts bind to the launch admitted by the running hub" });
+    const home = nativeEnv.KIMI_CODE_HOME ?? join30(nativeEnv.HOME ?? homedir7(), ".kimi-code");
+    completionPlugin = kimiPluginPreview(home, join30(cliDir, "../../plugins/agent-hub/kimi-hook.js"));
+  }
+  const { file, action, changed, tracked } = kimiMcpPlan(cwd, stateDir, join30(cliDir, "../../plugins/agent-hub/server.js"), mode);
+  kimiMetadata = { mode, mcp: { file, action, changed, tracked }, ...completionPlugin ? { completionPlugin } : {} };
+  return finishPreview(ctx, launch, envNames, unresolved, kimiMetadata);
+}
+var init_native_cli_preview_kimi = __esm(() => {
+  init_kimi_plugin();
+});
+
+// src/adapters/definitions/native-cli-preview-pi.ts
+import { join as join31, resolve as resolve16 } from "path";
+function previewPi(ctx) {
+  const { args, stateDir, cliDir, config } = ctx;
+  const { relayModelIds, buildPiLaunch, startModeOf } = ctx.helpers;
+  const state = previewState(args, ctx.baseEnvNames), { unresolved, value } = state;
+  let envNames = state.envNames;
+  let launch;
+  const mode = value("--mode") ?? startModeOf(config.peers, "pi");
+  const backend = value("--backend") ?? config.pi.backend;
+  if (!["headless", "tui"].includes(mode) || !["auto", "dgx", "mlx"].includes(backend) || value("--session-id") && value("--session-file"))
+    throw new Error("invalid Pi options");
+  if (args.includes("--replace-session") && (!value("--session-file") || value("--session-id")))
+    throw new Error("--replace-session requires --session-file, without --session-id");
+  for (let i = 0;i < args.length; i++) {
+    if (args[i] === "--replace-session")
+      continue;
+    if (!["--mode", "--backend", "--model", "--session-id", "--session-file"].includes(args[i]) || !value(args[i]))
+      throw new Error("unknown Pi option");
+    i++;
+  }
+  if (args.includes("--replace-session"))
+    unresolved.push({ field: "session replacement", reason: "requires a person, a validated managed file and an offline settled owner at runtime; preview changes nothing" });
+  const models = relayModelIds({ enableHubAuto: true, mlx: config.mlx.enabled === false ? undefined : config.mlx, mlxAlias: "mlx/fast", allowedDGXmodels: { "dgx/coding": config.pi.dgx_coding, "dgx/fast": config.pi.dgx_fast } });
+  const pi = buildPiLaunch({
+    stateDir,
+    cmd: nativeCommand(config.pi.cmd, ["pi"]),
+    mode,
+    backend,
+    ...value("--model") ? { model: REDACTED } : {},
+    ...value("--session-id") ? { sessionId: REDACTED } : {},
+    ...value("--session-file") ? { sessionFile: REDACTED } : {},
+    relay: { url: UNRESOLVED, token: UNRESOLVED, models: models.map((id) => ({ id })) },
+    tools: [],
+    preamble: REDACTED,
+    maxSteps: config.pi.max_steps
+  }, {}, resolve16(join31(cliDir, "../pi/extension.ts")), UNRESOLVED, UNRESOLVED);
+  launch = pi;
+  envNames = Object.keys(pi.env).concat(["PATH", "HOME", "USER", "SHELL", "TMPDIR", "TERM", "TERM_PROGRAM", "LANG", "LC_ALL", "LC_CTYPE", "NO_COLOR", "CODEX_HOME"].filter((key) => process.env[key] !== undefined));
+  if (mode === "tui")
+    envNames.push("AGENTHUB_STATE_DIR", "AGENTHUB_PROJECT_DIR");
+  unresolved.push({ field: "bridge/relay endpoints and owner credentials", reason: "assigned at runtime; preview does not bind a server or start a model" });
+  if (!value("--session-id") && !value("--session-file"))
+    unresolved.push({ field: "sessionId", reason: "new native session identity is not allocated by preview" });
+  return finishPreview(ctx, launch, envNames, unresolved, undefined);
+}
+var init_native_cli_preview_pi = () => {};
+
+// src/adapters/definitions/native-cli-preview-jcode.ts
+function previewJcode(ctx) {
+  const { args, config, instance } = ctx;
+  const { jcodeCommand, jcodeTuiCommand, qwenSessionId, startModeOf } = ctx.helpers;
+  const state = previewState(args, ctx.baseEnvNames), { unresolved, value } = state;
+  let envNames = state.envNames;
+  let launch;
+  const mode = value("--mode") ?? startModeOf(config.peers, "jcode"), model = value("--model"), profile = value("--provider-profile"), session = value("--session-id");
+  if (mode !== "headless" && mode !== "tui")
+    throw new Error("invalid Jcode start mode");
+  for (let i = 0;i < args.length; i += 2)
+    if (!["--model", "--mode", "--provider-profile", "--session-id"].includes(args[i]) || !args[i + 1])
+      throw new Error("unknown Jcode option");
+  if (session !== undefined && !qwenSessionId(session))
+    throw new Error("invalid Jcode session identity");
+  const declared = instance ? config.instances?.[instance] : undefined;
+  const provider = declared?.provider ? REDACTED : undefined, modelWord = model || declared?.model ? REDACTED : undefined;
+  const profileWord = profile || declared?.provider_profile || config.jcode_provider_profile ? REDACTED : undefined;
+  const cmd = mode === "tui" ? jcodeTuiCommand(nativeCommand(config.jcode_cmd, ["jcode"]), UNRESOLVED, UNRESOLVED, modelWord, profileWord, provider) : jcodeCommand(nativeCommand(config.jcode_cmd, ["jcode"]), "acp", UNRESOLVED, UNRESOLVED, modelWord, profileWord, provider, instance ?? "jcode");
+  launch = { cmd: cmd[0], args: cmd.slice(1) };
+  unresolved.push({ field: "ownedDaemon", reason: "private daemon/socket and source-pinned native identity verified at start; preview starts nothing" });
+  unresolved.push({ field: "hubTools", reason: "project MCP bridge required; native tool-call receipt remains unverified" });
+  return { ...finishPreview(ctx, launch, envNames, unresolved), mode };
+}
+var init_native_cli_preview_jcode = () => {};
+
+// src/adapters/definitions/native-daemon-policy.ts
+var claudeRecoveryLaunch = (instance) => ({ kind: "claude-channel", peer: instance }), kimiRecoveryLaunch = (instance) => ({ kind: "kimi-tui", peer: instance, mode: "tui" }), claudeRetainedTerminalNotice = (instance) => `Stop ${instance}'s existing work in its retained terminal; removal detaches the hub connection and does not stop that terminal's work.`, piRetainedTerminalNotice = (instance, form) => form === "tui" ? claudeRetainedTerminalNotice(instance) : undefined, codexRetainedTerminalNotice = (_instance, _form, resumeCommand) => `Check codex's existing terminal and stop any remaining work. Its app-server and proxy stay available, but Codex 0.146.0 exits its TUI on disconnect and does not reconnect automatically; after ahub roster add codex, resume the previous session with ${resumeCommand}.`, codexRosterReturnNotice = (resumeCommand) => `Codex 0.146.0 needs a manual return: resume the previous native session with ${resumeCommand}.`, jcodeStartPreflight = (request) => request.form !== undefined && request.form !== "headless" && request.form !== "tui" ? "invalid Jcode start mode" : undefined, claudeObservedVersion = (context) => context.observedVersion, codexObservedVersion = (context) => context.peer?.version ?? context.observedVersion;
+
+// src/adapters/definitions/native-config-policy.ts
+function piConfigSchema(v) {
+  return { pi: v.block({ enabled: v.bool, auto_start: v.bool, cmd: v.argv, backend: v.words(["auto", "dgx", "mlx"]), dgx_coding: v.text, dgx_fast: v.text, max_steps: v.number(1, 1e6, true), max_continuations: v.number(0, 10, true) }) };
+}
+function localConfigSchema(v) {
+  return { local: v.block({ deny: v.strings, bash_network: (value, key) => {
+    if (value !== "direct")
+      v.bool(value, key);
+  }, network_allow: v.strings, max_steps: v.number(1, 1e6, true), read_allow: v.strings, doc_read: v.bool, web_fetch: v.block({ allow: (value, key) => {
+    webFetchAllow(value);
+  } }) }) };
+}
+function piRoutingSchema(v) {
+  return { pi: v.block({ dgx_max_context_tokens: v.number(), mlx_max_context_tokens: v.number(), efficient_wait_ms: v.number(0, 119999) }) };
+}
+function localRoutingSchema(v) {
+  return { local: v.block({ route: v.text, fixed_model: v.text }) };
+}
+function piEffectiveConfig(raw, fail) {
+  const object = (value, key) => {
+    if (!value || typeof value !== "object" || Array.isArray(value))
+      return fail(key, "must be an object");
+    return value;
+  };
+  if (object(raw.mlx, "mlx").enabled === false && object(raw.pi, "pi").backend === "mlx")
+    fail("pi.backend", "conflicts with disabled mlx");
+}
+var PI_SETTINGS, PI_RESTART_REASONS, LOCAL_RESTART_REASONS;
+var init_native_config_policy = __esm(() => {
+  init_web_fetch_config();
+  PI_SETTINGS = [
+    { key: "pi.auto_start", group: "Start", label: "Start Pi with the hub", type: "boolean", store: "config", applies: "next use", risk: "raises", floor: false, path: ["pi", "auto_start"] }
+  ];
+  PI_RESTART_REASONS = {
+    "pi.dgx_coding": "Published Pi relay model catalogue requires a new daemon relay",
+    "pi.dgx_fast": "Published Pi relay model catalogue requires a new daemon relay",
+    "routing.pi": "Pi relay context and model publication are bound to the running relay"
+  };
+  LOCAL_RESTART_REASONS = {
+    "local.deny": "Existing native sessions retain their sandbox deny policy",
+    "local.read_allow": "Existing native sessions retain their sandbox read grants",
+    "local.bash_network": "Existing sandbox and egress proxy contracts require a new instance",
+    "local.network_allow": "Existing egress proxy ownership requires a new instance",
+    "local.doc_read": "The worker's tool list is bound when its session starts",
+    "local.web_fetch": "The worker's tool list and its web egress proxy are bound when the hub starts"
+  };
+});
+
+// src/adapters/definitions/native-configuration.ts
+var PI_CONFIGURATION, LOCAL_CONFIGURATION, NATIVE_CONFIGURATION;
+var init_native_configuration = __esm(() => {
+  init_native_config_policy();
+  PI_CONFIGURATION = Object.freeze({
+    schema: piConfigSchema,
+    routingSchema: piRoutingSchema,
+    settings: PI_SETTINGS,
+    restartReasons: PI_RESTART_REASONS,
+    validateEffective: piEffectiveConfig
+  });
+  LOCAL_CONFIGURATION = Object.freeze({
+    schema: localConfigSchema,
+    routingSchema: localRoutingSchema,
+    restartReasons: LOCAL_RESTART_REASONS
+  });
+  NATIVE_CONFIGURATION = Object.freeze([PI_CONFIGURATION, LOCAL_CONFIGURATION]);
+});
+
+// src/adapters/definitions/native-policy-aux.ts
+import { closeSync as closeSync16, constants as constants12, fstatSync as fstatSync14, openSync as openSync16, readdirSync as readdirSync6, readFileSync as readFileSync15 } from "fs";
+import { isAbsolute as isAbsolute11, join as join32, normalize } from "path";
+function claudeCrashPlan(_meta) {
+  return { how: "claude: the Claude Code plugin reconnects by itself while that session is still open" };
+}
+function codexCrashPlan(meta) {
+  return { how: `codex: its app-server died with the hub; run ahub codex again${str3(meta.threadId) ? ` (its conversation was thread ${meta.threadId})` : ""}` };
+}
+function jcodeCrashPlan(_meta) {
+  return { how: "jcode: native ACP load (verified on 0.94.0 and 0.98.1) does not prove the restored id; reopen the original conversation with its native client, no automatic fresh replacement" };
+}
+function kimiCrashPlan(meta) {
+  const launch = meta.launch && typeof meta.launch === "object" ? meta.launch : {};
+  const model = str3(launch.model);
+  const sessionId = str3(meta.sessionId);
+  if (!sessionId)
+    return { how: "kimi: no session id was recorded; start it again with ahub kimi" };
+  return { resume: { sessionId, ...model ? { model } : {} }, how: `kimi: session ${sessionId} can be loaded again (ACP session/load)` };
+}
+function piCrashPlan(meta) {
+  const launch = meta.launch && typeof meta.launch === "object" ? meta.launch : {};
+  const model = str3(launch.model);
+  const fresh = {};
+  for (const k of ["backend", "model"])
+    if (str3(launch[k]))
+      fresh[k] = str3(launch[k]);
+  const sessionFile = str3(meta.sessionFile) ?? str3(launch.sessionFile);
+  if (!sessionFile)
+    return { fresh, ...str3(launch.mode) === "tui" ? { tui: true } : {}, how: "pi: no session file was recorded; start it again with ahub pi" };
+  if (str3(launch.mode) === "tui")
+    return { fresh, tui: true, how: `pi: it ran in a terminal; start it again with ahub pi --mode tui --session-file ${sessionFile}` };
+  const args = { sessionFile };
+  for (const k of ["mode", "backend", "model"])
+    if (str3(launch[k]))
+      args[k] = str3(launch[k]);
+  return { fresh, resume: args, how: `pi: its session file can be resumed (${sessionFile})` };
+}
+function localCrashPlan(meta) {
+  const launch = meta.launch && typeof meta.launch === "object" ? meta.launch : {};
+  const model = str3(launch.model);
+  const route = str3(launch.route);
+  const args = route ? { route } : model ? { model } : {};
+  return { resume: args, how: "local: starts again without its history (the worker keeps none across a hub stop)" };
+}
+function claudePlugins(root, cwd) {
+  const enabled = new Map;
+  for (const file of [join32(root, "settings.json"), ...cwd ? [join32(cwd, ".claude", "settings.json"), join32(cwd, ".claude", "settings.local.json")] : []]) {
+    const map = json(file)?.enabledPlugins;
+    if (map && typeof map === "object")
+      for (const [key, on] of Object.entries(map))
+        enabled.set(key, on === true);
+  }
+  const installed = json(join32(root, "plugins", "installed_plugins.json"))?.plugins ?? {};
+  const out = [];
+  for (const [key, on] of enabled) {
+    if (!on)
+      continue;
+    const name = CLAUDE_ONLY.get(key) ?? PLUGINS.get(key.split("@")[0]);
+    const entries = Array.isArray(installed[key]) ? installed[key] : [];
+    const entry = entries.find((e) => e?.scope === "user") ?? entries.find((e) => e?.projectPath === cwd);
+    if (name && entry)
+      out.push({ name, version: version2(entry.version) });
+  }
+  return out;
+}
+function codexPlugins(root) {
+  const config = text2(join32(root, "config.toml"));
+  if (config === undefined)
+    return [];
+  const found = new Map, disabled = new Set;
+  for (const m of config.matchAll(/^\[plugins\."([^"@]+)@([^"]+)"\]\s*\n((?:(?!\[)[^\n]*\n?)*)/gm))
+    if (!/^\s*enabled\s*=\s*false\b/m.test(m[3] ?? ""))
+      found.set(m[1], m[2]);
+    else
+      disabled.add(m[1] + "@" + m[2]);
+  for (const m of config.matchAll(/^\[hooks\.state\."([^"@]+)@([^":]+):/gm))
+    if (!disabled.has(m[1] + "@" + m[2]))
+      found.set(m[1], m[2]);
+  const out = [];
+  for (const [plugin, market] of found) {
+    const name = PLUGINS.get(plugin);
+    if (!name)
+      continue;
+    let versions = [];
+    try {
+      versions = readdirSync6(join32(root, "plugins", "cache", market, plugin));
+    } catch {}
+    out.push({ name, version: versions.length === 1 ? version2(versions[0]) : null });
+  }
+  return out;
+}
+function parsePiContinuity(value) {
+  const record = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+  const text = (v, max) => typeof v === "string" && v.length > 0 && v.length <= max && !/[\x00-\x1f\x7f]/.test(v);
+  const id = (v) => text(v, 256) && /^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(v);
+  if (!record(value) || Object.keys(value).some((key) => !["sessionId", "sessionFile", "backend", "model"].includes(key)) || !id(value.sessionId) || value.sessionFile !== undefined && !absoluteContinuityPath(value.sessionFile) || value.backend !== undefined && !["auto", "dgx", "mlx"].includes(String(value.backend)) || value.model !== undefined && !text(value.model, 4096))
+    return;
+  return { sessionId: value.sessionId, ...value.sessionFile === undefined ? {} : { sessionFile: value.sessionFile }, ...value.backend === undefined ? {} : { backend: value.backend }, ...value.model === undefined ? {} : { model: value.model } };
+}
+function absoluteContinuityPath(value) {
+  return typeof value === "string" && value.length > 0 && value.length <= 4096 && !/[\x00-\x1f\x7f]/.test(value) && isAbsolute11(value) && normalize(value) === value;
+}
+var str3 = (value) => typeof value === "string" && value ? value : undefined, PLUGINS, CLAUDE_ONLY, text2 = (file) => {
+  let fd;
+  try {
+    fd = openSync16(file, constants12.O_RDONLY | constants12.O_NONBLOCK);
+    const st = fstatSync14(fd);
+    if (!st.isFile() || st.size > 1024 * 1024)
+      return;
+    return readFileSync15(fd, "utf8");
+  } catch {
+    return;
+  } finally {
+    if (fd !== undefined)
+      closeSync16(fd);
+  }
+}, json = (file) => {
+  try {
+    const v = JSON.parse(text2(file) ?? "");
+    return v && typeof v === "object" ? v : undefined;
+  } catch {
+    return;
+  }
+}, version2 = (v) => typeof v === "string" && /^[0-9A-Za-z.+_-]{1,40}$/.test(v) ? v : null, claudePluginInventory = (ctx) => claudePlugins(ctx.env.CLAUDE_CONFIG_DIR?.trim() || join32(ctx.home, ".claude"), ctx.cwd), codexPluginInventory = (ctx) => codexPlugins(ctx.env.CODEX_HOME?.trim() || join32(ctx.home, ".codex")), codexToolSemantic = (name, _command) => name.toLowerCase() === "filechange" ? "edit" : undefined;
+var init_native_policy_aux = __esm(() => {
+  PLUGINS = new Map([["claude-mem", "claude-mem"], ["ponytail", "ponytail"], ["open-code-review", "open-code-review"]]);
+  CLAUDE_ONLY = new Map([["codex@openai-codex", "codex-plugin"]]);
+});
+
+// src/adapters/definitions/native-recovery-continuity.ts
+function piRecoveryContinuity(peer, binding) {
+  const sessionId = binding?.sessionId ?? peer.sessionId;
+  if (!sessionId)
+    throw new Error("Pi recorded session unavailable; archive continuity bookmark was not written");
+  const backend = binding?.backend ?? peer.args?.backend;
+  return { pi: {
+    sessionId,
+    sessionFile: binding?.sessionFile ?? peer.sessionFile ?? peer.args?.sessionFile,
+    ...backend === "auto" || backend === "dgx" || backend === "mlx" ? { backend } : {},
+    model: binding?.model ?? peer.args?.model
+  } };
+}
+
+// src/adapters/definitions/native-cli-pi.ts
+function parsePiFlags(args, fail) {
+  const usage = "usage: ahub pi [--mode headless|tui | --headless] [--backend auto|dgx|mlx] [--model <alias>] [--session-id <id> | --session-file <path>] [--replace-session --session-file <path>]";
+  if (args.includes("--headless")) {
+    if (args.includes("--mode"))
+      fail(usage);
+    args.splice(args.indexOf("--headless"), 1, "--mode", "headless");
+  }
+  for (const flag of ["--mode", "--backend", "--model", "--session-id", "--session-file"]) {
+    const index = args.indexOf(flag);
+    if (index >= 0 && (!args[index + 1] || args[index + 1].startsWith("--")))
+      fail(`${flag} needs a value`);
+  }
+  const mode = args.includes("--mode") ? args[args.indexOf("--mode") + 1] : undefined;
+  const backend = args.includes("--backend") ? args[args.indexOf("--backend") + 1] : undefined;
+  const model = args.includes("--model") ? args[args.indexOf("--model") + 1] : undefined;
+  const sessionId = args.includes("--session-id") ? args[args.indexOf("--session-id") + 1] : undefined;
+  const sessionFile = args.includes("--session-file") ? args[args.indexOf("--session-file") + 1] : undefined;
+  const replaceSession = args.includes("--replace-session");
+  if (replaceSession && (!sessionFile || sessionId))
+    fail("--replace-session requires --session-file, without --session-id");
+  const valueFlags = new Set(["--mode", "--backend", "--model", "--session-id", "--session-file"]);
+  for (let i = 0;i < args.length; i++) {
+    if (args[i] === "--replace-session")
+      continue;
+    if (!valueFlags.has(args[i]))
+      fail(`unknown Pi option: ${args[i]}`);
+    i++;
+  }
+  if (mode !== undefined && !["headless", "tui"].includes(mode) || backend !== undefined && !["auto", "dgx", "mlx"].includes(backend) || sessionId && sessionFile)
+    fail(usage);
+  return { ...replaceSession ? { replaceSession: true } : {}, ...mode ? { mode } : {}, ...backend ? { backend } : {}, ...model ? { model } : {}, ...sessionId ? { sessionId } : {}, ...sessionFile ? { sessionFile } : {} };
+}
+function piConductorStartArgs(args) {
+  if (args.length === 1 && args[0] === "--headless")
+    args.splice(0, 1, "--mode", "headless");
+  if (args.length && !(args.length === 2 && args[0] === "--mode" && ["headless", "tui"].includes(args[1] ?? "")))
+    return new Error("conductor starts accept no launch overrides; use ahub pi [--mode headless|tui]");
+  return args[1] ? { mode: args[1] } : {};
+}
+
+// src/cli/recovery-session-file.ts
+import { statSync as statSync6 } from "fs";
+import { homedir as homedir8 } from "os";
+import { join as join33 } from "path";
+function checkedSessionPath(binding, kind) {
+  if (kind === "rollout")
+    return join33(binding.launch.env.CODEX_HOME ?? join33(homedir8(), ".codex"), "sessions");
+  const config = binding.launch.env.CLAUDE_CONFIG_DIR ?? join33(homedir8(), ".claude");
+  const slug = binding.projectRoot.replace(/[^a-zA-Z0-9]/g, "-");
+  return join33(config, "projects", slug, `${binding.sessionId}.jsonl`);
+}
+function recordedFileState(file) {
+  try {
+    return statSync6(file).isFile() ? "found" : "unknown";
+  } catch (error) {
+    return error.code === "ENOENT" ? "missing" : "unknown";
+  }
+}
+var init_recovery_session_file = () => {};
+
+// src/adapters/definitions/native-recovery.ts
+import { readdirSync as readdirSync7 } from "fs";
+import { basename as basename7, join as join34 } from "path";
+var rolloutState = (binding) => {
+  try {
+    return readdirSync7(checkedSessionPath(binding, "rollout"), { recursive: true }).some((name) => String(name).endsWith(".jsonl") && basename7(String(name)).includes(binding.sessionId));
+  } catch (error) {
+    return error.code === "ENOENT" ? false : "unknown";
+  }
+}, transcriptState = (binding) => {
+  const state = recordedFileState(checkedSessionPath(binding, "transcript"));
+  return state === "unknown" ? "unknown" : state === "found";
+}, startupArgs = (peer) => Object.fromEntries(["mode", "backend", "model", "route"].flatMap((key) => typeof peer.args?.[key] === "string" ? [[key, peer.args[key]]] : [])), text3 = (value) => typeof value === "string" && value.length > 0, object9 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : {}, CODEX_RECOVERY_SESSION, CLAUDE_RECOVERY_SESSION, PI_RECOVERY_SESSION, KIMI_RECOVERY_SESSION, LOCAL_RECOVERY_SESSION, JCODE_RECOVERY_SESSION, QWEN_RECOVERY_SESSION;
+var init_native_recovery = __esm(() => {
+  init_events();
+  init_recovery_session_file();
+  CODEX_RECOVERY_SESSION = {
+    resumeArgv: (binding, fresh) => ["codex", ...fresh ? [] : ["resume", binding.sessionId]],
+    transcriptPath: (binding) => checkedSessionPath(binding, "rollout"),
+    transcriptExists: rolloutState,
+    personFresh: true,
+    missingEvidence: "rollout",
+    zeroTurn: ({ stateDir, binding, phase }) => {
+      if (phase !== "plan")
+        return false;
+      let current, started = false, turned = false;
+      for (const e of readEvents(join34(stateDir, "events.jsonl"))) {
+        if (e.type === "native_thread" && e.peer === binding.peer) {
+          current = e.thread;
+          if (e.thread === binding.sessionId && e.fresh)
+            started = true;
+        } else if (e.type === "turn_start" && e.peer === binding.peer && current === binding.sessionId)
+          turned = true;
+      }
+      return started && !turned;
+    }
+  };
+  CLAUDE_RECOVERY_SESSION = {
+    resumeArgv: (binding, fresh) => ["claude", ...fresh ? [] : ["--resume", binding.sessionId]],
+    transcriptPath: (binding) => checkedSessionPath(binding, "transcript"),
+    transcriptExists: transcriptState,
+    zeroTurn: ({ binding, phase }) => phase !== "plan" && transcriptState(binding) !== true,
+    personFresh: true,
+    missingEvidence: "transcript"
+  };
+  PI_RECOVERY_SESSION = {
+    restoreVersionGate: "pi",
+    resumeArgv: (binding) => [
+      "pi",
+      "--mode",
+      "tui",
+      ...binding.backend ? ["--backend", binding.backend] : [],
+      ...binding.model ? ["--model", binding.model] : [],
+      ...binding.sessionFile ? ["--session-file", binding.sessionFile] : ["--session-id", binding.sessionId]
+    ],
+    personFresh: false,
+    restoreArgs: (peer) => {
+      const args = startupArgs(peer);
+      if (typeof peer.args?.mode !== "string")
+        args.mode = "headless";
+      const file = peer.sessionFile ?? peer.args?.sessionFile;
+      if (typeof file === "string")
+        args["session-file"] = file;
+      else if (peer.sessionId)
+        args["session-id"] = peer.sessionId;
+      return args;
+    },
+    crashIdentity: (row) => {
+      const value = object9(row), args = object9(value.args), session = object9(value.session);
+      const sessionId = [value.sessionId, value.agentSessionId, value.resumeSessionId, session.id, session.sessionId].find(text3);
+      const sessionFile = [value.sessionFile, value.sessionPath, args.sessionFile, session.file, session.path].find(text3);
+      return { ...sessionId ? { sessionId } : {}, ...sessionFile ? { sessionFile } : {} };
+    }
+  };
+  KIMI_RECOVERY_SESSION = {
+    legacyHeadlessArgv: { file: "src/hub/start-mode.ts", exportName: "START_MODE_PEERS", argv: ["--mode", "headless"] },
+    restoreArgs: (peer) => {
+      const args = startupArgs(peer);
+      delete args.mode;
+      return args;
+    },
+    recoveryRefusal: (peer, phase = "plan") => peer.args?.mode === "tui" ? phase === "restore" ? "Kimi's pull-only terminal cannot be restored as a headless worker; end it in that terminal and make a new recovery plan" : "kimi: its pull-only terminal has no automatic restore; end it in that terminal, then make a new recovery plan (its session is not resumed by the hub)" : undefined
+  };
+  LOCAL_RECOVERY_SESSION = { restoreArgs: startupArgs };
+  JCODE_RECOVERY_SESSION = {
+    restoreVersionGate: "jcode",
+    legacyTargetSupport: { file: "src/hub/peer-catalog.ts", exportName: "OPTIONAL_PEERS", refusal: "target does not support Jcode; end it and make a new plan, or choose a supporting target; runtimes unchanged" },
+    recoveryRefusal: (_peer, phase = "plan") => phase === "restore" ? undefined : "jcode: source-pinned native load cannot prove conversation identity; end the peer and make a new recovery plan before effects",
+    restoreArgs: (peer) => ({ ...startupArgs(peer), ...peer.sessionId ? { "session-id": peer.sessionId } : {}, ...peer.args?.providerProfile ? { "provider-profile": peer.args.providerProfile } : {} })
+  };
+  QWEN_RECOVERY_SESSION = {
+    restoreVersionGate: "qwen",
+    legacyTargetSupport: { file: "src/hub/peer-catalog.ts", exportName: "OPTIONAL_PEERS", refusal: "target does not support Qwen; end Qwen and make a new plan, or choose a supporting target; runtimes unchanged" },
+    restoreArgs: (peer) => ({ ...startupArgs(peer), ...peer.sessionId ? { "session-id": peer.sessionId } : {} }),
+    recoveryRefusal: (peer, phase = "plan") => {
+      if (peer.args?.mode !== "tui")
+        return;
+      return phase === "restore" ? "Qwen's own terminal cannot be restored as a headless worker; end it in that terminal and make a new recovery plan" : "qwen: its own terminal has no automatic restore; end it in that terminal, then make a new recovery plan (restart it with ahub qwen --mode tui, which resumes its session)";
+    }
+  };
+});
+
+// src/adapters/definitions/native-cli-entry-kimi.ts
+var exports_native_cli_entry_kimi = {};
+__export(exports_native_cli_entry_kimi, {
+  runKimiEntry: () => runKimiEntry
+});
+import { join as join35, resolve as resolve17 } from "path";
+import { homedir as homedir9 } from "os";
+import { spawn as spawn10, spawnSync as spawnSync5 } from "child_process";
+import { mkdirSync as mkdirSync14 } from "fs";
+function kimiTuiVersionGate(stdout) {
+  const verdict = assessVersion("kimi-tui", COMPAT["kimi-tui"].parse(stdout));
+  if (!verdict.ok)
+    return { ok: false, message: verdict.reason };
+  return verdict.note ? { ok: true, message: verdict.note } : { ok: true };
+}
+function kimiTuiSpawnOptions(cwd, env) {
+  return { cwd, env, stdio: "inherit" };
+}
+function kimiTuiVersionProbe(launch) {
+  return { cmd: launch.cmd, args: [...launch.args, "--version"] };
+}
+function runKimiTui(cmd, args, cwd, env) {
+  const child = spawn10(cmd, args, kimiTuiSpawnOptions(cwd, env));
+  return new Promise((resolveExit) => {
+    const forward = (signal) => {
+      if (child.exitCode !== null || child.signalCode !== null)
+        return;
+      try {
+        child.kill(signal);
+      } catch {}
+    };
+    const onInterrupt = () => forward("SIGINT"), onTerminate = () => forward("SIGTERM"), onHangup = () => forward("SIGHUP");
+    const cleanup = () => {
+      process.off("SIGINT", onInterrupt);
+      process.off("SIGTERM", onTerminate);
+      process.off("SIGHUP", onHangup);
+    };
+    process.on("SIGINT", onInterrupt);
+    process.on("SIGTERM", onTerminate);
+    process.on("SIGHUP", onHangup);
+    child.once("error", (error) => {
+      cleanup();
+      resolveExit({ error, status: null });
+    });
+    child.once("close", (code) => {
+      cleanup();
+      resolveExit({ status: code });
+    });
+  });
+}
+async function runKimiEntry(ctx) {
+  const peer = ctx.instance ?? "kimi";
+  const { args, cwd, stateDir, cliDir, unattendedEnv, projectConfig, connect, fail, takeFlags } = ctx;
+  const { launcherPreview, readControl, startModeOf, buildKimiTuiLaunch, configureKimiMcp, nativeLaunchEnv, childEnv } = ctx.helpers;
+  if (args.includes("--print-command") || args.includes("--dry-run")) {
+    try {
+      return console.log(JSON.stringify(launcherPreview("kimi", args, cwd, stateDir, unattendedEnv), null, 2));
+    } catch {
+      fail("cannot preview launch: invalid arguments or configuration (details withheld to protect credentials)");
+    }
+  }
+  const { one, rest } = takeFlags(args, ["--mode", "--model"], []);
+  const acceptedMode = readControl(stateDir)?.startModes?.[peer];
+  const mode = one["--mode"] ?? (ctx.instance ? "headless" : acceptedMode ?? startModeOf(projectConfig().peers, "kimi")), model = one["--model"];
+  if (ctx.instance && mode !== "headless")
+    fail("extra Kimi instances require headless mode");
+  if (rest.length || !["tui", "headless"].includes(mode))
+    fail("usage: ahub kimi [--mode tui|headless] [--model <alias>]");
+  if (mode === "tui" && one["--mode"] === undefined && !(process.stdin.isTTY && process.stdout.isTTY)) {
+    if (model)
+      fail("Kimi's TUI needs a terminal for these options; run in a terminal or add --mode headless");
+    const hub = await connect();
+    try {
+      const snapshot = (await hub.request({ t: "status" })).status;
+      const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
+      if (warning)
+        console.error(warning);
+      const reply = await hub.request({ t: "peer_start", peer }, 35000);
+      if (!reply.ok)
+        fail(reply.error);
+      return console.log(reply.already ? "kimi is already attached" : `kimi: opened a terminal running ${reply.command}; it attaches pull-only when its TUI is ready`);
+    } finally {
+      hub.close();
+    }
+  }
+  const hub = await connect();
+  try {
+    if (mode === "tui") {
+      const snapshot = (await hub.request({ t: "status" })).status;
+      const rostered = rosterInStatus(snapshot, peer);
+      if (rostered === undefined)
+        fail("cannot read kimi's roster membership from the running hub; upgrade or restart it, then retry (nothing was started)");
+      if (!rostered)
+        fail("kimi is off roster; add it with ahub roster add kimi");
+      const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
+      if (warning)
+        console.error(warning);
+      printLaunchCheck(snapshot, peer, ctx.definition, "tui");
+      const owner = snapshot?.peers?.[peer];
+      if (owner && !["offline"].includes(owner.state) && !owner.pullOnly)
+        fail("Kimi is running headless; run ahub stop kimi before starting its TUI");
+      const admission = await hub.request({ t: "start", peer, args: { mode: "tui" }, operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
+      if (!admission.ok)
+        fail(admission.error);
+      const runningCommand = admission.retainedLaunchConfig?.kimi_cmd;
+      let launch;
+      let result;
+      try {
+        const running = Array.isArray(runningCommand) && runningCommand.every((arg) => typeof arg === "string");
+        const command = running ? runningCommand : projectConfig().kimi_cmd;
+        try {
+          launch = buildKimiTuiLaunch(command, model);
+        } catch (error) {
+          throw running ? new Error(`${error.message} (the command is the running hub's kimi_cmd: the value in the config file is retained until ahub settings reload)`) : error;
+        }
+        const probe = kimiTuiVersionProbe(buildKimiTuiLaunch(command));
+        const version = spawnSync5(probe.cmd, probe.args, { encoding: "utf8", timeout: 5000, maxBuffer: 4096, env: nativeLaunchEnv("kimi", childEnv()) });
+        const gate = kimiTuiVersionGate(version.status === 0 ? version.stdout : "");
+        if (version.status === 0 && version.stdout.trim() && gate.message)
+          console.error(`${gate.message}. Completion receipts are off; the TUI launches as before.`);
+        const serverBundle = bundleInStatus(snapshot) ?? resolve17(cliDir, "../../plugins/agent-hub/server.js");
+        const written = configureKimiMcp(cwd, stateDir, serverBundle, "tui");
+        if (written.tracked)
+          console.error(".kimi-code/mcp.json is tracked; the agent-hub entry contains machine paths. Review this local change before committing it.");
+        const nativeEnv = { ...nativeLaunchEnv("kimi", childEnv()), AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd };
+        if (!gate.ok) {
+          result = await runKimiTui(launch.cmd, launch.args, cwd, nativeEnv);
+        } else {
+          const nativeHome = nativeEnv.KIMI_CODE_HOME ?? join35(nativeEnv.HOME ?? homedir9(), ".kimi-code");
+          let nativeLaunchId, completionEnv, plugin;
+          try {
+            mkdirSync14(nativeHome, { recursive: true, mode: 448 });
+            const native = await hub.request({ t: "native_hook_launch", op: "begin", peer, nativeHome });
+            if (!native.ok || typeof native.launchId !== "string" || typeof native.instanceId !== "string")
+              throw new Error(native.error ?? "native hook launch was not admitted");
+            nativeLaunchId = native.launchId;
+            plugin = { home: nativeHome, hookScript: resolve17(serverBundle, "../kimi-hook.js"), launchId: native.launchId, replaceStale: true };
+            console.error(`Kimi TUI completion facts: installing a launch-scoped native plugin under ${join35(nativeHome, "plugins", "managed", "agent-hub")}; it will be removed after this TUI exits`);
+            ensureKimiPlugin(plugin);
+            completionEnv = { ...nativeEnv, AGENTHUB_INSTANCE_ID: native.instanceId, AGENTHUB_LAUNCH_ID: native.launchId, AGENTHUB_HOOK_PURPOSE: "facts" };
+          } catch (error) {
+            console.error(`Kimi TUI completion facts are unavailable: ${error.message}. Continuing without completion receipts; resolve the cause and restart to enable them.`);
+            if (nativeLaunchId)
+              await hub.request({ t: "native_hook_launch", op: "end", peer, launchId: nativeLaunchId }).catch(() => {});
+            if (plugin)
+              try {
+                cleanupKimiPlugin(plugin);
+              } catch {
+                console.error(`Managed Kimi plugin cleanup refused: files or ownership changed; inspect ${join35(nativeHome, "plugins", "managed", "agent-hub")} before removing it`);
+              }
+          }
+          if (completionEnv) {
+            try {
+              result = await runKimiTui(launch.cmd, launch.args, cwd, completionEnv);
+            } finally {
+              if (nativeLaunchId)
+                await hub.request({ t: "native_hook_launch", op: "end", peer, launchId: nativeLaunchId }).catch(() => {});
+              if (plugin)
+                try {
+                  cleanupKimiPlugin(plugin);
+                } catch {
+                  console.error(`Managed Kimi plugin cleanup refused: files or ownership changed; inspect ${join35(nativeHome, "plugins", "managed", "agent-hub")} before removing it`);
+                }
+            }
+          } else {
+            result = await runKimiTui(launch.cmd, launch.args, cwd, nativeEnv);
+          }
+        }
+      } finally {
+        if (admission.admissionId)
+          await hub.request({ t: "kimi_launch_end", admissionId: admission.admissionId }).catch(() => {});
+      }
+      if (result.error)
+        fail(`cannot run ${launch.cmd}: ${result.error.message}`);
+      process.exit(result.status ?? 1);
+    }
+    const snapshot = (await hub.request({ t: "status" })).status;
+    const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
+    if (warning)
+      console.error(warning);
+    const owner = snapshot?.peers?.[peer];
+    if (owner?.pullOnly && owner.state !== "offline")
+      fail("Kimi runs in a terminal; end it there before starting a headless one");
+    if (!ctx.instance)
+      configureKimiMcp(cwd, stateDir, resolve17(cliDir, "../../plugins/agent-hub/server.js"), "headless");
+    const res = await hub.request({ t: "start", peer, args: { mode: "headless", model }, operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
+    if (!res.ok)
+      fail(res.error);
+    console.log(res.already ? `${peer} is already attached` : `${peer} attached (headless). Talk to it with: ahub say @${peer} "..."`);
+  } finally {
+    hub.close();
+  }
+}
+var init_native_cli_entry_kimi = __esm(() => {
+  init_launch_check();
+  init_compat();
+  init_kimi_plugin();
+});
+
+// src/adapters/definitions/native-cli-entry-pi.ts
+var exports_native_cli_entry_pi = {};
+__export(exports_native_cli_entry_pi, {
+  runPiEntry: () => runPiEntry
+});
+async function runPiEntry(ctx) {
+  const peer = ctx.instance ?? "pi";
+  const { args, cwd, stateDir, unattendedEnv, projectConfig, connect, fail, execWithEnv } = ctx;
+  const { launcherPreview, startModeOf, readControl, prepareTerminalLaunch, registerTerminalLaunch } = ctx.helpers;
+  if (args.includes("--headless") && !args.includes("--mode"))
+    args.splice(args.indexOf("--headless"), 1, "--mode", "headless");
+  if (args.includes("--print-command") || args.includes("--dry-run")) {
+    try {
+      return console.log(JSON.stringify(launcherPreview("pi", args, cwd, stateDir, unattendedEnv), null, 2));
+    } catch {
+      fail("cannot preview launch: invalid arguments or configuration (details withheld to protect credentials)");
+    }
+  }
+  const flags = parsePiFlags(args, fail);
+  const acceptedMode = ctx.helpers.readControl(stateDir)?.startModes?.[peer];
+  const options = { ...flags, mode: flags.mode ?? (ctx.instance ? "headless" : acceptedMode ?? startModeOf(projectConfig().peers, "pi")) };
+  if (ctx.instance && options.mode !== "headless")
+    fail("extra Pi instances require headless mode");
+  if (flags.mode === undefined && options.mode === "tui" && !(process.stdin.isTTY && process.stdout.isTTY)) {
+    if (Object.keys(flags).length)
+      fail("Pi's TUI needs a terminal, and these options are not passed to one the hub opens: run this in a terminal, or add --mode headless");
+    const hub = await connect();
+    try {
+      const snapshot = (await hub.request({ t: "status" })).status;
+      const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
+      if (warning)
+        console.error(warning);
+      const reply = await hub.request({ t: "peer_start", peer }, 35000);
+      if (reply.ok !== true) {
+        const error = String(reply.error ?? "pi start refused");
+        fail(/unknown (?:control )?(?:message|request|command)(?:\b|:)|this hub does not know "peer_start"/i.test(error) ? `${error}; upgrade the running hub, or run ahub pi --mode headless` : error);
+      }
+      return console.log(reply.already ? "pi is already attached" : reply.opened ? `pi: opened a terminal running ${reply.command}; it attaches when its TUI is ready` : 'pi attached (headless). Talk to it with: ahub say @pi "..."');
+    } finally {
+      hub.close();
+    }
+  }
+  const hub = await connect();
+  const snapshot = (await hub.request({ t: "status" })).status;
+  const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
+  if (warning)
+    console.error(warning);
+  if (options.mode === "tui")
+    printLaunchCheck(snapshot, peer, ctx.definition, "tui");
+  const res = await hub.request({ t: "start", peer, args: options, operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
+  hub.close();
+  if (!res.ok)
+    fail(res.error);
+  if (options.mode === "tui") {
+    const launch = res.launch;
+    if (!launch || typeof launch.cmd !== "string" || !Array.isArray(launch.args) || !launch.args.every((a) => typeof a === "string") || !launch.env || typeof launch.env !== "object")
+      fail("Pi TUI launch metadata was not verified");
+    const launchEnv = { ...launch.env };
+    delete launchEnv.AGENTHUB_RECOVERY_OPERATION;
+    delete launchEnv.AGENTHUB_UNATTENDED;
+    const control = readControl(stateDir);
+    if (control?.instanceId) {
+      const terminal = await prepareTerminalLaunch(peer, cwd, stateDir, control.instanceId);
+      if (terminal) {
+        const registration = await connect();
+        try {
+          await registerTerminalLaunch(registration, terminal, process.env.AGENTHUB_RECOVERY_OPERATION);
+        } finally {
+          registration.close();
+        }
+      }
+    }
+    return execWithEnv(launch.cmd, launch.args, launchEnv);
+  }
+  console.log(res.already ? `${peer} is already attached` : `${peer} attached (headless). Talk to it with: ahub say @${peer} "..."`);
+}
+var init_native_cli_entry_pi = __esm(() => {
+  init_launch_check();
+});
+
+// src/adapters/definitions/native-cli-entry-local.ts
+var exports_native_cli_entry_local = {};
+__export(exports_native_cli_entry_local, {
+  runLocalEntry: () => runLocalEntry
+});
+async function runLocalEntry(ctx) {
+  const peer = ctx.instance ?? "local";
+  const { args, connect, fail } = ctx;
+  const opt = (flag) => args.includes(flag) ? args[args.indexOf(flag) + 1] ?? fail(`${flag} needs a value`) : undefined;
+  for (const flag of ["--route", "--model"])
+    if (args.includes(flag) && (!opt(flag) || opt(flag).startsWith("--")))
+      fail(`${flag} needs a value`);
+  if (args.includes("--route") && args.includes("--model"))
+    fail("use --route or --model, not both");
+  if (args.some((a, i) => i % 2 === 0 && !["--route", "--model"].includes(a)))
+    fail("usage: ahub local [--route <id> | --model <id>]");
+  const hub = await connect();
+  const snapshot = (await hub.request({ t: "status" })).status;
+  const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
+  if (warning)
+    console.error(warning);
+  const res = await hub.request({ t: "start", peer, args: { route: opt("--route"), model: opt("--model") }, operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
+  hub.close();
+  if (!res.ok)
+    fail(res.error);
+  console.log(res.already ? `${peer} is already attached` : `${peer} attached on ${res.model}. Give it work with: ahub say @${peer} "..."`);
+}
+var init_native_cli_entry_local = () => {};
+
 // src/adapters/definitions/builtin-metadata.ts
 function sessionId(field) {
   return (peer) => {
@@ -24853,6 +24873,7 @@ function sessionId(field) {
 }
 var CLAUDE_REVIEWER_VARIANT, CLAUDE_IMPLEMENTER_VARIANT, NATIVE_BUILTIN_DEFINITIONS_WITHOUT_QWEN;
 var init_builtin_metadata = __esm(() => {
+  init_native_light_cli();
   init_native_launch_policy();
   init_native_adapter_policy();
   init_compat();
@@ -24905,7 +24926,7 @@ var init_builtin_metadata = __esm(() => {
       turnEnd: "native-hook",
       settle: { signal: "native-stop" },
       budget: { account: "claude", checkpoint: true, reader: { source: "claude status line", read: claudeWindows }, context: { source: "claude_statusline", read: claudeContext } },
-      cli: { ...NATIVE_ADAPTER_POLICY.claude.cli, entry: { lifecycleAdmission: true, execute: async (context) => (await Promise.resolve().then(() => (init_native_cli_entry_claude(), exports_native_cli_entry_claude))).runClaudeEntry(context) }, preview: previewClaude, retainedTerminalNotice: claudeRetainedTerminalNotice, stopNotice: () => "this peer belongs to a native terminal; end it in its terminal" },
+      cli: { ...NATIVE_ADAPTER_POLICY.claude.cli, entry: { lifecycleAdmission: LIGHT_NATIVE_CLI_ENTRIES.claude.lifecycleAdmission, execute: LIGHT_NATIVE_CLI_ENTRIES.claude.execute }, preview: previewClaude, retainedTerminalNotice: claudeRetainedTerminalNotice, stopNotice: () => "this peer belongs to a native terminal; end it in its terminal" },
       display: CLAUDE_DISPLAY,
       hooks: { recallPlatform: "claude", recallSource: "claude", recallInjected: true, pluginInventory: claudePluginInventory },
       reviewerVariant: CLAUDE_REVIEWER_VARIANT,
@@ -24921,7 +24942,7 @@ var init_builtin_metadata = __esm(() => {
       turnEnd: "adapter",
       settle: { signal: "turn-completed" },
       budget: { account: "codex", checkpoint: true, reader: { source: "codex rateLimits", read: codexWindows }, context: { source: "codex_token_usage", read: codexContext } },
-      cli: { ...NATIVE_ADAPTER_POLICY.codex.cli, entry: { lifecycleAdmission: true, execute: async (context) => (await Promise.resolve().then(() => (init_native_cli_entry_codex(), exports_native_cli_entry_codex))).runCodexEntry(context) }, preview: previewCodex, retainedTerminalNotice: codexRetainedTerminalNotice, rosterReturnNotice: codexRosterReturnNotice, stopNotice: () => "this peer belongs to a native terminal; end it in its terminal" },
+      cli: { ...NATIVE_ADAPTER_POLICY.codex.cli, entry: { lifecycleAdmission: LIGHT_NATIVE_CLI_ENTRIES.codex.lifecycleAdmission, execute: LIGHT_NATIVE_CLI_ENTRIES.codex.execute }, preview: previewCodex, retainedTerminalNotice: codexRetainedTerminalNotice, rosterReturnNotice: codexRosterReturnNotice, stopNotice: () => "this peer belongs to a native terminal; end it in its terminal" },
       display: CODEX_DISPLAY,
       hooks: { recallPlatform: "codex", recallSource: "codex", recallInjected: true, pluginInventory: codexPluginInventory, classifyTool: codexToolSemantic }
     },
@@ -24993,7 +25014,7 @@ var init_builtin_metadata = __esm(() => {
       turnEnd: "adapter",
       settle: { signal: "prompt-response" },
       budget: { account: "jcode", context: { source: "jcode_usage_update", read: jcodeContextValue } },
-      cli: { ...NATIVE_ADAPTER_POLICY.jcode.cli, entry: { lifecycleAdmission: true, execute: async (context) => (await Promise.resolve().then(() => (init_native_cli_entry_jcode(), exports_native_cli_entry_jcode))).runJcodeEntry(context) }, preview: previewJcode },
+      cli: { ...NATIVE_ADAPTER_POLICY.jcode.cli, entry: { lifecycleAdmission: LIGHT_NATIVE_CLI_ENTRIES.jcode.lifecycleAdmission, execute: LIGHT_NATIVE_CLI_ENTRIES.jcode.execute }, preview: previewJcode },
       display: JCODE_DISPLAY,
       hooks: { recallPlatform: "jcode" }
     }
