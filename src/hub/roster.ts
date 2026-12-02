@@ -47,7 +47,7 @@ export function rosterAllows(roster: PeerRoster, peer: string, piEnabled: boolea
   const definitionOf = catalog.definitionOf;
   const defaultRosterEnabled = (id: string, enabled: boolean) => {
     const builtin = builtinDefinitionOf(id);
-    return builtin?.enabledSwitchStartOnly ? enabled : (builtin ?? catalog.definitionOf(id))?.defaultOnRoster ?? false;
+    return builtin?.enabledSwitchStartOnly ? enabled : catalog.definitionOf(id)?.defaultOnRoster ?? false;
   };
   const definition = definitionOf(peer, instances);
   if (!definition) return !inertUnknown || !Object.hasOwn(roster, peer); // Only a captured module scope makes unresolved rows inert; legacy external clients keep their admission rules.

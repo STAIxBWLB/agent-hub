@@ -327,7 +327,7 @@ const questionsConfig = (value: unknown): HubConfig["questions"] => {
   if (raw.wait_ms && typeof raw.wait_ms === "object" && !Array.isArray(raw.wait_ms)) for (const [kind, ms] of Object.entries(raw.wait_ms as Record<string, unknown>)) if (/^[a-z][a-z0-9-]{0,31}$/.test(kind) && typeof ms === "number" && Number.isSafeInteger(ms) && ms >= 1000 && ms <= 600_000) wait[kind] = ms;
   return { ttl_s: ttl, wait_ms: wait };
 };
-export function loadConfig(cwd: string, layers?: readonly ConfigLayer[], routingRetired: readonly string[] = retiredRoutingSettings(cwd), externalDefinitions?: readonly import("../adapters/registry-types.ts").AdapterDefinition[]): HubConfig {
+export function loadConfig(cwd: string, layers?: readonly ConfigLayer[], routingRetired: readonly string[] = retiredRoutingSettings(cwd), externalDefinitions?: readonly import("../adapters/registry-types.ts").AdapterDefinition[], defaultRoles = DEFAULT_ROLES): HubConfig {
   const captured = layers ?? readInstanceConfigLayers(cwd);
   const instanceConfig = externalDefinitions === undefined
     ? readStartupInstanceConfig(cwd, captured)
@@ -441,8 +441,6 @@ export function loadConfig(cwd: string, layers?: readonly ConfigLayer[], routing
     throw new Error("legacy MLX configuration requires explicit mlx.provider=legacy; migrate to provider=ollama to avoid Python serving");
   }
   const mlx = { ...(file.mlx?.provider === "legacy" ? { enabled: true, provider: "legacy" as const, maxInputTokens: 16_000, maxTokens: 2048 } : DEFAULT_CONFIG.mlx), ...file.mlx };
-  const defaultRoles = externalDefinitions === undefined ? DEFAULT_ROLES
-    : (require("./hub-tools.ts") as typeof import("./hub-tools.ts")).DEFAULT_ROLES;
   const conductorPolicy = loadConductorPolicy(cwd, captured, instanceConfig, defaultRoles);
   retired.push(...conductorPolicy.notices ?? []);
   const configuredRoles = Object.fromEntries(adapterCatalog.definitions.filter(d => !isBuiltinAdapterKind(d.kind)).map(d => [d.kind, [...d.roles]]));

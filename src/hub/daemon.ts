@@ -296,10 +296,14 @@ import { hostPlacementAttestation, memorySyncErrorText, writerRefusalOf, type Wr
 import { classifyMemorySyncFailure, initialMemorySyncState, memorySyncDeclinedDetails, memorySyncFailureDetailHash, memorySyncView, memorySyncNextStep, memorySyncPlacementCounts, reduceMemorySync } from "./memory-sync-state.ts";
 import { createMemorySyncPolicy, inspectDeclinedMemoryRows } from "./memory-sync-policy.ts";
 
-import { CONFIG_FILES, DEFAULT_CONFIG as declarationDefaults, loadConfig, loadConductorPolicy, mlxLaunchProblem, type HubConfig } from "./config.ts";
+import { CONFIG_FILES, DEFAULT_CONFIG as declarationDefaults, loadConfig as loadDeclarationConfig, loadConductorPolicy, mlxLaunchProblem, type HubConfig } from "./config.ts";
 
-export { loadConfig, loadConductorPolicy, type ConfigLayer, type HubConfig } from "./config.ts";
+export { loadConductorPolicy, type ConfigLayer, type HubConfig } from "./config.ts";
 export const DEFAULT_CONFIG: HubConfig = { ...declarationDefaults, roles: DEFAULT_ROLES };
+export function loadConfig(...[cwd, layers, routingRetired, externalDefinitions]: Parameters<typeof loadDeclarationConfig>): HubConfig {
+  const loaded = loadDeclarationConfig(cwd, layers, routingRetired, externalDefinitions, DEFAULT_ROLES);
+  return loaded === declarationDefaults ? DEFAULT_CONFIG : loaded;
+}
 
 export { stateDirFor };
 
