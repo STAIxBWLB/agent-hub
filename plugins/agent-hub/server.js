@@ -1329,7 +1329,7 @@ var init_hub_check = __esm(() => {
 // node_modules/@staix/cli-output/src/index.ts
 function terminalText(value, options = {}) {
   const text = String(value ?? "").replace(/\r\n?/g, `
-`).replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)/g, "").replace(/\x1b[P_X^][\s\S]*?(?:\x1b\\|$)/g, "").replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*(?:[@-~]|(?=\n|$))/g, "").replace(/\x1b[^\n]?/g, "");
+`).replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)/g, "").replace(/\x1b[P_X^][\s\S]*?(?:\x1b\\|$)/g, "").replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*(?:[@-~]|(?=\n|$))/g, "").replace(/\x1b[^\n]?/gu, "");
   return options.singleLine ? text.replace(/[\x00-\x1f\x7f-\x9f]/g, " ") : text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
 }
 function paint(spans, color, styles = {}) {
@@ -15581,8 +15581,8 @@ var init_package = __esm(() => {
       bun: ">=1.4.4"
     },
     dependencies: {
-      "@staix/agent-mem": ">=0.42.0 <1.0.0",
-      "@staix/cli-output": "0.1.4"
+      "@staix/agent-mem": ">=0.45.0 <1.0.0",
+      "@staix/cli-output": "0.1.5"
     },
     devDependencies: {
       "@modelcontextprotocol/sdk": "^1.27.1",
@@ -16261,6 +16261,12 @@ var init_sync_placement_guard = __esm(() => {
   };
   readMarker = metadataReader(readMarkerUncached);
 });
+// node_modules/@staix/agent-mem/src/memory/sqlite-wal.ts
+var WAL_SIZE_LIMIT_BYTES;
+var init_sqlite_wal = __esm(() => {
+  WAL_SIZE_LIMIT_BYTES = 4 * 1024 * 1024;
+});
+
 // node_modules/@staix/agent-mem/src/memory/search-score.ts
 function sql(expr, rank) {
   const get = (part) => sql(part, rank);
@@ -16300,6 +16306,7 @@ var init_search_score = __esm(() => {
 // node_modules/@staix/agent-mem/src/memory/search-fts.ts
 var SCREENED_SUBSTRING_SCORE;
 var init_search_fts = __esm(() => {
+  init_sqlite_wal();
   init_search_score();
   SCREENED_SUBSTRING_SCORE = rankedScoreSql("-1.0");
 });
@@ -16580,6 +16587,7 @@ var init_capture = __esm(() => {
   init_purge_intent();
   init_brief_cache();
   init_formats();
+  init_sqlite_wal();
   init_screen();
   init_capture_input();
   init_capture_input();
@@ -16728,6 +16736,7 @@ var init_store = __esm(() => {
   init_migrate();
   init_reader_lease();
   init_metrics();
+  init_sqlite_wal();
   DEFAULT_TTL_MS = 14 * 24 * 3600000;
   UNSETTLED_MS = 180 * 24 * 3600000;
   DEFAULT_LEASE_MS = 4 * 3600000;
@@ -16819,6 +16828,7 @@ var init_brief_work = __esm(() => {
 var forbidden;
 var init_work_lists = __esm(() => {
   init_formats();
+  init_sqlite_wal();
   init_generation();
   init_mutation();
   init_platform();
@@ -16889,6 +16899,7 @@ var CANDIDATE_RETENTION, COUNTER_RETENTION;
 var init_candidates = __esm(() => {
   init_purge_intent();
   init_formats();
+  init_sqlite_wal();
   init_candidate_pending();
   init_note_add();
   init_cli_attribution();
@@ -18097,8 +18108,9 @@ var init_sync_placement_writer_context = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/read-curated-entries.ts
-var FRESHNESS_HASH_BYTES;
+var FRESHNESS_HASH_BYTES, READ_CURATED_COPY_MAX_BYTES, READ_CURATED_COPY_CALL_MAX_BYTES;
 var init_read_curated_entries = __esm(() => {
+  init_platform();
   init_formats();
   init_lifecycle();
   init_purge_intent();
@@ -18106,6 +18118,8 @@ var init_read_curated_entries = __esm(() => {
   init_shard();
   init_store();
   FRESHNESS_HASH_BYTES = 16 * 1024 * 1024;
+  READ_CURATED_COPY_MAX_BYTES = 128 * 1024 * 1024;
+  READ_CURATED_COPY_CALL_MAX_BYTES = 256 * 1024 * 1024;
 });
 
 // node_modules/@staix/agent-mem/src/index.ts

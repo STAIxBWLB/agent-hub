@@ -1531,8 +1531,8 @@ var init_package = __esm(() => {
       bun: ">=1.4.4"
     },
     dependencies: {
-      "@staix/agent-mem": ">=0.42.0 <1.0.0",
-      "@staix/cli-output": "0.1.4"
+      "@staix/agent-mem": ">=0.45.0 <1.0.0",
+      "@staix/cli-output": "0.1.5"
     },
     devDependencies: {
       "@modelcontextprotocol/sdk": "^1.27.1",
@@ -1605,7 +1605,7 @@ var init_hub_check = __esm(() => {
 // node_modules/@staix/cli-output/src/index.ts
 function terminalText(value, options = {}) {
   const text = String(value ?? "").replace(/\r\n?/g, `
-`).replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)/g, "").replace(/\x1b[P_X^][\s\S]*?(?:\x1b\\|$)/g, "").replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*(?:[@-~]|(?=\n|$))/g, "").replace(/\x1b[^\n]?/g, "");
+`).replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)/g, "").replace(/\x1b[P_X^][\s\S]*?(?:\x1b\\|$)/g, "").replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*(?:[@-~]|(?=\n|$))/g, "").replace(/\x1b[^\n]?/gu, "");
   return options.singleLine ? text.replace(/[\x00-\x1f\x7f-\x9f]/g, " ") : text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
 }
 function paint(spans, color, styles = {}) {
