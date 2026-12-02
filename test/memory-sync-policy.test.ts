@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MemoryStore, readMigrationPrefix, readMigrationSources, syncMemory, type NoteInput, type Visibility } from "@staix/agent-mem";
 import { createMemorySyncPolicy, inspectDeclinedMemoryRows, projectMemorySyncText } from "../src/hub/memory-sync-policy.ts";
+import { gitBunSpawnTrim as git } from "./helpers/shell-helpers.ts";
 
 const dirs: string[] = [];
 const stores: MemoryStore[] = [];
@@ -12,7 +13,6 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 const temp = () => { const dir = mkdtempSync(join(tmpdir(), "ahub-memory-sync-policy-")); dirs.push(dir); return dir; };
-const git = (cwd: string, ...args: string[]) => { const r = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" }); if (r.exitCode !== 0) throw new Error(r.stderr.toString()); return r.stdout.toString().trim(); };
 // agent-mem 0.26.0 reads the configured transport before outbound screening, so a real private remote keeps the decline reachable.
 // The screening runs before any fetch or push, so the bare repository is created but never contacted.
 const privateRemote = (home: string): { remote: string; visibility: () => Promise<Visibility> } => {

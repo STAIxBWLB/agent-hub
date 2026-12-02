@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { runConsole, type ConsoleTerminal } from "../src/cli/console.ts";
+import { tickMicrotasks20 as tick } from "./helpers/shell-helpers.ts";
 
 const revision = "b".repeat(64);
-const tick = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 type Reply = Record<string, unknown>;
 /** The real console runtime and reducer; only the hub's WS client is a recorder. */
 function fixture(replies: { preview?: (msg: any) => Reply | Promise<Reply>; apply?: (msg: any) => Reply; pendingRestart?: { key: string; reason: string }[]; panelRows?: boolean; known?: string[] } = {}) {

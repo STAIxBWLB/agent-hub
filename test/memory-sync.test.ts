@@ -9,6 +9,7 @@ import { classifyPeerCommand } from "../src/cli/identity.ts";
 import { goalCommand, memoryCommand } from "../src/cli/memory.ts";
 import { extractNodes, MemoryStore, type NoteInput } from "@staix/agent-mem";
 import { syncMemory, type Visibility } from "@staix/agent-mem";
+import { gitBunSpawnTrim as git } from "./helpers/shell-helpers.ts";
 
 // #258 phase 2: two machines simulated by two homes and a bare git remote; long-term tasks and their leases.
 
@@ -19,7 +20,6 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 const temp = (name: string) => { const d = realpathSync(mkdtempSync(join(tmpdir(), `ahub-memsync-${name}-`))); dirs.push(d); return d; };
-const git = (cwd: string, ...args: string[]) => { const r = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" }); if (r.exitCode !== 0) throw new Error(r.stderr.toString()); return r.stdout.toString().trim(); };
 const note = (text: string, over: Partial<NoteInput> = {}): NoteInput => ({ op: "note", project: "work/app", scope: "project", tier: "long", kind: "decision", peer: "codex", text, about: [], source: "hub", ...over });
 const privately = { visibility: async (): Promise<Visibility> => "private" };
 function machines() {

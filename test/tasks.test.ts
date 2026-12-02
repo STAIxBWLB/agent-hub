@@ -20,6 +20,7 @@ import { Briefs, parseRows } from "../src/memory/brief.ts";
 import { FakeMemoryClient as MemoryClient } from "./fakes/mem-worker.ts";
 import { startFakeMemWorker } from "./fakes/mem-worker.ts";
 import { untilExpectTries200SleepXP1 as until } from "./helpers/until.ts";
+import { tickTimeout15 as tick } from "./helpers/shell-helpers.ts";
 
 class FakePeer extends BasePeer {
   got: Envelope[] = [];
@@ -43,7 +44,6 @@ afterEach(() => {
     for (const restore of clockCleanup.splice(0).reverse()) restore();
   }
 });
-const tick = () => new Promise((r) => setTimeout(r, 15));
 const PII = "patient 900101-1234567 needs a follow-up";
 
 // These fixtures pin the escalation mechanics at two consecutive changes_requested; the

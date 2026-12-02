@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { initialConsoleState, reduceConsole, renderConsole, panelRows, parseConsoleCommand, commandNeedsConfirmation, type ConsoleState } from "../src/cli/console-state.ts";
 import { runConsole, type ConsoleTerminal } from "../src/cli/console.ts";
+import { tickMicrotasks20 as tick } from "./helpers/shell-helpers.ts";
 
 const NOW = 1_800_000_000_000;
 type BacklogState = ConsoleState & { backlogView?: boolean };
@@ -185,7 +186,6 @@ for (const when of ["enter", "confirm"]) test(`#532 B4 ownerless return checks i
   expect(result.state.notice).toMatch(/changed|revision|stale|refresh/i);
 });
 
-const tick = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 function runtimeFixture(rows = [task()], refusal?: string) {
   let data = (_text: string) => {};
   const output: string[] = [], commands: string[][] = [], requests: any[] = [];

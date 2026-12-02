@@ -6,13 +6,13 @@ import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { hubGitSync } from "../src/hub/git.ts";
 import type { PiPeer } from "../src/adapters/pi.ts";
+import { gitHubGitSyncExpectOk as git } from "./helpers/shell-helpers.ts";
 
 // #999 T3 through the real daemon: the floor's facts (default branch, the project's own repository, tags, the checked-out branch) are read where the Pi permit
 // boundary runs, so an ordinary push and pull request go through and the release-grade ones ask. The default branch comes from the injected remote probe.
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close(); });
 async function until(check: () => boolean) { for (let n = 0; n < 500 && !check(); n++) await Bun.sleep(10); expect(check()).toBe(true); }
-const git = (cwd: string, ...args: string[]) => { const r = hubGitSync(args, { cwd, encoding: "utf8" }); expect(r.status, `git ${args.join(" ")}: ${r.stderr}`).toBe(0); };
 
 async function rig(policy: unknown, opts: { remote?: string; branch?: string; probe?: (cwd: string) => Promise<string | undefined> } = {}) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-floor-"));
