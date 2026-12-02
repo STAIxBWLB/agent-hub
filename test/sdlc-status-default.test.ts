@@ -94,3 +94,21 @@ test("#1856 AC3 an empty unsettled view says so and still names the hidden settl
   expect(text).toContain("no unsettled task has lifecycle state");
   expect(text).toContain("3 settled tasks hidden");
 });
+
+test("#1856 AC3 neither the bare default nor --all lists a backlog card that has sdlc state", async () => {
+  await withBoard(board => {
+    const ids = seed(board, 1, 1);
+    const card = board.propose("user", { title: "staged backlog", class: "implement", backlog: true });
+    board.update(card.id, "user", "lifecycle", { sdlc: receipt });
+    return { ...ids, backlog: [card.id] } as typeof ids;
+  }, async (client, ids) => {
+    const backlogId = (ids as any).backlog[0] as number;
+    const bare = await client.request({ t: "sdlc", op: "status" }, 30_000);
+    expect(bare.ok).toBe(true);
+    expect(bare.rows.map((row: any) => row.id)).toEqual(ids.open);
+    const all = await client.request({ t: "sdlc", op: "status", all: true }, 30_000);
+    expect(all.ok).toBe(true);
+    expect(all.rows.map((row: any) => row.id)).not.toContain(backlogId);
+    expect(all.rows.map((row: any) => row.id).sort((a: number, b: number) => a - b)).toEqual([...ids.settled, ...ids.open]);
+  });
+}, 60_000);
