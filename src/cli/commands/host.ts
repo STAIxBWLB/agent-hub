@@ -9,12 +9,12 @@ import type { CommandContext } from "../command-context.ts";
 export async function run({ args, registeredProject, unattendedEnv }: CommandContext) {
   const at = args.indexOf("--runtime");
   const runtimeArg = at >= 0 ? args[at + 1] : undefined;
-  if (!runtimeArg || runtimeArg.startsWith("--")) { console.error("ahub host needs --runtime <root>"); process.exit(2); }
+  if (!runtimeArg || runtimeArg.startsWith("--")) { warnLine("ahub host needs --runtime <root>"); process.exit(2); }
   const runtimeRoot = realPath(resolve(runtimeArg));
   // A host serves exactly the runtime it is running from: projects of another runtime belong to that runtime's host.
-  if (runtimeRoot !== realPath(resolve(import.meta.dir, "../../.."))) { console.error("ahub host: --runtime is not the runtime this process runs from"); process.exit(2); }
+  if (runtimeRoot !== realPath(resolve(import.meta.dir, "../../.."))) { warnLine("ahub host: --runtime is not the runtime this process runs from"); process.exit(2); }
   const unattended = unattendedEnv || args.includes("--unattended");
-  const log = (line: string) => console.error(`${new Date().toISOString()} ${line}`);
+  const log = (line: string) => process.stderr.write(`${new Date().toISOString()} ${line}\n`);
   // A second host for one runtime would take over the first one's socket; join the one that answers instead.
   if (args.includes("--add-current") && await askHost(runtimeRoot, { op: "ping" })) {
     const reply = await askHost(runtimeRoot, { op: "add", project: registeredProject(), unattended });
