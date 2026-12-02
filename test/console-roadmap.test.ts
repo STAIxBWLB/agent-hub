@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { initialConsoleState, keyTable, panelRows, reduceConsole, renderConsole, type ConsoleMilestone, type ConsoleState } from "../src/cli/console-state.ts";
 import { runConsole, type ConsoleTerminal } from "../src/cli/console.ts";
 import { roadmapSummary } from "../src/hub/manager.ts";
+import { consoleRigScripted as rig } from "./helpers/cli-rig.ts";
 import { tickMicrotasks25Sleep5 as tick } from "./helpers/shell-helpers.ts";
 
 // #1483 R5: the console's Roadmap panel (9) and the per-project summary `ahub ui --all` lists.
@@ -58,16 +59,6 @@ test("the per-project summary counts lanes and states, and an unknown value keep
 });
 
 // ---- a real runConsole round trip: only the Roadmap panel asks the roadmap ops, and the drift check is not repeated every poll ----
-function rig(answer: (msg: any) => any) {
-  let data = (_text: string) => {};
-  const requests: any[] = [], output: string[] = [];
-  const terminal: ConsoleTerminal = { columns: 120, rows: 30, isTTY: true, write: text => { output.push(text); }, raw: () => {}, onData: listener => { data = listener; return () => {}; },
-    onResize: () => () => {}, onSignal: () => () => {}, onError: () => () => {} };
-  const client = { onPush: (_m: any) => {}, onClose: (_c: number, _r: string) => {}, send: () => {}, close: () => {},
-    request: async (msg: any) => { requests.push(msg); return answer(msg); } };
-  const running = runConsole({ client: client as any, cwd: "/tmp", stateDir: "/tmp", terminal, panels: true });
-  return { requests, output, input: (text: string) => data(text), running };
-}
 
 test("runConsole asks the roadmap list only while panel 9 is open, and the drift check is cached (#1483)", async () => {
   const views = { milestones: [{ id: 7, title: "Ship R5", horizon: "next", state: "active", order: 0, withheld: 2, rollup: { tasks: { approved: 1, total: 2 } } }] };

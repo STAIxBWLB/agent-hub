@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { initialConsoleState, reduceConsole, renderConsole, type ConsoleState } from "../src/cli/console-state.ts";
 import { runConsole, type ConsoleTerminal } from "../src/cli/console.ts";
 import { counterText, rowTokens, usagePeers, usageTaskLines } from "../src/cli/console-usage.ts";
+import { consoleRigScripted as rig } from "./helpers/cli-rig.ts";
 import { tickMicrotasks25Sleep5 as tick } from "./helpers/shell-helpers.ts";
 
 // #683 U3: the console Usage panel, driven from state fixtures (renderConsole, reduceConsole) and one runConsole round trip with a scripted client.
@@ -178,16 +179,6 @@ test("the key table lists the Usage panel (#683 U3)", () => {
 });
 
 // ---- a real runConsole round trip with a scripted client: only the Usage panel asks the usage op, and a reply for a stale task is dropped ----
-function rig(answer: (msg: any) => any) {
-  let data = (_text: string) => {};
-  const requests: any[] = [], output: string[] = [];
-  const terminal: ConsoleTerminal = { columns: 120, rows: 30, isTTY: true, write: text => { output.push(text); }, raw: () => {}, onData: listener => { data = listener; return () => {}; },
-    onResize: () => () => {}, onSignal: () => () => {}, onError: () => () => {} };
-  const client = { onPush: (_m: any) => {}, onClose: (_c: number, _r: string) => {}, send: () => {}, close: () => {},
-    request: async (msg: any) => { requests.push(msg); return answer(msg); } };
-  const running = runConsole({ client: client as any, cwd: "/tmp", stateDir: "/tmp", terminal, panels: true });
-  return { requests, output, input: (text: string) => data(text), running };
-}
 
 test("runConsole asks the usage op only while the Usage panel is open, with the day, the week, lifetime, limits and the selected task (#683 U3)", async () => {
   const tasks = [{ id: 42, state: "in_progress", title: "t", class: "implement", history: [] }];
