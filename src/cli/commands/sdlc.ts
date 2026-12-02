@@ -1,3 +1,5 @@
+import { roadmapWorktree, writeRoadmap as writeRoadmap_ } from "../roadmap-write.ts";
+import { loadConfig } from "../../hub/config.ts";
 import { sdlcCheckExitCode } from "../../hub/sdlc-check.ts";
 import { hubGitSync, hubGitEnv } from "../../hub/git.ts";
 import { parseReleaseGuardArgv, parseReleasePushUpdates } from "../sdlc-release-guard.ts";
@@ -51,13 +53,27 @@ export async function run(context: CommandContext, receiptOutput?: SdlcReceiptOu
     }
     if (sub === "sync") {
       // #1856 T3: the preview writes nothing; `--apply --confirm <fingerprint>` re-plans first and refuses on any drift.
-      const rest = args.slice(1), apply = rest[0] === "--apply";
-      if (apply ? rest.length !== 3 || rest[1] !== "--confirm" || !/^[a-f0-9]{64}$/.test(rest[2]!) : rest.length) fail("usage: ahub sdlc sync [--json] | ahub sdlc sync --apply --confirm <fingerprint> [--json]");
+      // #1856 T4: the two opt-in actions are named again on apply, so the re-plan covers exactly what the preview showed.
+      const rest = args.slice(1), writeRoadmap = rest.includes("--write-roadmap"), closeSettled = rest.includes("--close-settled-issues");
+      const tail = rest.filter(arg => arg !== "--write-roadmap" && arg !== "--close-settled-issues"), apply = tail[0] === "--apply";
+      if (apply ? tail.length !== 3 || tail[1] !== "--confirm" || !/^[a-f0-9]{64}$/.test(tail[2]!) : tail.length) fail("usage: ahub sdlc sync [--write-roadmap] [--close-settled-issues] [--json] | ahub sdlc sync [--write-roadmap] [--close-settled-issues] --apply --confirm <fingerprint> [--json]");
+      let root: string | undefined, tracked = false;
+      if (writeRoadmap) {
+        try {
+          root = roadmapWorktree(cwd, context.invokedFrom);
+          tracked = ["docs/roadmap.json", "docs/roadmap.md"].some(file => hubGitSync(["-C", root!, "ls-files", "--error-unmatch", file], { encoding: "utf8", timeout: 5000 }).status === 0);
+        } catch { fail("--write-roadmap needs a Git worktree of this project; cd into the project checkout and run ahub sdlc sync --write-roadmap again"); }
+      }
       const hub = await connect();
       try {
-        const reply = await hub.request({ t: "sdlc", op: "sync", ...(apply ? { apply: true, confirm: rest[2] } : {}) }, 90_000);
+        const reply = await hub.request({ t: "sdlc", op: "sync", ...(writeRoadmap ? { writeRoadmap: true, roadmapTracked: tracked } : {}), ...(closeSettled ? { closeSettled: true } : {}), ...(apply ? { apply: true, confirm: tail[2] } : {}) }, 90_000);
         if (!reply.ok && /unknown SDLC operation/.test(String(reply.error))) fail("running hub does not support ahub sdlc sync; upgrade and restart it first");
         if (!reply.ok) fail(`ahub sdlc sync refused: ${String(reply.error)}`);
+        if (apply && reply.roadmapFiles && root) {
+          try { const policy = loadConfig(cwd); writeRoadmap_(root, reply.roadmapFiles, { deny: policy.local.deny, readOnly: policy.data?.readonly ?? [], pii: policy.pii?.paths ?? [] }); reply.results.push({ task: 0, kind: "roadmap refresh", ok: true }); }
+          catch (error) { reply.results.push({ task: 0, kind: "roadmap refresh", ok: false, error: error instanceof Error ? error.message : "roadmap files were not written" }); }
+          delete reply.roadmapFiles;
+        }
         const { rid: _transportId, ok: _ok, ...report } = reply;
         if (present!.json) console.log(JSON.stringify(report, null, 2)); else human(renderSdlcSync, report);
         if (apply && Array.isArray(report.results) && report.results.some((row: { ok: boolean }) => !row.ok)) process.exitCode = 1;

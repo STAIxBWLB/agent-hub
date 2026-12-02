@@ -46,14 +46,19 @@ export function renderSdlcSync(value: unknown, columns?: number, _now = Date.now
   } else {
     out.section("Planned repairs");
     for (const op of operations) out.bullet("pending", `task ${op.task} ${op.kind}: ${op.reason}`);
-    if (!operations.length) out.note("no repair is needed", "hint");
+    if (!operations.length && !list(report?.closes).length && !report?.roadmap) out.note("no repair is needed", "hint");
+    if (report?.roadmap) out.bullet("pending", `refresh ${list(report.roadmap.files).join(" and ")} in this worktree`);
+    if (report?.roadmapSkipped) out.note(`roadmap refresh skipped: ${report.roadmapSkipped}`, "hint");
+    for (const close of list(report?.closes)) out.bullet("pending", `gh issue close ${close.issue} --repo ${close.repo}: ${close.reason}`);
+    for (const row of list(report?.closeSkipped)) out.note(`${row.issue ? `#${row.issue} stays open` : "more candidates"}: ${row.reason}`, "hint");
     if (list(report?.unavailable).length) out.note(`not read: ${list(report.unavailable).join(", ")}`, "hint");
   }
   const ambiguous: any[] = list(report?.ambiguous), moved: any[] = list(report?.headMoved);
   if (ambiguous.length) { out.section("Ambiguous, never guessed"); for (const row of ambiguous) out.bullet("warn", `task ${row.task}: ${row.reason}`); }
   if (moved.length) { out.section("Review head moved, left as recorded"); for (const row of moved) out.bullet("warn", `task ${row.task}: PR #${row.pr} is at ${String(row.head).slice(0, 12)}, the task records ${String(row.recorded).slice(0, 12)}`); }
   if (Number(report?.withheld) > 0) out.note(`${report.withheld} private task${report.withheld === 1 ? "" : "s"} counted, never described`, "hint");
-  if (!applied && operations.length) out.next(`ahub sdlc sync --apply --confirm ${report.fingerprint}`);
+  const flags = `${report?.options?.writeRoadmap ? " --write-roadmap" : ""}${report?.options?.closeSettled ? " --close-settled-issues" : ""}`;
+  if (!applied && (operations.length || list(report?.closes).length || report?.roadmap)) out.next(`ahub sdlc sync${flags} --apply --confirm ${report.fingerprint}`);
   else if (!applied) out.note(`fingerprint ${report?.fingerprint}`, "hint");
   return out.lines();
 }

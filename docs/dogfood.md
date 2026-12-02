@@ -10,6 +10,7 @@ agent-hub is developed with agent-hub. This page lists every feature, whether it
 
 | Feature | State here | Measured by |
 | --- | --- | --- |
+| SDLC upkeep: `ahub sdlc status` default, `check`, `sync` and its opt-in roadmap and close actions (#1856 T1 to T4) | source, fixture and real-daemon coverage; runs on this repository after release and restart, with `--write-roadmap` and `--close-settled-issues` only for the person or the conductor with `roadmap.github_write` | count stale receipts per `ahub sdlc check` (head-binding and issue-binding warnings) before and after a `sync --apply`, and open issues whose tasks are all approved and merged after a `--close-settled-issues` run; the target is zero of both |
 | Plan and review structure notices (#1829) | source and fixture coverage; active after release and restart | baseline entries and summed excess lines per release |
 | Claude bridge mismatch retry (#1807 T2) | Scratch MCP and loopback fixture only. The installed bridge needs an upgrade before it can retry mismatches. | Count same-session reattachments and the time between attempts after 4426. Tool calls during the gap report the mismatch. |
 | Review draft before macOS (#1576) | source and fixture coverage; active after release and restart | compare macOS shard runs per merged PR before and after rollout; target close to one full set of shards per merged PR |
