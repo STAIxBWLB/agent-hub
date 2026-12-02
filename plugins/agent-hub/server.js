@@ -22327,7 +22327,7 @@ var init_claude_implementer = __esm(() => {
             input: group.envs.map(frame).join(`
 
 `),
-            env,
+            env: { ...env, ...this.options.accountEnv ?? {} },
             attribution,
             current,
             stop: this.options.stopChild,
@@ -33696,7 +33696,8 @@ function validateInstances(raw, catalog) {
     const declaredKind = entry.kind?.value;
     const jcodeFields = typeof declaredKind === "string" && resolve(declaredKind)?.instances?.nativeHome === true;
     const modelSelect = typeof declaredKind === "string" && resolve(declaredKind)?.headlessVariant?.instances?.modelSelect === true;
-    if (Object.keys(entry).some((key) => !["kind", "roles", "start_mode", "permission_mode", "worktree", "review_mode", "readOnly", "review_scope", ...jcodeFields ? JCODE_FIELDS : [], ...modelSelect ? ["model"] : []].includes(key)))
+    const accountable = typeof declaredKind === "string" && resolve(declaredKind)?.session.configDirEnv !== undefined;
+    if (Object.keys(entry).some((key) => !["kind", "roles", "start_mode", "permission_mode", "worktree", "review_mode", "readOnly", "review_scope", ...jcodeFields ? JCODE_FIELDS : [], ...modelSelect ? ["model"] : [], ...accountable ? ["account"] : []].includes(key)))
       return fail4(path, "unsupported field");
     const kind = entry.kind?.value;
     if (typeof kind !== "string")
@@ -33793,6 +33794,12 @@ function validateInstances(raw, catalog) {
       if (++jcodeCount > MAX_JCODE_INSTANCES)
         return fail4("instances", `at most ${MAX_JCODE_INSTANCES} extra Jcode instances are supported per project`);
       Object.assign(value, jcodeInstanceFields(entry, path));
+    }
+    if (entry.account) {
+      const label = entry.account.value;
+      if (typeof label !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(label) || label === "default")
+        return fail4(`${path}.account`, "must name a declared account label (a lowercase word, not default)");
+      value.account = label;
     }
     if (entry.model && modelSelect) {
       if (!headlessWriter)
@@ -33921,6 +33928,17 @@ function readAccounts(raw) {
   }
   return Object.freeze(out);
 }
+function checkInstanceAccounts(instances, accounts) {
+  for (const [id, instance] of Object.entries(instances ?? {})) {
+    if (instance.account === undefined)
+      continue;
+    const declared = accounts?.[instance.account];
+    if (!declared)
+      throw new Error(`instances.${id}.account: "${instance.account}" is not a declared account; the person adds it under accounts in .agenthub/config.local.json`);
+    if (declared.kind !== instance.kind)
+      throw new Error(`instances.${id}.account: "${instance.account}" is an account of another kind than ${instance.kind}`);
+  }
+}
 
 // src/hub/instance-config.ts
 var INSTANCE_CONFIG_FILES = ["config.json", "config.local.json"];
@@ -34005,6 +34023,7 @@ function readInstanceConfig(cwd, layers = readInstanceConfigLayers(cwd), externa
     executableInstances = executable;
   }
   const instances = validateInstances(executableInstances, catalog);
+  checkInstanceAccounts(instances, accounts);
   return { ...moduleConfig.modules.length ? { adapter_modules: moduleConfig.modules } : {}, ...adapters !== undefined ? { adapters } : {}, ...Object.keys(accounts).length ? { accounts } : {}, ...Object.keys(instances).length ? { instances } : {}, ...declaredExternalInstances.length ? { declaredExternalInstances: Object.freeze(declaredExternalInstances) } : {}, catalog, ignored };
 }
 
