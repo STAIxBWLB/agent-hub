@@ -5,7 +5,6 @@ import { shellQuote } from "../cli/shell-quote.ts";
 import { readConfiguredAdapters, configuredHeadlessFactory, MODES, freeze } from "./configured-adapter-policy.ts";
 import { presetStatusById } from "./presets.ts";
 import { defaultPeerRoles } from "./definitions/native-adapter-policy.ts";
-import { isBuiltinAdapterKind } from "./definitions/native-help.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readAdapterModuleDeclarations, type AdapterModuleDeclaration } from "./external-declarations.ts";
