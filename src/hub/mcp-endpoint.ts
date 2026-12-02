@@ -81,6 +81,9 @@ function answers(path: string): Promise<boolean> {
   });
 }
 
+/** Recoverers of one socket path in this process, so they run one after another. */
+const recovering = new Map<string, Promise<void>>();
+
 export async function startMcpEndpoint(options: McpEndpointOptions): Promise<McpEndpointResult> {
   const uid = options.daemonUid ?? (typeof process.getuid === "function" ? process.getuid() : undefined);
   const uidOf = options.uidOfPid ?? uidOfProcess;
@@ -150,18 +153,26 @@ export async function startMcpEndpoint(options: McpEndpointOptions): Promise<Mcp
     // socket, so no second recoverer exists; it still refuses anything that answers, is not a socket of this user, or changed between the two looks (#329, #1780 T2a).
     if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE")
       return { ok: false, refusal: `the MCP socket ${path} could not be opened (${(error as NodeJS.ErrnoException).code ?? "error"}); check the directory and restart the hub` };
-    if (await answers(path)) return { ok: false, refusal: `another hub already serves the MCP socket ${path}; stop it before starting this one` };
-    const stale = `a stale MCP socket ${path} is left from a hub that did not stop cleanly; delete that file and restart the hub`;
-    if (!options.exclusiveOwner) return { ok: false, refusal: stale };
+    // Recoverers in this process take turns: a second one looks only after the first has bound, and then finds a socket that answers. A recoverer in another process cannot exist; the port is the lock.
+    const previous = recovering.get(path) ?? Promise.resolve();
+    let release = () => {};
+    const mine = new Promise<void>(resolve => { release = resolve; });
+    recovering.set(path, mine);
+    await previous;
     try {
-      const first = lstatSync(path);
-      if (!first.isSocket() || (uid !== undefined && first.uid !== uid)) return { ok: false, refusal: stale };
       if (await answers(path)) return { ok: false, refusal: `another hub already serves the MCP socket ${path}; stop it before starting this one` };
-      const second = lstatSync(path);
-      if (second.ino !== first.ino || second.dev !== first.dev) return { ok: false, refusal: stale };
-      unlinkSync(path);
-      await bind();
-    } catch { return { ok: false, refusal: stale }; }
+      const stale = `a stale MCP socket ${path} is left from a hub that did not stop cleanly; delete that file and restart the hub`;
+      if (!options.exclusiveOwner) return { ok: false, refusal: stale };
+      try {
+        const first = lstatSync(path);
+        if (!first.isSocket() || (uid !== undefined && first.uid !== uid)) return { ok: false, refusal: stale };
+        if (await answers(path)) return { ok: false, refusal: `another hub already serves the MCP socket ${path}; stop it before starting this one` };
+        const second = lstatSync(path);
+        if (second.ino !== first.ino || second.dev !== first.dev) return { ok: false, refusal: stale };
+        unlinkSync(path);
+        await bind();
+      } catch { return { ok: false, refusal: stale }; }
+    } finally { release(); if (recovering.get(path) === mine) recovering.delete(path); }
     options.log(`mcp endpoint replaced a stale socket at ${path}`);
   }
   try { chmodSync(path, 0o600); } catch { server.close(); return { ok: false, refusal: `the MCP socket ${path} could not be made private; check the directory and restart the hub` }; }
