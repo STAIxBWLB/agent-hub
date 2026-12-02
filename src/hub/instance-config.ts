@@ -1,6 +1,7 @@
+import { isBuiltinAdapterKind } from "../adapters/definitions/native-help.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createProjectAdapterCatalog, defaultPeerRoles, definitionOf, type ProjectAdapterCatalog, type AdapterDefinition } from "../adapters/registry.ts";
+import { createProjectAdapterCatalog, defaultPeerRoles, type ProjectAdapterCatalog, type AdapterDefinition } from "../adapters/registry.ts";
 import { readAdapterModuleDeclarations, type AdapterModuleDeclaration } from "../adapters/external-modules.ts";
 import { externalMetadataDefinitions, moduleArray, moduleDataObject, moduleText } from "../adapters/external-metadata.ts";
 import { readControl, stateDirFor } from "./control-client.ts";
@@ -124,7 +125,7 @@ export function readInstanceConfig(cwd: string, layers: readonly InstanceConfigL
 export function readInstanceRoleConfig(cwd: string, layers: readonly InstanceConfigLayer[] = readInstanceConfigLayers(cwd)): InstanceRoleConfig & { roles: Record<string, string[]> } {
   const declarationConfig = readInstanceConfig(cwd, layers);
   const roles = defaultPeerRoles(false);
-  for (const definition of declarationConfig.catalog.definitions) if (!definitionOf(definition.kind)) roles[definition.kind] = [...definition.roles];
+  for (const definition of declarationConfig.catalog.definitions) if (!isBuiltinAdapterKind(definition.kind)) roles[definition.kind] = [...definition.roles];
   for (const name of INSTANCE_CONFIG_FILES) {
     const raw = layers.find(layer => layer.name === name)?.raw;
     if (raw?.roles !== undefined) {

@@ -9,7 +9,7 @@ import { policyPaths } from "./path-policy.ts";
 import { profileName, resolveProfile, mergeProfileOverrides, type ProfileName } from "./profiles.ts";
 import { catalogAssignments } from "./roles.ts";
 import { peerRosterConfig, type PeerRoster } from "./roster.ts";
-import { definitionOf } from "../adapters/registry.ts";
+import { isBuiltinAdapterKind } from "../adapters/definitions/native-help.ts";
 import { NATIVE_CONFIG_BLOCKS, nativeConfigurationDefaults, mergeNativeConfiguration } from "../adapters/definitions/native-config-defaults.ts";
 import { effectiveInstanceRoles, type InstancesConfig } from "./instances.ts";
 import { DEFAULT_BRIDGE_WINDOW, bridgeWindowSettings, type BridgeWindowSettings } from "./protocol-window.ts";
@@ -441,7 +441,7 @@ export function loadConfig(cwd: string, layers?: readonly ConfigLayer[], routing
   const mlx = { ...(file.mlx?.provider === "legacy" ? { enabled: true, provider: "legacy" as const, maxInputTokens: 16_000, maxTokens: 2048 } : DEFAULT_CONFIG.mlx), ...file.mlx };
   const conductorPolicy = loadConductorPolicy(cwd, captured, instanceConfig);
   retired.push(...conductorPolicy.notices ?? []);
-  const configuredRoles = Object.fromEntries(adapterCatalog.definitions.filter(d => !definitionOf(d.kind)).map(d => [d.kind, [...d.roles]]));
+  const configuredRoles = Object.fromEntries(adapterCatalog.definitions.filter(d => !isBuiltinAdapterKind(d.kind)).map(d => [d.kind, [...d.roles]]));
   const extraRoles = Object.fromEntries(Object.keys(instances ?? {}).map(id => [id, effectiveInstanceRoles(id, instances, conductorPolicy.roles, adapterCatalog)]));
   const instancePermissions: Record<string, PermissionMode> = {};
   const instanceModes: PeerStartConfig = {};

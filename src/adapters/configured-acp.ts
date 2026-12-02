@@ -1,7 +1,6 @@
 import { ACP_ACTIVITY } from "./definitions/native-activity.ts";
-import { AcpPeer } from "./acp.ts";
 import { configuredPullDefinition } from "./configured-pull.ts";
-import { ConfiguredPrintPeer, type ConfiguredPrintAdapterConfig } from "./configured-print.ts";
+import type { ConfiguredPrintAdapterConfig } from "./configured-print.ts";
 import type { AdapterDefinition } from "./registry-types.ts";
 import type { PermissionMode } from "../hub/permission-mode.ts";
 import { shellQuote } from "../cli/shell-quote.ts";
@@ -19,6 +18,7 @@ function configuredPrintDefinition(kind: string, declaration: ConfiguredPrintAda
       preflight: request => request.form && request.form !== "headless" ? "configured print supports headless only" : undefined,
       create: context => {
         if (!("configuredPrint" in context.daemon)) throw new Error("configured print transport options required");
+        const { ConfiguredPrintPeer } = require("./configured-print.ts") as typeof import("./configured-print.ts");
         return new ConfiguredPrintPeer(context.instance, { ...context.daemon.configuredPrint, declaration });
       },
     },
@@ -53,6 +53,7 @@ export function configuredAcpDefinitions(raw: unknown, builtinKinds: readonly st
           if (!("acp" in context.daemon)) throw new Error(`${kind}: ACP transport options required`);
           if (context.permission === "read-only" && !readOnly) throw new Error(`${kind}: read-only native mode is not configured`);
           if (!identity) throw new Error(`${kind}: native identity is unverified; configure the observed name/version pin before starting`);
+          const { AcpPeer } = require("./acp.ts") as typeof import("./acp.ts");
           return new AcpPeer(context.instance, { ...context.daemon.acp, kind, cmd: [...argv], qwen025: false,
             expectedAgent: identity, requireLoadSessionEcho: true, requireOwnedGroup: true,
             activityKinds: ACP_ACTIVITY,
