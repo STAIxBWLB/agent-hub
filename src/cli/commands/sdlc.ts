@@ -12,7 +12,7 @@ import { renderAuthorization, renderSdlcCosts, renderSdlcExplain, renderSdlcMerg
 import type { CommandContext, SdlcReceiptOutput } from "../command-context.ts";
 
 export async function run(context: CommandContext, receiptOutput?: SdlcReceiptOutput) {
-    const { SDLC_READ, connect, cwd, invokedFrom, outputArguments, outputOptions, printOutput, sdlcOperands, showToolText, splitPresentation, takeFlags, taskOp } = context;
+    const { SDLC_READ, connect, cwd, outputArguments, outputOptions, printOutput, sdlcOperands, showToolText, splitPresentation, takeFlags, taskOp } = context;
     const fail: CommandContext["fail"] = context.fail;
     const args = sdlcOperands(), present = SDLC_READ.includes(args[0] ?? "") ? outputOptions() : undefined;
     /** The human form (#814). Each site keeps its own `if (present.json) console.log(JSON.stringify(...))`, so the JSON branch stays visible to the guard test. */
@@ -60,7 +60,7 @@ export async function run(context: CommandContext, receiptOutput?: SdlcReceiptOu
       let root: string | undefined, tracked = false;
       if (writeRoadmap) {
         try {
-          root = roadmapWorktree(cwd, invokedFrom);
+          root = roadmapWorktree(cwd, context.invokedFrom);
           tracked = ["docs/roadmap.json", "docs/roadmap.md"].some(file => hubGitSync(["-C", root!, "ls-files", "--error-unmatch", file], { encoding: "utf8", timeout: 5000 }).status === 0);
         } catch { fail("--write-roadmap needs a Git worktree of this project; cd into the project checkout and run ahub sdlc sync --write-roadmap again"); }
       }

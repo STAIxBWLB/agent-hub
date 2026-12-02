@@ -66,11 +66,11 @@ test("the roadmap refresh is planned only when the files are tracked, and its di
 
 const clean: (() => void)[] = [];
 afterEach(() => { for (const close of clean.splice(0).reverse()) close(); });
-class Peer extends BasePeer { async start() { this.setState("idle"); } async stop() { this.setState("offline"); } async deliver() {} }
+class ActionsPeer extends BasePeer { async start() { this.setState("idle"); } async stop() { this.setState("offline"); } async deliver() {} }
 async function fixture(githubWrite: "off" | "conductor") {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-sync-actions-")), board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0 }), calls: string[][] = [];
   clean.push(() => { bus.closeJournal(); board.close(); rmSync(cwd, { recursive: true, force: true }); });
-  for (const id of ["claude", "codex"]) { const peer = new Peer(id); bus.add(peer); await peer.start(); }
+  for (const id of ["claude", "codex"]) { const peer = new ActionsPeer(id); bus.add(peer); await peer.start(); }
   const tasks = new Tasks({ cwd, project: "sync-actions", repository: "o/r", board, bus, roles: { claude: ["conductor"], codex: ["implementer"] }, notify: () => {}, routing: () => loadRouting(cwd),
     sdlc: { config: () => sdlcConfig({ mode: "advise", required_checks: [] }) }, roadmapOrigin: () => "o/r", roadmapConfig: () => ({ github_mirror: false, github_write: githubWrite }),
     roadmapGh: async args => { calls.push(args); return { code: 0, stdout: "" }; } });
