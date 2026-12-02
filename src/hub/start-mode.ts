@@ -43,7 +43,12 @@ export function peerStartConfig(value: unknown, instances?: KindMap, catalog?: P
 /** The mode a start of `peer` takes when nothing more specific was asked: `tui` wherever the peer has one. */
 export function startModeOf(peers: PeerStartConfig | undefined, peer: string, instances?: KindMap, catalog?: ProjectAdapterCatalog): StartMode {
   if ((catalog?.definitionOf ?? definitionOf)(peer, instances)?.kind !== peer && (catalog?.definitionOf ?? definitionOf)(peer, instances)) return peers?.[peer]?.start_mode ?? "headless";
-  if ((START_MODE_PEERS as readonly string[]).includes(peer)) return peers?.[peer]?.start_mode ?? (catalog?.definitionOf ?? definitionOf)(peer)?.start.defaultForm ?? "tui";
+  if ((START_MODE_PEERS as readonly string[]).includes(peer)) {
+    // Without a project settings snapshot or a catalog, retain the public runtime default lookup.
+    const resolve = catalog?.definitionOf ?? (peers === undefined
+      ? (require("../adapters/registry.ts") as typeof import("../adapters/registry.ts")).definitionOf : definitionOf);
+    return peers?.[peer]?.start_mode ?? resolve(peer)?.start.defaultForm ?? "tui";
+  }
   return (catalog?.definitionOf ?? definitionOf)(peer)?.start.defaultForm ?? "headless";
 }
 
