@@ -135,3 +135,13 @@ export function handoffEvents(peer: string, moves: readonly HandoffMove[], label
   }
   return events;
 }
+
+/**
+ * #1810: the budget key of a peer, the daemon's one resolver. `definitionAccount` is the registry's budget account for the peer id (absent for an instance id), `declaredKind` the
+ * kind an instance declares, `label` the session's or the instance's declared account label. No label keeps the bare account, so a project without accounts is unchanged;
+ * a key resolves to itself (the budget requires an idempotent resolver).
+ */
+export function accountKeyFor(peer: string, definitionAccount: string | undefined, declaredKind: string | undefined, label: string | undefined): string {
+  if (peer.includes(":")) return peer;
+  return accountKey(definitionAccount ?? (label === undefined ? undefined : declaredKind) ?? peer, label);
+}

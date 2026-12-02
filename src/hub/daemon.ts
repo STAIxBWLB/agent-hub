@@ -54,7 +54,7 @@ import type { DocEvidence, ReleaseReportPolicy } from "./sdlc-release.ts";
 import { loadExternalAdapterDefinitions, readAdapterModuleDeclarations, externalModuleIdentity, externalModuleIdentityCurrent } from "../adapters/external-modules.ts";
 import { WsPeer, isWsPeer } from "../adapters/channel-peer.ts";
 import { homeTag } from "./home-tag.ts";
-import { accountKey, baseAccount, handoffEvents, handoffSiblings, instanceAccountEnv as instanceAccountEnvOf, isClaudeAccountKind, isDeclaredReading, DEFAULT_ACCOUNT_LABEL, labelForHome } from "./accounts.ts";
+import { accountKey, accountKeyFor, baseAccount, handoffEvents, handoffSiblings, instanceAccountEnv as instanceAccountEnvOf, isClaudeAccountKind, isDeclaredReading, DEFAULT_ACCOUNT_LABEL, labelForHome } from "./accounts.ts";
 import { ownerToolEffect, canonicalWriteUnknown } from "./no-writes.ts";
 import { NativeHookLaunches, type NativeHookLaunch } from "./native-hook-launch.ts";
 import { InstructionReceipts, MAX_PROMPT_BYTES } from "./instruction-receipt.ts";
@@ -818,13 +818,9 @@ export async function startDaemon(opts: DaemonOptions) {
   // #1810: the budget key of a peer is its account, plus `:<label>` when its session runs under a declared account. An undeclared home keeps the bare key (today's), a key built here
   // resolves to itself (the budget requires an idempotent resolver), and no peer id contains a colon.
   // Any peer that carries an `accountLabel` (the channel peer does) reports it; this is a read of a display label, not a host branch on the peer class.
-  const peerAccountLabel = (peer: string): string | undefined => (bus.peers.get(peer) as { accountLabel?: string } | undefined)?.accountLabel;
-  const accountOf = (peer: string): string => {
-    if (peer.includes(":")) return peer;
-    const label = peerAccountLabel(peer);
-    const account = definitionOf(peer)?.budget?.account ?? (label === undefined ? undefined : declarations[peer]?.kind) ?? peer;
-    return accountKey(account, label);
-  };
+  // A session's label comes from its home; a daemon-owned instance's from its declared `account` (#1810 AC3), so both budget under `<kind>:<label>`.
+  const peerAccountLabel = (peer: string): string | undefined => (bus.peers.get(peer) as { accountLabel?: string } | undefined)?.accountLabel ?? declarations[peer]?.account;
+  const accountOf = (peer: string): string => accountKeyFor(peer, definitionOf(peer)?.budget?.account, declarations[peer]?.kind, peerAccountLabel(peer));
   // The account a handoff compares: the budget key, or just its kind when `budget.cross_account_handoff` is off (two labels of one kind are then siblings).
   const handoffAccountOf = (peer: string): string => config.budget.cross_account_handoff === false ? baseAccount(accountOf(peer)) : accountOf(peer);
   // #1810 AC3: a daemon-owned instance that names an account starts with that account's home in its kind's own variable. The home is read here from the loaded config and goes only into the child's environment.

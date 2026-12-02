@@ -124,3 +124,24 @@ test("#1810 AC3 two instances of one kind get their own home in the one variable
   expect(instanceAccountEnv("ghost", accounts, codexVar)).toBeUndefined();
   expect(instanceAccountEnv("alpha", accounts, undefined)).toBeUndefined();
 });
+
+import { accountKeyFor } from "../src/hub/accounts.ts";
+test("#1810 AC3 a headless instance with account work is keyed <kind>:work and a pause of the default key never reaches it", () => {
+  // The daemon's accountOf: the registry's budget account for a builtin id, the declared kind for an instance id, the label from the session home or the instance's `account`.
+  const declared: Record<string, { kind: string; account?: string }> = { "codex-2": { kind: "codex", account: "work" }, "codex-3": { kind: "codex" } };
+  const keyFor = (peer: string): string => accountKeyFor(peer, peer === "codex" ? "codex" : undefined, declared[peer]?.kind, declared[peer]?.account);
+  expect(keyFor("codex")).toBe("codex");          // today's key: AC1
+  expect(keyFor("codex-2")).toBe("codex:work");
+  expect(keyFor("codex-3")).toBe("codex-3");      // an instance with no account keeps its own id: AC1
+  expect(keyFor("codex:work")).toBe("codex:work"); // a key resolves to itself
+  const dir = mkdtempSync(join(tmpdir(), "ahub-accounts-instance-key-"));
+  const budget = new Budget(join(dir, "hub.db"), DEFAULT_BUDGET, { pause() {}, resume() {}, requestCheckpoint: async () => undefined, platformContext: async () => undefined,
+    attached: () => false, canHandOff: () => false, handoff: async () => [], resumed() {}, notify() {}, account: keyFor });
+  try {
+    budget.report("codex", [{ id: "5h", used: 1, source: "fixture", resetsAt: Date.now() + 600_000 }], true);
+    expect(budget.record("codex")).toBeDefined();
+    expect(budget.record("codex-2")).toBeUndefined();   // the default account's pause does not reach the work account's instance
+    budget.report("codex:work", [{ id: "5h", used: 1, source: "fixture", resetsAt: Date.now() + 600_000 }], true);
+    expect(budget.record("codex-2")).toBeDefined();
+  } finally { budget.close(); rmSync(dir, { recursive: true, force: true }); }
+});
