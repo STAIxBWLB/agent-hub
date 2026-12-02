@@ -178,6 +178,83 @@ export async function runProjectDaemon(project: Project, unattended = false): Pr
   }
 }
 
+/**
+ * #1779 T3a: the daemon half of `runProjectDaemon`, for a host process that owns the signals and the forced exit.
+ * ponytail: it mirrors `runProjectDaemon`'s claim, runtime check and port loop so the default one-process path stays byte-identical; fold the two once shared mode is the default (T5).
+ */
+export async function launchHostedProject(project: Project, opts: { unattended: boolean; hostId: string; env: NodeJS.ProcessEnv }): Promise<{ daemon: Awaited<ReturnType<typeof import("./daemon.ts").startDaemon>>; release(): void }> {
+  assertLifecycleAvailable(project.root);
+  assertHubDbCompatible(join(project.stateDir, "hub.db"));
+  const registry = new Registry();
+  const instanceId = randomUUID();
+  let claimed = false;
+  try {
+    const runtimeAccess = createProjectRuntimeAccess(project);
+    const before = await inspectProject(registry.get(project.id) ?? project);
+    if (before.state === "running" || before.state === "starting") throw new Error(`project is already ${before.state}`);
+    if (before.state !== "stopped") throw new Error(before.error ?? before.state);
+    const { startDaemon } = await import("./daemon.ts");
+    const { hostedProjectContext } = await import("./project.ts");
+    claimed = registry.claim(project.id, instanceId, process.pid, processSignature(process.pid));
+    if (!claimed) throw new Error("project is claimed by another daemon");
+    registry.runtimeCaptureLocked(() => {
+      const runtime = startupRuntime(project, opts.env, registry, runtimeAccess);
+      if (realPath(resolve(import.meta.dir, "../..")) !== runtime.root || verifyPackage(resolve(import.meta.dir, "../.."), VERSION) !== runtime.digest)
+        throw projectRuntimeRefusal(runtime.version, "start with ahub up so the recorded runtime is used");
+      recordProjectRuntime(project, runtime, instanceId, registry, runtimeAccess);
+    });
+    // The children of this project get its own state and project directories, never the host's or another project's.
+    const context = hostedProjectContext({ root: project.root, stateDir: project.stateDir }, opts.env);
+    let base = registry.get(project.id)!.basePort;
+    let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (await available(base)) {
+        try {
+          daemon = await startDaemon({ cwd: project.root, stateDir: project.stateDir, projectId: project.id, instanceId, context, hostId: opts.hostId,
+            controlPort: base + CONTROL, codexAppPort: base + CODEX_APP, codexProxyPort: base + CODEX_PROXY,
+            unattended: opts.unattended, agentDrift: true,
+            terminal: (template) => terminalOpener({ template, cwd: project.root, stateDir: project.stateDir }) });
+          break;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
+        }
+      }
+      base = registry.reallocate(project.id, instanceId);
+    }
+    if (!daemon) throw new Error("no free hub port range after 100 attempts");
+    const held = { done: false };
+    return { daemon, release() { if (held.done) return; held.done = true; if (claimed) registry.release(project.id, instanceId); registry.close(); } };
+  } catch (error) {
+    if (claimed) registry.release(project.id, instanceId);
+    registry.close();
+    throw error;
+  }
+}
+
+/** `host.shared` from the project's own configuration; unreadable or absent reads as off. */
+async function hostSharedConfigured(root: string): Promise<boolean> {
+  try { return (await import("./config.ts")).loadConfig(root).host.shared === true; } catch { return false; }
+}
+
+/** Ask the host of `runtimeRoot` to add the project, or start that host with the project. Returns the host process only when this call started it. */
+async function joinOrStartHost(project: Project, runtimeRoot: string, env: NodeJS.ProcessEnv, unattended: boolean, failed: () => void): Promise<ChildProcess | undefined> {
+  const { askHost } = await import("./host.ts");
+  if (await askHost(runtimeRoot, { op: "ping" })) {
+    const reply = await askHost(runtimeRoot, { op: "add", project, unattended });
+    if (!reply?.ok) throw new Error(reply && !reply.ok ? reply.error : "the host of this runtime did not answer");
+    return undefined;
+  }
+  const log = openSync(join(project.stateDir, "hub.log"), "a");
+  try {
+    const child = spawn(process.execPath, [join(runtimeRoot, "src/cli/main.ts"), "--project", project.root, "host", "--runtime", runtimeRoot, "--add-current", ...(unattended ? ["--unattended"] : [])], {
+      cwd: project.root, detached: true, stdio: ["ignore", log, log], env: { ...env, AGENTHUB_UNATTENDED: unattended ? "1" : "0" },
+    });
+    child.on("error", failed);
+    child.unref();
+    return child;
+  } finally { closeSync(log); }
+}
+
 export async function startProject(project: Project, options: { unattended?: boolean; env?: NodeJS.ProcessEnv; liveTest?: boolean; current?: () => void; starting?: (pid: number) => void } = {}): Promise<any> {
   options.current?.();
   assertLifecycleAvailable(project.root);
@@ -202,6 +279,9 @@ export async function startProject(project: Project, options: { unattended?: boo
       const launchEnv = { ...(options.env ?? process.env) };
       // Expired operation ids must not make an ordinary startup load a retired snapshot.
       if (launchEnv.AGENTHUB_RECOVERY_OPERATION !== recoveryLock(undefined, project.root)) delete launchEnv.AGENTHUB_RECOVERY_OPERATION;
+      // #1779 T3a: a project that opts in runs in the host of its runtime, unless it starts under a recovery operation or a live test, which stay isolated.
+      const shared = launchEnv.AGENTHUB_RECOVERY_OPERATION === undefined && !options.liveTest && await hostSharedConfigured(project.root);
+      let sharedRuntimeRoot: string | undefined;
       registry.runtimeCaptureLocked(() => {
         const claim = registry.get(project.id);
         if (!claim || claim.root !== project.root || claim.stateDir !== project.stateDir) throw new Error("project registration changed; refresh before starting");
@@ -222,6 +302,7 @@ export async function startProject(project: Project, options: { unattended?: boo
         let rotationNote = "";
         try { rotateTextLogAtStart(join(project.stateDir, "hub.log")); } // #1546: no daemon holds it open yet, so an oversized log is moved aside before the new one opens it
         catch (error) { rotationNote = `${new Date().toISOString()} hub.log rotation failed: ${(error as Error).message.slice(0, 160)}\n`; }
+        if (shared) { sharedRuntimeRoot = runtime.root; return; } // the host runs the daemon; nothing is spawned for this project
         const log = openSync(join(project.stateDir, "hub.log"), "a");
         if (rotationNote) try { writeSync(log, rotationNote); } catch { /* the note is advisory */ }
         try {
@@ -237,6 +318,7 @@ export async function startProject(project: Project, options: { unattended?: boo
           child.unref();
         } finally { closeSync(log); }
       });
+      if (sharedRuntimeRoot) startupChild = await joinOrStartHost(project, sharedRuntimeRoot, launchEnv, options.unattended === true, () => { launchFailed = true; });
     }
     const startupOwner = (): StartupOwner => {
       if (!startupChild) return undefined; // A competing starter owns this claim; join without claiming its child.

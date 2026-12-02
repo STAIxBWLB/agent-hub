@@ -5,7 +5,7 @@ Snapshot recorded 2026-11-25 for #1654 T1.
 Generated from the built-in dispatch table, adapter entries and HELP. Width is measured in terminal cells on color-off help at 80 columns.
 Overview summaries are recorded verbatim for the T2 grammar pass. Help-only entries include global forms.
 
-Overview width: 79 cells. Dispatch entries: 93. Help command words: 95.
+Overview width: 79 cells. Dispatch entries: 94. Help command words: 96.
 
 | Command | Dispatch | Help width | Overview summary (cells) | Example | Flags | Observed help deviations |
 | --- | --- | ---: | --- | --- | --- | --- |
@@ -38,6 +38,7 @@ Overview width: 79 cells. Dispatch entries: 93. Help command words: 95.
 | goal | commands/goal.ts | 80 | History and reports / long-term tasks and who holds them (34) | Yes | --all --json --milestone --depends --shared --force | Repeated forms |
 | guidance | commands/guidance.ts | 80 | History and reports / guidance declarations and the probe lifecycle (45) | Yes | --file --json --id --revision --variant --task --task-created --cursor | Repeated forms |
 | help | commands/help.ts | 57 | Projects / this overview, or one command's usage (37) | Yes | --ascii | Repeated forms |
+| host | commands/host.ts | 77 | Daemon and runtime / internal (8) | No | --runtime --add-current --unattended | Internal, Repeated forms |
 | init | commands/init.ts | 80 | Projects / write .agenthub/config.json and the AGENTS.md block (51) | Yes | --profile --agents --sdlc --required-checks --coordination --memory --no-memory --research --no-research --snapshots --no-snapshots --pi --no-pi --specs --no-specs --spec-review --conductor --planner --reviewer --track-config --no-track-config --no-jcode-home --autonomy --shadow --release-guard --yes --dry-run --json | Repeated forms |
 | instructed | commands/instructed.ts | 78 | Projects / run a confirmed exact or intent instruction (43) | Yes | - | Repeated forms |
 | instruction-hook | commands/instruction-hook.ts | 76 | Projects / internal Claude prompt and Stop hook (36) | No | - | Repeated forms |
@@ -162,6 +163,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | manager | Delegated / no direct output call |
 | init | fail (5), console.log (11), console.error (1) |
 | daemon | console.error (2) |
+| host | process.stderr.write (1) |
 | console | fail (2) |
 | guidance | fail (21), console.log (10), renderGuidanceReceipt (1), renderGuidance (1) |
 | lineage | fail (6), console.log (4), renderExecutionLineage (1) |

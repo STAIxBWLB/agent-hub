@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Add `ahub host --runtime <root>` and the `host.shared` setting (#1779 T3a): a project that sets `host.shared: true` runs inside one host process shared by the projects of its runtime, each keeping its own control port, token and state directory, with errors and `project stop` isolated per project. Off by default; the one-process-per-project path is unchanged.
 - Dependencies: @staix/cli-output 0.1.5 and @staix/agent-mem 0.45.0 or later (brings @staix/mcp-stdio 1.1.0). A fresh install no longer resolves an agent-mem whose cli-output pin differs from the hub's, which made 0.51.0's upgrade, restart and recovery checks refuse. Refs STAIxBWLB/cli-output#5.
 - Projects with structure budgets get plan notices for over-budget baseline files and review briefs that show new structure findings (Refs #1829).
 - Add `ahub accounts import --from orca` (#1811): a person-only command that reads `orca account list --json` once and prints an `accounts` block for `config.local.json`, with `<kind>-<n>` labels only (no email, id, organization or workspace name), a home placeholder where Orca gives none, and nothing written. The confirmation matrix now records the plugin-in-Orca-profile question as unverified, from a dated receipt.

@@ -350,6 +350,8 @@ function mlxPinProblem(routing: Routing, project: boolean): string | undefined {
 export interface DaemonOptions {
   /** Explicit project context; defaults to `cwd`, `stateDir` and the process environment at start. */
   context?: DaemonProjectContext;
+  /** #1779 T3a: set by a host process; reported in `status.json` and the status reply. */
+  hostId?: string;
   /** Host-only fixture override; production reads the active memory home's and execution repository's public Record policy. */
   effectiveRecordPolicy?: (cwd: string) => { enabled: boolean; version: string } | undefined;
   /** Host-only test trigger; production schedules its own unreferenced settlement interval. */
@@ -7629,6 +7631,7 @@ export async function startDaemon(opts: DaemonOptions) {
     ...(crashLines.length ? { crash: crashLines } : {}),
     projectId,
     instanceId,
+    ...(opts.hostId ? { hostId: opts.hostId } : {}), // #1779: the host process this project runs in; `pid` is then the host's
     ...roomCommands.statusSnapshot(),
     version: VERSION,
     pluginBundle: SERVER_JS,
