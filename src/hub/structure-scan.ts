@@ -137,9 +137,10 @@ export function scanStructureRevision(
   for (const { oid, path } of blobs) {
     const newline: number = contents.indexOf(10, offset);
     if (newline < 0) return undefined;
-    const [actual, kind, size] = contents.toString("ascii", offset, newline).split(" ");
-    const length = Number(size);
-    const end = newline + 1 + length;
+    const header: string[] = contents.toString("ascii", offset, newline).split(" ");
+    const [actual, kind, size] = header;
+    const length: number = Number(size);
+    const end: number = newline + 1 + length;
     if (actual !== oid || kind !== "blob" || !Number.isSafeInteger(length) || length < 0 || end >= contents.length || contents[end] !== 10) return undefined;
     files.push(scanSource(path, contents.subarray(newline + 1, end), sharedScopes));
     offset = end + 1;

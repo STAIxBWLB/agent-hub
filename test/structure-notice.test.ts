@@ -91,14 +91,14 @@ test("proposal and acceptance show the notice, while a PII proposal keeps its pa
           title, class: "implement", owner, plan: { paths: ["src/large.ts"] },
         } });
         const publicTask = await propose("Public structure fixture", "codex");
-        expect(publicTask.ok, publicTask.error).toBe(true);
+        expect(publicTask.ok === true, String(publicTask.error ?? "")).toBe(true);
         expect(publicTask.text).toContain("src/large.ts: 3 lines");
         const id = Number(/task #(\d+)/.exec(publicTask.text)![1]);
         const accept = await person.request({ t: "task", op: "hub_task_accept", args: { id } });
-        expect(accept.ok, accept.error).toBe(true);
+        expect(accept.ok === true, String(accept.error ?? "")).toBe(true);
         expect(accept.text).toContain("src/large.ts: 3 lines");
         const privateTask = await propose("patient 900101-1234567 follow-up", "local");
-        expect(privateTask.ok, privateTask.error).toBe(true);
+        expect(privateTask.ok === true, String(privateTask.error ?? "")).toBe(true);
         expect(privateTask.text).not.toContain("src/large.ts");
         expect(privateTask.text).not.toContain("Search shared modules");
       } finally {
