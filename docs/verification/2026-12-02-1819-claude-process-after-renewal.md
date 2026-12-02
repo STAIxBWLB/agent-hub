@@ -25,6 +25,23 @@ Date: 2026-12-02. Method: reading the code on main plus fake processes in a scra
 | Restarted hub | Partly | The launch record is on disk and the signature is recomputed from `ps`, so identity of a still-running process survives a hub restart. The start time is still not comparable. |
 | Reused pid | Shown (identity only) | A different `lstart` or `comm` changes the hash, so `processLiveness` reports `gone`. Limit: two processes with the same pid, same command name and same whole second would collide, which is not a practical case. |
 
+## Status-line tee readings since #1842 (base origin/main at or after c1f6f8a22)
+
+The older claim that every session writes one `claude-usage.json` is out of date. `src/cli/statusline-tee.ts` now writes two files per redraw:
+
+| File | Fields | Ties reading to |
+|---|---|---|
+| `claude-usage.json` | `at` (write time), `peer`, `sessionId`, `launchId` (both only when a valid UUID), `home` (hashed tag, default home when `CLAUDE_CONFIG_DIR` is unset), `rate_limits` | a session, a launch and a home, but only the last writer: any session of any home overwrites it |
+| `claude-usage.<homeTag>.json` (only when `CLAUDE_CONFIG_DIR` is absolute) | `at`, `peer`, `rate_limits` | a home only. No session or launch id. Last writer within that home |
+
+What this changes:
+- A tagged reading proves a live Claude status line under that home emitted a reading at `at`. If `at` is after the renewal and `resets_at` moved, that process was running after the renewal. It does not say when it started.
+- The untagged file adds `sessionId` and `launchId`, so one reading can be tied to a launch record (`launchId`) and through it to `nativePid` and its signature. That shows "this launch was alive after the renewal", and only while no other session overwrote the file.
+- The home tag is a hash of the config dir. It tells homes apart. It does not identify an account: two homes may be one account, and one home may be re-logged into another account. So home is a proxy for account and never proof.
+- `at` is the tee's own clock, not the process start. A session started before the renewal keeps writing readings after it, so a post-renewal reading cannot tell "started after" from "was running across it". This is the case that stays not shown.
+
+Updated cases: started after the renewal is still not shown as a start. What is shown is liveness after the renewal, tied to a launch (untagged, last writer) or to a home (tagged). A resumed session writes the same `sessionId` from a new process, so `launchId` plus the native signature, not the session id, must separate the two processes.
+
 ## What would be needed (not built here)
 
 The hub would have to record the raw process start (not only its hash) at launch, and a renewal instant from a source it trusts, then compare. That is product change, so it is out of this receipt and goes to T2 only if the person asks for it.
