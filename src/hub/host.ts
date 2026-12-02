@@ -1,0 +1,190 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash, randomUUID } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { connect, createServer, type Server } from "node:net";
+import { join } from "node:path";
+import type { Project } from "./registry.ts";
+import { hubHome } from "./project.ts";
+
+/** #1779 T3a: one process that owns several project daemons of the same runtime. Off by default (`host.shared`). */
+
+/** What a launched project gives the host: the daemon's stop and its end, and the registry claim to give back. */
+export interface HostedDaemon { stop(): Promise<void>; stopped: Promise<unknown> }
+export interface Launched { daemon: HostedDaemon; release(): void }
+export type Launch = (project: Project, options: { unattended: boolean; hostId: string }) => Promise<Launched>;
+
+export interface HostOptions {
+  launch: Launch;
+  log?: (line: string) => void;
+  /** Ends the process; a seam for tests. */
+  exit?: (code: number) => void;
+  /** The whole shutdown is bounded, as in `runProjectDaemon`; a project whose stop never settles escapes only through this deadline. */
+  deadlineMs?: number;
+}
+
+const HOST_SHUTDOWN_DEADLINE_MS = 15_000;
+const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"] as const;
+
+export class Host {
+  readonly id = randomUUID();
+  private readonly projects = new Map<string, { project: Project; launched: Launched; ended: Promise<void> }>();
+  private readonly attribution = new AsyncLocalStorage<string>();
+  private readonly log: (line: string) => void;
+  private readonly pending = new Set<string>();
+  private closing: Promise<void> | undefined;
+  private forced: ReturnType<typeof setTimeout> | undefined;
+  private everAdded = false;
+  private readonly finished: Promise<void>;
+  private finish!: () => void;
+  private removers: (() => void)[] = [];
+
+  constructor(private readonly options: HostOptions) {
+    this.log = options.log ?? (() => {});
+    this.finished = new Promise<void>(resolve => { this.finish = resolve; });
+  }
+
+  /** Resolves when the host has no project left after it had one, or after `stopAll`. */
+  get done(): Promise<void> { return this.finished; }
+  get ids(): string[] { return [...this.projects.keys()]; }
+  has(id: string): boolean { return this.projects.has(id); }
+
+  /** The project the running code belongs to, through timers and promises it started; undefined outside any project. */
+  currentProject(): string | undefined { return this.attribution.getStore(); }
+  /** Run `fn` as part of project `id`, so an uncaught error in what it starts is attributed to that project. */
+  within<T>(id: string, fn: () => T): T { return this.attribution.run(id, fn); }
+
+  async add(project: Project, unattended = false): Promise<void> {
+    if (this.closing) throw new Error("host is shutting down");
+    if (this.projects.has(project.id) || this.pending.has(project.id)) throw new Error("project already runs in this host");
+    this.pending.add(project.id); // reserve the id across the await
+    let launched: Launched;
+    try { launched = await this.within(project.id, () => this.options.launch(project, { unattended, hostId: this.id })); }
+    catch (error) { this.pending.delete(project.id); this.maybeFinish(); throw error; }
+    finally { this.pending.delete(project.id); }
+    this.everAdded = true;
+    const ended = Promise.resolve(launched.daemon.stopped).then(() => {}, () => {}).then(() => {
+      launched.release();
+      if (this.projects.get(project.id)?.launched === launched) this.projects.delete(project.id);
+      this.maybeFinish();
+    });
+    this.projects.set(project.id, { project, launched, ended });
+  }
+
+  /** Stop one project, leaving the others serving. Removes its listener, timers and children through the daemon's own stop. */
+  async stopProject(id: string): Promise<void> {
+    const row = this.projects.get(id);
+    if (!row) return;
+    try { await row.launched.daemon.stop(); } catch (error) { this.log(`project ${id} did not stop cleanly: ${(error as Error).message}`); }
+    await row.ended;
+  }
+
+  /** Stop every project in the order added, then end the host. The forced-exit timer applies to the whole shutdown. */
+  stopAll(): Promise<void> {
+    if (this.closing) return this.closing;
+    this.armForcedExit();
+    this.closing = (async () => {
+      for (const id of [...this.projects.keys()]) await this.stopProject(id);
+      this.uninstall();
+      if (this.forced) clearTimeout(this.forced);
+      this.finish();
+    })();
+    return this.closing;
+  }
+
+  private armForcedExit(): void {
+    if (this.forced) return;
+    const deadline = this.options.deadlineMs ?? HOST_SHUTDOWN_DEADLINE_MS;
+    this.forced = setTimeout(() => {
+      this.log(`host shutdown did not finish within ${deadline / 1000} s; exiting anyway`);
+      (this.options.exit ?? process.exit)(1);
+    }, deadline);
+    this.forced.unref();
+  }
+
+  private maybeFinish(): void {
+    if (this.everAdded && this.projects.size === 0 && this.pending.size === 0 && !this.closing) { this.uninstall(); this.finish(); }
+  }
+
+  /** An uncaught error: stops the project it belongs to, or, with no attribution, the host. */
+  async handleUncaught(error: unknown, kind = "uncaught exception"): Promise<void> {
+    const text = error instanceof Error ? error.message : String(error);
+    const id = this.currentProject();
+    if (id !== undefined && this.projects.has(id)) {
+      this.log(`${kind} in project ${id}; stopping that project only: ${text}`);
+      await this.stopProject(id);
+      return;
+    }
+    this.log(`${kind} outside any project; stopping the host: ${text}`);
+    await this.stopAll();
+  }
+
+  /** The process-wide hooks belong to the host: signals stop everything in order, errors are attributed. */
+  install(): void {
+    const stop = () => { void this.stopAll().catch(error => this.log(`shutdown incomplete: ${(error as Error).message}`)); };
+    for (const name of SIGNALS) { process.on(name, stop); this.removers.push(() => process.off(name, stop)); }
+    const uncaught = (error: unknown) => { void this.handleUncaught(error).catch(() => {}); };
+    const rejected = (error: unknown) => { void this.handleUncaught(error, "unhandled rejection").catch(() => {}); };
+    process.on("uncaughtException", uncaught); this.removers.push(() => process.off("uncaughtException", uncaught));
+    process.on("unhandledRejection", rejected); this.removers.push(() => process.off("unhandledRejection", rejected));
+  }
+
+  private uninstall(): void { for (const remove of this.removers.splice(0)) remove(); }
+}
+
+/** Where the host of a runtime listens: a socket in the owner-only hub home, named by a hash of the runtime root. */
+export function hostSocketPath(runtimeRoot: string, home = hubHome()): string {
+  return join(home, "hosts", `${createHash("sha256").update(runtimeRoot).digest("hex").slice(0, 16)}.sock`);
+}
+
+export type HostRequest = { op: "ping" } | { op: "add"; project: Project; unattended?: boolean };
+export type HostReply = { ok: true; hostId: string; ids?: string[] } | { ok: false; error: string };
+
+/** Serve the host's requests on its socket. The directory is owner-only, so the file system is the authority. */
+export function serveHost(host: Host, runtimeRoot: string, home = hubHome()): { path: string; server: Server; close(): void } {
+  const path = hostSocketPath(runtimeRoot, home);
+  mkdirSync(join(home, "hosts"), { recursive: true, mode: 0o700 });
+  rmSync(path, { force: true });
+  const server = createServer(socket => {
+    let buffer = "";
+    socket.on("error", () => {});
+    socket.on("data", chunk => {
+      buffer += chunk.toString("utf8");
+      if (buffer.length > 64 * 1024) { socket.destroy(); return; }
+      const end = buffer.indexOf("\n");
+      if (end < 0) return;
+      const line = buffer.slice(0, end); buffer = "";
+      void answer(host, line).then(reply => socket.end(`${JSON.stringify(reply)}\n`));
+    });
+  });
+  server.listen(path, () => { try { chmodSync(path, 0o600); } catch { /* the owner-only directory still guards it */ } });
+  return { path, server, close() { server.close(); rmSync(path, { force: true }); } };
+}
+
+async function answer(host: Host, line: string): Promise<HostReply> {
+  try {
+    const request = JSON.parse(line) as HostRequest;
+    if (request.op === "ping") return { ok: true, hostId: host.id, ids: host.ids };
+    if (request.op === "add") { await host.add(request.project, request.unattended === true); return { ok: true, hostId: host.id }; }
+    return { ok: false, error: "unknown host request" };
+  } catch (error) { return { ok: false, error: (error as Error).message }; }
+}
+
+/** Ask the host of a runtime; undefined when none answers. */
+export function askHost(runtimeRoot: string, request: HostRequest, home = hubHome(), timeoutMs = 3000): Promise<HostReply | undefined> {
+  const path = hostSocketPath(runtimeRoot, home);
+  if (!existsSync(path)) return Promise.resolve(undefined);
+  return new Promise(resolve => {
+    let buffer = "", settled = false;
+    const done = (value: HostReply | undefined) => { if (settled) return; settled = true; clearTimeout(timer); socket.destroy(); resolve(value); };
+    const socket = connect(path, () => socket.write(`${JSON.stringify(request)}\n`));
+    const timer = setTimeout(() => done(undefined), timeoutMs);
+    socket.on("error", () => done(undefined));
+    socket.on("data", chunk => {
+      buffer += chunk.toString("utf8");
+      const end = buffer.indexOf("\n");
+      if (end < 0) return;
+      try { done(JSON.parse(buffer.slice(0, end)) as HostReply); } catch { done(undefined); }
+    });
+    socket.on("close", () => done(undefined));
+  });
+}

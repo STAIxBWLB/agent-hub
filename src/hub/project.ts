@@ -71,6 +71,11 @@ export function daemonProjectContext(root: string, stateDir: string, env: NodeJS
   return Object.freeze({ root, stateDir, env: Object.freeze({ ...env }) });
 }
 
+/** A hosted project's context: the host's environment with this project's own state and project directories, never another project's. */
+export function hostedProjectContext(project: ProjectContext, hostEnv: NodeJS.ProcessEnv): DaemonProjectContext {
+  return daemonProjectContext(project.root, project.stateDir, { ...hostEnv, ...projectChildEnv(project) });
+}
+
 /** The two variables that bind a child process (a tool server, a hook) to this project. */
 export function projectChildEnv(context: ProjectContext): { AGENTHUB_STATE_DIR: string; AGENTHUB_PROJECT_DIR: string } {
   return { AGENTHUB_STATE_DIR: context.stateDir, AGENTHUB_PROJECT_DIR: context.root };

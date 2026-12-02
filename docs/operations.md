@@ -1125,6 +1125,16 @@ Keep any unrelated registry changes by restoring only the moved registration
 from the registry backup. Move the repository back to its original root
 before restarting the restored registration.
 
+
+### Shared host process (#1779 T3a)
+
+Off by default: each project runs its own daemon. With `"host": { "shared": true }` in a project's `.agenthub/config.json` (or `config.local.json`), `ahub up` runs that project inside the host process of its runtime, which several projects of the same runtime share (`ahub host --runtime <root>`, started for you; not a command to type). Every client contract stays: the project keeps its own control port, token file and state directory, and `status.json` gains `hostId` while `pid` is the host's. A project that starts under a recovery operation or a live test runs in its own process.
+
+- Stop one project with `ahub down` as usual: only that project's listener, timers and children go, and the others keep serving. The host exits when its last project stops.
+- A signal to the host stops every project in the order they were added, then the host; if that takes longer than 15 s the host exits anyway.
+- An uncaught error that belongs to a project stops that project only. One that belongs to none is logged in the hub log and stops the host, and every project in it comes back through the usual crash recovery.
+- Turn it off by removing the key and restarting the project. Upgrade across hosts and the default switch are later tasks.
+
 ## acon console plugin (#935, #1012)
 
 `ahub setup` registers agent-hub as a plugin of the family console

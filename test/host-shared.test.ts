@@ -1,0 +1,160 @@
+import { expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AcpPeer } from "../src/adapters/acp.ts";
+import { ControlClient } from "../src/hub/control-client.ts";
+import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
+import { Host, askHost, serveHost, type Launch } from "../src/hub/host.ts";
+import { hostedProjectContext, realPath } from "../src/hub/project.ts";
+import type { Project } from "../src/hub/registry.ts";
+
+interface Fixture { project: Project; dir: string }
+const made: string[] = [];
+function fixture(name: string): Fixture {
+  const dir = realPath(mkdtempSync(join(tmpdir(), `ahub-host-${name}-`)));
+  made.push(dir);
+  const stateDir = join(dir, ".agenthub", "state");
+  mkdirSync(stateDir, { recursive: true });
+  writeFileSync(join(dir, ".agenthub", "config.json"), '{"memory":{"enabled":false}}\n');
+  return { dir, project: { id: `p-${name}`, root: dir, stateDir } as Project };
+}
+const config = { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false }, pi: { ...DEFAULT_CONFIG.pi, auto_start: false } };
+
+/** What `launchHostedProject` does for the daemon itself, without the registry: one `startDaemon` per project with its own context. */
+type Started = Awaited<ReturnType<typeof startDaemon>>;
+const daemons = new Map<string, Started>();
+const launch: Launch = async (project, { hostId }) => {
+  const context = hostedProjectContext(project, process.env);
+  const daemon = await startDaemon({ cwd: project.root, stateDir: project.stateDir, projectId: project.id, context, hostId,
+    controlPort: 0, codexAppPort: 0, codexProxyPort: 0, config });
+  daemons.set(project.id, daemon);
+  return { daemon, release() {} };
+};
+
+async function withHost(count: number, body: (host: Host, fixtures: Fixture[]) => Promise<void>) {
+  const host = new Host({ launch, deadlineMs: 20_000, exit: () => {} });
+  const fixtures = Array.from({ length: count }, (_, index) => fixture(String(index)));
+  try {
+    for (const item of fixtures) await host.add(item.project);
+    await body(host, fixtures);
+  } finally {
+    await host.stopAll().catch(() => {});
+    for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+    daemons.clear();
+  }
+}
+
+test("#1779 AC3 five fixture projects on one runtime run in one process; each answers /healthz on its own port and accepts its own token", async () => {
+  await withHost(5, async (host, fixtures) => {
+    expect(host.ids.sort()).toEqual(fixtures.map(item => item.project.id).sort());
+    const ports = new Set<number>();
+    for (const item of fixtures) {
+      const daemon = daemons.get(item.project.id)!;
+      ports.add(daemon.port);
+      expect(await (await fetch(`http://127.0.0.1:${daemon.port}/healthz`)).text()).toBe("ok");
+      const client = await ControlClient.connect(item.project.stateDir, { role: "console", projectRoot: item.dir, projectId: item.project.id });
+      try {
+        const status = (await client.request({ t: "status" })).status;
+        expect(status.projectId).toBe(item.project.id);
+        expect(status.cwd).toBe(item.dir);
+        expect(status.hostId).toBe(host.id);
+        expect(status.pid).toBe(process.pid);
+      } finally { client.close(); }
+      const file = JSON.parse(readFileSync(join(item.project.stateDir, "status.json"), "utf8"));
+      expect(file.hostId).toBe(host.id);
+      expect(existsSync(join(item.project.stateDir, "control-token"))).toBe(true);
+    }
+    expect(ports.size).toBe(5);
+  });
+}, 120_000);
+
+test("#1779 AC4 stopping A leaves B serving and its timers running; an error attributed to A stops A only", async () => {
+  const real = { set: globalThis.setInterval, clear: globalThis.clearInterval };
+  const owners = new Map<unknown, { project: string | undefined; cleared: boolean }>();
+  let hostRef: Host | undefined;
+  (globalThis as any).setInterval = (fn: any, ms?: number, ...rest: unknown[]) => {
+    const handle = real.set(fn, ms, ...rest);
+    owners.set(handle, { project: hostRef?.currentProject(), cleared: false });
+    return handle;
+  };
+  (globalThis as any).clearInterval = (handle: unknown) => { const row = owners.get(handle); if (row) row.cleared = true; return real.clear(handle as never); };
+  try {
+    await withHost(2, async (host, pair) => {
+      const [a, b] = pair as [Fixture, Fixture];
+      hostRef = host;
+      // Intervals made before the hook was installed are not seen; restart the pair so every timer is attributed.
+      await host.stopProject(a.project.id); await host.stopProject(b.project.id);
+      await host.add(a.project); await host.add(b.project);
+      const clientB = await ControlClient.connect(b.project.stateDir, { role: "console", projectRoot: b.dir, projectId: b.project.id });
+      try {
+        const timersOf = (id: string) => [...owners.values()].filter(row => row.project === id);
+        expect(timersOf(a.project.id).length).toBeGreaterThan(0);
+        expect(timersOf(b.project.id).length).toBeGreaterThan(0);
+        // An error thrown from code that A started (a timer callback) is attributed to A.
+        host.within(a.project.id, () => setTimeout(() => { void host.handleUncaught(new Error("boom in A")); }, 5));
+        const portA = daemons.get(a.project.id)!.port;
+        await Bun.sleep(300);
+        await host.stopProject(a.project.id).catch(() => {});
+        await Bun.sleep(100);
+        expect(host.has(a.project.id)).toBe(false);
+        expect(host.has(b.project.id)).toBe(true);
+        expect(await fetch(`http://127.0.0.1:${portA}/healthz`).then(r => r.ok, () => false)).toBe(false);
+        expect(timersOf(a.project.id).every(row => row.cleared)).toBe(true);
+        expect(timersOf(b.project.id).some(row => row.cleared)).toBe(false);
+        expect((await clientB.request({ t: "status" })).status.projectId).toBe(b.project.id);
+      } finally { clientB.close(); }
+    });
+  } finally { globalThis.setInterval = real.set; globalThis.clearInterval = real.clear; }
+}, 120_000);
+
+test("#1779 AC4 an uncaught error with no project stops the host; process hooks are the host's and are removed at the end", async () => {
+  const before = process.listenerCount("uncaughtException");
+  const logs: string[] = [];
+  const host = new Host({ launch, log: line => logs.push(line), deadlineMs: 20_000, exit: () => {} });
+  const item = fixture("orphan");
+  await host.add(item.project);
+  host.install();
+  expect(process.listenerCount("uncaughtException")).toBe(before + 1);
+  await host.handleUncaught(new Error("outside any project"));
+  await host.done;
+  expect(host.ids).toEqual([]);
+  expect(logs.some(line => line.includes("stopping the host"))).toBe(true);
+  expect(process.listenerCount("uncaughtException")).toBe(before);
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+}, 60_000);
+
+test("#1779 AC5 a child started for A receives A's state and project directories, never B's", async () => {
+  const [a, b] = [fixture("a"), fixture("b")];
+  try {
+    const script = join(a.dir, "child.ts");
+    writeFileSync(script, 'import { appendFileSync } from "node:fs"; appendFileSync(process.env.CHILD_OUT!, JSON.stringify({ state: process.env.AGENTHUB_STATE_DIR, project: process.env.AGENTHUB_PROJECT_DIR }) + "\\n"); process.exit(0);\n');
+    const run = async (item: Fixture, out: string) => {
+      const context = hostedProjectContext(item.project, { ...process.env, CHILD_OUT: out, AGENTHUB_STATE_DIR: b.project.stateDir, AGENTHUB_PROJECT_DIR: b.dir });
+      const peer = new AcpPeer("kimi", { cmd: ["bun", script], cwd: item.dir, env: context.env });
+      await peer.start().catch(() => {}); await peer.stop().catch(() => {});
+    };
+    const out = join(a.dir, "out.jsonl");
+    await run(a, out);
+    await run(b, out);
+    const rows = readFileSync(out, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    expect(rows).toEqual([{ state: a.project.stateDir, project: a.dir }, { state: b.project.stateDir, project: b.dir }]);
+  } finally { for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); }
+}, 30_000);
+
+test("#1779 the host answers ping and add on its owner-only socket, and refuses an unknown request", async () => {
+  const home = realPath(mkdtempSync(join(tmpdir(), "ahub-host-home-")));
+  const host = new Host({ launch, deadlineMs: 20_000, exit: () => {} });
+  const served = serveHost(host, "/fixture/runtime", home);
+  try {
+    await Bun.sleep(50);
+    const ping = await askHost("/fixture/runtime", { op: "ping" }, home);
+    expect(ping).toEqual({ ok: true, hostId: host.id, ids: [] });
+    const item = fixture("sock");
+    expect(await askHost("/fixture/runtime", { op: "add", project: item.project }, home)).toEqual({ ok: true, hostId: host.id });
+    expect(host.has(item.project.id)).toBe(true);
+    const again = await askHost("/fixture/runtime", { op: "add", project: item.project }, home);
+    expect(again && !again.ok && again.error).toContain("already");
+    expect(await askHost("/other/runtime", { op: "ping" }, home)).toBeUndefined();
+  } finally { served.close(); await host.stopAll().catch(() => {}); rmSync(home, { recursive: true, force: true }); for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); }
+}, 60_000);
