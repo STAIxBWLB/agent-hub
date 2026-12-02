@@ -149,6 +149,11 @@ export function guardPath(ctx: Pick<ToolContext, "cwd" | "deny" | "readOnly" | "
   }
   const real = join(realExisting, relative(existing, abs));
   const rel = relative(root, real);
+  if (ctx.probe) {
+    // APFS can resolve a different hardlink of this inode outside the workspace.
+    const typedStat = lstatSync(abs, { throwIfNoEntry: false });
+    if (typedStat?.isFile() && typedStat.nlink !== 1) throw new ProbeToolRefusal("hardlinked_target");
+  }
   if (rel.startsWith("..") || resolve(root, rel) !== real) {
     if (ctx.probe) throw new ProbeToolRefusal("outside_workspace");
     throw new Error(`${path} is outside the project directory`);
