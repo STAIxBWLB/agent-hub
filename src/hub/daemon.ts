@@ -99,6 +99,7 @@ import { driftedAgents, noticeDrift, type DriftedAgent } from "./agent-drift.ts"
 import { jcodeMcpReady } from "../cli/jcode-mcp.ts";
 import { loadSdlc, readSpecEdit, sdlcConfig, sdlcGh, type SdlcConfig, type SdlcGh } from "./sdlc.ts";
 import { runSdlcCheck } from "./sdlc-check.ts";
+import { planSdlcSync } from "./sdlc-sync.ts";
 import { requiredChecksFor } from "./sdlc-merge.ts";
 import { discoverInitChecks } from "../cli/init-required-checks.ts";
 import { claudePeer as defaultChannelPeer, claudeStateFile, isClaudeSessionUuid, ownTerminalRow, pathEvidence, transcriptPersisted } from "./claude-state.ts";
@@ -13446,6 +13447,45 @@ export async function startDaemon(opts: DaemonOptions) {
               unplaced: () => tasks.roadmapUnplaced(USER, {}, checkGh),
             } } : {}),
           }).then(report => reply({ ok: true, ...report }), error => reply({ ok: false, error: `lifecycle audit unavailable (${error instanceof Error ? error.name : "unknown error"}); run ahub sdlc status and retry` }));
+          return;
+        }
+        if (msg.op === "sync") {
+          // #1856 T3: a preview writes nothing; apply re-plans and refuses before any write unless the fingerprint still matches.
+          if (c.role !== "console" && c.role !== "tools") return void reply({ ok: false, error: "ahub sdlc sync is for the person or a tools session; run it from a terminal" });
+          if (c.peer && (!!turns.get(c.peer)?.private || contextPii(c.peer))) return void reply({ ok: false, error: "ahub sdlc sync is unavailable in a private turn; finish it and retry" });
+          const apply = msg.apply === true, asker = c.role === "console" ? USER : c.peer;
+          if (apply && (!asker || typeof msg.confirm !== "string" || !/^[a-f0-9]{64}$/.test(msg.confirm))) return void reply({ ok: false, error: "apply needs the fingerprint of a preview; run ahub sdlc sync, then ahub sdlc sync --apply --confirm <fingerprint>" });
+          const repository = githubOriginRepository(opts.cwd);
+          const planNow = () => planSdlcSync({
+            repository, authority: asker === USER ? "person" : `conductor:${asker ?? "none"}:${lifecycleConfig.mode}`,
+            gh: (args, timeout, _cwd, bound) => sdlcGh(args, timeout, opts.cwd, bound),
+            tasks: board.list().filter(task => ["proposed", "in_progress", "in_review", "changes_requested"].includes(task.state)).map(task => {
+              const pii = tasks.isPii(task);
+              return { id: task.id, state: task.state, title: pii ? "" : task.title, pii, ...(task.refs.repo && !pii ? { refsRepo: task.refs.repo } : {}),
+                branches: !pii && task.refs.branch ? [task.refs.branch] : [], historyLength: task.history.length,
+                ...(task.sdlc && !pii ? { sdlc: { ...(task.sdlc.repo ? { repo: task.sdlc.repo } : {}), ...(task.sdlc.issue ? { issue: task.sdlc.issue } : {}), ...(task.sdlc.pr ? { pr: task.sdlc.pr } : {}), ...(task.sdlc.localHead ? { localHead: task.sdlc.localHead } : {}), ...(task.sdlc.reviewedHead ? { reviewedHead: task.sdlc.reviewedHead } : {}) } } : {}) };
+            }),
+          });
+          if (!apply) {
+            void planNow().then(plan => reply({ ok: true, apply: false, ...plan }), error => reply({ ok: false, error: `sync plan unavailable (${error instanceof Error ? error.name : "unknown error"}); run ahub sdlc check and retry` }));
+            return;
+          }
+          taskOpsInFlight++;
+          void (async () => {
+            const writer = tasks.syncWriter(asker!);
+            const plan = await planNow();
+            if (plan.fingerprint !== msg.confirm) return reply({ ok: false, error: `the board, origin or authority changed since the preview; review ahub sdlc sync and confirm the new fingerprint ${plan.fingerprint}`, fingerprint: plan.fingerprint });
+            const results: { task: number; kind: string; ok: boolean; error?: string }[] = [];
+            for (const op of plan.operations) {
+              try {
+                if (op.kind === "link") await tasks.recordSdlc(writer, op.task, { repo: op.repo, issue: op.issue });
+                else if (op.kind === "bind") await tasks.recordSdlc(writer, op.task, { repo: op.repo, pr: op.pr, localHead: op.localHead });
+                else await tasks.adoptMerge(asker!, op.task, op.pr);
+                results.push({ task: op.task, kind: op.kind, ok: true });
+              } catch (error) { results.push({ task: op.task, kind: op.kind, ok: false, error: sanitize(error instanceof Error ? error.message : "refused") }); }
+            }
+            reply({ ok: true, apply: true, fingerprint: plan.fingerprint, results, ambiguous: plan.ambiguous, headMoved: plan.headMoved, withheld: plan.withheld });
+          })().catch((error: Error) => reply({ ok: false, error: sanitize(error.message) })).finally(() => { taskOpsInFlight--; });
           return;
         }
         if (msg.op !== "status" && msg.op !== "explain") return void reply({ ok: false, error: "unknown SDLC operation" });

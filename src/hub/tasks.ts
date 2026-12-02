@@ -8755,6 +8755,14 @@ export class Tasks {
   }
 
   /** #1328 T3: approve a merge observed outside the hub, without attributing a verdict to a reviewer. */
+  /** #1856 T3: who may apply `ahub sdlc sync`. The person, or the one configured conductor on the roster; both write the receipt repairs as the person's recorder (`ahub sdlc sync` prints exactly what it will write first). */
+  syncWriter(by: PeerId): PeerId {
+    if (by !== USER && (!this.configuredManualConductor(by) || !this.d.bus.isRostered(by)))
+      throw new PreEffectToolRefusal("only the person or the current configured conductor may apply a sync; ask the person to run ahub sdlc sync --apply --confirm <fingerprint>");
+    if (this.d.privateTurn?.(by)) throw new PreEffectToolRefusal("sync is unavailable in a private turn; finish that turn and retry ahub sdlc sync");
+    return USER;
+  }
+
   async adoptMerge(by: PeerId, id: unknown, pr: unknown, fence?: () => string | undefined): Promise<{ task: number; state: "approved" }> {
     const check = this.requestCheck(by, fence);
     const authority = () => {
