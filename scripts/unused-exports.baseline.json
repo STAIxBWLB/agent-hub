@@ -1202,8 +1202,6 @@
   "src/hub/tasks.ts#RESCREEN_MAX",
   "src/hub/tasks.ts#ReleaseWindow",
   "src/hub/tasks.ts#RememberInput",
-  "src/hub/tasks.ts#ResearchCampaignReceipt",
-  "src/hub/tasks.ts#TasksDeps",
   "src/hub/tasks.ts#deliverableResult",
   "src/hub/tasks.ts#normPath",
   "src/hub/terminal-launch.ts#TerminalOwnerProof",
