@@ -27,3 +27,7 @@ The daemon listens on a Unix socket, `<hub home>/run/<projectId>/mcp.sock`, so a
 ## Ceiling: peer uid
 
 Node and Bun expose no peer credentials (`SO_PEERCRED`, `LOCAL_PEERCRED`). The uid check runs `ps` on the pid the hello claims and refuses another user's process. A same-user process can claim any pid, so the real boundary is the 0600 socket inside a 0700 directory plus the token. The `ps` check catches mistakes and a token leaked to another user, not a malicious same-user client. Upgrade path: a native peer-credential call when the runtime offers one.
+
+## Shared core (T2a-1)
+
+`src/hub/mcp-bridge-core.ts` builds the `initialize` options (capabilities and instructions) and the `tools/list` result from an explicit `McpSurface` (peer id, tools mode, channel, permission tool, delivery-only, roles, session roles, profile) and the lifecycle facts. The Claude channel bridge reads its environment and project files and passes them in; `test/mcp-bridge-core.test.ts` shows the core equals the bridge process's answer for six peer and mode combinations. The endpoint still answers -32601 until T2a-2 serves through it.
