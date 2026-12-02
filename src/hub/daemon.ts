@@ -212,7 +212,7 @@ import { recallMemoryLines, trimToTokens, aggregateUse, orderByUse } from "../me
 import { closeSync, constants as fsConstants, openSync, lstatSync, readSync, statSync } from "node:fs";
 import { basename, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
-import { canonicalPath, realPath, hubHome } from "./project.ts";
+import { canonicalPath, realPath, hubHome, daemonProjectContext, projectChildEnv, type DaemonProjectContext } from "./project.ts";
 import { HandoffRefusal, checkTarget, handoffAge, handoffCatchUpRow, handoffChunks, handoffConnectFailure, handoffLogGate, handoffOutcomeUnknown, handoffReach, handoffStateGate, handoffTargetStopped, parseHandoff, resolveTarget, handoffEventFor, type HandoffEvent } from "./handoff.ts";
 import { mainCheckoutBranch, mainCheckoutWarning } from "./main-checkout.ts";
 import type { BusEvent, PublishResult } from "./bus.ts";
@@ -348,6 +348,8 @@ function mlxPinProblem(routing: Routing, project: boolean): string | undefined {
 }
 
 export interface DaemonOptions {
+  /** Explicit project context; defaults to `cwd`, `stateDir` and the process environment at start. */
+  context?: DaemonProjectContext;
   /** Host-only fixture override; production reads the active memory home's and execution repository's public Record policy. */
   effectiveRecordPolicy?: (cwd: string) => { enabled: boolean; version: string } | undefined;
   /** Host-only test trigger; production schedules its own unreferenced settlement interval. */
@@ -575,6 +577,8 @@ export async function startDaemon(opts: DaemonOptions) {
   // Refuse unknown formats before logs, session cleanup, module factories or any writable store is opened.
   assertHubDbCompatible(join(opts.stateDir, "hub.db"));
   startupTimings.mark("schema");
+  // #1779 T2: the project's identity and child environment, taken once; nothing below reads them from the process.
+  const ctx = opts.context ?? daemonProjectContext(opts.cwd, opts.stateDir, process.env);
   if (opts.toolWriteReplayMaxEntries !== undefined && (!Number.isSafeInteger(opts.toolWriteReplayMaxEntries) || opts.toolWriteReplayMaxEntries < 1 || opts.toolWriteReplayMaxEntries > 512)) throw new Error("invalid host tool write replay capacity");
   const resolveExecutionCwd = (peer: string, currentDeclarations: InstancesConfig | undefined, currentRoles: readonly string[], catalog: ReturnType<typeof createProjectAdapterCatalog>): string =>
     resolveInstanceExecutionCwd(opts.cwd, peer, currentDeclarations, currentRoles, catalog, undefined, undefined, opts.instanceExecutionGit);
@@ -5043,7 +5047,7 @@ export async function startDaemon(opts: DaemonOptions) {
   // names are answered by the hub; every call still passes daemon role/capability checks before its effects.
   const HUB_TOOLS = ["hub_send", ...[...TASK_TOOL_NAMES].filter(name => name !== "hub_set_title" && (!["hub_evidence_record", "hub_evidence_read"].includes(name) || resolvedProfile.name === "research")), ...CONDUCTOR_TOOLS.map((t) => t.name)];
   const HUB_TOOL_TITLES = new Set(HUB_TOOLS.map((name) => `mcp__agent-hub__${name}`));
-  const toolEnv = (peer: PeerId, deliveryOnly = false) => ({ ...(deliveryOnly ? { AGENTHUB_DELIVERY_ONLY: "true" } : {}), AGENTHUB_MODE: "tools", AGENTHUB_PEER_ID: peer, AGENTHUB_STATE_DIR: opts.stateDir, AGENTHUB_PROJECT_DIR: opts.cwd });
+  const toolEnv = (peer: PeerId, deliveryOnly = false) => ({ ...(deliveryOnly ? { AGENTHUB_DELIVERY_ONLY: "true" } : {}), AGENTHUB_MODE: "tools", AGENTHUB_PEER_ID: peer, ...projectChildEnv(ctx) });
 
   /** One entry point for the task tools, whoever calls them: MCP clients, the local worker, the console. */
   // A task op can write the board across awaits (triage, briefs, the dependents an approval releases): a recovery
@@ -8831,7 +8835,7 @@ export async function startDaemon(opts: DaemonOptions) {
       if (!onRoster(peer)) return { ok: false, error: "qwen is off roster; a person can add it with ahub roster add qwen" };
       if (existing && existing.state !== "offline") return { ok: false, error: "Qwen is running headless; run ahub stop qwen before starting its TUI" };
       // The compat entry of the dual-output contract, not the headless ACP entry: 0.26.1 only.
-      const verdict = await qwenDualVersionAsync(config.qwen_cmd, executionCwd);
+      const verdict = await qwenDualVersionAsync(config.qwen_cmd, executionCwd, ctx.env);
       startCurrent?.();
       if (!verdict.ok) return { ok: false, error: verdict.reason };
       if (verdict.note) log(verdict.note);
@@ -8882,7 +8886,7 @@ export async function startDaemon(opts: DaemonOptions) {
         ...(isFixedBuiltinDefinition(adapter) && adapter.modelOverride?.acp ? { modelPolicy: adapter.modelOverride.acp } : {}),
         providerProfile: (args.providerProfile ?? instance?.provider_profile ?? config.jcode_provider_profile) || undefined,
         ...(instance?.provider ? { provider: instance.provider } : {}),
-        ...(args.model ?? instance?.model ? { launchModel: (args.model ?? instance?.model)! } : {}), ...(args.sessionId ? { resumeSessionId: args.sessionId } : {}), cwd: executionCwd, watchdogMs: config.watchdog_ms,
+        ...(args.model ?? instance?.model ? { launchModel: (args.model ?? instance?.model)! } : {}), ...(args.sessionId ? { resumeSessionId: args.sessionId } : {}), cwd: executionCwd, env: ctx.env, watchdogMs: config.watchdog_ms,
         toolCeilingMs: adapterTiming.acpToolCeilingMs(), activityBatchMs: adapterTiming.acpActivityBatchMs(), steerTimeoutMs: adapterTiming.jcodeSteerTimeoutMs(),
         tuiHintContext: () => ({ tui: startMode(peer) === "tui", afterCrash: crashReported }),
         preamble: sessionRoleContract(peer), log: () => log("Jcode native diagnostic: details withheld"),
@@ -8929,7 +8933,7 @@ export async function startDaemon(opts: DaemonOptions) {
         permissionMode: permissionMode(peer),
         ...(args.model ? { launchModel: args.model } : {}),
         ...(args.sessionId ? { resumeSessionId: args.sessionId } : {}),
-        cwd: executionCwd,
+        cwd: executionCwd, env: ctx.env,
         watchdogMs: config.watchdog_ms,
         onPermission,
         // The hub's own tools pass without a console prompt, as Codex's do (approval_mode below; issue #72).
@@ -9151,7 +9155,7 @@ export async function startDaemon(opts: DaemonOptions) {
         usagePause: { current: () => budget.record(peer) !== undefined, subscribe: changed => budget.watchPause(peer, changed) },
         usagePollMs: config.budget.poll_min * 60_000,
         cwd: executionCwd,
-        ...(instanceAccountEnv(peer) ? { env: instanceAccountEnv(peer)! } : {}),
+        env: { ...ctx.env, ...(instanceAccountEnv(peer) ?? {}) },
         watchdogMs: config.watchdog_ms,
         log,
       }) }) as CodexPeer;
@@ -11876,7 +11880,7 @@ export async function startDaemon(opts: DaemonOptions) {
     let child: ReturnType<typeof Bun.spawn>;
     const inherited = { data: client, get readyState() { return open ? WebSocket.OPEN : WebSocket.CLOSED; }, send: (text: string) => child.send(JSON.parse(text)), close: () => { open = false; child.disconnect(); }, getBufferedAmount: () => 0 } as unknown as Sock;
     child = Bun.spawn({ cmd: [instructedRuntime.bun, join(instructedRuntime.root, "src/cli/main.js"), ...argv],
-      cwd: opts.cwd, env: { ...personEnv(process.env), AGENTHUB_INSTRUCTED_IPC: "1", AGENTHUB_STATE_DIR: opts.stateDir, AGENTHUB_PROJECT_DIR: opts.cwd },
+      cwd: opts.cwd, env: { ...personEnv(ctx.env), AGENTHUB_INSTRUCTED_IPC: "1", ...projectChildEnv(ctx) },
       stdin: "ignore", stdout: "pipe", stderr: "pipe", serialization: "json",
       ipc(message) {
         try {

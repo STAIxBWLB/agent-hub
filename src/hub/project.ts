@@ -61,6 +61,21 @@ export interface ProjectContext {
   stateDir: string;
 }
 
+/** #1779 T2: what a daemon knows about its project, passed down explicitly. `env` is the environment its children inherit. */
+export interface DaemonProjectContext extends ProjectContext {
+  readonly env: NodeJS.ProcessEnv;
+}
+
+/** The one place a daemon takes its project identity and child environment from the process; everything below `startDaemon` reads the returned context. */
+export function daemonProjectContext(root: string, stateDir: string, env: NodeJS.ProcessEnv): DaemonProjectContext {
+  return Object.freeze({ root, stateDir, env: Object.freeze({ ...env }) });
+}
+
+/** The two variables that bind a child process (a tool server, a hook) to this project. */
+export function projectChildEnv(context: ProjectContext): { AGENTHUB_STATE_DIR: string; AGENTHUB_PROJECT_DIR: string } {
+  return { AGENTHUB_STATE_DIR: context.stateDir, AGENTHUB_PROJECT_DIR: context.root };
+}
+
 /** Resolve a project and accept an inherited state directory only with an ownership proof. */
 export function projectContext(cwd: string, env: NodeJS.ProcessEnv = process.env): ProjectContext {
   const root = projectRoot(cwd);
