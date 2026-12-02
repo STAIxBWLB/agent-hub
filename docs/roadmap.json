@@ -291,17 +291,21 @@
         {
           "ref": "staixbwlb/agent-hub#1844",
           "state": "open"
+        },
+        {
+          "ref": "staixbwlb/agent-hub#1850",
+          "state": "open"
         }
       ],
       "specs": [],
       "progress": {
         "tasks": {
           "approved": 7,
-          "total": 8
+          "total": 9
         },
         "issues": {
           "closed": 0,
-          "total": 6,
+          "total": 7,
           "unknown": 0
         },
         "specs": {

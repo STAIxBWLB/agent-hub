@@ -52,13 +52,14 @@ State: active. Tasks: 40/49 approved. Issues: 1/7 closed; 0 unknown. Private tas
 
 A verdict is bound to the tree it read, carried findings get an owner answer on re-file, review depth follows a risk tier, and a spec issue is stated back by a fresh reader before acceptance
 
-State: planned. Tasks: 7/8 approved. Issues: 0/6 closed; 0 unknown. Private tasks withheld: 0.
+State: planned. Tasks: 7/9 approved. Issues: 0/7 closed; 0 unknown. Private tasks withheld: 0.
 - staixbwlb/agent-hub#1645: open
 - staixbwlb/agent-hub#1646: open
 - staixbwlb/agent-hub#1657: open
 - staixbwlb/agent-hub#1658: open
 - staixbwlb/agent-hub#1823: open
 - staixbwlb/agent-hub#1844: open
+- staixbwlb/agent-hub#1850: open
 
 ### 3. Refusals and friction
 
