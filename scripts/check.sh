@@ -75,6 +75,7 @@ if [ -z "$shard" ] || [ "${shard%%/*}" = "1" ]; then
     step "typecheck" bun x tsc --noEmit
   fi
   step "roles check" bun scripts/check-roles.ts
+  step "process identity" bun scripts/check-process-identity.ts   # #1779 T2: daemon code reads its project from the context, not the process
   step "hardcoded-values inventory" bun scripts/inventory-hardcoded-values.ts --check   # #719 (#1180): unknown keys may only shrink, never grow
   step "unused exports" bun scripts/unused-exports.ts --check   # #1649: an export of src/ that nothing imports may only shrink, never grow
   step "light entry import graph" bun scripts/check-import-graph.ts --check
