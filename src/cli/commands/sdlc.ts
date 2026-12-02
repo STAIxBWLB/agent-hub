@@ -258,10 +258,14 @@ export async function run(context: CommandContext, receiptOutput?: SdlcReceiptOu
       let receipt: unknown; try { receipt = JSON.parse(args[2]!); } catch { fail("receipt must be valid JSON"); }
       return console.log(await taskOp("hub_sdlc_record", { id, receipt }));
     }
-    if (!["status", "explain", "export"].includes(sub ?? "") || args.length > 2 || (["explain", "export"].includes(sub ?? "") && id === undefined) || (id !== undefined && (!Number.isSafeInteger(id) || id <= 0))) fail("usage: ahub sdlc status [task] | explain <task> | export <task>");
+    // #1856 T1: `--all` belongs to `status` only; without it and without a task, status lists the unsettled tasks.
+    const all = sub === "status" && args.includes("--all");
+    const operands = all ? args.filter(arg => arg !== "--all") : args;
+    const taskId = operands[1] === undefined ? undefined : Number(operands[1]);
+    if (!["status", "explain", "export"].includes(sub ?? "") || operands.length > 2 || (["explain", "export"].includes(sub ?? "") && taskId === undefined) || (taskId !== undefined && (!Number.isSafeInteger(taskId) || taskId <= 0))) fail("usage: ahub sdlc status [--all] [task] | explain <task> | export <task>");
     const hub = await connect();
     try {
-      const reply = await hub.request({ t: "sdlc", op: sub, ...(id === undefined ? {} : { id }) }, 30_000);
+      const reply = await hub.request({ t: "sdlc", op: sub, ...(taskId === undefined ? {} : { id: taskId }), ...(all ? { all: true } : {}) }, 30_000);
       if (!reply.ok) fail(reply.error);
       // `sdlc export` is a data format by purpose (#814): it stays JSON and never reaches a renderer.
       if (sub === "export") console.log(JSON.stringify(reply, null, 2));
