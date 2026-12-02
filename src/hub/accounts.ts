@@ -105,3 +105,33 @@ export function checkInstanceAccounts(instances: Readonly<Record<string, { kind:
     if (declared.kind !== instance.kind) throw new Error(`instances.${id}.account: "${instance.account}" is an account of another kind than ${instance.kind}`);
   }
 }
+
+/** #1810 AC3: the one variable an instance's declared account sets in its child's environment, or nothing. `key` is the kind's own home variable (`session.configDirEnv`). */
+export function instanceAccountEnv(account: string | undefined, accounts: Accounts | undefined, key: string | undefined): NodeJS.ProcessEnv | undefined {
+  const home = account === undefined ? undefined : accounts?.[account]?.home;
+  return home !== undefined && key !== undefined ? { [key]: home } : undefined;
+}
+
+/**
+ * #1810 AC6: the peers a paused peer's work must not go to. With `budget.cross_account_handoff` on it is nobody extra (peers of one account are paused together, and two labels
+ * of one kind are different accounts). Off, every other peer on the same kind is a sibling whatever its label. `keyOf` is the daemon's `accountOf`.
+ */
+export function handoffSiblings(peer: string, ids: readonly string[], keyOf: (id: string) => string, crossAccount: boolean): string[] {
+  if (crossAccount) return [];
+  const mine = baseAccount(keyOf(peer));
+  return ids.filter(id => id !== peer && baseAccount(keyOf(id)) === mine);
+}
+
+interface HandoffMove { to: string | null; role: "owner" | "reviewer" }
+/** The `budget_handoff` events for moves that crossed accounts: peer ids and labels only. A move within one account never produces one. */
+export function handoffEvents(peer: string, moves: readonly HandoffMove[], labelOf: (id: string) => string | undefined, keyOf: (id: string) => string) {
+  const events: { type: "budget_handoff"; from: string; to: string; fromLabel: string; toLabel: string; role: "owner" | "reviewer" }[] = [];
+  const fromLabel = labelOf(peer) ?? DEFAULT_ACCOUNT_LABEL;
+  for (const move of moves) {
+    if (!move.to || keyOf(move.to) === keyOf(peer)) continue;
+    const toLabel = labelOf(move.to) ?? DEFAULT_ACCOUNT_LABEL;
+    if (fromLabel === DEFAULT_ACCOUNT_LABEL && toLabel === DEFAULT_ACCOUNT_LABEL) continue;
+    events.push({ type: "budget_handoff", from: peer, to: move.to, fromLabel, toLabel, role: move.role });
+  }
+  return events;
+}

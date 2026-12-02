@@ -54,7 +54,7 @@ import type { DocEvidence, ReleaseReportPolicy } from "./sdlc-release.ts";
 import { loadExternalAdapterDefinitions, readAdapterModuleDeclarations, externalModuleIdentity, externalModuleIdentityCurrent } from "../adapters/external-modules.ts";
 import { WsPeer, isWsPeer } from "../adapters/channel-peer.ts";
 import { homeTag } from "./home-tag.ts";
-import { accountKey, baseAccount, isClaudeAccountKind, isDeclaredReading, DEFAULT_ACCOUNT_LABEL, labelForHome } from "./accounts.ts";
+import { accountKey, baseAccount, handoffEvents, handoffSiblings, instanceAccountEnv as instanceAccountEnvOf, isClaudeAccountKind, isDeclaredReading, DEFAULT_ACCOUNT_LABEL, labelForHome } from "./accounts.ts";
 import { ownerToolEffect, canonicalWriteUnknown } from "./no-writes.ts";
 import { NativeHookLaunches, type NativeHookLaunch } from "./native-hook-launch.ts";
 import { InstructionReceipts, MAX_PROMPT_BYTES } from "./instruction-receipt.ts";
@@ -828,10 +828,7 @@ export async function startDaemon(opts: DaemonOptions) {
   // The account a handoff compares: the budget key, or just its kind when `budget.cross_account_handoff` is off (two labels of one kind are then siblings).
   const handoffAccountOf = (peer: string): string => config.budget.cross_account_handoff === false ? baseAccount(accountOf(peer)) : accountOf(peer);
   // #1810 AC3: a daemon-owned instance that names an account starts with that account's home in its kind's own variable. The home is read here from the loaded config and goes only into the child's environment.
-  const instanceAccountEnv = (peer: string): NodeJS.ProcessEnv | undefined => {
-    const label = declarations[peer]?.account, home = label === undefined ? undefined : config.accounts?.[label]?.home, key = definitionOf(peer)?.session.configDirEnv;
-    return home !== undefined && key !== undefined ? { [key]: home } : undefined;
-  };
+  const instanceAccountEnv = (peer: string): NodeJS.ProcessEnv | undefined => instanceAccountEnvOf(declarations[peer]?.account, config.accounts, definitionOf(peer)?.session.configDirEnv);
   const accountMembers = (account: string) => [...new Set([...SUPPORTED_PEERS, ...Object.keys(declarations)])].filter(peer => accountOf(peer) === account);
   let rosterChanging: string | undefined;
   let kimiSessionMode: StartMode | undefined;
@@ -3845,14 +3842,10 @@ export async function startDaemon(opts: DaemonOptions) {
     ledger: entry => event(entry),
     reading: (peer, windows, hard, at) => { queueMicrotask(() => tasks.refreshReviewerQuotaWaits()); quotaEvents.record(peer, windows.map((w) => ({ id: w.id, used: w.used, ...(w.resetsAt ? { resetsAt: w.resetsAt } : {}) })), hard, at); },
     handoff: async (peer, context, urgentOnly) => {
-      // #1810: with `budget.cross_account_handoff` off, a peer of the same kind on another declared account is a sibling and never a target.
-      const siblings = config.budget.cross_account_handoff === false ? [...bus.peers.keys()].filter(id => id !== peer && handoffAccountOf(id) === handoffAccountOf(peer)) : [];
+      // #1810: with `budget.cross_account_handoff` off, a peer of the same kind on another declared account is a sibling and never a target (owner or reviewer work).
+      const siblings = handoffSiblings(peer, [...bus.peers.keys()], accountOf, config.budget.cross_account_handoff !== false);
       const moves = (await tasks.reassignForPause(peer, context, urgentOnly, siblings)).map(move => ({ ...move, from: peer }));
-      // The event names both labels (labels only, never a home). Two peers on one label never reach it: they are one account.
-      for (const move of moves) {
-        const fromLabel = peerAccountLabel(peer) ?? DEFAULT_ACCOUNT_LABEL, toLabel = move.to ? peerAccountLabel(move.to) ?? DEFAULT_ACCOUNT_LABEL : undefined;
-        if (move.to && toLabel !== undefined && accountOf(move.to) !== accountOf(peer) && (fromLabel !== DEFAULT_ACCOUNT_LABEL || toLabel !== DEFAULT_ACCOUNT_LABEL)) event({ type: "budget_handoff", from: peer, to: move.to, fromLabel, toLabel, role: move.role });
-      }
+      for (const entry of handoffEvents(peer, moves, peerAccountLabel, accountOf)) event(entry);
       return moves;
     },
     resumed: (record, renewal) => {
