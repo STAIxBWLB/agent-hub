@@ -98,6 +98,9 @@ import { agentVersionsAsync, type AgentVersionRow } from "../cli/agents.ts";
 import { driftedAgents, noticeDrift, type DriftedAgent } from "./agent-drift.ts";
 import { jcodeMcpReady } from "../cli/jcode-mcp.ts";
 import { loadSdlc, readSpecEdit, sdlcConfig, sdlcGh, type SdlcConfig, type SdlcGh } from "./sdlc.ts";
+import { runSdlcCheck } from "./sdlc-check.ts";
+import { requiredChecksFor } from "./sdlc-merge.ts";
+import { discoverInitChecks } from "../cli/init-required-checks.ts";
 import { claudePeer as defaultChannelPeer, claudeStateFile, isClaudeSessionUuid, ownTerminalRow, pathEvidence, transcriptPersisted } from "./claude-state.ts";
 import { peerRosterConfig, rosterAllows, staleInstanceKey, type PeerRoster } from "./roster.ts";
 import { KNOWN_PEERS, OPTIONAL_PEERS, PLANNER_PEERS, SUPPORTED_PEERS, START_MODE_PEERS, isSupportedPeer, STARTABLE_PEERS, isStartablePeer } from "../adapters/registry.ts";
@@ -13421,6 +13424,28 @@ export async function startDaemon(opts: DaemonOptions) {
               reply({ ok: true, acceptance: next.sdlc?.acceptance, ...(readback ? { readback } : {}) });
             } catch (error) { reply({ ok: false, error: (error as Error).message }); }
           }, () => reply({ ok: false, error: "issue edit time unavailable; nothing was recorded" }));
+          return;
+        }
+        // #1856 T2: the read-only audit. Open to the person and to agents; it writes nothing, shows public titles only and counts private tasks.
+        if (msg.op === "check") {
+          const offline = msg.offline === true, repository = githubOriginRepository(opts.cwd);
+          const checkGh: SdlcGh = (args, timeout, _cwd, bound) => sdlcGh(args, timeout, opts.cwd, bound);
+          const roleHolders = (role: string) => Object.keys(config.roles).filter(peer => config.roles[peer]!.includes(role) && projectRosterAllows(config.roster, peer, config.pi.enabled)).sort();
+          const unsettled = board.list().filter(task => ["proposed", "in_progress", "in_review", "changes_requested"].includes(task.state));
+          const tracked = hubGitSync(["ls-files", "--error-unmatch", "docs/roadmap.json"], { cwd: opts.cwd, encoding: "utf8", timeout: 5000 }).status === 0;
+          void runSdlcCheck({
+            offline, repository, gh: checkGh,
+            running: { mode: lifecycleConfig.mode, requiredChecks: lifecycleConfig.requiredChecks, effectiveChecks: requiredChecksFor(lifecycleConfig, repository) },
+            file: () => { const exists = existsSync(join(opts.cwd, ".agenthub", "sdlc.toml")); return { present: exists, config: loadSdlc(opts.cwd, VERSION) }; },
+            holders: { planner: roleHolders("planner"), reviewer: roleHolders("reviewer"), conductor: roleHolders("conductor") },
+            discover: run => discoverInitChecks(opts.cwd, run),
+            securityScan: () => ({ configured: !!lifecycleConfig.securityScan, counts: tasks.securityScanCounts() }),
+            tasks: unsettled.map(task => { const pii = tasks.isPii(task); return { id: task.id, state: task.state, title: pii ? "" : tasks.publicTitle(task), pii, ...(task.refs.branch && !pii ? { branch: task.refs.branch } : {}), ...(task.sdlc && !pii ? { sdlc: { ...(task.sdlc.repo ? { repo: task.sdlc.repo } : {}), ...(task.sdlc.issue ? { issue: task.sdlc.issue } : {}), ...(task.sdlc.pr ? { pr: task.sdlc.pr } : {}), ...(task.sdlc.localHead ? { localHead: task.sdlc.localHead } : {}) } } : {}) }; }),
+            ...(board.milestones().length || tracked ? { roadmap: {
+              drift: () => tasks.roadmapCheck(USER),
+              unplaced: () => tasks.roadmapUnplaced(USER, {}, checkGh),
+            } } : {}),
+          }).then(report => reply({ ok: true, ...report }), error => reply({ ok: false, error: `lifecycle audit unavailable (${error instanceof Error ? error.name : "unknown error"}); run ahub sdlc status and retry` }));
           return;
         }
         if (msg.op !== "status" && msg.op !== "explain") return void reply({ ok: false, error: "unknown SDLC operation" });

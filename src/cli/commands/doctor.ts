@@ -36,6 +36,8 @@ import { formatMemoryStaleAnchors } from "../../hub/memory-stale-anchors.ts";
 import { AGENT_MEM_REFUSAL, AGENT_MEM_VERSION } from "../../hub/memory-profile.ts";
 import { asciiMarkers } from "../console-state.ts";
 import { renderDoctor, renderOrphanCleanup, type DoctorCheck } from "../output.ts";
+import { readSdlcFile, sdlcDoctorRow } from "../sdlc-doctor.ts";
+import type { SdlcCheckReport } from "../../hub/sdlc-check.ts";
 import type { CommandContext } from "../command-context.ts";
 
 export async function run(context: CommandContext) {
@@ -166,6 +168,16 @@ export async function run(context: CommandContext) {
       } finally { profileRegistry?.close(); }
       if (up) checks.push(...runtimeVersionWarnings(daemonVersion, VERSION, plugin.state === "missing" ? undefined : plugin.version));
 
+      // #1856 T2 AC2: one offline row; the hub answers from its own state and no GitHub read runs.
+      try {
+        let offline: SdlcCheckReport | undefined;
+        if (up) {
+          const sdlcHub = await connect();
+          try { const reply = await sdlcHub.request({ t: "sdlc", op: "check", offline: true }, 10_000); if (reply.ok) offline = reply as unknown as SdlcCheckReport; }
+          finally { sdlcHub.close(); }
+        }
+        checks.push(sdlcDoctorRow({ ...(offline ? { report: offline } : {}), file: readSdlcFile(cwd, VERSION), hubUp: up }));
+      } catch (error) { row(undefined, "sdlc", `could not be checked: ${error instanceof Error ? error.message : "unknown error"}; run ahub sdlc check`); }
       const config = loadConfig(cwd);
       row(!config.ignored, "config", config.ignored ? `${config.ignored.join("; ")} (move them to .agenthub/config.local.json)` : "no machine-local field ignored");
       for (const line of config.releasePolicyNotices ?? []) row(false, "release policy", line);
