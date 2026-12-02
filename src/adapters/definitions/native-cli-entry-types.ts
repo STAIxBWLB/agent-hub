@@ -4,7 +4,7 @@ import type { AdapterDefinition } from "../registry-types.ts";
 
 /** Private static builtin relocation ports. The CLI binds identity, project and authority before invocation. */
 interface NativeCliDefinition extends Pick<AdapterDefinition, "transport" | "attach"> {
-  cli: Pick<AdapterDefinition["cli"], "launchConfigKeys">;
+  cli: Pick<AdapterDefinition["cli"], "command" | "launchConfigKeys">;
   session: Pick<AdapterDefinition["session"], "crashIdentity">;
 }
 
