@@ -1,10 +1,10 @@
 // #1780 T1: the per-project MCP endpoint socket. The daemon listens on `<hub home>/run/<projectId>/mcp.sock`, validates one hello line per connection
 // before any MCP byte is read, and keeps a session record for T2. Nothing here serves MCP yet: a request after a valid hello gets a JSON-RPC error.
-import { chmodSync, existsSync, lstatSync, mkdirSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, unlinkSync } from "node:fs";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { timingSafeEqual, randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 
 type McpMode = "channel" | "tools";
 /** What the hub keeps of one relay session: never the home path, only the account label it maps to. */
@@ -16,7 +16,9 @@ interface McpEndpointOptions {
   accountLabel(home: unknown, peer: string): string | undefined;
   log(line: string): void;
   /** Tests replace the platform reads; the defaults ask the OS. */
-  daemonUid?: number; uidOfPid?: (pid: number) => number | undefined; helloTimeoutMs?: number;
+  daemonUid?: number; uidOfPid?: (pid: number) => number | undefined | Promise<number | undefined>; helloTimeoutMs?: number;
+  /** #1780 T2a: set only by a daemon that holds its project's fixed control port, which one daemon per project can bind; it alone lets a stale socket file be replaced. */
+  exclusiveOwner?: boolean;
   onSession?: (session: McpSession, socket: Socket) => void; onClose?: (session: McpSession) => void;
 }
 type McpEndpointResult = { ok: true; endpoint: McpEndpoint } | { ok: false; refusal: string };
@@ -42,11 +44,14 @@ function validateHello(line: string, token: string): Hello | undefined {
   return value as Hello;
 }
 
-/** The owner of a process id, from `ps`; undefined when the process is gone or ps is unavailable. */
-function uidOfProcess(pid: number): number | undefined {
-  const result = spawnSync("ps", ["-o", "uid=", "-p", String(pid)], { encoding: "utf8", timeout: 2000 });
-  const uid = result.status === 0 ? Number(String(result.stdout).trim()) : NaN;
-  return Number.isSafeInteger(uid) ? uid : undefined;
+/** The owner of a process id, from `ps`, asked without blocking the daemon's loop; undefined when the process is gone or ps is unavailable. */
+function uidOfProcess(pid: number): Promise<number | undefined> {
+  return new Promise(resolve => {
+    execFile("ps", ["-o", "uid=", "-p", String(pid)], { encoding: "utf8", timeout: 2000 }, (error, stdout) => {
+      const uid = error ? NaN : Number(String(stdout).trim());
+      resolve(Number.isSafeInteger(uid) ? uid : undefined);
+    });
+  });
 }
 
 /** `0700`, owned by this user, a real directory: the one rule for the run directory and the project directory. */
@@ -58,8 +63,10 @@ function privateDirectory(path: string, uid: number | undefined, label: string):
   return undefined;
 }
 
+/** Create-or-verify without a check first: a second hub creating the same directory is not an error, and whoever made it, `privateDirectory` judges what is there. */
 function ensurePrivateDirectory(path: string, uid: number | undefined, label: string): string | undefined {
-  if (!existsSync(path)) { mkdirSync(path, { mode: 0o700 }); chmodSync(path, 0o700); }
+  try { mkdirSync(path, { mode: 0o700 }); chmodSync(path, 0o700); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
   return privateDirectory(path, uid, label);
 }
 
@@ -96,42 +103,66 @@ export async function startMcpEndpoint(options: McpEndpointOptions): Promise<Mcp
     timer.unref?.();
     socket.on("error", () => close());
     socket.on("close", () => { clearTimeout(timer); if (session) { sessions.delete(session.id); options.onClose?.(session); } });
+    // Lines are handled one at a time: the uid check awaits, and bytes that arrive meanwhile wait in the buffer.
+    let draining = false;
+    const drain = async () => {
+      if (draining) return;
+      draining = true;
+      try {
+        for (;;) {
+          if (closed) return;
+          const end = buffer.indexOf(0x0a);
+          if (end < 0) { if (buffer.length > (session ? LINE_BYTES : HELLO_BYTES)) close(); return; }
+          const line = buffer.subarray(0, end).toString("utf8");
+          buffer = buffer.subarray(end + 1);
+          if (!session) {
+            // Nothing but a valid hello from this user's own process opens a session; every other outcome closes with no reply.
+            const hello = line.length <= HELLO_BYTES ? validateHello(line, options.token) : undefined;
+            if (!hello) return close();
+            const owner = await uidOf(hello.pid);
+            if (closed) return;
+            if (uid !== undefined && owner !== uid) return close();
+            clearTimeout(timer);
+            const label = options.accountLabel(hello.home, hello.peer);
+            session = { id: randomUUID(), peer: hello.peer, mode: hello.mode, pid: hello.pid, ppid: hello.ppid, ...(label ? { accountLabel: label } : {}), connectedAt: Date.now() };
+            sessions.set(session.id, session);
+            options.onSession?.(session, socket);
+            continue;
+          }
+          // T2 serves JSON-RPC; until then every request is answered with an error and a notification is dropped.
+          let id: unknown = null, isRequest = false;
+          try { const message = JSON.parse(line); if (message && typeof message === "object" && "id" in message && message.method !== undefined) { id = message.id; isRequest = true; } } catch { isRequest = true; }
+          if (isRequest) socket.write(`${JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: "not served yet" } })}\n`);
+        }
+      } finally { draining = false; }
+    };
     socket.on("data", chunk => {
       if (closed) return;
       buffer = Buffer.concat([buffer, typeof chunk === "string" ? Buffer.from(chunk) : chunk]);
-      for (;;) {
-        const end = buffer.indexOf(0x0a);
-        if (end < 0) { if (buffer.length > (session ? LINE_BYTES : HELLO_BYTES)) close(); return; }
-        const line = buffer.subarray(0, end).toString("utf8");
-        buffer = buffer.subarray(end + 1);
-        if (!session) {
-          // Nothing but a valid hello from this user's own process opens a session; every other outcome closes with no reply.
-          const hello = line.length <= HELLO_BYTES ? validateHello(line, options.token) : undefined;
-          if (!hello) return close();
-          const owner = uidOf(hello.pid);
-          if (uid !== undefined && owner !== uid) return close();
-          clearTimeout(timer);
-          const label = options.accountLabel(hello.home, hello.peer);
-          session = { id: randomUUID(), peer: hello.peer, mode: hello.mode, pid: hello.pid, ppid: hello.ppid, ...(label ? { accountLabel: label } : {}), connectedAt: Date.now() };
-          sessions.set(session.id, session);
-          options.onSession?.(session, socket);
-          continue;
-        }
-        // T2 serves JSON-RPC; until then every request is answered with an error and a notification is dropped.
-        let id: unknown = null, isRequest = false;
-        try { const message = JSON.parse(line); if (message && typeof message === "object" && "id" in message && message.method !== undefined) { id = message.id; isRequest = true; } } catch { isRequest = true; }
-        if (isRequest) socket.write(`${JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: "not served yet" } })}\n`);
-      }
+      void drain();
     });
   });
 
-  try {
-    await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(path, () => { server.off("error", reject); resolve(); }); });
-  } catch (error) {
-    // bind() is the claim: an existing path is never unlinked here (no check-then-unlink race). A live owner is named, a stale one is left for the person.
-    if ((error as NodeJS.ErrnoException).code === "EADDRINUSE")
-      return { ok: false, refusal: await answers(path) ? `another hub already serves the MCP socket ${path}; stop it before starting this one` : `a stale MCP socket ${path} is left from a hub that did not stop cleanly; delete that file and restart the hub` };
-    return { ok: false, refusal: `the MCP socket ${path} could not be opened (${(error as NodeJS.ErrnoException).code ?? "error"}); check the directory and restart the hub` };
+  const bind = () => new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(path, () => { server.off("error", reject); resolve(); }); });
+  try { await bind(); }
+  catch (error) {
+    // bind() is the claim, and an existing path is replaced in one case only: a daemon that holds its project's fixed control port (`exclusiveOwner`) is the one process that can create this
+    // socket, so no second recoverer exists; it still refuses anything that answers, is not a socket of this user, or changed between the two looks (#329, #1780 T2a).
+    if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE")
+      return { ok: false, refusal: `the MCP socket ${path} could not be opened (${(error as NodeJS.ErrnoException).code ?? "error"}); check the directory and restart the hub` };
+    if (await answers(path)) return { ok: false, refusal: `another hub already serves the MCP socket ${path}; stop it before starting this one` };
+    const stale = `a stale MCP socket ${path} is left from a hub that did not stop cleanly; delete that file and restart the hub`;
+    if (!options.exclusiveOwner) return { ok: false, refusal: stale };
+    try {
+      const first = lstatSync(path);
+      if (!first.isSocket() || (uid !== undefined && first.uid !== uid)) return { ok: false, refusal: stale };
+      if (await answers(path)) return { ok: false, refusal: `another hub already serves the MCP socket ${path}; stop it before starting this one` };
+      const second = lstatSync(path);
+      if (second.ino !== first.ino || second.dev !== first.dev) return { ok: false, refusal: stale };
+      unlinkSync(path);
+      await bind();
+    } catch { return { ok: false, refusal: stale }; }
+    options.log(`mcp endpoint replaced a stale socket at ${path}`);
   }
   try { chmodSync(path, 0o600); } catch { server.close(); return { ok: false, refusal: `the MCP socket ${path} could not be made private; check the directory and restart the hub` }; }
   options.log(`mcp endpoint listening on ${path}`);
