@@ -1080,6 +1080,15 @@ var init_native_adapter_policy = __esm(() => {
           unmanagedNote: "Kimi approves tools and selects its permission mode in its own TUI; no hub permission mode"
         }
       },
+      start: {
+        daemonPort: "acp",
+        forms: dualForms,
+        defaultForm: "tui",
+        conductorStartable: true,
+        upStart: { allowed: true },
+        hubSwitches: [],
+        ownedFlags: []
+      },
       cli: {
         command: "kimi",
         usage: NATIVE_CLI_HELP.kimi.cli.usage,
@@ -21663,7 +21672,7 @@ function configuredToolContext(status, peer) {
 function projectToolList(tools, readOnly = false) {
   return readOnly ? tools.filter((tool) => READ_ONLY_PROJECT_TOOLS.includes(tool.name) || tool.name === EVIDENCE_READ_TOOL.name) : tools;
 }
-function roleContract(peer, roles = DEFAULT_ROLES, catalog = [], profile = "dev", lifecycle = false) {
+function roleContract(peer, roles = DEFAULT_ROLES2, catalog = [], profile = "dev", lifecycle = false) {
   const data = profileData(profile);
   const mine = (roles[peer] ?? []).map((r) => {
     const text = data.role_text[r] ?? ROLE_TEXT[r];
@@ -21740,7 +21749,7 @@ var IMPLEMENTER_HUB_TOOL_NAMES, IMPLEMENTER_PERMISSION_TOOL, ACTIONABLE_MESSAGE_
   name,
   description,
   inputSchema: { type: "object", properties: name === "hub_review" || name === "hub_task_propose" ? { ...properties, request_id: toolWriteRequestId } : properties, required, additionalProperties: false }
-}), STUDY_TOOLS, SURVEY_REPORT_TOOL, READBACK_REPORT_TOOL, WAIT_TOOL, AUDIT_REPORT_TOOL, EVIDENCE_RECORD_TOOL, EVIDENCE_READ_TOOL, HANDOFF_TOOLS, LINEAGE_TOOL_NAMES, executionReference, lineageShow, GUIDANCE_TOOL_NAMES, guidanceEpoch, guidanceContentId, guidanceText, guidanceVariant, BOUNDED_TASK_TOOLS, CAPABILITY_TOOLS, TASK_TOOLS, PLANNER_REVIEW_TOOLS, SESSION_TITLE_TOOL, ASK_TOOL, ASK_ANSWER_TOOL, QUESTION_TOOLS, TASK_TOOL_NAMES, CONDUCTOR_TOOLS, CONDUCTOR_TOOL_NAMES, READ_ONLY_PROJECT_TOOLS, ROLE_TEXT;
+}), STUDY_TOOLS, SURVEY_REPORT_TOOL, READBACK_REPORT_TOOL, WAIT_TOOL, AUDIT_REPORT_TOOL, EVIDENCE_RECORD_TOOL, EVIDENCE_READ_TOOL, HANDOFF_TOOLS, LINEAGE_TOOL_NAMES, executionReference, lineageShow, GUIDANCE_TOOL_NAMES, guidanceEpoch, guidanceContentId, guidanceText, guidanceVariant, BOUNDED_TASK_TOOLS, CAPABILITY_TOOLS, TASK_TOOLS, PLANNER_REVIEW_TOOLS, SESSION_TITLE_TOOL, ASK_TOOL, ASK_ANSWER_TOOL, QUESTION_TOOLS, TASK_TOOL_NAMES, CONDUCTOR_TOOLS, CONDUCTOR_TOOL_NAMES, READ_ONLY_PROJECT_TOOLS, ROLE_TEXT, DEFAULT_ROLES2;
 var init_hub_tools = __esm(() => {
   init_native_adapter_policy();
   init_execution_reference();
@@ -21754,7 +21763,6 @@ var init_hub_tools = __esm(() => {
   init_roles();
   init_registry();
   init_envelope();
-  init_native_adapter_policy();
   IMPLEMENTER_HUB_TOOL_NAMES = Object.freeze(["hub_task_accept", "hub_task_decline", "hub_task_done", "hub_task_wait", "hub_checkpoint", "hub_send", "hub_task_show", "hub_task_propose", "hub_remember", "hub_visual", "hub_visual_show", "hub_inbox", "hub_permission_request", "hub_study_show", "hub_experiment_show", "hub_experiment_record", "hub_study_handoff", "hub_specs", "hub_delivery_resolve", "hub_evidence_record", "hub_evidence_read", "hub_lineage_show", "hub_lineage_link", "hub_guidance_create", "hub_guidance_list", "hub_guidance_show", "hub_guidance_withdraw"]);
   IMPLEMENTER_PERMISSION_TOOL = {
     name: "hub_permission_request",
@@ -22157,6 +22165,7 @@ var init_hub_tools = __esm(() => {
     verifier: "verifier: run the checks a task names and report what passed and what did not in hub_task_done.",
     reviewer: "reviewer: when asked to review, read the change itself, then hub_review with approved or changes_requested and a note that says what to fix."
   };
+  DEFAULT_ROLES2 = defaultPeerRoles(true);
 });
 
 // src/local/probe-types.ts
@@ -26147,7 +26156,7 @@ function createProjectDeclarationCatalog(raw, external = []) {
   const entries = Object.freeze([...declarations3, ...configured, ...external]);
   return catalogFromDefinitions(entries, external, (row) => factories.get(row) ?? declaredConfiguredFactory(row));
 }
-var factories, member, agyReviewer, declarations3, builtinCatalog, builtinDeclarationOf, DECLARATION_SUPPORTED_PEERS, DECLARATION_PLANNER_PEERS, DECLARATION_REVIEW_POOL_KINDS, DECLARATION_DEFAULT_REVIEW_POOL;
+var factories, member, agyReviewer, declarations3, builtinCatalog, builtinDeclarationOf, DECLARATION_SUPPORTED_PEERS, DECLARATION_PLANNER_PEERS, DECLARATION_REVIEW_POOL_KINDS, DECLARATION_DEFAULT_REVIEW_POOL, DECLARATION_START_MODE_PEERS;
 var init_declaration_catalog = __esm(() => {
   init_native_light_cli();
   init_declaration_resolution();
@@ -26185,7 +26194,7 @@ var init_declaration_catalog = __esm(() => {
         return;
       }, configDirEnv: "CODEX_HOME", launchRecord: true }
     }),
-    declaration(NATIVE_ADAPTER_POLICY.kimi, { daemonPort: "acp", forms: ["tui", "headless"], defaultForm: "tui", conductorStartable: true, upStart: { allowed: true }, hubSwitches: [], ownedFlags: [] }, {
+    declaration(NATIVE_ADAPTER_POLICY.kimi, NATIVE_ADAPTER_POLICY.kimi.start, {
       cli: { ...NATIVE_ADAPTER_POLICY.kimi.cli, entry: entryFor("kimi") },
       budget: { account: "kimi", resetSoftTokensOnResume: true },
       capabilities: NATIVE_WATCH_CAPABILITIES,
@@ -26209,6 +26218,7 @@ var init_declaration_catalog = __esm(() => {
   DECLARATION_PLANNER_PEERS = Object.freeze(declarations3.filter((row) => row.projection?.plannerEligible).map((row) => row.kind));
   DECLARATION_REVIEW_POOL_KINDS = Object.freeze(declarations3.filter((row) => (row.reviewerVariant ?? row).reviewer).map((row) => row.kind));
   DECLARATION_DEFAULT_REVIEW_POOL = Object.freeze(declarations3.filter((row) => (row.reviewerVariant ?? row).reviewer?.defaultPool).map((row) => row.kind));
+  DECLARATION_START_MODE_PEERS = Object.freeze(declarations3.filter((row) => row.start.forms.includes("tui") && row.start.forms.includes("headless")).sort((left, right) => compareNativeRank(left.projection?.startRank, right.projection?.startRank)).map((row) => row.kind));
 });
 
 // node_modules/ajv/dist/compile/codegen/code.js
@@ -42801,7 +42811,7 @@ var own5 = channelProject(process.cwd(), process.env, (root) => {
       return {};
     }
   };
-  return { ...DEFAULT_ROLES, ...read("config.json"), ...read("config.local.json") };
+  return { ...DEFAULT_ROLES2, ...read("config.json"), ...read("config.local.json") };
 });
 var sessionJoin = own5?.session;
 var NO_SESSION_SUPPORT = "this process has no project of its own and the hub it inherited predates session identities, so it would be taken for the peer it names; restart the hub (ahub restart) or start this session from its own project";
@@ -42828,7 +42838,7 @@ function roles2() {
       return {};
     }
   };
-  const configured = { ...DEFAULT_ROLES, ...read("config.json"), ...read("config.local.json") };
+  const configured = { ...DEFAULT_ROLES2, ...read("config.json"), ...read("config.local.json") };
   try {
     const { instances: declarations, catalog } = readInstanceConfig(projectRoot2);
     for (const id of Object.keys(declarations ?? {}))
