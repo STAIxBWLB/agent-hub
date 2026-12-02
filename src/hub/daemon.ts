@@ -569,14 +569,14 @@ function capturedRecoverySourceDigest(): string | undefined {
 const STARTUP_RUNNER_WAIT_MS = 500;
 
 export async function startDaemon(opts: DaemonOptions) {
-  // #1779 T2: the project's identity and child environment, taken once; nothing below reads them from the process.
-  const ctx = opts.context ?? daemonProjectContext(opts.cwd, opts.stateDir, process.env);
   // Capture the daemon's own load location once; no caller supplies or later resolves it.
   const instructedRuntime = (() => { try { return { root: realPath(opts.instructedRuntimeForTest?.root ?? resolve(import.meta.dir, "../..")), bun: realPath(opts.instructedRuntimeForTest?.bun ?? process.execPath) }; } catch { return undefined; } })();
   const startupTimings = new StartupTimings();
   // Refuse unknown formats before logs, session cleanup, module factories or any writable store is opened.
   assertHubDbCompatible(join(opts.stateDir, "hub.db"));
   startupTimings.mark("schema");
+  // #1779 T2: the project's identity and child environment, taken once; nothing below reads them from the process.
+  const ctx = opts.context ?? daemonProjectContext(opts.cwd, opts.stateDir, process.env);
   if (opts.toolWriteReplayMaxEntries !== undefined && (!Number.isSafeInteger(opts.toolWriteReplayMaxEntries) || opts.toolWriteReplayMaxEntries < 1 || opts.toolWriteReplayMaxEntries > 512)) throw new Error("invalid host tool write replay capacity");
   const resolveExecutionCwd = (peer: string, currentDeclarations: InstancesConfig | undefined, currentRoles: readonly string[], catalog: ReturnType<typeof createProjectAdapterCatalog>): string =>
     resolveInstanceExecutionCwd(opts.cwd, peer, currentDeclarations, currentRoles, catalog, undefined, undefined, opts.instanceExecutionGit);
