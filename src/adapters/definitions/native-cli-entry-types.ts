@@ -3,12 +3,17 @@ import type { ControlClient } from "../../hub/control-client.ts";
 import type { AdapterDefinition } from "../registry-types.ts";
 
 /** Private static builtin relocation ports. The CLI binds identity, project and authority before invocation. */
+export interface NativeCliDefinition extends Pick<AdapterDefinition, "transport" | "attach"> {
+  cli: Pick<AdapterDefinition["cli"], "launchConfigKeys">;
+  session: Pick<AdapterDefinition["session"], "crashIdentity">;
+}
+
 export interface NativeCliEntryContext {
   instance?: string; executionCwd?: string;
   /** #223: the selected instance is started by the hub (a headless reviewer), never as a terminal launch. */
   hubStarted?: true;
   person?: boolean;
-  args: string[]; cwd: string; stateDir: string; cliDir: string; unattendedEnv: boolean; definition: AdapterDefinition;
+  args: string[]; cwd: string; stateDir: string; cliDir: string; unattendedEnv: boolean; definition: NativeCliDefinition;
   projectConfig(): HubConfig;
   connect(): Promise<ControlClient>;
   /** #1798 T3: one connection attempt as the caller's own identity, no retry, no instance check, no retry message and never the delegated audit connection. */
@@ -48,3 +53,5 @@ export interface BuiltinCliEntry {
   lifecycleAdmission: boolean;
   execute(context: NativeCliEntryContext): Promise<void>;
 }
+
+export interface NativeCliDispatchEntry extends BuiltinCliEntry { definition: NativeCliDefinition }

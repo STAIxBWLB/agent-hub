@@ -1,4 +1,4 @@
-import type { BUILTIN_CLI_ENTRIES } from "../adapters/registry.ts";
+import type { NativeCliDispatchEntry } from "../adapters/definitions/native-cli-entry-types.ts";
 import type { CommandContext, SdlcReceiptOutput } from "./command-context.ts";
 
 type Loader = () => Promise<{ run(context: CommandContext, receiptOutput?: SdlcReceiptOutput): void | Promise<void> }>;
@@ -93,7 +93,7 @@ const commandLoaders: Readonly<Partial<Record<string, Loader>>> = Object.freeze(
 });
 
 /** Resolve built-in commands and native entry keys without importing a command body. */
-export function commandLoader(name: string, nativeEntries: typeof BUILTIN_CLI_ENTRIES): Loader | undefined {
+export function commandLoader(name: string, nativeEntries: readonly NativeCliDispatchEntry[]): Loader | undefined {
   if (Object.hasOwn(commandLoaders, name)) return commandLoaders[name];
   const native = nativeEntries.find(entry => entry.command === name);
   if (!native) return undefined;

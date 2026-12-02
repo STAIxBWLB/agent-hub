@@ -5,7 +5,7 @@ import { effectiveInstanceRoles } from "../hub/instances.ts";
 import { resolveInstanceExecutionCwd } from "../hub/instance-execution.ts";
 import { readInstanceRoleConfig, readInstanceConfig, type InstanceRoleConfig } from "../hub/instance-config.ts";
 import { parseConfiguredAcpArguments, runConfiguredAcpEntry, requireActiveConfiguredAcp } from "./configured-acp-entry.ts";
-import { BUILTIN_CLI_ENTRIES, createProjectAdapterCatalog, definitionOf } from "../adapters/registry.ts";
+import { createProjectAdapterCatalog, definitionOf } from "../adapters/registry.ts";
 import { isBuiltinAdapterKind } from "../adapters/definitions/native-help.ts";
 import { DOCTOR_PLUGIN_PROBE, type MemorySetupReading } from "../adapters/definitions/native-cli-doctor.ts";
 import { parsePiFlags } from "../adapters/definitions/native-cli-pi.ts";
@@ -55,6 +55,7 @@ import { agentShellCause, classifyPeerCommand, cliCommandLabel, detectCliIdentit
 import type { SdlcReceiptOutput } from "./command-context.ts";
 import { publicSourceView } from "../hub/sources.ts";
 import { commandLoader, selectCommand } from "./command-table.ts";
+import { LIGHT_NATIVE_CLI_ENTRIES } from "../adapters/definitions/native-light-cli.ts";
 import { refuseMissingFlagValue, refuseMissingProjectSelector, refuseRepeatedProjectSelector } from "./commands/shared-refusals.ts";
 import { recordCliAudit, recordDelegatedCliAudit } from "./identity-audit.ts";
 import { installedVersions } from "./console-versions.ts";
@@ -1044,7 +1045,8 @@ export function createCommandContext() {
 }
 
 async function dispatchCommand(name: string, receiptOutput?: SdlcReceiptOutput): Promise<void> {
-  const load = commandLoader(name, BUILTIN_CLI_ENTRIES);
+  const load = commandLoader(name, Object.values(LIGHT_NATIVE_CLI_ENTRIES))
+    ?? (isBuiltinAdapterKind(name) ? commandLoader(name, (await import("../adapters/registry.ts")).BUILTIN_CLI_ENTRIES) : undefined);
   if (!load) fail(`unknown command "${name}"; run ahub help`);
   await (await load()).run(createCommandContext(), receiptOutput);
 }
@@ -1203,7 +1205,7 @@ const runConfigured = configuredCommand ? async () => {
   if (!selection.preview) assertLifecycleAvailable(cwd);
   await runConfiguredAcpEntry({ kind: cmd, raw: args, catalog: projectCatalog, instances: declaredInstances, declaredExternalInstances: peerConfig.declaredExternalInstances, projectRoot: cwd, connect: connectLaunch, print: text => console.log(text), operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
 } : undefined;
-const run = identity.role === "tools" && commandAccess === "conductor" ? runConductorCommand : (cmd === "sdlc" ? runSdlcCommand : commandLoader(cmd, BUILTIN_CLI_ENTRIES) ? () => dispatchCommand(cmd) : undefined) ?? runConfiguredPull ?? runConfigured ?? (() => fail(`unknown command "${cmd}"; run ahub help`));
+const run = identity.role === "tools" && commandAccess === "conductor" ? runConductorCommand : (cmd === "sdlc" ? runSdlcCommand : (commandLoader(cmd, []) || isBuiltinAdapterKind(cmd)) ? () => dispatchCommand(cmd) : undefined) ?? runConfiguredPull ?? runConfigured ?? (() => fail(`unknown command "${cmd}"; run ahub help`));
 try {
   assertDelegatedAuditConsumer(); // Local command paths must not begin after the authenticated consumer was replaced either.
   await run();

@@ -1,3 +1,4 @@
+import { LIGHT_NATIVE_CLI_ENTRIES } from "./native-light-cli.ts";
 import { CLAUDE_LAUNCH_POLICY, CODEX_LAUNCH_POLICY } from "./native-launch-policy.ts";
 import { NATIVE_ADAPTER_POLICY, dualForms } from "./native-adapter-policy.ts";
 import { KIMI_SETTER_VERSION } from "../compat.ts";
@@ -69,7 +70,7 @@ export const NATIVE_BUILTIN_DEFINITIONS_WITHOUT_QWEN: readonly AdapterDefinition
 
     session: { idField: "sessionId", currentId: sessionId("sessionId"), configDirEnv: "CLAUDE_CONFIG_DIR", zeroTurnFresh: true, launchKind: "claude-channel", launchRecord: true, ...CLAUDE_RECOVERY_SESSION, crashPlan: claudeCrashPlan, unrecordedTerminal: "always" },
     turnEnd: "native-hook", settle: { signal: "native-stop" }, budget: { account: "claude", checkpoint: true, reader: { source: "claude status line", read: claudeWindows }, context: { source: "claude_statusline", read: claudeContext } },
-    cli: { ...NATIVE_ADAPTER_POLICY.claude.cli, entry: { lifecycleAdmission: true, execute: async context => (await import("./native-cli-entry-claude.ts")).runClaudeEntry(context) }, preview: previewClaude, retainedTerminalNotice: claudeRetainedTerminalNotice, stopNotice: () => "this peer belongs to a native terminal; end it in its terminal" }, display: CLAUDE_DISPLAY, hooks: { recallPlatform: "claude", recallSource: "claude", recallInjected: true, pluginInventory: claudePluginInventory },
+    cli: { ...NATIVE_ADAPTER_POLICY.claude.cli, entry: { lifecycleAdmission: LIGHT_NATIVE_CLI_ENTRIES.claude.lifecycleAdmission, execute: LIGHT_NATIVE_CLI_ENTRIES.claude.execute }, preview: previewClaude, retainedTerminalNotice: claudeRetainedTerminalNotice, stopNotice: () => "this peer belongs to a native terminal; end it in its terminal" }, display: CLAUDE_DISPLAY, hooks: { recallPlatform: "claude", recallSource: "claude", recallInjected: true, pluginInventory: claudePluginInventory },
     reviewerVariant: CLAUDE_REVIEWER_VARIANT, headlessVariant: CLAUDE_IMPLEMENTER_VARIANT,
   },
   {
@@ -82,7 +83,7 @@ export const NATIVE_BUILTIN_DEFINITIONS_WITHOUT_QWEN: readonly AdapterDefinition
 
     session: { nativeRevert: true, idField: "threadId", currentId: sessionId("threadId"), configDirEnv: "CODEX_HOME", zeroTurnFresh: true, launchKind: "codex", launchRecord: true, ...CODEX_RECOVERY_SESSION, crashPlan: codexCrashPlan, unrecordedTerminal: "always" },
     turnEnd: "adapter", settle: { signal: "turn-completed" }, budget: { account: "codex", checkpoint: true, reader: { source: "codex rateLimits", read: codexWindows }, context: { source: "codex_token_usage", read: codexContext } },
-    cli: { ...NATIVE_ADAPTER_POLICY.codex.cli, entry: { lifecycleAdmission: true, execute: async context => (await import("./native-cli-entry-codex.ts")).runCodexEntry(context) }, preview: previewCodex, retainedTerminalNotice: codexRetainedTerminalNotice, rosterReturnNotice: codexRosterReturnNotice, stopNotice: () => "this peer belongs to a native terminal; end it in its terminal" }, display: CODEX_DISPLAY, hooks: { recallPlatform: "codex", recallSource: "codex", recallInjected: true, pluginInventory: codexPluginInventory, classifyTool: codexToolSemantic },
+    cli: { ...NATIVE_ADAPTER_POLICY.codex.cli, entry: { lifecycleAdmission: LIGHT_NATIVE_CLI_ENTRIES.codex.lifecycleAdmission, execute: LIGHT_NATIVE_CLI_ENTRIES.codex.execute }, preview: previewCodex, retainedTerminalNotice: codexRetainedTerminalNotice, rosterReturnNotice: codexRosterReturnNotice, stopNotice: () => "this peer belongs to a native terminal; end it in its terminal" }, display: CODEX_DISPLAY, hooks: { recallPlatform: "codex", recallSource: "codex", recallInjected: true, pluginInventory: codexPluginInventory, classifyTool: codexToolSemantic },
   },
   {
     reviewerVariant: KIMI_REVIEWER_VARIANT,
@@ -138,6 +139,6 @@ export const NATIVE_BUILTIN_DEFINITIONS_WITHOUT_QWEN: readonly AdapterDefinition
 
     session: { idField: "sessionId", currentId: sessionId("sessionId"), launchKind: "jcode", ...JCODE_RECOVERY_SESSION, crashPlan: jcodeCrashPlan }, turnEnd: "adapter", settle: { signal: "prompt-response" }, budget: { account: "jcode", context: { source: "jcode_usage_update", read: jcodeContextValue } },
     // Jcode has no dedicated CSS swatch today: retain peer-palette.ts's existing 'other' fallback.
-    cli: { ...NATIVE_ADAPTER_POLICY.jcode.cli, entry: { lifecycleAdmission: true, execute: async context => (await import("./native-cli-entry-jcode.ts")).runJcodeEntry(context) }, preview: previewJcode }, display: JCODE_DISPLAY, hooks: { recallPlatform: "jcode" },
+    cli: { ...NATIVE_ADAPTER_POLICY.jcode.cli, entry: { lifecycleAdmission: LIGHT_NATIVE_CLI_ENTRIES.jcode.lifecycleAdmission, execute: LIGHT_NATIVE_CLI_ENTRIES.jcode.execute }, preview: previewJcode }, display: JCODE_DISPLAY, hooks: { recallPlatform: "jcode" },
   },
 ] satisfies AdapterDefinition[]);

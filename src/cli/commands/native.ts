@@ -1,8 +1,7 @@
-import type { BUILTIN_CLI_ENTRIES } from "../../adapters/registry.ts";
-import type { NativeCliEntryContext } from "../../adapters/definitions/native-cli-entry-types.ts";
+import type { NativeCliDispatchEntry, NativeCliEntryContext } from "../../adapters/definitions/native-cli-entry-types.ts";
 import type { CommandContext } from "../command-context.ts";
 
-export async function runNative(commandContext: CommandContext, entry: typeof BUILTIN_CLI_ENTRIES[number]): Promise<void> {
+export async function runNative(commandContext: CommandContext, entry: NativeCliDispatchEntry): Promise<void> {
   const { args, assertLifecycleAvailable, buildKimiTuiLaunch, buildLaunch, caller, childEnv,
     claudeObservationHooks, cleanupClaudeSettings, cleanupStaleClaudeSettings, cliDir,
     configureJcodeMcp, configureKimiMcp, connectLaunch, connectOnce, cwd, effectiveInstanceRoles, exec,
