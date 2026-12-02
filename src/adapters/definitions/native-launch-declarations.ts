@@ -18,7 +18,7 @@ const reviewers = {
   agy: { identity: { mcp: "env" }, reviewer: { declaration: "automatic" } },
 } satisfies Record<string, LaunchDeclaration>;
 
-const declarations = new Map(Object.keys(policy).filter(isBuiltinAdapterKind).map(kind => {
+const declarations = new Map<string, LaunchDeclaration>(Object.keys(policy).filter(isBuiltinAdapterKind).map(kind => {
   const reviewer = Object.hasOwn(reviewers, kind) ? reviewers[kind as keyof typeof reviewers] : undefined;
   const value: LaunchDeclaration = {
     identity: policy[kind].metadata.identity,
