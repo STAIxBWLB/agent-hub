@@ -1,0 +1,27 @@
+---
+id: mcp-endpoint
+type: module
+title: Per-project MCP endpoint socket
+status: draft
+parent: agent-hub-architecture
+paths:
+  - src/hub/mcp-endpoint.ts
+  - test/mcp-endpoint.test.ts
+  - test/mcp-endpoint-daemon.test.ts
+---
+
+# Per-project MCP endpoint socket (#1780 T1)
+
+The daemon listens on a Unix socket, `<hub home>/run/<projectId>/mcp.sock`, so a later task can serve MCP to agent sessions without a bridge process per session. T1 serves no MCP: after a valid hello every request gets JSON-RPC error -32601 "not served yet".
+
+## Contract
+
+- **Directories:** `run/` and `run/<projectId>/` are created 0700 and the socket is chmod 0600. A directory that is group or world accessible, or owned by another user, is refused with the path and the fix (`chmod 700 <dir>`). The hub then runs without the endpoint and logs why.
+- **Claiming the path:** by `bind()` itself, never check then unlink (see the lock rule in AGENTS.md). On EADDRINUSE the socket is probed only to word the refusal: a live hub is named, a stale socket file is left for the person to delete, with its path.
+- **Path length:** a socket path over 100 bytes is refused before anything is created (platform limit about 104).
+- **Hello:** the first line is one JSON object `{v:1, mode:"channel"|"tools", peer, pid, ppid, cwd, home?, token}`. The token is the daemon's control token, compared in constant time. Any failure (bad JSON, version, field, token, other user, 5 s without a hello, over 8 KB before hello) closes the connection with no reply. No MCP byte is read before a valid hello.
+- **Session record:** peer, mode, pid, ppid and an account label derived from `home` as bridge sessions do. The home path itself is never kept.
+
+## Ceiling: peer uid
+
+Node and Bun expose no peer credentials (`SO_PEERCRED`, `LOCAL_PEERCRED`). The uid check runs `ps` on the pid the hello claims and refuses another user's process. A same-user process can claim any pid, so the real boundary is the 0600 socket inside a 0700 directory plus the token. The `ps` check catches mistakes and a token leaked to another user, not a malicious same-user client. Upgrade path: a native peer-credential call when the runtime offers one.

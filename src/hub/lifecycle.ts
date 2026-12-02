@@ -18,7 +18,7 @@ import { terminalOpener } from "./terminal-open.ts";
 import { Registry, type Project } from "./registry.ts";
 import { CODEX_APP, CODEX_PROXY, CONTROL } from "./ports.ts";
 import { assertLifecycleAvailable, readOperation, recoveryLock } from "./recovery-store.ts";
-import { realPath } from "./project.ts";
+import { hubHome, realPath } from "./project.ts";
 import { processLiveness, processSignature } from "../pi/process-signature.ts";
 
 export type ProjectInspection = {
@@ -152,7 +152,7 @@ export async function runProjectDaemon(project: Project, unattended = false): Pr
     for (let attempt = 0; attempt < 100; attempt++) {
       if (await available(base)) {
         try {
-          daemon = await startDaemon({ cwd: project.root, stateDir: project.stateDir, projectId: project.id, instanceId,
+          daemon = await startDaemon({ cwd: project.root, stateDir: project.stateDir, projectId: project.id, instanceId, mcpHome: hubHome(),
             controlPort: base + CONTROL, codexAppPort: base + CODEX_APP, codexProxyPort: base + CODEX_PROXY,
             unattended, onShutdownStart, agentDrift: true,
             // #269: the real terminal providers belong to the running product; a daemon built without them opens nothing.
@@ -210,7 +210,7 @@ export async function launchHostedProject(project: Project, opts: { unattended: 
     for (let attempt = 0; attempt < 100; attempt++) {
       if (await available(base)) {
         try {
-          daemon = await startDaemon({ cwd: project.root, stateDir: project.stateDir, projectId: project.id, instanceId, context, hostId: opts.hostId,
+          daemon = await startDaemon({ cwd: project.root, stateDir: project.stateDir, projectId: project.id, instanceId, mcpHome: hubHome(), context, hostId: opts.hostId,
             controlPort: base + CONTROL, codexAppPort: base + CODEX_APP, codexProxyPort: base + CODEX_PROXY,
             unattended: opts.unattended, agentDrift: true,
             terminal: (template) => terminalOpener({ template, cwd: project.root, stateDir: project.stateDir }) });
