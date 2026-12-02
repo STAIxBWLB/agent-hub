@@ -1,6 +1,6 @@
 import type { LaunchContext, LaunchPlan } from "../registry-types.ts";
-import type { Launch } from "../../cli/launch.ts";
-import { UNATTENDED_WARNING } from "../../cli/launch.ts";
+import type { Launch } from "./native-launch-settings.ts";
+import { UNATTENDED_WARNING } from "./native-launch-settings.ts";
 import { shellQuote } from "../../cli/shell-quote.ts";
 
 export interface NativeLaunchPolicy { hubSwitches: readonly string[]; ownedFlags: readonly string[] }

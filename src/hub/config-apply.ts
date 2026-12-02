@@ -6,7 +6,7 @@ import { DEFAULT_BRIDGE_WINDOW, bridgeWindowSettings } from "./protocol-window.t
 import { remoteRunnerConfig } from "./check-runner.ts";
 import { ACTION_CLASSES } from "./action-class.ts";
 import { actionPolicyConfig } from "./action-policy.ts";
-import { adapterModuleDeclarations } from "../adapters/external-modules.ts";
+import { adapterModuleDeclarations } from "../adapters/external-declarations.ts";
 import { externalMetadataDefinitions, type ExternalAdapterMetadata } from "../adapters/external-metadata.ts";
 import { reviewerPoolConfig } from "./reviewer-pool-config.ts";
 import type { HubConfig } from "./config.ts";

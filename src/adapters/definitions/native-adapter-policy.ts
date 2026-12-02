@@ -1,5 +1,5 @@
 import type { AdapterDefinition } from "../registry-types.ts";
-import { NATIVE_CLI_HELP } from "./native-help.ts";
+import { compareNativeRank, isBuiltinAdapterKind, NATIVE_CLI_HELP } from "./native-help.ts";
 
 const implementerRoles = Object.freeze(["implementer", "verifier"]);
 export const dualForms = Object.freeze(["tui", "headless"] as const);
@@ -346,6 +346,15 @@ export const NATIVE_ADAPTER_POLICY = {
     },
   },
 } satisfies Record<string, Policy>;
+
+/** Callers own their role arrays, independent of immutable native policy. */
+export function defaultPeerRoles(includeOptional = false): Record<string, string[]> {
+  const rows = Object.keys(NATIVE_ADAPTER_POLICY).filter(isBuiltinAdapterKind)
+    .map(kind => NATIVE_ADAPTER_POLICY[kind].metadata as Policy["metadata"]);
+  return Object.fromEntries(rows.filter(row => includeOptional || !row.optional)
+    .sort((left, right) => compareNativeRank(left.projection?.roleRank, right.projection?.roleRank))
+    .map(row => [row.kind, [...row.roles]]));
+}
 
 export const NATIVE_FRESH_REVIEWER_FACTORY = Object.freeze({
   codex: true,

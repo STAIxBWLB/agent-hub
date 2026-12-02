@@ -126,11 +126,7 @@ export function createProjectAdapterCatalog(rawAdapters?: unknown, externalDefin
 /** Compatibility projection order is observable in default role maps and planner selection. */
 
 
-/** Callers own their role arrays, independent of immutable native policy. */
-export function defaultPeerRoles(includeOptional = false): Record<string, string[]> {
-  return Object.fromEntries(ROLE_ORDER.filter(peer => includeOptional || !definitionOf(peer)!.optional)
-    .map(peer => [peer, [...definitionOf(peer)!.roles]]));
-}
+export { defaultPeerRoles } from "./definitions/native-adapter-policy.ts";
 
 /** Preserve the tool schema's legacy preferred order without spreading native names into tools. */
 const CONDUCTOR_START_PRIORITY = ["local", "kimi", "pi"] as const;

@@ -2,7 +2,7 @@ import { CLAUDE_LAUNCH_POLICY } from "./native-launch-policy.ts";
 import { mkdirSync, writeFileSync, renameSync, unlinkSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { resolve, join } from "node:path";
-import { CLAUDE_CHANNEL, sessionSettings, UNATTENDED_WARNING, type Launch } from "../../cli/launch.ts";
+import { CLAUDE_CHANNEL, sessionSettings, UNATTENDED_WARNING, type Launch } from "./native-launch-settings.ts";
 import type { LaunchContext, LaunchPlan } from "../registry-types.ts";
 import { nativeLaunchArguments, nativeLaunchPlan } from "./native-cli-launch-common.ts";
 

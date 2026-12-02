@@ -1,8 +1,9 @@
+import { defaultPeerRoles } from "../adapters/definitions/native-adapter-policy.ts";
 import { isBuiltinAdapterKind } from "../adapters/definitions/native-help.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createProjectAdapterCatalog, defaultPeerRoles, type ProjectAdapterCatalog, type AdapterDefinition } from "../adapters/registry.ts";
-import { readAdapterModuleDeclarations, type AdapterModuleDeclaration } from "../adapters/external-modules.ts";
+import { createProjectAdapterCatalog, type ProjectAdapterCatalog, type AdapterDefinition } from "../adapters/registry.ts";
+import { readAdapterModuleDeclarations, type AdapterModuleDeclaration } from "../adapters/external-declarations.ts";
 import { externalMetadataDefinitions, moduleArray, moduleDataObject, moduleText } from "../adapters/external-metadata.ts";
 import { readControl, stateDirFor } from "./control-client.ts";
 import { conductorPeer } from "./conductor-peer.ts";

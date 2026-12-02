@@ -1,6 +1,6 @@
 import { queueBackpressurePolicy, type QueueBackpressurePolicy } from "./queue-backpressure.ts";
 import { actionPolicyConfig, type ActionPolicyConfig } from "./action-policy.ts";
-import { type AdapterModuleDeclaration } from "../adapters/external-modules.ts";
+import { type AdapterModuleDeclaration } from "../adapters/external-declarations.ts";
 import { remoteRunnerConfig, type RemoteRunnerConfig } from "./check-runner.ts";
 import { planningWipLimits } from "./planning.ts";
 import { PET_WINDOW_RETIRED_NOTICE, stripLegacyPetWindow } from "../pet/config.ts";

@@ -2,7 +2,9 @@ import { types } from "node:util";
 import { statSync } from "node:fs";
 import { dirname, isAbsolute, resolve, sep } from "node:path";
 import { canonicalPath, realPath } from "./project.ts";
-import { defaultPeerRoles, definitionOf, type AdapterDefinition, type StartForm, type ProjectAdapterCatalog } from "../adapters/registry.ts";
+import { defaultPeerRoles } from "../adapters/definitions/native-adapter-policy.ts";
+import { isBuiltinAdapterKind } from "../adapters/definitions/native-help.ts";
+import type { AdapterDefinition, StartForm, ProjectAdapterCatalog } from "../adapters/registry-types.ts";
 import { isPermissionMode, type PermissionMode } from "./permission-mode.ts";
 import { isReviewScope } from "./review-scope.ts";
 import { isNativeModelToken } from "../adapters/model-token.ts";
@@ -278,7 +280,7 @@ export function instanceCatalog(declarations: InstancesConfig | undefined, catal
 export function instancePeerIds(declarations: InstancesConfig | undefined, catalog: ProjectAdapterCatalog): string[] { return instanceCatalog(declarations, catalog).map(entry => entry.id); }
 export function instanceDefaultRoles(declarations: InstancesConfig | undefined, includeOptional: boolean, catalog: ProjectAdapterCatalog): Record<string, string[]> {
   const result = defaultPeerRoles(includeOptional);
-  for (const definition of catalog.definitions) if (!definitionOf(definition.kind) && (includeOptional || !definition.optional)) result[definition.kind] = [...definition.roles];
+  for (const definition of catalog.definitions) if (!isBuiltinAdapterKind(definition.kind) && (includeOptional || !definition.optional)) result[definition.kind] = [...definition.roles];
   const instances = validateInstances(declarations, catalog);
   for (const [id, config] of Object.entries(instances)) result[id] = [...(config.roles ?? catalog.definitionOf(id, instances)!.roles)];
   return result;

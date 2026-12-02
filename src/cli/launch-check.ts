@@ -86,8 +86,7 @@ export interface StartHookReading { hubCheck?: HubCheck; thisLaunch?: boolean }
 
 /** A check that must stay clearly below the hook entry's own timeout, process start included. */
 export const START_HOOK_TOTAL_MS = 2_500;
-/** The timeout registered for the start entry; the total above must stay under it with room for the process to start. */
-export const START_HOOK_TIMEOUT_S = 5;
+export { START_HOOK_TIMEOUT_S } from "../adapters/definitions/native-launch-settings.ts";
 const POLL_MS = 300;
 
 export interface StartHookNotice {

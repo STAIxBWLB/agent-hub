@@ -22,7 +22,9 @@ export function declaredKind(id: string, instances: KindMap | undefined, catalog
   const prefix = `${kind.value}-`;
   return /^[a-z][a-z0-9-]{0,31}$/.test(id) && id.startsWith(prefix) && /^[a-z0-9][a-z0-9-]*$/.test(id.slice(prefix.length)) ? kind.value : undefined;
 }
-export function resolvedDefinition(id: string, kind: string | undefined, instances: KindMap | undefined, catalog: ReadonlyMap<string, AdapterDefinition>): AdapterDefinition | undefined {
+type AdapterVariant<T> = { reviewerVariant?: T; headlessVariant?: T; reviewer?: { declaration: "automatic" | "explicit" } };
+
+export function resolvedDefinition<T extends AdapterVariant<T>>(id: string, kind: string | undefined, instances: KindMap | undefined, catalog: ReadonlyMap<string, T>): T | undefined {
   const definition = kind === undefined ? undefined : catalog.get(kind);
   // #223: only a declared extra (never the builtin id) with start_mode "headless" runs as the kind's reviewer variant.
   const declaration = ownField(instances, id), roles = ownField(declaration, "roles");
