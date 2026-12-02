@@ -30,8 +30,8 @@ interface SdlcCheckInput {
   /** Present only when milestones or a tracked docs/roadmap.json exist. */
   roadmap?: {
     drift: () => Promise<{ findings: RoadmapFinding[]; unknown: number[]; truncated?: true }>;
-    /** Milestone-placed task ids and `owner/repo#N` issue refs. */
-    placed: { tasks: ReadonlySet<number>; issues: ReadonlySet<string> };
+    /** `Tasks.roadmapUnplaced`: milestone placement with issue inheritance already applied. */
+    unplaced: () => Promise<{ tasks: readonly { id: number }[]; issues: readonly { ref: string }[]; partial: boolean; unavailable: readonly string[]; more: { issues: number; tasks: number } }>;
   };
   now?: () => number;
   deadlineMs?: number;
@@ -146,10 +146,9 @@ export async function runSdlcCheck(input: SdlcCheckInput): Promise<SdlcCheckRepo
       for (const task of visible) {
         const bound = task.sdlc?.pr === undefined ? undefined : byNumber.get(task.sdlc.pr);
         if (task.sdlc?.pr !== undefined && bound?.state === "MERGED" && task.state !== "approved") merged.push({ id: task.id, pr: task.sdlc.pr });
+        if (bound?.state === "OPEN" && task.sdlc?.localHead !== undefined && task.sdlc.localHead !== bound.headRefOid) lagging.push(task.id);
         const open = task.branch ? prs.find(pr => pr.state === "OPEN" && pr.headRefName === task.branch) : undefined;
-        if (!open) continue;
-        if (task.sdlc?.pr === undefined) unbound.push(task.id);
-        else if (task.sdlc.pr === open.number && task.state === "in_progress" && task.sdlc.localHead !== open.headRefOid) lagging.push(task.id);
+        if (open && task.sdlc?.pr === undefined) unbound.push(task.id);
       }
       const note = prs.length >= LIST ? ` (the latest ${LIST} PRs were read)` : "";
       if (unbound.length) add("bindings", "pr binding", "warn", `${unbound.length} open PR${unbound.length === 1 ? "" : "s"} not recorded on the task: ${ids(unbound)}${note}`, "the task's branch has an open PR and no sdlc.pr, so ci-watch observes nothing", `ahub sdlc record ${unbound[0]} '{"pr":<number>,"localHead":"<head sha>"}'`);
@@ -164,17 +163,21 @@ export async function runSdlcCheck(input: SdlcCheckInput): Promise<SdlcCheckRepo
 
   // 4. Roadmap and issue hygiene, only when the project has one.
   if (input.roadmap && !input.offline) {
-    const unplacedTasks = visible.filter(task => !input.roadmap!.placed.tasks.has(task.id)).map(task => task.id);
-    if (unplacedTasks.length) add("roadmap", "unplaced tasks", "warn", `${unplacedTasks.length} unsettled task${unplacedTasks.length === 1 ? "" : "s"} in no milestone: ${ids(unplacedTasks)}`, "the roadmap shows only milestone members", "ahub roadmap unplaced");
-    else add("roadmap", "unplaced tasks", "ok", "every unsettled task is in a milestone");
-    if (repo) {
-      const open = await read(["issue", "list", "--repo", repo, "--state", "open", "--limit", String(LIST), "--json", "number"]) as { number: number }[] | undefined;
-      if (!Array.isArray(open)) add("roadmap", "unplaced issues", "unknown", "open issues not read", "the GitHub issue list was unavailable or past the deadline", `gh issue list --repo ${repo} --state open`);
-      else {
-        const unplaced = open.map(issue => issue.number).filter(number => !input.roadmap!.placed.issues.has(`${repo.toLowerCase()}#${number}`));
-        if (unplaced.length) add("roadmap", "unplaced issues", "warn", `${unplaced.length} open issue${unplaced.length === 1 ? "" : "s"} in no milestone: ${ids(unplaced)}${open.length >= LIST ? ` (the latest ${LIST} were read)` : ""}`, "the roadmap shows only issues linked to a milestone", "ahub roadmap unplaced");
-        else add("roadmap", "unplaced issues", "ok", "every open issue is in a milestone");
-      }
+    let unplaced: Awaited<ReturnType<NonNullable<SdlcCheckInput["roadmap"]>["unplaced"]>> | undefined;
+    try {
+      const remaining = deadline - now();
+      unplaced = remaining > 0 ? await Promise.race([input.roadmap.unplaced(), new Promise<undefined>(accept => setTimeout(() => accept(undefined), remaining))]) : undefined;
+    } catch { unplaced = undefined; }
+    if (!unplaced) {
+      add("roadmap", "unplaced tasks", "unknown", "placement not read", "the roadmap placement read was unavailable or past the 20 s deadline", "ahub roadmap unplaced");
+      add("roadmap", "unplaced issues", "unknown", "placement not read", "the roadmap placement read was unavailable or past the 20 s deadline", "ahub roadmap unplaced");
+    } else {
+      const visibleIds = new Set(visible.map(task => task.id)), taskIds = unplaced.tasks.map(task => task.id).filter(id => visibleIds.has(id));
+      if (taskIds.length) add("roadmap", "unplaced tasks", "warn", `${taskIds.length + unplaced.more.tasks} unsettled task${taskIds.length + unplaced.more.tasks === 1 ? "" : "s"} in no milestone: ${ids(taskIds)}`, "no milestone holds the task directly or through its issue, so the roadmap omits it", "ahub roadmap unplaced");
+      else add("roadmap", "unplaced tasks", "ok", "every unsettled task is in a milestone, directly or through its issue");
+      if (unplaced.unavailable.includes("issues")) add("roadmap", "unplaced issues", "unknown", "open issues not read", "the GitHub issue list was unavailable or past the deadline", "ahub roadmap unplaced");
+      else if (unplaced.issues.length) add("roadmap", "unplaced issues", "warn", `${unplaced.issues.length + unplaced.more.issues} open issue${unplaced.issues.length + unplaced.more.issues === 1 ? "" : "s"} in no milestone: ${unplaced.issues.slice(0, SHOWN).map(issue => issue.ref).join(", ")}${unplaced.partial ? " (partial read)" : ""}`, "the roadmap shows only issues linked to a milestone", "ahub roadmap unplaced");
+      else add("roadmap", "unplaced issues", unplaced.partial ? "unknown" : "ok", unplaced.partial ? "issue read was partial" : "every open issue is in a milestone");
     }
     let drift: Awaited<ReturnType<NonNullable<SdlcCheckInput["roadmap"]>["drift"]>> | undefined;
     try {

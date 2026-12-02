@@ -13432,7 +13432,6 @@ export async function startDaemon(opts: DaemonOptions) {
           const checkGh: SdlcGh = (args, timeout, _cwd, bound) => sdlcGh(args, timeout, opts.cwd, bound);
           const roleHolders = (role: string) => Object.keys(config.roles).filter(peer => config.roles[peer]!.includes(role) && projectRosterAllows(config.roster, peer, config.pi.enabled)).sort();
           const unsettled = board.list().filter(task => ["proposed", "in_progress", "in_review", "changes_requested"].includes(task.state));
-          const links = board.milestoneLinks();
           const tracked = hubGitSync(["ls-files", "--error-unmatch", "docs/roadmap.json"], { cwd: opts.cwd, encoding: "utf8", timeout: 5000 }).status === 0;
           void runSdlcCheck({
             offline, repository, gh: checkGh,
@@ -13444,9 +13443,9 @@ export async function startDaemon(opts: DaemonOptions) {
             tasks: unsettled.map(task => { const pii = tasks.isPii(task); return { id: task.id, state: task.state, title: pii ? "" : tasks.publicTitle(task), pii, ...(task.refs.branch && !pii ? { branch: task.refs.branch } : {}), ...(task.sdlc && !pii ? { sdlc: { ...(task.sdlc.repo ? { repo: task.sdlc.repo } : {}), ...(task.sdlc.issue ? { issue: task.sdlc.issue } : {}), ...(task.sdlc.pr ? { pr: task.sdlc.pr } : {}), ...(task.sdlc.localHead ? { localHead: task.sdlc.localHead } : {}) } } : {}) }; }),
             ...(board.milestones().length || tracked ? { roadmap: {
               drift: () => tasks.roadmapCheck(USER),
-              placed: { tasks: new Set(links.filter(link => link.kind === "task").map(link => Number(link.ref))), issues: new Set(links.filter(link => link.kind === "issue").map(link => link.ref)) },
+              unplaced: () => tasks.roadmapUnplaced(USER, {}, checkGh),
             } } : {}),
-          }).then(report => reply({ ok: true, ...report }), () => reply({ ok: false, error: "lifecycle audit unavailable; run ahub sdlc status and retry" }));
+          }).then(report => reply({ ok: true, ...report }), error => reply({ ok: false, error: `lifecycle audit unavailable (${error instanceof Error ? error.name : "unknown error"}); run ahub sdlc status and retry` }));
           return;
         }
         if (msg.op !== "status" && msg.op !== "explain") return void reply({ ok: false, error: "unknown SDLC operation" });
