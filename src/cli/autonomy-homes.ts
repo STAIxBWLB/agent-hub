@@ -5,10 +5,15 @@ import { checkClaudeHome, discoverClaudeHomes, type ClaudeHomeProject, type Clau
 import { checkClaudeProfileHook } from "./claude-profile-hook.ts";
 
 export async function usedClaudeHomes(registry: Registry, home: string, env: NodeJS.ProcessEnv) {
-  const projects: ClaudeHomeProject[] = [], notices: string[] = [];
+  const projects: ClaudeHomeProject[] = [], notices: string[] = [], declared: { label: string; home: string }[] = [];
   const registered = registry.list();
   if (registered.length > 256) notices.push("Claude profile discovery is limited to the first 256 registered projects.");
   for (const project of registered.slice(0, 256)) {
+    // #1810: a declared Claude home counts whether or not this project's hub is running.
+    try {
+      const scope = readInstanceRoleConfig(project.root);
+      for (const [label, account] of Object.entries(scope.accounts ?? {})) if (scope.catalog.definitionOf(account.kind, scope.instances)?.transport === "claude-channel") declared.push({ label, home: account.home });
+    } catch { /* an unreadable project config is reported below, only if its hub is running */ }
     const control = readControl(project.stateDir);
     if (!control?.instanceId) continue;
     try {
@@ -18,7 +23,7 @@ export async function usedClaudeHomes(registry: Registry, home: string, env: Nod
       projects.push({ root: project.root, stateDir: project.stateDir, instanceId: control.instanceId, claudePeers });
     } catch { notices.push(`Claude profile evidence is unavailable for project ${project.id}.`); }
   }
-  const found = await discoverClaudeHomes({ home, env, projects });
+  const found = await discoverClaudeHomes({ home, env, projects, declared });
   return { ...found, complete: found.complete && !notices.length, notices: [...notices, ...found.notices] };
 }
 export async function autonomyHomeStatus(registry: Registry, home: string, env: NodeJS.ProcessEnv, packageRoot: string, probe: ClaudeHomeProbe) {

@@ -5985,6 +5985,7 @@ Check the task board before running a printed assignment command. An older
 pause without a recorded source peer points to the task for inspection.
 
 `ahub accounts import --from orca` (#1811, person only) prints an `accounts` block from Orca's managed accounts: labels and kinds, a home only where Orca carries one (else a placeholder `readAccounts` refuses), no email or id, and it writes nothing. Paste it into `config.local.json`.
+`instances.<id>.account` (#1810) names a declared account of the instance's own kind (Codex or Claude); config load refuses an undeclared one or one of another kind, and the daemon starts the instance with that account's home. `ahub setup` lists every declared Claude home with its label and installs the plugin there. When an account is paused its work may go to a peer of the same kind on another declared account (a `budget_handoff` event names both labels); `budget.cross_account_handoff: false` restores handoff across kinds only.
 
 Declared accounts (#1810): list each extra Claude or Codex home under `accounts` in `.agenthub/config.local.json` (label, `kind`, absolute `home`). A Claude session under a declared home budgets as `claude:<label>`; any other home keeps the bare `claude` key. Output shows labels only, never home paths.
 

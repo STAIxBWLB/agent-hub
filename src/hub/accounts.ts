@@ -92,3 +92,56 @@ export function isDeclaredReading(homeTagOfReading: unknown, accounts: Accounts 
   if (typeof homeTagOfReading !== "string" || !accounts) return false;
   return Object.values(accounts).some(declared => isClaudeKind(declared.kind) && tagOf(declared.home) === homeTagOfReading);
 }
+
+/**
+ * #1810 AC3: every `instances.<id>.account` names a declared account of the instance's own kind. Run at configuration load (so a start with an undeclared account or one of another
+ * kind is refused before the daemon exists). The message names the instance and the label, never a home.
+ */
+export function checkInstanceAccounts(instances: Readonly<Record<string, { kind: string; account?: string }>> | undefined, accounts: Accounts | undefined): void {
+  for (const [id, instance] of Object.entries(instances ?? {})) {
+    if (instance.account === undefined) continue;
+    const declared = accounts?.[instance.account];
+    if (!declared) throw new Error(`instances.${id}.account: "${instance.account}" is not a declared account; the person adds it under accounts in .agenthub/config.local.json`);
+    if (declared.kind !== instance.kind) throw new Error(`instances.${id}.account: "${instance.account}" is an account of another kind than ${instance.kind}`);
+  }
+}
+
+/** #1810 AC3: the one variable an instance's declared account sets in its child's environment, or nothing. `key` is the kind's own home variable (`session.configDirEnv`). */
+export function instanceAccountEnv(account: string | undefined, accounts: Accounts | undefined, key: string | undefined): NodeJS.ProcessEnv | undefined {
+  const home = account === undefined ? undefined : accounts?.[account]?.home;
+  return home !== undefined && key !== undefined ? { [key]: home } : undefined;
+}
+
+/**
+ * #1810 AC6: the peers a paused peer's work must not go to. With `budget.cross_account_handoff` on it is nobody extra (peers of one account are paused together, and two labels
+ * of one kind are different accounts). Off, every other peer on the same kind is a sibling whatever its label. `keyOf` is the daemon's `accountOf`.
+ */
+export function handoffSiblings(peer: string, ids: readonly string[], keyOf: (id: string) => string, crossAccount: boolean): string[] {
+  if (crossAccount) return [];
+  const mine = baseAccount(keyOf(peer));
+  return ids.filter(id => id !== peer && baseAccount(keyOf(id)) === mine);
+}
+
+interface HandoffMove { to: string | null; role: "owner" | "reviewer" }
+/** The `budget_handoff` events for moves that crossed accounts: peer ids and labels only. A move within one account never produces one. */
+export function handoffEvents(peer: string, moves: readonly HandoffMove[], labelOf: (id: string) => string | undefined, keyOf: (id: string) => string) {
+  const events: { type: "budget_handoff"; from: string; to: string; fromLabel: string; toLabel: string; role: "owner" | "reviewer" }[] = [];
+  const fromLabel = labelOf(peer) ?? DEFAULT_ACCOUNT_LABEL;
+  for (const move of moves) {
+    if (!move.to || keyOf(move.to) === keyOf(peer)) continue;
+    const toLabel = labelOf(move.to) ?? DEFAULT_ACCOUNT_LABEL;
+    if (fromLabel === DEFAULT_ACCOUNT_LABEL && toLabel === DEFAULT_ACCOUNT_LABEL) continue;
+    events.push({ type: "budget_handoff", from: peer, to: move.to, fromLabel, toLabel, role: move.role });
+  }
+  return events;
+}
+
+/**
+ * #1810: the budget key of a peer, the daemon's one resolver. `definitionAccount` is the registry's budget account for the peer id (absent for an instance id), `declaredKind` the
+ * kind an instance declares, `label` the session's or the instance's declared account label. No label keeps the bare account, so a project without accounts is unchanged;
+ * a key resolves to itself (the budget requires an idempotent resolver).
+ */
+export function accountKeyFor(peer: string, definitionAccount: string | undefined, declaredKind: string | undefined, label: string | undefined): string {
+  if (peer.includes(":")) return peer;
+  return accountKey(definitionAccount ?? (label === undefined ? undefined : declaredKind) ?? peer, label);
+}

@@ -42,6 +42,8 @@ export interface ClaudeImplementerOptions {
   watchdogMs: number;
   /** Declared `model` of this instance (#844): one validated word passed as `--model`; unset leaves the native default and the argv unchanged. */
   model?: string;
+  /** #1810: the declared account home of this instance, as the one variable the child reads it from. Host-owned; the child environment otherwise follows the hub's. */
+  accountEnv?: NodeJS.ProcessEnv;
   /** Host-only choice sampled once at the next turn/review boundary. */
   getModelOverride?: () => ModelOverrideSelection;
   mode?: "ask" | "ask-when-needed";
@@ -254,7 +256,7 @@ export class ClaudeImplementerPeer extends BasePeer {
         const attribution = turnAttribution(group.envs, { task: group.task, cloud: true, scheduled: this.options.scheduledTask });
         if (taskPrivate) attribution.private = true;
         const child = new OwnedPrintChild({ peer: this.id, command: this.command!, args: claudeImplementerArgs(turn, mcp, settings, this.options.systemPrompt, model), cwd: this.options.cwd,
-          input: group.envs.map(frame).join("\n\n"), env, attribution, current, stop: this.options.stopChild,
+          input: group.envs.map(frame).join("\n\n"), env: { ...env, ...(this.options.accountEnv ?? {}) }, attribution, current, stop: this.options.stopChild,
           onSpawn: () => {
             try {
               if (!this.binding?.() || group.envs.some(env => env.private || !this.options.admit(env))) throw new Error("Claude implementer admission changed before child start");

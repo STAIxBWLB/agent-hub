@@ -59,9 +59,11 @@ export interface BudgetConfig {
   kimi_tokens_5h: number;
   /** A paused peer whose window resets within this many minutes keeps its work, urgent tasks aside; 0 always hands over (issue #36). */
   wait_max_min: number;
+  /** #1810: a paused account's work may go to a peer of the same kind on another declared account. Off restores handoff across kinds only. */
+  cross_account_handoff: boolean;
 }
 // wait_max_min is off here, as approvals.notify is: a project config turns it on (30 unless it says otherwise).
-export const DEFAULT_BUDGET: BudgetConfig = { gate: 0.99, stale_min: 30, poll_min: 10, checkpoint_timeout_s: 90, kimi_tokens_5h: 0, wait_max_min: 0 };
+export const DEFAULT_BUDGET: BudgetConfig = { gate: 0.99, stale_min: 30, poll_min: 10, checkpoint_timeout_s: 90, kimi_tokens_5h: 0, wait_max_min: 0, cross_account_handoff: true };
 
 type RenewalMode = "reset" | "switched";
 type DiscardedWindow = Pick<Reading, "used" | "resetsAt">;
