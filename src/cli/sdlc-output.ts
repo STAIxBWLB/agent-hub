@@ -181,12 +181,20 @@ function lifecycleView(reply: any, columns: number | undefined, detail: boolean,
   const rows = list(reply?.rows);
   const out = new LayoutReport(columns, ascii).titled("ahub", "SDLC lifecycle", `mode ${reply?.mode ?? "unknown"}`);
   if (reply?.securityScan && typeof reply.securityScan === "object") out.section("Security scan").kv([["security scan", Object.entries(reply.securityScan).map(([source, value]) => `${source}: ${value === null ? "unknown" : value}`).join(", ")]]);
-  if (!rows.length) return out.note("no task has lifecycle state yet").lines();
+  if (!rows.length) {
+    out.note(reply?.unsettledOnly ? "no unsettled task has lifecycle state" : "no task has lifecycle state yet");
+    if (reply?.unsettledOnly && Number(reply.hiddenSettled) > 0) out.note(`${plural(Number(reply.hiddenSettled), "settled task")} hidden; pass --all for the historical first 100 or name a task to read one`);
+    return out.lines();
+  }
   if (!detail || rows.length > 1) {
     out.section("Tasks", String(rows.length)).append(grid(["ID", "STAGE", "READY", "ACTOR", "PR"], rows.map(row => [s(`#${row.id}`, "taskRef"), s(row.stage ?? "unknown"), s(yes(row.ready), readyTone(row.ready)), s(row.actor ?? "-"), s(row.receipt?.pr ? `#${row.receipt.pr}` : "-")]), columns));
   }
   // #1658: the read-back line belongs to one task's view; a list of rows has no single issue body to read it against.
   for (const row of rows) taskBlock(out, row, detail, detail || rows.length === 1);
+  if (reply?.unsettledOnly) {
+    const hidden = Number(reply.hiddenSettled) || 0;
+    out.note(`${plural(hidden, "settled task")} hidden; pass --all for the historical first 100 or name a task to read one`);
+  }
   if (reply?.truncated) out.bullet("warn", "showing the first 100 tasks; name a task to read one");
   return out.lines();
 }

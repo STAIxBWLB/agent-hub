@@ -1654,8 +1654,8 @@
       "file": "src/hub/daemon.ts",
       "search": "task.state !== \"backlog\" && (task.sdlc || lifecycleConfig.mode !== \"off\" || lifecycleConfig.workflow === \"gsd-lite\")",
       "replacement": "(task.sdlc || lifecycleConfig.mode !== \"off\" || lifecycleConfig.workflow === \"gsd-lite\")",
-      "testFile": "test/sdlc-delivery-surfaces.test.ts",
-      "testName": "aggregate lifecycle status excludes staged backlog without hiding executable work (#264 merge)"
+      "testFile": "test/sdlc-status-default.test.ts",
+      "testName": "#1856 AC3 neither the bare default nor --all lists a backlog card that has sdlc state"
     },
     {
       "id": "delivery-current-privacy-fence",
