@@ -100,6 +100,7 @@ import { jcodeMcpReady } from "../cli/jcode-mcp.ts";
 import { loadSdlc, readSpecEdit, sdlcConfig, sdlcGh, type SdlcConfig, type SdlcGh } from "./sdlc.ts";
 import { runSdlcCheck } from "./sdlc-check.ts";
 import { planSdlcSync } from "./sdlc-sync.ts";
+import { startMcpEndpoint, type McpEndpoint } from "./mcp-endpoint.ts";
 import { requiredChecksFor } from "./sdlc-merge.ts";
 import { discoverInitChecks } from "../cli/init-required-checks.ts";
 import { claudePeer as defaultChannelPeer, claudeStateFile, isClaudeSessionUuid, ownTerminalRow, pathEvidence, transcriptPersisted } from "./claude-state.ts";
@@ -408,6 +409,8 @@ export interface DaemonOptions {
   /** Host-only evidence seam; never supplied by project config or control messages. */
   releaseDocEvidence?: (root: string) => Promise<DocEvidence | undefined>;
   projectId?: string;
+  /** #1780 T1: the hub home that holds `run/<projectId>/mcp.sock`. Only the lifecycle passes it, so a test daemon never writes into the person's hub home. */
+  mcpHome?: string;
   instanceId?: string;
   /** #1811 T2: how often a peer with an unaccepted delivery is checked for a pane that waits for the person; default 30 s. */
   orcaPaneEveryMs?: number;
@@ -7621,6 +7624,7 @@ export async function startDaemon(opts: DaemonOptions) {
     if (crashLostIds.size) { try { for (const row of bus.queueList(undefined, true)) if (row.state === "needs_review" && crashLostIds.has(row.id)) inFlight++; } catch { inFlight = crashLostIds.size; } }
     return openCrashNotices(crashNotices, { attached, inFlight });
   };
+  let mcpEndpoint: McpEndpoint | undefined;
   const status = (includeAttentionItems = false, includeAttentionInput = false, includeDoing = false, includeIncomingLabels = false, includeActivity = false) => {
     const taskNeeds = board.statusTasks();
     const ownerIsolation = ownerIsolationProjection();
@@ -7684,6 +7688,7 @@ export async function startDaemon(opts: DaemonOptions) {
     pid: process.pid,
     cwd: opts.cwd,
     controlPort: server.port,
+    ...(mcpEndpoint ? { mcpSocket: mcpEndpoint.path } : {}),
     ...(dashboard ? { uiOrigin: dashboard.origin } : {}),
     codexProxyPort: opts.codexProxyPort,
     peers: Object.fromEntries(
@@ -14330,6 +14335,7 @@ export async function startDaemon(opts: DaemonOptions) {
       board.close();
       turnLog?.close();
       server.stop(true);
+      try { await mcpEndpoint?.stop(); } catch { /* the socket is gone with the directory */ }
       try { bus.closeJournal(); } catch { /* the state dir is gone; the journal went with it */ }
     } finally {
       // State removal and the stopped notification run no matter what failed above,
@@ -14359,6 +14365,12 @@ export async function startDaemon(opts: DaemonOptions) {
   const tokenFile = join(opts.stateDir, "control-token");
   writeFileSync(tokenFile, token, { mode: 0o600 });
   chmodSync(tokenFile, 0o600);
+  // #1780 T1: the per-project MCP socket. A refusal (a group-accessible directory, a stale or live socket, a path too long) is logged with its fix and the hub runs without the endpoint.
+  if (opts.mcpHome) {
+    const started = await startMcpEndpoint({ home: opts.mcpHome, projectId, token, log,
+      accountLabel: (home, peer) => { const label = labelForHome(home, definitionOf(peer)?.budget?.account ?? declarations[peer]?.kind ?? peer, config.accounts); return label === DEFAULT_ACCOUNT_LABEL ? undefined : label; } });
+    if (started.ok) mcpEndpoint = started.endpoint; else log(`mcp endpoint unavailable: ${started.refusal}`);
+  }
   budget.restore(); // pauses recorded by an earlier hub run stay in force; unfinished handoffs wait for peers to attach
   bus.onQueues(); // initial restored holds are reported only after the listener is bound; writes status.json too
   log(`${RUN_START}${process.pid} control=127.0.0.1:${server.port} cwd=${opts.cwd}`);
