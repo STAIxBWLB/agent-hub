@@ -2,7 +2,8 @@ import { types } from "node:util";
 import { statSync } from "node:fs";
 import { isAbsolute, sep } from "node:path";
 import { canonicalHome } from "./instances.ts";
-import { ADAPTERS, definitionOf, isFixedBuiltinDefinition } from "../adapters/registry.ts";
+import { NATIVE_ADAPTER_POLICY } from "../adapters/definitions/native-adapter-policy.ts";
+import { isBuiltinAdapterKind } from "../adapters/definitions/native-help.ts";
 
 /**
  * #1810: an account is a label the person declares for a kind and a home, never an identity. The label is what the hub stores, shows and logs. The path stays
@@ -14,11 +15,11 @@ export type Accounts = Readonly<Record<string, AccountDeclaration>>;
 /** The label of a peer without a declared account: its budget key stays the bare kind, exactly as before accounts existed. */
 export const DEFAULT_ACCOUNT_LABEL = "default";
 /** The kinds whose home variable the hub already handles (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). A kind with no confirmed variable stays out. */
-/** The fixed builtin kinds with a native account home: the Claude channel and the Codex app-server. Read from the registry, never named here. */
+/** The fixed builtin kinds with a native account home: the Claude channel and the Codex app-server. Read from the builtin transport policy. */
 export const isClaudeAccountKind = (kind: string): boolean => isClaudeKind(kind);
-const isClaudeKind = (kind: string): boolean => { const def = definitionOf(kind); return isFixedBuiltinDefinition(def) && def?.transport === "claude-channel"; };
-const isCodexKind = (kind: string): boolean => { const def = definitionOf(kind); return isFixedBuiltinDefinition(def) && def?.start.daemonPort === "codex-appserver"; };
-export const accountKinds = (): string[] => ADAPTERS.map(adapter => adapter.kind).filter(kind => isClaudeKind(kind) || isCodexKind(kind));
+const isClaudeKind = (kind: string): boolean => isBuiltinAdapterKind(kind) && NATIVE_ADAPTER_POLICY[kind].metadata.transport === "claude-channel";
+const isCodexKind = (kind: string): boolean => isBuiltinAdapterKind(kind) && NATIVE_ADAPTER_POLICY[kind].metadata.transport === "codex-appserver";
+export const accountKinds = (): string[] => Object.keys(NATIVE_ADAPTER_POLICY).filter(kind => isClaudeKind(kind) || isCodexKind(kind));
 export const MAX_ACCOUNTS_PER_KIND = 8;
 const LABEL = /^[a-z][a-z0-9-]{0,31}$/;
 const fail = (field: string, reason: string): never => { throw new Error(`${field}: ${reason}`); };
