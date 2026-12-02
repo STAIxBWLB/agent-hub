@@ -17,6 +17,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
+import { replaceProcess } from "./replace-process.ts";
 import { retryLaunchConnect, ControlClient, readControl } from "../hub/control-client.ts";
 import { loadConfig } from "../hub/config.ts";
 import { hubHome, projectContext, projectRoot, realPath } from "../hub/project.ts";
@@ -414,10 +415,12 @@ function exec(bin: string, argv: string[], tool?: "claude" | "codex" | "kimi", e
   process.exit(res.status ?? 1);
 }
 
-function execWithEnv(bin: string, argv: string[], extra: NodeJS.ProcessEnv, peer: string, executionCwd = cwd): never {
+/** `replace` (the jcode TUI only, #1778 T6a): the wrapper becomes the agent when the runtime can, see replaceProcess. */
+function execWithEnv(bin: string, argv: string[], extra: NodeJS.ProcessEnv, peer: string, executionCwd = cwd, replace = false): never {
   const env: NodeJS.ProcessEnv = { ...nativeLaunchEnv(peer, extra, declaredInstances), AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd };
   delete env.AGENTHUB_RECOVERY_OPERATION;
   delete env.AGENTHUB_UNATTENDED;
+  if (replace) replaceProcess(bin, argv, env, executionCwd, fail);
   const res = spawnSync(bin, argv, { cwd: executionCwd, stdio: "inherit", env });
   if (res.error) fail(`cannot run ${bin}: ${res.error.message}`);
   process.exit(res.status ?? 1);

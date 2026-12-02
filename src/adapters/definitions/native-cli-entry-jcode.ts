@@ -142,6 +142,8 @@ export async function runJcodeEntry(ctx: NativeCliEntryContext): Promise<void> {
     // answers on the dialed socket at startup, and on its reload-handoff reconnect. A hub stop or an owned-server crash
     // between the confirm reply above and that check can leave an unowned jcode server on the private socket under the
     // person's JCODE_HOME. No native flag prevents it; revisit if upstream adds an owner flag (#559 N2).
-    ctx.execWithEnv(confirmed.launch.cmd, confirmed.launch.args, { ...ctx.helpers.childEnv(), ...confirmed.launch.env });
+    // #1778 T6a: no ahub socket may reach the agent, so the hub client is closed before the wrapper replaces itself.
+    hub.onClose = oldClose; hub.close();
+    ctx.execWithEnv(confirmed.launch.cmd, confirmed.launch.args, { ...ctx.helpers.childEnv(), ...confirmed.launch.env }, true);
   } finally { process.removeListener("SIGINT", interrupt); hub.onClose = oldClose; hub.close(); }
 }

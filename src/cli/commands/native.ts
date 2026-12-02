@@ -26,7 +26,7 @@ export async function runNative(commandContext: CommandContext, entry: NativeCli
     ...(selectedInstance ? { instance: selectedInstance } : {}), ...(nativeSelection.hubStarted ? { hubStarted: true as const } : {}),
     projectConfig, connect: nativeConnect, connectOnce, fail,
     exec: (bin, argv, tool) => exec(bin, argv, tool, context.executionCwd),
-    execWithEnv: (bin, argv, env) => execWithEnv(bin, argv, env, selectedInstance ?? entry.command, context.executionCwd), takeFlags,
+    execWithEnv: (bin, argv, env, replace) => execWithEnv(bin, argv, env, selectedInstance ?? entry.command, context.executionCwd, replace === true), takeFlags,
     helpers: { resolveExecutionCwd: peer => {
       const current = readInstanceRoleConfig(cwd);
       return resolveInstanceExecutionCwd(cwd, peer, current.instances, effectiveInstanceRoles(peer, current.instances, current.roles, current.catalog), current.catalog);
