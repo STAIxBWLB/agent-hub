@@ -3,6 +3,9 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PROTOCOL, stateDirFor } from "../src/hub/control-client.ts";
+import { createProjectDeclarationCatalog } from "../src/adapters/declaration-catalog.ts";
+import { createProjectAdapterCatalog } from "../src/adapters/registry.ts";
+import type { AdapterDefinition } from "../src/adapters/registry-types.ts";
 import { realPath } from "../src/hub/project.ts";
 
 const project = realPath(join(import.meta.dir, ".."));
@@ -81,3 +84,35 @@ test("main.js light entries and fake native launches never load the runtime adap
     rmSync(root, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("startup catalog preserves native validation, eligibility and refusal metadata", () => {
+  const project = createProjectDeclarationCatalog();
+  const runtime = createProjectAdapterCatalog();
+  function validation(definition: AdapterDefinition) {
+    return {
+      kind: definition.kind, displayName: definition.displayName, roles: definition.roles,
+      flags: [definition.optional, definition.tasks, definition.defaultOnRoster, definition.enabledSwitchStartOnly],
+      identity: definition.identity, transport: definition.transport, trust: definition.trust,
+      projection: definition.projection, instances: definition.instances, permission: definition.permission,
+      form: definition.start.defaultForm, forms: definition.start.forms, port: definition.start.daemonPort,
+      upStart: definition.start.upStart, passthrough: definition.start.passthrough, startable: definition.start.conductorStartable,
+      pullOnly: definition.attach?.pullOnlyForms, configDirEnv: definition.session.configDirEnv,
+      launchRecord: definition.session.launchRecord, reviewer: definition.reviewer?.declaration,
+      unavailable: definition.reviewer?.unavailable, reviewOnly: definition.routing?.reviewOnly,
+      launchConfigKeys: definition.cli.launchConfigKeys, personOnlyFlags: definition.cli.personOnlyFlags,
+    };
+  }
+  expect(project.definitions.map(row => row.kind)).toEqual(runtime.definitions.map(row => row.kind));
+  for (const runtimeBase of runtime.definitions) {
+    const declaredBase = project.definitionOf(runtimeBase.kind)!;
+    const actual = [declaredBase, declaredBase.reviewerVariant, declaredBase.headlessVariant];
+    const expected = [runtimeBase, runtimeBase.reviewerVariant, runtimeBase.headlessVariant];
+    for (const [index, row] of expected.entries()) {
+      const declaration = actual[index];
+      expect(declaration !== undefined).toBe(row !== undefined);
+      if (!declaration || !row) continue;
+      expect(validation(declaration), row.displayName).toEqual(validation(row));
+      expect(project.declaredHeadlessFactory?.(declaration)).toBe(row.start.create !== undefined);
+    }
+  }
+});
