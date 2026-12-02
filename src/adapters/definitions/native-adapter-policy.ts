@@ -10,6 +10,7 @@ const hubGrants = {
   "never-ask": "every tool runs without asking, inside the hub sandbox and path guard",
 };
 type Policy = {
+  headlessFactory: boolean;
   metadata: Pick<AdapterDefinition, "api" | "kind" | "projection" | "displayName" | "family" | "transport" | "roles"
     | "optional" | "defaultOnRoster" | "trust" | "enabledSwitchStartOnly" | "identity" | "instances" | "permission">;
   start?: Partial<Pick<AdapterDefinition["start"], "forms" | "defaultForm" | "daemonPort" | "conductorStartable"
@@ -22,6 +23,7 @@ type Policy = {
 /** Builtin facts. Only the executable definitions bind launch ports and establish identity. */
 export const NATIVE_ADAPTER_POLICY = {
   claudeReviewer: {
+    headlessFactory: true,
     metadata: {
       api: 1,
       kind: "claude",
@@ -49,6 +51,7 @@ export const NATIVE_ADAPTER_POLICY = {
     },
   },
   claudeImplementer: {
+    headlessFactory: true,
     metadata: {
       api: 1,
       kind: "claude",
@@ -76,6 +79,7 @@ export const NATIVE_ADAPTER_POLICY = {
     },
   },
   claude: {
+    headlessFactory: false,
     metadata: {
       projection: { roleRank: 0, helpRank: NATIVE_CLI_HELP.claude.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
       api: 1,
@@ -105,6 +109,7 @@ export const NATIVE_ADAPTER_POLICY = {
     },
   },
   codex: {
+    headlessFactory: true,
     metadata: {
       projection: { roleRank: 1, startRank: 1, helpRank: NATIVE_CLI_HELP.codex.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
       api: 1,
@@ -134,6 +139,7 @@ export const NATIVE_ADAPTER_POLICY = {
     },
   },
   kimi: {
+    headlessFactory: true,
     metadata: {
       projection: { roleRank: 2, startRank: 2, helpRank: NATIVE_CLI_HELP.kimi.projection.helpRank, plannerEligible: true, conductorEligible: false, reviewerEligible: true },
       api: 1,
@@ -157,6 +163,7 @@ export const NATIVE_ADAPTER_POLICY = {
     },
   },
   pi: {
+    headlessFactory: true,
     metadata: {
       projection: { roleRank: 4, startRank: 0, helpRank: NATIVE_CLI_HELP.pi.projection.helpRank, plannerEligible: false, conductorEligible: true, reviewerEligible: true },
       api: 1,
@@ -195,6 +202,7 @@ export const NATIVE_ADAPTER_POLICY = {
     },
   },
   local: {
+    headlessFactory: true,
     metadata: {
       projection: { roleRank: 3, helpRank: NATIVE_CLI_HELP.local.projection.helpRank, plannerEligible: false, conductorEligible: false, reviewerEligible: true },
       api: 1,
@@ -228,6 +236,7 @@ export const NATIVE_ADAPTER_POLICY = {
     },
   },
   jcode: {
+    headlessFactory: true,
     metadata: {
       projection: { roleRank: 6, startRank: 3, helpRank: NATIVE_CLI_HELP.jcode.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
       api: 1,
@@ -263,6 +272,7 @@ export const NATIVE_ADAPTER_POLICY = {
     },
   },
   qwen: {
+    headlessFactory: true,
     metadata: {
       api: 1,
       kind: NATIVE_CLI_HELP.qwen.kind,
@@ -301,6 +311,7 @@ export const NATIVE_ADAPTER_POLICY = {
     },
   },
   agy: {
+    headlessFactory: false,
     metadata: {
       api: 1,
       kind: NATIVE_CLI_HELP.agy.kind,
@@ -335,6 +346,12 @@ export const NATIVE_ADAPTER_POLICY = {
     },
   },
 } satisfies Record<string, Policy>;
+
+export const NATIVE_FRESH_REVIEWER_FACTORY = Object.freeze({
+  codex: true,
+  kimi: true,
+  agy: false,
+});
 
 /** Fresh reviewer metadata does not carry its backend or a live factory. */
 export function freshReviewerPolicy(kind: string, displayName: string, hasBackend: boolean) {

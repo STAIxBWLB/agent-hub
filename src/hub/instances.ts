@@ -139,6 +139,11 @@ export function instanceDefinitionOf(id: string, declarations: InstancesConfig |
 /** Pure I2 validation; physical worktree and startup authority stay host-bound. */
 export function validateInstances(raw: unknown, catalog: ProjectAdapterCatalog): InstancesConfig {
   const resolve = catalog.definitionOf;
+  const supportsDeclaredHeadless = (definition: AdapterDefinition): boolean => {
+    const declared = catalog.declaredHeadlessFactory?.(definition);
+    return declared === undefined ? supportsHeadlessInstances(definition)
+      : declared && definition.instances?.mode === "headless" && definition.start.forms.includes("headless");
+  };
   const result: Record<string, InstanceConfig> = Object.create(null);
   if (raw === undefined) return Object.freeze(result);
   const declarations = fields(raw, "instances");
@@ -191,7 +196,7 @@ export function validateInstances(raw: unknown, catalog: ProjectAdapterCatalog):
     if (headlessWriter && entry.permission_mode && entry.permission_mode.value !== "ask" && entry.permission_mode.value !== "ask-when-needed") return fail(`${path}.permission_mode`, "a headless implementer permits only ask or ask-when-needed");
     const runtime = freshReviewer ? definition.reviewerVariant ?? definition : headlessWriter ? definition.headlessVariant! : definition;
     const unavailableReviewer = freshReviewer && !!(definition.reviewerVariant ?? definition).reviewer?.unavailable;
-    if (!unavailableReviewer && runtime.instances?.mode !== "external" && !supportsHeadlessInstances(runtime)) return fail(`${path}.kind`, definition.reviewerVariant ? 'unsupported; this kind only declares headless reviewer instances with roles exactly ["reviewer"]' : "unsupported; explicit external instance policy or a headless instance policy with a headless factory is required");
+    if (!unavailableReviewer && runtime.instances?.mode !== "external" && !supportsDeclaredHeadless(runtime)) return fail(`${path}.kind`, definition.reviewerVariant ? 'unsupported; this kind only declares headless reviewer instances with roles exactly ["reviewer"]' : "unsupported; explicit external instance policy or a headless instance policy with a headless factory is required");
     if (declaredRoles.includes("planner") && definition.projection?.plannerEligible !== true) return fail(`${path}.roles`, "this kind cannot plan");
     if (external) {
       const declared = entry.roles ? roles(entry.roles.value, `${path}.roles`) : [];

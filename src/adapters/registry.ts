@@ -1,3 +1,4 @@
+import { NATIVE_ADAPTER_POLICY, NATIVE_FRESH_REVIEWER_FACTORY } from "./definitions/native-adapter-policy.ts";
 import { AGY_DEFINITION } from "./agy/definition.ts";
 import { AGY_REVIEWER_VARIANT } from "./definitions/reviewer-variants.ts";
 import { compareNativeRank } from "./definitions/native-help.ts";
@@ -7,7 +8,7 @@ import { DAEMON_PORTS } from "./definitions/native-factories.ts";
 export { DAEMON_PORTS };
 import { NATIVE_BUILTIN_DEFINITIONS_WITHOUT_QWEN } from "./definitions/builtin-metadata.ts";
 import { QWEN_DEFINITION } from "./definitions/qwen.ts";
-import { configuredAcpDefinitions } from "./configured-acp.ts";
+import { configuredAcpDefinitions, declaredConfiguredFactory } from "./configured-acp.ts";
 import type { AdapterDefinition, KindMap, ProjectAdapterCatalog } from "./registry-types.ts";
 import { catalogFromDefinitions, declaredKind, resolvedDefinition } from "./declaration-resolution.ts";
 
@@ -98,6 +99,16 @@ export function familyOf(id: string, instances?: KindMap): string | undefined {
 }
 
 /** Compile one captured, host-trusted declaration set; never register native policy globally. */
+const builtinFactories = new Map<AdapterDefinition, boolean>();
+for (const definition of ADAPTERS) {
+  const kind = definition.kind as keyof typeof NATIVE_ADAPTER_POLICY;
+  builtinFactories.set(definition, NATIVE_ADAPTER_POLICY[kind].headlessFactory);
+  if (definition.headlessVariant) builtinFactories.set(definition.headlessVariant, NATIVE_ADAPTER_POLICY.claudeImplementer.headlessFactory);
+  if (definition.reviewerVariant) builtinFactories.set(definition.reviewerVariant, kind === "claude"
+    ? NATIVE_ADAPTER_POLICY.claudeReviewer.headlessFactory
+    : NATIVE_FRESH_REVIEWER_FACTORY[kind as keyof typeof NATIVE_FRESH_REVIEWER_FACTORY]);
+}
+
 export function createProjectAdapterCatalog(rawAdapters?: unknown, externalDefinitions: readonly AdapterDefinition[] = []): ProjectAdapterCatalog {
   const configured = configuredAcpDefinitions(rawAdapters, [...definitions.keys()]);
   for (const definition of configured) { assertDefinitionCoherence(definition); assertNativeCapabilityScope(definition); }
@@ -109,7 +120,7 @@ export function createProjectAdapterCatalog(rawAdapters?: unknown, externalDefin
   }
   const external = immutable([...externalDefinitions]);
   const entries = Object.freeze([...ADAPTERS, ...configured, ...external]);
-  return catalogFromDefinitions(entries, external);
+  return catalogFromDefinitions(entries, external, definition => builtinFactories.get(definition) ?? declaredConfiguredFactory(definition));
 }
 
 /** Compatibility projection order is observable in default role maps and planner selection. */

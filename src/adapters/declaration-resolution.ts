@@ -36,11 +36,11 @@ export function resolvedDefinition(id: string, kind: string | undefined, instanc
   return headless && writerRoles && definition?.headlessVariant ? definition.headlessVariant : definition;
 }
 
-export function catalogFromDefinitions(entries: readonly AdapterDefinition[], external: readonly AdapterDefinition[]): ProjectAdapterCatalog {
+export function catalogFromDefinitions(entries: readonly AdapterDefinition[], external: readonly AdapterDefinition[], declaredHeadlessFactory?: ProjectAdapterCatalog["declaredHeadlessFactory"]): ProjectAdapterCatalog {
   const catalog = new Map(entries.map(definition => [definition.kind, definition] as const));
   const kindOf = (id: string, instances?: KindMap): string | undefined => catalog.has(id) ? id : typeof id === "string" ? declaredKind(id, instances, catalog) : undefined;
   const definitionOf = (id: string, instances?: KindMap): AdapterDefinition | undefined => resolvedDefinition(id, kindOf(id, instances), instances, catalog);
-  return Object.freeze({ definitions: entries, externalDefinitions: external, kindOf, definitionOf,
+  return Object.freeze({ definitions: entries, externalDefinitions: external, kindOf, definitionOf, ...(declaredHeadlessFactory ? { declaredHeadlessFactory } : {}),
     familyOf: (id: string, instances?: KindMap) => definitionOf(id, instances)?.family,
     isSupportedPeer: (id: unknown, instances?: KindMap): id is string => {
       if (typeof id !== "string") return false;

@@ -1,4 +1,4 @@
-import { freshReviewerPolicy } from "./native-adapter-policy.ts";
+import { freshReviewerPolicy, NATIVE_FRESH_REVIEWER_FACTORY } from "./native-adapter-policy.ts";
 import type { AdapterDefinition } from "../registry-types.ts";
 import { claudeReviewerBackend } from "../claude-print.ts";
 import { codexReviewerBackend } from "../codex-review-isolation.ts";
@@ -7,11 +7,12 @@ import { createReviewer, createCodexReviewer } from "./native-factories.ts";
 import { CODEX_DISPLAY, KIMI_DISPLAY } from "./native-display.ts";
 
 export { claudeReviewerBackend };
-function reviewerVariant(kind: string, displayName: string, reviewer: NonNullable<AdapterDefinition["reviewer"]>, display: AdapterDefinition["display"]): AdapterDefinition {
-  const policy = freshReviewerPolicy(kind, displayName, !!reviewer.backend);
+function reviewerVariant(kind: keyof typeof NATIVE_FRESH_REVIEWER_FACTORY, displayName: string, reviewer: NonNullable<AdapterDefinition["reviewer"]>, display: AdapterDefinition["display"]): AdapterDefinition {
+  const hasFactory = NATIVE_FRESH_REVIEWER_FACTORY[kind];
+  const policy = freshReviewerPolicy(kind, displayName, hasFactory);
   return {
     ...policy,
-    start: { ...policy.start, ...(reviewer.backend ? { create: createReviewer } : {}) },
+    start: { ...policy.start, ...(hasFactory ? { create: createReviewer } : {}) },
     session: { idField: "sessionId", currentId: () => undefined, freshOnRestore: true, launchKind: "reviewer-print", crashPlan: () => ({ resume: {}, how: "starts a fresh isolated review session" }) },
     turnEnd: "adapter", budget: { account: kind }, routing: { reviewOnly: true },
     // A fresh reviewer never inherits a long-lived ACP setter through a base/variant merge.
