@@ -1,3 +1,4 @@
+import { DECLARATION_START_MODE_PEERS } from "../adapters/declaration-catalog.ts";
 import { operationalNumber, OPERATIONAL_NUMBERS } from "./operational-settings.ts";
 import { parseResearchRunners } from "./research-runner.ts";
 import { QUEUE_BACKPRESSURE_LIMITS } from "./queue-backpressure.ts";
@@ -17,7 +18,7 @@ import { createProjectDeclarationCatalog, DECLARATION_DEFAULT_REVIEW_POOL as DEF
 import type { ProjectAdapterCatalog } from "../adapters/registry-types.ts";
 import { CLASSES } from "./board.ts";
 import { permissionDefaults } from "./permission-mode.ts";
-import { START_MODE_PEERS, peerStartConfig, terminalTemplate } from "./start-mode.ts";
+import { peerStartConfig, terminalTemplate } from "./start-mode.ts";
 import { checkStartAgents } from "./start-agents.ts";
 import { catalogAssignments } from "./roles.ts";
 import { resolveProfile } from "./profiles.ts";
@@ -250,7 +251,7 @@ const schema: Record<string, Check> = {
   worktrees: block({ quiet_days: number(0, 3650, true), alert_over: number(0, 100_000, true) }),
   // #1053: how long an unanswered question waits (`ttl_s`, 1 minute to 30 days) and, per adapter kind, how long a `hub_ask` call waits for the person before it answers `pending`.
   questions: block({ ttl_s: number(60, 2_592_000, true), wait_ms: map(number(1000, 600_000, true)) }),
-  peers: (v, k) => { map(block({ start_mode: words(["tui", "headless"]) }), START_MODE_PEERS)(v, k); peerStartConfig(v); },
+  peers: (v, k) => { map(block({ start_mode: words(["tui", "headless"]) }), DECLARATION_START_MODE_PEERS)(v, k); peerStartConfig(v); },
   terminal: (v, k) => { block({ open: strings })(v, k); terminalTemplate(object(v, k).open); },
   start: (v, k) => { block({ agents: strings })(v, k); if (object(v, k).agents !== undefined) checkStartAgents(object(v, k).agents, `${k}.agents`); },
   limits: block({ sender_per_min: number(0), pair_per_min: number(0), important_per_hour: number(0), repeat_window_s: number(0) }),

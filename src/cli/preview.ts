@@ -1,8 +1,5 @@
+import { lightNativePreview } from "../adapters/definitions/native-light-preview.ts";
 import { builtinDeclarationOf } from "../adapters/declaration-catalog.ts";
-import { previewClaude } from "../adapters/definitions/native-cli-preview-claude.ts";
-import { previewCodex } from "../adapters/definitions/native-cli-preview-codex.ts";
-import { previewJcode } from "../adapters/definitions/native-cli-preview-jcode.ts";
-import type { NativePreviewBuilder } from "../adapters/definitions/native-cli-preview-common.ts";
 import { loadConfig } from "../hub/config.ts";
 import { childEnv } from "../hub/child-process.ts";
 import { startModeOf } from "../hub/start-mode.ts";
@@ -14,14 +11,13 @@ import { relayModelIds } from "../models/relay.ts";
 const buildPiLaunch: typeof import("../pi/launch.ts").buildPiLaunch =
   (...args) => (require("../pi/launch.ts") as typeof import("../pi/launch.ts")).buildPiLaunch(...args);
 
-const lightPreviews: Readonly<Partial<Record<string, NativePreviewBuilder>>> = Object.freeze({ claude: previewClaude, codex: previewCodex, jcode: previewJcode });
 
 /** Read-only builtin preview. Native redaction uses the same launch builders as actual startup. */
 export function launcherPreview(tool: string, raw: string[], cwd: string, stateDir: string, unattended: boolean, requestedInstance?: string) {
   const config = loadConfig(cwd);
   const selected = instanceLaunchArguments(tool, requestedInstance ? ["--as", requestedInstance, ...raw] : raw, config.instances);
   const args = selected.args.filter(arg => !["--print-command", "--dry-run", "--json"].includes(arg));
-  const light = Object.hasOwn(lightPreviews, tool) ? lightPreviews[tool] : undefined;
+  const light = lightNativePreview(tool);
   const runtime = light ? undefined : require("../adapters/registry.ts") as typeof import("../adapters/registry.ts");
   const definition = light ? builtinDeclarationOf(tool) : runtime?.definitionOf(tool), preview = light ?? runtime?.builtinPreviewOf(tool);
   if (!definition || !preview) throw new Error("native preview definition unavailable");

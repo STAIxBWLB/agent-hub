@@ -12,6 +12,7 @@ export type StartMode = typeof START_MODES[number];
 // ponytail: released coordinators source-probe this exact literal before restoring headless Kimi.
 // Keep it until those readers negotiate the registry capability.
 /** The peers with both forms. Kimi's TUI is pull-only; Claude has only a TUI and local only headless. */
+// used-by: src/adapters/definitions/native-recovery.ts
 export const START_MODE_PEERS = ["pi", "codex", "kimi", "jcode"] as const;
 /** Every peer the hub can start itself. */
 export const STARTABLE_PEERS = DECLARATION_SUPPORTED_PEERS;
@@ -42,7 +43,7 @@ export function peerStartConfig(value: unknown, instances?: KindMap, catalog?: P
 /** The mode a start of `peer` takes when nothing more specific was asked: `tui` wherever the peer has one. */
 export function startModeOf(peers: PeerStartConfig | undefined, peer: string, instances?: KindMap, catalog?: ProjectAdapterCatalog): StartMode {
   if ((catalog?.definitionOf ?? definitionOf)(peer, instances)?.kind !== peer && (catalog?.definitionOf ?? definitionOf)(peer, instances)) return peers?.[peer]?.start_mode ?? "headless";
-  if ((START_MODE_PEERS as readonly string[]).includes(peer)) return peers?.[peer]?.start_mode ?? definitionOf(peer)?.start.defaultForm ?? "tui";
+  if ((START_MODE_PEERS as readonly string[]).includes(peer)) return peers?.[peer]?.start_mode ?? (catalog?.definitionOf ?? definitionOf)(peer)?.start.defaultForm ?? "tui";
   return (catalog?.definitionOf ?? definitionOf)(peer)?.start.defaultForm ?? "headless";
 }
 

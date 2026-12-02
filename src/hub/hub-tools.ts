@@ -1,4 +1,4 @@
-import { DEFAULT_ROLES } from "../adapters/definitions/native-adapter-policy.ts";
+import { defaultPeerRoles } from "../adapters/definitions/native-adapter-policy.ts";
 import { EXECUTION_REFERENCE_LIMITS } from "./execution-reference.ts";
 import { CHECKPOINT_FIELDS, CHECKPOINT_FIELDS_SENTENCE, CHECKPOINT_FIELD_MAX_LINES, CHECKPOINT_FIELD_MAX_LINE_CHARS, CHECKPOINT_HEADINGS } from "./checkpoint-fields.ts";
 import { MILESTONE_LIMITS, MILESTONE_STATES, MILESTONE_HORIZONS, MILESTONE_LINK_KINDS } from "./roadmap.ts";
@@ -444,7 +444,7 @@ export const ROLE_TEXT: Record<string, string> = {
   reviewer: "reviewer: when asked to review, read the change itself, then hub_review with approved or changes_requested and a note that says what to fix.",
 };
 
-export { DEFAULT_ROLES } from "../adapters/definitions/native-adapter-policy.ts";
+export const DEFAULT_ROLES: Record<string, string[]> = defaultPeerRoles(true);
 
 export function roleContract(peer: string, roles: Record<string, string[]> = DEFAULT_ROLES, catalog: CatalogRole[] = [], profile: ProfileSelection = "dev", lifecycle = false): string {
   const data = profileData(profile);

@@ -4,7 +4,7 @@ import { configuredAcpDefinitions, declaredConfiguredFactory } from "./configure
 import { freeze } from "./configured-adapter-policy.ts";
 import { freshReviewerPolicy, NATIVE_ADAPTER_POLICY as policy, NATIVE_FRESH_REVIEWER_FACTORY, NATIVE_ROUTING_POLICY, NATIVE_WATCH_CAPABILITIES } from "./definitions/native-adapter-policy.ts";
 import { CLAUDE_LAUNCH_POLICY, CODEX_LAUNCH_POLICY } from "./definitions/native-launch-policy.ts";
-import { isBuiltinAdapterKind } from "./definitions/native-help.ts";
+import { compareNativeRank, isBuiltinAdapterKind } from "./definitions/native-help.ts";
 import type { AdapterDefinition, ProjectAdapterCatalog } from "./registry-types.ts";
 
 const factories = new WeakMap<AdapterDefinition, boolean>();
@@ -63,7 +63,7 @@ const declarations = Object.freeze([
     reviewerVariant: isolatedReviewer("codex", "Codex reviewer"),
     session: { idField: "threadId", currentId: () => undefined, configDirEnv: "CODEX_HOME", launchRecord: true },
   }),
-  declaration(policy.kimi, { daemonPort: "acp", forms: ["tui", "headless"], defaultForm: "tui", conductorStartable: true, upStart: { allowed: true }, hubSwitches: [], ownedFlags: [] }, { cli: { ...policy.kimi.cli, entry: entryFor("kimi") }, budget: { account: "kimi", resetSoftTokensOnResume: true }, capabilities: NATIVE_WATCH_CAPABILITIES,
+  declaration(policy.kimi, policy.kimi.start, { cli: { ...policy.kimi.cli, entry: entryFor("kimi") }, budget: { account: "kimi", resetSoftTokensOnResume: true }, capabilities: NATIVE_WATCH_CAPABILITIES,
     reviewerVariant: isolatedReviewer("kimi", "Kimi reviewer"), attach: { pullOnlyForms: ["tui"] },
   }),
   declaration(policy.pi, policy.pi.start, { cli: { ...policy.pi.cli, entry: entryFor("pi") }, budget: { account: "pi", instrumented: true, noQuotaReason: "on-prem backends have no provider quota" }, routing: NATIVE_ROUTING_POLICY.pi, title: "hub", reporting: { tokensNotReported: true }, session: { idField: "sessionId", currentId: () => undefined, launchRecord: true } }),
@@ -95,3 +95,8 @@ export const DECLARATION_SUPPORTED_PEERS = Object.freeze([
 export const DECLARATION_PLANNER_PEERS = Object.freeze(declarations.filter(row => row.projection?.plannerEligible).map(row => row.kind));
 export const DECLARATION_REVIEW_POOL_KINDS = Object.freeze(declarations.filter(row => (row.reviewerVariant ?? row).reviewer).map(row => row.kind));
 export const DECLARATION_DEFAULT_REVIEW_POOL = Object.freeze(declarations.filter(row => (row.reviewerVariant ?? row).reviewer?.defaultPool).map(row => row.kind));
+
+export const DECLARATION_START_MODE_PEERS = Object.freeze(declarations
+  .filter(row => row.start.forms.includes("tui") && row.start.forms.includes("headless"))
+  .sort((left, right) => compareNativeRank(left.projection?.startRank, right.projection?.startRank))
+  .map(row => row.kind));

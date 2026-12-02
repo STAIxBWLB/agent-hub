@@ -155,6 +155,10 @@ export const NATIVE_ADAPTER_POLICY = {
       permission: { grants: { ask: "Kimi asks as it does on its own", "ask-when-needed": "Kimi's yolo mode: it asks only where it judges it must", "never-ask": "Kimi's auto mode: nothing asks" },
       unmanagedForms: Object.freeze(["tui"] as const), unmanagedStatusNote: "Kimi approves tools in its own TUI; no hub permission mode", unmanagedNote: "Kimi approves tools and selects its permission mode in its own TUI; no hub permission mode" },
     },
+    start: {
+      daemonPort: "acp", forms: dualForms, defaultForm: "tui", conductorStartable: true,
+      upStart: { allowed: true }, hubSwitches: [], ownedFlags: [],
+    },
     cli: {
       command: "kimi",
       usage: NATIVE_CLI_HELP.kimi.cli.usage,
