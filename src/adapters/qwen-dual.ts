@@ -106,10 +106,10 @@ const NOTIFICATION_CAP = 64 * 1024;
 export function isQwenTaskNotification(text: string): boolean { return text.length <= NOTIFICATION_CAP && QWEN_TASK_NOTIFICATIONS.test(text); }
 
 /** `qwen --version` against the dual-output compat entry. Never throws: a refusal is a reason. */
-export async function qwenDualVersionAsync(cmd: readonly string[], cwd: string): Promise<{ ok: true; version: string; note?: string } | { ok: false; reason: string }> {
+export async function qwenDualVersionAsync(cmd: readonly string[], cwd: string, env: NodeJS.ProcessEnv = process.env): Promise<{ ok: true; version: string; note?: string } | { ok: false; reason: string }> {
   const [bin, ...prefix] = cmd.filter(word => word !== "--acp");
   try {
-    const child = Bun.spawn([bin ?? "qwen", ...prefix, "--version"], { cwd, stdout: "pipe", stderr: "ignore", stdin: "ignore", env: withoutOrcaEnv(childEnv(process.env)) });
+    const child = Bun.spawn([bin ?? "qwen", ...prefix, "--version"], { cwd, stdout: "pipe", stderr: "ignore", stdin: "ignore", env: withoutOrcaEnv(childEnv(env)) });
     const timer = setTimeout(() => child.kill("SIGKILL"), 10_000);
     const out = await new Response(child.stdout).text(); await child.exited; clearTimeout(timer);
     const verdict = assessVersion("qwen-dual", out.trim());

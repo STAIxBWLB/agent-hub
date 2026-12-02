@@ -8814,7 +8814,7 @@ export async function startDaemon(opts: DaemonOptions) {
       if (!onRoster(peer)) return { ok: false, error: "qwen is off roster; a person can add it with ahub roster add qwen" };
       if (existing && existing.state !== "offline") return { ok: false, error: "Qwen is running headless; run ahub stop qwen before starting its TUI" };
       // The compat entry of the dual-output contract, not the headless ACP entry: 0.26.1 only.
-      const verdict = await qwenDualVersionAsync(config.qwen_cmd, executionCwd);
+      const verdict = await qwenDualVersionAsync(config.qwen_cmd, executionCwd, ctx.env);
       startCurrent?.();
       if (!verdict.ok) return { ok: false, error: verdict.reason };
       if (verdict.note) log(verdict.note);
