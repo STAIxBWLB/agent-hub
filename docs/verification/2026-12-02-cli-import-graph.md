@@ -19,3 +19,13 @@ Both commands still enter the common path in `src/cli/main.ts` before dispatch, 
 | Resident `ahub up` console | 65M | 44M |
 
 Both columns use the physical footprint reported by `top -l 1 -pid <pid> -stats pid,command,mem` on macOS. The baseline sampled existing sessions. The after sample used the same scratch installation as AC3. Codex connected to a loopback fixture and stayed resident while a shell stub slept. The console ran `ahub up --no-agents` in a scratch PTY with memory and inference disabled. The sample covers the console process, excluding the daemon and stub. The scratch hub was stopped after sampling. No live agent account was started.
+
+## AC5 bundle contents
+
+| Bundle | Before lines | Before bytes | After lines | After bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `server.js` | 43,380 | 1,849,835 | 23,422 | 954,745 |
+| `kimi-hook.js` | 2,426 | 107,959 | 2,081 | 92,044 |
+| `kimi-review-policy-worker.js` | 222 | 8,161 | 222 | 8,161 |
+
+The before bundles come from main at `269643767`. The after build uses Bun 1.4.4 and frozen dependencies. The regenerated `server.js` has no source markers for `src/adapters/acp.ts`, `src/adapters/codex-appserver.ts` or `src/adapters/pi.ts`. `bun scripts/build.mjs --check` enforces that rule and prints the line and byte count of each bundle.
