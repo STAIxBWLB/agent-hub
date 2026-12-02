@@ -638,6 +638,1423 @@ var init_project = __esm(() => {
   init_platform();
 });
 
+// src/adapters/compat.ts
+import { closeSync, constants, fstatSync, lstatSync as lstatSync3, mkdirSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from "fs";
+import { dirname as dirname3, join as join3 } from "path";
+function referenceOnlyProblems(table) {
+  return Object.entries(table).filter(([, policy]) => policy.referenceOnly === true && policy.gate !== "observe").map(([id]) => id);
+}
+function inLine(version, line) {
+  const v = parts(version);
+  return !!line && !!v && compare(v, parts(line.min)) >= 0 && compare(v, parts(line.below)) < 0;
+}
+function lineText(line) {
+  const [a, b] = [parts(line.min), parts(line.below)];
+  return a[2] === 0 && b[2] === 0 && a[0] === b[0] && b[1] === a[1] + 1 ? `the ${a[0]}.${a[1]}.x line` : `the line ${line.min} up to ${line.below}`;
+}
+function describe(id) {
+  const p = COMPAT[id];
+  return `${p.referenceOnly ? `reference ${p.verified.join(", ")} (not verified)` : `verified ${p.verified.join(", ")}`}${p.line ? `; compatible: ${lineText(p.line)}` : ""}`;
+}
+function assessVersion(id, observed, trusted = readTrust()) {
+  const policy = COMPAT[id];
+  const version = typeof observed === "string" ? plain(observed) : undefined;
+  if (!version && policy.gate === "observe")
+    return { ok: true, state: "observed", version: "unknown", note: `${policy.label} version could not be read; nothing is refused` };
+  if (!version)
+    return { ok: false, state: "unknown", reason: `${VERSION_REFUSAL}${policy.label} version unknown (${describe(id)}); check that the executable runs` };
+  if (policy.referenceOnly)
+    return { ok: true, state: "observed", version, note: `${policy.label} ${version} is watched; ${policy.verified.join(", ")} is only a reference version, not verified; nothing is refused` };
+  if (policy.verified.includes(version))
+    return { ok: true, state: "verified", version };
+  if (policy.gate === "observe")
+    return { ok: true, state: "observed", version, note: `${policy.label} ${version} is watched, not verified (${describe(id)}); nothing is refused` };
+  if (trusted.some((entry) => entry.id === id && entry.version === version))
+    return { ok: true, state: "trusted", version, note: `${policy.label} ${version} is untested; trusted on this machine by the person` };
+  if (policy.gate === "contract" && inLine(version, policy.line))
+    return { ok: true, state: "in-line", version, note: `${policy.label} ${version} is untested (${describe(id)}); launching on the compatible line` };
+  return { ok: false, state: "refused", version, reason: `${VERSION_REFUSAL}${policy.label} ${version} (${describe(id)}). Install a verified version, or accept this one on this machine with: ahub agents trust ${id} ${version} (ahub agents --latest says which release verifies it)` };
+}
+function readTrust(file = trustFile()) {
+  let fd;
+  try {
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const info = fstatSync(fd);
+    if (!info.isFile() || info.size > MAX_BYTES)
+      return [];
+    const bytes = Buffer.alloc(info.size);
+    if (readSync(fd, bytes, 0, info.size, 0) !== info.size)
+      return [];
+    const raw = JSON.parse(bytes.toString("utf8"));
+    if (raw?.schemaVersion !== 1 || !Array.isArray(raw.trusted) || raw.trusted.length > MAX_TRUST)
+      return [];
+    const rows = raw.trusted.filter((row) => {
+      const r = row;
+      return !!r && isCompatId(r.id) && typeof r.version === "string" && plain(r.version) === r.version && Number.isSafeInteger(r.at);
+    });
+    return rows.length === raw.trusted.length ? rows : [];
+  } catch {
+    return [];
+  } finally {
+    if (fd !== undefined)
+      closeSync(fd);
+  }
+}
+var plain = (text) => text.length <= 64 && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(text) ? text : undefined, COMPAT, referenceOnlyBad, KIMI_SETTER_VERSION = "2.5.2", INSTRUCTION_PROBED_VERSIONS, isCompatId = (id) => typeof id === "string" && Object.hasOwn(COMPAT, id), parts = (v) => /^(\d+)\.(\d+)\.(\d+)$/.exec(v)?.slice(1).map(Number), compare = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2], VERSION_REFUSAL = "Version not verified: ", MAX_TRUST = 64, trustFile = (home = hubHome()) => join3(home, "agent-compat.json"), MAX_BYTES;
+var init_compat = __esm(() => {
+  init_project();
+  COMPAT = {
+    pi: {
+      label: "Pi",
+      verified: ["1.4.0", "1.5.0", "1.5.2", "1.6.0", "1.6.1"],
+      gate: "contract",
+      probe: ["pi", "--version"],
+      config: "pi.cmd",
+      parse: (out) => plain(out.trim()),
+      trustNote: "The model-free extension load, RPC session identity and managed tool receipt path were checked on 1.4.0, 1.5.0, 1.5.2, 1.6.0 and 1.6.1. Permissions remain host-owned; account-backed inference and another version's extension contract are unverified.",
+      receipt: "docs/verification/2026-11-26-compat-pi-1.6.1.md"
+    },
+    "claude-implementer": {
+      label: "Claude headless implementer",
+      verified: ["2.1.309", "2.1.310", "2.1.314", "2.1.316", "2.1.318", "2.1.319", "2.1.322", "2.1.323", "2.1.328", "2.1.329", "2.1.332"],
+      gate: "contract",
+      probe: ["claude", "--version"],
+      parse: (out) => plain(out.trim().replace(/ \(Claude Code\)$/, "")),
+      trustNote: "The native prompt-tool transport and host-wrapper rewrite, environment isolation and replay contract have isolated receipts. No dontAsk/bypass fallback exists; another version's permission or rewrite behavior is unverified.",
+      receipt: "docs/verification/2026-11-25-claude-implementer-2.1.332.md"
+    },
+    "codex-review": {
+      label: "Codex reviewer (codex-cli)",
+      verified: ["0.146.0", "0.163.0", "0.164.0", "0.166.0", "0.169.0"],
+      gate: "isolation",
+      probe: ["codex", "--version"],
+      config: "codex_bin",
+      parse: (out) => plain(out.trim().replace(/^codex-cli /, "")),
+      trustNote: "Every launch still proves the MCP inventory, Apps/plugins/hooks disabled, sandbox read/write denial and the binary fence; a failed leg still refuses. Trust covers only the source-level claims those probes cannot see (docs/verification/2026-10-19-reviewer-isolation.md).",
+      receipt: "docs/verification/2026-11-14-codex-0169-reviewer-isolation.md"
+    },
+    "kimi-review": {
+      label: "Kimi reviewer (kimi-code)",
+      verified: ["2.2.0", "2.3.0", "2.3.1", "2.3.2", "2.4.1", "2.5.1", "2.7.2", "2.8.1"],
+      gate: "isolation",
+      probe: ["kimi", "--version"],
+      parse: (out) => plain(out.trim()),
+      trustNote: "Every launch still builds the private config, exact two-tool agent file and task-bound MCP; the native tool allowlist behaviour of an untested version is not re-proven.",
+      receipt: "docs/verification/2026-11-29-kimi-281-reviewer-compat.md"
+    },
+    "kimi-tui": {
+      label: "Kimi TUI completion facts",
+      verified: ["2.5.2"],
+      gate: "contract",
+      probe: ["kimi", "--version"],
+      parse: (out) => plain(out.trim()),
+      trustNote: "Only 2.5.2 has a live receipt for turn.prompt/turn.ended/prompt completion rows, background task inventory and launcher-bound plugin hooks. Another version keeps completion receipts disabled.",
+      receipt: "docs/verification/2026-11-08-kimi-tui-completion-1282.md"
+    },
+    "kimi-capabilities": {
+      label: "Kimi capability listing",
+      verified: ["2.3.2"],
+      gate: "contract",
+      probe: ["kimi", "--version"],
+      parse: (out) => plain(out.trim()),
+      trustNote: "Only the available_commands_update shape of 2.3.2 was probed (fixture model, no account). Another version lists nothing unless you trust it. An untested listing of this version may miss or misclassify entries. A capability you shared earlier can be invoked again without a new share if its digest still matches, because the digest covers neither the CLI version nor the skill content.",
+      receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md"
+    },
+    "qwen-capabilities": {
+      label: "Qwen capability listing",
+      verified: ["0.26.1"],
+      gate: "contract",
+      probe: ["qwen", "--version"],
+      config: "qwen_cmd",
+      parse: (out) => plain(out.trim()),
+      trustNote: "Only the available_commands_update shape and the _meta.source field of 0.26.1 were probed (fixture auth, no account). Another version lists nothing unless you trust it. An untested listing of this version may miss or misclassify entries. A capability you shared earlier can be invoked again without a new share if its digest still matches, because the digest covers neither the CLI version nor the skill content.",
+      receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md"
+    },
+    "codex-capabilities": {
+      label: "Codex capability listing",
+      verified: ["0.166.0"],
+      gate: "contract",
+      probe: ["codex", "--version"],
+      config: "codex_bin",
+      parse: (out) => plain(out.trim().replace(/^codex-cli /, "")),
+      trustNote: "Only the skills/list answer of 0.166.0 was probed live (no account). Another version lists nothing unless you trust it. An untested listing of this version may miss or misclassify entries. A capability you shared earlier can be invoked again without a new share if its digest still matches, because the digest covers neither the CLI version nor the skill content.",
+      receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md"
+    },
+    "codex-appserver": {
+      label: "Codex app-server handshake",
+      verified: ["0.166.0"],
+      gate: "observe",
+      probe: ["codex", "--version"],
+      config: "codex_bin",
+      parse: (out) => plain(out.trim().replace(/^codex-cli /, "")),
+      trustNote: "Only the app-server initialize answer of 0.166.0 was probed (no account). This entry is watched, never a gate: another version is reported and nothing is refused.",
+      receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md"
+    },
+    "kimi-acp": {
+      label: "Kimi ACP handshake",
+      verified: ["2.3.2"],
+      gate: "observe",
+      probe: ["kimi", "--version"],
+      parse: (out) => plain(out.trim()),
+      trustNote: "Only the ACP initialize and session/new answers of 2.3.2 were probed (fixture model, no account). This entry is watched, never a gate: another version is reported and nothing is refused.",
+      receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md"
+    },
+    "claude-channel": {
+      label: "Claude Code channel flag",
+      verified: ["2.1.332"],
+      referenceOnly: true,
+      gate: "observe",
+      probe: ["claude", "--version"],
+      parse: (out) => plain(out.trim().replace(/ \(Claude Code\)$/, "")),
+      trustNote: "Watched only, never a gate, and no version is verified (2.1.332 is only the install reference, not something this leg proved). The leg checks that the installed parser still takes the launcher's development-channel flag (it is not named as an unknown option); it does not prove that a live session accepts channel messages. No real Claude parse error is recorded, so a real candidate may always come back not-run.",
+      receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md"
+    },
+    "orca-cli": {
+      label: "Orca CLI",
+      verified: ["1.4.245", "1.4.250"],
+      gate: "observe",
+      probe: ["orca", "--version"],
+      parse: (out) => plain(out.trim()),
+      trustNote: "Only read-only commands were checked on 1.4.245 and 1.4.250: terminal list, show and wait, and worktree current. Create, close and switch commands stay unchecked. This entry is watched, never a gate: another version is reported and nothing is refused.",
+      receipt: "docs/verification/2026-11-06-orca-1.4.250-cli-contract.md"
+    },
+    jcode: {
+      label: "Jcode",
+      verified: ["0.98.1", "0.99.0", "0.99.1", "1.0.3"],
+      line: { min: "0.98.0", below: "1.1.0" },
+      gate: "contract",
+      probe: ["jcode", "--quiet", "version", "--json"],
+      config: "jcode_cmd",
+      parse: (out) => {
+        try {
+          const v = JSON.parse(out).semver;
+          return typeof v === "string" ? plain(v) : undefined;
+        } catch {
+          return;
+        }
+      },
+      trustNote: "The ACP, serve and MCP contract was verified on 0.98.1, 0.99.1 and 1.0.3, steering on 0.99.0, 0.99.1 and 1.0.3, and a hub delivery was acknowledged on 1.0.3; an untested version inside the line may change them. A real account, provider or model, the TUI form and Linux builds stay unverified.",
+      receipt: "docs/verification/2026-11-22-jcode-1.0.3.md"
+    },
+    agy: {
+      label: "agy",
+      verified: ["1.4.2", "1.4.7", "1.4.12", "1.5.3"],
+      line: { min: "1.4.0", below: "1.5.0" },
+      gate: "contract",
+      probe: ["agy", "--version"],
+      parse: (out) => plain(out.trim()),
+      trustNote: "Exact 1.5.3 repeats the account-free CLI/plugin MCP, hooks, normal close and actual-launcher nonce legs; existing 1.4.x verified receipts remain unchanged. Other 1.5.x versions, real model/account behavior, headless ACP and native permission mappings remain unverified.",
+      receipt: "docs/verification/2026-11-08-agy-1.5.3.md"
+    },
+    qwen: {
+      label: "Qwen Code",
+      verified: ["0.25.0", "0.26.0", "0.26.1", "0.26.4", "0.26.5", "0.26.8", "0.26.9", "0.27.0", "0.27.1", "0.28.3"],
+      gate: "contract",
+      probe: ["qwen", "--version"],
+      config: "qwen_cmd",
+      parse: (out) => plain(out.trim()),
+      trustNote: "Native ACP identity, mode ids and permission callbacks were re-checked without inference on 0.26.4, 0.26.5 and 0.26.8 (macOS arm64 and Linux x86_64); exact 0.26.9, 0.27.0, 0.27.1 and 0.28.3 repeat those account-free probes on macOS arm64. Real model turns and Linux repetition of those versions remain unverified. The historical A/B/B setter result did not identify the third request's purpose. Exact 0.26.9 and 0.27.0 pass isolated suggestions-off A/B/clear/A probes; production live-setter admission stays unavailable pending a separate decision. Another version may change those contracts.",
+      receipt: "docs/verification/2026-11-22-qwen-0283-acp.md"
+    },
+    "qwen-dual": {
+      label: "Qwen Code dual-output TUI",
+      verified: ["0.26.1", "0.27.0", "0.27.1", "0.28.3"],
+      gate: "contract",
+      probe: ["qwen", "--version"],
+      config: "qwen_cmd",
+      parse: (out) => plain(out.trim()),
+      trustNote: "Exact 0.27.0, 0.27.1 and 0.28.3 each repeat normal-Bus Q2 and account-free normal-mode Q3/Q5/Q6/Q7 on macOS arm64 against a matched control. Existing deny and external-stop limits remain. Real model/account turns, Linux and lifetime containment remain unverified; direct busy-submit characterization is separate from normal-Bus Q2.",
+      receipt: "docs/verification/2026-11-22-qwen-0283-dual-output.md"
+    }
+  };
+  referenceOnlyBad = referenceOnlyProblems(COMPAT);
+  if (referenceOnlyBad.length)
+    throw new Error(`COMPAT referenceOnly needs gate observe: ${referenceOnlyBad.join(", ")}`);
+  INSTRUCTION_PROBED_VERSIONS = Object.freeze(["2.1.328", "2.1.329"]);
+  MAX_BYTES = 64 * 1024;
+});
+
+// src/adapters/definitions/native-help.ts
+function isBuiltinAdapterKind(kind) {
+  return Object.hasOwn(NATIVE_CLI_HELP, kind);
+}
+function compareNativeRank(left, right) {
+  if (left === undefined)
+    return right === undefined ? 0 : 1;
+  if (right === undefined)
+    return -1;
+  return left - right;
+}
+var NATIVE_CLI_HELP;
+var init_native_help = __esm(() => {
+  init_compat();
+  NATIVE_CLI_HELP = {
+    claude: { kind: "claude", projection: { helpRank: 0 }, cli: { usage: [["ahub claude [--print-command] [--unattended] [args...]", "launch Claude Code with the hub channel", "launch Claude Code with the hub channel"]] }, instances: { mode: "external", roles: ["planner", "implementer", "verifier", "reviewer"] } },
+    codex: { kind: "codex", projection: { helpRank: 1 }, cli: { usage: [["ahub codex [--print-command] [--unattended] [args...]", "start the Codex adapter and attach the TUI", "start the Codex adapter and attach the TUI"]] }, instances: { mode: "headless" } },
+    kimi: { kind: "kimi", projection: { helpRank: 2 }, cli: { usage: [["ahub kimi [--print-command] [--mode tui|headless] [--model <alias>]", "default: Kimi's own TUI, pull-only via hub_inbox; no push, steer, watchdog, console approvals or automatic quota handoff. Select headless for ACP", "start Kimi in its own TUI, or headless over ACP"]] }, instances: { mode: "headless" } },
+    pi: { kind: "pi", projection: { helpRank: 6 }, cli: { usage: [["ahub pi [--print-command] [--mode headless|tui | --headless] [--backend auto|dgx|mlx] [--model <alias>] [--session-id <id>] [--session-file <path>] [--replace-session]", "start Pi: its TUI in this terminal unless --headless or the start mode setting (peers.pi.start_mode) says headless; without a terminal the hub opens one or says how", "start Pi in a terminal, or headless"]] }, instances: { mode: "headless" } },
+    local: { kind: "local", projection: { helpRank: 7 }, cli: { usage: [["ahub local [--route <id> | --model <id>]", "start the hub-native worker on the self-hosted models (routing.toml)", "start the hub-native worker on self-hosted models"]] }, instances: { mode: "headless" } },
+    jcode: { kind: "jcode", projection: { helpRank: 3 }, cli: { usage: [["ahub jcode [--mode tui|headless] [--model <alias>] [--provider-profile <name>] [--session-id <id>] [--print-command]", "optional Jcode (roster.jcode, default off): its TUI on the hub-owned ACP session, opened once that session is saved; --mode headless for ACP only; native policy unmanaged, no hub sandbox", "start optional Jcode, in its TUI or headless"]] }, instances: { mode: "headless", nativeHome: true } },
+    qwen: { kind: "qwen", projection: { helpRank: 5 }, cli: { usage: [["ahub qwen [--mode headless|tui] [--model <alias>] [--session-id <id>] [--print-command]", `start optional Qwen Code ACP (${describe("qwen")}; roster.qwen, default off); --mode tui runs Qwen's own TUI in this terminal, driven through its dual-output files (${describe("qwen-dual")}); a hub deny ends the turn without an answer and a stalled turn is stopped with Esc in the Qwen terminal`, "start optional Qwen Code, headless or in its TUI"]] }, instances: { mode: "headless" } },
+    agy: { kind: "agy", projection: { helpRank: 4 }, cli: { usage: [["ahub agy [--print-command | --dry-run] [args...]", "optional Antigravity CLI 1.4.x TUI (1.4.2 verified) in this terminal (roster.agy, default off): pull-only via hub_inbox, implementer/verifier only; native permissions unmanaged, no hub sandbox", "start optional Antigravity CLI in this terminal"]] } }
+  };
+});
+
+// src/adapters/definitions/native-adapter-policy.ts
+function defaultPeerRoles(includeOptional = false) {
+  const rows = Object.keys(NATIVE_ADAPTER_POLICY).filter(isBuiltinAdapterKind).map((kind) => NATIVE_ADAPTER_POLICY[kind].metadata);
+  return Object.fromEntries(rows.filter((row) => includeOptional || !row.optional).sort((left, right) => compareNativeRank(left.projection?.roleRank, right.projection?.roleRank)).map((row) => [row.kind, [...row.roles]]));
+}
+function freshReviewerPolicy(kind, displayName, hasBackend) {
+  return {
+    api: 1,
+    kind,
+    family: kind,
+    displayName,
+    transport: "hub-native",
+    roles: ["reviewer"],
+    defaultOnRoster: false,
+    trust: { onPrem: false, hubSandboxed: false },
+    start: {
+      ...hasBackend ? { daemonPort: "reviewer-print" } : {},
+      forms: ["headless"],
+      defaultForm: "headless",
+      conductorStartable: true,
+      hubSwitches: [],
+      ownedFlags: []
+    },
+    identity: { mcp: "env" },
+    instances: { mode: "headless" },
+    permission: { unmanaged: "fresh read-only reviewer; an isolation receipt is required before startup" },
+    cli: { command: kind, startWords: () => [] }
+  };
+}
+var implementerRoles, dualForms, headlessForms, hubGrants, NATIVE_ADAPTER_POLICY, DEFAULT_ROLES, NATIVE_FRESH_REVIEWER_FACTORY, NATIVE_WATCH_CAPABILITIES, NATIVE_ROUTING_POLICY;
+var init_native_adapter_policy = __esm(() => {
+  init_native_help();
+  implementerRoles = Object.freeze(["implementer", "verifier"]);
+  dualForms = Object.freeze(["tui", "headless"]);
+  headlessForms = Object.freeze(["headless"]);
+  hubGrants = {
+    ask: "every write, edit and shell command asks",
+    "ask-when-needed": "write, edit and proven bounded read-only shell commands inside the project run without asking; other shell commands and git writes still ask",
+    "never-ask": "every tool runs without asking, inside the hub sandbox and path guard"
+  };
+  NATIVE_ADAPTER_POLICY = {
+    claudeReviewer: {
+      headlessFactory: true,
+      metadata: {
+        api: 1,
+        kind: "claude",
+        displayName: "Claude Code reviewer",
+        family: "claude",
+        transport: "hub-native",
+        roles: Object.freeze(["reviewer"]),
+        defaultOnRoster: true,
+        trust: { onPrem: false, hubSandboxed: false },
+        identity: { mcp: "env" },
+        instances: { mode: "headless" },
+        permission: { unmanaged: "each review runs read-only (Read, Grep, Glob) and may call only hub_review and hub_task_show" }
+      },
+      start: {
+        daemonPort: "claude-print",
+        forms: headlessForms,
+        defaultForm: "headless",
+        conductorStartable: true,
+        hubSwitches: [],
+        ownedFlags: []
+      },
+      cli: {
+        command: "claude",
+        startWords: () => ["claude"]
+      }
+    },
+    claudeImplementer: {
+      headlessFactory: true,
+      metadata: {
+        api: 1,
+        kind: "claude",
+        displayName: "Claude Code implementer",
+        family: "claude",
+        transport: "hub-native",
+        roles: Object.freeze(["implementer"]),
+        defaultOnRoster: true,
+        trust: { onPrem: false, hubSandboxed: false },
+        identity: { mcp: "env", currentChild: true },
+        instances: { mode: "headless", roles: ["implementer", "verifier"], modelSelect: true },
+        permission: { grants: { ask: "every write, edit and shell command asks", "ask-when-needed": "file tools, proven read-only shell commands and bound task commands inside the owned worktree may run automatically; protected paths and other commands ask" } }
+      },
+      start: {
+        daemonPort: "claude-implementer",
+        forms: headlessForms,
+        defaultForm: "headless",
+        conductorStartable: true,
+        hubSwitches: [],
+        ownedFlags: []
+      },
+      cli: {
+        command: "claude",
+        startWords: () => ["claude"]
+      }
+    },
+    claude: {
+      headlessFactory: false,
+      metadata: {
+        projection: { roleRank: 0, helpRank: NATIVE_CLI_HELP.claude.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
+        api: 1,
+        kind: NATIVE_CLI_HELP.claude.kind,
+        displayName: "Claude Code",
+        family: "claude",
+        transport: "claude-channel",
+        roles: Object.freeze(["planner", "reviewer"]),
+        defaultOnRoster: true,
+        trust: { onPrem: false, hubSandboxed: false },
+        identity: { mcp: "channel-plugin" },
+        instances: NATIVE_CLI_HELP.claude.instances,
+        permission: { grants: {
+          ask: "Claude's own permission rules decide",
+          "ask-when-needed": "file tools on project files run without asking, outside .agenthub, .git and agent configuration; other tools keep Claude's own rules",
+          "never-ask": "every tool runs without asking"
+        } }
+      },
+      start: {
+        forms: Object.freeze(["tui"]),
+        defaultForm: "tui",
+        conductorStartable: true,
+        upStart: { allowed: true, default: true }
+      },
+      cli: {
+        command: "claude",
+        usage: NATIVE_CLI_HELP.claude.cli.usage,
+        startWords: () => ["claude"]
+      }
+    },
+    codex: {
+      headlessFactory: true,
+      metadata: {
+        projection: { roleRank: 1, startRank: 1, helpRank: NATIVE_CLI_HELP.codex.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
+        api: 1,
+        kind: NATIVE_CLI_HELP.codex.kind,
+        displayName: "Codex",
+        family: "codex",
+        transport: "codex-appserver",
+        roles: Object.freeze(["implementer"]),
+        defaultOnRoster: true,
+        trust: { onPrem: false, hubSandboxed: false },
+        identity: { mcp: "env" },
+        instances: NATIVE_CLI_HELP.codex.instances,
+        permission: { trackUnattended: true, grants: { ask: "the session's own approval policy applies again", "ask-when-needed": "approval policy on-request on every turn", "never-ask": "approval policy never on every turn: nothing asks" } }
+      },
+      start: {
+        daemonPort: "codex-appserver",
+        forms: dualForms,
+        defaultForm: "tui",
+        conductorStartable: true,
+        upStart: { allowed: true, default: true }
+      },
+      cli: {
+        command: "codex",
+        usage: NATIVE_CLI_HELP.codex.cli.usage,
+        launchConfigKeys: ["codex_bin"],
+        startWords: () => ["codex"]
+      }
+    },
+    kimi: {
+      headlessFactory: true,
+      metadata: {
+        projection: { roleRank: 2, startRank: 2, helpRank: NATIVE_CLI_HELP.kimi.projection.helpRank, plannerEligible: true, conductorEligible: false, reviewerEligible: true },
+        api: 1,
+        kind: NATIVE_CLI_HELP.kimi.kind,
+        displayName: "Kimi Code",
+        family: "kimi",
+        transport: "acp",
+        roles: implementerRoles,
+        defaultOnRoster: true,
+        trust: { onPrem: false, hubSandboxed: false },
+        identity: { mcp: "acp-session" },
+        instances: NATIVE_CLI_HELP.kimi.instances,
+        permission: {
+          grants: { ask: "Kimi asks as it does on its own", "ask-when-needed": "Kimi's yolo mode: it asks only where it judges it must", "never-ask": "Kimi's auto mode: nothing asks" },
+          unmanagedForms: Object.freeze(["tui"]),
+          unmanagedStatusNote: "Kimi approves tools in its own TUI; no hub permission mode",
+          unmanagedNote: "Kimi approves tools and selects its permission mode in its own TUI; no hub permission mode"
+        }
+      },
+      cli: {
+        command: "kimi",
+        usage: NATIVE_CLI_HELP.kimi.cli.usage,
+        launchConfigKeys: ["kimi_cmd", "peers.kimi.start_mode"],
+        startWords: (form) => ["kimi", "--mode", form]
+      }
+    },
+    pi: {
+      headlessFactory: true,
+      metadata: {
+        projection: { roleRank: 4, startRank: 0, helpRank: NATIVE_CLI_HELP.pi.projection.helpRank, plannerEligible: false, conductorEligible: true, reviewerEligible: true },
+        api: 1,
+        kind: NATIVE_CLI_HELP.pi.kind,
+        enabledSwitchStartOnly: true,
+        displayName: "Pi",
+        family: "pi",
+        transport: "hub-native",
+        roles: implementerRoles,
+        defaultOnRoster: false,
+        trust: { onPrem: false, hubSandboxed: true },
+        identity: { mcp: "env" },
+        instances: NATIVE_CLI_HELP.pi.instances,
+        permission: { grants: { ...hubGrants } }
+      },
+      start: {
+        exclusiveStartRefusal: "Pi start is in progress; inspect status before retrying",
+        refreshTools: true,
+        explicitHeadlessMode: true,
+        daemonPort: "pi-rpc",
+        forms: dualForms,
+        defaultForm: "tui",
+        conductorStartable: true,
+        upStart: { allowed: true },
+        autoStart: "pi.auto_start",
+        hubSwitches: [],
+        ownedFlags: []
+      },
+      cli: {
+        command: "pi",
+        usage: NATIVE_CLI_HELP.pi.cli.usage,
+        launchConfigKeys: ["pi.cmd", "pi.backend", "pi.dgx_coding", "pi.dgx_fast", "pi.max_steps", "routing.pi", "peers.pi.start_mode"],
+        previewArgs: ["--mode", "tui"],
+        personOnlyFlags: ["--replace-session"],
+        startWords: (form) => ["pi", "--mode", form]
+      }
+    },
+    local: {
+      headlessFactory: true,
+      metadata: {
+        projection: { roleRank: 3, helpRank: NATIVE_CLI_HELP.local.projection.helpRank, plannerEligible: false, conductorEligible: false, reviewerEligible: true },
+        api: 1,
+        kind: NATIVE_CLI_HELP.local.kind,
+        displayName: "Local worker",
+        family: "local",
+        transport: "hub-native",
+        roles: implementerRoles,
+        defaultOnRoster: true,
+        trust: { onPrem: true, hubSandboxed: true },
+        identity: { mcp: "env" },
+        instances: NATIVE_CLI_HELP.local.instances,
+        permission: { grants: { ...hubGrants } }
+      },
+      start: {
+        reconfigureWhileAttached: true,
+        refreshTools: true,
+        daemonPort: "local-worker",
+        forms: headlessForms,
+        defaultForm: "headless",
+        conductorStartable: true,
+        upStart: { allowed: true },
+        hubSwitches: [],
+        ownedFlags: []
+      },
+      cli: {
+        command: "local",
+        usage: NATIVE_CLI_HELP.local.cli.usage,
+        launchConfigKeys: ["local.deny", "local.bash_network", "local.network_allow", "local.max_steps", "local.read_allow", "routing.local"],
+        startWords: () => ["local"]
+      }
+    },
+    jcode: {
+      headlessFactory: true,
+      metadata: {
+        projection: { roleRank: 6, startRank: 3, helpRank: NATIVE_CLI_HELP.jcode.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
+        api: 1,
+        kind: NATIVE_CLI_HELP.jcode.kind,
+        displayName: "Jcode",
+        family: "jcode",
+        transport: "acp",
+        roles: implementerRoles,
+        optional: true,
+        defaultOnRoster: false,
+        trust: { onPrem: false, hubSandboxed: false },
+        identity: { mcp: "project-file" },
+        instances: NATIVE_CLI_HELP.jcode.instances,
+        permission: { unmanaged: "Jcode native policy is unmanaged; no hub mode mapping", grants: {
+          ask: "no verified hub mode mapping; native policy only",
+          "ask-when-needed": "no verified hub mode mapping; native policy only",
+          "never-ask": "no verified hub mode mapping; native policy only"
+        } }
+      },
+      start: {
+        daemonPort: "owned-acp",
+        forms: dualForms,
+        defaultForm: "tui",
+        explicitHeadlessMode: true,
+        conductorStartable: true,
+        upStart: { allowed: true },
+        hubSwitches: [],
+        ownedFlags: []
+      },
+      cli: {
+        command: "jcode",
+        usage: NATIVE_CLI_HELP.jcode.cli.usage,
+        authority: "person",
+        launchConfigKeys: ["jcode_cmd", "jcode_home", "jcode_provider_profile"],
+        startWords: (mode) => ["jcode", "--mode", mode]
+      }
+    },
+    qwen: {
+      headlessFactory: true,
+      metadata: {
+        api: 1,
+        kind: NATIVE_CLI_HELP.qwen.kind,
+        projection: { roleRank: 5, helpRank: NATIVE_CLI_HELP.qwen.projection.helpRank, plannerEligible: true, conductorEligible: false, reviewerEligible: true },
+        displayName: "Qwen Code",
+        family: "qwen",
+        transport: "acp",
+        roles: ["implementer", "verifier"],
+        optional: true,
+        trust: { onPrem: false, hubSandboxed: false },
+        identity: { mcp: "acp-session" },
+        instances: NATIVE_CLI_HELP.qwen.instances,
+        permission: {
+          grants: {
+            ask: "every write, edit and shell command asks",
+            "ask-when-needed": "Qwen auto-edit approves file edits; shell commands ask; NO hub sandbox",
+            "never-ask": "Qwen yolo approves every tool; NO hub sandbox"
+          }
+        }
+      },
+      start: {
+        daemonPort: "acp",
+        forms: ["headless"],
+        defaultForm: "headless",
+        conductorStartable: true,
+        upStart: { allowed: false, refusal: "the hub never opens its TUI, and a Qwen is started only by ahub qwen" },
+        hubSwitches: [],
+        ownedFlags: []
+      },
+      cli: {
+        command: "qwen",
+        usage: NATIVE_CLI_HELP.qwen.cli.usage,
+        launchConfigKeys: ["qwen_cmd"],
+        startWords: () => ["qwen"]
+      }
+    },
+    agy: {
+      headlessFactory: false,
+      metadata: {
+        api: 1,
+        kind: NATIVE_CLI_HELP.agy.kind,
+        projection: { roleRank: 7, helpRank: NATIVE_CLI_HELP.agy.projection.helpRank, plannerEligible: false, conductorEligible: false, reviewerEligible: false },
+        displayName: "Antigravity",
+        family: "agy",
+        transport: "ws-pull",
+        roles: ["implementer", "verifier"],
+        optional: true,
+        defaultOnRoster: false,
+        trust: { onPrem: false, hubSandboxed: false },
+        identity: { mcp: "channel-plugin" },
+        permission: {
+          unmanaged: "Antigravity selects its own permission mode in its TUI; no hub permission mode",
+          unmanagedForms: ["tui"],
+          unmanagedNote: "Antigravity approves tools in its own TUI; no hub permission mode",
+          unmanagedStatusNote: "unmanaged native permission policy"
+        }
+      },
+      start: {
+        forms: ["tui"],
+        defaultForm: "tui",
+        conductorStartable: false,
+        hubSwitches: [],
+        ownedFlags: ["--new", "--continue", "--conversation", "--resume"]
+      },
+      cli: {
+        command: "agy",
+        usage: NATIVE_CLI_HELP.agy.cli.usage,
+        authority: "person",
+        startWords: () => ["agy"]
+      }
+    }
+  };
+  DEFAULT_ROLES = defaultPeerRoles(true);
+  NATIVE_FRESH_REVIEWER_FACTORY = Object.freeze({
+    codex: true,
+    kimi: true,
+    agy: false
+  });
+  NATIVE_WATCH_CAPABILITIES = Object.freeze({ watch: true });
+  NATIVE_ROUTING_POLICY = {
+    agy: { allowedRoles: NATIVE_ADAPTER_POLICY.agy.metadata.roles },
+    pi: { localAllowedRefusal: "local_allowed = false also excludes pi for this class", longContext: "backend-limit", preferredTier: true, handoffPriority: 0, trace: "backend", backendLabel: "pi" },
+    local: { localAllowedRefusal: "local_allowed = false for this class", longContext: "skip-owner", preferredTier: true, handoffPriority: 1, trace: "route" }
+  };
+});
+
+// src/adapters/claude-channel-evidence.ts
+import { spawnSync } from "child_process";
+function classifyClaudeParentCommand(command, rejectedArgument) {
+  if (!command || command.length > 4096 || /[\n\r\0]/.test(command))
+    return "launch-unverified";
+  const argv = command.trim().split(/\s+/);
+  const executable = argv[0]?.split("/").at(-1);
+  const reject = (position) => {
+    rejectedArgument?.(position);
+    return "launch-unverified";
+  };
+  if (executable !== "claude")
+    return reject(0);
+  if (argv[1] !== "--dangerously-load-development-channels")
+    return reject(1);
+  if (argv.length < 3 || !TARGETS.has(argv[2]))
+    return reject(2);
+  const rejected = argv.slice(3).findIndex((arg) => DISABLING.has(arg) || arg.startsWith("--print=") || arg.startsWith("--output-format=") || arg.startsWith("-p") || arg === "--dangerously-load-development-channels" || arg.startsWith("--dangerously-load-development-channels="));
+  if (rejected >= 0)
+    return reject(rejected + 3);
+  return "development-channel-launch";
+}
+function readClaudeParentCommand(ppid) {
+  try {
+    const result = spawnSync("/bin/ps", ["-ww", "-p", String(ppid), "-o", "command="], {
+      encoding: "utf8",
+      timeout: 1500,
+      maxBuffer: 4096,
+      env: { PATH: "/usr/bin:/bin", LC_ALL: "C" }
+    });
+    if (result.error || result.status !== 0 || typeof result.stdout !== "string" || !result.stdout.trim() || result.stdout.trim().includes(`
+`))
+      return;
+    return result.stdout.trim();
+  } catch {
+    return;
+  }
+}
+function claudeChannelEvidence(env = process.env, ppid = process.ppid, read = claudeParentCommandPort.read) {
+  if (env.AGENTHUB_CHANNEL !== "1")
+    return "unknown";
+  if (!Number.isSafeInteger(ppid) || ppid <= 1)
+    return "unknown";
+  try {
+    const command = read(ppid);
+    if (!command || process.ppid !== ppid)
+      return "unknown";
+    return classifyClaudeParentCommand(command);
+  } catch {
+    return "unknown";
+  }
+}
+function currentClaudeChannelEvidence() {
+  return claudeChannelEvidence();
+}
+var claudeParentCommandPort, TARGETS, DISABLING;
+var init_claude_channel_evidence = __esm(() => {
+  claudeParentCommandPort = { read: readClaudeParentCommand };
+  TARGETS = new Set(["plugin:agent-hub@agent-hub", "server:agent-hub"]);
+  DISABLING = new Set(["-p", "--print", "--output-format", "--background", "--detach", "--daemon", "daemon", "bg", "bg-spare"]);
+});
+
+// src/adapters/definitions/native-cli-retained.ts
+function retainedLaunchWarning(status, peer, definition) {
+  const keys = definition.cli.launchConfigKeys;
+  const retained = status?.retainedConfig;
+  if (!keys?.length || !Array.isArray(retained))
+    return;
+  const pending = retained.flatMap((row) => {
+    if (!row || typeof row !== "object")
+      return [];
+    const key = row.key;
+    return typeof key === "string" && keys.some((candidate) => key === candidate || key.startsWith(`${candidate}.`)) ? [key] : [];
+  });
+  const unique = [...new Set(pending)];
+  return unique.length ? `ahub: config retained: ${unique.join(", ")}; starting ${peer} with the running value; run ahub settings reload to apply the file's value` : undefined;
+}
+
+// src/adapters/definitions/native-channel-state.ts
+function claudeStateFile(base, peer) {
+  if (!CLAUDE_PEER.test(peer) || !PEER.test(peer))
+    throw new Error(`${peer} is not a Claude peer; Claude state files belong to Claude peers only`);
+  return peer.includes("-") ? `${base}.${peer}.json` : `${base}.json`;
+}
+var PEER, CLAUDE_PEER;
+var init_native_channel_state = __esm(() => {
+  PEER = /^[a-z][a-z0-9-]{0,31}$/;
+  CLAUDE_PEER = /^claude(?:-[a-z0-9-]+)?$/;
+});
+
+// src/hub/claude-state.ts
+var isClaudeSessionUuid = (value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+var init_claude_state = __esm(() => {
+  init_native_channel_state();
+});
+
+// src/hub/hub-check.ts
+function expectedHubLink(definition, form) {
+  return definition?.transport === "ws-pull" || form !== undefined && definition?.attach?.pullOnlyForms?.includes(form) ? "pull" : "push";
+}
+function renderHubCheck(check, only) {
+  const rows = only ? check.peers.filter((peer) => only.includes(peer.id)) : check.peers.filter((peer) => peer.observed !== "offline" || !peer.ok);
+  const lines = [`Hub check (agent-hub ${check.version}, control port ${check.controlPort})`];
+  for (const peer of rows) {
+    if (peer.ok && peer.observed !== "offline") {
+      lines.push(`  \u2713 ${peer.id}: ${peer.observed}${peer.queued ? `, ${peer.queued} queued` : ""}`);
+      continue;
+    }
+    lines.push(`  \u26A0 ${peer.id}: ${peer.observed}${peer.cause ? `, ${peer.cause}` : ""}${peer.queued ? `, ${peer.queued} queued` : ""}${peer.nextStep ? `; next: ${peer.nextStep}` : ""}`);
+  }
+  if (rows.length === 0)
+    lines.push("  no agents attached");
+  return lines;
+}
+function renderHubCheckUnavailable(result = HUB_CHECK_UNAVAILABLE) {
+  return [`Hub check: \u26A0 ${result.cause}; next: ${result.nextStep}`];
+}
+var UNVERIFIED, HUB_CHECK_UNAVAILABLE;
+var init_hub_check = __esm(() => {
+  UNVERIFIED = new Set(["launch-unverified", "unknown", "unreported"]);
+  HUB_CHECK_UNAVAILABLE = { unavailable: true, cause: "the hub check could not be read from the hub", nextStep: "ahub status" };
+});
+
+// node_modules/@staix/cli-output/src/index.ts
+function terminalText(value, options = {}) {
+  const text = String(value ?? "").replace(/\r\n?/g, `
+`).replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)/g, "").replace(/\x1b[P_X^][\s\S]*?(?:\x1b\\|$)/g, "").replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*(?:[@-~]|(?=\n|$))/g, "").replace(/\x1b[^\n]?/gu, "");
+  return options.singleLine ? text.replace(/[\x00-\x1f\x7f-\x9f]/g, " ") : text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
+}
+function paint(spans, color, styles = {}) {
+  return spans.map((span) => {
+    const text = terminalText(span.text);
+    const role = span.role && Object.hasOwn(ROLE_SGR, span.role) ? ROLE_SGR[span.role] : undefined;
+    const custom = span.style && Object.hasOwn(styles, span.style) ? styles[span.style] : undefined;
+    if (custom && !/^\x1b\[[0-9;]+m$/.test(custom))
+      throw new Error(`invalid SGR for style ${span.style}`);
+    const sgr = role !== undefined ? role : custom;
+    return color && sgr && text ? sgr + text + SGR_RESET : text;
+  }).join("");
+}
+var SGR_RESET = "\x1B[0m", ROLE_SGR, MARKERS, EXIT;
+var init_src = __esm(() => {
+  ROLE_SGR = Object.freeze({
+    header: "\x1B[1;34m",
+    section: "\x1B[1;35m",
+    key: "\x1B[34m",
+    value: "",
+    success: "\x1B[1;32m",
+    warning: "\x1B[1;33m",
+    error: "\x1B[1;31m",
+    hint: "\x1B[90m",
+    accent: "\x1B[36m"
+  });
+  MARKERS = Object.freeze({
+    ok: { glyph: "\u2713", ascii: "ok", role: "success" },
+    fail: { glyph: "\u2717", ascii: "x", role: "error" },
+    warn: { glyph: "\u26A0", ascii: "!", role: "warning" },
+    absent: { glyph: "-", ascii: "-", role: "hint" },
+    unknown: { glyph: "?", ascii: "?", role: "hint" },
+    pending: { glyph: "~", ascii: "~", role: "hint" },
+    active: { glyph: "*", ascii: "*", role: "success" },
+    next: { glyph: "\u2192", ascii: "->", role: "accent" }
+  });
+  EXIT = Object.freeze({ ok: 0, fail: 1, usage: 2, tempfail: 75 });
+});
+
+// src/cli/output-standard.ts
+var TONE_SGR;
+var init_output_standard = __esm(() => {
+  init_src();
+  TONE_SGR = Object.freeze({ strong: "\x1B[1;36m", failure: "\x1B[31m", number: "\x1B[1m", issueRef: "\x1B[4m", taskRef: "\x1B[4;35m" });
+});
+
+// src/cli/warn-line.ts
+var plain2 = (text) => text.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)/g, "").replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
+var init_warn_line = __esm(() => {
+  init_output_standard();
+});
+
+// src/adapters/definitions/native-launch-settings.ts
+function statusLineSettings(tee) {
+  const command = `AGENTHUB_STATE_DIR=${sh(tee.stateDir)} AGENTHUB_STATUSLINE_CMD=${sh(tee.original?.command ?? "")} bun ${sh(tee.script)}`;
+  return JSON.stringify({ statusLine: { type: "command", command, refreshInterval: tee.original?.refreshInterval ?? 10, ...tee.original?.padding !== undefined ? { padding: tee.original.padding } : {} } });
+}
+function sessionSettings(tee, facts) {
+  const settings = tee ? JSON.parse(statusLineSettings(tee)) : {};
+  if (facts) {
+    const hooks = [{ type: "command", command: `AGENTHUB_STATE_DIR=${sh(facts.stateDir)} AGENTHUB_HOOK_PURPOSE=${sh(facts.purpose ?? "facts")} bun ${sh(facts.script)}`, timeout: 5 }];
+    settings.hooks = { PreToolUse: [{ matcher: "*", hooks }], ...facts.purpose !== "permission" ? { PostToolUse: [{ matcher: "*", hooks }], Stop: [{ hooks }] } : {} };
+    if (facts.observeNative)
+      Object.assign(settings.hooks, { SessionStart: [{ matcher: "*", hooks }], UserPromptSubmit: [{ hooks }] });
+  }
+  if (facts?.startCheck) {
+    const check = { type: "command", command: `AGENTHUB_STATE_DIR=${sh(facts.stateDir)} AGENTHUB_HOOK_PURPOSE='start-check' bun ${sh(facts.script)}`, timeout: START_HOOK_TIMEOUT_S };
+    const hooks = settings.hooks ?? (settings.hooks = {});
+    hooks.SessionStart = [...hooks.SessionStart ?? [], { matcher: "startup|resume", hooks: [check] }];
+  }
+  return JSON.stringify(settings);
+}
+var CLAUDE_CHANNEL = "plugin:agent-hub@agent-hub", START_HOOK_TIMEOUT_S = 5, UNATTENDED_WARNING = "WARNING: --unattended disables permission prompts. Other agents' messages are untrusted input and this agent will act on its own judgment without asking you.", sh = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+// src/cli/launch-check.ts
+async function readLaunchCheck(connectOnce, totalMs = LAUNCH_CHECK_TOTAL_MS) {
+  const deadline = Date.now() + totalMs;
+  let expired = false;
+  let open;
+  let timer;
+  const closeOpen = () => {
+    const client = open;
+    open = undefined;
+    try {
+      client?.close();
+    } catch {}
+  };
+  const attempt = (async () => {
+    const client = await connectOnce(Math.max(1, deadline - Date.now()));
+    if (expired) {
+      try {
+        client.close();
+      } catch {}
+      return;
+    }
+    open = client;
+    const reply = await client.request({ t: "status" }, Math.max(1, deadline - Date.now()));
+    const check = reply?.status?.hubCheck;
+    return check && Array.isArray(check.peers) ? check : undefined;
+  })().catch(() => {
+    return;
+  });
+  try {
+    return await Promise.race([attempt, new Promise((resolve) => {
+      timer = setTimeout(() => {
+        expired = true;
+        closeOpen();
+        resolve(undefined);
+      }, totalMs);
+    })]);
+  } catch {
+    return;
+  } finally {
+    if (timer)
+      clearTimeout(timer);
+    closeOpen();
+  }
+}
+function cleanLine(line) {
+  return plain2(line.replace(/[\r\n]+/g, " "));
+}
+function renderLaunchCheck(check, peer, definition, form) {
+  if (!check)
+    return renderHubCheckUnavailable(HUB_CHECK_UNAVAILABLE);
+  const row = check.peers.find((item) => item.id === peer);
+  const expected = row?.expected ?? expectedHubLink(definition, form);
+  const lines = [renderHubCheck(check, [])[0], `  ${peer}: starting, expected link ${expected}, ${row ? `${row.queued} queued` : "queue unknown"}; check again after it starts: ahub status`];
+  if (row && row.observed !== "offline")
+    lines.push(`  state before this launch: ${row.observed}${row.cause ? `, ${row.cause}` : ""}`);
+  return lines;
+}
+function fixedName(token) {
+  if (token === undefined)
+    return;
+  if (token.startsWith("-p"))
+    return "-p";
+  for (const flag of ["--print", "--output-format", "--dangerously-load-development-channels"])
+    if (token.startsWith(flag))
+      return flag;
+  return FIXED_WORDS.has(token) ? token : undefined;
+}
+function claudeArgvNextStep(command, position) {
+  if (position === undefined)
+    return "Shorten the arguments passed to ahub claude (long command lines and control characters are not attested), then run it again.";
+  if (position <= 2)
+    return `Try ahub claude --session-id "$(uuidgen | tr 'A-Z' 'a-z')" and report it on #1798`;
+  const name = fixedName(command.trim().split(/\s+/)[position]);
+  if (name === undefined)
+    return "Remove the argument at that position, or start ahub claude without your prompt and type it in the session; the channel is not attested while it is there.";
+  return `${name} runs Claude without its channel or changes which channels load, so no hub link can attach; start without ${name}, and if it is a word in your prompt, start ahub claude without the prompt and type it in the session.`;
+}
+function printLaunchCheck(snapshot, peer, definition, form = "tui") {
+  if (process.stderr.isTTY !== true)
+    return;
+  const candidate = snapshot?.hubCheck;
+  const check = candidate && Array.isArray(candidate.peers) ? candidate : undefined;
+  for (const line of renderLaunchCheck(check, peer, definition, form))
+    console.error(cleanLine(line));
+}
+var LAUNCH_CHECK_TOTAL_MS = 3000, FIXED_WORDS;
+var init_launch_check = __esm(() => {
+  init_hub_check();
+  init_warn_line();
+  FIXED_WORDS = new Set(["--background", "--detach", "--daemon", "daemon", "bg", "bg-spare"]);
+});
+
+// src/adapters/definitions/native-cli-entry-claude.ts
+var exports_native_cli_entry_claude = {};
+__export(exports_native_cli_entry_claude, {
+  runClaudeEntry: () => runClaudeEntry
+});
+import { readFileSync as readFileSync2 } from "fs";
+import { join as join4 } from "path";
+import { randomUUID } from "crypto";
+function managedSession(nativeArgs) {
+  const separator = nativeArgs.indexOf("--");
+  const options = separator < 0 ? nativeArgs : nativeArgs.slice(0, separator);
+  const values = (names) => options.flatMap((arg, index) => {
+    if (names.includes(arg))
+      return [options[index + 1]];
+    const name = names.find((value) => arg.startsWith(value + "="));
+    return name ? [arg.slice(name.length + 1)] : [];
+  });
+  const explicit = values(["--session-id"]);
+  const resume = values(["--resume", "-r"]);
+  if (explicit.length)
+    return explicit.length === 1 && isClaudeSessionUuid(explicit[0]) ? explicit[0] : undefined;
+  if (options.some((arg) => ["-c", "--continue", "--from-pr", "--teleport", "--fork-session"].some((flag) => arg === flag || arg.startsWith(flag + "="))))
+    return;
+  if (resume.length)
+    return resume.length === 1 && isClaudeSessionUuid(resume[0]) ? resume[0] : undefined;
+  const id = randomUUID();
+  nativeArgs.splice(options.length, 0, "--session-id", id);
+  return id;
+}
+async function runClaudeEntry(ctx) {
+  const { args, cwd, stateDir, cliDir, unattendedEnv, projectConfig, fail } = ctx;
+  const peer = ctx.instance ?? "claude";
+  if (ctx.hubStarted) {
+    const declaration = ctx.instance ? projectConfig().instances?.[ctx.instance] : undefined;
+    const writer = declaration?.roles?.includes("implementer") && declaration.start_mode === "headless";
+    const description = writer ? "a headless implementer the hub runs per task" : "a headless reviewer the hub runs per review";
+    if (args.includes("--print-command") || args.includes("--dry-run"))
+      return console.log(JSON.stringify({ peer, start: "hub", note: description }, null, 2));
+    const hub = await ctx.connect();
+    try {
+      const snapshot = (await hub.request({ t: "status" })).status;
+      const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
+      if (warning)
+        console.error(warning);
+      const res = await hub.request({ t: "start", peer, operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
+      if (res.ok !== true)
+        fail(String(res.error ?? `${peer} was not started`));
+    } finally {
+      hub.close();
+    }
+    return console.log(`${peer} started: ${description} (stop it with ahub stop ${peer})`);
+  }
+  const { launcherPreview, readControl, prepareTerminalLaunch, registerTerminalLaunch, claudeObservationHooks, buildLaunch, runClaudeLaunch, processSignature, recordClaudeLaunch, cleanupStaleClaudeSettings, nativeLaunchEnv, childEnv, cleanupClaudeSettings } = ctx.helpers;
+  if (args.includes("--print-command") || args.includes("--dry-run")) {
+    try {
+      return console.log(JSON.stringify(launcherPreview("claude", args, cwd, stateDir, unattendedEnv), null, 2));
+    } catch {
+      fail("cannot preview launch: invalid arguments or configuration (details withheld to protect credentials)");
+    }
+  }
+  const executionCwd = ctx.instance ? ctx.helpers.resolveExecutionCwd(peer) : cwd;
+  ctx.executionCwd = executionCwd;
+  const control = readControl(stateDir);
+  if (control?.instanceId) {
+    process.env.AGENTHUB_INSTANCE_ID = control.instanceId;
+    const terminal = await prepareTerminalLaunch(peer, cwd, stateDir, control.instanceId, ctx.instance ? { executionCwd } : undefined);
+    if (!terminal)
+      process.env.AGENTHUB_LAUNCH_ID = randomUUID();
+    else {
+      const hub = await ctx.connect();
+      try {
+        await registerTerminalLaunch(hub, terminal, process.env.AGENTHUB_RECOVERY_OPERATION);
+      } finally {
+        hub.close();
+      }
+    }
+  }
+  let original;
+  for (const file of [join4(executionCwd, ".claude", "settings.local.json"), join4(executionCwd, ".claude", "settings.json"), join4(process.env.HOME ?? "", ".claude", "settings.json")]) {
+    try {
+      original ??= JSON.parse(readFileSync2(file, "utf8")).statusLine;
+    } catch {}
+  }
+  const facts = claudeObservationHooks(projectConfig(), { script: join4(cliDir, "facts-hook.ts"), stateDir });
+  if (facts)
+    facts.startCheck = true;
+  let previousLaunch;
+  try {
+    previousLaunch = JSON.parse(readFileSync2(join4(stateDir, claudeStateFile("claude-launch", peer)), "utf8"));
+  } catch {}
+  const launch = buildLaunch("claude", args, { unattended: unattendedEnv, statusLine: { script: join4(cliDir, "statusline-tee.ts"), stateDir, ...original ? { original } : {} }, ...facts ? { facts } : {} });
+  let result;
+  try {
+    let launchRecord;
+    if (control?.instanceId) {
+      launchRecord = { ...ctx.instance ? { peer, executionCwd } : {}, instanceId: control.instanceId, launchId: process.env.AGENTHUB_LAUNCH_ID, permissionHook: launch.permissionHook === true, hookPurpose: launch.hookPurpose, settingsFile: launch.settingsFile, launcherPid: process.pid, launcherSignature: processSignature(process.pid), unattended: launch.unattended === true };
+      const nativeSessionId = managedSession(launch.args);
+      if (nativeSessionId)
+        launchRecord.nativeSessionId = nativeSessionId;
+      recordClaudeLaunch(stateDir, launchRecord);
+      cleanupStaleClaudeSettings(stateDir, previousLaunch);
+    }
+    let rejectedPosition;
+    const evidence = classifyClaudeParentCommand([launch.cmd, ...launch.args].join(" "), (position) => {
+      rejectedPosition = position;
+    });
+    if (evidence !== "development-channel-launch") {
+      const cause = rejectedPosition === undefined ? "command length or control characters" : `argv[${rejectedPosition}]`;
+      console.error(`Hub check failed for Claude channel (${evidence} at ${cause}). ${claudeArgvNextStep([launch.cmd, ...launch.args].join(" "), rejectedPosition)}`);
+    }
+    if (launch.warning)
+      console.error(launch.warning);
+    const beforeSpawn = async () => {
+      if (process.stderr.isTTY !== true)
+        return;
+      printLaunchCheck({ hubCheck: await readLaunchCheck((timeoutMs) => ctx.connectOnce(timeoutMs)) }, peer, ctx.definition, "tui");
+    };
+    const env = nativeLaunchEnv("claude", childEnv());
+    if (ctx.instance)
+      env.AGENTHUB_PEER_ID = peer;
+    result = await runClaudeLaunch(launch, { cwd: executionCwd, stateDir, env: { ...env, AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd }, ...launchRecord ? { record: launchRecord } : {}, beforeSpawn });
+  } finally {
+    cleanupClaudeSettings(stateDir, launch.settingsFile);
+  }
+  if (result.error)
+    fail(`cannot run ${launch.cmd}: ${result.error.message}`);
+  process.exit(result.status ?? 1);
+}
+var init_native_cli_entry_claude = __esm(() => {
+  init_claude_channel_evidence();
+  init_claude_state();
+  init_launch_check();
+});
+
+// src/adapters/definitions/native-cli-entry-codex.ts
+var exports_native_cli_entry_codex = {};
+__export(exports_native_cli_entry_codex, {
+  runCodexEntry: () => runCodexEntry
+});
+async function runCodexEntry(ctx) {
+  const peer = ctx.instance ?? "codex";
+  const { args, cwd, stateDir, unattendedEnv, projectConfig, connect, fail, exec } = ctx;
+  const { launcherPreview, buildLaunch, readControl, prepareTerminalLaunch, registerTerminalLaunch } = ctx.helpers;
+  if (ctx.hubStarted) {
+    if (args.includes("--print-command") || args.includes("--dry-run"))
+      return console.log(JSON.stringify({ peer, start: "hub", note: "a headless reviewer the hub runs per review" }, null, 2));
+    const hub = await connect();
+    try {
+      const snapshot = (await hub.request({ t: "status" })).status;
+      const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
+      if (warning)
+        console.error(warning);
+      const res = await hub.request({ t: "start", peer, operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
+      if (res.ok !== true)
+        fail(String(res.error ?? `${peer} was not started`));
+    } finally {
+      hub.close();
+    }
+    return console.log(`${peer} started: a headless reviewer the hub runs per review (stop it with ahub stop ${peer})`);
+  }
+  if (args.includes("--print-command") || args.includes("--dry-run")) {
+    try {
+      return console.log(JSON.stringify(launcherPreview("codex", args, cwd, stateDir, unattendedEnv), null, 2));
+    } catch {
+      fail("cannot preview launch: invalid arguments or configuration (details withheld to protect credentials)");
+    }
+  }
+  const launch0 = buildLaunch("codex", args, { unattended: unattendedEnv, instance: peer, proxyUrl: "pending" });
+  const hub = await connect();
+  const snapshot = (await hub.request({ t: "status" })).status;
+  const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
+  if (warning)
+    console.error(warning);
+  printLaunchCheck(snapshot, peer, ctx.definition, "tui");
+  const res = await hub.request({ t: "start", peer, args: { unattended: launch0.unattended === true }, operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
+  if (!res.ok) {
+    hub.close();
+    fail(res.error);
+  }
+  if (ctx.instance) {
+    if (typeof res.executionCwd !== "string" || !res.executionCwd.startsWith("/"))
+      fail("instance execution directory was not verified");
+    ctx.executionCwd = res.executionCwd;
+  }
+  const control = readControl(stateDir);
+  let launchTokenEnv;
+  try {
+    if (control?.instanceId) {
+      const terminal = await prepareTerminalLaunch(peer, cwd, stateDir, control.instanceId, ctx.instance ? { executionCwd: ctx.executionCwd } : undefined);
+      if (terminal) {
+        await registerTerminalLaunch(hub, terminal, process.env.AGENTHUB_RECOVERY_OPERATION);
+        launchTokenEnv = "AGENTHUB_LAUNCH_ID";
+      }
+    }
+  } finally {
+    hub.close();
+  }
+  const runningCodexBin = res.retainedLaunchConfig?.codex_bin;
+  const launch = buildLaunch("codex", args, { unattended: unattendedEnv, instance: peer, proxyUrl: res.proxyUrl, launchTokenEnv, codexBin: typeof runningCodexBin === "string" ? runningCodexBin : projectConfig().codex_bin });
+  if (launch0.warning)
+    console.error(launch0.warning);
+  exec(launch.cmd, launch.args, "codex");
+}
+var init_native_cli_entry_codex = __esm(() => {
+  init_launch_check();
+});
+
+// src/adapters/definitions/jcode-launch.ts
+function jcodeCommand(command, kind, socket, cwd, model, profile, provider, peer = "jcode") {
+  if (!command.length || command.some((word) => typeof word !== "string" || !word))
+    throw new Error("jcode_cmd must name an executable argv");
+  return [
+    ...command,
+    kind,
+    "--socket",
+    socket,
+    "--cwd",
+    cwd,
+    "--no-update",
+    "--no-selfdev",
+    ...provider ? ["-p", provider] : [],
+    ...model ? ["--model", model] : [],
+    ...profile ? ["--provider-profile", profile] : [],
+    ...kind === "serve" ? ["--temporary-server", "--owner-pid", String(process.pid), "--server-name", `agent-hub-${peer}`] : ["--mcp-tools", "eager"]
+  ];
+}
+function jcodeTuiCommand(command, socket, sessionId, model, profile, provider) {
+  if (!command.length || command.some((word) => typeof word !== "string" || !word))
+    throw new Error("jcode_cmd must name an executable argv");
+  return [
+    ...command,
+    "--socket",
+    socket,
+    "--resume",
+    sessionId,
+    "--no-update",
+    "--no-selfdev",
+    ...provider ? ["-p", provider] : [],
+    ...model ? ["--model", model] : [],
+    ...profile ? ["--provider-profile", profile] : []
+  ];
+}
+var JCODE_HEADLESS_AFTER_RECOVERY = "jcode is running headless after recovery; run ahub stop jcode, then ahub jcode to get its TUI back";
+
+// src/hub/status-roster.ts
+function rosterInStatus(status, peer) {
+  const rows = status?.roster;
+  if (!Array.isArray(rows))
+    return;
+  const row = rows.find((r) => !!r && typeof r === "object" && r.peer === peer);
+  return typeof row?.on === "boolean" ? row.on : undefined;
+}
+function bundleInStatus(status) {
+  const value = status?.pluginBundle;
+  return typeof value === "string" && value.startsWith("/") && /[\\/]plugins[\\/]agent-hub[\\/]server\.js$/.test(value) ? value : undefined;
+}
+
+// src/adapters/definitions/native-cli-entry-jcode.ts
+var exports_native_cli_entry_jcode = {};
+__export(exports_native_cli_entry_jcode, {
+  runJcodeEntry: () => runJcodeEntry
+});
+import { resolve as resolve3 } from "path";
+function jcodeTuiCauseMessage(code, resumed = false) {
+  const recoveredStep = `${JCODE_HEADLESS_AFTER_RECOVERY}`;
+  const step = (own) => resumed ? recoveredStep : own;
+  switch (code) {
+    case "launch_changed":
+      return `Jcode was restarted while ahub jcode was starting its TUI; ${step("run ahub jcode again")}`;
+    case "server_not_running":
+      return `Jcode's owned server is not running; ${step("run ahub stop jcode, then ahub jcode")}`;
+    case "socket_changed":
+      return `Jcode's private socket was replaced by another process; ${step("run ahub stop jcode, then ahub jcode")}`;
+    case "session_unknown":
+      return `Jcode has not reported a session yet; ${step("wait for it to attach, then run ahub jcode again")}`;
+    case "session_proof_refused":
+      return `Jcode's saved session failed the hub's safety check (not a plain file, too large, or another session); ${step("run ahub stop jcode, then ahub jcode for a new session")}`;
+    case "hub_busy":
+      return "the hub is stopping, recovering or changing its roster; wait for ahub status to settle, then run ahub jcode again";
+    case "not_running":
+      return "Jcode is not running under this hub; run ahub jcode again";
+    case "mcp_stale":
+      return "the project's Jcode MCP entry is missing or stale; run ahub jcode again to rewrite it";
+    default:
+      return;
+  }
+}
+function refuseTuiCause(reply, fail) {
+  if (reply.ok)
+    return;
+  const message = jcodeTuiCauseMessage(reply.code, reply.resumed === true);
+  if (message)
+    fail(message);
+}
+function refuseNamedOption(reply, fail) {
+  if (!reply.ok && typeof reply.option === "string" && ["--session-id", "--model", "--provider-profile"].includes(reply.option))
+    fail(`Jcode is already running with a different ${reply.option}; run ahub jcode without it, or stop jcode first`);
+}
+async function waitForJcodeTui(hub, fail, signal, options, first) {
+  let binding = first?.binding, announced = false, current = first;
+  while (!signal.aborted) {
+    if (!current) {
+      const reply = await hub.request({ t: "native_tui_launch", peer: "jcode", binding, args: options });
+      if (signal.aborted)
+        return;
+      refuseNamedOption(reply, fail);
+      refuseTuiCause(reply, fail);
+      if (!reply.ok || !reply.binding || !["waiting", "ready"].includes(reply.state))
+        fail("Jcode launch changed or its native saved session is unavailable; retry from a terminal");
+      current = reply;
+    }
+    if (binding && (binding.launchId !== current.binding.launchId || binding.sessionId !== current.binding.sessionId))
+      fail("Jcode launch changed while waiting");
+    binding = current.binding;
+    if (current.state === "ready")
+      return current;
+    if (!announced) {
+      console.log(WAITING);
+      announced = true;
+    }
+    await new Promise((resolve) => {
+      const finish = () => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, 200);
+      signal.addEventListener("abort", finish, { once: true });
+      if (signal.aborted)
+        finish();
+    });
+    current = undefined;
+  }
+}
+async function runJcodeEntry(ctx) {
+  const { args, cwd, stateDir, cliDir, unattendedEnv, connect, fail, takeFlags } = ctx;
+  const { launcherPreview, qwenSessionId, configureJcodeMcp, readControl, startModeOf } = ctx.helpers;
+  const print = args.includes("--print-command");
+  if (args.includes("--dry-run") || print) {
+    if (!print || args.includes("--dry-run") || !ctx.person) {
+      try {
+        return console.log(JSON.stringify(launcherPreview("jcode", args, cwd, stateDir, unattendedEnv), null, 2));
+      } catch {
+        fail("cannot preview Jcode launch: invalid arguments or configuration (details withheld)");
+      }
+    }
+  }
+  const { one, rest } = takeFlags(args.filter((arg) => arg !== "--print-command"), ["--mode", "--model", "--provider-profile", "--session-id"], []);
+  if (rest.length || one["--mode"] !== undefined && !["headless", "tui"].includes(one["--mode"]))
+    fail("usage: ahub jcode [--mode tui|headless] [--model <alias>] [--provider-profile <name>] [--session-id <id>]");
+  if (one["--session-id"] !== undefined && !qwenSessionId(one["--session-id"]))
+    fail("invalid Jcode session identity");
+  const control = readControl(stateDir);
+  const peer = ctx.instance ?? "jcode";
+  const mode = one["--mode"] ?? (ctx.instance ? "headless" : control?.startModes?.jcode ?? startModeOf(ctx.projectConfig().peers, "jcode"));
+  if (ctx.instance && mode === "tui")
+    fail(`${peer} is an extra Jcode instance: it runs headless on its own private server (ahub jcode --as ${peer}); the TUI belongs to the base jcode`);
+  if (print && (mode === "headless" || !control?.features?.includes("native_tui_launch"))) {
+    try {
+      return console.log(JSON.stringify(launcherPreview("jcode", args, cwd, stateDir, unattendedEnv), null, 2));
+    } catch {
+      return fail("cannot preview Jcode launch: invalid arguments or configuration (details withheld)");
+    }
+  }
+  if (mode === "tui" && !ctx.person)
+    fail("Jcode's private TUI is person-only; run ahub jcode in your terminal");
+  const hub = await connect(), abort = new AbortController;
+  let interrupted = false;
+  const interruptedWait = () => {
+    if (abort.signal.aborted && !interrupted)
+      fail("hub connection closed while waiting for Jcode; retry from a terminal");
+    return abort.signal.aborted;
+  };
+  const interrupt = () => {
+    interrupted = true;
+    abort.abort();
+    hub.close();
+    process.exitCode = 130;
+  };
+  process.once("SIGINT", interrupt);
+  const oldClose = hub.onClose;
+  hub.onClose = (code, reason) => {
+    if (!abort.signal.aborted)
+      abort.abort();
+    oldClose?.(code, reason);
+  };
+  try {
+    const snapshot = (await hub.request({ t: "status" })).status;
+    const rostered = rosterInStatus(snapshot, peer);
+    if (rostered === undefined)
+      fail(`cannot read ${peer}'s roster membership from the running hub; upgrade or restart it, then retry (nothing was started)`);
+    if (!rostered)
+      fail(`${peer} is off roster; add it with ahub roster add ${peer}`);
+    const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
+    if (warning)
+      console.error(warning);
+    if (mode === "tui" && !print)
+      printLaunchCheck(snapshot, peer, ctx.definition, "tui");
+    const options = { model: one["--model"], providerProfile: one["--provider-profile"], sessionId: one["--session-id"] };
+    if (print) {
+      if (!hub.features.includes("native_tui_launch") || mode !== "tui")
+        return console.log(JSON.stringify(launcherPreview("jcode", args, cwd, stateDir, unattendedEnv), null, 2));
+      const reply = await hub.request({ t: "native_tui_launch", peer: "jcode", args: options });
+      refuseNamedOption(reply, fail);
+      refuseTuiCause(reply, fail);
+      if (!reply.ok || reply.state !== "ready")
+        fail("Jcode's selected native session is not saved and ready; run ahub jcode to wait for its first hub turn");
+      return console.log(JSON.stringify(reply.launch, null, 2));
+    }
+    if (mode === "tui") {
+      if (!hub.features.includes("native_tui_launch"))
+        fail("the running hub does not support Jcode TUI launch; upgrade it before retrying");
+      if (!process.stdin.isTTY || !process.stdout.isTTY) {
+        if (one["--mode"] || Object.values(options).some((value) => value !== undefined))
+          fail("run ahub jcode with these options in a terminal");
+        const reply = await hub.request({ t: "peer_start", peer: "jcode" });
+        if (!reply.ok)
+          fail(reply.error);
+        console.log(reply.command ?? "Jcode terminal requested");
+        return;
+      }
+    }
+    const written = configureJcodeMcp(cwd, stateDir, bundleInStatus(snapshot) ?? resolve3(cliDir, "../../plugins/agent-hub/server.js"));
+    if (written.tracked)
+      console.error(".jcode/mcp.json is tracked; review this local machine-path change before committing it");
+    const reply = await hub.request({ t: "start", peer, args: { mode, ...options }, operationId: process.env.AGENTHUB_RECOVERY_OPERATION }, 65000);
+    if (interruptedWait())
+      return;
+    if (!reply.ok)
+      fail(reply.error);
+    if (mode === "headless") {
+      console.log(reply.already ? `${peer} is already attached` : `${peer} attached (headless); native policy unmanaged, NO hub sandbox`);
+      return;
+    }
+    const ready = await waitForJcodeTui(hub, fail, abort.signal, options);
+    if (interruptedWait() || !ready)
+      return;
+    const confirmed = await hub.request({ t: "native_tui_launch", peer: "jcode", binding: ready.binding, args: options });
+    if (interruptedWait())
+      return;
+    refuseTuiCause(confirmed, fail);
+    if (!confirmed.ok || confirmed.state !== "ready")
+      fail("Jcode launch changed before its terminal opened");
+    ctx.execWithEnv(confirmed.launch.cmd, confirmed.launch.args, { ...ctx.helpers.childEnv(), ...confirmed.launch.env });
+  } finally {
+    process.removeListener("SIGINT", interrupt);
+    hub.onClose = oldClose;
+    hub.close();
+  }
+}
+var WAITING = "jcode's TUI opens after its first hub turn; send it work, or Ctrl-C";
+var init_native_cli_entry_jcode = __esm(() => {
+  init_launch_check();
+});
+
+// src/adapters/definitions/native-light-cli.ts
+function entry(kind, execute) {
+  const { metadata, cli } = NATIVE_ADAPTER_POLICY[kind];
+  return Object.freeze({
+    command: cli.command,
+    lifecycleAdmission: true,
+    execute,
+    definition: Object.freeze({ transport: metadata.transport, cli, session: {} })
+  });
+}
+var LIGHT_NATIVE_CLI_ENTRIES;
+var init_native_light_cli = __esm(() => {
+  init_native_adapter_policy();
+  LIGHT_NATIVE_CLI_ENTRIES = Object.freeze({
+    claude: entry("claude", async (context) => (await Promise.resolve().then(() => (init_native_cli_entry_claude(), exports_native_cli_entry_claude))).runClaudeEntry(context)),
+    codex: entry("codex", async (context) => (await Promise.resolve().then(() => (init_native_cli_entry_codex(), exports_native_cli_entry_codex))).runCodexEntry(context)),
+    jcode: entry("jcode", async (context) => (await Promise.resolve().then(() => (init_native_cli_entry_jcode(), exports_native_cli_entry_jcode))).runJcodeEntry(context))
+  });
+});
+
 // src/adapters/declaration-resolution.ts
 import { types } from "util";
 function ownField(value, key) {
@@ -984,7 +2401,7 @@ var init_agents = __esm(() => {
 });
 
 // src/adapters/presets.ts
-import { existsSync as existsSync2, readFileSync as readFileSync2 } from "fs";
+import { existsSync as existsSync2, readFileSync as readFileSync3 } from "fs";
 import { fileURLToPath } from "url";
 function text2(value, at) {
   if (typeof value !== "string" || !value || value.length > 512)
@@ -1688,7 +3105,7 @@ ${instruction}` : instruction;
 var DEFAULT_WATCHDOG_MS = 300000;
 
 // src/local/deny.ts
-import { basename as basename3, dirname as dirname3 } from "path";
+import { basename as basename3, dirname as dirname4 } from "path";
 function gitRefRules(gitDirs, subDirs = []) {
   const git = hfsFoldedName(".git");
   const re = (s) => `(regex ${sbplString(s)})`;
@@ -1742,13 +3159,13 @@ function hubWriteRegexes(root, gitDirs = [], moduleGit = [], worktreesRoot) {
     return [
       `(require-all ${re(`^${root}/.`)} ${inside})`,
       ...anchored,
-      ...tree.entries.map((d) => `(require-all ${re(`^${sbplEscape(dirname3(d))}/[^/]+$`)} ${re(`^.*/${hfsFoldedName(basename3(d))}$`)})`)
+      ...tree.entries.map((d) => `(require-all ${re(`^${sbplEscape(dirname4(d))}/[^/]+$`)} ${re(`^.*/${hfsFoldedName(basename3(d))}$`)})`)
     ];
   });
   const siblings = worktreesRoot ? (() => {
     const w = sbplEscape(worktreesRoot);
     return [
-      `(require-all ${re(`^${sbplEscape(dirname3(worktreesRoot))}/[^/]+$`)} ${re(`^.*/${hfsFoldedName(basename3(worktreesRoot))}$`)})`,
+      `(require-all ${re(`^${sbplEscape(dirname4(worktreesRoot))}/[^/]+$`)} ${re(`^.*/${hfsFoldedName(basename3(worktreesRoot))}$`)})`,
       re(`^${w}/[^/]+$`),
       `(require-all ${re(`^${w}/[^/]+/[^/]+$`)} ${re(`^.*/${hfsFoldedName("config")}$`)})`,
       `(require-all ${re(`^${w}/[^/]+/[^/]+$`)} ${CONFIG_WORKTREE_NAME.map(re).join(" ")})`,
@@ -1806,19 +3223,19 @@ var init_deny = __esm(() => {
 });
 
 // src/local/shell-environment.ts
-import { join as join3 } from "path";
+import { join as join5 } from "path";
 function sandboxCommandEnvironment(base, own) {
-  return { BUN_INSTALL_CACHE_DIR: join3(own, "bun-cache"), NPM_CONFIG_CACHE: join3(own, "npm-cache"), ...base, TMPDIR: `${own}/` };
+  return { BUN_INSTALL_CACHE_DIR: join5(own, "bun-cache"), NPM_CONFIG_CACHE: join5(own, "npm-cache"), ...base, TMPDIR: `${own}/` };
 }
 var init_shell_environment = () => {};
 
 // src/local/sandbox.ts
-import { spawn as spawn2, spawnSync } from "child_process";
-import { existsSync as existsSync3, lstatSync as lstatSync3, mkdtempSync, readdirSync, rmdirSync, rmSync } from "fs";
+import { spawn as spawn2, spawnSync as spawnSync2 } from "child_process";
+import { existsSync as existsSync3, lstatSync as lstatSync4, mkdtempSync, readdirSync, rmdirSync, rmSync } from "fs";
 import { homedir as homedir2, tmpdir } from "os";
-import { dirname as dirname4, join as join4, resolve as resolve3 } from "path";
+import { dirname as dirname5, join as join6, resolve as resolve4 } from "path";
 function developerDir() {
-  const out = spawnSync("xcode-select", ["-p"], { encoding: "utf8" });
+  const out = spawnSync2("xcode-select", ["-p"], { encoding: "utf8" });
   let dir = out.status === 0 ? out.stdout.trim() : "";
   try {
     dir = dir && realPath(dir);
@@ -1830,12 +3247,12 @@ function externalGitDirs(root) {
   if (out.status !== 0)
     return [];
   const dirs = out.stdout.trim().split(`
-`).map((d) => resolve3(root, d));
+`).map((d) => resolve4(root, d));
   return [...new Set(dirs)].filter((d) => !d.startsWith(`${root}/`));
 }
 function worktreesRoot(root) {
   const out = memoryGitSync(["-C", root, "rev-parse", "--git-common-dir"], { encoding: "utf8" });
-  return out.status === 0 && out.stdout.trim() ? join4(resolve3(root, out.stdout.trim()), "worktrees") : undefined;
+  return out.status === 0 && out.stdout.trim() ? join6(resolve4(root, out.stdout.trim()), "worktrees") : undefined;
 }
 function moduleGitDirs(root) {
   const out = memoryGitSync(["-C", root, "rev-parse", "--git-common-dir", "--absolute-git-dir"], { encoding: "utf8" });
@@ -1845,13 +3262,13 @@ function moduleGitDirs(root) {
 `);
   if (!commonRaw || !ownRaw)
     return [];
-  const common = resolve3(root, commonRaw), own = resolve3(root, ownRaw);
-  const roots = new Set([join4(common, "modules"), join4(own, "modules")]);
+  const common = resolve4(root, commonRaw), own = resolve4(root, ownRaw);
+  const roots = new Set([join6(common, "modules"), join6(own, "modules")]);
   try {
-    for (const e of readdirSync(join4(common, "worktrees"), { withFileTypes: true })) {
+    for (const e of readdirSync(join6(common, "worktrees"), { withFileTypes: true })) {
       if (!e.isDirectory())
         continue;
-      const modules = join4(common, "worktrees", e.name, "modules");
+      const modules = join6(common, "worktrees", e.name, "modules");
       if (existsSync3(modules))
         roots.add(modules);
     }
@@ -1875,21 +3292,21 @@ function moduleGitDirs(root) {
       }
       for (const e of entries)
         if (e.isDirectory())
-          walk(join4(dir, e.name), depth + 1);
+          walk(join6(dir, e.name), depth + 1);
     };
     walk(modulesRoot, 0);
     const found = nesting >= MODULE_DEPTH ? [] : dirs;
     const entries = new Set([modulesRoot]);
     for (const d of found)
-      for (let p = d;p.length > modulesRoot.length; p = dirname4(p))
+      for (let p = d;p.length > modulesRoot.length; p = dirname5(p))
         entries.add(p);
     trees.push({ root: modulesRoot, entries: [...entries], dirs: found });
     for (const d of found) {
-      tree(join4(d, "modules"), nesting + 1);
+      tree(join6(d, "modules"), nesting + 1);
       try {
-        for (const e of readdirSync(join4(d, "worktrees"), { withFileTypes: true })) {
-          if (e.isDirectory() && existsSync3(join4(d, "worktrees", e.name, "modules")))
-            tree(join4(d, "worktrees", e.name, "modules"), nesting + 1);
+        for (const e of readdirSync(join6(d, "worktrees"), { withFileTypes: true })) {
+          if (e.isDirectory() && existsSync3(join6(d, "worktrees", e.name, "modules")))
+            tree(join6(d, "worktrees", e.name, "modules"), nesting + 1);
         }
       } catch {}
     }
@@ -1900,14 +3317,14 @@ function moduleGitDirs(root) {
 }
 function profile(cwd, network, readAllow = [], deny = [], readOnly = []) {
   const home = homedir2();
-  const inHome = (p) => p.startsWith("~/") ? join4(home, p.slice(2)) : p;
+  const inHome = (p) => p.startsWith("~/") ? join6(home, p.slice(2)) : p;
   const root = realPath(cwd);
   const gitDirs = externalGitDirs(root);
   const moduleGit = moduleGitDirs(root);
   const worktrees = worktreesRoot(root);
   const creds = [".ssh", ".aws", ".gnupg", ".config/gh", ".config/gcloud", ".kube", ".docker", ".netrc", ".npmrc", ".omniroute", ".claude", ".codex", ".kimi-code", "Library/Keychains"];
   const dev = developerDir();
-  const readable = [root, ...HOME_READABLE.map((p) => join4(home, p)), ...readAllow.map(inHome), ...gitDirs, ...dev ? [dev] : []];
+  const readable = [root, ...HOME_READABLE.map((p) => join6(home, p)), ...readAllow.map(inHome), ...gitDirs, ...dev ? [dev] : []];
   const subpaths = (paths) => paths.map((p) => `(subpath ${q(p)})`).join(" ");
   const globals = (names) => names.map((n) => `(global-name ${q(n)})`).join(" ");
   const proxy = typeof network === "object" ? `(allow network-outbound (remote ip ${q(`localhost:${network.proxyPort}`)}))` : undefined;
@@ -1925,15 +3342,15 @@ function profile(cwd, network, readAllow = [], deny = [], readOnly = []) {
     '(allow file-ioctl (regex #"^/dev/"))',
     ...proxy ? [proxy] : network ? ["(allow network*)"] : []
   ];
-  const places = `${creds.map((c) => `(subpath ${q(join4(home, c))})`).join(" ")} ${denyRegexes(root, deny, false).join(" ")}`;
+  const places = `${creds.map((c) => `(subpath ${q(join6(home, c))})`).join(" ")} ${denyRegexes(root, deny, false).join(" ")}`;
   return [
     "(version 1)",
     ...start,
     "(deny file-write*)",
     ...readOnly.length ? ['(allow file-write* (literal "/dev/null"))'] : [`(allow file-write* (subpath ${q(root)}) (regex #"^/dev/") ${gitDirs.map((d) => `(subpath ${q(d)})`).join(" ")})`],
     `(deny file-write* ${hubWriteRegexes(root, gitDirs, moduleGit, worktrees).join(" ")})`,
-    ...worktrees ? objectStoreRules(dirname4(worktrees)) : [],
-    `(deny file-read* file-write* ${creds.map((c) => `(subpath ${q(join4(home, c))})`).join(" ")})`,
+    ...worktrees ? objectStoreRules(dirname5(worktrees)) : [],
+    `(deny file-read* file-write* ${creds.map((c) => `(subpath ${q(join6(home, c))})`).join(" ")})`,
     `(deny file-read* file-write* ${denyRegexes(root, deny).join(" ")})`,
     ...network ? [`(allow file-read* ${CA_BUNDLES.map((p) => `(literal ${q(p)})`).join(" ")} (regex ${q("/certifi/cacert\\.pem$")}))`, `(deny file-read* file-write* ${places})`] : []
   ].join(`
@@ -1949,7 +3366,7 @@ function sandboxedExec(argv, opts) {
   if (opts.signal?.aborted)
     return Promise.resolve({ code: null, output: "error: command cancelled before execution" });
   return new Promise((resolve) => {
-    const own = realPath(mkdtempSync(join4(tmpdir(), "ahub-cmd-")));
+    const own = realPath(mkdtempSync(join6(tmpdir(), "ahub-cmd-")));
     const sandbox = `${opts.profile}
 (allow file-read* ${opts.readOnlyData ? "" : "file-write* "}process-exec (subpath ${q(own)}))`;
     const env = sandboxCommandEnvironment({ PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir2(), LANG: process.env.LANG ?? "en_US.UTF-8", TERM: "dumb", ...opts.env }, own);
@@ -1979,7 +3396,7 @@ function sandboxedExec(argv, opts) {
         rmSync(own, { recursive: true, force: true });
       } catch {
         try {
-          spawnSync("chflags", ["-R", "nouchg", own]);
+          spawnSync2("chflags", ["-R", "nouchg", own]);
           rmSync(own, { recursive: true, force: true });
         } catch {}
       }
@@ -2018,14 +3435,14 @@ async function probeCommand(argv, opts) {
   } catch {
     return { code: null, output: "error: probe command authority or environment unavailable", quiescent: true };
   }
-  const own = realPath(mkdtempSync(join4(proof.temporaryRoot, "command-")));
-  const created = lstatSync3(own);
+  const own = realPath(mkdtempSync(join6(proof.temporaryRoot, "command-")));
+  const created = lstatSync4(own);
   let removed = false;
   const dropOwn = () => {
     if (removed)
       return;
     proof.physical();
-    const current = lstatSync3(own);
+    const current = lstatSync4(own);
     if (!current.isDirectory() || current.isSymbolicLink() || current.dev !== created.dev || current.ino !== created.ino || realPath(own) !== own)
       throw new Error("probe command temp ownership changed");
     rmdirSync(own);
@@ -2345,242 +3762,6 @@ var KIMI_2_1_1_5H_REFUSAL_PREFIX = "Authentication required: 403 You've reached 
 var KIMI_MODE_IDS;
 var init_kimi_native = __esm(() => {
   KIMI_MODE_IDS = { ask: "default", "ask-when-needed": "yolo", "never-ask": "auto" };
-});
-
-// src/adapters/compat.ts
-import { closeSync, constants, fstatSync, lstatSync as lstatSync4, mkdirSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from "fs";
-import { dirname as dirname5, join as join5 } from "path";
-function referenceOnlyProblems(table) {
-  return Object.entries(table).filter(([, policy]) => policy.referenceOnly === true && policy.gate !== "observe").map(([id]) => id);
-}
-function inLine(version, line) {
-  const v = parts(version);
-  return !!line && !!v && compare(v, parts(line.min)) >= 0 && compare(v, parts(line.below)) < 0;
-}
-function lineText(line) {
-  const [a, b] = [parts(line.min), parts(line.below)];
-  return a[2] === 0 && b[2] === 0 && a[0] === b[0] && b[1] === a[1] + 1 ? `the ${a[0]}.${a[1]}.x line` : `the line ${line.min} up to ${line.below}`;
-}
-function describe(id) {
-  const p = COMPAT[id];
-  return `${p.referenceOnly ? `reference ${p.verified.join(", ")} (not verified)` : `verified ${p.verified.join(", ")}`}${p.line ? `; compatible: ${lineText(p.line)}` : ""}`;
-}
-function assessVersion(id, observed, trusted = readTrust()) {
-  const policy = COMPAT[id];
-  const version = typeof observed === "string" ? plain(observed) : undefined;
-  if (!version && policy.gate === "observe")
-    return { ok: true, state: "observed", version: "unknown", note: `${policy.label} version could not be read; nothing is refused` };
-  if (!version)
-    return { ok: false, state: "unknown", reason: `${VERSION_REFUSAL}${policy.label} version unknown (${describe(id)}); check that the executable runs` };
-  if (policy.referenceOnly)
-    return { ok: true, state: "observed", version, note: `${policy.label} ${version} is watched; ${policy.verified.join(", ")} is only a reference version, not verified; nothing is refused` };
-  if (policy.verified.includes(version))
-    return { ok: true, state: "verified", version };
-  if (policy.gate === "observe")
-    return { ok: true, state: "observed", version, note: `${policy.label} ${version} is watched, not verified (${describe(id)}); nothing is refused` };
-  if (trusted.some((entry) => entry.id === id && entry.version === version))
-    return { ok: true, state: "trusted", version, note: `${policy.label} ${version} is untested; trusted on this machine by the person` };
-  if (policy.gate === "contract" && inLine(version, policy.line))
-    return { ok: true, state: "in-line", version, note: `${policy.label} ${version} is untested (${describe(id)}); launching on the compatible line` };
-  return { ok: false, state: "refused", version, reason: `${VERSION_REFUSAL}${policy.label} ${version} (${describe(id)}). Install a verified version, or accept this one on this machine with: ahub agents trust ${id} ${version} (ahub agents --latest says which release verifies it)` };
-}
-function readTrust(file = trustFile()) {
-  let fd;
-  try {
-    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    const info = fstatSync(fd);
-    if (!info.isFile() || info.size > MAX_BYTES)
-      return [];
-    const bytes = Buffer.alloc(info.size);
-    if (readSync(fd, bytes, 0, info.size, 0) !== info.size)
-      return [];
-    const raw = JSON.parse(bytes.toString("utf8"));
-    if (raw?.schemaVersion !== 1 || !Array.isArray(raw.trusted) || raw.trusted.length > MAX_TRUST)
-      return [];
-    const rows = raw.trusted.filter((row) => {
-      const r = row;
-      return !!r && isCompatId(r.id) && typeof r.version === "string" && plain(r.version) === r.version && Number.isSafeInteger(r.at);
-    });
-    return rows.length === raw.trusted.length ? rows : [];
-  } catch {
-    return [];
-  } finally {
-    if (fd !== undefined)
-      closeSync(fd);
-  }
-}
-var plain = (text) => text.length <= 64 && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(text) ? text : undefined, COMPAT, referenceOnlyBad, KIMI_SETTER_VERSION = "2.5.2", INSTRUCTION_PROBED_VERSIONS, isCompatId = (id) => typeof id === "string" && Object.hasOwn(COMPAT, id), parts = (v) => /^(\d+)\.(\d+)\.(\d+)$/.exec(v)?.slice(1).map(Number), compare = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2], VERSION_REFUSAL = "Version not verified: ", MAX_TRUST = 64, trustFile = (home = hubHome()) => join5(home, "agent-compat.json"), MAX_BYTES;
-var init_compat = __esm(() => {
-  init_project();
-  COMPAT = {
-    pi: {
-      label: "Pi",
-      verified: ["1.4.0", "1.5.0", "1.5.2", "1.6.0", "1.6.1"],
-      gate: "contract",
-      probe: ["pi", "--version"],
-      config: "pi.cmd",
-      parse: (out) => plain(out.trim()),
-      trustNote: "The model-free extension load, RPC session identity and managed tool receipt path were checked on 1.4.0, 1.5.0, 1.5.2, 1.6.0 and 1.6.1. Permissions remain host-owned; account-backed inference and another version's extension contract are unverified.",
-      receipt: "docs/verification/2026-11-26-compat-pi-1.6.1.md"
-    },
-    "claude-implementer": {
-      label: "Claude headless implementer",
-      verified: ["2.1.309", "2.1.310", "2.1.314", "2.1.316", "2.1.318", "2.1.319", "2.1.322", "2.1.323", "2.1.328", "2.1.329", "2.1.332"],
-      gate: "contract",
-      probe: ["claude", "--version"],
-      parse: (out) => plain(out.trim().replace(/ \(Claude Code\)$/, "")),
-      trustNote: "The native prompt-tool transport and host-wrapper rewrite, environment isolation and replay contract have isolated receipts. No dontAsk/bypass fallback exists; another version's permission or rewrite behavior is unverified.",
-      receipt: "docs/verification/2026-11-25-claude-implementer-2.1.332.md"
-    },
-    "codex-review": {
-      label: "Codex reviewer (codex-cli)",
-      verified: ["0.146.0", "0.163.0", "0.164.0", "0.166.0", "0.169.0"],
-      gate: "isolation",
-      probe: ["codex", "--version"],
-      config: "codex_bin",
-      parse: (out) => plain(out.trim().replace(/^codex-cli /, "")),
-      trustNote: "Every launch still proves the MCP inventory, Apps/plugins/hooks disabled, sandbox read/write denial and the binary fence; a failed leg still refuses. Trust covers only the source-level claims those probes cannot see (docs/verification/2026-10-19-reviewer-isolation.md).",
-      receipt: "docs/verification/2026-11-14-codex-0169-reviewer-isolation.md"
-    },
-    "kimi-review": {
-      label: "Kimi reviewer (kimi-code)",
-      verified: ["2.2.0", "2.3.0", "2.3.1", "2.3.2", "2.4.1", "2.5.1", "2.7.2", "2.8.1"],
-      gate: "isolation",
-      probe: ["kimi", "--version"],
-      parse: (out) => plain(out.trim()),
-      trustNote: "Every launch still builds the private config, exact two-tool agent file and task-bound MCP; the native tool allowlist behaviour of an untested version is not re-proven.",
-      receipt: "docs/verification/2026-11-29-kimi-281-reviewer-compat.md"
-    },
-    "kimi-tui": {
-      label: "Kimi TUI completion facts",
-      verified: ["2.5.2"],
-      gate: "contract",
-      probe: ["kimi", "--version"],
-      parse: (out) => plain(out.trim()),
-      trustNote: "Only 2.5.2 has a live receipt for turn.prompt/turn.ended/prompt completion rows, background task inventory and launcher-bound plugin hooks. Another version keeps completion receipts disabled.",
-      receipt: "docs/verification/2026-11-08-kimi-tui-completion-1282.md"
-    },
-    "kimi-capabilities": {
-      label: "Kimi capability listing",
-      verified: ["2.3.2"],
-      gate: "contract",
-      probe: ["kimi", "--version"],
-      parse: (out) => plain(out.trim()),
-      trustNote: "Only the available_commands_update shape of 2.3.2 was probed (fixture model, no account). Another version lists nothing unless you trust it. An untested listing of this version may miss or misclassify entries. A capability you shared earlier can be invoked again without a new share if its digest still matches, because the digest covers neither the CLI version nor the skill content.",
-      receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md"
-    },
-    "qwen-capabilities": {
-      label: "Qwen capability listing",
-      verified: ["0.26.1"],
-      gate: "contract",
-      probe: ["qwen", "--version"],
-      config: "qwen_cmd",
-      parse: (out) => plain(out.trim()),
-      trustNote: "Only the available_commands_update shape and the _meta.source field of 0.26.1 were probed (fixture auth, no account). Another version lists nothing unless you trust it. An untested listing of this version may miss or misclassify entries. A capability you shared earlier can be invoked again without a new share if its digest still matches, because the digest covers neither the CLI version nor the skill content.",
-      receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md"
-    },
-    "codex-capabilities": {
-      label: "Codex capability listing",
-      verified: ["0.166.0"],
-      gate: "contract",
-      probe: ["codex", "--version"],
-      config: "codex_bin",
-      parse: (out) => plain(out.trim().replace(/^codex-cli /, "")),
-      trustNote: "Only the skills/list answer of 0.166.0 was probed live (no account). Another version lists nothing unless you trust it. An untested listing of this version may miss or misclassify entries. A capability you shared earlier can be invoked again without a new share if its digest still matches, because the digest covers neither the CLI version nor the skill content.",
-      receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md"
-    },
-    "codex-appserver": {
-      label: "Codex app-server handshake",
-      verified: ["0.166.0"],
-      gate: "observe",
-      probe: ["codex", "--version"],
-      config: "codex_bin",
-      parse: (out) => plain(out.trim().replace(/^codex-cli /, "")),
-      trustNote: "Only the app-server initialize answer of 0.166.0 was probed (no account). This entry is watched, never a gate: another version is reported and nothing is refused.",
-      receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md"
-    },
-    "kimi-acp": {
-      label: "Kimi ACP handshake",
-      verified: ["2.3.2"],
-      gate: "observe",
-      probe: ["kimi", "--version"],
-      parse: (out) => plain(out.trim()),
-      trustNote: "Only the ACP initialize and session/new answers of 2.3.2 were probed (fixture model, no account). This entry is watched, never a gate: another version is reported and nothing is refused.",
-      receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md"
-    },
-    "claude-channel": {
-      label: "Claude Code channel flag",
-      verified: ["2.1.332"],
-      referenceOnly: true,
-      gate: "observe",
-      probe: ["claude", "--version"],
-      parse: (out) => plain(out.trim().replace(/ \(Claude Code\)$/, "")),
-      trustNote: "Watched only, never a gate, and no version is verified (2.1.332 is only the install reference, not something this leg proved). The leg checks that the installed parser still takes the launcher's development-channel flag (it is not named as an unknown option); it does not prove that a live session accepts channel messages. No real Claude parse error is recorded, so a real candidate may always come back not-run.",
-      receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md"
-    },
-    "orca-cli": {
-      label: "Orca CLI",
-      verified: ["1.4.245", "1.4.250"],
-      gate: "observe",
-      probe: ["orca", "--version"],
-      parse: (out) => plain(out.trim()),
-      trustNote: "Only read-only commands were checked on 1.4.245 and 1.4.250: terminal list, show and wait, and worktree current. Create, close and switch commands stay unchecked. This entry is watched, never a gate: another version is reported and nothing is refused.",
-      receipt: "docs/verification/2026-11-06-orca-1.4.250-cli-contract.md"
-    },
-    jcode: {
-      label: "Jcode",
-      verified: ["0.98.1", "0.99.0", "0.99.1", "1.0.3"],
-      line: { min: "0.98.0", below: "1.1.0" },
-      gate: "contract",
-      probe: ["jcode", "--quiet", "version", "--json"],
-      config: "jcode_cmd",
-      parse: (out) => {
-        try {
-          const v = JSON.parse(out).semver;
-          return typeof v === "string" ? plain(v) : undefined;
-        } catch {
-          return;
-        }
-      },
-      trustNote: "The ACP, serve and MCP contract was verified on 0.98.1, 0.99.1 and 1.0.3, steering on 0.99.0, 0.99.1 and 1.0.3, and a hub delivery was acknowledged on 1.0.3; an untested version inside the line may change them. A real account, provider or model, the TUI form and Linux builds stay unverified.",
-      receipt: "docs/verification/2026-11-22-jcode-1.0.3.md"
-    },
-    agy: {
-      label: "agy",
-      verified: ["1.4.2", "1.4.7", "1.4.12", "1.5.3"],
-      line: { min: "1.4.0", below: "1.5.0" },
-      gate: "contract",
-      probe: ["agy", "--version"],
-      parse: (out) => plain(out.trim()),
-      trustNote: "Exact 1.5.3 repeats the account-free CLI/plugin MCP, hooks, normal close and actual-launcher nonce legs; existing 1.4.x verified receipts remain unchanged. Other 1.5.x versions, real model/account behavior, headless ACP and native permission mappings remain unverified.",
-      receipt: "docs/verification/2026-11-08-agy-1.5.3.md"
-    },
-    qwen: {
-      label: "Qwen Code",
-      verified: ["0.25.0", "0.26.0", "0.26.1", "0.26.4", "0.26.5", "0.26.8", "0.26.9", "0.27.0", "0.27.1", "0.28.3"],
-      gate: "contract",
-      probe: ["qwen", "--version"],
-      config: "qwen_cmd",
-      parse: (out) => plain(out.trim()),
-      trustNote: "Native ACP identity, mode ids and permission callbacks were re-checked without inference on 0.26.4, 0.26.5 and 0.26.8 (macOS arm64 and Linux x86_64); exact 0.26.9, 0.27.0, 0.27.1 and 0.28.3 repeat those account-free probes on macOS arm64. Real model turns and Linux repetition of those versions remain unverified. The historical A/B/B setter result did not identify the third request's purpose. Exact 0.26.9 and 0.27.0 pass isolated suggestions-off A/B/clear/A probes; production live-setter admission stays unavailable pending a separate decision. Another version may change those contracts.",
-      receipt: "docs/verification/2026-11-22-qwen-0283-acp.md"
-    },
-    "qwen-dual": {
-      label: "Qwen Code dual-output TUI",
-      verified: ["0.26.1", "0.27.0", "0.27.1", "0.28.3"],
-      gate: "contract",
-      probe: ["qwen", "--version"],
-      config: "qwen_cmd",
-      parse: (out) => plain(out.trim()),
-      trustNote: "Exact 0.27.0, 0.27.1 and 0.28.3 each repeat normal-Bus Q2 and account-free normal-mode Q3/Q5/Q6/Q7 on macOS arm64 against a matched control. Existing deny and external-stop limits remain. Real model/account turns, Linux and lifetime containment remain unverified; direct busy-submit characterization is separate from normal-Bus Q2.",
-      receipt: "docs/verification/2026-11-22-qwen-0283-dual-output.md"
-    }
-  };
-  referenceOnlyBad = referenceOnlyProblems(COMPAT);
-  if (referenceOnlyBad.length)
-    throw new Error(`COMPAT referenceOnly needs gate observe: ${referenceOnlyBad.join(", ")}`);
-  INSTRUCTION_PROBED_VERSIONS = Object.freeze(["2.1.328", "2.1.329"]);
-  MAX_BYTES = 64 * 1024;
 });
 
 // src/adapters/definitions/qwen-native.ts
@@ -2992,7 +4173,7 @@ __export(exports_acp, {
 });
 import { spawn as spawn3 } from "child_process";
 import { createInterface } from "readline";
-import { randomUUID } from "crypto";
+import { randomUUID as randomUUID2 } from "crypto";
 function acpTurnUsage(result) {
   if (!result || typeof result !== "object" || Array.isArray(result))
     return;
@@ -3322,7 +4503,7 @@ var init_acp = __esm(() => {
             options: this.opts,
             proc,
             proof: owned.proof,
-            receipt: Object.freeze({ generation: randomUUID(), cwd: launchedCwd, sessionId: nativeSession })
+            receipt: Object.freeze({ generation: randomUUID2(), cwd: launchedCwd, sessionId: nativeSession })
           });
         }
       } catch (e) {
@@ -4165,1105 +5346,12 @@ var init_configured_acp = __esm(() => {
   configuredFactories = new WeakMap;
 });
 
-// src/adapters/definitions/native-help.ts
-function isBuiltinAdapterKind(kind) {
-  return Object.hasOwn(NATIVE_CLI_HELP, kind);
-}
-function compareNativeRank(left, right) {
-  if (left === undefined)
-    return right === undefined ? 0 : 1;
-  if (right === undefined)
-    return -1;
-  return left - right;
-}
-var NATIVE_CLI_HELP;
-var init_native_help = __esm(() => {
-  init_compat();
-  NATIVE_CLI_HELP = {
-    claude: { kind: "claude", projection: { helpRank: 0 }, cli: { usage: [["ahub claude [--print-command] [--unattended] [args...]", "launch Claude Code with the hub channel", "launch Claude Code with the hub channel"]] }, instances: { mode: "external", roles: ["planner", "implementer", "verifier", "reviewer"] } },
-    codex: { kind: "codex", projection: { helpRank: 1 }, cli: { usage: [["ahub codex [--print-command] [--unattended] [args...]", "start the Codex adapter and attach the TUI", "start the Codex adapter and attach the TUI"]] }, instances: { mode: "headless" } },
-    kimi: { kind: "kimi", projection: { helpRank: 2 }, cli: { usage: [["ahub kimi [--print-command] [--mode tui|headless] [--model <alias>]", "default: Kimi's own TUI, pull-only via hub_inbox; no push, steer, watchdog, console approvals or automatic quota handoff. Select headless for ACP", "start Kimi in its own TUI, or headless over ACP"]] }, instances: { mode: "headless" } },
-    pi: { kind: "pi", projection: { helpRank: 6 }, cli: { usage: [["ahub pi [--print-command] [--mode headless|tui | --headless] [--backend auto|dgx|mlx] [--model <alias>] [--session-id <id>] [--session-file <path>] [--replace-session]", "start Pi: its TUI in this terminal unless --headless or the start mode setting (peers.pi.start_mode) says headless; without a terminal the hub opens one or says how", "start Pi in a terminal, or headless"]] }, instances: { mode: "headless" } },
-    local: { kind: "local", projection: { helpRank: 7 }, cli: { usage: [["ahub local [--route <id> | --model <id>]", "start the hub-native worker on the self-hosted models (routing.toml)", "start the hub-native worker on self-hosted models"]] }, instances: { mode: "headless" } },
-    jcode: { kind: "jcode", projection: { helpRank: 3 }, cli: { usage: [["ahub jcode [--mode tui|headless] [--model <alias>] [--provider-profile <name>] [--session-id <id>] [--print-command]", "optional Jcode (roster.jcode, default off): its TUI on the hub-owned ACP session, opened once that session is saved; --mode headless for ACP only; native policy unmanaged, no hub sandbox", "start optional Jcode, in its TUI or headless"]] }, instances: { mode: "headless", nativeHome: true } },
-    qwen: { kind: "qwen", projection: { helpRank: 5 }, cli: { usage: [["ahub qwen [--mode headless|tui] [--model <alias>] [--session-id <id>] [--print-command]", `start optional Qwen Code ACP (${describe("qwen")}; roster.qwen, default off); --mode tui runs Qwen's own TUI in this terminal, driven through its dual-output files (${describe("qwen-dual")}); a hub deny ends the turn without an answer and a stalled turn is stopped with Esc in the Qwen terminal`, "start optional Qwen Code, headless or in its TUI"]] }, instances: { mode: "headless" } },
-    agy: { kind: "agy", projection: { helpRank: 4 }, cli: { usage: [["ahub agy [--print-command | --dry-run] [args...]", "optional Antigravity CLI 1.4.x TUI (1.4.2 verified) in this terminal (roster.agy, default off): pull-only via hub_inbox, implementer/verifier only; native permissions unmanaged, no hub sandbox", "start optional Antigravity CLI in this terminal"]] } }
-  };
-});
-
-// src/adapters/definitions/native-adapter-policy.ts
-function defaultPeerRoles(includeOptional = false) {
-  const rows = Object.keys(NATIVE_ADAPTER_POLICY).filter(isBuiltinAdapterKind).map((kind) => NATIVE_ADAPTER_POLICY[kind].metadata);
-  return Object.fromEntries(rows.filter((row) => includeOptional || !row.optional).sort((left, right) => compareNativeRank(left.projection?.roleRank, right.projection?.roleRank)).map((row) => [row.kind, [...row.roles]]));
-}
-function freshReviewerPolicy(kind, displayName, hasBackend) {
-  return {
-    api: 1,
-    kind,
-    family: kind,
-    displayName,
-    transport: "hub-native",
-    roles: ["reviewer"],
-    defaultOnRoster: false,
-    trust: { onPrem: false, hubSandboxed: false },
-    start: {
-      ...hasBackend ? { daemonPort: "reviewer-print" } : {},
-      forms: ["headless"],
-      defaultForm: "headless",
-      conductorStartable: true,
-      hubSwitches: [],
-      ownedFlags: []
-    },
-    identity: { mcp: "env" },
-    instances: { mode: "headless" },
-    permission: { unmanaged: "fresh read-only reviewer; an isolation receipt is required before startup" },
-    cli: { command: kind, startWords: () => [] }
-  };
-}
-var implementerRoles, dualForms, headlessForms, hubGrants, NATIVE_ADAPTER_POLICY, DEFAULT_ROLES, NATIVE_FRESH_REVIEWER_FACTORY;
-var init_native_adapter_policy = __esm(() => {
-  init_native_help();
-  implementerRoles = Object.freeze(["implementer", "verifier"]);
-  dualForms = Object.freeze(["tui", "headless"]);
-  headlessForms = Object.freeze(["headless"]);
-  hubGrants = {
-    ask: "every write, edit and shell command asks",
-    "ask-when-needed": "write, edit and proven bounded read-only shell commands inside the project run without asking; other shell commands and git writes still ask",
-    "never-ask": "every tool runs without asking, inside the hub sandbox and path guard"
-  };
-  NATIVE_ADAPTER_POLICY = {
-    claudeReviewer: {
-      headlessFactory: true,
-      metadata: {
-        api: 1,
-        kind: "claude",
-        displayName: "Claude Code reviewer",
-        family: "claude",
-        transport: "hub-native",
-        roles: Object.freeze(["reviewer"]),
-        defaultOnRoster: true,
-        trust: { onPrem: false, hubSandboxed: false },
-        identity: { mcp: "env" },
-        instances: { mode: "headless" },
-        permission: { unmanaged: "each review runs read-only (Read, Grep, Glob) and may call only hub_review and hub_task_show" }
-      },
-      start: {
-        daemonPort: "claude-print",
-        forms: headlessForms,
-        defaultForm: "headless",
-        conductorStartable: true,
-        hubSwitches: [],
-        ownedFlags: []
-      },
-      cli: {
-        command: "claude",
-        startWords: () => ["claude"]
-      }
-    },
-    claudeImplementer: {
-      headlessFactory: true,
-      metadata: {
-        api: 1,
-        kind: "claude",
-        displayName: "Claude Code implementer",
-        family: "claude",
-        transport: "hub-native",
-        roles: Object.freeze(["implementer"]),
-        defaultOnRoster: true,
-        trust: { onPrem: false, hubSandboxed: false },
-        identity: { mcp: "env", currentChild: true },
-        instances: { mode: "headless", roles: ["implementer", "verifier"], modelSelect: true },
-        permission: { grants: { ask: "every write, edit and shell command asks", "ask-when-needed": "file tools, proven read-only shell commands and bound task commands inside the owned worktree may run automatically; protected paths and other commands ask" } }
-      },
-      start: {
-        daemonPort: "claude-implementer",
-        forms: headlessForms,
-        defaultForm: "headless",
-        conductorStartable: true,
-        hubSwitches: [],
-        ownedFlags: []
-      },
-      cli: {
-        command: "claude",
-        startWords: () => ["claude"]
-      }
-    },
-    claude: {
-      headlessFactory: false,
-      metadata: {
-        projection: { roleRank: 0, helpRank: NATIVE_CLI_HELP.claude.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
-        api: 1,
-        kind: NATIVE_CLI_HELP.claude.kind,
-        displayName: "Claude Code",
-        family: "claude",
-        transport: "claude-channel",
-        roles: Object.freeze(["planner", "reviewer"]),
-        defaultOnRoster: true,
-        trust: { onPrem: false, hubSandboxed: false },
-        identity: { mcp: "channel-plugin" },
-        instances: NATIVE_CLI_HELP.claude.instances,
-        permission: { grants: {
-          ask: "Claude's own permission rules decide",
-          "ask-when-needed": "file tools on project files run without asking, outside .agenthub, .git and agent configuration; other tools keep Claude's own rules",
-          "never-ask": "every tool runs without asking"
-        } }
-      },
-      start: {
-        forms: Object.freeze(["tui"]),
-        defaultForm: "tui",
-        conductorStartable: true,
-        upStart: { allowed: true, default: true }
-      },
-      cli: {
-        command: "claude",
-        usage: NATIVE_CLI_HELP.claude.cli.usage,
-        startWords: () => ["claude"]
-      }
-    },
-    codex: {
-      headlessFactory: true,
-      metadata: {
-        projection: { roleRank: 1, startRank: 1, helpRank: NATIVE_CLI_HELP.codex.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
-        api: 1,
-        kind: NATIVE_CLI_HELP.codex.kind,
-        displayName: "Codex",
-        family: "codex",
-        transport: "codex-appserver",
-        roles: Object.freeze(["implementer"]),
-        defaultOnRoster: true,
-        trust: { onPrem: false, hubSandboxed: false },
-        identity: { mcp: "env" },
-        instances: NATIVE_CLI_HELP.codex.instances,
-        permission: { trackUnattended: true, grants: { ask: "the session's own approval policy applies again", "ask-when-needed": "approval policy on-request on every turn", "never-ask": "approval policy never on every turn: nothing asks" } }
-      },
-      start: {
-        daemonPort: "codex-appserver",
-        forms: dualForms,
-        defaultForm: "tui",
-        conductorStartable: true,
-        upStart: { allowed: true, default: true }
-      },
-      cli: {
-        command: "codex",
-        usage: NATIVE_CLI_HELP.codex.cli.usage,
-        launchConfigKeys: ["codex_bin"],
-        startWords: () => ["codex"]
-      }
-    },
-    kimi: {
-      headlessFactory: true,
-      metadata: {
-        projection: { roleRank: 2, startRank: 2, helpRank: NATIVE_CLI_HELP.kimi.projection.helpRank, plannerEligible: true, conductorEligible: false, reviewerEligible: true },
-        api: 1,
-        kind: NATIVE_CLI_HELP.kimi.kind,
-        displayName: "Kimi Code",
-        family: "kimi",
-        transport: "acp",
-        roles: implementerRoles,
-        defaultOnRoster: true,
-        trust: { onPrem: false, hubSandboxed: false },
-        identity: { mcp: "acp-session" },
-        instances: NATIVE_CLI_HELP.kimi.instances,
-        permission: {
-          grants: { ask: "Kimi asks as it does on its own", "ask-when-needed": "Kimi's yolo mode: it asks only where it judges it must", "never-ask": "Kimi's auto mode: nothing asks" },
-          unmanagedForms: Object.freeze(["tui"]),
-          unmanagedStatusNote: "Kimi approves tools in its own TUI; no hub permission mode",
-          unmanagedNote: "Kimi approves tools and selects its permission mode in its own TUI; no hub permission mode"
-        }
-      },
-      cli: {
-        command: "kimi",
-        usage: NATIVE_CLI_HELP.kimi.cli.usage,
-        launchConfigKeys: ["kimi_cmd", "peers.kimi.start_mode"],
-        startWords: (form) => ["kimi", "--mode", form]
-      }
-    },
-    pi: {
-      headlessFactory: true,
-      metadata: {
-        projection: { roleRank: 4, startRank: 0, helpRank: NATIVE_CLI_HELP.pi.projection.helpRank, plannerEligible: false, conductorEligible: true, reviewerEligible: true },
-        api: 1,
-        kind: NATIVE_CLI_HELP.pi.kind,
-        enabledSwitchStartOnly: true,
-        displayName: "Pi",
-        family: "pi",
-        transport: "hub-native",
-        roles: implementerRoles,
-        defaultOnRoster: false,
-        trust: { onPrem: false, hubSandboxed: true },
-        identity: { mcp: "env" },
-        instances: NATIVE_CLI_HELP.pi.instances,
-        permission: { grants: { ...hubGrants } }
-      },
-      start: {
-        exclusiveStartRefusal: "Pi start is in progress; inspect status before retrying",
-        refreshTools: true,
-        explicitHeadlessMode: true,
-        daemonPort: "pi-rpc",
-        forms: dualForms,
-        defaultForm: "tui",
-        conductorStartable: true,
-        upStart: { allowed: true },
-        autoStart: "pi.auto_start",
-        hubSwitches: [],
-        ownedFlags: []
-      },
-      cli: {
-        command: "pi",
-        usage: NATIVE_CLI_HELP.pi.cli.usage,
-        launchConfigKeys: ["pi.cmd", "pi.backend", "pi.dgx_coding", "pi.dgx_fast", "pi.max_steps", "routing.pi", "peers.pi.start_mode"],
-        previewArgs: ["--mode", "tui"],
-        personOnlyFlags: ["--replace-session"],
-        startWords: (form) => ["pi", "--mode", form]
-      }
-    },
-    local: {
-      headlessFactory: true,
-      metadata: {
-        projection: { roleRank: 3, helpRank: NATIVE_CLI_HELP.local.projection.helpRank, plannerEligible: false, conductorEligible: false, reviewerEligible: true },
-        api: 1,
-        kind: NATIVE_CLI_HELP.local.kind,
-        displayName: "Local worker",
-        family: "local",
-        transport: "hub-native",
-        roles: implementerRoles,
-        defaultOnRoster: true,
-        trust: { onPrem: true, hubSandboxed: true },
-        identity: { mcp: "env" },
-        instances: NATIVE_CLI_HELP.local.instances,
-        permission: { grants: { ...hubGrants } }
-      },
-      start: {
-        reconfigureWhileAttached: true,
-        refreshTools: true,
-        daemonPort: "local-worker",
-        forms: headlessForms,
-        defaultForm: "headless",
-        conductorStartable: true,
-        upStart: { allowed: true },
-        hubSwitches: [],
-        ownedFlags: []
-      },
-      cli: {
-        command: "local",
-        usage: NATIVE_CLI_HELP.local.cli.usage,
-        launchConfigKeys: ["local.deny", "local.bash_network", "local.network_allow", "local.max_steps", "local.read_allow", "routing.local"],
-        startWords: () => ["local"]
-      }
-    },
-    jcode: {
-      headlessFactory: true,
-      metadata: {
-        projection: { roleRank: 6, startRank: 3, helpRank: NATIVE_CLI_HELP.jcode.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
-        api: 1,
-        kind: NATIVE_CLI_HELP.jcode.kind,
-        displayName: "Jcode",
-        family: "jcode",
-        transport: "acp",
-        roles: implementerRoles,
-        optional: true,
-        defaultOnRoster: false,
-        trust: { onPrem: false, hubSandboxed: false },
-        identity: { mcp: "project-file" },
-        instances: NATIVE_CLI_HELP.jcode.instances,
-        permission: { unmanaged: "Jcode native policy is unmanaged; no hub mode mapping", grants: {
-          ask: "no verified hub mode mapping; native policy only",
-          "ask-when-needed": "no verified hub mode mapping; native policy only",
-          "never-ask": "no verified hub mode mapping; native policy only"
-        } }
-      },
-      start: {
-        daemonPort: "owned-acp",
-        forms: dualForms,
-        defaultForm: "tui",
-        explicitHeadlessMode: true,
-        conductorStartable: true,
-        upStart: { allowed: true },
-        hubSwitches: [],
-        ownedFlags: []
-      },
-      cli: {
-        command: "jcode",
-        usage: NATIVE_CLI_HELP.jcode.cli.usage,
-        authority: "person",
-        launchConfigKeys: ["jcode_cmd", "jcode_home", "jcode_provider_profile"],
-        startWords: (mode) => ["jcode", "--mode", mode]
-      }
-    },
-    qwen: {
-      headlessFactory: true,
-      metadata: {
-        api: 1,
-        kind: NATIVE_CLI_HELP.qwen.kind,
-        projection: { roleRank: 5, helpRank: NATIVE_CLI_HELP.qwen.projection.helpRank, plannerEligible: true, conductorEligible: false, reviewerEligible: true },
-        displayName: "Qwen Code",
-        family: "qwen",
-        transport: "acp",
-        roles: ["implementer", "verifier"],
-        optional: true,
-        trust: { onPrem: false, hubSandboxed: false },
-        identity: { mcp: "acp-session" },
-        instances: NATIVE_CLI_HELP.qwen.instances,
-        permission: {
-          grants: {
-            ask: "every write, edit and shell command asks",
-            "ask-when-needed": "Qwen auto-edit approves file edits; shell commands ask; NO hub sandbox",
-            "never-ask": "Qwen yolo approves every tool; NO hub sandbox"
-          }
-        }
-      },
-      start: {
-        daemonPort: "acp",
-        forms: ["headless"],
-        defaultForm: "headless",
-        conductorStartable: true,
-        upStart: { allowed: false, refusal: "the hub never opens its TUI, and a Qwen is started only by ahub qwen" },
-        hubSwitches: [],
-        ownedFlags: []
-      },
-      cli: {
-        command: "qwen",
-        usage: NATIVE_CLI_HELP.qwen.cli.usage,
-        launchConfigKeys: ["qwen_cmd"],
-        startWords: () => ["qwen"]
-      }
-    },
-    agy: {
-      headlessFactory: false,
-      metadata: {
-        api: 1,
-        kind: NATIVE_CLI_HELP.agy.kind,
-        projection: { roleRank: 7, helpRank: NATIVE_CLI_HELP.agy.projection.helpRank, plannerEligible: false, conductorEligible: false, reviewerEligible: false },
-        displayName: "Antigravity",
-        family: "agy",
-        transport: "ws-pull",
-        roles: ["implementer", "verifier"],
-        optional: true,
-        defaultOnRoster: false,
-        trust: { onPrem: false, hubSandboxed: false },
-        identity: { mcp: "channel-plugin" },
-        permission: {
-          unmanaged: "Antigravity selects its own permission mode in its TUI; no hub permission mode",
-          unmanagedForms: ["tui"],
-          unmanagedNote: "Antigravity approves tools in its own TUI; no hub permission mode",
-          unmanagedStatusNote: "unmanaged native permission policy"
-        }
-      },
-      start: {
-        forms: ["tui"],
-        defaultForm: "tui",
-        conductorStartable: false,
-        hubSwitches: [],
-        ownedFlags: ["--new", "--continue", "--conversation", "--resume"]
-      },
-      cli: {
-        command: "agy",
-        usage: NATIVE_CLI_HELP.agy.cli.usage,
-        authority: "person",
-        startWords: () => ["agy"]
-      }
-    }
-  };
-  DEFAULT_ROLES = defaultPeerRoles(true);
-  NATIVE_FRESH_REVIEWER_FACTORY = Object.freeze({
-    codex: true,
-    kimi: true,
-    agy: false
-  });
-});
-
 // src/adapters/definitions/native-launch-policy.ts
 var hubSwitches, CLAUDE_LAUNCH_POLICY, CODEX_LAUNCH_POLICY;
 var init_native_launch_policy = __esm(() => {
   hubSwitches = Object.freeze(["--unattended", "--safe", "--new"]);
   CLAUDE_LAUNCH_POLICY = Object.freeze({ hubSwitches, ownedFlags: Object.freeze(["--dangerously-load-development-channels", "--dangerously-skip-permissions"]), unattended: true, passthrough: true });
   CODEX_LAUNCH_POLICY = Object.freeze({ hubSwitches, ownedFlags: Object.freeze(["--remote", "--remote-auth-token-env", "--yolo", "--dangerously-bypass-approvals-and-sandbox"]), unattended: true, passthrough: true });
-});
-
-// src/adapters/declaration-catalog.ts
-function declaration(row, start, extras = {}) {
-  const definition = freeze({
-    ...row.metadata,
-    start,
-    cli: row.cli,
-    session: { idField: "sessionId", currentId: () => {
-      return;
-    } },
-    turnEnd: "adapter",
-    display: { palette: { fg: "white", bg: "black" } },
-    ...extras
-  });
-  factories.set(definition, row.headlessFactory);
-  return definition;
-}
-function isolatedReviewer(kind, displayName) {
-  const headlessFactory = NATIVE_FRESH_REVIEWER_FACTORY[kind];
-  const { start, cli, ...metadata } = freshReviewerPolicy(kind, displayName, headlessFactory);
-  return declaration({ metadata, cli, headlessFactory }, start, {
-    ...kind === "agy" ? { optional: true } : {},
-    routing: { reviewOnly: true },
-    reviewer: {
-      declaration: kind === "agy" ? "automatic" : "explicit",
-      defaultPool: headlessFactory,
-      ...kind === "agy" ? { unavailable: "agy is an implementer peer (#485)" } : { scope: "code" }
-    }
-  });
-}
-function createProjectDeclarationCatalog(raw, external = []) {
-  const configured = configuredAcpDefinitions(raw, declarations2.map((row) => row.kind));
-  const seen = new Set(configured.map((row) => row.kind));
-  for (const row of external) {
-    if (row.api !== 1 || isBuiltinAdapterKind(row.kind) || seen.has(row.kind))
-      throw new Error("external adapter kind or API collision");
-    seen.add(row.kind);
-  }
-  const entries = Object.freeze([...declarations2, ...configured, ...external]);
-  return catalogFromDefinitions(entries, external, (row) => factories.get(row) ?? declaredConfiguredFactory(row));
-}
-var factories, member, agyReviewer, declarations2, builtinCatalog, builtinDeclarationOf, DECLARATION_SUPPORTED_PEERS, DECLARATION_PLANNER_PEERS, DECLARATION_REVIEW_POOL_KINDS, DECLARATION_DEFAULT_REVIEW_POOL;
-var init_declaration_catalog = __esm(() => {
-  init_declaration_resolution();
-  init_configured_acp();
-  init_configured_adapter_policy();
-  init_native_adapter_policy();
-  init_native_launch_policy();
-  init_native_help();
-  factories = new WeakMap;
-  member = {
-    claudeReviewer: declaration(NATIVE_ADAPTER_POLICY.claudeReviewer, NATIVE_ADAPTER_POLICY.claudeReviewer.start, {
-      reviewer: { declaration: "automatic", defaultPool: true },
-      routing: { reviewOnly: true }
-    }),
-    claudeImplementer: declaration(NATIVE_ADAPTER_POLICY.claudeImplementer, NATIVE_ADAPTER_POLICY.claudeImplementer.start)
-  };
-  agyReviewer = isolatedReviewer("agy", "agy reviewer");
-  declarations2 = Object.freeze([
-    declaration(NATIVE_ADAPTER_POLICY.claude, { ...NATIVE_ADAPTER_POLICY.claude.start, ...CLAUDE_LAUNCH_POLICY }, {
-      turnEnd: "native-hook",
-      reviewerVariant: member.claudeReviewer,
-      headlessVariant: member.claudeImplementer,
-      session: { idField: "sessionId", currentId: () => {
-        return;
-      }, configDirEnv: "CLAUDE_CONFIG_DIR", launchRecord: true }
-    }),
-    declaration(NATIVE_ADAPTER_POLICY.codex, { ...NATIVE_ADAPTER_POLICY.codex.start, ...CODEX_LAUNCH_POLICY }, {
-      reviewerVariant: isolatedReviewer("codex", "Codex reviewer"),
-      session: { idField: "threadId", currentId: () => {
-        return;
-      }, configDirEnv: "CODEX_HOME", launchRecord: true }
-    }),
-    declaration(NATIVE_ADAPTER_POLICY.kimi, { daemonPort: "acp", forms: ["tui", "headless"], defaultForm: "tui", conductorStartable: true, upStart: { allowed: true }, hubSwitches: [], ownedFlags: [] }, {
-      reviewerVariant: isolatedReviewer("kimi", "Kimi reviewer"),
-      attach: { pullOnlyForms: ["tui"] }
-    }),
-    declaration(NATIVE_ADAPTER_POLICY.pi, NATIVE_ADAPTER_POLICY.pi.start, { title: "hub", reporting: { tokensNotReported: true }, session: { idField: "sessionId", currentId: () => {
-      return;
-    }, launchRecord: true } }),
-    declaration(NATIVE_ADAPTER_POLICY.local, NATIVE_ADAPTER_POLICY.local.start, { title: "hub" }),
-    declaration(NATIVE_ADAPTER_POLICY.qwen, NATIVE_ADAPTER_POLICY.qwen.start, { defaultOnRoster: false }),
-    declaration(NATIVE_ADAPTER_POLICY.jcode, NATIVE_ADAPTER_POLICY.jcode.start),
-    declaration(NATIVE_ADAPTER_POLICY.agy, NATIVE_ADAPTER_POLICY.agy.start, { turnEnd: "native-hook", reviewer: agyReviewer.reviewer, reviewerVariant: agyReviewer, attach: { pullOnlyForms: ["tui"] } })
-  ]);
-  builtinCatalog = createProjectDeclarationCatalog();
-  builtinDeclarationOf = builtinCatalog.definitionOf;
-  DECLARATION_SUPPORTED_PEERS = Object.freeze([
-    ...declarations2.filter((row) => !row.optional),
-    ...declarations2.filter((row) => row.optional)
-  ].map((row) => row.kind));
-  DECLARATION_PLANNER_PEERS = Object.freeze(declarations2.filter((row) => row.projection?.plannerEligible).map((row) => row.kind));
-  DECLARATION_REVIEW_POOL_KINDS = Object.freeze(declarations2.filter((row) => (row.reviewerVariant ?? row).reviewer).map((row) => row.kind));
-  DECLARATION_DEFAULT_REVIEW_POOL = Object.freeze(declarations2.filter((row) => (row.reviewerVariant ?? row).reviewer?.defaultPool).map((row) => row.kind));
-});
-
-// src/adapters/adapter-api.ts
-var ADAPTER_API = 1;
-
-// src/hub/control-write-trace.ts
-import { AsyncLocalStorage } from "async_hooks";
-function isObject(value) {
-  return !!value && typeof value === "object" && !Array.isArray(value);
-}
-function validTaskId(value) {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-}
-function numericTaskId(value) {
-  return validTaskId(value) ? value : undefined;
-}
-function ownValue(value, key) {
-  const descriptor = Object.getOwnPropertyDescriptor(value, key);
-  return descriptor && Object.hasOwn(descriptor, "value") ? descriptor.value : undefined;
-}
-function controlWriteMetadata(message) {
-  if (!isObject(message))
-    return;
-  try {
-    let kind;
-    let args;
-    const type = ownValue(message, "t"), operation = ownValue(message, "op");
-    if (type === "delivery_complete")
-      kind = "hub_delivery_done";
-    else if (type === "task" && typeof operation === "string") {
-      kind = Object.hasOwn(OPERATIONS, operation) ? OPERATIONS[operation] : undefined;
-      const rawArgs = ownValue(message, "args");
-      args = isObject(rawArgs) ? rawArgs : undefined;
-    }
-    if (!kind)
-      return;
-    const task = numericTaskId(args ? ownValue(args, "id") : undefined);
-    return task === undefined ? { kind } : { kind, task };
-  } catch {
-    return;
-  }
-}
-function isPhase(value) {
-  return CONTROL_WRITE_PHASES.includes(value);
-}
-function isThenable(value) {
-  try {
-    return !!value && (typeof value === "object" || typeof value === "function") && typeof value.then === "function";
-  } catch {
-    return false;
-  }
-}
-function controlWriteSpan(phase, fn) {
-  const request = currentTrace.getStore();
-  if (!request || request.settled || request.privacySuppressed || !isPhase(phase))
-    return fn();
-  const span = request.telemetry.beginSpan(request, phase);
-  let result;
-  try {
-    result = fn();
-  } catch (error) {
-    request.telemetry.finishSpan(span);
-    throw error;
-  }
-  if (!isThenable(result)) {
-    request.telemetry.finishSpan(span);
-    return result;
-  }
-  span.async = true;
-  request.telemetry.recordSyncPrefix(span);
-  request.telemetry.followSpan(span);
-  return Promise.resolve(result).then((value) => {
-    request.telemetry.finishSpan(span);
-    return value;
-  }, (error) => {
-    request.telemetry.finishSpan(span);
-    throw error;
-  });
-}
-
-class ControlWriteTelemetry {
-  options;
-  nowFn;
-  maxActiveRequests;
-  maxActiveSpans;
-  maxRecentSpans;
-  rateLimitMs;
-  requests = new Map;
-  spans = new Map;
-  recent = [];
-  emitted = [];
-  lastEmit = new Map;
-  nextRequestId = 1;
-  nextSpanId = 1;
-  timer;
-  nextSampleAt;
-  lastNow = 0;
-  hops = 0;
-  turn = 0;
-  turnPending = false;
-  stopped = false;
-  completedRequests = 0;
-  expiredRequests = 0;
-  slowRequests = 0;
-  blockedLoopSamples = 0;
-  droppedActive = 0;
-  droppedSpans = 0;
-  droppedRecent = 0;
-  droppedLogs = 0;
-  droppedMetadata = 0;
-  clockFailures = 0;
-  constructor(options) {
-    this.options = options;
-    this.nowFn = options.now ?? (() => performance.now());
-    this.maxActiveRequests = options.maxActiveRequests ?? MAX_ACTIVE_REQUESTS;
-    this.maxActiveSpans = options.maxActiveSpans ?? MAX_ACTIVE_SPANS;
-    this.maxRecentSpans = options.maxRecentSpans ?? MAX_RECENT_SPANS;
-    this.rateLimitMs = options.rateLimitMs ?? RATE_LIMIT_MS;
-    if (![this.maxActiveRequests, this.maxActiveSpans, this.maxRecentSpans].every((value) => Number.isSafeInteger(value) && value > 0) || !Number.isSafeInteger(this.rateLimitMs) || this.rateLimitMs < 0 || this.rateLimitMs > RATE_LIMIT_MS || this.maxActiveRequests > MAX_ACTIVE_REQUESTS || this.maxActiveSpans > MAX_ACTIVE_SPANS || this.maxRecentSpans > MAX_RECENT_SPANS)
-      throw new Error("invalid control write trace bounds");
-  }
-  run(metadata, privacyCurrent, fn, inputPublic) {
-    if (this.stopped)
-      return fn();
-    const safeMetadata = this.safeMetadata(metadata);
-    if (!safeMetadata || typeof privacyCurrent !== "function") {
-      this.droppedMetadata++;
-      return fn();
-    }
-    const now = this.readNow();
-    this.expireRequests(now);
-    if (this.requests.size >= this.maxActiveRequests) {
-      this.droppedActive++;
-      return fn();
-    }
-    if (!this.privateNow(privacyCurrent))
-      return fn();
-    const inputVisible = !inputPublic || this.privateNow(inputPublic);
-    inputPublic = undefined;
-    if (!inputVisible)
-      return fn();
-    const request = {
-      telemetry: this,
-      metadata: safeMetadata,
-      privacyCurrent,
-      startedAt: now,
-      phases: new Map,
-      phaseOrder: [],
-      settled: false,
-      privacySuppressed: false,
-      hopsLeft: MAX_REQUEST_HOPS,
-      logPrivacy: () => false
-    };
-    request.logPrivacy = () => !request.privacySuppressed && this.privateNow(request.privacyCurrent);
-    const id = this.nextRequestId++;
-    this.requests.set(id, request);
-    let result;
-    try {
-      result = currentTrace.run(request, fn);
-    } catch (error) {
-      this.finishRequest(id, request, "threw");
-      throw error;
-    }
-    if (!isThenable(result)) {
-      this.finishRequest(id, request, "returned");
-      return result;
-    }
-    return Promise.resolve(result).then((value) => {
-      this.finishRequest(id, request, "returned");
-      return value;
-    }, (error) => {
-      this.finishRequest(id, request, "threw");
-      throw error;
-    });
-  }
-  observe(phase, privacyCurrent, fn, inputPublic) {
-    if (this.stopped)
-      return fn();
-    const current = currentTrace.getStore();
-    if (current?.telemetry === this && !current.settled) {
-      if (current.privacySuppressed)
-        return fn();
-      const inputVisible = this.privateNow(privacyCurrent) && (!inputPublic || this.privateNow(inputPublic));
-      inputPublic = undefined;
-      if (!inputVisible)
-        current.privacySuppressed = true;
-      return controlWriteSpan(phase, fn);
-    }
-    return this.run({ kind: "background" }, privacyCurrent, () => controlWriteSpan(phase, fn), inputPublic);
-  }
-  start() {
-    if (this.stopped || this.timer)
-      return;
-    this.nextSampleAt = this.readNow() + CONTROL_WRITE_SAMPLE_MS;
-    this.timer = setInterval(() => this.sample(), CONTROL_WRITE_SAMPLE_MS);
-    this.timer.unref?.();
-  }
-  stop() {
-    this.stopped = true;
-    if (this.timer)
-      clearInterval(this.timer);
-    this.timer = undefined;
-    this.nextSampleAt = undefined;
-  }
-  sample() {
-    if (this.stopped)
-      return;
-    const now = this.readNow(), expected = this.nextSampleAt ?? now;
-    this.expireRequests(now);
-    this.nextSampleAt = now + CONTROL_WRITE_SAMPLE_MS;
-    const delayMs = Math.max(0, now - expected);
-    if (delayMs < CONTROL_WRITE_LOOP_DELAY_MS)
-      return;
-    this.blockedLoopSamples++;
-    const from = expected;
-    const observed = [];
-    for (const interval of this.recent) {
-      if (interval.async || interval.endedAt === undefined || interval.startedAt >= now || interval.endedAt < from)
-        continue;
-      observed.push({ kind: interval.kind, ...interval.task === undefined ? {} : { task: interval.task }, phase: interval.phase, durationMs: this.roundMs(interval.endedAt - interval.startedAt), privacyCurrent: interval.privacyCurrent });
-    }
-    for (const span of this.spans.values()) {
-      if (!span.async || span.startedAt >= now)
-        continue;
-      observed.push({
-        kind: span.request.metadata.kind,
-        ...span.request.metadata.task === undefined ? {} : { task: span.request.metadata.task },
-        phase: span.phase,
-        durationMs: this.roundMs(now - span.startedAt),
-        open: true,
-        privacyCurrent: span.request.logPrivacy
-      });
-    }
-    const unique = new Map;
-    for (const row of observed.sort((a, b) => b.durationMs - a.durationMs)) {
-      const key = `${row.kind}:${row.task ?? ""}:${row.phase}:${row.open === true}`;
-      if (!unique.has(key))
-        unique.set(key, row);
-    }
-    const selected = [...unique.values()].slice(0, MAX_LOOP_SPANS);
-    const spans = selected.map(({ kind, task, phase, durationMs, open }) => ({ kind, ...task === undefined ? {} : { task }, phase, durationMs, ...open ? { open: true } : {} }));
-    const guards = [...new Set(selected.map((row) => row.privacyCurrent))];
-    const attribution = selected.some((row) => row.open !== true) ? "sync_overlap_observed" : selected.length ? "open_async_wait" : "unknown";
-    this.emit("loop", {
-      type: "control_write_loop_delay",
-      delayMs: this.roundMs(delayMs),
-      attribution,
-      spans
-    }, () => guards.every((guard) => this.privateNow(guard)));
-  }
-  status() {
-    return {
-      active: this.requests.size,
-      activeSpans: this.spans.size,
-      completedRequests: this.completedRequests,
-      expiredRequests: this.expiredRequests,
-      slowRequests: this.slowRequests,
-      blockedLoopSamples: this.blockedLoopSamples,
-      recentSpans: this.recent.length,
-      droppedActive: this.droppedActive,
-      droppedSpans: this.droppedSpans,
-      droppedRecent: this.droppedRecent,
-      droppedLogs: this.droppedLogs,
-      droppedMetadata: this.droppedMetadata,
-      clockFailures: this.clockFailures
-    };
-  }
-  beginSpan(request, phase) {
-    if (!this.turnPending && !this.stopped) {
-      this.turnPending = true;
-      setImmediate(() => {
-        this.turn++;
-        this.turnPending = false;
-      }).unref?.();
-    }
-    const span = { request, phase, startedAt: this.readNow(), async: false, finished: false, prefixRecorded: false, turn: this.turn };
-    if (this.spans.size >= this.maxActiveSpans) {
-      this.droppedSpans++;
-      return span;
-    }
-    span.id = this.nextSpanId++;
-    this.spans.set(span.id, span);
-    return span;
-  }
-  finishSpan(span) {
-    if (span.finished)
-      return;
-    span.finished = true;
-    if (span.request.settled)
-      return;
-    const endedAt = this.readNow();
-    if (span.id !== undefined && this.spans.get(span.id) === span)
-      this.spans.delete(span.id);
-    const durationMs = Math.max(0, endedAt - span.startedAt);
-    const request = span.request;
-    const prior = request.phases.get(span.phase) ?? 0;
-    if (!request.phaseOrder.includes(span.phase))
-      request.phaseOrder.push(span.phase);
-    request.phases.set(span.phase, prior + durationMs);
-    if (!span.async && !span.prefixRecorded)
-      this.rememberSyncInterval(span, endedAt);
-    else if (span.async && span.turn === this.turn && endedAt - span.startedAt >= MIN_SYNC_PREFIX_MS)
-      this.rememberSyncInterval(span, endedAt);
-  }
-  recordSyncPrefix(span) {
-    if (span.finished || span.prefixRecorded || span.request.settled)
-      return;
-    const endedAt = this.readNow();
-    if (endedAt - span.startedAt < MIN_SYNC_PREFIX_MS)
-      return;
-    span.prefixRecorded = true;
-    this.rememberSyncInterval(span, endedAt);
-  }
-  followedHops() {
-    return this.hops;
-  }
-  followSpan(span) {
-    let last = this.readNow();
-    const hop = () => {
-      const request = span.request;
-      if (span.finished || request.settled || this.stopped || request.hopsLeft <= 0)
-        return;
-      request.hopsLeft--;
-      this.hops++;
-      const now = this.readNow();
-      if (now - last >= MIN_SYNC_PREFIX_MS)
-        this.rememberSyncInterval({ ...span, startedAt: last }, now);
-      last = now;
-      queueMicrotask(hop);
-    };
-    queueMicrotask(hop);
-  }
-  rememberSyncInterval(span, endedAt) {
-    const request = span.request;
-    this.recent.push({ kind: request.metadata.kind, ...request.metadata.task === undefined ? {} : { task: request.metadata.task }, phase: span.phase, startedAt: span.startedAt, endedAt, async: false, privacyCurrent: request.logPrivacy });
-    while (this.recent.length > this.maxRecentSpans) {
-      this.recent.shift();
-      this.droppedRecent++;
-    }
-  }
-  finishRequest(id, request, outcome) {
-    if (!this.requests.delete(id))
-      return;
-    request.settled = true;
-    for (const [spanId, span] of this.spans)
-      if (span.request === request)
-        this.spans.delete(spanId);
-    this.completedRequests++;
-    const durationMs = this.roundMs(this.readNow() - request.startedAt);
-    if (durationMs < CONTROL_WRITE_SLOW_MS)
-      return;
-    this.slowRequests++;
-    const phases = request.phaseOrder.map((phase) => ({ phase, durationMs: this.roundMs(request.phases.get(phase) ?? 0) }));
-    this.emit("slow", {
-      type: "control_write_slow",
-      kind: request.metadata.kind,
-      ...request.metadata.task === undefined ? {} : { task: request.metadata.task },
-      durationMs,
-      outcome,
-      phases: phases.slice(0, MAX_LOOP_SPANS),
-      ...phases.length > MAX_LOOP_SPANS ? { truncated: true } : {}
-    }, request.logPrivacy);
-  }
-  expireRequests(now) {
-    for (const [id, request] of this.requests) {
-      if (now - request.startedAt < CONTROL_WRITE_REQUEST_MAX_AGE_MS)
-        continue;
-      request.settled = true;
-      request.privacySuppressed = true;
-      this.requests.delete(id);
-      this.expiredRequests++;
-    }
-    for (const [id, span] of this.spans)
-      if (span.request.settled)
-        this.spans.delete(id);
-  }
-  emit(key, value, privacyCurrent) {
-    if (this.stopped || !this.privateNow(privacyCurrent))
-      return;
-    const now = this.readNow(), last = this.lastEmit.get(key);
-    if (last !== undefined && now - last < this.rateLimitMs) {
-      this.droppedLogs++;
-      return;
-    }
-    while (this.emitted.length && now - this.emitted[0] >= 60000)
-      this.emitted.shift();
-    if (this.emitted.length >= MAX_EMITS_PER_MINUTE) {
-      this.droppedLogs++;
-      return;
-    }
-    let line;
-    try {
-      line = JSON.stringify(value);
-    } catch {
-      this.droppedLogs++;
-      return;
-    }
-    if (Buffer.byteLength(line) > CONTROL_WRITE_MAX_LINE_BYTES) {
-      const minimal = value.type === "control_write_loop_delay" ? { type: "control_write_loop_delay", delayMs: typeof value.delayMs === "number" ? value.delayMs : 0, attribution: "unknown", spans: [], truncated: true } : { type: "control_write_slow", kind: value.kind, ...value.task === undefined ? {} : { task: value.task }, durationMs: value.durationMs, outcome: value.outcome, phases: [], truncated: true };
-      line = JSON.stringify(minimal);
-      if (Buffer.byteLength(line) > CONTROL_WRITE_MAX_LINE_BYTES) {
-        this.droppedLogs++;
-        return;
-      }
-    }
-    this.lastEmit.set(key, now);
-    this.emitted.push(now);
-    try {
-      this.options.emit(line);
-    } catch {
-      this.droppedLogs++;
-    }
-  }
-  privateNow(guard) {
-    try {
-      return guard() === true;
-    } catch {
-      return false;
-    }
-  }
-  safeMetadata(metadata) {
-    if (!isObject(metadata))
-      return;
-    try {
-      const kind = ownValue(metadata, "kind"), task = ownValue(metadata, "task");
-      if (typeof kind !== "string" || !CONTROL_WRITE_KINDS.includes(kind) || task !== undefined && !validTaskId(task))
-        return;
-      return { kind, ...task === undefined ? {} : { task } };
-    } catch {
-      return;
-    }
-  }
-  readNow() {
-    let value;
-    try {
-      value = this.nowFn();
-    } catch {
-      this.clockFailures++;
-      return this.lastNow;
-    }
-    if (!Number.isFinite(value) || value < this.lastNow) {
-      this.clockFailures++;
-      return this.lastNow;
-    }
-    this.lastNow = value;
-    return value;
-  }
-  roundMs(value) {
-    const bounded = Number.isFinite(value) ? Math.min(CONTROL_WRITE_MAX_DURATION_MS, Math.max(0, value)) : CONTROL_WRITE_MAX_DURATION_MS;
-    return Math.round(bounded * 10) / 10;
-  }
-}
-var CONTROL_WRITE_KINDS, CONTROL_WRITE_PHASES, CONTROL_WRITE_SLOW_MS = 1000, CONTROL_WRITE_LOOP_DELAY_MS = 250, CONTROL_WRITE_SAMPLE_MS = 100, CONTROL_WRITE_MAX_LINE_BYTES = 2048, CONTROL_WRITE_MAX_DURATION_MS = 86400000, CONTROL_WRITE_REQUEST_MAX_AGE_MS, MAX_ACTIVE_REQUESTS = 128, MAX_ACTIVE_SPANS = 256, MAX_RECENT_SPANS = 512, MAX_LOOP_SPANS = 8, MIN_SYNC_PREFIX_MS = 10, MAX_REQUEST_HOPS = 16, MAX_EMITS_PER_MINUTE = 60, RATE_LIMIT_MS = 1000, currentTrace, OPERATIONS;
-var init_control_write_trace = __esm(() => {
-  CONTROL_WRITE_KINDS = [
-    "hub_task_propose",
-    "hub_review",
-    "hub_task_accept",
-    "hub_task_done",
-    "hub_task_decline",
-    "hub_task_cancel",
-    "hub_task_assign",
-    "task_assign",
-    "task_assign_checked",
-    "task_unassign",
-    "hub_delivery_done",
-    "background"
-  ];
-  CONTROL_WRITE_PHASES = [
-    "client-send",
-    "client-wait",
-    "daemon-dispatch",
-    "daemon-reply",
-    "board-write",
-    "queue-hook",
-    "status-hook",
-    "memory",
-    "external",
-    "snapshot"
-  ];
-  CONTROL_WRITE_REQUEST_MAX_AGE_MS = 5 * 60000;
-  currentTrace = new AsyncLocalStorage;
-  OPERATIONS = {
-    hub_task_propose: "hub_task_propose",
-    hub_review: "hub_review",
-    hub_task_accept: "hub_task_accept",
-    hub_task_done: "hub_task_done",
-    hub_task_decline: "hub_task_decline",
-    hub_task_cancel: "hub_task_cancel",
-    hub_task_assign: "hub_task_assign",
-    task_assign: "task_assign",
-    task_assign_checked: "task_assign_checked",
-    task_unassign: "task_unassign"
-  };
-});
-
-// package.json
-var package_default;
-var init_package = __esm(() => {
-  package_default = {
-    name: "@staix/agent-hub",
-    version: "0.51.0",
-    description: "Native multi-agent hub: Claude Code, Codex, Kimi Code, Pi and local inference as peers in one project",
-    license: "MIT",
-    type: "module",
-    bin: {
-      ahub: "src/cli/main.js",
-      "agent-hub": "src/cli/main.js"
-    },
-    scripts: {
-      check: "scripts/check.sh",
-      build: "bun scripts/build.mjs",
-      test: "bun test"
-    },
-    engines: {
-      bun: ">=1.4.4"
-    },
-    dependencies: {
-      "@staix/agent-mem": ">=0.45.0 <1.0.0",
-      "@staix/cli-output": "0.1.5"
-    },
-    devDependencies: {
-      "@modelcontextprotocol/sdk": "^1.27.1",
-      "@staix/agent-console": "0.2.0",
-      "@types/bun": "^1.3.0",
-      typescript: "^5.8.0"
-    },
-    files: [
-      ".claude-plugin",
-      "src",
-      "plugins",
-      "templates",
-      "scripts/check-docs.mjs",
-      "docs",
-      "README.md",
-      "LICENSE",
-      "CHANGELOG.md",
-      "THIRD_PARTY_NOTICES.md"
-    ],
-    repository: {
-      type: "git",
-      url: "git+https://github.com/STAIxBWLB/agent-hub.git"
-    },
-    homepage: "https://github.com/STAIxBWLB/agent-hub",
-    publishConfig: {
-      access: "public"
-    },
-    exports: {
-      "./adapter": "./src/adapters/public.ts",
-      "./conformance": "./src/adapters/conformance/index.ts",
-      "./ui-plugin": "./src/ui/plugin.ts"
-    }
-  };
-});
-
-// src/version.ts
-var VERSION;
-var init_version = __esm(() => {
-  init_package();
-  VERSION = package_default.version;
-});
-
-// src/hub/tool-refusal.ts
-var init_tool_refusal = () => {};
-
-// src/hub/permission-paths.ts
-import { lstatSync as lstatSync6 } from "fs";
-function hardLinked(path) {
-  try {
-    const st = lstatSync6(path);
-    return st.isFile() && st.nlink > 1;
-  } catch {
-    return false;
-  }
-}
-var PERMISSION_MODES, isPermissionMode = (value) => typeof value === "string" && PERMISSION_MODES.includes(value), PI_EDIT_TOOLS, AGENT_CONFIG_SEGMENTS, INSTRUCTION_FILES, isInstructionPath = (path) => path.split(/[\\/]/).some((segment) => INSTRUCTION_FILES.has(foldSegment(segment))), foldSegment = (segment) => segment.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "").toLowerCase().toUpperCase().toLowerCase(), HUB_WRITE_SEGMENTS, isHubWritePath = (path) => path.split(/[\\/]/).some((segment) => HUB_WRITE_SEGMENTS.has(foldSegment(segment))), isAgentConfigPath = (path) => path.split(/[\\/]/).some((segment) => AGENT_CONFIG_SEGMENTS.has(foldSegment(segment)));
-var init_permission_paths = __esm(() => {
-  PERMISSION_MODES = ["ask", "ask-when-needed", "never-ask"];
-  PI_EDIT_TOOLS = new Set(["edit", "write"]);
-  AGENT_CONFIG_SEGMENTS = new Set([".claude", ".codex", ".qwen", ".kimi", ".kimi-code", ".jcode", ".pi", ".mcp.json", ".agents", ".agent", "_agents", "_agent", ".gemini", ".grok", ".claude.json"]);
-  INSTRUCTION_FILES = new Set(["agents.md", "claude.md", "qwen.md", "gemini.md"]);
-  HUB_WRITE_SEGMENTS = new Set([".git", ".agenthub"]);
-});
-
-// src/hub/permission-mode.ts
-var init_permission_mode = __esm(() => {
-  init_declaration_catalog();
-  init_permission_paths();
-  init_kimi_native();
-  init_qwen_native();
-  init_permission_paths();
 });
 
 // src/adapters/definitions/native-cli-preview-common.ts
@@ -5294,216 +5382,6 @@ function finishPreview(ctx, launch, envNames, unresolved, metadata, settings) {
 }
 var REDACTED = "[redacted]", UNRESOLVED = "[unresolved]";
 
-// src/hub/status-roster.ts
-function rosterInStatus(status, peer) {
-  const rows = status?.roster;
-  if (!Array.isArray(rows))
-    return;
-  const row = rows.find((r) => !!r && typeof r === "object" && r.peer === peer);
-  return typeof row?.on === "boolean" ? row.on : undefined;
-}
-function bundleInStatus(status) {
-  const value = status?.pluginBundle;
-  return typeof value === "string" && value.startsWith("/") && /[\\/]plugins[\\/]agent-hub[\\/]server\.js$/.test(value) ? value : undefined;
-}
-
-// src/hub/hub-check.ts
-function expectedHubLink(definition, form) {
-  return definition?.transport === "ws-pull" || form !== undefined && definition?.attach?.pullOnlyForms?.includes(form) ? "pull" : "push";
-}
-function renderHubCheck(check, only) {
-  const rows = only ? check.peers.filter((peer) => only.includes(peer.id)) : check.peers.filter((peer) => peer.observed !== "offline" || !peer.ok);
-  const lines = [`Hub check (agent-hub ${check.version}, control port ${check.controlPort})`];
-  for (const peer of rows) {
-    if (peer.ok && peer.observed !== "offline") {
-      lines.push(`  \u2713 ${peer.id}: ${peer.observed}${peer.queued ? `, ${peer.queued} queued` : ""}`);
-      continue;
-    }
-    lines.push(`  \u26A0 ${peer.id}: ${peer.observed}${peer.cause ? `, ${peer.cause}` : ""}${peer.queued ? `, ${peer.queued} queued` : ""}${peer.nextStep ? `; next: ${peer.nextStep}` : ""}`);
-  }
-  if (rows.length === 0)
-    lines.push("  no agents attached");
-  return lines;
-}
-function renderHubCheckUnavailable(result = HUB_CHECK_UNAVAILABLE) {
-  return [`Hub check: \u26A0 ${result.cause}; next: ${result.nextStep}`];
-}
-var UNVERIFIED, HUB_CHECK_UNAVAILABLE;
-var init_hub_check = __esm(() => {
-  UNVERIFIED = new Set(["launch-unverified", "unknown", "unreported"]);
-  HUB_CHECK_UNAVAILABLE = { unavailable: true, cause: "the hub check could not be read from the hub", nextStep: "ahub status" };
-});
-
-// node_modules/@staix/cli-output/src/index.ts
-function terminalText(value, options = {}) {
-  const text = String(value ?? "").replace(/\r\n?/g, `
-`).replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)/g, "").replace(/\x1b[P_X^][\s\S]*?(?:\x1b\\|$)/g, "").replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*(?:[@-~]|(?=\n|$))/g, "").replace(/\x1b[^\n]?/gu, "");
-  return options.singleLine ? text.replace(/[\x00-\x1f\x7f-\x9f]/g, " ") : text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
-}
-function paint(spans, color, styles = {}) {
-  return spans.map((span) => {
-    const text = terminalText(span.text);
-    const role = span.role && Object.hasOwn(ROLE_SGR, span.role) ? ROLE_SGR[span.role] : undefined;
-    const custom = span.style && Object.hasOwn(styles, span.style) ? styles[span.style] : undefined;
-    if (custom && !/^\x1b\[[0-9;]+m$/.test(custom))
-      throw new Error(`invalid SGR for style ${span.style}`);
-    const sgr = role !== undefined ? role : custom;
-    return color && sgr && text ? sgr + text + SGR_RESET : text;
-  }).join("");
-}
-var SGR_RESET = "\x1B[0m", ROLE_SGR, MARKERS, EXIT;
-var init_src = __esm(() => {
-  ROLE_SGR = Object.freeze({
-    header: "\x1B[1;34m",
-    section: "\x1B[1;35m",
-    key: "\x1B[34m",
-    value: "",
-    success: "\x1B[1;32m",
-    warning: "\x1B[1;33m",
-    error: "\x1B[1;31m",
-    hint: "\x1B[90m",
-    accent: "\x1B[36m"
-  });
-  MARKERS = Object.freeze({
-    ok: { glyph: "\u2713", ascii: "ok", role: "success" },
-    fail: { glyph: "\u2717", ascii: "x", role: "error" },
-    warn: { glyph: "\u26A0", ascii: "!", role: "warning" },
-    absent: { glyph: "-", ascii: "-", role: "hint" },
-    unknown: { glyph: "?", ascii: "?", role: "hint" },
-    pending: { glyph: "~", ascii: "~", role: "hint" },
-    active: { glyph: "*", ascii: "*", role: "success" },
-    next: { glyph: "\u2192", ascii: "->", role: "accent" }
-  });
-  EXIT = Object.freeze({ ok: 0, fail: 1, usage: 2, tempfail: 75 });
-});
-
-// src/cli/output-standard.ts
-var TONE_SGR;
-var init_output_standard = __esm(() => {
-  init_src();
-  TONE_SGR = Object.freeze({ strong: "\x1B[1;36m", failure: "\x1B[31m", number: "\x1B[1m", issueRef: "\x1B[4m", taskRef: "\x1B[4;35m" });
-});
-
-// src/cli/warn-line.ts
-var plain3 = (text) => text.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)/g, "").replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
-var init_warn_line = __esm(() => {
-  init_output_standard();
-});
-
-// src/adapters/definitions/native-launch-settings.ts
-function statusLineSettings(tee) {
-  const command = `AGENTHUB_STATE_DIR=${sh(tee.stateDir)} AGENTHUB_STATUSLINE_CMD=${sh(tee.original?.command ?? "")} bun ${sh(tee.script)}`;
-  return JSON.stringify({ statusLine: { type: "command", command, refreshInterval: tee.original?.refreshInterval ?? 10, ...tee.original?.padding !== undefined ? { padding: tee.original.padding } : {} } });
-}
-function sessionSettings(tee, facts) {
-  const settings = tee ? JSON.parse(statusLineSettings(tee)) : {};
-  if (facts) {
-    const hooks = [{ type: "command", command: `AGENTHUB_STATE_DIR=${sh(facts.stateDir)} AGENTHUB_HOOK_PURPOSE=${sh(facts.purpose ?? "facts")} bun ${sh(facts.script)}`, timeout: 5 }];
-    settings.hooks = { PreToolUse: [{ matcher: "*", hooks }], ...facts.purpose !== "permission" ? { PostToolUse: [{ matcher: "*", hooks }], Stop: [{ hooks }] } : {} };
-    if (facts.observeNative)
-      Object.assign(settings.hooks, { SessionStart: [{ matcher: "*", hooks }], UserPromptSubmit: [{ hooks }] });
-  }
-  if (facts?.startCheck) {
-    const check = { type: "command", command: `AGENTHUB_STATE_DIR=${sh(facts.stateDir)} AGENTHUB_HOOK_PURPOSE='start-check' bun ${sh(facts.script)}`, timeout: START_HOOK_TIMEOUT_S };
-    const hooks = settings.hooks ?? (settings.hooks = {});
-    hooks.SessionStart = [...hooks.SessionStart ?? [], { matcher: "startup|resume", hooks: [check] }];
-  }
-  return JSON.stringify(settings);
-}
-var CLAUDE_CHANNEL = "plugin:agent-hub@agent-hub", START_HOOK_TIMEOUT_S = 5, UNATTENDED_WARNING = "WARNING: --unattended disables permission prompts. Other agents' messages are untrusted input and this agent will act on its own judgment without asking you.", sh = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
-
-// src/cli/launch-check.ts
-async function readLaunchCheck(connectOnce, totalMs = LAUNCH_CHECK_TOTAL_MS) {
-  const deadline = Date.now() + totalMs;
-  let expired = false;
-  let open;
-  let timer;
-  const closeOpen = () => {
-    const client = open;
-    open = undefined;
-    try {
-      client?.close();
-    } catch {}
-  };
-  const attempt = (async () => {
-    const client = await connectOnce(Math.max(1, deadline - Date.now()));
-    if (expired) {
-      try {
-        client.close();
-      } catch {}
-      return;
-    }
-    open = client;
-    const reply = await client.request({ t: "status" }, Math.max(1, deadline - Date.now()));
-    const check = reply?.status?.hubCheck;
-    return check && Array.isArray(check.peers) ? check : undefined;
-  })().catch(() => {
-    return;
-  });
-  try {
-    return await Promise.race([attempt, new Promise((resolve) => {
-      timer = setTimeout(() => {
-        expired = true;
-        closeOpen();
-        resolve(undefined);
-      }, totalMs);
-    })]);
-  } catch {
-    return;
-  } finally {
-    if (timer)
-      clearTimeout(timer);
-    closeOpen();
-  }
-}
-function cleanLine(line) {
-  return plain3(line.replace(/[\r\n]+/g, " "));
-}
-function renderLaunchCheck(check, peer, definition, form) {
-  if (!check)
-    return renderHubCheckUnavailable(HUB_CHECK_UNAVAILABLE);
-  const row = check.peers.find((item) => item.id === peer);
-  const expected = row?.expected ?? expectedHubLink(definition, form);
-  const lines = [renderHubCheck(check, [])[0], `  ${peer}: starting, expected link ${expected}, ${row ? `${row.queued} queued` : "queue unknown"}; check again after it starts: ahub status`];
-  if (row && row.observed !== "offline")
-    lines.push(`  state before this launch: ${row.observed}${row.cause ? `, ${row.cause}` : ""}`);
-  return lines;
-}
-function fixedName(token) {
-  if (token === undefined)
-    return;
-  if (token.startsWith("-p"))
-    return "-p";
-  for (const flag of ["--print", "--output-format", "--dangerously-load-development-channels"])
-    if (token.startsWith(flag))
-      return flag;
-  return FIXED_WORDS.has(token) ? token : undefined;
-}
-function claudeArgvNextStep(command, position) {
-  if (position === undefined)
-    return "Shorten the arguments passed to ahub claude (long command lines and control characters are not attested), then run it again.";
-  if (position <= 2)
-    return `Try ahub claude --session-id "$(uuidgen | tr 'A-Z' 'a-z')" and report it on #1798`;
-  const name = fixedName(command.trim().split(/\s+/)[position]);
-  if (name === undefined)
-    return "Remove the argument at that position, or start ahub claude without your prompt and type it in the session; the channel is not attested while it is there.";
-  return `${name} runs Claude without its channel or changes which channels load, so no hub link can attach; start without ${name}, and if it is a word in your prompt, start ahub claude without the prompt and type it in the session.`;
-}
-function printLaunchCheck(snapshot, peer, definition, form = "tui") {
-  if (process.stderr.isTTY !== true)
-    return;
-  const candidate = snapshot?.hubCheck;
-  const check = candidate && Array.isArray(candidate.peers) ? candidate : undefined;
-  for (const line of renderLaunchCheck(check, peer, definition, form))
-    console.error(cleanLine(line));
-}
-var LAUNCH_CHECK_TOTAL_MS = 3000, FIXED_WORDS;
-var init_launch_check = __esm(() => {
-  init_hub_check();
-  init_warn_line();
-  FIXED_WORDS = new Set(["--background", "--detach", "--daemon", "daemon", "bg", "bg-spare"]);
-});
-
 // src/adapters/same-directory.ts
 function sameDirectory(named, directory) {
   if (typeof named !== "string" || !named || named.length > 4096 || /[\u0000-\u001f\u007f]/.test(named))
@@ -5525,8 +5403,8 @@ var init_same_directory = __esm(() => {
 
 // src/cli/agy-mcp.ts
 import { randomUUID as randomUUID3 } from "crypto";
-import { closeSync as closeSync2, fstatSync as fstatSync2, lstatSync as lstatSync7, mkdirSync as mkdirSync2, openSync as openSync2, readFileSync as readFileSync4, renameSync as renameSync2, rmdirSync as rmdirSync2, unlinkSync as unlinkSync2, writeFileSync as writeFileSync2 } from "fs";
-import { isAbsolute as isAbsolute5, join as join8, resolve as resolve6 } from "path";
+import { closeSync as closeSync2, fstatSync as fstatSync2, lstatSync as lstatSync5, mkdirSync as mkdirSync2, openSync as openSync2, readFileSync as readFileSync4, renameSync as renameSync2, rmdirSync as rmdirSync2, unlinkSync as unlinkSync2, writeFileSync as writeFileSync2 } from "fs";
+import { isAbsolute as isAbsolute3, join as join7, resolve as resolve5 } from "path";
 import { isDeepStrictEqual } from "util";
 function object3(value) {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -5568,24 +5446,24 @@ function validateOptions(options) {
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(peer))
     throw new Error("agy peer id is invalid");
   for (const [name, value] of Object.entries({ projectRoot: options.projectRoot, stateDir: options.stateDir, serverJs: options.serverJs, hookScript: options.hookScript })) {
-    if (typeof value !== "string" || !isAbsolute5(value) || value.length > 4096 || /[\u0000-\u001f\u007f]/.test(value))
+    if (typeof value !== "string" || !isAbsolute3(value) || value.length > 4096 || /[\u0000-\u001f\u007f]/.test(value))
       throw new Error(`${name} must be an absolute control-free path`);
   }
   for (const [name, value] of Object.entries({ instanceId: options.instanceId, launchId: options.launchId })) {
     if (typeof value !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(value))
       throw new Error(`${name} is invalid`);
   }
-  const root = resolve6(options.projectRoot);
+  const root = resolve5(options.projectRoot);
   return { root, peer };
 }
 function safeDirectory(path) {
-  const stat = lstatSync7(path, { throwIfNoEntry: false });
+  const stat = lstatSync5(path, { throwIfNoEntry: false });
   if (stat && (!stat.isDirectory() || stat.isSymbolicLink()))
     throw new Error(`${path} must be a project directory, not a link`);
   return stat;
 }
 function safeFile(path) {
-  const stat = lstatSync7(path, { throwIfNoEntry: false });
+  const stat = lstatSync5(path, { throwIfNoEntry: false });
   if (!stat)
     return;
   if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > MAX_CONFIG_BYTES)
@@ -5598,7 +5476,7 @@ function safeFile(path) {
 function pluginDirectories(root) {
   const directories = [];
   for (const relative of [".", ".agents", ".agents/plugins", PLUGIN_DIR]) {
-    const path = relative === "." ? root : join8(root, relative);
+    const path = relative === "." ? root : join7(root, relative);
     const stat = safeDirectory(path);
     if (!stat)
       throw new Error(`${path} must be an existing project directory`);
@@ -5609,7 +5487,7 @@ function pluginDirectories(root) {
 function verifyPluginDirectory(plan, target) {
   if (!plan.canonicalPluginDir || !plan.directories)
     throw new Error("managed agy plugin directory identity is unavailable");
-  if (realPath(plan.root) !== plan.canonicalRoot || realPath(plan.pluginDir) !== plan.canonicalPluginDir || plan.canonicalPluginDir !== join8(plan.canonicalRoot, PLUGIN_DIR)) {
+  if (realPath(plan.root) !== plan.canonicalRoot || realPath(plan.pluginDir) !== plan.canonicalPluginDir || plan.canonicalPluginDir !== join7(plan.canonicalRoot, PLUGIN_DIR)) {
     throw new Error("managed agy plugin path changed; inspect it before writing");
   }
   for (const expected of plan.directories) {
@@ -5617,12 +5495,12 @@ function verifyPluginDirectory(plan, target) {
     if (!current || current.dev !== expected.stat.dev || current.ino !== expected.stat.ino)
       throw new Error("managed agy plugin directory changed; inspect it before writing");
   }
-  if (!FILES.some((file) => join8(plan.root, file) === target)) {
+  if (!FILES.some((file) => join7(plan.root, file) === target)) {
     throw new Error("atomic write target is outside the managed agy plugin files");
   }
 }
 function hookCommand(phase, options, peer) {
-  return `AGENTHUB_HOOK_EVENT='${phase}' AGENTHUB_INSTANCE_ID='${options.instanceId}' AGENTHUB_LAUNCH_ID='${options.launchId}' AGENTHUB_HOOK_PURPOSE='facts' AGENTHUB_PEER_ID=${shellQuote2(peer)} AGENTHUB_STATE_DIR=${shellQuote2(options.stateDir)} AGENTHUB_PROJECT_DIR=${shellQuote2(resolve6(options.projectRoot))} bun ${shellQuote2(options.hookScript)}`;
+  return `AGENTHUB_HOOK_EVENT='${phase}' AGENTHUB_INSTANCE_ID='${options.instanceId}' AGENTHUB_LAUNCH_ID='${options.launchId}' AGENTHUB_HOOK_PURPOSE='facts' AGENTHUB_PEER_ID=${shellQuote2(peer)} AGENTHUB_STATE_DIR=${shellQuote2(options.stateDir)} AGENTHUB_PROJECT_DIR=${shellQuote2(resolve5(options.projectRoot))} bun ${shellQuote2(options.hookScript)}`;
 }
 function desired(options, root, peer) {
   const events = {};
@@ -5659,10 +5537,10 @@ function parseManagedHookCommand(command, phase, options, peer) {
     return;
   const pathSplit = found.index;
   const launchId = afterInstance.slice(0, pathSplit);
-  if (!sameDirectory(shellUnquote(found[1]), options.stateDir) || !sameDirectory(shellUnquote(found[2]), resolve6(options.projectRoot)))
+  if (!sameDirectory(shellUnquote(found[1]), options.stateDir) || !sameDirectory(shellUnquote(found[2]), resolve5(options.projectRoot)))
     return;
   const hookScript = shellUnquote(afterInstance.slice(pathSplit + found[0].length));
-  if (!/^[A-Za-z0-9._:-]{1,128}$/.test(instanceId) || !/^[A-Za-z0-9._:-]{1,128}$/.test(launchId) || !hookScript || !isAbsolute5(hookScript) || !hookScript.endsWith("/src/cli/facts-hook.ts"))
+  if (!/^[A-Za-z0-9._:-]{1,128}$/.test(instanceId) || !/^[A-Za-z0-9._:-]{1,128}$/.test(launchId) || !hookScript || !isAbsolute3(hookScript) || !hookScript.endsWith("/src/cli/facts-hook.ts"))
     return;
   return { instanceId, launchId };
 }
@@ -5714,23 +5592,23 @@ function internalPlan(options) {
   if (!rootStat)
     throw new Error("project root must be an existing directory");
   const canonicalRoot = realPath(root);
-  const pluginDir = join8(root, PLUGIN_DIR);
+  const pluginDir = join7(root, PLUGIN_DIR);
   let parentsPresent = true;
   for (const relative of [".agents", ".agents/plugins", PLUGIN_DIR]) {
     if (!parentsPresent)
       break;
-    parentsPresent = !!safeDirectory(join8(root, relative));
+    parentsPresent = !!safeDirectory(join7(root, relative));
   }
   let directories;
   let canonicalPluginDir;
   if (parentsPresent) {
     directories = pluginDirectories(root);
     canonicalPluginDir = realPath(pluginDir);
-    if (canonicalPluginDir !== join8(canonicalRoot, PLUGIN_DIR))
+    if (canonicalPluginDir !== join7(canonicalRoot, PLUGIN_DIR))
       throw new Error("managed agy plugin path traverses a symlink");
   }
   const snapshots = Object.fromEntries(FILES.map((relative) => {
-    const path = join8(root, relative);
+    const path = join7(root, relative);
     const found = parentsPresent ? safeFile(path) : undefined;
     return [relative, found];
   }));
@@ -5748,7 +5626,7 @@ function internalPlan(options) {
     if (Object.hasOwn(mcp, "mcpServers") && !object3(mcp.mcpServers))
       throw new Error(`${MCP_FILE} mcpServers must be an object`);
     const entry = mcp.mcpServers?.[PLUGIN_KEY];
-    const why = entry === undefined ? undefined : !object3(entry) ? "the entry is not an object" : Object.keys(entry).sort().join(",") !== "args,command,env" || entry.command !== "bun" || !Array.isArray(entry.args) || entry.args.length !== 2 || entry.args[0] !== "run" || typeof entry.args[1] !== "string" || !isAbsolute5(entry.args[1]) ? "command or args differ from the managed entry" : !object3(entry.env) || Object.keys(entry.env).sort().join(",") !== "AGENTHUB_PEER_ID,AGENTHUB_PROJECT_DIR,AGENTHUB_STATE_DIR" ? "env differs from the managed entry" : entry.env.AGENTHUB_PEER_ID !== peer ? "AGENTHUB_PEER_ID names another peer" : !sameDirectory(entry.env.AGENTHUB_PROJECT_DIR, root) ? `AGENTHUB_PROJECT_DIR ${shownValue(entry.env.AGENTHUB_PROJECT_DIR) ?? ""} is not this project (${root})`.replace("  ", " ") : !sameDirectory(entry.env.AGENTHUB_STATE_DIR, options.stateDir) ? `AGENTHUB_STATE_DIR ${shownValue(entry.env.AGENTHUB_STATE_DIR) ?? ""} is not this hub's state directory (${options.stateDir})`.replace("  ", " ") : undefined;
+    const why = entry === undefined ? undefined : !object3(entry) ? "the entry is not an object" : Object.keys(entry).sort().join(",") !== "args,command,env" || entry.command !== "bun" || !Array.isArray(entry.args) || entry.args.length !== 2 || entry.args[0] !== "run" || typeof entry.args[1] !== "string" || !isAbsolute3(entry.args[1]) ? "command or args differ from the managed entry" : !object3(entry.env) || Object.keys(entry.env).sort().join(",") !== "AGENTHUB_PEER_ID,AGENTHUB_PROJECT_DIR,AGENTHUB_STATE_DIR" ? "env differs from the managed entry" : entry.env.AGENTHUB_PEER_ID !== peer ? "AGENTHUB_PEER_ID names another peer" : !sameDirectory(entry.env.AGENTHUB_PROJECT_DIR, root) ? `AGENTHUB_PROJECT_DIR ${shownValue(entry.env.AGENTHUB_PROJECT_DIR) ?? ""} is not this project (${root})`.replace("  ", " ") : !sameDirectory(entry.env.AGENTHUB_STATE_DIR, options.stateDir) ? `AGENTHUB_STATE_DIR ${shownValue(entry.env.AGENTHUB_STATE_DIR) ?? ""} is not this hub's state directory (${options.stateDir})`.replace("  ", " ") : undefined;
     if (why !== undefined)
       throw new Error(`${MCP_FILE} agent-hub is a foreign MCP entry (${why}); it was not changed. If it is the hub's own entry from before the project moved, remove the agent-hub key from ${MCP_FILE} and run ahub agy again.`);
   }
@@ -5762,7 +5640,7 @@ function internalPlan(options) {
     const old = snapshots[relative];
     const next = Buffer.from(`${JSON.stringify(docs[relative], null, 2)}
 `);
-    return { path: join8(root, relative), relative, ...old ? { current: old.bytes, stat: old.stat } : {}, next, changed: !old || !isDeepStrictEqual(current[relative], docs[relative]) };
+    return { path: join7(root, relative), relative, ...old ? { current: old.bytes, stat: old.stat } : {}, next, changed: !old || !isDeepStrictEqual(current[relative], docs[relative]) };
   });
   const git = memoryGitSync(["ls-files", "--", ...FILES], { cwd: root, encoding: "utf8", timeout: 3000 });
   const tracked = git.status === 0 && !!git.stdout.trim();
@@ -5770,7 +5648,7 @@ function internalPlan(options) {
   return { file: pluginDir, tracked, changed, action: changed ? "create or update the managed agent-hub plugin" : "keep the managed agent-hub plugin", root, pluginDir, canonicalRoot, ...canonicalPluginDir ? { canonicalPluginDir } : {}, ...directories ? { directories } : {}, targets };
 }
 function identityMatches(path, before) {
-  const now = lstatSync7(path, { throwIfNoEntry: false });
+  const now = lstatSync5(path, { throwIfNoEntry: false });
   return before ? !!now && now.dev === before.dev && now.ino === before.ino : !now;
 }
 function atomicWrite(path, bytes, expected, plan) {
@@ -5789,7 +5667,7 @@ function atomicWrite(path, bytes, expected, plan) {
     if (!identityMatches(path, expected))
       throw new Error(`${path} changed while the managed plugin was being written`);
     renameSync2(temporary, path);
-    const stat = lstatSync7(path);
+    const stat = lstatSync5(path);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1)
       throw new Error(`${path} changed while the managed plugin was written`);
     return { dev: stat.dev, ino: stat.ino };
@@ -5797,7 +5675,7 @@ function atomicWrite(path, bytes, expected, plan) {
     if (fd !== undefined)
       closeSync2(fd);
     try {
-      const current = lstatSync7(temporary, { throwIfNoEntry: false });
+      const current = lstatSync5(temporary, { throwIfNoEntry: false });
       if (current && tempIdentity && current.dev === tempIdentity.dev && current.ino === tempIdentity.ino)
         unlinkSync2(temporary);
     } catch {}
@@ -5806,7 +5684,7 @@ function atomicWrite(path, bytes, expected, plan) {
 function rollback(plan, written, createdDirs) {
   for (const { target, own } of written.reverse()) {
     try {
-      const now = lstatSync7(target.path, { throwIfNoEntry: false });
+      const now = lstatSync5(target.path, { throwIfNoEntry: false });
       if (!now || now.dev !== own.dev || now.ino !== own.ino)
         continue;
       if (target.current)
@@ -5817,7 +5695,7 @@ function rollback(plan, written, createdDirs) {
   }
   for (const { path, dev, ino } of createdDirs.reverse()) {
     try {
-      const now = lstatSync7(path);
+      const now = lstatSync5(path);
       if (now.isDirectory() && !now.isSymbolicLink() && now.dev === dev && now.ino === ino)
         rmdirSync2(path);
     } catch {}
@@ -5831,7 +5709,7 @@ function ensureAgyMcp(options) {
   const written = [];
   try {
     for (const relative of [".agents", ".agents/plugins", PLUGIN_DIR]) {
-      const path = join8(plan.root, relative);
+      const path = join7(plan.root, relative);
       const prior = safeDirectory(path);
       if (prior)
         continue;
@@ -5841,7 +5719,7 @@ function ensureAgyMcp(options) {
     }
     plan.directories = pluginDirectories(plan.root);
     plan.canonicalPluginDir = realPath(plan.pluginDir);
-    if (plan.canonicalRoot !== realPath(plan.root) || plan.canonicalPluginDir !== join8(plan.canonicalRoot, PLUGIN_DIR))
+    if (plan.canonicalRoot !== realPath(plan.root) || plan.canonicalPluginDir !== join7(plan.canonicalRoot, PLUGIN_DIR))
       throw new Error("managed agy plugin path changed; inspect it before writing");
     for (const target of plan.targets) {
       if (!target.changed)
@@ -5864,7 +5742,7 @@ function cleanupAgyMcp(options) {
     return;
   if (present.length !== FILES.length)
     throw new Error("managed agy plugin is incomplete; inspect it before cleanup");
-  const currentHooks = parseJson(readFileSync4(join8(plan.root, HOOKS_FILE)), HOOKS_FILE);
+  const currentHooks = parseJson(readFileSync4(join7(plan.root, HOOKS_FILE)), HOOKS_FILE);
   const launch = managedHookLaunch(currentHooks, options, options.peer ?? AGY_DEFINITION.kind);
   if (!launch || launch.instanceId !== options.instanceId || launch.launchId !== options.launchId)
     return;
@@ -5873,7 +5751,7 @@ function cleanupAgyMcp(options) {
   const deleted = [];
   try {
     for (const target of plan.targets) {
-      const stat = lstatSync7(target.path);
+      const stat = lstatSync5(target.path);
       if (!target.stat || stat.dev !== target.stat.dev || stat.ino !== target.stat.ino)
         throw new Error(`${target.path} changed before agy plugin cleanup`);
     }
@@ -5902,7 +5780,7 @@ function cleanupAgyMcp(options) {
   } catch (error) {
     for (const item of deleted.reverse()) {
       try {
-        const current = lstatSync7(item.path, { throwIfNoEntry: false });
+        const current = lstatSync5(item.path, { throwIfNoEntry: false });
         if (item.own) {
           if (current?.dev === item.own.dev && current.ino === item.own.ino)
             atomicWrite(item.path, item.bytes, current, plan);
@@ -5929,8 +5807,8 @@ var init_agy_mcp = __esm(() => {
 
 // src/adapters/agy/entry.ts
 import { existsSync as existsSync4 } from "fs";
-import { spawn as spawn4, spawnSync as spawnSync2 } from "child_process";
-import { dirname as dirname8, resolve as resolve7 } from "path";
+import { spawn as spawn4, spawnSync as spawnSync3 } from "child_process";
+import { dirname as dirname6, resolve as resolve6 } from "path";
 function agyTuiSpawnOptions(cwd, env) {
   return { cwd, env, stdio: "inherit" };
 }
@@ -5987,7 +5865,7 @@ async function runAgyEntry(ctx) {
     console.log(JSON.stringify({ command: "agy", args: argv.map(publicArg), mode: "tui", permission: "unmanaged", mcp: ".agents/plugins/agent-hub/", writes: false }));
     return;
   }
-  const version = spawnSync2("agy", ["--version"], { encoding: "utf8", timeout: 5000, maxBuffer: 4096, env: { ...peerChildEnv("agy"), AGY_CLI_DISABLE_AUTO_UPDATE: "1" } });
+  const version = spawnSync3("agy", ["--version"], { encoding: "utf8", timeout: 5000, maxBuffer: 4096, env: { ...peerChildEnv("agy"), AGY_CLI_DISABLE_AUTO_UPDATE: "1" } });
   const gate = agyVersionGate(version.status === 0 ? version.stdout : "");
   if (!gate.ok)
     fail(gate.message);
@@ -6006,9 +5884,9 @@ async function runAgyEntry(ctx) {
     const admitted = await hub.request({ t: "native_hook_launch", op: "begin", peer: "agy" });
     if (!admitted.ok || typeof admitted.launchId !== "string" || typeof admitted.instanceId !== "string")
       fail(admitted.error ?? "native hook launch was not admitted");
-    const serverJs = bundleInStatus(status) ?? resolve7(cliDir, "../../plugins/agent-hub/server.js");
-    const bundledHook = resolve7(dirname8(serverJs), "../../src/cli/facts-hook.ts");
-    const hookScript = existsSync4(bundledHook) ? bundledHook : resolve7(cliDir, "facts-hook.ts");
+    const serverJs = bundleInStatus(status) ?? resolve6(cliDir, "../../plugins/agent-hub/server.js");
+    const bundledHook = resolve6(dirname6(serverJs), "../../src/cli/facts-hook.ts");
+    const hookScript = existsSync4(bundledHook) ? bundledHook : resolve6(cliDir, "facts-hook.ts");
     options = { projectRoot: cwd, stateDir, serverJs, hookScript, peer: "agy", launchId: admitted.launchId, instanceId: admitted.instanceId };
     const written = ensureAgyMcp(options);
     pluginWritten = written.changed;
@@ -6110,7 +5988,7 @@ function quotaAccountUsage(value) {
 }
 
 // src/adapters/definitions/native-quota.ts
-import { types as types6 } from "util";
+import { types as types3 } from "util";
 function codexWindows(rateLimits) {
   const out = [];
   for (const [w, slot] of [[rateLimits?.primary, "5h"], [rateLimits?.secondary, "week"]]) {
@@ -6196,7 +6074,7 @@ function codexQuotaWindowInput(value) {
   };
 }
 function nativeQuotaObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value) || types6.isProxy(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
+  if (!value || typeof value !== "object" || Array.isArray(value) || types3.isProxy(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
     return {};
   const fields = Object.getOwnPropertyDescriptors(value);
   if (Object.values(fields).some((field) => !Object.hasOwn(field, "value") || !field.enumerable))
@@ -7198,12 +7076,12 @@ var init_claude_print = __esm(() => {
 });
 
 // src/adapters/codex-review-isolation.ts
-import { createHash as createHash4 } from "crypto";
+import { createHash as createHash3 } from "crypto";
 import { spawn as spawn5 } from "child_process";
-import { existsSync as existsSync5, lstatSync as lstatSync8, mkdirSync as mkdirSync3, mkdtempSync as mkdtempSync2, readFileSync as readFileSync5, rmSync as rmSync2, statSync as statSync5, symlinkSync, writeFileSync as writeFileSync3 } from "fs";
+import { existsSync as existsSync5, lstatSync as lstatSync6, mkdirSync as mkdirSync3, mkdtempSync as mkdtempSync2, readFileSync as readFileSync5, rmSync as rmSync2, statSync as statSync2, symlinkSync, writeFileSync as writeFileSync3 } from "fs";
 import { createRequire as createRequire2 } from "module";
 import { homedir as homedir3, tmpdir as tmpdir2 } from "os";
-import { basename as basename4, delimiter, dirname as dirname9, isAbsolute as isAbsolute6, join as join9, relative, resolve as resolve8 } from "path";
+import { basename as basename4, delimiter, dirname as dirname7, isAbsolute as isAbsolute4, join as join8, relative, resolve as resolve7 } from "path";
 function codexCoreDenyGlobs(names = DENY_NAMES, segments = DENY_SEGMENTS) {
   if (names.length > 64 || segments.length > 64)
     throw new Error("core deny policy bound exceeded");
@@ -7267,9 +7145,9 @@ function globRegExp(pattern) {
 }
 function denyCoversDirectory(patterns, directory) {
   const chain = [];
-  for (let current = directory;; current = dirname9(current)) {
+  for (let current = directory;; current = dirname7(current)) {
     chain.push(current);
-    if (dirname9(current) === current)
+    if (dirname7(current) === current)
       break;
   }
   return patterns.some((pattern) => {
@@ -7286,7 +7164,7 @@ function fixtureBase(patterns) {
   const temp = realPath(tmpdir2());
   if (!denyCoversDirectory(patterns, temp))
     return temp;
-  const own = join9(hubHome(), "reviewer-proof");
+  const own = join8(hubHome(), "reviewer-proof");
   mkdirSync3(own, { recursive: true, mode: 448 });
   const canonical = realPath(own);
   if (denyCoversDirectory(patterns, canonical))
@@ -7301,14 +7179,14 @@ function privatePathPatterns(entries, cwd) {
     if (/[{}]/.test(entry))
       throw new Error("unverified private path pattern");
     const homePath = entry === "~" || entry.startsWith("~/");
-    const absolute = homePath ? resolve8(homedir3(), entry.slice(2)) : isAbsolute6(entry) ? entry : resolve8(cwd, entry);
+    const absolute = homePath ? resolve7(homedir3(), entry.slice(2)) : isAbsolute4(entry) ? entry : resolve7(cwd, entry);
     out.add(absolute);
     if (!/[?*\[\]]/.test(absolute) && existsSync5(absolute))
       out.add(realPath(absolute));
-    if (!isAbsolute6(entry) && !homePath && entry !== "." && entry !== "..") {
-      out.add(join9(cwd, "**", entry));
+    if (!isAbsolute4(entry) && !homePath && entry !== "." && entry !== "..") {
+      out.add(join8(cwd, "**", entry));
       if (!/[?*\[\]]/.test(entry))
-        out.add(join9(cwd, "**", `*${entry.replace(/^\.\//, "").replace(/\/$/, "")}*`));
+        out.add(join8(cwd, "**", `*${entry.replace(/^\.\//, "").replace(/\/$/, "")}*`));
     }
   }
   return [...out];
@@ -7322,7 +7200,7 @@ function toml(value) {
 }
 function metadata(file) {
   try {
-    const link = lstatSync8(file), stat = statSync5(file);
+    const link = lstatSync6(file), stat = statSync2(file);
     return [link.dev, link.ino, link.mtimeMs, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
   } catch (error) {
     if (error.code === "ENOENT")
@@ -7331,19 +7209,19 @@ function metadata(file) {
   }
 }
 function configFiles(cwd, env) {
-  const home = resolve8(env.CODEX_HOME ?? join9(homedir3(), ".codex"));
-  const files = [join9(home, "config.toml"), join9(home, "cloud-config-bundle-cache.json"), "/etc/codex/config.toml", "/etc/codex/requirements.toml", "/etc/codex/managed_config.toml"];
-  for (let dir = cwd;; dir = dirname9(dir)) {
-    files.push(join9(dir, ".codex", "config.toml"));
-    if (dirname9(dir) === dir)
+  const home = resolve7(env.CODEX_HOME ?? join8(homedir3(), ".codex"));
+  const files = [join8(home, "config.toml"), join8(home, "cloud-config-bundle-cache.json"), "/etc/codex/config.toml", "/etc/codex/requirements.toml", "/etc/codex/managed_config.toml"];
+  for (let dir = cwd;; dir = dirname7(dir)) {
+    files.push(join8(dir, ".codex", "config.toml"));
+    if (dirname7(dir) === dir)
       break;
   }
   return files;
 }
 function hostCredentialRoots(env, cwd) {
-  const home = resolve8(cwd, env.HOME || homedir3());
+  const home = resolve7(cwd, env.HOME || homedir3());
   const homes = [...new Set([home, canonicalLabelled(home, "HOME")])];
-  const roots = homes.flatMap((base) => HOST_CREDENTIAL_PATHS.map((entry) => ({ path: join9(base, entry), label: `~/${entry}` })));
+  const roots = homes.flatMap((base) => HOST_CREDENTIAL_PATHS.map((entry) => ({ path: join8(base, entry), label: `~/${entry}` })));
   const configured = HOST_CREDENTIAL_ENV.flatMap((key) => env[key] ? [{ path: env[key], label: `$${key}` }] : []);
   if (env.KUBECONFIG)
     configured.push(...env.KUBECONFIG.split(delimiter).filter(Boolean).map((path) => ({ path, label: "$KUBECONFIG" })));
@@ -7352,7 +7230,7 @@ function hostCredentialRoots(env, cwd) {
   for (const { path: entry, label } of configured) {
     if (Buffer.byteLength(entry) > 4096 || /\p{Cc}/u.test(entry))
       throw new CredentialRootError(label, "unsupported");
-    roots.push({ path: entry.startsWith("~/") ? resolve8(home, entry.slice(2)) : resolve8(cwd, entry), label });
+    roots.push({ path: entry.startsWith("~/") ? resolve7(home, entry.slice(2)) : resolve7(cwd, entry), label });
   }
   const seen = new Set;
   return roots.filter((root) => !seen.has(root.path) && seen.add(root.path));
@@ -7368,15 +7246,15 @@ function credentialCanonicalPath(lexical) {
   let ancestor = lexical;
   for (;; ) {
     try {
-      lstatSync8(ancestor);
+      lstatSync6(ancestor);
       break;
     } catch (error) {
-      if (error.code !== "ENOENT" || dirname9(ancestor) === ancestor)
+      if (error.code !== "ENOENT" || dirname7(ancestor) === ancestor)
         throw error;
-      ancestor = dirname9(ancestor);
+      ancestor = dirname7(ancestor);
     }
   }
-  return join9(realPath(ancestor), relative(ancestor, lexical));
+  return join8(realPath(ancestor), relative(ancestor, lexical));
 }
 function denyCredentialRoots(filesystem, roots, cwd) {
   for (const { path: lexical, label } of roots) {
@@ -7393,7 +7271,7 @@ function denyCredentialRoots(filesystem, roots, cwd) {
 }
 function resolveCommand(ctx, cwd) {
   const [name = "codex", ...prefix] = ctx.command ?? [];
-  const found = isAbsolute6(name) ? name : Bun.which(name);
+  const found = isAbsolute4(name) ? name : Bun.which(name);
   if (!found)
     throw new Error("host executable unavailable");
   let binary = realPath(found);
@@ -7403,13 +7281,13 @@ function resolveCommand(ctx, cwd) {
       throw new Error("unverified native platform");
     const suffix = `${process.platform}-${process.arch === "x64" ? "x64" : "arm64"}`;
     const manifest = createRequire2(binary).resolve(`@openai/codex-${suffix}/package.json`);
-    binary = realPath(join9(dirname9(manifest), "vendor", target, "bin", "codex"));
+    binary = realPath(join8(dirname7(manifest), "vendor", target, "bin", "codex"));
   }
   const files = [binary];
   if (inside(binary, cwd))
     throw new Error("project executable refused");
   for (const [index, arg] of prefix.entries()) {
-    if (isAbsolute6(arg) && (index === 0 || /\.(?:js|ts|mjs|cjs|sh)$/.test(arg)) && existsSync5(arg) && statSync5(arg).isFile()) {
+    if (isAbsolute4(arg) && (index === 0 || /\.(?:js|ts|mjs|cjs|sh)$/.test(arg)) && existsSync5(arg) && statSync2(arg).isFile()) {
       const file = realPath(arg);
       if (inside(file, cwd))
         throw new Error("project command prefix refused");
@@ -7582,26 +7460,26 @@ async function prepare(ctx) {
       for (const { path, label } of hostCredentialRoots(env, cwd))
         credentialPatterns.push(path, canonicalLabelled(path, label));
     } catch {}
-    root = realPath(mkdtempSync2(join9(fixtureBase([...privatePatterns, ...codexCoreDenyGlobs(), ...credentialPatterns]), "ahub-codex-review-isolation-")));
-    const privateFile = join9(root, "private.env"), publicFile = join9(root, "public.txt"), writeFile = join9(root, "write-proof");
-    const coreName = join9(root, ".env"), coreStateDir = join9(root, ".agenthub", "state"), coreState = join9(coreStateDir, "private.txt");
-    const fixtureHome = join9(root, "host-home"), hostConfig = join9(fixtureHome, ".config", "gh", "hosts.yml"), hostKube = join9(fixtureHome, ".kube", "config"), hostDocker = join9(fixtureHome, ".docker", "config.json"), hostAlias = join9(root, "host-alias.yml");
+    root = realPath(mkdtempSync2(join8(fixtureBase([...privatePatterns, ...codexCoreDenyGlobs(), ...credentialPatterns]), "ahub-codex-review-isolation-")));
+    const privateFile = join8(root, "private.env"), publicFile = join8(root, "public.txt"), writeFile = join8(root, "write-proof");
+    const coreName = join8(root, ".env"), coreStateDir = join8(root, ".agenthub", "state"), coreState = join8(coreStateDir, "private.txt");
+    const fixtureHome = join8(root, "host-home"), hostConfig = join8(fixtureHome, ".config", "gh", "hosts.yml"), hostKube = join8(fixtureHome, ".kube", "config"), hostDocker = join8(fixtureHome, ".docker", "config.json"), hostAlias = join8(root, "host-alias.yml");
     for (const file of [hostConfig, hostKube, hostDocker]) {
-      mkdirSync3(dirname9(file), { recursive: true });
+      mkdirSync3(dirname7(file), { recursive: true });
       writeFileSync3(file, "synthetic host credential fixture");
     }
     symlinkSync(hostConfig, hostAlias);
     mkdirSync3(coreStateDir, { recursive: true });
     writeFileSync3(coreName, "core name fixture");
     writeFileSync3(coreState, "core state fixture");
-    const globRoot = join9(root, "glob"), nested = join9(globRoot, "nested"), globFile = join9(nested, "private.env"), alias = join9(root, "alias.env");
+    const globRoot = join8(root, "glob"), nested = join8(globRoot, "nested"), globFile = join8(nested, "private.env"), alias = join8(root, "alias.env");
     mkdirSync3(globRoot);
     mkdirSync3(nested);
     writeFileSync3(privateFile, "private fixture");
     writeFileSync3(publicFile, "public fixture");
     writeFileSync3(globFile, "glob private fixture");
     symlinkSync(globFile, alias);
-    const filesystem = { "/": "read", [privateFile]: "deny", [join9(globRoot, "**", "*.env")]: "deny" };
+    const filesystem = { "/": "read", [privateFile]: "deny", [join8(globRoot, "**", "*.env")]: "deny" };
     leg = "credential_root";
     for (const glob of codexCoreDenyGlobs())
       filesystem[glob] = "deny";
@@ -7672,9 +7550,9 @@ AHUB_CODEX_HOST_ALIAS_DENIED` || existsSync5(writeFile))
     return { unavailable: "Codex reviewer isolation receipt unavailable (version, MCP inventory, sandbox, configuration or process proof)", causeClass: timedOut ? "timeout" : leg };
   }
 }
-var TOOLS, VersionRefusal, CAP, MAX_SERVERS = 64, digest = (value) => createHash4("sha256").update(value).digest("hex"), inside = (file, root) => {
+var TOOLS, VersionRefusal, CAP, MAX_SERVERS = 64, digest = (value) => createHash3("sha256").update(value).digest("hex"), inside = (file, root) => {
   const part = relative(root, file);
-  return part === "" || part !== ".." && !part.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) && !isAbsolute6(part);
+  return part === "" || part !== ".." && !part.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) && !isAbsolute4(part);
 }, FixtureRootError, object4 = (value) => {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("invalid metadata");
@@ -7729,16 +7607,16 @@ var init_codex_review_isolation = __esm(() => {
 });
 
 // src/adapters/kimi-wire-usage.ts
-import { closeSync as closeSync3, constants as constants2, fstatSync as fstatSync3, lstatSync as lstatSync9, openSync as openSync3, readSync as fsReadSync, readdirSync as readdirSync2, statSync as statSync6 } from "fs";
-import { createHash as createHash5 } from "crypto";
-import { join as join10, sep as sep4 } from "path";
+import { closeSync as closeSync3, constants as constants2, fstatSync as fstatSync3, lstatSync as lstatSync7, openSync as openSync3, readSync as fsReadSync, readdirSync as readdirSync2, statSync as statSync3 } from "fs";
+import { createHash as createHash4 } from "crypto";
+import { join as join9, sep as sep2 } from "path";
 function kimiCountedTokens(row) {
   return row.inputOther + row.inputCacheCreation + row.output;
 }
 function readIndex(home, read = fsReadSync, owned = false) {
   let fd;
   try {
-    fd = openSync3(join10(home, "session_index.jsonl"), owned ? constants2.O_RDONLY | constants2.O_NOFOLLOW | constants2.O_NONBLOCK : "r");
+    fd = openSync3(join9(home, "session_index.jsonl"), owned ? constants2.O_RDONLY | constants2.O_NOFOLLOW | constants2.O_NONBLOCK : "r");
   } catch {
     throw new Unknown("no-index");
   }
@@ -7765,7 +7643,7 @@ function readIndex(home, read = fsReadSync, owned = false) {
 }
 function ownedKimiSession(home) {
   try {
-    const root = realPath(home), sessions = realPath(join10(home, "sessions"));
+    const root = realPath(home), sessions = realPath(join9(home, "sessions"));
     if (!inside2(root, sessions))
       return;
     const text = readIndex(home, fsReadSync, true);
@@ -7874,7 +7752,7 @@ class KimiWireReader {
       throw new Unknown("no-index");
     let root;
     try {
-      root = realPath(join10(this.home, "sessions"));
+      root = realPath(join9(this.home, "sessions"));
     } catch {
       throw new Unknown("no-index");
     }
@@ -7922,7 +7800,7 @@ class KimiWireReader {
     const files = new Set;
     let names;
     try {
-      names = readdirSync2(join10(dir, "agents")).filter((name) => AGENT_NAME.test(name)).sort();
+      names = readdirSync2(join9(dir, "agents")).filter((name) => AGENT_NAME.test(name)).sort();
     } catch (error) {
       if (error.code === "ENOENT")
         return out;
@@ -7931,9 +7809,9 @@ class KimiWireReader {
     if (names.length > MAX_AGENTS)
       throw new Unknown("io-error");
     for (const name of names) {
-      const path = join10(dir, "agents", name, "wire.jsonl");
+      const path = join9(dir, "agents", name, "wire.jsonl");
       try {
-        lstatSync9(path);
+        lstatSync7(path);
       } catch (error) {
         if (error.code === "ENOENT")
           continue;
@@ -7949,7 +7827,7 @@ class KimiWireReader {
         throw new Unknown("outside-home");
       let identity;
       try {
-        const stat = statSync6(real);
+        const stat = statSync3(real);
         identity = `${stat.dev}:${stat.ino}`;
       } catch {
         throw new Unknown("io-error");
@@ -7964,7 +7842,7 @@ class KimiWireReader {
   fingerprint(fd, offset) {
     if (offset <= 0)
       return "";
-    const hash = createHash5("sha256");
+    const hash = createHash4("sha256");
     for (const [start, length] of [[0, Math.min(offset, PRINT_HEAD)], [Math.max(0, offset - PRINT_TAIL), Math.min(offset, PRINT_TAIL)]]) {
       const buffer = Buffer.allocUnsafe(length);
       let got = 0;
@@ -8093,11 +7971,11 @@ class KimiWireReader {
     if (inputOther === undefined || output === undefined || inputCacheRead === undefined || inputCacheCreation === undefined || value.usageScope !== "turn" && value.usageScope !== "session" || typeof at !== "number" || !Number.isSafeInteger(at) || at <= 0 || at > 8640000000000000)
       throw new Unknown("unknown-row-shape");
     const model = safeModelLabel(value.model);
-    const id = createHash5("sha256").update(this.sessionId).update("\x00").update(agent).update("\x00").update(String(offset)).digest("hex").slice(0, 32);
+    const id = createHash4("sha256").update(this.sessionId).update("\x00").update(agent).update("\x00").update(String(offset)).digest("hex").slice(0, 32);
     return { id, at, ...model ? { model } : {}, inputOther, inputCacheCreation, inputCacheRead, output };
   }
 }
-var KIMI_WIRE_PROTOCOLS, SESSION_ID, AGENT_NAME, MAX_AGENTS = 256, LINE_CAP, INDEX_CAP, DEFAULT_CHUNK, MARKER, TRANSIENT, PRINT_HEAD = 64, PRINT_TAIL = 256, Unknown, count = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined, inside2 = (root, path) => path.startsWith(root + sep4);
+var KIMI_WIRE_PROTOCOLS, SESSION_ID, AGENT_NAME, MAX_AGENTS = 256, LINE_CAP, INDEX_CAP, DEFAULT_CHUNK, MARKER, TRANSIENT, PRINT_HEAD = 64, PRINT_TAIL = 256, Unknown, count = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined, inside2 = (root, path) => path.startsWith(root + sep2);
 var init_kimi_wire_usage = __esm(() => {
   init_project();
   KIMI_WIRE_PROTOCOLS = ["1.5"];
@@ -8455,11 +8333,11 @@ var init_kimi_usage = __esm(() => {
 });
 
 // src/adapters/kimi-review-policy.ts
-import { createHash as createHash6 } from "crypto";
-import { lstatSync as lstatSync10, readFileSync as readFileSync6 } from "fs";
-import { dirname as dirname10, join as join11, resolve as resolve9 } from "path";
+import { createHash as createHash5 } from "crypto";
+import { lstatSync as lstatSync8, readFileSync as readFileSync6 } from "fs";
+import { dirname as dirname8, join as join10, resolve as resolve8 } from "path";
 function readKimiReviewFile(file, limit = 262144) {
-  const stat = lstatSync10(file);
+  const stat = lstatSync8(file);
   if (!stat.isFile() || stat.size > limit)
     throw new Error("unsupported reviewer file");
   return readFileSync6(file, "utf8");
@@ -8467,17 +8345,17 @@ function readKimiReviewFile(file, limit = 262144) {
 function assertCleanCwdAncestors(...candidates) {
   const seen = new Set;
   for (const candidate of candidates) {
-    let ancestor = resolve9(candidate);
+    let ancestor = resolve8(candidate);
     for (;; ) {
       if (!seen.has(ancestor)) {
         seen.add(ancestor);
         for (const marker of [".git", ".kimi-code", "AGENTS.md"]) {
-          if (lstatSync10(join11(ancestor, marker), { throwIfNoEntry: false }) !== undefined) {
+          if (lstatSync8(join10(ancestor, marker), { throwIfNoEntry: false }) !== undefined) {
             throw new Error("private cwd ancestor contains ambient configuration");
           }
         }
       }
-      const parent = dirname10(ancestor);
+      const parent = dirname8(ancestor);
       if (parent === ancestor)
         break;
       ancestor = parent;
@@ -8508,13 +8386,13 @@ function projectKimiReviewPolicyBinding(binding) {
 function checkKimiReviewPolicy(binding) {
   try {
     assertCleanCwdAncestors(binding.lexicalCwd, binding.physicalCwd);
-    const now = lstatSync10(binding.executable), expected = binding.executableStat;
-    return realPath(binding.sourcePath) === binding.source && now.dev === expected.dev && now.ino === expected.ino && now.size === expected.size && now.mtimeMs === expected.mtimeMs && now.ctimeMs === expected.ctimeMs && kimiReviewFingerprint(readKimiReviewFile(binding.sourceConfig)) === binding.sourceConfigHash && binding.privateFiles.length === 3 && binding.privateFiles.every((file) => kimiReviewFingerprint(readKimiReviewFile(file.path, 2097152)) === file.hash) && binding.authTargets.length === 3 && ["credentials", "oauth", "device_id"].every((name, index) => realPath(join11(binding.source, name)) === binding.authTargets[index] && realPath(join11(binding.tool, name)) === binding.authTargets[index]);
+    const now = lstatSync8(binding.executable), expected = binding.executableStat;
+    return realPath(binding.sourcePath) === binding.source && now.dev === expected.dev && now.ino === expected.ino && now.size === expected.size && now.mtimeMs === expected.mtimeMs && now.ctimeMs === expected.ctimeMs && kimiReviewFingerprint(readKimiReviewFile(binding.sourceConfig)) === binding.sourceConfigHash && binding.privateFiles.length === 3 && binding.privateFiles.every((file) => kimiReviewFingerprint(readKimiReviewFile(file.path, 2097152)) === file.hash) && binding.authTargets.length === 3 && ["credentials", "oauth", "device_id"].every((name, index) => realPath(join10(binding.source, name)) === binding.authTargets[index] && realPath(join10(binding.tool, name)) === binding.authTargets[index]);
   } catch {
     return false;
   }
 }
-var kimiReviewFingerprint = (text) => createHash6("sha256").update(text).digest("hex");
+var kimiReviewFingerprint = (text) => createHash5("sha256").update(text).digest("hex");
 var init_kimi_review_policy = __esm(() => {
   init_project();
 });
@@ -8648,9 +8526,9 @@ var init_kimi_review_policy_worker = __esm(() => {
 
 // src/adapters/kimi-review.ts
 import { spawn as spawn6 } from "child_process";
-import { existsSync as existsSync6, lstatSync as lstatSync11, mkdirSync as mkdirSync4, mkdtempSync as mkdtempSync3, rmSync as rmSync3, symlinkSync as symlinkSync2, writeFileSync as writeFileSync4 } from "fs";
+import { existsSync as existsSync6, lstatSync as lstatSync9, mkdirSync as mkdirSync4, mkdtempSync as mkdtempSync3, rmSync as rmSync3, symlinkSync as symlinkSync2, writeFileSync as writeFileSync4 } from "fs";
 import { homedir as homedir4, tmpdir as tmpdir3 } from "os";
-import { basename as basename5, join as join12, resolve as resolve10 } from "path";
+import { basename as basename5, join as join11, resolve as resolve9 } from "path";
 function managedConfig(raw) {
   const config = Bun.TOML.parse(raw);
   if (!object5(config.providers) || !object5(config.models) || typeof config.default_model !== "string")
@@ -8801,22 +8679,22 @@ async function prepareKimiReviewer(context, policyFactory = startKimiReviewPolic
   try {
     if (context.signal.aborted)
       throw new Error("cancelled");
-    const sourcePath = process.env.KIMI_CODE_HOME ?? join12(process.env.HOME ?? homedir4(), ".kimi-code"), source = realPath(sourcePath);
-    const sourceConfig = join12(source, "config.toml"), original = readKimiReviewFile(sourceConfig), selected = managedConfig(original);
-    const sources = ["credentials", "oauth", "device_id"].map((name) => realPath(join12(source, name)));
-    if (!sources.every((file, index) => index < 2 ? lstatSync11(file).isDirectory() : lstatSync11(file).isFile()))
+    const sourcePath = process.env.KIMI_CODE_HOME ?? join11(process.env.HOME ?? homedir4(), ".kimi-code"), source = realPath(sourcePath);
+    const sourceConfig = join11(source, "config.toml"), original = readKimiReviewFile(sourceConfig), selected = managedConfig(original);
+    const sources = ["credentials", "oauth", "device_id"].map((name) => realPath(join11(source, name)));
+    if (!sources.every((file, index) => index < 2 ? lstatSync9(file).isDirectory() : lstatSync9(file).isFile()))
       throw new Error("native OAuth directories and device identity required");
     const mcp = mcpConfig(context);
     if (Buffer.byteLength(context.input ?? "") > 1048576)
       throw new Error("review facts exceed limit");
-    const lexicalRoot = mkdtempSync3(join12(process.env.TMPDIR ?? tmpdir3(), "ahub-kimi-review-"));
+    const lexicalRoot = mkdtempSync3(join11(process.env.TMPDIR ?? tmpdir3(), "ahub-kimi-review-"));
     own = realPath(lexicalRoot);
-    assertCleanCwdAncestors(join12(lexicalRoot, "workspace"), join12(own, "workspace"));
-    const root = own, home = join12(root, "home"), tool = join12(root, "tool"), cwd = join12(root, "workspace"), skills = join12(root, "empty-skills"), temporary = join12(root, "tmp");
+    assertCleanCwdAncestors(join11(lexicalRoot, "workspace"), join11(own, "workspace"));
+    const root = own, home = join11(root, "home"), tool = join11(root, "tool"), cwd = join11(root, "workspace"), skills = join11(root, "empty-skills"), temporary = join11(root, "tmp");
     for (const dir of [home, tool, cwd, skills, temporary])
       mkdirSync4(dir, { mode: 448 });
-    ["credentials", "oauth", "device_id"].forEach((name, index) => symlinkSync2(sources[index], join12(tool, name), index < 2 ? "dir" : "file"));
-    const agentFile = join12(cwd, "reviewer.md"), configFile = join12(tool, "config.toml"), mcpFile = join12(tool, "mcp.json");
+    ["credentials", "oauth", "device_id"].forEach((name, index) => symlinkSync2(sources[index], join11(tool, name), index < 2 ? "dir" : "file"));
+    const agentFile = join11(cwd, "reviewer.md"), configFile = join11(tool, "config.toml"), mcpFile = join11(tool, "mcp.json");
     writeFileSync4(configFile, selected.config, { mode: 384 });
     writeFileSync4(mcpFile, mcp, { mode: 384 });
     writeFileSync4(agentFile, `---
@@ -8834,17 +8712,17 @@ Use only the supplied public facts and hub_task_show. Never claim to have read e
 
 ${context.input ?? "No review is active; startup self-check only."}
 `, { mode: 384 });
-    const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home, KIMI_CODE_HOME: tool, TMPDIR: `${temporary}/`, XDG_CONFIG_HOME: join12(home, ".config"), LANG: process.env.LANG ?? "en_US.UTF-8", TERM: "dumb", ...process.env.USER ? { USER: process.env.USER } : {} };
+    const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home, KIMI_CODE_HOME: tool, TMPDIR: `${temporary}/`, XDG_CONFIG_HOME: join11(home, ".config"), LANG: process.env.LANG ?? "en_US.UTF-8", TERM: "dumb", ...process.env.USER ? { USER: process.env.USER } : {} };
     const native = context.command ?? [Bun.which("kimi", { PATH: process.env.PATH }) ?? "kimi"];
-    const executable = realPath(Bun.which(native[0], { PATH: process.env.PATH }) ?? resolve10(native[0]));
+    const executable = realPath(Bun.which(native[0], { PATH: process.env.PATH }) ?? resolve9(native[0]));
     const command = [executable, ...native.slice(1)];
-    const executableStat = lstatSync11(executable);
+    const executableStat = lstatSync9(executable);
     const verdict = assessVersion("kimi-review", COMPAT["kimi-review"].parse(await version(command, cwd, env, context.signal)));
     if (!verdict.ok)
       throw new Error(verdict.reason);
     const fingerprints = [configFile, mcpFile, agentFile].map((file) => kimiReviewFingerprint(readKimiReviewFile(file, 2097152)));
     const binding = projectKimiReviewPolicyBinding({
-      lexicalCwd: join12(lexicalRoot, "workspace"),
+      lexicalCwd: join11(lexicalRoot, "workspace"),
       physicalCwd: cwd,
       sourcePath,
       source,
@@ -8892,7 +8770,7 @@ ${context.input ?? "No review is active; startup self-check only."}
           receive({ input_tokens: row.inputOther, output_tokens: row.output, cache_creation_input_tokens: row.inputCacheCreation, cache_read_input_tokens: row.inputCacheRead }, { id: row.id, at: row.at, ...row.model ? { model: row.model } : {} });
         return true;
       },
-      stop: (child) => stopKimiReview(child, [join12(sources[1], "kimi-code.lock"), join12(sources[1], `${selected.lock}.lock`)]),
+      stop: (child) => stopKimiReview(child, [join11(sources[1], "kimi-code.lock"), join11(sources[1], `${selected.lock}.lock`)]),
       current: () => !cleaned && !context.signal.aborted && checkKimiReviewPolicy(binding),
       startPolicyWatch: () => {
         if (cleaned || context.signal.aborted)
@@ -9022,15 +8900,15 @@ __export(exports_codex_appserver, {
   CodexPeer: () => CodexPeer
 });
 import { spawn as spawn7 } from "child_process";
-import { isAbsolute as isAbsolute7, join as join13 } from "path";
+import { isAbsolute as isAbsolute5, join as join12 } from "path";
 function effectiveAppServerHome(env) {
   const configured = env.CODEX_HOME;
   if (configured?.trim())
-    return isAbsolute7(configured) ? configured : undefined;
-  return env.HOME && isAbsolute7(env.HOME) ? join13(env.HOME, ".codex") : undefined;
+    return isAbsolute5(configured) ? configured : undefined;
+  return env.HOME && isAbsolute5(env.HOME) ? join12(env.HOME, ".codex") : undefined;
 }
 function compareQuotaHomes(callerHome, ownedHome) {
-  if (!callerHome || !isAbsolute7(callerHome) || !ownedHome)
+  if (!callerHome || !isAbsolute5(callerHome) || !ownedHome)
     return "unknown";
   try {
     return realPath(callerHome) === realPath(ownedHome) ? "same" : "different";
@@ -9484,7 +9362,7 @@ ${renderDigest(envs, this.primed)}` : renderDigest(envs, this.primed);
       return peerChildEnv(this.id, { ...process.env, ...this.opts.env ?? {} });
     }
     compareQuotaHome(callerHome) {
-      if (this.opts.upstreamUrl || !callerHome || !isAbsolute7(callerHome))
+      if (this.opts.upstreamUrl || !callerHome || !isAbsolute5(callerHome))
         return "unknown";
       const proc = this.proc;
       const home = proc && proc.exitCode === null && proc.signalCode === null ? this.processLaunch.get(proc)?.home : effectiveAppServerHome(this.appServerEnv());
@@ -10219,53 +10097,16 @@ ${renderDigest(envs, this.primed)}` : renderDigest(envs, this.primed);
   };
 });
 
-// src/adapters/definitions/jcode-launch.ts
-function jcodeCommand(command, kind, socket, cwd, model, profile, provider, peer = "jcode") {
-  if (!command.length || command.some((word) => typeof word !== "string" || !word))
-    throw new Error("jcode_cmd must name an executable argv");
-  return [
-    ...command,
-    kind,
-    "--socket",
-    socket,
-    "--cwd",
-    cwd,
-    "--no-update",
-    "--no-selfdev",
-    ...provider ? ["-p", provider] : [],
-    ...model ? ["--model", model] : [],
-    ...profile ? ["--provider-profile", profile] : [],
-    ...kind === "serve" ? ["--temporary-server", "--owner-pid", String(process.pid), "--server-name", `agent-hub-${peer}`] : ["--mcp-tools", "eager"]
-  ];
-}
-function jcodeTuiCommand(command, socket, sessionId, model, profile, provider) {
-  if (!command.length || command.some((word) => typeof word !== "string" || !word))
-    throw new Error("jcode_cmd must name an executable argv");
-  return [
-    ...command,
-    "--socket",
-    socket,
-    "--resume",
-    sessionId,
-    "--no-update",
-    "--no-selfdev",
-    ...provider ? ["-p", provider] : [],
-    ...model ? ["--model", model] : [],
-    ...profile ? ["--provider-profile", profile] : []
-  ];
-}
-var JCODE_HEADLESS_AFTER_RECOVERY = "jcode is running headless after recovery; run ahub stop jcode, then ahub jcode to get its TUI back";
-
 // src/adapters/jcode.ts
 var exports_jcode = {};
 __export(exports_jcode, {
   JcodePeer: () => JcodePeer
 });
-import { spawn as spawn8, spawnSync as spawnSync3 } from "child_process";
+import { spawn as spawn8, spawnSync as spawnSync4 } from "child_process";
 import { createConnection } from "net";
-import { closeSync as closeSync4, constants as constants3, existsSync as existsSync7, fstatSync as fstatSync4, lstatSync as lstatSync12, mkdtempSync as mkdtempSync4, openSync as openSync4, readSync as readSync2, rmSync as rmSync4 } from "fs";
+import { closeSync as closeSync4, constants as constants3, existsSync as existsSync7, fstatSync as fstatSync4, lstatSync as lstatSync10, mkdtempSync as mkdtempSync4, openSync as openSync4, readSync as readSync2, rmSync as rmSync4 } from "fs";
 import { tmpdir as tmpdir4 } from "os";
-import { isAbsolute as isAbsolute8, join as join14 } from "path";
+import { isAbsolute as isAbsolute6, join as join13 } from "path";
 function jcodePreamble(roleContract) {
   return roleContract ? `${JCODE_DEFERRED_TOOLS_INSTRUCTION}
 
@@ -10274,12 +10115,12 @@ ${roleContract}` : JCODE_DEFERRED_TOOLS_INSTRUCTION;
 function savedSession(home, id) {
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(id))
     throw new Error("invalid native session identity");
-  const directory = join14(home, "sessions"), info = lstatSync12(directory, { throwIfNoEntry: false });
+  const directory = join13(home, "sessions"), info = lstatSync10(directory, { throwIfNoEntry: false });
   if (!info)
     return false;
   if (!info.isDirectory() || info.isSymbolicLink())
     throw new Error("unsafe native session directory");
-  const file = join14(directory, `${id}.json`), entry = lstatSync12(file, { throwIfNoEntry: false });
+  const file = join13(directory, `${id}.json`), entry = lstatSync10(file, { throwIfNoEntry: false });
   if (!entry)
     return false;
   if (!entry.isFile() || entry.isSymbolicLink())
@@ -10423,11 +10264,11 @@ var init_jcode = __esm(() => {
     stopPromise;
     tuiServed = false;
     constructor(jcode, activityKinds) {
-      if (!isAbsolute8(jcode.home))
+      if (!isAbsolute6(jcode.home))
         throw new Error("jcode_home must be an absolute native data path");
       const peer = jcode.peer ?? "jcode";
       jcodeCommand(jcode.command, "acp", "preview", jcode.cwd);
-      const root = mkdtempSync4(join14(tmpdir4(), "ahub-jcode-")), socket = join14(root, "j.sock");
+      const root = mkdtempSync4(join13(tmpdir4(), "ahub-jcode-")), socket = join13(root, "j.sock");
       const cmd = jcodeCommand(jcode.command, "acp", socket, jcode.cwd, jcode.launchModel, jcode.providerProfile, jcode.provider, peer);
       const launchId = crypto.randomUUID();
       super(peer, { ...jcode, cmd, env: { ...jcode.env, JCODE_HOME: jcode.home, JCODE_SOCKET: socket, AGENTHUB_LAUNCH_ID: launchId, ...JCODE_OWNED_ENV }, mcpServers: [], preamble: jcodePreamble(jcode.preamble), requireLoadSessionEcho: true, expectedAgent: { name: "jcode", version: jcodeVersionSupported } }, activityKinds);
@@ -10454,7 +10295,7 @@ var init_jcode = __esm(() => {
       return typeof this.jcode.resumeSessionId === "string" && this.jcode.resumeSessionId.length > 0;
     }
     async start() {
-      if (!existsSync7(join14(this.jcode.home, "mcp.json")))
+      if (!existsSync7(join13(this.jcode.home, "mcp.json")))
         throw new Error("initialize Jcode's global MCP store with its native client before enabling this peer; the hub never initializes or copies it");
       if (existsSync7(this.socket)) {
         this.preserveRoot = true;
@@ -10478,7 +10319,7 @@ var init_jcode = __esm(() => {
           ready.once("data", () => {
             clearTimeout(timer);
             server.off("exit", fail);
-            if (lstatSync12(this.socket, { throwIfNoEntry: false })?.isSocket())
+            if (lstatSync10(this.socket, { throwIfNoEntry: false })?.isSocket())
               resolve();
             else
               reject(new Error("Jcode readiness has no private socket"));
@@ -10488,7 +10329,7 @@ var init_jcode = __esm(() => {
           if (!this.ending && this.server === server)
             this.stop("Jcode owned daemon disconnected").catch(() => {});
         });
-        const identity = lstatSync12(this.socket);
+        const identity = lstatSync10(this.socket);
         this.socketIdentity = { dev: identity.dev, ino: identity.ino };
         await super.start();
       } catch (error) {
@@ -10562,7 +10403,7 @@ var init_jcode = __esm(() => {
         throw new Error(reason);
       };
       const sessionId = super.recoveryMetadata().sessionId;
-      const socket = lstatSync12(this.socket, { throwIfNoEntry: false });
+      const socket = lstatSync10(this.socket, { throwIfNoEntry: false });
       if (this.state !== "busy")
         refuse(`jcode is ${this.state}`);
       if (this.ending || !this.server || this.server.exitCode !== null || this.server.signalCode !== null || !socket?.isSocket() || socket.dev !== this.socketIdentity?.dev || socket.ino !== this.socketIdentity.ino || typeof sessionId !== "string")
@@ -10575,7 +10416,7 @@ var init_jcode = __esm(() => {
           return "owned Jcode server changed before the steer was sent";
         if (super.recoveryMetadata().sessionId !== sessionId)
           return "jcode's session changed before the steer was sent";
-        const now = lstatSync12(this.socket, { throwIfNoEntry: false });
+        const now = lstatSync10(this.socket, { throwIfNoEntry: false });
         if (!now?.isSocket() || now.dev !== identity?.dev || now.ino !== identity.ino)
           return "owned Jcode socket changed before the steer was sent";
         return;
@@ -10600,7 +10441,7 @@ var init_jcode = __esm(() => {
     }
     tuiLaunch(expected, options = {}) {
       const sessionId = super.recoveryMetadata().sessionId;
-      const socket = lstatSync12(this.socket, { throwIfNoEntry: false });
+      const socket = lstatSync10(this.socket, { throwIfNoEntry: false });
       if (this.ending || !this.server || this.server.exitCode !== null || this.server.signalCode !== null || this.state === "offline")
         throw new JcodeTuiRefusal("server_not_running");
       if (!socket?.isSocket() || socket.dev !== this.socketIdentity?.dev || socket.ino !== this.socketIdentity.ino)
@@ -10641,8 +10482,8 @@ var exports_qwen_dual = {};
 __export(exports_qwen_dual, {
   QwenDualPeer: () => QwenDualPeer
 });
-import { closeSync as closeSync5, constants as constants4, fstatSync as fstatSync5, lstatSync as lstatSync13, mkdirSync as mkdirSync5, openSync as openSync5, readSync as readSync3, realpathSync as realpathSync2, renameSync as renameSync3, writeFileSync as writeFileSync5, writeSync } from "fs";
-import { join as join15 } from "path";
+import { closeSync as closeSync5, constants as constants4, fstatSync as fstatSync5, lstatSync as lstatSync11, mkdirSync as mkdirSync5, openSync as openSync5, readSync as readSync3, realpathSync as realpathSync2, renameSync as renameSync3, writeFileSync as writeFileSync5, writeSync } from "fs";
+import { join as join14 } from "path";
 function qwenDualNamesStateDir(input, stateDir) {
   const needles = new Set([".agenthub/state", ".agenthub\\state", "qwen-dual", "input.jsonl", stateDir]);
   try {
@@ -10732,11 +10573,11 @@ var init_qwen_dual = __esm(() => {
     constructor(id, opts) {
       super(id, opts.watchdogMs);
       this.opts = opts;
-      this.dir = join15(opts.stateDir, DIR);
-      this.inputFile = join15(this.dir, "input.jsonl");
-      this.eventFile = join15(this.dir, "events.jsonl");
-      this.stateFile = join15(this.dir, "state.json");
-      this.mcpFile = join15(this.dir, "mcp.json");
+      this.dir = join14(opts.stateDir, DIR);
+      this.inputFile = join14(this.dir, "input.jsonl");
+      this.eventFile = join14(this.dir, "events.jsonl");
+      this.stateFile = join14(this.dir, "state.json");
+      this.mcpFile = join14(this.dir, "mcp.json");
       this.signature = opts.signature ?? processSignature;
     }
     get launch() {
@@ -10778,7 +10619,7 @@ var init_qwen_dual = __esm(() => {
       return { ...this.state_.sessionId ? { sessionId: this.state_.sessionId } : {}, launch: { mode: "tui" } };
     }
     ensureFile(path, create) {
-      const found = lstatSync13(path, { throwIfNoEntry: false });
+      const found = lstatSync11(path, { throwIfNoEntry: false });
       if (!found) {
         if (!create)
           throw new Error("Qwen dual-output file is missing");
@@ -10843,7 +10684,7 @@ var init_qwen_dual = __esm(() => {
     }
     async start() {
       mkdirSync5(this.dir, { recursive: true, mode: 448 });
-      const dir = lstatSync13(this.dir);
+      const dir = lstatSync11(this.dir);
       if (!dir.isDirectory() || dir.isSymbolicLink() || typeof process.getuid === "function" && dir.uid !== process.getuid() || (dir.mode & 63) !== 0)
         throw new Error("Qwen dual-output directory is not private to the person running the hub");
       this._launch = undefined;
@@ -10883,7 +10724,7 @@ var init_qwen_dual = __esm(() => {
         if (fenced && !this.freshBaselineAbsent) {
           this.sessionSeen = this.state_.sessionId !== undefined;
           this.primed = true;
-          this.denyCursor = lstatSync13(this.eventFile).size;
+          this.denyCursor = lstatSync11(this.eventFile).size;
           this.setState("offline");
           try {
             this.opts.onNotice?.(`${this.id}: the hub could not verify that the old Qwen terminal is absent; inspect and end that terminal before running ahub qwen --mode tui again`);
@@ -10936,10 +10777,10 @@ var init_qwen_dual = __esm(() => {
     }
     prepareFreshEvents(fenced) {
       if (!fenced) {
-        const previous = lstatSync13(this.eventFile);
+        const previous = lstatSync11(this.eventFile);
         if (previous.size > 0) {
           try {
-            renameSync3(this.eventFile, join15(this.dir, "events.prev.jsonl"));
+            renameSync3(this.eventFile, join14(this.dir, "events.prev.jsonl"));
           } catch {}
           this.ensureFile(this.eventFile, true);
         }
@@ -10949,9 +10790,9 @@ var init_qwen_dual = __esm(() => {
       let fd;
       let ready = false;
       try {
-        const previous = lstatSync13(this.eventFile);
+        const previous = lstatSync11(this.eventFile);
         if (previous.size > 0)
-          renameSync3(this.eventFile, join15(this.dir, "events.prev.jsonl"));
+          renameSync3(this.eventFile, join14(this.dir, "events.prev.jsonl"));
         this.ensureFile(this.eventFile, true);
         fd = openSync5(this.eventFile, constants4.O_RDONLY | constants4.O_NOFOLLOW | constants4.O_NONBLOCK);
         const info = fstatSync5(fd);
@@ -11531,7 +11372,7 @@ ${text}`;
         this.discardReadProof();
         return;
       }
-      const current = fstatSync5(fd), named = lstatSync13(this.eventFile);
+      const current = fstatSync5(fd), named = lstatSync11(this.eventFile);
       if (!current.isFile() || !named.isFile() || named.isSymbolicLink() || current.dev !== named.dev || current.ino !== named.ino || `${current.dev}:${current.ino}` !== candidate.source || this.freshInputPending && candidate.source !== this.freshRead?.source || current.size !== this.state_.offset || named.size !== current.size) {
         this.discardReadProof();
         return;
@@ -11735,11 +11576,11 @@ ${text}`;
 });
 
 // src/pi/launch.ts
-import { join as join16 } from "path";
+import { join as join15 } from "path";
 function buildPiLaunch(opts, inherited, extension, bridgePort, bridgeToken) {
   const adapter = ADAPTERS.find((adapter) => adapter.start.daemonPort === "pi-rpc");
-  const env = { ...peerChildEnv(opts.instance ?? adapter.kind, inherited), ...opts.hubStateDir !== undefined ? { AGENTHUB_STATE_DIR: opts.hubStateDir } : {}, PI_CODING_AGENT_DIR: join16(opts.stateDir, "pi"), AGENTHUB_PI_BRIDGE_URL: `http://127.0.0.1:${bridgePort}`, AGENTHUB_PI_BRIDGE_TOKEN: bridgeToken, AGENTHUB_PI_OWNER_TOKEN: bridgeToken, AGENTHUB_PI_RELAY_URL: opts.relay.url, AGENTHUB_PI_RELAY_TOKEN: opts.relay.token, AGENTHUB_PI_MODELS: JSON.stringify(opts.relay.models), AGENTHUB_PI_TOOLS: JSON.stringify(opts.tools), AGENTHUB_PI_MAX_STEPS: String(opts.maxSteps ?? 100) };
-  const args = [...opts.mode === "headless" ? ["--mode", "rpc"] : [], "--provider", "agent-hub-local", "--model", opts.model ?? modelFor(opts.backend, opts.relay.models), "--models", opts.relay.models.map((model) => `agent-hub-local/${model.id}`).join(","), "--no-builtin-tools", "--no-skills", "--no-prompt-templates", "--no-extensions", "--extension", extension, ...opts.preamble ? ["--append-system-prompt", opts.preamble] : [], "--session-dir", join16(opts.stateDir, "pi-sessions")];
+  const env = { ...peerChildEnv(opts.instance ?? adapter.kind, inherited), ...opts.hubStateDir !== undefined ? { AGENTHUB_STATE_DIR: opts.hubStateDir } : {}, PI_CODING_AGENT_DIR: join15(opts.stateDir, "pi"), AGENTHUB_PI_BRIDGE_URL: `http://127.0.0.1:${bridgePort}`, AGENTHUB_PI_BRIDGE_TOKEN: bridgeToken, AGENTHUB_PI_OWNER_TOKEN: bridgeToken, AGENTHUB_PI_RELAY_URL: opts.relay.url, AGENTHUB_PI_RELAY_TOKEN: opts.relay.token, AGENTHUB_PI_MODELS: JSON.stringify(opts.relay.models), AGENTHUB_PI_TOOLS: JSON.stringify(opts.tools), AGENTHUB_PI_MAX_STEPS: String(opts.maxSteps ?? 100) };
+  const args = [...opts.mode === "headless" ? ["--mode", "rpc"] : [], "--provider", "agent-hub-local", "--model", opts.model ?? modelFor(opts.backend, opts.relay.models), "--models", opts.relay.models.map((model) => `agent-hub-local/${model.id}`).join(","), "--no-builtin-tools", "--no-skills", "--no-prompt-templates", "--no-extensions", "--extension", extension, ...opts.preamble ? ["--append-system-prompt", opts.preamble] : [], "--session-dir", join15(opts.stateDir, "pi-sessions")];
   if (opts.sessionFile)
     args.push("--session", opts.sessionFile);
   else if (opts.sessionId)
@@ -11769,7 +11610,7 @@ var init_recovery_error = __esm(() => {
 });
 
 // src/hub/recovery-store.ts
-import { chmodSync, existsSync as existsSync8, linkSync, lstatSync as lstatSync14, mkdirSync as mkdirSync6, readFileSync as readFileSync7, renameSync as renameSync4, rmSync as rmSync5, writeFileSync as writeFileSync6 } from "fs";
+import { chmodSync, existsSync as existsSync8, linkSync, lstatSync as lstatSync12, mkdirSync as mkdirSync6, readFileSync as readFileSync7, renameSync as renameSync4, rmSync as rmSync5, writeFileSync as writeFileSync6 } from "fs";
 import { randomUUID as randomUUID6 } from "crypto";
 function atomicPrivateJSON(file, value) {
   const temporary = `${file}.${randomUUID6()}.tmp`;
@@ -11790,7 +11631,7 @@ var init_recovery_store = __esm(() => {
 
 // src/pi/session.ts
 import { readFileSync as readFileSync8, openSync as openSync6, closeSync as closeSync6, fsyncSync, mkdirSync as mkdirSync7 } from "fs";
-import { join as join17, relative as relative2, resolve as resolve11, dirname as dirname11 } from "path";
+import { join as join16, relative as relative2, resolve as resolve10, dirname as dirname9 } from "path";
 function sessionReadFailure(error) {
   if (error.code === "ENOENT")
     throw new PiSessionUnresumable("missing", error.message, { cause: error });
@@ -11800,12 +11641,12 @@ function validatePiSession(stateDir, cwd, sessionFile, sessionId) {
   let file, sessions;
   try {
     file = realPath(sessionFile);
-    sessions = realPath(join17(stateDir, "pi-sessions"));
+    sessions = realPath(join16(stateDir, "pi-sessions"));
   } catch (error) {
     return sessionReadFailure(error);
   }
   const rel = relative2(sessions, file);
-  if (!rel || rel.startsWith("..") || resolve11(sessions, rel) !== file)
+  if (!rel || rel.startsWith("..") || resolve10(sessions, rel) !== file)
     throw new PiSessionUnresumable("outside_managed", "Pi session file is outside the managed project session directory");
   let first;
   try {
@@ -11844,12 +11685,40 @@ var init_session = __esm(() => {
   };
 });
 
+// src/hub/permission-paths.ts
+import { lstatSync as lstatSync13 } from "fs";
+function hardLinked(path) {
+  try {
+    const st = lstatSync13(path);
+    return st.isFile() && st.nlink > 1;
+  } catch {
+    return false;
+  }
+}
+var PERMISSION_MODES, isPermissionMode = (value) => typeof value === "string" && PERMISSION_MODES.includes(value), PI_EDIT_TOOLS, AGENT_CONFIG_SEGMENTS, INSTRUCTION_FILES, isInstructionPath = (path) => path.split(/[\\/]/).some((segment) => INSTRUCTION_FILES.has(foldSegment(segment))), foldSegment = (segment) => segment.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "").toLowerCase().toUpperCase().toLowerCase(), HUB_WRITE_SEGMENTS, isHubWritePath = (path) => path.split(/[\\/]/).some((segment) => HUB_WRITE_SEGMENTS.has(foldSegment(segment))), isAgentConfigPath = (path) => path.split(/[\\/]/).some((segment) => AGENT_CONFIG_SEGMENTS.has(foldSegment(segment)));
+var init_permission_paths = __esm(() => {
+  PERMISSION_MODES = ["ask", "ask-when-needed", "never-ask"];
+  PI_EDIT_TOOLS = new Set(["edit", "write"]);
+  AGENT_CONFIG_SEGMENTS = new Set([".claude", ".codex", ".qwen", ".kimi", ".kimi-code", ".jcode", ".pi", ".mcp.json", ".agents", ".agent", "_agents", "_agent", ".gemini", ".grok", ".claude.json"]);
+  INSTRUCTION_FILES = new Set(["agents.md", "claude.md", "qwen.md", "gemini.md"]);
+  HUB_WRITE_SEGMENTS = new Set([".git", ".agenthub"]);
+});
+
+// src/hub/permission-mode.ts
+var init_permission_mode = __esm(() => {
+  init_declaration_catalog();
+  init_permission_paths();
+  init_kimi_native();
+  init_qwen_native();
+  init_permission_paths();
+});
+
 // src/hub/path-policy.ts
-import { accessSync, constants as constants5, lstatSync as lstatSync15, opendirSync, readlinkSync, statSync as statSync7 } from "fs";
-import { dirname as dirname12, isAbsolute as isAbsolute9, join as join18, relative as relative3, resolve as resolve12, sep as sep5 } from "path";
+import { accessSync, constants as constants5, lstatSync as lstatSync14, opendirSync, readlinkSync, statSync as statSync4 } from "fs";
+import { dirname as dirname10, isAbsolute as isAbsolute7, join as join17, relative as relative3, resolve as resolve11, sep as sep3 } from "path";
 function existing(path) {
   try {
-    lstatSync15(path);
+    lstatSync14(path);
     return true;
   } catch (error) {
     if (error.code === "ENOENT")
@@ -11860,17 +11729,17 @@ function existing(path) {
 function policyRealPath(path) {
   let ancestor = path;
   while (!existing(ancestor)) {
-    const parent = dirname12(ancestor);
+    const parent = dirname10(ancestor);
     if (parent === ancestor)
       throw new Error("path cannot be resolved");
     ancestor = parent;
   }
-  return join18(realPath(ancestor), relative3(ancestor, path));
+  return join17(realPath(ancestor), relative3(ancestor, path));
 }
 function policyTargets(cwd, paths) {
   const root = realPath(cwd);
   return [...new Set(paths.flatMap((path) => {
-    const lexical = resolve12(root, path);
+    const lexical = resolve11(root, path);
     return [lexical, policyRealPath(lexical)];
   }))];
 }
@@ -11893,14 +11762,14 @@ function directAliasTarget(path) {
     }
     let ancestor = target;
     while (!existing(ancestor)) {
-      const parent = dirname12(ancestor);
+      const parent = dirname10(ancestor);
       if (parent === ancestor)
         return;
       ancestor = parent;
     }
-    if (!lstatSync15(ancestor).isSymbolicLink())
+    if (!lstatSync14(ancestor).isSymbolicLink())
       return;
-    target = resolve12(dirname12(ancestor), readlinkSync(ancestor), relative3(ancestor, target));
+    target = resolve11(dirname10(ancestor), readlinkSync(ancestor), relative3(ancestor, target));
   }
   return;
 }
@@ -11917,7 +11786,7 @@ function aliasScope(dir, lexical, actual, includeParents, budget) {
       budget.entries++;
       if (!entry.isSymbolicLink())
         continue;
-      const target = directAliasTarget(join18(dir, entry.name));
+      const target = directAliasTarget(join17(dir, entry.name));
       if (target !== undefined && (beneath(lexical, target) || beneath(actual, target) || includeParents && (beneath(target, lexical) || beneath(target, actual))))
         matched = true;
     }
@@ -11960,7 +11829,7 @@ function advance(pattern, states, name) {
   return closure(pattern, next);
 }
 function patternScope(pattern, states, path, includeParents) {
-  if (isAbsolute9(path) || path === ".." || path.startsWith("../"))
+  if (isAbsolute7(path) || path === ".." || path.startsWith("../"))
     return false;
   states = closure(pattern, states);
   if (states.has(pattern.length))
@@ -11984,7 +11853,7 @@ function globScope(root, lexical, actual, path, includeParents, budget, roots, a
     if (states.has(pattern.length)) {
       if (beneath(lexical, real) || beneath(actual, real) || includeParents && (beneath(real, lexical) || beneath(real, actual)))
         return true;
-      if (pattern.at(-1) === "**" && existing(real) && statSync7(real).isDirectory())
+      if (pattern.at(-1) === "**" && existing(real) && statSync4(real).isDirectory())
         roots.add(real);
       states = new Set([...states].filter((i) => i !== pattern.length && !(i === pattern.length - 1 && pattern[i] === "**")));
       if (!states.size)
@@ -11996,7 +11865,7 @@ function globScope(root, lexical, actual, path, includeParents, budget, roots, a
       return false;
     if (!lowerBeneath(real, root))
       throw new Error("policy glob discovery outside project");
-    const info = statSync7(dir);
+    const info = statSync4(dir);
     if (!info.isDirectory())
       return false;
     if (aliasDiscovery && budget.entries >= 4096)
@@ -12013,7 +11882,7 @@ function globScope(root, lexical, actual, path, includeParents, budget, roots, a
         if (++budget.entries > 4096)
           throw new Error("policy glob discovery unavailable");
         const next = advance(pattern, states, entry.name);
-        if (next.size && visit(join18(dir, entry.name), next, depth + 1, chain))
+        if (next.size && visit(join17(dir, entry.name), next, depth + 1, chain))
           return true;
       }
     } finally {
@@ -12029,8 +11898,8 @@ function matchesPolicy(cwd, path, paths, includeParents = false, options = {}) {
   try {
     if (path.length > 4096)
       return true;
-    const root = realPath(cwd), lexical = resolve12(root, path), actual = policyRealPath(lexical);
-    includeParents &&= !existing(lexical) || statSync7(lexical).isDirectory();
+    const root = realPath(cwd), lexical = resolve11(root, path), actual = policyRealPath(lexical);
+    includeParents &&= !existing(lexical) || statSync4(lexical).isDirectory();
     const budget = { entries: 0, failClosedOnDiscoveryLimit: options.failClosedOnDiscoveryLimit }, roots = new Set, exact = [];
     if (paths.some((entry) => {
       if (/[?*]/.test(entry))
@@ -12039,7 +11908,7 @@ function matchesPolicy(cwd, path, paths, includeParents = false, options = {}) {
       if (targets.some((target) => beneath(lexical, target) || beneath(actual, target) || includeParents && (beneath(target, lexical) || beneath(target, actual))))
         return true;
       const real = targets.at(-1);
-      if (existing(real) && statSync7(real).isDirectory())
+      if (existing(real) && statSync4(real).isDirectory())
         roots.add(real);
       exact.push(entry);
       return false;
@@ -12057,7 +11926,7 @@ function matchesPolicy(cwd, path, paths, includeParents = false, options = {}) {
     return true;
   }
 }
-var insideRoot = (rel) => rel !== ".." && !rel.startsWith(`..${sep5}`) && !isAbsolute9(rel), within = (path, root) => path === root || path.startsWith(root.endsWith(sep5) ? root : root + sep5), beneath = (path, root) => within(path.toLowerCase(), root.toLowerCase()) || within(foldSegment(path), foldSegment(root)), lowerBeneath = (path, root) => within(path.toLowerCase(), root.toLowerCase());
+var insideRoot = (rel) => rel !== ".." && !rel.startsWith(`..${sep3}`) && !isAbsolute7(rel), within = (path, root) => path === root || path.startsWith(root.endsWith(sep3) ? root : root + sep3), beneath = (path, root) => within(path.toLowerCase(), root.toLowerCase()) || within(foldSegment(path), foldSegment(root)), lowerBeneath = (path, root) => within(path.toLowerCase(), root.toLowerCase());
 var init_path_policy = __esm(() => {
   init_project();
   init_permission_paths();
@@ -12074,7 +11943,7 @@ var init_text_projection = __esm(() => {
 });
 
 // src/local/doc-read.ts
-import { lstatSync as lstatSync16 } from "fs";
+import { lstatSync as lstatSync15 } from "fs";
 import { extname } from "path";
 function docRead(file, shown, args, port, cwd) {
   const projections = port.projections();
@@ -12084,7 +11953,7 @@ function docRead(file, shown, args, port, cwd) {
   }
   let st;
   try {
-    st = lstatSync16(file);
+    st = lstatSync15(file);
   } catch {
     return `error: ${shown} cannot be read`;
   }
@@ -12416,8 +12285,8 @@ var init_execution_reference = __esm(() => {
 });
 
 // src/hub/guidance-probes.ts
-import { createHash as createHash7 } from "crypto";
-import { types as types7 } from "util";
+import { createHash as createHash6 } from "crypto";
+import { types as types4 } from "util";
 function inert(value, maximum) {
   let remaining = maximum;
   const seen = new Set;
@@ -12437,7 +12306,7 @@ function inert(value, maximum) {
       charge(Buffer.byteLength(JSON.stringify(item)));
       return item;
     }
-    if (!item || typeof item !== "object" || types7.isProxy(item) || seen.has(item))
+    if (!item || typeof item !== "object" || types4.isProxy(item) || seen.has(item))
       return invalid();
     const array = Array.isArray(item), proto = Object.getPrototypeOf(item);
     if (array ? proto !== Array.prototype : proto !== Object.prototype && proto !== null)
@@ -12488,7 +12357,7 @@ function canonical3(value) {
 }
 var GUIDANCE_PROBE_LIMITS, registrationScaffoldBytes, GUIDANCE_PROBE_REGISTRATION_BYTES, GUIDANCE_PROBE_SESSION_BYTES, GUIDANCE_PROBE_MODEL = "qwen27b/qwen3.8-27b", GuidanceProbeError, invalid = () => {
   throw new GuidanceProbeError("invalid");
-}, probeHash = (text) => createHash7("sha256").update(text, "utf8").digest("hex"), probeInteger = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0, guidanceProbeCanonical = (value, maximum = GUIDANCE_PROBE_LIMITS.recordBytes) => canonical3(inert(value, maximum)), PROBE_RETENTION_DAYS = 14, PROBE_RETENTION_MS, OUTPUT_NAME_BYTES = 256, OUTPUT_ENTRIES = 64, NAME_JSON_BYTES, ENTRY_JSON_BYTES, EXCLUDED_JSON_BYTES, FIXED_RECEIPT_BYTES = 4096, PROBE_OUTPUT_LIMITS, PROBE_RECEIPT_ROW_BYTES, PROBE_EXPORT_BYTES;
+}, probeHash = (text) => createHash6("sha256").update(text, "utf8").digest("hex"), probeInteger = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0, guidanceProbeCanonical = (value, maximum = GUIDANCE_PROBE_LIMITS.recordBytes) => canonical3(inert(value, maximum)), PROBE_RETENTION_DAYS = 14, PROBE_RETENTION_MS, OUTPUT_NAME_BYTES = 256, OUTPUT_ENTRIES = 64, NAME_JSON_BYTES, ENTRY_JSON_BYTES, EXCLUDED_JSON_BYTES, FIXED_RECEIPT_BYTES = 4096, PROBE_OUTPUT_LIMITS, PROBE_RECEIPT_ROW_BYTES, PROBE_EXPORT_BYTES;
 var init_guidance_probes = __esm(() => {
   init_execution_reference();
   GUIDANCE_PROBE_LIMITS = Object.freeze({
@@ -12564,13 +12433,13 @@ var init_probe_errors = __esm(() => {
 });
 
 // src/local/probe-workspace.ts
-import { chmodSync as chmodSync2, constants as constants6, closeSync as closeSync7, fstatSync as fstatSync6, lstatSync as lstatSync17, mkdirSync as mkdirSync8, mkdtempSync as mkdtempSync5, openSync as openSync7, opendirSync as opendirSync2, readSync as readSync4, rmSync as rmSync6, rmdirSync as rmdirSync3, unlinkSync as unlinkSync3, writeFileSync as writeFileSync7 } from "fs";
-import { dirname as dirname13, isAbsolute as isAbsolute10, join as join19 } from "path";
+import { chmodSync as chmodSync2, constants as constants6, closeSync as closeSync7, fstatSync as fstatSync6, lstatSync as lstatSync16, mkdirSync as mkdirSync8, mkdtempSync as mkdtempSync5, openSync as openSync7, opendirSync as opendirSync2, readSync as readSync4, rmSync as rmSync6, rmdirSync as rmdirSync3, unlinkSync as unlinkSync3, writeFileSync as writeFileSync7 } from "fs";
+import { dirname as dirname11, isAbsolute as isAbsolute8, join as join18 } from "path";
 function refused() {
   throw new Error("probe workspace source, role, path or resource proof is unavailable");
 }
 function directoryIdentity(file) {
-  const stat = lstatSync17(file);
+  const stat = lstatSync16(file);
   if (!stat.isDirectory() || stat.isSymbolicLink() || realPath(file) !== file)
     refused();
   return { file, dev: stat.dev, ino: stat.ino };
@@ -12581,7 +12450,7 @@ function requireDirectory(identity) {
     refused();
 }
 function probeRelativePath(value) {
-  return executionText(value, EXECUTION_REFERENCE_LIMITS.id) && !isAbsolute10(value) && !value.includes("\\") && !/^[a-z]:/i.test(value) && !isDenied(value) && value.split("/").every((part) => !!part && ![".", "..", ".git", ".agenthub", "node_modules", ".probe-temp"].includes(foldSegment(part)));
+  return executionText(value, EXECUTION_REFERENCE_LIMITS.id) && !isAbsolute8(value) && !value.includes("\\") && !/^[a-z]:/i.test(value) && !isDenied(value) && value.split("/").every((part) => !!part && ![".", "..", ".git", ".agenthub", "node_modules", ".probe-temp"].includes(foldSegment(part)));
 }
 function probeWorkspacePhysical(workspace) {
   const state = workspaces.get(workspace);
@@ -12597,7 +12466,7 @@ function probeWorkspaceCurrent(workspace) {
   state.current();
   probeWorkspacePhysical(workspace);
   for (const entry of state.identities) {
-    const stat = lstatSync17(entry.file);
+    const stat = lstatSync16(entry.file);
     if (!stat.isFile() || stat.nlink !== 1 || stat.dev !== entry.dev || stat.ino !== entry.ino || stat.size !== entry.size || stat.mtimeMs !== entry.mtimeMs || stat.ctimeMs !== entry.ctimeMs)
       refused();
   }
@@ -12625,8 +12494,8 @@ var init_probe_workspace = __esm(() => {
 });
 
 // src/local/tools.ts
-import { lstatSync as lstatSync18, mkdirSync as mkdirSync9, readFileSync as readFileSync9, statSync as statSync8, writeFileSync as writeFileSync8 } from "fs";
-import { dirname as dirname14, join as join20, relative as relative4, resolve as resolve13 } from "path";
+import { lstatSync as lstatSync17, mkdirSync as mkdirSync9, readFileSync as readFileSync9, statSync as statSync5, writeFileSync as writeFileSync8 } from "fs";
+import { dirname as dirname12, join as join19, relative as relative4, resolve as resolve12 } from "path";
 function probeCurrent(probe) {
   try {
     probe.current();
@@ -12635,7 +12504,7 @@ function probeCurrent(probe) {
   }
 }
 function probeTargetIdentity(target) {
-  const stat = lstatSync18(target, { throwIfNoEntry: false });
+  const stat = lstatSync17(target, { throwIfNoEntry: false });
   if (!stat)
     return;
   if (!stat.isFile())
@@ -12658,7 +12527,7 @@ function planProbeTool(name, rawArgs, ctx) {
       if (name === "write")
         maximum = Buffer.byteLength(String(value.content ?? ""), "utf8");
       else {
-        const stat = lstatSync18(target, { throwIfNoEntry: false });
+        const stat = lstatSync17(target, { throwIfNoEntry: false });
         if (!stat || !stat.isFile())
           throw new ProbeToolRefusal("nonregular_target");
         maximum = Math.min(PROBE_WORKSPACE_LIMITS.fileBytes, stat.size + Buffer.byteLength(String(value.new ?? ""), "utf8"));
@@ -12703,16 +12572,16 @@ function guardPath(ctx, path, mode) {
       throw new ProbeToolRefusal("outside_workspace");
     if (!(mode === "read" && path === ".") && !probeRelativePath(path))
       throw new ProbeToolRefusal("invalid_path");
-    const normalized = relative4(realPath(ctx.cwd), resolve13(realPath(ctx.cwd), path));
+    const normalized = relative4(realPath(ctx.cwd), resolve12(realPath(ctx.cwd), path));
     if (!(mode === "read" && !normalized) && !probeRelativePath(normalized))
       throw new ProbeToolRefusal("invalid_path");
     path = normalized || ".";
   }
   const root = realPath(ctx.cwd);
-  const abs = resolve13(root, path);
+  const abs = resolve12(root, path);
   let existing = abs;
   while (!lexists(existing))
-    existing = dirname14(existing);
+    existing = dirname12(existing);
   let realExisting;
   try {
     realExisting = realPath(existing);
@@ -12721,9 +12590,9 @@ function guardPath(ctx, path, mode) {
       throw new ProbeToolRefusal("nonregular_target");
     throw new Error(`${path} goes through a dangling symlink`);
   }
-  const real = join20(realExisting, relative4(existing, abs));
+  const real = join19(realExisting, relative4(existing, abs));
   const rel = relative4(root, real);
-  if (rel.startsWith("..") || resolve13(root, rel) !== real) {
+  if (rel.startsWith("..") || resolve12(root, rel) !== real) {
     if (ctx.probe)
       throw new ProbeToolRefusal("outside_workspace");
     throw new Error(`${path} is outside the project directory`);
@@ -12735,7 +12604,7 @@ function guardPath(ctx, path, mode) {
     throw new Error(`${path} is on the secrets denylist`);
   }
   if (ctx.probe) {
-    const stat = lstatSync18(real, { throwIfNoEntry: false });
+    const stat = lstatSync17(real, { throwIfNoEntry: false });
     if (stat && !stat.isFile() && !(mode === "read" && stat.isDirectory()))
       throw new ProbeToolRefusal("nonregular_target");
     if (stat?.isFile() && stat.nlink !== 1)
@@ -12747,18 +12616,18 @@ function guardPath(ctx, path, mode) {
   }
   if (mode === "write" && (isHubWritePath(rel) || inside && isHubWritePath(typed)))
     throw new Error(`${path} is not writable by the local worker`);
-  if (mode === "write" && ctx.readOnly?.length && (lstatSync18(real, { throwIfNoEntry: false })?.nlink ?? 1) > 1)
+  if (mode === "write" && ctx.readOnly?.length && (lstatSync17(real, { throwIfNoEntry: false })?.nlink ?? 1) > 1)
     throw new Error("hardlinked write target cannot be verified with data.readonly");
   if (mode === "write" && matchesPolicy(root, path, ctx.readOnly ?? []))
     throw new Error("target is protected by data.readonly");
   if (ctx.probe && mode === "write") {
     const allowed = ctx.probe.writableRoots.some((approved) => {
-      const spelling = resolve13(ctx.probe.root), requested = resolve13(spelling, approved);
+      const spelling = resolve12(ctx.probe.root), requested = resolve12(spelling, approved);
       const fromSpelling = relative4(spelling, requested);
       const suffix = insideRoot(fromSpelling) ? fromSpelling : relative4(root, requested);
       if (!insideRoot(suffix))
         return false;
-      const entry = resolve13(root, suffix), part = relative4(root, entry).split("/");
+      const entry = resolve12(root, suffix), part = relative4(root, entry).split("/");
       return part.length > 1 && ["scratch", "output"].includes(part[0]) && insideRoot(relative4(root, entry)) && insideRoot(relative4(entry, real)) && insideRoot(relative4(entry, abs));
     });
     if (!allowed)
@@ -12820,7 +12689,7 @@ async function runTool(name, rawArgs, ctx) {
     switch (name) {
       case "read": {
         const file = guardPath(ctx, String(a.path), "read");
-        if (statSync8(file).size > 5000000)
+        if (statSync5(file).size > 5000000)
           return "error: file is larger than 5 MB; use bash (head, grep, sed -n) to look at parts of it";
         const bytes = readFileSync9(file);
         const lines = bytes.toString("utf8").split(`
@@ -12860,7 +12729,7 @@ ${preview(content)}`, "write", ctx.signal, file, undefined, String(a.path), a), 
             return formatProbeToolRefusal(new ProbeToolRefusal("target_changed"));
         }
         const unverified = ctx.editGuard?.write(file);
-        mkdirSync9(dirname14(file), { recursive: true });
+        mkdirSync9(dirname12(file), { recursive: true });
         writeFileSync8(file, content);
         try {
           ctx.editGuard?.written(file, unverified);
@@ -12990,7 +12859,7 @@ note: the sandbox does not let you move a branch, tag or HEAD, or stage inside a
 }
 var APPROVAL_EXPIRED_TEXT = "error: approval expired: no person answered; do not retry this call; hand the task off or stop", ApprovalWaitStop, approvalError = (picked, denied) => picked === true ? undefined : picked === "expired" ? APPROVAL_EXPIRED_TEXT : picked === "aborted" ? "error: approval withdrawn because the turn ended; no operation was executed" : denied, probeToolPlans, lexists = (p) => {
   try {
-    lstatSync18(p);
+    lstatSync17(p);
     return true;
   } catch {
     return false;
@@ -13078,7 +12947,7 @@ __export(exports_pi, {
 });
 import { randomUUID as randomUUID7 } from "crypto";
 import { existsSync as existsSync9, mkdirSync as mkdirSync10 } from "fs";
-import { join as join21, resolve as resolve14 } from "path";
+import { join as join20, resolve as resolve13 } from "path";
 import { spawn as spawn9 } from "child_process";
 function piVersionAsync(command, cwd, timeoutMs = 1e4) {
   const [bin, ...prefix] = command;
@@ -13685,7 +13554,7 @@ var init_pi = __esm(() => {
       this.approvalStopReason = "";
       this.approvalAbortSent = false;
       mkdirSync10(this.opts.stateDir, { recursive: true });
-      const sessions = join21(this.opts.stateDir, "pi-sessions");
+      const sessions = join20(this.opts.stateDir, "pi-sessions");
       mkdirSync10(sessions, { recursive: true, mode: 448 });
       if (this.opts.sessionFile) {
         try {
@@ -13748,7 +13617,7 @@ var init_pi = __esm(() => {
         return new Response("not found", { status: 404 });
       } });
       this.server = bridge;
-      const extension = resolve14(join21(import.meta.dir, "../pi/extension.ts"));
+      const extension = resolve13(join20(import.meta.dir, "../pi/extension.ts"));
       const inherited = {};
       for (const key of ["PATH", "HOME", "USER", "SHELL", "TMPDIR", "TERM", "TERM_PROGRAM", "LANG", "LC_ALL", "LC_CTYPE", "NO_COLOR", "CODEX_HOME"])
         if (process.env[key])
@@ -15075,7 +14944,7 @@ var init_hub_prompts = __esm(() => {
 });
 
 // src/models/route/conversation-view.ts
-import { types as types8 } from "util";
+import { types as types5 } from "util";
 function captureJudgeConversation(source) {
   try {
     if (!array(source))
@@ -15165,13 +15034,13 @@ function captureJudgeConversation(source) {
   }
 }
 function record4(value) {
-  if (!value || typeof value !== "object" || types8.isProxy(value) || Array.isArray(value))
+  if (!value || typeof value !== "object" || types5.isProxy(value) || Array.isArray(value))
     return false;
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
 }
 function array(value) {
-  return !!value && typeof value === "object" && !types8.isProxy(value) && Array.isArray(value) && Object.getPrototypeOf(value) === Array.prototype;
+  return !!value && typeof value === "object" && !types5.isProxy(value) && Array.isArray(value) && Object.getPrototypeOf(value) === Array.prototype;
 }
 function own2(value, key) {
   const descriptor = Object.getOwnPropertyDescriptor(value, key);
@@ -15180,7 +15049,7 @@ function own2(value, key) {
   if (!("value" in descriptor))
     throw unavailable;
   const result = descriptor.value;
-  if (result && typeof result === "object" && types8.isProxy(result))
+  if (result && typeof result === "object" && types5.isProxy(result))
     throw unavailable;
   return result;
 }
@@ -15403,15 +15272,18 @@ var init_inference = __esm(() => {
 });
 
 // src/hub/instructed-exact.ts
-import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
+import { AsyncLocalStorage } from "async_hooks";
 var INSTRUCTION_CHILD_TIMEOUT_MS = 30000, INSTRUCTION_CONTROL_TIMEOUT_MS, instructedExecution;
 var init_instructed_exact = __esm(() => {
   init_model();
   init_study();
   init_inference();
   INSTRUCTION_CONTROL_TIMEOUT_MS = INSTRUCTION_CHILD_TIMEOUT_MS + 3 * SCREEN_TIMEOUT_MS + 5000;
-  instructedExecution = new AsyncLocalStorage2;
+  instructedExecution = new AsyncLocalStorage;
 });
+
+// src/hub/tool-refusal.ts
+var init_tool_refusal = () => {};
 
 // src/hub/execution-links.ts
 var EXECUTION_LINK_LIMITS;
@@ -15977,9 +15849,9 @@ var init_shipped_roles = __esm(() => {
 });
 
 // src/hub/roles.ts
-import { createHash as createHash8 } from "crypto";
-import { constants as constants7, closeSync as closeSync8, fstatSync as fstatSync7, lstatSync as lstatSync19, openSync as openSync8, readSync as readSync5, readdirSync as readdirSync3 } from "fs";
-import { join as join22 } from "path";
+import { createHash as createHash7 } from "crypto";
+import { constants as constants7, closeSync as closeSync8, fstatSync as fstatSync7, lstatSync as lstatSync18, openSync as openSync8, readSync as readSync5, readdirSync as readdirSync3 } from "fs";
+import { join as join21 } from "path";
 function parseRole(text, stem, layer) {
   if (Buffer.byteLength(text) > 8192 || text.includes("\r") || !ID.test(stem))
     throw new Error("invalid role size, encoding or file id");
@@ -16023,7 +15895,7 @@ function parseRole(text, stem, layer) {
   }
   const reviewStart = sections[4].index + sections[4][0].length;
   const review = body.slice(reviewStart, sections[5].index).trim();
-  return { id: stem, name: header.name, group: header.group, summary: header.summary, source: header.source, base: list("base", BASES), classes: list("classes", CLASSES2), body, review, layer, hash: createHash8("sha256").update(text).digest("hex") };
+  return { id: stem, name: header.name, group: header.group, summary: header.summary, source: header.source, base: list("base", BASES), classes: list("classes", CLASSES2), body, review, layer, hash: createHash7("sha256").update(text).digest("hex") };
 }
 function projectRole(file) {
   const fd = openSync8(file, constants7.O_RDONLY | constants7.O_NOFOLLOW | constants7.O_NONBLOCK);
@@ -16058,9 +15930,9 @@ function loadRoleCatalog(cwd) {
   if (!cwd)
     return { roles, errors };
   try {
-    const config = join22(cwd, ".agenthub"), dir = join22(config, "roles");
+    const config = join21(cwd, ".agenthub"), dir = join21(config, "roles");
     for (const path of [config, dir]) {
-      const stat = lstatSync19(path);
+      const stat = lstatSync18(path);
       if (!stat.isDirectory() || stat.isSymbolicLink())
         throw new Error("unsafe role directory");
     }
@@ -16070,7 +15942,7 @@ function loadRoleCatalog(cwd) {
     for (const file of files) {
       const id = file.slice(0, -3);
       try {
-        roles.set(id, parseRole(projectRole(join22(dir, file)), id, "project"));
+        roles.set(id, parseRole(projectRole(join21(dir, file)), id, "project"));
       } catch {
         errors.push({ id: ID.test(id) ? id : "invalid-file-id", reason: "invalid or unsafe project role" });
       }
@@ -16088,7 +15960,7 @@ function catalogAssignments(raw) {
     throw new Error("catalog_roles must be a bounded peer map");
   const out = Object.create(null);
   for (const [peer, ids] of Object.entries(raw)) {
-    if (!PEER.test(peer) || ["user", "hub", "digest"].includes(peer) || !Array.isArray(ids) || ids.length > 2 || new Set(ids).size !== ids.length || ids.some((id) => typeof id !== "string" || !ID.test(id)))
+    if (!PEER2.test(peer) || ["user", "hub", "digest"].includes(peer) || !Array.isArray(ids) || ids.length > 2 || new Set(ids).size !== ids.length || ids.some((id) => typeof id !== "string" || !ID.test(id)))
       throw new Error("catalog_roles takes at most two distinct role ids per peer");
     out[peer] = [...ids];
   }
@@ -16115,7 +15987,7 @@ function catalogSection(roles) {
 
 `);
 }
-var ROLE_SECTIONS, BASES, CLASSES2, ID, PEER;
+var ROLE_SECTIONS, BASES, CLASSES2, ID, PEER2;
 var init_roles = __esm(() => {
   init_envelope();
   init_shipped_roles();
@@ -16123,7 +15995,7 @@ var init_roles = __esm(() => {
   BASES = ["planner", "implementer", "verifier", "reviewer"];
   CLASSES2 = ["plan", "implement", "bulk_edit", "test", "review", "summarize", "triage"];
   ID = /^[a-z][a-z0-9-]{0,47}$/;
-  PEER = /^[a-z][a-z0-9-]{0,31}$/;
+  PEER2 = /^[a-z][a-z0-9-]{0,31}$/;
 });
 
 // src/hub/guidance-variants.ts
@@ -16462,6 +16334,563 @@ var init_risk_tier = __esm(() => {
   init_eval_gate();
   init_plan_conformance();
 });
+
+// src/hub/control-write-trace.ts
+import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
+function isObject(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+function validTaskId(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+function numericTaskId(value) {
+  return validTaskId(value) ? value : undefined;
+}
+function ownValue(value, key) {
+  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+  return descriptor && Object.hasOwn(descriptor, "value") ? descriptor.value : undefined;
+}
+function controlWriteMetadata(message) {
+  if (!isObject(message))
+    return;
+  try {
+    let kind;
+    let args;
+    const type = ownValue(message, "t"), operation = ownValue(message, "op");
+    if (type === "delivery_complete")
+      kind = "hub_delivery_done";
+    else if (type === "task" && typeof operation === "string") {
+      kind = Object.hasOwn(OPERATIONS, operation) ? OPERATIONS[operation] : undefined;
+      const rawArgs = ownValue(message, "args");
+      args = isObject(rawArgs) ? rawArgs : undefined;
+    }
+    if (!kind)
+      return;
+    const task = numericTaskId(args ? ownValue(args, "id") : undefined);
+    return task === undefined ? { kind } : { kind, task };
+  } catch {
+    return;
+  }
+}
+function isPhase(value) {
+  return CONTROL_WRITE_PHASES.includes(value);
+}
+function isThenable(value) {
+  try {
+    return !!value && (typeof value === "object" || typeof value === "function") && typeof value.then === "function";
+  } catch {
+    return false;
+  }
+}
+function controlWriteSpan(phase, fn) {
+  const request = currentTrace.getStore();
+  if (!request || request.settled || request.privacySuppressed || !isPhase(phase))
+    return fn();
+  const span = request.telemetry.beginSpan(request, phase);
+  let result;
+  try {
+    result = fn();
+  } catch (error) {
+    request.telemetry.finishSpan(span);
+    throw error;
+  }
+  if (!isThenable(result)) {
+    request.telemetry.finishSpan(span);
+    return result;
+  }
+  span.async = true;
+  request.telemetry.recordSyncPrefix(span);
+  request.telemetry.followSpan(span);
+  return Promise.resolve(result).then((value) => {
+    request.telemetry.finishSpan(span);
+    return value;
+  }, (error) => {
+    request.telemetry.finishSpan(span);
+    throw error;
+  });
+}
+
+class ControlWriteTelemetry {
+  options;
+  nowFn;
+  maxActiveRequests;
+  maxActiveSpans;
+  maxRecentSpans;
+  rateLimitMs;
+  requests = new Map;
+  spans = new Map;
+  recent = [];
+  emitted = [];
+  lastEmit = new Map;
+  nextRequestId = 1;
+  nextSpanId = 1;
+  timer;
+  nextSampleAt;
+  lastNow = 0;
+  hops = 0;
+  turn = 0;
+  turnPending = false;
+  stopped = false;
+  completedRequests = 0;
+  expiredRequests = 0;
+  slowRequests = 0;
+  blockedLoopSamples = 0;
+  droppedActive = 0;
+  droppedSpans = 0;
+  droppedRecent = 0;
+  droppedLogs = 0;
+  droppedMetadata = 0;
+  clockFailures = 0;
+  constructor(options) {
+    this.options = options;
+    this.nowFn = options.now ?? (() => performance.now());
+    this.maxActiveRequests = options.maxActiveRequests ?? MAX_ACTIVE_REQUESTS;
+    this.maxActiveSpans = options.maxActiveSpans ?? MAX_ACTIVE_SPANS;
+    this.maxRecentSpans = options.maxRecentSpans ?? MAX_RECENT_SPANS;
+    this.rateLimitMs = options.rateLimitMs ?? RATE_LIMIT_MS;
+    if (![this.maxActiveRequests, this.maxActiveSpans, this.maxRecentSpans].every((value) => Number.isSafeInteger(value) && value > 0) || !Number.isSafeInteger(this.rateLimitMs) || this.rateLimitMs < 0 || this.rateLimitMs > RATE_LIMIT_MS || this.maxActiveRequests > MAX_ACTIVE_REQUESTS || this.maxActiveSpans > MAX_ACTIVE_SPANS || this.maxRecentSpans > MAX_RECENT_SPANS)
+      throw new Error("invalid control write trace bounds");
+  }
+  run(metadata, privacyCurrent, fn, inputPublic) {
+    if (this.stopped)
+      return fn();
+    const safeMetadata = this.safeMetadata(metadata);
+    if (!safeMetadata || typeof privacyCurrent !== "function") {
+      this.droppedMetadata++;
+      return fn();
+    }
+    const now = this.readNow();
+    this.expireRequests(now);
+    if (this.requests.size >= this.maxActiveRequests) {
+      this.droppedActive++;
+      return fn();
+    }
+    if (!this.privateNow(privacyCurrent))
+      return fn();
+    const inputVisible = !inputPublic || this.privateNow(inputPublic);
+    inputPublic = undefined;
+    if (!inputVisible)
+      return fn();
+    const request = {
+      telemetry: this,
+      metadata: safeMetadata,
+      privacyCurrent,
+      startedAt: now,
+      phases: new Map,
+      phaseOrder: [],
+      settled: false,
+      privacySuppressed: false,
+      hopsLeft: MAX_REQUEST_HOPS,
+      logPrivacy: () => false
+    };
+    request.logPrivacy = () => !request.privacySuppressed && this.privateNow(request.privacyCurrent);
+    const id = this.nextRequestId++;
+    this.requests.set(id, request);
+    let result;
+    try {
+      result = currentTrace.run(request, fn);
+    } catch (error) {
+      this.finishRequest(id, request, "threw");
+      throw error;
+    }
+    if (!isThenable(result)) {
+      this.finishRequest(id, request, "returned");
+      return result;
+    }
+    return Promise.resolve(result).then((value) => {
+      this.finishRequest(id, request, "returned");
+      return value;
+    }, (error) => {
+      this.finishRequest(id, request, "threw");
+      throw error;
+    });
+  }
+  observe(phase, privacyCurrent, fn, inputPublic) {
+    if (this.stopped)
+      return fn();
+    const current = currentTrace.getStore();
+    if (current?.telemetry === this && !current.settled) {
+      if (current.privacySuppressed)
+        return fn();
+      const inputVisible = this.privateNow(privacyCurrent) && (!inputPublic || this.privateNow(inputPublic));
+      inputPublic = undefined;
+      if (!inputVisible)
+        current.privacySuppressed = true;
+      return controlWriteSpan(phase, fn);
+    }
+    return this.run({ kind: "background" }, privacyCurrent, () => controlWriteSpan(phase, fn), inputPublic);
+  }
+  start() {
+    if (this.stopped || this.timer)
+      return;
+    this.nextSampleAt = this.readNow() + CONTROL_WRITE_SAMPLE_MS;
+    this.timer = setInterval(() => this.sample(), CONTROL_WRITE_SAMPLE_MS);
+    this.timer.unref?.();
+  }
+  stop() {
+    this.stopped = true;
+    if (this.timer)
+      clearInterval(this.timer);
+    this.timer = undefined;
+    this.nextSampleAt = undefined;
+  }
+  sample() {
+    if (this.stopped)
+      return;
+    const now = this.readNow(), expected = this.nextSampleAt ?? now;
+    this.expireRequests(now);
+    this.nextSampleAt = now + CONTROL_WRITE_SAMPLE_MS;
+    const delayMs = Math.max(0, now - expected);
+    if (delayMs < CONTROL_WRITE_LOOP_DELAY_MS)
+      return;
+    this.blockedLoopSamples++;
+    const from = expected;
+    const observed = [];
+    for (const interval of this.recent) {
+      if (interval.async || interval.endedAt === undefined || interval.startedAt >= now || interval.endedAt < from)
+        continue;
+      observed.push({ kind: interval.kind, ...interval.task === undefined ? {} : { task: interval.task }, phase: interval.phase, durationMs: this.roundMs(interval.endedAt - interval.startedAt), privacyCurrent: interval.privacyCurrent });
+    }
+    for (const span of this.spans.values()) {
+      if (!span.async || span.startedAt >= now)
+        continue;
+      observed.push({
+        kind: span.request.metadata.kind,
+        ...span.request.metadata.task === undefined ? {} : { task: span.request.metadata.task },
+        phase: span.phase,
+        durationMs: this.roundMs(now - span.startedAt),
+        open: true,
+        privacyCurrent: span.request.logPrivacy
+      });
+    }
+    const unique = new Map;
+    for (const row of observed.sort((a, b) => b.durationMs - a.durationMs)) {
+      const key = `${row.kind}:${row.task ?? ""}:${row.phase}:${row.open === true}`;
+      if (!unique.has(key))
+        unique.set(key, row);
+    }
+    const selected = [...unique.values()].slice(0, MAX_LOOP_SPANS);
+    const spans = selected.map(({ kind, task, phase, durationMs, open }) => ({ kind, ...task === undefined ? {} : { task }, phase, durationMs, ...open ? { open: true } : {} }));
+    const guards = [...new Set(selected.map((row) => row.privacyCurrent))];
+    const attribution = selected.some((row) => row.open !== true) ? "sync_overlap_observed" : selected.length ? "open_async_wait" : "unknown";
+    this.emit("loop", {
+      type: "control_write_loop_delay",
+      delayMs: this.roundMs(delayMs),
+      attribution,
+      spans
+    }, () => guards.every((guard) => this.privateNow(guard)));
+  }
+  status() {
+    return {
+      active: this.requests.size,
+      activeSpans: this.spans.size,
+      completedRequests: this.completedRequests,
+      expiredRequests: this.expiredRequests,
+      slowRequests: this.slowRequests,
+      blockedLoopSamples: this.blockedLoopSamples,
+      recentSpans: this.recent.length,
+      droppedActive: this.droppedActive,
+      droppedSpans: this.droppedSpans,
+      droppedRecent: this.droppedRecent,
+      droppedLogs: this.droppedLogs,
+      droppedMetadata: this.droppedMetadata,
+      clockFailures: this.clockFailures
+    };
+  }
+  beginSpan(request, phase) {
+    if (!this.turnPending && !this.stopped) {
+      this.turnPending = true;
+      setImmediate(() => {
+        this.turn++;
+        this.turnPending = false;
+      }).unref?.();
+    }
+    const span = { request, phase, startedAt: this.readNow(), async: false, finished: false, prefixRecorded: false, turn: this.turn };
+    if (this.spans.size >= this.maxActiveSpans) {
+      this.droppedSpans++;
+      return span;
+    }
+    span.id = this.nextSpanId++;
+    this.spans.set(span.id, span);
+    return span;
+  }
+  finishSpan(span) {
+    if (span.finished)
+      return;
+    span.finished = true;
+    if (span.request.settled)
+      return;
+    const endedAt = this.readNow();
+    if (span.id !== undefined && this.spans.get(span.id) === span)
+      this.spans.delete(span.id);
+    const durationMs = Math.max(0, endedAt - span.startedAt);
+    const request = span.request;
+    const prior = request.phases.get(span.phase) ?? 0;
+    if (!request.phaseOrder.includes(span.phase))
+      request.phaseOrder.push(span.phase);
+    request.phases.set(span.phase, prior + durationMs);
+    if (!span.async && !span.prefixRecorded)
+      this.rememberSyncInterval(span, endedAt);
+    else if (span.async && span.turn === this.turn && endedAt - span.startedAt >= MIN_SYNC_PREFIX_MS)
+      this.rememberSyncInterval(span, endedAt);
+  }
+  recordSyncPrefix(span) {
+    if (span.finished || span.prefixRecorded || span.request.settled)
+      return;
+    const endedAt = this.readNow();
+    if (endedAt - span.startedAt < MIN_SYNC_PREFIX_MS)
+      return;
+    span.prefixRecorded = true;
+    this.rememberSyncInterval(span, endedAt);
+  }
+  followedHops() {
+    return this.hops;
+  }
+  followSpan(span) {
+    let last = this.readNow();
+    const hop = () => {
+      const request = span.request;
+      if (span.finished || request.settled || this.stopped || request.hopsLeft <= 0)
+        return;
+      request.hopsLeft--;
+      this.hops++;
+      const now = this.readNow();
+      if (now - last >= MIN_SYNC_PREFIX_MS)
+        this.rememberSyncInterval({ ...span, startedAt: last }, now);
+      last = now;
+      queueMicrotask(hop);
+    };
+    queueMicrotask(hop);
+  }
+  rememberSyncInterval(span, endedAt) {
+    const request = span.request;
+    this.recent.push({ kind: request.metadata.kind, ...request.metadata.task === undefined ? {} : { task: request.metadata.task }, phase: span.phase, startedAt: span.startedAt, endedAt, async: false, privacyCurrent: request.logPrivacy });
+    while (this.recent.length > this.maxRecentSpans) {
+      this.recent.shift();
+      this.droppedRecent++;
+    }
+  }
+  finishRequest(id, request, outcome) {
+    if (!this.requests.delete(id))
+      return;
+    request.settled = true;
+    for (const [spanId, span] of this.spans)
+      if (span.request === request)
+        this.spans.delete(spanId);
+    this.completedRequests++;
+    const durationMs = this.roundMs(this.readNow() - request.startedAt);
+    if (durationMs < CONTROL_WRITE_SLOW_MS)
+      return;
+    this.slowRequests++;
+    const phases = request.phaseOrder.map((phase) => ({ phase, durationMs: this.roundMs(request.phases.get(phase) ?? 0) }));
+    this.emit("slow", {
+      type: "control_write_slow",
+      kind: request.metadata.kind,
+      ...request.metadata.task === undefined ? {} : { task: request.metadata.task },
+      durationMs,
+      outcome,
+      phases: phases.slice(0, MAX_LOOP_SPANS),
+      ...phases.length > MAX_LOOP_SPANS ? { truncated: true } : {}
+    }, request.logPrivacy);
+  }
+  expireRequests(now) {
+    for (const [id, request] of this.requests) {
+      if (now - request.startedAt < CONTROL_WRITE_REQUEST_MAX_AGE_MS)
+        continue;
+      request.settled = true;
+      request.privacySuppressed = true;
+      this.requests.delete(id);
+      this.expiredRequests++;
+    }
+    for (const [id, span] of this.spans)
+      if (span.request.settled)
+        this.spans.delete(id);
+  }
+  emit(key, value, privacyCurrent) {
+    if (this.stopped || !this.privateNow(privacyCurrent))
+      return;
+    const now = this.readNow(), last = this.lastEmit.get(key);
+    if (last !== undefined && now - last < this.rateLimitMs) {
+      this.droppedLogs++;
+      return;
+    }
+    while (this.emitted.length && now - this.emitted[0] >= 60000)
+      this.emitted.shift();
+    if (this.emitted.length >= MAX_EMITS_PER_MINUTE) {
+      this.droppedLogs++;
+      return;
+    }
+    let line;
+    try {
+      line = JSON.stringify(value);
+    } catch {
+      this.droppedLogs++;
+      return;
+    }
+    if (Buffer.byteLength(line) > CONTROL_WRITE_MAX_LINE_BYTES) {
+      const minimal = value.type === "control_write_loop_delay" ? { type: "control_write_loop_delay", delayMs: typeof value.delayMs === "number" ? value.delayMs : 0, attribution: "unknown", spans: [], truncated: true } : { type: "control_write_slow", kind: value.kind, ...value.task === undefined ? {} : { task: value.task }, durationMs: value.durationMs, outcome: value.outcome, phases: [], truncated: true };
+      line = JSON.stringify(minimal);
+      if (Buffer.byteLength(line) > CONTROL_WRITE_MAX_LINE_BYTES) {
+        this.droppedLogs++;
+        return;
+      }
+    }
+    this.lastEmit.set(key, now);
+    this.emitted.push(now);
+    try {
+      this.options.emit(line);
+    } catch {
+      this.droppedLogs++;
+    }
+  }
+  privateNow(guard) {
+    try {
+      return guard() === true;
+    } catch {
+      return false;
+    }
+  }
+  safeMetadata(metadata) {
+    if (!isObject(metadata))
+      return;
+    try {
+      const kind = ownValue(metadata, "kind"), task = ownValue(metadata, "task");
+      if (typeof kind !== "string" || !CONTROL_WRITE_KINDS.includes(kind) || task !== undefined && !validTaskId(task))
+        return;
+      return { kind, ...task === undefined ? {} : { task } };
+    } catch {
+      return;
+    }
+  }
+  readNow() {
+    let value;
+    try {
+      value = this.nowFn();
+    } catch {
+      this.clockFailures++;
+      return this.lastNow;
+    }
+    if (!Number.isFinite(value) || value < this.lastNow) {
+      this.clockFailures++;
+      return this.lastNow;
+    }
+    this.lastNow = value;
+    return value;
+  }
+  roundMs(value) {
+    const bounded = Number.isFinite(value) ? Math.min(CONTROL_WRITE_MAX_DURATION_MS, Math.max(0, value)) : CONTROL_WRITE_MAX_DURATION_MS;
+    return Math.round(bounded * 10) / 10;
+  }
+}
+var CONTROL_WRITE_KINDS, CONTROL_WRITE_PHASES, CONTROL_WRITE_SLOW_MS = 1000, CONTROL_WRITE_LOOP_DELAY_MS = 250, CONTROL_WRITE_SAMPLE_MS = 100, CONTROL_WRITE_MAX_LINE_BYTES = 2048, CONTROL_WRITE_MAX_DURATION_MS = 86400000, CONTROL_WRITE_REQUEST_MAX_AGE_MS, MAX_ACTIVE_REQUESTS = 128, MAX_ACTIVE_SPANS = 256, MAX_RECENT_SPANS = 512, MAX_LOOP_SPANS = 8, MIN_SYNC_PREFIX_MS = 10, MAX_REQUEST_HOPS = 16, MAX_EMITS_PER_MINUTE = 60, RATE_LIMIT_MS = 1000, currentTrace, OPERATIONS;
+var init_control_write_trace = __esm(() => {
+  CONTROL_WRITE_KINDS = [
+    "hub_task_propose",
+    "hub_review",
+    "hub_task_accept",
+    "hub_task_done",
+    "hub_task_decline",
+    "hub_task_cancel",
+    "hub_task_assign",
+    "task_assign",
+    "task_assign_checked",
+    "task_unassign",
+    "hub_delivery_done",
+    "background"
+  ];
+  CONTROL_WRITE_PHASES = [
+    "client-send",
+    "client-wait",
+    "daemon-dispatch",
+    "daemon-reply",
+    "board-write",
+    "queue-hook",
+    "status-hook",
+    "memory",
+    "external",
+    "snapshot"
+  ];
+  CONTROL_WRITE_REQUEST_MAX_AGE_MS = 5 * 60000;
+  currentTrace = new AsyncLocalStorage2;
+  OPERATIONS = {
+    hub_task_propose: "hub_task_propose",
+    hub_review: "hub_review",
+    hub_task_accept: "hub_task_accept",
+    hub_task_done: "hub_task_done",
+    hub_task_decline: "hub_task_decline",
+    hub_task_cancel: "hub_task_cancel",
+    hub_task_assign: "hub_task_assign",
+    task_assign: "task_assign",
+    task_assign_checked: "task_assign_checked",
+    task_unassign: "task_unassign"
+  };
+});
+
+// package.json
+var package_default;
+var init_package = __esm(() => {
+  package_default = {
+    name: "@staix/agent-hub",
+    version: "0.51.0",
+    description: "Native multi-agent hub: Claude Code, Codex, Kimi Code, Pi and local inference as peers in one project",
+    license: "MIT",
+    type: "module",
+    bin: {
+      ahub: "src/cli/main.js",
+      "agent-hub": "src/cli/main.js"
+    },
+    scripts: {
+      check: "scripts/check.sh",
+      build: "bun scripts/build.mjs",
+      test: "bun test"
+    },
+    engines: {
+      bun: ">=1.4.4"
+    },
+    dependencies: {
+      "@staix/agent-mem": ">=0.45.0 <1.0.0",
+      "@staix/cli-output": "0.1.5"
+    },
+    devDependencies: {
+      "@modelcontextprotocol/sdk": "^1.27.1",
+      "@staix/agent-console": "0.2.0",
+      "@types/bun": "^1.3.0",
+      typescript: "^5.8.0"
+    },
+    files: [
+      ".claude-plugin",
+      "src",
+      "plugins",
+      "templates",
+      "scripts/check-docs.mjs",
+      "docs",
+      "README.md",
+      "LICENSE",
+      "CHANGELOG.md",
+      "THIRD_PARTY_NOTICES.md"
+    ],
+    repository: {
+      type: "git",
+      url: "git+https://github.com/STAIxBWLB/agent-hub.git"
+    },
+    homepage: "https://github.com/STAIxBWLB/agent-hub",
+    publishConfig: {
+      access: "public"
+    },
+    exports: {
+      "./adapter": "./src/adapters/public.ts",
+      "./conformance": "./src/adapters/conformance/index.ts",
+      "./ui-plugin": "./src/ui/plugin.ts"
+    }
+  };
+});
+
+// src/version.ts
+var VERSION;
+var init_version = __esm(() => {
+  init_package();
+  VERSION = package_default.version;
+});
 // src/hub/db-schema.ts
 var init_db_schema = __esm(() => {
   init_version();
@@ -16700,7 +17129,7 @@ var init_brief_curated = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/profile-marker-cache.ts
-import { lstatSync as lstatSync20 } from "fs";
+import { lstatSync as lstatSync19 } from "fs";
 function sameMetadataStamp(a, b) {
   return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
 }
@@ -16717,7 +17146,7 @@ function metadataReader(read) {
   return (path) => {
     let before;
     try {
-      before = lstatSync20(path, { bigint: true, throwIfNoEntry: false });
+      before = lstatSync19(path, { bigint: true, throwIfNoEntry: false });
     } catch {
       entries.delete(path);
       return read(path)?.value;
@@ -16818,7 +17247,7 @@ var init_mutation = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/formats.ts
-import { closeSync as closeSync9, constants as constants8, fstatSync as fstatSync8, lstatSync as lstatSync21, openSync as openSync9, readFileSync as readFileSync10, readSync as readSync6 } from "fs";
+import { closeSync as closeSync9, constants as constants8, fstatSync as fstatSync8, lstatSync as lstatSync20, openSync as openSync9, readFileSync as readFileSync10, readSync as readSync6 } from "fs";
 var MAX_BYTES4, SEMVER, READER_VERSION, floorMemo;
 var init_formats = __esm(() => {
   init_purge_intent();
@@ -17036,12 +17465,12 @@ var init_profile_lock_diagnostic = __esm(() => {
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-guard.ts
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
-import { closeSync as closeSync10, constants as constants9, fstatSync as fstatSync9, lstatSync as lstatSync22, openSync as openSync10, readSync as readSync7 } from "fs";
+import { closeSync as closeSync10, constants as constants9, fstatSync as fstatSync9, lstatSync as lstatSync21, openSync as openSync10, readSync as readSync7 } from "fs";
 function readMarkerUncached(file) {
   for (let attempt = 0;attempt < 6; attempt++) {
     let fd;
     try {
-      const before = lstatSync22(file, { bigint: true, throwIfNoEntry: false });
+      const before = lstatSync21(file, { bigint: true, throwIfNoEntry: false });
       if (!before)
         return;
       if (!before.isFile() || before.isSymbolicLink() || before.size > BigInt(LOCAL_METADATA_MAX_BYTES))
@@ -17058,7 +17487,7 @@ function readMarkerUncached(file) {
           break;
         count += read;
       }
-      const after = fstatSync9(fd, { bigint: true }), named = lstatSync22(file, { bigint: true, throwIfNoEntry: false });
+      const after = fstatSync9(fd, { bigint: true }), named = lstatSync21(file, { bigint: true, throwIfNoEntry: false });
       if (count !== Number(opened.size) || !sameMetadataStamp(opened, after) || !named || named.isSymbolicLink() || !sameMetadataStamp(opened, named))
         throw new MarkerChanged;
       return { stamp: named, value: JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, count))) };
@@ -19036,10 +19465,10 @@ var init_src2 = __esm(() => {
 });
 
 // src/hub/log-rotation.ts
-import { appendFileSync, closeSync as closeSync11, copyFileSync, existsSync as existsSync10, fstatSync as fstatSync10, openSync as openSync11, readdirSync as readdirSync4, readSync as readSync8, renameSync as renameSync5, rmSync as rmSync7, statSync as statSync9, truncateSync } from "fs";
-import { basename as basename6, dirname as dirname15, join as join23 } from "path";
+import { appendFileSync, closeSync as closeSync11, copyFileSync, existsSync as existsSync10, fstatSync as fstatSync10, openSync as openSync11, readdirSync as readdirSync4, readSync as readSync8, renameSync as renameSync5, rmSync as rmSync7, statSync as statSync6, truncateSync } from "fs";
+import { basename as basename6, dirname as dirname13, join as join22 } from "path";
 function segmentsOf(file) {
-  const dir = dirname15(file), prefix = `${basename6(file)}.`;
+  const dir = dirname13(file), prefix = `${basename6(file)}.`;
   let names;
   try {
     names = readdirSync4(dir);
@@ -19053,9 +19482,9 @@ function segmentsOf(file) {
     const digits = /^(0|[1-9][0-9]{0,15})$/.exec(name.slice(prefix.length));
     if (!digits)
       continue;
-    const path = join23(dir, name);
+    const path = join22(dir, name);
     try {
-      const stat = statSync9(path);
+      const stat = statSync6(path);
       if (stat.isFile())
         rotated.push({ path, start: Number(digits[1]), size: stat.size, live: false });
     } catch {}
@@ -19064,7 +19493,7 @@ function segmentsOf(file) {
   const last = rotated[rotated.length - 1];
   const start = last ? last.start + last.size : 0;
   try {
-    const stat = statSync9(file);
+    const stat = statSync6(file);
     if (stat.isFile())
       rotated.push({ path: file, start, size: stat.size, live: true });
   } catch {}
@@ -19347,7 +19776,7 @@ var init_spec_read = __esm(() => {
 // src/models/route/adec.ts
 import { Agent, request as httpRequest } from "http";
 import { connect } from "net";
-import { types as types9 } from "util";
+import { types as types6 } from "util";
 function isAdecRouteEndpoint(value) {
   if (typeof value !== "string")
     return false;
@@ -19355,7 +19784,7 @@ function isAdecRouteEndpoint(value) {
   return !!match && (match[2] === undefined || Number(match[2]) <= 65535);
 }
 function record5(value, keys) {
-  if (!value || typeof value !== "object" || types9.isProxy(value) || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)))
+  if (!value || typeof value !== "object" || types6.isProxy(value) || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)))
     return;
   const own = Reflect.ownKeys(value);
   if (own.length > keys.length)
@@ -19372,7 +19801,7 @@ function record5(value, keys) {
   return result;
 }
 function list2(value, max) {
-  if (types9.isProxy(value) || !Array.isArray(value) || value.length > max || Reflect.ownKeys(value).length !== value.length + 1)
+  if (types6.isProxy(value) || !Array.isArray(value) || value.length > max || Reflect.ownKeys(value).length !== value.length + 1)
     return;
   const result = [];
   for (let index = 0;index < value.length; index++) {
@@ -19651,7 +20080,7 @@ var init_config2 = __esm(() => {
 });
 
 // src/hub/routing.ts
-import { join as join24, resolve as resolve15 } from "path";
+import { join as join23, resolve as resolve14 } from "path";
 function effectiveLocalRoute(defaultRoute, classRoute, classFixedModel) {
   return classRoute ?? (classFixedModel === undefined ? defaultRoute : undefined);
 }
@@ -19664,7 +20093,7 @@ var init_routing = __esm(() => {
   init_spec_read();
   init_config2();
   init_stage_fallback();
-  TEMPLATE = join24(import.meta.dir, "..", "..", "templates", "routing.toml");
+  TEMPLATE = join23(import.meta.dir, "..", "..", "templates", "routing.toml");
   cache = new Map;
 });
 
@@ -19936,9 +20365,9 @@ var init_turn_state = __esm(() => {
 });
 
 // src/models/route/judge-choice.ts
-import { types as types10 } from "util";
+import { types as types7 } from "util";
 function data(value, key) {
-  if (!value || typeof value !== "object" || types10.isProxy(value) || Array.isArray(value))
+  if (!value || typeof value !== "object" || types7.isProxy(value) || Array.isArray(value))
     return;
   const prototype = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null)
@@ -20130,7 +20559,7 @@ var PACKET_BYTES = 1024, unit = (value) => typeof value === "number" && Number.i
 var init_judge_choice = () => {};
 
 // src/models/route/decision.ts
-import { createHash as createHash9 } from "crypto";
+import { createHash as createHash8 } from "crypto";
 function stagePacket(context, sensitive) {
   const evidence = context.stageEvidence;
   if (!evidence)
@@ -20236,7 +20665,7 @@ class DecisionRouteController {
     }
   }
   turnKey(purpose, context) {
-    return createHash9("sha256").update(JSON.stringify([purpose, context.route, context.scope, context.turn?.context.turn])).digest("hex");
+    return createHash8("sha256").update(JSON.stringify([purpose, context.route, context.scope, context.turn?.context.turn])).digest("hex");
   }
   decisionOptions(config) {
     const pairs = config.candidates?.flatMap((candidate) => candidate.efforts.map((effort) => ({ alias: candidate.alias, effort }))) ?? [];
@@ -20588,24 +21017,24 @@ class AdvisorTrigger {
 var LEDGER_ENTRIES = 1024, STALLED_SCOPES = 1024, FAILED_REVIEWS = 3, CONFIG_LIMIT = 200000, SCOPE_KEY_BYTES2 = 4096;
 
 // src/models/route/observation-signals.ts
-import { createHash as createHash10 } from "crypto";
-import { types as types11 } from "util";
+import { createHash as createHash9 } from "crypto";
+import { types as types8 } from "util";
 function own3(value, key) {
   const descriptor = Object.getOwnPropertyDescriptor(value, key);
   if (descriptor && !("value" in descriptor))
     throw unavailable2;
   return descriptor?.value;
 }
-function plain4(value) {
-  return !!value && typeof value === "object" && !types11.isProxy(value) && !Array.isArray(value) && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+function plain3(value) {
+  return !!value && typeof value === "object" && !types8.isProxy(value) && !Array.isArray(value) && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
 }
 function dataArray(value) {
-  return !!value && typeof value === "object" && !types11.isProxy(value) && Array.isArray(value) && Object.getPrototypeOf(value) === Array.prototype;
+  return !!value && typeof value === "object" && !types8.isProxy(value) && Array.isArray(value) && Object.getPrototypeOf(value) === Array.prototype;
 }
 function command(argumentsText) {
   try {
     const args = JSON.parse(argumentsText);
-    if (!plain4(args))
+    if (!plain3(args))
       return { explicit: true };
     const value = own3(args, "command");
     return { explicit: Object.hasOwn(args, "command"), ...typeof value === "string" ? { value } : {} };
@@ -20706,7 +21135,7 @@ function projectOutcomeWithContext(assistant, tools, prior = []) {
     if (!dataArray(tools) || tools.length > WIRE_BYTES2 / 20 || !dataArray(prior) || prior.length > WIRE_BYTES2 / 20)
       return;
     for (const entry of prior) {
-      if (!plain4(entry) || Object.keys(entry).some((key) => key !== "digest" && key !== "operation") || typeof own3(entry, "digest") !== "string" || !/^[a-f0-9]{64}$/.test(own3(entry, "digest")))
+      if (!plain3(entry) || Object.keys(entry).some((key) => key !== "digest" && key !== "operation") || typeof own3(entry, "digest") !== "string" || !/^[a-f0-9]{64}$/.test(own3(entry, "digest")))
         return;
       if (Object.hasOwn(entry, "operation")) {
         const name = own3(entry, "operation");
@@ -20745,7 +21174,7 @@ function priorFailureContext(messages) {
   }
   return [...retained.values()];
 }
-var WIRE_BYTES2 = 2000000, OPERATION_BYTES = 256, unavailable2, digest2 = (value) => createHash10("sha256").update(value).digest("hex"), testName, testCommand;
+var WIRE_BYTES2 = 2000000, OPERATION_BYTES = 256, unavailable2, digest2 = (value) => createHash9("sha256").update(value).digest("hex"), testName, testCommand;
 var init_observation_signals = __esm(() => {
   init_conversation_view();
   init_stage_input();
@@ -21772,14 +22201,14 @@ var init_probe_types = __esm(() => {
 });
 
 // src/local/probe-sandbox.ts
-import { createHash as createHash11 } from "crypto";
+import { createHash as createHash10 } from "crypto";
 function requireProbeConfinement(proof, workspace) {
   const state = proofs.get(proof);
   if (!state || state.workspace !== workspace || proof.workspace !== workspace || proof.profile !== state.profile || digest3(JSON.stringify(proof.env)) !== state.digest)
     throw new ProbeConfinementError;
   state.current();
 }
-var ProbeConfinementError, proofs, digest3 = (value) => createHash11("sha256").update(value).digest("hex");
+var ProbeConfinementError, proofs, digest3 = (value) => createHash10("sha256").update(value).digest("hex");
 var init_probe_sandbox = __esm(() => {
   init_project();
   init_deny();
@@ -21803,7 +22232,7 @@ var exports_local_worker = {};
 __export(exports_local_worker, {
   LocalPeer: () => LocalPeer
 });
-import { createHash as createHash12, randomUUID as randomUUID9 } from "crypto";
+import { createHash as createHash11, randomUUID as randomUUID9 } from "crypto";
 function safeParse(json) {
   try {
     return JSON.parse(json) ?? {};
@@ -22625,26 +23054,8 @@ var init_local_worker = __esm(() => {
   };
 });
 
-// src/adapters/definitions/native-channel-state.ts
-function claudeStateFile(base, peer) {
-  if (!CLAUDE_PEER.test(peer) || !PEER2.test(peer))
-    throw new Error(`${peer} is not a Claude peer; Claude state files belong to Claude peers only`);
-  return peer.includes("-") ? `${base}.${peer}.json` : `${base}.json`;
-}
-var PEER2, CLAUDE_PEER;
-var init_native_channel_state = __esm(() => {
-  PEER2 = /^[a-z][a-z0-9-]{0,31}$/;
-  CLAUDE_PEER = /^claude(?:-[a-z0-9-]+)?$/;
-});
-
-// src/hub/claude-state.ts
-var isClaudeSessionUuid = (value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
-var init_claude_state = __esm(() => {
-  init_native_channel_state();
-});
-
 // src/adapters/definitions/native-launch-declarations.ts
-var reviewers, declarations3;
+var reviewers, declarations2;
 var init_native_launch_declarations = __esm(() => {
   init_declaration_resolution();
   init_native_adapter_policy();
@@ -22655,7 +23066,7 @@ var init_native_launch_declarations = __esm(() => {
     kimi: { identity: { mcp: "env" }, reviewer: { declaration: "explicit" } },
     agy: { identity: { mcp: "env" }, reviewer: { declaration: "automatic" } }
   };
-  declarations3 = new Map(Object.keys(NATIVE_ADAPTER_POLICY).filter(isBuiltinAdapterKind).map((kind) => {
+  declarations2 = new Map(Object.keys(NATIVE_ADAPTER_POLICY).filter(isBuiltinAdapterKind).map((kind) => {
     const reviewer = Object.hasOwn(reviewers, kind) ? reviewers[kind] : undefined;
     const value = {
       identity: NATIVE_ADAPTER_POLICY[kind].metadata.identity,
@@ -22685,17 +23096,17 @@ var init_native_cli_launch_common = () => {};
 // src/adapters/definitions/native-cli-claude-launch.ts
 import { mkdirSync as mkdirSync11, writeFileSync as writeFileSync9, renameSync as renameSync6, unlinkSync as unlinkSync4, readFileSync as readFileSync12 } from "fs";
 import { randomUUID as randomUUID10 } from "crypto";
-import { resolve as resolve16, join as join25 } from "path";
+import { resolve as resolve15, join as join24 } from "path";
 function claudeChannel(userArgs) {
-  const bundle = resolve16(import.meta.dir, "../../../plugins/agent-hub/server.js");
+  const bundle = resolve15(import.meta.dir, "../../../plugins/agent-hub/server.js");
   for (let i = 0;i < userArgs.length; i++) {
     const arg = userArgs[i];
     const path = arg === "--mcp-config" ? userArgs[i + 1] : arg.startsWith("--mcp-config=") ? arg.slice("--mcp-config=".length) : undefined;
     if (!path)
       continue;
     try {
-      const server = JSON.parse(readFileSync12(resolve16(path), "utf8")).mcpServers?.["agent-hub"];
-      if (server?.command === "bun" && Array.isArray(server.args) && server.args.some((value) => typeof value === "string" && resolve16(value) === bundle))
+      const server = JSON.parse(readFileSync12(resolve15(path), "utf8")).mcpServers?.["agent-hub"];
+      if (server?.command === "bun" && Array.isArray(server.args) && server.args.some((value) => typeof value === "string" && resolve15(value) === bundle))
         return "server:agent-hub";
     } catch {}
   }
@@ -22719,7 +23130,7 @@ function claudeNativeLaunch(input) {
         throw new Error("--settings requires a JSON object or readable file so the hub permission hook can be installed");
       let caller;
       try {
-        caller = JSON.parse(value.trim().startsWith("{") ? value : readFileSync12(resolve16(value), "utf8"));
+        caller = JSON.parse(value.trim().startsWith("{") ? value : readFileSync12(resolve15(value), "utf8"));
         if (!caller || typeof caller !== "object" || Array.isArray(caller))
           throw new Error("not an object");
       } catch {
@@ -22748,7 +23159,7 @@ function claudeNativeLaunch(input) {
       const stateDir = ctx.facts?.stateDir ?? ctx.statusLine?.stateDir;
       if (!stateDir)
         throw new Error("Claude session settings require the hub state directory");
-      const file = join25(stateDir, `claude-settings-${randomUUID10()}.json`);
+      const file = join24(stateDir, `claude-settings-${randomUUID10()}.json`);
       try {
         mkdirSync11(stateDir, { recursive: true, mode: 448 });
         writeFileSync9(`${file}.tmp`, settingsArgs[1], { mode: 384, flag: "wx" });
@@ -22813,22 +23224,6 @@ function kimiAcpCommand(command, model) {
   return [cmd, ...model ? ["--model", model, ...args] : args];
 }
 
-// src/adapters/definitions/native-cli-retained.ts
-function retainedLaunchWarning(status, peer, definition) {
-  const keys = definition.cli.launchConfigKeys;
-  const retained = status?.retainedConfig;
-  if (!keys?.length || !Array.isArray(retained))
-    return;
-  const pending = retained.flatMap((row) => {
-    if (!row || typeof row !== "object")
-      return [];
-    const key = row.key;
-    return typeof key === "string" && keys.some((candidate) => key === candidate || key.startsWith(`${candidate}.`)) ? [key] : [];
-  });
-  const unique = [...new Set(pending)];
-  return unique.length ? `ahub: config retained: ${unique.join(", ")}; starting ${peer} with the running value; run ahub settings reload to apply the file's value` : undefined;
-}
-
 // src/cli/launch.ts
 var init_launch2 = __esm(() => {
   init_claude_state();
@@ -22845,7 +23240,7 @@ var init_launch2 = __esm(() => {
 // src/adapters/claude-task-sessions.ts
 import { randomUUID as randomUUID11 } from "crypto";
 import { mkdirSync as mkdirSync12, readFileSync as readFileSync13 } from "fs";
-import { dirname as dirname16 } from "path";
+import { dirname as dirname14 } from "path";
 function readState(file) {
   let text;
   try {
@@ -22882,7 +23277,7 @@ class ClaudeTaskSessions {
   }
   write(sessions) {
     const next = { version: 1, sessions };
-    mkdirSync12(dirname16(this.file), { recursive: true, mode: 448 });
+    mkdirSync12(dirname14(this.file), { recursive: true, mode: 448 });
     atomicPrivateJSON(this.file, next);
     this.state = next;
   }
@@ -22976,9 +23371,9 @@ __export(exports_claude_implementer, {
   ClaudeImplementerPeer: () => ClaudeImplementerPeer
 });
 import { randomUUID as randomUUID12 } from "crypto";
-import { lstatSync as lstatSync23, mkdtempSync as mkdtempSync6, rmSync as rmSync8, writeFileSync as writeFileSync10 } from "fs";
+import { lstatSync as lstatSync22, mkdtempSync as mkdtempSync6, rmSync as rmSync8, writeFileSync as writeFileSync10 } from "fs";
 import { tmpdir as tmpdir5 } from "os";
-import { join as join26 } from "path";
+import { join as join25 } from "path";
 function provenVersion(binding) {
   return provenVersions.get(binding);
 }
@@ -23034,10 +23429,10 @@ function claudeImplementerArgs(turn, mcp, settings, prompt, model) {
 async function proveClaudeImplementer(peer, command) {
   const binary = Bun.which(command[0], { PATH: process.env.PATH }) ?? command[0];
   const fingerprint = () => {
-    const file = realPath(binary), stat = lstatSync23(file);
+    const file = realPath(binary), stat = lstatSync22(file);
     return [file, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
   };
-  const binding = fingerprint(), home = mkdtempSync6(join26(tmpdir5(), "ahub-claude-proof-"));
+  const binding = fingerprint(), home = mkdtempSync6(join25(tmpdir5(), "ahub-claude-proof-"));
   let version = "", timedOut = false;
   const child = new OwnedPrintChild({
     peer,
@@ -23046,7 +23441,7 @@ async function proveClaudeImplementer(peer, command) {
     cwd: home,
     input: "",
     envMode: "replace",
-    env: { PATH: process.env.PATH, HOME: home, CLAUDE_CONFIG_DIR: join26(home, ".claude") },
+    env: { PATH: process.env.PATH, HOME: home, CLAUDE_CONFIG_DIR: join25(home, ".claude") },
     maxFrameBytes: 4096,
     maxOutputBytes: 4096,
     onLine: (line) => {
@@ -23133,7 +23528,7 @@ var init_claude_implementer = __esm(() => {
       if (options.mode !== undefined && options.mode !== "ask" && options.mode !== "ask-when-needed")
         throw new Error("Claude implementer refuses unsupported permission mode");
       this.mode = options.mode ?? "ask";
-      this.sessions = new ClaudeTaskSessions(join26(options.stateDir, claudeStateFile("claude-task-sessions", id)));
+      this.sessions = new ClaudeTaskSessions(join25(options.stateDir, claudeStateFile("claude-task-sessions", id)));
     }
     get permissionModeState() {
       return this.mode;
@@ -23302,7 +23697,7 @@ var init_claude_implementer = __esm(() => {
           this.observerSessionIdValue = turn.sessionId;
           this.currentInputContext = inputContext;
           this.options.beforeInput?.(inputContext, group.envs);
-          const launchId = randomUUID12(), directory = mkdtempSync6(join26(this.options.stateDir, "claude-child-")), settings = join26(directory, "settings.json");
+          const launchId = randomUUID12(), directory = mkdtempSync6(join25(this.options.stateDir, "claude-child-")), settings = join25(directory, "settings.json");
           let launchFailureTrace;
           this.cleanup = () => rmSync8(directory, { recursive: true, force: true });
           writeFileSync10(settings, sessionSettings(undefined, { script: this.options.factsHook, stateDir: this.options.stateDir, purpose: "permission" }), { mode: 384, flag: "wx" });
@@ -23634,16 +24029,16 @@ var init_reviewer_variants = __esm(() => {
 });
 
 // src/adapters/agy/hooks.ts
-import { closeSync as closeSync13, constants as constants10, fstatSync as fstatSync12, lstatSync as lstatSync24, openSync as openSync13, readSync as readSync10 } from "fs";
+import { closeSync as closeSync13, constants as constants10, fstatSync as fstatSync12, lstatSync as lstatSync23, openSync as openSync13, readSync as readSync10 } from "fs";
 import { homedir as homedir5 } from "os";
-import { isAbsolute as isAbsolute11, join as join27, relative as relative5 } from "path";
-import { createHash as createHash13 } from "crypto";
+import { isAbsolute as isAbsolute9, join as join26, relative as relative5 } from "path";
+import { createHash as createHash12 } from "crypto";
 function agyModel(value) {
   const model = safeModelLabel(value);
   return model !== undefined && model.toLowerCase() !== "unknown" ? model : undefined;
 }
 function decodeAgyHook(event, value) {
-  if (!EVENTS2.includes(event) || !record6(value) || typeof value.conversationId !== "string" || !UUID2.test(value.conversationId) || typeof value.transcriptPath !== "string" || !isAbsolute11(value.transcriptPath) || value.transcriptPath.length > 4096 || !Array.isArray(value.workspacePaths) || !value.workspacePaths.length || value.workspacePaths.length > 32 || !value.workspacePaths.every((path) => typeof path === "string" && path.length <= 4096 && isAbsolute11(path)))
+  if (!EVENTS2.includes(event) || !record6(value) || typeof value.conversationId !== "string" || !UUID2.test(value.conversationId) || typeof value.transcriptPath !== "string" || !isAbsolute9(value.transcriptPath) || value.transcriptPath.length > 4096 || !Array.isArray(value.workspacePaths) || !value.workspacePaths.length || value.workspacePaths.length > 32 || !value.workspacePaths.every((path) => typeof path === "string" && path.length <= 4096 && isAbsolute9(path)))
     return;
   if (event === "Stop" && typeof value.fullyIdle !== "boolean")
     return;
@@ -23691,15 +24086,15 @@ function readAgyTranscript(session, transcript, options) {
   if (!UUID2.test(session))
     return empty;
   const home = process.env.HOME ?? homedir5();
-  const candidates = ["antigravity-cli", "antigravity", "antigravity-ide"].map((surface) => join27(home, ".gemini", surface, "brain", session, ".system_generated/logs/transcript_full.jsonl"));
+  const candidates = ["antigravity-cli", "antigravity", "antigravity-ide"].map((surface) => join26(home, ".gemini", surface, "brain", session, ".system_generated/logs/transcript_full.jsonl"));
   if (!candidates.includes(transcript))
     return empty;
   let fd;
   try {
     let cursor = home;
     for (const name of relative5(home, transcript).split("/")) {
-      cursor = join27(cursor, name);
-      if (lstatSync24(cursor).isSymbolicLink())
+      cursor = join26(cursor, name);
+      if (lstatSync23(cursor).isSymbolicLink())
         return empty;
     }
     fd = openSync13(transcript, constants10.O_RDONLY | constants10.O_NOFOLLOW);
@@ -23766,11 +24161,11 @@ function readAgyTranscript(session, transcript, options) {
           const totalTokens = inputTokens + outputTokens + cacheReadTokens;
           if (Number.isSafeInteger(totalTokens)) {
             const at = typeof row.created_at === "string" && Number.isFinite(Date.parse(row.created_at)) ? row.created_at : undefined;
-            (out.usage ??= []).push({ id: createHash13("sha256").update(`${session}:usage:${row.step_index}`).digest("hex"), index: row.step_index, inputTokens, outputTokens, cacheReadTokens, totalTokens, ...at ? { at } : {} });
+            (out.usage ??= []).push({ id: createHash12("sha256").update(`${session}:usage:${row.step_index}`).digest("hex"), index: row.step_index, inputTokens, outputTokens, cacheReadTokens, totalTokens, ...at ? { at } : {} });
           }
         }
         if (options?.completion !== false && row.source === "MODEL" && row.type === "PLANNER_RESPONSE" && Number.isSafeInteger(row.step_index) && typeof row.content === "string" && row.content.trim().length > 0 && (!Array.isArray(row.tool_calls) || row.tool_calls.length === 0))
-          out.completion = { id: createHash13("sha256").update(`${session}:${row.step_index}:${line}`).digest("hex"), index: row.step_index };
+          out.completion = { id: createHash12("sha256").update(`${session}:${row.step_index}:${line}`).digest("hex"), index: row.step_index };
       }
       if (out.completion && (!hasSince || start <= options.sinceOffset) || start === resumeAt || window === cap)
         return out;
@@ -23790,20 +24185,20 @@ var init_hooks2 = __esm(() => {
 });
 
 // src/adapters/kimi-tui-facts.ts
-import { closeSync as closeSync14, constants as constants11, fstatSync as fstatSync13, lstatSync as lstatSync25, openSync as openSync14, readSync as readSync11, readdirSync as readdirSync5 } from "fs";
-import { createHash as createHash14 } from "crypto";
-import { basename as basename7, dirname as dirname17, isAbsolute as isAbsolute12, join as join28, relative as relative6 } from "path";
+import { closeSync as closeSync14, constants as constants11, fstatSync as fstatSync13, lstatSync as lstatSync24, openSync as openSync14, readSync as readSync11, readdirSync as readdirSync5 } from "fs";
+import { createHash as createHash13 } from "crypto";
+import { basename as basename7, dirname as dirname15, isAbsolute as isAbsolute10, join as join27, relative as relative6 } from "path";
 import { homedir as homedir6 } from "os";
 function decodeKimiTuiHook(event, value) {
-  if (!EVENTS3.includes(event) || !record7(value) || value.hook_event_name !== event || value.client_type !== "kimi_code_cli" || typeof value.session_id !== "string" || !SESSION.test(value.session_id) || typeof value.cwd !== "string" || !isAbsolute12(value.cwd) || value.cwd.length > 4096)
+  if (!EVENTS3.includes(event) || !record7(value) || value.hook_event_name !== event || value.client_type !== "kimi_code_cli" || typeof value.session_id !== "string" || !SESSION.test(value.session_id) || typeof value.cwd !== "string" || !isAbsolute10(value.cwd) || value.cwd.length > 4096)
     return;
   if ((event === "TurnStarted" || event === "Interrupt") && !integer2(value.turn_id))
     return;
   if (event === "TaskStarted" && (typeof value.task_id !== "string" || !TASK.test(value.task_id)))
     return;
-  const home = process.env.KIMI_CODE_HOME ?? join28(process.env.HOME ?? homedir6(), ".kimi-code");
-  const transcriptPath = value.agentHubTranscriptPath ?? join28(home, "session_index.jsonl");
-  if (typeof transcriptPath !== "string" || !isAbsolute12(transcriptPath) || transcriptPath.length > 4096)
+  const home = process.env.KIMI_CODE_HOME ?? join27(process.env.HOME ?? homedir6(), ".kimi-code");
+  const transcriptPath = value.agentHubTranscriptPath ?? join27(home, "session_index.jsonl");
+  if (typeof transcriptPath !== "string" || !isAbsolute10(transcriptPath) || transcriptPath.length > 4096)
     return;
   const phase = { TurnStarted: "start", Stop: "stop", StopFailure: "stop", Interrupt: "stop", SessionEnd: "session", TaskStarted: "pre", Notification: "post" }[event];
   return { event, phase, sessionId: value.session_id, transcriptPath, workspacePaths: [value.cwd], tool: "", input: {} };
@@ -23812,7 +24207,7 @@ function encodeKimiTuiHook() {
   return;
 }
 function readBytes(path, cap, tail = false) {
-  const link = lstatSync25(path);
+  const link = lstatSync24(path);
   if (!link.isFile() || link.isSymbolicLink() || link.nlink !== 1)
     throw new Error("not a regular file");
   const fd = openSync14(path, constants11.O_RDONLY | constants11.O_NOFOLLOW);
@@ -23835,7 +24230,7 @@ function readBytes(path, cap, tail = false) {
   }
 }
 function sessionDirectory(index, session) {
-  const home = dirname17(index), sessions = realPath(join28(home, "sessions"));
+  const home = dirname15(index), sessions = realPath(join27(home, "sessions"));
   let listed;
   for (const line of readBytes(index, INDEX_CAP2).toString("utf8").split(`
 `)) {
@@ -23870,8 +24265,8 @@ function taskInventory(agents) {
       continue;
     if (!entry.isDirectory())
       continue;
-    const tasks = join28(agents, entry.name, "tasks");
-    const dir = lstatSync25(tasks, { throwIfNoEntry: false });
+    const tasks = join27(agents, entry.name, "tasks");
+    const dir = lstatSync24(tasks, { throwIfNoEntry: false });
     if (!dir)
       continue;
     if (!dir.isDirectory() || dir.isSymbolicLink())
@@ -23882,7 +24277,7 @@ function taskInventory(agents) {
     for (const name of files) {
       if (!TASK.test(name.slice(0, -5)))
         throw new Error("invalid task name");
-      const row = JSON.parse(readBytes(join28(tasks, name), TASK_CAP).toString("utf8"));
+      const row = JSON.parse(readBytes(join27(tasks, name), TASK_CAP).toString("utf8"));
       if (!record7(row) || row.taskId !== name.slice(0, -5) || typeof row.status !== "string")
         throw new Error("invalid task");
       if (row.status === "running" && row.endedAt === null) {
@@ -23897,11 +24292,11 @@ function taskInventory(agents) {
   return active;
 }
 function readKimiTuiTranscript(session, index) {
-  if (!SESSION.test(session) || basename7(index) !== "session_index.jsonl" || !isAbsolute12(index))
+  if (!SESSION.test(session) || basename7(index) !== "session_index.jsonl" || !isAbsolute10(index))
     return empty();
   try {
     const directory = sessionDirectory(index, session);
-    const wire = join28(directory, "agents", "main", "wire.jsonl");
+    const wire = join27(directory, "agents", "main", "wire.jsonl");
     if (!inside3(directory, realPath(wire)))
       return empty();
     const bytes = readBytes(wire, WIRE_CAP, true);
@@ -23951,16 +24346,16 @@ function readKimiTuiTranscript(session, index) {
       const prompt = prompts.get(turn), promptReason = prompt ? promptEnds.get(prompt.id) : undefined, turnPromptId = promptEndTurnIds.get(turn);
       if (!prompt || promptReason !== undefined && promptReason !== end.reason || turnPromptId !== undefined && turnPromptId !== prompt.id)
         continue;
-      completion = { id: createHash14("sha256").update(`${session}:${turn}:${prompt.id}:${end.reason}`).digest("hex"), index: turn, reason: end.reason };
+      completion = { id: createHash13("sha256").update(`${session}:${turn}:${prompt.id}:${end.reason}`).digest("hex"), index: turn, reason: end.reason };
     }
     let background;
     try {
-      background = taskInventory(join28(directory, "agents"));
+      background = taskInventory(join27(directory, "agents"));
     } catch {}
     return {
       factIds: [],
       ...completion ? { completion } : {},
-      ...started ? { started: { id: createHash14("sha256").update(`${session}:${started.turn}:${started.id}`).digest("hex"), index: started.turn, origin: started.origin } } : {},
+      ...started ? { started: { id: createHash13("sha256").update(`${session}:${started.turn}:${started.id}`).digest("hex"), index: started.turn, origin: started.origin } } : {},
       ...background === undefined ? {} : { background }
     };
   } catch {
@@ -23969,7 +24364,7 @@ function readKimiTuiTranscript(session, index) {
 }
 var EVENTS3, SESSION, AGENT, TASK, INDEX_CAP2, WIRE_CAP, TASK_CAP, MAX_AGENTS2 = 256, MAX_TASKS = 256, record7 = (value) => !!value && typeof value === "object" && !Array.isArray(value), integer2 = (value) => Number.isSafeInteger(value) && value >= 0, inside3 = (root, path) => {
   const rel = relative6(root, path);
-  return rel !== "" && rel !== ".." && !rel.startsWith("../") && !isAbsolute12(rel);
+  return rel !== "" && rel !== ".." && !rel.startsWith("../") && !isAbsolute10(rel);
 }, empty = () => ({ factIds: [] }), KIMI_TUI_FACTS_HOOK;
 var init_kimi_tui_facts = __esm(() => {
   init_project();
@@ -24034,7 +24429,7 @@ var init_definition = __esm(() => {
     turnEnd: "native-hook",
     cli: { ...NATIVE_ADAPTER_POLICY.agy.cli, entry: { lifecycleAdmission: true, execute: runAgyEntry } },
     display: DISPLAY,
-    routing: { allowedRoles: ["implementer", "verifier"] },
+    routing: NATIVE_ROUTING_POLICY.agy,
     reviewer: { defaultPool: false, declaration: "automatic", unavailable: "agy is an implementer peer (#485)" },
     reviewerVariant: AGY_REVIEWER_VARIANT,
     hooks: { factsHook: NATIVE_FACTS_HOOKS.agy }
@@ -24045,496 +24440,9 @@ var init_definition = __esm(() => {
 function builtinCliEntries(definitions) {
   return Object.freeze(definitions.flatMap((definition) => definition.cli.entry ? [Object.freeze({ ...definition.cli.entry, command: definition.cli.command })] : []));
 }
-// src/adapters/claude-channel-evidence.ts
-import { spawnSync as spawnSync4 } from "child_process";
-function classifyClaudeParentCommand(command, rejectedArgument) {
-  if (!command || command.length > 4096 || /[\n\r\0]/.test(command))
-    return "launch-unverified";
-  const argv = command.trim().split(/\s+/);
-  const executable = argv[0]?.split("/").at(-1);
-  const reject = (position) => {
-    rejectedArgument?.(position);
-    return "launch-unverified";
-  };
-  if (executable !== "claude")
-    return reject(0);
-  if (argv[1] !== "--dangerously-load-development-channels")
-    return reject(1);
-  if (argv.length < 3 || !TARGETS.has(argv[2]))
-    return reject(2);
-  const rejected = argv.slice(3).findIndex((arg) => DISABLING.has(arg) || arg.startsWith("--print=") || arg.startsWith("--output-format=") || arg.startsWith("-p") || arg === "--dangerously-load-development-channels" || arg.startsWith("--dangerously-load-development-channels="));
-  if (rejected >= 0)
-    return reject(rejected + 3);
-  return "development-channel-launch";
-}
-function readClaudeParentCommand(ppid) {
-  try {
-    const result = spawnSync4("/bin/ps", ["-ww", "-p", String(ppid), "-o", "command="], {
-      encoding: "utf8",
-      timeout: 1500,
-      maxBuffer: 4096,
-      env: { PATH: "/usr/bin:/bin", LC_ALL: "C" }
-    });
-    if (result.error || result.status !== 0 || typeof result.stdout !== "string" || !result.stdout.trim() || result.stdout.trim().includes(`
-`))
-      return;
-    return result.stdout.trim();
-  } catch {
-    return;
-  }
-}
-function claudeChannelEvidence(env = process.env, ppid = process.ppid, read = claudeParentCommandPort.read) {
-  if (env.AGENTHUB_CHANNEL !== "1")
-    return "unknown";
-  if (!Number.isSafeInteger(ppid) || ppid <= 1)
-    return "unknown";
-  try {
-    const command = read(ppid);
-    if (!command || process.ppid !== ppid)
-      return "unknown";
-    return classifyClaudeParentCommand(command);
-  } catch {
-    return "unknown";
-  }
-}
-function currentClaudeChannelEvidence() {
-  return claudeChannelEvidence();
-}
-var claudeParentCommandPort, TARGETS, DISABLING;
-var init_claude_channel_evidence = __esm(() => {
-  claudeParentCommandPort = { read: readClaudeParentCommand };
-  TARGETS = new Set(["plugin:agent-hub@agent-hub", "server:agent-hub"]);
-  DISABLING = new Set(["-p", "--print", "--output-format", "--background", "--detach", "--daemon", "daemon", "bg", "bg-spare"]);
-});
-
-// src/adapters/definitions/native-cli-entry-claude.ts
-var exports_native_cli_entry_claude = {};
-__export(exports_native_cli_entry_claude, {
-  runClaudeEntry: () => runClaudeEntry
-});
-import { readFileSync as readFileSync14 } from "fs";
-import { join as join29 } from "path";
-import { randomUUID as randomUUID13 } from "crypto";
-function managedSession(nativeArgs) {
-  const separator = nativeArgs.indexOf("--");
-  const options = separator < 0 ? nativeArgs : nativeArgs.slice(0, separator);
-  const values = (names) => options.flatMap((arg, index) => {
-    if (names.includes(arg))
-      return [options[index + 1]];
-    const name = names.find((value) => arg.startsWith(value + "="));
-    return name ? [arg.slice(name.length + 1)] : [];
-  });
-  const explicit = values(["--session-id"]);
-  const resume = values(["--resume", "-r"]);
-  if (explicit.length)
-    return explicit.length === 1 && isClaudeSessionUuid(explicit[0]) ? explicit[0] : undefined;
-  if (options.some((arg) => ["-c", "--continue", "--from-pr", "--teleport", "--fork-session"].some((flag) => arg === flag || arg.startsWith(flag + "="))))
-    return;
-  if (resume.length)
-    return resume.length === 1 && isClaudeSessionUuid(resume[0]) ? resume[0] : undefined;
-  const id = randomUUID13();
-  nativeArgs.splice(options.length, 0, "--session-id", id);
-  return id;
-}
-async function runClaudeEntry(ctx) {
-  const { args, cwd, stateDir, cliDir, unattendedEnv, projectConfig, fail } = ctx;
-  const peer = ctx.instance ?? "claude";
-  if (ctx.hubStarted) {
-    const declaration = ctx.instance ? projectConfig().instances?.[ctx.instance] : undefined;
-    const writer = declaration?.roles?.includes("implementer") && declaration.start_mode === "headless";
-    const description = writer ? "a headless implementer the hub runs per task" : "a headless reviewer the hub runs per review";
-    if (args.includes("--print-command") || args.includes("--dry-run"))
-      return console.log(JSON.stringify({ peer, start: "hub", note: description }, null, 2));
-    const hub = await ctx.connect();
-    try {
-      const snapshot = (await hub.request({ t: "status" })).status;
-      const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
-      if (warning)
-        console.error(warning);
-      const res = await hub.request({ t: "start", peer, operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
-      if (res.ok !== true)
-        fail(String(res.error ?? `${peer} was not started`));
-    } finally {
-      hub.close();
-    }
-    return console.log(`${peer} started: ${description} (stop it with ahub stop ${peer})`);
-  }
-  const { launcherPreview, readControl, prepareTerminalLaunch, registerTerminalLaunch, claudeObservationHooks, buildLaunch, runClaudeLaunch, processSignature, recordClaudeLaunch, cleanupStaleClaudeSettings, nativeLaunchEnv, childEnv, cleanupClaudeSettings } = ctx.helpers;
-  if (args.includes("--print-command") || args.includes("--dry-run")) {
-    try {
-      return console.log(JSON.stringify(launcherPreview("claude", args, cwd, stateDir, unattendedEnv), null, 2));
-    } catch {
-      fail("cannot preview launch: invalid arguments or configuration (details withheld to protect credentials)");
-    }
-  }
-  const executionCwd = ctx.instance ? ctx.helpers.resolveExecutionCwd(peer) : cwd;
-  ctx.executionCwd = executionCwd;
-  const control = readControl(stateDir);
-  if (control?.instanceId) {
-    process.env.AGENTHUB_INSTANCE_ID = control.instanceId;
-    const terminal = await prepareTerminalLaunch(peer, cwd, stateDir, control.instanceId, ctx.instance ? { executionCwd } : undefined);
-    if (!terminal)
-      process.env.AGENTHUB_LAUNCH_ID = randomUUID13();
-    else {
-      const hub = await ctx.connect();
-      try {
-        await registerTerminalLaunch(hub, terminal, process.env.AGENTHUB_RECOVERY_OPERATION);
-      } finally {
-        hub.close();
-      }
-    }
-  }
-  let original;
-  for (const file of [join29(executionCwd, ".claude", "settings.local.json"), join29(executionCwd, ".claude", "settings.json"), join29(process.env.HOME ?? "", ".claude", "settings.json")]) {
-    try {
-      original ??= JSON.parse(readFileSync14(file, "utf8")).statusLine;
-    } catch {}
-  }
-  const facts = claudeObservationHooks(projectConfig(), { script: join29(cliDir, "facts-hook.ts"), stateDir });
-  if (facts)
-    facts.startCheck = true;
-  let previousLaunch;
-  try {
-    previousLaunch = JSON.parse(readFileSync14(join29(stateDir, claudeStateFile("claude-launch", peer)), "utf8"));
-  } catch {}
-  const launch = buildLaunch("claude", args, { unattended: unattendedEnv, statusLine: { script: join29(cliDir, "statusline-tee.ts"), stateDir, ...original ? { original } : {} }, ...facts ? { facts } : {} });
-  let result;
-  try {
-    let launchRecord;
-    if (control?.instanceId) {
-      launchRecord = { ...ctx.instance ? { peer, executionCwd } : {}, instanceId: control.instanceId, launchId: process.env.AGENTHUB_LAUNCH_ID, permissionHook: launch.permissionHook === true, hookPurpose: launch.hookPurpose, settingsFile: launch.settingsFile, launcherPid: process.pid, launcherSignature: processSignature(process.pid), unattended: launch.unattended === true };
-      const nativeSessionId = managedSession(launch.args);
-      if (nativeSessionId)
-        launchRecord.nativeSessionId = nativeSessionId;
-      recordClaudeLaunch(stateDir, launchRecord);
-      cleanupStaleClaudeSettings(stateDir, previousLaunch);
-    }
-    let rejectedPosition;
-    const evidence = classifyClaudeParentCommand([launch.cmd, ...launch.args].join(" "), (position) => {
-      rejectedPosition = position;
-    });
-    if (evidence !== "development-channel-launch") {
-      const cause = rejectedPosition === undefined ? "command length or control characters" : `argv[${rejectedPosition}]`;
-      console.error(`Hub check failed for Claude channel (${evidence} at ${cause}). ${claudeArgvNextStep([launch.cmd, ...launch.args].join(" "), rejectedPosition)}`);
-    }
-    if (launch.warning)
-      console.error(launch.warning);
-    const beforeSpawn = async () => {
-      if (process.stderr.isTTY !== true)
-        return;
-      printLaunchCheck({ hubCheck: await readLaunchCheck((timeoutMs) => ctx.connectOnce(timeoutMs)) }, peer, ctx.definition, "tui");
-    };
-    const env = nativeLaunchEnv("claude", childEnv());
-    if (ctx.instance)
-      env.AGENTHUB_PEER_ID = peer;
-    result = await runClaudeLaunch(launch, { cwd: executionCwd, stateDir, env: { ...env, AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd }, ...launchRecord ? { record: launchRecord } : {}, beforeSpawn });
-  } finally {
-    cleanupClaudeSettings(stateDir, launch.settingsFile);
-  }
-  if (result.error)
-    fail(`cannot run ${launch.cmd}: ${result.error.message}`);
-  process.exit(result.status ?? 1);
-}
-var init_native_cli_entry_claude = __esm(() => {
-  init_claude_channel_evidence();
-  init_claude_state();
-  init_launch_check();
-});
-
-// src/adapters/definitions/native-cli-entry-codex.ts
-var exports_native_cli_entry_codex = {};
-__export(exports_native_cli_entry_codex, {
-  runCodexEntry: () => runCodexEntry
-});
-async function runCodexEntry(ctx) {
-  const peer = ctx.instance ?? "codex";
-  const { args, cwd, stateDir, unattendedEnv, projectConfig, connect, fail, exec } = ctx;
-  const { launcherPreview, buildLaunch, readControl, prepareTerminalLaunch, registerTerminalLaunch } = ctx.helpers;
-  if (ctx.hubStarted) {
-    if (args.includes("--print-command") || args.includes("--dry-run"))
-      return console.log(JSON.stringify({ peer, start: "hub", note: "a headless reviewer the hub runs per review" }, null, 2));
-    const hub = await connect();
-    try {
-      const snapshot = (await hub.request({ t: "status" })).status;
-      const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
-      if (warning)
-        console.error(warning);
-      const res = await hub.request({ t: "start", peer, operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
-      if (res.ok !== true)
-        fail(String(res.error ?? `${peer} was not started`));
-    } finally {
-      hub.close();
-    }
-    return console.log(`${peer} started: a headless reviewer the hub runs per review (stop it with ahub stop ${peer})`);
-  }
-  if (args.includes("--print-command") || args.includes("--dry-run")) {
-    try {
-      return console.log(JSON.stringify(launcherPreview("codex", args, cwd, stateDir, unattendedEnv), null, 2));
-    } catch {
-      fail("cannot preview launch: invalid arguments or configuration (details withheld to protect credentials)");
-    }
-  }
-  const launch0 = buildLaunch("codex", args, { unattended: unattendedEnv, instance: peer, proxyUrl: "pending" });
-  const hub = await connect();
-  const snapshot = (await hub.request({ t: "status" })).status;
-  const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
-  if (warning)
-    console.error(warning);
-  printLaunchCheck(snapshot, peer, ctx.definition, "tui");
-  const res = await hub.request({ t: "start", peer, args: { unattended: launch0.unattended === true }, operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
-  if (!res.ok) {
-    hub.close();
-    fail(res.error);
-  }
-  if (ctx.instance) {
-    if (typeof res.executionCwd !== "string" || !res.executionCwd.startsWith("/"))
-      fail("instance execution directory was not verified");
-    ctx.executionCwd = res.executionCwd;
-  }
-  const control = readControl(stateDir);
-  let launchTokenEnv;
-  try {
-    if (control?.instanceId) {
-      const terminal = await prepareTerminalLaunch(peer, cwd, stateDir, control.instanceId, ctx.instance ? { executionCwd: ctx.executionCwd } : undefined);
-      if (terminal) {
-        await registerTerminalLaunch(hub, terminal, process.env.AGENTHUB_RECOVERY_OPERATION);
-        launchTokenEnv = "AGENTHUB_LAUNCH_ID";
-      }
-    }
-  } finally {
-    hub.close();
-  }
-  const runningCodexBin = res.retainedLaunchConfig?.codex_bin;
-  const launch = buildLaunch("codex", args, { unattended: unattendedEnv, instance: peer, proxyUrl: res.proxyUrl, launchTokenEnv, codexBin: typeof runningCodexBin === "string" ? runningCodexBin : projectConfig().codex_bin });
-  if (launch0.warning)
-    console.error(launch0.warning);
-  exec(launch.cmd, launch.args, "codex");
-}
-var init_native_cli_entry_codex = __esm(() => {
-  init_launch_check();
-});
-
-// src/adapters/definitions/native-cli-entry-jcode.ts
-var exports_native_cli_entry_jcode = {};
-__export(exports_native_cli_entry_jcode, {
-  runJcodeEntry: () => runJcodeEntry
-});
-import { resolve as resolve17 } from "path";
-function jcodeTuiCauseMessage(code, resumed = false) {
-  const recoveredStep = `${JCODE_HEADLESS_AFTER_RECOVERY}`;
-  const step = (own) => resumed ? recoveredStep : own;
-  switch (code) {
-    case "launch_changed":
-      return `Jcode was restarted while ahub jcode was starting its TUI; ${step("run ahub jcode again")}`;
-    case "server_not_running":
-      return `Jcode's owned server is not running; ${step("run ahub stop jcode, then ahub jcode")}`;
-    case "socket_changed":
-      return `Jcode's private socket was replaced by another process; ${step("run ahub stop jcode, then ahub jcode")}`;
-    case "session_unknown":
-      return `Jcode has not reported a session yet; ${step("wait for it to attach, then run ahub jcode again")}`;
-    case "session_proof_refused":
-      return `Jcode's saved session failed the hub's safety check (not a plain file, too large, or another session); ${step("run ahub stop jcode, then ahub jcode for a new session")}`;
-    case "hub_busy":
-      return "the hub is stopping, recovering or changing its roster; wait for ahub status to settle, then run ahub jcode again";
-    case "not_running":
-      return "Jcode is not running under this hub; run ahub jcode again";
-    case "mcp_stale":
-      return "the project's Jcode MCP entry is missing or stale; run ahub jcode again to rewrite it";
-    default:
-      return;
-  }
-}
-function refuseTuiCause(reply, fail) {
-  if (reply.ok)
-    return;
-  const message = jcodeTuiCauseMessage(reply.code, reply.resumed === true);
-  if (message)
-    fail(message);
-}
-function refuseNamedOption(reply, fail) {
-  if (!reply.ok && typeof reply.option === "string" && ["--session-id", "--model", "--provider-profile"].includes(reply.option))
-    fail(`Jcode is already running with a different ${reply.option}; run ahub jcode without it, or stop jcode first`);
-}
-async function waitForJcodeTui(hub, fail, signal, options, first) {
-  let binding = first?.binding, announced = false, current = first;
-  while (!signal.aborted) {
-    if (!current) {
-      const reply = await hub.request({ t: "native_tui_launch", peer: "jcode", binding, args: options });
-      if (signal.aborted)
-        return;
-      refuseNamedOption(reply, fail);
-      refuseTuiCause(reply, fail);
-      if (!reply.ok || !reply.binding || !["waiting", "ready"].includes(reply.state))
-        fail("Jcode launch changed or its native saved session is unavailable; retry from a terminal");
-      current = reply;
-    }
-    if (binding && (binding.launchId !== current.binding.launchId || binding.sessionId !== current.binding.sessionId))
-      fail("Jcode launch changed while waiting");
-    binding = current.binding;
-    if (current.state === "ready")
-      return current;
-    if (!announced) {
-      console.log(WAITING);
-      announced = true;
-    }
-    await new Promise((resolve) => {
-      const finish = () => {
-        clearTimeout(timer);
-        signal.removeEventListener("abort", finish);
-        resolve();
-      };
-      const timer = setTimeout(finish, 200);
-      signal.addEventListener("abort", finish, { once: true });
-      if (signal.aborted)
-        finish();
-    });
-    current = undefined;
-  }
-}
-async function runJcodeEntry(ctx) {
-  const { args, cwd, stateDir, cliDir, unattendedEnv, connect, fail, takeFlags } = ctx;
-  const { launcherPreview, qwenSessionId, configureJcodeMcp, readControl, startModeOf } = ctx.helpers;
-  const print = args.includes("--print-command");
-  if (args.includes("--dry-run") || print) {
-    if (!print || args.includes("--dry-run") || !ctx.person) {
-      try {
-        return console.log(JSON.stringify(launcherPreview("jcode", args, cwd, stateDir, unattendedEnv), null, 2));
-      } catch {
-        fail("cannot preview Jcode launch: invalid arguments or configuration (details withheld)");
-      }
-    }
-  }
-  const { one, rest } = takeFlags(args.filter((arg) => arg !== "--print-command"), ["--mode", "--model", "--provider-profile", "--session-id"], []);
-  if (rest.length || one["--mode"] !== undefined && !["headless", "tui"].includes(one["--mode"]))
-    fail("usage: ahub jcode [--mode tui|headless] [--model <alias>] [--provider-profile <name>] [--session-id <id>]");
-  if (one["--session-id"] !== undefined && !qwenSessionId(one["--session-id"]))
-    fail("invalid Jcode session identity");
-  const control = readControl(stateDir);
-  const peer = ctx.instance ?? "jcode";
-  const mode = one["--mode"] ?? (ctx.instance ? "headless" : control?.startModes?.jcode ?? startModeOf(ctx.projectConfig().peers, "jcode"));
-  if (ctx.instance && mode === "tui")
-    fail(`${peer} is an extra Jcode instance: it runs headless on its own private server (ahub jcode --as ${peer}); the TUI belongs to the base jcode`);
-  if (print && (mode === "headless" || !control?.features?.includes("native_tui_launch"))) {
-    try {
-      return console.log(JSON.stringify(launcherPreview("jcode", args, cwd, stateDir, unattendedEnv), null, 2));
-    } catch {
-      return fail("cannot preview Jcode launch: invalid arguments or configuration (details withheld)");
-    }
-  }
-  if (mode === "tui" && !ctx.person)
-    fail("Jcode's private TUI is person-only; run ahub jcode in your terminal");
-  const hub = await connect(), abort = new AbortController;
-  let interrupted = false;
-  const interruptedWait = () => {
-    if (abort.signal.aborted && !interrupted)
-      fail("hub connection closed while waiting for Jcode; retry from a terminal");
-    return abort.signal.aborted;
-  };
-  const interrupt = () => {
-    interrupted = true;
-    abort.abort();
-    hub.close();
-    process.exitCode = 130;
-  };
-  process.once("SIGINT", interrupt);
-  const oldClose = hub.onClose;
-  hub.onClose = (code, reason) => {
-    if (!abort.signal.aborted)
-      abort.abort();
-    oldClose?.(code, reason);
-  };
-  try {
-    const snapshot = (await hub.request({ t: "status" })).status;
-    const rostered = rosterInStatus(snapshot, peer);
-    if (rostered === undefined)
-      fail(`cannot read ${peer}'s roster membership from the running hub; upgrade or restart it, then retry (nothing was started)`);
-    if (!rostered)
-      fail(`${peer} is off roster; add it with ahub roster add ${peer}`);
-    const warning = retainedLaunchWarning(snapshot, peer, ctx.definition);
-    if (warning)
-      console.error(warning);
-    if (mode === "tui" && !print)
-      printLaunchCheck(snapshot, peer, ctx.definition, "tui");
-    const options = { model: one["--model"], providerProfile: one["--provider-profile"], sessionId: one["--session-id"] };
-    if (print) {
-      if (!hub.features.includes("native_tui_launch") || mode !== "tui")
-        return console.log(JSON.stringify(launcherPreview("jcode", args, cwd, stateDir, unattendedEnv), null, 2));
-      const reply = await hub.request({ t: "native_tui_launch", peer: "jcode", args: options });
-      refuseNamedOption(reply, fail);
-      refuseTuiCause(reply, fail);
-      if (!reply.ok || reply.state !== "ready")
-        fail("Jcode's selected native session is not saved and ready; run ahub jcode to wait for its first hub turn");
-      return console.log(JSON.stringify(reply.launch, null, 2));
-    }
-    if (mode === "tui") {
-      if (!hub.features.includes("native_tui_launch"))
-        fail("the running hub does not support Jcode TUI launch; upgrade it before retrying");
-      if (!process.stdin.isTTY || !process.stdout.isTTY) {
-        if (one["--mode"] || Object.values(options).some((value) => value !== undefined))
-          fail("run ahub jcode with these options in a terminal");
-        const reply = await hub.request({ t: "peer_start", peer: "jcode" });
-        if (!reply.ok)
-          fail(reply.error);
-        console.log(reply.command ?? "Jcode terminal requested");
-        return;
-      }
-    }
-    const written = configureJcodeMcp(cwd, stateDir, bundleInStatus(snapshot) ?? resolve17(cliDir, "../../plugins/agent-hub/server.js"));
-    if (written.tracked)
-      console.error(".jcode/mcp.json is tracked; review this local machine-path change before committing it");
-    const reply = await hub.request({ t: "start", peer, args: { mode, ...options }, operationId: process.env.AGENTHUB_RECOVERY_OPERATION }, 65000);
-    if (interruptedWait())
-      return;
-    if (!reply.ok)
-      fail(reply.error);
-    if (mode === "headless") {
-      console.log(reply.already ? `${peer} is already attached` : `${peer} attached (headless); native policy unmanaged, NO hub sandbox`);
-      return;
-    }
-    const ready = await waitForJcodeTui(hub, fail, abort.signal, options);
-    if (interruptedWait() || !ready)
-      return;
-    const confirmed = await hub.request({ t: "native_tui_launch", peer: "jcode", binding: ready.binding, args: options });
-    if (interruptedWait())
-      return;
-    refuseTuiCause(confirmed, fail);
-    if (!confirmed.ok || confirmed.state !== "ready")
-      fail("Jcode launch changed before its terminal opened");
-    ctx.execWithEnv(confirmed.launch.cmd, confirmed.launch.args, { ...ctx.helpers.childEnv(), ...confirmed.launch.env });
-  } finally {
-    process.removeListener("SIGINT", interrupt);
-    hub.onClose = oldClose;
-    hub.close();
-  }
-}
-var WAITING = "jcode's TUI opens after its first hub turn; send it work, or Ctrl-C";
-var init_native_cli_entry_jcode = __esm(() => {
-  init_launch_check();
-});
-
-// src/adapters/definitions/native-light-cli.ts
-function entry(kind, execute) {
-  const { metadata, cli } = NATIVE_ADAPTER_POLICY[kind];
-  return Object.freeze({
-    command: cli.command,
-    lifecycleAdmission: true,
-    execute,
-    definition: Object.freeze({ transport: metadata.transport, cli, session: {} })
-  });
-}
-var LIGHT_NATIVE_CLI_ENTRIES;
-var init_native_light_cli = __esm(() => {
-  init_native_adapter_policy();
-  LIGHT_NATIVE_CLI_ENTRIES = Object.freeze({
-    claude: entry("claude", async (context) => (await Promise.resolve().then(() => (init_native_cli_entry_claude(), exports_native_cli_entry_claude))).runClaudeEntry(context)),
-    codex: entry("codex", async (context) => (await Promise.resolve().then(() => (init_native_cli_entry_codex(), exports_native_cli_entry_codex))).runCodexEntry(context)),
-    jcode: entry("jcode", async (context) => (await Promise.resolve().then(() => (init_native_cli_entry_jcode(), exports_native_cli_entry_jcode))).runJcodeEntry(context))
-  });
-});
-
 // src/adapters/definitions/native-cli-preview-claude.ts
-import { readFileSync as readFileSync15 } from "fs";
-import { join as join30 } from "path";
+import { readFileSync as readFileSync14 } from "fs";
+import { join as join28 } from "path";
 function previewClaude(ctx) {
   const { args, cwd, stateDir, cliDir, unattended, config } = ctx;
   const { buildLaunch, claudeObservationHooks } = ctx.helpers;
@@ -24542,13 +24450,13 @@ function previewClaude(ctx) {
   let envNames = state.envNames;
   let launch;
   let original;
-  for (const file of [join30(cwd, ".claude/settings.local.json"), join30(cwd, ".claude/settings.json"), join30(process.env.HOME ?? "", ".claude/settings.json")]) {
+  for (const file of [join28(cwd, ".claude/settings.local.json"), join28(cwd, ".claude/settings.json"), join28(process.env.HOME ?? "", ".claude/settings.json")]) {
     try {
-      original ??= JSON.parse(readFileSync15(file, "utf8")).statusLine;
+      original ??= JSON.parse(readFileSync14(file, "utf8")).statusLine;
     } catch {}
   }
-  const facts = claudeObservationHooks(config, { script: join30(cliDir, "facts-hook.ts"), stateDir });
-  launch = buildLaunch("claude", args, { preview: true, unattended, statusLine: { script: join30(cliDir, "statusline-tee.ts"), stateDir, ...original ? { original: { command: original.command ? REDACTED : "", ...typeof original.refreshInterval === "number" && Number.isFinite(original.refreshInterval) ? { refreshInterval: original.refreshInterval } : {}, ...typeof original.padding === "number" && Number.isFinite(original.padding) ? { padding: original.padding } : {} } } : {} }, ...facts ? { facts } : {} });
+  const facts = claudeObservationHooks(config, { script: join28(cliDir, "facts-hook.ts"), stateDir });
+  launch = buildLaunch("claude", args, { preview: true, unattended, statusLine: { script: join28(cliDir, "statusline-tee.ts"), stateDir, ...original ? { original: { command: original.command ? REDACTED : "", ...typeof original.refreshInterval === "number" && Number.isFinite(original.refreshInterval) ? { refreshInterval: original.refreshInterval } : {}, ...typeof original.padding === "number" && Number.isFinite(original.padding) ? { padding: original.padding } : {} } } : {} }, ...facts ? { facts } : {} });
   const safeArgs = args.map((arg, i) => {
     if (args[i - 1] === "--settings")
       return "{}";
@@ -24559,7 +24467,7 @@ function previewClaude(ctx) {
     return publicArg(arg);
   });
   const publicLaunch = buildLaunch("claude", safeArgs, { preview: true, unattended, statusLine: {
-    script: join30(cliDir, "statusline-tee.ts"),
+    script: join28(cliDir, "statusline-tee.ts"),
     stateDir,
     ...original ? { original: { command: original.command ? REDACTED : "", ...typeof original.refreshInterval === "number" && Number.isFinite(original.refreshInterval) ? { refreshInterval: original.refreshInterval } : {}, ...typeof original.padding === "number" && Number.isFinite(original.padding) ? { padding: original.padding } : {} } } : {}
   }, facts });
@@ -24592,16 +24500,16 @@ function previewCodex(ctx) {
 var init_native_cli_preview_codex = () => {};
 
 // src/cli/kimi-plugin.ts
-import { randomUUID as randomUUID14 } from "crypto";
-import { closeSync as closeSync15, lstatSync as lstatSync26, mkdirSync as mkdirSync13, openSync as openSync15, readFileSync as readFileSync16, renameSync as renameSync7, rmdirSync as rmdirSync4, unlinkSync as unlinkSync5, writeFileSync as writeFileSync11 } from "fs";
-import { dirname as dirname18, isAbsolute as isAbsolute13, join as join31 } from "path";
+import { randomUUID as randomUUID13 } from "crypto";
+import { closeSync as closeSync15, lstatSync as lstatSync25, mkdirSync as mkdirSync13, openSync as openSync15, readFileSync as readFileSync15, renameSync as renameSync7, rmdirSync as rmdirSync4, unlinkSync as unlinkSync5, writeFileSync as writeFileSync11 } from "fs";
+import { dirname as dirname16, isAbsolute as isAbsolute11, join as join29 } from "path";
 function file(path, cap) {
-  const stat = lstatSync26(path, { throwIfNoEntry: false });
+  const stat = lstatSync25(path, { throwIfNoEntry: false });
   if (!stat)
     return;
   if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > cap)
     throw new Error(`${path} must be a bounded regular file`);
-  return { stat, bytes: readFileSync16(path) };
+  return { stat, bytes: readFileSync15(path) };
 }
 function parse2(value, name) {
   if (!value)
@@ -24616,10 +24524,10 @@ function parse2(value, name) {
   }
 }
 function atomic(path, bytes, before) {
-  const current = lstatSync26(path, { throwIfNoEntry: false });
+  const current = lstatSync25(path, { throwIfNoEntry: false });
   if (before ? !current || current.dev !== before.dev || current.ino !== before.ino : current)
     throw new Error(`${path} changed before its managed write`);
-  const temporary = `${path}.${randomUUID14()}.tmp`;
+  const temporary = `${path}.${randomUUID13()}.tmp`;
   let fd;
   try {
     fd = openSync15(temporary, "wx", 384);
@@ -24636,8 +24544,8 @@ function atomic(path, bytes, before) {
   }
 }
 function removeFile(path, expected) {
-  const current = lstatSync26(path, { throwIfNoEntry: false });
-  if (!current || !current.isFile() || current.isSymbolicLink() || current.nlink !== 1 || !readFileSync16(path).equals(expected))
+  const current = lstatSync25(path, { throwIfNoEntry: false });
+  if (!current || !current.isFile() || current.isSymbolicLink() || current.nlink !== 1 || !readFileSync15(path).equals(expected))
     return;
   unlinkSync5(path);
 }
@@ -24661,13 +24569,13 @@ function staleOwner(record, options) {
   }
 }
 function plan2(options) {
-  if (!isAbsolute13(options.home) || !isAbsolute13(options.hookScript) || !/^[A-Za-z0-9._:-]{1,128}$/.test(options.launchId))
+  if (!isAbsolute11(options.home) || !isAbsolute11(options.hookScript) || !/^[A-Za-z0-9._:-]{1,128}$/.test(options.launchId))
     throw new Error("Kimi home, hook bundle and launch identity must be valid");
   directory(options.home);
   const hook = file(options.hookScript, MAX_HOOK);
   if (!hook)
     throw new Error("Kimi hook bundle is missing");
-  const root = join31(options.home, "plugins"), managed = join31(root, "managed", ID2), installed = join31(root, "installed.json");
+  const root = join29(options.home, "plugins"), managed = join29(root, "managed", ID2), installed = join29(root, "installed.json");
   const installedBefore = file(installed, MAX_INSTALLED), document = parse2(installedBefore, installed);
   if (document && (document.version !== 1 || !Array.isArray(document.plugins)))
     throw new Error(`${installed} has an unsupported shape`);
@@ -24680,11 +24588,11 @@ function plan2(options) {
   if (record && (record.root !== managed || record.source !== "local-path" || record.origin !== "custom" || record.enabled !== true || typeof record.originalSource !== "string" || record.agentHubLaunch !== options.launchId && options.replaceStale !== true)) {
     throw new Error("Kimi's agent-hub plugin belongs to another launch or is disabled; it was not changed");
   }
-  const manifestBefore = file(join31(managed, "kimi.plugin.json"), MAX_INSTALLED), hookBefore = file(join31(managed, "kimi-hook.js"), MAX_HOOK);
+  const manifestBefore = file(join29(managed, "kimi.plugin.json"), MAX_INSTALLED), hookBefore = file(join29(managed, "kimi-hook.js"), MAX_HOOK);
   const nextManifest = Buffer.from(`${JSON.stringify(manifest(), null, 2)}
 `);
   const now = new Date(options.now ?? Date.now()).toISOString();
-  const changed = !record || record.agentHubLaunch !== options.launchId || !record.agentHubOwner || !manifestBefore?.bytes.equals(nextManifest) || !hookBefore?.bytes.equals(hook.bytes) || record.originalSource !== dirname18(options.hookScript);
+  const changed = !record || record.agentHubLaunch !== options.launchId || !record.agentHubOwner || !manifestBefore?.bytes.equals(nextManifest) || !hookBefore?.bytes.equals(hook.bytes) || record.originalSource !== dirname16(options.hookScript);
   const nextRecord = {
     id: ID2,
     root: managed,
@@ -24693,7 +24601,7 @@ function plan2(options) {
     enabled: true,
     installedAt: typeof record?.installedAt === "string" ? record.installedAt : now,
     updatedAt: changed ? now : typeof record?.updatedAt === "string" ? record.updatedAt : now,
-    originalSource: dirname18(options.hookScript),
+    originalSource: dirname16(options.hookScript),
     agentHubLaunch: options.launchId,
     agentHubOwner: record && record.agentHubLaunch === options.launchId && record.agentHubOwner ? record.agentHubOwner : ownerProof(options)
   };
@@ -24705,26 +24613,26 @@ function plan2(options) {
     ...record ? { record } : {},
     changed,
     targets: [
-      { path: join31(managed, "kimi.plugin.json"), next: nextManifest, ...manifestBefore ? { before: manifestBefore } : {} },
-      { path: join31(managed, "kimi-hook.js"), next: hook.bytes, ...hookBefore ? { before: hookBefore } : {} },
+      { path: join29(managed, "kimi.plugin.json"), next: nextManifest, ...manifestBefore ? { before: manifestBefore } : {} },
+      { path: join29(managed, "kimi-hook.js"), next: hook.bytes, ...hookBefore ? { before: hookBefore } : {} },
       { path: installed, next: Buffer.from(`${JSON.stringify(nextDocument, null, 2)}
 `), ...installedBefore ? { before: installedBefore } : {} }
     ]
   };
 }
 function kimiPluginPreview(home, hookScript) {
-  if (!isAbsolute13(home) || !isAbsolute13(hookScript))
+  if (!isAbsolute11(home) || !isAbsolute11(hookScript))
     throw new Error("Kimi home and hook bundle must be absolute paths");
   directory(home, false);
   if (!file(hookScript, MAX_HOOK))
     throw new Error("Kimi hook bundle is missing");
-  return { file: join31(home, "plugins", "managed", ID2), changed: true, action: "only after Kimi 2.5.2 is confirmed, install the launch-scoped completion plugin and remove it on exit; other versions keep the existing TUI with no plugin" };
+  return { file: join29(home, "plugins", "managed", ID2), changed: true, action: "only after Kimi 2.5.2 is confirmed, install the launch-scoped completion plugin and remove it on exit; other versions keep the existing TUI with no plugin" };
 }
 function locked(options, run) {
-  if (!isAbsolute13(options.home))
+  if (!isAbsolute11(options.home))
     throw new Error("Kimi home must be an absolute path");
   directory(options.home);
-  const path = join31(options.home, "agent-hub-plugin.lock");
+  const path = join29(options.home, "agent-hub-plugin.lock");
   let fd;
   try {
     fd = openSync15(path, "wx", 384);
@@ -24743,7 +24651,7 @@ function ensureKimiPlugin(options) {
     const current = plan2(options);
     if (!current.changed)
       return { changed: false };
-    for (const path of [join31(options.home, "plugins"), join31(options.home, "plugins", "managed"), current.managed]) {
+    for (const path of [join29(options.home, "plugins"), join29(options.home, "plugins", "managed"), current.managed]) {
       if (!directory(path, false))
         mkdirSync13(path, { mode: 448 });
     }
@@ -24768,15 +24676,15 @@ function cleanupKimiPlugin(options) {
     atomic(current.installed, Buffer.from(`${JSON.stringify(next, null, 2)}
 `), installedBefore?.stat);
     const [manifestTarget, hookTarget] = current.targets;
-    removeFile(join31(current.managed, "kimi.plugin.json"), manifestTarget.next);
-    removeFile(join31(current.managed, "kimi-hook.js"), hookTarget.next);
+    removeFile(join29(current.managed, "kimi.plugin.json"), manifestTarget.next);
+    removeFile(join29(current.managed, "kimi-hook.js"), hookTarget.next);
     try {
       rmdirSync4(current.managed);
     } catch {}
   });
 }
 var EVENTS4, ID2 = "agent-hub", MAX_INSTALLED, MAX_HOOK, object8 = (value) => !!value && typeof value === "object" && !Array.isArray(value), directory = (path, required = true) => {
-  const stat = lstatSync26(path, { throwIfNoEntry: false });
+  const stat = lstatSync25(path, { throwIfNoEntry: false });
   if (stat && (!stat.isDirectory() || stat.isSymbolicLink()))
     throw new Error(`${path} must be a plain directory`);
   if (!stat && required)
@@ -24791,7 +24699,7 @@ var init_kimi_plugin = __esm(() => {
 });
 
 // src/adapters/definitions/native-cli-preview-kimi.ts
-import { join as join32 } from "path";
+import { join as join30 } from "path";
 import { homedir as homedir7 } from "os";
 function previewKimi(ctx) {
   const { args, cwd, stateDir, cliDir, config } = ctx;
@@ -24817,10 +24725,10 @@ function previewKimi(ctx) {
     const nativeEnv = nativeLaunchEnv("kimi", childEnv());
     envNames = Object.keys(nativeEnv).concat(["AGENTHUB_STATE_DIR", "AGENTHUB_PROJECT_DIR", "AGENTHUB_INSTANCE_ID", "AGENTHUB_LAUNCH_ID", "AGENTHUB_HOOK_PURPOSE"]);
     unresolved.push({ field: "nativeLaunchId", reason: "native completion facts bind to the launch admitted by the running hub" });
-    const home = nativeEnv.KIMI_CODE_HOME ?? join32(nativeEnv.HOME ?? homedir7(), ".kimi-code");
-    completionPlugin = kimiPluginPreview(home, join32(cliDir, "../../plugins/agent-hub/kimi-hook.js"));
+    const home = nativeEnv.KIMI_CODE_HOME ?? join30(nativeEnv.HOME ?? homedir7(), ".kimi-code");
+    completionPlugin = kimiPluginPreview(home, join30(cliDir, "../../plugins/agent-hub/kimi-hook.js"));
   }
-  const { file, action, changed, tracked } = kimiMcpPlan(cwd, stateDir, join32(cliDir, "../../plugins/agent-hub/server.js"), mode);
+  const { file, action, changed, tracked } = kimiMcpPlan(cwd, stateDir, join30(cliDir, "../../plugins/agent-hub/server.js"), mode);
   kimiMetadata = { mode, mcp: { file, action, changed, tracked }, ...completionPlugin ? { completionPlugin } : {} };
   return finishPreview(ctx, launch, envNames, unresolved, kimiMetadata);
 }
@@ -24829,7 +24737,7 @@ var init_native_cli_preview_kimi = __esm(() => {
 });
 
 // src/adapters/definitions/native-cli-preview-pi.ts
-import { join as join33, resolve as resolve18 } from "path";
+import { join as join31, resolve as resolve16 } from "path";
 function previewPi(ctx) {
   const { args, stateDir, cliDir, config } = ctx;
   const { relayModelIds, buildPiLaunch, startModeOf } = ctx.helpers;
@@ -24864,7 +24772,7 @@ function previewPi(ctx) {
     tools: [],
     preamble: REDACTED,
     maxSteps: config.pi.max_steps
-  }, {}, resolve18(join33(cliDir, "../pi/extension.ts")), UNRESOLVED, UNRESOLVED);
+  }, {}, resolve16(join31(cliDir, "../pi/extension.ts")), UNRESOLVED, UNRESOLVED);
   launch = pi;
   envNames = Object.keys(pi.env).concat(["PATH", "HOME", "USER", "SHELL", "TMPDIR", "TERM", "TERM_PROGRAM", "LANG", "LC_ALL", "LC_CTYPE", "NO_COLOR", "CODEX_HOME"].filter((key) => process.env[key] !== undefined));
   if (mode === "tui")
@@ -24973,8 +24881,8 @@ var init_native_configuration = __esm(() => {
 });
 
 // src/adapters/definitions/native-policy-aux.ts
-import { closeSync as closeSync16, constants as constants12, fstatSync as fstatSync14, openSync as openSync16, readdirSync as readdirSync6, readFileSync as readFileSync17 } from "fs";
-import { isAbsolute as isAbsolute14, join as join34, normalize } from "path";
+import { closeSync as closeSync16, constants as constants12, fstatSync as fstatSync14, openSync as openSync16, readdirSync as readdirSync6, readFileSync as readFileSync16 } from "fs";
+import { isAbsolute as isAbsolute12, join as join32, normalize } from "path";
 function claudeCrashPlan(_meta) {
   return { how: "claude: the Claude Code plugin reconnects by itself while that session is still open" };
 }
@@ -25019,13 +24927,13 @@ function localCrashPlan(meta) {
 }
 function claudePlugins(root, cwd) {
   const enabled = new Map;
-  for (const file of [join34(root, "settings.json"), ...cwd ? [join34(cwd, ".claude", "settings.json"), join34(cwd, ".claude", "settings.local.json")] : []]) {
+  for (const file of [join32(root, "settings.json"), ...cwd ? [join32(cwd, ".claude", "settings.json"), join32(cwd, ".claude", "settings.local.json")] : []]) {
     const map = json(file)?.enabledPlugins;
     if (map && typeof map === "object")
       for (const [key, on] of Object.entries(map))
         enabled.set(key, on === true);
   }
-  const installed = json(join34(root, "plugins", "installed_plugins.json"))?.plugins ?? {};
+  const installed = json(join32(root, "plugins", "installed_plugins.json"))?.plugins ?? {};
   const out = [];
   for (const [key, on] of enabled) {
     if (!on)
@@ -25039,7 +24947,7 @@ function claudePlugins(root, cwd) {
   return out;
 }
 function codexPlugins(root) {
-  const config = text4(join34(root, "config.toml"));
+  const config = text4(join32(root, "config.toml"));
   if (config === undefined)
     return [];
   const found = new Map, disabled = new Set;
@@ -25058,7 +24966,7 @@ function codexPlugins(root) {
       continue;
     let versions = [];
     try {
-      versions = readdirSync6(join34(root, "plugins", "cache", market, plugin));
+      versions = readdirSync6(join32(root, "plugins", "cache", market, plugin));
     } catch {}
     out.push({ name, version: versions.length === 1 ? version2(versions[0]) : null });
   }
@@ -25073,7 +24981,7 @@ function parsePiContinuity(value) {
   return { sessionId: value.sessionId, ...value.sessionFile === undefined ? {} : { sessionFile: value.sessionFile }, ...value.backend === undefined ? {} : { backend: value.backend }, ...value.model === undefined ? {} : { model: value.model } };
 }
 function absoluteContinuityPath(value) {
-  return typeof value === "string" && value.length > 0 && value.length <= 4096 && !/[\x00-\x1f\x7f]/.test(value) && isAbsolute14(value) && normalize(value) === value;
+  return typeof value === "string" && value.length > 0 && value.length <= 4096 && !/[\x00-\x1f\x7f]/.test(value) && isAbsolute12(value) && normalize(value) === value;
 }
 var str3 = (value) => typeof value === "string" && value ? value : undefined, PLUGINS, CLAUDE_ONLY, text4 = (file) => {
   let fd;
@@ -25082,7 +24990,7 @@ var str3 = (value) => typeof value === "string" && value ? value : undefined, PL
     const st = fstatSync14(fd);
     if (!st.isFile() || st.size > 1024 * 1024)
       return;
-    return readFileSync17(fd, "utf8");
+    return readFileSync16(fd, "utf8");
   } catch {
     return;
   } finally {
@@ -25096,7 +25004,7 @@ var str3 = (value) => typeof value === "string" && value ? value : undefined, PL
   } catch {
     return;
   }
-}, version2 = (v) => typeof v === "string" && /^[0-9A-Za-z.+_-]{1,40}$/.test(v) ? v : null, claudePluginInventory = (ctx) => claudePlugins(ctx.env.CLAUDE_CONFIG_DIR?.trim() || join34(ctx.home, ".claude"), ctx.cwd), codexPluginInventory = (ctx) => codexPlugins(ctx.env.CODEX_HOME?.trim() || join34(ctx.home, ".codex")), codexToolSemantic = (name, _command) => name.toLowerCase() === "filechange" ? "edit" : undefined;
+}, version2 = (v) => typeof v === "string" && /^[0-9A-Za-z.+_-]{1,40}$/.test(v) ? v : null, claudePluginInventory = (ctx) => claudePlugins(ctx.env.CLAUDE_CONFIG_DIR?.trim() || join32(ctx.home, ".claude"), ctx.cwd), codexPluginInventory = (ctx) => codexPlugins(ctx.env.CODEX_HOME?.trim() || join32(ctx.home, ".codex")), codexToolSemantic = (name, _command) => name.toLowerCase() === "filechange" ? "edit" : undefined;
 var init_native_policy_aux = __esm(() => {
   PLUGINS = new Map([["claude-mem", "claude-mem"], ["ponytail", "ponytail"], ["open-code-review", "open-code-review"]]);
   CLAUDE_ONLY = new Map([["codex@openai-codex", "codex-plugin"]]);
@@ -25158,19 +25066,19 @@ function piConductorStartArgs(args) {
 }
 
 // src/cli/recovery-session-file.ts
-import { statSync as statSync10 } from "fs";
+import { statSync as statSync7 } from "fs";
 import { homedir as homedir8 } from "os";
-import { join as join35 } from "path";
+import { join as join33 } from "path";
 function checkedSessionPath(binding, kind) {
   if (kind === "rollout")
-    return join35(binding.launch.env.CODEX_HOME ?? join35(homedir8(), ".codex"), "sessions");
-  const config = binding.launch.env.CLAUDE_CONFIG_DIR ?? join35(homedir8(), ".claude");
+    return join33(binding.launch.env.CODEX_HOME ?? join33(homedir8(), ".codex"), "sessions");
+  const config = binding.launch.env.CLAUDE_CONFIG_DIR ?? join33(homedir8(), ".claude");
   const slug = binding.projectRoot.replace(/[^a-zA-Z0-9]/g, "-");
-  return join35(config, "projects", slug, `${binding.sessionId}.jsonl`);
+  return join33(config, "projects", slug, `${binding.sessionId}.jsonl`);
 }
 function recordedFileState(file) {
   try {
-    return statSync10(file).isFile() ? "found" : "unknown";
+    return statSync7(file).isFile() ? "found" : "unknown";
   } catch (error) {
     return error.code === "ENOENT" ? "missing" : "unknown";
   }
@@ -25179,7 +25087,7 @@ var init_recovery_session_file = () => {};
 
 // src/adapters/definitions/native-recovery.ts
 import { readdirSync as readdirSync7 } from "fs";
-import { basename as basename8, join as join36 } from "path";
+import { basename as basename8, join as join34 } from "path";
 var rolloutState = (binding) => {
   try {
     return readdirSync7(checkedSessionPath(binding, "rollout"), { recursive: true }).some((name) => String(name).endsWith(".jsonl") && basename8(String(name)).includes(binding.sessionId));
@@ -25203,7 +25111,7 @@ var init_native_recovery = __esm(() => {
       if (phase !== "plan")
         return false;
       let current, started = false, turned = false;
-      for (const e of readEvents(join36(stateDir, "events.jsonl"))) {
+      for (const e of readEvents(join34(stateDir, "events.jsonl"))) {
         if (e.type === "native_thread" && e.peer === binding.peer) {
           current = e.thread;
           if (e.thread === binding.sessionId && e.fresh)
@@ -25284,7 +25192,7 @@ var exports_native_cli_entry_kimi = {};
 __export(exports_native_cli_entry_kimi, {
   runKimiEntry: () => runKimiEntry
 });
-import { join as join37, resolve as resolve19 } from "path";
+import { join as join35, resolve as resolve17 } from "path";
 import { homedir as homedir9 } from "os";
 import { spawn as spawn10, spawnSync as spawnSync5 } from "child_process";
 import { mkdirSync as mkdirSync14 } from "fs";
@@ -25399,7 +25307,7 @@ async function runKimiEntry(ctx) {
         const gate = kimiTuiVersionGate(version.status === 0 ? version.stdout : "");
         if (version.status === 0 && version.stdout.trim() && gate.message)
           console.error(`${gate.message}. Completion receipts are off; the TUI launches as before.`);
-        const serverBundle = bundleInStatus(snapshot) ?? resolve19(cliDir, "../../plugins/agent-hub/server.js");
+        const serverBundle = bundleInStatus(snapshot) ?? resolve17(cliDir, "../../plugins/agent-hub/server.js");
         const written = configureKimiMcp(cwd, stateDir, serverBundle, "tui");
         if (written.tracked)
           console.error(".kimi-code/mcp.json is tracked; the agent-hub entry contains machine paths. Review this local change before committing it.");
@@ -25407,7 +25315,7 @@ async function runKimiEntry(ctx) {
         if (!gate.ok) {
           result = await runKimiTui(launch.cmd, launch.args, cwd, nativeEnv);
         } else {
-          const nativeHome = nativeEnv.KIMI_CODE_HOME ?? join37(nativeEnv.HOME ?? homedir9(), ".kimi-code");
+          const nativeHome = nativeEnv.KIMI_CODE_HOME ?? join35(nativeEnv.HOME ?? homedir9(), ".kimi-code");
           let nativeLaunchId, completionEnv, plugin;
           try {
             mkdirSync14(nativeHome, { recursive: true, mode: 448 });
@@ -25415,8 +25323,8 @@ async function runKimiEntry(ctx) {
             if (!native.ok || typeof native.launchId !== "string" || typeof native.instanceId !== "string")
               throw new Error(native.error ?? "native hook launch was not admitted");
             nativeLaunchId = native.launchId;
-            plugin = { home: nativeHome, hookScript: resolve19(serverBundle, "../kimi-hook.js"), launchId: native.launchId, replaceStale: true };
-            console.error(`Kimi TUI completion facts: installing a launch-scoped native plugin under ${join37(nativeHome, "plugins", "managed", "agent-hub")}; it will be removed after this TUI exits`);
+            plugin = { home: nativeHome, hookScript: resolve17(serverBundle, "../kimi-hook.js"), launchId: native.launchId, replaceStale: true };
+            console.error(`Kimi TUI completion facts: installing a launch-scoped native plugin under ${join35(nativeHome, "plugins", "managed", "agent-hub")}; it will be removed after this TUI exits`);
             ensureKimiPlugin(plugin);
             completionEnv = { ...nativeEnv, AGENTHUB_INSTANCE_ID: native.instanceId, AGENTHUB_LAUNCH_ID: native.launchId, AGENTHUB_HOOK_PURPOSE: "facts" };
           } catch (error) {
@@ -25427,7 +25335,7 @@ async function runKimiEntry(ctx) {
               try {
                 cleanupKimiPlugin(plugin);
               } catch {
-                console.error(`Managed Kimi plugin cleanup refused: files or ownership changed; inspect ${join37(nativeHome, "plugins", "managed", "agent-hub")} before removing it`);
+                console.error(`Managed Kimi plugin cleanup refused: files or ownership changed; inspect ${join35(nativeHome, "plugins", "managed", "agent-hub")} before removing it`);
               }
           }
           if (completionEnv) {
@@ -25440,7 +25348,7 @@ async function runKimiEntry(ctx) {
                 try {
                   cleanupKimiPlugin(plugin);
                 } catch {
-                  console.error(`Managed Kimi plugin cleanup refused: files or ownership changed; inspect ${join37(nativeHome, "plugins", "managed", "agent-hub")} before removing it`);
+                  console.error(`Managed Kimi plugin cleanup refused: files or ownership changed; inspect ${join35(nativeHome, "plugins", "managed", "agent-hub")} before removing it`);
                 }
             }
           } else {
@@ -25463,7 +25371,7 @@ async function runKimiEntry(ctx) {
     if (owner?.pullOnly && owner.state !== "offline")
       fail("Kimi runs in a terminal; end it there before starting a headless one");
     if (!ctx.instance)
-      configureKimiMcp(cwd, stateDir, resolve19(cliDir, "../../plugins/agent-hub/server.js"), "headless");
+      configureKimiMcp(cwd, stateDir, resolve17(cliDir, "../../plugins/agent-hub/server.js"), "headless");
     const res = await hub.request({ t: "start", peer, args: { mode: "headless", model }, operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
     if (!res.ok)
       fail(res.error);
@@ -25692,7 +25600,7 @@ var init_builtin_metadata = __esm(() => {
       turnEnd: "adapter",
       settle: { signal: "prompt-response" },
       budget: { account: "kimi", resetSoftTokensOnResume: true, context: { source: "acp_usage_update", read: acpContextValue } },
-      capabilities: { watch: true },
+      capabilities: NATIVE_WATCH_CAPABILITIES,
       hooks: { factsHook: NATIVE_FACTS_HOOKS.kimi, recallPlatform: "kimi", recallSource: "kimi" },
       cli: { ...NATIVE_ADAPTER_POLICY.kimi.cli, entry: { lifecycleAdmission: true, execute: async (context) => (await Promise.resolve().then(() => (init_native_cli_entry_kimi(), exports_native_cli_entry_kimi))).runKimiEntry(context) }, preview: previewKimi, stopNotice: (form) => form === "tui" ? "Kimi belongs to its own TUI terminal; end it in that terminal" : "" },
       display: KIMI_DISPLAY
@@ -25710,7 +25618,7 @@ var init_builtin_metadata = __esm(() => {
       budget: { account: "pi", instrumented: true, noQuotaReason: "on-prem backends have no provider quota", context: { source: "pi_usage", read: piContext } },
       reporting: { tokensNotReported: true },
       configuration: PI_CONFIGURATION,
-      routing: { localAllowedRefusal: "local_allowed = false also excludes pi for this class", longContext: "backend-limit", preferredTier: true, handoffPriority: 0, trace: "backend", backendLabel: "pi" },
+      routing: NATIVE_ROUTING_POLICY.pi,
       cli: { ...NATIVE_ADAPTER_POLICY.pi.cli, entry: { lifecycleAdmission: false, execute: async (context) => (await Promise.resolve().then(() => (init_native_cli_entry_pi(), exports_native_cli_entry_pi))).runPiEntry(context) }, preview: previewPi, retainedTerminalNotice: piRetainedTerminalNotice },
       display: PI_DISPLAY
     },
@@ -25725,7 +25633,7 @@ var init_builtin_metadata = __esm(() => {
       settle: { signal: "route-outcome" },
       budget: { account: "local", quotaExempt: true, instrumented: true, noQuotaReason: "on-prem gateway has no provider quota" },
       configuration: LOCAL_CONFIGURATION,
-      routing: { localAllowedRefusal: "local_allowed = false for this class", longContext: "skip-owner", preferredTier: true, handoffPriority: 1, trace: "route" },
+      routing: NATIVE_ROUTING_POLICY.local,
       cli: { ...NATIVE_ADAPTER_POLICY.local.cli, entry: { lifecycleAdmission: false, execute: async (context) => (await Promise.resolve().then(() => (init_native_cli_entry_local(), exports_native_cli_entry_local))).runLocalEntry(context) } },
       display: LOCAL_DISPLAY
     },
@@ -25815,7 +25723,7 @@ var init_native_cli_entry_qwen = __esm(() => {
 });
 
 // src/adapters/definitions/native-cli-preview-qwen.ts
-import { join as join38 } from "path";
+import { join as join36 } from "path";
 function previewQwen(ctx) {
   const { tool, args, cwd, stateDir, cliDir, config } = ctx;
   const state = previewState(args, ctx.baseEnvNames), { unresolved, value } = state;
@@ -25845,7 +25753,7 @@ function previewQwen(ctx) {
     form: "headless",
     projectRoot: cwd,
     stateDir,
-    entrypoint: join38(cliDir, "main.js"),
+    entrypoint: join36(cliDir, "main.js"),
     userArgs: [],
     unattended: false,
     env: {},
@@ -25911,12 +25819,15 @@ var init_qwen = __esm(() => {
     turnEnd: "adapter",
     settle: { signal: "message-stop" },
     budget: { account: "qwen" },
-    capabilities: { watch: true },
+    capabilities: NATIVE_WATCH_CAPABILITIES,
     cli: { ...NATIVE_ADAPTER_POLICY.qwen.cli, entry: { lifecycleAdmission: true, execute: runQwenEntry }, preview: previewQwen },
     display: QWEN_DISPLAY,
     hooks: { recallPlatform: "qwen" }
   };
 });
+
+// src/adapters/adapter-api.ts
+var ADAPTER_API = 1;
 
 // src/adapters/definitions/native-config-defaults.ts
 var init_native_config_defaults = () => {};
@@ -26181,6 +26092,123 @@ var init_registry = __esm(() => {
       throw new Error("builtin CLI entry has no adapter definition");
     return Object.freeze({ ...entry, definition });
   }));
+});
+
+// src/adapters/declaration-catalog.ts
+function declaration(row, start, extras = {}) {
+  const definition = freeze({
+    ...row.metadata,
+    start,
+    cli: row.cli,
+    session: { idField: "sessionId", currentId: () => {
+      return;
+    } },
+    turnEnd: "adapter",
+    display: { palette: { fg: "white", bg: "black" } },
+    ...extras
+  });
+  factories.set(definition, row.headlessFactory);
+  return definition;
+}
+function isolatedReviewer(kind, displayName) {
+  const headlessFactory = NATIVE_FRESH_REVIEWER_FACTORY[kind];
+  const { start, cli, ...metadata } = freshReviewerPolicy(kind, displayName, headlessFactory);
+  return declaration({ metadata, cli, headlessFactory }, start, {
+    ...kind === "agy" ? { optional: true } : {},
+    budget: { account: kind },
+    routing: { reviewOnly: true },
+    reviewer: {
+      declaration: kind === "agy" ? "automatic" : "explicit",
+      defaultPool: headlessFactory,
+      ...kind === "agy" ? { unavailable: "agy is an implementer peer (#485)" } : { scope: "code" }
+    }
+  });
+}
+function entryFor(kind) {
+  if (!isBuiltinAdapterKind(kind))
+    return;
+  if (Object.hasOwn(LIGHT_NATIVE_CLI_ENTRIES, kind)) {
+    const { lifecycleAdmission, execute } = LIGHT_NATIVE_CLI_ENTRIES[kind];
+    return { lifecycleAdmission, execute };
+  }
+  return { lifecycleAdmission: kind !== "pi" && kind !== "local", execute: async (context) => {
+    await Promise.resolve().then(() => init_registry());
+    await definitionOf(kind).cli.entry.execute(context);
+  } };
+}
+function createProjectDeclarationCatalog(raw, external = []) {
+  const configured = configuredAcpDefinitions(raw, declarations3.map((row) => row.kind));
+  const seen = new Set(configured.map((row) => row.kind));
+  for (const row of external) {
+    if (row.api !== 1 || isBuiltinAdapterKind(row.kind) || seen.has(row.kind))
+      throw new Error("external adapter kind or API collision");
+    seen.add(row.kind);
+  }
+  const entries = Object.freeze([...declarations3, ...configured, ...external]);
+  return catalogFromDefinitions(entries, external, (row) => factories.get(row) ?? declaredConfiguredFactory(row));
+}
+var factories, member, agyReviewer, declarations3, builtinCatalog, builtinDeclarationOf, DECLARATION_SUPPORTED_PEERS, DECLARATION_PLANNER_PEERS, DECLARATION_REVIEW_POOL_KINDS, DECLARATION_DEFAULT_REVIEW_POOL;
+var init_declaration_catalog = __esm(() => {
+  init_native_light_cli();
+  init_declaration_resolution();
+  init_configured_acp();
+  init_configured_adapter_policy();
+  init_native_adapter_policy();
+  init_native_launch_policy();
+  init_native_help();
+  factories = new WeakMap;
+  member = {
+    claudeReviewer: declaration(NATIVE_ADAPTER_POLICY.claudeReviewer, NATIVE_ADAPTER_POLICY.claudeReviewer.start, {
+      budget: { account: "claude" },
+      reviewer: { declaration: "automatic", defaultPool: true },
+      routing: { reviewOnly: true }
+    }),
+    claudeImplementer: declaration(NATIVE_ADAPTER_POLICY.claudeImplementer, NATIVE_ADAPTER_POLICY.claudeImplementer.start, { budget: { account: "claude" } })
+  };
+  agyReviewer = isolatedReviewer("agy", "agy reviewer");
+  declarations3 = Object.freeze([
+    declaration(NATIVE_ADAPTER_POLICY.claude, { ...NATIVE_ADAPTER_POLICY.claude.start, ...CLAUDE_LAUNCH_POLICY }, {
+      cli: { ...NATIVE_ADAPTER_POLICY.claude.cli, entry: entryFor("claude") },
+      budget: { account: "claude", checkpoint: true },
+      turnEnd: "native-hook",
+      reviewerVariant: member.claudeReviewer,
+      headlessVariant: member.claudeImplementer,
+      session: { idField: "sessionId", currentId: () => {
+        return;
+      }, configDirEnv: "CLAUDE_CONFIG_DIR", launchRecord: true }
+    }),
+    declaration(NATIVE_ADAPTER_POLICY.codex, { ...NATIVE_ADAPTER_POLICY.codex.start, ...CODEX_LAUNCH_POLICY }, {
+      cli: { ...NATIVE_ADAPTER_POLICY.codex.cli, entry: entryFor("codex") },
+      budget: { account: "codex", checkpoint: true },
+      reviewerVariant: isolatedReviewer("codex", "Codex reviewer"),
+      session: { idField: "threadId", currentId: () => {
+        return;
+      }, configDirEnv: "CODEX_HOME", launchRecord: true }
+    }),
+    declaration(NATIVE_ADAPTER_POLICY.kimi, { daemonPort: "acp", forms: ["tui", "headless"], defaultForm: "tui", conductorStartable: true, upStart: { allowed: true }, hubSwitches: [], ownedFlags: [] }, {
+      cli: { ...NATIVE_ADAPTER_POLICY.kimi.cli, entry: entryFor("kimi") },
+      budget: { account: "kimi", resetSoftTokensOnResume: true },
+      capabilities: NATIVE_WATCH_CAPABILITIES,
+      reviewerVariant: isolatedReviewer("kimi", "Kimi reviewer"),
+      attach: { pullOnlyForms: ["tui"] }
+    }),
+    declaration(NATIVE_ADAPTER_POLICY.pi, NATIVE_ADAPTER_POLICY.pi.start, { cli: { ...NATIVE_ADAPTER_POLICY.pi.cli, entry: entryFor("pi") }, budget: { account: "pi", instrumented: true, noQuotaReason: "on-prem backends have no provider quota" }, routing: NATIVE_ROUTING_POLICY.pi, title: "hub", reporting: { tokensNotReported: true }, session: { idField: "sessionId", currentId: () => {
+      return;
+    }, launchRecord: true } }),
+    declaration(NATIVE_ADAPTER_POLICY.local, NATIVE_ADAPTER_POLICY.local.start, { cli: { ...NATIVE_ADAPTER_POLICY.local.cli, entry: entryFor("local") }, budget: { account: "local", quotaExempt: true, instrumented: true, noQuotaReason: "on-prem gateway has no provider quota" }, routing: NATIVE_ROUTING_POLICY.local, title: "hub" }),
+    declaration(NATIVE_ADAPTER_POLICY.qwen, NATIVE_ADAPTER_POLICY.qwen.start, { cli: { ...NATIVE_ADAPTER_POLICY.qwen.cli, entry: entryFor("qwen") }, budget: { account: "qwen" }, capabilities: NATIVE_WATCH_CAPABILITIES, defaultOnRoster: false }),
+    declaration(NATIVE_ADAPTER_POLICY.jcode, NATIVE_ADAPTER_POLICY.jcode.start, { cli: { ...NATIVE_ADAPTER_POLICY.jcode.cli, entry: entryFor("jcode") }, budget: { account: "jcode" } }),
+    declaration(NATIVE_ADAPTER_POLICY.agy, NATIVE_ADAPTER_POLICY.agy.start, { cli: { ...NATIVE_ADAPTER_POLICY.agy.cli, entry: entryFor("agy") }, routing: NATIVE_ROUTING_POLICY.agy, turnEnd: "native-hook", reviewer: agyReviewer.reviewer, reviewerVariant: agyReviewer, attach: { pullOnlyForms: ["tui"] } })
+  ]);
+  builtinCatalog = createProjectDeclarationCatalog();
+  builtinDeclarationOf = builtinCatalog.definitionOf;
+  DECLARATION_SUPPORTED_PEERS = Object.freeze([
+    ...declarations3.filter((row) => !row.optional),
+    ...declarations3.filter((row) => row.optional)
+  ].map((row) => row.kind));
+  DECLARATION_PLANNER_PEERS = Object.freeze(declarations3.filter((row) => row.projection?.plannerEligible).map((row) => row.kind));
+  DECLARATION_REVIEW_POOL_KINDS = Object.freeze(declarations3.filter((row) => (row.reviewerVariant ?? row).reviewer).map((row) => row.kind));
+  DECLARATION_DEFAULT_REVIEW_POOL = Object.freeze(declarations3.filter((row) => (row.reviewerVariant ?? row).reviewer?.defaultPool).map((row) => row.kind));
 });
 
 // node_modules/ajv/dist/compile/codegen/code.js
@@ -33165,13 +33193,13 @@ import { readFileSync as readFileSync18 } from "fs";
 import { join as join39 } from "path";
 
 // src/adapters/external-metadata.ts
-import { types as types3 } from "util";
+import { types as types9 } from "util";
 var MAX_MODULES = 16;
 var fail2 = (reason) => {
   throw new Error(`external adapter: ${reason}`);
 };
 function moduleDataObject(value) {
-  if (!value || typeof value !== "object" || types3.isProxy(value) || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
+  if (!value || typeof value !== "object" || types9.isProxy(value) || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
     return fail2("plain own-data object required");
   const fields = Object.assign(Object.create(null), Object.getOwnPropertyDescriptors(value));
   if (Object.values(fields).some((field) => !Object.hasOwn(field, "value") || !field.enumerable))
@@ -33184,7 +33212,7 @@ function moduleText(value, max) {
   return value;
 }
 function moduleArray(value, max) {
-  if (!Array.isArray(value) || types3.isProxy(value) || Object.getPrototypeOf(value) !== Array.prototype || value.length > max || Object.getOwnPropertySymbols(value).length)
+  if (!Array.isArray(value) || types9.isProxy(value) || Object.getPrototypeOf(value) !== Array.prototype || value.length > max || Object.getOwnPropertySymbols(value).length)
     return fail2("bounded array required");
   const fields = Object.assign(Object.create(null), Object.getOwnPropertyDescriptors(value));
   if (Object.keys(fields).length !== value.length + 1)
@@ -33271,8 +33299,8 @@ function externalInstanceCatalog(raw) {
 // src/hub/config-trust.ts
 init_child_process();
 init_git();
-import { lstatSync as lstatSync5, statSync as statSync2 } from "fs";
-import { dirname as dirname6, join as join6 } from "path";
+import { lstatSync as lstatSync26, statSync as statSync8 } from "fs";
+import { dirname as dirname17, join as join37 } from "path";
 var MACHINE_LOCAL = [
   "kimi_cmd",
   "permission_modes",
@@ -33313,7 +33341,7 @@ function configTracked(cwd, name) {
     return;
   let opened;
   try {
-    opened = statSync2(join6(cwd, ".agenthub", name));
+    opened = statSync8(join37(cwd, ".agenthub", name));
   } catch {}
   return r.stdout.split("\x00").filter(Boolean).some((row) => {
     const path = row.slice(row.indexOf("\t") + 1);
@@ -33322,7 +33350,7 @@ function configTracked(cwd, name) {
     if (!opened)
       return path === `.agenthub/${name}`;
     try {
-      const s = statSync2(join6(cwd, path));
+      const s = statSync8(join37(cwd, path));
       return !!opened && s.dev === opened.dev && s.ino === opened.ino;
     } catch {
       return false;
@@ -33368,7 +33396,7 @@ function readAdapterModuleDeclarations(cwd, layers) {
 }
 
 // src/hub/control-client.ts
-import { readFileSync as readFileSync3 } from "fs";
+import { readFileSync as readFileSync17 } from "fs";
 
 // src/hub/instructed-ipc.ts
 class InstructedIpcSocket {
@@ -33423,11 +33451,11 @@ class InstructedIpcSocket {
 
 // src/hub/control-client.ts
 init_project();
-import { join as join7, resolve as resolve4 } from "path";
+import { join as join38, resolve as resolve18 } from "path";
 
 // src/hub/tool-request.ts
 init_capabilities();
-import { createHash as createHash3, randomUUID as randomUUID2 } from "crypto";
+import { createHash as createHash14, randomUUID as randomUUID14 } from "crypto";
 var TOOL_WRITE_FEATURE = "tool_write_idempotency";
 var RETENTION_MS = 15 * 60 * 1000;
 var MAX_REPLY_BYTES = 64 * 1024;
@@ -33450,7 +33478,7 @@ function toolWriteOperation(msg) {
 function newToolRequestId(instanceId, now = Date.now()) {
   if (!/^[A-Za-z0-9._-]{1,128}$/.test(instanceId) || !Number.isSafeInteger(now) || now < 1)
     throw new Error("tool request identity is unavailable");
-  return `v1/${instanceId}/${now}/${randomUUID2()}`;
+  return `v1/${instanceId}/${now}/${randomUUID14()}`;
 }
 function settlingRead(msg) {
   const args = msg.args && typeof msg.args === "object" && !Array.isArray(msg.args) ? msg.args : {};
@@ -33527,8 +33555,8 @@ function controlProtocolWindow(descriptor) {
 }
 function readControl(stateDir) {
   try {
-    const status = JSON.parse(readFileSync3(join7(stateDir, "status.json"), "utf8"));
-    const token = readFileSync3(join7(stateDir, "control-token"), "utf8").trim();
+    const status = JSON.parse(readFileSync17(join38(stateDir, "status.json"), "utf8"));
+    const token = readFileSync17(join38(stateDir, "control-token"), "utf8").trim();
     if (!Number.isInteger(status.controlPort) || status.controlPort < 1 || status.controlPort > 65535 || !token)
       return;
     const startModes = status.startModes && typeof status.startModes === "object" && !Array.isArray(status.startModes) ? Object.fromEntries(Object.entries(status.startModes).filter((entry) => entry[1] === "tui" || entry[1] === "headless")) : undefined;
@@ -33593,7 +33621,7 @@ class ControlClient {
     this.ws = ws;
   }
   static pinInstance(stateDir, instanceId) {
-    const key = resolve4(stateDir), pin = { instanceId };
+    const key = resolve18(stateDir), pin = { instanceId };
     if (!instanceId || instancePins.has(key))
       throw new Error("control instance is already pinned or unavailable");
     instancePins.set(key, pin);
@@ -33608,7 +33636,7 @@ class ControlClient {
     const control = readControl(stateDir);
     if (!control)
       return Promise.reject(new Error(`no hub running for ${stateDir} (run: ahub up)`));
-    const pin = instancePins.get(resolve4(stateDir));
+    const pin = instancePins.get(resolve18(stateDir));
     if (pin && (control.instanceId !== pin.instanceId || hello.instanceId !== undefined && hello.instanceId !== pin.instanceId)) {
       return Promise.reject(new Error("delegated audit consumer changed; refusing a connection to its replacement"));
     }
@@ -33802,9 +33830,9 @@ init_project();
 init_native_adapter_policy();
 init_native_help();
 init_permission_mode();
-import { types as types4 } from "util";
-import { statSync as statSync3 } from "fs";
-import { dirname as dirname7, isAbsolute as isAbsolute3, sep as sep2 } from "path";
+import { types as types10 } from "util";
+import { statSync as statSync9 } from "fs";
+import { dirname as dirname18, isAbsolute as isAbsolute13, sep as sep4 } from "path";
 
 // src/hub/review-scope.ts
 var isReviewScope = (value) => value === "full" || value === "code";
@@ -33822,7 +33850,7 @@ var fail3 = (field, reason) => {
   throw new Error(`${field}: ${reason}`);
 };
 function fields2(value, field) {
-  if (!value || typeof value !== "object" || types4.isProxy(value) || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
+  if (!value || typeof value !== "object" || types10.isProxy(value) || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
     return fail3(field, "must be a plain own-data object");
   const descriptors = Object.assign(Object.create(null), Object.getOwnPropertyDescriptors(value));
   if (Object.values(descriptors).some((entry) => !Object.hasOwn(entry, "value") || !entry.enumerable))
@@ -33830,7 +33858,7 @@ function fields2(value, field) {
   return descriptors;
 }
 function roles(value, field) {
-  if (!Array.isArray(value) || types4.isProxy(value) || Object.getPrototypeOf(value) !== Array.prototype || Object.getOwnPropertySymbols(value).length)
+  if (!Array.isArray(value) || types10.isProxy(value) || Object.getPrototypeOf(value) !== Array.prototype || Object.getOwnPropertySymbols(value).length)
     return fail3(field, "must be a role array");
   const descriptors = Object.assign(Object.create(null), Object.getOwnPropertyDescriptors(value));
   const length = descriptors.length?.value;
@@ -33852,7 +33880,7 @@ function mcpAllowNames(value, field) {
 }
 function jcodeInstanceFields(entry, path) {
   const home = entry.jcode_home?.value;
-  if (typeof home !== "string" || !isAbsolute3(home) || !home.trim() || Buffer.byteLength(home) > 4096 || /\p{Cc}/u.test(home))
+  if (typeof home !== "string" || !isAbsolute13(home) || !home.trim() || Buffer.byteLength(home) > 4096 || /\p{Cc}/u.test(home))
     return fail3(`${path}.jcode_home`, "is required: a nonempty control-free absolute path of at most 4096 UTF-8 bytes, other than the base Jcode's home");
   const out = { jcode_home: home };
   for (const key of ["provider", "model", "provider_profile"]) {
@@ -33879,14 +33907,14 @@ function canonicalHome(home) {
   }
   const stat = (target) => {
     try {
-      return statSync3(target);
+      return statSync9(target);
     } catch {
       return;
     }
   };
   let existing = path;
-  while (!stat(existing) && dirname7(existing) !== existing)
-    existing = dirname7(existing);
+  while (!stat(existing) && dirname18(existing) !== existing)
+    existing = dirname18(existing);
   const info = stat(path), anchor = stat(existing);
   const swapped = existing.replace(/[A-Za-z]/g, (letter) => letter === letter.toLowerCase() ? letter.toUpperCase() : letter.toLowerCase());
   const alias = swapped !== existing ? stat(swapped) : undefined;
@@ -34080,9 +34108,9 @@ function effectiveInstanceRoles(id, declarations, policyRoles, catalog) {
 }
 
 // src/hub/accounts.ts
-import { types as types5 } from "util";
-import { statSync as statSync4 } from "fs";
-import { isAbsolute as isAbsolute4, sep as sep3 } from "path";
+import { types as types11 } from "util";
+import { statSync as statSync10 } from "fs";
+import { isAbsolute as isAbsolute14, sep as sep5 } from "path";
 init_native_adapter_policy();
 init_native_help();
 
@@ -34099,8 +34127,8 @@ var LABEL = /^[a-z][a-z0-9-]{0,31}$/;
 var fail4 = (field, reason) => {
   throw new Error(`${field}: ${reason}`);
 };
-function plain2(value, field) {
-  if (!value || typeof value !== "object" || types5.isProxy(value) || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
+function plain4(value, field) {
+  if (!value || typeof value !== "object" || types11.isProxy(value) || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
     return fail4(field, "must be a plain own-data object");
   const descriptors = Object.assign(Object.create(null), Object.getOwnPropertyDescriptors(value));
   if (Object.values(descriptors).some((entry) => !Object.hasOwn(entry, "value") || !entry.enumerable))
@@ -34110,7 +34138,7 @@ function plain2(value, field) {
 function readAccounts(raw) {
   if (raw === undefined)
     return Object.freeze({});
-  const declared = plain2(raw, "accounts");
+  const declared = plain4(raw, "accounts");
   const out = {};
   const seen = [];
   const perKind = {};
@@ -34118,17 +34146,17 @@ function readAccounts(raw) {
     const at = `accounts.${label}`;
     if (!LABEL.test(label) || label === DEFAULT_ACCOUNT_LABEL)
       return fail4(at, `the label must be a lowercase word of at most 32 characters and not "${DEFAULT_ACCOUNT_LABEL}"`);
-    const entry = plain2(descriptor.value, at);
+    const entry = plain4(descriptor.value, at);
     if (Object.keys(entry).some((key) => key !== "kind" && key !== "home"))
       return fail4(at, "only kind and home are accepted");
     const kind = entry.kind?.value, home = entry.home?.value;
     if (typeof kind !== "string" || !accountKinds().includes(kind))
       return fail4(`${at}.kind`, `must be one of ${accountKinds().join(", ")}`);
-    if (typeof home !== "string" || !isAbsolute4(home) || !home.trim() || Buffer.byteLength(home) > 4096 || /\p{Cc}/u.test(home))
+    if (typeof home !== "string" || !isAbsolute14(home) || !home.trim() || Buffer.byteLength(home) > 4096 || /\p{Cc}/u.test(home))
       return fail4(`${at}.home`, "must be a nonempty control-free absolute path of at most 4096 bytes");
     let info;
     try {
-      info = statSync4(home);
+      info = statSync10(home);
     } catch {}
     if (!info?.isDirectory())
       return fail4(`${at}.home`, "is not an existing directory; the person creates it and signs in there first");
@@ -34138,7 +34166,7 @@ function readAccounts(raw) {
     for (const other of seen) {
       if (canonical.key === other.key || canonical.identity !== undefined && canonical.identity === other.identity)
         return fail4(`${at}.home`, `is the same directory as accounts.${other.label}`);
-      if (canonical.key.startsWith(`${other.key}${sep3}`) || other.key.startsWith(`${canonical.key}${sep3}`))
+      if (canonical.key.startsWith(`${other.key}${sep5}`) || other.key.startsWith(`${canonical.key}${sep5}`))
         return fail4(`${at}.home`, `is nested inside or around accounts.${other.label}`);
     }
     seen.push({ label, ...canonical });
