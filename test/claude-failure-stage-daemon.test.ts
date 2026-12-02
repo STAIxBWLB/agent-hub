@@ -1,3 +1,4 @@
+import { untilExpectTries400Sleep5P1 as until } from "./helpers/until.ts";
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,10 +12,6 @@ import { realPath } from "../src/hub/project.ts";
 import { completeJsonLines } from "./fakes/jsonl.ts";
 
 const nativeCanary = "NATIVE_FAILURE_DETAIL_CANARY", inputCanary = "PRIVATE_PERMISSION_INPUT_CANARY";
-async function until(condition: () => boolean, leg: string): Promise<void> {
-  for (let index = 0; index < 400 && !condition(); index++) await Bun.sleep(5);
-  expect(condition(), leg).toBe(true);
-}
 async function fixture(piiTransition = false) {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-failure-stage-"))), peer = "claude-worker", tree = join(root, ".worktrees", peer);
   const stateDir = join(root, ".agenthub", "state"), calls = join(root, "calls.jsonl"), home = join(root, "home"), bin = join(root, "bin");

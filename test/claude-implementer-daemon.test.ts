@@ -1,3 +1,4 @@
+import { until300TriesAt5MsWithLabel as until } from "./helpers/until.ts";
 import { expect, test, jest } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -13,7 +14,6 @@ import { realPath } from "../src/hub/project.ts";
 import { sandboxAvailable } from "../src/local/sandbox.ts";
 import { completeJsonLines } from "./fakes/jsonl.ts";
 
-async function until(condition: () => boolean, leg: string) { for (let n = 0; n < 300 && !condition(); n++) await Bun.sleep(5); expect(condition(), leg).toBe(true); }
 async function fixture(taskBound = false, model?: string, shell?: { origin: true; actionEnabled: boolean; readCanonical?: boolean; defaultBranch?: string; globalLfs?: boolean }) {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-claude-impl-daemon-"))), peer = "claude-worker", tree = join(root, ".worktrees", peer), stateDir = join(root, ".agenthub", "state"), log = join(root, "calls.jsonl"), home = join(root, "home"), bin = join(root, "bin");
   const hostBin = realPath(mkdtempSync(join(tmpdir(), "ahub-claude-impl-git-")));

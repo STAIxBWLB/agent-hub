@@ -1,3 +1,4 @@
+import { until150TriesAt5Ms as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,7 +14,6 @@ import { startFakeModelServer, toolCall } from "./fakes/model-server.ts";
 
 const cleanup:(()=>unknown)[]=[];
 afterEach(async()=>{for(const close of cleanup.splice(0).reverse())await close();});
-async function until(check:()=>boolean){for(let n=0;n<150&&!check();n++)await Bun.sleep(5);expect(check()).toBe(true);}
 async function rig(peer:"pi"|"local",unattended=false,rebind=false){
   const root=realPath(mkdtempSync(join(tmpdir(),"ahub-readonly-permit-"))),stateDir=join(root,"state");cleanup.push(()=>rmSync(root,{recursive:true,force:true}));
   const oldHome=process.env.HOME;process.env.HOME=root;cleanup.push(()=>{if(oldHome===undefined)delete process.env.HOME;else process.env.HOME=oldHome;});

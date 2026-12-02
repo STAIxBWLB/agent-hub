@@ -1,3 +1,4 @@
+import { until350TriesAt10Ms as until } from "./helpers/until.ts";
 import { FakeMemoryClient } from "./fakes/mem-worker.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, statSync, existsSync, mkdirSync, utimesSync } from "node:fs";
@@ -16,7 +17,6 @@ import { Board } from "../src/hub/board.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
-const until = async (f: () => boolean) => { for (let n = 0; n < 350 && !f(); n++) await Bun.sleep(10); expect(f()).toBe(true); };
 async function fixture(gate = 0.8, reviewOther = false, wipLimits?: Record<string, number>, extra: Partial<typeof DEFAULT_CONFIG> = {}, withTask = true) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-context-")); cleanup.push(() => rmSync(cwd, { recursive: true, force: true }));
   const mem = startFakeMemWorker(); cleanup.push(mem.stop);

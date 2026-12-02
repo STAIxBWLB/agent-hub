@@ -1,3 +1,4 @@
+import { untilExpectTries200Sleep5P1 as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,7 +21,6 @@ class Peer extends BasePeer {
   async stop() { this.setState("offline"); }
   async deliver(envs: Envelope[]) { this.got.push(...envs); }
 }
-const until = async (condition: () => boolean) => { for (let i = 0; i < 200 && !condition(); i++) await Bun.sleep(5); expect(condition()).toBe(true); };
 async function rig(sessionRoles: Record<string, string[]> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ahub-task-roles-")), board = new Board(join(dir, "hub.db")), bus = new Bus({ batchMs: 0 });
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }), () => board.close());

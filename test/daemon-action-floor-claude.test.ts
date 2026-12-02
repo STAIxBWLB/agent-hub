@@ -1,3 +1,4 @@
+import { until500TriesAt10Ms as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,7 +12,6 @@ import { gitHubGitSyncExpectOk as git } from "./helpers/shell-helpers.ts";
 // repository (a GH_REPO exported in that shell would redirect it), so it asks, while an explicit own `-R` or pull request URL, a non-default branch push and the rest of the floor run.
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
-async function until(condition: () => boolean): Promise<void> { for (let n = 0; n < 500 && !condition(); n++) await Bun.sleep(10); expect(condition()).toBe(true); }
 
 async function rig(policy: unknown) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-floor-claude-")); cleanup.push(() => rmSync(cwd, { recursive: true, force: true }));

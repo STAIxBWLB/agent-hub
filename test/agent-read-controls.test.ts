@@ -1,3 +1,4 @@
+import { until150TriesAt5Ms as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,7 +14,6 @@ import { BasePeer } from "../src/hub/peers.ts";
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 const PRIVATE_HEAD = "d".repeat(40), PUBLIC_HEAD = "a".repeat(40);
-async function until(check: () => boolean) { for (let n = 0; n < 150 && !check(); n++) await Bun.sleep(5); expect(check()).toBe(true); }
 async function rig() {
   const temp = realPath(mkdtempSync(join(tmpdir(), "ahub-agent-read-"))), root = join(temp, "project"), stateDir = join(root, "state"), bin = join(temp, "bin");
   mkdirSync(stateDir, { recursive: true }); mkdirSync(bin); cleanup.push(() => rmSync(temp, { recursive: true, force: true }));

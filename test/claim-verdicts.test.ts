@@ -1,3 +1,4 @@
+import { until300TriesAt5Ms as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,7 +18,6 @@ import { SourceRegistry } from "../src/hub/sources.ts";
 // Everything goes through the real Tasks (check run, verdict), the real board history, the real scorecard reader and the real aggregation.
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
-const until = async (condition: () => boolean) => { for (let i = 0; i < 300 && !condition(); i++) await Bun.sleep(5); expect(condition()).toBe(true); };
 class Peer extends BasePeer { async start() { this.setState("idle"); } async stop() {} async deliver() {} }
 
 /** A research project whose checks are scripted: `output` is the check's last line, `code` its exit. `key` is what the daemon's lookup would say. */

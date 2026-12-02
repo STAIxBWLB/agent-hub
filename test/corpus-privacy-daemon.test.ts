@@ -1,3 +1,4 @@
+import { until300TriesAt10MsWithLabel as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -80,10 +81,6 @@ async function corpusHub() {
   return { cwd, stateDir, daemon, console_, publicNote, privateNote, deniedNote };
 }
 
-async function until(check: () => boolean, label: string) {
-  for (let attempt = 0; attempt < 300 && !check(); attempt++) await Bun.sleep(10);
-  expect(check(), label).toBe(true);
-}
 
 test("daemon corpus reads stay public, honor pii.paths and deny paths, and refuse a vault root", async () => {
   const f = await corpusHub();

@@ -1,3 +1,4 @@
+import { untilExpectTries400Sleep5P1V2 as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,7 +13,6 @@ import { OwnedPrintChild } from "../src/adapters/claude-print-child.ts";
 
 const cleanup: (() => unknown | Promise<unknown>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-const until = async (ready: () => boolean) => { for (let i = 0; i < 400 && !ready(); i++) await Bun.sleep(5); expect(ready()).toBe(true); };
 const request = (task: number) => newEnvelope(HUB, "Read the synthetic review", { kind: "review", to: ["quota-fixture"], refs: { task: String(task), commit: "a".repeat(40), reviewRevision: "7" } });
 async function deadlineFixture() {
   const root = mkdtempSync(join(tmpdir(), "ahub-review-cap-")), marker = join(root, "child.pid"), callbacks: { run: () => void; ms: number }[] = [], cleared: unknown[] = [];

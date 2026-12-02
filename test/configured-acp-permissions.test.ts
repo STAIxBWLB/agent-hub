@@ -1,3 +1,4 @@
+import { until200TriesAt10Ms as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -7,10 +8,6 @@ import { newEnvelope } from "../src/hub/envelope.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-const until = async (condition: () => boolean) => {
-  for (let attempt = 0; attempt < 200 && !condition(); attempt++) await Bun.sleep(10);
-  expect(condition()).toBe(true);
-};
 
 test("#217 configured unmanaged ACP forged hub-tool title waits for the person to deny execute", async () => {
   const root = mkdtempSync(join(tmpdir(), "ahub-configured-permissions-"));

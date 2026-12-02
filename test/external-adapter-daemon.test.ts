@@ -1,3 +1,4 @@
+import { until500TriesAt10Ms as until } from "./helpers/until.ts";
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -15,10 +16,6 @@ import { newEnvelope } from "../src/hub/envelope.ts";
 import { isAcpPeer } from "../src/adapters/acp.ts";
 import { fakePaths } from "../src/adapters/conformance/fake-paths.ts";
 
-async function until(check: () => boolean) {
-  for (let attempt = 0; attempt < 500 && !check(); attempt++) await Bun.sleep(10);
-  expect(check()).toBe(true);
-}
 async function fixture(on = false, instances = false, broken = false, collision = false, pendingImport?: string) {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-external-daemon-"))), stateDir = join(root, ".agenthub", "state");
   let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined, client: ControlClient | undefined;

@@ -1,3 +1,4 @@
+import { untilExpectTries300Sleep10P1V4 as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,7 +28,6 @@ await import(${JSON.stringify(CLI)});
 }
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
-async function until(check: () => boolean) { for (let i = 0; i < 300 && !check(); i++) await Bun.sleep(10); expect(check()).toBe(true); }
 
 async function rig() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "ahub-queue-discard-"))), stateDir = join(root, ".agenthub/state");

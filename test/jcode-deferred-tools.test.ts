@@ -1,3 +1,4 @@
+import { until400TriesAt10MsWithDefaultLabel as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,7 +16,6 @@ import { profileTaskTools } from "../src/hub/hub-tools.ts";
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 const root = () => { const dir = realPath(mkdtempSync(join(tmpdir(), "ahub-jcode-deferred-"))); cleanups.push(() => rmSync(dir, { recursive: true, force: true })); return dir; };
-const until = async (condition: () => boolean, what = "condition") => { for (let i = 0; i < 400 && !condition(); i++) await Bun.sleep(10); expect(condition(), what).toBe(true); };
 const fake = [process.execPath, join(import.meta.dir, "fakes/jcode-agent.ts")];
 const prompts = (record: string): string[] => readFileSync(record, "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(row => row.kind === "rpc" && row.method === "session/prompt").map(row => String(row.params.prompt[0].text));
 const home = (dir: string) => { const h = join(dir, "home"); mkdirSync(h); writeFileSync(join(h, "mcp.json"), "{}"); return h; };

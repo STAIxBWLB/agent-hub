@@ -1,3 +1,4 @@
+import { untilExpectTries200Sleep5P1 as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -8,7 +9,6 @@ import { HUB, newEnvelope } from "../src/hub/envelope.ts";
 const fake = resolve(import.meta.dir, "fakes/fake-reviewer-print.ts"), cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 const scratch = () => { const dir = mkdtempSync(join(tmpdir(), "ahub-review-print-")); cleanup.push(() => rmSync(dir, { recursive: true, force: true })); return dir; };
-const until = async (done: () => boolean) => { for (let i = 0; i < 200 && !done(); i++) await Bun.sleep(5); expect(done()).toBe(true); };
 const request = (id: number) => newEnvelope(HUB, `Review task #${id}`, { kind: "review", to: ["fixture-review"], refs: { task: String(id), commit: "a".repeat(40), reviewRevision: "7" } });
 
 test("reviewer child receives host review hints after configured environment merging", async () => {

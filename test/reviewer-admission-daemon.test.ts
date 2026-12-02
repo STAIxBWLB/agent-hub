@@ -1,3 +1,4 @@
+import { untilExpectTries400Sleep5P1V2 as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -10,10 +11,6 @@ import { renderStatus, type StatusOutput } from "../src/cli/output.ts";
 
 const cleanup: (() => unknown | Promise<unknown>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-async function until(condition: () => boolean) {
-  for (let attempt = 0; attempt < 400 && !condition(); attempt++) await Bun.sleep(5);
-  expect(condition()).toBe(true);
-}
 const quote = (value: string) => `'${value.replaceAll("'", "'\"'\"'")}'`;
 type TaskRow = { state: string; reviewer: string; history: string };
 

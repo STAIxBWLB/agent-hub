@@ -1,3 +1,4 @@
+import { until300TriesAt3Ms as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,7 +14,6 @@ import { completeJsonLines } from "./fakes/jsonl.ts";
 import type { DeliveryReceipt } from "../src/hub/peers.ts";
 const fake = resolve(import.meta.dir, "fakes/fake-claude-implementer.ts"), cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-async function until(check: () => boolean): Promise<void> { for (let i = 0; i < 300 && !check(); i++) await Bun.sleep(3); expect(check()).toBe(true); }
 function rig(mode = "success", extra: Partial<ClaudeImplementerOptions> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ahub-claude-impl-")), log = join(dir, "calls.jsonl"), receipts: DeliveryReceipt[] = [], usage: unknown[] = [];
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));

@@ -1,3 +1,4 @@
+import { untilExpectTries300Sleep10P1V4 as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import { AcpPeer, type AcpOptions } from "../src/adapters/acp.ts";
@@ -12,7 +13,6 @@ import { turnModelFields } from "../src/hub/events.ts";
 const FAKE = ["bun", join(import.meta.dir, "fakes/acp-server.ts")];
 const peers: AcpPeer[] = [];
 afterEach(async () => { for (const peer of peers.splice(0)) await peer.stop(); });
-const until = async (cond: () => boolean) => { for (let i = 0; i < 300 && !cond(); i++) await Bun.sleep(10); expect(cond()).toBe(true); };
 
 async function rig(args: string[] = [], extra: Partial<AcpOptions> = {}) {
   const bus = new Bus({ batchMs: 0 }), said: Envelope[] = [];

@@ -1,3 +1,4 @@
+import { untilExpectTries300Sleep10P1V4 as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -24,7 +25,6 @@ async function fixture() {
   const console_ = await connect({ role: "console" });
   return { root, stateDir, daemon, connect, console_ };
 }
-async function until(check: () => boolean) { for (let n = 0; n < 300 && !check(); n++) await Bun.sleep(10); expect(check()).toBe(true); }
 
 test("unrelated native instances preserve external WebSocket and tool-peer admission and delivery", async () => {
   const f = await fixture(), external = await f.connect({ role: "peer", peer: "external-helper", channel: true });

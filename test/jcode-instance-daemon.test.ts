@@ -1,3 +1,4 @@
+import { untilExpectTries400Sleep10P1 as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,7 +18,6 @@ const root = () => { const dir = realPath(mkdtempSync(join(tmpdir(), "ahub-jcode
 const fake = [process.execPath, join(import.meta.dir, "fakes/jcode-instance-agent.ts")];
 const bundle = join(import.meta.dir, "../plugins/agent-hub/server.js");
 const rows = (file: string) => readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line));
-const until = async (condition: () => boolean) => { for (let i = 0; i < 400 && !condition(); i++) await Bun.sleep(10); expect(condition()).toBe(true); };
 
 async function hub(extraInstances: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) {
   const dir = root(), stateDir = join(dir, "state"), baseHome = join(dir, "home-base"), localHome = join(dir, "home-local"), claudeHome = join(dir, "home-claude");

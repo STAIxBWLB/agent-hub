@@ -1,3 +1,4 @@
+import { untilExpectTries200Sleep5P1 as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { CodexPeer, type CodexOptions } from "../src/adapters/codex-appserver.ts";
 import { ACTION_BUDGET_OPTION, type PermissionRequest } from "../src/adapters/acp.ts";
@@ -6,7 +7,6 @@ import { actionGate } from "../src/hub/action-enforce.ts";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-async function until(check: () => boolean) { for (let n = 0; n < 200 && !check(); n++) await Bun.sleep(5); expect(check()).toBe(true); }
 const command = (id: string | number, extra: Record<string, unknown> = {}) => ({ id, method: "item/commandExecution/requestApproval", params: { threadId: "thread-1", turnId: "turn-1", itemId: "item", startedAtMs: 1, command: "git push origin main", cwd: "/fixture", ...extra } });
 async function rig(extra: Partial<CodexOptions> = {}, startTurn = true) {
   let native: { send(text: string): unknown } | undefined;
