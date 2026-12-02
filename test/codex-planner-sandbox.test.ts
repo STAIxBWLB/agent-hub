@@ -1,3 +1,4 @@
+import { until300TriesAt10MsWithLabel as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import type { ServerWebSocket } from "bun";
 import { CodexPeer, type CodexOptions } from "../src/adapters/codex-appserver.ts";
@@ -6,10 +7,6 @@ import { newEnvelope } from "../src/hub/envelope.ts";
 type NativeReply = { result?: unknown; error?: unknown };
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-const until = async (condition: () => boolean, label: string) => {
-  for (let i = 0; i < 300 && !condition(); i++) await Bun.sleep(10);
-  expect(condition(), label).toBe(true);
-};
 const confirmed = (sandbox: unknown = { type: "readOnly" }): NativeReply => ({ result: { thread: { id: "planner-thread" }, sandbox } });
 const envelope = () => newEnvelope("claude", "plan this task without changing files", { to: ["codex-plan"] });
 

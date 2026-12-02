@@ -1,3 +1,4 @@
+import { until200TriesAt10Ms as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import type { ModelOverrideSelection } from "../src/adapters/registry-types.ts";
 import { CodexPeer, type CodexOptions } from "../src/adapters/codex-appserver.ts";
@@ -16,10 +17,6 @@ const cleanup: (() => unknown)[] = [];
 afterEach(() => {
   for (const fn of cleanup.splice(0)) fn();
 });
-const until = async (cond: () => boolean) => {
-  for (let i = 0; i < 200 && !cond(); i++) await Bun.sleep(10);
-  expect(cond()).toBe(true);
-};
 
 async function setup(turnMs?: number, condense?: (envs: Envelope[]) => Promise<Envelope[]>, extra: Partial<CodexOptions> = {}) {
   const fake = startFakeAppServer(turnMs);

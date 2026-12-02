@@ -1,3 +1,4 @@
+import { untilExpectTries200Sleep5P1 as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -9,7 +10,6 @@ import type { DeliveryReceipt } from "../src/hub/peers.ts";
 
 const cleanup: (() => unknown | Promise<unknown>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-const until = async (condition: () => boolean) => { for (let index = 0; index < 200 && !condition(); index++) await Bun.sleep(5); expect(condition()).toBe(true); };
 const request = () => newEnvelope(HUB, "synthetic review", { kind: "review", to: ["fixture-review"], refs: { task: "1", commit: "a".repeat(40), reviewRevision: "7" } });
 function fixture(frames: unknown[] = [], fallback: (failure: ReviewerFailure, current: () => boolean) => Promise<boolean | void> = async () => false, trace?: (value: ReviewerNoVerdict) => void) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-no-verdict-")), receipts: DeliveryReceipt[] = [], logs: string[] = [];

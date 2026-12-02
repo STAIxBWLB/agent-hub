@@ -1,3 +1,4 @@
+import { untilExpectTries300Sleep10P1V4 as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,7 +17,6 @@ import { HOST_CODE_SYMBOLS, buildTaskCodeSymbols } from "../src/hub/task-code-sy
 const HEAD="a".repeat(40), OTHER="b".repeat(40), BASE="c".repeat(40);
 const cleanup:(()=>void|Promise<void>)[]=[];
 afterEach(async()=>{for(const close of cleanup.splice(0).reverse())await close();});
-async function until(condition:()=>boolean){for(let i=0;i<300&&!condition();i++)await Bun.sleep(10);expect(condition()).toBe(true);}
 function brief(head=HEAD,name="Alpha.first"):ReviewBrief {
  return {head,base:"origin/main",mergeBase:BASE,reviewable:[{path:"a.ts",status:"M"}],excluded:[],withheld:0,rules:[],rulesMissing:[],ruleGroups:[],unlisted:[],symbols:{state:"known",complete:true,planned:[],unplanned:[],unseen:[],files:[{path:"a.ts",symbols:[{path:"a.ts",name,kind:"fn",line:1,ambiguous:false,change:"unknown"}]}]}};
 }

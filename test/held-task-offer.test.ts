@@ -1,3 +1,4 @@
+import { untilExpectTries200Sleep5P1 as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -35,10 +36,6 @@ async function start(f: ReturnType<typeof fixture>, extra: Record<string, unknow
     config: { ...DEFAULT_CONFIG, batch_ms: 0, roster: { ...DEFAULT_CONFIG.roster, jcode: true }, memory: { ...DEFAULT_CONFIG.memory, enabled: false }, inference: { ...DEFAULT_CONFIG.inference, enabled: false }, ...extra } });
   cleanups.push(() => daemon.stop());
   return daemon;
-}
-async function until(condition: () => boolean) {
-  for (let attempt = 0; attempt < 200 && !condition(); attempt++) await Bun.sleep(5);
-  expect(condition()).toBe(true);
 }
 
 function resolution(f: ReturnType<typeof fixture>, instanceId: string, id: string) {

@@ -1,3 +1,4 @@
+import { untilExpectTries500Sleep10P1V4 as until } from "./helpers/until.ts";
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -17,10 +18,6 @@ const MODULE_IDS = ["fixture-writer", "fixture-verifier", "fixture-reviewer"] as
 const roles = ["implementer", "verifier", "reviewer"] as const;
 interface FactoryRecord { instance: string; projectRoot: string; stateDir: string; instanceStateDir?: string; cwd: string; mcpServers: { env: { name: string; value: string }[] }[] }
 function rows<T>(file: string): T[] { return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as T) : []; }
-async function until(condition: () => boolean, label: string) {
-  for (let attempt = 0; attempt < 500 && !condition(); attempt++) await Bun.sleep(10);
-  expect(condition(), label).toBe(true);
-}
 async function fixture(factoryMutation = "", options: { refuseModule?: "pin" | "syntax"; conductor?: boolean; dormantPolicy?: { permission_modes?: unknown; peers?: unknown } } = {}) {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-external-instances-"))), stateDir = join(root, ".agenthub", "state");
   const previousHome = process.env.HOME, clients: ControlClient[] = [];

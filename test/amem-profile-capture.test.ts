@@ -1,3 +1,4 @@
+import { until400TriesAt10MsWithLabel as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,10 +10,6 @@ import { startFakeModelServer, toolCall } from "./fakes/model-server.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-async function until(check: () => boolean, message: string): Promise<void> {
-  for (let n = 0; n < 400 && !check(); n++) await Bun.sleep(10);
-  expect(check(), message).toBe(true);
-}
 /** Inspect only this test's tiny private memory directory, never the person's memory home. */
 function captureArtifacts(memory: string): string[] {
   const artifacts: string[] = [];

@@ -1,3 +1,4 @@
+import { untilExpectTries200Sleep5P1 as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -13,7 +14,6 @@ import type { Envelope } from "../src/hub/envelope.ts";
 
 const cleanup: (() => unknown | Promise<unknown>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-const until = async (condition: () => boolean) => { for (let count = 0; count < 200 && !condition(); count++) await Bun.sleep(5); expect(condition()).toBe(true); };
 class Sink extends BasePeer {
   constructor(id: string, readonly reviewing = false) { super(id, 5000); }
   async start() { this.setState("idle"); }

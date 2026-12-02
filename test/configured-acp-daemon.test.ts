@@ -1,3 +1,4 @@
+import { untilExpectTries500Sleep10P1V4 as until } from "./helpers/until.ts";
 import { expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -16,10 +17,6 @@ import { realPath } from "../src/hub/project.ts";
 import { definitionOf } from "../src/adapters/registry.ts";
 import type { Envelope } from "../src/hub/envelope.ts";
 
-async function until(check: () => boolean, label: string) {
-  for (let attempt = 0; attempt < 500 && !check(); attempt++) await Bun.sleep(10);
-  expect(check(), label).toBe(true);
-}
 async function fixture(options: { on?: boolean; pin?: string; readOnly?: boolean; configured?: boolean; productionConfig?: boolean } = {}) {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-configured-acp-daemon-"))), stateDir = join(root, "state"), home = join(root, "home"), protocol = join(root, "protocol.jsonl");
   const previousHome = process.env.HOME;

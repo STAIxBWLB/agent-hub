@@ -1,3 +1,4 @@
+import { until200TriesAt10Ms as until } from "./helpers/until.ts";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,10 +11,6 @@ import { readProcessTable } from "../src/hub/child-process.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-const until = async (condition: () => boolean) => {
-  for (let i = 0; i < 200 && !condition(); i++) await Bun.sleep(10);
-  expect(condition()).toBe(true);
-};
 interface FakeConfig {
   exitBeforeInitialize?: boolean;
   newSessionId?: unknown;

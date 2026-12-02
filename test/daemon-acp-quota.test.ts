@@ -1,3 +1,4 @@
+import { untilExpectTries400Sleep10P1 as until } from "./helpers/until.ts";
 import { emulatedBoundedTools } from "./fakes/bounded-capabilities.ts";
 import { gitProject } from "./fakes/git-project.ts";
 import { Database } from "bun:sqlite";
@@ -14,10 +15,6 @@ import { BasePeer } from "../src/hub/peers.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
-async function until(condition: () => boolean): Promise<void> {
-  for (let n = 0; n < 400 && !condition(); n++) await Bun.sleep(10);
-  expect(condition()).toBe(true);
-}
 
 class Implementer extends BasePeer {
   readonly received: Envelope[] = [];

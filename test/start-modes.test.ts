@@ -1,3 +1,4 @@
+import { untilExpectTries400Sleep10P1 as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,7 +15,6 @@ import type { CommandRunner } from "../src/cli/terminal-recovery.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
-const until = async (check: () => boolean) => { for (let i = 0; i < 400 && !check(); i++) await Bun.sleep(10); expect(check()).toBe(true); };
 const MAIN = realpathSync(join(import.meta.dir, "../src/cli/main.ts"));
 const PI = [process.execPath, join(import.meta.dir, "fakes/pi-rpc.ts")];
 

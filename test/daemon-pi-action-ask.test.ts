@@ -1,3 +1,4 @@
+import { until500TriesAt10Ms as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,10 +9,6 @@ import type { PiPeer } from "../src/adapters/pi.ts";
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close(); });
-async function until(check: () => boolean) {
-  for (let n = 0; n < 500 && !check(); n++) await Bun.sleep(10);
-  expect(check()).toBe(true);
-}
 async function rig(unattended = false, crash = false) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-pi-actions-"));
   cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));

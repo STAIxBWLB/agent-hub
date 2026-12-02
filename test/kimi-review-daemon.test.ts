@@ -1,3 +1,4 @@
+import { until200TriesAt10Ms as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -9,7 +10,6 @@ import { ReviewerPrintPeer } from "../src/adapters/reviewer-print.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const clean of cleanups.splice(0).reverse()) await clean(); });
-const until = async (condition: () => boolean) => { for (let n = 0; n < 200 && !condition(); n++) await Bun.sleep(10); expect(condition()).toBe(true); };
 
 test("daemon Kimi fresh reviews use task capabilities and separate clean homes on the shared account", async () => {
  const root = mkdtempSync(join(tmpdir(), "ahub-kimi-review-daemon-")), native = join(root, "native"), bin = join(root, "bin"), project = join(root, "project"), stateDir = join(project, "state"), log = join(root, "review.log");

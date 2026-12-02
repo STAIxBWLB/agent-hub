@@ -1,3 +1,4 @@
+import { until400TriesAt10MsWithLabel as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,10 +16,6 @@ import { startFakeAppServer } from "./fakes/app-server.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-async function until(check: () => boolean, reason: string) {
-  for (let n = 0; n < 400 && !check(); n++) await Bun.sleep(10);
-  expect(check(), reason).toBe(true);
-}
 async function rig(unattended = false, options: { command?: (marker: string) => string; privateAnswer?: string } = {}) {
   const prior = process.env.OMNIROUTE_API_KEY; process.env.OMNIROUTE_API_KEY = "action-fixture-key";
   cleanup.push(() => { if (prior === undefined) delete process.env.OMNIROUTE_API_KEY; else process.env.OMNIROUTE_API_KEY = prior; });

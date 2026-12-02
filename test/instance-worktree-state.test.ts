@@ -1,3 +1,4 @@
+import { untilExpectTries500Sleep10P1V4 as until } from "./helpers/until.ts";
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,10 +12,6 @@ import { realPath } from "../src/hub/project.ts";
 import { Turns } from "../src/hub/snapshots.ts";
 
 const freePort = () => { const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() }), port = server.port!; server.stop(true); return port; };
-async function until(condition: () => boolean, name: string): Promise<void> {
-  for (let attempt = 0; attempt < 500 && !condition(); attempt++) await Bun.sleep(10);
-  expect(condition(), name).toBe(true);
-}
 
 test("instance native cwd and completed turn snapshots follow its validated worktree", async () => {
   const base = realPath(mkdtempSync(join(tmpdir(), "ahub-instance-tree-"))), project = join(base, "project"); mkdirSync(project);

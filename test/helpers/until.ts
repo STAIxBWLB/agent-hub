@@ -83,3 +83,30 @@ export async function untilExpectTries400Sleep5P1V2(condition: () => boolean): P
 export const untilExpectTries300Sleep10P1V3 = async (f: () => boolean) => { for (let i = 0; i < 300 && !f(); i++) await Bun.sleep(10); expect(f()).toBe(true); };
 
 export const untilExpectTries300Sleep10P1V4 = async (ok: () => boolean) => { for (let i = 0; i < 300 && !ok(); i++) await Bun.sleep(10); expect(ok()).toBe(true); };
+
+
+type UntilCondition = () => boolean;
+
+function countedUntil(attempts: number, interval: number): (condition: UntilCondition) => Promise<void>;
+function countedUntil(attempts: number, interval: number, label: true): (condition: UntilCondition, label: string) => Promise<void>;
+function countedUntil(attempts: number, interval: number, defaultLabel: string): (condition: UntilCondition, label?: string) => Promise<void>;
+function countedUntil(attempts: number, interval: number, labelPolicy?: true | string) {
+  return async (condition: UntilCondition, label?: string): Promise<void> => {
+    for (let attempt = 0; attempt < attempts && !condition(); attempt++) await Bun.sleep(interval);
+    const ready = condition();
+    if (labelPolicy === undefined) expect(ready).toBe(true);
+    else expect(ready, label === undefined && typeof labelPolicy === "string" ? labelPolicy : label).toBe(true);
+  };
+}
+
+export const until150TriesAt5Ms = countedUntil(150, 5);
+export const until400TriesAt10MsWithLabel = countedUntil(400, 10, true);
+export const until300TriesAt5Ms = countedUntil(300, 5);
+export const until300TriesAt5MsWithLabel = countedUntil(300, 5, true);
+export const until300TriesAt3Ms = countedUntil(300, 3);
+export const until300TriesAt10MsWithLabel = countedUntil(300, 10, true);
+export const until200TriesAt10Ms = countedUntil(200, 10);
+export const until600TriesAt5MsWithLabel = countedUntil(600, 5, true);
+export const until500TriesAt10Ms = countedUntil(500, 10);
+export const until350TriesAt10Ms = countedUntil(350, 10);
+export const until400TriesAt10MsWithDefaultLabel = countedUntil(400, 10, "condition");

@@ -1,3 +1,4 @@
+import { until600TriesAt5MsWithLabel as until } from "./helpers/until.ts";
 // #1387 T0: ahub is held to docs/contracts/companion-cli-v1.json, the only thing the companion repositories may assume about it.
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -21,10 +22,6 @@ const contract = JSON.parse(readFileSync(join(ROOT, "docs/contracts/companion-cl
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close(); });
 
-async function until(ready: () => boolean, label: string) {
-  for (let n = 0; n < 600 && !ready(); n++) await Bun.sleep(5);
-  expect(ready(), label).toBe(true);
-}
 const plain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const count = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
 function check(rule: Rule, value: unknown): boolean {

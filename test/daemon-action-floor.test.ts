@@ -1,3 +1,4 @@
+import { until500TriesAt10Ms as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,7 +13,6 @@ import { gitHubGitSyncExpectOk as git } from "./helpers/shell-helpers.ts";
 // boundary runs, so an ordinary push and pull request go through and the release-grade ones ask. The default branch comes from the injected remote probe.
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close(); });
-async function until(check: () => boolean) { for (let n = 0; n < 500 && !check(); n++) await Bun.sleep(10); expect(check()).toBe(true); }
 
 async function rig(policy: unknown, opts: { remote?: string; branch?: string; probe?: (cwd: string) => Promise<string | undefined> } = {}) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-floor-"));
