@@ -1,4 +1,4 @@
-import { builtinDeclarationOf as definitionOf } from "../adapters/declaration-catalog.ts";
+import { builtinPolicyOf as definitionOf } from "../adapters/declaration-data.ts";
 import type { ProjectAdapterCatalog, KindMap } from "../adapters/registry-types.ts";
 import { isPermissionMode, type PermissionMode } from "./permission-paths.ts";
 export * from "./permission-paths.ts";

@@ -44,6 +44,9 @@ if (!policyWorker.success) {
   process.exit(1);
 }
 const policyWorkerCode = await policyWorker.outputs[0].text();
+const bundles = [[out, code], [kimiHookOut, kimiHook], [policyWorkerOut, policyWorkerCode]];
+const runtimeAdapterMarker = /^\/\/ (?:\.\/)?src\/adapters\/(?:acp|codex-appserver|pi)\.ts$/gm;
+
 const stamped = `${JSON.stringify({ ...JSON.parse(readFileSync(manifest, "utf8")), version }, null, 2)}\n`;
 
 const read = (file) => {
@@ -55,6 +58,11 @@ const read = (file) => {
 };
 
 if (process.argv.includes("--check")) {
+  const forbidden = [...code.matchAll(runtimeAdapterMarker)].map(match => match[0].slice(3));
+  if (forbidden.length) {
+    console.error(`build: ${out} contains runtime adapter sources: ${forbidden.join(", ")}`);
+    process.exit(1);
+  }
   const stale = [[out, code], [kimiHookOut, kimiHook], [policyWorkerOut, policyWorkerCode], [manifest, stamped], [roleNoticeOut, roleNotice], [compatOut, compatTable]].filter(([file, want]) => read(file) !== want).map(([file]) => file);
   if (stale.length) {
     console.error(`${stale.join(", ")} stale against package.json ${version}: run "bun run build" and commit the result`);
@@ -67,5 +75,8 @@ if (process.argv.includes("--check")) {
   writeFileSync(kimiHookOut, kimiHook);
   writeFileSync(policyWorkerOut, policyWorkerCode);
   writeFileSync(manifest, stamped);
-  console.log(`built ${out} (${(code.length / 1024).toFixed(0)} KB), ${kimiHookOut} (${(kimiHook.length / 1024).toFixed(0)} KB), ${policyWorkerOut} (${(policyWorkerCode.length / 1024).toFixed(0)} KB), plugin ${version}`);
+}
+for (const [file, source] of bundles) {
+  const lines = source.split("\n").length - Number(source.endsWith("\n"));
+  console.log(`${file}: ${lines} lines, ${Buffer.byteLength(source)} bytes`);
 }
