@@ -8755,6 +8755,27 @@ export class Tasks {
   }
 
   /**
+   * #1856 T4: `ahub sdlc sync --close-settled-issues` runs only under roadmap apply authority (the person, or the unique conductor with roadmap.github_write = "conductor").
+   * Returns the host-sampled repository; the refusal names the person's own command.
+   */
+  closeSettledGate(by: PeerId): string {
+    try { this.roadmapApplyAuthority(by); return this.roadmapRepository(); }
+    catch (error) {
+      if (error instanceof PreEffectToolRefusal) throw new PreEffectToolRefusal(`${error.message}; the person runs ahub sdlc sync --close-settled-issues, then the same command with --apply --confirm <fingerprint>`);
+      throw error;
+    }
+  }
+
+  /** One `gh issue close` of a settled issue, after the authority and origin are re-checked. Never touches a milestone. */
+  async closeSettledIssue(by: PeerId, repo: string, issue: number): Promise<void> {
+    if (this.closeSettledGate(by).toLowerCase() !== repo.toLowerCase() || !Number.isSafeInteger(issue) || issue <= 0) throw new PreEffectToolRefusal("roadmap GitHub origin changed; preview again with ahub sdlc sync --close-settled-issues");
+    let result: Awaited<ReturnType<SdlcGh>>;
+    try { result = await this.roadmapGh()(["issue", "close", String(issue), "--repo", repo, "--reason", "completed"], 10_000, undefined, 64 * 1024); }
+    catch { throw new Error("issue close outcome is unknown; inspect the issue before retrying"); }
+    if (result.code !== 0) throw new Error("issue close was not confirmed; inspect the issue before retrying");
+  }
+
+  /**
    * #1856 T3: one sync repair written under the real actor. Only the person or the one configured conductor on the roster; the entry names that actor.
    * The writer is admitted past the owner and reviewer rule for exactly a link ({repo, issue}) or a bind ({repo, pr, localHead}), never a relink and never deliverables.
    */

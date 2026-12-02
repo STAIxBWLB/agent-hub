@@ -13,6 +13,10 @@ type SyncOperation =
   | { kind: "bind"; task: number; repo: string; pr: number; localHead: string; reason: string }
   | { kind: "adopt"; task: number; repo: string; pr: number; reason: string };
 interface SyncPlan {
+  /** #1856 T4: the generated roadmap files to refresh in the caller's worktree (never a milestone state), and why it is not planned. */
+  roadmap?: { files: string[]; digest: string }; roadmapSkipped?: string;
+  /** Settled issues the preview would close, and the ones it skipped with the reason. */
+  closes: { issue: number; repo: string; tasks: number[]; reason: string }[]; closeSkipped: { issue: number; reason: string }[];
   operations: SyncOperation[]; ambiguous: { task: number; reason: string }[]; headMoved: { task: number; pr: number; head: string; recorded: string }[];
   /** Reads that did not complete: no operation of that kind is planned from them. */ unavailable: string[];
   withheld: number; fingerprint: string; repository: string | undefined; deadlineMs: number;
@@ -20,9 +24,13 @@ interface SyncPlan {
 interface SyncInput {
   repository: string | undefined; /** Names who may apply, so authority drift changes the fingerprint. */ authority: string;
   gh: SdlcGh; tasks: readonly SyncTask[]; now?: () => number; deadlineMs?: number;
+  /** The caller's `--write-roadmap`: whether the generated files are tracked in its worktree, and the hub's rendering of them. */
+  roadmap?: { tracked: boolean; render: () => Promise<{ json: string; markdown: string }> };
+  /** The caller's `--close-settled-issues`, already admitted by roadmap apply authority. Every board card with an issue, private ones as blockers only. */
+  closeSettled?: { cards: readonly { id: number; state: string; pii: boolean; repo?: string; issue?: number; pr?: number }[] };
 }
 
-const SYNC_DEADLINE_MS = 30_000, READ_MS = 10_000, READ_BYTES = 1024 * 1024, ACTIVE = new Set(["in_progress", "in_review", "changes_requested"]), SHA = /^[a-f0-9]{40}$/;
+const CLOSE_CAP = 20, SYNC_DEADLINE_MS = 30_000, READ_MS = 10_000, READ_BYTES = 1024 * 1024, ACTIVE = new Set(["in_progress", "in_review", "changes_requested"]), SHA = /^[a-f0-9]{40}$/;
 const OPEN_PRS = (owner: string, name: string) => `query{repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){pullRequests(states:OPEN,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number isDraft headRefName headRefOid url}}}}`;
 
 /** Every unqualified `#N` in a public title (not `owner/repo#N`, not part of a word). */
@@ -52,12 +60,15 @@ export async function planSdlcSync(input: SyncInput): Promise<SyncPlan> {
   const [owner, name] = repo?.split("/") ?? [];
   const wantsPrs = !!repo && visible.some(task => ACTIVE.has(task.state) || task.sdlc?.pr !== undefined);
   let open: { number: number; headRefName: string; headRefOid: string }[] | undefined, merged: { number: number; headRefOid: string }[] | undefined;
-  if (wantsPrs && owner && name) {
-    const data = await json(["api", "graphql", "-f", `query=${OPEN_PRS(owner, name)}`]) as { data?: { repository?: { pullRequests?: { nodes?: unknown } } } } | undefined;
-    const nodes = data?.data?.repository?.pullRequests?.nodes;
-    if (Array.isArray(nodes)) open = nodes.filter((node): node is { number: number; headRefName: string; headRefOid: string } => !!node && typeof node.number === "number" && typeof node.headRefName === "string" && typeof node.headRefOid === "string" && SHA.test(node.headRefOid));
-    else unavailable.push("open pull requests");
-    if (visible.some(task => task.sdlc?.pr !== undefined)) {
+  const needMerged = !!repo && (visible.some(task => task.sdlc?.pr !== undefined) || !!input.closeSettled);
+  if (owner && name && (wantsPrs || needMerged)) {
+    if (wantsPrs) {
+      const data = await json(["api", "graphql", "-f", `query=${OPEN_PRS(owner, name)}`]) as { data?: { repository?: { pullRequests?: { nodes?: unknown } } } } | undefined;
+      const nodes = data?.data?.repository?.pullRequests?.nodes;
+      if (Array.isArray(nodes)) open = nodes.filter((node): node is { number: number; headRefName: string; headRefOid: string } => !!node && typeof node.number === "number" && typeof node.headRefName === "string" && typeof node.headRefOid === "string" && SHA.test(node.headRefOid));
+      else unavailable.push("open pull requests");
+    }
+    if (needMerged) {
       const list = await json(["pr", "list", "--repo", repo!, "--state", "merged", "--limit", "100", "--json", "number,headRefOid"]);
       if (Array.isArray(list)) merged = list.filter((row): row is { number: number; headRefOid: string } => !!row && typeof row.number === "number" && typeof row.headRefOid === "string");
       else unavailable.push("merged pull requests");
@@ -98,10 +109,38 @@ export async function planSdlcSync(input: SyncInput): Promise<SyncPlan> {
     }
   }
 
+  // #1856 T4: close an issue only when a linked task is approved at a merged PR, none is unsettled and the live body has no open checklist item.
+  const closes: SyncPlan["closes"] = [], closeSkipped: SyncPlan["closeSkipped"] = [];
+  if (input.closeSettled && repo) {
+    const mergedNumbers = new Set((merged ?? []).map(pr => pr.number)), here = (card: { repo?: string }) => card.repo === undefined || card.repo.toLowerCase() === repo.toLowerCase();
+    const cards = input.closeSettled.cards.filter(card => card.issue !== undefined && here(card));
+    const issues = [...new Set(cards.filter(card => !card.pii && card.state === "approved" && card.pr !== undefined && mergedNumbers.has(card.pr)).map(card => card.issue!))].sort((a, b) => a - b);
+    for (const issue of issues.slice(0, CLOSE_CAP)) {
+      const linked = cards.filter(card => card.issue === issue);
+      const unsettled = linked.filter(card => card.state !== "approved" && card.state !== "cancelled");
+      if (unsettled.length) { closeSkipped.push({ issue, reason: `${unsettled.length} linked task${unsettled.length === 1 ? " is" : "s are"} still unsettled` }); continue; }
+      const view = await json(["issue", "view", String(issue), "--repo", repo, "--json", "body,state"]) as { body?: unknown; state?: unknown } | undefined;
+      if (!view || typeof view.body !== "string") { closeSkipped.push({ issue, reason: "the live issue could not be read" }); unavailable.includes("issue bodies") || unavailable.push("issue bodies"); continue; }
+      if (view.state !== "OPEN") continue;
+      if (/^\s*(?:[-*+]|\d+[.)])\s+\[ \]/m.test(view.body)) { closeSkipped.push({ issue, reason: "the issue body has an unchecked item" }); continue; }
+      closes.push({ issue, repo, tasks: linked.filter(card => !card.pii).map(card => card.id), reason: "linked tasks are approved with a merged PR and the body has no open item" });
+    }
+    if (issues.length > CLOSE_CAP) closeSkipped.push({ issue: 0, reason: `${issues.length - CLOSE_CAP} more candidates not read; rerun after these` });
+    // A private card that names the issue blocks closing it without ever being described.
+  }
+  let roadmap: SyncPlan["roadmap"], roadmapSkipped: string | undefined;
+  if (input.roadmap) {
+    if (!input.roadmap.tracked) roadmapSkipped = "docs/roadmap.json is not tracked in this worktree";
+    else {
+      try { const files = await input.roadmap.render(); roadmap = { files: ["docs/roadmap.json", "docs/roadmap.md"], digest: createHash("sha256").update(JSON.stringify([files.json, files.markdown])).digest("hex") }; }
+      catch { roadmapSkipped = "the roadmap could not be rendered; run ahub roadmap export"; unavailable.push("roadmap"); }
+    }
+  }
+
   operations.sort((left, right) => left.task - right.task || left.kind.localeCompare(right.kind));
   ambiguous.sort((left, right) => left.task - right.task); headMoved.sort((left, right) => left.task - right.task);
   // The fingerprint binds the plan, the origin, the authority and every considered card's history length, so board drift changes it.
   const board = visible.map(task => [task.id, task.state, task.historyLength]);
-  const fingerprint = createHash("sha256").update(JSON.stringify({ repo: repo ?? null, authority: input.authority, operations, ambiguous, headMoved, withheld, board })).digest("hex");
-  return { operations, ambiguous, headMoved, unavailable, withheld, fingerprint, repository: repo, deadlineMs };
+  const fingerprint = createHash("sha256").update(JSON.stringify({ repo: repo ?? null, authority: input.authority, operations, ambiguous, headMoved, withheld, board, roadmap: roadmap ?? null, closes })).digest("hex");
+  return { operations, ambiguous, headMoved, unavailable, withheld, fingerprint, repository: repo, deadlineMs, closes, closeSkipped, ...(roadmap ? { roadmap } : {}), ...(roadmapSkipped ? { roadmapSkipped } : {}) };
 }

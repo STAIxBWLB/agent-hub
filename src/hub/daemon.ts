@@ -13391,7 +13391,11 @@ export async function startDaemon(opts: DaemonOptions) {
           const apply = msg.apply === true, asker = c.role === "console" ? USER : c.peer;
           if (apply && (!asker || typeof msg.confirm !== "string" || !/^[a-f0-9]{64}$/.test(msg.confirm))) return void reply({ ok: false, error: "apply needs the fingerprint of a preview; run ahub sdlc sync, then ahub sdlc sync --apply --confirm <fingerprint>" });
           const repository = githubOriginRepository(opts.cwd);
+          const writeRoadmap = msg.writeRoadmap === true, closeSettled = msg.closeSettled === true;
+          if (closeSettled) { try { tasks.closeSettledGate(asker ?? USER); } catch (error) { return void reply({ ok: false, error: sanitize(error instanceof Error ? error.message : "closing settled issues is not permitted") }); } }
           const planNow = () => planSdlcSync({
+            ...(writeRoadmap ? { roadmap: { tracked: msg.roadmapTracked === true, render: () => tasks.roadmapExport(asker ?? USER) } } : {}),
+            ...(closeSettled ? { closeSettled: { cards: board.list().map(task => ({ id: task.id, state: task.state, pii: tasks.isPii(task), ...(task.sdlc?.repo ? { repo: task.sdlc.repo } : {}), ...(task.sdlc?.issue ? { issue: task.sdlc.issue } : {}), ...(task.sdlc?.pr ? { pr: task.sdlc.pr } : {}) })) } } : {}),
             repository, authority: asker === USER ? "person" : `conductor:${asker ?? "none"}:${lifecycleConfig.mode}`,
             gh: (args, timeout, _cwd, bound) => sdlcGh(args, timeout, opts.cwd, bound),
             tasks: board.list().filter(task => ["proposed", "in_progress", "in_review", "changes_requested"].includes(task.state)).map(task => {
@@ -13403,7 +13407,7 @@ export async function startDaemon(opts: DaemonOptions) {
             }),
           });
           if (!apply) {
-            void planNow().then(plan => reply({ ok: true, apply: false, ...plan }), error => reply({ ok: false, error: `sync plan unavailable (${error instanceof Error ? error.name : "unknown error"}); run ahub sdlc check and retry` }));
+            void planNow().then(plan => reply({ ok: true, apply: false, options: { writeRoadmap, closeSettled }, ...plan }), error => reply({ ok: false, error: `sync plan unavailable (${error instanceof Error ? error.name : "unknown error"}); run ahub sdlc check and retry` }));
             return;
           }
           taskOpsInFlight++;
@@ -13419,7 +13423,15 @@ export async function startDaemon(opts: DaemonOptions) {
                 results.push({ task: op.task, kind: op.kind, ok: true });
               } catch (error) { results.push({ task: op.task, kind: op.kind, ok: false, error: sanitize(error instanceof Error ? error.message : "refused") }); }
             }
-            reply({ ok: true, apply: true, fingerprint: plan.fingerprint, results, ambiguous: plan.ambiguous, headMoved: plan.headMoved, withheld: plan.withheld });
+            for (const close of plan.closes) {
+              try { await tasks.closeSettledIssue(asker!, close.repo, close.issue); results.push({ task: 0, kind: `close #${close.issue}`, ok: true }); }
+              catch (error) { results.push({ task: 0, kind: `close #${close.issue}`, ok: false, error: sanitize(error instanceof Error ? error.message : "refused") }); }
+            }
+            let roadmapFiles: { json: string; markdown: string } | undefined;
+            if (plan.roadmap) {
+              try { const files = await tasks.roadmapExport(asker!); roadmapFiles = { json: files.json, markdown: files.markdown }; } catch { results.push({ task: 0, kind: "roadmap refresh", ok: false, error: "the roadmap could not be rendered; run ahub roadmap export" }); }
+            }
+            reply({ ok: true, apply: true, fingerprint: plan.fingerprint, results, ambiguous: plan.ambiguous, headMoved: plan.headMoved, withheld: plan.withheld, ...(roadmapFiles ? { roadmapFiles } : {}) });
           })().catch((error: Error) => reply({ ok: false, error: sanitize(error.message) })).finally(() => { taskOpsInFlight--; });
           return;
         }
