@@ -3,7 +3,7 @@ import type { ControlClient } from "../../hub/control-client.ts";
 import type { AdapterDefinition } from "../registry-types.ts";
 
 /** Private static builtin relocation ports. The CLI binds identity, project and authority before invocation. */
-export interface NativeCliDefinition extends Pick<AdapterDefinition, "transport" | "attach"> {
+interface NativeCliDefinition extends Pick<AdapterDefinition, "transport" | "attach"> {
   cli: Pick<AdapterDefinition["cli"], "launchConfigKeys">;
   session: Pick<AdapterDefinition["session"], "crashIdentity">;
 }
