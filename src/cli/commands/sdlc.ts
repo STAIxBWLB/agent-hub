@@ -1,3 +1,4 @@
+import { sdlcCheckExitCode } from "../../hub/sdlc-check.ts";
 import { hubGitSync, hubGitEnv } from "../../hub/git.ts";
 import { parseReleaseGuardArgv, parseReleasePushUpdates } from "../sdlc-release-guard.ts";
 import { validReleaseVersion } from "../../hub/sdlc-release-authorization.ts";
@@ -5,7 +6,7 @@ import { ControlClient } from "../../hub/control-client.ts";
 import { asciiMarkers } from "../console-state.ts";
 import { renderTaskShow } from "../task-output.ts";
 import { SURVEY_FOCUS } from "../../hub/advisor-survey.ts";
-import { renderAuthorization, renderSdlcCosts, renderSdlcExplain, renderSdlcMerge, renderSdlcMetrics, renderSdlcQueue, renderSdlcRelease, renderSdlcStatus, renderSdlcAudit, renderSdlcConfiguration, renderSdlcSurvey, renderSdlcReceipt, renderSdlcReadback, renderSdlcTrain } from "../sdlc-output.ts";
+import { renderAuthorization, renderSdlcCosts, renderSdlcExplain, renderSdlcMerge, renderSdlcMetrics, renderSdlcQueue, renderSdlcRelease, renderSdlcStatus, renderSdlcAudit, renderSdlcCheck, renderSdlcConfiguration, renderSdlcSurvey, renderSdlcReceipt, renderSdlcReadback, renderSdlcTrain } from "../sdlc-output.ts";
 import type { CommandContext, SdlcReceiptOutput } from "../command-context.ts";
 
 export async function run(context: CommandContext, receiptOutput?: SdlcReceiptOutput) {
@@ -31,6 +32,20 @@ export async function run(context: CommandContext, receiptOutput?: SdlcReceiptOu
         if (!result.ok) fail(/unknown SDLC operation|does not know/.test(String(result.error)) ? "running hub does not support instructed SDLC configuration; upgrade and restart it first" : result.error);
         const { rid: _transportId, ...receipt } = result;
         if (present!.json) console.log(JSON.stringify(receipt, null, 2)); else human(renderSdlcConfiguration, receipt);
+      } finally { hub.close(); }
+      return;
+    }
+    if (sub === "check") {
+      // #1856 T2: a read-only audit; exit 1 only on a fail row (CLI output standard v1), warnings and unknowns change nothing.
+      if (args.length !== 1) fail("usage: ahub sdlc check [--json]");
+      const hub = await connect();
+      try {
+        const reply = await hub.request({ t: "sdlc", op: "check" }, 45_000);
+        if (!reply.ok && /unknown SDLC operation/.test(String(reply.error))) fail("running hub does not support ahub sdlc check; upgrade and restart it first");
+        if (!reply.ok) fail(`ahub sdlc check refused: ${String(reply.error)}; run ahub doctor to see whether the hub is healthy`);
+        const { rid: _transportId, ok: _ok, ...report } = reply;
+        if (present!.json) console.log(JSON.stringify(report, null, 2)); else human(renderSdlcCheck, report);
+        if (sdlcCheckExitCode(report)) process.exitCode = 1;
       } finally { hub.close(); }
       return;
     }

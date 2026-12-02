@@ -331,7 +331,7 @@ function showToolText(render: (data: any, columns?: number, now?: number, ascii?
   if (present.json) return console.log(text);
   printOutput(render(data, present.columns, Date.now(), asciiMarkers(process.env, process.argv.includes("--ascii"))), present.color);
 }
-const SDLC_READ = ["status", "explain", "queue", "release", "metrics", "costs", "authorize-release", "audit", "configure", "survey"];
+const SDLC_READ = ["status", "explain", "queue", "release", "metrics", "costs", "authorize-release", "audit", "configure", "survey", "check"];
 function sdlcOperands(): string[] { return SDLC_READ.includes(args[0] ?? "") ? outputArguments() : args; }
 function printOutput(lines: Span[][], color: boolean): void {
   for (const line of lines) console.log(paint(line, color));

@@ -16,6 +16,25 @@ export function renderSdlcConfiguration(value: unknown, columns?: number, _now =
   if (list(row?.lines).length) { out.section("Details"); for (const line of list(row.lines)) out.note(String(line), "value"); }
   return out.lines();
 }
+/** #1856 T2: the audit as the hub built it; every non-ok row names its cause and a runnable next step. */
+export function renderSdlcCheck(value: unknown, columns?: number, _now = Date.now(), ascii = false): Span[][] {
+  const report = value as any, rows: any[] = list(report?.rows), counts = report?.counts ?? {};
+  const summary = [["fail", counts.fail], ["warn", counts.warn], ["unknown", counts.unknown], ["ok", counts.ok]].filter(([, n]) => Number(n) > 0).map(([name, n]) => `${n} ${name}`).join(", ");
+  const out = new LayoutReport(columns, ascii).titled("ahub", "SDLC check", `${report?.offline ? "offline, " : ""}${summary || "no rows"}`);
+  const titles: Record<string, string> = { config: "Lifecycle config and roles", repository: "Repository and required checks", bindings: "Active task bindings", roadmap: "Roadmap and issue hygiene" };
+  for (const section of ["config", "repository", "bindings", "roadmap"]) {
+    const inSection = rows.filter(row => row.section === section);
+    if (!inSection.length) continue;
+    out.section(titles[section]!);
+    for (const row of inSection) {
+      out.bullet(row.state === "ok" ? "ok" : row.state === "fail" ? "fail" : row.state === "warn" ? "warn" : "unknown", `${row.id}: ${row.detail}`);
+      if (row.cause) out.note(String(row.cause), "hint");
+      if (row.next) out.next(String(row.next));
+    }
+  }
+  if (Number(report?.withheld) > 0) out.note(`${report.withheld} private unsettled task${report.withheld === 1 ? "" : "s"} counted, never described`, "hint");
+  return out.lines();
+}
 /** Survey fields already passed the host's task and security disclosure policy. */
 export function renderSdlcSurvey(value: unknown, columns?: number, _now = Date.now(), ascii = false): Span[][] {
   const row = value as any;

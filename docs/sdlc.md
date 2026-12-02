@@ -785,3 +785,7 @@ A task that reaches `approved` or `cancelled` drops its ephemeral state, and not
 - The settled results of a closed Pi session in `pi_tool_receipts` (`compactPiResult`): a new session closes the earlier ones, and a result over 2,000 characters keeps its prefix and, for a shell result, its exit code. The active session's receipts are untouched.
 
 Task rows, history, `sdlc` receipts, `usage_rollup` and `rollup_seen` are never deleted or edited. `test/terminal-compaction.test.ts` computes `sdlcMetrics`, `costMetrics`, `releaseMetrics`, the usage roll-up and the whole task rows before and after a compaction and requires them identical.
+
+## `ahub sdlc check` (#1856)
+
+`ahub sdlc check [--json]` is a read-only audit with four sections: config and roles, repository and required checks, active task bindings, and roadmap hygiene. Every non-ok row names its cause and a runnable next command. Exit status is 1 only when a row fails. All GitHub reads share one 20 s deadline, and private unsettled tasks are only counted. `ahub doctor` shows one offline `sdlc` row that never calls GitHub. The `draft_deferred_checks` sub-check is omitted until that setting exists (#1823).

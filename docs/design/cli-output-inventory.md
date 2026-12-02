@@ -115,7 +115,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | --- | --- |
 | ui | fail (7), console.log (6) |
 | setup | fail (7), console.log (9) |
-| sdlc | printOutput (2), showToolText (3), fail (51), console.log (12), process.stdout.write (2), renderSdlcCosts (1), renderSdlcMetrics (1), renderSdlcMerge (1) |
+| sdlc | printOutput (2), showToolText (3), fail (54), console.log (13), process.stdout.write (2), renderSdlcCosts (1), renderSdlcMetrics (1), renderSdlcMerge (1) |
 | down | Delegated / no direct output call |
 | doctor | fail (2), console.log (3), formatMemoryStaleAnchors (1), printOutput (2), renderOrphanCleanup (1), renderDoctor (1) |
 | recovery | fail (12), console.error (3), console.log (15), renderOperation (1), renderBlocked (1), renderRecoveryStatus (1), renderSummary (1) |
@@ -296,6 +296,7 @@ The separate report-by-task fixture measures 79 cells.
 | src/cli/schedule-output.ts:renderScheduleRun | CLI | Direct | Report | 33 |
 | src/cli/schedule-output.ts:renderScheduleChange | CLI | Direct | Report | 23 |
 | src/cli/sdlc-output.ts:renderSdlcConfiguration | CLI | Direct | LayoutReport | 70 |
+| src/cli/sdlc-output.ts:renderSdlcCheck | CLI | Direct | LayoutReport | Unmeasured |
 | src/cli/sdlc-output.ts:renderSdlcSurvey | CLI | Direct | LayoutReport | 29 |
 | src/cli/sdlc-output.ts:renderSdlcQueue | CLI | Direct | LayoutReport, grid | 36 |
 | src/cli/sdlc-output.ts:renderSdlcAudit | CLI | Direct | LayoutReport | 50 |
