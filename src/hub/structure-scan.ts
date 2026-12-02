@@ -133,12 +133,13 @@ export function scanStructureRevision(
   const contents = run(["cat-file", "--batch"], blobs.map(blob => blob.oid).join("\n") + "\n");
   if (!contents) return undefined;
   const files: StructureFile[] = [];
-  let offset = 0;
+  let offset: number = 0;
   for (const { oid, path } of blobs) {
-    const newline = contents.indexOf(10, offset);
+    const newline: number = contents.indexOf(10, offset);
     if (newline < 0) return undefined;
     const [actual, kind, size] = contents.toString("ascii", offset, newline).split(" ");
-    const length = Number(size), end = newline + 1 + length;
+    const length = Number(size);
+    const end = newline + 1 + length;
     if (actual !== oid || kind !== "blob" || !Number.isSafeInteger(length) || length < 0 || end >= contents.length || contents[end] !== 10) return undefined;
     files.push(scanSource(path, contents.subarray(newline + 1, end), sharedScopes));
     offset = end + 1;

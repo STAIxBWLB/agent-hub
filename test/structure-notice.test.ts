@@ -2,6 +2,9 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ControlClient } from "../src/hub/control-client.ts";
+import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
+import { realPath } from "../src/hub/project.ts";
 import { buildReviewBrief, renderReviewBrief } from "../src/hub/review-brief.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { structureNotice, type StructureRules } from "../src/hub/structure-budget.ts";
@@ -69,3 +72,42 @@ for (const enabled of [true, false]) {
     }
   });
 }
+
+test("proposal and acceptance show the notice, while a PII proposal keeps its path hidden", async () => {
+  const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-structure-plan-")));
+  try {
+    mkdirSync(join(cwd, "src"));
+    writeFileSync(join(cwd, "src/large.ts"), "// a\n// b\n// c\n");
+    writeFileSync(join(cwd, rules.baseline), JSON.stringify({ sizes: { "src/large.ts": { lines: 3, bytes: 15 } }, sharedNames: [] }));
+    const daemon = await startDaemon({
+      cwd, stateDir: cwd, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+      config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false }, inference: { ...DEFAULT_CONFIG.inference, enabled: false } },
+      sdlc: { ...sdlcConfig(undefined), structure: rules },
+    });
+    try {
+      const person = await ControlClient.connect(cwd, { role: "console" });
+      try {
+        const propose = (title: string, owner: string) => person.request({ t: "task", op: "hub_task_propose", args: {
+          title, class: "implement", owner, plan: { paths: ["src/large.ts"] },
+        } });
+        const publicTask = await propose("Public structure fixture", "codex");
+        expect(publicTask.ok, publicTask.error).toBe(true);
+        expect(publicTask.text).toContain("src/large.ts: 3 lines");
+        const id = Number(/task #(\d+)/.exec(publicTask.text)![1]);
+        const accept = await person.request({ t: "task", op: "hub_task_accept", args: { id } });
+        expect(accept.ok, accept.error).toBe(true);
+        expect(accept.text).toContain("src/large.ts: 3 lines");
+        const privateTask = await propose("patient 900101-1234567 follow-up", "local");
+        expect(privateTask.ok, privateTask.error).toBe(true);
+        expect(privateTask.text).not.toContain("src/large.ts");
+        expect(privateTask.text).not.toContain("Search shared modules");
+      } finally {
+        person.close();
+      }
+    } finally {
+      await daemon.stop();
+    }
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
