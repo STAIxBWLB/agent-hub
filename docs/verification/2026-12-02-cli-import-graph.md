@@ -24,7 +24,7 @@ Both columns use the physical footprint reported by `top -l 1 -pid <pid> -stats 
 
 | Bundle | Before lines | Before bytes | After lines | After bytes |
 | --- | ---: | ---: | ---: | ---: |
-| `server.js` | 43,380 | 1,849,835 | 23,422 | 954,745 |
+| `server.js` | 43,380 | 1,849,835 | 23,422 | 954,919 |
 | `kimi-hook.js` | 2,426 | 107,959 | 2,081 | 92,044 |
 | `kimi-review-policy-worker.js` | 222 | 8,161 | 222 | 8,161 |
 
