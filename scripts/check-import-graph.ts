@@ -25,6 +25,10 @@ const forbidden = [
   "src/cli/console.ts",
 ];
 
+// #1778 T7: the light path of main.js. It and the command modules it reaches must not reach the shared invocation setup.
+const lightPath = ["src/cli/light-dispatch.ts", "src/cli/commands/version.ts", "src/cli/commands/instruction-hook.ts"];
+const lightForbidden = [...forbidden, "src/cli/main.ts", "src/hub/config.ts"];
+
 type ImportChain = { entry: string; forbidden: string; chain: string[] };
 
 function staticImports(root: string): (file: string) => string[] {
@@ -136,7 +140,7 @@ export function importGraphErrors(chains: readonly ImportChain[], baseline: read
 
 if (import.meta.main) {
   const root = resolve(import.meta.dir, "..");
-  const chains = findForbiddenChains(root, entries, forbidden);
+  const chains = [...findForbiddenChains(root, entries, forbidden), ...findForbiddenChains(root, lightPath, lightForbidden).filter(item => !forbidden.includes(item.forbidden))];
   const baseline: string[] = process.argv.includes("--check")
     ? JSON.parse(readFileSync(resolve(import.meta.dir, "import-graph.baseline.json"), "utf8"))
     : [];

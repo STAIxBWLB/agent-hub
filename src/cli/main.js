@@ -18,4 +18,11 @@ if (process.env.AGENTHUB_INSTRUCTED_IPC !== undefined) {
 if (process.argv[2] === "__complete") {
   const { completeWords } = await import("./completion.ts");
   console.log(completeWords(process.argv.slice(process.argv[3] === "--" ? 4 : 3)).join("\n"));
-} else await import("./main.ts");
+} else if (!lightEligible() || !await (await import("./light-dispatch.ts")).runLight(process.argv.slice(2), process.env)) await import("./main.ts");
+
+// #1778 T7: the cheap half of the light gate, so nothing else is imported for a call that cannot be light. src/cli/light-dispatch.ts holds the same marker pattern and re-checks it.
+function lightEligible() {
+  const argv = process.argv.slice(2);
+  if (argv.length !== 1 || !["version", "--version", "instruction-hook"].includes(argv[0])) return false;
+  return !Object.keys(process.env).some(key => /^(?:AGENTHUB_(?:PEER_ID|PROJECT_DIR|INSTRUCTED|RECOVERY)|CLAUDECODE$|CLAUDE_CODE_SESSION_ID$|CODEX_THREAD_ID$)/.test(key));
+}
