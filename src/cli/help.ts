@@ -396,6 +396,7 @@ export function helpFlags(command: string, entries: readonly HelpEntry[] = HELP)
  * file adds) falls back to the forms that take it, and `test/help.test.ts` fails a flag of any command in this file that has no line.
  */
 export const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
+  "structure --write": "write the initial or reduced baseline",
   "--json": "one JSON document on stdout, never colored",
   "--color": "auto, always or never; auto follows NO_COLOR, FORCE_COLOR and the terminal",
   // in many commands

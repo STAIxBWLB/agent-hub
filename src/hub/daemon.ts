@@ -86,6 +86,8 @@ import { policyPaths, policyRealPath, matchesPolicy } from "./path-policy.ts";
 import { CodeFacts, type CodeFactResult, type CodeSymbol } from "./code-facts.ts";
 import { gitAuditSource, checkoutAuditSource } from "./audit-source.ts";
 import { buildReviewBrief, withCodeSymbols } from "./review-brief.ts";
+import { structureNotice } from "./structure-budget.ts";
+import { readStructureBaseline, scanStructure } from "./structure-scan.ts";
 import { profileName, projectProfile, resolveProfile } from "./profiles.ts";
 import { catalogAssignments, loadRoleCatalog, selectedRoles, roleIdentity } from "./roles.ts";
 import { ActivityRing } from "./activity.ts";
@@ -95,7 +97,7 @@ import { VERSION_REFUSAL, configuredCommands, describe, isCompatId } from "../ad
 import { agentVersionsAsync, type AgentVersionRow } from "../cli/agents.ts";
 import { driftedAgents, noticeDrift, type DriftedAgent } from "./agent-drift.ts";
 import { jcodeMcpReady } from "../cli/jcode-mcp.ts";
-import { loadSdlc, readSpecEdit, sdlcGh, type SdlcConfig, type SdlcGh } from "./sdlc.ts";
+import { loadSdlc, readSpecEdit, sdlcConfig, sdlcGh, type SdlcConfig, type SdlcGh } from "./sdlc.ts";
 import { claudePeer as defaultChannelPeer, claudeStateFile, isClaudeSessionUuid, ownTerminalRow, pathEvidence, transcriptPersisted } from "./claude-state.ts";
 import { peerRosterConfig, rosterAllows, staleInstanceKey, type PeerRoster } from "./roster.ts";
 import { KNOWN_PEERS, OPTIONAL_PEERS, PLANNER_PEERS, SUPPORTED_PEERS, START_MODE_PEERS, isSupportedPeer, STARTABLE_PEERS, isStartablePeer } from "../adapters/registry.ts";
@@ -622,6 +624,22 @@ export async function startDaemon(opts: DaemonOptions) {
   const lifecycleConfig = opts.sdlc ?? loadSdlc(opts.cwd, VERSION);
   /** The file's lifecycle as the status and settings views report it; a supplied fixture config stands in for it. */
   const readSdlcFile = () => opts.sdlc ?? loadSdlc(opts.cwd, VERSION);
+  function planStructureNotice(task: Task): string | undefined {
+    try {
+      const rules = readSdlcFile().structure;
+      if (!rules) return;
+      const plan = tasks.publicView(task).plan as { paths?: string[] } | undefined;
+      if (!plan?.paths?.length) return;
+      const baseline = readStructureBaseline(join(opts.cwd, rules.baseline));
+      if (!baseline) return;
+      const paths = plan.paths.filter(path => Object.hasOwn(baseline.sizes, path));
+      if (!paths.length) return;
+      return structureNotice(rules, baseline, scanStructure(opts.cwd, { ...rules, roots: paths, shared: [] }), paths);
+    } catch {
+      return;
+    }
+  }
+
   // Preserve embedding-owned policy references, but never publish reloads into shared defaults.
   const ownedConfig = Object.fromEntries(Object.entries(loadedConfig).map(([key, value]) => [key, !opts.config || value === (DEFAULT_CONFIG as unknown as Record<string, unknown>)[key] ? structuredClone(value) : value])) as unknown as HubConfig;
   const adapterCatalog = createProjectAdapterCatalog(loadedConfig.adapters, externalDefinitions);
@@ -3142,6 +3160,7 @@ export async function startDaemon(opts: DaemonOptions) {
   const briefPolicy = (root: string) => ({
     privatePath: (path: string) => isDenied(path, config.local.deny) || matchesPolicy(root, path, config.pii?.paths ?? [], true),
     nameable: tasks.nameable,
+    structureRules: (config: unknown) => sdlcConfig(config, VERSION).structure,
   });
   const projectionsFor = (peer: string): TextProjections => {
     const root = executionRoot(peer);
@@ -6213,20 +6232,22 @@ export async function startDaemon(opts: DaemonOptions) {
         const repoHint = tasks.refsRepoHint(t); // #723: advice only; never part of the write
         const submodules = tasks.submoduleNotice(t); // #798 D1: advice only too
         const specs = tasks.specNotice(t, by);
-        if (t.state === "backlog") return [line(t), specs, repoHint, submodules].filter(Boolean).join("\n");
+        const structure = planStructureNotice(t);
+        if (t.state === "backlog") return [line(t), specs, structure, repoHint, submodules].filter(Boolean).join("\n");
         const overlap = tasks.overlaps(t, t.owner === by);
         if (t.owner === by && tasks.silentFor(t.id) && factsOn()) factsFor(by).sawPlans(by, tasks.overlapTasks(t)); // as for an accept
-        return [line(t), specs, tasks.namedOwnerNote(t, a.owner as PeerId | undefined, by), overlap, tasks.claimRoleGuidance(t, by), t.owner === by ? tasks.planGuardText(t) : "", repoHint, submodules].filter(Boolean).join("\n");
+        return [line(t), specs, structure, tasks.namedOwnerNote(t, a.owner as PeerId | undefined, by), overlap, tasks.claimRoleGuidance(t, by), t.owner === by ? tasks.planGuardText(t) : "", repoHint, submodules].filter(Boolean).join("\n");
       }
       case "hub_task_accept": {
         // S1 spec acceptance and S9 plan review are checked against one task snapshot before acceptance.
         const t = await tasks.acceptReviewed(by, a.id, a.plan, a.refs);
         const specs = tasks.specNotice(t, by);
+        const structure = planStructureNotice(t);
         // A silent cohort (issue #107): the owners' plans come with every accept, as what the newcomer works from.
         const silent = tasks.silentFor(t.id);
         const overlap = a.plan == null && a.refs == null && !silent ? "" : tasks.overlaps(t);
         if (silent && factsOn()) factsFor(by).sawPlans(by, tasks.overlapTasks(t)); // the plans in this answer need no fact later
-        return [line(t), specs, overlap, tasks.planGuardText(t), tasks.submoduleNotice(t), tasks.worktreeNote(t, by)].filter(Boolean).join("\n"); // #798 D1
+        return [line(t), specs, structure, overlap, tasks.planGuardText(t), tasks.submoduleNotice(t), tasks.worktreeNote(t, by)].filter(Boolean).join("\n"); // #798 D1
       }
       case "hub_task_cancel": {
         if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => !["id", "reason", "superseded_by", "revision"].includes(key))

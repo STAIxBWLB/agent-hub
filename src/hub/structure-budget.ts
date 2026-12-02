@@ -112,3 +112,20 @@ export function updateStructureBaseline(rules: StructureRules, baseline: Structu
   }));
   return { sizes, sharedNames: baseline.sharedNames.filter(key => shared.has(key)) };
 }
+
+export function structureNotice(
+  rules: StructureRules | undefined,
+  baseline: StructureBaseline | undefined,
+  sizes: readonly Pick<StructureFile, "path" | "lines" | "bytes">[],
+  planPaths: readonly string[],
+): string | undefined {
+  if (!rules || !baseline) return undefined;
+  const planned = new Set(planPaths);
+  const limit = limitOf(rules);
+  const lines = sizes.filter(file => planned.has(file.path) && Object.hasOwn(baseline.sizes, file.path)
+    && rules.roots.some(root => within(file.path, root)) && over(file, limit))
+    .map(file => `${file.path}: ${file.lines} lines, ${file.bytes} bytes against the budget of ${limit.lines} lines and ${limit.bytes} bytes. ${splitModule}`);
+  if (!lines.length) return undefined;
+  if (rules.shared.length) lines.push(`Search shared modules first: ${rules.shared.join(", ")}.`);
+  return lines.join("\n");
+}
