@@ -1,6 +1,6 @@
 import { renderHeldInbox } from "../hub/delivery-public.ts";
 import { realPath } from "../hub/project.ts";
-import { readInstanceConfig } from "../hub/instance-config.ts";
+import { readChannelInstanceConfig } from "./declaration-data.ts";
 import { effectiveInstanceRoles } from "../hub/instances.ts";
 import { activeLifecycle } from "../hub/lifecycle-schema.ts";
 import { profileName, projectProfile, resolveProfile, mergeProfileOverrides, type ProfileName, type ProjectProfile } from "../hub/profiles.ts";
@@ -81,7 +81,7 @@ function roles(): Record<string, string[]> {
   };
   const configured = { ...DEFAULT_ROLES, ...read("config.json"), ...read("config.local.json") };
   try {
-    const { instances: declarations, catalog } = readInstanceConfig(projectRoot);
+    const { instances: declarations, catalog } = readChannelInstanceConfig(projectRoot);
     for (const id of Object.keys(declarations ?? {})) configured[id] = effectiveInstanceRoles(id, declarations, configured, catalog);
   } catch { /* Invalid declarations authorize no extra role; the daemon remains the write authority. */ }
   return configured;

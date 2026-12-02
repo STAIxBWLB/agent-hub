@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Reduce CLI startup cost and plugin bundle size (Refs #1778). On the measured Mac, `ahub version` went from 150 to 80 ms and the per-event instruction hook from 160 to 80 ms. Both still exceed the 40 ms and 40 MB targets. The Claude plugin bundle fell from 1,849,835 to 954,919 bytes.
 - Qualify Antigravity CLI 1.5.21 for the agy peer (Refs #843): all five account-free legs passed, the exact provider declaration list is now 18 (run_workflow, swarm and update_steps added) and each new function reached the PreToolUse hook and was refused with no effect. The agy producers moved into `docs/verification/agy/` with a version parameter; receipt `docs/verification/2026-12-02-agy-1.5.21.md`.
 - `ahub sdlc check [--json]` audits the lifecycle setup in one read-only pass (config and roles, repository and required checks, active task bindings, roadmap hygiene), shares one 20 s GitHub deadline and counts private tasks without describing them; `ahub doctor` gains an offline `sdlc` row. The `draft_deferred_checks` sub-check is omitted until that setting exists (#1856).
 - Add `ahub host --runtime <root>` and the `host.shared` setting (#1779 T3a): a project that sets `host.shared: true` runs inside one host process shared by the projects of its runtime, each keeping its own control port, token and state directory, with errors and `project stop` isolated per project. Off by default; the one-process-per-project path is unchanged.

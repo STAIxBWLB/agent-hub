@@ -8,7 +8,7 @@ import { redFirstSchema } from "./test-integrity.ts";
 import { SDLC_STAGES } from "./sdlc.ts";
 import { projectProfile, profileData, PROFILE_CLASS_NAMES, type ProfileName, type ProfileSelection } from "./profiles.ts";
 import { catalogSection, type CatalogRole } from "./roles.ts";
-import { CONDUCTOR_START_PEERS, conductorStartText } from "../adapters/registry.ts";
+import { CONDUCTOR_START_PEERS, conductorStartText } from "../adapters/declaration-data.ts";
 // The hub's task tools, defined once: the MCP server (Claude plugin, Kimi, Codex) and the local worker both read this.
 import { NOTE_KINDS } from "./envelope.ts";
 
