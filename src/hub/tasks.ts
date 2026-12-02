@@ -1,17 +1,14 @@
 import { ESCALATE_AFTER } from "./operational-settings.ts";
 import { conductorPeer, requireConductor } from "./conductor.ts";
-import { instructedExecution, instructedHistory } from "./instructed-exact.ts";
+import { instructedExecution } from "./instructed-exact.ts";
 import { managedTaskPullRequest } from "./task-pr.ts";
-import { parseMilestoneInput, parseMilestonePatch, milestoneId, milestoneRevision, milestoneLinkRef, githubRepo, MILESTONE_STATES, type Milestone, type MilestoneLinkKind, type MilestonePatch, type MilestoneState, type MilestoneSuggestion, type SuggestionItemKind, type DecomposePart, type DecomposeIntake, type MilestoneDecomposition, type DecompositionAccept } from "./roadmap.ts";
-import { milestoneViews, type MilestoneView, type RoadmapSnapshot } from "./roadmap-view.ts";
-import { readMirrorSnapshot, planRoadmapMirror, recoverMirrorBinding } from "./roadmap-sync.ts";
+import { type Milestone, type MilestoneLinkKind, type MilestonePatch, type MilestoneState, type MilestoneSuggestion, type SuggestionItemKind, type DecomposePart, type DecomposeIntake, type MilestoneDecomposition } from "./roadmap.ts";
+import { type MilestoneView, type RoadmapSnapshot } from "./roadmap-view.ts";
 import { roadmapExport } from "./roadmap-export.ts";
-import { roadmapIssueStates } from "./roadmap-issue-states.ts";
-import { checkRoadmap, type DriftMilestone, type RoadmapDrift } from "./roadmap-check.ts";
+import { checkRoadmap, type RoadmapDrift } from "./roadmap-check.ts";
 import type { RoadmapConfig } from "./roadmap.ts";
-import { computeUnplaced, withTree, type ReadyToClose, type TreeRollup, type UnplacedResult } from "./roadmap-unplaced.ts";
-import { buildTriagePrompt, parseTriage, TRIAGE_BATCH, type TriageItem } from "./roadmap-triage.ts";
-import { buildDecomposePrompt, parseDecomposition, planPartPublish, DECOMPOSE_ITEMS, DECOMPOSE_PATHS, type DecomposeItem, type PublishDraft, type PublishPlanPart } from "./roadmap-decompose.ts";
+import { type ReadyToClose, type TreeRollup, type UnplacedResult } from "./roadmap-unplaced.ts";
+import { type PublishPlanPart } from "./roadmap-decompose.ts";
 import { pathCandidates } from "@staix/agent-mem";
 import { renderGuidanceVariantV1 } from "./guidance-variants.ts";
 import { GuidanceProbeFixtureHost, type GuidanceProbeStore } from "./guidance-probe-store.ts";
@@ -84,7 +81,7 @@ import type { InstancesConfig } from "./instances.ts";
 import { composeRememberText } from "./memory-fail.ts";
 import { VERSION } from "../version.ts";
 import { NoWriteTurns } from "./no-writes.ts";
-import { readGitHubImport, readGitHubIssuePages, readGitHubMilestonePages, type GitHubSource, type GitHubImportSelection } from "./github-import.ts";
+import { readGitHubImport, type GitHubSource, type GitHubImportSelection } from "./github-import.ts";
 import { BACKLOG_SPLIT_SCREEN_TIMEOUT_MS, actualTaskDates, planningPatch, type PlanningFields, type Release, type ReleaseState } from "./planning.ts";
 import { readMergeQueue, type DeliveryTask, type MergeQueue } from "./sdlc-queue.ts";
 import { INLINE_MERGE_READBACK_DEADLINE_MS, MERGE_READBACK_DEADLINE_MS, adoptMergeGates, guardedMerge, mergeModeFor, mergeView, readAdoptMergeEvidence, requiredChecksFor, type MergeView } from "./sdlc-merge.ts";
@@ -115,12 +112,12 @@ const learnVerdict = (card: Pick<Task, "state" | "history">): "accepted" | "reje
   return closed.note?.startsWith(LEARN_ACCEPTED) ? "accepted" : closed.note?.startsWith(LEARN_REJECTED) ? "rejected" : undefined;
 };
 import { approvedDeliverables, latestDeliverables, parseDeliverableClaims, publicDeliverables, type DeliverableRecord, type DeliverableStatus } from "./deliverables.ts";
-import { checkDeliverables, DeliverableRefusal, hashDeliverables, vetDeliverables, readGuardedDeliverable, guardedDeliverableCurrent, type GuardedDeliverableRead, type DeliverablePorts } from "./deliverable-files.ts";
+import { checkDeliverables, DeliverableRefusal, hashDeliverables, vetDeliverables, guardedDeliverableCurrent, type GuardedDeliverableRead, type DeliverablePorts } from "./deliverable-files.ts";
 import { isAbsolute, relative, resolve } from "node:path";
 import type { Briefs, NativeItem } from "../memory/brief.ts";
 import type { MemoryClient } from "../memory/client.ts";
 import { candidateTargetRevision, type CandidateInput, type CandidateStore, extractNodes, looksSecret, PROMOTED_KINDS, taskKey, type GoalView, type Kind, type MemoryStore, type NoteInput, type Scope, type Tier } from "@staix/agent-mem";
-import { HOST_SPEC_ACCEPTANCE_CARRY, HOST_MERGE_ADOPTION, HOST_ROADMAP_DRAFT, parseClaimVerdict, taskClaimIdentity, CLASSES, OUTCOMES_KEPT_MS, ALL_PLAN_KEYS, TASK_MOVE_REASONS, TASK_REASONS, type TaskReason, taskCanPlan, taskHasWorkEvidence, taskHasStarted, planningUndoEntry, isClosedTaskState, type TaskStall, type HistoryEntry, type ReviewerHistory, type Board, type Task, type TaskClass, type TaskMoveReason, type TaskPlan, type TaskRefs, type SpecAcceptanceCandidate, type SpecAcceptanceCommit, type PlannerBinding, type SpecAck, type SpecTaskReport } from "./board.ts";
+import { HOST_SPEC_ACCEPTANCE_CARRY, HOST_MERGE_ADOPTION, HOST_ROADMAP_DRAFT, parseClaimVerdict, taskClaimIdentity, CLASSES, OUTCOMES_KEPT_MS, ALL_PLAN_KEYS, TASK_MOVE_REASONS, type TaskReason, taskCanPlan, taskHasWorkEvidence, taskHasStarted, planningUndoEntry, isClosedTaskState, type TaskStall, type HistoryEntry, type ReviewerHistory, type Board, type Task, type TaskClass, type TaskMoveReason, type TaskPlan, type TaskRefs, type SpecAcceptanceCandidate, type SpecAcceptanceCommit, type PlannerBinding, type SpecAck, type SpecTaskReport } from "./board.ts";
 import type { Bus } from "./bus.ts";
 import { HUB, newEnvelope, NOTE_KINDS, noteLine, sanitize, USER, type Envelope, type PeerId, type PeerState } from "./envelope.ts";
 import type { PiiVerdict, ScreenItem, ScreenRecord } from "./inference.ts";
@@ -143,6 +140,8 @@ import { CiWatchers, pollCi, type CiOutcome, type CiRetryDecision, type CiShardR
 import { acceptedSpecEdit, planningIssueReceipt, linkedReceipt, openPrFor, readPrCostHistory, readReviewReadiness, reviewReadinessFromEvidence, type PrEvidence, type ReviewReadiness, readPlanIssueMetadata, canonicalStage, checklistOf, readSdlcPr, readSdlcPrHead, readSpecEdit, sdlcConfig, sdlcReceipt, sdlcStatus, specState, SPEC_STATE_TEXT, stageDefinition, lifecycleStage, type SdlcConfig, type MergeRecord, type ReadbackMergeRecord, type PlanIssueMetadata, sdlcGh, type SdlcGh, type SdlcStatus, type SpecEdit, type SpecState, localSupersedingTask, storedSpecAcceptance, carriedSpecAcceptance } from "./sdlc.ts";
 import { missingReadbackRefs, parseSpecReadbackReport, type ReadbackView, type SpecReadbackReport } from "./spec-readback.ts";
 import { StudyDomain, type StudyHost } from "./tasks-study.ts";
+import { RoadmapDomain, type RoadmapHost } from "./tasks-roadmap.ts";
+import { RoadmapPlanDomain, type RoadmapPlanHost } from "./tasks-roadmap-plan.ts";
 import { SurveyDomain, type SurveyHost } from "./tasks-survey.ts";
 
 /** #1176: refusals for an agent that reaches a person-run card by a path other than the pull gate. */
@@ -183,9 +182,6 @@ export interface AuditView extends AuditSummary {
   /** Findings in this report that were already verified or rejected, so the hub left them as decided. */
   notUpdated?: string[];
 }
-/** #1738: how long one working-tree spec check serves the roadmap snapshot. */
-const ROADMAP_SPECS_REUSE_MS = 60_000;
-
 export interface TasksDeps {
   /** #1647 AC4: the hub's own token increments per task (a task id to its count, null when unknown), for the metrics grouped by reason. Read-only; absent means no reading. */
   taskTokens?: () => Readonly<Record<number, number | null>>;
@@ -485,9 +481,6 @@ export class AssignmentSupersededError extends Error {
 export const normPath = (p: string) => p.replace(/^(\.\/)+/, "").replace(/\/{2,}/g, "/").replace(/\/+$/, "") || ".";
 
 /** Same path, or one is a directory of the other; the project root (`.`) holds everything. */
-/** #1647: how many overlapping paths a parallel-sibling refusal names, so the text stays one line. */
-const PARALLEL_PATHS_NAMED = 5;
-
 export const samePlace = (a: string, b: string) => {
   const [x, y] = [normPath(a), normPath(b)];
   return x === "." || y === "." || x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
@@ -911,9 +904,7 @@ export class Tasks {
   private readonly repositories: TaskRepositories;
   private readonly incomingBacklog = new Set<number>();
   /** One accept attempt per (answer, part), so two concurrent accepts of one part make one draft (#1480 R2 part 2). */
-  private readonly decompositionAccepts = new Map<string, Promise<unknown>>();
   /** One apply per milestone while it creates issues, so a retried call cannot POST every planned issue twice (#1480 R2 part 3). */
-  private readonly roadmapPublishes = new Set<number>();
   private readonly plannerBacklog = new Map<PeerId, Set<number>>();
   private readonly plannerBlockedQueue = new Map<PeerId, string>();
   private readonly knownPlanners = new Set<PeerId>();
@@ -937,6 +928,8 @@ export class Tasks {
 
   private readonly study: StudyDomain;
   private readonly survey: SurveyDomain;
+  private readonly roadmap: RoadmapDomain;
+  private readonly roadmapPlan: RoadmapPlanDomain;
 
   constructor(private readonly d: TasksDeps) {
     // #1830 S4a: a host property is read through a getter so it is the value at the call, never one captured here.
@@ -990,6 +983,44 @@ export class Tasks {
       studyHold: (...args: Parameters<SurveyHost["studyHold"]>) => host.studyHold(...args),
       studyNumber: (...args: Parameters<SurveyHost["studyNumber"]>) => host.studyNumber(...args),
       studyWrite: <T>(write: () => Promise<T>) => host.studyWrite(write),
+    });
+    this.roadmap = new RoadmapDomain(d, {
+      configuredManualConductor: (...args: Parameters<RoadmapHost["configuredManualConductor"]>) => host.configuredManualConductor(...args),
+      currentSpecReport: (...args: Parameters<RoadmapHost["currentSpecReport"]>) => host.currentSpecReport(...args),
+      isConfiguredPlanner: (...args: Parameters<RoadmapHost["isConfiguredPlanner"]>) => host.isConfiguredPlanner(...args),
+      get isPii() { return host.isPii; },
+      observerExcluded: (...args: Parameters<RoadmapHost["observerExcluded"]>) => host.observerExcluded(...args),
+      planIssueIdentity: (...args: Parameters<RoadmapHost["planIssueIdentity"]>) => host.planIssueIdentity(...args),
+      get publicMetadataText() { return host.publicMetadataText; },
+      get repositories() { return host.repositories; },
+      requestCheck: (...args: Parameters<RoadmapHost["requestCheck"]>) => host.requestCheck(...args),
+      requireLocalTaskPeer: peer => requireLocalTaskPeer(peer),
+      reviewObserverTurn: (...args: Parameters<RoadmapHost["reviewObserverTurn"]>) => host.reviewObserverTurn(...args),
+      samePlace: (a, b) => samePlace(a, b),
+      screenCall: (...args: Parameters<RoadmapHost["screenCall"]>) => host.screenCall(...args),
+      get screenOn() { return host.screenOn; },
+    });
+    this.roadmapPlan = new RoadmapPlanDomain(d, {
+      get incomingBacklog() { return host.incomingBacklog; },
+      get isPii() { return host.isPii; },
+      milestoneShow: (...args: Parameters<RoadmapPlanHost["milestoneShow"]>) => host.milestoneShow(...args),
+      propose: (...args: Parameters<RoadmapPlanHost["propose"]>) => host.propose(...args),
+      get publicMetadataText() { return host.publicMetadataText; },
+      publicView: (...args: Parameters<RoadmapPlanHost["publicView"]>) => host.publicView(...args),
+      releaseNotice: (...args: Parameters<RoadmapPlanHost["releaseNotice"]>) => host.releaseNotice(...args),
+      roadmapApplyAuthority: (...args: Parameters<RoadmapPlanHost["roadmapApplyAuthority"]>) => host.roadmapApplyAuthority(...args),
+      roadmapCurrent: (...args: Parameters<RoadmapPlanHost["roadmapCurrent"]>) => host.roadmapCurrent(...args),
+      roadmapGh: (...args: Parameters<RoadmapPlanHost["roadmapGh"]>) => host.roadmapGh(...args),
+      roadmapParsed: <T>(read: () => T): T => host.roadmapParsed(read),
+      roadmapReadAuthority: (...args: Parameters<RoadmapPlanHost["roadmapReadAuthority"]>) => host.roadmapReadAuthority(...args),
+      roadmapRepo: (...args: Parameters<RoadmapPlanHost["roadmapRepo"]>) => host.roadmapRepo(...args),
+      roadmapRepository: (...args: Parameters<RoadmapPlanHost["roadmapRepository"]>) => host.roadmapRepository(...args),
+      roadmapResult: (...args: Parameters<RoadmapPlanHost["roadmapResult"]>) => host.roadmapResult(...args),
+      roadmapScreen: (...args: Parameters<RoadmapPlanHost["roadmapScreen"]>) => host.roadmapScreen(...args),
+      roadmapSnapshot: (...args: Parameters<RoadmapPlanHost["roadmapSnapshot"]>) => host.roadmapSnapshot(...args),
+      roadmapWriteAuthority: (...args: Parameters<RoadmapPlanHost["roadmapWriteAuthority"]>) => host.roadmapWriteAuthority(...args),
+      screenCall: (...args: Parameters<RoadmapPlanHost["screenCall"]>) => host.screenCall(...args),
+      get screenOn() { return host.screenOn; },
     });
     this.ciWatchers = new CiWatchers({
       ...d.ciWatch,
@@ -3393,812 +3424,40 @@ export class Tasks {
     }
     return notified.size;
   }
-  private roadmapReadAuthority(by: PeerId): void {
-    requireLocalTaskPeer(by);
-    if (this.d.privateTurn?.(by) || this.observerExcluded(by) || this.reviewObserverTurn(by)) throw new PreEffectToolRefusal("roadmap is unavailable during private or review-observer input; use ahub roadmap list after that turn");
-  }
-
-  private roadmapWriteAuthority(by: PeerId): () => void {
-    const check = this.requestCheck(by, () => this.d.sweepHeld?.() || this.d.bus.isRecoveryHeld || this.d.bus.storageError ? "roadmap writes are held by recovery, shutdown or storage; retry ahub roadmap list after recovery" : undefined);
-    const current = () => {
-      check(); this.roadmapReadAuthority(by);
-      if (by !== USER && (!this.d.bus.isRostered(by) || !this.isConfiguredPlanner(by) && !this.configuredManualConductor(by)))
-        throw new PreEffectToolRefusal("roadmap writes require a configured planner or the unique conductor; ask the person to run ahub roadmap");
-    };
-    current(); return current;
-  }
-
-  private roadmapParsed<T>(read: () => T): T {
-    try { return read(); }
-    catch (error) { throw new PreEffectToolRefusal(`${error instanceof Error ? error.message : "invalid roadmap input"}; check ahub roadmap show and correct the fields`); }
-  }
-
-  private roadmapCurrent(id: unknown, state?: MilestoneState): Milestone {
-    const row = this.d.board.milestone(this.roadmapParsed(() => milestoneId(id)));
-    if (!row) throw new PreEffectToolRefusal("roadmap milestone does not exist; use ahub roadmap list");
-    if (["done", "dropped"].includes(row.state) && state !== row.state) throw new PreEffectToolRefusal("a settled milestone is final; create new work with ahub roadmap new");
-    return row;
-  }
-
-  private roadmapStateAuthority(by: PeerId, state: MilestoneState | undefined): void {
-    if (state !== undefined && !(MILESTONE_STATES as readonly string[]).includes(state)) throw new PreEffectToolRefusal("invalid milestone state; use proposed, planned, active, done or dropped with ahub roadmap state");
-    if (by !== USER && (state === "done" || state === "dropped")) throw new PreEffectToolRefusal("done and dropped require the person; ask them to run ahub roadmap state");
-  }
-
-  private roadmapTextCurrent(fields: MilestonePatch): string {
-    const text = [fields.title, fields.outcome].filter((value): value is string => value !== undefined).join("\n");
-    if (text && !this.publicMetadataText(text))
-      throw new PreEffectToolRefusal("milestone text was not cleared for public planning; remove private content before ahub roadmap new or edit");
-    return text;
-  }
-
-  private async roadmapScreen(fields: MilestonePatch): Promise<void> {
-    const text = this.roadmapTextCurrent(fields);
-    if (text && this.screenOn() && (await this.screenCall(text)).label !== "clear")
-      throw new PreEffectToolRefusal("milestone text was not cleared for public planning; remove private content before ahub roadmap new or edit");
-    this.roadmapTextCurrent(fields);
-  }
-
-  private roadmapResult(by: PeerId, id: number): MilestoneView {
-    try { return this.milestoneShow(by, id); }
-    catch { throw new Error("roadmap operation finished but public readback is unavailable; inspect ahub roadmap show before retrying"); }
-  }
-
-  async milestoneNew(by: PeerId, raw: unknown): Promise<MilestoneView> {
-    const current = this.roadmapWriteAuthority(by), fields = this.roadmapParsed(() => parseMilestoneInput(raw));
-    this.roadmapStateAuthority(by, fields.state);
-    await this.roadmapScreen(fields); current(); this.roadmapStateAuthority(by, fields.state); this.roadmapTextCurrent(fields);
-    const row = this.d.board.newMilestone(fields, by, this.d.now?.() ?? Date.now());
-    return this.roadmapResult(by, row.id);
-  }
-
-  async milestoneEdit(by: PeerId, id: number, revision: number, raw: unknown): Promise<MilestoneView> {
-    const current = this.roadmapWriteAuthority(by), fields = this.roadmapParsed(() => parseMilestonePatch(raw));
-    this.roadmapParsed(() => milestoneRevision(revision)); this.roadmapStateAuthority(by, fields.state);
-    const validate = () => {
-      current(); this.roadmapStateAuthority(by, fields.state);
-      const row = this.roadmapCurrent(id);
-      if (row.revision !== revision) throw new PreEffectToolRefusal("roadmap revision changed; reload ahub roadmap show before editing");
-      return row;
-    };
-    validate(); await this.roadmapScreen(fields); const row = validate(); this.roadmapTextCurrent(fields);
-    if (Object.entries(fields).every(([key, value]) => row[key as keyof Milestone] === value)) return this.milestoneShow(by, id);
-    this.d.board.updateMilestone(id, fields, revision, { by, at: this.d.now?.() ?? Date.now(), event: "edited", fields: Object.keys(fields) });
-    return this.roadmapResult(by, id);
-  }
-
-  milestoneLink(by: PeerId, id: number, kind: MilestoneLinkKind, raw: string): MilestoneView {
-    this.roadmapWriteAuthority(by);
-    const row = this.roadmapCurrent(id), ref = this.roadmapParsed(() => milestoneLinkRef(kind, raw));
-    if (!this.publicMetadataText(ref)) throw new PreEffectToolRefusal("roadmap reference is private; use a public reference with ahub roadmap link");
-    if (kind === "task" && !this.d.board.get(Number(ref)) || kind === "release" && !this.d.board.release(Number(ref)))
-      throw new PreEffectToolRefusal("roadmap target does not exist; inspect ahub board or ahub release list before linking");
-    this.d.board.linkMilestone(id, kind, ref, by, row.revision, this.d.now?.() ?? Date.now());
-    return this.roadmapResult(by, id);
-  }
-
-  milestoneUnlink(by: PeerId, id: number, kind: MilestoneLinkKind, raw: string): MilestoneView {
-    this.roadmapWriteAuthority(by);
-    const row = this.roadmapCurrent(id), ref = this.roadmapParsed(() => milestoneLinkRef(kind, raw));
-    this.d.board.unlinkMilestone(id, kind, ref, by, row.revision, this.d.now?.() ?? Date.now());
-    return this.roadmapResult(by, id);
-  }
-
-  milestoneOrder(by: PeerId, id: number, order: number): MilestoneView {
-    this.roadmapWriteAuthority(by);
-    const row = this.roadmapCurrent(id), fields = this.roadmapParsed(() => parseMilestonePatch({ order }));
-    if (row.order !== order) this.d.board.updateMilestone(id, fields, row.revision, { by, at: this.d.now?.() ?? Date.now(), event: "ordered", fields: ["order"] });
-    return this.roadmapResult(by, id);
-  }
-
-  milestoneState(by: PeerId, id: number, state: MilestoneState): MilestoneView {
-    this.roadmapWriteAuthority(by); this.roadmapStateAuthority(by, state);
-    this.roadmapParsed(() => parseMilestonePatch({ state }));
-    const row = this.roadmapCurrent(id, state);
-    // #1622 family 4: an instructed person verdict records the same three provenance keys task history does, for done and dropped only.
-    const instruction = by === USER && (state === "done" || state === "dropped") ? instructedHistory(by) : {};
-    if (row.state !== state) this.d.board.updateMilestone(id, { state }, row.revision, { by, at: this.d.now?.() ?? Date.now(), event: "state", fields: ["state"], ...instruction });
-    return this.roadmapResult(by, id);
-  }
-
-  /** #1738: the hub's own roadmap pass (the five-minute sweep and each task change's notice) runs milestoneList several times (the sweep, roadmapNotify, roadmapCheck and each
-   * finding's recheck), and a working-tree spec check runs one synchronous git per spec path, so hub reads reuse one check for ROADMAP_SPECS_REUSE_MS. A thrown check is not
-   * kept. Reads by the person and peers, and explicit `specs check`, stay uncached.
-   * ponytail: a time window, not a repository key; key it on HEAD and index state, or run the check off the event loop, if a minute of stale freshness ever matters. */
-  private roadmapSpecs: { at: number; report: SpecsCheckReport | SpecsCoverReport | undefined } | undefined;
-  private roadmapSpecsCheck(): SpecsCheckReport | SpecsCoverReport | undefined {
-    const now = this.d.now?.() ?? Date.now(), kept = this.roadmapSpecs;
-    if (kept && now >= kept.at && now - kept.at < ROADMAP_SPECS_REUSE_MS) return kept.report;
-    const report = this.d.specsRead?.("check", []);
-    this.roadmapSpecs = { at: now, report };
-    return report;
-  }
-
-  private roadmapSpecsFor(by: PeerId): SpecsCheckReport | SpecsCoverReport | undefined {
-    return by === HUB ? this.roadmapSpecsCheck() : this.d.specsRead?.("check", []);
-  }
-
-  private roadmapSnapshot(by: PeerId, specs = () => this.roadmapSpecsFor(by)): RoadmapSnapshot {
-    let freshness: SpecsCheckReport["freshness"] | undefined;
-    try { const report = specs(); if (report && "freshness" in report && !report.truncated && report.errors === 0)
-      freshness = report.freshness.filter(row => this.publicMetadataText(row.path) && (row.id === undefined || this.publicMetadataText(row.id))); } catch { /* unavailable evidence stays unknown */ }
-    return { milestones: this.d.board.milestones(), links: this.d.board.milestoneLinks(), tasks: this.d.board.list(), releases: this.d.board.releases(), freshness,
-      issueOf: task => { try { const source = this.planIssueIdentity(task); return source ? `${source.repo.toLowerCase()}#${source.issue}` : undefined; } catch { return undefined; } },
-      privateTask: task => this.isPii(task) || task.signals.includes("pii") || task.state === "backlog" && by !== USER && !this.isConfiguredPlanner(by),
-      publicText: text => this.publicMetadataText(text),
-    };
-  }
-
-  milestoneList(by: PeerId, specs?: () => SpecsCheckReport | SpecsCoverReport | undefined): (MilestoneView & { tree: TreeRollup; readyToClose: ReadyToClose })[] {
-    this.roadmapReadAuthority(by);
-    const views = withTree(milestoneViews(this.roadmapSnapshot(by, specs)));
-    this.roadmapReadAuthority(by); return views;
-  }
-
-  milestoneShow(by: PeerId, id: number): MilestoneView {
-    this.roadmapParsed(() => milestoneId(id));
-    const row = this.milestoneList(by).find(row => row.id === id);
-    if (!row) throw new PreEffectToolRefusal("roadmap milestone does not exist; use ahub roadmap list");
-    return row;
-  }
-
-  /** Host-sampled GitHub authority is never supplied by a tool argument. */
-  private roadmapRepository(): string {
-    const repo = this.roadmapParsed(() => githubRepo(this.d.repository));
-    let origin: string | undefined;
-    try { origin = this.d.roadmapOrigin ? this.d.roadmapOrigin() : githubOriginRepository(this.d.cwd); } catch { /* unknown is not a trusted origin */ }
-    if (!origin || origin.toLowerCase() !== repo) throw new PreEffectToolRefusal("roadmap GitHub origin is unavailable or does not match this project; inspect the local origin before retrying");
-    return repo;
-  }
-  private roadmapApplyAuthority(by: PeerId): void {
-    this.roadmapReadAuthority(by);
-    if (this.d.sweepHeld?.() || this.d.bus.isRecoveryHeld || this.d.bus.storageError) throw new PreEffectToolRefusal("roadmap writes are held; retry after recovery");
-    if (by !== USER && (!(this.d.roadmapConfig?.().github_write === "conductor") || !this.configuredManualConductor(by) || !this.d.bus.isRostered(by)))
-      throw new PreEffectToolRefusal("GitHub roadmap writes require the person or the configured conductor with roadmap.github_write enabled");
-  }
-
-  private roadmapIssueRefs(views: ReturnType<Tasks["milestoneList"]>): Set<string> {
-    const refs = new Set<string>();
-    for (const view of views) {
-      for (const issue of view.issues) refs.add(issue.ref);
-      for (const member of view.tasks) {
-        const task = this.d.board.get(member.id); if (!task) continue;
-        try { const source = this.planIssueIdentity(task); if (source && this.publicMetadataText(source.repo)) refs.add(`${source.repo.toLowerCase()}#${source.issue}`); } catch { /* ambiguous identity is unknown */ }
-      }
-    }
-    return refs;
-  }
-
-  /** Render only screened views. Issue writes require an exact preview and fresh authority. */
-  async roadmapExport(by: PeerId, input: { issue?: number; apply?: boolean; confirm?: string } = {}): Promise<{ json: string; markdown: string; fingerprint: string; call?: string[]; applied: boolean }> {
-    const check = this.requestCheck(by, () => this.d.sweepHeld?.() || this.d.bus.isRecoveryHeld || this.d.bus.storageError ? "roadmap is held by recovery or storage" : undefined);
-    check(); this.roadmapReadAuthority(by);
-    if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => !["issue", "apply", "confirm"].includes(key)) || input.apply !== undefined && typeof input.apply !== "boolean" || input.confirm !== undefined && (typeof input.confirm !== "string" || !/^[a-f0-9]{64}$/.test(input.confirm))) throw new PreEffectToolRefusal("invalid roadmap export options; preview before applying");
-    if (input.issue !== undefined) this.roadmapParsed(() => milestoneId(input.issue));
-    if (input.apply && input.issue === undefined) throw new PreEffectToolRefusal("roadmap export --apply needs an issue; preview with --issue first");
-    if (input.apply) this.roadmapApplyAuthority(by);
-    let pinned: { report: SpecsCheckReport | SpecsCoverReport | undefined } | undefined;
-    const specs = () => { if (!pinned) { pinned = { report: undefined }; pinned.report = this.roadmapSpecsFor(by); } return pinned.report; };
-    let checkedKey = this.roadmapBoardKey(by);
-    const views = this.milestoneList(by, specs), refs = this.roadmapIssueRefs(views);
-    const evidence = JSON.stringify([views, [...refs]]);
-    const privacy = JSON.stringify([this.d.routing(), this.d.piiPaths, this.d.deny]);
-    const current = () => {
-      check(); this.roadmapReadAuthority(by);
-      const key = this.roadmapBoardKey(by);
-      const sameViews = () => {
-        if (key === checkedKey) return true;
-        const latest = this.milestoneList(by, specs);
-        return JSON.stringify([latest, [...this.roadmapIssueRefs(latest)]]) === evidence;
-      };
-      if (JSON.stringify([this.d.routing(), this.d.piiPaths, this.d.deny]) !== privacy || !sameViews())
-        throw new PreEffectToolRefusal("roadmap or privacy policy changed while exporting; retry ahub roadmap export");
-      checkedKey = key;
-    };
-    const issueStates = await roadmapIssueStates(refs, this.roadmapGh(), current);
-    current();
-    const rendered = roadmapExport(views, issueStates);
-    const repo = input.issue === undefined ? undefined : this.roadmapRepository();
-    const call = repo === undefined ? undefined : ["api", `repos/${repo}/issues/${input.issue}`, "--hostname", "github.com", "--method", "PATCH", "-f", `body=${rendered.markdown}`];
-    const fingerprint = createHash("sha256").update(JSON.stringify({ repo: repo ?? null, issue: input.issue ?? null, markdown: rendered.markdown })).digest("hex");
-    if (!input.apply) return { ...rendered, fingerprint, ...(call ? { call } : {}), applied: false };
-    if (input.confirm !== fingerprint) throw new PreEffectToolRefusal(`roadmap export preview changed; run ahub roadmap export --issue ${input.issue} and retry with --confirm ${fingerprint}`);
-    check(); this.roadmapApplyAuthority(by); if (this.roadmapRepository() !== repo) throw new PreEffectToolRefusal("roadmap GitHub origin changed; preview again");
-    let result: Awaited<ReturnType<SdlcGh>>;
-    try { result = await this.roadmapGh()(call!, 10_000, undefined, 64 * 1024); }
-    catch { throw new Error("roadmap issue update outcome is unknown; inspect the issue before retrying"); }
-    if (result.code !== 0) throw new Error("roadmap issue update was not confirmed; inspect the issue before retrying");
-    try { current(); this.roadmapApplyAuthority(by); if (this.roadmapRepository() !== repo) throw new Error("changed"); }
-    catch { throw new Error("roadmap or authority changed after issue update; inspect the issue and preview again"); }
-    return { ...rendered, fingerprint, call, applied: true };
-  }
-
-  /** Build drift only from the same screened views and host-owned evidence as roadmap reads. */
-  async roadmapCheck(by: PeerId, include?: (finding: RoadmapDrift) => boolean): Promise<ReturnType<typeof checkRoadmap>> {
-    const check = this.requestCheck(by); check(); this.roadmapReadAuthority(by);
-    // #1741: one spec check per roadmap check. current() rebuilds the views before and after every issue read, and an uncached working-tree check is a
-    // synchronous git per spec path (about a second on this repository), so it ran up to 200 times per call. A thrown check is kept as unavailable.
-    let pinned: { report: SpecsCheckReport | SpecsCoverReport | undefined } | undefined;
-    const specs = () => { if (!pinned) { pinned = { report: undefined }; pinned.report = this.roadmapSpecsFor(by); } return pinned.report; };
-    const boardKey = () => this.roadmapBoardKey(by);
-    let checkedKey = boardKey(); // taken before the views, so a write between the two is compared, not skipped
-    const views = this.milestoneList(by, specs), config = this.d.roadmapConfig?.() ?? { github_mirror: false, github_write: "off" as const }, privacy = JSON.stringify([this.d.routing(), this.d.piiPaths, this.d.deny]);
-    const snapshot = (rows: typeof views) => JSON.stringify([rows, rows.flatMap(view => view.tasks.map(member => this.d.board.get(member.id)))]);
-    const evidence = snapshot(views);
-    // #1741: building the views runs issueOf over every board task (a regex scan of its text), about 140 ms on a 1156-task board, and current() runs before
-    // and after each issue read. Rebuild only when a task write (statusRevision), a milestone, link or release row, or the caller's planner role (it screens backlog tasks) says the views can differ; config and privacy are compared on every call below.
-    const sameViews = () => { const key = boardKey(); if (key === checkedKey) return true; if (snapshot(this.milestoneList(by, specs)) !== evidence) return false; checkedKey = key; return true; };
-    const current = () => { check(); this.roadmapReadAuthority(by); if (!sameViews() || JSON.stringify(this.d.roadmapConfig?.() ?? { github_mirror: false, github_write: "off" }) !== JSON.stringify(config) || JSON.stringify([this.d.routing(), this.d.piiPaths, this.d.deny]) !== privacy) throw new PreEffectToolRefusal("roadmap or privacy policy changed while checking; retry ahub roadmap check"); };
-    const issueStates = await roadmapIssueStates(this.roadmapIssueRefs(views), this.roadmapGh(), current);
-    const rendered = roadmapExport(views, issueStates), exportStates: (boolean | undefined)[] = [];
-    for (const [path, expected] of [["docs/roadmap.json", rendered.json], ["docs/roadmap.md", rendered.markdown]] as const) {
-      try {
-        const file = await readGuardedDeliverable(path, { cwd: this.d.cwd, deny: this.d.deny ?? [], private: name => matchesPolicy(this.d.cwd, name, this.d.piiPaths ?? [], true) });
-        current(); exportStates.push(Buffer.from(file.data).toString("utf8") === expected);
-      } catch (error) { if (error instanceof PreEffectToolRefusal) throw error; exportStates.push(error instanceof DeliverableRefusal && error.message.includes("does not exist") ? false : undefined); }
-    }
-    const exportMatches = exportStates.includes(false) ? false : exportStates.every(value => value === true) ? true : undefined;
-    current();
-    let mirror: Awaited<ReturnType<typeof readMirrorSnapshot>> | undefined, repo: string | undefined;
-    if (config.github_mirror) {
-      try { repo = this.roadmapRepository(); mirror = await readMirrorSnapshot(repo, this.roadmapGh()); }
-      catch { /* partial or unavailable evidence stays unknown */ }
-      current();
-    }
-    const milestones: DriftMilestone[] = views.map(view => {
-      const tasks = view.tasks.map(member => {
-        const task = this.d.board.get(member.id)!;
-        let issue: string | null | undefined;
-        try { const source = this.planIssueIdentity(task); issue = source ? `${source.repo.toLowerCase()}#${source.issue}` : null; } catch { issue = undefined; }
-        const issueState: "open" | "closed" | "unknown" = issue ? issueStates.get(issue) ?? "unknown" : "unknown";
-        const merge = task.sdlc?.merge?.state === "merged" ? task.sdlc.merge : task.sdlc?.mergeReadback;
-        const mergedAt = merge?.state === "merged" ? merge.cost?.mergedAt ?? undefined : task.sdlc?.pr && task.state === "approved" ? undefined : null;
-        const report = merge?.state === "merged" ? this.currentSpecReport(task) : undefined;
-        const unchangedSpecs = mergedAt === null ? [] : report?.complete && report.errors === 0 && !report.truncated && report.head === merge?.head
-          ? report.unchanged.filter(row => !row.reason?.trim()).map(row => row.id) : undefined;
-        return { id: task.id, state: task.state, issue, issueState, feature: /^feat(?:\([^)]*\))?:/i.test(task.title), specIssue: !!task.sdlc?.issue, mergedAt, unchangedSpecs };
-      });
-      const children = view.children.map(id => views.find(row => row.id === id));
-      const open = view.tasks.some(row => !["approved", "cancelled"].includes(row.state)) || view.issues.some(row => issueStates.get(row.ref) === "open") || view.releases.some(row => !["shipped", "dropped", "unknown"].includes(row.state)) || children.some(row => row && !["done", "dropped"].includes(row.state));
-      const uncertain = !!view.withheld || view.issues.some(row => !issueStates.has(row.ref)) || view.releases.some(row => row.state === "unknown") || children.some(row => !row);
-      const merged = view.tasks.some(row => { const task = this.d.board.get(row.id); return task?.sdlc?.merge?.state === "merged" || task?.sdlc?.mergeReadback?.state === "merged"; });
-      let mirrorDiff: boolean | undefined;
-      if (mirror && repo && !view.withheld && view.title !== "[withheld]") {
-        try {
-          const marker = `<!-- ahub-roadmap:${this.d.project}:${view.id} -->`, bound = this.d.board.mirrorMilestone(repo, view.id);
-          const recovered = bound === undefined ? recoverMirrorBinding(marker, view.title, mirror.milestones) : undefined;
-          if (recovered?.kind === "ambiguous" || recovered?.titleConflicts.length) mirrorDiff = true;
-          else {
-            const number = bound ?? (recovered?.kind === "bind" ? recovered.number : undefined), remote = number === undefined ? null : mirror.milestones.find(row => row.number === number);
-            if (number === undefined || remote) mirrorDiff = bound === undefined || planRoadmapMirror(repo, { title: view.title, state: view.state === "done" || view.state === "dropped" ? "closed" : "open", marker, issues: view.issues.filter(row => row.ref.startsWith(`${repo}#`)).map(row => Number(row.ref.slice(repo!.length + 1))) }, remote ?? null, mirror.issues).calls.length > 0;
-          }
-        } catch { /* unknown mirror evidence */ }
-      }
-      return { id: view.id, state: view.state, tasks, openItems: open ? true : uncertain ? undefined : false, mergedCode: merged ? true : tasks.some(row => row.mergedAt === undefined) ? undefined : false, specs: view.specs, mirrorDiff };
-    });
-    current(); return checkRoadmap({ milestones, now: this.d.now?.() ?? Date.now(), closeLagMs: 24 * 60 * 60_000, mirrorEnabled: config.github_mirror, exportMatches }, include);
-  }
-
-  /** #1741: what the milestone views are built from, apart from config, privacy and the spec report: equal keys build equal views. */
-  private roadmapBoardKey(by: PeerId): string {
-    return JSON.stringify([this.d.board.statusRevision(), this.d.board.milestones(), this.d.board.milestoneLinks(), this.d.board.releases(), this.isConfiguredPlanner(by)]);
-  }
-
-  /** Serialize at the host caller. Persist only admitted ids-only notices, so unavailable feeds can retry. */
-  async roadmapNotify(taskIds: readonly number[], send: (task: number, milestone: number | null, rule: number, marker: string) => boolean): Promise<number> {
-    if (!taskIds.length) return 0;
-    const views = this.milestoneList(HUB);
-    if (!views.some(view => view.tasks.some(task => taskIds.includes(task.id)))) return 0;
-    const select = (finding: RoadmapDrift) => {
-      const referenced = finding.items.filter(item => /^task:[1-9][0-9]*$/.test(item)).map(item => Number(item.slice(5)));
-      const eligible = views.filter(view => finding.milestone === null || view.id === finding.milestone).flatMap(view => view.tasks.map(task => task.id));
-      const marker = createHash("sha256").update(JSON.stringify([finding.rule, finding.milestone, finding.items, finding.cause])).digest("hex");
-      return !this.d.board.hasRoadmapNotice(marker) && taskIds.some(id => eligible.includes(id) && (!referenced.length || referenced.includes(id)));
-    };
-    const checked = await this.roadmapCheck(HUB, select);
-    // #1741: each finding rechecks membership against the current views; rebuild them only when the board key moved (a build is ~140 ms on a 1156-task board, once per finding before).
-    let latestViews: ReturnType<Tasks["milestoneList"]> | undefined, latestKey: string | undefined;
-    const currentViews = () => { const key = this.roadmapBoardKey(HUB); if (key !== latestKey || !latestViews) { latestKey = key; latestViews = this.milestoneList(HUB); } return latestViews; };
-    let sent = 0;
-    for (const finding of checked.findings) {
-      const referenced = finding.items.filter(item => /^task:[1-9][0-9]*$/.test(item)).map(item => Number(item.slice(5)));
-      const eligible = views.filter(view => finding.milestone === null || view.id === finding.milestone).flatMap(view => view.tasks.map(task => task.id));
-      const task = taskIds.find(id => eligible.includes(id) && (!referenced.length || referenced.includes(id)));
-      if (task === undefined) continue;
-      const marker = createHash("sha256").update(JSON.stringify([finding.rule, finding.milestone, finding.items, finding.cause])).digest("hex");
-      if (this.d.board.hasRoadmapNotice(marker)) continue;
-      const latest = this.d.board.get(task);
-      if (!latest || this.isPii(latest) || !currentViews().some(view => (finding.milestone === null || view.id === finding.milestone) && view.tasks.some(row => row.id === task))) continue;
-      if (send(task, finding.milestone, finding.rule, marker) && this.d.board.recordRoadmapNotice(marker)) sent++;
-    }
-    return sent;
-  }
-
-  /** #1647: the optional reason a task was split off. Absent stays legal; anything outside the closed set is refused before any effect, naming the allowed values. */
-  private proposalReason(value: unknown): TaskReason | undefined {
-    if (value === undefined || value === null || value === "") return undefined;
-    if (typeof value !== "string" || !(TASK_REASONS as readonly string[]).includes(value)) throw new PreEffectToolRefusal(`reason must be one of ${TASK_REASONS.join(", ")}; omit it when no reason applies, then call hub_task_propose again`);
-    return value as TaskReason;
-  }
-
-  /**
-   * #1647 AC2: siblings proposed for one plan, by one planner with the same dependencies and `reason: "parallel"`, must touch disjoint `refs.paths` (prefix overlap, `samePlace`).
-   * Refused before the new task exists, naming both tasks and the paths.
-   * ponytail: the board has no plan-revision id on a task, so "one plan" is the same proposer, the same `after` set, the same repository and an open state; ceiling: two unrelated
-   * parallel batches by one planner with equal dependencies read as siblings; upgrade: record the planning revision on the task and compare within it.
-   */
-  private parallelSiblingsDisjoint(by: PeerId, title: string, refs: TaskRefs, deps: number[]): void {
-    const mine = refs.paths ?? [];
-    if (!mine.length) return;
-    const scope = this.repositories.scope(refs), key = [...deps].sort((a, b) => a - b).join(",");
-    for (const other of this.d.board.list()) {
-      if (other.reason !== "parallel" || isClosedTaskState(other.state) || other.history[0]?.by !== by || this.isPii(other)) continue;
-      if ([...(other.deps ?? [])].sort((a, b) => a - b).join(",") !== key || this.repositories.scope(other.refs).key !== scope.key) continue;
-      const shared = mine.filter(path => (other.refs.paths ?? []).some(theirs => samePlace(path, theirs)));
-      if (shared.length) throw new PreEffectToolRefusal(`parallel siblings must touch disjoint paths: "${title}" and task #${other.id} both touch ${shared.slice(0, PARALLEL_PATHS_NAMED).join(", ")}; call hub_task_propose again with disjoint refs.paths, or without reason parallel, or keep the work as one task you own`);
-    }
-  }
-
-  /** Preview every fixed GitHub call from a complete inventory; confirmation binds both calls and local bindings. */
-  async roadmapSync(by: PeerId, input: { apply?: boolean; confirm?: string } = {}): Promise<{ repo: string; calls: string[][]; bindings: { milestone: number; number: number }[]; fingerprint: string; applied: boolean }> {
-    this.roadmapReadAuthority(by);
-    if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => key !== "apply" && key !== "confirm") || typeof input.apply !== "undefined" && typeof input.apply !== "boolean" || input.confirm !== undefined && (typeof input.confirm !== "string" || !/^[a-f0-9]{64}$/.test(input.confirm))) throw new PreEffectToolRefusal("invalid roadmap sync options; preview before applying");
-    if (input.apply) this.roadmapApplyAuthority(by);
-    const config = this.d.roadmapConfig?.() ?? { github_mirror: false, github_write: "off" as const };
-    if (!config.github_mirror) throw new PreEffectToolRefusal("roadmap GitHub mirror is off; enable roadmap.github_mirror in trusted configuration before syncing");
-    const repo = this.roadmapRepository(), views = this.milestoneList(by);
-    if (views.length > 100) throw new PreEffectToolRefusal("roadmap mirror exceeds 100 milestones; narrow the roadmap before syncing");
-    const deadline = performance.now() + 50_000;
-    const stamp = () => createHash("sha256").update(JSON.stringify([this.d.board.milestones(), this.d.board.milestoneLinks(), this.d.board.list(), views.map(view => [view.id, this.d.board.mirrorMilestone(repo, view.id)]), this.d.roadmapConfig?.(), this.d.routing(), this.d.piiPaths, this.d.deny])).digest("hex");
-    let before = stamp(); const check = this.requestCheck(by, () => this.d.sweepHeld?.() || this.d.bus.isRecoveryHeld || this.d.bus.storageError ? "roadmap is held by recovery or storage" : undefined);
-    const current = () => { check(); this.roadmapReadAuthority(by); if (input.apply) this.roadmapApplyAuthority(by); if (this.roadmapRepository() !== repo || stamp() !== before) throw new PreEffectToolRefusal("roadmap, origin or authority changed; preview sync again"); };
-    const run = this.roadmapGh();
-    const snapshot = await readMirrorSnapshot(repo, async (...args) => { current(); const result = await run(...args); current(); return result; });
-    current();
-    const bindings: { milestone: number; number: number }[] = [], calls: string[][] = [], createIds: (number | undefined)[] = [], issueOwners = new Set<number>();
-    for (const view of views) for (const issue of view.issues) if (issue.ref.startsWith(`${repo}#`)) {
-      const id = milestoneId(Number(issue.ref.slice(repo.length + 1)));
-      if (issueOwners.has(id)) throw new PreEffectToolRefusal("an issue is linked to multiple roadmap milestones; settle its placement before syncing");
-      issueOwners.add(id);
-    }
-    for (const view of views) {
-      if (view.withheld || view.title === "[withheld]" || view.outcome === "[withheld]") throw new PreEffectToolRefusal("roadmap mirror contains withheld membership or metadata; inspect privacy before syncing");
-      const marker = `<!-- ahub-roadmap:${this.d.project}:${view.id} -->`, bound = this.d.board.mirrorMilestone(repo, view.id);
-      const matching = bound === undefined ? recoverMirrorBinding(marker, view.title, snapshot.milestones) : undefined;
-      if (matching?.kind === "ambiguous" || matching?.titleConflicts.length) throw new PreEffectToolRefusal("roadmap GitHub milestone identity is ambiguous; inspect matching milestones before syncing");
-      const remoteId = bound ?? (matching?.kind === "bind" ? matching.number : undefined);
-      if (bound === undefined && remoteId !== undefined) bindings.push({ milestone: view.id, number: remoteId });
-      const remote = remoteId === undefined ? null : snapshot.milestones.find(row => row.number === remoteId);
-      if (remoteId !== undefined && !remote) throw new PreEffectToolRefusal("recorded GitHub milestone is missing from the complete inventory; inspect the binding");
-      const issues = view.issues.filter(row => row.ref.startsWith(`${repo}#`)).map(row => Number(row.ref.slice(repo.length + 1)));
-      const planned = planRoadmapMirror(repo, { title: view.title, state: view.state === "done" || view.state === "dropped" ? "closed" : "open", issues, marker }, remote ?? null, snapshot.issues);
-      for (const call of planned.calls) {
-        const detached = /^repos\/[^/]+\/[^/]+\/issues\/([1-9][0-9]*)$/.exec(call[1] ?? "");
-        if (detached && call.includes("milestone=null") && issueOwners.has(Number(detached[1]))) continue;
-        calls.push(call); createIds.push(remoteId === undefined ? view.id : undefined);
-        if (calls.length > 200) throw new PreEffectToolRefusal("roadmap mirror exceeds 200 writes; narrow the roadmap before syncing");
-      }
-    }
-    const hiddenIssues = new Set<number>();
-    for (const task of this.d.board.list()) if (this.isPii(task) || task.signals.includes("pii") || task.signals.includes("pii_path")) {
-      try { const issue = this.planIssueIdentity(task); if (issue?.repo.toLowerCase() === repo) hiddenIssues.add(issue.issue); }
-      catch { throw new PreEffectToolRefusal("private issue placement is unknown; inspect privacy before syncing"); }
-    }
-    if (calls.some(call => { const match = /^repos\/[^/]+\/[^/]+\/issues\/([1-9][0-9]*)$/.exec(call[1] ?? ""); return !!match && hiddenIssues.has(Number(match[1])); })) throw new PreEffectToolRefusal("roadmap mirror would change private issue membership; inspect privacy before syncing");
-    const fingerprint = createHash("sha256").update(JSON.stringify({ repo, bindings, calls })).digest("hex");
-    if (!input.apply) return { repo, calls, bindings, fingerprint, applied: false };
-    if (input.confirm !== fingerprint) throw new PreEffectToolRefusal(`roadmap sync preview changed; run ahub roadmap sync and retry with --confirm ${fingerprint}`);
-    let effects = false;
-    const effectCurrent = () => { try { current(); } catch (error) { if (effects) throw new Error("roadmap sync authority changed after effects; inspect the mirror and preview again before retrying"); throw error; } };
-    effectCurrent();
-    for (const binding of bindings) {
-      effectCurrent();
-      try { this.d.board.bindMirrorMilestone(repo, binding.milestone, binding.number); effects = true; before = stamp(); }
-      catch (error) { if (effects) throw new Error("roadmap binding changed after effects; inspect the mirror and preview again"); throw error; }
-    }
-    for (let index = 0; index < calls.length; index++) {
-      effectCurrent();
-      let result: Awaited<ReturnType<SdlcGh>>;
-      const remaining = deadline - performance.now();
-      if (remaining <= 0) { if (effects) throw new Error("roadmap sync reached its deadline after effects; inspect the mirror and preview again"); throw new PreEffectToolRefusal("roadmap sync deadline expired before writes; preview again"); }
-      effects = true;
-      try { result = await run(calls[index]!, Math.min(10_000, remaining), undefined, 64 * 1024); }
-      catch { throw new Error("roadmap GitHub write outcome is unknown; inspect the mirror and preview again before retrying"); }
-      if (result.code !== 0 || Buffer.byteLength(result.stdout) > 64 * 1024) throw new Error("roadmap GitHub write was not confirmed; inspect the mirror and preview again before retrying");
-      const local = createIds[index];
-      if (local !== undefined) {
-        let number: number;
-        try {
-          const created = JSON.parse(result.stdout) as Record<string, unknown>, call = calls[index]!;
-          number = milestoneId(created.number);
-          if (created.title !== call.find(value => value.startsWith("title="))?.slice(6) || created.description !== call.find(value => value.startsWith("description="))?.slice(12) || created.state !== call.find(value => value.startsWith("state="))?.slice(6) || typeof created.html_url !== "string" || created.html_url.toLowerCase() !== `https://github.com/${repo}/milestone/${number}`) throw new Error("mismatch");
-        } catch { throw new Error("roadmap milestone creation was not confirmed; preview again to recover its marker"); }
-        effectCurrent();
-        try { this.d.board.bindMirrorMilestone(repo, local, number); before = stamp(); }
-        catch { throw new Error("roadmap milestone was created but its binding is uncertain; preview again to recover its marker"); }
-      }
-      effectCurrent();
-    }
-    return { repo, calls, bindings, fingerprint, applied: true };
-  }
-
-  // ---- R3 (#1481): bottom-up placement. Reads are the roadmap read authority; every write below is the R1 writer, never a new one. ----
-
-  /** The one repository the roadmap reads from GitHub: the caller's choice, else the project's. Never derived from model text. */
-  private roadmapRepo(raw: unknown): string | undefined {
-    if (raw === undefined) return undefined;
-    return this.roadmapParsed(() => githubRepo(raw));
-  }
-
-  private roadmapGh(run?: SdlcGh): SdlcGh {
-    return run ?? this.d.roadmapGh ?? this.d.sdlc?.gh ?? ((args, timeout, _cwd, bound) => sdlcGh(args, timeout, this.d.cwd, bound));
-  }
-
-  /** Issues, tasks and specs that no live milestone places, each with its reason. Private tasks are counted and never named. */
-  async roadmapUnplaced(by: PeerId, input: { repo?: unknown } = {}, run?: SdlcGh): Promise<UnplacedResult & { repo: string | null }> {
-    this.roadmapReadAuthority(by);
-    const repo = this.roadmapRepo(input.repo);
-    let issues: Awaited<ReturnType<typeof readGitHubIssuePages>> | undefined;
-    try { issues = await readGitHubIssuePages({ ...(repo === undefined ? {} : { repo }) }, this.roadmapGh(run)); } catch { issues = undefined; }
-    this.roadmapReadAuthority(by);
-    let specs: { id: string; title: string; status: string | null }[] | undefined;
-    try { const list = this.d.specsList?.(); if (list && !list.truncated && list.errors === 0) specs = list.specs; } catch { specs = undefined; }
-    const snapshot = this.roadmapSnapshot(by);
-    const result = computeUnplaced({ milestones: snapshot.milestones, links: snapshot.links, tasks: snapshot.tasks, issues, specs, issueOf: snapshot.issueOf, privateTask: snapshot.privateTask, publicText: snapshot.publicText });
-    return { ...result, repo: issues?.repo ?? repo ?? null };
-  }
-
-  /** Pending and settled suggestions as a caller may read them: public text only. */
-  milestoneSuggestions(by: PeerId, state?: MilestoneSuggestion["state"]): MilestoneSuggestion[] {
-    this.roadmapReadAuthority(by);
-    return this.d.board.suggestions(state).filter(row => this.suggestionPublic(row));
-  }
-
-  private suggestionPublic(row: MilestoneSuggestion): boolean {
-    const text = [row.ref, row.citeItem, row.citeMilestone ?? "", row.proposal?.title ?? "", row.proposal?.outcome ?? ""].join("\n");
-    if (!this.publicMetadataText(text)) return false;
-    if (row.kind !== "task") return true;
-    const task = this.d.board.get(Number(row.ref));
-    return task !== undefined && !this.isPii(task) && !task.signals.includes("pii");
-  }
-
-  /**
-   * Ask the hub's model where unplaced items belong. The model sees only public text, answers are checked against what it was shown
-   * (ids offered, cited words present), saved as pending suggestions, and nothing is linked: that is `roadmapAccept`.
-   */
-  async roadmapTriage(by: PeerId, input: { repo?: unknown } = {}, run?: SdlcGh): Promise<{ suggestions: MilestoneSuggestion[]; asked: number; dropped: number; partial: boolean; unavailable: string | null }> {
-    const current = this.roadmapWriteAuthority(by);
-    const unplaced = await this.roadmapUnplaced(by, input, run);
-    current();
-    const snapshot = this.roadmapSnapshot(by), views = milestoneViews(snapshot);
-    const pending = new Set(this.d.board.suggestions("pending").map(row => `${row.kind}:${row.ref}`));
-    const items: TriageItem[] = [
-      ...unplaced.tasks.map(row => ({ kind: "task" as const, ref: String(row.id), text: row.title })),
-      ...unplaced.issues.map(row => ({ kind: "issue" as const, ref: row.ref, text: row.title })),
-      ...unplaced.specs.map(row => ({ kind: "spec" as const, ref: row.id, text: row.title })),
-    ].filter(item => !pending.has(`${item.kind}:${item.ref}`));
-    const live = views.filter(view => view.state !== "done" && view.state !== "dropped" && view.title !== "[withheld]");
-    const batch = items.slice(0, TRIAGE_BATCH);
-    const done = (suggestions: MilestoneSuggestion[], dropped: number, unavailable: string | null) => ({ suggestions, asked: batch.length, dropped, partial: unplaced.partial || items.length > batch.length, unavailable });
-    if (!batch.length) return done([], 0, null);
-    if (!this.d.roadmapModel) return done([], 0, "no hub model is configured for roadmap triage");
-    const prompt = buildTriagePrompt(batch, live.map(view => ({ id: view.id, title: view.title, outcome: view.outcome })));
-    const answer = await this.d.roadmapModel(prompt.system, prompt.user, () => { try { current(); return true; } catch { return false; } });
-    current();
-    if (!answer) return done([], 0, "the hub model gave no answer; retry ahub roadmap triage later");
-    const parsed = parseTriage(answer, prompt), saved: MilestoneSuggestion[] = [], at = this.d.now?.() ?? Date.now();
-    for (const row of parsed.suggestions) {
-      // Re-screen at the write: what is stored is public planning text only, and a milestone that has since settled is not a target.
-      if (row.milestone !== null) { const target = this.d.board.milestone(row.milestone); if (!target || ["done", "dropped"].includes(target.state)) continue; }
-      const text = [row.ref, row.citeItem, row.citeMilestone ?? "", row.proposal?.title ?? "", row.proposal?.outcome ?? ""].join("\n");
-      if (!this.publicMetadataText(text)) continue;
-      if (this.screenOn() && (await this.screenCall(text)).label !== "clear") continue;
-      current();
-      // A model's answer, attributed to the hub (never to the asker), is advisory data: no ask or memory path reads this table.
-      const made = this.d.board.addSuggestion(row, "hub", at);
-      if (made) saved.push(made);
-    }
-    return done(saved, parsed.dropped + parsed.suggestions.length - saved.length, null);
-  }
-
-  /**
-   * R2 (#1480) part 1: ask the hub's model how one milestone decomposes. The model sees only the milestone's public text, the
-   * specs it links and the issues it links; each part must cite an id it was shown, and the answer is saved as a hub-attributed
-   * model answer. Nothing is intaken, linked, published or accepted here.
-   */
-  async roadmapDecompose(by: PeerId, rawId: unknown, run?: SdlcGh): Promise<{ milestone: number; parts: DecomposePart[]; dropped: number; saved: MilestoneDecomposition | null; unavailable: string | null }> {
-    const current = this.roadmapWriteAuthority(by);
-    const id = this.roadmapParsed(() => milestoneId(rawId)), view = this.milestoneShow(by, id);
-    current();
-    if (view.title === "[withheld]" || view.outcome === "[withheld]") throw new PreEffectToolRefusal("milestone text is not cleared for public planning; remove private content before ahub roadmap decompose");
-    const done = (parts: DecomposePart[], dropped: number, saved: MilestoneDecomposition | null, unavailable: string | null) => ({ milestone: id, parts, dropped, saved, unavailable });
-    const publicText = (value: string): boolean => { try { return this.publicMetadataText(value); } catch { return false; } };
-    let rows: { id: string; title: string; status: string | null; type?: string; paths?: string[] }[] | undefined;
-    try { const list = this.d.specsList?.(); if (list && !list.truncated && list.errors === 0) rows = list.specs; } catch { rows = undefined; }
-    const linked = new Set(view.specs.map(row => row.id));
-    // Every field that enters the prompt passes the same public screen R3's unplaced list uses; a spec that fails it is not
-    // offered at all, exactly as an unplaced spec is dropped from triage.
-    const summaries = (rows ?? []).filter(row => linked.has(row.id)
-      && [row.id, row.title, ...(row.type ? [row.type] : []), ...(row.status ? [row.status] : []), ...(row.paths ?? []).slice(0, DECOMPOSE_PATHS)].every(publicText));
-    // The milestone's own context is the goal and architecture specs it links; when it links only other types, those are its context.
-    const top = summaries.filter(row => row.type === "goal" || row.type === "architecture");
-    const specs: DecomposeItem[] = (top.length ? top : summaries).map(row => ({ ref: row.id, label: `spec ${row.id}`,
-      text: `${row.title} (${row.type || "spec"}${row.status ? `, ${row.status}` : ""})${row.paths?.length ? ` covers: ${row.paths.slice(0, DECOMPOSE_PATHS).join(", ")}` : ""}` }));
-    // Titles for linked issues come from the same bounded page read R3 uses. A ref outside that repository, an unreadable
-    // page, or a title the public screen refuses still offers its id with no text, so a part can cite it; the milestone's own
-    // links are the only source of refs.
-    const refs = view.issues.map(row => row.ref), first = refs.length ? /^([^#]+)#[1-9][0-9]*$/.exec(refs[0]!)![1]! : undefined;
-    const titles = new Map<string, string>();
-    if (first !== undefined) {
-      try { const page = await readGitHubIssuePages({ repo: first }, this.roadmapGh(run)); current(); for (const row of page.rows) if (publicText(row.title)) titles.set(`${page.repo}#${row.number}`, row.title); }
-      catch { /* unavailable titles are not an empty list: the ref is still offered */ }
-    }
-    const issues: DecomposeItem[] = refs.map(ref => ({ ref, label: `issue ${ref}`, text: titles.get(ref) ?? "" }));
-    if (!specs.length && !issues.length) return done([], 0, null, "the milestone links no spec or issue to decompose from");
-    if (!this.d.roadmapModel) return done([], 0, null, "no hub model is configured for roadmap decompose");
-    const prompt = buildDecomposePrompt({ milestone: { id, title: view.title, outcome: view.outcome }, specs: specs.slice(0, DECOMPOSE_ITEMS), issues: issues.slice(0, DECOMPOSE_ITEMS) });
-    const answer = await this.d.roadmapModel(prompt.system, prompt.user, () => { try { current(); return true; } catch { return false; } });
-    current();
-    if (!answer) return done([], 0, null, "the hub model gave no answer; retry ahub roadmap decompose later");
-    const parsed = parseDecomposition(answer, prompt), kept: DecomposePart[] = [];
-    for (const part of parsed.parts) {
-      // Re-screen at the write, exactly as triage does: what is stored is public planning text only.
-      const text = [part.title, part.detail, ...part.cites].join("\n");
-      if (!this.publicMetadataText(text)) continue;
-      if (this.screenOn() && (await this.screenCall(text)).label !== "clear") continue;
-      current(); kept.push(part);
-    }
-    const dropped = parsed.dropped + parsed.parts.length - kept.length;
-    if (!kept.length) return done([], dropped, null, null);
-    const saved = this.d.board.addDecomposition({ milestone: id, parts: kept }, HUB, this.d.now?.() ?? Date.now());
-    return done(kept, dropped, saved, null);
-  }
-
-  /**
-   * R2 (#1480) part 2: accept one proposed part as a held intake draft. The draft is the existing intake hold (`draft` and
-   * `backlog`): nothing offers, pulls or routes it until the person approves it with `ahub intake approve`, and this path grants
-   * no new release authority. It carries the milestone link and the part's `spec`/`task` kind, each part is accepted on its own,
-   * and a second accept of the same part returns the draft the first one made. The reply is a public view, so a private draft
-   * reads `[withheld]` and no notice repeats the part's words. One accept per part runs at a time: a concurrent caller waits for
-   * the attempt in flight and then reads the accept row, so two accepts of one part cannot make two drafts.
-   */
-  async roadmapDecomposePart(by: PeerId, rawId: unknown, rawPart: unknown): Promise<{ milestone: number; part: number; intake: DecomposeIntake; task: Record<string, unknown>; created: boolean }> {
-    const current = this.roadmapWriteAuthority(by);
-    const id = this.roadmapParsed(() => milestoneId(rawId)), part = this.roadmapParsed(() => milestoneId(rawPart));
-    const view = this.milestoneShow(by, id);
-    current();
-    if (view.title === "[withheld]" || view.outcome === "[withheld]") throw new PreEffectToolRefusal("milestone text is not cleared for public planning; remove private content before accepting a part");
-    const pending = this.d.board.pendingDecomposition(id);
-    if (!pending) throw new PreEffectToolRefusal(`milestone ${id} has no pending decomposition; run ahub roadmap decompose ${id} first`);
-    if (part > pending.parts.length) throw new PreEffectToolRefusal(`milestone ${id} holds ${pending.parts.length} proposed part${pending.parts.length === 1 ? "" : "s"}; run ahub roadmap decompose ${id} to read them again`);
-    const chosen = pending.parts[part - 1]!;
-    // A retry reads the draft the first accept made, and records the link again if an interrupted tail lost it.
-    const earlier = this.roadmapAcceptedPart(by, id, pending.id, part);
-    if (earlier) return earlier;
-    const taskClass = CLASSES.includes(chosen.class as TaskClass) ? chosen.class as TaskClass : undefined;
-    if (!taskClass) throw new PreEffectToolRefusal(`part ${part} names no hub task class; run ahub roadmap decompose ${id} to replace the answer`);
-    // A milestone settled while its answer was pending refuses here, before any write. The same check runs again where the link
-    // is written, and there it is best-effort: the draft is durable by then.
-    this.roadmapCurrent(id);
-    current();
-    // One accept per part: a concurrent caller of the same part waits for the attempt in flight and then reads the accept row.
-    const key = `${pending.id}:${part}`, running = this.decompositionAccepts.get(key);
-    if (running) {
-      await running.catch(() => undefined);
-      const after = this.roadmapAcceptedPart(by, id, pending.id, part);
-      if (after) return after;
-      if (this.d.board.pendingDecomposition(id)?.id !== pending.id) throw new PreEffectToolRefusal(`milestone ${id} has a newer decomposition answer; run ahub roadmap decompose ${id} to read it again`);
-    }
-    const attempt = this.acceptDecompositionPartOnce(by, id, part, pending, chosen, taskClass);
-    this.decompositionAccepts.set(key, attempt);
-    try { return await attempt; } finally { if (this.decompositionAccepts.get(key) === attempt) this.decompositionAccepts.delete(key); }
-  }
-
-  /** The accept row's own draft, while that task exists: the retry's answer, with the milestone link recorded again. */
-  private roadmapAcceptedPart(by: PeerId, id: number, decomposition: number, part: number): { milestone: number; part: number; intake: DecomposeIntake; task: Record<string, unknown>; created: boolean } | undefined {
-    const accepted = this.d.board.decompositionAccept(decomposition, part), earlier = accepted ? this.d.board.get(accepted.task) : undefined;
-    if (!accepted || !earlier) return undefined;
-    // Idempotent, so a missing link heals here; a milestone settled since refuses that as a notice, never as the caller's refusal.
-    this.releaseNotice(`task #${earlier.id}: milestone ${id} part ${part} accepted without its milestone link`, () => {
-      const milestone = this.roadmapCurrent(id);
-      this.d.board.linkMilestone(id, "task", String(earlier.id), by, milestone.revision, this.d.now?.() ?? Date.now());
-    });
-    return { milestone: id, part, intake: accepted.intake, task: this.publicView(earlier), created: false };
-  }
-
-  /** One accept attempt: the durable draft, then a tail that records the hold and never refuses the caller. */
-  private async acceptDecompositionPartOnce(by: PeerId, id: number, part: number, pending: MilestoneDecomposition, chosen: DecomposePart, taskClass: TaskClass): Promise<{ milestone: number; part: number; intake: DecomposeIntake; task: Record<string, unknown>; created: boolean }> {
-    const draft = await this.propose(by, { [HOST_ROADMAP_DRAFT]: true, title: chosen.title, detail: this.decompositionDraftDetail(chosen, id, part, pending.parts.length), class: taskClass, backlog: true, draft: true });
-    // The task and its hold are saved, so nothing below may fail the caller: a planner is not told about a held draft, and the
-    // accept row, the milestone link and the notice are best-effort in that order.
-    this.incomingBacklog.delete(draft.id);
-    this.releaseNotice(`task #${draft.id}: milestone ${id} part ${part} accepted without its accept record`, () => {
-      this.d.board.acceptDecompositionPart({ decomposition: pending.id, milestone: id, part, task: draft.id, intake: chosen.intake }, by, this.d.now?.() ?? Date.now());
-    });
-    this.releaseNotice(`task #${draft.id}: milestone ${id} part ${part} accepted without its milestone link`, () => {
-      const milestone = this.roadmapCurrent(id);
-      this.d.board.linkMilestone(id, "task", String(draft.id), by, milestone.revision, this.d.now?.() ?? Date.now());
-    });
-    this.releaseNotice(`task #${draft.id}: milestone ${id} part ${part} accepted as a held intake draft`);
-    return { milestone: id, part, intake: chosen.intake, task: this.publicView(this.d.board.get(draft.id) ?? draft), created: true };
-  }
-
-  /** The held draft's detail: the part's own words, then the one line a person reads before releasing it. */
-  private decompositionDraftDetail(part: DecomposePart, milestone: number, index: number, total: number): string {
-    const kind = part.intake === "spec" ? "needs its own spec issue before implementation" : "a mechanical chore that goes straight to a task";
-    return [part.detail, `Milestone ${milestone} part ${index} of ${total}: ${kind}. Cites: ${part.cites.join(", ")}.`, `Held until released: ahub intake approve`].join("\n\n");
-  }
-
-  /**
-   * R2 (#1480) part 3: publish the milestone's held drafts to GitHub. `--publish` plans one issue per held `spec` part from a
-   * complete reading of the holds and writes nothing; apply creates each issue through one gh call and links it to the
-   * milestone: R1's own `issue` link, and the R4 membership field the create carries when the mirror has a binding, so this
-   * path adds no second link. A `task` part is its own held draft, a released draft is no longer the hold's work, a private part
-   * is only counted, and a refused or unconfirmed call leaves the draft held and names the failure.
-   */
-  async roadmapDecomposePublish(by: PeerId, rawId: unknown, input: { apply?: boolean; confirm?: string } = {}): Promise<{
-    milestone: number; repo: string; githubMilestone: number | null; parts: PublishPlanPart[]; calls: string[][];
-    skippedPrivate: number; skippedUnknown: number; fingerprint: string; applied: boolean; created: { part: number; task: number; issue: number }[];
-  }> {
-    const current = this.roadmapWriteAuthority(by);
-    if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => key !== "apply" && key !== "confirm")
-        || input.apply !== undefined && typeof input.apply !== "boolean"
-        || input.confirm !== undefined && (typeof input.confirm !== "string" || !/^[a-f0-9]{64}$/.test(input.confirm)))
-      throw new PreEffectToolRefusal("invalid roadmap publish options; preview with ahub roadmap decompose <id> --publish before applying");
-    if (input.apply && input.confirm === undefined) throw new PreEffectToolRefusal("roadmap decompose --apply needs its preview fingerprint; preview with ahub roadmap decompose <id> --publish first");
-    if (input.apply) this.roadmapApplyAuthority(by);
-    const id = this.roadmapParsed(() => milestoneId(rawId)), view = this.milestoneShow(by, id);
-    if (view.title === "[withheld]" || view.outcome === "[withheld]") throw new PreEffectToolRefusal("milestone text is not cleared for public planning; remove private content before publishing a part");
-    // A milestone settled while its drafts are held refuses here, before any read of GitHub or any write.
-    this.roadmapCurrent(id);
-    current();
-    const repo = this.roadmapRepository(), config = this.d.roadmapConfig?.() ?? { github_mirror: false, github_write: "off" as const };
-    // The GitHub milestone comes from the mirror binding, never from an argument; with the mirror off nothing is attached.
-    const githubMilestone = config.github_mirror ? this.d.board.mirrorMilestone(repo, id) ?? null : null;
-    const drafts: PublishDraft[] = [], held = new Map<number, DecompositionAccept>();
-    let skippedPrivate = 0, skippedUnknown = 0;
-    for (const accept of this.d.board.decompositionAcceptsFor(id)) {
-      const task = this.d.board.get(accept.task);
-      if (!task) continue;
-      const part = this.d.board.decomposition(accept.decomposition)?.parts[accept.part - 1];
-      // Without the answer a part's own words are gone; the draft stays held and the preview says to propose the parts again.
-      const text = part ? [part.title, part.detail, ...part.cites].join("\n") : "";
-      let privatePart = true;
-      try { privatePart = this.isPii(task) || !part || !this.publicMetadataText(text); } catch { privatePart = true; }
-      if (part && !privatePart && this.screenOn()) { const label = (await this.screenCall(text)).label; current(); privatePart = label !== "clear"; }
-      if (!part) { skippedUnknown++; continue; }
-      if (privatePart) { skippedPrivate++; continue; }
-      held.set(task.id, accept);
-      drafts.push({ part: accept.part, task: task.id, intake: accept.intake, title: part.title, detail: part.detail, cites: part.cites,
-        published: this.d.board.decompositionPublish(accept.decomposition, accept.part) ?? null,
-        hold: task.draft === true && task.state === "backlog" ? "held" : "released" });
-    }
-    const planned = planPartPublish({ project: this.d.project, repo, milestone: id, githubMilestone, parts: drafts });
-    const fingerprint = createHash("sha256").update(JSON.stringify({ repo, milestone: id, githubMilestone, calls: planned.calls })).digest("hex");
-    const reply = { milestone: id, repo, githubMilestone, ...planned, skippedPrivate, skippedUnknown, fingerprint, applied: false as boolean, created: [] as { part: number; task: number; issue: number }[] };
-    if (!input.apply) return reply;
-    if (input.confirm !== fingerprint) throw new PreEffectToolRefusal(`roadmap publish preview changed; run ahub roadmap decompose ${id} --publish and retry with --confirm ${fingerprint}`);
-    current(); this.roadmapApplyAuthority(by); if (this.roadmapRepository() !== repo) throw new PreEffectToolRefusal("roadmap GitHub origin changed; preview the publish again");
-    // A retried call whose first attempt is still creating must not POST every planned issue again: `INSERT OR IGNORE` would keep
-    // the first publish row and GitHub would keep both issues. One apply per milestone, refused with the next step it can take.
-    if (this.roadmapPublishes.has(id))
-      throw new PreEffectToolRefusal(`a publish for milestone ${id} is already running; wait for it to finish and run ahub roadmap decompose ${id} --publish again`);
-    this.roadmapPublishes.add(id);
-    try {
-      const creating = planned.parts.filter(row => row.action === "create"), created = reply.created;
-      for (const [index, call] of planned.calls.entries()) {
-        const row = creating[index]!, accept = held.get(row.task)!;
-        // A part an earlier attempt already recorded has its issue: never POST it a second time.
-        if (this.d.board.decompositionPublish(accept.decomposition, row.part) !== undefined) continue;
-        const refused = `roadmap publish was refused for milestone ${id} part ${row.part}; the draft stays held and no issue was linked. Inspect ${repo} before retrying`;
-        let result: Awaited<ReturnType<SdlcGh>>;
-        try { result = await this.roadmapGh()(call, 10_000, undefined, 64 * 1024); }
-        catch { throw new Error(`roadmap publish was not confirmed for milestone ${id} part ${row.part}; the draft stays held and no issue was linked. Inspect ${repo} before retrying`); }
-        if (result.code !== 0 || Buffer.byteLength(result.stdout) > 64 * 1024) throw new Error(refused);
-        let issue: number;
-        try {
-          const made = JSON.parse(result.stdout) as Record<string, unknown>;
-          issue = milestoneId(made.number);
-          if (made.title !== call.find(value => value.startsWith("title="))?.slice(6)
-              || typeof made.html_url !== "string" || made.html_url.toLowerCase() !== `https://github.com/${repo}/issues/${issue}`) throw new Error("mismatch");
-        } catch { throw new Error(`roadmap publish created an issue for milestone ${id} part ${row.part} but its answer was not confirmed; inspect ${repo} before retrying`); }
-        // The issue exists, so nothing below may refuse the caller: the publish record and the milestone link are best effort.
-        this.releaseNotice(`milestone ${id} part ${row.part}: issue ${repo}#${issue} created without its publish record`, () => {
-          this.d.board.recordDecompositionPublish({ decomposition: accept.decomposition, milestone: id, part: row.part, issue }, by, this.d.now?.() ?? Date.now());
-        });
-        this.releaseNotice(`milestone ${id} part ${row.part}: issue ${repo}#${issue} created without its milestone link`, () => {
-          const milestone = this.roadmapCurrent(id);
-          this.d.board.linkMilestone(id, "issue", `${repo}#${issue}`, by, milestone.revision, this.d.now?.() ?? Date.now());
-        });
-        created.push({ part: row.part, task: row.task, issue });
-      }
-      reply.applied = true;
-      return reply;
-    } finally { this.roadmapPublishes.delete(id); }
-  }
-
-  /** Apply one suggestion through R1's own writers. A "new milestone" suggestion creates it first; a retry never creates a second. */
-  async roadmapAccept(by: PeerId, rawId: unknown): Promise<{ suggestion: MilestoneSuggestion; milestone: MilestoneView }> {
-    const current = this.roadmapWriteAuthority(by);
-    const id = this.roadmapParsed(() => milestoneId(rawId)), row = this.d.board.suggestion(id);
-    if (!row) throw new PreEffectToolRefusal("roadmap suggestion does not exist; use ahub roadmap triage");
-    if (row.state !== "pending") throw new PreEffectToolRefusal(`roadmap suggestion was already ${row.state}; run ahub roadmap triage for current suggestions`);
-    if (!this.suggestionPublic(row)) throw new PreEffectToolRefusal("roadmap suggestion text is no longer public; reject it with ahub roadmap reject");
-    let target = row.milestone ?? this.d.board.suggestionCreated(id);
-    if (target === undefined) {
-      const proposal = row.proposal;
-      if (!proposal) throw new PreEffectToolRefusal("roadmap suggestion has no target; reject it with ahub roadmap reject");
-      const fields = this.roadmapParsed(() => parseMilestoneInput({ title: proposal.title, outcome: proposal.outcome }));
-      await this.roadmapScreen(fields); current();
-      const made = this.d.board.newMilestone(fields, by, this.d.now?.() ?? Date.now());
-      this.d.board.setSuggestionCreated(id, made.id); target = made.id;
-    }
-    const milestone = this.roadmapCurrent(target);
-    const ref = this.roadmapParsed(() => milestoneLinkRef(row.kind, row.ref));
-    if (row.kind === "task" && !this.d.board.get(Number(ref))) throw new PreEffectToolRefusal("roadmap target does not exist; reject the suggestion with ahub roadmap reject");
-    current();
-    this.d.board.linkMilestone(target, row.kind, ref, by, milestone.revision, this.d.now?.() ?? Date.now());
-    const settled = this.d.board.settleSuggestion(id, "accepted", by, this.d.now?.() ?? Date.now());
-    return { suggestion: settled, milestone: this.roadmapResult(by, target) };
-  }
-
-  roadmapReject(by: PeerId, rawId: unknown): MilestoneSuggestion {
-    this.roadmapWriteAuthority(by);
-    const id = this.roadmapParsed(() => milestoneId(rawId));
-    return this.d.board.settleSuggestion(id, "rejected", by, this.d.now?.() ?? Date.now());
-  }
-
-  /**
-   * One-time import of open GitHub milestones as `proposed` milestones, linking their open issues. A dry run unless `apply`.
-   * A repeat finds each milestone's import mark and each link, so a second `apply` changes nothing. Nothing is ever written to GitHub.
-   */
-  async roadmapImportGitHub(by: PeerId, input: { repo?: unknown; apply?: unknown } = {}, run?: SdlcGh): Promise<{
-    repo: string; apply: boolean; partial: boolean; milestones: { number: number; title: string; milestone: number | null; action: "create" | "exists"; issues: string[]; newLinks: number }[]; created: number; linked: number; withheld: number;
-  }> {
-    const current = this.roadmapWriteAuthority(by);
-    if (by !== USER) throw new PreEffectToolRefusal("GitHub milestone import is a console command; ask the person to run ahub roadmap import-github");
-    if (input.apply !== undefined && typeof input.apply !== "boolean") throw new PreEffectToolRefusal("roadmap import apply must be true or false; omit it for a dry run");
-    const apply = input.apply === true, gh = this.roadmapGh(run), repoInput = this.roadmapRepo(input.repo);
-    const milestonePages = await readGitHubMilestonePages({ ...(repoInput === undefined ? {} : { repo: repoInput }) }, gh);
-    const issuePages = await readGitHubIssuePages({ repo: milestonePages.repo }, gh);
-    current();
-    const issuesOf = new Map<number, string[]>();
-    for (const row of issuePages.rows) if (row.milestone !== null) issuesOf.set(row.milestone, [...(issuesOf.get(row.milestone) ?? []), `${issuePages.repo}#${row.number}`]);
-    const out: { number: number; title: string; milestone: number | null; action: "create" | "exists"; issues: string[]; newLinks: number }[] = [];
-    let created = 0, linked = 0, withheld = 0;
-    for (const source of milestonePages.rows) {
-      const description = source.description || `Imported from GitHub milestone ${milestonePages.repo}#milestone/${source.number}`;
-      let fields: ReturnType<typeof parseMilestoneInput>;
-      try { fields = parseMilestoneInput({ title: source.title, outcome: description.slice(0, 4000), ...(source.due ? { target: source.due } : {}) }); }
-      catch { withheld++; continue; }
-      const prior = this.d.board.importedMilestone(milestonePages.repo, source.number), existing = prior === undefined ? undefined : this.d.board.milestone(prior);
-      const refs = (issuesOf.get(source.number) ?? []).filter(ref => this.publicMetadataText(ref));
-      const have = new Set(existing ? this.d.board.milestoneLinks(existing.id).filter(link => link.kind === "issue").map(link => link.ref) : []);
-      const newRefs = refs.filter(ref => !have.has(ref));
-      const text = `${fields.title}\n${fields.outcome}`;
-      if (!this.publicMetadataText(text)) { withheld++; continue; }
-      const row = { number: source.number, title: sanitize(fields.title), milestone: existing?.id ?? null, action: existing ? "exists" as const : "create" as const, issues: refs, newLinks: newRefs.length };
-      if (apply) {
-        // The model screen runs on apply only, for a milestone about to be created; a dry run lists what passes the pattern screen.
-        if (!existing && this.screenOn() && (await this.screenCall(text)).label !== "clear") { withheld++; continue; }
-        current();
-        const made = this.d.board.importMilestone(milestonePages.repo, source.number, fields, by, this.d.now?.() ?? Date.now());
-        if (made.created) created++;
-        row.milestone = made.milestone.id;
-        for (const ref of newRefs) {
-          const live = this.d.board.milestone(made.milestone.id)!;
-          // A settled milestone is final: an import never reopens or relinks it.
-          if (["done", "dropped"].includes(live.state)) break;
-          const before = this.d.board.milestoneLinks(made.milestone.id).length;
-          this.d.board.linkMilestone(made.milestone.id, "issue", ref, by, live.revision, this.d.now?.() ?? Date.now());
-          if (this.d.board.milestoneLinks(made.milestone.id).length > before) linked++;
-        }
-      }
-      out.push(row);
-    }
-    return { repo: milestonePages.repo, apply, partial: milestonePages.partial || issuePages.partial, milestones: out, created, linked, withheld };
-  }
-
+  private roadmapReadAuthority(by: PeerId): void { return this.roadmap.roadmapReadAuthority(by); }
+  private roadmapWriteAuthority(by: PeerId): () => void { return this.roadmap.roadmapWriteAuthority(by); }
+  private roadmapParsed<T>(read: () => T): T { return this.roadmap.roadmapParsed(read); }
+  private roadmapCurrent(id: unknown, state?: MilestoneState): Milestone { return this.roadmap.roadmapCurrent(id, state); }
+  private async roadmapScreen(fields: MilestonePatch): Promise<void> { return this.roadmap.roadmapScreen(fields); }
+  private roadmapResult(by: PeerId, id: number): MilestoneView { return this.roadmap.roadmapResult(by, id); }
+  async milestoneNew(by: PeerId, raw: unknown): Promise<MilestoneView> { return this.roadmap.milestoneNew(by, raw); }
+  async milestoneEdit(by: PeerId, id: number, revision: number, raw: unknown): Promise<MilestoneView> { return this.roadmap.milestoneEdit(by, id, revision, raw); }
+  milestoneLink(by: PeerId, id: number, kind: MilestoneLinkKind, raw: string): MilestoneView { return this.roadmap.milestoneLink(by, id, kind, raw); }
+  milestoneUnlink(by: PeerId, id: number, kind: MilestoneLinkKind, raw: string): MilestoneView { return this.roadmap.milestoneUnlink(by, id, kind, raw); }
+  milestoneOrder(by: PeerId, id: number, order: number): MilestoneView { return this.roadmap.milestoneOrder(by, id, order); }
+  milestoneState(by: PeerId, id: number, state: MilestoneState): MilestoneView { return this.roadmap.milestoneState(by, id, state); }
+  private roadmapSnapshot(by: PeerId, specs?: () => SpecsCheckReport | SpecsCoverReport | undefined): RoadmapSnapshot { return this.roadmap.roadmapSnapshot(by, specs); }
+  milestoneList(by: PeerId, specs?: () => SpecsCheckReport | SpecsCoverReport | undefined): (MilestoneView & { tree: TreeRollup; readyToClose: ReadyToClose })[] { return this.roadmap.milestoneList(by, specs); }
+  milestoneShow(by: PeerId, id: number): MilestoneView { return this.roadmap.milestoneShow(by, id); }
+  private roadmapRepository(): string { return this.roadmap.roadmapRepository(); }
+  private roadmapApplyAuthority(by: PeerId): void { return this.roadmap.roadmapApplyAuthority(by); }
+  async roadmapExport(by: PeerId, input: { issue?: number; apply?: boolean; confirm?: string } = {}): Promise<{ json: string; markdown: string; fingerprint: string; call?: string[]; applied: boolean }> { return this.roadmap.roadmapExport(by, input); }
+  async roadmapCheck(by: PeerId, include?: (finding: RoadmapDrift) => boolean): Promise<ReturnType<typeof checkRoadmap>> { return this.roadmap.roadmapCheck(by, include); }
+  async roadmapNotify(taskIds: readonly number[], send: (task: number, milestone: number | null, rule: number, marker: string) => boolean): Promise<number> { return this.roadmap.roadmapNotify(taskIds, send); }
+  private proposalReason(value: unknown): TaskReason | undefined { return this.roadmap.proposalReason(value); }
+  private parallelSiblingsDisjoint(by: PeerId, title: string, refs: TaskRefs, deps: number[]): void { return this.roadmap.parallelSiblingsDisjoint(by, title, refs, deps); }
+  async roadmapSync(by: PeerId, input: { apply?: boolean; confirm?: string } = {}): Promise<{ repo: string; calls: string[][]; bindings: { milestone: number; number: number }[]; fingerprint: string; applied: boolean }> { return this.roadmap.roadmapSync(by, input); }
+  private roadmapRepo(raw: unknown): string | undefined { return this.roadmap.roadmapRepo(raw); }
+  private roadmapGh(run?: SdlcGh): SdlcGh { return this.roadmap.roadmapGh(run); }
+  async roadmapUnplaced(by: PeerId, input: { repo?: unknown } = {}, run?: SdlcGh): Promise<UnplacedResult & { repo: string | null }> { return this.roadmapPlan.roadmapUnplaced(by, input, run); }
+  milestoneSuggestions(by: PeerId, state?: MilestoneSuggestion["state"]): MilestoneSuggestion[] { return this.roadmapPlan.milestoneSuggestions(by, state); }
+  async roadmapTriage(by: PeerId, input: { repo?: unknown } = {}, run?: SdlcGh): Promise<{ suggestions: MilestoneSuggestion[]; asked: number; dropped: number; partial: boolean; unavailable: string | null }> { return this.roadmapPlan.roadmapTriage(by, input, run); }
+  async roadmapDecompose(by: PeerId, rawId: unknown, run?: SdlcGh): Promise<{ milestone: number; parts: DecomposePart[]; dropped: number; saved: MilestoneDecomposition | null; unavailable: string | null }> { return this.roadmapPlan.roadmapDecompose(by, rawId, run); }
+  async roadmapDecomposePart(by: PeerId, rawId: unknown, rawPart: unknown): Promise<{ milestone: number; part: number; intake: DecomposeIntake; task: Record<string, unknown>; created: boolean }> { return this.roadmapPlan.roadmapDecomposePart(by, rawId, rawPart); }
+  async roadmapDecomposePublish(by: PeerId, rawId: unknown, input: { apply?: boolean; confirm?: string } = {}): Promise<{ milestone: number; repo: string; githubMilestone: number | null; parts: PublishPlanPart[]; calls: string[][]; skippedPrivate: number; skippedUnknown: number; fingerprint: string; applied: boolean; created: { part: number; task: number; issue: number }[]; }> { return this.roadmapPlan.roadmapDecomposePublish(by, rawId, input); }
+  async roadmapAccept(by: PeerId, rawId: unknown): Promise<{ suggestion: MilestoneSuggestion; milestone: MilestoneView }> { return this.roadmapPlan.roadmapAccept(by, rawId); }
+  roadmapReject(by: PeerId, rawId: unknown): MilestoneSuggestion { return this.roadmapPlan.roadmapReject(by, rawId); }
+  async roadmapImportGitHub(by: PeerId, input: { repo?: unknown; apply?: unknown } = {}, run?: SdlcGh): Promise<{ repo: string; apply: boolean; partial: boolean; milestones: { number: number; title: string; milestone: number | null; action: "create" | "exists"; issues: string[]; newLinks: number }[]; created: number; linked: number; withheld: number; }> { return this.roadmapPlan.roadmapImportGitHub(by, input, run); }
   releaseList(by: PeerId): Record<string, unknown>[] {
     this.planningAuthority(by);
     const scopes = new Map<number, { id: number; state: Task["state"]; deps: number[] }[]>();
