@@ -173,11 +173,12 @@ export async function runSdlcCheck(input: SdlcCheckInput): Promise<SdlcCheckRepo
       add("roadmap", "unplaced issues", "unknown", "placement not read", "the roadmap placement read was unavailable or past the 20 s deadline", "ahub roadmap unplaced");
     } else {
       const visibleIds = new Set(visible.map(task => task.id)), taskIds = unplaced.tasks.map(task => task.id).filter(id => visibleIds.has(id));
-      if (taskIds.length) add("roadmap", "unplaced tasks", "warn", `${taskIds.length + unplaced.more.tasks} unsettled task${taskIds.length + unplaced.more.tasks === 1 ? "" : "s"} in no milestone: ${ids(taskIds)}`, "no milestone holds the task directly or through its issue, so the roadmap omits it", "ahub roadmap unplaced");
+      if (taskIds.length) add("roadmap", "unplaced tasks", "warn", `${taskIds.length} unsettled task${taskIds.length === 1 ? "" : "s"} in no milestone: ${ids(taskIds)}${unplaced.more.tasks ? " (at least; more were cut)" : ""}`, "no milestone holds the task directly or through its issue, so the roadmap omits it", "ahub roadmap unplaced");
       else add("roadmap", "unplaced tasks", "ok", "every unsettled task is in a milestone, directly or through its issue");
       if (unplaced.unavailable.includes("issues")) add("roadmap", "unplaced issues", "unknown", "open issues not read", "the GitHub issue list was unavailable or past the deadline", "ahub roadmap unplaced");
       else if (unplaced.issues.length) add("roadmap", "unplaced issues", "warn", `${unplaced.issues.length + unplaced.more.issues} open issue${unplaced.issues.length + unplaced.more.issues === 1 ? "" : "s"} in no milestone: ${unplaced.issues.slice(0, SHOWN).map(issue => issue.ref).join(", ")}${unplaced.partial ? " (partial read)" : ""}`, "the roadmap shows only issues linked to a milestone", "ahub roadmap unplaced");
-      else add("roadmap", "unplaced issues", unplaced.partial ? "unknown" : "ok", unplaced.partial ? "issue read was partial" : "every open issue is in a milestone");
+      else if (unplaced.partial) add("roadmap", "unplaced issues", "unknown", "issue read was partial", "the issue list or placement read was partial", "ahub roadmap unplaced");
+      else add("roadmap", "unplaced issues", "ok", "every open issue is in a milestone");
     }
     let drift: Awaited<ReturnType<NonNullable<SdlcCheckInput["roadmap"]>["drift"]>> | undefined;
     try {

@@ -100,3 +100,9 @@ test("private tasks are counted and never described", async () => {
   expect(report.withheld).toBe(1);
   expect(JSON.stringify(report.rows)).not.toContain("SECRET-PII-TITLE");
 });
+
+test("a partial placement read with no unplaced issue is one unknown row, not a failed audit", async () => {
+  const report = await runSdlcCheck(live({ roadmap: { drift: async () => ({ findings: [], unknown: [] }), unplaced: async () => ({ tasks: [], issues: [], partial: true, unavailable: [], more: { issues: 0, tasks: 3 } }) } }));
+  expect(find(report, "unplaced issues")?.state).toBe("unknown");
+  expect(report.rows.length).toBeGreaterThan(5);
+});
