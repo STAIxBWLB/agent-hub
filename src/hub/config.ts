@@ -240,12 +240,12 @@ export interface ConfigLayer { name: typeof CONFIG_FILES[number]; raw: Record<st
 const CONFIG_BLOCKS = ["instructed", "action_policy", "memory", "roster", "roles", "catalog_roles", "pii", "data", "conductor", "budget", "context", "inference", "omniroute", ...NATIVE_CONFIG_BLOCKS, "approvals", "tasks", "task_sweep", "bus", "adapter_timing", "model_relay", "console", "corpus", "specs", "checks", "snapshots", "worktrees", "visuals", "research", "bench", "host", "limits", "review", "recovery", "upgrade", "capabilities", "mlx", "permission_modes", "peers", "terminal", "start", "pet", "questions"];
 
 /** Connection-time policy refresh reads role/feed fields only, never launches or machine-local configuration. */
-export function loadConductorPolicy(cwd: string, layers?: readonly ConfigLayer[], scope: Pick<ReturnType<typeof readInstanceConfig>, "instances" | "catalog"> = readInstanceConfig(cwd, layers)): { roles: Record<string, string[]>; conductor: HubConfig["conductor"]; planner?: string | string[]; notices?: string[] } {
-  const roles: Record<string, string[]> = { ...DEFAULT_ROLES };
+export function loadConductorPolicy(cwd: string, layers?: readonly ConfigLayer[], scope: Pick<ReturnType<typeof readInstanceConfig>, "instances" | "catalog"> = readInstanceConfig(cwd, layers), defaultRoles = DEFAULT_ROLES): { roles: Record<string, string[]>; conductor: HubConfig["conductor"]; planner?: string | string[]; notices?: string[] } {
+  const roles: Record<string, string[]> = { ...defaultRoles };
   const conductor = { ...DEFAULT_CONFIG.conductor };
   const notices: string[] = [];
   // #1063: what the layers declare after the adapter ceiling and before the #1408 eligibility drop. At most one conductor is checked on this map (as on main), so an eligible-ceiling kind that cannot conduct is refused, never ignored, and a conductor the ceiling never allowed does not count.
-  const declaredRoles: Record<string, string[]> = { ...DEFAULT_ROLES };
+  const declaredRoles: Record<string, string[]> = { ...defaultRoles };
   let planner: string | string[] | undefined;
   // #1408 R2: the conductor role needs an interactive session, so the loader reads each peer's effective start mode (config.local.json wins per peer) before it reads roles.
   const startModes: Record<string, StartMode> = {};
@@ -441,7 +441,9 @@ export function loadConfig(cwd: string, layers?: readonly ConfigLayer[], routing
     throw new Error("legacy MLX configuration requires explicit mlx.provider=legacy; migrate to provider=ollama to avoid Python serving");
   }
   const mlx = { ...(file.mlx?.provider === "legacy" ? { enabled: true, provider: "legacy" as const, maxInputTokens: 16_000, maxTokens: 2048 } : DEFAULT_CONFIG.mlx), ...file.mlx };
-  const conductorPolicy = loadConductorPolicy(cwd, captured, instanceConfig);
+  const defaultRoles = externalDefinitions === undefined ? DEFAULT_ROLES
+    : (require("./hub-tools.ts") as typeof import("./hub-tools.ts")).DEFAULT_ROLES;
+  const conductorPolicy = loadConductorPolicy(cwd, captured, instanceConfig, defaultRoles);
   retired.push(...conductorPolicy.notices ?? []);
   const configuredRoles = Object.fromEntries(adapterCatalog.definitions.filter(d => !isBuiltinAdapterKind(d.kind)).map(d => [d.kind, [...d.roles]]));
   const extraRoles = Object.fromEntries(Object.keys(instances ?? {}).map(id => [id, effectiveInstanceRoles(id, instances, conductorPolicy.roles, adapterCatalog)]));

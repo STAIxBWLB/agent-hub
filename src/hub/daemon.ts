@@ -760,7 +760,7 @@ export async function startDaemon(opts: DaemonOptions) {
     const current = readInstanceConfig(opts.cwd, undefined, externalDefinitions);
     const declaration = current.instances?.[peer];
     if (!declaration || declaration.kind !== declarations[peer]?.kind) throw new Error("external instance declaration changed");
-    const policy = loadConductorPolicy(opts.cwd, undefined, current);
+    const policy = loadConductorPolicy(opts.cwd, undefined, current, DEFAULT_ROLES);
     const currentRoles = effectiveInstanceRoles(peer, current.instances, policy.roles, current.catalog);
     const cwd = resolveExecutionCwd(peer, current.instances, currentRoles, current.catalog);
     const binding = externalInstanceBinding(identity, peer, declaration, currentRoles, cwd);
