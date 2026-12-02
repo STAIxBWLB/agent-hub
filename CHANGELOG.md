@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Pin `@staix/cli-output` exactly 0.1.5 and raise the `@staix/agent-mem` floor to 0.45.0, the first release that pins it (a lone surrogate no longer follows a stray ESC before an astral character; Refs STAIxBWLB/cli-output#5).
 - Projects with structure budgets get plan notices for over-budget baseline files and review briefs that show new structure findings (Refs #1829).
 - Add `ahub accounts import --from orca` (#1811): a person-only command that reads `orca account list --json` once and prints an `accounts` block for `config.local.json`, with `<kind>-<n>` labels only (no email, id, organization or workspace name), a home placeholder where Orca gives none, and nothing written. The confirmation matrix now records the plugin-in-Orca-profile question as unverified, from a dated receipt.
 - Finish the declared-accounts spec (#1810 T4 to T6): `instances.<id>.account` names a declared account of the instance's own kind (refused at config load when undeclared or of another kind) and a headless Codex or Claude instance starts with that account's home; `ahub setup` adds the declared Claude homes to the homes it discovers and lists each with its label; and a paused account's work can go to a peer of the same kind on another declared account, with a `budget_handoff` event naming both labels. `budget.cross_account_handoff: false` turns that off.
