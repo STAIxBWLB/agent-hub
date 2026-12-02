@@ -5984,6 +5984,8 @@ keep the budget gate active. Any moved tasks stay assigned where they are.
 Check the task board before running a printed assignment command. An older
 pause without a recorded source peer points to the task for inspection.
 
+`ahub accounts import --from orca` (#1811, person only) prints an `accounts` block from Orca's managed accounts: labels and kinds, a home only where Orca carries one (else a placeholder `readAccounts` refuses), no email or id, and it writes nothing. Paste it into `config.local.json`.
+
 Declared accounts (#1810): list each extra Claude or Codex home under `accounts` in `.agenthub/config.local.json` (label, `kind`, absolute `home`). A Claude session under a declared home budgets as `claude:<label>`; any other home keeps the bare `claude` key. Output shows labels only, never home paths.
 
 Before changing accounts or resetting a window, checkpoint any turn that must

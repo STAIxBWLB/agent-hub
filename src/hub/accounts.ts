@@ -18,8 +18,8 @@ export const DEFAULT_ACCOUNT_LABEL = "default";
 export const isClaudeAccountKind = (kind: string): boolean => isClaudeKind(kind);
 const isClaudeKind = (kind: string): boolean => { const def = definitionOf(kind); return isFixedBuiltinDefinition(def) && def?.transport === "claude-channel"; };
 const isCodexKind = (kind: string): boolean => { const def = definitionOf(kind); return isFixedBuiltinDefinition(def) && def?.start.daemonPort === "codex-appserver"; };
-const accountKinds = (): string[] => ADAPTERS.map(adapter => adapter.kind).filter(kind => isClaudeKind(kind) || isCodexKind(kind));
-const MAX_ACCOUNTS_PER_KIND = 8;
+export const accountKinds = (): string[] => ADAPTERS.map(adapter => adapter.kind).filter(kind => isClaudeKind(kind) || isCodexKind(kind));
+export const MAX_ACCOUNTS_PER_KIND = 8;
 const LABEL = /^[a-z][a-z0-9-]{0,31}$/;
 const fail = (field: string, reason: string): never => { throw new Error(`${field}: ${reason}`); };
 
