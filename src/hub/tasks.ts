@@ -142,6 +142,8 @@ import { plannerGrooming, nextSweep, plannedStartPending, taskSweepConfig, taskW
 import { CiWatchers, pollCi, type CiOutcome, type CiRetryDecision, type CiShardRetry, type CiSnapshot, type CiWatch } from "./ci-watch.ts";
 import { acceptedSpecEdit, planningIssueReceipt, linkedReceipt, openPrFor, readPrCostHistory, readReviewReadiness, reviewReadinessFromEvidence, type PrEvidence, type ReviewReadiness, readPlanIssueMetadata, canonicalStage, checklistOf, readSdlcPr, readSdlcPrHead, readSpecEdit, sdlcConfig, sdlcReceipt, sdlcStatus, specState, SPEC_STATE_TEXT, stageDefinition, lifecycleStage, type SdlcConfig, type MergeRecord, type ReadbackMergeRecord, type PlanIssueMetadata, sdlcGh, type SdlcGh, type SdlcStatus, type SpecEdit, type SpecState, localSupersedingTask, storedSpecAcceptance, carriedSpecAcceptance } from "./sdlc.ts";
 import { missingReadbackRefs, parseSpecReadbackReport, type ReadbackView, type SpecReadbackReport } from "./spec-readback.ts";
+import { StudyDomain, type StudyHost } from "./tasks-study.ts";
+import { SurveyDomain, type SurveyHost } from "./tasks-survey.ts";
 
 /** #1176: refusals for an agent that reaches a person-run card by a path other than the pull gate. */
 const PERSON_RUN_SPLIT = "a person-run card is the person's to split: its children would be unmarked cards an agent could take (the person's own split marks every child person-run)";
@@ -590,7 +592,6 @@ export const GROOM_FYI_WINDOW_MS = 10 * 60_000;
  */
 /** #694: a PR staged at done with the commit or branch it was read for. */
 export interface ResearchCampaignReceipt { id: string; parentTaskId: number; revision: number; status: ResearchCampaignStatus; unitCount: number; units: ResearchUnitBinding[] }
-interface StudyReferences { parent: Task; adopted: Map<string, Task>; reused: Map<string, Task>; private: boolean; key: string }
 export interface ExperimentReceipt { kind: "protocol" | "attempt" | "event" | "receipt"; protocolHash: string; attemptId?: string; seq?: number; receiptId?: string }
 export interface ComparisonPlanReceipt { kind: "plan"; planHash: string }
 export interface ProtocolApprovalReceipt { protocolHash: string; evaluatorHash: string; approvedBy: string; approvedAt: number }
@@ -934,7 +935,61 @@ export class Tasks {
   private readonly heldReviews = new Map<number, { head: string; reviewer: PeerId; revision: number }>();
   private readonly autoPullAttached = new Set<PeerId>();
 
+  private readonly study: StudyDomain;
+  private readonly survey: SurveyDomain;
+
   constructor(private readonly d: TasksDeps) {
+    // #1830 S4a: a host property is read through a getter so it is the value at the call, never one captured here.
+    const host = this;
+    this.study = new StudyDomain(d, {
+      cleanRefs: input => cleanRefs(input),
+      get coordinationModes() { return host.coordinationModes; },
+      deliverablePorts: (...args: Parameters<StudyHost["deliverablePorts"]>) => host.deliverablePorts(...args),
+      experimentOutputPrivate: (...args: Parameters<StudyHost["experimentOutputPrivate"]>) => host.experimentOutputPrivate(...args),
+      get incomingBacklog() { return host.incomingBacklog; },
+      isConfiguredPlanner: (...args: Parameters<StudyHost["isConfiguredPlanner"]>) => host.isConfiguredPlanner(...args),
+      get isPii() { return host.isPii; },
+      get nameable() { return host.nameable; },
+      need: (...args: Parameters<StudyHost["need"]>) => host.need(...args),
+      places: (...args: Parameters<StudyHost["places"]>) => host.places(...args),
+      plannerWriteAuthority: (...args: Parameters<StudyHost["plannerWriteAuthority"]>) => host.plannerWriteAuthority(...args),
+      proposalPlanner: (...args: Parameters<StudyHost["proposalPlanner"]>) => host.proposalPlanner(...args),
+      get publicMetadataText() { return host.publicMetadataText; },
+      get publicTitle() { return host.publicTitle; },
+      releaseNotice: (...args: Parameters<StudyHost["releaseNotice"]>) => host.releaseNotice(...args),
+      get repositories() { return host.repositories; },
+      requestCheck: (...args: Parameters<StudyHost["requestCheck"]>) => host.requestCheck(...args),
+      requireLocalTaskPeer: peer => requireLocalTaskPeer(peer),
+      sendTask: (...args: Parameters<StudyHost["sendTask"]>) => host.sendTask(...args),
+      signalsFor: (...args: Parameters<StudyHost["signalsFor"]>) => host.signalsFor(...args),
+      states: (...args: Parameters<StudyHost["states"]>) => host.states(...args),
+      warmRepository: (...args: Parameters<StudyHost["warmRepository"]>) => host.warmRepository(...args),
+      withholds: (...args: Parameters<StudyHost["withholds"]>) => host.withholds(...args),
+    });
+    this.survey = new SurveyDomain(d, {
+      configuredManualConductor: (...args: Parameters<SurveyHost["configuredManualConductor"]>) => host.configuredManualConductor(...args),
+      consideredBefore: (...args: Parameters<SurveyHost["consideredBefore"]>) => host.consideredBefore(...args),
+      consideredBrief: (...args: Parameters<SurveyHost["consideredBrief"]>) => host.consideredBrief(...args),
+      consideredChanges: (...args: Parameters<SurveyHost["consideredChanges"]>) => host.consideredChanges(...args),
+      consideredDetails: (...args: Parameters<SurveyHost["consideredDetails"]>) => host.consideredDetails(...args),
+      get incomingBacklog() { return host.incomingBacklog; },
+      isConfiguredPlanner: (...args: Parameters<SurveyHost["isConfiguredPlanner"]>) => host.isConfiguredPlanner(...args),
+      get isPii() { return host.isPii; },
+      need: (...args: Parameters<SurveyHost["need"]>) => host.need(...args),
+      observerExcluded: (...args: Parameters<SurveyHost["observerExcluded"]>) => host.observerExcluded(...args),
+      propose: (...args: Parameters<SurveyHost["propose"]>) => host.propose(...args),
+      get publicMetadataText() { return host.publicMetadataText; },
+      releaseNotice: (...args: Parameters<SurveyHost["releaseNotice"]>) => host.releaseNotice(...args),
+      get repositories() { return host.repositories; },
+      requestCheck: (...args: Parameters<SurveyHost["requestCheck"]>) => host.requestCheck(...args),
+      reviewObserverTurn: (...args: Parameters<SurveyHost["reviewObserverTurn"]>) => host.reviewObserverTurn(...args),
+      screenCall: (...args: Parameters<SurveyHost["screenCall"]>) => host.screenCall(...args),
+      get screenOn() { return host.screenOn; },
+      signalsFor: (...args: Parameters<SurveyHost["signalsFor"]>) => host.signalsFor(...args),
+      studyHold: (...args: Parameters<SurveyHost["studyHold"]>) => host.studyHold(...args),
+      studyNumber: (...args: Parameters<SurveyHost["studyNumber"]>) => host.studyNumber(...args),
+      studyWrite: <T>(write: () => Promise<T>) => host.studyWrite(write),
+    });
     this.ciWatchers = new CiWatchers({
       ...d.ciWatch,
       poll: watch => pollCi(watch, watch.head, d.sdlc ? requiredChecksFor(d.sdlc.config(), watch.repo) : [], d.sdlc?.gh ?? sdlcGh, true),
@@ -2284,271 +2339,62 @@ export class Tasks {
     this.planningAuthority(by, task);
   }
 
-  private studiesRunning = 0;
-  private studyStopped = false;
-  private readonly studyDrainWaiters = new Set<() => void>();
-  studiesPending = (): number => this.studiesRunning;
+  async stopStudies(): Promise<void> { await this.study.stopStudies(); }
+  studiesPending = (): number => this.study.studiesPending();
+  private studyHold(): string | undefined { return this.study.studyHold(); }
+  private async studyWrite<T>(write: () => Promise<T>): Promise<T> { return this.study.studyWrite(write); }
+  private studyFields(input: unknown, allowed: readonly string[]): Record<string, unknown> { return this.study.studyFields(input, allowed); }
+  private studyId(value: unknown): string { return this.study.studyId(value); }
+  private studyNumber(value: unknown, field: string): number { return this.study.studyNumber(value, field); }
+  private studyTime(): number { return this.study.studyTime(); }
+  private studyRecord(id: string, revision?: number): ResearchCampaignRecord { return this.study.studyRecord(id, revision); }
+  private studyParent(id: number): Task { return this.study.studyParent(id); }
+  private studySource(id: string): { id: string; sha256: string; private: boolean } | undefined { return this.study.studySource(id); }
+  private studyDispatchReason(task: Task, owner?: PeerId): string | undefined { return this.study.studyDispatchReason(task, owner); }
+  private studyDispatchCheck(task: Task, owner?: PeerId): void { return this.study.studyDispatchCheck(task, owner); }
+  private studyExcludedOwners(task: Task): PeerId[] { return this.study.studyExcludedOwners(task); }
+  async studyHandoff(by: PeerId, input: unknown): Promise<{ campaignId: string; unitId: string; seq: number }> { return this.study.studyHandoff(by, input); }
+  studyList(by: PeerId, input: unknown): { campaigns: ResearchCampaignReceipt[]; next?: string } { return this.study.studyList(by, input); }
+  studyShow(by: PeerId, input: unknown): ReturnType<typeof studyProjection> { return this.study.studyShow(by, input); }
+  private studyReplayPrivacy(record: ResearchCampaignRecord, parent: Task): boolean { return this.study.studyReplayPrivacy(record, parent); }
+  async studyDraft(by: PeerId, input: unknown): Promise<ResearchCampaignReceipt> { return this.study.studyDraft(by, input); }
+  async studyRevise(by: PeerId, input: unknown): Promise<ResearchCampaignReceipt> { return this.study.studyRevise(by, input); }
+  async studyApprove(by: PeerId, input: unknown): Promise<ResearchCampaignReceipt> { return this.study.studyApprove(by, input); }
+  async studyClose(by: PeerId, input: unknown): Promise<ResearchCampaignReceipt> { return this.study.studyClose(by, input); }
+  async synthesisEvidence(by: PeerId, input: unknown) { return this.study.synthesisEvidence(by, input); }
+  async synthesisCheck(by: PeerId, input: unknown): Promise<SynthesisReadiness | { taskId: number; status: "unavailable" | "stale"; cause: string }> { return this.study.synthesisCheck(by, input); }
+  private synthesisInspect(by: PeerId, input: unknown): Promise<SynthesisReadiness | { taskId: number; status: "unavailable" | "stale"; cause: string }>;
+  private synthesisInspect(by: PeerId, input: unknown, onSnapshot: (manifest: SynthesisManifestV1, current: SynthesisCurrent, report: SynthesisReadiness, valid: () => boolean) => Task): Promise<Task | SynthesisReadiness | { taskId: number; status: "unavailable" | "stale"; cause: string }>;
+  private async synthesisInspect(by: PeerId, input: unknown, onSnapshot?: (manifest: SynthesisManifestV1, current: SynthesisCurrent, report: SynthesisReadiness, valid: () => boolean) => Task): Promise<Task | SynthesisReadiness | { taskId: number; status: "unavailable" | "stale"; cause: string }> { return onSnapshot ? this.study.synthesisInspect(by, input, onSnapshot) : this.study.synthesisInspect(by, input); }
+  private surveyPrivate(task: Task, by?: PeerId): boolean { return this.survey.surveyPrivate(task, by); }
+  async surveyStart(by: PeerId, input: unknown = {}, fence?: () => string | undefined): Promise<{ task: number; survey: number; ref: string; focus?: SurveyFocus }> { return this.survey.surveyStart(by, input, fence); }
+  surveyShow(by: PeerId, id: unknown) { return this.survey.surveyShow(by, id); }
+  async surveyReport(by: PeerId, input: unknown, fence?: () => string | undefined) { return this.survey.surveyReport(by, input, fence); }
 
-  async stopStudies(): Promise<void> {
-    this.studyStopped = true;
-    if (this.studiesRunning) await new Promise<void>(resolve => this.studyDrainWaiters.add(resolve));
-  }
 
-  private studyHold(): string | undefined {
-    try {
-      if (this.studyStopped || this.d.sweepHeld?.() || this.d.bus.isRecoveryHeld || this.d.bus.storageError)
-        return "study writes are held by recovery, shutdown or storage failure";
-    } catch { return "study write admission is unavailable"; }
-    return undefined;
-  }
 
-  private async studyWrite<T>(write: () => Promise<T>): Promise<T> {
-    this.studiesRunning++;
-    try { return await write(); } finally {
-      if (--this.studiesRunning === 0) { for (const resolve of this.studyDrainWaiters) resolve(); this.studyDrainWaiters.clear(); }
-    }
-  }
 
-  private studyFields(input: unknown, allowed: readonly string[]): Record<string, unknown> {
-    if (!input || typeof input !== "object" || Array.isArray(input) || types.isProxy(input)
-      || ![Object.prototype, null].includes(Object.getPrototypeOf(input)) || Object.getOwnPropertySymbols(input).length)
-      throw new PreEffectToolRefusal("study request must be a plain data object");
-    const fields = Object.getOwnPropertyDescriptors(input);
-    if (Object.entries(fields).some(([key, descriptor]) => !allowed.includes(key) || !Object.hasOwn(descriptor, "value")))
-      throw new PreEffectToolRefusal("study request has unknown fields or accessors");
-    return Object.fromEntries(Object.entries(fields).map(([key, descriptor]) => [key, descriptor.value]));
-  }
 
-  private studyId(value: unknown): string {
-    if (typeof value !== "string" || !/^rc-[a-f0-9]{12}$/.test(value)) throw new PreEffectToolRefusal("study id is invalid");
-    return value;
-  }
 
-  private studyNumber(value: unknown, field: string): number {
-    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) throw new PreEffectToolRefusal(`${field} must be a positive integer`);
-    return value;
-  }
 
-  private studyContract(value: unknown): ResearchCampaignContract {
-    try { return parseResearchCampaign(value); }
-    catch (error) { throw new PreEffectToolRefusal(error instanceof Error ? error.message : "invalid study contract"); }
-  }
 
-  private studyTime(): number {
-    const now = this.d.studyNow?.() ?? Date.now();
-    if (!Number.isFinite(now)) throw new PreEffectToolRefusal("study clock is unavailable");
-    return now;
-  }
 
-  private studyRecord(id: string, revision?: number): ResearchCampaignRecord {
-    let record: ResearchCampaignRecord | undefined;
-    try { record = this.d.board.researchCampaign(id, revision); }
-    catch { throw new PreEffectToolRefusal("study record is unavailable or invalid"); }
-    if (!record || record.project !== this.d.project) throw new PreEffectToolRefusal("study is unavailable in this project");
-    return record;
-  }
 
-  private studyParent(id: number): Task {
-    const parent = this.need(id, false, true, true);
-    if (this.places(parent).repositoryKey !== this.repositories.scope({}).key) throw new PreEffectToolRefusal("study parent is outside this project");
-    return parent;
-  }
 
-  /** Write receipts expose no contract text; only person-only approval returns the unit mapping. */
-  private studyReceipt(record: ResearchCampaignRecord, includeMapping = false): ResearchCampaignReceipt {
-    const units = this.d.board.researchCampaignBindings(record.id, record.revision);
-    return { id: record.id, parentTaskId: record.parentTaskId, revision: record.revision, status: record.status,
-      unitCount: units.length, units: includeMapping ? units : [] };
-  }
 
-  private studySource(id: string): { id: string; sha256: string; private: boolean } | undefined {
-    try {
-      const source = this.d.studySource?.(id);
-      return source && source.id === id && /^[a-f0-9]{64}$/.test(source.sha256) && typeof source.private === "boolean"
-        ? { id: source.id, sha256: source.sha256, private: source.private } : undefined;
-    } catch { return undefined; }
-  }
 
-  private studyLatest(id: string, revision: number): ResearchCampaignRecord {
-    const record = this.studyRecord(id);
-    if (record.revision !== revision || record.status === "closed") throw new PreEffectToolRefusal("study revision is stale or closed");
-    return record;
-  }
 
-  private studyFamily(parent: Task): Set<number> {
-    if (!parent.history.some(entry => entry.event === "draft approved")) throw new PreEffectToolRefusal("adoption requires an approved intake family");
-    const family = new Set<number>(), pending = [...(parent.deps ?? [])];
-    // ponytail: 512 dependency nodes bound intake provenance walks; a larger family needs indexed family identities.
-    while (pending.length) {
-      const id = pending.pop()!;
-      if (family.has(id)) continue;
-      if (family.size >= 512) throw new PreEffectToolRefusal("study intake family exceeds its bounded scope");
-      const task = this.d.board.get(id);
-      if (!task) throw new PreEffectToolRefusal("study intake family is incomplete");
-      family.add(id); pending.push(...(task.deps ?? []));
-    }
-    family.delete(parent.id);
-    return family;
-  }
 
-  private studyReferences(parentId: number, contract: ResearchCampaignContract, campaignId?: string): StudyReferences {
-    const parent = this.studyParent(parentId);
-    const profile = parent.profile ?? "dev", storedProfile = profile === (this.d.profile ?? "dev") ? this.d.profileData ?? profile : profile;
-    try {
-      if (profileClass(parent.profileClass ?? parent.class, storedProfile) !== parent.class) throw new Error("changed class");
-    } catch { throw new PreEffectToolRefusal("study parent profile class is unavailable or changed"); }
-    const sources = contract.sourceIds.map(id => {
-      const source = this.studySource(id);
-      if (!source)
-        throw new PreEffectToolRefusal("study source is unavailable in this project");
-      return source;
-    });
-    if (contract.budget) {
-      const budget = this.d.executionBudget?.status(contract.budget.id);
-      if (!budget || Array.isArray(budget)) throw new PreEffectToolRefusal("study budget is unavailable");
-    }
-    const adopted = new Map<string, Task>();
-    const family = contract.units.some(unit => unit.adoptTaskId !== undefined) ? this.studyFamily(parent) : new Set<number>();
-    for (const unit of contract.units) if (unit.adoptTaskId !== undefined) {
-      const task = this.studyParent(unit.adoptTaskId);
-      if (!family.has(task.id) || task.draft || !task.history.some(entry => entry.event === "draft approved"))
-        throw new PreEffectToolRefusal("study unit must adopt an approved intake child");
-      const binding = this.d.board.researchTaskBinding(task.id);
-      if (binding && (binding.campaignId !== campaignId || binding.unitId !== unit.id)) throw new PreEffectToolRefusal("intake child is already bound to another study unit");
-      adopted.set(unit.id, task);
-    }
-    const reused = new Map<string, Task>();
-    if (campaignId) for (const unit of contract.units) {
-      const previous = this.d.board.researchLatestUnitBinding(campaignId, unit.id);
-      if (previous) reused.set(unit.id, this.studyParent(previous.taskId));
-    }
-    const priv = this.isPii(parent) || sources.some(source => source.private) || [...adopted.values(), ...reused.values()].some(task => this.isPii(task))
-      || !this.nameable(JSON.stringify(contract));
-    const flows = (rows: Map<string, Task>) => [...rows].map(([unit, task]) => [unit, task.id, task.history.length]);
-    return { parent, adopted, reused, private: priv, key: JSON.stringify([parent.history.length, sources, flows(adopted), flows(reused), priv]) };
-  }
 
-  /** Always re-read persisted approval and limits at the dispatch write, including after a metadata await. */
-  private studyDispatchReason(task: Task, owner?: PeerId): string | undefined {
-    try {
-      const bound = this.d.board.researchDispatchBinding(task.id);
-      if (!bound) return undefined;
-      const { campaign, binding } = bound;
-      if (campaign.project !== this.d.project || campaign.status !== "approved" || !binding) return "study revision is not approved or its unit was removed";
-      const stop = campaign.contract.stopPolicy;
-      if (Date.parse(stop.deadline) <= this.studyTime()) return "study deadline has expired";
-      const units = this.d.board.researchCampaignBindings(campaign.id, campaign.revision);
-      if (units.length > stop.maxUnits || binding.round > stop.maxFollowUpRounds) return "study stop limit exceeded";
-      const budget = campaign.contract.budget;
-      if (budget?.hardCap.length) {
-        const ledger = this.d.executionBudget, current = ledger?.status(budget.id);
-        if (!ledger || !current || Array.isArray(current) || !campaign.eligibleOwners?.length ||
-          budget.hardCap.some(resource => resource === "tokens" || current.limits[resource] === undefined || resource === "model_calls" && current.limits.tokens !== undefined)) return "study hard-cap budget is unavailable";
-        if (budget.hardCap.some(resource => !current.units[resource] || current.units[resource]!.remaining <= 0 || current.units[resource]!.reason === "unknown_usage")) return "study hard-cap budget is exhausted or usage is unknown";
-        if (owner && (!campaign.eligibleOwners.includes(owner) || !ledger.covers(budget.id, task.id, owner, budget.hardCap)))
-          return "study owner is not covered by its named hard-cap budget";
-      }
-      return undefined;
-    } catch { return "study dispatch evidence is unavailable"; }
-  }
 
-  private studyDispatchCheck(task: Task, owner?: PeerId): void {
-    const reason = this.studyDispatchReason(task, owner);
-    if (reason) throw new PreEffectToolRefusal(reason);
-  }
 
-  private studyExcludedOwners(task: Task): PeerId[] {
-    return Object.keys(this.states()).filter(peer => this.studyDispatchReason(task, peer) !== undefined);
-  }
 
-  private studyEligibleOwners(contract: ResearchCampaignContract): string[] | undefined {
-    if (!contract.budget?.hardCap.length) return undefined;
-    const ledger = this.d.executionBudget, budget = ledger?.status(contract.budget.id);
-    if (!ledger || !budget || Array.isArray(budget) || contract.budget.hardCap.some(resource => resource === "tokens" || budget.limits[resource] === undefined || resource === "model_calls" && budget.limits.tokens !== undefined))
-      throw new PreEffectToolRefusal("study hard-cap requires an enabled budget with supported resource limits");
-    const eligible = budget.peers.filter(peer => ledger.instrumented(peer)).sort();
-    if (!eligible.length) throw new PreEffectToolRefusal("study hard-cap has no instrumented eligible owner");
-    return eligible;
-  }
 
-  private studyRoundCheck(original: ResearchCampaignRecord, contract: ResearchCampaignContract): void {
-    const added = contract.units.filter(unit => unit.round > 0 && !original.contract.units.some(previous => previous.id === unit.id && previous.round === unit.round));
-    if (!added.length) return;
-    const stored = this.d.board.researchCampaignBindings(original.id, original.revision), handoffs = this.d.board.researchHandoffs(original.id, original.revision);
-    for (const unit of added) {
-      // The revised contract decides which discovery units precede this round: a discovery added in the same revision has no stored binding, so it has no handoff and refuses.
-      const previous = contract.units.filter(value => value.round === unit.round - 1 && value.purpose === "discovery");
-      if (!previous.length || previous.some(value => {
-        const binding = stored.find(bound => bound.unitId === value.id && bound.round === value.round && bound.purpose === "discovery");
-        const handoff = binding && handoffs.find(handoff => handoff.handoff.unitId === value.id);
-        return !handoff || !handoff.handoff.insufficientEvidence && value.sourceIds.some(source => !handoff.handoff.evidence.some(item => item.sourceId === source));
-      })) throw new PreEffectToolRefusal("follow-up rounds require complete stored discovery handoffs or insufficientEvidence");
-    }
-  }
 
-  async studyHandoff(by: PeerId, input: unknown): Promise<{ campaignId: string; unitId: string; seq: number }> {
-    const requestCheck = this.requestCheck(by, () => this.studyHold());
-    let handoff: ReturnType<typeof parseResearchHandoff>;
-    try { handoff = parseResearchHandoff(input); } catch (error) { throw new PreEffectToolRefusal(error instanceof Error ? error.message : "invalid study handoff"); }
-    return this.studyWrite(async () => {
-      const campaign = this.studyRecord(handoff.campaignId, handoff.revision), task = this.studyParent(handoff.taskId);
-      if (by !== task.owner || task.state !== "in_progress" || this.d.privateTurn?.(by) && !this.isPii(task)) throw new PreEffectToolRefusal("handoff requires the current in-progress unit owner");
-      const sources = campaign.contract.sourceIds.map(id => this.studySource(id));
-      if (sources.some(source => !source)) throw new PreEffectToolRefusal("study handoff source is unavailable");
-      const sourceKey = JSON.stringify(sources);
-      const text = JSON.stringify(handoff);
-      const withheld = !this.nameable(text) || looksSecret(text) || await this.withholds("note", text, task);
-      requestCheck();
-      const current = this.studyParent(task.id);
-      if (current.history.length !== task.history.length || current.owner !== by || current.state !== "in_progress") throw new PreEffectToolRefusal("study handoff task changed during screening");
-      if (JSON.stringify(campaign.contract.sourceIds.map(id => this.studySource(id))) !== sourceKey) throw new PreEffectToolRefusal("study handoff sources changed during screening");
-      if ((withheld || this.studyReplayPrivacy(campaign, this.studyParent(campaign.parentTaskId))) && !this.isPii(current)) throw new PreEffectToolRefusal("study handoff privacy requires private task authority");
-      requestCheck();
-      try {
-        const saved = this.d.board.recordResearchHandoff(handoff, this.d.project, by, this.studyTime(), current.history.length);
-        return { campaignId: saved.handoff.campaignId, unitId: saved.handoff.unitId, seq: saved.seq };
-      } catch (error) { throw new PreEffectToolRefusal(error instanceof Error ? error.message : "study handoff was not saved"); }
-    });
-  }
 
-  /**
-   * #601: one page of receipts, one per campaign of this project, newest revision, never its question, scope, sources or unit text. At most 50 rows per call (the spec's readback bound), in id
-   * order, strictly after the optional cursor `after`; `next` names the last id of a page that has more behind it. The bound is in the Board query, not in a slice after loading everything.
-   */
-  studyList(by: PeerId, input: unknown): { campaigns: ResearchCampaignReceipt[]; next?: string } {
-    requireLocalTaskPeer(by);
-    const fields = this.studyFields(input, ["after"]);
-    const after = fields.after === undefined ? undefined : this.studyId(fields.after);
-    const page = this.d.board.researchCampaignPage(this.d.project, after, 50);
-    return { campaigns: page.ids.map(id => this.studyReceipt(this.studyRecord(id))), ...(page.next ? { next: page.next } : {}) };
-  }
 
-  studyShow(by: PeerId, input: unknown): ReturnType<typeof studyProjection> {
-    requireLocalTaskPeer(by);
-    const fields = this.studyFields(input, ["id"]), campaign = this.studyRecord(this.studyId(fields.id));
-    const bindings = this.d.board.researchCampaignBindings(campaign.id, campaign.revision);
-    const tasks = bindings.map(unit => this.d.board.get(unit.taskId)).filter((task): task is Task => !!task);
-    const ledger = this.d.executionBudget, configured = campaign.contract.budget, budget = configured && ledger?.status(configured.id);
-    const instrumentedPeers = tasks.flatMap(task => task.owner && ledger?.instrumented(task.owner) ? [task.owner] : []);
-    const projection = studyProjection({ campaign, bindings, tasks, handoffs: this.d.board.researchHandoffs(campaign.id), now: this.studyTime(), instrumentedPeers,
-      ...(budget && !Array.isArray(budget) ? { budget: { ...budget, coveredTaskIds: tasks.filter(task => task.owner && ledger?.covers(budget.id, task.id, task.owner, [])).map(task => task.id) } } : {}) });
-    projection.reasons = [...new Set([...projection.reasons, ...tasks.flatMap(task => { const reason = this.studyDispatchReason(task, task.owner ?? undefined); return reason ? [reason] : []; })])];
-    projection.held = projection.reasons.length > 0;
-    if (this.studyReplayPrivacy(campaign, this.studyParent(campaign.parentTaskId))) {
-      // IDs, counts, states and resource names only. Source references are private view data too.
-      for (const unit of projection.units) { unit.sourceIds = []; unit.duplicateSourceIds = []; unit.handoff.coveredSourceIds = []; }
-    }
-    return projection;
-  }
 
-  private studyReplayPrivacy(record: ResearchCampaignRecord, parent: Task): boolean {
-    return record.private || this.isPii(parent) || record.contract.sourceIds.some(id => {
-      const source = this.studySource(id);
-      return !source || source.private;
-    }) || this.d.board.researchCampaignBindings(record.id, record.revision).some(unit => {
-      const task = this.d.board.get(unit.taskId); return !task || this.isPii(task);
-    });
-  }
+
 
   /**
    * #604 (agent-hub#1030), ORIGIN side. Who may hand work to another project: the person, or a configured planner, or the conductor. The host (the daemon) has already resolved and
@@ -2721,162 +2567,10 @@ export class Tasks {
   /** ORIGIN side, readback: what this project handed over, with the last state each target reported. */
   handoffList(): HandoffOutboundRow[] { return this.d.board.handoffOutbound(); }
 
-  async studyDraft(by: PeerId, input: unknown): Promise<ResearchCampaignReceipt> {
-    const requestCheck = this.requestCheck(by, () => this.studyHold()); this.plannerWriteAuthority(by);
-    const fields = this.studyFields(input, ["parentTaskId", "contract"]), parentId = this.studyNumber(fields.parentTaskId, "parentTaskId");
-    const contract = this.studyContract(fields.contract);
-    if (contract.units.some(unit => unit.round !== 0)) throw new PreEffectToolRefusal("an initial study contains only round zero");
-    return this.studyWrite(async () => {
-      this.plannerWriteAuthority(by, this.studyParent(parentId));
-      const before = this.studyReferences(parentId, contract);
-      const withheld = await this.withholds("note", JSON.stringify(contract), before.parent);
-      requestCheck();
-      const current = this.studyReferences(parentId, contract); this.plannerWriteAuthority(by, current.parent);
-      if (current.key !== before.key) throw new PreEffectToolRefusal("study references changed during draft screening");
-      const record: ResearchCampaignRecord = { id: `rc-${randomBytes(6).toString("hex")}`, project: this.d.project, parentTaskId: parentId,
-        revision: 1, status: "draft", contract, hash: campaignHash(contract), private: current.private || withheld, createdBy: by, createdAt: this.studyTime() };
-      let saved: ResearchCampaignRecord;
-      requestCheck(); this.plannerWriteAuthority(by, current.parent);
-      try { saved = this.d.board.saveResearchCampaignDraft(record, undefined, current.parent.history.length); }
-      catch (error) { throw new PreEffectToolRefusal(error instanceof Error ? error.message : "study draft was not saved"); }
-      this.releaseNotice(`study ${saved.id} revision ${saved.revision} drafted`);
-      return this.studyReceipt(saved);
-    });
-  }
 
-  async studyRevise(by: PeerId, input: unknown): Promise<ResearchCampaignReceipt> {
-    const requestCheck = this.requestCheck(by, () => this.studyHold()); this.plannerWriteAuthority(by);
-    const fields = this.studyFields(input, ["id", "revision", "contract"]), id = this.studyId(fields.id), revision = this.studyNumber(fields.revision, "revision");
-    const contract = this.studyContract(fields.contract);
-    return this.studyWrite(async () => {
-      const original = this.studyLatest(id, revision);
-      this.plannerWriteAuthority(by, this.studyParent(original.parentTaskId));
-      const before = this.studyReferences(original.parentTaskId, contract, id);
-      this.studyRoundCheck(original, contract);
-      const withheld = await this.withholds("note", JSON.stringify(contract), before.parent);
-      requestCheck();
-      const latest = this.studyLatest(id, revision), current = this.studyReferences(latest.parentTaskId, contract, id);
-      this.plannerWriteAuthority(by, current.parent);
-      if (latest.hash !== original.hash || current.key !== before.key) throw new PreEffectToolRefusal("study changed during revision screening");
-      this.studyRoundCheck(latest, contract);
-      const next: ResearchCampaignRecord = { id, project: this.d.project, parentTaskId: latest.parentTaskId, revision: revision + 1, status: "draft",
-        contract, hash: campaignHash(contract), private: latest.private || current.private || withheld, createdBy: by, createdAt: this.studyTime() };
-      let saved: ResearchCampaignRecord;
-      requestCheck(); this.plannerWriteAuthority(by, current.parent);
-      try { saved = this.d.board.saveResearchCampaignDraft(next, revision, current.parent.history.length); }
-      catch (error) { throw new PreEffectToolRefusal(error instanceof Error ? error.message : "study revision was not saved"); }
-      this.releaseNotice(`study ${id} revision ${saved.revision} drafted`);
-      return this.studyReceipt(saved);
-    });
-  }
 
-  async studyApprove(by: PeerId, input: unknown): Promise<ResearchCampaignReceipt> {
-    const requestCheck = this.requestCheck(by, () => this.studyHold());
-    if (by !== USER) throw new PreEffectToolRefusal("study approval requires the person");
-    const fields = this.studyFields(input, ["id", "revision"]), id = this.studyId(fields.id), revision = this.studyNumber(fields.revision, "revision");
-    return this.studyWrite(async () => {
-      const original = this.studyRecord(id, revision), parent = this.studyParent(original.parentTaskId);
-      if (original.status === "approved") {
-        const privacy = this.studyReplayPrivacy(original, parent); requestCheck();
-        const replay = this.d.board.activateCampaign(id, revision, this.d.project, by, this.studyTime(), [], parent.history.length, privacy);
-        return this.studyReceipt(replay.campaign, true);
-      }
-      this.studyLatest(id, revision);
-      if (original.status !== "draft" || parent.draft) throw new PreEffectToolRefusal("study approval requires a draft and an approved parent input");
-      this.studyEligibleOwners(original.contract);
-      const before = this.studyReferences(parent.id, original.contract, id);
-      let priv = original.private || before.private || await this.withholds("note", JSON.stringify(original.contract), parent);
-      const prepared: PreparedResearchUnit[] = [];
-      for (const unit of original.contract.units) {
-        requestCheck();
-        const reused = before.reused.get(unit.id);
-        if (reused) { prepared.push({ unitId: unit.id, reuse: { taskId: reused.id, flowRevision: reused.history.length } }); continue; }
-        const adopted = before.adopted.get(unit.id);
-        if (adopted) { prepared.push({ unitId: unit.id, adopt: { taskId: adopted.id, flowRevision: adopted.history.length } }); continue; }
-        const title = `Study unit ${unit.id}`, detail = `Study: ${id} unit ${unit.id}\nQuestion: ${unit.question}\nPerspective: ${unit.perspective}\nRequired output: ${unit.requiredOutput}\nSources: ${unit.sourceIds.join(", ")}`;
-        priv ||= await this.withholds("task", detail, parent);
-        const refs = cleanRefs(parent.refs), signals = [...new Set([...this.signalsFor({ title, detail, refs }), ...parent.signals.filter(signal => ["pii", "pii_path", "urgent"].includes(signal))])];
-        prepared.push({ unitId: unit.id, create: { title, detail, class: parent.class, refs, signals,
-          ...(parent.profile ? { profile: parent.profile } : {}), ...(parent.profileClass ? { profileClass: parent.profileClass } : {}),
-        } });
-      }
-      requestCheck();
-      const latest = this.studyLatest(id, revision), current = this.studyReferences(parent.id, original.contract, id);
-      if (latest.hash !== original.hash || current.key !== before.key) throw new PreEffectToolRefusal("study changed during approval screening");
-      const now = this.studyTime(), deadline = Date.parse(original.contract.stopPolicy.deadline);
-      if (deadline <= now || deadline - now > 90 * 86_400_000) throw new PreEffectToolRefusal("study deadline must be in the next ninety days at approval");
-      priv ||= latest.private || current.private;
-      const instruction = instructedExecution.getStore();
-      if (instruction?.active) {
-        instruction.current();
-        if (priv || prepared.some(unit => unit.create?.signals?.some(signal => signal === "pii" || signal === "pii_path"))) throw new PreEffectToolRefusal("an instructed study approval cannot create private work; run it in a terminal");
-      }
-      if (priv && [...current.adopted.values(), ...current.reused.values()].some(task => !this.isPii(task)))
-        throw new PreEffectToolRefusal("a private study cannot retain a public task without changing its authority");
-      for (const unit of prepared) if (unit.create) {
-        if (priv && !unit.create.signals?.includes("pii")) unit.create.signals = [...(unit.create.signals ?? []), "pii"];
-        const planner = this.proposalPlanner({ ...parent, ...unit.create, signals: unit.create.signals ?? [], refs: unit.create.refs ?? {}, draft: undefined, state: "backlog", owner: null, reviewer: null });
-        unit.create.planner = planner.planner; unit.create.plannerReason = planner.plannerReason;
-        this.warmRepository({ refs: unit.create.refs ?? {}, plan: unit.create.plan });
-      }
-      const mode = this.d.coordination?.();
-      let result: ReturnType<Board["activateCampaign"]>;
-      requestCheck();
-      instruction?.beginStudy?.(); // The synchronous board transaction now owns the screened binding.
-      try { result = this.d.board.activateCampaign(id, revision, this.d.project, by, now, prepared, current.parent.history.length, priv, { eligibleOwners: this.studyEligibleOwners(original.contract) }); }
-      catch (error) { throw new PreEffectToolRefusal(error instanceof Error ? error.message : "study approval was not saved"); }
-      for (const child of result.children) {
-        this.incomingBacklog.add(child.id);
-        if (mode !== undefined) this.coordinationModes.set(child.id, mode);
-      }
-      this.releaseNotice(`study ${id} revision ${revision} approved; ${result.bindings.length} units`);
-      await this.studyReoffer(result.bindings.map(unit => unit.taskId));
-      return this.studyReceipt(result.campaign, true);
-    });
-  }
 
-  /**
-   * A unit held only because a newer draft existed lost its queued offer at delivery. Once a revision is approved, each retained unit task whose offer was dropped, that still has
-   * the same owner and has not been accepted, gets a fresh offer through the one offer path (`sendTask`), which re-runs `studyDispatchCheck`. The approval is already saved: a
-   * refusal here is a notice, never a failure of the approval.
-   */
-  private async studyReoffer(taskIds: readonly number[]): Promise<void> {
-    for (const taskId of taskIds) {
-      let owner: PeerId | undefined;
-      try { owner = this.d.board.researchDroppedOffer(taskId); } catch (e) { this.releaseNotice(`task #${taskId}: study dropped-offer record is unreadable: ${e instanceof Error ? e.message : String(e)}`); continue; }
-      if (owner === undefined) continue;
-      const task = this.d.board.get(taskId);
-      // The record names an owner that no longer holds the unproposed task: it is stale, not a pending offer.
-      if (!task || task.owner !== owner || task.state !== "proposed") { this.d.board.clearResearchDroppedOffer(taskId); continue; }
-      try {
-        await this.sendTask(task, { owner, ...(task.reviewer ? { reviewer: task.reviewer } : {}), trace: [] });
-        this.d.board.clearResearchDroppedOffer(taskId);   // after the offer is published: a refusal keeps the record for the next approval
-      } catch (e) { this.releaseNotice(`task ${this.publicTitle(task)}: could not re-offer after the study was approved: ${e instanceof Error ? e.message : String(e)}`); }
-    }
-  }
 
-  async studyClose(by: PeerId, input: unknown): Promise<ResearchCampaignReceipt> {
-    const requestCheck = this.requestCheck(by, () => this.studyHold()); this.plannerWriteAuthority(by);
-    const fields = this.studyFields(input, ["id", "revision", "reason"]), id = this.studyId(fields.id), revision = this.studyNumber(fields.revision, "revision");
-    if (typeof fields.reason !== "string" || !fields.reason.trim() || Buffer.byteLength(fields.reason, "utf8") > 512) throw new PreEffectToolRefusal("study close needs a bounded reason");
-    const reason = fields.reason;
-    return this.studyWrite(async () => {
-      const original = this.studyLatest(id, revision), parent = this.studyParent(original.parentTaskId);
-      this.plannerWriteAuthority(by, parent);
-      const withheld = await this.withholds("note", reason, parent);
-      requestCheck();
-      const latest = this.studyLatest(id, revision), currentParent = this.studyParent(latest.parentTaskId);
-      this.plannerWriteAuthority(by, currentParent);
-      if (latest.hash !== original.hash || currentParent.history.length !== parent.history.length) throw new PreEffectToolRefusal("study changed during close screening");
-      const priv = this.studyReplayPrivacy(latest, currentParent) || withheld || !this.nameable(reason);
-      let closed: ResearchCampaignRecord;
-      requestCheck(); this.plannerWriteAuthority(by, currentParent);
-      try { closed = this.d.board.closeCampaign(id, revision, this.d.project, by, this.studyTime(), reason, currentParent.history.length, priv); }
-      catch (error) { throw new PreEffectToolRefusal(error instanceof Error ? error.message : "study close was not saved"); }
-      this.releaseNotice(`study ${id} revision ${revision} closed`);
-      return this.studyReceipt(closed);
-    });
-  }
 
   private experimentHash(input: unknown): string { return createHash("sha256").update(canonicalJson(input)).digest("hex"); }
 
@@ -6231,180 +5925,14 @@ export class Tasks {
     // Advice joins the planner's next delivery; it must not manufacture a turn beside a withheld backlog batch.
     for (const peer of this.taskPlanner(task).filter(peer => this.d.bus.isRostered(peer))) this.releaseNotice(`task #${task.id}: stall notice unavailable`, () => this.d.tell?.(peer, noteLine(HUB, "finding", text)));
   }
-  private synthesisTask(by: PeerId, id: unknown): Task {
-    requireLocalTaskPeer(by);
-    if (this.d.profile !== "research") throw new PreEffectToolRefusal("synthesis evidence is research-only; use a research profile and a visible task");
-    const task = this.studyParent(this.studyNumber(id, "taskId"));
-    if (task.profile !== "research" || by !== USER && !taskShowAllowed(by, task, this.d.roles, this.isConfiguredPlanner(by)))
-      throw new PreEffectToolRefusal("synthesis task unavailable; use a research task visible through hub_task_show");
-    return task;
-  }
 
-  private synthesisPrivate(task: Task, by: PeerId): boolean {
-    try { return !!this.d.privateTurn?.(by) || this.isPii(task) || !this.publicMetadataText(JSON.stringify(task.plan?.claims ?? [])); }
-    catch { return true; }
-  }
 
-  private synthesisPolicy(task: Task): string {
-    let root: string | undefined;
-    try { root = this.deliverablePorts(task).cwd; } catch { /* unknown is part of the fence */ }
-    return JSON.stringify([this.d.profile, this.d.routing().signals, this.d.piiPaths, this.d.deny, root]);
-  }
 
-  private synthesisRows(links: readonly EvidenceLinkV1[]) {
-    return links.map(link => ({ link, status: link.status === "withdrawn" ? "withdrawn" as const : "active" as const }));
-  }
 
-  private synthesisInventories(task: Task) {
-    const claims = task.plan?.claims;
-    if (!Array.isArray(claims) || claims.length > 50) throw new PreEffectToolRefusal("synthesis claims unavailable; refresh the task's bounded declared claim list");
-    return claims.map((_claim, index) => {
-      const identity = taskClaimIdentity(task, index + 1);
-      try {
-        const inventory = this.d.board.latestEvidenceLinks(this.d.project, task.id, identity.claimId, identity.claimRevision, 128);
-        let contradictionHistory: ReturnType<Board["evidenceContradictionHistory"]> = { ids: [], sources: [], members: [], complete: false };
-        if (inventory.complete) try { contradictionHistory = this.d.board.evidenceContradictionHistory(this.d.project, task.id, identity.claimId, identity.claimRevision, inventory.links); } catch { /* Unknown immutable history cannot erase a contradiction. */ }
-        if (contradictionHistory.complete && contradictionHistory.sources.some(id => { try { return !this.d.evidenceSourceMeta?.(id); } catch { return true; } })) contradictionHistory.complete = false;
-        return { ...identity, inventory, contradictionHistory };
-      }
-      catch { return { ...identity, inventory: { links: [] as EvidenceLinkV1[], complete: false }, contradictionHistory: { ids: [] as string[], sources: [] as string[], members: [] as string[], complete: false } }; }
-    });
-  }
 
-  private synthesisSources(links: readonly Pick<EvidenceLinkV1, "sourceId">[]): { private: boolean; key: string; bytes: number } {
-    const meta: unknown[] = [], seen = new Set<string>(); let bytes = 0;
-    for (const link of links) {
-      if (seen.has(link.sourceId)) continue; seen.add(link.sourceId);
-      const source = (() => { try { return this.d.evidenceSourceMeta?.(link.sourceId) ?? this.studySource(link.sourceId); } catch { return undefined; } })();
-      if (source?.private || source && !this.publicMetadataText(JSON.stringify(source))) return { private: true, key: "", bytes: 0 };
-      meta.push([link.sourceId, source]);
-      if (source && "bytes" in source && typeof source.bytes === "number") bytes += source.bytes;
-    }
-    return { private: false, key: createHash("sha256").update(JSON.stringify(meta)).digest("hex"), bytes };
-  }
 
-  /** Explicit authoring metadata only: no claim text, source identity, passage, origin or path. */
-  async synthesisEvidence(by: PeerId, input: unknown) {
-    const fields = this.studyFields(input, ["taskId"]), check = this.requestCheck(by, () => this.studyHold());
-    return this.studyWrite(async () => {
-      check(); const revision = this.d.board.statusRevision(), task = this.synthesisTask(by, fields.taskId);
-      if (this.synthesisPrivate(task, by)) return { taskId: task.id, status: "private" as const };
-      const claims = this.synthesisInventories(task), links = claims.flatMap(claim => [...claim.inventory.links, ...claim.contradictionHistory.sources.map(sourceId => ({ sourceId }))]);
-      if (this.synthesisSources(links).private) return { taskId: task.id, status: "private" as const };
-      const delivered = latestDeliverables(task.history) ?? [];
-      const artifacts = delivered.filter(record => !record.private && record.path && !this.experimentOutputPrivate(task, record.path))
-        .map(({ id, sha256, format }) => ({ id, sha256, format }));
-      check();
-      if (this.d.board.statusRevision() !== revision) return { taskId: task.id, status: "unavailable" as const, cause: "inventory_changed" };
-      return { taskId: task.id, taskCreated: task.created, status: "available" as const, scope: "declared_inventory" as const,
-        deliverables: artifacts, claims: claims.map(claim => {
-          const binding = inventoryBinding(this.synthesisRows(claim.inventory.links), claim.inventory.complete, claim.contradictionHistory);
-          return { claimId: claim.claimId, claimRevision: claim.claimRevision, complete: claim.inventory.complete && claim.contradictionHistory.complete,
-            ...(binding ? { inventory: binding } : {}), evidence: this.synthesisRows(claim.inventory.links).map(({ link, status }) => ({ id: link.id, revision: link.revision, status })) };
-        }) };
-    });
-  }
 
-  /** Deterministic, explicit and offline: no caller-supplied current state and no semantic/model judge. */
-  async synthesisCheck(by: PeerId, input: unknown): Promise<SynthesisReadiness | { taskId: number; status: "unavailable" | "stale"; cause: string }> {
-    return this.synthesisInspect(by, input);
-  }
 
-  private synthesisInspect(by: PeerId, input: unknown): Promise<SynthesisReadiness | { taskId: number; status: "unavailable" | "stale"; cause: string }>;
-  private synthesisInspect(by: PeerId, input: unknown, onSnapshot: (manifest: SynthesisManifestV1, current: SynthesisCurrent, report: SynthesisReadiness, valid: () => boolean) => Task): Promise<Task | SynthesisReadiness | { taskId: number; status: "unavailable" | "stale"; cause: string }>;
-  private async synthesisInspect(by: PeerId, input: unknown, onSnapshot?: (manifest: SynthesisManifestV1, current: SynthesisCurrent, report: SynthesisReadiness, valid: () => boolean) => Task): Promise<Task | SynthesisReadiness | { taskId: number; status: "unavailable" | "stale"; cause: string }> {
-    const fields = this.studyFields(input, ["taskId", "manifest"]), manifest = parseSynthesisManifest(fields.manifest);
-    if (fields.taskId !== manifest.taskId) throw new PreEffectToolRefusal("synthesis manifest names another task; refresh its task binding and retry");
-    const check = this.requestCheck(by, () => this.studyHold());
-    return this.studyWrite(async () => {
-      check(); const boardRevision = this.d.board.statusRevision(), task = this.synthesisTask(by, fields.taskId), taskId = task.id;
-      if (this.synthesisPrivate(task, by)) return { taskId, status: "private" };
-      const before = this.synthesisInventories(task), allLinks = before.flatMap(claim => claim.inventory.links);
-      const privacyLinks = [...allLinks, ...before.flatMap(claim => claim.contradictionHistory.sources.map(sourceId => ({ sourceId })))];
-      const sources = this.synthesisSources(privacyLinks);
-      if (sources.private) return { taskId, status: "private" };
-      const activeLinks = allLinks.filter(link => link.status !== "withdrawn");
-      if (this.synthesisSources(activeLinks).bytes > 64 * 1024 * 1024) return { taskId, status: "unavailable", cause: "source_input_limit" };
-      const delivered = latestDeliverables(task.history) ?? [], policy = this.synthesisPolicy(task);
-      // ponytail: any concurrent board write stales this explicit batch. A task-scoped evidence generation narrows the fence later.
-      const base = JSON.stringify([task.created, task.owner, task.reviewer, task.history.length, task.plan?.claims, delivered]);
-      const current = () => {
-        try { check(); const now = this.synthesisTask(by, taskId); return !this.synthesisPrivate(now, by)
-          && this.d.board.statusRevision() === boardRevision && this.synthesisPolicy(now) === policy
-          && JSON.stringify([now.created, now.owner, now.reviewer, now.history.length, now.plan?.claims, latestDeliverables(now.history) ?? []]) === base; }
-        catch { return false; }
-      };
-      const changed = () => {
-        check(); const now = this.synthesisTask(by, taskId);
-        if (this.synthesisPrivate(now, by) || this.synthesisSources(privacyLinks).private) return { taskId, status: "private" as const };
-        return { taskId, status: "stale" as const, cause: "context_changed" };
-      };
-      try { if (by !== USER) this.d.onReviewObserverInput?.(by); } catch { return { taskId, status: "unavailable", cause: "observer_unavailable" }; }
-      const sourceKeys = new Map<string, string | undefined>();
-      for (const link of activeLinks) if (!sourceKeys.has(link.sourceId)) {
-        let key: string | undefined;
-        try { const meta = this.d.evidenceSourceMeta?.(link.sourceId); key = meta && Number.isSafeInteger(meta.bytes) && meta.bytes >= 0 ? this.d.evidenceSourceSnapshotKey?.(link) : undefined; } catch { /* unavailable source cannot verify provenance */ }
-        sourceKeys.set(link.sourceId, key);
-      }
-      if (!current()) return changed();
-      const reads: { path: string; read: GuardedDeliverableRead }[] = [];
-      const artifact = async (reference: { id: string; sha256: string }, limit: number): Promise<SynthesisArtifactSnapshot | "private"> => {
-        const record = delivered.find(record => record.id === reference.id);
-        if (!record) return { id: reference.id, state: "missing" };
-        if (record.private || !record.path || this.experimentOutputPrivate(task, record.path)) return "private";
-        try {
-          const read = await readGuardedDeliverable(record.path, this.deliverablePorts(task, { failClosedOnDiscoveryLimit: true }), limit);
-          const text = new TextDecoder("utf-8", { fatal: true }).decode(read.data);
-          if (!this.publicMetadataText(text)) return "private";
-          reads.push({ path: record.path, read });
-          return { id: record.id, sha256: read.sha256, state: read.sha256 === reference.sha256 && record.sha256 === reference.sha256 ? "unchanged" : "changed", text };
-        } catch { return { id: record.id, state: "unknown" }; }
-      };
-      const doc = await artifact(manifest.deliverable, 256 * 1024); if (doc === "private") return { taskId, status: "private" };
-      if (!current()) return changed();
-      const bib = await artifact(manifest.bibliography, 4 * 1024 * 1024); if (bib === "private") return { taskId, status: "private" };
-      if (!current()) return changed();
-      const observed: SynthesisCurrentClaim[] = [];
-      for (const claim of before) {
-        const resolutions: NonNullable<NonNullable<SynthesisCurrent["claims"]>[number]["resolutions"]>[number][] = [];
-        for (const link of claim.inventory.links) {
-          if (!current()) return changed();
-          const withdrawn = link.status === "withdrawn";
-          if (withdrawn) { resolutions.push({ id: link.id, revision: link.revision, status: "withdrawn" }); continue; }
-          if (!this.d.evidenceSourceRead || !sourceKeys.get(link.sourceId)) { resolutions.push({ id: link.id, revision: link.revision, status: "unavailable" }); continue; }
-          let resolution: EvidenceSourceRead["resolution"];
-          try { resolution = (await this.d.evidenceSourceRead(by, link, current, { privacyReadOnly: true })).resolution; }
-          catch { resolution = { status: "unavailable", cause: "source_unavailable" }; }
-          if (resolution.status === "unavailable" && resolution.cause === "private") return { taskId, status: "private" };
-          if (!current()) return changed();
-          resolutions.push({ id: link.id, revision: link.revision, status: resolution.status === "resolved" ? "resolved" : resolution.status === "stale" ? "stale" : "unavailable" });
-        }
-        const entry = task.history.findLast(entry => entry.by === USER && entry.event === "claim verdict" && entry.claim?.slot === claim.slot && entry.claim.list === claim.claimRevision)?.claim;
-        const verdict = entry && ["supported", "unsupported", "unclear"].includes(entry.verdict) ? entry.verdict : undefined;
-        const synthesis = entry?.synthesis;
-        observed.push({ claimId: claim.claimId, claimRevision: claim.claimRevision,
-          inventory: { ...claim.inventory, links: this.synthesisRows(claim.inventory.links) },
-          contradictionHistory: claim.contradictionHistory,
-          resolutions, judgment: { present: !!verdict, ...(verdict ? { verdict } : {}), ...(verdict && synthesis ? synthesis : {}) } });
-      }
-      const finalCurrent = () => {
-        try {
-          if (!current() || this.synthesisSources(privacyLinks).key !== sources.key) return false;
-          const fencedSources = new Set<string>();
-          for (const link of activeLinks) if (!fencedSources.has(link.sourceId)) {
-            fencedSources.add(link.sourceId);
-            if (sourceKeys.get(link.sourceId) && this.d.evidenceSourceSnapshotKey?.(link) !== sourceKeys.get(link.sourceId)) return false;
-          }
-          if (reads.some(value => !guardedDeliverableCurrent(value.path, this.deliverablePorts(task, { failClosedOnDiscoveryLimit: true }), value.read))) return false;
-          return this.synthesisSources(privacyLinks).key === sources.key && current();
-        } catch { return false; }
-      };
-      if (!finalCurrent()) return changed();
-      const snapshot: SynthesisCurrent = { taskId, taskCreated: task.created, deliverable: doc, bibliography: bib, claims: observed };
-      const report = checkSynthesis(manifest, snapshot);
-      return onSnapshot ? onSnapshot(manifest, snapshot, report, finalCurrent) : report;
-    });
-  }
 
   /** Resolve declared provenance afresh, without manufacturing a #901 judgment or synthesis readiness. */
   async evidenceRead(by: PeerId, input: unknown): Promise<EvidenceReadResult> {
@@ -8183,70 +7711,12 @@ export class Tasks {
     return audit ? auditSummary({ audit: audit.id, task: audit.task, ref: audit.ref, profile: audit.profile, scoped: audit.scoped, at: audit.at }, audit.units, this.d.board.auditFindings(audit.id)) : undefined;
   }
 
-  private surveyToolInput<T>(command: "start" | "report", field: string, rule: string, read: () => T): T {
-    try { return surveyInputAt(field, rule, read); } catch (error) {
-      const problem = surveyInputProblem(error) ?? { field, rule };
-      const next = command === "report" ? "fix that field and resend hub_survey_report; tool description lists shape"
-        : "fix that field and resend ahub sdlc survey start; ahub help sdlc survey lists shape";
-      throw new PreEffectToolRefusal(`${problem.field}: ${problem.rule}; ${next}`);
-    }
-  }
   /** #1658: an over-limit or malformed report is refused before any effect, naming the field and its limit as a survey is. */
   private readbackToolInput(input: unknown): SpecReadbackReport {
     try { return parseSpecReadbackReport(input); } catch (error) {
       const problem = surveyInputProblem(error) ?? { field: "report", rule: "must be the documented closed object" };
       throw new PreEffectToolRefusal(`${problem.field}: ${problem.rule}; fix that field and resend hub_readback_report`);
     }
-  }
-  private surveyStarting = false;
-  private surveyAdmit(by: PeerId, check: () => void): void {
-    check();
-    if ((this.d.sdlc?.config().mode ?? "off") === "off") throw new PreEffectToolRefusal("advisor surveys require lifecycle advise or enforce");
-    if (this.d.privateTurn?.(by) || this.d.reviewOnly?.(by) || this.d.requestAuthority?.(by)) throw new PreEffectToolRefusal("advisor surveys are unavailable in private or child sessions");
-    const held = this.studyHold(); if (held) throw new PreEffectToolRefusal(held);
-  }
-  private surveyTask(by: PeerId, id: unknown, write = false): { task: Task; survey: StoredSurvey } {
-    const task = this.need(this.studyNumber(id, "survey task")), survey = this.d.board.surveyOfTask(task.id, task.created);
-    if (!survey || survey.repo !== this.repositories.scope({}).key || this.repositories.scope(task.refs).key !== survey.repo) throw new PreEffectToolRefusal("survey is unavailable in this project");
-    const owner = task.owner === by && this.d.bus.isRostered(by) && this.isConfiguredPlanner(by);
-    const reviewer = task.reviewer === by && this.d.bus.isRostered(by) && !!this.d.roles?.[by]?.includes("reviewer");
-    if (write ? !owner || task.state !== "in_progress" : by !== USER && !owner && !reviewer && !(this.configuredManualConductor(by) && this.d.bus.isRostered(by)))
-      throw new PreEffectToolRefusal("survey reporting requires its assigned in-progress planner; readback requires its owner, reviewer, person or current conductor");
-    return { task, survey };
-  }
-  private surveyPrivate(task: Task, by?: PeerId): boolean {
-    return this.isPii(task) || task.signals.includes("pii") || task.signals.includes("pii_path") || !!(by && this.d.privateTurn?.(by));
-  }
-  /** The existing task routing chooses one planner; no worker, scanner, issue or fix is launched. */
-  async surveyStart(by: PeerId, input: unknown = {}, fence?: () => string | undefined): Promise<{ task: number; survey: number; ref: string; focus?: SurveyFocus }> {
-    const fields = this.surveyToolInput("start", "start", "must be a closed object with optional focus", () => surveyObject(input, ["focus"])), focus = fields.focus;
-    if (focus !== undefined && (typeof focus !== "string" || !(SURVEY_FOCUS as readonly string[]).includes(focus))) this.surveyToolInput("start", "focus", "must be bugs, tests, debt, deps, dx or docs", () => { throw new Error("invalid bounded survey data"); });
-    const check = this.requestCheck(by, fence), authority = () => {
-      this.surveyAdmit(by, check);
-      if (by !== USER && !(this.configuredManualConductor(by) && this.d.bus.isRostered(by))) throw new PreEffectToolRefusal("only the person or current unique conductor may start a survey");
-    };
-    authority();
-    if (this.observerExcluded(by) || this.reviewObserverTurn(by)) throw new PreEffectToolRefusal("survey start is unavailable from observer material");
-    if (this.surveyStarting) throw new PreEffectToolRefusal("a survey is already starting");
-    const repo = this.repositories.scope({}).key, source = this.d.auditSource;
-    if (!source) throw new PreEffectToolRefusal("survey source unavailable; start the hub from the project checkout");
-    const ref = source.head();
-    if (!ref || !/^[a-f0-9]{40}$/.test(ref) || source.resolve(ref) !== ref) throw new PreEffectToolRefusal("survey commit unavailable; select a checkout with a readable commit");
-    if (this.d.board.surveyOpen(repo)) throw new PreEffectToolRefusal("a survey is already open; finish or cancel it first");
-    const brief = `${surveyBrief({ ...(focus === undefined ? {} : { focus: focus as SurveyFocus }) })}\nPinned source commit: ${ref}\nRead this exact commit, including during vetting. Findings are declarations, never host proof of independent source review.\nSubmit candidates with hub_survey_report {id: <this task>, findings: [...]}; explicit vet decisions use vet: [...].\n${this.consideredBrief(repo, ref)}`;
-    if (!this.publicMetadataText(brief)) throw new PreEffectToolRefusal("survey brief is not public");
-    this.surveyStarting = true;
-    try { return await this.studyWrite(async () => {
-      const guard = () => { authority(); if (this.d.auditSource !== source || this.repositories.scope({}).key !== repo || this.d.board.surveyOpen(repo)) throw new PreEffectToolRefusal("survey source or open-survey admission changed"); };
-      guard();
-      let surveyID: number | undefined;
-      const task = await this.propose(by, { title: `Advisor survey${focus ? ` (${focus})` : ""} at ${ref.slice(0, 12)}`, detail: brief, class: "plan" }, undefined, undefined,
-        () => { guard(); return undefined; }, created => {
-          if (this.surveyPrivate(created, by)) throw new PreEffectToolRefusal("survey brief privacy was not cleared");
-          surveyID = this.d.board.surveyCreate({ task: created.id, taskCreated: created.created, repo, ref, ...(focus === undefined ? {} : { focus: focus as SurveyFocus }), by, at: this.d.now?.() ?? Date.now() });
-        });
-      return { task: task.id, survey: surveyID!, ref, ...(focus === undefined ? {} : { focus: focus as SurveyFocus }) };
-    }); } finally { this.surveyStarting = false; }
   }
   private consideredChanges(repo: string, ref?: string): (entryRef?: string) => string[] | undefined {
     // ponytail: distinct refs still use synchronous reads within the existing ledger window per key; batch through an async audit port if histories outgrow interactive readback.
@@ -8358,87 +7828,6 @@ export class Tasks {
       void Promise.all(findings.map(finding => this.recordConsideredFinding(task, finding, kind === "audit" ? undefined : finding.rationale, kind, ref)))
         .then(ids => { if (ids.some(id => id === undefined)) this.releaseNotice(`task #${task.id}: considered rejection ledger admission changed; source decision remains saved`); })
         .catch(() => this.releaseNotice(`task #${task.id}: considered rejection ledger unavailable`));
-    });
-  }
-  surveyShow(by: PeerId, id: unknown) {
-    const check = this.requestCheck(by); this.surveyAdmit(by, check);
-    const { task, survey } = this.surveyTask(by, id);
-    if (this.surveyPrivate(task, by)) return { task: task.id, status: "private" as const };
-    const revision = this.d.board.statusRevision(), policy = JSON.stringify([this.d.roles, this.d.routing(), this.d.piiPaths]);
-    const full = by === USER || this.d.bus.isRostered(by) && (task.owner === by && this.isConfiguredPlanner(by) || task.reviewer === by && !!this.d.roles?.[by]?.includes("reviewer"));
-    const stored = this.d.board.surveyFindings(survey.id), changes = this.consideredChanges(survey.repo, survey.ref);
-    if (stored.some(row => !this.publicMetadataText(JSON.stringify(row.finding)) || this.signalsFor({ title: row.finding.id, detail: JSON.stringify(row.finding), refs: { paths: row.finding.paths } }).some(signal => signal === "pii" || signal === "pii_path"))) return { task: task.id, status: "private" as const };
-    const items = stored.map(row => {
-      const finding = full ? row.finding : publicSurveyFinding(row.finding), before = this.consideredBefore(task, row.finding, survey.ref, changes);
-      const details = this.consideredDetails(survey.repo, row.finding.id, row.finding.pass, survey.ref, changes);
-      return { ...finding, ...(row.decision ? { verdict: row.decision.verdict } : {}), ...before, rejected: details.items, rejectedComplete: details.complete };
-    });
-    this.surveyAdmit(by, check);
-    const now = this.surveyTask(by, id);
-    if (this.surveyPrivate(now.task, by)) return { task: task.id, status: "private" as const };
-    if (this.d.board.statusRevision() !== revision || now.task.history.length !== task.history.length || JSON.stringify([this.d.roles, this.d.routing(), this.d.piiPaths]) !== policy) throw new PreEffectToolRefusal("survey changed during readback; reload before reading");
-    return { task: task.id, survey: survey.id, ref: survey.ref, ...(survey.focus ? { focus: survey.focus } : {}), status: "available" as const, items };
-  }
-  async surveyReport(by: PeerId, input: unknown, fence?: () => string | undefined) {
-    const fields = this.surveyToolInput("report", "report", "must be a closed object with id and findings, vet or show", () => surveyObject(input, ["id", "findings", "vet", "show"]));
-    this.surveyToolInput("report", "id", "must be a positive integer survey task id", () => { if (!Number.isSafeInteger(fields.id) || (fields.id as number) < 1) throw new Error("invalid bounded survey data"); });
-    this.surveyToolInput("report", "show", "must be true for read-only show and cannot include findings or vet decisions", () => {
-      if (fields.show !== undefined && fields.show !== true || fields.show && (fields.findings !== undefined || fields.vet !== undefined)) throw new Error("invalid bounded survey data");
-    });
-    if (fields.show) { this.requestCheck(by, fence)(); return this.surveyShow(by, fields.id); }
-    const findings = fields.findings === undefined ? [] : this.surveyToolInput("report", "findings", "must match the documented finding array", () => parseSurveyFindings(fields.findings));
-    const decisions = fields.vet === undefined ? [] : this.surveyToolInput("report", "vet", "must match the documented vet array", () => parseSurveyVetDecisions(fields.vet));
-    const check = this.requestCheck(by, fence), guard = () => { this.surveyAdmit(by, check); return this.surveyTask(by, fields.id, true); };
-    const initial = guard();
-    if (this.surveyPrivate(initial.task, by) || this.observerExcluded(by) || this.reviewObserverTurn(by)) throw new PreEffectToolRefusal("survey writes unavailable during private or observer work");
-    if (!findings.length && !decisions.length) throw new PreEffectToolRefusal("report: needs findings or explicit vet decisions; fix that field and resend hub_survey_report; tool description lists shape");
-    const observerExcluded = this.observerExcluded(by); // Capture before any awaited screen; never forward observer material.
-    if (observerExcluded) throw new PreEffectToolRefusal("survey observer input is unavailable");
-    return this.studyWrite(async () => {
-      const { task, survey } = guard(), boardRevision = this.d.board.statusRevision(), policy = JSON.stringify([this.d.sdlc?.config().mode, this.d.roles, this.d.routing(), this.d.piiPaths]);
-      const current = () => {
-        const now = guard();
-        if (now.task.created !== task.created || now.task.history.length !== task.history.length || now.task.owner !== task.owner || this.surveyPrivate(now.task, by)
-          || this.d.board.statusRevision() !== boardRevision || JSON.stringify([this.d.sdlc?.config().mode, this.d.roles, this.d.routing(), this.d.piiPaths]) !== policy) throw new PreEffectToolRefusal("survey authority, privacy or policy changed; reload before reporting");
-      };
-      const existing = this.d.board.surveyFindings(survey.id), merged = new Map(existing.map(row => [row.finding.id, row.finding]));
-      for (const finding of findings) { const prior = merged.get(finding.id); if (prior && JSON.stringify(prior) !== JSON.stringify(finding)) throw new PreEffectToolRefusal("findings[].id: survey candidate id already records different content; fix that field and resend hub_survey_report; tool description lists shape"); merged.set(finding.id, finding); }
-      const text = JSON.stringify({ findings: this.surveyToolInput("report", "findings", "combined findings must remain within the documented bounds", () => parseSurveyFindings([...merged.values()])), decisions });
-      if (!this.publicMetadataText(text)) throw new PreEffectToolRefusal("survey metadata was not cleared as public");
-      if (this.screenOn() && (await this.screenCall(text)).label !== "clear") throw new PreEffectToolRefusal("survey metadata privacy screening was unavailable or refused");
-      current();
-      const changes = this.consideredChanges(survey.repo, survey.ref);
-      const cards: SurveyPreparedCard[] = [], rejections: ConsideredEntry[] = [], reconsiderations: ConsideredEntry[] = [];
-      const items: { id: string; rejectedBefore: boolean; change: "none" | "unchanged" | "changed" | "unknown"; suppressed: boolean }[] = [];
-      for (const decision of decisions) {
-        const finding = merged.get(decision.id); if (!finding) throw new PreEffectToolRefusal("vet[].id: vet decision names an unknown survey candidate; fix that field and resend hub_survey_report; tool description lists shape");
-        const before = this.consideredBefore(task, finding, survey.ref, changes); items.push({ id: finding.id, ...before });
-        const entry = (reason: string): ConsideredEntry => ({ repo: survey.repo, id: finding.id, pass: finding.pass, paths: finding.paths, reason, ref: survey.ref,
-          source: { task: task.id, created: task.created, kind: "survey" }, ...(finding.pass === "security" ? { withheld: true } : {}) });
-        if (decision.verdict === "rejected") { rejections.push(entry(decision.reason!)); continue; }
-        if (before.suppressed && !decision.reason) continue;
-        if (before.rejectedBefore && decision.reason) reconsiderations.push(entry(decision.reason));
-        const key = surveyFindingKey(survey.repo, finding.pass, finding.id), security = finding.pass === "security";
-        const history = this.d.board.surveyCardHistory(key), reopens = history.active ? undefined : history.closed;
-        current();
-        const reopenReason = security ? "explicit current vet; security details remain in the authorized survey"
-          : decision.reason ?? (before.change === "changed" ? "affected paths changed since the recorded rejection" : "explicit current vet; no applicable rejected finding remains");
-        const reopening = reopens === undefined ? {} : { reopens, reopenReason };
-        const draft = { title: security ? `Survey security finding ${finding.id}` : `Survey ${finding.confidence}: ${finding.id}`,
-          detail: `${key}\nSource survey task ${task.id} at ${survey.ref}.\n${finding.confidence === "low" ? "Read-only investigation. Do not edit files or execute a fix." : "Prepare a backlog plan. Do not execute a fix."}${security ? "\nSecurity details withheld; read the source survey with authorized task access." : `\nEvidence: ${finding.evidence}\nImpact: ${finding.impact}\nEffort: ${finding.effort}\nRisk: ${finding.risk}\nFix sketch: ${finding.fix_sketch}`}${reopens === undefined ? "" : `\nReopened from hub task ${reopens}: ${reopenReason}`}`,
-          refs: security ? {} : { paths: finding.paths } };
-        if (Buffer.byteLength(draft.detail) > SURVEY_LIMITS.cardBytes) throw new PreEffectToolRefusal("survey card exceeds its detail bound; shorten the finding or reconsideration reason");
-        const signals = this.signalsFor(draft);
-        if (this.isPii({ signals }) || signals.includes("pii") || signals.includes("pii_path") || !this.publicMetadataText(JSON.stringify(draft))) throw new PreEffectToolRefusal("survey candidate card is not public");
-        if (this.screenOn() && (await this.screenCall(JSON.stringify(draft))).label !== "clear") throw new PreEffectToolRefusal("survey card privacy screening was unavailable or refused");
-        current(); cards.push({ id: finding.id, key, ...draft, class: finding.confidence === "low" ? "triage" : "plan", signals, ...reopening });
-      }
-      current();
-      const result = this.d.board.surveyApply(survey.id, { findings, decisions, by, at: this.d.now?.() ?? Date.now(), cards, rejections, reconsiderations },
-        { boardRevision, taskCreated: task.created, taskFlowRevision: task.history.length, owner: task.owner! });
-      for (const id of result.createdIDs) this.incomingBacklog.add(id);
-      this.releaseNotice(`survey task ${task.id}: ${result.createdIDs.length} backlog candidates created`);
-      return { task: task.id, survey: survey.id, status: "recorded" as const, ...result, items };
     });
   }
 
