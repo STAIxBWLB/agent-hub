@@ -15,7 +15,7 @@ afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await c
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const until = async (condition: () => boolean, ms = 8000) => { const end = Date.now() + ms; while (!condition() && Date.now() < end) await sleep(20); return condition(); };
 
-async function rig() {
+async function rig(conductor = false) {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-sdlc-sync-"))), project = join(root, "project"), bin = join(root, "bin"), stateDir = join(project, "state");
   mkdirSync(stateDir, { recursive: true }); mkdirSync(bin);
   const calls = join(root, "calls.jsonl"), oldPath = process.env.PATH;
@@ -41,13 +41,14 @@ else process.stdout.write("{}");
   const ghFile = join(bin, "gh"); writeFileSync(ghFile, shim); chmodSync(ghFile, 0o755);
   process.env.PATH = `${bin}:${oldPath ?? ""}`;
   const daemon = await startDaemon({ cwd: project, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, notifier: () => {}, ciWatch: { pollMs: 40, deadlineMs: 20_000 }, config: {
-    ...DEFAULT_CONFIG, roles: { codex: ["implementer"], pi: ["reviewer"], claude: ["planner"] }, roster: { ...DEFAULT_CONFIG.roster, codex: true, pi: true, claude: false, kimi: false, qwen: false, jcode: false, local: false }, batch_ms: 0,
+    ...DEFAULT_CONFIG, roles: { codex: ["implementer"], pi: ["reviewer"], claude: conductor ? ["planner", "conductor"] : ["planner"] }, roster: { ...DEFAULT_CONFIG.roster, codex: true, pi: true, claude: conductor, kimi: false, qwen: false, jcode: false, local: false }, batch_ms: 0,
     memory: { ...DEFAULT_CONFIG.memory, enabled: false, native: false }, inference: { ...DEFAULT_CONFIG.inference, enabled: false }, mlx: { ...DEFAULT_CONFIG.mlx, enabled: false },
     snapshots: { enabled: false, keep: 1 }, pi: { ...DEFAULT_CONFIG.pi, enabled: false, auto_start: false }, research: { ...DEFAULT_CONFIG.research, enabled: false } } });
   stop = daemon.stop;
   const person = await ControlClient.connect(stateDir, { role: "console", projectRoot: project }); cleanup.push(() => person.close());
   const watchReads = () => existsSync(calls) ? readFileSync(calls, "utf8").split("\n").filter(line => line.includes("READY_FOR_REVIEW_EVENT") || line.includes("statusCheckRollup")).length : 0;
-  return { person, bound, linked, watchReads, stateDir };
+  const historyOf = (id: number) => { const reader = new Board(join(stateDir, "hub.db")); try { return reader.get(id)!; } finally { reader.close(); } };
+  return { person, bound, linked, watchReads, stateDir, historyOf };
 }
 
 test("preview writes nothing, a stale fingerprint is refused before any write, and the right one binds the PR and head and wakes the watcher", async () => {
@@ -72,4 +73,19 @@ test("preview writes nothing, a stale fingerprint is refused before any write, a
   expect(await until(() => watchReads() >= 1)).toBe(true); // the head record woke ci-watch on the live head
   const after = await person.request({ t: "sdlc", op: "sync" });
   expect(after.operations).toEqual([]);
+}, 40_000);
+
+test("a conductor apply through the daemon records the conductor, not the person", async () => {
+  const { bound, linked, historyOf, stateDir } = await rig(true);
+  const conductor = await ControlClient.connect(stateDir, { role: "tools", peer: "claude" }); cleanup.push(() => conductor.close());
+  const preview = await conductor.request({ t: "sdlc", op: "sync" });
+  expect(preview.ok, JSON.stringify(preview)).toBe(true);
+  const applied = await conductor.request({ t: "sdlc", op: "sync", apply: true, confirm: preview.fingerprint });
+  expect(applied.ok, JSON.stringify(applied)).toBe(true);
+  expect(applied.results.map((row: { ok: boolean }) => row.ok)).toEqual([true, true]);
+  for (const id of [bound.id, linked.id]) {
+    const entry = historyOf(id).history.at(-1)!;
+    expect(entry.by).toBe("claude");
+  }
+  expect(historyOf(linked.id).sdlc?.issue).toBe(1856);
 }, 40_000);
