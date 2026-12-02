@@ -5,7 +5,7 @@ import { canonicalPath, realPath } from "./project.ts";
 import { defaultPeerRoles } from "../adapters/definitions/native-adapter-policy.ts";
 import { isBuiltinAdapterKind } from "../adapters/definitions/native-help.ts";
 import type { AdapterDefinition, StartForm, ProjectAdapterCatalog } from "../adapters/registry-types.ts";
-import { isPermissionMode, type PermissionMode } from "./permission-mode.ts";
+import { isPermissionMode, type PermissionMode } from "./permission-paths.ts";
 import { isReviewScope } from "./review-scope.ts";
 import { isNativeModelToken } from "../adapters/model-token.ts";
 

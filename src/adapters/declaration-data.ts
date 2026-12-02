@@ -1,6 +1,5 @@
 import { configuredPullDefinition } from "./configured-pull.ts";
 import type { ConfiguredPrintAdapterConfig } from "./configured-print.ts";
-import type { PermissionMode } from "../hub/permission-mode.ts";
 import { shellQuote } from "../cli/shell-quote.ts";
 import { readConfiguredAdapters, configuredHeadlessFactory, MODES, freeze } from "./configured-adapter-policy.ts";
 import { presetStatusById } from "./presets.ts";
@@ -12,7 +11,7 @@ import { externalMetadataDefinitions, moduleArray, moduleDataObject, moduleText 
 import { readControl, stateDirFor } from "../hub/control-client.ts";
 import { conductorPeer } from "../hub/conductor-peer.ts";
 import { configRefusal } from "../hub/config-trust.ts";
-import { isPermissionMode } from "../hub/permission-mode.ts";
+import { isPermissionMode, type PermissionMode } from "../hub/permission-paths.ts";
 import { validateInstances, type InstancesConfig } from "../hub/instances.ts";
 import { checkInstanceAccounts, readAccounts, type Accounts } from "../hub/accounts.ts";
 
