@@ -20,7 +20,7 @@ export interface NativeCliEntryContext {
   connectOnce(timeoutMs: number): Promise<ControlClient>;
   fail(message: string): never;
   exec(bin: string, argv: string[], tool?: "claude" | "codex" | "kimi"): never;
-  execWithEnv(bin: string, argv: string[], extra: NodeJS.ProcessEnv): never;
+  execWithEnv(bin: string, argv: string[], extra: NodeJS.ProcessEnv, replace?: boolean): never;
   takeFlags(argv: string[], single: string[], repeated: string[]): { one: Record<string, string>; many: Record<string, string[]>; rest: string[] };
   helpers: {
     /** Fixed host validation; the entry never chooses or creates an execution worktree. */
