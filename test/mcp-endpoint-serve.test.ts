@@ -112,3 +112,19 @@ test("two recoverers of one stale socket: exactly one listens and the other neve
   await sleep(150);
   expect(endpointOf(winners[0]!.result).sessions()).toHaveLength(1);
 });
+
+test("bytes that arrive while the uid check waits are bounded: a client that keeps sending is cut off, not buffered without limit", async () => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const { result } = await start(homeDir(), { uidOfPid: async () => { await held; return process.getuid?.(); } });
+  const client = await connect(endpointOf(result).path);
+  let closed = false;
+  client.socket.once("close", () => { closed = true; });
+  client.socket.write(`${hello}\n`);
+  const junk = Buffer.alloc(64 * 1024, 0x61);
+  for (let i = 0; i < 64 && !closed; i++) { client.socket.write(junk); await sleep(5); }
+  await sleep(100);
+  expect(closed).toBe(true);
+  release();
+  expect(endpointOf(result).sessions()).toHaveLength(0);
+});

@@ -141,7 +141,10 @@ export async function startMcpEndpoint(options: McpEndpointOptions): Promise<Mcp
     };
     socket.on("data", chunk => {
       if (closed) return;
-      buffer = Buffer.concat([buffer, typeof chunk === "string" ? Buffer.from(chunk) : chunk]);
+      const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+      // The same bound drain() applies to one line also holds while it awaits the uid check: a hello plus one request before the session, two lines after it.
+      if (buffer.length + bytes.length > (session ? 2 * LINE_BYTES : HELLO_BYTES + LINE_BYTES)) return close();
+      buffer = Buffer.concat([buffer, bytes]);
       void drain();
     });
   });
