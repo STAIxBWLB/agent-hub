@@ -11,6 +11,11 @@ The baseline is the AC3/AC4 comment on [#1778](https://github.com/STAIxBWLB/agen
 
 Both commands still enter the common path in `src/cli/main.ts` before dispatch, including its static imports of `src/hub/config.ts` and `src/cli/console-state.ts`. These are remaining imports, and the timing measurement does not isolate their individual cost.
 
-The AC4 baseline was 52M physical footprint for the resident Codex wrapper and 65M for `ahub up`. No after footprint was measured before stopping at the AC3 decision point. No live account was started.
+## AC4 resident processes
 
-AC5 remains open. The committed `plugins/agent-hub/server.js` still has source markers for `src/adapters/acp.ts`, `src/adapters/codex-appserver.ts` and `src/adapters/pi.ts`. The build gate and release note were left for the decision on how to proceed with T5.
+| Process | Before | After |
+| --- | ---: | ---: |
+| Resident `ahub codex` wrapper | 52M | 43M |
+| Resident `ahub up` console | 65M | 44M |
+
+Both columns use the physical footprint reported by `top -l 1 -pid <pid> -stats pid,command,mem` on macOS. The baseline sampled existing sessions. The after sample used the same scratch installation as AC3. Codex connected to a loopback fixture and stayed resident while a shell stub slept. The console ran `ahub up --no-agents` in a scratch PTY with memory and inference disabled. The sample covers the console process, excluding the daemon and stub. The scratch hub was stopped after sampling. No live agent account was started.
