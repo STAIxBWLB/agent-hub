@@ -128,3 +128,35 @@ test("bytes that arrive while the uid check waits are bounded: a client that kee
   release();
   expect(endpointOf(result).sessions()).toHaveLength(0);
 });
+
+test("a relay that ends while the uid check waits leaves no session and no onSession call", async () => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const opened: string[] = [];
+  const { result } = await start(homeDir(), { uidOfPid: async () => { await held; return process.getuid?.(); }, onSession: (session: { id: string }) => opened.push(session.id) });
+  const endpoint = endpointOf(result);
+  const client = await connect(endpoint.path);
+  client.socket.write(`${hello}\n`);
+  await sleep(50);
+  client.socket.end();
+  await sleep(100);
+  release();
+  await sleep(100);
+  expect(opened).toHaveLength(0);
+  expect(endpoint.sessions()).toHaveLength(0);
+});
+
+test("a socket the probe cannot judge is not stale: an owner refuses and leaves it, only ECONNREFUSED or ENOENT counts as stale", async () => {
+  const home = homeDir();
+  const probe = await start(home);
+  const path = endpointOf(probe.result).path;
+  await endpointOf(probe.result).stop();
+  leaveStaleSocket(path);
+  // A mode-000 socket file makes connect fail with EACCES, an error that says nothing about whether a listener exists. The 1 s timeout takes the same branch;
+  // a listener that accepts too slowly cannot be built without a seam on the probe, so EACCES stands for the "maybe alive" class.
+  chmodSync(path, 0o000);
+  const { result } = await start(home, { exclusiveOwner: true });
+  expect(result.ok).toBe(false);
+  expect(existsSync(path)).toBe(true);
+  chmodSync(path, 0o600);
+});

@@ -71,13 +71,14 @@ function ensurePrivateDirectory(path: string, uid: number | undefined, label: st
 }
 
 /** Whether something answers on the socket path: a live hub already owns it. */
+/** True unless the path is positively unserved: only ECONNREFUSED (a socket file nobody listens on) or ENOENT counts as stale. A timeout, EACCES or any other error is "maybe alive" and keeps the refusal. */
 function answers(path: string): Promise<boolean> {
   return new Promise(resolve => {
     const probe = createConnection(path);
-    const done = (alive: boolean) => { probe.destroy(); resolve(alive); };
+    const done = (maybeAlive: boolean) => { probe.destroy(); resolve(maybeAlive); };
     probe.once("connect", () => done(true));
-    probe.once("error", () => done(false));
-    probe.setTimeout(1000, () => done(false));
+    probe.once("error", error => done(!["ECONNREFUSED", "ENOENT"].includes((error as NodeJS.ErrnoException).code ?? "")));
+    probe.setTimeout(1000, () => done(true));
   });
 }
 
@@ -105,7 +106,7 @@ export async function startMcpEndpoint(options: McpEndpointOptions): Promise<Mcp
     const timer = setTimeout(close, options.helloTimeoutMs ?? HELLO_MS);
     timer.unref?.();
     socket.on("error", () => close());
-    socket.on("close", () => { clearTimeout(timer); if (session) { sessions.delete(session.id); options.onClose?.(session); } });
+    socket.on("close", () => { closed = true; clearTimeout(timer); if (session) { sessions.delete(session.id); options.onClose?.(session); } });
     // Lines are handled one at a time: the uid check awaits, and bytes that arrive meanwhile wait in the buffer.
     let draining = false;
     const drain = async () => {
@@ -123,7 +124,7 @@ export async function startMcpEndpoint(options: McpEndpointOptions): Promise<Mcp
             const hello = line.length <= HELLO_BYTES ? validateHello(line, options.token) : undefined;
             if (!hello) return close();
             const owner = await uidOf(hello.pid);
-            if (closed) return;
+            if (closed || socket.destroyed) return;
             if (uid !== undefined && owner !== uid) return close();
             clearTimeout(timer);
             const label = options.accountLabel(hello.home, hello.peer);
