@@ -1,3 +1,4 @@
+import { untilExpectDeadline3000Sleep5P1 as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,7 +24,6 @@ const ANSWER_TEXT = "ANSWER_TEXT_CANARY selected by the person";
 const ANSWERS = [{ questionId: "choice", optionIds: ["a"], other: ANSWER_TEXT }];
 const ASK = { questions: [{ id: "choice", prompt: "Select a fixture option", options: [{ id: "a", label: "Option A" }, { id: "b", label: "Option B" }], allowOther: true }] };
 const PROVENANCE = "answered by claude on the person's instruction";
-const until = async (condition: () => boolean) => { const deadline = Date.now() + 3000; while (!condition() && Date.now() < deadline) await Bun.sleep(5); expect(condition()).toBe(true); };
 class Peer extends BasePeer {
   got: Envelope[] = [];
   get nativeSession() { return `${this.id}-fixture-session`; }

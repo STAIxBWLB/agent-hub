@@ -1,3 +1,4 @@
+import { until100TriesAt5Ms as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,7 +9,6 @@ import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
-async function until(check: () => boolean) { for (let i = 0; i < 100 && !check(); i++) await Bun.sleep(5); expect(check()).toBe(true); }
 async function fixture() {
   const root = mkdtempSync(join(tmpdir(), "ahub-offer-detach-")), stateDir = join(root, "state");
   const options = { cwd: root, stateDir, projectId: "offer-detach", controlPort: 0, codexAppPort: 0, codexProxyPort: 0,

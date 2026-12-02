@@ -1,3 +1,4 @@
+import { until300TriesAt5Ms as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,7 +19,6 @@ import { realPath } from "../src/hub/project.ts";
 import { taskRecords } from "../src/hub/research.ts";
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const f of cleanup.splice(0).reverse()) await f(); });
-const until = async (f: () => boolean) => { for (let i = 0; i < 300 && !f(); i++) await Bun.sleep(5); expect(f()).toBe(true); };
 const root = () => { const dir = realPath(mkdtempSync(join(tmpdir(), "ahub-profile-"))); cleanup.push(() => rmSync(dir, { recursive: true, force: true })); return dir; };
 class Peer extends BasePeer {
   async start() { this.setState("idle"); } async stop() {} async deliver() {}

@@ -9,7 +9,7 @@ import { newEnvelope } from "../src/hub/envelope.ts";
 import { hubGitSync } from "../src/hub/git.ts";
 import { realPath } from "../src/hub/project.ts";
 import { Turns } from "../src/hub/snapshots.ts";
-import { untilExpectTries500Sleep10P1V2 as until } from "./helpers/until.ts";
+import { until500TriesAt10MsWithLabel as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });

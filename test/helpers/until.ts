@@ -22,17 +22,10 @@ export const untilThrowLoopSleepIntervalAsyncP1 = async (condition: () => boolea
   if (!(await condition())) throw new Error(`timed out waiting for ${label}`);
 };
 
-export const untilExpectTries300Sleep10P1 = async (condition: () => boolean) => { for (let i = 0; i < 300 && !condition(); i++) await Bun.sleep(10); expect(condition()).toBe(true); };
-
 export async function untilExpectDeadline3000Sleep5P1(check: () => boolean) {
   const deadline = Date.now() + 3000;
   while (!check() && Date.now() < deadline) await Bun.sleep(5);
   expect(check()).toBe(true);
-}
-
-export async function untilExpectTries500Sleep10P1V2(condition: () => boolean, label: string): Promise<void> {
-  for (let attempt = 0; attempt < 500 && !condition(); attempt++) await Bun.sleep(10);
-  expect(condition(), label).toBe(true);
 }
 
 export const untilExpectTries400Sleep10P1 = async (condition: () => boolean) => {
@@ -55,20 +48,11 @@ export async function untilExpectTries400Sleep5P1(ready: () => boolean, label: s
   expect(ready(), label).toBe(true);
 }
 
-export const untilExpectTries500Sleep10P1V3 = async (condition: () => boolean, what: string) => { for (let i = 0; i < 500 && !condition(); i++) await Bun.sleep(10); expect(condition(), what).toBe(true); };
-
 export async function untilExpectTries100Sleep1P1(condition: () => boolean) { for (let i = 0; i < 100 && !condition(); i++) await Bun.sleep(1); expect(condition()).toBe(true); }
 
 export const untilThrowTries400Sleep10P1 = async (cond: () => boolean, what = "condition") => { for (let i = 0; i < 400 && !cond(); i++) await Bun.sleep(10); if (!cond()) throw new Error(`timed out waiting for ${what}`); };
 
-export async function untilExpectTries500Sleep10P1V4(condition: () => boolean, name: string) {
-  for (let attempt = 0; attempt < 500 && !condition(); attempt++) await Bun.sleep(10);
-  expect(condition(), name).toBe(true);
-}
-
 export const untilThrowLoopSleep20P1 = async (condition: () => boolean, label: string, attempts = 300) => { for (let i = 0; i < attempts && !condition(); i++) await Bun.sleep(20); if (!condition()) throw new Error(`timed out waiting for ${label}`); };
-
-export const untilExpectTries300Sleep10P1V2 = async (check: () => boolean) => { for (let i = 0; i < 300 && !check(); i++) await Bun.sleep(10); expect(check()).toBe(true); };
 
 export const untilExpectTries200SleepXP1 = async (cond: () => boolean) => {
   for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setTimeout(r, 5));
@@ -79,11 +63,6 @@ export async function untilExpectTries400Sleep5P1V2(condition: () => boolean): P
   for (let attempt = 0; attempt < 400 && !condition(); attempt++) await Bun.sleep(5);
   expect(condition()).toBe(true);
 }
-
-export const untilExpectTries300Sleep10P1V3 = async (f: () => boolean) => { for (let i = 0; i < 300 && !f(); i++) await Bun.sleep(10); expect(f()).toBe(true); };
-
-export const untilExpectTries300Sleep10P1V4 = async (ok: () => boolean) => { for (let i = 0; i < 300 && !ok(); i++) await Bun.sleep(10); expect(ok()).toBe(true); };
-
 
 type UntilCondition = () => boolean;
 
@@ -110,3 +89,29 @@ export const until600TriesAt5MsWithLabel = countedUntil(600, 5, true);
 export const until500TriesAt10Ms = countedUntil(500, 10);
 export const until350TriesAt10Ms = countedUntil(350, 10);
 export const until400TriesAt10MsWithDefaultLabel = countedUntil(400, 10, "condition");
+export const until200TriesAt5MsWithLabel = countedUntil(200, 5, true);
+export const until200TriesAt10MsWithLabel = countedUntil(200, 10, true);
+export const until2000TriesAt5MsWithLabel = countedUntil(2000, 5, true);
+export const until1000TriesAt5MsWithLabel = countedUntil(1000, 5, true);
+export const until100TriesAt5Ms = countedUntil(100, 5);
+
+export const untilExpectTries300Sleep10P1 = countedUntil(300, 10);
+export const until500TriesAt10MsWithLabel = countedUntil(500, 10, true);
+
+function deadlineUntil(defaultTimeout: number, interval: number) {
+  return async (condition: UntilCondition, timeout = defaultTimeout) => {
+    const end = Date.now() + timeout;
+    while (!condition() && Date.now() < end) await Bun.sleep(interval);
+    expect(condition()).toBe(true);
+  };
+}
+
+export const until3000MsAt10Ms = deadlineUntil(3000, 10);
+export const until5000MsAt10Ms = deadlineUntil(5000, 10);
+export const until10000MsAt10Ms = deadlineUntil(10000, 10);
+
+export async function until8000MsAt20MsWithLabel(condition: UntilCondition, label: string, timeout = 8000): Promise<void> {
+  const end = Date.now() + timeout;
+  while (!condition() && Date.now() < end) await Bun.sleep(20);
+  expect(condition(), label).toBe(true);
+}

@@ -1,3 +1,4 @@
+import { until1000TriesAt5MsWithLabel as until } from "./helpers/until.ts";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -15,7 +16,6 @@ import { startBroker } from "../src/broker/server.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-const until = async (condition: () => boolean, label: string) => { for (let i = 0; i < 1000 && !condition(); i++) await Bun.sleep(5); expect(condition(), label).toBe(true); };
 const capability = buildCapability({ kind: "command", name: "probe", source: "published", invoke: "prompt", sideEffect: "read", description: "Public read probe",
   inputSchema: { type: "object", properties: { input: { type: "string" }, z: { type: "string" } }, required: ["input"], additionalProperties: false } })!;
 class Sink extends BasePeer {

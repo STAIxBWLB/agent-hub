@@ -12,7 +12,7 @@ import { readEvents } from "../src/hub/events.ts";
 import { assign, currentRouting, loadRouting, OVERLAY_FILE, overlayToml, parseOverlay } from "../src/hub/routing.ts";
 import { checkSettingValue, NEVER_EDITABLE, settingDef, settingRefusal, SETTINGS, undoSetting, writeConfigSetting, writeRoutingSetting, type SettingDef, type SettingRow } from "../src/hub/settings.ts";
 import { SETTINGS_MS, startDashboard, type DashboardSession } from "../src/hub/ui.ts";
-import { untilExpectTries300Sleep10P1V2 as until } from "./helpers/until.ts";
+import { untilExpectTries300Sleep10P1 as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });

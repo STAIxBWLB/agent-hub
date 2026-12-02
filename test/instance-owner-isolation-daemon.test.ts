@@ -8,7 +8,7 @@ import { ControlClient } from "../src/hub/control-client.ts";
 import { hubGitSync } from "../src/hub/git.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import type { Envelope } from "../src/hub/envelope.ts";
-import { untilExpectTries500Sleep10P1V4 as until } from "./helpers/until.ts";
+import { until500TriesAt10MsWithLabel as until } from "./helpers/until.ts";
 
 class BusyBase extends BasePeer {
   async start() { this.setState("busy"); }

@@ -1,3 +1,4 @@
+import { until200TriesAt10MsWithLabel as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,10 +23,6 @@ function parsePiFlags(args: string[]): Record<string, unknown> {
 }
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-async function until(check: () => boolean, label: string) {
-  for (let i = 0; i < 200 && !check(); i++) await Bun.sleep(10);
-  expect(check(), label).toBe(true);
-}
 function rig() {
   const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-continuity-daemon-"))), stateDir = join(cwd, ".agenthub", "state");
   cleanup.push(() => rmSync(cwd, { recursive: true, force: true }));

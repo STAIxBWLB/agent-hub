@@ -1,3 +1,4 @@
+import { until10000MsAt10Ms as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -8,7 +9,6 @@ import { ControlClient } from "../src/hub/control-client.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-const until = async (ok: () => boolean) => { for (const end = Date.now() + 10000; !ok() && Date.now() < end;) await Bun.sleep(10); expect(ok()).toBe(true); };
 const lines = (file: string) => existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
 
 for (const kind of ["claude", "codex"] as const) test(`daemon ${kind} review variant uses fresh isolated children and records pool family`, async () => {

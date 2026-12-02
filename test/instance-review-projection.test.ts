@@ -12,7 +12,7 @@ import { realPath } from "../src/hub/project.ts";
 import { repoOf, Turns } from "../src/hub/snapshots.ts";
 import { snapshotBytes } from "../src/hub/projected-diff.ts";
 import { shellQuote } from "../src/cli/shell-quote.ts";
-import { untilExpectTries500Sleep10P1V2 as until } from "./helpers/until.ts";
+import { until500TriesAt10MsWithLabel as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });

@@ -1,3 +1,4 @@
+import { until8000MsAt20MsWithLabel as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -146,7 +147,6 @@ test("AC3: the origin peer has no authority in B: accept, review, approve, assig
   try { expect(still.board.get(sent.task)!.state).toBe("proposed"); expect(still.board.get(sent.task)!.owner).toBeNull(); } finally { still.close(); }
 }, 60_000);
 
-const until = async (check: () => boolean, label: string, ms = 8000) => { const end = Date.now() + ms; while (!check() && Date.now() < end) await Bun.sleep(20); expect(check(), label).toBe(true); };
 
 test("AC4: each state change in B reaches the origin peer in A as a kind task envelope", async () => {
   const { a, b } = await pair();

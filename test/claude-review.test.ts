@@ -1,3 +1,4 @@
+import { until5000MsAt10Ms as until } from "./helpers/until.ts";
 import { createProjectAdapterCatalog as builtinProjectCatalog } from "../src/adapters/registry.ts";
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
@@ -32,7 +33,6 @@ const setEnv = (values: Record<string, string>) => {
   cleanup.push(() => { for (const [key, value] of Object.entries(before)) if (value === undefined) delete process.env[key]; else process.env[key] = value; });
 };
 const lines = (file: string) => existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
-const until = async (ok: () => boolean, ms = 5000) => { for (const end = Date.now() + ms; !ok() && Date.now() < end;) await Bun.sleep(10); expect(ok()).toBe(true); };
 const review = (task: number, body = `Review task #${task} fixture`): Envelope => newEnvelope(HUB, body, { to: ["claude-review"], kind: "review", refs: { task: String(task) } });
 
 test("a headless Claude instance is the reviewer variant only with roles exactly [reviewer]", () => {

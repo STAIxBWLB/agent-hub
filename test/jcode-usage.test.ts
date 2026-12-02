@@ -13,7 +13,7 @@ import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { readEvents } from "../src/hub/events.ts";
 import { realPath } from "../src/hub/project.ts";
 import { operationalView } from "../src/hub/operational-view.ts";
-import { untilExpectTries500Sleep10P1V3 as until } from "./helpers/until.ts";
+import { until500TriesAt10MsWithLabel as until } from "./helpers/until.ts";
 
 // agent-hub#801: Jcode 0.99.1's structured usage. The shapes below are the ones a live run produced (docs/verification/2026-10-28-jcode-0.99.1-usage.md),
 // counters only. Occupancy is a context reading; a prompt's usage is per-turn consumption; neither is a quota window, and everything else stays unknown.

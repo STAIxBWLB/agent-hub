@@ -13,7 +13,7 @@ import { realPath } from "../src/hub/project.ts";
 import { AcpPeer } from "../src/adapters/acp.ts";
 import { newEnvelope } from "../src/hub/envelope.ts";
 import { syntheticClaudeParentEvidenceSetup } from "./fakes/claude-channel-parent.ts";
-import { untilExpectTries300Sleep10P1V3 as until } from "./helpers/until.ts";
+import { untilExpectTries300Sleep10P1 as until } from "./helpers/until.ts";
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const f of cleanups.splice(0).reverse()) await f(); });
 const root = () => { const dir = realPath(mkdtempSync(join(tmpdir(), "ahub-roles-"))); cleanups.push(() => rmSync(dir, { recursive: true, force: true })); return dir; };

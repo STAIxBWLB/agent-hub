@@ -1,3 +1,4 @@
+import { until3000MsAt10Ms as until } from "./helpers/until.ts";
 import { FakeMemoryClient } from "./fakes/mem-worker.ts";
 import { expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -10,7 +11,6 @@ import { newEnvelope } from "../src/hub/envelope.ts";
 import { readEvents } from "../src/hub/events.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 
-async function until(condition: () => boolean) { const end = Date.now() + 3000; while (!condition() && Date.now() < end) await Bun.sleep(10); expect(condition()).toBe(true); }
 
 test("agy is a real optional implementer, with no cloud PII or reviewer admission", () => {
   expect(ADAPTERS.some(adapter => adapter.kind === "agy")).toBe(true); expect(isSupportedPeer("agy")).toBe(true);
