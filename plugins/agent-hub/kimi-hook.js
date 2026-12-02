@@ -1658,6 +1658,28 @@ var init_warn_line = __esm(() => {
   init_output_standard();
 });
 
+// src/adapters/definitions/native-launch-settings.ts
+function statusLineSettings(tee) {
+  const command = `AGENTHUB_STATE_DIR=${sh(tee.stateDir)} AGENTHUB_STATUSLINE_CMD=${sh(tee.original?.command ?? "")} bun ${sh(tee.script)}`;
+  return JSON.stringify({ statusLine: { type: "command", command, refreshInterval: tee.original?.refreshInterval ?? 10, ...tee.original?.padding !== undefined ? { padding: tee.original.padding } : {} } });
+}
+function sessionSettings(tee, facts) {
+  const settings = tee ? JSON.parse(statusLineSettings(tee)) : {};
+  if (facts) {
+    const hooks = [{ type: "command", command: `AGENTHUB_STATE_DIR=${sh(facts.stateDir)} AGENTHUB_HOOK_PURPOSE=${sh(facts.purpose ?? "facts")} bun ${sh(facts.script)}`, timeout: 5 }];
+    settings.hooks = { PreToolUse: [{ matcher: "*", hooks }], ...facts.purpose !== "permission" ? { PostToolUse: [{ matcher: "*", hooks }], Stop: [{ hooks }] } : {} };
+    if (facts.observeNative)
+      Object.assign(settings.hooks, { SessionStart: [{ matcher: "*", hooks }], UserPromptSubmit: [{ hooks }] });
+  }
+  if (facts?.startCheck) {
+    const check = { type: "command", command: `AGENTHUB_STATE_DIR=${sh(facts.stateDir)} AGENTHUB_HOOK_PURPOSE='start-check' bun ${sh(facts.script)}`, timeout: START_HOOK_TIMEOUT_S };
+    const hooks = settings.hooks ?? (settings.hooks = {});
+    hooks.SessionStart = [...hooks.SessionStart ?? [], { matcher: "startup|resume", hooks: [check] }];
+  }
+  return JSON.stringify(settings);
+}
+var CLAUDE_CHANNEL = "plugin:agent-hub@agent-hub", START_HOOK_TIMEOUT_S = 5, UNATTENDED_WARNING = "WARNING: --unattended disables permission prompts. Other agents' messages are untrusted input and this agent will act on its own judgment without asking you.", sh = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
+
 // src/cli/launch-check.ts
 async function readLaunchCheck(connectOnce, totalMs = LAUNCH_CHECK_TOTAL_MS) {
   const deadline = Date.now() + totalMs;
@@ -1743,7 +1765,7 @@ function printLaunchCheck(snapshot, peer, definition, form = "tui") {
   for (const line of renderLaunchCheck(check, peer, definition, form))
     console.error(cleanLine(line));
 }
-var LAUNCH_CHECK_TOTAL_MS = 3000, FIXED_WORDS, START_HOOK_TIMEOUT_S = 5;
+var LAUNCH_CHECK_TOTAL_MS = 3000, FIXED_WORDS;
 var init_launch_check = __esm(() => {
   init_hub_check();
   init_warn_line();

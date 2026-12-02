@@ -875,6 +875,9 @@ var init_compat = __esm(() => {
 });
 
 // src/adapters/definitions/native-help.ts
+function isBuiltinAdapterKind(kind) {
+  return Object.hasOwn(NATIVE_CLI_HELP, kind);
+}
 function compareNativeRank(left, right) {
   if (left === undefined)
     return right === undefined ? 0 : 1;
@@ -898,6 +901,10 @@ var init_native_help = __esm(() => {
 });
 
 // src/adapters/definitions/native-adapter-policy.ts
+function defaultPeerRoles(includeOptional = false) {
+  const rows = Object.keys(NATIVE_ADAPTER_POLICY).filter(isBuiltinAdapterKind).map((kind) => NATIVE_ADAPTER_POLICY[kind].metadata);
+  return Object.fromEntries(rows.filter((row) => includeOptional || !row.optional).sort((left, right) => compareNativeRank(left.projection?.roleRank, right.projection?.roleRank)).map((row) => [row.kind, [...row.roles]]));
+}
 function freshReviewerPolicy(kind, displayName, hasBackend) {
   return {
     api: 1,
@@ -922,7 +929,7 @@ function freshReviewerPolicy(kind, displayName, hasBackend) {
     cli: { command: kind, startWords: () => [] }
   };
 }
-var implementerRoles, dualForms, headlessForms, hubGrants, NATIVE_ADAPTER_POLICY;
+var implementerRoles, dualForms, headlessForms, hubGrants, NATIVE_ADAPTER_POLICY, NATIVE_FRESH_REVIEWER_FACTORY;
 var init_native_adapter_policy = __esm(() => {
   init_native_help();
   implementerRoles = Object.freeze(["implementer", "verifier"]);
@@ -935,6 +942,7 @@ var init_native_adapter_policy = __esm(() => {
   };
   NATIVE_ADAPTER_POLICY = {
     claudeReviewer: {
+      headlessFactory: true,
       metadata: {
         api: 1,
         kind: "claude",
@@ -962,6 +970,7 @@ var init_native_adapter_policy = __esm(() => {
       }
     },
     claudeImplementer: {
+      headlessFactory: true,
       metadata: {
         api: 1,
         kind: "claude",
@@ -989,6 +998,7 @@ var init_native_adapter_policy = __esm(() => {
       }
     },
     claude: {
+      headlessFactory: false,
       metadata: {
         projection: { roleRank: 0, helpRank: NATIVE_CLI_HELP.claude.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
         api: 1,
@@ -1020,6 +1030,7 @@ var init_native_adapter_policy = __esm(() => {
       }
     },
     codex: {
+      headlessFactory: true,
       metadata: {
         projection: { roleRank: 1, startRank: 1, helpRank: NATIVE_CLI_HELP.codex.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
         api: 1,
@@ -1049,6 +1060,7 @@ var init_native_adapter_policy = __esm(() => {
       }
     },
     kimi: {
+      headlessFactory: true,
       metadata: {
         projection: { roleRank: 2, startRank: 2, helpRank: NATIVE_CLI_HELP.kimi.projection.helpRank, plannerEligible: true, conductorEligible: false, reviewerEligible: true },
         api: 1,
@@ -1076,6 +1088,7 @@ var init_native_adapter_policy = __esm(() => {
       }
     },
     pi: {
+      headlessFactory: true,
       metadata: {
         projection: { roleRank: 4, startRank: 0, helpRank: NATIVE_CLI_HELP.pi.projection.helpRank, plannerEligible: false, conductorEligible: true, reviewerEligible: true },
         api: 1,
@@ -1114,6 +1127,7 @@ var init_native_adapter_policy = __esm(() => {
       }
     },
     local: {
+      headlessFactory: true,
       metadata: {
         projection: { roleRank: 3, helpRank: NATIVE_CLI_HELP.local.projection.helpRank, plannerEligible: false, conductorEligible: false, reviewerEligible: true },
         api: 1,
@@ -1147,6 +1161,7 @@ var init_native_adapter_policy = __esm(() => {
       }
     },
     jcode: {
+      headlessFactory: true,
       metadata: {
         projection: { roleRank: 6, startRank: 3, helpRank: NATIVE_CLI_HELP.jcode.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
         api: 1,
@@ -1185,6 +1200,7 @@ var init_native_adapter_policy = __esm(() => {
       }
     },
     qwen: {
+      headlessFactory: true,
       metadata: {
         api: 1,
         kind: NATIVE_CLI_HELP.qwen.kind,
@@ -1222,6 +1238,7 @@ var init_native_adapter_policy = __esm(() => {
       }
     },
     agy: {
+      headlessFactory: false,
       metadata: {
         api: 1,
         kind: NATIVE_CLI_HELP.agy.kind,
@@ -1256,6 +1273,11 @@ var init_native_adapter_policy = __esm(() => {
       }
     }
   };
+  NATIVE_FRESH_REVIEWER_FACTORY = Object.freeze({
+    codex: true,
+    kimi: true,
+    agy: false
+  });
 });
 
 // src/adapters/definitions/native-cli-preview-common.ts
@@ -1382,6 +1404,28 @@ var init_warn_line = __esm(() => {
   init_output_standard();
 });
 
+// src/adapters/definitions/native-launch-settings.ts
+function statusLineSettings(tee) {
+  const command = `AGENTHUB_STATE_DIR=${sh(tee.stateDir)} AGENTHUB_STATUSLINE_CMD=${sh(tee.original?.command ?? "")} bun ${sh(tee.script)}`;
+  return JSON.stringify({ statusLine: { type: "command", command, refreshInterval: tee.original?.refreshInterval ?? 10, ...tee.original?.padding !== undefined ? { padding: tee.original.padding } : {} } });
+}
+function sessionSettings(tee, facts) {
+  const settings = tee ? JSON.parse(statusLineSettings(tee)) : {};
+  if (facts) {
+    const hooks = [{ type: "command", command: `AGENTHUB_STATE_DIR=${sh(facts.stateDir)} AGENTHUB_HOOK_PURPOSE=${sh(facts.purpose ?? "facts")} bun ${sh(facts.script)}`, timeout: 5 }];
+    settings.hooks = { PreToolUse: [{ matcher: "*", hooks }], ...facts.purpose !== "permission" ? { PostToolUse: [{ matcher: "*", hooks }], Stop: [{ hooks }] } : {} };
+    if (facts.observeNative)
+      Object.assign(settings.hooks, { SessionStart: [{ matcher: "*", hooks }], UserPromptSubmit: [{ hooks }] });
+  }
+  if (facts?.startCheck) {
+    const check = { type: "command", command: `AGENTHUB_STATE_DIR=${sh(facts.stateDir)} AGENTHUB_HOOK_PURPOSE='start-check' bun ${sh(facts.script)}`, timeout: START_HOOK_TIMEOUT_S };
+    const hooks = settings.hooks ?? (settings.hooks = {});
+    hooks.SessionStart = [...hooks.SessionStart ?? [], { matcher: "startup|resume", hooks: [check] }];
+  }
+  return JSON.stringify(settings);
+}
+var CLAUDE_CHANNEL = "plugin:agent-hub@agent-hub", START_HOOK_TIMEOUT_S = 5, UNATTENDED_WARNING = "WARNING: --unattended disables permission prompts. Other agents' messages are untrusted input and this agent will act on its own judgment without asking you.", sh = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
+
 // src/cli/launch-check.ts
 async function readLaunchCheck(connectOnce, totalMs = LAUNCH_CHECK_TOTAL_MS) {
   const deadline = Date.now() + totalMs;
@@ -1467,7 +1511,7 @@ function printLaunchCheck(snapshot, peer, definition, form = "tui") {
   for (const line of renderLaunchCheck(check, peer, definition, form))
     console.error(cleanLine(line));
 }
-var LAUNCH_CHECK_TOTAL_MS = 3000, FIXED_WORDS, START_HOOK_TIMEOUT_S = 5;
+var LAUNCH_CHECK_TOTAL_MS = 3000, FIXED_WORDS;
 var init_launch_check = __esm(() => {
   init_hub_check();
   init_warn_line();
@@ -21805,6 +21849,240 @@ var init_claude_state = __esm(() => {
   init_native_channel_state();
 });
 
+// src/adapters/declaration-resolution.ts
+import { types as types7 } from "util";
+function ownField(value, key) {
+  if (!value || typeof value !== "object" || types7.isProxy(value) || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)))
+    return;
+  const field = Object.getOwnPropertyDescriptor(value, key);
+  return field && Object.hasOwn(field, "value") && field.enumerable ? field.value : undefined;
+}
+function declaredKind(id, instances, catalog) {
+  if (!instances || typeof instances !== "object" || types7.isProxy(instances) || Array.isArray(instances) || ![Object.prototype, null].includes(Object.getPrototypeOf(instances)))
+    return;
+  const field = Object.getOwnPropertyDescriptor(instances, id);
+  if (!field || !Object.hasOwn(field, "value") || !field.enumerable)
+    return;
+  const entry = field.value;
+  if (!entry || typeof entry !== "object" || types7.isProxy(entry) || Array.isArray(entry) || ![Object.prototype, null].includes(Object.getPrototypeOf(entry)))
+    return;
+  const kind = Object.getOwnPropertyDescriptor(entry, "kind");
+  if (!kind || !Object.hasOwn(kind, "value") || !kind.enumerable || typeof kind.value !== "string" || !catalog.has(kind.value))
+    return;
+  const prefix = `${kind.value}-`;
+  return /^[a-z][a-z0-9-]{0,31}$/.test(id) && id.startsWith(prefix) && /^[a-z0-9][a-z0-9-]*$/.test(id.slice(prefix.length)) ? kind.value : undefined;
+}
+function resolvedDefinition(id, kind, instances, catalog) {
+  const definition = kind === undefined ? undefined : catalog.get(kind);
+  const declaration = ownField(instances, id), roles = ownField(declaration, "roles");
+  const reviewerOnly = Array.isArray(roles) && !types7.isProxy(roles) && roles.length === 1 && Object.getOwnPropertyDescriptor(roles, "0")?.value === "reviewer";
+  const variant = definition?.reviewerVariant;
+  const fresh = variant?.reviewer?.declaration === "automatic" || ownField(declaration, "review_mode") === "fresh";
+  const headless = kind !== id && ownField(declaration, "start_mode") === "headless";
+  if (variant && headless && reviewerOnly && fresh)
+    return variant;
+  const roleValues = Array.isArray(roles) && !types7.isProxy(roles) && roles.length <= 4 ? Array.from({ length: roles.length }, (_, index) => Object.getOwnPropertyDescriptor(roles, String(index))?.value) : [];
+  const writerRoles = roleValues.includes("implementer") && roleValues.every((role) => role === "implementer" || role === "verifier");
+  return headless && writerRoles && definition?.headlessVariant ? definition.headlessVariant : definition;
+}
+function catalogFromDefinitions(entries, external, declaredHeadlessFactory) {
+  const catalog = new Map(entries.map((definition) => [definition.kind, definition]));
+  const kindOf = (id, instances) => catalog.has(id) ? id : typeof id === "string" ? declaredKind(id, instances, catalog) : undefined;
+  const definitionOf = (id, instances) => resolvedDefinition(id, kindOf(id, instances), instances, catalog);
+  return Object.freeze({
+    definitions: entries,
+    externalDefinitions: external,
+    kindOf,
+    definitionOf,
+    ...declaredHeadlessFactory ? { declaredHeadlessFactory } : {},
+    familyOf: (id, instances) => definitionOf(id, instances)?.family,
+    isSupportedPeer: (id, instances) => {
+      if (typeof id !== "string")
+        return false;
+      const kind = kindOf(id, instances), runtime = kind === undefined ? undefined : catalog.get(kind), resolved = definitionOf(id, instances);
+      return runtime !== undefined && resolved !== undefined && (kind === id || resolved === runtime || resolved.reviewer?.unavailable === undefined);
+    }
+  });
+}
+var init_declaration_resolution = () => {};
+
+// src/adapters/definitions/native-launch-declarations.ts
+var reviewers, declarations;
+var init_native_launch_declarations = __esm(() => {
+  init_declaration_resolution();
+  init_native_adapter_policy();
+  init_native_help();
+  reviewers = {
+    claude: { identity: NATIVE_ADAPTER_POLICY.claudeReviewer.metadata.identity, reviewer: { declaration: "automatic" } },
+    codex: { identity: { mcp: "env" }, reviewer: { declaration: "explicit" } },
+    kimi: { identity: { mcp: "env" }, reviewer: { declaration: "explicit" } },
+    agy: { identity: { mcp: "env" }, reviewer: { declaration: "automatic" } }
+  };
+  declarations = new Map(Object.keys(NATIVE_ADAPTER_POLICY).filter(isBuiltinAdapterKind).map((kind) => {
+    const reviewer = Object.hasOwn(reviewers, kind) ? reviewers[kind] : undefined;
+    const value = {
+      identity: NATIVE_ADAPTER_POLICY[kind].metadata.identity,
+      ...kind === "kimi" || kind === "agy" ? { pullOnly: true } : {},
+      ...reviewer ? { reviewerVariant: reviewer } : {},
+      ...kind === "claude" ? { headlessVariant: { identity: NATIVE_ADAPTER_POLICY.claudeImplementer.metadata.identity } } : {}
+    };
+    return [kind, value];
+  }));
+});
+
+// src/adapters/definitions/native-launch-policy.ts
+var hubSwitches, CLAUDE_LAUNCH_POLICY, CODEX_LAUNCH_POLICY;
+var init_native_launch_policy = __esm(() => {
+  hubSwitches = Object.freeze(["--unattended", "--safe", "--new"]);
+  CLAUDE_LAUNCH_POLICY = Object.freeze({ hubSwitches, ownedFlags: Object.freeze(["--dangerously-load-development-channels", "--dangerously-skip-permissions"]), unattended: true, passthrough: true });
+  CODEX_LAUNCH_POLICY = Object.freeze({ hubSwitches, ownedFlags: Object.freeze(["--remote", "--remote-auth-token-env", "--yolo", "--dangerously-bypass-approvals-and-sandbox"]), unattended: true, passthrough: true });
+});
+
+// src/cli/shell-quote.ts
+function shellQuote2(value) {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+// src/adapters/definitions/native-cli-launch-common.ts
+function nativeLaunchArguments(tool, ctx, policy) {
+  const passthrough = ctx.userArgs.filter((arg) => !policy.hubSwitches.includes(arg));
+  const dup = passthrough.find((arg) => policy.ownedFlags.some((flag) => arg === flag || arg.startsWith(`${flag}=`)));
+  if (dup)
+    throw new Error(`${dup} is managed by the hub; use "hub ${tool} --unattended" or drop the flag`);
+  const unattended = ctx.unattended || ctx.userArgs.includes("--unattended");
+  return { passthrough, unattended, warning: unattended ? { warning: UNATTENDED_WARNING } : {} };
+}
+function nativeLaunchPlan(launch, ctx) {
+  const argv = [launch.cmd, ...launch.args];
+  return { ...launch, metadata: { packageEntrypoint: ctx.entrypoint, argv, env: {}, command: argv.map(shellQuote2).join(" ") } };
+}
+var init_native_cli_launch_common = () => {};
+
+// src/adapters/definitions/native-cli-claude-launch.ts
+import { mkdirSync as mkdirSync11, writeFileSync as writeFileSync9, renameSync as renameSync6, unlinkSync as unlinkSync4, readFileSync as readFileSync10 } from "fs";
+import { randomUUID as randomUUID9 } from "crypto";
+import { resolve as resolve14, join as join23 } from "path";
+function claudeChannel(userArgs) {
+  const bundle = resolve14(import.meta.dir, "../../../plugins/agent-hub/server.js");
+  for (let i = 0;i < userArgs.length; i++) {
+    const arg = userArgs[i];
+    const path = arg === "--mcp-config" ? userArgs[i + 1] : arg.startsWith("--mcp-config=") ? arg.slice("--mcp-config=".length) : undefined;
+    if (!path)
+      continue;
+    try {
+      const server = JSON.parse(readFileSync10(resolve14(path), "utf8")).mcpServers?.["agent-hub"];
+      if (server?.command === "bun" && Array.isArray(server.args) && server.args.some((value) => typeof value === "string" && resolve14(value) === bundle))
+        return "server:agent-hub";
+    } catch {}
+  }
+  return CLAUDE_CHANNEL;
+}
+function claudeNativeLaunch(input) {
+  const ctx = input.preview && input.facts ? { ...input, facts: { ...input.facts, startCheck: true } } : input;
+  const { passthrough, unattended } = nativeLaunchArguments("claude", ctx, CLAUDE_LAUNCH_POLICY);
+  const build = () => {
+    const own = passthrough.some((a) => a === "--settings" || a.startsWith("--settings="));
+    let settingsArgs = ctx.statusLine && !own ? ["--settings", sessionSettings(ctx.statusLine, ctx.facts)] : [];
+    let nativeArgs = passthrough;
+    let settingsFile;
+    if (own) {
+      if (passthrough.filter((a) => a === "--settings" || a.startsWith("--settings=")).length > 1)
+        throw new Error("pass --settings only once so the hub permission hook stays installed");
+      const index = passthrough.findIndex((a) => a === "--settings" || a.startsWith("--settings="));
+      const arg = passthrough[index];
+      const value = arg === "--settings" ? passthrough[index + 1] : arg.slice("--settings=".length);
+      if (!value)
+        throw new Error("--settings requires a JSON object or readable file so the hub permission hook can be installed");
+      let caller;
+      try {
+        caller = JSON.parse(value.trim().startsWith("{") ? value : readFileSync10(resolve14(value), "utf8"));
+        if (!caller || typeof caller !== "object" || Array.isArray(caller))
+          throw new Error("not an object");
+      } catch {
+        throw new Error("cannot read --settings as a JSON object; the hub permission hook must be installed");
+      }
+      if (ctx.facts && caller.disableAllHooks === true)
+        throw new Error("--settings disableAllHooks prevents the required hub permission hook; enable hooks to launch");
+      const injected = JSON.parse(sessionSettings(undefined, ctx.facts));
+      const callerHooks = caller.hooks;
+      if (callerHooks !== undefined && (!callerHooks || typeof callerHooks !== "object" || Array.isArray(callerHooks)))
+        throw new Error("--settings hooks must be an object");
+      const hooks = { ...callerHooks };
+      for (const [event, entries] of Object.entries(injected.hooks ?? {})) {
+        const existing = hooks[event];
+        if (existing !== undefined && !Array.isArray(existing))
+          throw new Error(`--settings ${event} hooks must be an array`);
+        hooks[event] = [...existing ?? [], ...entries];
+      }
+      settingsArgs = ["--settings", JSON.stringify({ ...caller, ...ctx.facts ? { hooks } : {} })];
+      nativeArgs = passthrough.filter((_, i) => i !== index && (arg !== "--settings" || i !== index + 1));
+    } else if (ctx.facts && !ctx.statusLine) {
+      const injected = JSON.parse(sessionSettings(undefined, ctx.facts));
+      settingsArgs = ["--settings", JSON.stringify({ hooks: injected.hooks })];
+    }
+    if (settingsArgs.length && !ctx.preview) {
+      const stateDir = ctx.facts?.stateDir ?? ctx.statusLine?.stateDir;
+      if (!stateDir)
+        throw new Error("Claude session settings require the hub state directory");
+      const file = join23(stateDir, `claude-settings-${randomUUID9()}.json`);
+      try {
+        mkdirSync11(stateDir, { recursive: true, mode: 448 });
+        writeFileSync9(`${file}.tmp`, settingsArgs[1], { mode: 384, flag: "wx" });
+        renameSync6(`${file}.tmp`, file);
+      } catch {
+        try {
+          unlinkSync4(`${file}.tmp`);
+        } catch {}
+        throw new Error("cannot write private Claude session settings in the hub state directory");
+      }
+      settingsArgs[1] = file;
+      settingsFile = file;
+    }
+    const notes = [
+      unattended ? UNATTENDED_WARNING : "",
+      ctx.statusLine && own ? "note: you passed --settings, so the hub's status line tee is off and the budget coordinator cannot see Claude's quota (ahub budget set claude <0..1> still works)." : ""
+    ].filter(Boolean);
+    return {
+      cmd: "claude",
+      args: ["--dangerously-load-development-channels", claudeChannel(passthrough), ...unattended ? ["--dangerously-skip-permissions"] : [], ...settingsArgs, ...nativeArgs],
+      ...settingsFile ? { settingsFile } : {},
+      permissionHook: !!ctx.facts,
+      ...ctx.facts ? { hookPurpose: ctx.facts.purpose ?? "facts" } : {},
+      unattended,
+      ...notes.length ? { warning: notes.join(`
+`) } : {}
+    };
+  };
+  return nativeLaunchPlan(build(), ctx);
+}
+var init_native_cli_claude_launch = __esm(() => {
+  init_native_launch_policy();
+  init_native_cli_launch_common();
+});
+
+// src/adapters/definitions/native-cli-codex-launch.ts
+function codexNativeLaunch(ctx) {
+  const { passthrough, unattended, warning } = nativeLaunchArguments("codex", ctx, CODEX_LAUNCH_POLICY);
+  if (!ctx.proxyUrl)
+    throw new Error("codex proxy url is missing");
+  return nativeLaunchPlan({
+    cmd: ctx.codexBin ?? "codex",
+    args: ["--enable", "tui_app_server", "--remote", ctx.proxyUrl, ...ctx.launchTokenEnv ? ["--remote-auth-token-env", ctx.launchTokenEnv] : [], ...unattended ? ["--dangerously-bypass-approvals-and-sandbox"] : [], ...passthrough],
+    unattended,
+    ...warning
+  }, ctx);
+}
+var init_native_cli_codex_launch = __esm(() => {
+  init_native_launch_policy();
+  init_native_cli_launch_common();
+});
+
+// src/adapters/definitions/native-wrapper-launch.ts
+var init_native_wrapper_launch = __esm(() => {
+  init_native_cli_claude_launch();
+  init_native_cli_codex_launch();
+});
+
 // src/adapters/definitions/native-daemon-kimi.ts
 function kimiAcpCommand(command, model) {
   const [cmd, ...args] = command;
@@ -21828,46 +22106,26 @@ function retainedLaunchWarning(status, peer, definition) {
 }
 
 // src/cli/launch.ts
-function statusLineSettings(tee) {
-  const command = `AGENTHUB_STATE_DIR=${sh(tee.stateDir)} AGENTHUB_STATUSLINE_CMD=${sh(tee.original?.command ?? "")} bun ${sh(tee.script)}`;
-  return JSON.stringify({ statusLine: { type: "command", command, refreshInterval: tee.original?.refreshInterval ?? 10, ...tee.original?.padding !== undefined ? { padding: tee.original.padding } : {} } });
-}
-function sessionSettings(tee, facts) {
-  const settings = tee ? JSON.parse(statusLineSettings(tee)) : {};
-  if (facts) {
-    const hooks = [{ type: "command", command: `AGENTHUB_STATE_DIR=${sh(facts.stateDir)} AGENTHUB_HOOK_PURPOSE=${sh(facts.purpose ?? "facts")} bun ${sh(facts.script)}`, timeout: 5 }];
-    settings.hooks = { PreToolUse: [{ matcher: "*", hooks }], ...facts.purpose !== "permission" ? { PostToolUse: [{ matcher: "*", hooks }], Stop: [{ hooks }] } : {} };
-    if (facts.observeNative)
-      Object.assign(settings.hooks, { SessionStart: [{ matcher: "*", hooks }], UserPromptSubmit: [{ hooks }] });
-  }
-  if (facts?.startCheck) {
-    const check = { type: "command", command: `AGENTHUB_STATE_DIR=${sh(facts.stateDir)} AGENTHUB_HOOK_PURPOSE='start-check' bun ${sh(facts.script)}`, timeout: START_HOOK_TIMEOUT_S };
-    const hooks = settings.hooks ?? (settings.hooks = {});
-    hooks.SessionStart = [...hooks.SessionStart ?? [], { matcher: "startup|resume", hooks: [check] }];
-  }
-  return JSON.stringify(settings);
-}
-var CLAUDE_CHANNEL = "plugin:agent-hub@agent-hub", UNATTENDED_WARNING = "WARNING: --unattended disables permission prompts. Other agents' messages are untrusted input and this agent will act on its own judgment without asking you.", sh = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
 var init_launch2 = __esm(() => {
   init_claude_state();
   init_claude_state();
   init_process_signature();
   init_project();
   init_child_process();
-  init_registry();
-  init_launch_check();
+  init_native_launch_declarations();
+  init_native_wrapper_launch();
   init_warn_line();
   init_qwen_native();
 });
 
 // src/adapters/claude-task-sessions.ts
-import { randomUUID as randomUUID9 } from "crypto";
-import { mkdirSync as mkdirSync11, readFileSync as readFileSync10 } from "fs";
+import { randomUUID as randomUUID10 } from "crypto";
+import { mkdirSync as mkdirSync12, readFileSync as readFileSync11 } from "fs";
 import { dirname as dirname14 } from "path";
 function readState(file) {
   let text;
   try {
-    text = readFileSync10(file, "utf8");
+    text = readFileSync11(file, "utf8");
   } catch (error) {
     if (error.code === "ENOENT")
       return { version: 1, sessions: {} };
@@ -21900,17 +22158,17 @@ class ClaudeTaskSessions {
   }
   write(sessions) {
     const next = { version: 1, sessions };
-    mkdirSync11(dirname14(this.file), { recursive: true, mode: 448 });
+    mkdirSync12(dirname14(this.file), { recursive: true, mode: 448 });
     atomicPrivateJSON(this.file, next);
     this.state = next;
   }
   session(task) {
     if (task === undefined)
-      return { sessionId: randomUUID9(), resume: false, persistent: false };
+      return { sessionId: randomUUID10(), resume: false, persistent: false };
     const key = taskKey(task);
     let entry = this.state.sessions[key];
     if (!entry) {
-      entry = { sessionId: randomUUID9(), started: false };
+      entry = { sessionId: randomUUID10(), started: false };
       this.write({ ...this.state.sessions, [key]: entry });
     }
     return { sessionId: entry.sessionId, resume: entry.started, persistent: true };
@@ -21993,10 +22251,10 @@ var exports_claude_implementer = {};
 __export(exports_claude_implementer, {
   ClaudeImplementerPeer: () => ClaudeImplementerPeer
 });
-import { randomUUID as randomUUID10 } from "crypto";
-import { lstatSync as lstatSync22, mkdtempSync as mkdtempSync6, rmSync as rmSync8, writeFileSync as writeFileSync9 } from "fs";
+import { randomUUID as randomUUID11 } from "crypto";
+import { lstatSync as lstatSync22, mkdtempSync as mkdtempSync6, rmSync as rmSync8, writeFileSync as writeFileSync10 } from "fs";
 import { tmpdir as tmpdir5 } from "os";
-import { join as join23 } from "path";
+import { join as join24 } from "path";
 function provenVersion(binding) {
   return provenVersions.get(binding);
 }
@@ -22055,7 +22313,7 @@ async function proveClaudeImplementer(peer, command) {
     const file = realPath(binary), stat = lstatSync22(file);
     return [file, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
   };
-  const binding = fingerprint(), home = mkdtempSync6(join23(tmpdir5(), "ahub-claude-proof-"));
+  const binding = fingerprint(), home = mkdtempSync6(join24(tmpdir5(), "ahub-claude-proof-"));
   let version = "", timedOut = false;
   const child = new OwnedPrintChild({
     peer,
@@ -22064,7 +22322,7 @@ async function proveClaudeImplementer(peer, command) {
     cwd: home,
     input: "",
     envMode: "replace",
-    env: { PATH: process.env.PATH, HOME: home, CLAUDE_CONFIG_DIR: join23(home, ".claude") },
+    env: { PATH: process.env.PATH, HOME: home, CLAUDE_CONFIG_DIR: join24(home, ".claude") },
     maxFrameBytes: 4096,
     maxOutputBytes: 4096,
     onLine: (line) => {
@@ -22151,7 +22409,7 @@ var init_claude_implementer = __esm(() => {
       if (options.mode !== undefined && options.mode !== "ask" && options.mode !== "ask-when-needed")
         throw new Error("Claude implementer refuses unsupported permission mode");
       this.mode = options.mode ?? "ask";
-      this.sessions = new ClaudeTaskSessions(join23(options.stateDir, claudeStateFile("claude-task-sessions", id)));
+      this.sessions = new ClaudeTaskSessions(join24(options.stateDir, claudeStateFile("claude-task-sessions", id)));
     }
     get permissionModeState() {
       return this.mode;
@@ -22316,14 +22574,14 @@ var init_claude_implementer = __esm(() => {
               this.options.notify?.(`${this.id}: task #${group.task} session fresh; recorded transcript is missing`);
             }
           }
-          const inputContext = Object.freeze({ sessionId: turn.sessionId, inputId: randomUUID10() });
+          const inputContext = Object.freeze({ sessionId: turn.sessionId, inputId: randomUUID11() });
           this.observerSessionIdValue = turn.sessionId;
           this.currentInputContext = inputContext;
           this.options.beforeInput?.(inputContext, group.envs);
-          const launchId = randomUUID10(), directory = mkdtempSync6(join23(this.options.stateDir, "claude-child-")), settings = join23(directory, "settings.json");
+          const launchId = randomUUID11(), directory = mkdtempSync6(join24(this.options.stateDir, "claude-child-")), settings = join24(directory, "settings.json");
           let launchFailureTrace;
           this.cleanup = () => rmSync8(directory, { recursive: true, force: true });
-          writeFileSync9(settings, sessionSettings(undefined, { script: this.options.factsHook, stateDir: this.options.stateDir, purpose: "permission" }), { mode: 384, flag: "wx" });
+          writeFileSync10(settings, sessionSettings(undefined, { script: this.options.factsHook, stateDir: this.options.stateDir, purpose: "permission" }), { mode: 384, flag: "wx" });
           const env = {
             AGENTHUB_MODE: "tools",
             AGENTHUB_PEER_ID: this.id,
@@ -22618,10 +22876,11 @@ var init_native_display = __esm(() => {
 
 // src/adapters/definitions/reviewer-variants.ts
 function reviewerVariant(kind, displayName, reviewer, display) {
-  const policy = freshReviewerPolicy(kind, displayName, !!reviewer.backend);
+  const hasFactory = NATIVE_FRESH_REVIEWER_FACTORY[kind];
+  const policy = freshReviewerPolicy(kind, displayName, hasFactory);
   return {
     ...policy,
-    start: { ...policy.start, ...reviewer.backend ? { create: createReviewer } : {} },
+    start: { ...policy.start, ...hasFactory ? { create: createReviewer } : {} },
     session: { idField: "sessionId", currentId: () => {
       return;
     }, freshOnRestore: true, launchKind: "reviewer-print", crashPlan: () => ({ resume: {}, how: "starts a fresh isolated review session" }) },
@@ -22653,7 +22912,7 @@ var init_reviewer_variants = __esm(() => {
 // src/adapters/agy/hooks.ts
 import { closeSync as closeSync13, constants as constants10, fstatSync as fstatSync12, lstatSync as lstatSync23, openSync as openSync13, readSync as readSync10 } from "fs";
 import { homedir as homedir5 } from "os";
-import { isAbsolute as isAbsolute8, join as join24, relative as relative5 } from "path";
+import { isAbsolute as isAbsolute8, join as join25, relative as relative5 } from "path";
 import { createHash as createHash12 } from "crypto";
 function agyModel(value) {
   const model = safeModelLabel(value);
@@ -22708,14 +22967,14 @@ function readAgyTranscript(session, transcript, options) {
   if (!UUID2.test(session))
     return empty;
   const home = process.env.HOME ?? homedir5();
-  const candidates = ["antigravity-cli", "antigravity", "antigravity-ide"].map((surface) => join24(home, ".gemini", surface, "brain", session, ".system_generated/logs/transcript_full.jsonl"));
+  const candidates = ["antigravity-cli", "antigravity", "antigravity-ide"].map((surface) => join25(home, ".gemini", surface, "brain", session, ".system_generated/logs/transcript_full.jsonl"));
   if (!candidates.includes(transcript))
     return empty;
   let fd;
   try {
     let cursor = home;
     for (const name of relative5(home, transcript).split("/")) {
-      cursor = join24(cursor, name);
+      cursor = join25(cursor, name);
       if (lstatSync23(cursor).isSymbolicLink())
         return empty;
     }
@@ -22809,7 +23068,7 @@ var init_hooks2 = __esm(() => {
 // src/adapters/kimi-tui-facts.ts
 import { closeSync as closeSync14, constants as constants11, fstatSync as fstatSync13, lstatSync as lstatSync24, openSync as openSync14, readSync as readSync11, readdirSync as readdirSync5 } from "fs";
 import { createHash as createHash13 } from "crypto";
-import { basename as basename6, dirname as dirname15, isAbsolute as isAbsolute9, join as join25, relative as relative6 } from "path";
+import { basename as basename6, dirname as dirname15, isAbsolute as isAbsolute9, join as join26, relative as relative6 } from "path";
 import { homedir as homedir6 } from "os";
 function decodeKimiTuiHook(event, value) {
   if (!EVENTS3.includes(event) || !record7(value) || value.hook_event_name !== event || value.client_type !== "kimi_code_cli" || typeof value.session_id !== "string" || !SESSION.test(value.session_id) || typeof value.cwd !== "string" || !isAbsolute9(value.cwd) || value.cwd.length > 4096)
@@ -22818,8 +23077,8 @@ function decodeKimiTuiHook(event, value) {
     return;
   if (event === "TaskStarted" && (typeof value.task_id !== "string" || !TASK.test(value.task_id)))
     return;
-  const home = process.env.KIMI_CODE_HOME ?? join25(process.env.HOME ?? homedir6(), ".kimi-code");
-  const transcriptPath = value.agentHubTranscriptPath ?? join25(home, "session_index.jsonl");
+  const home = process.env.KIMI_CODE_HOME ?? join26(process.env.HOME ?? homedir6(), ".kimi-code");
+  const transcriptPath = value.agentHubTranscriptPath ?? join26(home, "session_index.jsonl");
   if (typeof transcriptPath !== "string" || !isAbsolute9(transcriptPath) || transcriptPath.length > 4096)
     return;
   const phase = { TurnStarted: "start", Stop: "stop", StopFailure: "stop", Interrupt: "stop", SessionEnd: "session", TaskStarted: "pre", Notification: "post" }[event];
@@ -22852,7 +23111,7 @@ function readBytes(path, cap, tail = false) {
   }
 }
 function sessionDirectory(index, session) {
-  const home = dirname15(index), sessions = realPath(join25(home, "sessions"));
+  const home = dirname15(index), sessions = realPath(join26(home, "sessions"));
   let listed;
   for (const line of readBytes(index, INDEX_CAP2).toString("utf8").split(`
 `)) {
@@ -22887,7 +23146,7 @@ function taskInventory(agents) {
       continue;
     if (!entry.isDirectory())
       continue;
-    const tasks = join25(agents, entry.name, "tasks");
+    const tasks = join26(agents, entry.name, "tasks");
     const dir = lstatSync24(tasks, { throwIfNoEntry: false });
     if (!dir)
       continue;
@@ -22899,7 +23158,7 @@ function taskInventory(agents) {
     for (const name of files) {
       if (!TASK.test(name.slice(0, -5)))
         throw new Error("invalid task name");
-      const row = JSON.parse(readBytes(join25(tasks, name), TASK_CAP).toString("utf8"));
+      const row = JSON.parse(readBytes(join26(tasks, name), TASK_CAP).toString("utf8"));
       if (!record7(row) || row.taskId !== name.slice(0, -5) || typeof row.status !== "string")
         throw new Error("invalid task");
       if (row.status === "running" && row.endedAt === null) {
@@ -22918,7 +23177,7 @@ function readKimiTuiTranscript(session, index) {
     return empty();
   try {
     const directory = sessionDirectory(index, session);
-    const wire = join25(directory, "agents", "main", "wire.jsonl");
+    const wire = join26(directory, "agents", "main", "wire.jsonl");
     if (!inside3(directory, realPath(wire)))
       return empty();
     const bytes = readBytes(wire, WIRE_CAP, true);
@@ -22972,7 +23231,7 @@ function readKimiTuiTranscript(session, index) {
     }
     let background;
     try {
-      background = taskInventory(join25(directory, "agents"));
+      background = taskInventory(join26(directory, "agents"));
     } catch {}
     return {
       factIds: [],
@@ -23016,11 +23275,11 @@ var init_native_facts_hooks = __esm(() => {
 
 // src/adapters/agy/definition.ts
 function agyLaunch(ctx) {
-  const argv = ["agy", ...ctx.userArgs], command = argv.map(shellQuote2).join(" ");
+  const argv = ["agy", ...ctx.userArgs], command = argv.map(shellQuote3).join(" ");
   const metadata = { packageEntrypoint: ctx.entrypoint, command, argv, env: {}, kind: "agy", peer: ctx.instance };
   return { cmd: "agy", args: ctx.userArgs, metadata };
 }
-var DISPLAY, shellQuote2 = (value) => `'${value.replace(/'/g, `'\\''`)}'`, AGY_DEFINITION;
+var DISPLAY, shellQuote3 = (value) => `'${value.replace(/'/g, `'\\''`)}'`, AGY_DEFINITION;
 var init_definition = __esm(() => {
   init_native_adapter_policy();
   init_entry();
@@ -23062,17 +23321,9 @@ var init_definition = __esm(() => {
 function builtinCliEntries(definitions) {
   return Object.freeze(definitions.flatMap((definition) => definition.cli.entry ? [Object.freeze({ ...definition.cli.entry, command: definition.cli.command })] : []));
 }
-// src/adapters/definitions/native-launch-policy.ts
-var hubSwitches, CLAUDE_LAUNCH_POLICY, CODEX_LAUNCH_POLICY;
-var init_native_launch_policy = __esm(() => {
-  hubSwitches = Object.freeze(["--unattended", "--safe", "--new"]);
-  CLAUDE_LAUNCH_POLICY = Object.freeze({ hubSwitches, ownedFlags: Object.freeze(["--dangerously-load-development-channels", "--dangerously-skip-permissions"]), unattended: true, passthrough: true });
-  CODEX_LAUNCH_POLICY = Object.freeze({ hubSwitches, ownedFlags: Object.freeze(["--remote", "--remote-auth-token-env", "--yolo", "--dangerously-bypass-approvals-and-sandbox"]), unattended: true, passthrough: true });
-});
-
 // src/adapters/definitions/native-cli-preview-claude.ts
-import { readFileSync as readFileSync11 } from "fs";
-import { join as join26 } from "path";
+import { readFileSync as readFileSync12 } from "fs";
+import { join as join27 } from "path";
 function previewClaude(ctx) {
   const { args, cwd, stateDir, cliDir, unattended, config } = ctx;
   const { buildLaunch, claudeObservationHooks } = ctx.helpers;
@@ -23080,13 +23331,13 @@ function previewClaude(ctx) {
   let envNames = state.envNames;
   let launch;
   let original;
-  for (const file of [join26(cwd, ".claude/settings.local.json"), join26(cwd, ".claude/settings.json"), join26(process.env.HOME ?? "", ".claude/settings.json")]) {
+  for (const file of [join27(cwd, ".claude/settings.local.json"), join27(cwd, ".claude/settings.json"), join27(process.env.HOME ?? "", ".claude/settings.json")]) {
     try {
-      original ??= JSON.parse(readFileSync11(file, "utf8")).statusLine;
+      original ??= JSON.parse(readFileSync12(file, "utf8")).statusLine;
     } catch {}
   }
-  const facts = claudeObservationHooks(config, { script: join26(cliDir, "facts-hook.ts"), stateDir });
-  launch = buildLaunch("claude", args, { preview: true, unattended, statusLine: { script: join26(cliDir, "statusline-tee.ts"), stateDir, ...original ? { original: { command: original.command ? REDACTED : "", ...typeof original.refreshInterval === "number" && Number.isFinite(original.refreshInterval) ? { refreshInterval: original.refreshInterval } : {}, ...typeof original.padding === "number" && Number.isFinite(original.padding) ? { padding: original.padding } : {} } } : {} }, ...facts ? { facts } : {} });
+  const facts = claudeObservationHooks(config, { script: join27(cliDir, "facts-hook.ts"), stateDir });
+  launch = buildLaunch("claude", args, { preview: true, unattended, statusLine: { script: join27(cliDir, "statusline-tee.ts"), stateDir, ...original ? { original: { command: original.command ? REDACTED : "", ...typeof original.refreshInterval === "number" && Number.isFinite(original.refreshInterval) ? { refreshInterval: original.refreshInterval } : {}, ...typeof original.padding === "number" && Number.isFinite(original.padding) ? { padding: original.padding } : {} } } : {} }, ...facts ? { facts } : {} });
   const safeArgs = args.map((arg, i) => {
     if (args[i - 1] === "--settings")
       return "{}";
@@ -23097,7 +23348,7 @@ function previewClaude(ctx) {
     return publicArg(arg);
   });
   const publicLaunch = buildLaunch("claude", safeArgs, { preview: true, unattended, statusLine: {
-    script: join26(cliDir, "statusline-tee.ts"),
+    script: join27(cliDir, "statusline-tee.ts"),
     stateDir,
     ...original ? { original: { command: original.command ? REDACTED : "", ...typeof original.refreshInterval === "number" && Number.isFinite(original.refreshInterval) ? { refreshInterval: original.refreshInterval } : {}, ...typeof original.padding === "number" && Number.isFinite(original.padding) ? { padding: original.padding } : {} } } : {}
   }, facts });
@@ -23130,16 +23381,16 @@ function previewCodex(ctx) {
 var init_native_cli_preview_codex = () => {};
 
 // src/cli/kimi-plugin.ts
-import { randomUUID as randomUUID11 } from "crypto";
-import { closeSync as closeSync15, lstatSync as lstatSync25, mkdirSync as mkdirSync12, openSync as openSync15, readFileSync as readFileSync12, renameSync as renameSync6, rmdirSync as rmdirSync4, unlinkSync as unlinkSync4, writeFileSync as writeFileSync10 } from "fs";
-import { dirname as dirname16, isAbsolute as isAbsolute10, join as join27 } from "path";
+import { randomUUID as randomUUID12 } from "crypto";
+import { closeSync as closeSync15, lstatSync as lstatSync25, mkdirSync as mkdirSync13, openSync as openSync15, readFileSync as readFileSync13, renameSync as renameSync7, rmdirSync as rmdirSync4, unlinkSync as unlinkSync5, writeFileSync as writeFileSync11 } from "fs";
+import { dirname as dirname16, isAbsolute as isAbsolute10, join as join28 } from "path";
 function file(path, cap) {
   const stat = lstatSync25(path, { throwIfNoEntry: false });
   if (!stat)
     return;
   if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > cap)
     throw new Error(`${path} must be a bounded regular file`);
-  return { stat, bytes: readFileSync12(path) };
+  return { stat, bytes: readFileSync13(path) };
 }
 function parse2(value, name) {
   if (!value)
@@ -23157,27 +23408,27 @@ function atomic(path, bytes, before) {
   const current = lstatSync25(path, { throwIfNoEntry: false });
   if (before ? !current || current.dev !== before.dev || current.ino !== before.ino : current)
     throw new Error(`${path} changed before its managed write`);
-  const temporary = `${path}.${randomUUID11()}.tmp`;
+  const temporary = `${path}.${randomUUID12()}.tmp`;
   let fd;
   try {
     fd = openSync15(temporary, "wx", 384);
-    writeFileSync10(fd, bytes);
+    writeFileSync11(fd, bytes);
     closeSync15(fd);
     fd = undefined;
-    renameSync6(temporary, path);
+    renameSync7(temporary, path);
   } finally {
     if (fd !== undefined)
       closeSync15(fd);
     try {
-      unlinkSync4(temporary);
+      unlinkSync5(temporary);
     } catch {}
   }
 }
 function removeFile(path, expected) {
   const current = lstatSync25(path, { throwIfNoEntry: false });
-  if (!current || !current.isFile() || current.isSymbolicLink() || current.nlink !== 1 || !readFileSync12(path).equals(expected))
+  if (!current || !current.isFile() || current.isSymbolicLink() || current.nlink !== 1 || !readFileSync13(path).equals(expected))
     return;
-  unlinkSync4(path);
+  unlinkSync5(path);
 }
 function manifest() {
   return { name: ID2, version: "1.0.0", description: "Managed by the ahub kimi launcher for this launch only.", hooks: EVENTS4.map((event) => ({ event, command: `bun ./kimi-hook.js ${event}`, timeout: 5 })) };
@@ -23205,7 +23456,7 @@ function plan2(options) {
   const hook = file(options.hookScript, MAX_HOOK);
   if (!hook)
     throw new Error("Kimi hook bundle is missing");
-  const root = join27(options.home, "plugins"), managed = join27(root, "managed", ID2), installed = join27(root, "installed.json");
+  const root = join28(options.home, "plugins"), managed = join28(root, "managed", ID2), installed = join28(root, "installed.json");
   const installedBefore = file(installed, MAX_INSTALLED), document = parse2(installedBefore, installed);
   if (document && (document.version !== 1 || !Array.isArray(document.plugins)))
     throw new Error(`${installed} has an unsupported shape`);
@@ -23218,7 +23469,7 @@ function plan2(options) {
   if (record && (record.root !== managed || record.source !== "local-path" || record.origin !== "custom" || record.enabled !== true || typeof record.originalSource !== "string" || record.agentHubLaunch !== options.launchId && options.replaceStale !== true)) {
     throw new Error("Kimi's agent-hub plugin belongs to another launch or is disabled; it was not changed");
   }
-  const manifestBefore = file(join27(managed, "kimi.plugin.json"), MAX_INSTALLED), hookBefore = file(join27(managed, "kimi-hook.js"), MAX_HOOK);
+  const manifestBefore = file(join28(managed, "kimi.plugin.json"), MAX_INSTALLED), hookBefore = file(join28(managed, "kimi-hook.js"), MAX_HOOK);
   const nextManifest = Buffer.from(`${JSON.stringify(manifest(), null, 2)}
 `);
   const now = new Date(options.now ?? Date.now()).toISOString();
@@ -23243,8 +23494,8 @@ function plan2(options) {
     ...record ? { record } : {},
     changed,
     targets: [
-      { path: join27(managed, "kimi.plugin.json"), next: nextManifest, ...manifestBefore ? { before: manifestBefore } : {} },
-      { path: join27(managed, "kimi-hook.js"), next: hook.bytes, ...hookBefore ? { before: hookBefore } : {} },
+      { path: join28(managed, "kimi.plugin.json"), next: nextManifest, ...manifestBefore ? { before: manifestBefore } : {} },
+      { path: join28(managed, "kimi-hook.js"), next: hook.bytes, ...hookBefore ? { before: hookBefore } : {} },
       { path: installed, next: Buffer.from(`${JSON.stringify(nextDocument, null, 2)}
 `), ...installedBefore ? { before: installedBefore } : {} }
     ]
@@ -23256,13 +23507,13 @@ function kimiPluginPreview(home, hookScript) {
   directory(home, false);
   if (!file(hookScript, MAX_HOOK))
     throw new Error("Kimi hook bundle is missing");
-  return { file: join27(home, "plugins", "managed", ID2), changed: true, action: "only after Kimi 2.5.2 is confirmed, install the launch-scoped completion plugin and remove it on exit; other versions keep the existing TUI with no plugin" };
+  return { file: join28(home, "plugins", "managed", ID2), changed: true, action: "only after Kimi 2.5.2 is confirmed, install the launch-scoped completion plugin and remove it on exit; other versions keep the existing TUI with no plugin" };
 }
 function locked(options, run) {
   if (!isAbsolute10(options.home))
     throw new Error("Kimi home must be an absolute path");
   directory(options.home);
-  const path = join27(options.home, "agent-hub-plugin.lock");
+  const path = join28(options.home, "agent-hub-plugin.lock");
   let fd;
   try {
     fd = openSync15(path, "wx", 384);
@@ -23273,7 +23524,7 @@ function locked(options, run) {
     return run();
   } finally {
     closeSync15(fd);
-    unlinkSync4(path);
+    unlinkSync5(path);
   }
 }
 function ensureKimiPlugin(options) {
@@ -23281,9 +23532,9 @@ function ensureKimiPlugin(options) {
     const current = plan2(options);
     if (!current.changed)
       return { changed: false };
-    for (const path of [join27(options.home, "plugins"), join27(options.home, "plugins", "managed"), current.managed]) {
+    for (const path of [join28(options.home, "plugins"), join28(options.home, "plugins", "managed"), current.managed]) {
       if (!directory(path, false))
-        mkdirSync12(path, { mode: 448 });
+        mkdirSync13(path, { mode: 448 });
     }
     for (const target of current.targets)
       atomic(target.path, target.next, target.before?.stat);
@@ -23306,8 +23557,8 @@ function cleanupKimiPlugin(options) {
     atomic(current.installed, Buffer.from(`${JSON.stringify(next, null, 2)}
 `), installedBefore?.stat);
     const [manifestTarget, hookTarget] = current.targets;
-    removeFile(join27(current.managed, "kimi.plugin.json"), manifestTarget.next);
-    removeFile(join27(current.managed, "kimi-hook.js"), hookTarget.next);
+    removeFile(join28(current.managed, "kimi.plugin.json"), manifestTarget.next);
+    removeFile(join28(current.managed, "kimi-hook.js"), hookTarget.next);
     try {
       rmdirSync4(current.managed);
     } catch {}
@@ -23329,7 +23580,7 @@ var init_kimi_plugin = __esm(() => {
 });
 
 // src/adapters/definitions/native-cli-preview-kimi.ts
-import { join as join28 } from "path";
+import { join as join29 } from "path";
 import { homedir as homedir7 } from "os";
 function previewKimi(ctx) {
   const { args, cwd, stateDir, cliDir, config } = ctx;
@@ -23355,10 +23606,10 @@ function previewKimi(ctx) {
     const nativeEnv = nativeLaunchEnv("kimi", childEnv());
     envNames = Object.keys(nativeEnv).concat(["AGENTHUB_STATE_DIR", "AGENTHUB_PROJECT_DIR", "AGENTHUB_INSTANCE_ID", "AGENTHUB_LAUNCH_ID", "AGENTHUB_HOOK_PURPOSE"]);
     unresolved.push({ field: "nativeLaunchId", reason: "native completion facts bind to the launch admitted by the running hub" });
-    const home = nativeEnv.KIMI_CODE_HOME ?? join28(nativeEnv.HOME ?? homedir7(), ".kimi-code");
-    completionPlugin = kimiPluginPreview(home, join28(cliDir, "../../plugins/agent-hub/kimi-hook.js"));
+    const home = nativeEnv.KIMI_CODE_HOME ?? join29(nativeEnv.HOME ?? homedir7(), ".kimi-code");
+    completionPlugin = kimiPluginPreview(home, join29(cliDir, "../../plugins/agent-hub/kimi-hook.js"));
   }
-  const { file, action, changed, tracked } = kimiMcpPlan(cwd, stateDir, join28(cliDir, "../../plugins/agent-hub/server.js"), mode);
+  const { file, action, changed, tracked } = kimiMcpPlan(cwd, stateDir, join29(cliDir, "../../plugins/agent-hub/server.js"), mode);
   kimiMetadata = { mode, mcp: { file, action, changed, tracked }, ...completionPlugin ? { completionPlugin } : {} };
   return finishPreview(ctx, launch, envNames, unresolved, kimiMetadata);
 }
@@ -23367,7 +23618,7 @@ var init_native_cli_preview_kimi = __esm(() => {
 });
 
 // src/adapters/definitions/native-cli-preview-pi.ts
-import { join as join29, resolve as resolve14 } from "path";
+import { join as join30, resolve as resolve15 } from "path";
 function previewPi(ctx) {
   const { args, stateDir, cliDir, config } = ctx;
   const { relayModelIds, buildPiLaunch, startModeOf } = ctx.helpers;
@@ -23402,7 +23653,7 @@ function previewPi(ctx) {
     tools: [],
     preamble: REDACTED,
     maxSteps: config.pi.max_steps
-  }, {}, resolve14(join29(cliDir, "../pi/extension.ts")), UNRESOLVED, UNRESOLVED);
+  }, {}, resolve15(join30(cliDir, "../pi/extension.ts")), UNRESOLVED, UNRESOLVED);
   launch = pi;
   envNames = Object.keys(pi.env).concat(["PATH", "HOME", "USER", "SHELL", "TMPDIR", "TERM", "TERM_PROGRAM", "LANG", "LC_ALL", "LC_CTYPE", "NO_COLOR", "CODEX_HOME"].filter((key) => process.env[key] !== undefined));
   if (mode === "tui")
@@ -23511,8 +23762,8 @@ var init_native_configuration = __esm(() => {
 });
 
 // src/adapters/definitions/native-policy-aux.ts
-import { closeSync as closeSync16, constants as constants12, fstatSync as fstatSync14, openSync as openSync16, readdirSync as readdirSync6, readFileSync as readFileSync13 } from "fs";
-import { isAbsolute as isAbsolute11, join as join30, normalize } from "path";
+import { closeSync as closeSync16, constants as constants12, fstatSync as fstatSync14, openSync as openSync16, readdirSync as readdirSync6, readFileSync as readFileSync14 } from "fs";
+import { isAbsolute as isAbsolute11, join as join31, normalize } from "path";
 function claudeCrashPlan(_meta) {
   return { how: "claude: the Claude Code plugin reconnects by itself while that session is still open" };
 }
@@ -23557,13 +23808,13 @@ function localCrashPlan(meta) {
 }
 function claudePlugins(root, cwd) {
   const enabled = new Map;
-  for (const file of [join30(root, "settings.json"), ...cwd ? [join30(cwd, ".claude", "settings.json"), join30(cwd, ".claude", "settings.local.json")] : []]) {
+  for (const file of [join31(root, "settings.json"), ...cwd ? [join31(cwd, ".claude", "settings.json"), join31(cwd, ".claude", "settings.local.json")] : []]) {
     const map = json(file)?.enabledPlugins;
     if (map && typeof map === "object")
       for (const [key, on] of Object.entries(map))
         enabled.set(key, on === true);
   }
-  const installed = json(join30(root, "plugins", "installed_plugins.json"))?.plugins ?? {};
+  const installed = json(join31(root, "plugins", "installed_plugins.json"))?.plugins ?? {};
   const out = [];
   for (const [key, on] of enabled) {
     if (!on)
@@ -23577,7 +23828,7 @@ function claudePlugins(root, cwd) {
   return out;
 }
 function codexPlugins(root) {
-  const config = text2(join30(root, "config.toml"));
+  const config = text2(join31(root, "config.toml"));
   if (config === undefined)
     return [];
   const found = new Map, disabled = new Set;
@@ -23596,7 +23847,7 @@ function codexPlugins(root) {
       continue;
     let versions = [];
     try {
-      versions = readdirSync6(join30(root, "plugins", "cache", market, plugin));
+      versions = readdirSync6(join31(root, "plugins", "cache", market, plugin));
     } catch {}
     out.push({ name, version: versions.length === 1 ? version2(versions[0]) : null });
   }
@@ -23620,7 +23871,7 @@ var str3 = (value) => typeof value === "string" && value ? value : undefined, PL
     const st = fstatSync14(fd);
     if (!st.isFile() || st.size > 1024 * 1024)
       return;
-    return readFileSync13(fd, "utf8");
+    return readFileSync14(fd, "utf8");
   } catch {
     return;
   } finally {
@@ -23634,7 +23885,7 @@ var str3 = (value) => typeof value === "string" && value ? value : undefined, PL
   } catch {
     return;
   }
-}, version2 = (v) => typeof v === "string" && /^[0-9A-Za-z.+_-]{1,40}$/.test(v) ? v : null, claudePluginInventory = (ctx) => claudePlugins(ctx.env.CLAUDE_CONFIG_DIR?.trim() || join30(ctx.home, ".claude"), ctx.cwd), codexPluginInventory = (ctx) => codexPlugins(ctx.env.CODEX_HOME?.trim() || join30(ctx.home, ".codex")), codexToolSemantic = (name, _command) => name.toLowerCase() === "filechange" ? "edit" : undefined;
+}, version2 = (v) => typeof v === "string" && /^[0-9A-Za-z.+_-]{1,40}$/.test(v) ? v : null, claudePluginInventory = (ctx) => claudePlugins(ctx.env.CLAUDE_CONFIG_DIR?.trim() || join31(ctx.home, ".claude"), ctx.cwd), codexPluginInventory = (ctx) => codexPlugins(ctx.env.CODEX_HOME?.trim() || join31(ctx.home, ".codex")), codexToolSemantic = (name, _command) => name.toLowerCase() === "filechange" ? "edit" : undefined;
 var init_native_policy_aux = __esm(() => {
   PLUGINS = new Map([["claude-mem", "claude-mem"], ["ponytail", "ponytail"], ["open-code-review", "open-code-review"]]);
   CLAUDE_ONLY = new Map([["codex@openai-codex", "codex-plugin"]]);
@@ -23694,148 +23945,6 @@ function piConductorStartArgs(args) {
     return new Error("conductor starts accept no launch overrides; use ahub pi [--mode headless|tui]");
   return args[1] ? { mode: args[1] } : {};
 }
-
-// src/cli/shell-quote.ts
-function shellQuote3(value) {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
-// src/adapters/definitions/native-cli-launch-common.ts
-function nativeLaunchArguments(tool, ctx, policy) {
-  const passthrough = ctx.userArgs.filter((arg) => !policy.hubSwitches.includes(arg));
-  const dup = passthrough.find((arg) => policy.ownedFlags.some((flag) => arg === flag || arg.startsWith(`${flag}=`)));
-  if (dup)
-    throw new Error(`${dup} is managed by the hub; use "hub ${tool} --unattended" or drop the flag`);
-  const unattended = ctx.unattended || ctx.userArgs.includes("--unattended");
-  return { passthrough, unattended, warning: unattended ? { warning: UNATTENDED_WARNING } : {} };
-}
-function nativeLaunchPlan(launch, ctx) {
-  const argv = [launch.cmd, ...launch.args];
-  return { ...launch, metadata: { packageEntrypoint: ctx.entrypoint, argv, env: {}, command: argv.map(shellQuote3).join(" ") } };
-}
-var init_native_cli_launch_common = __esm(() => {
-  init_launch2();
-});
-
-// src/adapters/definitions/native-cli-claude-launch.ts
-import { mkdirSync as mkdirSync13, writeFileSync as writeFileSync11, renameSync as renameSync7, unlinkSync as unlinkSync5, readFileSync as readFileSync14 } from "fs";
-import { randomUUID as randomUUID12 } from "crypto";
-import { resolve as resolve15, join as join31 } from "path";
-function claudeChannel(userArgs) {
-  const bundle = resolve15(import.meta.dir, "../../../plugins/agent-hub/server.js");
-  for (let i = 0;i < userArgs.length; i++) {
-    const arg = userArgs[i];
-    const path = arg === "--mcp-config" ? userArgs[i + 1] : arg.startsWith("--mcp-config=") ? arg.slice("--mcp-config=".length) : undefined;
-    if (!path)
-      continue;
-    try {
-      const server = JSON.parse(readFileSync14(resolve15(path), "utf8")).mcpServers?.["agent-hub"];
-      if (server?.command === "bun" && Array.isArray(server.args) && server.args.some((value) => typeof value === "string" && resolve15(value) === bundle))
-        return "server:agent-hub";
-    } catch {}
-  }
-  return CLAUDE_CHANNEL;
-}
-function claudeNativeLaunch(input) {
-  const ctx = input.preview && input.facts ? { ...input, facts: { ...input.facts, startCheck: true } } : input;
-  const { passthrough, unattended } = nativeLaunchArguments("claude", ctx, CLAUDE_LAUNCH_POLICY);
-  const build = () => {
-    const own = passthrough.some((a) => a === "--settings" || a.startsWith("--settings="));
-    let settingsArgs = ctx.statusLine && !own ? ["--settings", sessionSettings(ctx.statusLine, ctx.facts)] : [];
-    let nativeArgs = passthrough;
-    let settingsFile;
-    if (own) {
-      if (passthrough.filter((a) => a === "--settings" || a.startsWith("--settings=")).length > 1)
-        throw new Error("pass --settings only once so the hub permission hook stays installed");
-      const index = passthrough.findIndex((a) => a === "--settings" || a.startsWith("--settings="));
-      const arg = passthrough[index];
-      const value = arg === "--settings" ? passthrough[index + 1] : arg.slice("--settings=".length);
-      if (!value)
-        throw new Error("--settings requires a JSON object or readable file so the hub permission hook can be installed");
-      let caller;
-      try {
-        caller = JSON.parse(value.trim().startsWith("{") ? value : readFileSync14(resolve15(value), "utf8"));
-        if (!caller || typeof caller !== "object" || Array.isArray(caller))
-          throw new Error("not an object");
-      } catch {
-        throw new Error("cannot read --settings as a JSON object; the hub permission hook must be installed");
-      }
-      if (ctx.facts && caller.disableAllHooks === true)
-        throw new Error("--settings disableAllHooks prevents the required hub permission hook; enable hooks to launch");
-      const injected = JSON.parse(sessionSettings(undefined, ctx.facts));
-      const callerHooks = caller.hooks;
-      if (callerHooks !== undefined && (!callerHooks || typeof callerHooks !== "object" || Array.isArray(callerHooks)))
-        throw new Error("--settings hooks must be an object");
-      const hooks = { ...callerHooks };
-      for (const [event, entries] of Object.entries(injected.hooks ?? {})) {
-        const existing = hooks[event];
-        if (existing !== undefined && !Array.isArray(existing))
-          throw new Error(`--settings ${event} hooks must be an array`);
-        hooks[event] = [...existing ?? [], ...entries];
-      }
-      settingsArgs = ["--settings", JSON.stringify({ ...caller, ...ctx.facts ? { hooks } : {} })];
-      nativeArgs = passthrough.filter((_, i) => i !== index && (arg !== "--settings" || i !== index + 1));
-    } else if (ctx.facts && !ctx.statusLine) {
-      const injected = JSON.parse(sessionSettings(undefined, ctx.facts));
-      settingsArgs = ["--settings", JSON.stringify({ hooks: injected.hooks })];
-    }
-    if (settingsArgs.length && !ctx.preview) {
-      const stateDir = ctx.facts?.stateDir ?? ctx.statusLine?.stateDir;
-      if (!stateDir)
-        throw new Error("Claude session settings require the hub state directory");
-      const file = join31(stateDir, `claude-settings-${randomUUID12()}.json`);
-      try {
-        mkdirSync13(stateDir, { recursive: true, mode: 448 });
-        writeFileSync11(`${file}.tmp`, settingsArgs[1], { mode: 384, flag: "wx" });
-        renameSync7(`${file}.tmp`, file);
-      } catch {
-        try {
-          unlinkSync5(`${file}.tmp`);
-        } catch {}
-        throw new Error("cannot write private Claude session settings in the hub state directory");
-      }
-      settingsArgs[1] = file;
-      settingsFile = file;
-    }
-    const notes = [
-      unattended ? UNATTENDED_WARNING : "",
-      ctx.statusLine && own ? "note: you passed --settings, so the hub's status line tee is off and the budget coordinator cannot see Claude's quota (ahub budget set claude <0..1> still works)." : ""
-    ].filter(Boolean);
-    return {
-      cmd: "claude",
-      args: ["--dangerously-load-development-channels", claudeChannel(passthrough), ...unattended ? ["--dangerously-skip-permissions"] : [], ...settingsArgs, ...nativeArgs],
-      ...settingsFile ? { settingsFile } : {},
-      permissionHook: !!ctx.facts,
-      ...ctx.facts ? { hookPurpose: ctx.facts.purpose ?? "facts" } : {},
-      unattended,
-      ...notes.length ? { warning: notes.join(`
-`) } : {}
-    };
-  };
-  return nativeLaunchPlan(build(), ctx);
-}
-var init_native_cli_claude_launch = __esm(() => {
-  init_native_launch_policy();
-  init_launch2();
-  init_native_cli_launch_common();
-});
-
-// src/adapters/definitions/native-cli-codex-launch.ts
-function codexNativeLaunch(ctx) {
-  const { passthrough, unattended, warning } = nativeLaunchArguments("codex", ctx, CODEX_LAUNCH_POLICY);
-  if (!ctx.proxyUrl)
-    throw new Error("codex proxy url is missing");
-  return nativeLaunchPlan({
-    cmd: ctx.codexBin ?? "codex",
-    args: ["--enable", "tui_app_server", "--remote", ctx.proxyUrl, ...ctx.launchTokenEnv ? ["--remote-auth-token-env", ctx.launchTokenEnv] : [], ...unattended ? ["--dangerously-bypass-approvals-and-sandbox"] : [], ...passthrough],
-    unattended,
-    ...warning
-  }, ctx);
-}
-var init_native_cli_codex_launch = __esm(() => {
-  init_native_launch_policy();
-  init_native_cli_launch_common();
-});
 
 // src/cli/recovery-session-file.ts
 import { statSync as statSync6 } from "fs";
@@ -25030,7 +25139,7 @@ var init_qwen = __esm(() => {
           throw new Error("the Qwen TUI is launched from the files the daemon prepares; use ahub qwen --mode tui");
         const launch = buildQwenLaunch(context.nativeCommand ?? ["qwen", "--acp"], context.model);
         const argv = [launch.cmd, ...launch.args];
-        return { ...launch, metadata: { packageEntrypoint: context.entrypoint, argv, command: argv.map(shellQuote3).join(" "), env: {} } };
+        return { ...launch, metadata: { packageEntrypoint: context.entrypoint, argv, command: argv.map(shellQuote2).join(" "), env: {} } };
       },
       create: (context) => {
         if (!("acp" in context.daemon))
@@ -25067,9 +25176,9 @@ var init_qwen = __esm(() => {
 
 // src/adapters/configured-adapter-policy.ts
 import { basename as basename8 } from "path";
-import { types as types7 } from "util";
+import { types as types8 } from "util";
 function fields(raw, at) {
-  if (!raw || typeof raw !== "object" || types7.isProxy(raw) || Array.isArray(raw) || ![Object.prototype, null].includes(Object.getPrototypeOf(raw)) || Object.getOwnPropertySymbols(raw).length)
+  if (!raw || typeof raw !== "object" || types8.isProxy(raw) || Array.isArray(raw) || ![Object.prototype, null].includes(Object.getPrototypeOf(raw)) || Object.getOwnPropertySymbols(raw).length)
     return fail(at, "must be a plain own-data object");
   const result = Object.assign(Object.create(null), Object.getOwnPropertyDescriptors(raw));
   if (Object.values(result).some((d) => !Object.hasOwn(d, "value") || !d.enumerable))
@@ -25082,7 +25191,7 @@ function text4(raw, at, max = 4096) {
   return raw;
 }
 function list3(raw, at, max) {
-  if (!Array.isArray(raw) || types7.isProxy(raw) || Object.getPrototypeOf(raw) !== Array.prototype || Object.getOwnPropertySymbols(raw).length)
+  if (!Array.isArray(raw) || types8.isProxy(raw) || Object.getPrototypeOf(raw) !== Array.prototype || Object.getOwnPropertySymbols(raw).length)
     return fail(at, "must be a string array");
   const descriptors = Object.assign(Object.create(null), Object.getOwnPropertyDescriptors(raw));
   const length = descriptors.length?.value;
@@ -25146,6 +25255,9 @@ function parsePull(input, at) {
   if (preset !== undefined && !/^[a-z][a-z0-9-]{0,31}$/.test(preset))
     return fail(`${at}.preset`, "must be a preset id");
   return freeze({ transport: "pull", command, args, displayName, roles, versionArgs, tasks: false, ...preset ? { preset } : {} });
+}
+function configuredHeadlessFactory(policy) {
+  return policy.type !== "pull";
 }
 function readConfiguredAdapters(raw, builtinKinds) {
   if (raw === undefined)
@@ -25367,7 +25479,7 @@ function configuredPullDefinition(kind, declaration) {
       conductorStartable: false,
       hubSwitches: [],
       ownedFlags: [],
-      launch: (context) => ({ cmd: command, args: [...args, ...context.userArgs], metadata: { packageEntrypoint: context.entrypoint, argv: [...argv, ...context.userArgs], command: [...argv, ...context.userArgs].map(shellQuote3).join(" "), env: {} } }),
+      launch: (context) => ({ cmd: command, args: [...args, ...context.userArgs], metadata: { packageEntrypoint: context.entrypoint, argv: [...argv, ...context.userArgs], command: [...argv, ...context.userArgs].map(shellQuote2).join(" "), env: {} } }),
       conductorStartArgs: (given) => given.length ? new Error(`conductor starts accept no launch overrides; use ahub ${kind}`) : {}
     },
     attach: { externalHello: true, pullOnlyForms: ["tui"], pullOnlyNotice: CONFIGURED_PULL_NOTICE },
@@ -25379,17 +25491,21 @@ function configuredPullDefinition(kind, declaration) {
     cli: { command: kind, startWords: () => [kind] },
     display: { palette: { fg: "white", bg: "black" } }
   });
-  declarations.set(definition, declaration);
+  declarations2.set(definition, declaration);
   return definition;
 }
-var CONFIGURED_PULL_NOTICE = "pull-only TUI: messages wait for hub_inbox; no pushed delivery, no task ownership, no hub permission mode or session recovery", declarations;
+var CONFIGURED_PULL_NOTICE = "pull-only TUI: messages wait for hub_inbox; no pushed delivery, no task ownership, no hub permission mode or session recovery", declarations2;
 var init_configured_pull = __esm(() => {
   init_configured_adapter_policy();
   init_presets();
-  declarations = new WeakMap;
+  declarations2 = new WeakMap;
 });
 
 // src/adapters/configured-print.ts
+var exports_configured_print = {};
+__export(exports_configured_print, {
+  ConfiguredPrintPeer: () => ConfiguredPrintPeer
+});
 import { statSync as statSync7 } from "fs";
 import { isAbsolute as isAbsolute12 } from "path";
 function executableIdentity(file) {
@@ -25580,6 +25696,7 @@ function configuredPrintDefinition(kind, declaration) {
       create: (context) => {
         if (!("configuredPrint" in context.daemon))
           throw new Error("configured print transport options required");
+        const { ConfiguredPrintPeer } = (init_configured_print(), __toCommonJS(exports_configured_print));
         return new ConfiguredPrintPeer(context.instance, { ...context.daemon.configuredPrint, declaration });
       }
     },
@@ -25592,83 +25709,92 @@ function configuredPrintDefinition(kind, declaration) {
     display: { palette: { fg: "white", bg: "black" } }
   });
 }
+function declaredConfiguredFactory(definition) {
+  return configuredFactories.get(definition);
+}
 function configuredAcpDefinitions(raw, builtinKinds) {
   return Object.freeze(readConfiguredAdapters(raw, builtinKinds).map((policy) => {
-    if (policy.type === "print")
-      return configuredPrintDefinition(policy.kind, policy.declaration);
-    if (policy.type === "pull")
-      return configuredPullDefinition(policy.kind, policy.declaration);
-    const { kind, command, args, argv, roles, identity, preset, modes, readOnly, nativePolicy } = policy;
-    const displayName = preset === undefined ? policy.displayName : `${policy.displayName} (${presetStatusById(preset)})`;
-    const definition = {
-      api: 1,
-      kind,
-      family: kind,
-      displayName,
-      transport: "acp",
-      roles,
-      optional: true,
-      defaultOnRoster: false,
-      trust: { onPrem: false, hubSandboxed: false },
-      identity: { mcp: "acp-session" },
-      instances: { mode: "headless" },
-      start: {
-        daemonPort: "acp",
-        forms: ["headless"],
-        defaultForm: "headless",
-        conductorStartable: true,
-        hubSwitches: [],
-        ownedFlags: [],
-        exclusiveStartRefusal: "configured ACP start already in progress; retry after it settles",
-        preflight: (request) => request.form !== undefined && request.form !== "headless" ? `${kind}: configured ACP supports headless only` : !identity ? `${kind}: native identity is unverified; configure the observed name/version pin before starting` : undefined,
-        launch: (context) => {
-          if (context.form !== "headless")
-            throw new Error(`${kind}: configured ACP supports headless only`);
-          return { cmd: command, args: [...args], metadata: { packageEntrypoint: context.entrypoint, argv: [...argv], command: argv.map(shellQuote3).join(" "), env: {} } };
-        },
-        create: (context) => {
-          if (!("acp" in context.daemon))
-            throw new Error(`${kind}: ACP transport options required`);
-          if (context.permission === "read-only" && !readOnly)
-            throw new Error(`${kind}: read-only native mode is not configured`);
-          if (!identity)
-            throw new Error(`${kind}: native identity is unverified; configure the observed name/version pin before starting`);
-          return new AcpPeer(context.instance, {
-            ...context.daemon.acp,
-            kind,
-            cmd: [...argv],
-            qwen025: false,
-            expectedAgent: identity,
-            requireLoadSessionEcho: true,
-            requireOwnedGroup: true,
-            activityKinds: ACP_ACTIVITY,
-            permissionMode: context.permission === "read-only" ? "ask" : context.permission,
-            nativePolicy: { ...nativePolicy, lockedReadOnly: context.permission === "read-only" },
-            mcpServers: context.mcpServers
-          });
-        },
-        conductorStartArgs: (args) => args.length ? new Error("configured ACP starts accept no launch overrides") : {}
-      },
-      permission: { genericAcp: nativePolicy, grants: Object.fromEntries(MODES.map((mode) => [mode, modes?.[mode] ? `${kind}: asks native ACP to select configured ${mode} mode; native tool policy applies; NO hub sandbox` : `${kind}: no configured native mapping for ${mode}; NO hub sandbox`])), ...!modes || !Object.keys(modes).length ? { unmanaged: `${kind}: native policy unmanaged; no configured permission map; NO hub sandbox` } : {} },
-      session: { idField: "sessionId", currentId: (peer) => {
-        const id = peer.recoveryMetadata?.().sessionId;
-        return typeof id === "string" ? id : undefined;
-      }, launchKind: "acp", resumeById: true, recoveryRefusal: () => "configured ACP has no verified controlled-recovery driver; stop it explicitly and restart with its recorded native session id" },
-      turnEnd: "adapter",
-      cli: { command: kind, launchConfigKeys: [`adapters.${kind}.command`, `adapters.${kind}.args`], startWords: () => [kind] },
-      display: { palette: { fg: "white", bg: "black" } }
-    };
-    return freeze(definition);
+    const definition = configuredDefinition(policy);
+    configuredFactories.set(definition, configuredHeadlessFactory(policy));
+    return definition;
   }));
 }
+function configuredDefinition(policy) {
+  if (policy.type === "print")
+    return configuredPrintDefinition(policy.kind, policy.declaration);
+  if (policy.type === "pull")
+    return configuredPullDefinition(policy.kind, policy.declaration);
+  const { kind, command, args, argv, roles, identity, preset, modes, readOnly, nativePolicy } = policy;
+  const displayName = preset === undefined ? policy.displayName : `${policy.displayName} (${presetStatusById(preset)})`;
+  const definition = {
+    api: 1,
+    kind,
+    family: kind,
+    displayName,
+    transport: "acp",
+    roles,
+    optional: true,
+    defaultOnRoster: false,
+    trust: { onPrem: false, hubSandboxed: false },
+    identity: { mcp: "acp-session" },
+    instances: { mode: "headless" },
+    start: {
+      daemonPort: "acp",
+      forms: ["headless"],
+      defaultForm: "headless",
+      conductorStartable: true,
+      hubSwitches: [],
+      ownedFlags: [],
+      exclusiveStartRefusal: "configured ACP start already in progress; retry after it settles",
+      preflight: (request) => request.form !== undefined && request.form !== "headless" ? `${kind}: configured ACP supports headless only` : !identity ? `${kind}: native identity is unverified; configure the observed name/version pin before starting` : undefined,
+      launch: (context) => {
+        if (context.form !== "headless")
+          throw new Error(`${kind}: configured ACP supports headless only`);
+        return { cmd: command, args: [...args], metadata: { packageEntrypoint: context.entrypoint, argv: [...argv], command: argv.map(shellQuote2).join(" "), env: {} } };
+      },
+      create: (context) => {
+        if (!("acp" in context.daemon))
+          throw new Error(`${kind}: ACP transport options required`);
+        if (context.permission === "read-only" && !readOnly)
+          throw new Error(`${kind}: read-only native mode is not configured`);
+        if (!identity)
+          throw new Error(`${kind}: native identity is unverified; configure the observed name/version pin before starting`);
+        const { AcpPeer } = (init_acp(), __toCommonJS(exports_acp));
+        return new AcpPeer(context.instance, {
+          ...context.daemon.acp,
+          kind,
+          cmd: [...argv],
+          qwen025: false,
+          expectedAgent: identity,
+          requireLoadSessionEcho: true,
+          requireOwnedGroup: true,
+          activityKinds: ACP_ACTIVITY,
+          permissionMode: context.permission === "read-only" ? "ask" : context.permission,
+          nativePolicy: { ...nativePolicy, lockedReadOnly: context.permission === "read-only" },
+          mcpServers: context.mcpServers
+        });
+      },
+      conductorStartArgs: (args) => args.length ? new Error("configured ACP starts accept no launch overrides") : {}
+    },
+    permission: { genericAcp: nativePolicy, grants: Object.fromEntries(MODES.map((mode) => [mode, modes?.[mode] ? `${kind}: asks native ACP to select configured ${mode} mode; native tool policy applies; NO hub sandbox` : `${kind}: no configured native mapping for ${mode}; NO hub sandbox`])), ...!modes || !Object.keys(modes).length ? { unmanaged: `${kind}: native policy unmanaged; no configured permission map; NO hub sandbox` } : {} },
+    session: { idField: "sessionId", currentId: (peer) => {
+      const id = peer.recoveryMetadata?.().sessionId;
+      return typeof id === "string" ? id : undefined;
+    }, launchKind: "acp", resumeById: true, recoveryRefusal: () => "configured ACP has no verified controlled-recovery driver; stop it explicitly and restart with its recorded native session id" },
+    turnEnd: "adapter",
+    cli: { command: kind, launchConfigKeys: [`adapters.${kind}.command`, `adapters.${kind}.args`], startWords: () => [kind] },
+    display: { palette: { fg: "white", bg: "black" } }
+  };
+  return freeze(definition);
+}
+var configuredFactories;
 var init_configured_acp = __esm(() => {
   init_native_activity();
-  init_acp();
   init_configured_pull();
-  init_configured_print();
   init_configured_adapter_policy();
   init_presets();
   init_configured_adapter_policy();
+  configuredFactories = new WeakMap;
 });
 
 // src/adapters/adapter-api.ts
@@ -25693,7 +25819,6 @@ var init_native_cli_doctor = __esm(() => {
 });
 
 // src/adapters/registry.ts
-import { types as types8 } from "util";
 function immutable(value, seen = new WeakSet) {
   if (!value || typeof value !== "object" || seen.has(value))
     return value;
@@ -25721,46 +25846,12 @@ function deriveAdapterLists(definitions) {
     PLANNER_PEERS: definitions.filter((definition) => definition.projection?.plannerEligible === true).map((definition) => definition.kind)
   });
 }
-function ownField(value, key) {
-  if (!value || typeof value !== "object" || types8.isProxy(value) || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)))
-    return;
-  const field = Object.getOwnPropertyDescriptor(value, key);
-  return field && Object.hasOwn(field, "value") && field.enumerable ? field.value : undefined;
-}
-function declaredKind(id, instances, catalog = definitions) {
-  if (!instances || typeof instances !== "object" || types8.isProxy(instances) || Array.isArray(instances) || ![Object.prototype, null].includes(Object.getPrototypeOf(instances)))
-    return;
-  const field = Object.getOwnPropertyDescriptor(instances, id);
-  if (!field || !Object.hasOwn(field, "value") || !field.enumerable)
-    return;
-  const entry = field.value;
-  if (!entry || typeof entry !== "object" || types8.isProxy(entry) || Array.isArray(entry) || ![Object.prototype, null].includes(Object.getPrototypeOf(entry)))
-    return;
-  const kind = Object.getOwnPropertyDescriptor(entry, "kind");
-  if (!kind || !Object.hasOwn(kind, "value") || !kind.enumerable || typeof kind.value !== "string" || !catalog.has(kind.value))
-    return;
-  const prefix = `${kind.value}-`;
-  return /^[a-z][a-z0-9-]{0,31}$/.test(id) && id.startsWith(prefix) && /^[a-z0-9][a-z0-9-]*$/.test(id.slice(prefix.length)) ? kind.value : undefined;
-}
 function kindOf(id, instances) {
-  return definitions.has(id) ? id : typeof id === "string" ? declaredKind(id, instances) : undefined;
+  return definitions.has(id) ? id : typeof id === "string" ? declaredKind(id, instances, definitions) : undefined;
 }
 function definitionOf(id, instances) {
   const kind = kindOf(id, instances);
   return resolvedDefinition(id, kind, instances, definitions);
-}
-function resolvedDefinition(id, kind, instances, catalog) {
-  const definition = kind === undefined ? undefined : catalog.get(kind);
-  const declaration = ownField(instances, id), roles = ownField(declaration, "roles");
-  const reviewerOnly = Array.isArray(roles) && !types8.isProxy(roles) && roles.length === 1 && Object.getOwnPropertyDescriptor(roles, "0")?.value === "reviewer";
-  const variant = definition?.reviewerVariant;
-  const fresh = variant?.reviewer?.declaration === "automatic" || ownField(declaration, "review_mode") === "fresh";
-  const headless = kind !== id && ownField(declaration, "start_mode") === "headless";
-  if (variant && headless && reviewerOnly && fresh)
-    return variant;
-  const roleValues = Array.isArray(roles) && !types8.isProxy(roles) && roles.length <= 4 ? Array.from({ length: roles.length }, (_, index) => Object.getOwnPropertyDescriptor(roles, String(index))?.value) : [];
-  const writerRoles = roleValues.includes("implementer") && roleValues.every((role) => role === "implementer" || role === "verifier");
-  return headless && writerRoles && definition?.headlessVariant ? definition.headlessVariant : definition;
 }
 function createProjectAdapterCatalog(rawAdapters, externalDefinitions = []) {
   const configured = configuredAcpDefinitions(rawAdapters, [...definitions.keys()]);
@@ -25778,25 +25869,7 @@ function createProjectAdapterCatalog(rawAdapters, externalDefinitions = []) {
   }
   const external = immutable([...externalDefinitions]);
   const entries = Object.freeze([...ADAPTERS, ...configured, ...external]);
-  const catalog = new Map([...definitions, ...[...configured, ...external].map((definition) => [definition.kind, definition])]);
-  const kindOf = (id, instances) => catalog.has(id) ? id : typeof id === "string" ? declaredKind(id, instances, catalog) : undefined;
-  const definitionOf = (id, instances) => resolvedDefinition(id, kindOf(id, instances), instances, catalog);
-  return Object.freeze({
-    definitions: entries,
-    externalDefinitions: external,
-    kindOf,
-    definitionOf,
-    familyOf: (id, instances) => definitionOf(id, instances)?.family,
-    isSupportedPeer: (id, instances) => {
-      if (typeof id !== "string")
-        return false;
-      const kind = kindOf(id, instances), runtime = kind === undefined ? undefined : catalog.get(kind), resolved = definitionOf(id, instances);
-      return runtime !== undefined && resolved !== undefined && (kind === id || resolved === runtime || resolved.reviewer?.unavailable === undefined);
-    }
-  });
-}
-function defaultPeerRoles(includeOptional = false) {
-  return Object.fromEntries(ROLE_ORDER.filter((peer) => includeOptional || !definitionOf(peer).optional).map((peer) => [peer, [...definitionOf(peer).roles]]));
+  return catalogFromDefinitions(entries, external, (definition) => builtinFactories.get(definition) ?? declaredConfiguredFactory(definition));
 }
 function conductorStartText() {
   const startable = SUPPORTED_PEERS.filter((peer) => definitionOf(peer)?.start.conductorStartable === true);
@@ -25917,8 +25990,9 @@ function assertNativeCapabilityScope(definition) {
   if (field)
     throw new Error(`${field} is restricted to fixed builtin adapter definitions`);
 }
-var fixedBuiltinDefinitions, ADAPTERS, KNOWN_PEERS, OPTIONAL_PEERS, SUPPORTED_PEERS, START_MODE_PEERS, ROLE_ORDER, PLANNER_PEERS, declarationOnlyDefinitions, definitions, REVIEW_POOL_KINDS, DEFAULT_REVIEW_POOL, QUOTA_HANDOFF_PLATFORMS, CONDUCTOR_START_PRIORITY, CONDUCTOR_START_PEERS, ADAPTER_DISPLAY, BUILTIN_CLI_ENTRIES;
+var fixedBuiltinDefinitions, ADAPTERS, KNOWN_PEERS, OPTIONAL_PEERS, SUPPORTED_PEERS, START_MODE_PEERS, ROLE_ORDER, PLANNER_PEERS, declarationOnlyDefinitions, definitions, REVIEW_POOL_KINDS, DEFAULT_REVIEW_POOL, QUOTA_HANDOFF_PLATFORMS, builtinFactories, CONDUCTOR_START_PRIORITY, CONDUCTOR_START_PEERS, ADAPTER_DISPLAY, BUILTIN_CLI_ENTRIES;
 var init_registry = __esm(() => {
+  init_native_adapter_policy();
   init_definition();
   init_reviewer_variants();
   init_native_help();
@@ -25926,6 +26000,8 @@ var init_registry = __esm(() => {
   init_builtin_metadata();
   init_qwen();
   init_configured_acp();
+  init_declaration_resolution();
+  init_native_adapter_policy();
   init_native_config_defaults();
   init_native_cli_doctor();
   init_native_display();
@@ -25963,6 +26039,15 @@ var init_registry = __esm(() => {
   REVIEW_POOL_KINDS = Object.freeze([...definitions.values()].filter((definition) => !!(definition.reviewerVariant ?? definition).reviewer).map((definition) => definition.kind));
   DEFAULT_REVIEW_POOL = Object.freeze(ADAPTERS.filter((definition) => (definition.reviewerVariant ?? definition).reviewer?.defaultPool === true).map((definition) => definition.kind));
   QUOTA_HANDOFF_PLATFORMS = Object.freeze(Object.fromEntries(ADAPTERS.flatMap((adapter) => adapter.hooks?.recallPlatform ? [[adapter.kind, adapter.hooks.recallPlatform]] : [])));
+  builtinFactories = new Map;
+  for (const definition of ADAPTERS) {
+    const kind = definition.kind;
+    builtinFactories.set(definition, NATIVE_ADAPTER_POLICY[kind].headlessFactory);
+    if (definition.headlessVariant)
+      builtinFactories.set(definition.headlessVariant, NATIVE_ADAPTER_POLICY.claudeImplementer.headlessFactory);
+    if (definition.reviewerVariant)
+      builtinFactories.set(definition.reviewerVariant, kind === "claude" ? NATIVE_ADAPTER_POLICY.claudeReviewer.headlessFactory : NATIVE_FRESH_REVIEWER_FACTORY[kind]);
+  }
   CONDUCTOR_START_PRIORITY = ["local", "kimi", "pi"];
   CONDUCTOR_START_PEERS = [
     ...CONDUCTOR_START_PRIORITY,
@@ -32955,6 +33040,8 @@ ${sanitize(message.body)}`);
 init_project();
 
 // src/hub/instance-config.ts
+init_native_adapter_policy();
+init_native_help();
 init_registry();
 import { readFileSync as readFileSync18 } from "fs";
 import { join as join39 } from "path";
@@ -33063,10 +33150,6 @@ function externalInstanceCatalog(raw) {
   });
 }
 
-// src/adapters/external-modules.ts
-init_configured_acp();
-init_registry();
-
 // src/hub/config-trust.ts
 init_child_process();
 init_git();
@@ -33129,34 +33212,24 @@ function configTracked(cwd, name) {
   });
 }
 
-// src/adapters/external-modules.ts
-init_project();
-
-// src/adapters/external-module-scan.ts
-var forbiddenNames = new Set(["require", "createRequire", "eval", "Function"]);
-var globalNames = new Set(["globalThis", "global", "self", "window"]);
-var regexAfterWords = new Set(["return", "throw", "case", "delete", "typeof", "void", "yield", "await", "in", "of", "else", "do"]);
-var regexAfterPunctuation = new Set(["=", "(", "[", "{", ":", ",", ";", "!", "?", "&&", "||", "??", "=>", "+", "-", "*", "%", "&", "|", "^", "~", "<", ">"]);
-
-// src/adapters/external-modules.ts
+// src/adapters/external-declarations.ts
 var MAX_MODULES2 = 16;
-var MAX_MODULE_BYTES = 2 * 1024 * 1024;
+
 class ExternalAdapterRefusal extends Error {
 }
-var fail3 = (reason) => {
+var refuseExternalAdapter = (reason) => {
   throw new ExternalAdapterRefusal(`external adapter: ${reason}`);
 };
-var capturedIdentities = new WeakMap;
 function adapterModuleDeclarations(raw) {
   if (raw === undefined)
     return Object.freeze([]);
   return Object.freeze(moduleArray(raw, MAX_MODULES2).map((value) => {
     const row = moduleDataObject(value);
     if (Object.keys(row).some((key) => !["path", "sha256"].includes(key)))
-      return fail3("unknown module declaration field");
+      return refuseExternalAdapter("unknown module declaration field");
     const path = moduleText(row.path, 4096), hash = row.sha256;
     if (typeof hash !== "string" || !/^[a-f0-9]{64}$/i.test(hash))
-      return fail3("a SHA-256 content pin is required");
+      return refuseExternalAdapter("a SHA-256 content pin is required");
     return Object.freeze({ path, sha256: hash.toLowerCase() });
   }));
 }
@@ -33608,7 +33681,8 @@ init_permission_mode();
 
 // src/hub/instances.ts
 init_project();
-init_registry();
+init_native_adapter_policy();
+init_native_help();
 init_permission_mode();
 import { types as types10 } from "util";
 import { statSync as statSync9 } from "fs";
@@ -33626,42 +33700,42 @@ var MAX_INSTANCES = 64;
 var FLOW_ROLES = new Set(["planner", "implementer", "verifier", "reviewer", "conductor"]);
 var PEER_ID = /^[a-z][a-z0-9-]{0,31}$/;
 var RESERVED = new Set(["user", "hub", "digest"]);
-var fail4 = (field, reason) => {
+var fail3 = (field, reason) => {
   throw new Error(`${field}: ${reason}`);
 };
 function fields2(value, field) {
   if (!value || typeof value !== "object" || types10.isProxy(value) || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
-    return fail4(field, "must be a plain own-data object");
+    return fail3(field, "must be a plain own-data object");
   const descriptors = Object.assign(Object.create(null), Object.getOwnPropertyDescriptors(value));
   if (Object.values(descriptors).some((entry) => !Object.hasOwn(entry, "value") || !entry.enumerable))
-    return fail4(field, "must contain enumerable data fields only");
+    return fail3(field, "must contain enumerable data fields only");
   return descriptors;
 }
 function roles(value, field) {
   if (!Array.isArray(value) || types10.isProxy(value) || Object.getPrototypeOf(value) !== Array.prototype || Object.getOwnPropertySymbols(value).length)
-    return fail4(field, "must be a role array");
+    return fail3(field, "must be a role array");
   const descriptors = Object.assign(Object.create(null), Object.getOwnPropertyDescriptors(value));
   const length = descriptors.length?.value;
   if (!Number.isSafeInteger(length) || length > FLOW_ROLES.size || Object.keys(descriptors).length !== length + 1)
-    return fail4(field, "invalid role array");
+    return fail3(field, "invalid role array");
   const out = [];
   for (let index = 0;index < length; index++) {
     const descriptor = descriptors[String(index)];
     if (!descriptor || !Object.hasOwn(descriptor, "value") || !descriptor.enumerable || typeof descriptor.value !== "string" || !FLOW_ROLES.has(descriptor.value) || out.includes(descriptor.value))
-      return fail4(field, "roles must be known and unique");
+      return fail3(field, "roles must be known and unique");
     out.push(descriptor.value);
   }
   return out;
 }
 function mcpAllowNames(value, field) {
   if (!Array.isArray(value) || value.length > 64 || value.some((name) => typeof name !== "string" || !name.trim() || Buffer.byteLength(name) > 256 || /\p{Cc}/u.test(name)))
-    return fail4(field, "must be an array of at most 64 nonempty control-free server names");
+    return fail3(field, "must be an array of at most 64 nonempty control-free server names");
   return [...value];
 }
 function jcodeInstanceFields(entry, path) {
   const home = entry.jcode_home?.value;
   if (typeof home !== "string" || !isAbsolute13(home) || !home.trim() || Buffer.byteLength(home) > 4096 || /\p{Cc}/u.test(home))
-    return fail4(`${path}.jcode_home`, "is required: a nonempty control-free absolute path of at most 4096 UTF-8 bytes, other than the base Jcode's home");
+    return fail3(`${path}.jcode_home`, "is required: a nonempty control-free absolute path of at most 4096 UTF-8 bytes, other than the base Jcode's home");
   const out = { jcode_home: home };
   for (const key of ["provider", "model", "provider_profile"]) {
     const present = entry[key];
@@ -33669,13 +33743,13 @@ function jcodeInstanceFields(entry, path) {
       continue;
     const word = present.value;
     if (!isNativeModelToken(word))
-      return fail4(`${path}.${key}`, "must be one bounded printable word without spaces");
+      return fail3(`${path}.${key}`, "must be one bounded printable word without spaces");
     out[key] = word;
   }
   if (entry.jcode_mcp_allow)
     out.jcode_mcp_allow = mcpAllowNames(entry.jcode_mcp_allow.value, `${path}.jcode_mcp_allow`);
   if (entry.start_mode && entry.start_mode.value !== "headless")
-    return fail4(`${path}.start_mode`, "a Jcode instance starts headless");
+    return fail3(`${path}.start_mode`, "a Jcode instance starts headless");
   return out;
 }
 function canonicalHome(home) {
@@ -33709,138 +33783,142 @@ function supportsHeadlessInstances(definition) {
 }
 function validateInstances(raw, catalog) {
   const resolve = catalog.definitionOf;
+  const supportsDeclaredHeadless = (definition) => {
+    const declared = catalog.declaredHeadlessFactory?.(definition);
+    return declared === undefined ? supportsHeadlessInstances(definition) : declared && definition.instances?.mode === "headless" && definition.start.forms.includes("headless");
+  };
   const result = Object.create(null);
   if (raw === undefined)
     return Object.freeze(result);
   const declarations = fields2(raw, "instances");
   let jcodeCount = 0;
   if (Object.keys(declarations).length > MAX_INSTANCES)
-    return fail4("instances", "at most 64 extra instances are supported");
+    return fail3("instances", "at most 64 extra instances are supported");
   for (const [id, descriptor] of Object.entries(declarations)) {
     if (!PEER_ID.test(id) || RESERVED.has(id) || resolve(id))
-      return fail4("instances", "ids must be nonreserved extra instance ids, not builtin ids");
+      return fail3("instances", "ids must be nonreserved extra instance ids, not builtin ids");
     const path = `instances.${id}`, entry = fields2(descriptor.value, path);
     const declaredKind = entry.kind?.value;
     const jcodeFields = typeof declaredKind === "string" && resolve(declaredKind)?.instances?.nativeHome === true;
     const modelSelect = typeof declaredKind === "string" && resolve(declaredKind)?.headlessVariant?.instances?.modelSelect === true;
     const accountable = typeof declaredKind === "string" && resolve(declaredKind)?.session.configDirEnv !== undefined;
     if (Object.keys(entry).some((key) => !["kind", "roles", "start_mode", "permission_mode", "worktree", "review_mode", "readOnly", "review_scope", ...jcodeFields ? JCODE_FIELDS : [], ...modelSelect ? ["model"] : [], ...accountable ? ["account"] : []].includes(key)))
-      return fail4(path, "unsupported field");
+      return fail3(path, "unsupported field");
     const kind = entry.kind?.value;
     if (typeof kind !== "string")
-      return fail4(`${path}.kind`, "must name a native kind");
+      return fail3(`${path}.kind`, "must name a native kind");
     const definition = resolve(kind), prefix = `${kind}-`;
     if (!definition)
-      return fail4(`${path}.kind`, "unknown native kind (a live startup catalog is required for external instances)");
+      return fail3(`${path}.kind`, "unknown native kind (a live startup catalog is required for external instances)");
     const moduleInstance = catalog.externalDefinitions.some((item) => item.kind === kind);
     let moduleRoles;
     if (moduleInstance) {
       const optIn = definition.headlessInstances;
       if (!optIn || optIn.form !== "headless" || !supportsHeadlessInstances(definition))
-        return fail4(`${path}.kind`, "external module has not opted into headless instances");
+        return fail3(`${path}.kind`, "external module has not opted into headless instances");
       if (entry.review_mode || entry.review_scope)
-        return fail4(path, "external instances do not have fresh or isolated reviewer capabilities");
+        return fail3(path, "external instances do not have fresh or isolated reviewer capabilities");
       if (entry.start_mode && entry.start_mode.value !== "headless")
-        return fail4(`${path}.start_mode`, "external instances start headless only");
+        return fail3(`${path}.start_mode`, "external instances start headless only");
       if (!entry.worktree)
-        return fail4(`${path}.worktree`, "every external instance requires its own managed worktree");
+        return fail3(`${path}.worktree`, "every external instance requires its own managed worktree");
       const allowedRoles = optIn.roles;
       const requestedRoles = entry.roles ? roles(entry.roles.value, `${path}.roles`) : definition.roles.filter((role) => allowedRoles.includes(role));
       if (!requestedRoles.length || requestedRoles.some((role) => !allowedRoles.includes(role) || !definition.roles.includes(role)))
-        return fail4(`${path}.roles`, "roles must fit the external module's explicit instance subset and kind ceiling");
+        return fail3(`${path}.roles`, "roles must fit the external module's explicit instance subset and kind ceiling");
       moduleRoles = requestedRoles;
       if (entry.permission_mode) {
         const mode = entry.permission_mode.value;
         if (!isPermissionMode(mode) || !definition.permission.genericAcp?.modes?.[mode])
-          return fail4(`${path}.permission_mode`, "external native adapter has no mapping for this permission mode");
+          return fail3(`${path}.permission_mode`, "external native adapter has no mapping for this permission mode");
       }
     }
     if (!id.startsWith(prefix) || !/^[a-z0-9][a-z0-9-]*$/.test(id.slice(prefix.length)))
-      return fail4(path, "id must be <kind>-<name>");
+      return fail3(path, "id must be <kind>-<name>");
     const declaredRoles = entry.roles ? roles(entry.roles.value, `${path}.roles`) : moduleRoles ?? [];
     const reviewer = (definition.reviewerVariant ?? definition).reviewer;
     const reviewerOnly = entry.start_mode?.value === "headless" && declaredRoles.length === 1 && declaredRoles[0] === "reviewer";
     if (entry.review_mode && (entry.review_mode.value !== "fresh" || !reviewerOnly || !reviewer))
-      return fail4(`${path}.review_mode`, "fresh requires reviewer-only roles, headless mode and a declared fresh-review capability");
+      return fail3(`${path}.review_mode`, "fresh requires reviewer-only roles, headless mode and a declared fresh-review capability");
     const freshReviewer = reviewerOnly && !!reviewer && (reviewer.declaration === "automatic" || entry.review_mode?.value === "fresh");
     if (definition.routing?.reviewOnly && !freshReviewer)
-      return fail4(path, 'a review-only kind requires headless roles exactly ["reviewer"]');
+      return fail3(path, 'a review-only kind requires headless roles exactly ["reviewer"]');
     if (freshReviewer && entry.worktree)
-      return fail4(`${path}.worktree`, "a fresh reviewer reads the project checkout: worktree is not supported");
+      return fail3(`${path}.worktree`, "a fresh reviewer reads the project checkout: worktree is not supported");
     if (freshReviewer && entry.permission_mode)
-      return fail4(`${path}.permission_mode`, "a fresh reviewer has a fixed read-only policy");
+      return fail3(`${path}.permission_mode`, "a fresh reviewer has a fixed read-only policy");
     const external = definition.instances?.mode === "external";
     const headlessWriter = entry.start_mode?.value === "headless" && !!definition.headlessVariant && declaredRoles.includes("implementer") && declaredRoles.every((role) => role === "implementer" || role === "verifier");
     if (headlessWriter && !entry.worktree)
-      return fail4(`${path}.worktree`, "a headless implementer needs its own worktree");
+      return fail3(`${path}.worktree`, "a headless implementer needs its own worktree");
     if (headlessWriter && entry.permission_mode && entry.permission_mode.value !== "ask" && entry.permission_mode.value !== "ask-when-needed")
-      return fail4(`${path}.permission_mode`, "a headless implementer permits only ask or ask-when-needed");
+      return fail3(`${path}.permission_mode`, "a headless implementer permits only ask or ask-when-needed");
     const runtime = freshReviewer ? definition.reviewerVariant ?? definition : headlessWriter ? definition.headlessVariant : definition;
     const unavailableReviewer = freshReviewer && !!(definition.reviewerVariant ?? definition).reviewer?.unavailable;
-    if (!unavailableReviewer && runtime.instances?.mode !== "external" && !supportsHeadlessInstances(runtime))
-      return fail4(`${path}.kind`, definition.reviewerVariant ? 'unsupported; this kind only declares headless reviewer instances with roles exactly ["reviewer"]' : "unsupported; explicit external instance policy or a headless instance policy with a headless factory is required");
+    if (!unavailableReviewer && runtime.instances?.mode !== "external" && !supportsDeclaredHeadless(runtime))
+      return fail3(`${path}.kind`, definition.reviewerVariant ? 'unsupported; this kind only declares headless reviewer instances with roles exactly ["reviewer"]' : "unsupported; explicit external instance policy or a headless instance policy with a headless factory is required");
     if (declaredRoles.includes("planner") && definition.projection?.plannerEligible !== true)
-      return fail4(`${path}.roles`, "this kind cannot plan");
+      return fail3(`${path}.roles`, "this kind cannot plan");
     if (external) {
       const declared = entry.roles ? roles(entry.roles.value, `${path}.roles`) : [];
       if (headlessWriter) {} else if (entry.start_mode && definition.reviewerVariant) {
         const reviewerRoles = declared.length === 1 && declared[0] === "reviewer";
         if (!reviewerRoles)
-          return fail4(`${path}.roles`, 'a headless channel-kind instance is a reviewer: roles must be exactly ["reviewer"]');
+          return fail3(`${path}.roles`, 'a headless channel-kind instance is a reviewer: roles must be exactly ["reviewer"]');
         if (entry.worktree)
-          return fail4(path, "a headless reviewer reads the project checkout: worktree is not supported");
+          return fail3(path, "a headless reviewer reads the project checkout: worktree is not supported");
       } else {
         if (entry.start_mode)
-          return fail4(`${path}.start_mode`, `a channel instance starts only from the person's terminal (ahub <kind> --as <id>); a headless reviewer declares roles ["reviewer"] and start_mode "headless"`);
+          return fail3(`${path}.start_mode`, `a channel instance starts only from the person's terminal (ahub <kind> --as <id>); a headless reviewer declares roles ["reviewer"] and start_mode "headless"`);
         const allowed = definition.instances?.roles ?? definition.roles;
         if (!declared.length || declared.some((role) => !allowed.includes(role)))
-          return fail4(`${path}.roles`, `a channel instance must declare its roles within: ${allowed.join(", ")}`);
+          return fail3(`${path}.roles`, `a channel instance must declare its roles within: ${allowed.join(", ")}`);
         const writes = declared.includes("implementer") || declared.includes("verifier");
         if (writes && !entry.worktree)
-          return fail4(`${path}.worktree`, "an implementer or verifier channel instance needs its own worktree");
+          return fail3(`${path}.worktree`, "an implementer or verifier channel instance needs its own worktree");
         if (!writes && entry.worktree)
-          return fail4(`${path}.worktree`, "a planner or reviewer channel instance reads the project checkout: worktree is not supported");
+          return fail3(`${path}.worktree`, "a planner or reviewer channel instance reads the project checkout: worktree is not supported");
       }
     } else {
       const allowed = runtime.instances?.roles;
       if (allowed && (declaredRoles.length ? declaredRoles : runtime.roles).some((role) => !allowed.includes(role)))
-        return fail4(`${path}.roles`, "roles must fit the definition's instance policy");
+        return fail3(`${path}.roles`, "roles must fit the definition's instance policy");
     }
     if (runtime.start.daemonPort === "codex-appserver" && isPlannerOnly(declaredRoles) && entry.worktree)
-      return fail4(`${path}.worktree`, "a planner-only app-server instance plans on the project checkout; worktree is not supported");
+      return fail3(`${path}.worktree`, "a planner-only app-server instance plans on the project checkout; worktree is not supported");
     if (entry.readOnly) {
       if (typeof entry.readOnly.value !== "boolean")
-        return fail4(`${path}.readOnly`, "must be a boolean");
+        return fail3(`${path}.readOnly`, "must be a boolean");
       if (!runtime.permission.genericAcp?.readOnly)
-        return fail4(`${path}.readOnly`, "native adapter has no verified read-only mode");
+        return fail3(`${path}.readOnly`, "native adapter has no verified read-only mode");
       if (entry.readOnly.value && entry.permission_mode)
-        return fail4(`${path}.permission_mode`, "read-only instances cannot select a permission mode");
+        return fail3(`${path}.permission_mode`, "read-only instances cannot select a permission mode");
     }
     const value = { kind, ...entry.review_mode ? { review_mode: "fresh" } : {} };
     if (jcodeFields) {
       if (++jcodeCount > MAX_JCODE_INSTANCES)
-        return fail4("instances", `at most ${MAX_JCODE_INSTANCES} extra Jcode instances are supported per project`);
+        return fail3("instances", `at most ${MAX_JCODE_INSTANCES} extra Jcode instances are supported per project`);
       Object.assign(value, jcodeInstanceFields(entry, path));
     }
     if (entry.account) {
       const label = entry.account.value;
       if (typeof label !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(label) || label === "default")
-        return fail4(`${path}.account`, "must name a declared account label (a lowercase word, not default)");
+        return fail3(`${path}.account`, "must name a declared account label (a lowercase word, not default)");
       value.account = label;
     }
     if (entry.model && modelSelect) {
       if (!headlessWriter)
-        return fail4(`${path}.model`, "only a headless implementer takes a model");
+        return fail3(`${path}.model`, "only a headless implementer takes a model");
       const word = entry.model.value;
       if (!isNativeModelToken(word))
-        return fail4(`${path}.model`, "must be one bounded printable word without spaces");
+        return fail3(`${path}.model`, "must be one bounded printable word without spaces");
       value.model = word;
     }
     if (entry.review_scope) {
       if (!freshReviewer)
-        return fail4(`${path}.review_scope`, "only a fresh reviewer instance has a review scope");
+        return fail3(`${path}.review_scope`, "only a fresh reviewer instance has a review scope");
       if (!isReviewScope(entry.review_scope.value))
-        return fail4(`${path}.review_scope`, 'must be "code" or "full"');
+        return fail3(`${path}.review_scope`, 'must be "code" or "full"');
       value.review_scope = entry.review_scope.value;
     }
     if (entry.readOnly)
@@ -33851,18 +33929,18 @@ function validateInstances(raw, catalog) {
     }
     if (entry.start_mode) {
       if (entry.start_mode.value !== "headless")
-        return fail4(`${path}.start_mode`, "I2 extra instances require headless mode");
+        return fail3(`${path}.start_mode`, "I2 extra instances require headless mode");
       value.start_mode = "headless";
     }
     if (entry.permission_mode) {
       if (!isPermissionMode(entry.permission_mode.value))
-        return fail4(`${path}.permission_mode`, "must be ask, ask-when-needed or never-ask");
+        return fail3(`${path}.permission_mode`, "must be ask, ask-when-needed or never-ask");
       value.permission_mode = entry.permission_mode.value;
     }
     if (entry.worktree) {
       const worktree = entry.worktree.value;
       if (typeof worktree !== "string" || !worktree.trim() || Buffer.byteLength(worktree) > 4096 || /\p{Cc}/u.test(worktree))
-        return fail4(`${path}.worktree`, "must be a nonempty control-free path of at most 4096 UTF-8 bytes");
+        return fail3(`${path}.worktree`, "must be a nonempty control-free path of at most 4096 UTF-8 bytes");
       value.worktree = worktree;
     }
     result[id] = Object.freeze(value);
@@ -33887,33 +33965,28 @@ function effectiveInstanceRoles(id, declarations, policyRoles, catalog) {
 import { types as types11 } from "util";
 import { statSync as statSync10 } from "fs";
 import { isAbsolute as isAbsolute14, sep as sep5 } from "path";
-init_registry();
+init_native_adapter_policy();
+init_native_help();
 
 // src/hub/home-tag.ts
 init_project();
 
 // src/hub/accounts.ts
 var DEFAULT_ACCOUNT_LABEL = "default";
-var isClaudeKind = (kind) => {
-  const def = definitionOf(kind);
-  return isFixedBuiltinDefinition(def) && def?.transport === "claude-channel";
-};
-var isCodexKind = (kind) => {
-  const def = definitionOf(kind);
-  return isFixedBuiltinDefinition(def) && def?.start.daemonPort === "codex-appserver";
-};
-var accountKinds = () => ADAPTERS.map((adapter) => adapter.kind).filter((kind) => isClaudeKind(kind) || isCodexKind(kind));
+var isClaudeKind = (kind) => isBuiltinAdapterKind(kind) && NATIVE_ADAPTER_POLICY[kind].metadata.transport === "claude-channel";
+var isCodexKind = (kind) => isBuiltinAdapterKind(kind) && NATIVE_ADAPTER_POLICY[kind].metadata.transport === "codex-appserver";
+var accountKinds = () => Object.keys(NATIVE_ADAPTER_POLICY).filter((kind) => isClaudeKind(kind) || isCodexKind(kind));
 var MAX_ACCOUNTS_PER_KIND = 8;
 var LABEL = /^[a-z][a-z0-9-]{0,31}$/;
-var fail5 = (field, reason) => {
+var fail4 = (field, reason) => {
   throw new Error(`${field}: ${reason}`);
 };
 function plain4(value, field) {
   if (!value || typeof value !== "object" || types11.isProxy(value) || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
-    return fail5(field, "must be a plain own-data object");
+    return fail4(field, "must be a plain own-data object");
   const descriptors = Object.assign(Object.create(null), Object.getOwnPropertyDescriptors(value));
   if (Object.values(descriptors).some((entry) => !Object.hasOwn(entry, "value") || !entry.enumerable))
-    return fail5(field, "must contain enumerable data fields only");
+    return fail4(field, "must contain enumerable data fields only");
   return descriptors;
 }
 function readAccounts(raw) {
@@ -33926,29 +33999,29 @@ function readAccounts(raw) {
   for (const [label, descriptor] of Object.entries(declared)) {
     const at = `accounts.${label}`;
     if (!LABEL.test(label) || label === DEFAULT_ACCOUNT_LABEL)
-      return fail5(at, `the label must be a lowercase word of at most 32 characters and not "${DEFAULT_ACCOUNT_LABEL}"`);
+      return fail4(at, `the label must be a lowercase word of at most 32 characters and not "${DEFAULT_ACCOUNT_LABEL}"`);
     const entry = plain4(descriptor.value, at);
     if (Object.keys(entry).some((key) => key !== "kind" && key !== "home"))
-      return fail5(at, "only kind and home are accepted");
+      return fail4(at, "only kind and home are accepted");
     const kind = entry.kind?.value, home = entry.home?.value;
     if (typeof kind !== "string" || !accountKinds().includes(kind))
-      return fail5(`${at}.kind`, `must be one of ${accountKinds().join(", ")}`);
+      return fail4(`${at}.kind`, `must be one of ${accountKinds().join(", ")}`);
     if (typeof home !== "string" || !isAbsolute14(home) || !home.trim() || Buffer.byteLength(home) > 4096 || /\p{Cc}/u.test(home))
-      return fail5(`${at}.home`, "must be a nonempty control-free absolute path of at most 4096 bytes");
+      return fail4(`${at}.home`, "must be a nonempty control-free absolute path of at most 4096 bytes");
     let info;
     try {
       info = statSync10(home);
     } catch {}
     if (!info?.isDirectory())
-      return fail5(`${at}.home`, "is not an existing directory; the person creates it and signs in there first");
+      return fail4(`${at}.home`, "is not an existing directory; the person creates it and signs in there first");
     if ((perKind[kind] = (perKind[kind] ?? 0) + 1) > MAX_ACCOUNTS_PER_KIND)
-      return fail5(`accounts`, `at most ${MAX_ACCOUNTS_PER_KIND} ${kind} accounts are supported`);
+      return fail4(`accounts`, `at most ${MAX_ACCOUNTS_PER_KIND} ${kind} accounts are supported`);
     const canonical = canonicalHome(home);
     for (const other of seen) {
       if (canonical.key === other.key || canonical.identity !== undefined && canonical.identity === other.identity)
-        return fail5(`${at}.home`, `is the same directory as accounts.${other.label}`);
+        return fail4(`${at}.home`, `is the same directory as accounts.${other.label}`);
       if (canonical.key.startsWith(`${other.key}${sep5}`) || other.key.startsWith(`${canonical.key}${sep5}`))
-        return fail5(`${at}.home`, `is nested inside or around accounts.${other.label}`);
+        return fail4(`${at}.home`, `is nested inside or around accounts.${other.label}`);
     }
     seen.push({ label, ...canonical });
     out[label] = Object.freeze({ kind, home });
