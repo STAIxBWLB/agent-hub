@@ -3,6 +3,7 @@ import { initialConsoleState, reduceConsole, renderConsole, type ConsoleState } 
 import { runConsole, type ConsoleTerminal } from "../src/cli/console.ts";
 import { choicePrompt, choiceTitle, reviewChoiceFor, reviewHint, reviewRefusal, reviewResult, verdictGuide, verdictInput } from "../src/cli/console-review.ts";
 import { agentShellCause, detectCliIdentity, personOnlyRefusal } from "../src/cli/identity.ts";
+import { tickMicrotasks25Sleep5 as tick } from "./helpers/shell-helpers.ts";
 
 // #711 (task #380): the console's review guidance, from state fixtures, plus the agent-shell cause line and the hub's done notice.
 const NOW = Date.UTC(2026, 9, 22, 12);
@@ -130,7 +131,6 @@ test("a review result is a notice in panels mode: approved, changes requested, o
 });
 
 // The real path: `r`, `a`, Enter in runConsole runs the command through the injected runner, and the result notice reaches the screen in panels mode.
-const tick = async () => { for (let i = 0; i < 25; i++) await Promise.resolve(); await Bun.sleep(5); };
 function rig(runCommand: ConsoleTerminalRun) {
   let data = (_text: string) => {}; const out: string[] = [];
   const terminal: ConsoleTerminal = { columns: 120, rows: 30, isTTY: true, write: t => { out.push(t); }, raw: () => {}, onData: l => { data = l; return () => {}; }, onResize: () => () => {}, onSignal: () => () => {}, onError: () => () => {} };

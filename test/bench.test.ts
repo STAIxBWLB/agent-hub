@@ -9,6 +9,7 @@ import { processSignature } from "../src/pi/process-signature.ts";
 import { benchPreflight, defaultIo, metricsOf, reset, runBench, type BenchIo } from "../src/cli/bench.ts";
 import { classifyPeerCommand } from "../src/cli/identity.ts";
 import { untilThrowLoopSleepIntervalAsyncP1 as until } from "./helpers/until.ts";
+import { gitBunSpawnTrim as git } from "./helpers/shell-helpers.ts";
 
 // #251: benchmark suites, runs against the attached peers, reports and arm comparisons.
 
@@ -19,7 +20,6 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 const temp = (name: string) => { const d = realpathSync(mkdtempSync(join(tmpdir(), `ahub-bench-${name}-`))); dirs.push(d); return d; };
-const git = (cwd: string, ...args: string[]) => { const r = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" }); if (r.exitCode !== 0) throw new Error(r.stderr.toString()); return r.stdout.toString().trim(); };
 function benchRepo(): { root: string; head: string } {
   const root = temp("repo");
   git(root, "init", "-q", "-b", "main");

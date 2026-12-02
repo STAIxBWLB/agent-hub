@@ -5,13 +5,13 @@ import { join } from "node:path";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { hubGitSync } from "../src/hub/git.ts";
+import { gitHubGitSyncExpectOk as git } from "./helpers/shell-helpers.ts";
 
 // #999 T3 for the Claude PreToolUse hook, a peer whose shell environment the hub cannot see: with the floor on, an unqualified `gh pr ...` is not proven to mean the project's own
 // repository (a GH_REPO exported in that shell would redirect it), so it asks, while an explicit own `-R` or pull request URL, a non-default branch push and the rest of the floor run.
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
 async function until(condition: () => boolean): Promise<void> { for (let n = 0; n < 500 && !condition(); n++) await Bun.sleep(10); expect(condition()).toBe(true); }
-const git = (cwd: string, ...args: string[]) => { const r = hubGitSync(args, { cwd, encoding: "utf8" }); expect(r.status, `git ${args.join(" ")}: ${r.stderr}`).toBe(0); };
 
 async function rig(policy: unknown) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-floor-claude-")); cleanup.push(() => rmSync(cwd, { recursive: true, force: true }));

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { initialConsoleState, keyTable, panelRows, reduceConsole, renderConsole, type ConsoleMilestone, type ConsoleState } from "../src/cli/console-state.ts";
 import { runConsole, type ConsoleTerminal } from "../src/cli/console.ts";
 import { roadmapSummary } from "../src/hub/manager.ts";
+import { tickMicrotasks25Sleep5 as tick } from "./helpers/shell-helpers.ts";
 
 // #1483 R5: the console's Roadmap panel (9) and the per-project summary `ahub ui --all` lists.
 const NOW = Date.UTC(2026, 10, 22, 12);
@@ -67,7 +68,6 @@ function rig(answer: (msg: any) => any) {
   const running = runConsole({ client: client as any, cwd: "/tmp", stateDir: "/tmp", terminal, panels: true });
   return { requests, output, input: (text: string) => data(text), running };
 }
-const tick = async () => { for (let i = 0; i < 25; i++) await Promise.resolve(); await Bun.sleep(5); };
 
 test("runConsole asks the roadmap list only while panel 9 is open, and the drift check is cached (#1483)", async () => {
   const views = { milestones: [{ id: 7, title: "Ship R5", horizon: "next", state: "active", order: 0, withheld: 2, rollup: { tasks: { approved: 1, total: 2 } } }] };

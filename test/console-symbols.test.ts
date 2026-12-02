@@ -3,6 +3,7 @@ import { initialConsoleState, reduceConsole, renderConsole, type ConsoleState } 
 import { runConsole, type ConsoleTerminal } from "../src/cli/console.ts";
 import { classifySymbols, symbolFields, overlapFields } from "../src/cli/console-symbols.ts";
 import { planSymbolMatches } from "../src/hub/review-brief.ts";
+import { tickMicrotasks25Sleep5 as tick } from "./helpers/shell-helpers.ts";
 
 // #684 2b: the console task detail's "changed symbols" block, from state fixtures and one runConsole round trip with the task_show reply shape.
 const NOW = Date.UTC(2026, 9, 22, 12);
@@ -105,7 +106,6 @@ test("a non-task detail is untouched: a queue delivery and a text detail show no
 });
 
 // ---- the real path: Enter on a task in Tasks asks task_show and renders the reply as the hub shapes it ----
-const tick = async () => { for (let i = 0; i < 25; i++) await Promise.resolve(); await Bun.sleep(5); };
 test("Enter on a task asks task_show and shows its changed symbols from the reply (#684 2b)", async () => {
   let data = (_text: string) => {}; const out: string[] = [], requests: any[] = [];
   const terminal: ConsoleTerminal = { columns: 120, rows: 40, isTTY: true, write: t => { out.push(t); }, raw: () => {}, onData: l => { data = l; return () => {}; }, onResize: () => () => {}, onSignal: () => () => {}, onError: () => () => {} };

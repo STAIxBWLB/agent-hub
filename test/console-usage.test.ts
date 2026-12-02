@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { initialConsoleState, reduceConsole, renderConsole, type ConsoleState } from "../src/cli/console-state.ts";
 import { runConsole, type ConsoleTerminal } from "../src/cli/console.ts";
 import { counterText, rowTokens, usagePeers, usageTaskLines } from "../src/cli/console-usage.ts";
+import { tickMicrotasks25Sleep5 as tick } from "./helpers/shell-helpers.ts";
 
 // #683 U3: the console Usage panel, driven from state fixtures (renderConsole, reduceConsole) and one runConsole round trip with a scripted client.
 const NOW = Date.UTC(2026, 9, 22, 12);
@@ -187,7 +188,6 @@ function rig(answer: (msg: any) => any) {
   const running = runConsole({ client: client as any, cwd: "/tmp", stateDir: "/tmp", terminal, panels: true });
   return { requests, output, input: (text: string) => data(text), running };
 }
-const tick = async () => { for (let i = 0; i < 25; i++) await Promise.resolve(); await Bun.sleep(5); };
 
 test("runConsole asks the usage op only while the Usage panel is open, with the day, the week, lifetime, limits and the selected task (#683 U3)", async () => {
   const tasks = [{ id: 42, state: "in_progress", title: "t", class: "implement", history: [] }];
