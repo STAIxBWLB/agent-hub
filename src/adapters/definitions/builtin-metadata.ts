@@ -1,6 +1,6 @@
 import { LIGHT_NATIVE_CLI_ENTRIES } from "./native-light-cli.ts";
 import { CLAUDE_LAUNCH_POLICY, CODEX_LAUNCH_POLICY } from "./native-launch-policy.ts";
-import { NATIVE_ADAPTER_POLICY, dualForms } from "./native-adapter-policy.ts";
+import { NATIVE_ROUTING_POLICY, NATIVE_WATCH_CAPABILITIES, NATIVE_ADAPTER_POLICY, dualForms } from "./native-adapter-policy.ts";
 import { KIMI_SETTER_VERSION } from "../compat.ts";
 import { previewClaude } from "./native-cli-preview-claude.ts";
 import { previewCodex } from "./native-cli-preview-codex.ts";
@@ -99,7 +99,7 @@ export const NATIVE_BUILTIN_DEFINITIONS_WITHOUT_QWEN: readonly AdapterDefinition
       admission: { reservedRefusal: "Kimi attaches pull-only in TUI mode; run ahub kimi", watchRefusal: "Kimi is in pull-only TUI mode; use its native terminal or start headless" } },
 
     session: { idField: "sessionId", currentId: sessionId("sessionId"), freshOnRestore: true, launchKind: "acp", ...KIMI_RECOVERY_SESSION, crashPlan: kimiCrashPlan },
-    turnEnd: "adapter", settle: { signal: "prompt-response" }, budget: { account: "kimi", resetSoftTokensOnResume: true, context: { source: "acp_usage_update", read: acpContextValue } }, capabilities: { watch: true }, hooks: { factsHook: NATIVE_FACTS_HOOKS.kimi, recallPlatform: "kimi", recallSource: "kimi" },
+    turnEnd: "adapter", settle: { signal: "prompt-response" }, budget: { account: "kimi", resetSoftTokensOnResume: true, context: { source: "acp_usage_update", read: acpContextValue } }, capabilities: NATIVE_WATCH_CAPABILITIES, hooks: { factsHook: NATIVE_FACTS_HOOKS.kimi, recallPlatform: "kimi", recallSource: "kimi" },
     cli: { ...NATIVE_ADAPTER_POLICY.kimi.cli, entry: { lifecycleAdmission: true, execute: async context => (await import("./native-cli-entry-kimi.ts")).runKimiEntry(context) }, preview: previewKimi, stopNotice: form => form === "tui" ? "Kimi belongs to its own TUI terminal; end it in that terminal" : "" }, display: KIMI_DISPLAY,
   },
   {
@@ -113,7 +113,7 @@ export const NATIVE_BUILTIN_DEFINITIONS_WITHOUT_QWEN: readonly AdapterDefinition
 
     session: { idField: "sessionId", currentId: sessionId("sessionId"), restoreOnStart: true, launchKind: "pi", launchRecord: true, ...PI_RECOVERY_SESSION, crashPlan: piCrashPlan, unrecordedTerminal: "tui", continuityBookmark: piRecoveryContinuity, continuity: { key: "pi", parse: parsePiContinuity } },
     turnEnd: "adapter", settle: { signal: "agent-settled" }, budget: { account: "pi", instrumented: true, noQuotaReason: "on-prem backends have no provider quota", context: { source: "pi_usage", read: piContext } }, reporting: { tokensNotReported: true }, configuration: PI_CONFIGURATION,
-    routing: { localAllowedRefusal: "local_allowed = false also excludes pi for this class", longContext: "backend-limit", preferredTier: true, handoffPriority: 0, trace: "backend", backendLabel: "pi" },
+    routing: NATIVE_ROUTING_POLICY.pi,
     cli: { ...NATIVE_ADAPTER_POLICY.pi.cli, entry: { lifecycleAdmission: false, execute: async context => (await import("./native-cli-entry-pi.ts")).runPiEntry(context) }, preview: previewPi, retainedTerminalNotice: piRetainedTerminalNotice }, display: PI_DISPLAY,
   },
   {
@@ -127,7 +127,7 @@ export const NATIVE_BUILTIN_DEFINITIONS_WITHOUT_QWEN: readonly AdapterDefinition
 
     session: { idField: "sessionId", currentId: sessionId("sessionId"), freshOnRestore: true, launchKind: "local", ...LOCAL_RECOVERY_SESSION, crashPlan: localCrashPlan },
     turnEnd: "adapter", settle: { signal: "route-outcome" }, budget: { account: "local", quotaExempt: true, instrumented: true, noQuotaReason: "on-prem gateway has no provider quota" }, configuration: LOCAL_CONFIGURATION,
-    routing: { localAllowedRefusal: "local_allowed = false for this class", longContext: "skip-owner", preferredTier: true, handoffPriority: 1, trace: "route" },
+    routing: NATIVE_ROUTING_POLICY.local,
     cli: { ...NATIVE_ADAPTER_POLICY.local.cli, entry: { lifecycleAdmission: false, execute: async context => (await import("./native-cli-entry-local.ts")).runLocalEntry(context) } }, display: LOCAL_DISPLAY,
   },
   {

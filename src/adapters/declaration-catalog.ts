@@ -1,7 +1,8 @@
+import { LIGHT_NATIVE_CLI_ENTRIES } from "./definitions/native-light-cli.ts";
 import { catalogFromDefinitions } from "./declaration-resolution.ts";
 import { configuredAcpDefinitions, declaredConfiguredFactory } from "./configured-acp.ts";
 import { freeze } from "./configured-adapter-policy.ts";
-import { freshReviewerPolicy, NATIVE_ADAPTER_POLICY as policy, NATIVE_FRESH_REVIEWER_FACTORY } from "./definitions/native-adapter-policy.ts";
+import { freshReviewerPolicy, NATIVE_ADAPTER_POLICY as policy, NATIVE_FRESH_REVIEWER_FACTORY, NATIVE_ROUTING_POLICY, NATIVE_WATCH_CAPABILITIES } from "./definitions/native-adapter-policy.ts";
 import { CLAUDE_LAUNCH_POLICY, CODEX_LAUNCH_POLICY } from "./definitions/native-launch-policy.ts";
 import { isBuiltinAdapterKind } from "./definitions/native-help.ts";
 import type { AdapterDefinition, ProjectAdapterCatalog } from "./registry-types.ts";
@@ -24,9 +25,9 @@ function declaration(
 
 const member = {
   claudeReviewer: declaration(policy.claudeReviewer, policy.claudeReviewer.start, {
-    reviewer: { declaration: "automatic", defaultPool: true }, routing: { reviewOnly: true },
+    budget: { account: "claude" }, reviewer: { declaration: "automatic", defaultPool: true }, routing: { reviewOnly: true },
   }),
-  claudeImplementer: declaration(policy.claudeImplementer, policy.claudeImplementer.start),
+  claudeImplementer: declaration(policy.claudeImplementer, policy.claudeImplementer.start, { budget: { account: "claude" } }),
 };
 
 function isolatedReviewer(kind: "codex" | "kimi" | "agy", displayName: string): AdapterDefinition {
@@ -34,30 +35,42 @@ function isolatedReviewer(kind: "codex" | "kimi" | "agy", displayName: string): 
   const { start, cli, ...metadata } = freshReviewerPolicy(kind, displayName, headlessFactory);
   return declaration({ metadata, cli, headlessFactory }, start, {
     ...(kind === "agy" ? { optional: true } : {}),
-    routing: { reviewOnly: true },
+    budget: { account: kind }, routing: { reviewOnly: true },
     reviewer: { declaration: kind === "agy" ? "automatic" : "explicit", defaultPool: headlessFactory,
       ...(kind === "agy" ? { unavailable: "agy is an implementer peer (#485)" } : { scope: "code" as const }) },
   });
 }
 
 const agyReviewer = isolatedReviewer("agy", "agy reviewer");
+function entryFor(kind: string): AdapterDefinition["cli"]["entry"] {
+  if (!isBuiltinAdapterKind(kind)) return;
+  if (Object.hasOwn(LIGHT_NATIVE_CLI_ENTRIES, kind)) {
+    const { lifecycleAdmission, execute } = LIGHT_NATIVE_CLI_ENTRIES[kind as keyof typeof LIGHT_NATIVE_CLI_ENTRIES];
+    return { lifecycleAdmission, execute };
+  }
+  return { lifecycleAdmission: kind !== "pi" && kind !== "local", execute: async context => {
+    const { definitionOf } = await import("./registry.ts");
+    await definitionOf(kind)!.cli.entry!.execute(context);
+  } };
+}
+
 const declarations = Object.freeze([
-  declaration(policy.claude, { ...policy.claude.start, ...CLAUDE_LAUNCH_POLICY }, {
+  declaration(policy.claude, { ...policy.claude.start, ...CLAUDE_LAUNCH_POLICY }, { cli: { ...policy.claude.cli, entry: entryFor("claude") }, budget: { account: "claude", checkpoint: true },
     turnEnd: "native-hook", reviewerVariant: member.claudeReviewer, headlessVariant: member.claudeImplementer,
     session: { idField: "sessionId", currentId: () => undefined, configDirEnv: "CLAUDE_CONFIG_DIR", launchRecord: true },
   }),
-  declaration(policy.codex, { ...policy.codex.start, ...CODEX_LAUNCH_POLICY }, {
+  declaration(policy.codex, { ...policy.codex.start, ...CODEX_LAUNCH_POLICY }, { cli: { ...policy.codex.cli, entry: entryFor("codex") }, budget: { account: "codex", checkpoint: true },
     reviewerVariant: isolatedReviewer("codex", "Codex reviewer"),
     session: { idField: "threadId", currentId: () => undefined, configDirEnv: "CODEX_HOME", launchRecord: true },
   }),
-  declaration(policy.kimi, { daemonPort: "acp", forms: ["tui", "headless"], defaultForm: "tui", conductorStartable: true, upStart: { allowed: true }, hubSwitches: [], ownedFlags: [] }, {
+  declaration(policy.kimi, { daemonPort: "acp", forms: ["tui", "headless"], defaultForm: "tui", conductorStartable: true, upStart: { allowed: true }, hubSwitches: [], ownedFlags: [] }, { cli: { ...policy.kimi.cli, entry: entryFor("kimi") }, budget: { account: "kimi", resetSoftTokensOnResume: true }, capabilities: NATIVE_WATCH_CAPABILITIES,
     reviewerVariant: isolatedReviewer("kimi", "Kimi reviewer"), attach: { pullOnlyForms: ["tui"] },
   }),
-  declaration(policy.pi, policy.pi.start, { title: "hub", reporting: { tokensNotReported: true }, session: { idField: "sessionId", currentId: () => undefined, launchRecord: true } }),
-  declaration(policy.local, policy.local.start, { title: "hub" }),
-  declaration(policy.qwen, policy.qwen.start, { defaultOnRoster: false }),
-  declaration(policy.jcode, policy.jcode.start),
-  declaration(policy.agy, policy.agy.start, { turnEnd: "native-hook", reviewer: agyReviewer.reviewer, reviewerVariant: agyReviewer, attach: { pullOnlyForms: ["tui"] } }),
+  declaration(policy.pi, policy.pi.start, { cli: { ...policy.pi.cli, entry: entryFor("pi") }, budget: { account: "pi", instrumented: true, noQuotaReason: "on-prem backends have no provider quota" }, routing: NATIVE_ROUTING_POLICY.pi, title: "hub", reporting: { tokensNotReported: true }, session: { idField: "sessionId", currentId: () => undefined, launchRecord: true } }),
+  declaration(policy.local, policy.local.start, { cli: { ...policy.local.cli, entry: entryFor("local") }, budget: { account: "local", quotaExempt: true, instrumented: true, noQuotaReason: "on-prem gateway has no provider quota" }, routing: NATIVE_ROUTING_POLICY.local, title: "hub" }),
+  declaration(policy.qwen, policy.qwen.start, { cli: { ...policy.qwen.cli, entry: entryFor("qwen") }, budget: { account: "qwen" }, capabilities: NATIVE_WATCH_CAPABILITIES, defaultOnRoster: false }),
+  declaration(policy.jcode, policy.jcode.start, { cli: { ...policy.jcode.cli, entry: entryFor("jcode") }, budget: { account: "jcode" } }),
+  declaration(policy.agy, policy.agy.start, { cli: { ...policy.agy.cli, entry: entryFor("agy") }, routing: NATIVE_ROUTING_POLICY.agy, turnEnd: "native-hook", reviewer: agyReviewer.reviewer, reviewerVariant: agyReviewer, attach: { pullOnlyForms: ["tui"] } }),
 ]);
 
 /** Startup metadata does not establish runtime admission, native ownership or external factory provenance. */

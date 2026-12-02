@@ -1,4 +1,4 @@
-import { NATIVE_ADAPTER_POLICY } from "./native-adapter-policy.ts";
+import { NATIVE_WATCH_CAPABILITIES, NATIVE_ADAPTER_POLICY } from "./native-adapter-policy.ts";
 import { runQwenEntry } from "./native-cli-entry-qwen.ts";
 import { previewQwen } from "./native-cli-preview-qwen.ts";
 import { QWEN_DISPLAY } from "./native-display.ts";
@@ -50,7 +50,7 @@ export const QWEN_DEFINITION: AdapterDefinition = {
   turnEnd: "adapter",
   settle: { signal: "message-stop" },
   budget: { account: "qwen" },
-  capabilities: { watch: true },
+  capabilities: NATIVE_WATCH_CAPABILITIES,
   cli: { ...NATIVE_ADAPTER_POLICY.qwen.cli, entry: { lifecycleAdmission: true, execute: runQwenEntry }, preview: previewQwen },
   display: QWEN_DISPLAY,
   hooks: { recallPlatform: "qwen" },

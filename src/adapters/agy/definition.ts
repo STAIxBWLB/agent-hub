@@ -1,4 +1,4 @@
-import { NATIVE_ADAPTER_POLICY } from "../definitions/native-adapter-policy.ts";
+import { NATIVE_ROUTING_POLICY, NATIVE_ADAPTER_POLICY } from "../definitions/native-adapter-policy.ts";
 import { runAgyEntry } from "./entry.ts";
 import type { AdapterDefinition, LaunchContext, LaunchPlan } from "../registry-types.ts";
 import { AGY_REVIEWER_VARIANT } from "../definitions/reviewer-variants.ts";
@@ -37,7 +37,7 @@ export const AGY_DEFINITION: AdapterDefinition = {
   turnEnd: "native-hook",
   cli: { ...NATIVE_ADAPTER_POLICY.agy.cli, entry: { lifecycleAdmission: true, execute: runAgyEntry } },
   display: DISPLAY,
-  routing: { allowedRoles: ["implementer", "verifier"] },
+  routing: NATIVE_ROUTING_POLICY.agy,
   reviewer: { defaultPool: false, declaration: "automatic", unavailable: "agy is an implementer peer (#485)" },
   reviewerVariant: AGY_REVIEWER_VARIANT,
   hooks: { factsHook: NATIVE_FACTS_HOOKS.agy },

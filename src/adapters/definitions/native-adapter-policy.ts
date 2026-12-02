@@ -377,3 +377,10 @@ export function freshReviewerPolicy(kind: string, displayName: string, hasBacken
   } satisfies Pick<AdapterDefinition, "api" | "kind" | "family" | "displayName" | "transport"
     | "roles" | "defaultOnRoster" | "trust" | "start" | "identity" | "instances" | "permission" | "cli">;
 }
+
+export const NATIVE_WATCH_CAPABILITIES = Object.freeze({ watch: true });
+export const NATIVE_ROUTING_POLICY = {
+  agy: { allowedRoles: NATIVE_ADAPTER_POLICY.agy.metadata.roles },
+  pi: { localAllowedRefusal: "local_allowed = false also excludes pi for this class", longContext: "backend-limit", preferredTier: true, handoffPriority: 0, trace: "backend", backendLabel: "pi" },
+  local: { localAllowedRefusal: "local_allowed = false for this class", longContext: "skip-owner", preferredTier: true, handoffPriority: 1, trace: "route" },
+} satisfies Record<string, NonNullable<AdapterDefinition["routing"]>>;
