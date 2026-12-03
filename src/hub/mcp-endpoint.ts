@@ -70,16 +70,26 @@ function ensurePrivateDirectory(path: string, uid: number | undefined, label: st
   return privateDirectory(path, uid, label);
 }
 
-/** Whether something answers on the socket path: a live hub already owns it. */
-/** True unless the path is positively unserved: only ECONNREFUSED (a socket file nobody listens on) or ENOENT counts as stale. A timeout, EACCES or any other error is "maybe alive" and keeps the refusal. */
-function answers(path: string): Promise<boolean> {
+/** What a probe of the socket path found: a hub that connected, a path nobody serves (only ECONNREFUSED or ENOENT), or a result that cannot be judged (a timeout, EACCES or any other error), which keeps the refusal and names itself. */
+type Probe = { state: "live" } | { state: "stale" } | { state: "unknown"; detail: string };
+function answers(path: string): Promise<Probe> {
   return new Promise(resolve => {
     const probe = createConnection(path);
-    const done = (maybeAlive: boolean) => { probe.destroy(); resolve(maybeAlive); };
-    probe.once("connect", () => done(true));
-    probe.once("error", error => done(!["ECONNREFUSED", "ENOENT"].includes((error as NodeJS.ErrnoException).code ?? "")));
-    probe.setTimeout(1000, () => done(true));
+    const done = (result: Probe) => { probe.destroy(); resolve(result); };
+    probe.once("connect", () => done({ state: "live" }));
+    probe.once("error", error => {
+      const code = (error as NodeJS.ErrnoException).code ?? "error";
+      done(["ECONNREFUSED", "ENOENT"].includes(code) ? { state: "stale" } : { state: "unknown", detail: code });
+    });
+    probe.setTimeout(1000, () => done({ state: "unknown", detail: "no answer within 1 s" }));
   });
+}
+
+/** The refusal for a probe that found a live hub or could not judge the path; undefined when the path is stale. */
+function probeRefusal(path: string, probe: Probe): string | undefined {
+  if (probe.state === "live") return `another hub already serves the MCP socket ${path}; stop it before starting this one`;
+  if (probe.state === "unknown") return `the MCP socket ${path} could not be probed (${probe.detail}) and was left in place; check the socket's permissions or which process listens on it, then restart the hub`;
+  return undefined;
 }
 
 /** Recoverers of one socket path in this process, so they run one after another. */
@@ -164,18 +174,22 @@ export async function startMcpEndpoint(options: McpEndpointOptions): Promise<Mcp
     recovering.set(path, mine);
     await previous;
     try {
-      if (await answers(path)) return { ok: false, refusal: `another hub already serves the MCP socket ${path}; stop it before starting this one` };
+      const found = probeRefusal(path, await answers(path));
+      if (found) return { ok: false, refusal: found };
       const stale = `a stale MCP socket ${path} is left from a hub that did not stop cleanly; delete that file and restart the hub`;
       if (!options.exclusiveOwner) return { ok: false, refusal: stale };
       try {
         const first = lstatSync(path);
         if (!first.isSocket() || (uid !== undefined && first.uid !== uid)) return { ok: false, refusal: stale };
-        if (await answers(path)) return { ok: false, refusal: `another hub already serves the MCP socket ${path}; stop it before starting this one` };
+        const again = probeRefusal(path, await answers(path));
+        if (again) return { ok: false, refusal: again };
         const second = lstatSync(path);
         if (second.ino !== first.ino || second.dev !== first.dev) return { ok: false, refusal: stale };
         unlinkSync(path);
-        await bind();
       } catch { return { ok: false, refusal: stale }; }
+      // The file is gone: a failed retry is its own error, not the stale-file instruction.
+      try { await bind(); }
+      catch (error) { return { ok: false, refusal: `the MCP socket ${path} could not be opened after replacing a stale file (${(error as NodeJS.ErrnoException).code ?? "error"}); check the directory and restart the hub` }; }
     } finally { release(); if (recovering.get(path) === mine) recovering.delete(path); }
     options.log(`mcp endpoint replaced a stale socket at ${path}`);
   }

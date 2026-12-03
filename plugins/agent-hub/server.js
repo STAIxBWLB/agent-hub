@@ -23038,6 +23038,7 @@ function peerHeld() {
     return false;
   }
 }
+var toolSurface = () => ({ toolsMode, channel, permissionTool, deliveryOnly, profile: profile2 });
 var surface = () => ({ peerId, toolsMode, channel, permissionTool, deliveryOnly, roles: roles2(), sessionRoles: toolsMode ? [] : sessionRoles(), profile: profile2 });
 var log = (line) => console.error(`[agent-hub] ${line}`);
 var text4 = (s) => ({ content: [{ type: "text", text: s }] });
@@ -23268,7 +23269,7 @@ async function buildToolList() {
   return toolListFor(await activeLifecycle(stateDir, peerId, projectRoot2, hub));
 }
 function toolListFor(lifecycle) {
-  return mcpToolList(surface(), lifecycle);
+  return mcpToolList(toolSurface(), lifecycle);
 }
 server.setRequestHandler(ListToolsRequestSchema, async () => {
   const list = await buildToolList();

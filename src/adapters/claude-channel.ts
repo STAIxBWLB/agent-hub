@@ -3,7 +3,7 @@ import { realPath } from "../hub/project.ts";
 import { readChannelInstanceConfig } from "./declaration-data.ts";
 import { effectiveInstanceRoles } from "../hub/instances.ts";
 import { activeLifecycle } from "../hub/lifecycle-schema.ts";
-import { mcpServerOptions, mcpToolList, type McpSurface } from "../hub/mcp-bridge-core.ts";
+import { mcpServerOptions, mcpToolList, type McpSurface, type McpToolSurface } from "../hub/mcp-bridge-core.ts";
 import { profileName, projectProfile, resolveProfile, mergeProfileOverrides, type ProfileName, type ProjectProfile } from "../hub/profiles.ts";
 import { catalogAssignments, loadRoleCatalog, selectedRoles } from "../hub/roles.ts";
 // Claude Code channel plugin server (MCP over stdio). Bundled to plugins/agent-hub/server.js.
@@ -156,6 +156,7 @@ function peerHeld(): boolean {
 }
 
 /** Everything the shared core needs from this process (#1780 T2a-1). Roles and profile are read when called, as the blocks it replaced did. */
+const toolSurface = (): McpToolSurface => ({ toolsMode, channel, permissionTool, deliveryOnly, profile });
 const surface = (): McpSurface => ({ peerId, toolsMode, channel, permissionTool, deliveryOnly, roles: roles(), sessionRoles: toolsMode ? [] : sessionRoles(), profile });
 
 const log = (line: string) => console.error(`[agent-hub] ${line}`);
@@ -380,7 +381,7 @@ async function reannounce(client: ControlClient) {
 
 async function buildToolList() { return toolListFor(await activeLifecycle(stateDir, peerId, projectRoot, hub)); }
 
-function toolListFor(lifecycle: Awaited<ReturnType<typeof activeLifecycle>>) { return mcpToolList(surface(), lifecycle); }
+function toolListFor(lifecycle: Awaited<ReturnType<typeof activeLifecycle>>) { return mcpToolList(toolSurface(), lifecycle); }
 
 server.setRequestHandler(ListToolsRequestSchema, async () => {
   const list = await buildToolList();
