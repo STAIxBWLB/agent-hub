@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { RoomCommands } from "../src/rooms/commands.ts";
 import { RoomStore, RoomStoreError } from "../src/rooms/store.ts";
+import { gateShared1 as signal } from "./helpers/shared-fns.ts";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close(); });
@@ -12,11 +13,6 @@ function fixture() {
   cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
   const stateDir = join(cwd, "state"); mkdirSync(join(stateDir, "rooms"), { recursive: true });
   return { cwd, stateDir };
-}
-function signal() {
-  let resolve!: () => void;
-  const promise = new Promise<void>(done => { resolve = done; });
-  return { promise, resolve };
 }
 test("room open failure reports a closed cause, retries the same store and clears unavailable", async () => {
   const options = fixture(), recovered = signal(); let calls = 0;

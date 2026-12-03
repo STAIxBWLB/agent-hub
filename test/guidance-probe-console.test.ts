@@ -12,6 +12,7 @@ import { USER } from "../src/hub/envelope.ts";
 import type { Lifecycle, ProjectRecord } from "../src/hub/manager.ts";
 import type { ProbeReceiptExport } from "../src/hub/guidance-probes.ts";
 import { probeTasksFixture, runProbeExperiment } from "./helpers/guidance-probe-tasks.ts";
+import { deferredShared1 as deferred } from "./helpers/shared-fns.ts";
 
 // #1226 T4: the producer's probe status through the REAL generated panel and the REAL provider, against a scripted loopback hub that serves a REAL export taken
 // from the real Tasks + Store. No model, worker, native session or account is used, and no action is ever advertised or forwarded.
@@ -147,11 +148,6 @@ class Element {
   all(): Element[] { return [this, ...this.children.flatMap(child => child.all())]; }
   querySelectorAll(selector: string): Element[] { return this.all().slice(1).filter(child => child.tag === selector); }
   remove() { if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this); this.parent = undefined; }
-}
-function deferred() {
-  let resolve!: (value: unknown) => void, reject!: (error: Error) => void;
-  const promise = new Promise<unknown>((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
 }
 const turn = () => new Promise<void>(resolve => setImmediate(resolve));
 const projects = [{ id: "p1", state: "running", instanceId: "i1" }, { id: "p2", state: "running", instanceId: "i2" }];

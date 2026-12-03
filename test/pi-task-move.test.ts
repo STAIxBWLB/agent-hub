@@ -6,12 +6,8 @@ import { PiPeer } from "../src/adapters/pi.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { DeliveryJournal } from "../src/hub/delivery-journal.ts";
 import { HUB, newEnvelope } from "../src/hub/envelope.ts";
+import { barrierShared1 as barrier } from "./helpers/shared-fns.ts";
 
-function barrier() {
-  let release!: () => void;
-  const reached = new Promise<void>(resolve => { release = resolve; });
-  return { reached, release };
-}
 
 for (const durable of [false, true]) for (const noticeKind of ["move", "cancel"] as const) {
   test(`Pi receives a ${noticeKind} notice published during chat condensation in its first native prompt: durable=${durable} (#1447 T4)`, async () => {

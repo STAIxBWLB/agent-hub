@@ -9,6 +9,7 @@ import { canonicalBytes, createInvite, createJoin, createRoomEpoch, decodeFrame,
 
 import { encodeBase64url, sha256 } from "../src/rooms/crypto.ts";
 import { FakeBrokerClient } from "./fakes/broker-client.ts";
+import { signalShared1 as signal } from "./helpers/shared-fns.ts";
 
 const clients: FakeBrokerClient[] = [];
 const roots: string[] = [], stores: RoomStore[] = [], links: RoomLink[] = [], brokers: BrokerRuntime[] = [];
@@ -19,11 +20,6 @@ afterEach(async () => {
   for (const store of stores.splice(0)) store.close();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
-function signal<T = void>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>(done => { resolve = done; });
-  return { promise, resolve };
-}
 function bounded<T>(promise: Promise<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("room liveness barrier timed out")), 5000);

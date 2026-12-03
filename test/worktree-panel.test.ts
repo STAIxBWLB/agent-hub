@@ -14,6 +14,7 @@ import { runInNewContext } from "node:vm";
 import { gitProject } from "./fakes/git-project.ts";
 import type { Lifecycle, ProjectRecord } from "../src/hub/manager.ts";
 import { PROTOCOL } from "../src/hub/control-client.ts";
+import { gitShared1 as git } from "./helpers/shared-fns.ts";
 
 // #1057 PR 3: the panel's refresh action, the cached snapshot view, the plugin's actions and alert, and the settings rows.
 const DAY = 86_400_000;
@@ -119,11 +120,6 @@ test("a stored observation settles a worktree through the existing rules: merged
 });
 
 // A real repository, as in worktree-shelf.test.ts.
-const git = (cwd: string, ...args: string[]) => {
-  const run = hubGitSync(["-C", cwd, "-c", "user.name=fixture", "-c", "user.email=fixture@localhost", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", timeout: 20_000 });
-  if (run.status !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr}`);
-  return String(run.stdout).trim();
-};
 const commitAt = (cwd: string, unix: number, message: string) => {
   writeFileSync(join(cwd, `${message}.txt`), message); git(cwd, "add", ".");
   const run = hubGitSync(["-C", cwd, "-c", "user.name=fixture", "-c", "user.email=fixture@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", message], { encoding: "utf8", timeout: 20_000, env: { ...process.env, GIT_AUTHOR_DATE: `${unix} +0000`, GIT_COMMITTER_DATE: `${unix} +0000` } });

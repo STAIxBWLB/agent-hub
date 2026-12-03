@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { renderFacts } from "../scripts/lib/readme-facts.ts";
 import { AGENT_TODO, bumpFor, ensureUpgradeNote, fileReader, globalUpdateStep, hasGlobalUpdateStep, moveUnreleased, nextVersion, prepareRelease, realRun, reportSkeleton, restampDocuments, setPackageVersion, setReadmeStatus, upgradeSection, type Run } from "../scripts/lib/release-plan.ts";
+import { gitInShared1 as gitIn } from "./helpers/shared-fns.ts";
 
 // #787 P3b: release preparation, with every git operation in a scratch repository whose only remote is a bare directory on this disk.
 // Nothing here can reach GitHub, push a tag anywhere real, publish, or grant the person's consent: the consent port is a fake the test sets.
@@ -12,11 +13,6 @@ const ROOT = resolve(import.meta.dir, "..");
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); });
 
-const gitIn = (cwd: string) => (...args: string[]) => {
-  const result = spawnSync("git", ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], { cwd, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
-  if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
-  return result.stdout.trim();
-};
 const DOCS = ["README.md", "docs/security.md", "docs/operations.md", "docs/quickstart.md", "docs/agent-notes/example.md"];
 
 /** A repository that looks like the project at a release: main with v0.1.0 tagged, then work, then a release/0.2.0 branch. */
