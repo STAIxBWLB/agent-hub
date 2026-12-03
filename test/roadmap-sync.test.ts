@@ -43,7 +43,9 @@ test("scoped mirror reads member issues per milestone and desired issues by grap
     if (args[1] === "graphql") {
       const query = args.find(a => a.startsWith("query="))!;
       const nodes = [...query.matchAll(/i(\d+):issue/g)].map(m => Number(m[1]));
-      return { code: 0, stdout: JSON.stringify({ data: { repository: Object.fromEntries(nodes.map(n => [`i${n}`, n === 6 ? null : { number: n, url: `https://github.com/example/repo/issues/${n}`, state: "OPEN", milestone: null }])) } }) };
+      const repository = Object.fromEntries(nodes.map(n => [`i${n}`, n === 6 ? null : { number: n, url: `https://github.com/example/repo/issues/${n}`, state: "OPEN", milestone: null }]));
+      // As gh does: a null node exits 1 with the data and a NOT_FOUND error.
+      return nodes.includes(6) ? { code: 1, stdout: JSON.stringify({ data: { repository }, errors: [{ type: "NOT_FOUND", path: ["repository", "i6"] }] }) } : { code: 0, stdout: JSON.stringify({ data: { repository } }) };
     }
     return { code: 0, stdout: JSON.stringify(args[1]?.includes("/milestones?")
       ? [{ number: 7, title: "Outcome", state: "closed", description: "<!-- ahub-roadmap:project:4 -->", html_url: "https://github.com/example/repo/milestone/7" }]
@@ -64,6 +66,27 @@ test("scoped mirror reads member issues per milestone and desired issues by grap
   const full = (args: string[]) => args[1]?.includes("/milestones?") ? run(args) : Promise.resolve({ code: 0, stdout: JSON.stringify(Array.from({ length: 100 }, (_, i) => ({ number: i + 1 + 100 * (Number(/&page=(\d+)/.exec(args[1]!)![1]) - 1), milestone: { number: 7 }, html_url: `https://github.com/example/repo/issues/${i + 1 + 100 * (Number(/&page=(\d+)/.exec(args[1]!)![1]) - 1)}`, pull_request: false }))) });
   await expect(readMirrorSnapshot("example/repo", scope, full)).rejects.toThrow("incomplete");
   expect(() => planRoadmapMirror("example/repo", { title: "Outcome", state: "closed", issues: [6], marker: "<!-- ahub-roadmap:project:4 -->" }, { number: 7, title: "Outcome", state: "closed" }, snapshot.issues)).toThrow("incomplete");
+});
+
+test("scoped mirror succeeds on a repository with more than 2,000 closed rows without an unfiltered issues read", async () => {
+  const calls: string[][] = [];
+  const members = Array.from({ length: 30 }, (_, i) => i + 1);
+  const run = async (args: string[]) => {
+    calls.push(args);
+    if (args[1] === "graphql") {
+      const nodes = [...args.find(a => a.startsWith("query="))!.matchAll(/i(\d+):issue/g)].map(m => Number(m[1]));
+      return { code: 0, stdout: JSON.stringify({ data: { repository: Object.fromEntries(nodes.map(n => [`i${n}`, { number: n, url: `https://github.com/example/repo/issues/${n}`, state: "CLOSED", milestone: null }])) } }) };
+    }
+    if (args[1]?.includes("/milestones?")) return { code: 0, stdout: JSON.stringify([{ number: 7, title: "Outcome", state: "open", description: "", html_url: "https://github.com/example/repo/milestone/7" }]) };
+    if (args[1]!.startsWith("repos/example/repo/issues?milestone=7&")) return { code: 0, stdout: JSON.stringify(members.map(n => ({ number: n, milestone: { number: 7 }, html_url: `https://github.com/example/repo/issues/${n}`, pull_request: false }))) };
+    throw new Error(`unfiltered read ${args[1]} (2,500 rows would exceed the old ceiling)`);
+  };
+  const desired = [...members, ...Array.from({ length: 120 }, (_, i) => 1000 + i)];
+  const snapshot = await readMirrorSnapshot("example/repo", { boundNumbers: [7], markers: [], desiredIssues: desired }, run);
+  expect(snapshot.issues).toHaveLength(150);
+  expect(calls.filter(a => a[1] === "graphql")).toHaveLength(3);   // 120 non-members, chunks of 50
+  expect(calls.some(a => /issues\?state=/.test(a[1] ?? ""))).toBe(false);
+  await expect(readMirrorSnapshot("example/repo", { boundNumbers: [], markers: [], desiredIssues: Array.from({ length: 1001 }, (_, i) => i + 1) }, run)).rejects.toThrow("exceeds 1,000 desired issues; narrow the roadmap");
 });
 
 test("mirror binding reuses import marks, is idempotent and refuses either identity collision", async () => {

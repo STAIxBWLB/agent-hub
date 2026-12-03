@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { hubGitSync } from "../src/hub/git.ts";
@@ -101,3 +101,41 @@ require("node:module").syncBuiltinESMExports();
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("live roadmap validation reads more than 100 issues in 50-issue chunks, tolerates a NOT_FOUND node, and enforces the 1,000 ceiling", async () => {
+  const root = mkdtempSync(join(tmpdir(), "roadmap-chunks-ci-"));
+  try {
+    expect(hubGitSync(["-C", root, "init", "-q"], { encoding: "utf8" }).status).toBe(0);
+    mkdirSync(join(root, "docs/design"), { recursive: true });
+    const log = join(root, "chunks.log");
+    // A fake gh that answers as the real one does: a null node exits 1 with the data and a NOT_FOUND error.
+    writeFileSync(join(root, "gh"), `#!/usr/bin/env node
+const args = process.argv.slice(2), query = args.find(a => a.startsWith("query=")) ?? "";
+if (args[0] !== "api" || args[1] !== "graphql") process.exit(2);
+const numbers = [...query.matchAll(/i(\\d+):issue/g)].map(m => Number(m[1]));
+require("node:fs").appendFileSync(${JSON.stringify(log)}, numbers.length + "\\n");
+const repository = {}, errors = [];
+for (const n of numbers) {
+  if (n === 7) { repository["i" + n] = null; errors.push({ type: "NOT_FOUND", path: ["repository", "i" + n], message: "missing" }); }
+  else repository["i" + n] = { number: n, url: "https://github.com/example/project/issues/" + n, state: "CLOSED" };
+}
+process.stdout.write(JSON.stringify(errors.length ? { data: { repository }, errors } : { data: { repository } }));
+process.exit(errors.length ? 1 : 0);
+`, { mode: 0o700 });
+    const save = (count: number) => {
+      const issues = Array.from({ length: count }, (_, i) => ({ ref: `example/project#${i + 1}`, state: i + 1 === 7 ? "unknown" : "closed" }));
+      const progress = { tasks: { approved: 0, total: 0 }, issues: { closed: count - 1, total: count, unknown: 1 }, specs: { fresh: 0, stale: 0, unverified: 0, unknown: 0, total: 0 }, releases: { shipped: 0, total: 0, unknown: 0 } };
+      writeFileSync(join(root, "docs/roadmap.json"), JSON.stringify({ version: 1, milestones: [{ id: 1, title: "A", outcome: "A", state: "active", horizon: "now", order: 0, target: null, parent: null, issues, specs: [], progress, withheld: 0 }] }));
+    };
+    const run = () => Bun.spawnSync(["node", script, root], { env: { ...process.env, PATH: `${root}:${process.env.PATH}`, GH_TOKEN: "fixture" } });
+    save(150);
+    const started = performance.now(), many = run();
+    expect(many.stderr.toString()).toBe(""); expect(many.exitCode).toBe(0);
+    expect(performance.now() - started).toBeLessThan(5000);
+    expect(readFileSync(log, "utf8").trim().split("\n").map(Number)).toEqual([50, 50, 50]);
+    save(1000); expect(run().exitCode).toBe(0);
+    save(1001);
+    const over = run();
+    expect(over.exitCode).toBe(1); expect(over.stderr.toString()).toContain("exceeds the GitHub read bound");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}, 30_000);

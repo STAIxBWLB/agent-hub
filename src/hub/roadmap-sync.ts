@@ -14,7 +14,9 @@ export interface MirrorScope { boundNumbers: readonly number[]; markers: readonl
 /** Scoped, complete, bounded metadata reads. A failed or full last page, or a failed chunk, refuses every write plan. */
 export async function readMirrorSnapshot(repoInput: string, scope: MirrorScope, run: SdlcGh): Promise<MirrorSnapshot> {
   const repo = githubRepo(repoInput), deadline = performance.now() + 20_000;
-  if (scope.markers.length > 100 || scope.boundNumbers.length > 100 || scope.desiredIssues.length > 1000) throw new Error("roadmap mirror scope too large");
+  if (scope.markers.length > 100) throw new Error("roadmap mirror exceeds 100 unbound milestones; narrow the roadmap before syncing");
+  if (scope.boundNumbers.length > 100) throw new Error("roadmap mirror exceeds 100 bound milestones; narrow the roadmap before syncing");
+  if (scope.desiredIssues.length > 1000) throw new Error("roadmap mirror exceeds 1,000 desired issues; narrow the roadmap before syncing");
   const pages = async (path: string, kind: "milestones" | "issues"): Promise<Record<string, unknown>[]> => {
     const rows: Record<string, unknown>[] = [], seen = new Set<number>();
     for (let page = 1; page <= 10; page++) {
@@ -45,6 +47,7 @@ export async function readMirrorSnapshot(repoInput: string, scope: MirrorScope, 
     if (found.kind === "bind") targets.add(found.number);
   }
   const byNumber = new Map<number, MirrorIssue>();
+  // ponytail: one sequential gh call chain per target milestone under the single 20 s deadline; the scope allows 100 milestones, so a slow host fails closed as timed out. Upgrade: bounded concurrency as in roadmapIssueStates.
   for (const target of [...targets].sort((a, b) => a - b)) {
     if (!milestones.some(row => row.number === target)) continue;   // planning refuses a recorded milestone that is missing
     const issueRows = await pages(`issues?milestone=${target}&state=all`, "issues");

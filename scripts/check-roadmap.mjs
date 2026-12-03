@@ -113,7 +113,12 @@ try {
       const numbers = list.slice(i, i + 50), slash = repo.indexOf("/");
       const query = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){${numbers.map(n => `i${n}:issue(number:${n}){number url state}`).join(" ")}}}`;
       const result = run("gh", ["api", "graphql", "--hostname", "github.com", "-f", `query=${query}`, "-f", `owner=${repo.slice(0, slash)}`, "-f", `name=${repo.slice(slash + 1)}`]);
-      let node; try { node = result?.status === 0 ? JSON.parse(result.stdout)?.data?.repository : undefined; } catch { node = undefined; }
+      // gh exits 1 whenever an aliased issue is null and still prints the data: accept that only when every error is NOT_FOUND for a null member of this chunk.
+      let node; try {
+        const body = result && typeof result.stdout === "string" ? JSON.parse(result.stdout) : undefined, errors = body?.errors === undefined ? [] : body.errors;
+        node = body?.data?.repository;
+        if (!Array.isArray(errors) || result.status !== 0 && errors.length === 0 || errors.some(error => !plain(error) || error.type !== "NOT_FOUND" || !Array.isArray(error.path) || error.path.length !== 2 || error.path[0] !== "repository" || !numbers.some(n => `i${n}` === error.path[1]) || !plain(node) || node[error.path[1]] !== null)) node = undefined;
+      } catch { node = undefined; }
       if (!plain(node)) continue;
       for (const n of numbers) {
         const row = node[`i${n}`];

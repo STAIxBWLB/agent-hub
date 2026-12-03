@@ -22,10 +22,17 @@ function graphqlIssueArgs(repo: string, numbers: readonly number[]): string[] {
 export async function readGraphqlIssueChunk(repo: string, numbers: readonly number[], gh: SdlcGh, timeout: number): Promise<Map<number, GraphqlIssue> | undefined> {
   try {
     const result = await gh(graphqlIssueArgs(repo, numbers), timeout, undefined, 2 * 1024 * 1024);
-    if (result.code !== 0 || Buffer.byteLength(result.stdout) > 2 * 1024 * 1024) return undefined;
-    const root = JSON.parse(result.stdout) as { data?: { repository?: Record<string, unknown> | null } };
+    if (Buffer.byteLength(result.stdout) > 2 * 1024 * 1024) return undefined;
+    // gh exits 1 whenever an aliased issue is null and still prints the data: accept that only when every error is NOT_FOUND for a null member of this chunk.
+    const root = JSON.parse(result.stdout) as { data?: { repository?: Record<string, unknown> | null }; errors?: unknown };
     const node = root?.data?.repository;
     if (!node || typeof node !== "object" || Array.isArray(node)) return undefined;
+    const errors = root.errors === undefined ? [] : root.errors;
+    if (!Array.isArray(errors) || result.code !== 0 && errors.length === 0) return undefined;
+    for (const error of errors) {
+      const path = (error as { path?: unknown })?.path, key = Array.isArray(path) && path.length === 2 && path[0] === "repository" ? path[1] : undefined;
+      if ((error as { type?: unknown })?.type !== "NOT_FOUND" || typeof key !== "string" || !numbers.some(n => `i${n}` === key) || node[key] !== null) return undefined;
+    }
     const out = new Map<number, GraphqlIssue>();
     for (const n of numbers) {
       const row = node[`i${n}`];
