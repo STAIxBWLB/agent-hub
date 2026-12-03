@@ -6,12 +6,9 @@ import { realPath } from "../src/hub/project.ts";
 import { startDaemon, DEFAULT_CONFIG } from "../src/hub/daemon.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { startHookNotice, type StartHookReading } from "../src/cli/launch-check.ts";
+import { untilExpectTriesParam400Sleep5P1 as until } from "./helpers/until.ts";
 
 // #1798 T3: the display-only `thisLaunch` field on a tools connection's plain `status`. It labels a start-hook notice and decides nothing.
-async function until(check: () => boolean, tries = 400) {
-  for (let i = 0; i < tries && !check(); i++) await Bun.sleep(5);
-  expect(check()).toBe(true);
-}
 const config = { ...DEFAULT_CONFIG, batch_ms: 0, memory: { ...DEFAULT_CONFIG.memory, enabled: false }, inference: { ...DEFAULT_CONFIG.inference, enabled: false } };
 
 async function rig() {

@@ -16,6 +16,7 @@ import { CHECKPOINT_FIELDS_SENTENCE } from "../src/hub/checkpoint-fields.ts";
 import { CodexPeer, isCodexPeer } from "../src/adapters/codex-appserver.ts";
 import { PiPeer, isPiPeer } from "../src/adapters/pi.ts";
 import type { PermissionMode } from "../src/hub/permission-mode.ts";
+import { untilExpectTries200SleepXP1 as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown | Promise<unknown>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
@@ -55,10 +56,6 @@ async function fixture(peer: PlainPeer) {
   cleanup.push(() => client.close());
   daemon.bus.add(peer); await peer.start();
   return { daemon, client, mode: (mode?: PermissionMode, confirmed = false) => client.request({ t: "permission", peer: peer.id, ...(mode ? { mode } : {}), confirmed }) };
-}
-async function until(predicate: () => boolean) {
-  for (let i = 0; i < 200 && !predicate(); i++) await new Promise(resolve => setTimeout(resolve, 5));
-  expect(predicate()).toBe(true);
 }
 test("#625 generic permission state getters are displayed without native class inheritance", async () => {
   const peer = new PermissionPeer("local"), f = await fixture(peer);

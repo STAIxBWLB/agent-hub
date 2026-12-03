@@ -10,12 +10,12 @@ import { newEnvelope } from "../src/hub/envelope.ts";
 import { realPath } from "../src/hub/project.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import type { Envelope } from "../src/hub/envelope.ts";
+import { untilThrowAsyncAttempts400Interval10P1 as until } from "./helpers/until.ts";
 
 // #1082: a crash-recovery notice stays in `ahub status` only while its condition holds. A line about a peer goes when that peer is attached again; the in-flight headline counts the crash's own
 // deliveries that are still in needs_review, read when status is asked, so it matches `ahub queue list` and clears when the operator has resolved them. What recovery found or did stays as history.
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
-const until = async (ok: () => boolean | Promise<boolean>, what: string) => { for (let i = 0; i < 400 && !(await ok()); i++) await Bun.sleep(10); if (!(await ok())) throw new Error(`timed out waiting for ${what}`); };
 
 const HEADLINE = "the previous hub run stopped without shutting down";
 const CODEX = "codex: its app-server died with the hub; run ahub codex again (its conversation was thread th-42)";

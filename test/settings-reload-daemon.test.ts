@@ -8,14 +8,10 @@ import { BasePeer } from "../src/hub/peers.ts";
 import { realPath } from "../src/hub/project.ts";
 import { readEvents } from "../src/hub/events.ts";
 import { hubGitSync } from "../src/hub/git.ts";
+import { untilExpectDeadline3500Sleep15AsyncLabelP1 as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-const until = async (condition: () => boolean | Promise<boolean>, label: string, timeout = 3500) => {
-  const deadline = Date.now() + timeout;
-  while (!(await condition()) && Date.now() < deadline) await Bun.sleep(15);
-  expect(await condition(), label).toBe(true);
-};
 class IdlePeer extends BasePeer {
   async start() { this.setState("idle"); }
   async stop() { this.setState("offline"); }

@@ -9,12 +9,9 @@ import { ControlClient } from "../src/hub/control-client.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { realPath } from "../src/hub/project.ts";
 import { syntheticClaudeParentEvidenceSetup } from "./fakes/claude-channel-parent.ts";
+import { untilExpectTriesParam400Sleep10P1 as until } from "./helpers/until.ts";
 
 const config = { ...DEFAULT_CONFIG, batch_ms: 0, memory: { ...DEFAULT_CONFIG.memory, enabled: false }, inference: { ...DEFAULT_CONFIG.inference, enabled: false } };
-async function until(check: () => boolean, tries = 400) {
-  for (let i = 0; i < tries && !check(); i++) await Bun.sleep(10);
-  expect(check()).toBe(true);
-}
 function toolText(result: unknown): string {
   if (!result || typeof result !== "object" || !("content" in result) || !Array.isArray(result.content)) throw new Error("MCP tool result has no content array");
   return result.content.map((block: unknown) => block && typeof block === "object" && "text" in block && typeof block.text === "string" ? block.text : "").join("\n");

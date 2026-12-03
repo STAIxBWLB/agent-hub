@@ -13,13 +13,10 @@ import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { newEnvelope } from "../src/hub/envelope.ts";
 import { ClaudeTodoSource, DOING_MAX, DOING_STUB, INCOMING_LABEL_NOTE, DoingTracker, readAiTitle, TITLE_LINE_MAX, TITLE_READ_MAX, type TitleCursor } from "../src/hub/peer-doing.ts";
 import { realPath } from "../src/hub/project.ts";
+import { untilExpectAsyncTries300Sleep10P1 as until } from "./helpers/until.ts";
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
-const until = async (cond: () => boolean | Promise<boolean>) => {
-  for (let i = 0; i < 300 && !(await cond()); i++) await Bun.sleep(10);
-  expect(await cond()).toBe(true);
-};
 const tempDir = (prefix: string) => {
   const dir = realPath(mkdtempSync(join(tmpdir(), prefix)));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));

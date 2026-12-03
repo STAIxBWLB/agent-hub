@@ -4,12 +4,12 @@ import { createConnection } from "node:net";
 import { join } from "node:path";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { realPath } from "../src/hub/project.ts";
+import { untilReturnDeadline8000Sleep20P1 as until } from "./helpers/until.ts";
 
 // #1780 T1 through a started daemon: status.json names the socket, a hello carrying the control token opens a session, and a stop removes the socket.
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-const until = async (condition: () => boolean, ms = 8000) => { const end = Date.now() + ms; while (!condition() && Date.now() < end) await sleep(20); return condition(); };
 
 async function boot(withHome: boolean) {
   const root = realPath(mkdtempSync(join(process.env.TMPDIR ?? "/tmp", "ahd-"))), project = join(root, "project"), stateDir = join(project, "state"), home = mkdtempSync("/tmp/ahm-");

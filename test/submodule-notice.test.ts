@@ -8,15 +8,12 @@ import { readEvents } from "../src/hub/events.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { repoOf, snapshot, submodulePaths, Turns } from "../src/hub/snapshots.ts";
 import { renderTurns } from "../src/cli/output.ts";
+import { untilThrowTries500Sleep10P1 as until } from "./helpers/until.ts";
 
 // agent-hub#798 steps 2 to 5: a submodule's own edits never move the superproject's gitlink, so the hub names what it cannot see instead of reporting nothing.
 const ROOT = join(import.meta.dir, "..");
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
-const until = async (condition: () => boolean, what: string) => {
-  for (let i = 0; i < 500 && !condition(); i++) await Bun.sleep(10);
-  if (!condition()) throw new Error(`timed out waiting for ${what}`);
-};
 
 /** A superproject with one submodule `sub` (and a plain `top.md`), committed, plus the project with no submodule at all. */
 function workspace(withSubmodule = true) {

@@ -7,6 +7,7 @@ import { codexAccountUsage, codexQuotaWindowInput } from "../src/adapters/defini
 import { quotaAccountUsage, quotaAccountReading } from "../src/hub/quota-account.ts";
 import { Budget, DEFAULT_BUDGET, type BudgetHooks } from "../src/hub/budget.ts";
 import { publicPeerBudget } from "../src/hub/conductor.ts";
+import { until2000MsAt5Ms as until } from "./helpers/until.ts";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); });
@@ -15,11 +16,6 @@ const row = (expires: number | null = expiresAt) => ({ id: "CREDIT_ID_CANARY", t
 const snapshot = () => ({ accountId: "ACCOUNT_ID_CANARY", ordinaryUsageAllowed: false,
   rateLimitResetCredits: { availableCount: 1, credits: [row()] },
   rateLimits: { primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1_900_000_000, balance: "WINDOW_BALANCE_CANARY" }, secondary: null, rateLimitReachedType: "rate_limit_reached", credits: { hasCredits: true, unlimited: false, balance: "BALANCE_CANARY" } } });
-const until = async (condition: () => boolean) => {
-  const deadline = Date.now() + 2000;
-  while (!condition() && Date.now() < deadline) await Bun.sleep(5);
-  expect(condition()).toBe(true);
-};
 function setup(account?: BudgetHooks["account"]) {
   const root = mkdtempSync(join(tmpdir(), "ahub-account-quota-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const clock = { now: 1_800_000_000_000 }, resumed: unknown[] = [];

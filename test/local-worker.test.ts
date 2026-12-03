@@ -19,16 +19,13 @@ import { startFakeMemWorker } from "./fakes/mem-worker.ts";
 import { startFakeModelServer, toolCall, type Script } from "./fakes/model-server.ts";
 import { runTool, type ToolContext } from "../src/local/tools.ts";
 import { sandboxAvailable } from "../src/local/sandbox.ts";
+import { untilThrowTries400Sleep10P1 as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const fn of cleanup.splice(0).reverse()) await fn();
   delete process.env.OMNIROUTE_API_KEY;
 });
-const until = async (cond: () => boolean, what = "condition") => {
-  for (let i = 0; i < 400 && !cond(); i++) await Bun.sleep(10);
-  if (!cond()) throw new Error(`timed out waiting for ${what}`);
-};
 
 /** read a.txt, then edit it, then conclude. */
 const bulkEdit: Script = (body) => {

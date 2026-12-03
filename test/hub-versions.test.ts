@@ -9,6 +9,7 @@ import { BasePeer } from "../src/hub/peers.ts";
 import { VERSION, displayVersion } from "../src/version.ts";
 import { consoleVersions, peerHubVersion } from "../src/cli/console-versions.ts";
 import { initialConsoleState, renderConsoleLines } from "../src/cli/console-state.ts";
+import { untilExpectAsyncTries400Sleep5P1 as until } from "./helpers/until.ts";
 
 /** An adapter that runs inside the daemon, like Codex's app-server adapter: it has no `hubClient` port. */
 class InDaemon extends BasePeer {
@@ -20,10 +21,6 @@ class InDaemon extends BasePeer {
 // #1385: the agent-hub version each peer loaded, as the daemon reports it and the console shows it.
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
-async function until(ready: () => boolean | Promise<boolean>, label: string) {
-  for (let n = 0; n < 400 && !(await ready()); n++) await Bun.sleep(5);
-  expect(await ready(), label).toBe(true);
-}
 
 async function daemonFixture() {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-versions-")));

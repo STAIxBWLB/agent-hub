@@ -3,15 +3,12 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ControlClient, readControl } from "../src/hub/control-client.ts";
+import { untilThrowTries400Sleep10P1 as until } from "./helpers/until.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const cleanup: (() => Promise<void> | void)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
 
-const until = async (cond: () => boolean, what: string) => {
-  for (let i = 0; i < 400 && !cond(); i++) await Bun.sleep(10);
-  if (!cond()) throw new Error(`timed out waiting for ${what}`);
-};
 
 type Runtime = { stateDir: string; marker: string; process: Bun.Subprocess };
 async function startRuntime(options: { noPeer?: boolean; stateDir?: string; kimi?: boolean; pi?: boolean | "enabled"; autoResume?: boolean } = {}): Promise<Runtime> {

@@ -12,13 +12,10 @@ import { PiPeer } from "../src/adapters/pi.ts";
 import { Capture } from "../src/memory/capture.ts";
 import { FakeMemoryClient as MemoryClient } from "./fakes/mem-worker.ts";
 import { startFakeModelServer, toolCall } from "./fakes/model-server.ts";
+import { untilThrowTries400Sleep10P1 as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-const until = async (condition: () => boolean, label: string) => {
-  for (let i = 0; i < 400 && !condition(); i++) await Bun.sleep(10);
-  if (!condition()) throw new Error(`timed out waiting for ${label}`);
-};
 
 async function rig(autoStart = false, emptyPi = false) {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), "agenthub-peer-stop-"))), stateDir = join(cwd, "state");

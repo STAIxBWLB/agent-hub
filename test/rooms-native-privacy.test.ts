@@ -11,13 +11,10 @@ import type { Capture } from "../src/memory/capture.ts";
 import type { ChatMessage, ChatResult, OmniRoute } from "../src/omniroute/client.ts";
 import { toolCall } from "./fakes/model-server.ts";
 import { syntheticClaudeParentEvidenceSetup } from "./fakes/claude-channel-parent.ts";
+import { untilExpectDiagnosticTries400Sleep5P1 as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-async function until(check: () => boolean, diagnostic: () => string = () => "adapter barrier not reached") {
-  for (let n = 0; n < 400 && !check(); n++) await Bun.sleep(5);
-  expect(check(), diagnostic()).toBe(true);
-}
 async function channel() {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-room-channel-")));   // the plugin compares resolved paths (#604 item 10)
   const notifications: { content: string; meta: Record<string, unknown> }[] = [];

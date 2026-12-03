@@ -15,11 +15,11 @@ import { launcherPreview } from "../src/cli/preview.ts";
 import { roleContract, DEFAULT_ROLES } from "../src/hub/hub-tools.ts";
 import { classifyPeerCommand } from "../src/cli/identity.ts";
 import { peerRosterConfig, rosterAllows } from "../src/hub/roster.ts";
+import { untilExpectDiagnosticTries300Sleep10P1 as until } from "./helpers/until.ts";
 
 const FAKE = [process.execPath, join(import.meta.dir, "fakes/acp-server.ts"), "--agent-name", "qwen-code", "--agent-version", "0.25.0", "--modes", "default,auto-edit,yolo"];
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
-const until = async (condition: () => boolean, diagnostic?: () => string) => { for (let i = 0; i < 300 && !condition(); i++) await Bun.sleep(10); expect(condition(), diagnostic?.()).toBe(true); };
 
 for (const version of ["0.25.0", "0.26.0"]) for (const mode of ["ask", "ask-when-needed", "never-ask"] as const) test(`Qwen ${version} uses its own ${mode} table and exact hub-tool binding (#256)`, async () => {
   const root = mkdtempSync(join(tmpdir(), "qwen-mode-")); cleanups.push(() => rmSync(root, { recursive: true, force: true }));

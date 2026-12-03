@@ -13,11 +13,11 @@ import type { ProcRow } from "../src/hub/child-process.ts";
 import type { PermissionRequest } from "../src/adapters/acp.ts";
 import type { NativeCliEntryContext } from "../src/adapters/definitions/native-cli-entry-types.ts";
 import { processSignature } from "../src/pi/process-signature.ts";
+import { untilExpectDiagnosticMs6000Sleep10P1 as until } from "./helpers/until.ts";
 
 const FAKE = join(import.meta.dir, "fakes/qwen-dual.ts");
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
-const until = async (condition: () => boolean, diagnostic?: () => string, ms = 6000) => { for (let i = 0; i < ms / 10 && !condition(); i++) await Bun.sleep(10); expect(condition(), diagnostic?.()).toBe(true); };
 
 test("the Qwen dual-output version probe uses the scrubbed child environment and preserves explicit homes", async () => {
   const root = mkdtempSync(join(tmpdir(), "qwen-version-env-"));
