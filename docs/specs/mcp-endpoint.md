@@ -6,6 +6,8 @@ status: draft
 parent: agent-hub-architecture
 paths:
   - src/hub/mcp-endpoint.ts
+  - src/hub/mcp-endpoint-serve.ts
+  - test/mcp-endpoint-session.test.ts
   - test/mcp-endpoint.test.ts
   - test/mcp-endpoint-daemon.test.ts
 ---
@@ -21,7 +23,7 @@ The daemon listens on a Unix socket, `<hub home>/run/<projectId>/mcp.sock`, so a
 - **Directories:** created with `mkdir` and `EEXIST` tolerated (two hubs of one home may race), then judged by `lstat`: plain directory, this user, mode 0700.
 - **uid check:** `ps` runs asynchronously, so a slow `ps` never blocks the daemon's loop; the lines that arrive during it wait in the buffer and are handled in order; a client that has gone by the time the check settles gets no session.
 - **Path length:** a socket path over 100 bytes is refused before anything is created (platform limit about 104).
-- **Hello:** the first line is one JSON object `{v:1, mode:"channel"|"tools", peer, pid, ppid, cwd, home?, token}`. The token is the daemon's control token, compared in constant time. Any failure (bad JSON, version, field, token, other user, 5 s without a hello, over 8 KB before hello) closes the connection with no reply. No MCP byte is read before a valid hello.
+- **Hello:** the first line is one JSON object `{v:1, mode:"channel"|"tools", peer, pid, ppid, cwd, home?, token}` plus the optional fields of T2a-2c (below); a key outside that set is refused. The token is the daemon's control token, compared in constant time. Any failure (bad JSON, version, field, token, other user, 5 s without a hello, over 8 KB before hello) closes the connection with no reply. No MCP byte is read before a valid hello.
 - **Session record:** peer, mode, pid, ppid and an account label derived from `home` as bridge sessions do. The home path itself is never kept.
 
 ## Ceiling: peer uid
@@ -31,3 +33,14 @@ Node and Bun expose no peer credentials (`SO_PEERCRED`, `LOCAL_PEERCRED`). The u
 ## Shared core (T2a-1)
 
 `src/hub/mcp-bridge-core.ts` builds the `initialize` options (capabilities and instructions) and the `tools/list` result from an explicit `McpSurface` (peer id, tools mode, channel, permission tool, delivery-only, roles, session roles, profile) and the lifecycle facts. The Claude channel bridge reads its environment and project files and passes them in; `test/mcp-bridge-core.test.ts` shows the core equals the bridge process's answer for six peer and mode combinations. The tool list reads only the tool surface (`McpToolSurface`: mode, channel, permission tool, delivery-only, profile), so a `tools/list` or a reconnect comparison never rereads roles or the role catalog; they are read on the initialize path only. The endpoint still answers -32601 until the serving task lands.
+
+## Serving (T2a-2c)
+
+With `startDaemon({ mcpServe: true })` (off by default; no production caller sets it until the relay and channel pushes land) a valid hello opens a served session.
+
+- **Admission by reuse:** the daemon opens a `ControlClient` over a Sock-shaped link (`ControlClient.inProcess`, `openMcpSession` in `src/hub/daemon.ts`) and sends the hello a bridge would send through the control WebSocket's own `message` handler (`controlWebsocket`). Peer admission, launch proof, session identity, account label and attachment are the control code. The control WebSocket protocol is unchanged.
+- **Hello, additive optional fields:** `session` (label, at most 64 characters), `claudeSessionId` (a Claude session uuid), `launchId` (1 to 128 characters), `projectRoot` (1 to 4096), `permissionTool` and `deliveryOnly` (booleans, tools mode only for the first). Each is validated as on the control path, under the same token and size limits; unknown fields are refused. Roles, profile and catalog roles are derived by the daemon from its own configuration, never from the hello.
+- **Mode mapping:** `tools` (or a hello with `session`) is a control `tools` client; `channel` is a control `peer` client with `channel: false` and `channelEvidence: "unknown"`, so the session is pull-only (`hub_inbox`) until channel pushes, receipts and the evidence check land (T2b, T3). It never asks to stand by.
+- **JSON-RPC 2.0, newline-delimited:** `initialize` and `tools/list` come from `src/hub/mcp-bridge-core.ts` (`tools/list` reads the lifecycle through the session's own control client); `tools/call` goes through `hubToolCall` (`src/hub/mcp-tool-call.ts`), so a refusal carries the bridge's text. `ping` answers `{}`, `notifications/cancelled` aborts the named call, any other method is -32601, a handler error keeps its code or becomes -32603. Calls run concurrently; the endpoint does not await a line. Not yet served: the bridge's `withPendingHint` footer, `notifications/claude/channel` and the failed-push buffer.
+- **Refusal:** when the control path refuses the hello (project or instance mismatch, off roster, reserved id), the session gets one JSON-RPC error line (`id: null`, code -32000, the hub's reason) and the connection ends. A malformed hello still closes with no reply.
+- **AC7:** `home` maps to `claude:<label>` as for a bridge session (#1810) because the control hello does the mapping; an undeclared, missing or invalid home leaves the bare key. The home path is passed only into that mapping and appears in no log, event, status reply or output.

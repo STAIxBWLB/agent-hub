@@ -11917,6 +11917,47 @@ class ControlClient {
       });
     });
   }
+  static inProcess(open, hello, timeoutMs = 3000) {
+    let client;
+    const refusedOnClose = {};
+    const receive = (msg) => {
+      if (!msg || typeof msg !== "object" || Array.isArray(msg))
+        return;
+      const done = msg.rid !== undefined ? client.pending.get(msg.rid) : undefined;
+      if (!done) {
+        if (msg.t === "peer_attached" && msg.standbyId === client.standbyId) {
+          client.standby = false;
+          client.standbyId = undefined;
+        }
+        return client.onPush(msg);
+      }
+      client.pending.delete(msg.rid);
+      done(msg);
+    };
+    const closed = (code, reason) => {
+      refusedOnClose.fail?.(Object.assign(new Error(`hub closed the connection: ${reason || "refused"}`), { code }));
+      for (const done of client.pending.values())
+        done({ ok: false, error: "hub connection closed" });
+      client.pending.clear();
+      client.onClose(code, reason);
+    };
+    client = new ControlClient(open(receive, closed));
+    return new Promise((resolve, reject) => {
+      refusedOnClose.fail = reject;
+      client.request({ t: "hello", ...hello }, timeoutMs).then((reply) => {
+        if (reply.t !== "welcome" || reply.ok === false)
+          return reject(new Error(reply.error ?? "hub refused handshake"));
+        client.protocol = typeof reply.protocol === "number" ? reply.protocol : undefined;
+        client.features = Object.freeze(Array.isArray(reply.features) ? reply.features.filter((feature) => typeof feature === "string") : []);
+        client.welcomeInstanceId = typeof reply.instanceId === "string" && reply.instanceId ? reply.instanceId : undefined;
+        client.sessionId = typeof reply.session === "string" && reply.session.length <= 64 ? reply.session : undefined;
+        client.standby = reply.standby === true;
+        client.standbyId = client.standby && typeof reply.standbyId === "string" ? reply.standbyId : undefined;
+        refusedOnClose.fail = undefined;
+        resolve(client);
+      });
+    });
+  }
   async readExternalInstanceCatalog(projectRoot, timeoutMs = 3000) {
     const epoch = this.instanceId;
     if (!epoch || !this.isOpen || !["external_adapter_instances", "external_adapter_modules", "peer_instances"].every((feature) => this.features.includes(feature)))

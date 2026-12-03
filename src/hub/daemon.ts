@@ -100,7 +100,8 @@ import { jcodeMcpReady } from "../cli/jcode-mcp.ts";
 import { loadSdlc, readSpecEdit, sdlcConfig, sdlcGh, type SdlcConfig, type SdlcGh } from "./sdlc.ts";
 import { runSdlcCheck } from "./sdlc-check.ts";
 import { planSdlcSync } from "./sdlc-sync.ts";
-import { startMcpEndpoint, type McpEndpoint } from "./mcp-endpoint.ts";
+import { startMcpEndpoint, type McpEndpoint, type McpHello, type McpSessionServer } from "./mcp-endpoint.ts";
+import { serveMcpSession } from "./mcp-endpoint-serve.ts";
 import { requiredChecksFor } from "./sdlc-merge.ts";
 import { discoverInitChecks } from "../cli/init-required-checks.ts";
 import { claudePeer as defaultChannelPeer, claudeStateFile, isClaudeSessionUuid, ownTerminalRow, pathEvidence, transcriptPersisted } from "./claude-state.ts";
@@ -166,7 +167,7 @@ import { budgetNotes, type BudgetPeerNote } from "./budget-notes.ts";
 import { kimiRowTotal } from "../adapters/kimi-wire-usage.ts";
 import { ExecutionBudget } from "./execution-budget.ts";
 import { claudeReportedTokens, readClaudeTranscriptCompletion, readClaudeTranscriptUsage, waitForClaudeCompletion } from "./usage.ts";
-import type { ServerWebSocket } from "bun";
+import type { ServerWebSocket, WebSocketHandler } from "bun";
 import { isAcpPeer, managedAcpLaunch, verifyManagedAcpLaunch, type AcpOptions, type AcpPeer, QwenIdentityError, ACTION_BUDGET_OPTION, type PermissionRequest, type ActionGateVerdict } from "../adapters/acp.ts";
 import { compareNextCodexQuotaHome, isCodexPeer, type CodexPeer } from "../adapters/codex-appserver.ts";
 import { isPiPeer, PiVersionRefusal, type PiPeer } from "../adapters/pi.ts";
@@ -411,6 +412,8 @@ export interface DaemonOptions {
   projectId?: string;
   /** #1780 T1: the hub home that holds `run/<projectId>/mcp.sock`. Only the lifecycle passes it, so a test daemon never writes into the person's hub home. */
   mcpHome?: string;
+  /** #1780 T2a-2c: serve MCP on that socket. Off by default and set by no production caller until the relay and channel pushes land (T2b, T4); without it a valid hello still gets -32601. */
+  mcpServe?: boolean;
   instanceId?: string;
   /** #1811 T2: how often a peer with an unaccepted delivery is checked for a pane that waits for the person; default 30 s. */
   orcaPaneEveryMs?: number;
@@ -1079,6 +1082,8 @@ export async function startDaemon(opts: DaemonOptions) {
   const token = randomBytes(24).toString("hex");
   const nativeHookLaunches = new NativeHookLaunches();
 
+  // #1780 T2a-2c: the control handlers by name, so an MCP endpoint session's Sock-shaped link runs the same `message` and `close` code a WebSocket does.
+  let controlWebsocket!: WebSocketHandler<Client>;
   const server = listenWithoutPortCollision(() => Bun.serve<Client>({
     hostname: "127.0.0.1",
     port: opts.controlPort,
@@ -1087,7 +1092,7 @@ export async function startDaemon(opts: DaemonOptions) {
       if (new URL(req.url).pathname === "/healthz") return new Response("ok");
       return srv.upgrade(req, { data: { authed: false } }) ? undefined : new Response("agent-hub control");
     },
-    websocket: {
+    websocket: controlWebsocket = {
       message(sock, data) {
         let parsed: any;
         try {
@@ -14374,12 +14379,51 @@ export async function startDaemon(opts: DaemonOptions) {
   orphanWatch.unref?.();
   intervals.push(orphanWatch);
 
+  /**
+   * #1780 T2a-2c: one endpoint session, admitted by the control path itself. The link is a Sock-shaped object over the endpoint's connection: the hello goes through `onControlMessage` as a bridge's would, so peer admission,
+   * launch proof, account label (#1810) and attachment are the control code, not a copy of it. A session is pull-only for now (`channel: false`): pushes and receipts are the next task. Nothing here logs the hello's home.
+   */
+  async function openMcpSession(session: { peer: string; mode: "channel" | "tools" }, hello: McpHello, write: (line: string) => void, closeEndpoint: () => void): Promise<McpSessionServer | undefined> {
+    const tools = hello.mode === "tools" || hello.session !== undefined;
+    // The endpoint ends a refused connection itself, after the refusal line is written: closing it first would drop that line.
+    let open = true, established = false, sock!: Sock;
+    const refuse = (reason: string) => { write(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message: `the hub refused this session: ${sanitize(reason)}` } })); };
+    let cwd: string | undefined;
+    if (!tools) { try { cwd = realPath(hello.cwd); } catch { /* an unresolvable cwd withholds root evidence only, as in the bridge */ } }
+    let client;
+    try {
+      client = await ControlClient.inProcess((receive, closed) => {
+        sock = {
+          data: { authed: false } as Client,
+          get readyState() { return open ? WebSocket.OPEN : WebSocket.CLOSED; },
+          send: (text: string) => { let msg: unknown; try { msg = JSON.parse(text); } catch { return; } queueMicrotask(() => receive(msg)); },
+          close: (code?: number, reason?: string) => { if (!open) return; open = false; try { controlWebsocket.close!(sock, code ?? 1000, reason ?? ""); } finally { if (established) closeEndpoint(); closed(code ?? 1000, reason ?? ""); } },
+          getBufferedAmount: () => 0,
+        } as unknown as Sock;
+        // Every client message takes the WebSocket handler's own path, errors included.
+        return { get readyState() { return open ? WebSocket.OPEN : WebSocket.CLOSED; }, send: (text: string) => controlWebsocket.message!(sock, text), close: () => sock.close(1000, "") } as never;
+      }, {
+        token, role: tools ? "tools" : "peer", peer: hello.peer, v: acceptedBridgeWindow.v, vMin: acceptedBridgeWindow.vMin, projectId, instanceId, projectRoot: hello.projectRoot ?? opts.cwd, clientVersion: VERSION, clientPid: hello.pid,
+        ...(tools ? {} : { channel: false, channelEvidence: "unknown", retainStandby: false, ...(hello.home !== undefined ? { home: hello.home } : {}) }),
+        ...(hello.session !== undefined ? { session: hello.session } : {}),
+        ...(hello.claudeSessionId !== undefined ? { claudeSessionId: hello.claudeSessionId } : {}),
+        ...(hello.launchId !== undefined ? { launchId: hello.launchId } : {}),
+        ...(cwd !== undefined ? { cwd } : {}),
+      });
+    } catch (error) { refuse((error as Error).message.replace(/^hub closed the connection: /, "")); return undefined; }
+    established = true;
+    const surface = () => ({ peerId: hello.peer, toolsMode: hello.mode === "tools", channel: false, permissionTool: hello.mode === "tools" && hello.permissionTool === true, deliveryOnly: hello.deliveryOnly === true,
+      roles: config.roles, sessionRoles: hello.mode === "tools" ? [] : selectedRoles(hello.peer, config.roles, roleAssignments, catalog), profile: resolvedProfile });
+    return serveMcpSession({ client, mode: session.mode, peer: hello.peer, permissionTool: hello.permissionTool === true && hello.mode === "tools", deliveryOnly: hello.deliveryOnly === true, sessionJoin: hello.session !== undefined, surface, write, close: closeEndpoint });
+  }
+
   const tokenFile = join(opts.stateDir, "control-token");
   writeFileSync(tokenFile, token, { mode: 0o600 });
   chmodSync(tokenFile, 0o600);
   // #1780 T1: the per-project MCP socket. A refusal (a group-accessible directory, a stale or live socket, a path too long) is logged with its fix and the hub runs without the endpoint.
   if (opts.mcpHome) {
     const started = await startMcpEndpoint({ home: opts.mcpHome, projectId, token, log, exclusiveOwner: opts.controlPort !== 0,
+      ...(opts.mcpServe ? { serve: openMcpSession } : {}),
       accountLabel: (home, peer) => { const label = labelForHome(home, definitionOf(peer)?.budget?.account ?? declarations[peer]?.kind ?? peer, config.accounts); return label === DEFAULT_ACCOUNT_LABEL ? undefined : label; } });
     if (started.ok) mcpEndpoint = started.endpoint; else log(`mcp endpoint unavailable: ${started.refusal}`);
   }
