@@ -26774,7 +26774,7 @@ function channelProject(cwd, env, policyRoles) {
 }
 
 // src/adapters/claude-channel-evidence.ts
-import { spawnSync } from "child_process";
+import { execFile, spawnSync } from "child_process";
 var claudeParentCommandPort = { read: readClaudeParentCommand };
 var TARGETS = new Set(["plugin:agent-hub@agent-hub", "server:agent-hub"]);
 var DISABLING = new Set(["-p", "--print", "--output-format", "--background", "--detach", "--daemon", "daemon", "bg", "bg-spare"]);

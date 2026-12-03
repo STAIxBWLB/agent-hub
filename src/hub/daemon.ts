@@ -53,6 +53,7 @@ import { parseReleaseGuardArgv, parseReleasePushUpdates } from "../cli/sdlc-rele
 import type { DocEvidence, ReleaseReportPolicy } from "./sdlc-release.ts";
 import { loadExternalAdapterDefinitions, readAdapterModuleDeclarations, externalModuleIdentity, externalModuleIdentityCurrent } from "../adapters/external-modules.ts";
 import { WsPeer, isWsPeer } from "../adapters/channel-peer.ts";
+import { claudeRelayParentEvidence, type ClaudeChannelEvidence } from "../adapters/claude-channel-evidence.ts";
 import { homeTag } from "./home-tag.ts";
 import { accountKey, accountKeyFor, baseAccount, handoffEvents, handoffSiblings, instanceAccountEnv as instanceAccountEnvOf, isClaudeAccountKind, isDeclaredReading, DEFAULT_ACCOUNT_LABEL, labelForHome } from "./accounts.ts";
 import { ownerToolEffect, canonicalWriteUnknown } from "./no-writes.ts";
@@ -415,7 +416,7 @@ export interface DaemonOptions {
   /** #1780 T2a-2c: serve MCP on that socket. Off by default and set by no production caller until the relay and channel pushes land (T2b, T4); without it a valid hello still gets -32601. */
   mcpServe?: boolean;
   /** #1780 T2b: the channel evidence of an endpoint session, from the hub's own check of the reported parent (T3 supplies it). Without it every session reads "unknown" and is pull-only, as a bridge without proof is (AC3). */
-  mcpChannelEvidence?: (hello: McpHello) => "development-channel-launch" | "inherited-marker" | "launch-unverified" | "unknown";
+  mcpChannelEvidence?: (hello: McpHello) => ClaudeChannelEvidence | Promise<ClaudeChannelEvidence>;
   instanceId?: string;
   /** #1811 T2: how often a peer with an unaccepted delivery is checked for a pane that waits for the person; default 30 s. */
   orcaPaneEveryMs?: number;
@@ -14389,13 +14390,12 @@ export async function startDaemon(opts: DaemonOptions) {
 
   /**
    * #1780 T2a-2c: one endpoint session, admitted by the control path itself. The link is a Sock-shaped object over the endpoint's connection: the hello goes through `onControlMessage` as a bridge's would, so peer admission,
-   * launch proof, account label (#1810) and attachment are the control code, not a copy of it. A session is pull-only for now (`channel: false`): pushes and receipts are the next task. Nothing here logs the hello's home.
+   * launch proof, account label (#1810) and attachment are the control code, not a copy of it. An unproven channel launch stays pull-only. Nothing here logs the hello's home.
    */
   /** Failed pushes of a peer that had no delivery id, kept per peer id so a reconnect finds them (the bridge's buffer, up to 200 each, now in the hub). Cleared with the daemon. */
   const mcpPushBuffers = new PushBuffers(), mcpListedTools = new ListedTools();
-  async function openMcpSession(session: { peer: string; mode: "channel" | "tools" }, hello: McpHello, write: (line: string) => boolean, closeEndpoint: () => void): Promise<McpSessionServer | undefined> {
+  async function openMcpSession(session: { peer: string; mode: "channel" | "tools" }, hello: McpHello, write: (line: string) => boolean, closeEndpoint: () => void, evidence: ClaudeChannelEvidence): Promise<McpSessionServer | undefined> {
     const tools = hello.mode === "tools" || hello.session !== undefined;
-    const evidence = hello.mode === "tools" ? "unknown" : opts.mcpChannelEvidence?.(hello) ?? "unknown";
     const channel = hello.mode !== "tools" && hello.session === undefined && evidence === "development-channel-launch";
     // The endpoint ends a refused connection itself, after the refusal line is written: closing it first would drop that line.
     let open = true, established = false, sock!: Sock;
@@ -14436,7 +14436,7 @@ export async function startDaemon(opts: DaemonOptions) {
   // #1780 T1: the per-project MCP socket. A refusal (a group-accessible directory, a stale or live socket, a path too long) is logged with its fix and the hub runs without the endpoint.
   if (opts.mcpHome) {
     const started = await startMcpEndpoint({ home: opts.mcpHome, projectId, token, log, exclusiveOwner: opts.controlPort !== 0,
-      ...(opts.mcpServe ? { serve: openMcpSession } : {}),
+      ...(opts.mcpServe ? { serve: openMcpSession, channelEvidence: opts.mcpChannelEvidence ?? (hello => claudeRelayParentEvidence(hello.pid, hello.ppid)) } : {}),
       accountLabel: (home, peer) => { const label = labelForHome(home, definitionOf(peer)?.budget?.account ?? declarations[peer]?.kind ?? peer, config.accounts); return label === DEFAULT_ACCOUNT_LABEL ? undefined : label; } });
     if (started.ok) mcpEndpoint = started.endpoint; else log(`mcp endpoint unavailable: ${started.refusal}`);
   }

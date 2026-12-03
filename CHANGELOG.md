@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- The MCP endpoint checks a Claude relay's parent launch before enabling channel pushes and falls back to inbox polling when evidence is missing. Production relay wiring follows in T4 (Refs #1780).
+
 ## 0.52.0
 
 - Release N-1 for 0.52.x is published 0.51.0, which declares agent-mem `>=0.42.0 <1.0.0`; its fixture lock pins the 0.43.0 that the 0.51.0 release resolved (with cli-output 0.1.4 and mcp-stdio 0.5.0), with control protocol 17 (descriptor floor 16). Wire and protocol, daemon features, `hub.db` format and MCP tools are unchanged and compatible both ways. Exceptions: a 0.51.0 hub refuses at startup the settings this release adds (`[structure]` in `.agenthub/sdlc.toml`, `accounts` and `instances.<id>.account`, `host.shared`, `upgrade.bridge_window_days` and `bridge_window_min`, and a configured kind with `transport: "pull"` in `.agenthub/config.local.json`), so leave them unset until every hub that reads the file runs 0.52.0; the new commands (`ahub host`, `ahub accounts import`, `ahub agents presets` and `add`, `ahub structure`, `ahub sdlc check` and `sync`) are not in the 0.51.0 CLI. The declared agent-mem range rises (to 0.47.0 or later): hub notes may carry a writer `session` key, which a 0.51.0 hub on agent-mem 0.43.0 still reads from the same home, though an older strict `amem project import` skips JSONL notes that carry it. No capability or format ceiling is raised. The N-1 fixture and matrix pin that package; the separate protocol-16 fixture stays at 0.25.0.

@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 
 export type ClaudeChannelEvidence = "development-channel-launch" | "inherited-marker" | "launch-unverified" | "unknown" | "unreported";
 export type ClaudeAttachMode = "channel" | "tools-only";
@@ -53,4 +53,29 @@ export function claudeChannelEvidence(env: NodeJS.ProcessEnv = process.env, ppid
 /** Tests may substitute the raw parent row, but this function always checks the inherited marker and classifier. */
 export function currentClaudeChannelEvidence(): ClaudeChannelEvidence {
   return claudeChannelEvidence();
+}
+
+function readClaudeRelayRows(pid: number, ppid: number): Promise<string | undefined> {
+  return new Promise(resolve => {
+    execFile("/bin/ps", ["-ww", "-p", `${pid},${ppid}`, "-o", "pid=", "-o", "ppid=", "-o", "command="], {
+      encoding: "utf8", timeout: 1500, maxBuffer: 8192, env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
+    }, (error, stdout) => resolve(error ? undefined : stdout));
+  });
+}
+
+/** The hello supplies candidate pids only. Both process rows must agree on the direct relationship. */
+export async function claudeRelayParentEvidence(pid: number, ppid: number, read = readClaudeRelayRows): Promise<ClaudeChannelEvidence> {
+  if (!Number.isSafeInteger(pid) || !Number.isSafeInteger(ppid) || pid <= 1 || ppid <= 1 || pid === ppid) return "unknown";
+  try {
+    const snapshot = await read(pid, ppid);
+    if (!snapshot || snapshot.length > 8192) return "unknown";
+    const rows = snapshot.trimEnd().split("\n").map(row => /^\s*(\d+)\s+(\d+)\s+(\S.*)$/.exec(row));
+    if (rows.length !== 2 || rows.some(row => !row)) return "unknown";
+    const child = rows.find(row => Number(row?.[1]) === pid);
+    const parent = rows.find(row => Number(row?.[1]) === ppid);
+    if (Number(child?.[2]) !== ppid || !parent?.[3]) return "unknown";
+    return classifyClaudeParentCommand(parent[3]);
+  } catch {
+    return "unknown";
+  }
 }

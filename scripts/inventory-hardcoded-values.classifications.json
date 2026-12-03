@@ -504,6 +504,8 @@
   "src/adapters/channel-peer.ts:MAX_PID:constant:MAX_PID=2147483647#0": "contract",
   "src/adapters/channel-peer.ts:MAX_STANDBY_SESSIONS:inline:private static readonly MAX_STANDBY_SESSIONS = 8;=8#0": "safety floor",
   "src/adapters/channel-peer.ts:waitForAttach:inline:this.attachmentWaiters.length >= 64=64#0": "safety floor",
+  "src/adapters/claude-channel-evidence.ts:claudeRelayParentEvidence:inline:snapshot.length > 8192=8192#0": "safety floor",
+  "src/adapters/claude-channel-evidence.ts:timeout:inline:timeout=1500#1": "safety floor",
   "src/adapters/claude-channel.ts:<anonymous>:inline:2 ** Math.max(attempt, 0)=2#0": "operational",
   "src/adapters/claude-channel.ts:<anonymous>:inline:2 ** Math.max(attempt, 0)=2#1": "operational",
   "src/adapters/claude-channel.ts:<anonymous>:inline:Math.min=1000#0": "operational",
