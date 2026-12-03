@@ -7,6 +7,7 @@ import { AcpPeer } from "../src/adapters/acp.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { DeliveryJournal } from "../src/hub/delivery-journal.ts";
 import { newEnvelope } from "../src/hub/envelope.ts";
+import { untilExpectTries400Sleep10P1 as until } from "./helpers/until.ts";
 // #1292: these tests exercise the gate mechanism at an explicit 0.9; the product default (0.99) has its own test.
 const GATE_090 = { ...DEFAULT_BUDGET, gate: 0.9 };
 
@@ -51,10 +52,6 @@ test("ACP quota resets retry an untouched envelope once per window without consu
   });
   const undeliverable: string[] = [];
   bus.tap(event => { if (event.t === "undeliverable") undeliverable.push(event.env.id); });
-  const until = async (condition: () => boolean) => {
-    for (let i = 0; i < 400 && !condition(); i++) await Bun.sleep(10);
-    expect(condition()).toBe(true);
-  };
   try {
     await peer.start(); bus.add(peer);
     const env = newEnvelope("user", "QUOTA_REFUSAL", { to: ["kimi"] });
@@ -167,7 +164,6 @@ test("after two quota resets the same original completes once when the provider 
     onQuotaRefusal: window => { reports++; budget.report("kimi", [window], true); return !!budget.record("kimi") && bus.isPaused("kimi"); },
   });
   bus.tap(event => { if (event.t === "envelope" && event.env.from === "kimi") answers.push(event.env); });
-  const until = async (condition: () => boolean) => { for (let i = 0; i < 400 && !condition(); i++) await Bun.sleep(10); expect(condition()).toBe(true); };
   try {
     await acp.start(); bus.add(acp);
     const original = newEnvelope("user", "QUOTA_REFUSAL", { to: ["kimi"] }); bus.publish(original);

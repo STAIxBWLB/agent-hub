@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { AcpOwnedGroup, type AcpOwnedGroupPorts } from "../src/adapters/acp-owned-group.ts";
 import { peerChildEnv, readProcessTable, type ProcRow } from "../src/hub/child-process.ts";
+import { untilExpectTries300Sleep10P1 as until } from "./helpers/until.ts";
 
 function fixture() {
   const pid = 12345;
@@ -95,10 +96,6 @@ for await (const line of createInterface({ input: process.stdin })) {
   const lines: string[] = [];
   const reader = createInterface({ input: proc.stdout }); reader.on("line", line => lines.push(line));
   proc.stdin.on("error", () => {}); proc.stderr.resume();
-  const until = async (condition: () => boolean) => {
-    for (let attempt = 0; attempt < 300 && !condition(); attempt++) await Bun.sleep(10);
-    expect(condition()).toBe(true);
-  };
   try {
     await until(() => lines.includes("shell-ready"));
     const proof = await AcpOwnedGroup.capture(proc);

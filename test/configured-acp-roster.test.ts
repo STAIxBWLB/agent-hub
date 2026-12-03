@@ -9,7 +9,7 @@ import { isAcpPeer } from "../src/adapters/acp.ts";
 import { hubGitSync } from "../src/hub/git.ts";
 import { realPath } from "../src/hub/project.ts";
 import type { Envelope } from "../src/hub/envelope.ts";
-import { untilExpectAsyncTries500Sleep10P1 as until } from "./helpers/until.ts";
+import { untilReturnEarlyAsyncTries500Sleep10P1 as until } from "./helpers/until.ts";
 
 class Replacement extends BasePeer {
   readonly received: Envelope[] = [];
