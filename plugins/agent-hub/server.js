@@ -346,13 +346,18 @@ var init_sync_placement_projection = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-writers.ts
-var MAX_BYTES5, MAX_PACKAGE;
+var SYNC_PLACEMENT_WRITER_LIMITS, MAX_ROOTS, MAX_FILES, MAX_BYTES5, MAX_PACKAGE, MAX_PATH, MAX_NODES;
 var init_sync_placement_writers = __esm(() => {
   init_generation();
   init_platform();
   init_sync_placement_format();
-  MAX_BYTES5 = 64 * 1024 * 1024;
+  SYNC_PLACEMENT_WRITER_LIMITS = { roots: 256, files: 4096, bytes: 64 * 1024 * 1024, "namespace-entries": 8192, depth: 64, path: 4096 };
+  MAX_ROOTS = SYNC_PLACEMENT_WRITER_LIMITS.roots;
+  MAX_FILES = SYNC_PLACEMENT_WRITER_LIMITS.files;
+  MAX_BYTES5 = SYNC_PLACEMENT_WRITER_LIMITS.bytes;
   MAX_PACKAGE = 64 * 1024;
+  MAX_PATH = SYNC_PLACEMENT_WRITER_LIMITS.path;
+  MAX_NODES = SYNC_PLACEMENT_WRITER_LIMITS["namespace-entries"];
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-writer-revision-format.ts
@@ -691,6 +696,15 @@ var init_curated_cache_state = __esm(() => {
   init_shard();
 });
 
+// node_modules/@staix/agent-mem/src/memory/capture-input.ts
+var TOOL_INPUT_OMIT;
+var init_capture_input = __esm(() => {
+  init_screen();
+  init_platform();
+  init_private_spans();
+  TOOL_INPUT_OMIT = new Set(["content", "old_string", "new_string", "edits"]);
+});
+
 // node_modules/@staix/agent-mem/src/memory/ops-contract.ts
 function current(op, fields, required, placement, targets, precedence, legacyOptional = []) {
   const keys = [...Object.keys(base), ...required];
@@ -867,6 +881,7 @@ var init_ops_contract = __esm(() => {
 
 // node_modules/@staix/agent-mem/src/memory/bridge.ts
 var init_bridge = __esm(() => {
+  init_capture_input();
   init_platform();
   init_generation();
   init_ops_contract();
@@ -900,15 +915,6 @@ var init_lifecycle = __esm(() => {
   init_lifecycle_log();
   init_shard();
 });
-// node_modules/@staix/agent-mem/src/memory/capture-input.ts
-var TOOL_INPUT_OMIT;
-var init_capture_input = __esm(() => {
-  init_screen();
-  init_platform();
-  init_private_spans();
-  TOOL_INPUT_OMIT = new Set(["content", "old_string", "new_string", "edits"]);
-});
-
 // node_modules/@staix/agent-mem/src/memory/capture.ts
 var SPOOL_MAX_BYTES;
 var init_capture = __esm(() => {
@@ -1056,6 +1062,7 @@ var init_store = __esm(() => {
   init_search_score();
   init_search_fts();
   init_shard();
+  init_capture_input();
   init_capture();
   init_ops_contract();
   init_generation();
@@ -1124,13 +1131,14 @@ var init_generation_sync = __esm(() => {
 // node_modules/@staix/agent-mem/src/memory/sync-screen.ts
 var SYNC_SCREEN_MAX_BYTES, GENERATED, deterministicScreens;
 var init_sync_screen = __esm(() => {
+  init_capture_input();
   init_ops_contract();
   init_store();
   init_bridge();
   init_config();
   init_policy();
   SYNC_SCREEN_MAX_BYTES = 8 * 1024 * 1024;
-  GENERATED = new Set(["id", "schema", "op", "at", "machine", "actor", "promotedFrom", "supersedes", "expires", "tier", "scope", "kind", "source"]);
+  GENERATED = new Set(["id", "schema", "op", "at", "machine", "actor", "promotedFrom", "supersedes", "expires", "tier", "scope", "kind", "source", "session"]);
   deterministicScreens = new WeakMap;
 });
 
@@ -11719,7 +11727,7 @@ var package_default = {
     bun: ">=1.4.4"
   },
   dependencies: {
-    "@staix/agent-mem": ">=0.45.0 <1.0.0",
+    "@staix/agent-mem": ">=0.46.0 <1.0.0",
     "@staix/cli-output": "0.1.5"
   },
   devDependencies: {
@@ -13188,7 +13196,7 @@ init_store();
 var PROJECT_IMPORT_MAX_BYTES = 64 * 1024 * 1024;
 var PROJECT_IMPORT_MAX_LINE_BYTES = 64 * 1024;
 var PROJECT_IMPORT_FUTURE_SKEW_MS = 5 * 60 * 1000;
-var NOTE_KEYS = new Set(["schema", "id", "at", "machine", "op", "project", "scope", "tier", "kind", "peer", "title", "text", "task", "about", "supersedes", "promotedFrom", "source", "expires"]);
+var NOTE_KEYS = new Set(["schema", "id", "at", "machine", "op", "project", "scope", "tier", "kind", "peer", "title", "text", "task", "about", "supersedes", "promotedFrom", "source", "expires", "session"]);
 // node_modules/@staix/agent-mem/src/memory/external-import.ts
 init_aliases();
 
@@ -14365,7 +14373,7 @@ import { types as types6 } from "util";
 var NATIVE_PERMISSION_PROBE_MAX_BYTES = 4096;
 var NATIVE_PERMISSION_PROBE_MAX_PER_LAUNCH = 4;
 var MAX_DEPTH = 8;
-var MAX_NODES = 256;
+var MAX_NODES2 = 256;
 function acceptsNativePermissionRequest(value) {
   const args = value;
   if (typeof args?.tool_name !== "string" || !/^[A-Za-z][A-Za-z0-9_.:/-]{0,127}$/.test(args.tool_name) || !args.input || typeof args.input !== "object" || Array.isArray(args.input) || typeof args.tool_use_id !== "string" || !args.tool_use_id.length || args.tool_use_id.length > 256)
@@ -14388,7 +14396,7 @@ function buildNativePermissionProbe(request) {
       return value;
     };
     const clone = (value, depth) => {
-      if (++nodes > MAX_NODES || depth > MAX_DEPTH)
+      if (++nodes > MAX_NODES2 || depth > MAX_DEPTH)
         throw new Error;
       if (typeof value === "string")
         return string(value);
@@ -14402,13 +14410,13 @@ function buildNativePermissionProbe(request) {
       if (array ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null)
         throw new Error;
       const keys = Reflect.ownKeys(value);
-      if (keys.length > MAX_NODES || keys.some((key) => typeof key !== "string"))
+      if (keys.length > MAX_NODES2 || keys.some((key) => typeof key !== "string"))
         throw new Error;
       ancestors.add(value);
       try {
         const copy = array ? Object.setPrototypeOf([], null) : Object.create(null);
         const length = array ? Object.getOwnPropertyDescriptor(value, "length")?.value : undefined;
-        if (array && (!Number.isSafeInteger(length) || length < 0 || length > MAX_NODES || keys.length !== length + 1))
+        if (array && (!Number.isSafeInteger(length) || length < 0 || length > MAX_NODES2 || keys.length !== length + 1))
           throw new Error;
         const names = array ? Array.from({ length }, (_, index) => String(index)) : keys;
         charge(2 + Math.max(0, names.length - 1) + (array ? 0 : names.length));
