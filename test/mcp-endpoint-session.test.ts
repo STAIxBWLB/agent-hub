@@ -68,8 +68,8 @@ test("a tools/call reaches a hub tool, and a refused call returns the bridge's r
   const session = await open(path, base(token));
   const sent = (await session.call(1, "tools/call", { name: "hub_send", arguments: { text: "hello from the relay" } })).result;
   expect(sent.content[0].text).toContain("sent to:");
-  const refused = (await session.call(2, "tools/call", { name: "hub_task_list", arguments: {} })).result;
-  expect(typeof refused.content[0].text).toBe("string");
+  const listed = (await session.call(2, "tools/call", { name: "hub_task_list", arguments: {} })).result;
+  expect(listed.content[0].text).toBe(JSON.stringify({ tasks: [], total: 0 }));
   const implementerOnly = await open(path, base(token, { permissionTool: true }));
   const denied = (await implementerOnly.call(1, "tools/call", { name: "hub_inbox_x", arguments: {} })).result;
   expect(denied).toEqual({ content: [{ type: "text", text: "tool unavailable to this owned implementer child" }], isError: true });
@@ -111,3 +111,17 @@ test("AC7: a declared home budgets under its label, an undeclared or missing one
   expect(everything).not.toContain(team);
   expect(everything).not.toContain(other);
 }, 40_000);
+
+import { ControlClient } from "../src/hub/control-client.ts";
+test("every refusal path of ControlClient.inProcess closes its link: a refused, a non-welcome and a timed-out hello", async () => {
+  const run = async (answer: ((msg: any, receive: (msg: any) => void) => void) | undefined, timeoutMs: number) => {
+    let closes = 0;
+    const link = { readyState: 1, send: (text: string) => { const msg = JSON.parse(text); if (answer) queueMicrotask(() => answer(msg, receiveRef)); }, close: () => { closes++; link.readyState = 3; } };
+    let receiveRef: (msg: any) => void = () => {};
+    await expect(ControlClient.inProcess(receive => { receiveRef = receive; return link as never; }, { token: "x" }, timeoutMs)).rejects.toBeInstanceOf(Error);
+    return closes;
+  };
+  expect(await run((msg, receive) => receive({ rid: msg.rid, ok: false, error: "no" }), 1000)).toBe(1);
+  expect(await run((msg, receive) => receive({ rid: msg.rid, t: "status", ok: true }), 1000)).toBe(1);
+  expect(await run(undefined, 50)).toBe(1);
+});

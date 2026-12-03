@@ -11941,12 +11941,19 @@ class ControlClient {
       client.pending.clear();
       client.onClose(code, reason);
     };
-    client = new ControlClient(open(receive, closed));
+    const link = open(receive, closed);
+    client = new ControlClient(link);
     return new Promise((resolve, reject) => {
-      refusedOnClose.fail = reject;
+      const refuse = (error) => {
+        try {
+          link.close();
+        } catch {}
+        reject(error);
+      };
+      refusedOnClose.fail = refuse;
       client.request({ t: "hello", ...hello }, timeoutMs).then((reply) => {
         if (reply.t !== "welcome" || reply.ok === false)
-          return reject(new Error(reply.error ?? "hub refused handshake"));
+          return refuse(new Error(reply.error ?? "hub refused handshake"));
         client.protocol = typeof reply.protocol === "number" ? reply.protocol : undefined;
         client.features = Object.freeze(Array.isArray(reply.features) ? reply.features.filter((feature) => typeof feature === "string") : []);
         client.welcomeInstanceId = typeof reply.instanceId === "string" && reply.instanceId ? reply.instanceId : undefined;

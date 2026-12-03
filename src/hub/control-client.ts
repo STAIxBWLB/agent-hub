@@ -290,11 +290,14 @@ export class ControlClient {
       client.pending.clear();
       client.onClose(code, reason);
     };
-    client = new ControlClient(open(receive, closed) as unknown as WebSocket);
+    const link = open(receive, closed);
+    client = new ControlClient(link as unknown as WebSocket);
     return new Promise((resolve, reject) => {
-      refusedOnClose.fail = reject;
+      // Every refusal closes the link, as `connect` does: a hello that timed out must not leave a Sock the daemon may still admit and attach a peer to.
+      const refuse = (error: Error) => { try { link.close(); } catch { /* the link is already gone */ } reject(error); };
+      refusedOnClose.fail = refuse;
       void client.request({ t: "hello", ...hello }, timeoutMs).then(reply => {
-        if (reply.t !== "welcome" || reply.ok === false) return reject(new Error(reply.error ?? "hub refused handshake"));
+        if (reply.t !== "welcome" || reply.ok === false) return refuse(new Error(reply.error ?? "hub refused handshake"));
         client.protocol = typeof reply.protocol === "number" ? reply.protocol : undefined;
         client.features = Object.freeze(Array.isArray(reply.features) ? reply.features.filter((feature: unknown): feature is string => typeof feature === "string") : []);
         client.welcomeInstanceId = typeof reply.instanceId === "string" && reply.instanceId ? reply.instanceId : undefined;

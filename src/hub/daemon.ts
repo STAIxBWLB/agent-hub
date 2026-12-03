@@ -14389,7 +14389,7 @@ export async function startDaemon(opts: DaemonOptions) {
     let open = true, established = false, sock!: Sock;
     const refuse = (reason: string) => { write(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message: `the hub refused this session: ${sanitize(reason)}` } })); };
     let cwd: string | undefined;
-    if (!tools) { try { cwd = realPath(hello.cwd); } catch { /* an unresolvable cwd withholds root evidence only, as in the bridge */ } }
+    if (hello.mode !== "tools") { try { cwd = realPath(hello.cwd); } catch { /* an unresolvable cwd withholds root evidence only, as in the bridge */ } }
     let client;
     try {
       client = await ControlClient.inProcess((receive, closed) => {
