@@ -8,6 +8,7 @@ import { realPath } from "../src/hub/project.ts";
 import { guidanceProbeStatusLines } from "../src/ui/guidance-view.ts";
 import type { ProbeReceiptExport } from "../src/hub/guidance-probes.ts";
 import { probeTasksFixture, runProbeExperiment } from "./helpers/guidance-probe-tasks.ts";
+import { spawnMainCli } from "./helpers/cli-spawn.ts";
 
 // #1226 T4: `ahub guidance probe receipts` as a REAL CLI process against a scripted loopback hub that serves a REAL export from the real Tasks + Store.
 // No model, worker, native session or account is used.
@@ -31,12 +32,9 @@ async function cliFixture(run: (f: { cli(args: string[]): Promise<{ code: number
   writeFileSync(join(state, "control-token"), "fixture-token");
   writeFileSync(join(state, "status.json"), JSON.stringify({ cwd: root, controlPort: server.port, protocol: PROTOCOL, projectId: "fixture", instanceId: "fixture", pid: process.pid, features }));
   const cli = async (args: string[]) => {
-    const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...args], { cwd: root,
+    return spawnMainCli(args, { cwd: root,
       env: { HOME: home, AGENTHUB_HOME: join(home, "hub"), AMEM_HOME: join(home, "amem"), XDG_CONFIG_HOME: join(home, "config"), XDG_CACHE_HOME: join(home, "cache"), XDG_DATA_HOME: join(home, "data"), TMPDIR: root, PATH: process.env.PATH ?? "" },
-      stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-    const timer = setTimeout(() => child.kill("SIGKILL"), 15000);
-    try { const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]); return { code, stdout, stderr }; }
-    finally { clearTimeout(timer); await child.exited; }
+      stdin: "ignore", stdout: "pipe", stderr: "pipe" }, 15000);
   };
   try { await run({ cli, requests, support: value => { features = value; writeFileSync(join(state, "status.json"), JSON.stringify({ cwd: root, controlPort: server.port, protocol: PROTOCOL, projectId: "fixture", instanceId: "fixture", pid: process.pid, features })); }, reply: value => { reply = value; } }); }
   finally { server.stop(true); rmSync(root, { recursive: true, force: true }); }

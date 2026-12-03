@@ -8,6 +8,7 @@ import { planFingerprint, type NextChoice, type RecoveryOperation, type UpgradeP
 import { renderBudgetResult, renderRecoveryStatus, renderUpgradePlan } from "../src/cli/upgrade-output.ts";
 import { paint } from "../src/cli/console-state.ts";
 import { VERSION } from "../src/version.ts";
+import { outputCliRunner } from "./helpers/output-cli-runner.ts";
 
 // #814 T3: the non-interactive restart/upgrade plan, recovery status, queue resolve, models start/setup and
 // budget execution configure|disable print for a person by default and print exactly today's JSON with --json.
@@ -126,13 +127,7 @@ function fixture() {
   const wrapper = join(root, "run.ts");
   writeFileSync(wrapper, `Date.now = () => ${NOW}; await import(${JSON.stringify(CLI)});`);
   const file = join(root, "budget.json"); writeFileSync(file, JSON.stringify({ id: "nightly-run", kind: "run", peers: ["local"], limits: { model_calls: 5 } }));
-  const run = async (args: string[], env: Record<string, string> = {}) => {
-    const childEnv: Record<string, string> = { ...process.env as Record<string, string>, HOME: root, AGENTHUB_HOME: join(root, "home"), PATH: `${bin}:${process.env.PATH}`, TERM: "xterm-256color", ...env };
-    for (const marker of ["AGENTHUB_PEER_ID", "AGENTHUB_CHANNEL", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "AGENTHUB_PROJECT_DIR", "AGENTHUB_STATE_DIR", "AGENTHUB_INSTANCE_ID", "AGENTHUB_LAUNCH_ID", "AGENTHUB_DELIVERY_ONLY", "NO_COLOR", "COLUMNS"]) if (!(marker in env)) delete childEnv[marker];
-    const proc = Bun.spawn([process.execPath, wrapper, ...args], { cwd: root, env: childEnv, stdout: "pipe", stderr: "pipe" });
-    const [code, stdout, stderr] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
-    return { code, stdout, stderr };
-  };
+  const run = outputCliRunner({ root, bin, wrapper, extraMarkers: ["AGENTHUB_DELIVERY_ONLY"] });
   return { run, requests, file };
 }
 

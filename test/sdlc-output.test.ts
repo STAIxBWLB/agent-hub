@@ -6,6 +6,7 @@ import { PROTOCOL } from "../src/hub/control-client.ts";
 import { Registry } from "../src/hub/registry.ts";
 import { renderAuthorization, renderSdlcCosts, renderSdlcExplain, renderSdlcMetrics, renderSdlcQueue, renderSdlcRelease, renderSdlcStatus, moment } from "../src/cli/sdlc-output.ts";
 import { paint } from "../src/cli/console-state.ts";
+import { outputCliRunner } from "./helpers/output-cli-runner.ts";
 
 // #814 T1: the sdlc read commands print for a person by default and print exactly today's JSON with --json.
 const CLI = join(import.meta.dir, "../src/cli/main.ts");
@@ -77,13 +78,7 @@ function fixture() {
   for (const name of ["bun", "claude", "codex", "kimi", "dot"]) writeFileSync(join(bin, name), `#!/bin/sh\ncase "$1" in\n  --version) echo 'fixture 1.0';;\nesac\n`, { mode: 0o755 });
   const wrapper = join(root, "run.ts");
   writeFileSync(wrapper, `Date.now = () => ${NOW}; await import(${JSON.stringify(CLI)});`);
-  const run = async (args: string[], env: Record<string, string> = {}) => {
-    const childEnv: Record<string, string> = { ...process.env as Record<string, string>, HOME: root, AGENTHUB_HOME: join(root, "home"), PATH: `${bin}:${process.env.PATH}`, TERM: "xterm-256color", ...env };
-    for (const marker of ["AGENTHUB_PEER_ID", "AGENTHUB_CHANNEL", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "AGENTHUB_PROJECT_DIR", "AGENTHUB_STATE_DIR", "AGENTHUB_INSTANCE_ID", "AGENTHUB_LAUNCH_ID", "NO_COLOR", "COLUMNS"]) if (!(marker in env)) delete childEnv[marker];
-    const proc = Bun.spawn([process.execPath, wrapper, ...args], { cwd: root, env: childEnv, stdout: "pipe", stderr: "pipe" });
-    const [code, stdout, stderr] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
-    return { code, stdout, stderr };
-  };
+  const run = outputCliRunner({ root, bin, wrapper });
   const serve = (command: (typeof commands)[number]) => { answer = "tool" in command ? { text: command.tool.text } : { ...command.reply }; };
   /** The text today's code prints for `--json`: the reply exactly as the hub framed it. */
   const printed = (command: (typeof commands)[number], space?: number) => {

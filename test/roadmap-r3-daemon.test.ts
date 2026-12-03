@@ -10,6 +10,7 @@ import { realPath } from "../src/hub/project.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { gitProject } from "./fakes/git-project.ts";
 import { TASK_TOOLS, projectToolList } from "../src/hub/hub-tools.ts";
+import { spawnMainCli } from "./helpers/cli-spawn.ts";
 
 // R3 (#1481) over the real wire: a real daemon, a fake `gh` through the host-only seam and the real CLI. No real GitHub is read or written.
 const cleanup: (() => unknown)[] = [];
@@ -52,10 +53,8 @@ async function fixture() {
   const op = (client: ControlClient, name: string, args: object) => client.request({ t: "task", op: name, args }, 5000);
   const cli = async (args: string[], markers: Record<string, string> = {}) => {
     const env = { PATH: process.env.PATH ?? "", HOME: home, AGENTHUB_HOME: join(home, "hub"), NO_COLOR: "1", COLUMNS: "100", ...markers };
-    const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...args], { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-    const timer = setTimeout(() => child.kill("SIGKILL"), 15_000);
-    try { const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]); return { code, out, err }; }
-    finally { clearTimeout(timer); await child.exited; }
+    const r = await spawnMainCli(args, { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" }, 15_000);
+    return { code: r.code, out: r.stdout, err: r.stderr };
   };
   return { cwd, stateDir, daemon, person, planner, conductor, ordinary, board, op, cli, calls };
 }

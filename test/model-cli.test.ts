@@ -9,6 +9,7 @@ import { parseModelCommand, projectModelStatus } from "../src/cli/model.ts";
 import { classifyPeerCommand, cliCommandLabel, liveTestRefusal } from "../src/cli/identity.ts";
 import { paint } from "../src/cli/console-state.ts";
 import { renderRuntimeModels, renderStatus } from "../src/cli/output.ts";
+import { spawnMainCli } from "./helpers/cli-spawn.ts";
 
 const row = { peer: "codex", effectiveModel: "old", source: "override" as const, desiredModel: "new", pendingNextTurn: true };
 test("model parser keeps all commands person-only, bounded and distinct from plural models", () => {
@@ -80,9 +81,7 @@ test("actual CLI defaults to sentences/table, JSON is explicit, mutations retain
   writeFileSync(join(state, "control-token"), "fixture-token");
   writeFileSync(join(state, "status.json"), JSON.stringify({ cwd: root, controlPort: server.port, protocol: PROTOCOL, projectId: "fixture", instanceId: "fixture", pid: process.pid, pidSignature: processSignature(process.pid) }));
   const cli = async (args: string[], agent = false) => {
-    const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...args], { cwd: root, env: { HOME: join(root, "home"), AGENTHUB_HOME: join(root, "home/hub"), AMEM_HOME: join(root, "home/amem"), PATH: process.env.PATH, ...(agent ? { AGENTHUB_PEER_ID: "codex" } : {}) }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-    const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
-    try { const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]); return { code, stdout, stderr }; } finally { clearTimeout(timer); }
+    return spawnMainCli(args, { cwd: root, env: { HOME: join(root, "home"), AGENTHUB_HOME: join(root, "home/hub"), AMEM_HOME: join(root, "home/amem"), PATH: process.env.PATH, ...(agent ? { AGENTHUB_PEER_ID: "codex" } : {}) }, stdin: "ignore", stdout: "pipe", stderr: "pipe" }, 5000);
   };
   try {
     const human = await cli(["model", "list"]); expect(human.code, human.stderr).toBe(0); expect(human.stdout).toContain("EFFECTIVE MODEL"); expect(human.stdout).not.toMatch(/^\s*\{/);
