@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { githubRepo, milestoneId, milestoneMembershipField } from "./roadmap.ts";
 import type { SdlcGh } from "./sdlc.ts";
+import { GRAPHQL_CHUNK, readGraphqlIssueChunk } from "./roadmap-issue-states.ts";
 
 export interface MirrorIssue { number: number; milestone: number | null }
 export interface MirrorMilestone { number: number; title: string; state: "open" | "closed" }
@@ -8,17 +9,19 @@ export interface MirrorDesired { title: string; state: "open" | "closed"; issues
 export interface MirrorPlan { calls: string[][]; fingerprint: string }
 export interface MirrorSnapshot { milestones: (MirrorMilestone & MarkerMilestone)[]; issues: MirrorIssue[] }
 
-/** Complete bounded metadata-only pages. A failed or full last page refuses every write plan. */
-export async function readMirrorSnapshot(repoInput: string, run: SdlcGh): Promise<MirrorSnapshot> {
+export interface MirrorScope { boundNumbers: readonly number[]; markers: readonly { marker: string; title: string }[]; desiredIssues: readonly number[] }
+
+/** Scoped, complete, bounded metadata reads. A failed or full last page, or a failed chunk, refuses every write plan. */
+export async function readMirrorSnapshot(repoInput: string, scope: MirrorScope, run: SdlcGh): Promise<MirrorSnapshot> {
   const repo = githubRepo(repoInput), deadline = performance.now() + 20_000;
-  const pages = async (kind: "milestones" | "issues"): Promise<Record<string, unknown>[]> => {
+  if (scope.markers.length > 100 || scope.boundNumbers.length > 100 || scope.desiredIssues.length > 1000) throw new Error("roadmap mirror scope too large");
+  const pages = async (path: string, kind: "milestones" | "issues"): Promise<Record<string, unknown>[]> => {
     const rows: Record<string, unknown>[] = [], seen = new Set<number>();
-    // ponytail: this all-state inventory has a 1000-row ceiling including pull requests; page milestone members and desired issues separately to remove it.
     for (let page = 1; page <= 10; page++) {
       const left = deadline - performance.now();
       if (left <= 0) throw new Error("roadmap mirror inventory timed out");
       const projection = kind === "milestones" ? "[.[]|{number,title,state,description,html_url}]" : "[.[]|{number,html_url,milestone:(.milestone|if . == null then null else {number} end),pull_request:(.pull_request!=null)}]";
-      const result = await run(["api", `repos/${repo}/${kind}?state=all&per_page=100&page=${page}`, "--hostname", "github.com", "--jq", projection], Math.min(left, 10_000), undefined, 2 * 1024 * 1024);
+      const result = await run(["api", `repos/${repo}/${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`, "--hostname", "github.com", "--jq", projection], Math.min(left, 10_000), undefined, 2 * 1024 * 1024);
       if (performance.now() > deadline || result.code !== 0 || Buffer.byteLength(result.stdout) > 2 * 1024 * 1024) throw new Error("roadmap mirror inventory unavailable");
       const raw: unknown = JSON.parse(result.stdout);
       if (!Array.isArray(raw) || raw.length > 100) throw new Error("roadmap mirror inventory malformed");
@@ -32,18 +35,37 @@ export async function readMirrorSnapshot(repoInput: string, run: SdlcGh): Promis
     }
     throw new Error("roadmap mirror inventory incomplete");
   };
-  const milestones = (await pages("milestones")).map(row => {
+  const milestones = (await pages("milestones?state=all", "milestones")).map(row => {
     if (typeof row.title !== "string" || row.title.length > 300 || row.state !== "open" && row.state !== "closed" || row.description !== null && typeof row.description !== "string" || typeof row.html_url !== "string" || row.html_url.toLowerCase() !== `https://github.com/${repo}/milestone/${milestoneId(row.number)}`) throw new Error("roadmap mirror milestone malformed");
     return { number: milestoneId(row.number), title: row.title, state: row.state, description: row.description } as MirrorMilestone & MarkerMilestone;
   });
-  const issueRows = await pages("issues");
-  if (issueRows.some(row => typeof row.pull_request !== "boolean")) throw new Error("roadmap mirror issue malformed");
-  const issues = issueRows.filter(row => row.pull_request === false).map(row => {
-    const value = row.milestone;
-    if (value !== null && (!value || typeof value !== "object" || Array.isArray(value)) || typeof row.html_url !== "string" || row.html_url.toLowerCase() !== `https://github.com/${repo}/issues/${milestoneId(row.number)}`) throw new Error("roadmap mirror issue malformed");
-    return { number: milestoneId(row.number), milestone: value === null ? null : milestoneId((value as Record<string, unknown>).number) };
-  });
-  return { milestones, issues };
+  const targets = new Set<number>(scope.boundNumbers.map(milestoneId));
+  for (const { marker, title } of scope.markers) {
+    const found = recoverMirrorBinding(marker, title, milestones);
+    if (found.kind === "bind") targets.add(found.number);
+  }
+  const byNumber = new Map<number, MirrorIssue>();
+  for (const target of [...targets].sort((a, b) => a - b)) {
+    if (!milestones.some(row => row.number === target)) continue;   // planning refuses a recorded milestone that is missing
+    const issueRows = await pages(`issues?milestone=${target}&state=all`, "issues");
+    if (issueRows.some(row => typeof row.pull_request !== "boolean")) throw new Error("roadmap mirror issue malformed");
+    for (const row of issueRows.filter(item => item.pull_request === false)) {
+      const value = row.milestone;
+      if (value !== null && (!value || typeof value !== "object" || Array.isArray(value)) || typeof row.html_url !== "string" || row.html_url.toLowerCase() !== `https://github.com/${repo}/issues/${milestoneId(row.number)}`) throw new Error("roadmap mirror issue malformed");
+      const id = milestoneId(row.number);
+      if (byNumber.has(id)) throw new Error("roadmap mirror inventory duplicated");
+      byNumber.set(id, { number: id, milestone: value === null ? null : milestoneId((value as Record<string, unknown>).number) });
+    }
+  }
+  const rest = [...new Set(scope.desiredIssues.map(milestoneId))].filter(id => !byNumber.has(id)).sort((a, b) => a - b);
+  for (let i = 0; i < rest.length; i += GRAPHQL_CHUNK) {
+    const left = deadline - performance.now();
+    if (left <= 0) throw new Error("roadmap mirror inventory timed out");
+    const found = await readGraphqlIssueChunk(repo, rest.slice(i, i + GRAPHQL_CHUNK), run, Math.min(left, 10_000));
+    if (!found || performance.now() > deadline) throw new Error("roadmap mirror inventory unavailable");
+    for (const [id, issue] of found) byNumber.set(id, { number: id, milestone: issue.milestone });
+  }
+  return { milestones, issues: [...byNumber.values()] };
 }
 
 export interface MarkerMilestone { number: number; title: string; description: string | null }

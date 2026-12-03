@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
 import { checkRoadmap, type RoadmapDriftInput } from "../src/hub/roadmap-check.ts";
 
+/** A fake batched GraphQL read: every aliased issue is OPEN. */
+const aliasIssues = (args: string[], state = "OPEN") => {
+  const numbers = [...(args.find(arg => arg.startsWith("query="))?.matchAll(/i(\d+):issue/g) ?? [])].map(m => Number(m[1]));
+  return JSON.stringify({ data: { repository: Object.fromEntries(numbers.map(number => [`i${number}`, { number, url: `https://github.com/example/repo/issues/${number}`, state, milestone: null }])) } });
+};
+
 test("each drift family is detectable and clean evidence stays clean", () => {
   const input: RoadmapDriftInput = { now: 10_000, closeLagMs: 1000, mirrorEnabled: true, exportMatches: false,
     milestones: [{ id: 1, state: "done", openItems: true, mergedCode: true, mirrorDiff: true,
@@ -76,7 +82,7 @@ test("an old merged task with an open issue yields one ids-only notice across re
   const { Board } = await import("../src/hub/board.ts"); const { Bus } = await import("../src/hub/bus.ts"); const { Tasks } = await import("../src/hub/tasks.ts");
   const { loadRouting } = await import("../src/hub/routing.ts"); const { mkdtempSync, rmSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
   const root = mkdtempSync(join(tmpdir(), "roadmap-notice-")), board = new Board(join(root, "hub.db")), bus = new Bus({ batchMs: 0 }), head = "a".repeat(40);
-  const gh = async () => ({ code: 0, stdout: JSON.stringify({ data: { repository: { issue: { number: 7, state: "OPEN", createdAt: "2026-01-01T00:00:00Z", lastEditedAt: null } } } }) });
+  const gh = async (args: string[]) => ({ code: 0, stdout: aliasIssues(args) });
   const tasks = new Tasks({ cwd: root, board, bus, project: "project", repository: "example/repo", routing: () => loadRouting(root), roadmapGh: gh, notify: () => {} });
   try {
     const milestone = board.newMilestone({ title: "Public", outcome: "Outcome", state: "active" }, "user");
@@ -97,7 +103,7 @@ test("an unrelated task write during an issue read does not invalidate roadmap e
   const { loadRouting } = await import("../src/hub/routing.ts"); const { mkdtempSync, rmSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
   const root = mkdtempSync(join(tmpdir(), "roadmap-fence-")), board = new Board(join(root, "hub.db")), bus = new Bus({ batchMs: 0 });
   const unrelated = board.propose("user", { title: "Unrelated", class: "implement" });
-  const gh = async () => { board.update(unrelated.id, "user", "accepted", { state: "in_progress", owner: "codex" }); return { code: 0, stdout: JSON.stringify({ data: { repository: { issue: { number: 7, state: "OPEN", createdAt: "2026-01-01T00:00:00Z", lastEditedAt: null } } } }) }; };
+  const gh = async (args: string[]) => { board.update(unrelated.id, "user", "accepted", { state: "in_progress", owner: "codex" }); return { code: 0, stdout: aliasIssues(args) }; };
   const tasks = new Tasks({ cwd: root, board, bus, project: "project", repository: "example/repo", routing: () => loadRouting(root), roadmapGh: gh, notify: () => {} });
   try {
     const milestone = board.newMilestone({ title: "Public", outcome: "Outcome", state: "active" }, "user");
@@ -153,7 +159,7 @@ test("#1741 a roadmap check runs one spec check and builds its views once howeve
   const { loadRouting } = await import("../src/hub/routing.ts"); const { mkdtempSync, rmSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
   const root = mkdtempSync(join(tmpdir(), "roadmap-specs-")), board = new Board(join(root, "hub.db")), bus = new Bus({ batchMs: 0 });
   let checks = 0, reads = 0;
-  const gh = async () => { reads++; return { code: 0, stdout: JSON.stringify({ data: { repository: { issue: { number: 7, state: "OPEN", createdAt: "2026-01-01T00:00:00Z", lastEditedAt: null } } } }) }; };
+  const gh = async (args: string[]) => { reads++; return { code: 0, stdout: aliasIssues(args) }; };
   const tasks = new Tasks({ cwd: root, board, bus, project: "project", repository: "example/repo", routing: () => loadRouting(root), roadmapGh: gh, notify: () => {},
     specsRead: () => { checks++; throw new Error("unavailable"); } }); // a thrown check is kept as unavailable, not retried
   try {
@@ -165,7 +171,7 @@ test("#1741 a roadmap check runs one spec check and builds its views once howeve
     }
     let lists = 0; const list = board.list.bind(board); board.list = ((...args: Parameters<typeof board.list>) => { lists++; return list(...args); }) as typeof board.list;
     await tasks.roadmapCheck("user");
-    expect(reads).toBe(3);
+    expect(reads).toBe(1); // three issues of one repository are one batched read
     expect(checks).toBe(1);
     expect(lists).toBe(1); // #1741: the views are built once while no task, milestone, link or release row changes
     await tasks.roadmapCheck("user");

@@ -48,7 +48,12 @@ test("live roadmap validation blocks changed exports and warns on unrelated drif
         issues: [{ ref, state }], specs: [], progress, withheld: 0,
       }] }));
     };
-    writeFileSync(join(root, "gh"), '#!/bin/sh\n[ "$1" = api ] && [ "$2" = repos/example/project/issues/123 ] || exit 2\n[ "$FAKE_ISSUE_STATE" != unavailable ] || exit 1\nprintf "%s\\n" "$FAKE_ISSUE_STATE"\n', { mode: 0o700 });
+    writeFileSync(join(root, "gh"), `#!/bin/sh
+[ "$1" = api ] && [ "$2" = graphql ] || exit 2
+[ "$FAKE_ISSUE_STATE" != unavailable ] || exit 1
+state=$(printf "%s" "$FAKE_ISSUE_STATE" | tr a-z A-Z)
+printf '{"data":{"repository":{"i123":{"number":123,"url":"https://github.com/example/project/issues/123","state":"%s"}}}}\\n' "$state"
+`, { mode: 0o700 });
     const run = (warn: boolean, state = "closed", preload?: string) => Bun.spawnSync(["node", ...(preload ? ["--require", preload] : []), script, ...(warn ? ["--warn-drift"] : []), root], {
       env: { ...process.env, PATH: `${root}:${process.env.PATH}`, GH_TOKEN: "fixture", FAKE_ISSUE_STATE: state },
     });
