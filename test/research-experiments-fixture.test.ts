@@ -15,6 +15,7 @@ import { renderExperiments } from "../src/cli/study-output.ts";
 import { parseStudyArgs } from "../src/cli/study.ts";
 import type { ResearchCampaignContract } from "../src/hub/research-campaign.ts";
 import type { ComparisonPlanV1, DeclaredExperimentEventInput, ExperimentProtocolContract } from "../src/hub/research-experiments.ts";
+import { syntheticExperimentProtocol } from "./helpers/research-contracts.ts";
 
 // #602 (issue 932 T3, AC5): a synthetic CPU-only receipt fixture. Baseline, variant, failure and changed-protocol cases, a private input and an inaccessible output, read back through
 // the same function `ahub study experiments` renders. No account, no GPU, no process is started and no command in a receipt is run.
@@ -47,9 +48,7 @@ async function fixture(privateSource = false) {
   const taskId = campaign.units[0]!.taskId, owner = privateSource ? "local" : "codex";
   await tasks.pullPlanned(USER, { id: taskId, revision: 0, reason: "Start the explicitly approved synthetic unit" });
   await tasks.assignTo(taskId, owner, USER); tasks.accept(owner, taskId);
-  const protocol = (): ExperimentProtocolContract => ({ campaignId: campaign.id, campaignRevision: 1, lineage: "synthetic", claimIds: [], inputs: [{ sourceId: SOURCE, sha256: HASH }],
-    code: { commit: COMMIT }, environment: { descriptor: "Synthetic CPU fixture with no environment values" }, method: "Compare two fixed synthetic numbers", parameters: { size: 2 }, seeds: [1],
-    evaluator: { id: "fixture", version: "v1" }, metrics: [{ name: "score", unit: "fraction", direction: "higher" }], role: "baseline", splits: ["test"], resourceLimits: [], sealed: false });
+  const protocol = () => syntheticExperimentProtocol(campaign.id);
   const plan = (): ComparisonPlanV1 => { const p = protocol(); return { campaignId: campaign.id, fixed: { inputs: p.inputs, splits: p.splits, evaluator: p.evaluator, metrics: p.metrics },
     varying: ["code", "parameters", "seeds", "role"], rule: { kind: "tolerance", value: 0.01 } }; };
   const saveProtocol = async (p = protocol()) => (await tasks.experimentRecord(owner, { kind: "protocol", taskId, protocol: p })).protocolHash;

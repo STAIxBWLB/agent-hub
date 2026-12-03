@@ -13,6 +13,7 @@ import { loadRouting } from "../src/hub/routing.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import type { ResearchCampaignContract } from "../src/hub/research-campaign.ts";
 import { protocolHash, type DeclaredExperimentEventInput, type ExperimentProtocolContract } from "../src/hub/research-experiments.ts";
+import { syntheticExperimentProtocol } from "./helpers/research-contracts.ts";
 
 const clean: (() => void)[] = [];
 afterEach(() => { for (const close of clean.splice(0).reverse()) close(); });
@@ -50,9 +51,7 @@ async function fixture(privateSource = false, filePolicy: Pick<ConstructorParame
   const owner = privateSource ? "local" : "codex";
   await tasks.assignTo(taskId, owner, USER);
   tasks.accept(owner, taskId);
-  const protocol = (): ExperimentProtocolContract => ({ campaignId: campaign.id, campaignRevision: 1, lineage: "synthetic", claimIds: [], inputs: [{ sourceId: SOURCE, sha256: HASH }],
-    code: { commit: COMMIT }, environment: { descriptor: "Synthetic CPU fixture with no environment values" }, method: "Compare two fixed synthetic numbers", parameters: { size: 2 }, seeds: [1],
-    evaluator: { id: "fixture", version: "v1" }, metrics: [{ name: "score", unit: "fraction", direction: "higher" }], role: "baseline", splits: ["test"], resourceLimits: [], sealed: false });
+  const protocol = () => syntheticExperimentProtocol(campaign.id);
   return { dir, bus, sources, routing, roles, parent, campaign, taskId, protocol, get tasks() { return tasks; }, get board() { return board; },
     setScreen(next: NonNullable<typeof screen>) { screen = next; }, setCheck(next: typeof check) { check = next; },
     restart() { board.close(); board = new Board(file); tasks = build(); } };
