@@ -157,6 +157,9 @@ export const QUESTION_WAIT_MAX_MS = 600_000;
 export const QUESTION_CONTROL_TIMEOUT_MS = QUESTION_WAIT_MAX_MS + 15_000;
 
 
+/** What a client needs of its transport: a WebSocket, or the daemon's in-process stand-in for one (#1780 T2a-2c). */
+type ControlLink = Pick<WebSocket, "readyState" | "send" | "close">;
+
 /** One authenticated control connection. `request` correlates replies by `rid`; everything else goes to `onPush`. */
 export class ControlClient {
   features: readonly string[] = [];
@@ -259,6 +262,49 @@ export class ControlClient {
         client.standby = reply.standby === true;
         client.standbyId = client.standby && typeof reply.standbyId === "string" ? reply.standbyId : undefined;
         clearTimeout(timer);
+        resolve(client);
+      });
+    });
+  }
+
+  /**
+   * #1780 T2a-2c: a client over a link inside the daemon process, for an MCP endpoint session. `open` builds the link and gets the two functions the link calls: `receive` with each message the hub
+   * sends it, `closed` when the hub closes it. The hello and welcome are the control path's own; a refusal rejects with the close code and reason, as `connect` does.
+   */
+  static inProcess(open: (receive: (msg: any) => void, closed: (code: number, reason: string) => void) => ControlLink, hello: Record<string, unknown>, timeoutMs = 3000): Promise<ControlClient> {
+    let client!: ControlClient;
+    const refusedOnClose: { fail?: (error: Error) => void } = {};
+    const receive = (msg: any) => {
+      if (!msg || typeof msg !== "object" || Array.isArray(msg)) return;
+      const done = msg.rid !== undefined ? client.pending.get(msg.rid) : undefined;
+      if (!done) {
+        if (msg.t === "peer_attached" && msg.standbyId === client.standbyId) { client.standby = false; client.standbyId = undefined; }
+        return client.onPush(msg);
+      }
+      client.pending.delete(msg.rid);
+      done(msg);
+    };
+    const closed = (code: number, reason: string) => {
+      refusedOnClose.fail?.(Object.assign(new Error(`hub closed the connection: ${reason || "refused"}`), { code }));
+      for (const done of client.pending.values()) done({ ok: false, error: "hub connection closed" });
+      client.pending.clear();
+      client.onClose(code, reason);
+    };
+    const link = open(receive, closed);
+    client = new ControlClient(link as unknown as WebSocket);
+    return new Promise((resolve, reject) => {
+      // Every refusal closes the link, as `connect` does: a hello that timed out must not leave a Sock the daemon may still admit and attach a peer to.
+      const refuse = (error: Error) => { try { link.close(); } catch { /* the link is already gone */ } reject(error); };
+      refusedOnClose.fail = refuse;
+      void client.request({ t: "hello", ...hello }, timeoutMs).then(reply => {
+        if (reply.t !== "welcome" || reply.ok === false) return refuse(new Error(reply.error ?? "hub refused handshake"));
+        client.protocol = typeof reply.protocol === "number" ? reply.protocol : undefined;
+        client.features = Object.freeze(Array.isArray(reply.features) ? reply.features.filter((feature: unknown): feature is string => typeof feature === "string") : []);
+        client.welcomeInstanceId = typeof reply.instanceId === "string" && reply.instanceId ? reply.instanceId : undefined;
+        client.sessionId = typeof reply.session === "string" && reply.session.length <= 64 ? reply.session : undefined;
+        client.standby = reply.standby === true;
+        client.standbyId = client.standby && typeof reply.standbyId === "string" ? reply.standbyId : undefined;
+        refusedOnClose.fail = undefined;
         resolve(client);
       });
     });

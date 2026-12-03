@@ -5,10 +5,13 @@ import { createConnection, createServer, type Server, type Socket } from "node:n
 import { timingSafeEqual, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
+import { isClaudeSessionUuid } from "./claude-state.ts";
 
 type McpMode = "channel" | "tools";
 /** What the hub keeps of one relay session: never the home path, only the account label it maps to. */
 interface McpSession { id: string; peer: string; mode: McpMode; pid: number; ppid: number; accountLabel?: string; connectedAt: number }
+/** #1780 T2a-2c: what serves one session once its hello is admitted. `handle` takes one line and answers through the `write` the endpoint gave `serve`; it is not awaited, so a slow call never blocks a later line. */
+export interface McpSessionServer { handle(line: string): void; close(): void }
 export interface McpEndpoint { path: string; sessions(): McpSession[]; stop(): Promise<void> }
 interface McpEndpointOptions {
   home: string; projectId: string; /** The control token a hello must carry. */ token: string;
@@ -19,13 +22,19 @@ interface McpEndpointOptions {
   daemonUid?: number; uidOfPid?: (pid: number) => number | undefined | Promise<number | undefined>; helloTimeoutMs?: number;
   /** #1780 T2a: set only by a daemon that holds its project's fixed control port, which one daemon per project can bind; it alone lets a stale socket file be replaced. */
   exclusiveOwner?: boolean;
+  /** #1780 T2a-2c: serves the session's JSON-RPC. Without it every request after the hello gets -32601 "not served yet". Returning undefined closes the connection (the serve step wrote its own reason). */
+  serve?: (session: McpSession, hello: McpHello, write: (line: string) => void, close: () => void) => Promise<McpSessionServer | undefined>;
   onSession?: (session: McpSession, socket: Socket) => void; onClose?: (session: McpSession) => void;
 }
 type McpEndpointResult = { ok: true; endpoint: McpEndpoint } | { ok: false; refusal: string };
 
 const HELLO_BYTES = 8192, LINE_BYTES = 1024 * 1024, HELLO_MS = 5000, PEER = /^[a-z][a-z0-9-]{0,31}$/;
 
-type Hello = { v: 1; mode: McpMode; peer: string; pid: number; ppid: number; cwd: string; home?: string; token: string };
+/** The hello's optional fields mirror what the bridge sends on its control connect; roles, profile and catalog are never taken from it. */
+export type McpHello = { v: 1; mode: McpMode; peer: string; pid: number; ppid: number; cwd: string; home?: string; token: string;
+  session?: string; claudeSessionId?: string; launchId?: string; projectRoot?: string; permissionTool?: boolean; deliveryOnly?: boolean };
+type Hello = McpHello;
+const HELLO_KEYS = new Set(["v", "mode", "peer", "pid", "ppid", "cwd", "home", "token", "session", "claudeSessionId", "launchId", "projectRoot", "permissionTool", "deliveryOnly"]);
 
 /** One hello line, parsed. Anything unexpected is a refusal; the caller closes the connection without a reply. */
 function validateHello(line: string, token: string): Hello | undefined {
@@ -33,11 +42,18 @@ function validateHello(line: string, token: string): Hello | undefined {
   try { value = JSON.parse(line); } catch { return undefined; }
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const hello = value as Record<string, unknown>;
+  if (Object.keys(hello).some(key => !HELLO_KEYS.has(key))) return undefined;
   if (hello.v !== 1 || (hello.mode !== "channel" && hello.mode !== "tools")) return undefined;
   if (typeof hello.peer !== "string" || !PEER.test(hello.peer) || ["user", "hub", "digest"].includes(hello.peer)) return undefined;
   for (const key of ["pid", "ppid"] as const) if (!Number.isSafeInteger(hello[key]) || (hello[key] as number) <= 0 || (hello[key] as number) > 2_147_483_647) return undefined;
   if (typeof hello.cwd !== "string" || hello.cwd.length === 0 || hello.cwd.length > 4096) return undefined;
   if (hello.home !== undefined && (typeof hello.home !== "string" || hello.home.length > 4096)) return undefined;
+  // The same limits the control path applies: a session label, a Claude session uuid, a launch id of at most 128 characters, a project root of at most 4096.
+  if (hello.session !== undefined && (typeof hello.session !== "string" || hello.session.length === 0 || hello.session.length > 64)) return undefined;
+  if (hello.claudeSessionId !== undefined && !isClaudeSessionUuid(hello.claudeSessionId)) return undefined;
+  if (hello.launchId !== undefined && (typeof hello.launchId !== "string" || hello.launchId.length === 0 || hello.launchId.length > 128)) return undefined;
+  if (hello.projectRoot !== undefined && (typeof hello.projectRoot !== "string" || hello.projectRoot.length === 0 || hello.projectRoot.length > 4096)) return undefined;
+  for (const key of ["permissionTool", "deliveryOnly"] as const) if (hello[key] !== undefined && typeof hello[key] !== "boolean") return undefined;
   if (typeof hello.token !== "string") return undefined;
   const given = Buffer.from(hello.token), expected = Buffer.from(token);
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) return undefined;
@@ -111,12 +127,12 @@ export async function startMcpEndpoint(options: McpEndpointOptions): Promise<Mcp
   const server: Server = createServer(socket => {
     sockets.add(socket);
     socket.once("close", () => sockets.delete(socket));
-    let buffer = Buffer.alloc(0), session: McpSession | undefined, closed = false;
+    let buffer = Buffer.alloc(0), session: McpSession | undefined, closed = false, served: McpSessionServer | undefined;
     const close = () => { closed = true; socket.destroy(); };
     const timer = setTimeout(close, options.helloTimeoutMs ?? HELLO_MS);
     timer.unref?.();
     socket.on("error", () => close());
-    socket.on("close", () => { closed = true; clearTimeout(timer); if (session) { sessions.delete(session.id); options.onClose?.(session); } });
+    socket.on("close", () => { closed = true; clearTimeout(timer); served?.close(); if (session) { sessions.delete(session.id); options.onClose?.(session); } });
     // Lines are handled one at a time: the uid check awaits, and bytes that arrive meanwhile wait in the buffer.
     let draining = false;
     const drain = async () => {
@@ -141,9 +157,17 @@ export async function startMcpEndpoint(options: McpEndpointOptions): Promise<Mcp
             session = { id: randomUUID(), peer: hello.peer, mode: hello.mode, pid: hello.pid, ppid: hello.ppid, ...(label ? { accountLabel: label } : {}), connectedAt: Date.now() };
             sessions.set(session.id, session);
             options.onSession?.(session, socket);
+            if (options.serve) {
+              served = await options.serve(session, hello, text => { if (!closed && !socket.destroyed) socket.write(`${text}\n`); }, close);
+              // The serve step wrote its own reason; end the connection after it so the line is flushed.
+              if (!served) { closed = true; socket.end(); return; }
+              // The connection may have closed while the session was admitted: the close handler ran before `served` existed.
+              if (closed) { served.close(); return; }
+            }
             continue;
           }
-          // T2 serves JSON-RPC; until then every request is answered with an error and a notification is dropped.
+          if (served) { served.handle(line); continue; }
+          // Without a `serve` step every request is answered with an error and a notification is dropped.
           let id: unknown = null, isRequest = false;
           try { const message = JSON.parse(line); if (message && typeof message === "object" && "id" in message && message.method !== undefined) { id = message.id; isRequest = true; } } catch { isRequest = true; }
           if (isRequest) socket.write(`${JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: "not served yet" } })}\n`);
