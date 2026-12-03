@@ -18,7 +18,7 @@ Or use the matching GitHub release:
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.51.0
+bun add -g github:STAIxBWLB/agent-hub#v0.52.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -58,6 +58,16 @@ A project whose hub is stopped is upgraded without starting it: `ahub upgrade
 --to <version>` in it only retargets its runtime selection, and `ahub upgrade
 --all-stopped --to <version>` does that for every stopped project at once
 (`--dry-run` lists each one first).
+
+## Upgrading to 0.52.0
+
+Most of what is new waits until you use it: `ahub sdlc check`, `ahub sdlc sync` and the unsettled-task view of `ahub sdlc status`, `ahub structure check`, `ahub agents presets` and `ahub agents add`, `ahub accounts import --from orca`, declared accounts, and the shared host (`host.shared`, off by default). Quota renewal now clears stale readings and warns before exhaustion, and a peer waiting in a blocked Orca pane raises an Attention item with the `orca terminal switch` command.
+
+**Do not add the new settings until every hub that reads the file runs 0.52.0:** a 0.51.0 hub refuses to start with `[structure]` in `.agenthub/sdlc.toml`, or with `accounts`, `instances.<id>.account`, `host.shared`, `upgrade.bridge_window_days`, `upgrade.bridge_window_min` or a `transport: "pull"` kind in `.agenthub/config.local.json`.
+
+The memory library resolves agent-mem 0.47.0 (declared range `>=0.47.0 <1.0.0`); store and sync formats do not change. On a home with active per-row sync placement, the new package bytes change the attested writer inventory, so sync reports the `writer` cause until a person renews it with `amem migrate --sync-placement` (see [automatic sync health](memory.md#automatic-sync-health-1173)). Release N-1 for 0.52.x is 0.51.0.
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.52.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
 ## Upgrading to 0.51.0
 

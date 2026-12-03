@@ -12,7 +12,7 @@ Overview width: 79 cells. Dispatch entries: 94. Help command words: 96.
 | --live-test | Help only | 76 | Projects / user-authorized console delegation (person only) (48) | Yes | --project | Repeated forms |
 | --project | Help only | 44 | Projects / run a command against another project (37) | Yes | - | Repeated forms |
 | --version | commands/version.ts | 40 | Projects / print the installed version (27) | Yes | --version | Repeated forms |
-| accounts | commands/accounts.ts | 73 | Daemon and runtime / person only (11) | No | --from | Repeated forms |
+| accounts | commands/accounts.ts | 73 | Daemon and runtime / print an accounts block from Orca (person only) (47) | No | --from | Repeated forms |
 | agents | commands/agents.ts | 80 | Daemon and runtime / show each agent CLI's version and verdict (41) | Yes | --json --latest --revoke --as --pull | Repeated forms |
 | agy | adapter | 80 | Agents / start optional Antigravity CLI in this terminal (47) | Yes | --print-command --dry-run | Repeated forms |
 | answer | commands/answer.ts | 80 | Messages and approvals / list and answer open hub_ask questions (38) | Yes | --other --instructed --json --color | Repeated forms |
@@ -38,7 +38,7 @@ Overview width: 79 cells. Dispatch entries: 94. Help command words: 96.
 | goal | commands/goal.ts | 80 | History and reports / long-term tasks and who holds them (34) | Yes | --all --json --milestone --depends --shared --force | Repeated forms |
 | guidance | commands/guidance.ts | 80 | History and reports / guidance declarations and the probe lifecycle (45) | Yes | --file --json --id --revision --variant --task --task-created --cursor | Repeated forms |
 | help | commands/help.ts | 57 | Projects / this overview, or one command's usage (37) | Yes | --ascii | Repeated forms |
-| host | commands/host.ts | 77 | Daemon and runtime / internal (8) | No | --runtime --add-current --unattended | Internal, Repeated forms |
+| host | commands/host.ts | 77 | Daemon and runtime / internal: the shared per-runtime host process (45) | No | --runtime --add-current --unattended | Internal, Repeated forms |
 | init | commands/init.ts | 80 | Projects / write .agenthub/config.json and the AGENTS.md block (51) | Yes | --profile --agents --sdlc --required-checks --coordination --memory --no-memory --research --no-research --snapshots --no-snapshots --pi --no-pi --specs --no-specs --spec-review --conductor --planner --reviewer --track-config --no-track-config --no-jcode-home --autonomy --shadow --release-guard --yes --dry-run --json | Repeated forms |
 | instructed | commands/instructed.ts | 78 | Projects / run a confirmed exact or intent instruction (43) | Yes | - | Repeated forms |
 | instruction-hook | commands/instruction-hook.ts | 76 | Projects / internal Claude prompt and Stop hook (36) | No | - | Repeated forms |
@@ -91,7 +91,7 @@ Overview width: 79 cells. Dispatch entries: 94. Help command words: 96.
 | specs | commands/specs.ts | 80 | Projects / read design specs and check their freshness (43) | Yes | --json --require-fresh --base --yes | Repeated forms |
 | status | commands/status.ts | 80 | Daemon and runtime / is the hub OK, and what to do next (34) | Yes | --json --full --verbose --ascii --color --all | Repeated forms |
 | stop | commands/stop.ts | 80 | Agents / stop a hub-owned headless peer (30) | Yes | - | Repeated forms |
-| structure | commands/structure.ts | 74 | Tasks and review / check project file budgets and shared names using... (52) | Yes | --json --write | Repeated forms |
+| structure | commands/structure.ts | 74 | Tasks and review / check file budgets and shared names (35) | Yes | --json --write | Repeated forms |
 | study | commands/study.ts | 80 | Tasks and review / research campaign contracts (27) | Yes | --reason --json --color --revision --task --after --campaign --attempt --events-after --plan --baseline --variant | Repeated forms |
 | tail | commands/tail.ts | 57 | Messages and approvals / live stream of messages and states (34) | Yes | - | Repeated forms |
 | task | commands/task.ts | 80 | Tasks and review / put tasks on the board and move them along (42) | Yes | --class --owner --path --after --urgent --needs-network --needs-worktree --backlog --detail --list --sync --project --issue --task --duplicate-ok --key --json --color --full --role --revision --model --model-said --manifest --disposition --reason --superseded-by --created | Repeated forms |

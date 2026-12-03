@@ -1,6 +1,6 @@
 # Security review
 
-Scope: the security pass of a review (`REVIEW.md`), and any change under `src/local/`, `src/omniroute/`, `src/hub/envelope.ts`, `src/hub/memory-policy.ts`, `src/hub/project.ts`, `src/hub/tool-refusal.ts`, `.github/workflows/` or `scripts/release-*`. Read before reviewing such a change or giving a `security` finding. The boundaries themselves are described in `docs/security.md`.
+Scope: the security pass of a review (`REVIEW.md`), and any change under `src/local/`, `src/omniroute/`, `src/hub/envelope.ts`, `src/hub/memory-policy.ts`, `src/hub/project.ts`, `src/hub/tool-refusal.ts`, `src/hub/mcp-endpoint.ts`, `src/hub/host.ts`, `src/hub/mcp-bridge-core.ts`, `.github/workflows/` or `scripts/release-*`. Read before reviewing such a change or giving a `security` finding. The boundaries themselves are described in `docs/security.md`.
 
 ## Rules for every security pass
 
@@ -17,8 +17,8 @@ Scope: the security pass of a review (`REVIEW.md`), and any change under `src/lo
 
 - Every body rendered beside a hub-written header passes `sanitize()` (`src/hub/envelope.ts`). A new render path that skips it lets one agent forge another's header.
 - The Claude channel escapes a leading `/` in every notification body (`channelBody` in `src/adapters/claude-channel.ts`), so a peer's body cannot read as a typed slash command. Keep it on both the single and the digest path.
-- Hub messages stay untrusted in the receiver's instructions: `STANDING_INSTRUCTION` and `HUB_MESSAGE_INSTRUCTION` (`src/hub/envelope.ts`), the channel instructions (`src/adapters/claude-channel.ts`) and `templates/AGENTS.block.md` say the same thing. A change that weakens one of them weakens all peers of that kind.
-- Authority comes from the caller's role, checked in the daemon on every call, never from message text or from which tools a peer was shown: `requireConductor` (`src/hub/conductor.ts`), the planner and reviewer checks in `Tasks` (`src/hub/tasks.ts`). A refusal that must happen before any effect throws `PreEffectToolRefusal` (`src/hub/tool-refusal.ts`). The one exception is instructed execution (#1622): a confirmed person-typed transcript receipt lets an agent run admitted `ahub` forms as the person. Review it against the instructed rules in `daemon.md` and `adapters.md`.
+- Hub messages stay untrusted in the receiver's instructions: `STANDING_INSTRUCTION` and `HUB_MESSAGE_INSTRUCTION` (`src/hub/envelope.ts`), the channel instructions (`mcpServerOptions` in `src/hub/mcp-bridge-core.ts`) and `templates/AGENTS.block.md` say the same thing. A change that weakens one of them weakens all peers of that kind.
+- Authority comes from the caller's role, checked in the daemon on every call, never from message text or from which tools a peer was shown: `requireConductor` (`src/hub/conductor.ts`), the planner and reviewer checks in `Tasks` (`src/hub/tasks.ts` and its domain modules `src/hub/tasks-*.ts`). A refusal that must happen before any effect throws `PreEffectToolRefusal` (`src/hub/tool-refusal.ts`). The one exception is instructed execution (#1622): a confirmed person-typed transcript receipt lets an agent run admitted `ahub` forms as the person. Review it against the instructed rules in `daemon.md` and `adapters.md`.
 - What a model wrote is stored as a model's answer and kept out of later evidence (`src/hub/ask.ts`, `src/hub/inference.ts`). A model label that reaches an event or a record goes through `safeModelLabel` (`src/omniroute/usage.ts`).
 - Review-observer exclusion is one function, `isReviewObserverExcluded` (`src/hub/memory-policy.ts`); a new memory or telemetry path asks it.
 
@@ -26,14 +26,15 @@ Scope: the security pass of a review (`REVIEW.md`), and any change under `src/lo
 
 - The daemon's HTTP and WebSocket listener refuses any request that carries an `Origin` header and requires the control token in `hello` (`src/hub/daemon.ts`). The dashboard accepts only its own origin (`src/hub/ui.ts`). The Pi relay refuses an `Origin` too (`src/adapters/pi.ts`). A new loopback listener needs both the origin refusal and a secret.
 - Every control message with a `rid` is answered, unknown ones included (`src/hub/daemon.ts`); an unanswered one hangs a newer client.
-- A fresh reviewer's MCP endpoint compares its authority in constant time (`src/adapters/reviewer-mcp.ts`). Do not replace it with `===`.
+- A local endpoint's secret is compared in constant time: the fresh reviewer's MCP authority (`src/adapters/reviewer-mcp.ts`) and the MCP endpoint's hello token (`validateHello` in `src/hub/mcp-endpoint.ts`). Do not replace either with `===`.
+- Unix sockets take the place of the origin refusal with the file system: the MCP endpoint (`src/hub/mcp-endpoint.ts`, #1780) keeps `run/<projectId>/` at `0700` and `mcp.sock` at `0600` and still requires the control token and a same-user pid in its hello; the shared host socket (`src/hub/host.ts`, #1779 T3a) has no secret, so its `hosts/` directory (created `0700`, an existing one not rechecked) is the whole authority. Review a new socket against the MCP endpoint's checks (`privateDirectory`, token, same-user pid).
 
 ## Data isolation and paths (companion `data-isolation`)
 
 - PII is redacted where the envelope and the public view are built: `Tasks.publicTitle` and the task public view (`src/hub/tasks.ts`), event fields through the allowlists in `src/hub/operational-view.ts`. A new log line, notice, tool result or memory call that shows task text uses them; a redaction added at a call site is the finding.
 - PII decisions ask `onCampus()` (`src/omniroute/client.ts`), never `!offCampus()`: unknown is not on campus.
 - Paths resolve through `realPath` (`src/hub/project.ts`, from `@staix/agent-mem/platform`), and a deny or hub-owned check runs on the name the caller typed as well as the resolved one. The local worker's `guardPath` (`src/local/tools.ts`) checks names; never rebuild a real path from the names you were given.
-- A lock is never removed on behalf of a dead holder with a check followed by an unlink. `SourceRegistry.locked` (`src/hub/sources.ts`) is the reference.
+- A lock is never removed on behalf of a dead holder with a check followed by an unlink. `SourceRegistry.locked` (`src/hub/sources.ts`) is the reference. Two socket replacements are bound to a claim instead: the MCP endpoint replaces a stale `mcp.sock` only as `exclusiveOwner` (the daemon holding its fixed control port) after a refused connect and an unchanged inode, and `serveHost` removes a host socket only as the holder of `Registry.claimHost`. A new replacement needs such a claim.
 - The gateway key and Access headers are read only under `src/omniroute/`.
 
 ## Supply chain and release (companion `supply-chain`)
