@@ -7,6 +7,7 @@ import { realPath } from "../src/hub/project.ts";
 import { classifyPeerCommand, cliCommandLabel, liveTestRefusal, LIVE_TEST_PERSON_REFUSAL } from "../src/cli/identity.ts";
 import { renderSdlcConfiguration } from "../src/cli/sdlc-output.ts";
 import { processSignature } from "../src/pi/process-signature.ts";
+import { spawnMainCli } from "./helpers/cli-spawn.ts";
 
 const receipt = { ok: true, saved: true, by: "claude", instructionClaim: "person_direct_instruction", text: "sdlc.toml written; restart pending",
   lines: ['sdlc.mode: "off" -> "advise" (pending restart)', 'sdlc.required_checks: [] -> ["unit", "lint"] (pending restart)'], restartPending: ["sdlc.mode", "sdlc.required_checks"] };
@@ -25,12 +26,9 @@ async function fixture(run: (f: { cli(args: string[], markers?: Record<string, s
   } } });
   writeFileSync(join(state, "control-token"), token); writeFileSync(join(state, "status.json"), JSON.stringify({ ...identity, controlPort: server.port, pid: process.pid, pidSignature: processSignature(process.pid) }));
   const cli = async (args: string[], markers: Record<string, string> = {}, width = 80) => {
-    const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...args], { cwd: root, stdin: "ignore", stdout: "pipe", stderr: "pipe",
+    return spawnMainCli(args, { cwd: root, stdin: "ignore", stdout: "pipe", stderr: "pipe",
       env: { HOME: home, CLAUDE_CONFIG_DIR: join(home, "claude"), CODEX_HOME: join(home, "codex"), KIMI_CODE_HOME: join(home, "kimi"), AGENTHUB_HOME: join(home, "hub"), AMEM_HOME: join(home, "amem"),
-        XDG_CONFIG_HOME: join(home, "config"), XDG_CACHE_HOME: join(home, "cache"), XDG_DATA_HOME: join(home, "data"), PATH: process.env.PATH ?? "", TMPDIR: root, TERM: "xterm-256color", COLUMNS: String(width), ...markers } });
-    const timer = setTimeout(() => child.kill("SIGKILL"), 15_000);
-    try { const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]); return { code, stdout, stderr }; }
-    finally { clearTimeout(timer); await child.exited; }
+        XDG_CONFIG_HOME: join(home, "config"), XDG_CACHE_HOME: join(home, "cache"), XDG_DATA_HOME: join(home, "data"), PATH: process.env.PATH ?? "", TMPDIR: root, TERM: "xterm-256color", COLUMNS: String(width), ...markers } }, 15_000);
   };
   try { await run({ cli, requests, hellos, respond: value => { answer = value; } }); }
   finally { server.stop(true); rmSync(root, { recursive: true, force: true }); }

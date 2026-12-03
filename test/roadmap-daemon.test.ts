@@ -9,6 +9,7 @@ import { BasePeer } from "../src/hub/peers.ts";
 import { realPath } from "../src/hub/project.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { gitProject } from "./fakes/git-project.ts";
+import { spawnMainCli } from "./helpers/cli-spawn.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
@@ -39,10 +40,8 @@ async function fixture() {
   const op = (client: ControlClient, name: string, args: object) => client.request({ t: "task", op: name, args }, 2000);
   const cli = async (args: string[], markers: Record<string, string> = {}) => {
     const env = { PATH: process.env.PATH ?? "", HOME: home, AGENTHUB_HOME: join(home, "hub"), NO_COLOR: "1", COLUMNS: "80", ...markers };
-    const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...args], { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-    const timer = setTimeout(() => child.kill("SIGKILL"), 10_000);
-    try { const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]); return { code, out, err }; }
-    finally { clearTimeout(timer); await child.exited; }
+    const r = await spawnMainCli(args, { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" }, 10_000);
+    return { code: r.code, out: r.stdout, err: r.stderr };
   };
   return { cwd, stateDir, daemon, person, planner, conductor, ordinary, board, op, cli };
 }

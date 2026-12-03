@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { realPath } from "../src/hub/project.ts";
 import { PROTOCOL } from "../src/hub/control-client.ts";
 import { synthesisManifestHash, type SynthesisManifestV1 } from "../src/hub/synthesis-readiness.ts";
+import { spawnMainCli } from "./helpers/cli-spawn.ts";
 
 const manifest: SynthesisManifestV1 = { schemaVersion: 1, taskId: 7, taskCreated: 123,
   deliverable: { id: "d-" + "1".repeat(12), sha256: "b".repeat(64) }, bibliography: { id: "d-" + "2".repeat(12), sha256: "c".repeat(64) },
@@ -47,11 +48,8 @@ async function fixture(run: (f: { cli(args: string[]): Promise<{ code: number; s
   writeFileSync(join(state, "status.json"), JSON.stringify({ ...identity, controlPort: server.port, pid: process.pid,
     features: options.lyingDescriptor ? ["research_evidence", "research_synthesis"] : features }));
   const cli = async (args: string[]) => {
-    const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...args], { cwd: root,
-      env: { ...homes, TMPDIR: root, PATH: process.env.PATH ?? "" }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-    const timer = setTimeout(() => child.kill("SIGKILL"), 15_000);
-    try { const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]); return { code, stdout, stderr }; }
-    finally { clearTimeout(timer); await child.exited; }
+    return spawnMainCli(args, { cwd: root,
+      env: { ...homes, TMPDIR: root, PATH: process.env.PATH ?? "" }, stdin: "ignore", stdout: "pipe", stderr: "pipe" }, 15_000);
   };
   try { await run({ cli, requests, file, root }); }
   finally { server.stop(true); rmSync(root, { recursive: true, force: true }); }

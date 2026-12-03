@@ -16,6 +16,7 @@ import { gitProject } from "./fakes/git-project.ts";
 import { Capture } from "../src/memory/capture.ts";
 import { FakeMemoryClient, startFakeMemWorker } from "./fakes/mem-worker.ts";
 import { classifyPeerCommand } from "../src/cli/identity.ts";
+import { spawnMainCli } from "./helpers/cli-spawn.ts";
 
 const cleanup: (() => unknown | Promise<unknown>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
@@ -63,10 +64,7 @@ async function fixture() {
     const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: join(home, "claude"), CODEX_HOME: join(home, "codex"), KIMI_CODE_HOME: join(home, "kimi"), AGENTHUB_HOME: join(home, "hub"), AMEM_HOME: join(home, "amem"), AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: root };
     for (const key of Object.keys(env)) if (key.startsWith("ORCA_") || ["AGENTHUB_PEER_ID", "AGENTHUB_CHANNEL", "AGENTHUB_DELIVERY_ONLY", "AGENTHUB_INSTANCE_ID", "AGENTHUB_LAUNCH_ID", "AGENTHUB_UNATTENDED", "CODEX_THREAD_ID", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID"].includes(key)) delete env[key];
     if (peer) env.AGENTHUB_PEER_ID = peer;
-    const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...args], { cwd: root, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-    const timer = setTimeout(() => child.kill("SIGKILL"), 10_000);
-    try { const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]); return { code, stdout, stderr }; }
-    finally { clearTimeout(timer); await child.exited; }
+    return spawnMainCli(args, { cwd: root, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" }, 10_000);
   };
   return { root, stateDir, daemon, peers, rows, open, answerTool, person, lead, asker, other, cli };
 }

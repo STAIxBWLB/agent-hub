@@ -7,6 +7,7 @@ import { classifyPeerCommand, cliCommandLabel, liveTestRefusal } from "../src/cl
 import { PROTOCOL } from "../src/hub/control-client.ts";
 import { realPath } from "../src/hub/project.ts";
 import { processSignature } from "../src/pi/process-signature.ts";
+import { spawnMainCli } from "./helpers/cli-spawn.ts";
 
 const task = { v: 1 as const, tool: "ahub" as const, projectKey: "fixture-project", kind: "task", id: "7" };
 const attempt = { ...task, kind: "attempt", id: "ra-0123456789ab" };
@@ -92,12 +93,9 @@ async function fixture(run: (f: { requests: Record<string, any>[]; hellos: Recor
   writeFileSync(join(state, "control-token"), "fixture-token");
   writeFileSync(join(state, "status.json"), JSON.stringify({ cwd: root, controlPort: server.port, protocol: PROTOCOL, projectId: "fixture", instanceId: "fixture", pid: process.pid, pidSignature: processSignature(process.pid) }));
   const cli = async (args: string[], agent = false) => {
-    const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...args], { cwd: root,
+    return spawnMainCli(args, { cwd: root,
       env: { HOME: home, AGENTHUB_HOME: join(home, "hub"), AMEM_HOME: join(home, "amem"), XDG_CONFIG_HOME: join(home, "config"), XDG_CACHE_HOME: join(home, "cache"), XDG_DATA_HOME: join(home, "data"), TMPDIR: root, PATH: process.env.PATH, ...(agent ? { AGENTHUB_PEER_ID: "codex" } : {}) },
-      stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-    const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
-    try { const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]); return { code, stdout, stderr }; }
-    finally { clearTimeout(timer); await child.exited; }
+      stdin: "ignore", stdout: "pipe", stderr: "pipe" }, 5000);
   };
   try { await run({ requests, hellos, cli, reply: value => { reply = value; }, support: value => { supports = value; } }); }
   finally { server.stop(true); rmSync(root, { recursive: true, force: true }); }
