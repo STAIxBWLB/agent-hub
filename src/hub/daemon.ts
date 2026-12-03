@@ -101,7 +101,7 @@ import { loadSdlc, readSpecEdit, sdlcConfig, sdlcGh, type SdlcConfig, type SdlcG
 import { runSdlcCheck } from "./sdlc-check.ts";
 import { planSdlcSync } from "./sdlc-sync.ts";
 import { startMcpEndpoint, type McpEndpoint, type McpHello, type McpSessionServer } from "./mcp-endpoint.ts";
-import { serveMcpSession } from "./mcp-endpoint-serve.ts";
+import { PushBuffers, serveMcpSession } from "./mcp-endpoint-serve.ts";
 import { requiredChecksFor } from "./sdlc-merge.ts";
 import { discoverInitChecks } from "../cli/init-required-checks.ts";
 import { claudePeer as defaultChannelPeer, claudeStateFile, isClaudeSessionUuid, ownTerminalRow, pathEvidence, transcriptPersisted } from "./claude-state.ts";
@@ -14386,7 +14386,7 @@ export async function startDaemon(opts: DaemonOptions) {
    * launch proof, account label (#1810) and attachment are the control code, not a copy of it. A session is pull-only for now (`channel: false`): pushes and receipts are the next task. Nothing here logs the hello's home.
    */
   /** Failed pushes of a peer that had no delivery id, kept per peer id so a reconnect finds them (the bridge's buffer, up to 200 each, now in the hub). Cleared with the daemon. */
-  const mcpPushBuffers = new Map<string, string[]>();
+  const mcpPushBuffers = new PushBuffers();
   async function openMcpSession(session: { peer: string; mode: "channel" | "tools" }, hello: McpHello, write: (line: string) => boolean, closeEndpoint: () => void): Promise<McpSessionServer | undefined> {
     const tools = hello.mode === "tools" || hello.session !== undefined;
     const evidence = hello.mode === "tools" ? "unknown" : opts.mcpChannelEvidence?.(hello) ?? "unknown";
@@ -14420,7 +14420,7 @@ export async function startDaemon(opts: DaemonOptions) {
     established = true;
     const surface = () => ({ peerId: hello.peer, toolsMode: hello.mode === "tools", channel, permissionTool: hello.mode === "tools" && hello.permissionTool === true, deliveryOnly: hello.deliveryOnly === true,
       roles: config.roles, sessionRoles: hello.mode === "tools" ? [] : selectedRoles(hello.peer, config.roles, roleAssignments, catalog), profile: resolvedProfile });
-    const buffer = mcpPushBuffers.get(hello.peer) ?? []; mcpPushBuffers.set(hello.peer, buffer);
+    const buffer = mcpPushBuffers.forSession(hello.peer, hello.session !== undefined);
     return serveMcpSession({ client, channel, buffer, log, mode: session.mode, peer: hello.peer, permissionTool: hello.permissionTool === true && hello.mode === "tools", deliveryOnly: hello.deliveryOnly === true, sessionJoin: hello.session !== undefined, surface, write, close: closeEndpoint });
   }
 

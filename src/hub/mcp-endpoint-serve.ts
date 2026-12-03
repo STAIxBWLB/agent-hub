@@ -30,6 +30,17 @@ interface ServeMcpSessionInput {
 }
 const INBOX_CAP = 200;
 
+/** The failed-push buffers of the daemon's endpoint sessions, one per peer id. A session-join holds none of the peer's roles and never drains its pushes, so it gets a buffer of its own that no reconnect finds (AC2: kept for that session). */
+export class PushBuffers {
+  private readonly byPeer = new Map<string, string[]>();
+  forSession(peer: string, sessionJoin: boolean): string[] {
+    if (sessionJoin) return [];
+    const kept = this.byPeer.get(peer) ?? [];
+    this.byPeer.set(peer, kept);
+    return kept;
+  }
+}
+
 const reply = (id: unknown, result: unknown) => JSON.stringify({ jsonrpc: "2.0", id, result });
 const failure = (id: unknown, code: number, message: string) => JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } });
 
@@ -73,7 +84,7 @@ export function serveMcpSession(input: ServeMcpSessionInput): McpSessionServer {
   };
   client.onPush = msg => {
     if (msg.t === "deliver") return void push(msg.envs ?? [msg.env], msg.deliveryId, msg.generation);
-    if (msg.t === "queued" && !input.channel && Number.isSafeInteger(msg.important) && Number.isSafeInteger(msg.queued) && msg.important >= 0 && msg.queued >= msg.important) pendingQueued = { queued: msg.queued, important: msg.important };
+    if (msg.t === "queued" && !input.channel && input.mode !== "tools" && Number.isSafeInteger(msg.important) && Number.isSafeInteger(msg.queued) && msg.important >= 0 && msg.queued >= msg.important) pendingQueued = { queued: msg.queued, important: msg.important };
   };
   client.onClose = (_code, reason) => { detached = reason || "hub connection closed"; closed = true; for (const call of inflight.values()) call.abort(); input.close(); };
   const offline = () => detached ?? "hub is not running for this project (start it with: ahub up).";

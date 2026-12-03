@@ -109,3 +109,16 @@ test("receipts and the 200-entry buffer: written is accepted, an unwritable deli
   expect(buffer[0]).toContain("m5");
   server.close();
 });
+
+import { PushBuffers } from "../src/hub/mcp-endpoint-serve.ts";
+test("a session-join never shares the peer's failed-push buffer, so its hub_inbox cannot drain it", () => {
+  const buffers = new PushBuffers();
+  const real = buffers.forSession("claude", false);
+  real.push("[agent-hub message from \"user\"] kept for the peer's own session");
+  expect(buffers.forSession("claude", false)).toBe(real);
+  const joined = buffers.forSession("claude", true);
+  expect(joined).toEqual([]);
+  expect(joined).not.toBe(real);
+  expect(buffers.forSession("claude", true)).not.toBe(joined);
+  expect(real.length).toBe(1);
+});
