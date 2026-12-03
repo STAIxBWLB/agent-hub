@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { MemoryStore, memoryProjectKey, type NoteInput } from "@staix/agent-mem";
 import { memoryCommand } from "../src/cli/memory.ts";
 import { classifyPeerCommand, cliCommandLabel, liveTestRefusal } from "../src/cli/identity.ts";
-import { logsShared1 as logs } from "./helpers/shared-fns.ts";
+import { memoryLogs as logs } from "./helpers/shared-fns.ts";
 
 const DAY = 24 * 3600_000, NOW = Date.parse("2026-10-20T00:00:00Z");
 const dirs: string[] = [], stores: MemoryStore[] = [];

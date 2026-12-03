@@ -1,47 +1,19 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
-import { createConnection, type Socket } from "node:net";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
-import { realPath } from "../src/hub/project.ts";
 import { mcpServerOptions, mcpToolList } from "../src/hub/mcp-bridge-core.ts";
 import { DEFAULT_ROLES } from "../src/hub/hub-tools.ts";
 import { projectProfile } from "../src/hub/profiles.ts";
 import { untilReturnDeadline8000Sleep20P1 as until } from "./helpers/until.ts";
+import { mcpEndpointRig } from "./helpers/mcp-endpoint-rig.ts";
 
 // #1780 T2a-2c: an endpoint session is admitted by the control path, serves initialize, tools/list and tools/call, and keeps the account label and no path (AC7).
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-async function boot(extra: Record<string, unknown> = {}) {
-  const root = realPath(mkdtempSync(join(process.env.TMPDIR ?? "/tmp", "ahs-"))), project = join(root, "project"), stateDir = join(project, "state"), home = mkdtempSync("/tmp/ahm-");
-  mkdirSync(stateDir, { recursive: true });
-  cleanup.push(() => { rmSync(root, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true }); });
-  const daemon = await startDaemon({ cwd: project, stateDir, projectId: "p1", controlPort: 0, codexAppPort: 0, codexProxyPort: 0, notifier: () => {}, mcpHome: home, mcpServe: true, config: {
-    ...DEFAULT_CONFIG, roles: { codex: ["implementer"], claude: ["planner"] }, roster: { ...DEFAULT_CONFIG.roster, codex: true, claude: true, pi: false, kimi: false, qwen: false, jcode: false, local: false }, batch_ms: 0,
-    memory: { ...DEFAULT_CONFIG.memory, enabled: false, native: false }, inference: { ...DEFAULT_CONFIG.inference, enabled: false }, mlx: { ...DEFAULT_CONFIG.mlx, enabled: false },
-    snapshots: { enabled: false, keep: 1 }, pi: { ...DEFAULT_CONFIG.pi, enabled: false, auto_start: false }, research: { ...DEFAULT_CONFIG.research, enabled: false }, ...extra } as never });
-  cleanup.push(() => daemon.stop());
-  const token = readFileSync(join(stateDir, "control-token"), "utf8").trim(), path = join(home, "run", "p1", "mcp.sock");
-  expect(await until(() => existsSync(path))).toBe(true);
-  return { stateDir, project, path, token, bus: daemon.bus };
-}
-type Session = { socket: Socket; lines: any[]; call(id: number, method: string, params?: unknown): Promise<any>; closed: Promise<void> };
-async function open(path: string, hello: Record<string, unknown>): Promise<Session> {
-  const socket = createConnection(path), lines: any[] = []; let buffer = "";
-  socket.setEncoding("utf8"); socket.on("data", chunk => { buffer += chunk; let end; while ((end = buffer.indexOf("\n")) >= 0) { lines.push(JSON.parse(buffer.slice(0, end))); buffer = buffer.slice(end + 1); } });
-  cleanup.push(() => socket.destroy());
-  const closed = new Promise<void>(resolve => socket.once("close", () => resolve()));
-  await new Promise(resolve => socket.once("connect", resolve));
-  socket.write(`${JSON.stringify(hello)}\n`);
-  const call = async (id: number, method: string, params?: unknown) => {
-    socket.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) })}\n`);
-    expect(await until(() => lines.some(line => line.id === id))).toBe(true);
-    return lines.find(line => line.id === id);
-  };
-  return { socket, lines, call, closed };
-}
+const { boot: bootRig, open } = mcpEndpointRig(cleanup);
+const boot = (extra: Record<string, unknown> = {}) => bootRig({ extra, prefix: "ahs-" });
 const base = (token: string, over: Record<string, unknown> = {}) => ({ v: 1, mode: "tools", peer: "codex", pid: process.pid, ppid: process.ppid, cwd: "/work/project", token, ...over });
 
 test("initialize and tools/list over the socket equal the shared core's answer for the same peer and mode", async () => {

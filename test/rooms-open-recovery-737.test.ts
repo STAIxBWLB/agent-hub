@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { RoomCommands } from "../src/rooms/commands.ts";
 import { RoomStore, RoomStoreError } from "../src/rooms/store.ts";
-import { gateShared1 as signal } from "./helpers/shared-fns.ts";
+import { deferredSignal as signal } from "./helpers/shared-fns.ts";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close(); });

@@ -12,7 +12,7 @@ import { Tasks } from "../src/hub/tasks.ts";
 import { parseRouting } from "../src/hub/routing.ts";
 import { sdlcConfig, type SdlcGh } from "../src/hub/sdlc.ts";
 import type { QueueBackpressurePolicy } from "../src/hub/queue-backpressure.ts";
-import { gateShared1 as deferred } from "./helpers/shared-fns.ts";
+import { deferredSignal as deferred } from "./helpers/shared-fns.ts";
 
 class QueuePeer extends BasePeer {
   constructor(id: string, readonly pullOnly = false) { super(id); }

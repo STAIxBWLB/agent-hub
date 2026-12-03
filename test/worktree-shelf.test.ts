@@ -8,7 +8,7 @@ import { ControlClient } from "../src/hub/control-client.ts";
 import { hubGitSync } from "../src/hub/git.ts";
 import { boundTask, displayPath, overrideInForce, parseWorktreeList, partition, prFromTask, readWorktreeFacts, realShelfGit, shelfReadAllowed, taskWorkAt, type ShelfGitPort, type WorktreeFact, type WorktreeOverride } from "../src/hub/worktree-shelf.ts";
 import { gitProject } from "./fakes/git-project.ts";
-import { gitShared1 as git } from "./helpers/shared-fns.ts";
+import { hubGitIn as git } from "./helpers/shared-fns.ts";
 
 const DAY = 86_400_000, NOW = 100 * DAY;
 const cleanup: (() => unknown)[] = [];

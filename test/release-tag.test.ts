@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { AGENT_TODO, globalUpdateStep, realRun, releaseTag, tagPreflight, tagPushArgv, type Cmd, type TagPorts } from "../scripts/lib/release-plan.ts";
-import { gitInShared1 as gitIn } from "./helpers/shared-fns.ts";
+import { gitInCwd as gitIn } from "./helpers/shared-fns.ts";
 
 // #787 P3b: the guarded tag. Every git operation runs in a scratch repository whose only remote is a bare directory on this disk, so a push
 // can only ever reach that directory. The person's consent is a port the test controls: nothing here calls `ahub sdlc authorize-release`.

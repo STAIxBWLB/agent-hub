@@ -11,7 +11,7 @@ import { HUB, newEnvelope } from "../src/hub/envelope.ts";
 import { realPath } from "../src/hub/project.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { gitProject } from "./fakes/git-project.ts";
-import { barrierShared1 as barrier } from "./helpers/shared-fns.ts";
+import { reachedBarrier as barrier } from "./helpers/shared-fns.ts";
 
 
 async function currentState(ready: () => boolean, label: string) {

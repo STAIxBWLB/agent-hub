@@ -6,7 +6,7 @@ import { PiPeer } from "../src/adapters/pi.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { DeliveryJournal } from "../src/hub/delivery-journal.ts";
 import { HUB, newEnvelope } from "../src/hub/envelope.ts";
-import { barrierShared1 as barrier } from "./helpers/shared-fns.ts";
+import { reachedBarrier as barrier } from "./helpers/shared-fns.ts";
 
 
 for (const durable of [false, true]) for (const noticeKind of ["move", "cancel"] as const) {

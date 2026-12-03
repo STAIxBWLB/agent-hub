@@ -3,7 +3,7 @@ import { createStandalonePolicy, type View, type CaptureRow } from "@staix/agent
 import { Briefs, preferRecordItems, type NativeItem, type RecordBriefPort, type RecordBriefSnapshot, type RecordPreferenceCounts } from "../src/memory/brief.ts";
 import { recallFor, type RecordRecallPort } from "../src/memory/recall.ts";
 import type { MemoryClient } from "../src/memory/client.ts";
-import { gateShared1 as gate } from "./helpers/shared-fns.ts";
+import { deferredSignal as gate } from "./helpers/shared-fns.ts";
 
 const task = { id: 42, title: "writer task", refs: { paths: ["src/writer.ts"] } };
 const note: NativeItem = { id: "mem:generated", kind: "finding", line: "generated done note " + "long public detail ".repeat(80) };
