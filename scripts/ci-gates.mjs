@@ -4,6 +4,17 @@ const reusedJob = job => Array.isArray(job.steps) && job.steps.some(step => step
 const FULL_GATES = ["check (ubuntu-latest)", "check (macos-latest)", "seeded guards"];
 class GateReadLimitError extends Error {}
 class MalformedGateProofError extends Error {}
+class IncompleteActiveGateError extends Error {}
+
+function gateFailureReason(error) {
+  // Only internal fixed messages and validated status codes can reach workflow logs.
+  if (error instanceof GateReadLimitError || error instanceof IncompleteActiveGateError) return error.message;
+  if (error instanceof MalformedGateProofError || error instanceof SyntaxError) return "malformed";
+  if (Number.isInteger(error?.status) && error.status >= 100 && error.status <= 599) return `read ${error.status}`;
+  if (error?.name === "TimeoutError") return "read timeout";
+  if (error?.code === "CI_RESPONSE_SIZE") return "response exceeds size limit";
+  return "read failed";
+}
 const lostProofError = error => !(error instanceof GateReadLimitError) && (
   error instanceof MalformedGateProofError || error instanceof SyntaxError
   || error?.status === 404 || error?.status === undefined && error?.name === "TimeoutError"
@@ -46,12 +57,12 @@ export async function readFullGateAdmission(api, tree, { currentRunId, deadline 
   let requests = 0;
   const checkDeadline = () => {
     const at = now();
-    if (!Number.isFinite(deadline) || !Number.isFinite(at) || at >= deadline) throw new GateReadLimitError("gate read deadline exhausted");
+    if (!Number.isFinite(deadline) || !Number.isFinite(at) || at >= deadline) throw new GateReadLimitError("deadline");
   };
   const read = async path => {
     for (let attempt = 0; ; attempt++) {
       checkDeadline();
-      if (requests >= 240) throw new GateReadLimitError("gate read budget exhausted"); // a retry is a request: it counts against the same budget
+      if (requests >= 240) throw new GateReadLimitError("request budget"); // a retry is a request: it counts against the same budget
       requests++;
       try { return await api(path); }
       catch (error) {
@@ -108,13 +119,14 @@ export async function readFullGateAdmission(api, tree, { currentRunId, deadline 
     for (const status of ["in_progress"]) {
       const active = page(await read(`actions/workflows/check.yml/runs?status=${status}&per_page=100`), "workflow_runs");
       complete &&= active.complete;
-      if (!active.complete) throw new Error("active gate inventory incomplete");
+      if (!active.complete) throw new IncompleteActiveGateError("active inventory incomplete");
       for (const run of active.rows) {
+        if (!run) throw new MalformedGateProofError("run identity unavailable");
         if (sameRun(run.id, currentRunId) || visited.has(run.id)) continue;
         visited.add(run.id);
-        if (!Number.isSafeInteger(run.id) || run.id < 1) throw new Error("run identity unavailable");
+        if (!Number.isSafeInteger(run.id) || run.id < 1) throw new MalformedGateProofError("run identity unavailable");
         const jobs = await jobsOf(run);
-        if (!jobs.complete) throw new Error("active gate jobs incomplete");
+        if (!jobs.complete) throw new IncompleteActiveGateError("active jobs incomplete");
         const gates = jobs.rows.filter(job => gateJob(job.name));
         const decisionDone = jobs.rows.some(job => job.name === "decision" && job.status === "completed" && job.conclusion === "success");
         const launched = gates.some(job => job.status === "in_progress" || decisionDone && job.status === "queued");
@@ -127,7 +139,7 @@ export async function readFullGateAdmission(api, tree, { currentRunId, deadline 
       }
     }
     return fullGateAdmission(tree, evidence, { currentRunId, complete });
-  } catch {
-    return { kind: "unknown", reason: "GitHub full-gate evidence unavailable or incomplete" };
+  } catch (error) {
+    return { kind: "unknown", reason: `GitHub full-gate evidence unavailable or incomplete (${gateFailureReason(error)})` };
   }
 }
