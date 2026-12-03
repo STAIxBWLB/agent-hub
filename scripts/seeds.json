@@ -4139,7 +4139,7 @@
     },
     {
       "id": "claude-failure-probe-never-authorizes",
-      "file": "src/adapters/claude-channel.ts",
+      "file": "src/hub/mcp-tool-call.ts",
       "search": "return deny(\"invalid native permission request\");",
       "replacement": "return text(JSON.stringify({ behavior: \"allow\" }));",
       "testFile": "test/headless-claude-permission-client.test.ts",
