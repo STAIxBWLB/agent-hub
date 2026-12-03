@@ -5,7 +5,8 @@ import { mcpServerOptions, mcpToolList, type McpSurface } from "./mcp-bridge-cor
 import { activeLifecycle } from "./lifecycle-schema.ts";
 import type { ControlClient } from "./control-client.ts";
 import type { McpSessionServer } from "./mcp-endpoint.ts";
-import { sanitize } from "./envelope.ts";
+import { frame, sanitize, type Envelope } from "./envelope.ts";
+import { channelPush } from "./mcp-channel-push.ts";
 import { VERSION } from "../version.ts";
 
 /** What the SDK's server speaks: the client's version when it is one of these, else the newest. */
@@ -18,9 +19,16 @@ interface ServeMcpSessionInput {
   permissionTool: boolean; deliveryOnly: boolean; sessionJoin: boolean;
   /** Read at each initialize and tools/list, as the bridge reads its files then: the daemon's current roles, profile and catalog roles. */
   surface(): McpSurface;
-  write(line: string): void;
+  /** True when the line was handed to a live connection; false when the connection is gone. */
+  write(line: string): boolean;
   close(): void;
+  /** #1780 T2b: a channel session gets deliveries as `notifications/claude/channel`; a pull-only one answers a push with a `failed_safe` receipt. */
+  channel: boolean;
+  /** The failed-push buffer of this peer (up to INBOX_CAP, drained by hub_inbox). Owned by the daemon, so it survives a reconnect of the same peer. */
+  buffer: string[];
+  log(line: string): void;
 }
+const INBOX_CAP = 200;
 
 const reply = (id: unknown, result: unknown) => JSON.stringify({ jsonrpc: "2.0", id, result });
 const failure = (id: unknown, code: number, message: string) => JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } });
@@ -32,9 +40,40 @@ export function serveMcpSession(input: ServeMcpSessionInput): McpSessionServer {
   let pendingQueued: { queued: number; important: number } | undefined;
   let invalidPermissionAttempts = 0;
   const inflight = new Map<string | number, AbortController>();
+  /** One delivery = one notification (the bridge's `push`): written to this session's connection only, then receipted `accepted`; a write that cannot happen is `needs_review`, or buffered when it has no delivery id. */
+  const push = async (envs: Envelope[], deliveryId?: string, generation?: string): Promise<void> => {
+    const receipt = (fields: Record<string, unknown>) => client.request({ t: "delivery_receipt", deliveryId, generation, ...fields });
+    if (!input.channel) {
+      // A push this session cannot show has not reached the model: safely return its originals for pull.
+      if (!deliveryId) return input.log("hub push without a delivery id dropped: this session cannot show channel pushes");
+      const base = { reason: "this session cannot show channel pushes" };
+      try {
+        const result = await receipt({ ...base, state: "failed_safe" });
+        if (result.ok) return;
+        // An older hub cannot accept failed_safe: preserve its prior uncertainty contract rather than strand dispatching.
+        if (!(await receipt({ ...base, state: "needs_review" })).ok) input.log(`delivery receipt for ${deliveryId} remains unconfirmed by hub`);
+      } catch { input.log(`delivery receipt for ${deliveryId} remains unconfirmed by hub`); }
+      return;
+    }
+    const written = input.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/claude/channel", params: channelPush(envs, deliveryId, generation) }));
+    if (written) {
+      if (!deliveryId) return;
+      try { const result = await receipt({ state: "accepted" }); if (!result.ok) input.log(`delivery receipt rejected by hub: ${result.error}`); }
+      catch (error) { input.log(`channel delivery accepted but receipt could not be sent: ${(error as Error).message}`); }
+      return;
+    }
+    input.log(`channel push failed${deliveryId ? ", delivery requires review" : ", queued for hub_inbox"}: connection closed`);
+    if (deliveryId) {
+      try { const result = await receipt({ state: "needs_review", reason: "connection closed" }); if (!result.ok) input.log(`delivery receipt rejected by hub: ${result.error}`); }
+      catch { input.log(`channel push failed while hub was unavailable; delivery ${deliveryId} remains unresolved`); }
+    } else {
+      for (const env of envs) input.buffer.push(frame(env)); // the same sanitized header as everywhere else
+      while (input.buffer.length > INBOX_CAP) input.buffer.shift();
+    }
+  };
   client.onPush = msg => {
-    // ponytail: this session is pull-only (channel false), so the only push it needs is the advisory `queued` count the bridge keeps; channel pushes and the failed-push buffer are the next T2 task.
-    if (msg.t === "queued" && Number.isSafeInteger(msg.important) && Number.isSafeInteger(msg.queued) && msg.important >= 0 && msg.queued >= msg.important) pendingQueued = { queued: msg.queued, important: msg.important };
+    if (msg.t === "deliver") return void push(msg.envs ?? [msg.env], msg.deliveryId, msg.generation);
+    if (msg.t === "queued" && !input.channel && Number.isSafeInteger(msg.important) && Number.isSafeInteger(msg.queued) && msg.important >= 0 && msg.queued >= msg.important) pendingQueued = { queued: msg.queued, important: msg.important };
   };
   client.onClose = (_code, reason) => { detached = reason || "hub connection closed"; closed = true; for (const call of inflight.values()) call.abort(); input.close(); };
   const offline = () => detached ?? "hub is not running for this project (start it with: ahub up).";
@@ -42,9 +81,9 @@ export function serveMcpSession(input: ServeMcpSessionInput): McpSessionServer {
     get hub() { return closed ? undefined : client; }, get detached() { return detached; }, offline,
     offlineToolResult: (suffix = "") => text(`${offline()}${suffix}`),
     unidentified: false, own: true, sessionJoin: input.sessionJoin, sessionSupported: () => client.features.includes("session_identity"),
-    permissionTool: input.permissionTool, toolsMode, channel: false, deliveryOnly: input.deliveryOnly, peerId: peer,
+    permissionTool: input.permissionTool, toolsMode, channel: input.channel, deliveryOnly: input.deliveryOnly, peerId: peer,
     get invalidPermissionAttempts() { return invalidPermissionAttempts; }, set invalidPermissionAttempts(value) { invalidPermissionAttempts = value; },
-    inbox: [],
+    inbox: input.buffer,
     get pendingQueued() { return pendingQueued; }, set pendingQueued(value) { pendingQueued = value; },
     // A session served here never stands by (the hello asks for no standby), and the project and identity are the daemon's own: the three refusals that guard the bridge's start are unreachable.
     HELD: `another session is attached to the hub as "${peer}"`, NO_PROJECT: "agent-hub has no hub to join", NO_SESSION_SUPPORT: "the hub predates session identities", UNIDENTIFIED: "agent-hub tools refused: no peer identity",

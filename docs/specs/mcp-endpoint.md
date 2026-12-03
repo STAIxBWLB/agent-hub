@@ -7,6 +7,8 @@ parent: agent-hub-architecture
 paths:
   - src/hub/mcp-endpoint.ts
   - src/hub/mcp-endpoint-serve.ts
+  - src/hub/mcp-channel-push.ts
+  - test/mcp-endpoint-push.test.ts
   - test/mcp-endpoint-session.test.ts
   - test/mcp-endpoint.test.ts
   - test/mcp-endpoint-daemon.test.ts
@@ -44,3 +46,10 @@ With `startDaemon({ mcpServe: true })` (off by default; no production caller set
 - **JSON-RPC 2.0, newline-delimited:** `initialize` and `tools/list` come from `src/hub/mcp-bridge-core.ts` (`tools/list` reads the lifecycle through the session's own control client); `tools/call` goes through `hubToolCall` (`src/hub/mcp-tool-call.ts`), so a refusal carries the bridge's text. `ping` answers `{}`, `notifications/cancelled` aborts the named call, any other method is -32601, a handler error keeps its code or becomes -32603. Calls run concurrently; the endpoint does not await a line. Not yet served: the bridge's `withPendingHint` footer, `notifications/claude/channel` and the failed-push buffer.
 - **Refusal:** when the control path refuses the hello (project or instance mismatch, off roster, reserved id), the session gets one JSON-RPC error line (`id: null`, code -32000, the hub's reason) and the connection ends. A malformed hello still closes with no reply.
 - **AC7:** `home` maps to `claude:<label>` as for a bridge session (#1810) because the control hello does the mapping; an undeclared, missing or invalid home leaves the bare key. The home path is passed only into that mapping and appears in no log, event, status reply or output.
+
+## Channel pushes and the buffer (T2b)
+
+- **Evidence seam:** a `channel` hello is a channel session only when the hub's own evidence check says `development-channel-launch` (`startDaemon({ mcpChannelEvidence })`, supplied by T3 from the reported parent pid); with none it reads `unknown` and the session stays pull-only, as a bridge without proof does (AC3). A tools-mode or `session` hello is never a channel session.
+- **Push:** a `deliver` for a channel session becomes one `notifications/claude/channel` line on that session's connection and no other (each peer is attached to one link). `channelPush` (`src/hub/mcp-channel-push.ts`) is the bridge's own notification builder, shared by both. The receipt is `accepted` once the line was handed to the connection.
+- **Failure:** a delivery with an id whose connection is gone is receipted `needs_review`; one without an id is framed into the peer's buffer, kept up to 200 entries per peer id in the daemon (`mcpPushBuffers`), so a reconnect of the same peer finds it and `hub_inbox` drains it. A delivery that was never pushed stays queued in the bus and reaches the session that reconnects.
+- **Pull-only session:** a push it cannot show is receipted `failed_safe` (then `needs_review` for an older hub) and its originals return to the queue, as in the bridge.

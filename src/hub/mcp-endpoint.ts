@@ -23,7 +23,7 @@ interface McpEndpointOptions {
   /** #1780 T2a: set only by a daemon that holds its project's fixed control port, which one daemon per project can bind; it alone lets a stale socket file be replaced. */
   exclusiveOwner?: boolean;
   /** #1780 T2a-2c: serves the session's JSON-RPC. Without it every request after the hello gets -32601 "not served yet". Returning undefined closes the connection (the serve step wrote its own reason). */
-  serve?: (session: McpSession, hello: McpHello, write: (line: string) => void, close: () => void) => Promise<McpSessionServer | undefined>;
+  serve?: (session: McpSession, hello: McpHello, write: (line: string) => boolean, close: () => void) => Promise<McpSessionServer | undefined>;
   onSession?: (session: McpSession, socket: Socket) => void; onClose?: (session: McpSession) => void;
 }
 type McpEndpointResult = { ok: true; endpoint: McpEndpoint } | { ok: false; refusal: string };
@@ -158,7 +158,7 @@ export async function startMcpEndpoint(options: McpEndpointOptions): Promise<Mcp
             sessions.set(session.id, session);
             options.onSession?.(session, socket);
             if (options.serve) {
-              served = await options.serve(session, hello, text => { if (!closed && !socket.destroyed) socket.write(`${text}\n`); }, close);
+              served = await options.serve(session, hello, text => { if (closed || socket.destroyed) return false; socket.write(`${text}\n`); return true; }, close);
               // The serve step wrote its own reason; end the connection after it so the line is flushed.
               if (!served) { closed = true; socket.end(); return; }
               // The connection may have closed while the session was admitted: the close handler ran before `served` existed.

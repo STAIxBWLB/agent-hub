@@ -414,6 +414,8 @@ export interface DaemonOptions {
   mcpHome?: string;
   /** #1780 T2a-2c: serve MCP on that socket. Off by default and set by no production caller until the relay and channel pushes land (T2b, T4); without it a valid hello still gets -32601. */
   mcpServe?: boolean;
+  /** #1780 T2b: the channel evidence of an endpoint session, from the hub's own check of the reported parent (T3 supplies it). Without it every session reads "unknown" and is pull-only, as a bridge without proof is (AC3). */
+  mcpChannelEvidence?: (hello: McpHello) => "development-channel-launch" | "inherited-marker" | "launch-unverified" | "unknown";
   instanceId?: string;
   /** #1811 T2: how often a peer with an unaccepted delivery is checked for a pane that waits for the person; default 30 s. */
   orcaPaneEveryMs?: number;
@@ -14383,8 +14385,12 @@ export async function startDaemon(opts: DaemonOptions) {
    * #1780 T2a-2c: one endpoint session, admitted by the control path itself. The link is a Sock-shaped object over the endpoint's connection: the hello goes through `onControlMessage` as a bridge's would, so peer admission,
    * launch proof, account label (#1810) and attachment are the control code, not a copy of it. A session is pull-only for now (`channel: false`): pushes and receipts are the next task. Nothing here logs the hello's home.
    */
-  async function openMcpSession(session: { peer: string; mode: "channel" | "tools" }, hello: McpHello, write: (line: string) => void, closeEndpoint: () => void): Promise<McpSessionServer | undefined> {
+  /** Failed pushes of a peer that had no delivery id, kept per peer id so a reconnect finds them (the bridge's buffer, up to 200 each, now in the hub). Cleared with the daemon. */
+  const mcpPushBuffers = new Map<string, string[]>();
+  async function openMcpSession(session: { peer: string; mode: "channel" | "tools" }, hello: McpHello, write: (line: string) => boolean, closeEndpoint: () => void): Promise<McpSessionServer | undefined> {
     const tools = hello.mode === "tools" || hello.session !== undefined;
+    const evidence = hello.mode === "tools" ? "unknown" : opts.mcpChannelEvidence?.(hello) ?? "unknown";
+    const channel = hello.mode !== "tools" && hello.session === undefined && evidence === "development-channel-launch";
     // The endpoint ends a refused connection itself, after the refusal line is written: closing it first would drop that line.
     let open = true, established = false, sock!: Sock;
     const refuse = (reason: string) => { write(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message: `the hub refused this session: ${sanitize(reason)}` } })); };
@@ -14404,7 +14410,7 @@ export async function startDaemon(opts: DaemonOptions) {
         return { get readyState() { return open ? WebSocket.OPEN : WebSocket.CLOSED; }, send: (text: string) => controlWebsocket.message!(sock, text), close: () => sock.close(1000, "") } as never;
       }, {
         token, role: tools ? "tools" : "peer", peer: hello.peer, v: acceptedBridgeWindow.v, vMin: acceptedBridgeWindow.vMin, projectId, instanceId, projectRoot: hello.projectRoot ?? opts.cwd, clientVersion: VERSION, clientPid: hello.pid,
-        ...(tools ? {} : { channel: false, channelEvidence: "unknown", retainStandby: false, ...(hello.home !== undefined ? { home: hello.home } : {}) }),
+        ...(tools ? {} : { channel, channelEvidence: evidence, retainStandby: false, ...(hello.home !== undefined ? { home: hello.home } : {}) }),
         ...(hello.session !== undefined ? { session: hello.session } : {}),
         ...(hello.claudeSessionId !== undefined ? { claudeSessionId: hello.claudeSessionId } : {}),
         ...(hello.launchId !== undefined ? { launchId: hello.launchId } : {}),
@@ -14412,9 +14418,10 @@ export async function startDaemon(opts: DaemonOptions) {
       });
     } catch (error) { refuse((error as Error).message.replace(/^hub closed the connection: /, "")); return undefined; }
     established = true;
-    const surface = () => ({ peerId: hello.peer, toolsMode: hello.mode === "tools", channel: false, permissionTool: hello.mode === "tools" && hello.permissionTool === true, deliveryOnly: hello.deliveryOnly === true,
+    const surface = () => ({ peerId: hello.peer, toolsMode: hello.mode === "tools", channel, permissionTool: hello.mode === "tools" && hello.permissionTool === true, deliveryOnly: hello.deliveryOnly === true,
       roles: config.roles, sessionRoles: hello.mode === "tools" ? [] : selectedRoles(hello.peer, config.roles, roleAssignments, catalog), profile: resolvedProfile });
-    return serveMcpSession({ client, mode: session.mode, peer: hello.peer, permissionTool: hello.permissionTool === true && hello.mode === "tools", deliveryOnly: hello.deliveryOnly === true, sessionJoin: hello.session !== undefined, surface, write, close: closeEndpoint });
+    const buffer = mcpPushBuffers.get(hello.peer) ?? []; mcpPushBuffers.set(hello.peer, buffer);
+    return serveMcpSession({ client, channel, buffer, log, mode: session.mode, peer: hello.peer, permissionTool: hello.permissionTool === true && hello.mode === "tools", deliveryOnly: hello.deliveryOnly === true, sessionJoin: hello.session !== undefined, surface, write, close: closeEndpoint });
   }
 
   const tokenFile = join(opts.stateDir, "control-token");
