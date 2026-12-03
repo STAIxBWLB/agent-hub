@@ -1763,7 +1763,7 @@
     },
     {
       "id": "release-approval-floor",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-release.ts",
       "search": "input.state === \"shipped\" && this.d.board.list().some(task => task.release === release.id && !isClosedTaskState(task.state))",
       "replacement": "false",
       "testFile": "test/planning.test.ts",
@@ -2131,7 +2131,7 @@
     },
     {
       "id": "release-cut-approval-evidence",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-release.ts",
       "search": "afterCut: release.cut === null ? null : outsideIds(known, cutStart, release.id)",
       "replacement": "afterCut: release.cut === null ? null : outsideIds(approved, 0, release.id)",
       "testFile": "test/board-followup.test.ts",
@@ -2955,7 +2955,7 @@
     },
     {
       "id": "board-unset-cut-approval-evidence",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-release.ts",
       "search": "const unknownPool = release.cut === null ? approved : unknown;",
       "replacement": "const unknownPool = unknown;",
       "testFile": "test/board-followup.test.ts",
@@ -3067,7 +3067,7 @@
     },
     {
       "id": "release-audit-preview-bound",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-release.ts",
       "search": "i < rows.length && result.length < 32",
       "replacement": "i < rows.length",
       "testFile": "test/board-followup.test.ts",
@@ -3075,7 +3075,7 @@
     },
     {
       "id": "release-audit-history-work",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-release.ts",
       "search": "return this.d.board.releases().map(release => {",
       "replacement": "return this.d.board.releases().map(release => { for (const task of this.d.board.list()) actualTaskDates(task);",
       "testFile": "test/board-followup.test.ts",

@@ -49,7 +49,6 @@ import { surveyPath, surveyInputProblem, type SurveyFinding, type SurveyFocus, t
 import { consideredFindingMatch, parseConsideredEntry, type ConsideredEntry } from "./considered-findings.ts";
 import { matchConfigPath } from "./eval-gate.ts";
 import { completePlanInventory, planDrift, planConformance, planConformanceBlockers, planFingerprint, type PlanConformance } from "./plan-conformance.ts";
-import { RELEASE_TRAIN_HISTORY_LIMIT, releaseTrainData, releaseTrainReadiness, releaseMetrics } from "./sdlc-release.ts";
 import { cleanCostPlan, costMetrics, CostScopeError, type CostPlan, type ReviewCost } from "./cost-governance.ts";
 import { qualifiedTitleRepos, siblingTitleRefs, specRefs } from "./spec-read.ts";
 import { folderDetail, MAX_NEW_PER_POLL, scheduleNext, SOURCE_ID, scheduledDetail, scheduleKeyOf, type FolderEntry, type FolderRunResult, type FolderScan, type FolderStorePort, type ScannedFile, type ScheduleEntry, type ScheduleRunResult, type ScheduleStore } from "./schedules.ts";
@@ -69,7 +68,7 @@ import { INLINE_MERGE_READBACK_DEADLINE_MS, MERGE_READBACK_DEADLINE_MS, adoptMer
 import { mirrorVerdict as mirrorToGitHub, type MirrorVerdict } from "./sdlc-mirror.ts";
 import { CODE_SCOPE_LINE, evidenceOnlyNotice, type ReviewScope } from "./review-scope.ts";
 import { DEFAULT_MAX_NITS, parseReviewFindings, findingsForHead, findingHead as resolveFindingHead, findingTally, findingFollowUps, positionalFindingId, type ReviewFinding, type ReviewFindingSet } from "./review-findings.ts";
-import { readReleaseReadiness, type ReleaseReportPolicy } from "./sdlc-release.ts";
+import type { ReleaseReportPolicy } from "./sdlc-release.ts";
 import { loadRoleCatalog, taskRole, taskRoleText, type RoleCatalog } from "./roles.ts";
 import { matchesPolicy, policyRealPath, insideRoot } from "./path-policy.ts";
 import { isDenied } from "../local/deny.ts";
@@ -124,6 +123,7 @@ import { StudyDomain, type StudyHost } from "./tasks-study.ts";
 import { RoadmapDomain, type RoadmapHost } from "./tasks-roadmap.ts";
 import { RoadmapPlanDomain, type RoadmapPlanHost } from "./tasks-roadmap-plan.ts";
 import { GuidanceDomain, type GuidanceHost } from "./tasks-guidance.ts";
+import { ReleaseDomain } from "./tasks-release.ts";
 import { ExperimentDomain, type ExperimentHost, type ComparisonPlanReceipt, type ExperimentReceipt } from "./tasks-experiment.ts";
 import { SurveyDomain, type SurveyHost } from "./tasks-survey.ts";
 
@@ -893,6 +893,7 @@ export class Tasks {
   private readonly roadmapPlan: RoadmapPlanDomain;
   private readonly guidance: GuidanceDomain;
   private readonly experiment: ExperimentDomain;
+  private readonly release: ReleaseDomain;
 
   constructor(private readonly d: TasksDeps) {
     // #1830 S4a: a host property is read through a getter so it is the value at the call, never one captured here.
@@ -1025,6 +1026,22 @@ export class Tasks {
       studyTime: (...args: Parameters<ExperimentHost["studyTime"]>) => host.studyTime(...args),
       studyWrite: <T>(write: () => Promise<T>) => host.studyWrite(write),
       withholds: (...args: Parameters<ExperimentHost["withholds"]>) => host.withholds(...args),
+    });
+    this.release = new ReleaseDomain(d, {
+      auditLine: () => host.auditLine(),
+      costReport: (...args) => host.costReport(...args),
+      freezeRelease: (...args) => host.d.board.freezeRelease(...args),
+      get isPii() { return host.isPii; },
+      get nameable() { return host.nameable; },
+      newRelease: (...args) => host.d.board.newRelease(...args),
+      plan: (...args) => host.d.board.plan(...args),
+      plannerWriteAuthority: (...args) => host.plannerWriteAuthority(...args),
+      planningAuthority: (...args) => host.planningAuthority(...args),
+      planningRecorded: change => host.planningRecorded(change),
+      releaseNotice: line => host.releaseNotice(line),
+      screenCall: text => host.screenCall(text),
+      get screenOn() { return host.screenOn; },
+      updateRelease: (...args) => host.d.board.updateRelease(...args),
     });
     this.ciWatchers = new CiWatchers({
       ...d.ciWatch,
@@ -3167,49 +3184,7 @@ export class Tasks {
   async roadmapAccept(by: PeerId, rawId: unknown): Promise<{ suggestion: MilestoneSuggestion; milestone: MilestoneView }> { return this.roadmapPlan.roadmapAccept(by, rawId); }
   roadmapReject(by: PeerId, rawId: unknown): MilestoneSuggestion { return this.roadmapPlan.roadmapReject(by, rawId); }
   async roadmapImportGitHub(by: PeerId, input: { repo?: unknown; apply?: unknown } = {}, run?: SdlcGh): Promise<{ repo: string; apply: boolean; partial: boolean; milestones: { number: number; title: string; milestone: number | null; action: "create" | "exists"; issues: string[]; newLinks: number }[]; created: number; linked: number; withheld: number; }> { return this.roadmapPlan.roadmapImportGitHub(by, input, run); }
-  releaseList(by: PeerId): Record<string, unknown>[] {
-    this.planningAuthority(by);
-    const scopes = new Map<number, { id: number; state: Task["state"]; deps: number[] }[]>();
-    type Approval = { id: number; release: Task["release"]; doneAt: number | null };
-    const approved: Approval[] = [], owned = new Map<number, Approval[]>();
-    for (const task of this.d.board.list()) {
-      if (typeof task.release === "number") {
-        const scope = scopes.get(task.release) ?? [];
-        scope.push({ id: task.id, state: task.state, deps: task.deps ?? [] }); scopes.set(task.release, scope);
-      }
-      if (task.state !== "approved") continue;
-      const row = { id: task.id, release: task.release, doneAt: actualTaskDates(task).doneAt };
-      approved.push(row);
-      if (typeof task.release === "number") { const rows = owned.get(task.release) ?? []; rows.push(row); owned.set(task.release, rows); }
-    }
-    const compare = (a: Approval, b: Approval) => a.doneAt! - b.doneAt! || a.id - b.id;
-    const known = approved.filter(task => task.doneAt !== null).sort(compare), unknown = approved.filter(task => task.doneAt === null);
-    const after = (rows: Approval[], cut: number) => {
-      let low = 0, high = rows.length;
-      while (low < high) { const mid = Math.floor((low + high) / 2); if (rows[mid]!.doneAt! <= cut) low = mid + 1; else high = mid; }
-      return low;
-    };
-    // ponytail: audit previews show 32 ids plus exact counts; add a paginated audit endpoint for exhaustive lists.
-    const outsideIds = (rows: Approval[], start: number, release: number) => {
-      const result: number[] = [];
-      for (let i = start; i < rows.length && result.length < 32; i++) if (rows[i]!.release !== release) result.push(rows[i]!.id);
-      return result;
-    };
-    return this.d.board.releases().map(release => {
-      const own = owned.get(release.id) ?? [], ownKnown = own.filter(task => task.doneAt !== null).sort(compare);
-      const cutStart = release.cut === null ? known.length : after(known, release.cut);
-      const unknownPool = release.cut === null ? approved : unknown;
-      return { ...this.publicRelease(release),
-        name: this.nameable(release.name) ? release.name : "[withheld]",
-        goal: this.nameable(release.goal) ? release.goal : "[withheld]",
-        tasks: scopes.get(release.id) ?? [],
-        afterCutUnknown: outsideIds(unknownPool, 0, release.id),
-        afterCutUnknownCount: release.cut === null ? approved.length - own.length : unknown.length - (own.length - ownKnown.length),
-        afterCut: release.cut === null ? null : outsideIds(known, cutStart, release.id),
-        afterCutCount: release.cut === null ? null : known.length - cutStart - (ownKnown.length - after(ownKnown, release.cut)),
-      };
-    });
-  }
+  releaseList(by: PeerId): Record<string, unknown>[] { return this.release.releaseList(by); }
 
   async planBacklog(by: PeerId, input: { id: number; revision: number; fields?: unknown; reason: string }): Promise<Task> {
     const instructionCheck = this.requestCheck(by);
@@ -3513,153 +3488,20 @@ export class Tasks {
   }
 
   /** Release assignment changes no execution role, dependency, reservation or state. */
-  async assignRelease(by: PeerId, input: { id: number; revision: number; release: number | null; reason: string }): Promise<Task> {
-    this.plannerWriteAuthority(by);
-    if (typeof input.reason !== "string" || !input.reason.trim() || Buffer.byteLength(input.reason) > 1000) throw new PreEffectToolRefusal("release assignment needs a bounded reason");
-    if (!Number.isSafeInteger(input.id) || input.id <= 0 || !Number.isSafeInteger(input.revision) || input.revision < 0 || input.release !== null && (!Number.isSafeInteger(input.release) || input.release <= 0)) throw new PreEffectToolRefusal("invalid release assignment");
-    const validate = () => {
-      this.plannerWriteAuthority(by);
-      const task = this.d.board.get(input.id);
-      if (!task || (task.planningRevision ?? 0) !== input.revision) throw new PreEffectToolRefusal("release assignment changed");
-      this.plannerWriteAuthority(by, task);
-      if (by !== USER && (this.isPii(task) || task.pinned)) throw new PreEffectToolRefusal("private or pinned release scope requires the person");
-      for (const id of new Set([task.release, input.release])) if (id != null) {
-        const release = this.d.board.release(id);
-        if (!release || ["frozen", "shipped", "dropped"].includes(release.state)) throw new PreEffectToolRefusal("release scope is frozen or final");
-        this.plannerWriteAuthority(by, release);
-      }
-      return task;
-    };
-    const before = validate(), signature = JSON.stringify(before), privateScope = this.isPii(before);
-    if (!privateScope && (!this.nameable(input.reason) || this.screenOn() && (await this.screenCall(input.reason)).label !== "clear")) throw new PreEffectToolRefusal("release reason was not cleared for public planning");
-    if (JSON.stringify(validate()) !== signature) throw new PreEffectToolRefusal("release assignment changed during screening");
-    const result = this.d.board.plan(input.id, by, { release: input.release }, input.revision, input.reason.trim(), privateScope);
-    this.planningRecorded({ by, task: input.id, fields: ["release"], revision: result.planningRevision! });
-    return result;
-  }
+  async assignRelease(by: PeerId, input: { id: number; revision: number; release: number | null; reason: string }): Promise<Task> { return this.release.assignRelease(by, input); }
 
-  async configureRelease(by: PeerId, input: { id: number; revision: number; hotfix?: unknown; state?: "active"; cut?: number }): Promise<Release> {
-    this.plannerWriteAuthority(by);
-    const validate = () => {
-      this.plannerWriteAuthority(by);
-      if (!Number.isSafeInteger(input.id) || input.id <= 0 || !Number.isSafeInteger(input.revision) || input.revision < 0) throw new PreEffectToolRefusal("invalid release identity or revision");
-      const release = this.d.board.release(input.id);
-      if (!release || release.revision !== input.revision || !["planning", "active"].includes(release.state)) throw new PreEffectToolRefusal("release revision changed or scope frozen");
-      this.plannerWriteAuthority(by, release);
-      if (input.state !== undefined && input.state !== "active") throw new PreEffectToolRefusal("invalid train state");
-      if (input.cut !== undefined && (!Number.isSafeInteger(input.cut) || input.cut <= 0 || input.cut > 8_640_000_000_000_000)) throw new PreEffectToolRefusal("release cut must be a positive safe UTC timestamp");
-      const dates = [release.plannedStart, input.cut ?? release.cut, release.ship].filter((date): date is number => date !== null);
-      if (dates.some((date, index) => index > 0 && dates[index - 1]! > date)) throw new PreEffectToolRefusal("invalid release planned dates");
-      if ((input.state ?? release.state) === "active" && this.d.board.releases().some(row => row.id !== input.id && ["active", "frozen"].includes(row.state))) throw new PreEffectToolRefusal("one open release train at a time");
-      return release;
-    };
-    const release = validate();
-    let train;
-    try { train = releaseTrainData({ ...(release.train ?? { history: [] }), ...(input.hotfix === undefined ? {} : { hotfix: input.hotfix }) }); }
-    catch (error) { throw new PreEffectToolRefusal((error as Error).message); }
-    if (train.hotfix && (!this.nameable(train.hotfix.reason) || this.screenOn() && (await this.screenCall(train.hotfix.reason)).label !== "clear")) throw new PreEffectToolRefusal("hotfix reason was not cleared");
-    const validatedRelease = validate();
-    if (JSON.stringify(validatedRelease) !== JSON.stringify(release)) throw new PreEffectToolRefusal("release changed during screening");
-    if (release.train && JSON.stringify(train) === JSON.stringify(release.train) && (input.state ?? release.state) === release.state && (input.cut ?? release.cut) === release.cut) return validatedRelease;
-    if (train.history.length >= RELEASE_TRAIN_HISTORY_LIMIT - 2) throw new PreEffectToolRefusal("release train history full; keep the remaining slots for cut and ship");
-    train.history.push({ at: Date.now(), by, event: "configured" });
-    const updated = this.d.board.updateRelease(input.id, { train: releaseTrainData(train), ...(input.state ? { state: input.state } : {}), ...(input.cut === undefined ? {} : { cut: input.cut }) }, input.revision);
-    this.planningRecorded({ by, release: input.id, fields: ["train"], revision: updated.revision });
-    return updated;
-  }
+  async configureRelease(by: PeerId, input: { id: number; revision: number; hotfix?: unknown; state?: "active"; cut?: number }): Promise<Release> { return this.release.configureRelease(by, input); }
 
-  publicRelease(release: Release): Release {
-    return { ...release, name: this.nameable(release.name) ? release.name : "[withheld]", goal: this.nameable(release.goal) ? release.goal : "[withheld]", ...(release.train?.hotfix && !this.nameable(release.train.hotfix.reason) ? { train: { ...release.train, hotfix: { ...release.train.hotfix, reason: "[withheld]" } } } : {}) };
-  }
+  publicRelease(release: Release): Release { return this.release.publicRelease(release); }
 
-  releaseReport(by: PeerId, id: number) {
-    this.planningAuthority(by);
-    if (by !== USER && this.d.privateTurn?.(by)) throw new PreEffectToolRefusal("release report unavailable during a private turn");
-    const release = Number.isSafeInteger(id) && id > 0 ? this.d.board.release(id) : undefined;
-    if (!release) throw new PreEffectToolRefusal("no such release");
-    const all = this.d.board.list(), publicTasks = all.filter(task => !this.isPii(task));
-    if (all.some(task => task.release === id && this.isPii(task))) throw new PreEffectToolRefusal("release scope contains private work; public readiness unavailable");
-    return { release: this.publicRelease(release), readiness: releaseTrainReadiness(release, publicTasks), metrics: releaseMetrics(this.d.board.releases().filter(row => !all.some(task => task.release === row.id && this.isPii(task))), publicTasks), native: "unverified" as const };
-  }
+  releaseReport(by: PeerId, id: number) { return this.release.releaseReport(by, id); }
 
   /** Scope freeze only. This never tags, publishes, upgrades, or authorizes a release. */
-  async cutRelease(by: PeerId, input: { id: number; revision: number }): Promise<Release> {
-    const validate = () => {
-      this.plannerWriteAuthority(by);
-      if (!Number.isSafeInteger(input.id) || input.id <= 0 || !Number.isSafeInteger(input.revision) || input.revision < 0) throw new PreEffectToolRefusal("invalid release identity or revision");
-      const release = this.d.board.release(input.id);
-      if (!release || release.revision !== input.revision || release.state !== "active") throw new PreEffectToolRefusal("release revision changed or train is not active");
-      this.plannerWriteAuthority(by, release);
-      if (this.d.board.releases().some(row => row.id !== input.id && ["active", "frozen"].includes(row.state))) throw new PreEffectToolRefusal("one open release train at a time");
-      if ((release.train?.history.length ?? 0) > RELEASE_TRAIN_HISTORY_LIMIT - 2) throw new PreEffectToolRefusal("release train history full; cut needs slots for cut and ship, drop this train and create a replacement");
-      const report = this.releaseReport(by, input.id);
-      if (report.readiness.blockers.length) throw new PreEffectToolRefusal(`release cut blocked: ${report.readiness.blockers.join("; ")}`);
-      return { release, scope: this.d.board.list().filter(task => task.release === input.id) };
-    };
-    const before = validate(), signature = JSON.stringify(before);
-    const expected = new Set(before.scope.flatMap(task => task.sdlc?.repo && task.sdlc.pr ? [`${task.sdlc.repo.toLowerCase()}#${task.sdlc.pr}`] : []));
-    let ciRuns: number | undefined;
-    if (expected.size && before.scope.every(task => task.sdlc?.repo && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(task.sdlc.repo) && !task.sdlc.repo.startsWith("-") && Number.isSafeInteger(task.sdlc.pr) && task.sdlc.pr! > 0)) {
-      const repositories = [...new Set(before.scope.flatMap(task => task.sdlc?.repo ? [task.sdlc.repo] : []))];
-      if (repositories.length === 1 && expected.size <= 16) {
-        try {
-          const costs = await this.costReport(by, repositories[0], before.scope.map(task => task.sdlc!.pr!)), rows = costs.rows as import("./cost-governance.ts").CostRow[];
-          const selected = rows.filter(row => expected.has(`${row.repo.toLowerCase()}#${row.pr}`));
-          if (!costs.truncated && selected.length === expected.size && selected.every(row => row.ciRuns !== null && row.ciReruns !== null)) ciRuns = selected.reduce((sum, row) => sum + row.ciRuns! + row.ciReruns!, 0);
-        } catch { /* Optional cost evidence stays unknown; validation below still rechecks scope and authority. */ }
-      }
-    }
-    if (JSON.stringify(validate()) !== signature) throw new PreEffectToolRefusal("release scope changed during cost readback");
-    const window = await this.d.releaseWindow?.();
-    try {
-    if (JSON.stringify({ release: this.d.board.release(input.id), scope: this.d.board.list().filter(task => task.release === input.id) }) !== signature) throw new PreEffectToolRefusal("release scope changed during admission");
-    const freshScope = validate();
-    if (!window || !Number.isFinite(window.at) || Date.now() - window.at > 5000 || window.at > Date.now() || window.host !== true || window.quota !== true || window.current?.() === false) throw new PreEffectToolRefusal(`release cut deferred: ${window?.reasons?.join("; ") || "host or peer quota evidence unavailable"}; inspect ahub budget and ahub budget set <peer> <0..1>; stop or resume the paused peer; the person can use ahub release drop or explicitly disable lifecycle mode before retrying`);
-    const scope = freshScope.scope.map(task => task.id).sort((a, b) => a - b), train = releaseTrainData(freshScope.release.train ?? { history: [] });
-    train.scope = scope; train.history.push({ at: Date.now(), by, event: "cut", scope, reviews: freshScope.scope.reduce((sum, task) => sum + task.history.filter(row => ["approved", "changes_requested"].includes(row.event)).length, 0), ...(ciRuns === undefined ? {} : { ciRuns }) });
-    const updated = this.d.board.freezeRelease(input.id, input.revision, freshScope.scope, releaseTrainData(train));
-    this.planningRecorded({ by, release: input.id, fields: ["state", "train"], revision: updated.revision });
-    return updated;
-    } finally {
-      try { await window?.close?.(); }
-      catch { this.releaseNotice(`release #${input.id}: admission cleanup incomplete; inspect the host lease before retrying`); }
-    }
-  }
+  async cutRelease(by: PeerId, input: { id: number; revision: number }): Promise<Release> { return this.release.cutRelease(by, input); }
 
-  async newRelease(by: PeerId, input: { name: string; goal: string; order: number }): Promise<Release> {
-    this.plannerWriteAuthority(by);
-    if (typeof input.name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(input.name) || typeof input.goal !== "string" || !input.goal.trim() || input.goal.length > 1000 || !Number.isSafeInteger(input.order) || input.order < 0) throw new PreEffectToolRefusal("invalid release name, goal or order");
-    const text = input.name + "\n" + input.goal;
-    if (!this.nameable(text) || this.screenOn() && (await this.screenCall(text)).label !== "clear") throw new PreEffectToolRefusal("release text was not cleared for public planning");
-    this.plannerWriteAuthority(by); // Privacy and planner identity may change while screening.
-    if (this.d.board.releases().some(release => release.name === input.name)) throw new PreEffectToolRefusal("release name already exists");
-    const release = this.d.board.newRelease(input.name, input.goal.trim(), input.order, by === USER ? null : by);
-    this.planningRecorded({ by, release: release.id, fields: ["created"], revision: release.revision });
-    return release;
-  }
+  async newRelease(by: PeerId, input: { name: string; goal: string; order: number }): Promise<Release> { return this.release.newRelease(by, input); }
 
-  changeRelease(by: PeerId, input: { id: number; revision: number; state?: ReleaseState; plannedStart?: number | null; cut?: number | null; ship?: number | null }): Release {
-    this.planningAuthority(by);
-    const release = this.d.board.release(input.id);
-    if (!Number.isSafeInteger(input.id) || input.id <= 0 || !Number.isSafeInteger(input.revision) || !release || release.revision !== input.revision) throw new PreEffectToolRefusal("release revision changed");
-    this.planningAuthority(by, release);
-    if (["shipped", "dropped"].includes(release.state)) throw new PreEffectToolRefusal("settled release is final");
-    if (by !== USER && (release.state === "frozen" || input.state === "frozen" || input.state === "shipped" || input.state === "dropped")) throw new PreEffectToolRefusal("freeze, ship, drop and frozen changes require a person");
-    if (input.state === "shipped" && this.d.board.list().some(task => task.release === release.id && !isClosedTaskState(task.state))) throw new PreEffectToolRefusal("every release task must be approved, cancelled, or moved out before ship");
-    if (input.state === "active" && (release.train || (this.d.sdlc?.config().mode ?? "off") !== "off" || this.d.board.releases().some(row => row.train && ["active", "frozen"].includes(row.state))) && this.d.board.releases().some(row => row.id !== release.id && ["active", "frozen"].includes(row.state))) throw new PreEffectToolRefusal("one open release train at a time");
-    if (input.state === "frozen" && (release.train || (this.d.sdlc?.config().mode ?? "off") !== "off")) throw new PreEffectToolRefusal("use the resource-admitted release cut operation");
-    if (input.state === "shipped" && release.train) {
-      if (release.train.history.length >= RELEASE_TRAIN_HISTORY_LIMIT) throw new PreEffectToolRefusal("release train history full; ship needs one history slot, drop this train and create a replacement");
-      const readiness = releaseTrainReadiness(release, this.d.board.list());
-      if (readiness.blockers.length) throw new PreEffectToolRefusal(`release ship blocked: ${readiness.blockers.join("; ")}`);
-    }
-    const { id, revision, ...patch } = input;
-    if (!Object.keys(patch).length || Object.keys(patch).some(key => !["state", "plannedStart", "cut", "ship"].includes(key))) throw new PreEffectToolRefusal("unknown or empty release fields");
-    const trained = release.train && input.state === "shipped" ? releaseTrainData({ ...release.train, history: [...release.train.history, { at: Date.now(), by, event: "shipped" }] }) : undefined;
-    const updated = this.d.board.updateRelease(id, { ...patch, ...(trained ? { train: trained } : {}) }, revision);
-    this.planningRecorded({ by, release: id, fields: Object.keys(patch), revision: updated.revision });
-    return updated; // a failed readback may follow a durable release write
-  }
+  changeRelease(by: PeerId, input: { id: number; revision: number; state?: ReleaseState; plannedStart?: number | null; cut?: number | null; ship?: number | null }): Release { return this.release.changeRelease(by, input); }
 
   async propose(by: PeerId, input: { title?: string; detail?: string; class?: string; role?: unknown; reason?: unknown; refs?: TaskRefs; plan?: TaskPlan; owner?: PeerId; after?: unknown; urgent?: unknown; needs_network?: unknown; needs_worktree?: unknown; backlog?: unknown; draft?: unknown; goal?: unknown; [HOST_ROADMAP_DRAFT]?: unknown }, external?: GitHubSource, created?: () => void, fence?: () => string | undefined, hostCreatedHook?: (task: Task) => void): Promise<Task> {
     const requestCheck = this.requestCheck(by, fence);
@@ -6805,31 +6647,7 @@ export class Tasks {
       void Promise.resolve(after).then(() => this.guardedMerge(HUB, task.id, { trigger: "review" })).catch(() => this.releaseNotice(`task ${label}: auto-merge check unavailable`));
     } catch { /* an approval never fails because of the merge check */ }
   }
-  async releaseReadiness(repo: string, liveIssues: number[]) {
-    const report = await readReleaseReadiness(this.d.cwd, repo, liveIssues, { gh: this.d.sdlc?.gh, reportPolicy: this.d.sdlc?.reportPolicy });
-    if (report.documents) report.documents.documents = report.documents.documents.map(d => {
-      if (d.path && (!this.nameable(d.path) || matchesPolicy(this.d.cwd, d.path, this.d.piiPaths ?? [], true))) { const { path: _privatePath, ...metadata } = d; return metadata; }
-      return d;
-    });
-    // #481 AC12: release interval, lead time from approval to release and hotfix rate, from the shipped releases' recorded history; unknown stays null (never 0).
-    // Releases whose scope holds private work are left out, like the per-release report does.
-    const rowsNow = this.d.board.list();
-    const publicShipped = this.d.board.releases().filter(release => !rowsNow.some(task => task.release === release.id && this.isPii(task)));
-    const metrics = publicShipped.some(release => release.state === "shipped") ? releaseMetrics(publicShipped, rowsNow.filter(task => !this.isPii(task))) : undefined;
-    if (metrics) report.releaseMetrics = metrics;
-    const audit = this.auditLine();
-    if (audit) report.securityAudit = audit;
-    const trains = this.d.board.releases().filter(release => release.train && ["active", "frozen"].includes(release.state));
-    if (trains.length) {
-      const planned = trains.map(release => {
-        try { return this.releaseReport(USER, release.id); }
-        catch { return { release: { id: release.id }, readiness: { trigger: "waiting", tasks: [], blockers: ["release scope unavailable"] } }; }
-      });
-      if (planned.some(row => row.readiness.blockers.length)) { report.sourceReady = false; report.blockers.push("planned release scope is not approved or available"); }
-      return { ...report, trains: planned };
-    }
-    return report;
-  }
+  async releaseReadiness(repo: string, liveIssues: number[]) { return this.release.releaseReadiness(repo, liveIssues); }
 
   private workflowView(task: Task) {
     return criteriaView(this.d.sdlc?.config() ?? sdlcConfig(undefined), task, t => this.isPii(t));
