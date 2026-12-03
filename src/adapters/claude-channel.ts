@@ -1,10 +1,10 @@
-import { renderHeldInbox } from "../hub/delivery-public.ts";
+import { hubToolCall, text, QUEUED_COUNTED, HELD_HINT_INCLUDED, type McpToolCallState } from "../hub/mcp-tool-call.ts";
 import { realPath } from "../hub/project.ts";
 import { readChannelInstanceConfig } from "./declaration-data.ts";
 import { effectiveInstanceRoles } from "../hub/instances.ts";
 import { activeLifecycle } from "../hub/lifecycle-schema.ts";
 import { mcpServerOptions, mcpToolList, type McpSurface, type McpToolSurface } from "../hub/mcp-bridge-core.ts";
-import { profileName, projectProfile, resolveProfile, mergeProfileOverrides, type ProfileName, type ProjectProfile } from "../hub/profiles.ts";
+import { profileName, projectProfile, resolveProfile, mergeProfileOverrides, type ProjectProfile } from "../hub/profiles.ts";
 import { catalogAssignments, loadRoleCatalog, selectedRoles } from "../hub/roles.ts";
 // Claude Code channel plugin server (MCP over stdio). Bundled to plugins/agent-hub/server.js.
 // Inbound: hub `deliver` -> notifications/claude/channel. Outbound: the hub_send tool.
@@ -15,14 +15,12 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { homedir } from "node:os";
-import { ControlClient, INVOCATION_CONTROL_TIMEOUT_MS, QUESTION_CONTROL_TIMEOUT_MS } from "../hub/control-client.ts";
-import { toolWriteOperation } from "../hub/tool-request.ts";
+import { ControlClient } from "../hub/control-client.ts";
 import { channelProject } from "../hub/channel-project.ts";
 import { VERSION } from "../version.ts";
-import { IMPLEMENTER_HUB_TOOL_NAMES, IMPLEMENTER_PERMISSION_TOOL, ACTIONABLE_MESSAGE_INSTRUCTION, projectConductorTools, projectToolList, CONDUCTOR_TOOL_NAMES, DEFAULT_ROLES, roleContract, TASK_TOOL_NAMES, TASK_TOOLS, profileTaskTools } from "../hub/hub-tools.ts";
-import { frame, replyParent, sanitize, HUB_MESSAGE_INSTRUCTION, PERSON_COMMAND_INSTRUCTION, type Envelope } from "../hub/envelope.ts";
+import { DEFAULT_ROLES } from "../hub/hub-tools.ts";
+import { frame, replyParent, sanitize, type Envelope } from "../hub/envelope.ts";
 import { renderHeldHint } from "../hub/delivery-hints.ts";
-import { acceptsNativePermissionRequest, buildNativePermissionProbe, NATIVE_PERMISSION_PROBE_MAX_PER_LAUNCH } from "../hub/native-permission-request.ts";
 import { currentClaudeChannelEvidence } from "./claude-channel-evidence.ts";
 
 // A native session is pinned at launch. Unlike a new CLI invocation after `cd`,
@@ -160,7 +158,6 @@ const toolSurface = (): McpToolSurface => ({ toolsMode, channel, permissionTool,
 const surface = (): McpSurface => ({ peerId, toolsMode, channel, permissionTool, deliveryOnly, roles: roles(), sessionRoles: toolsMode ? [] : sessionRoles(), profile });
 
 const log = (line: string) => console.error(`[agent-hub] ${line}`);
-const text = (s: string) => ({ content: [{ type: "text" as const, text: s }] });
 
 const server = new Server({ name: "agent-hub", version: VERSION }, mcpServerOptions(surface()));
 
@@ -179,19 +176,6 @@ const offlineToolResult = (suffix = "") => {
  * Surfaced on the next tool result; the pull itself still happens only through hub_inbox.
  */
 let pendingQueued: { queued: number; important: number } | undefined;
-/** Marks a tool result whose text already states the queued count (#221), so the fresh-count block does not repeat it. Symbol keys never reach the client. */
-const QUEUED_COUNTED = Symbol("queuedCounted");
-/** Marks an inbox result that already renders its own bounded held/accepted delivery metadata. */
-const HELD_HINT_INCLUDED = Symbol("heldHintIncluded");
-const heldMetadataUnavailable = (value: unknown): boolean => !!value && typeof value === "object" && !Array.isArray(value)
-  && Object.keys(value).length === 1 && (value as { unavailable?: unknown }).unavailable === true;
-const heldMetadataNeedsReviewOnly = (value: unknown): boolean => {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const held = value as { count?: unknown; rows?: unknown; truncated?: unknown };
-  return Number.isSafeInteger(held.count) && (held.count as number) > 0 && held.truncated === false && Array.isArray(held.rows) && held.rows.length > 0
-    && held.rows.every(row => !!row && typeof row === "object" && !Array.isArray(row)
-      && ((row as { state?: unknown }).state === undefined || (row as { state?: unknown }).state === "needs_review"));
-};
 /** Fresh own-peer counts accompany all tool modes; only old plain sessions use advisory queued nudges. */
 async function withPendingHint<T>(result: T, recommendInbox = true): Promise<T> {
   if (hub?.standby) return result;
@@ -389,106 +373,13 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
   return list;
 });
 
-async function callTool(req: { params: { name: string; arguments?: Record<string, unknown> } }, signal?: AbortSignal) {
-  const { name, arguments: args } = req.params;
-  if (hub?.standby) return text(detached ?? HELD);
-  if (unidentified) return { ...text(UNIDENTIFIED), isError: true };
-  if (!own) return { ...text(NO_PROJECT), isError: true };
-  if (sessionJoin && !sessionSupported()) return { ...text(NO_SESSION_SUPPORT), isError: true };
-  if (permissionTool && !IMPLEMENTER_HUB_TOOL_NAMES.includes(name)) return { ...text("tool unavailable to this owned implementer child"), isError: true };
-  if (name === "hub_permission_request") {
-    const deny = (message: string) => text(JSON.stringify({ behavior: "deny", message }));
-    if (!permissionTool || !hub) return deny("hub permission unavailable");
-    if (!acceptsNativePermissionRequest(args)) {
-      // Diagnostic validation only: its response can never authorize this invalid native request.
-      if (++invalidPermissionAttempts <= NATIVE_PERMISSION_PROBE_MAX_PER_LAUNCH) {
-        const probe = buildNativePermissionProbe(args);
-        if (probe) try { await hub.request(probe, 1000); } catch { /* Old or unavailable hubs still deny locally. */ }
-      }
-      return deny("invalid native permission request");
-    }
-    try {
-      // Only this fixed client capability permits host wrapper grants; older clients keep person approval.
-      const res = await hub.request({ t: "permission_request", tool: args?.tool_name, input: args?.input, wrapperProtocol: 1 }, 3_605_000);
-      if (res.ok !== true || res.behavior !== "allow") return deny(typeof res.message === "string" ? res.message : "permission denied");
-      if (res.wrapperProtocol !== undefined && res.wrapperProtocol !== 1) return deny("unsupported host execution response");
-      const updated = res.wrapperProtocol === 1 ? res.updatedInput : undefined;
-      if (res.wrapperProtocol === 1 && (args?.tool_name !== "Bash" || !updated || typeof updated !== "object" || Array.isArray(updated) || typeof updated.command !== "string")) return deny("invalid host execution response");
-      return text(JSON.stringify({ behavior: "allow", updatedInput: updated ?? args?.input }));
-    } catch { return deny("hub permission unavailable"); }
-  }
-  if (name === "hub_delivery_done" && channel) {
-    if (!hub) return offlineToolResult();
-    const a = args ?? {};
-    const result = await hub.request({ t: "delivery_complete", deliveryId: a.delivery_id, generation: a.delivery_generation });
-    if (result.outcome === "unknown") return text(typeof result.error === "string" ? result.error : "Write outcome unknown. Inspect the delivery before another write; call again only if it is absent, with the same delivery id and generation.");
-    return text(result.ok ? "delivery completed" : `not completed: ${result.error}`);
-  }
-  if (name === "hub_inbox" && (!toolsMode || permissionTool)) {
-    let remote: string[] = [], notice = "", polling = "", counted = false, heldHint = "", metadataWarning = "", heldBodies = "", heldMetadata: unknown;
-    if (hub) {
-      try {
-        const res = await hub.request({ t: "inbox" });
-        heldMetadata = res.held;
-        try { heldBodies = renderHeldInbox(res.heldRead); } catch { heldBodies = "Held message bodies are unavailable; inspect the queue before repeating an action."; }
-        const metadataUnavailable = heldMetadataUnavailable(res.held);
-        heldHint = renderHeldHint(res.held, Date.now(), !deliveryOnly);
-        if (metadataUnavailable) metadataWarning = `Delivery confirmation metadata is unavailable; inspect ahub queue list --peer ${sanitize(peerId)} before deciding whether anything is waiting.`;
-        if (!res.ok) notice = `not read: ${res.error}`;
-        else if (!Array.isArray(res.envs)) notice = "not read: malformed daemon inbox response";
-        else {
-          pendingQueued = { queued: typeof res.waiting === "number" ? res.waiting : 0, important: typeof res.waitingImportant === "number" ? res.waitingImportant : 0 };
-          remote = (res.envs as Envelope[]).map(frame);
-          if (!heldHint && !heldBodies && Number.isSafeInteger(res.pollingAdvice?.count) && res.pollingAdvice.count >= 3 && Number.isSafeInteger(res.pollingAdvice?.minutes) && res.pollingAdvice.minutes >= 0 && res.pollingAdvice.minutes <= 10) polling = `[polling detected] ${res.pollingAdvice.count} empty reads in ${res.pollingAdvice.minutes} min with no assigned work: end your turn`;
-          // #713: a pull drains what fits one read; what is left is said plainly, with what to do about it. The count already says how many remain, so the pending hint adds only the important ones (#221).
-          if (res.waiting) { notice = `(${res.waiting} more waiting: call hub_inbox again before you start work)`; counted = true; }
-        }
-      } catch { notice = "not read: daemon inbox unavailable; inspect the connection before another read"; }
-    } else notice = offline();
-    // Only pushes without a journal delivery id enter this buffer. Pull completion belongs to the daemon.
-    const out = [...inbox.splice(0), ...remote];
-    if (notice) out.push(notice);
-    if (heldHint) out.push(heldHint);
-    if (metadataWarning) out.push(metadataWarning);
-    let body = out.length ? out.join("\n\n") : heldBodies ? "(no queued hub messages)" : "(no queued hub messages)\nNothing is waiting. Do not poll: if you have no assigned task, report and end your turn; new work waits here for your next boundary.";
-    if (out.length === 1 && out[0] === heldHint && heldHint && heldMetadataNeedsReviewOnly(heldMetadata)) {
-      body = `(no queued hub messages)\n\n${body}`;
-    }
-    const result = text(polling ? `${body}\n${polling}` : body);
-    if (heldBodies) result.content.push({ type: "text", text: heldBodies });
-    if (counted) Object.defineProperty(result, QUEUED_COUNTED, { value: true });
-    if (heldHint || heldBodies || metadataWarning) Object.defineProperty(result, HELD_HINT_INCLUDED, { value: true });
-    return detached === "detached by the person" ? { ...result, isError: true } : result;
-  }
-  if (name === "hub_send") {
-    const { text: body, to, reply_to } = (args ?? {}) as { text?: string; to?: string[]; reply_to?: string };
-    if (!hub) return offlineToolResult(" Message not sent.");
-    const res = await hub.request({ t: "send", body, to, reply_to });
-    if (!res.ok) return text(`not sent: ${res.error}`);
-    if (res.recorded) return text("recorded only ([FYI]): it is on the hub console and log, and no peer spent a turn on it");
-    if (res.dropped === "hop") return text(res.notice);
-    const sent = `sent to: ${res.targets.join(", ") || "(no other peers attached)"}`;
-    return text(typeof res.notice === "string" ? `${sent}; ${res.notice}` : sent);
-  }
-  if (TASK_TOOL_NAMES.has(name) || CONDUCTOR_TOOL_NAMES.has(name)) {
-    if (!hub) return offlineToolResult();
-    // #445 C2: a daemon that predates invocations would answer with a generic unknown-operation error; say what is missing instead.
-    if (name === "hub_invoke" && !hub.features.includes("invocation")) return { ...text("error: this hub does not support invocations; restart it with the current agent-hub release (ahub restart)"), isError: true };
-    // #1053: a hub that predates questions would answer "unknown operation"; say what is missing, and what to do meanwhile.
-    if (name === "hub_ask" && !hub.features.includes("questions")) return { ...text("error: this hub does not support questions; restart it with the current agent-hub release (ahub restart), or ask the person with hub_send"), isError: true };
-    const rawArgs = args ?? {}, operation = toolWriteOperation({ t: "task", op: name });
-    let taskArgs = rawArgs, requestId: unknown;
-    if (operation && Object.hasOwn(rawArgs, "request_id")) {
-      requestId = rawArgs.request_id;
-      const { request_id: _requestId, ...withoutRequestId } = rawArgs;
-      taskArgs = withoutRequestId;
-    }
-    const res = await hub.request({ t: "task", op: name, args: taskArgs, ...(requestId !== undefined ? { requestId } : {}) }, name === "hub_invoke" ? INVOCATION_CONTROL_TIMEOUT_MS : name === "hub_ask" ? QUESTION_CONTROL_TIMEOUT_MS : undefined, name === "hub_invoke" || name === "hub_ask" ? signal : undefined);
-    if (res.outcome === "unknown") return text(typeof res.error === "string" ? res.error : "Write outcome unknown. Inspect the task before another write; call again only if it is absent, with the same request_id and arguments.");
-    return { ...text(res.ok ? res.text : `error: ${res.error}`), ...(res.ok ? {} : { isError: true }) };
-  }
-  return text(`unknown tool ${name}`);
-}
+const toolCallState: McpToolCallState = {
+  get hub() { return hub; }, get detached() { return detached; }, offline, offlineToolResult, unidentified, own: !!own, sessionJoin: !!sessionJoin, sessionSupported, permissionTool, toolsMode, channel, deliveryOnly, peerId, inbox,
+  get invalidPermissionAttempts() { return invalidPermissionAttempts; }, set invalidPermissionAttempts(value) { invalidPermissionAttempts = value; },
+  get pendingQueued() { return pendingQueued; }, set pendingQueued(value) { pendingQueued = value; },
+  HELD, NO_PROJECT, NO_SESSION_SUPPORT, UNIDENTIFIED,
+};
+async function callTool(req: { params: { name: string; arguments?: Record<string, unknown> } }, signal?: AbortSignal) { return hubToolCall(toolCallState, req, signal); }
 
 // Inbox results still show fresh counts, without telling a held or refused reader to retry in a loop.
 server.setRequestHandler(CallToolRequestSchema, async (req, extra) => withPendingHint(await callTool(req, extra.signal), req.params.name !== "hub_inbox" && req.params.name !== "hub_source_read"));

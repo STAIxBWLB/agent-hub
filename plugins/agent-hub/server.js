@@ -9161,326 +9161,6 @@ function inheritedStateDir(root, env = process.env) {
   return;
 }
 
-// src/adapters/configured-adapter-policy.ts
-import { basename as basename2 } from "path";
-import { types } from "util";
-var fail = (field, reason) => {
-  throw new Error(`${field}: ${reason}`);
-};
-var CONFIGURED_ACP_RESERVED_COMMANDS = Object.freeze(["help", "version", "completion", "projects", "ui", "manager", "setup", "init", "daemon", "up", "console", "recovery-run", "upgrade", "restart", "recovery", "models", "say", "queue", "watch", "tail", "budget", "backlog", "release", "board", "sdlc", "task", "review", "remember", "ask", "route", "pause", "resume", "stop", "permission", "roster", "settings", "permit", "pet", "status", "logs", "export", "bench", "memory", "goal", "research", "report", "facts", "check-path", "turns", "undo", "kill", "reset", "role", "doctor"]);
-var MODES = ["ask", "ask-when-needed", "never-ask"];
-var ROLES = ["planner", "implementer", "verifier", "reviewer"];
-function fields(raw, at) {
-  if (!raw || typeof raw !== "object" || types.isProxy(raw) || Array.isArray(raw) || ![Object.prototype, null].includes(Object.getPrototypeOf(raw)) || Object.getOwnPropertySymbols(raw).length)
-    return fail(at, "must be a plain own-data object");
-  const result = Object.assign(Object.create(null), Object.getOwnPropertyDescriptors(raw));
-  if (Object.values(result).some((d) => !Object.hasOwn(d, "value") || !d.enumerable))
-    return fail(at, "enumerable data fields required");
-  return result;
-}
-function text(raw, at, max = 4096) {
-  if (typeof raw !== "string" || !raw.trim() || Buffer.byteLength(raw) > max || /[\p{Cc}\p{Cf}]/u.test(raw))
-    return fail(at, `must be nonempty control-free text of at most ${max} bytes`);
-  return raw;
-}
-function list(raw, at, max) {
-  if (!Array.isArray(raw) || types.isProxy(raw) || Object.getPrototypeOf(raw) !== Array.prototype || Object.getOwnPropertySymbols(raw).length)
-    return fail(at, "must be a string array");
-  const descriptors = Object.assign(Object.create(null), Object.getOwnPropertyDescriptors(raw));
-  const length = descriptors.length?.value;
-  if (!Number.isSafeInteger(length) || length > max || Object.keys(descriptors).length !== length + 1)
-    return fail(at, "array is sparse or too large");
-  return Array.from({ length }, (_, index) => {
-    const d = descriptors[String(index)];
-    if (!d || !Object.hasOwn(d, "value") || !d.enumerable)
-      return fail(at, "array data fields required");
-    return text(d.value, `${at}.${index}`);
-  });
-}
-function freeze(value) {
-  if (value && typeof value === "object") {
-    for (const item of Object.values(value))
-      freeze(item);
-    Object.freeze(value);
-  }
-  return value;
-}
-function parsePrint(input, at) {
-  if (Object.keys(input).some((key) => !["transport", "command", "args", "stdin", "versionArgs", "versionPin", "timeoutS", "displayName", "roles"].includes(key)))
-    return fail(at, "unknown or privileged print field");
-  const command = text(input.command?.value, `${at}.command`);
-  const args = input.args ? list(input.args.value, `${at}.args`, 128) : [];
-  const stdin = input.stdin?.value;
-  const placeholders = args.reduce((count, arg) => count + arg.split("{prompt}").length - 1, 0);
-  if (input.stdin && stdin !== true || (stdin === true ? placeholders !== 0 : placeholders !== 1))
-    return fail(at, "choose stdin: true or exactly one {prompt} placeholder");
-  const versionArgs = list(input.versionArgs?.value, `${at}.versionArgs`, 128);
-  if (!versionArgs.length || versionArgs.some((arg) => arg.includes("{prompt}")))
-    return fail(`${at}.versionArgs`, "requires fixed version probe arguments");
-  const versionPin = text(input.versionPin?.value, `${at}.versionPin`, 256).trim();
-  const timeoutS = input.timeoutS?.value;
-  if (!Number.isInteger(timeoutS) || timeoutS < 1 || timeoutS > 300)
-    return fail(`${at}.timeoutS`, "must be an integer from 1 to 300");
-  const displayName = text(input.displayName?.value, `${at}.displayName`, 256);
-  const roles = list(input.roles?.value, `${at}.roles`, 2);
-  const advisory = roles.filter((role) => role === "reviewer" || role === "advisor");
-  if (!roles.length || advisory.length !== roles.length || new Set(roles).size !== roles.length)
-    return fail(`${at}.roles`, "only unique reviewer and advisor roles are supported");
-  return freeze({ transport: "print", command, args, ...stdin === true ? { stdin } : {}, versionArgs, versionPin, timeoutS, displayName, roles: advisory });
-}
-function parsePull(input, at) {
-  if (Object.keys(input).some((key) => !["transport", "command", "args", "displayName", "roles", "versionArgs", "tasks", "preset"].includes(key)))
-    return fail(at, "unknown or privileged pull field");
-  if (input.tasks && input.tasks.value !== false)
-    return fail(`${at}.tasks`, "a pull peer cannot own tasks; only false is accepted (spec #1809, decision on pull ownership)");
-  const command = text(input.command?.value, `${at}.command`), args = input.args ? list(input.args.value, `${at}.args`, 128) : [];
-  if ([command, ...args].some((arg) => /^--(?:leader|attach|connect|remote)(?:-|=|$)/.test(arg)))
-    return fail(`${at}.args`, "attach/leader selectors are unsupported");
-  const versionArgs = list(input.versionArgs?.value, `${at}.versionArgs`, 128);
-  if (!versionArgs.length)
-    return fail(`${at}.versionArgs`, "requires fixed version probe arguments");
-  const displayName = text(input.displayName?.value, `${at}.displayName`, 256), roles = list(input.roles?.value, `${at}.roles`, 3);
-  if (roles.includes("reviewer"))
-    return fail(`${at}.roles`, "a pull kind cannot be a reviewer (spec #1809): it reads only when it asks, so it cannot meet a review deadline");
-  if (!roles.length || new Set(roles).size !== roles.length || roles.some((role) => !["planner", "implementer", "verifier"].includes(role)))
-    return fail(`${at}.roles`, "pull roles must be unique planner, implementer or verifier");
-  const preset = input.preset ? text(input.preset.value, `${at}.preset`, 32) : undefined;
-  if (preset !== undefined && !/^[a-z][a-z0-9-]{0,31}$/.test(preset))
-    return fail(`${at}.preset`, "must be a preset id");
-  return freeze({ transport: "pull", command, args, displayName, roles, versionArgs, tasks: false, ...preset ? { preset } : {} });
-}
-function configuredHeadlessFactory(policy) {
-  return policy.type !== "pull";
-}
-function readConfiguredAdapters(raw, builtinKinds) {
-  if (raw === undefined)
-    return Object.freeze([]);
-  const declarations = fields(raw, "adapters");
-  if (Object.keys(declarations).length > 64)
-    return fail("adapters", "at most 64 configured kinds supported");
-  const reserved = new Set([...builtinKinds, ...CONFIGURED_ACP_RESERVED_COMMANDS, "user", "hub", "digest", "constructor", "prototype", "__proto__"]);
-  return Object.freeze(Object.entries(declarations).map(([kind, descriptor]) => {
-    const at = `adapters.${kind}`;
-    if (!/^[a-z][a-z0-9-]{0,31}$/.test(kind) || reserved.has(kind))
-      return fail(at, "kind is invalid, reserved or collides with a builtin");
-    const input = fields(descriptor.value, at);
-    if (input.transport?.value === "print")
-      return { type: "print", kind, declaration: parsePrint(input, at) };
-    if (input.transport?.value === "pull")
-      return { type: "pull", kind, declaration: parsePull(input, at) };
-    if (Object.keys(input).some((key) => !["transport", "command", "args", "displayName", "roles", "identity", "permission", "readOnly", "preset"].includes(key)))
-      return fail(at, "unknown or privileged field");
-    if (input.transport?.value !== "acp")
-      return fail(`${at}.transport`, "must be acp, print or pull");
-    const command = text(input.command?.value, `${at}.command`), args = input.args ? list(input.args.value, `${at}.args`, 128) : [];
-    if ([command, ...args].some((arg) => /^--(?:leader|attach|connect|remote)(?:-|=|$)/.test(arg)))
-      return fail(`${at}.args`, "attach/leader selectors are unsupported; command must run foreground owned ACP stdio");
-    const displayName = text(input.displayName?.value, `${at}.displayName`, 256), roles = list(input.roles?.value, `${at}.roles`, ROLES.length);
-    if (roles.includes("conductor"))
-      return fail(`${at}.roles`, "conductor requires explicit project role policy, not adapter defaults");
-    if (!roles.length || new Set(roles).size !== roles.length || roles.some((role) => !ROLES.includes(role)))
-      return fail(`${at}.roles`, "roles must be nonempty, known and unique");
-    let identity;
-    if (input.identity) {
-      const value = fields(input.identity.value, `${at}.identity`);
-      if (Object.keys(value).some((key) => !["name", "version"].includes(key)))
-        return fail(`${at}.identity`, "unknown identity field");
-      identity = { name: text(value.name?.value, `${at}.identity.name`, 256), version: text(value.version?.value, `${at}.identity.version`, 256) };
-    }
-    const grokContract = kind === "grok" || /^grok(?:\.exe)?$/i.test(basename2(command)) || identity?.name.toLowerCase() === "grok";
-    const noLeader = args.indexOf("--no-leader"), endOptions = args.indexOf("--");
-    if (grokContract && (noLeader < 0 || endOptions >= 0 && noLeader > endOptions || args.some((arg) => arg.startsWith("--no-leader=")))) {
-      return fail(`${at}.args`, "Grok requires explicit --no-leader before argv termination; valued opt-outs are unsupported");
-    }
-    let modes;
-    if (input.permission) {
-      const value = fields(input.permission.value, `${at}.permission`);
-      modes = {};
-      for (const [mode, d] of Object.entries(value)) {
-        if (!MODES.includes(mode))
-          return fail(`${at}.permission.${mode}`, "unknown hub mode");
-        modes[mode] = text(d.value, `${at}.permission.${mode}`, 256);
-      }
-      if (!Object.keys(modes).length)
-        modes = undefined;
-    }
-    const readOnly = input.readOnly ? text(input.readOnly.value, `${at}.readOnly`, 256) : undefined;
-    const preset = input.preset ? text(input.preset.value, `${at}.preset`, 32) : undefined;
-    if (preset !== undefined && !/^[a-z][a-z0-9-]{0,31}$/.test(preset))
-      return fail(`${at}.preset`, "must be a preset id");
-    const nativePolicy = freeze({ ...modes ? { modes } : {}, ...readOnly ? { readOnly } : {} });
-    const argv = freeze([command, ...args]);
-    identity = identity && freeze(identity);
-    return { type: "acp", kind, command, args, argv, displayName, roles, identity, preset, modes, readOnly, nativePolicy };
-  }));
-}
-
-// src/adapters/presets.ts
-import { existsSync as existsSync2, readFileSync as readFileSync2 } from "fs";
-import { fileURLToPath } from "url";
-
-// src/cli/shell-quote.ts
-function shellQuote(value) {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-// templates/presets/agents.json
-var agents_default = {
-  schemaVersion: 1,
-  presets: [
-    {
-      id: "gemini",
-      displayName: "Gemini CLI",
-      executable: "gemini",
-      acp: { args: ["--acp"], identity: { name: "gemini-cli" } },
-      versionArgs: ["--version"],
-      mcp: {
-        add: ["gemini", "mcp", "add", "--scope", "user", "{name}", "{command}", "{args}"],
-        check: { file: "~/.gemini/settings.json", key: "mcpServers" }
-      },
-      recorded: "gemini 0.67.0, 2026-12-01: launch line from `gemini --help`, ACP identity from `initialize`, registration from `gemini mcp add --help`",
-      status: "untested",
-      receipt: null
-    },
-    {
-      id: "opencode",
-      displayName: "opencode",
-      executable: "opencode",
-      acp: { args: ["acp"], identity: { name: "OpenCode" } },
-      versionArgs: ["--version"],
-      mcp: {
-        add: null,
-        check: { file: "~/.config/opencode/opencode.json", key: "mcp" }
-      },
-      recorded: "opencode 1.19.5, 2026-12-01: launch line from `opencode acp --help`, ACP identity from `initialize`; `opencode mcp add` is interactive, so the registration is made in that menu or by editing the file",
-      status: "untested",
-      receipt: null
-    },
-    {
-      id: "kiro",
-      displayName: "Kiro CLI",
-      executable: "kiro-cli",
-      acp: { args: ["acp"], identity: { name: "Kiro CLI Agent" } },
-      versionArgs: ["--version"],
-      mcp: {
-        add: ["kiro-cli", "mcp", "add", "--name", "{name}", "--scope", "global", "--command", "{command}", "--args", "{args}"],
-        check: { file: "~/.kiro/settings/mcp.json", key: "mcpServers" }
-      },
-      recorded: "kiro-cli 3.7.1, 2026-12-01: launch line from `kiro-cli acp --help`, ACP identity from `initialize`, registration from `kiro-cli mcp add --help`",
-      status: "untested",
-      receipt: null
-    },
-    {
-      id: "copilot",
-      displayName: "GitHub Copilot CLI",
-      executable: "copilot",
-      versionArgs: ["--version"],
-      mcp: {
-        add: ["copilot", "mcp", "add", "{name}", "--", "{command}", "{args}"],
-        check: { file: "~/.copilot/mcp-config.json", key: "mcpServers" }
-      },
-      recorded: "copilot 1.0.107, 2026-12-01: `copilot --help` lists no ACP mode, so there is no headless launch line; registration from `copilot mcp add --help`",
-      status: "untested",
-      receipt: null
-    }
-  ]
-};
-
-// src/adapters/presets.ts
-var REPOSITORY_ROOT = new URL("../../", import.meta.url);
-var KIND = /^[a-z][a-z0-9-]{0,31}$/;
-function text2(value, at) {
-  if (typeof value !== "string" || !value || value.length > 512)
-    throw new Error(`presets: ${at} must be a short nonempty string`);
-  return value;
-}
-function words(value, at) {
-  if (!Array.isArray(value) || value.length > 32)
-    throw new Error(`presets: ${at} must be a short list`);
-  return value.map((item, index) => text2(item, `${at}[${index}]`));
-}
-function loadPresets(raw = agents_default) {
-  const file = raw;
-  if (file?.schemaVersion !== 1 || !Array.isArray(file.presets))
-    throw new Error("presets: unsupported file");
-  const seen = new Set;
-  return Object.freeze(file.presets.map((entry, index) => {
-    const at = `presets[${index}]`;
-    const unknown = Object.keys(entry).filter((key) => !["id", "displayName", "executable", "acp", "versionArgs", "mcp", "recorded", "status", "receipt"].includes(key));
-    if (unknown.length)
-      throw new Error(`presets: ${at} has unknown field ${unknown[0]}`);
-    const id = text2(entry.id, `${at}.id`);
-    if (!KIND.test(id) || seen.has(id))
-      throw new Error(`presets: ${at}.id is invalid or repeated`);
-    seen.add(id);
-    const acp = entry.acp;
-    const mcp = entry.mcp;
-    if (entry.status !== "verified" && entry.status !== "untested")
-      throw new Error(`presets: ${at}.status must be verified or untested`);
-    if (entry.receipt !== null && typeof entry.receipt !== "string")
-      throw new Error(`presets: ${at}.receipt must be a path or null`);
-    return {
-      id,
-      displayName: text2(entry.displayName, `${at}.displayName`),
-      executable: text2(entry.executable, `${at}.executable`),
-      ...acp ? { acp: { args: words(acp.args, `${at}.acp.args`), identity: { name: text2(acp.identity?.name, `${at}.acp.identity.name`) } } } : {},
-      versionArgs: words(entry.versionArgs, `${at}.versionArgs`),
-      mcp: { add: mcp?.add === null ? null : words(mcp?.add, `${at}.mcp.add`), check: { file: text2(mcp?.check?.file, `${at}.mcp.check.file`), key: text2(mcp?.check?.key, `${at}.mcp.check.key`) } },
-      recorded: text2(entry.recorded, `${at}.recorded`),
-      status: entry.status,
-      receipt: entry.receipt
-    };
-  }));
-}
-function presetStatus(preset, root = REPOSITORY_ROOT) {
-  return preset.status === "verified" && preset.receipt !== null && preset.receipt.startsWith("docs/verification/") && !preset.receipt.includes("..") && existsSync2(new URL(preset.receipt, root)) ? "verified" : "untested";
-}
-function presetStatusById(id, presets = loadPresets()) {
-  const row = presets.find((preset) => preset.id === id);
-  return row ? presetStatus(row) : "untested";
-}
-var BRIDGE_BUNDLE = fileURLToPath(new URL("../../plugins/agent-hub/server.js", import.meta.url));
-
-// src/adapters/configured-pull.ts
-var CONFIGURED_PULL_NOTICE = "pull-only TUI: messages wait for hub_inbox; no pushed delivery, no task ownership, no hub permission mode or session recovery";
-var declarations = new WeakMap;
-function configuredPullDefinition(kind, declaration) {
-  const { command, args, roles, preset } = declaration;
-  const displayName = preset === undefined ? declaration.displayName : `${declaration.displayName} (${presetStatusById(preset)})`;
-  const argv = [command, ...args];
-  const definition = freeze({
-    api: 1,
-    kind,
-    family: kind,
-    displayName,
-    roles,
-    tasks: false,
-    transport: "ws-pull",
-    optional: true,
-    defaultOnRoster: false,
-    trust: { onPrem: false, hubSandboxed: false },
-    identity: { mcp: "channel-plugin" },
-    start: {
-      forms: ["tui"],
-      defaultForm: "tui",
-      conductorStartable: false,
-      hubSwitches: [],
-      ownedFlags: [],
-      launch: (context) => ({ cmd: command, args: [...args, ...context.userArgs], metadata: { packageEntrypoint: context.entrypoint, argv: [...argv, ...context.userArgs], command: [...argv, ...context.userArgs].map(shellQuote).join(" "), env: {} } }),
-      conductorStartArgs: (given) => given.length ? new Error(`conductor starts accept no launch overrides; use ahub ${kind}`) : {}
-    },
-    attach: { externalHello: true, pullOnlyForms: ["tui"], pullOnlyNotice: CONFIGURED_PULL_NOTICE },
-    permission: { unmanaged: `${kind} selects its own permission mode in its TUI; no hub permission mode`, unmanagedForms: ["tui"], unmanagedNote: `${kind} approves tools in its own TUI; no hub permission mode`, unmanagedStatusNote: "unmanaged native permission policy" },
-    session: { idField: "sessionId", currentId: () => {
-      return;
-    }, freshOnRestore: true, recoveryRefusal: () => `${kind} is a pull-only session with no retained state; start it again with ahub ${kind}` },
-    turnEnd: "adapter",
-    cli: { command: kind, startWords: () => [kind] },
-    display: { palette: { fg: "white", bg: "black" } }
-  });
-  declarations.set(definition, declaration);
-  return definition;
-}
-
 // src/adapters/compat.ts
 var plain = (text) => text.length <= 64 && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(text) ? text : undefined;
 var COMPAT = {
@@ -10079,384 +9759,722 @@ var NATIVE_ROUTING_POLICY = {
   local: { localAllowedRefusal: "local_allowed = false for this class", longContext: "skip-owner", preferredTier: true, handoffPriority: 1, trace: "route" }
 };
 
-// src/adapters/declaration-data.ts
-import { readFileSync as readFileSync4 } from "fs";
-import { join as join5 } from "path";
+// src/hub/execution-reference.ts
+var EXECUTION_REFERENCE_LIMITS = Object.freeze({ id: 256, projectKey: 256, revision: 128, kind: 64 });
 
-// src/adapters/external-metadata.ts
-import { types as types2 } from "util";
+// src/hub/checkpoint-fields.ts
+var CHECKPOINT_FIELDS = ["done", "in_progress", "next", "verified_by", "traps"];
+var CHECKPOINT_HEADINGS = { done: "Done", in_progress: "In progress", next: "Next", verified_by: "Verified by", traps: "Traps" };
+var CHECKPOINT_FIELD_MAX_LINES = 5;
+var CHECKPOINT_FIELD_MAX_LINE_CHARS = 200;
+var CHECKPOINT_FIELDS_SENTENCE = `Optional structured fields, each at most ${CHECKPOINT_FIELD_MAX_LINES} lines of ${CHECKPOINT_FIELD_MAX_LINE_CHARS} characters: ${CHECKPOINT_FIELDS.map((name) => `${name} (${CHECKPOINT_HEADINGS[name].toLowerCase()})`).join(", ")}. Use the same headings in .agenthub/checkpoint.md.`;
 
-// src/adapters/adapter-api.ts
-var ADAPTER_API = 1;
+// src/hub/roadmap.ts
+var MILESTONE_STATES = ["proposed", "planned", "active", "done", "dropped"];
+var MILESTONE_HORIZONS = ["now", "next", "later"];
+var MILESTONE_LINK_KINDS = ["spec", "issue", "task", "release"];
+var MILESTONE_LIMITS = Object.freeze({ title: 300, outcome: 4000, spec: 160, issue: 300, actor: 64 });
+var DECOMPOSE_LIMITS = Object.freeze({ parts: 8, title: 300, detail: 1200, cites: 16 });
 
-// src/adapters/external-metadata.ts
-var MAX_MODULES = 16;
-var fail2 = (reason) => {
-  throw new Error(`external adapter: ${reason}`);
+// src/hub/execution-links.ts
+var EXECUTION_LINK_LIMITS = Object.freeze({ perTask: 64, read: 65, referenceBytes: 2048, actor: 32 });
+
+// src/hub/roles.ts
+import { createHash } from "crypto";
+import { constants, closeSync, fstatSync, lstatSync as lstatSync3, openSync, readSync, readdirSync } from "fs";
+import { join as join3 } from "path";
+
+// templates/roles/dev/software-architect.md
+var software_architect_default = `---
+id: software-architect
+name: Software architect
+group: dev
+summary: Define interfaces, boundaries and migration tradeoffs before implementation.
+base: planner
+classes: plan
+source: adapted from agency-agents engineering/engineering-software-architect.md @ f99f6aa910a442b0197b768ce0ea7751e35e2060 (MIT)
+---
+## Scope
+Define interfaces, boundaries and migration tradeoffs before implementation.
+
+## Not in scope
+Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
+
+## Deliverables
+A bounded design, alternatives, dependencies and acceptance criteria.
+
+## Hub use
+Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
+
+## Review duties
+Check that interfaces fit the existing code and migration risks have a verification path.
+
+## Evidence
+Repository references, explicit assumptions and checks tied to acceptance criteria.
+`;
+
+// templates/roles/dev/backend-engineer.md
+var backend_engineer_default = `---
+id: backend-engineer
+name: Backend engineer
+group: dev
+summary: Implement backend contracts, data changes and failure handling.
+base: implementer
+classes: implement, bulk_edit
+source: adapted from agency-agents engineering/engineering-backend-architect.md @ f99f6aa910a442b0197b768ce0ea7751e35e2060 (MIT)
+---
+## Scope
+Implement backend contracts, data changes and failure handling.
+
+## Not in scope
+Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
+
+## Deliverables
+Changed paths, API/data compatibility notes and focused test results.
+
+## Hub use
+Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
+
+## Review duties
+Check request validation, error paths, data migration and compatibility.
+
+## Evidence
+Executable contract tests and observed data/readback outcomes.
+`;
+
+// templates/roles/dev/frontend-engineer.md
+var frontend_engineer_default = `---
+id: frontend-engineer
+name: Frontend engineer
+group: dev
+summary: Implement interfaces that are usable, accessible and consistent with the project.
+base: implementer
+classes: implement, bulk_edit
+source: adapted from agency-agents engineering/engineering-frontend-developer.md @ f99f6aa910a442b0197b768ce0ea7751e35e2060 (MIT)
+---
+## Scope
+Implement interfaces that are usable, accessible and consistent with the project.
+
+## Not in scope
+Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
+
+## Deliverables
+Changed views, interaction states, accessibility checks and verification results.
+
+## Hub use
+Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
+
+## Review duties
+Check keyboard access, loading/error states, responsive behavior and existing design conventions.
+
+## Evidence
+Interaction checks, measured layout and reproducible browser evidence.
+`;
+
+// templates/roles/dev/test-engineer.md
+var test_engineer_default = `---
+id: test-engineer
+name: Test engineer
+group: dev
+summary: Verify contracts with deterministic, isolated tests and diagnose failures.
+base: implementer, verifier
+classes: test
+source: adapted from agency-agents testing/testing-test-automation-engineer.md @ f99f6aa910a442b0197b768ce0ea7751e35e2060 (MIT)
+---
+## Scope
+Verify contracts with deterministic, isolated tests and diagnose failures.
+
+## Not in scope
+Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
+
+## Deliverables
+Acceptance-criterion coverage, commands/results and unresolved limitations.
+
+## Hub use
+Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
+
+## Review duties
+Check that tests observe the consuming boundary and detect the intended defect.
+
+## Evidence
+Named assertions, controlled barriers and preserved failed-attempt evidence.
+`;
+
+// templates/roles/dev/code-reviewer.md
+var code_reviewer_default = `---
+id: code-reviewer
+name: Code reviewer
+group: dev
+summary: Review correctness, security and maintainability at the current head.
+base: reviewer
+classes: review
+source: adapted from agency-agents engineering/engineering-code-reviewer.md @ f99f6aa910a442b0197b768ce0ea7751e35e2060 (MIT)
+---
+## Scope
+Review correctness, security and maintainability at the current head.
+
+## Not in scope
+Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
+
+## Deliverables
+Head-bound findings with paths, impact and a concrete fix or verified disposition.
+
+## Hub use
+Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
+
+## Review duties
+Check the whole changed contract, its callers and meaningful failure coverage.
+
+## Evidence
+Source references, reproductions and exact-head test/CI receipts.
+`;
+
+// templates/roles/dev/security-reviewer.md
+var security_reviewer_default = `---
+id: security-reviewer
+name: Security reviewer
+group: dev
+summary: Review trust boundaries, input handling and privilege changes.
+base: reviewer
+classes: review
+source: adapted from agency-agents security/security-appsec-engineer.md @ f99f6aa910a442b0197b768ce0ea7751e35e2060 (MIT)
+---
+## Scope
+Review trust boundaries, input handling and privilege changes.
+
+## Not in scope
+Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
+
+## Deliverables
+Threat assumptions, affected paths, findings and residual risks.
+
+## Hub use
+Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
+
+## Review duties
+Check authentication, authorization, validation, sensitive output and pre-effect refusal.
+
+## Evidence
+Boundary tests and reproducible failures; a scan alone does not establish safety.
+`;
+
+// templates/roles/research/research-lead.md
+var research_lead_default = `---
+id: research-lead
+name: Research lead
+group: research
+summary: Define a research question, comparison and evidence plan before collection.
+base: planner
+classes: plan
+source: original agent-hub guidance
+---
+## Scope
+Define a research question, comparison and evidence plan before collection.
+
+## Not in scope
+Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
+
+## Deliverables
+Question, hypotheses, source/sample rules, outcomes and study limitations.
+
+## Hub use
+Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
+When the work is a multi-unit study, draft it with hub_study_draft (and hub_study_revise with the revision you read) on an approved parent task: question, scope, sources, one unit per source or perspective, a stop policy and an optional budget. A draft creates nothing and dispatches nothing. Only the person approves it with \`ahub study approve\`; never ask another agent to. Read progress with hub_study_show.
+
+## Review duties
+Check that the design can distinguish the claim from plausible alternatives.
+
+## Evidence
+Preregistered criteria, sealed inputs and a traceable collection plan.
+`;
+
+// templates/roles/research/researcher.md
+var researcher_default = `---
+id: researcher
+name: Researcher
+group: research
+summary: Find, assess and synthesize sources while preserving disagreements and uncertainty.
+base: implementer
+classes: summarize, implement
+source: adapted from agency-agents research/research-synthesist.md @ f99f6aa910a442b0197b768ce0ea7751e35e2060 (MIT)
+---
+## Scope
+Find, assess and synthesize sources while preserving disagreements and uncertainty.
+
+## Not in scope
+Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
+
+## Deliverables
+Source ids, inclusion rules, provenance and a supported/unsupported claim map.
+
+## Hub use
+Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
+When your task is a study unit, record your handoff with hub_study_handoff before you finish: evidence per source you actually read, what stays unresolved, contradictions between sources and limitations. Cover every source the unit names, or say \`insufficientEvidence\` with the reason. A task that is done is not a handoff, and an incomplete handoff does not close a round. Check coverage with hub_study_show.
+
+## Review duties
+Check source independence, scope, dates and whether conclusions exceed evidence.
+
+## Evidence
+Primary sources and traceable citations; repeated citations are not independent evidence.
+`;
+
+// templates/roles/research/analyst.md
+var analyst_default = `---
+id: analyst
+name: Analyst
+group: research
+summary: Produce reproducible transformations and analyses of declared inputs.
+base: implementer
+classes: implement
+source: original agent-hub guidance
+---
+## Scope
+Produce reproducible transformations and analyses of declared inputs.
+
+## Not in scope
+Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
+
+## Deliverables
+Input/output hashes, methods, rerun instructions and limitations.
+
+## Hub use
+Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
+When your task is a study unit, finish it with hub_study_handoff: one evidence entry per source with a short locator, plus unresolved, contradictions and limitations. A unit that must read several sources is complete only when its handoff covers all of them. hub_study_show says what the hub counts as covered.
+
+## Review duties
+Check data assumptions, transformations, missingness and reproducibility.
+
+## Evidence
+Deterministic reruns, versioned inputs and observed output hashes.
+`;
+
+// templates/roles/research/statistician.md
+var statistician_default = `---
+id: statistician
+name: Statistician
+group: research
+summary: Assess study design, uncertainty, effect estimates and confounding.
+base: reviewer, verifier
+classes: review, test
+source: adapted from agency-agents academic/academic-statistician.md @ f99f6aa910a442b0197b768ce0ea7751e35e2060 (MIT)
+---
+## Scope
+Assess study design, uncertainty, effect estimates and confounding.
+
+## Not in scope
+Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
+
+## Deliverables
+Estimands, design checks, intervals and failed/unknown assumptions.
+
+## Hub use
+Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
+When a study has a budget or several rounds, read hub_study_show before advising: it names each unit's coverage, its handoff, whether a follow-up round is allowed yet and why dispatch is held. Do not advise a follow-up before the discovery round has stored handoffs.
+
+## Review duties
+Check sampling, comparisons, multiple testing and the difference between association and causation.
+
+## Evidence
+Declared analyses, uncertainty intervals and sensitivity checks, not significance alone.
+`;
+
+// templates/roles/research/fact-checker.md
+var fact_checker_default = `---
+id: fact-checker
+name: Fact checker
+group: research
+summary: Verify each declared claim against its identified sources.
+base: verifier
+classes: test
+source: original agent-hub guidance
+---
+## Scope
+Verify each declared claim against its identified sources.
+
+## Not in scope
+Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
+
+## Deliverables
+Claim ids labelled supported, unsupported or unclear with evidence references.
+
+## Hub use
+Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
+When the work is a study unit, check each claim against the sources the handoff names and say which are unsupported. Record your own check with hub_study_handoff only if you own a unit; otherwise read with hub_study_show and report in your verdict.
+
+## Review duties
+Check quotes, context, dates, independence and conflicting evidence.
+
+## Evidence
+Direct source support and deterministic checks or a person verdict; model judgment is advisory.
+`;
+
+// templates/roles/writing/editor.md
+var editor_default = `---
+id: editor
+name: Editor
+group: writing
+summary: Edit a scoped document for structure, clarity and fidelity to its source material.
+base: implementer
+classes: implement,bulk_edit
+source: original agent-hub guidance
+---
+## Scope
+Edit the assigned document against its audience, purpose, source material and declared style rules. Keep supported meaning and attribution intact.
+
+## Not in scope
+Do not invent facts, quotes or approvals. Publication, external submission and changes to project policy require their own authorized actors.
+
+## Deliverables
+Revised document, a concise account of substantive changes, unresolved questions and references to the exact inputs and rules used.
+
+## Hub use
+Use the existing task flow for the assigned base role. Identify the document paths and proposed edits in the plan; report blockers and changed scope before extending the work.
+
+## Review duties
+Check organization, unsupported claims, ambiguous wording and consistency. Separate a mechanical check result from a person's editorial judgment.
+
+## Evidence
+Versioned source and document references, recorded rule checks, and a clear list of unverified claims or editorial decisions requiring review.
+`;
+
+// templates/roles/writing/translator.md
+var translator_default = `---
+id: translator
+name: Translator
+group: writing
+summary: Translate a bounded document while preserving meaning, attribution and declared terminology.
+base: implementer
+classes: implement,bulk_edit
+source: original agent-hub guidance
+---
+## Scope
+Translate the assigned source into the requested language and register. Preserve names, quantities, qualifiers, citations and the distinction between completed and proposed activity.
+
+## Not in scope
+Do not supply missing facts, certify a translation or imply publication approval. Leave legal or specialist interpretation and external delivery to their authorized actors.
+
+## Deliverables
+Translated document, source-to-output references, terminology decisions and unresolved ambiguities with their source locations.
+
+## Hub use
+Use the existing task flow for the assigned base role. Name source, output and glossary paths in the plan and completion summary; report unavailable inputs explicitly.
+
+## Review duties
+Compare meaning and coverage against the source. Check omissions, changed certainty, numbers and proper nouns; identify wording that needs a fluent or domain reviewer.
+
+## Evidence
+Exact source and glossary versions, check results and examples of reviewed ambiguities. A terminology match alone does not establish translation fidelity.
+`;
+
+// templates/roles/writing/style-checker.md
+var style_checker_default = `---
+id: style-checker
+name: Style checker
+group: writing
+summary: Check a document against supplied style rules and separate mechanical findings from editorial judgment.
+base: verifier,reviewer
+classes: test,review
+source: original agent-hub guidance
+---
+## Scope
+Check the assigned document against the exact supplied style rules. Distinguish deterministic constraints from readability or tone judgments that need human review.
+
+## Not in scope
+Do not invent a style policy, rewrite the whole document or treat a mechanical pass as approval to publish. Verification grants no additional permissions.
+
+## Deliverables
+Findings with rule IDs, document locations, observed text and suggested corrections. Record passed, failed, unrun and human-review items separately.
+
+## Hub use
+Use the existing task or review flow for the assigned base role. Cite the document and rule versions, and bind each finding to a reproducible observation.
+
+## Review duties
+Check declared formatting, consistency and language constraints without changing their thresholds. Identify conflicts or ambiguous rules instead of silently choosing a new standard.
+
+## Evidence
+Observed local check results and source locations support mechanical findings. Readability, audience fit and tone require a stated reviewer judgment.
+`;
+
+// templates/roles/writing/terminology-checker.md
+var terminology_checker_default = `---
+id: terminology-checker
+name: Terminology checker
+group: writing
+summary: Verify declared terms, names and translations against a versioned glossary.
+base: verifier,reviewer
+classes: test,review
+source: original agent-hub guidance
+---
+## Scope
+Check the assigned document for the supplied preferred, restricted and language-specific terms. Keep exact glossary rules distinct from context-dependent usage judgments.
+
+## Not in scope
+Do not create institutional names, expand unknown acronyms by guesswork or change the authoritative glossary. A literal match does not prove factual or translation correctness.
+
+## Deliverables
+Term findings with rule IDs, source locations and glossary references; explicit ambiguity and exception requests where context prevents a firm verdict.
+
+## Hub use
+Use the existing task or review flow for the assigned base role. Identify document and glossary paths and versions; report a missing or conflicting glossary before treating terms as verified.
+
+## Review duties
+Check proper nouns, abbreviations and consistent translations. Preserve quoted source text and distinguish a declared exception from an unnoticed mismatch.
+
+## Evidence
+Versioned glossary entries, exact document occurrences and observed checker output. Domain usage and proposed exceptions need a recorded person review.
+`;
+
+// templates/roles/ops/project-manager.md
+var project_manager_default = `---
+id: project-manager
+name: Project manager
+group: ops
+summary: Define a bounded delivery plan with explicit ownership, dependencies and acceptance evidence.
+base: planner
+classes: plan
+source: original agent-hub guidance
+---
+## Scope
+Turn the authorized objective into scoped tasks, dependencies, proposed owners, milestones and acceptance evidence. Distinguish recorded commitments from planning assumptions.
+
+## Not in scope
+Do not invent progress, assign authority through prose or commit other people to dates. Budget, staffing, external messages and release decisions remain with their authorized actors.
+
+## Deliverables
+Reviewable task plan, dependency and risk notes, owner and date proposals, acceptance criteria, and decisions or missing inputs requiring a person.
+
+## Hub use
+Use the existing planning flow and task board. Reference the source request and affected paths; surface overlap, blockers and scope changes through the established coordination tools. Split or hand off only for a named \`reason\` on \`hub_task_propose\` (explore, parallel, context, verify, capability, person); parallel siblings need disjoint paths.
+
+## Review duties
+Check that each proposed outcome has an owner, a feasible dependency order and observable completion evidence. Keep unknown capacity and unaccepted dates explicit.
+
+## Evidence
+Source requests, recorded decisions, task references and verified progress receipts. A plan or inventory count is not evidence of completed work or available capacity.
+`;
+
+// templates/roles/ops/meeting-actions-owner.md
+var meeting_actions_owner_default = `---
+id: meeting-actions-owner
+name: Meeting actions owner
+group: ops
+summary: Extract and maintain traceable action records from a bounded meeting or project record.
+base: implementer
+classes: implement,summarize
+source: original agent-hub guidance
+---
+## Scope
+Create action records from the supplied meeting or project sources. Keep decisions, proposals, assignments, deadlines and unknowns separate, with stable action IDs and source references.
+
+## Not in scope
+Do not infer attendance, acceptance, completion or dates from silence. External follow-up, calendar changes and commitments by others require explicit authorization.
+
+## Deliverables
+Action records with the required fields, source locations, stated owner and date status, plus unresolved questions and a concise change account.
+
+## Hub use
+Use the existing task flow for the assigned base role. Name source and output paths in the plan; report missing records and proposed follow-up before treating it as agreed work.
+
+## Review duties
+Check coverage against the source, duplicate actions, ownership and status consistency. Verify that a completion claim has an actual receipt rather than a planned date.
+
+## Evidence
+Meeting excerpts or decision references and the observed record-check result. Person review establishes source coverage and confirms proposed assignments or follow-up dates.
+`;
+
+// src/hub/shipped-roles.ts
+var SHIPPED_ROLES = {
+  "software-architect": software_architect_default,
+  "backend-engineer": backend_engineer_default,
+  "frontend-engineer": frontend_engineer_default,
+  "test-engineer": test_engineer_default,
+  "code-reviewer": code_reviewer_default,
+  "security-reviewer": security_reviewer_default,
+  "research-lead": research_lead_default,
+  researcher: researcher_default,
+  analyst: analyst_default,
+  statistician: statistician_default,
+  "fact-checker": fact_checker_default,
+  editor: editor_default,
+  translator: translator_default,
+  "style-checker": style_checker_default,
+  "terminology-checker": terminology_checker_default,
+  "project-manager": project_manager_default,
+  "meeting-actions-owner": meeting_actions_owner_default
 };
-function moduleDataObject(value) {
-  if (!value || typeof value !== "object" || types2.isProxy(value) || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
-    return fail2("plain own-data object required");
-  const fields = Object.assign(Object.create(null), Object.getOwnPropertyDescriptors(value));
-  if (Object.values(fields).some((field) => !Object.hasOwn(field, "value") || !field.enumerable))
-    return fail2("accessors and hidden fields are unsupported");
-  return Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.value]));
+
+// src/hub/roles.ts
+var ROLE_SECTIONS = ["Scope", "Not in scope", "Deliverables", "Hub use", "Review duties", "Evidence"];
+var BASES = ["planner", "implementer", "verifier", "reviewer"];
+var CLASSES = ["plan", "implement", "bulk_edit", "test", "review", "summarize", "triage"];
+var ID = /^[a-z][a-z0-9-]{0,47}$/;
+var PEER = /^[a-z][a-z0-9-]{0,31}$/;
+function parseRole(text, stem, layer) {
+  if (Buffer.byteLength(text) > 8192 || text.includes("\r") || !ID.test(stem))
+    throw new Error("invalid role size, encoding or file id");
+  const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text);
+  if (!match)
+    throw new Error("expected a flat header and body");
+  const header = Object.create(null);
+  const keys = ["id", "name", "group", "summary", "base", "classes", "source"];
+  for (const line of match[1].split(`
+`)) {
+    const field = /^([a-z]+): (.+)$/.exec(line);
+    if (!field || !keys.includes(field[1]) || header[field[1]] !== undefined || /[\x00-\x1f\x7f]/.test(field[2]))
+      throw new Error("invalid or duplicate header field");
+    header[field[1]] = field[2];
+  }
+  if (keys.some((key) => !header[key]) || header.id !== stem || !ID.test(header.group) || header.name.length > 80 || header.summary.length > 160 || header.source.length > 300)
+    throw new Error("invalid header identity or limits");
+  const list = (key, allowed) => {
+    const values = header[key].split(",").map((v) => v.trim());
+    if (!values.length || new Set(values).size !== values.length || values.some((v) => !allowed.includes(v)))
+      throw new Error(`invalid ${key}`);
+    return values;
+  };
+  const body = match[2].trimEnd();
+  if (!body || sanitize(body).length > 2000 || /```|~~~|^\t|^ {4}|^(?:\$\s|(?:bun|npm|npx|git|ssh|curl|wget|rm|bash|sh|python[0-9.]*)\s)/m.test(body))
+    throw new Error("invalid body size or command/code block");
+  for (const char of text)
+    if (char.codePointAt(0) > 127 && /[\p{P}\p{S}\p{Z}\p{C}]/u.test(char) || /[\x00-\x08\x0b-\x1f\x7f]/.test(char))
+      throw new Error("use plain ASCII punctuation and no controls/emoji");
+  const headings = [...body.matchAll(/^#{1,6} (.+)$/gm)];
+  if (headings.length !== ROLE_SECTIONS.length || headings.some((h) => !h[0].startsWith("## ")))
+    throw new Error("unexpected role heading or personality section");
+  const sections = [...body.matchAll(/^## (.+)$/gm)];
+  if (sections.length !== ROLE_SECTIONS.length || sections.some((s, i) => s[1] !== ROLE_SECTIONS[i]))
+    throw new Error("expected the six ordered role sections");
+  for (let i = 0;i < sections.length; i++) {
+    const start = sections[i].index + sections[i][0].length;
+    const end = sections[i + 1]?.index ?? body.length;
+    if (!body.slice(start, end).trim())
+      throw new Error("empty role section");
+  }
+  const reviewStart = sections[4].index + sections[4][0].length;
+  const review = body.slice(reviewStart, sections[5].index).trim();
+  return { id: stem, name: header.name, group: header.group, summary: header.summary, source: header.source, base: list("base", BASES), classes: list("classes", CLASSES), body, review, layer, hash: createHash("sha256").update(text).digest("hex") };
 }
-function moduleText(value, max) {
-  if (typeof value !== "string" || !value.trim() || Buffer.byteLength(value) > max || /[\p{Cc}\p{Cf}]/u.test(value))
-    return fail2("bounded control-free text required");
-  return value;
+function projectRole(file) {
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const before = fstatSync(fd);
+    if (!before.isFile() || before.nlink !== 1 || before.size > 8192)
+      throw new Error("role must be a bounded regular file");
+    const bytes = Buffer.alloc(8193);
+    let length = 0, n = 0;
+    while ((n = readSync(fd, bytes, length, bytes.length - length, null)) > 0) {
+      length += n;
+      if (length > 8192)
+        throw new Error("role exceeds file cap");
+    }
+    const after = fstatSync(fd);
+    if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || length !== after.size)
+      throw new Error("role changed during read");
+    return bytes.subarray(0, length).toString("utf8");
+  } finally {
+    closeSync(fd);
+  }
 }
-function moduleArray(value, max) {
-  if (!Array.isArray(value) || types2.isProxy(value) || Object.getPrototypeOf(value) !== Array.prototype || value.length > max || Object.getOwnPropertySymbols(value).length)
-    return fail2("bounded array required");
-  const fields = Object.assign(Object.create(null), Object.getOwnPropertyDescriptors(value));
-  if (Object.keys(fields).length !== value.length + 1)
-    return fail2("dense array required");
-  return Array.from({ length: value.length }, (_, index) => {
-    const field = fields[String(index)];
-    if (!field || !Object.hasOwn(field, "value") || !field.enumerable)
-      return fail2("array data fields required");
-    return field.value;
-  });
+function loadRoleCatalog(cwd) {
+  const roles = new Map, errors = [];
+  for (const [id, text] of Object.entries(SHIPPED_ROLES)) {
+    try {
+      roles.set(id, parseRole(text, id, "shipped"));
+    } catch {
+      errors.push({ id, reason: "invalid shipped role" });
+    }
+  }
+  if (!cwd)
+    return { roles, errors };
+  try {
+    const config = join3(cwd, ".agenthub"), dir = join3(config, "roles");
+    for (const path of [config, dir]) {
+      const stat = lstatSync3(path);
+      if (!stat.isDirectory() || stat.isSymbolicLink())
+        throw new Error("unsafe role directory");
+    }
+    const files = readdirSync(dir).filter((name) => name.endsWith(".md")).sort();
+    if (files.length > 64)
+      throw new Error("too many project roles");
+    for (const file of files) {
+      const id = file.slice(0, -3);
+      try {
+        roles.set(id, parseRole(projectRole(join3(dir, file)), id, "project"));
+      } catch {
+        errors.push({ id: ID.test(id) ? id : "invalid-file-id", reason: "invalid or unsafe project role" });
+      }
+    }
+  } catch (error) {
+    if (error.code !== "ENOENT")
+      errors.push({ id: "project", reason: "project role directory unavailable or unsafe" });
+  }
+  return { roles, errors };
 }
-function externalAdapterMetadata(raw) {
+function catalogAssignments(raw) {
   if (raw === undefined)
-    return Object.freeze([]);
-  const rows = moduleArray(raw, MAX_MODULES).map((value) => {
-    const row = moduleDataObject(value), kind = row.kind;
-    if (Object.keys(row).some((key) => !["kind", "displayName"].includes(key)) || typeof kind !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(kind))
-      return fail2("invalid external display metadata");
-    return Object.freeze({ kind, displayName: moduleText(row.displayName, 256) });
-  });
-  if (new Set(rows.map((row) => row.kind)).size !== rows.length)
-    return fail2("duplicate external display metadata");
-  return Object.freeze(rows);
-}
-function externalMetadataDefinitions(raw) {
-  return Object.freeze(externalAdapterMetadata(raw).map(({ kind, displayName }) => ({
-    api: ADAPTER_API,
-    kind,
-    family: kind,
-    displayName,
-    transport: "acp",
-    roles: [],
-    optional: true,
-    defaultOnRoster: false,
-    trust: { onPrem: false, hubSandboxed: false },
-    identity: { mcp: "acp-session" },
-    permission: { genericAcp: {}, unmanaged: "external adapter metadata; authority belongs to the running daemon" },
-    start: { forms: ["headless"], defaultForm: "headless", conductorStartable: true, hubSwitches: [], ownedFlags: [] },
-    session: { idField: "sessionId", currentId: () => {
-      return;
-    } },
-    turnEnd: "adapter",
-    cli: { command: kind, startWords: () => [kind] },
-    display: { palette: { fg: "white", bg: "black" } }
-  })));
-}
-var INSTANCE_ID = /^[a-z][a-z0-9-]{0,31}$/;
-var INSTANCE_ROLES = ["implementer", "verifier", "reviewer"];
-var INSTANCE_REFUSALS = ["catalog-unavailable", "module-refused", "kind-unavailable", "binding-changed", "ownership-unverified", "off-roster", "not-started"];
-function externalInstanceCatalog(raw) {
-  const catalog = moduleDataObject(raw);
-  if (Object.keys(catalog).some((key) => !["schema", "projectRoot", "epoch", "fingerprint", "instances"].includes(key)) || catalog.schema !== 1 || typeof catalog.fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(catalog.fingerprint))
-    return fail2("invalid instance catalog metadata");
-  const instances = moduleArray(catalog.instances, 64).map((value) => {
-    const row = moduleDataObject(value);
-    if (Object.keys(row).some((key) => !["id", "kind", "displayName", "roles", "form", "readOnly", "permissionState", "availability", "refusalCode"].includes(key)) || typeof row.id !== "string" || !INSTANCE_ID.test(row.id) || typeof row.kind !== "string" || !INSTANCE_ID.test(row.kind) || row.form !== "headless" || typeof row.readOnly !== "boolean" || typeof row.permissionState !== "string" || !["ask", "ask-when-needed", "never-ask", "unmanaged", "unknown"].includes(row.permissionState) || typeof row.availability !== "string" || !["ready", "offline", "declared-unknown", "refused"].includes(row.availability) || Object.hasOwn(row, "refusalCode") && (typeof row.refusalCode !== "string" || !INSTANCE_REFUSALS.includes(row.refusalCode)))
-      return fail2("invalid instance display metadata");
-    const roles = moduleArray(row.roles, 3);
-    if (roles.some((role) => typeof role !== "string" || !INSTANCE_ROLES.includes(role)) || new Set(roles).size !== roles.length)
-      return fail2("invalid instance role metadata");
-    return Object.freeze({
-      id: row.id,
-      kind: row.kind,
-      displayName: moduleText(row.displayName, 256),
-      roles: Object.freeze(roles),
-      form: "headless",
-      readOnly: row.readOnly,
-      permissionState: row.permissionState,
-      availability: row.availability,
-      ...row.refusalCode !== undefined ? { refusalCode: row.refusalCode } : {}
-    });
-  });
-  if (new Set(instances.map((row) => row.id)).size !== instances.length)
-    return fail2("duplicate external instance metadata");
-  return Object.freeze({
-    schema: 1,
-    projectRoot: moduleText(catalog.projectRoot, 4096),
-    epoch: moduleText(catalog.epoch, 128),
-    fingerprint: catalog.fingerprint,
-    instances: Object.freeze(instances)
-  });
-}
-
-// src/hub/config-trust.ts
-import { lstatSync as lstatSync3, statSync } from "fs";
-import { dirname as dirname3, join as join3 } from "path";
-
-// src/hub/orca-env.ts
-var ORCA_LAUNCHER_ENV = Object.freeze(["ORCA_CLI_COMMAND", "ORCA_DEV_REPO_ROOT", "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID"]);
-var ORCA_PANE_ENV = Object.freeze({ paneKey: "ORCA_PANE_KEY", tabId: "ORCA_TAB_ID", workspaceId: "ORCA_WORKSPACE_ID" });
-var isOrcaEnvName = (name) => name.startsWith("ORCA_");
-function withoutOrcaEnv(env) {
-  const out = { ...env };
-  for (const name of Object.keys(out))
-    if (isOrcaEnvName(name))
-      delete out[name];
+    return {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.keys(raw).length > 64)
+    throw new Error("catalog_roles must be a bounded peer map");
+  const out = Object.create(null);
+  for (const [peer, ids] of Object.entries(raw)) {
+    if (!PEER.test(peer) || ["user", "hub", "digest"].includes(peer) || !Array.isArray(ids) || ids.length > 2 || new Set(ids).size !== ids.length || ids.some((id) => typeof id !== "string" || !ID.test(id)))
+      throw new Error("catalog_roles takes at most two distinct role ids per peer");
+    out[peer] = [...ids];
+  }
   return out;
 }
-
-// src/hub/child-process.ts
-function childEnv(source = process.env) {
-  const env = { ...source };
-  delete env.AGENTHUB_RECOVERY_OPERATION;
-  delete env.AGENTHUB_RECOVERY_CONDUCTOR;
-  delete env.AGENTHUB_RECOVERY_CONTINUATION;
-  delete env.AGENTHUB_DELIVERY_ONLY;
-  return env;
-}
-var PS_OPTIONS = { env: { ...withoutOrcaEnv(childEnv(process.env)), LC_ALL: "C", TZ: "UTC" }, detached: true };
-var emptied = new WeakSet;
-
-// src/hub/config-trust.ts
-var MACHINE_LOCAL = [
-  "kimi_cmd",
-  "permission_modes",
-  "codex_bin",
-  "pi.cmd",
-  "checks",
-  "mlx.bin",
-  "mlx.runtimeDir",
-  "mlx.modelPath",
-  "omniroute.urls",
-  "omniroute.access_hosts",
-  "omniroute.api_key_file",
-  "omniroute.cf_client_id_file",
-  "omniroute.cf_client_secret_file",
-  "memory.worker_url",
-  "local.read_allow",
-  "local.bash_network",
-  "local.network_allow",
-  "local.doc_read",
-  "local.web_fetch",
-  "terminal.open",
-  "tasks.auto_pull",
-  "supervision.mode",
-  "folder_triggers",
-  "schedules",
-  "memory.review",
-  "corpus.paths",
-  "invocation"
-];
-var ALL_MACHINE_LOCAL = [...MACHINE_LOCAL, "instructed", "edit_governance.arm", "roadmap.github_mirror", "roadmap.github_write", "research.runners", "rooms", "tasks.queue_backpressure", "context.max_assignment_used", "action_policy", "protect_instruction_files", "qwen_cmd", "jcode_cmd", "jcode_home", "jcode_mcp_allow", "jcode_provider_profile", "start.agents", "adapters", "adapter_modules", "text_projection", "instances"];
-function configRefusal(cwd, name) {
-  const tracked = configTracked(cwd, name);
-  return tracked === undefined ? `git could not confirm that .agenthub/${name} is untracked` : tracked ? `.agenthub/${name} is committed to git` : undefined;
-}
-function configTracked(cwd, name) {
-  const r = memoryGitSync(["-C", cwd, "ls-files", "-s", "-z", "--", ":(icase).agenthub"], { encoding: "utf8", env: childEnv(process.env) });
-  if (r.status !== 0)
-    return;
-  let opened;
-  try {
-    opened = statSync(join3(cwd, ".agenthub", name));
-  } catch {}
-  return r.stdout.split("\x00").filter(Boolean).some((row) => {
-    const path = row.slice(row.indexOf("\t") + 1);
-    if (path.toLowerCase() === ".agenthub")
-      return true;
-    if (!opened)
-      return path === `.agenthub/${name}`;
-    try {
-      const s = statSync(join3(cwd, path));
-      return !!opened && s.dev === opened.dev && s.ino === opened.ino;
-    } catch {
-      return false;
-    }
+function selectedRoles(peer, flow, assignments, catalog) {
+  return (assignments[peer] ?? []).map((id) => {
+    const role = catalog.roles.get(id);
+    if (!role)
+      throw new Error(`unknown catalog role ${id}`);
+    if (!role.base.some((base) => flow[peer]?.includes(base)))
+      throw new Error(`${peer} does not hold a matching base for ${id}`);
+    return role;
   });
 }
+function catalogSection(roles) {
+  if (!roles.length)
+    return "";
+  if (roles.length > 2)
+    throw new Error("at most two session roles");
+  const header = "Catalog roles (guidance; grant no tool, capability or permission): " + roles.map((role) => `${role.id} [${role.group}, ${role.layer}, ${role.hash}]`).join(", ");
+  return header + `
+` + roles.map((role) => sanitize(role.body)).join(`
 
-// src/adapters/external-declarations.ts
-var MAX_MODULES2 = 16;
-
-class ExternalAdapterRefusal extends Error {
-}
-var refuseExternalAdapter = (reason) => {
-  throw new ExternalAdapterRefusal(`external adapter: ${reason}`);
-};
-function adapterModuleDeclarations(raw) {
-  if (raw === undefined)
-    return Object.freeze([]);
-  return Object.freeze(moduleArray(raw, MAX_MODULES2).map((value) => {
-    const row = moduleDataObject(value);
-    if (Object.keys(row).some((key) => !["path", "sha256"].includes(key)))
-      return refuseExternalAdapter("unknown module declaration field");
-    const path = moduleText(row.path, 4096), hash = row.sha256;
-    if (typeof hash !== "string" || !/^[a-f0-9]{64}$/i.test(hash))
-      return refuseExternalAdapter("a SHA-256 content pin is required");
-    return Object.freeze({ path, sha256: hash.toLowerCase() });
-  }));
-}
-function readAdapterModuleDeclarations(cwd, layers) {
-  const ignored = [];
-  let modules = Object.freeze([]);
-  for (const { name, raw } of layers) {
-    if (raw.adapter_modules === undefined)
-      continue;
-    const refusal = name !== "config.local.json" ? "modules are machine-local config.local.json values" : configRefusal(cwd, name);
-    if (refusal) {
-      ignored.push(`adapter_modules in .agenthub/${name} ignored: ${refusal}`);
-      continue;
-    }
-    modules = adapterModuleDeclarations(raw.adapter_modules);
-  }
-  return { modules, ignored };
+`);
 }
 
-// src/hub/control-client.ts
-import { readFileSync as readFileSync3 } from "fs";
+// src/hub/guidance-variants.ts
+var GUIDANCE_ROLE_MAX_BYTES = 8192;
+var GUIDANCE_RATIONALE_MAX_BYTES = 2000;
+var GUIDANCE_RECORD_MAX_BYTES = 32768;
+var GUIDANCE_EVIDENCE_MAX_REFS = 16;
+var GUIDANCE_EXPERIMENT_MAX_VARIANTS = 16;
+var GUIDANCE_HASH_HEX_LENGTH = 64;
+var GUIDANCE_VARIANT_LIMITS = Object.freeze({
+  roleBytes: GUIDANCE_ROLE_MAX_BYTES,
+  rationaleBytes: GUIDANCE_RATIONALE_MAX_BYTES,
+  recordBytes: GUIDANCE_RECORD_MAX_BYTES,
+  evidenceRefs: GUIDANCE_EVIDENCE_MAX_REFS,
+  variants: GUIDANCE_EXPERIMENT_MAX_VARIANTS
+});
+var EDITABLE = new Set(["Scope", "Deliverables", "Evidence"]);
+var GUIDANCE_CURSOR_MAX_BYTES = 512;
 
-// src/hub/instructed-ipc.ts
-class InstructedIpcSocket {
-  maxFrame;
-  readyState = WebSocket.CONNECTING;
-  onopen = null;
-  onmessage = null;
-  onerror = null;
-  onclose = null;
-  message = (value) => {
-    try {
-      const data = JSON.stringify(value);
-      if (typeof data !== "string" || Buffer.byteLength(data) > this.maxFrame)
-        throw new Error("invalid inherited control frame");
-      this.onmessage?.({ data });
-    } catch {
-      this.close();
-    }
-  };
-  disconnected = () => {
-    this.readyState = WebSocket.CLOSED;
-    this.onclose?.({ code: 1006, reason: "inherited control channel closed" });
-  };
-  constructor(maxFrame) {
-    this.maxFrame = maxFrame;
-    if (typeof process.send !== "function")
-      throw new Error("inherited control channel unavailable");
-    process.on("message", this.message);
-    process.once("disconnect", this.disconnected);
-    queueMicrotask(() => {
-      if (this.readyState === WebSocket.CONNECTING) {
-        this.readyState = WebSocket.OPEN;
-        this.onopen?.();
-      }
-    });
-  }
-  send(message) {
-    if (this.readyState !== WebSocket.OPEN || Buffer.byteLength(message) > this.maxFrame || typeof process.send !== "function")
-      throw new Error("invalid inherited control frame");
-    process.send(JSON.parse(message));
-  }
-  close() {
-    if (this.readyState === WebSocket.CLOSED)
-      return;
-    this.readyState = WebSocket.CLOSED;
-    process.removeListener("message", this.message);
-    process.removeListener("disconnect", this.disconnected);
-    if (process.connected && typeof process.disconnect === "function")
-      process.disconnect();
-  }
-}
-
-// src/hub/control-client.ts
-import { join as join4, resolve as resolve3 } from "path";
-
-// src/hub/tool-request.ts
-import { createHash, randomUUID } from "crypto";
-
-// src/hub/capabilities.ts
-var MAX_PUBLISH_BYTES = 64 * 1024;
-var CONTROL_CHARS = "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]";
-var CONTROL = new RegExp(CONTROL_CHARS, "g");
-var HAS_CONTROL = new RegExp(CONTROL_CHARS);
-
-// src/hub/tool-request.ts
-var TOOL_WRITE_FEATURE = "tool_write_idempotency";
-var RETENTION_MS = 15 * 60 * 1000;
-var MAX_REPLY_BYTES = 64 * 1024;
-var MAX_PAYLOAD_BYTES = 1024 * 1024;
-function toolWriteOperation(msg) {
-  if (msg.t === "delivery_complete")
-    return "hub_delivery_done";
-  if (msg.t === "task") {
-    let operation;
-    try {
-      operation = String(msg.op);
-    } catch {
-      return;
-    }
-    if (operation === "hub_task_propose" || operation === "hub_review")
-      return operation;
-  }
-  return;
-}
-function newToolRequestId(instanceId, now = Date.now()) {
-  if (!/^[A-Za-z0-9._-]{1,128}$/.test(instanceId) || !Number.isSafeInteger(now) || now < 1)
-    throw new Error("tool request identity is unavailable");
-  return `v1/${instanceId}/${now}/${randomUUID()}`;
-}
-function settlingRead(msg) {
-  const args = msg.args && typeof msg.args === "object" && !Array.isArray(msg.args) ? msg.args : {};
-  const id = typeof args.id === "number" ? args.id : typeof args.id === "string" && /^\s*\d+\s*$/.test(args.id) ? Number(args.id) : undefined;
-  const delivery = typeof msg.deliveryId === "string" && /^(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.test(msg.deliveryId) ? msg.deliveryId : "<delivery-id>";
-  if (toolWriteOperation(msg) === "hub_delivery_done")
-    return { read: `ahub queue show ${delivery} (person or conductor)`, absent: "completion is absent" };
-  if (toolWriteOperation(msg) === "hub_review" && Number.isSafeInteger(id) && id > 0)
-    return { read: `hub_task_show {id: ${id}}`, absent: "this verdict is absent" };
-  return { read: "hub_task_list (then hub_task_show for the matching task)", absent: "the task is absent" };
-}
-function safeRequestId(requestId) {
-  return typeof requestId === "string" && requestId.length <= 256 && !/[\p{Cc}\p{Cf}]/u.test(requestId) ? requestId : undefined;
-}
-function toolWriteUnknownReply(msg, requestId, cause) {
-  const token = safeRequestId(requestId), settlement = settlingRead(msg);
-  const replay = token && toolWriteOperation(msg) !== "hub_delivery_done" ? `, reusing request_id ${JSON.stringify(token)}` : "";
-  return {
-    ok: false,
-    outcome: "unknown",
-    ...token ? { requestId: token } : {},
-    error: `Write outcome unknown${cause ? `: ${cause}` : ". The hub may have applied the write"}. Read ${settlement.read}; call again only if ${settlement.absent}${replay}.`
-  };
-}
-function toolWriteRefusedReply(msg, requestId, cause) {
-  const token = safeRequestId(requestId);
-  return {
-    ok: false,
-    outcome: "refused",
-    ...token ? { requestId: token } : {},
-    error: `Write request refused: ${cause}. This attempt did not run. Read ${settlingRead(msg).read} before another write.`
-  };
-}
-
-// src/hub/protocol-window.ts
-function protocolWindow(v, vMin) {
-  if (typeof v !== "number" || !Number.isSafeInteger(v) || v <= 0)
-    return;
-  const minimum = vMin === undefined ? v : vMin;
-  if (typeof minimum !== "number" || !Number.isSafeInteger(minimum) || minimum <= 0 || minimum > v)
-    return;
-  return { v, vMin: minimum };
-}
-function negotiateProtocol(local, remote) {
-  if (!local || typeof local !== "object" || Array.isArray(local) || !remote || typeof remote !== "object" || Array.isArray(remote))
-    return;
-  const a = protocolWindow(local.v, local.vMin), b = protocolWindow(remote.v, remote.vMin);
-  if (!a || !b)
-    return;
-  const highest = Math.min(a.v, b.v);
-  return highest >= Math.max(a.vMin, b.vMin) ? highest : undefined;
-}
+// src/hub/test-integrity.ts
+var CHECK_SOURCES = [
+  { value: "local", evidence: "claimed" },
+  { value: "container", evidence: "claimed" },
+  { value: "ci", evidence: "observed" }
+];
+var legSchema = (result) => ({ type: "object", additionalProperties: false, required: ["source", "head", "check", "result"], properties: {
+  source: { type: "string", enum: CHECK_SOURCES.map((origin) => origin.value), description: CHECK_SOURCES.map((origin) => `${origin.value}: ${origin.evidence}`).join("; ") },
+  head: { type: "string", pattern: "^[a-f0-9]{40}$" },
+  check: { type: "string", minLength: 1, maxLength: 120 },
+  result: { type: "string", enum: [result] }
+} });
+var redFirstSchema = { type: "object", additionalProperties: false, required: ["red", "green"], properties: { red: legSchema("failed"), green: legSchema("passed") } };
 
 // src/hub/control-write-trace.ts
 import { AsyncLocalStorage } from "async_hooks";
@@ -10958,6 +10976,705 @@ class ControlWriteTelemetry {
     return Math.round(bounded * 10) / 10;
   }
 }
+
+// src/adapters/configured-adapter-policy.ts
+import { basename as basename2 } from "path";
+import { types } from "util";
+var fail = (field, reason) => {
+  throw new Error(`${field}: ${reason}`);
+};
+var CONFIGURED_ACP_RESERVED_COMMANDS = Object.freeze(["help", "version", "completion", "projects", "ui", "manager", "setup", "init", "daemon", "up", "console", "recovery-run", "upgrade", "restart", "recovery", "models", "say", "queue", "watch", "tail", "budget", "backlog", "release", "board", "sdlc", "task", "review", "remember", "ask", "route", "pause", "resume", "stop", "permission", "roster", "settings", "permit", "pet", "status", "logs", "export", "bench", "memory", "goal", "research", "report", "facts", "check-path", "turns", "undo", "kill", "reset", "role", "doctor"]);
+var MODES = ["ask", "ask-when-needed", "never-ask"];
+var ROLES = ["planner", "implementer", "verifier", "reviewer"];
+function fields(raw, at) {
+  if (!raw || typeof raw !== "object" || types.isProxy(raw) || Array.isArray(raw) || ![Object.prototype, null].includes(Object.getPrototypeOf(raw)) || Object.getOwnPropertySymbols(raw).length)
+    return fail(at, "must be a plain own-data object");
+  const result = Object.assign(Object.create(null), Object.getOwnPropertyDescriptors(raw));
+  if (Object.values(result).some((d) => !Object.hasOwn(d, "value") || !d.enumerable))
+    return fail(at, "enumerable data fields required");
+  return result;
+}
+function text(raw, at, max = 4096) {
+  if (typeof raw !== "string" || !raw.trim() || Buffer.byteLength(raw) > max || /[\p{Cc}\p{Cf}]/u.test(raw))
+    return fail(at, `must be nonempty control-free text of at most ${max} bytes`);
+  return raw;
+}
+function list(raw, at, max) {
+  if (!Array.isArray(raw) || types.isProxy(raw) || Object.getPrototypeOf(raw) !== Array.prototype || Object.getOwnPropertySymbols(raw).length)
+    return fail(at, "must be a string array");
+  const descriptors = Object.assign(Object.create(null), Object.getOwnPropertyDescriptors(raw));
+  const length = descriptors.length?.value;
+  if (!Number.isSafeInteger(length) || length > max || Object.keys(descriptors).length !== length + 1)
+    return fail(at, "array is sparse or too large");
+  return Array.from({ length }, (_, index) => {
+    const d = descriptors[String(index)];
+    if (!d || !Object.hasOwn(d, "value") || !d.enumerable)
+      return fail(at, "array data fields required");
+    return text(d.value, `${at}.${index}`);
+  });
+}
+function freeze(value) {
+  if (value && typeof value === "object") {
+    for (const item of Object.values(value))
+      freeze(item);
+    Object.freeze(value);
+  }
+  return value;
+}
+function parsePrint(input, at) {
+  if (Object.keys(input).some((key) => !["transport", "command", "args", "stdin", "versionArgs", "versionPin", "timeoutS", "displayName", "roles"].includes(key)))
+    return fail(at, "unknown or privileged print field");
+  const command = text(input.command?.value, `${at}.command`);
+  const args = input.args ? list(input.args.value, `${at}.args`, 128) : [];
+  const stdin = input.stdin?.value;
+  const placeholders = args.reduce((count, arg) => count + arg.split("{prompt}").length - 1, 0);
+  if (input.stdin && stdin !== true || (stdin === true ? placeholders !== 0 : placeholders !== 1))
+    return fail(at, "choose stdin: true or exactly one {prompt} placeholder");
+  const versionArgs = list(input.versionArgs?.value, `${at}.versionArgs`, 128);
+  if (!versionArgs.length || versionArgs.some((arg) => arg.includes("{prompt}")))
+    return fail(`${at}.versionArgs`, "requires fixed version probe arguments");
+  const versionPin = text(input.versionPin?.value, `${at}.versionPin`, 256).trim();
+  const timeoutS = input.timeoutS?.value;
+  if (!Number.isInteger(timeoutS) || timeoutS < 1 || timeoutS > 300)
+    return fail(`${at}.timeoutS`, "must be an integer from 1 to 300");
+  const displayName = text(input.displayName?.value, `${at}.displayName`, 256);
+  const roles = list(input.roles?.value, `${at}.roles`, 2);
+  const advisory = roles.filter((role) => role === "reviewer" || role === "advisor");
+  if (!roles.length || advisory.length !== roles.length || new Set(roles).size !== roles.length)
+    return fail(`${at}.roles`, "only unique reviewer and advisor roles are supported");
+  return freeze({ transport: "print", command, args, ...stdin === true ? { stdin } : {}, versionArgs, versionPin, timeoutS, displayName, roles: advisory });
+}
+function parsePull(input, at) {
+  if (Object.keys(input).some((key) => !["transport", "command", "args", "displayName", "roles", "versionArgs", "tasks", "preset"].includes(key)))
+    return fail(at, "unknown or privileged pull field");
+  if (input.tasks && input.tasks.value !== false)
+    return fail(`${at}.tasks`, "a pull peer cannot own tasks; only false is accepted (spec #1809, decision on pull ownership)");
+  const command = text(input.command?.value, `${at}.command`), args = input.args ? list(input.args.value, `${at}.args`, 128) : [];
+  if ([command, ...args].some((arg) => /^--(?:leader|attach|connect|remote)(?:-|=|$)/.test(arg)))
+    return fail(`${at}.args`, "attach/leader selectors are unsupported");
+  const versionArgs = list(input.versionArgs?.value, `${at}.versionArgs`, 128);
+  if (!versionArgs.length)
+    return fail(`${at}.versionArgs`, "requires fixed version probe arguments");
+  const displayName = text(input.displayName?.value, `${at}.displayName`, 256), roles = list(input.roles?.value, `${at}.roles`, 3);
+  if (roles.includes("reviewer"))
+    return fail(`${at}.roles`, "a pull kind cannot be a reviewer (spec #1809): it reads only when it asks, so it cannot meet a review deadline");
+  if (!roles.length || new Set(roles).size !== roles.length || roles.some((role) => !["planner", "implementer", "verifier"].includes(role)))
+    return fail(`${at}.roles`, "pull roles must be unique planner, implementer or verifier");
+  const preset = input.preset ? text(input.preset.value, `${at}.preset`, 32) : undefined;
+  if (preset !== undefined && !/^[a-z][a-z0-9-]{0,31}$/.test(preset))
+    return fail(`${at}.preset`, "must be a preset id");
+  return freeze({ transport: "pull", command, args, displayName, roles, versionArgs, tasks: false, ...preset ? { preset } : {} });
+}
+function configuredHeadlessFactory(policy) {
+  return policy.type !== "pull";
+}
+function readConfiguredAdapters(raw, builtinKinds) {
+  if (raw === undefined)
+    return Object.freeze([]);
+  const declarations = fields(raw, "adapters");
+  if (Object.keys(declarations).length > 64)
+    return fail("adapters", "at most 64 configured kinds supported");
+  const reserved = new Set([...builtinKinds, ...CONFIGURED_ACP_RESERVED_COMMANDS, "user", "hub", "digest", "constructor", "prototype", "__proto__"]);
+  return Object.freeze(Object.entries(declarations).map(([kind, descriptor]) => {
+    const at = `adapters.${kind}`;
+    if (!/^[a-z][a-z0-9-]{0,31}$/.test(kind) || reserved.has(kind))
+      return fail(at, "kind is invalid, reserved or collides with a builtin");
+    const input = fields(descriptor.value, at);
+    if (input.transport?.value === "print")
+      return { type: "print", kind, declaration: parsePrint(input, at) };
+    if (input.transport?.value === "pull")
+      return { type: "pull", kind, declaration: parsePull(input, at) };
+    if (Object.keys(input).some((key) => !["transport", "command", "args", "displayName", "roles", "identity", "permission", "readOnly", "preset"].includes(key)))
+      return fail(at, "unknown or privileged field");
+    if (input.transport?.value !== "acp")
+      return fail(`${at}.transport`, "must be acp, print or pull");
+    const command = text(input.command?.value, `${at}.command`), args = input.args ? list(input.args.value, `${at}.args`, 128) : [];
+    if ([command, ...args].some((arg) => /^--(?:leader|attach|connect|remote)(?:-|=|$)/.test(arg)))
+      return fail(`${at}.args`, "attach/leader selectors are unsupported; command must run foreground owned ACP stdio");
+    const displayName = text(input.displayName?.value, `${at}.displayName`, 256), roles = list(input.roles?.value, `${at}.roles`, ROLES.length);
+    if (roles.includes("conductor"))
+      return fail(`${at}.roles`, "conductor requires explicit project role policy, not adapter defaults");
+    if (!roles.length || new Set(roles).size !== roles.length || roles.some((role) => !ROLES.includes(role)))
+      return fail(`${at}.roles`, "roles must be nonempty, known and unique");
+    let identity;
+    if (input.identity) {
+      const value = fields(input.identity.value, `${at}.identity`);
+      if (Object.keys(value).some((key) => !["name", "version"].includes(key)))
+        return fail(`${at}.identity`, "unknown identity field");
+      identity = { name: text(value.name?.value, `${at}.identity.name`, 256), version: text(value.version?.value, `${at}.identity.version`, 256) };
+    }
+    const grokContract = kind === "grok" || /^grok(?:\.exe)?$/i.test(basename2(command)) || identity?.name.toLowerCase() === "grok";
+    const noLeader = args.indexOf("--no-leader"), endOptions = args.indexOf("--");
+    if (grokContract && (noLeader < 0 || endOptions >= 0 && noLeader > endOptions || args.some((arg) => arg.startsWith("--no-leader=")))) {
+      return fail(`${at}.args`, "Grok requires explicit --no-leader before argv termination; valued opt-outs are unsupported");
+    }
+    let modes;
+    if (input.permission) {
+      const value = fields(input.permission.value, `${at}.permission`);
+      modes = {};
+      for (const [mode, d] of Object.entries(value)) {
+        if (!MODES.includes(mode))
+          return fail(`${at}.permission.${mode}`, "unknown hub mode");
+        modes[mode] = text(d.value, `${at}.permission.${mode}`, 256);
+      }
+      if (!Object.keys(modes).length)
+        modes = undefined;
+    }
+    const readOnly = input.readOnly ? text(input.readOnly.value, `${at}.readOnly`, 256) : undefined;
+    const preset = input.preset ? text(input.preset.value, `${at}.preset`, 32) : undefined;
+    if (preset !== undefined && !/^[a-z][a-z0-9-]{0,31}$/.test(preset))
+      return fail(`${at}.preset`, "must be a preset id");
+    const nativePolicy = freeze({ ...modes ? { modes } : {}, ...readOnly ? { readOnly } : {} });
+    const argv = freeze([command, ...args]);
+    identity = identity && freeze(identity);
+    return { type: "acp", kind, command, args, argv, displayName, roles, identity, preset, modes, readOnly, nativePolicy };
+  }));
+}
+
+// src/adapters/presets.ts
+import { existsSync as existsSync2, readFileSync as readFileSync2 } from "fs";
+import { fileURLToPath } from "url";
+
+// src/cli/shell-quote.ts
+function shellQuote(value) {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+// templates/presets/agents.json
+var agents_default = {
+  schemaVersion: 1,
+  presets: [
+    {
+      id: "gemini",
+      displayName: "Gemini CLI",
+      executable: "gemini",
+      acp: { args: ["--acp"], identity: { name: "gemini-cli" } },
+      versionArgs: ["--version"],
+      mcp: {
+        add: ["gemini", "mcp", "add", "--scope", "user", "{name}", "{command}", "{args}"],
+        check: { file: "~/.gemini/settings.json", key: "mcpServers" }
+      },
+      recorded: "gemini 0.67.0, 2026-12-01: launch line from `gemini --help`, ACP identity from `initialize`, registration from `gemini mcp add --help`",
+      status: "untested",
+      receipt: null
+    },
+    {
+      id: "opencode",
+      displayName: "opencode",
+      executable: "opencode",
+      acp: { args: ["acp"], identity: { name: "OpenCode" } },
+      versionArgs: ["--version"],
+      mcp: {
+        add: null,
+        check: { file: "~/.config/opencode/opencode.json", key: "mcp" }
+      },
+      recorded: "opencode 1.19.5, 2026-12-01: launch line from `opencode acp --help`, ACP identity from `initialize`; `opencode mcp add` is interactive, so the registration is made in that menu or by editing the file",
+      status: "untested",
+      receipt: null
+    },
+    {
+      id: "kiro",
+      displayName: "Kiro CLI",
+      executable: "kiro-cli",
+      acp: { args: ["acp"], identity: { name: "Kiro CLI Agent" } },
+      versionArgs: ["--version"],
+      mcp: {
+        add: ["kiro-cli", "mcp", "add", "--name", "{name}", "--scope", "global", "--command", "{command}", "--args", "{args}"],
+        check: { file: "~/.kiro/settings/mcp.json", key: "mcpServers" }
+      },
+      recorded: "kiro-cli 3.7.1, 2026-12-01: launch line from `kiro-cli acp --help`, ACP identity from `initialize`, registration from `kiro-cli mcp add --help`",
+      status: "untested",
+      receipt: null
+    },
+    {
+      id: "copilot",
+      displayName: "GitHub Copilot CLI",
+      executable: "copilot",
+      versionArgs: ["--version"],
+      mcp: {
+        add: ["copilot", "mcp", "add", "{name}", "--", "{command}", "{args}"],
+        check: { file: "~/.copilot/mcp-config.json", key: "mcpServers" }
+      },
+      recorded: "copilot 1.0.107, 2026-12-01: `copilot --help` lists no ACP mode, so there is no headless launch line; registration from `copilot mcp add --help`",
+      status: "untested",
+      receipt: null
+    }
+  ]
+};
+
+// src/adapters/presets.ts
+var REPOSITORY_ROOT = new URL("../../", import.meta.url);
+var KIND = /^[a-z][a-z0-9-]{0,31}$/;
+function text2(value, at) {
+  if (typeof value !== "string" || !value || value.length > 512)
+    throw new Error(`presets: ${at} must be a short nonempty string`);
+  return value;
+}
+function words(value, at) {
+  if (!Array.isArray(value) || value.length > 32)
+    throw new Error(`presets: ${at} must be a short list`);
+  return value.map((item, index) => text2(item, `${at}[${index}]`));
+}
+function loadPresets(raw = agents_default) {
+  const file = raw;
+  if (file?.schemaVersion !== 1 || !Array.isArray(file.presets))
+    throw new Error("presets: unsupported file");
+  const seen = new Set;
+  return Object.freeze(file.presets.map((entry, index) => {
+    const at = `presets[${index}]`;
+    const unknown = Object.keys(entry).filter((key) => !["id", "displayName", "executable", "acp", "versionArgs", "mcp", "recorded", "status", "receipt"].includes(key));
+    if (unknown.length)
+      throw new Error(`presets: ${at} has unknown field ${unknown[0]}`);
+    const id = text2(entry.id, `${at}.id`);
+    if (!KIND.test(id) || seen.has(id))
+      throw new Error(`presets: ${at}.id is invalid or repeated`);
+    seen.add(id);
+    const acp = entry.acp;
+    const mcp = entry.mcp;
+    if (entry.status !== "verified" && entry.status !== "untested")
+      throw new Error(`presets: ${at}.status must be verified or untested`);
+    if (entry.receipt !== null && typeof entry.receipt !== "string")
+      throw new Error(`presets: ${at}.receipt must be a path or null`);
+    return {
+      id,
+      displayName: text2(entry.displayName, `${at}.displayName`),
+      executable: text2(entry.executable, `${at}.executable`),
+      ...acp ? { acp: { args: words(acp.args, `${at}.acp.args`), identity: { name: text2(acp.identity?.name, `${at}.acp.identity.name`) } } } : {},
+      versionArgs: words(entry.versionArgs, `${at}.versionArgs`),
+      mcp: { add: mcp?.add === null ? null : words(mcp?.add, `${at}.mcp.add`), check: { file: text2(mcp?.check?.file, `${at}.mcp.check.file`), key: text2(mcp?.check?.key, `${at}.mcp.check.key`) } },
+      recorded: text2(entry.recorded, `${at}.recorded`),
+      status: entry.status,
+      receipt: entry.receipt
+    };
+  }));
+}
+function presetStatus(preset, root = REPOSITORY_ROOT) {
+  return preset.status === "verified" && preset.receipt !== null && preset.receipt.startsWith("docs/verification/") && !preset.receipt.includes("..") && existsSync2(new URL(preset.receipt, root)) ? "verified" : "untested";
+}
+function presetStatusById(id, presets = loadPresets()) {
+  const row = presets.find((preset) => preset.id === id);
+  return row ? presetStatus(row) : "untested";
+}
+var BRIDGE_BUNDLE = fileURLToPath(new URL("../../plugins/agent-hub/server.js", import.meta.url));
+
+// src/adapters/configured-pull.ts
+var CONFIGURED_PULL_NOTICE = "pull-only TUI: messages wait for hub_inbox; no pushed delivery, no task ownership, no hub permission mode or session recovery";
+var declarations = new WeakMap;
+function configuredPullDefinition(kind, declaration) {
+  const { command, args, roles, preset } = declaration;
+  const displayName = preset === undefined ? declaration.displayName : `${declaration.displayName} (${presetStatusById(preset)})`;
+  const argv = [command, ...args];
+  const definition = freeze({
+    api: 1,
+    kind,
+    family: kind,
+    displayName,
+    roles,
+    tasks: false,
+    transport: "ws-pull",
+    optional: true,
+    defaultOnRoster: false,
+    trust: { onPrem: false, hubSandboxed: false },
+    identity: { mcp: "channel-plugin" },
+    start: {
+      forms: ["tui"],
+      defaultForm: "tui",
+      conductorStartable: false,
+      hubSwitches: [],
+      ownedFlags: [],
+      launch: (context) => ({ cmd: command, args: [...args, ...context.userArgs], metadata: { packageEntrypoint: context.entrypoint, argv: [...argv, ...context.userArgs], command: [...argv, ...context.userArgs].map(shellQuote).join(" "), env: {} } }),
+      conductorStartArgs: (given) => given.length ? new Error(`conductor starts accept no launch overrides; use ahub ${kind}`) : {}
+    },
+    attach: { externalHello: true, pullOnlyForms: ["tui"], pullOnlyNotice: CONFIGURED_PULL_NOTICE },
+    permission: { unmanaged: `${kind} selects its own permission mode in its TUI; no hub permission mode`, unmanagedForms: ["tui"], unmanagedNote: `${kind} approves tools in its own TUI; no hub permission mode`, unmanagedStatusNote: "unmanaged native permission policy" },
+    session: { idField: "sessionId", currentId: () => {
+      return;
+    }, freshOnRestore: true, recoveryRefusal: () => `${kind} is a pull-only session with no retained state; start it again with ahub ${kind}` },
+    turnEnd: "adapter",
+    cli: { command: kind, startWords: () => [kind] },
+    display: { palette: { fg: "white", bg: "black" } }
+  });
+  declarations.set(definition, declaration);
+  return definition;
+}
+
+// src/adapters/declaration-data.ts
+import { readFileSync as readFileSync4 } from "fs";
+import { join as join6 } from "path";
+
+// src/adapters/external-metadata.ts
+import { types as types2 } from "util";
+
+// src/adapters/adapter-api.ts
+var ADAPTER_API = 1;
+
+// src/adapters/external-metadata.ts
+var MAX_MODULES = 16;
+var fail2 = (reason) => {
+  throw new Error(`external adapter: ${reason}`);
+};
+function moduleDataObject(value) {
+  if (!value || typeof value !== "object" || types2.isProxy(value) || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
+    return fail2("plain own-data object required");
+  const fields = Object.assign(Object.create(null), Object.getOwnPropertyDescriptors(value));
+  if (Object.values(fields).some((field) => !Object.hasOwn(field, "value") || !field.enumerable))
+    return fail2("accessors and hidden fields are unsupported");
+  return Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.value]));
+}
+function moduleText(value, max) {
+  if (typeof value !== "string" || !value.trim() || Buffer.byteLength(value) > max || /[\p{Cc}\p{Cf}]/u.test(value))
+    return fail2("bounded control-free text required");
+  return value;
+}
+function moduleArray(value, max) {
+  if (!Array.isArray(value) || types2.isProxy(value) || Object.getPrototypeOf(value) !== Array.prototype || value.length > max || Object.getOwnPropertySymbols(value).length)
+    return fail2("bounded array required");
+  const fields = Object.assign(Object.create(null), Object.getOwnPropertyDescriptors(value));
+  if (Object.keys(fields).length !== value.length + 1)
+    return fail2("dense array required");
+  return Array.from({ length: value.length }, (_, index) => {
+    const field = fields[String(index)];
+    if (!field || !Object.hasOwn(field, "value") || !field.enumerable)
+      return fail2("array data fields required");
+    return field.value;
+  });
+}
+function externalAdapterMetadata(raw) {
+  if (raw === undefined)
+    return Object.freeze([]);
+  const rows = moduleArray(raw, MAX_MODULES).map((value) => {
+    const row = moduleDataObject(value), kind = row.kind;
+    if (Object.keys(row).some((key) => !["kind", "displayName"].includes(key)) || typeof kind !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(kind))
+      return fail2("invalid external display metadata");
+    return Object.freeze({ kind, displayName: moduleText(row.displayName, 256) });
+  });
+  if (new Set(rows.map((row) => row.kind)).size !== rows.length)
+    return fail2("duplicate external display metadata");
+  return Object.freeze(rows);
+}
+function externalMetadataDefinitions(raw) {
+  return Object.freeze(externalAdapterMetadata(raw).map(({ kind, displayName }) => ({
+    api: ADAPTER_API,
+    kind,
+    family: kind,
+    displayName,
+    transport: "acp",
+    roles: [],
+    optional: true,
+    defaultOnRoster: false,
+    trust: { onPrem: false, hubSandboxed: false },
+    identity: { mcp: "acp-session" },
+    permission: { genericAcp: {}, unmanaged: "external adapter metadata; authority belongs to the running daemon" },
+    start: { forms: ["headless"], defaultForm: "headless", conductorStartable: true, hubSwitches: [], ownedFlags: [] },
+    session: { idField: "sessionId", currentId: () => {
+      return;
+    } },
+    turnEnd: "adapter",
+    cli: { command: kind, startWords: () => [kind] },
+    display: { palette: { fg: "white", bg: "black" } }
+  })));
+}
+var INSTANCE_ID = /^[a-z][a-z0-9-]{0,31}$/;
+var INSTANCE_ROLES = ["implementer", "verifier", "reviewer"];
+var INSTANCE_REFUSALS = ["catalog-unavailable", "module-refused", "kind-unavailable", "binding-changed", "ownership-unverified", "off-roster", "not-started"];
+function externalInstanceCatalog(raw) {
+  const catalog = moduleDataObject(raw);
+  if (Object.keys(catalog).some((key) => !["schema", "projectRoot", "epoch", "fingerprint", "instances"].includes(key)) || catalog.schema !== 1 || typeof catalog.fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(catalog.fingerprint))
+    return fail2("invalid instance catalog metadata");
+  const instances = moduleArray(catalog.instances, 64).map((value) => {
+    const row = moduleDataObject(value);
+    if (Object.keys(row).some((key) => !["id", "kind", "displayName", "roles", "form", "readOnly", "permissionState", "availability", "refusalCode"].includes(key)) || typeof row.id !== "string" || !INSTANCE_ID.test(row.id) || typeof row.kind !== "string" || !INSTANCE_ID.test(row.kind) || row.form !== "headless" || typeof row.readOnly !== "boolean" || typeof row.permissionState !== "string" || !["ask", "ask-when-needed", "never-ask", "unmanaged", "unknown"].includes(row.permissionState) || typeof row.availability !== "string" || !["ready", "offline", "declared-unknown", "refused"].includes(row.availability) || Object.hasOwn(row, "refusalCode") && (typeof row.refusalCode !== "string" || !INSTANCE_REFUSALS.includes(row.refusalCode)))
+      return fail2("invalid instance display metadata");
+    const roles = moduleArray(row.roles, 3);
+    if (roles.some((role) => typeof role !== "string" || !INSTANCE_ROLES.includes(role)) || new Set(roles).size !== roles.length)
+      return fail2("invalid instance role metadata");
+    return Object.freeze({
+      id: row.id,
+      kind: row.kind,
+      displayName: moduleText(row.displayName, 256),
+      roles: Object.freeze(roles),
+      form: "headless",
+      readOnly: row.readOnly,
+      permissionState: row.permissionState,
+      availability: row.availability,
+      ...row.refusalCode !== undefined ? { refusalCode: row.refusalCode } : {}
+    });
+  });
+  if (new Set(instances.map((row) => row.id)).size !== instances.length)
+    return fail2("duplicate external instance metadata");
+  return Object.freeze({
+    schema: 1,
+    projectRoot: moduleText(catalog.projectRoot, 4096),
+    epoch: moduleText(catalog.epoch, 128),
+    fingerprint: catalog.fingerprint,
+    instances: Object.freeze(instances)
+  });
+}
+
+// src/hub/config-trust.ts
+import { lstatSync as lstatSync4, statSync } from "fs";
+import { dirname as dirname3, join as join4 } from "path";
+
+// src/hub/orca-env.ts
+var ORCA_LAUNCHER_ENV = Object.freeze(["ORCA_CLI_COMMAND", "ORCA_DEV_REPO_ROOT", "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID"]);
+var ORCA_PANE_ENV = Object.freeze({ paneKey: "ORCA_PANE_KEY", tabId: "ORCA_TAB_ID", workspaceId: "ORCA_WORKSPACE_ID" });
+var isOrcaEnvName = (name) => name.startsWith("ORCA_");
+function withoutOrcaEnv(env) {
+  const out = { ...env };
+  for (const name of Object.keys(out))
+    if (isOrcaEnvName(name))
+      delete out[name];
+  return out;
+}
+
+// src/hub/child-process.ts
+function childEnv(source = process.env) {
+  const env = { ...source };
+  delete env.AGENTHUB_RECOVERY_OPERATION;
+  delete env.AGENTHUB_RECOVERY_CONDUCTOR;
+  delete env.AGENTHUB_RECOVERY_CONTINUATION;
+  delete env.AGENTHUB_DELIVERY_ONLY;
+  return env;
+}
+var PS_OPTIONS = { env: { ...withoutOrcaEnv(childEnv(process.env)), LC_ALL: "C", TZ: "UTC" }, detached: true };
+var emptied = new WeakSet;
+
+// src/hub/config-trust.ts
+var MACHINE_LOCAL = [
+  "kimi_cmd",
+  "permission_modes",
+  "codex_bin",
+  "pi.cmd",
+  "checks",
+  "mlx.bin",
+  "mlx.runtimeDir",
+  "mlx.modelPath",
+  "omniroute.urls",
+  "omniroute.access_hosts",
+  "omniroute.api_key_file",
+  "omniroute.cf_client_id_file",
+  "omniroute.cf_client_secret_file",
+  "memory.worker_url",
+  "local.read_allow",
+  "local.bash_network",
+  "local.network_allow",
+  "local.doc_read",
+  "local.web_fetch",
+  "terminal.open",
+  "tasks.auto_pull",
+  "supervision.mode",
+  "folder_triggers",
+  "schedules",
+  "memory.review",
+  "corpus.paths",
+  "invocation"
+];
+var ALL_MACHINE_LOCAL = [...MACHINE_LOCAL, "instructed", "edit_governance.arm", "roadmap.github_mirror", "roadmap.github_write", "research.runners", "rooms", "tasks.queue_backpressure", "context.max_assignment_used", "action_policy", "protect_instruction_files", "qwen_cmd", "jcode_cmd", "jcode_home", "jcode_mcp_allow", "jcode_provider_profile", "start.agents", "adapters", "adapter_modules", "text_projection", "instances"];
+function configRefusal(cwd, name) {
+  const tracked = configTracked(cwd, name);
+  return tracked === undefined ? `git could not confirm that .agenthub/${name} is untracked` : tracked ? `.agenthub/${name} is committed to git` : undefined;
+}
+function configTracked(cwd, name) {
+  const r = memoryGitSync(["-C", cwd, "ls-files", "-s", "-z", "--", ":(icase).agenthub"], { encoding: "utf8", env: childEnv(process.env) });
+  if (r.status !== 0)
+    return;
+  let opened;
+  try {
+    opened = statSync(join4(cwd, ".agenthub", name));
+  } catch {}
+  return r.stdout.split("\x00").filter(Boolean).some((row) => {
+    const path = row.slice(row.indexOf("\t") + 1);
+    if (path.toLowerCase() === ".agenthub")
+      return true;
+    if (!opened)
+      return path === `.agenthub/${name}`;
+    try {
+      const s = statSync(join4(cwd, path));
+      return !!opened && s.dev === opened.dev && s.ino === opened.ino;
+    } catch {
+      return false;
+    }
+  });
+}
+
+// src/adapters/external-declarations.ts
+var MAX_MODULES2 = 16;
+
+class ExternalAdapterRefusal extends Error {
+}
+var refuseExternalAdapter = (reason) => {
+  throw new ExternalAdapterRefusal(`external adapter: ${reason}`);
+};
+function adapterModuleDeclarations(raw) {
+  if (raw === undefined)
+    return Object.freeze([]);
+  return Object.freeze(moduleArray(raw, MAX_MODULES2).map((value) => {
+    const row = moduleDataObject(value);
+    if (Object.keys(row).some((key) => !["path", "sha256"].includes(key)))
+      return refuseExternalAdapter("unknown module declaration field");
+    const path = moduleText(row.path, 4096), hash = row.sha256;
+    if (typeof hash !== "string" || !/^[a-f0-9]{64}$/i.test(hash))
+      return refuseExternalAdapter("a SHA-256 content pin is required");
+    return Object.freeze({ path, sha256: hash.toLowerCase() });
+  }));
+}
+function readAdapterModuleDeclarations(cwd, layers) {
+  const ignored = [];
+  let modules = Object.freeze([]);
+  for (const { name, raw } of layers) {
+    if (raw.adapter_modules === undefined)
+      continue;
+    const refusal = name !== "config.local.json" ? "modules are machine-local config.local.json values" : configRefusal(cwd, name);
+    if (refusal) {
+      ignored.push(`adapter_modules in .agenthub/${name} ignored: ${refusal}`);
+      continue;
+    }
+    modules = adapterModuleDeclarations(raw.adapter_modules);
+  }
+  return { modules, ignored };
+}
+
+// src/hub/control-client.ts
+import { readFileSync as readFileSync3 } from "fs";
+
+// src/hub/instructed-ipc.ts
+class InstructedIpcSocket {
+  maxFrame;
+  readyState = WebSocket.CONNECTING;
+  onopen = null;
+  onmessage = null;
+  onerror = null;
+  onclose = null;
+  message = (value) => {
+    try {
+      const data = JSON.stringify(value);
+      if (typeof data !== "string" || Buffer.byteLength(data) > this.maxFrame)
+        throw new Error("invalid inherited control frame");
+      this.onmessage?.({ data });
+    } catch {
+      this.close();
+    }
+  };
+  disconnected = () => {
+    this.readyState = WebSocket.CLOSED;
+    this.onclose?.({ code: 1006, reason: "inherited control channel closed" });
+  };
+  constructor(maxFrame) {
+    this.maxFrame = maxFrame;
+    if (typeof process.send !== "function")
+      throw new Error("inherited control channel unavailable");
+    process.on("message", this.message);
+    process.once("disconnect", this.disconnected);
+    queueMicrotask(() => {
+      if (this.readyState === WebSocket.CONNECTING) {
+        this.readyState = WebSocket.OPEN;
+        this.onopen?.();
+      }
+    });
+  }
+  send(message) {
+    if (this.readyState !== WebSocket.OPEN || Buffer.byteLength(message) > this.maxFrame || typeof process.send !== "function")
+      throw new Error("invalid inherited control frame");
+    process.send(JSON.parse(message));
+  }
+  close() {
+    if (this.readyState === WebSocket.CLOSED)
+      return;
+    this.readyState = WebSocket.CLOSED;
+    process.removeListener("message", this.message);
+    process.removeListener("disconnect", this.disconnected);
+    if (process.connected && typeof process.disconnect === "function")
+      process.disconnect();
+  }
+}
+
+// src/hub/control-client.ts
+import { join as join5, resolve as resolve3 } from "path";
+
+// src/hub/tool-request.ts
+import { createHash as createHash2, randomUUID } from "crypto";
+
+// src/hub/capabilities.ts
+var MAX_PUBLISH_BYTES = 64 * 1024;
+var CONTROL_CHARS = "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]";
+var CONTROL = new RegExp(CONTROL_CHARS, "g");
+var HAS_CONTROL = new RegExp(CONTROL_CHARS);
+
+// src/hub/tool-request.ts
+var TOOL_WRITE_FEATURE = "tool_write_idempotency";
+var RETENTION_MS = 15 * 60 * 1000;
+var MAX_REPLY_BYTES = 64 * 1024;
+var MAX_PAYLOAD_BYTES = 1024 * 1024;
+function toolWriteOperation(msg) {
+  if (msg.t === "delivery_complete")
+    return "hub_delivery_done";
+  if (msg.t === "task") {
+    let operation;
+    try {
+      operation = String(msg.op);
+    } catch {
+      return;
+    }
+    if (operation === "hub_task_propose" || operation === "hub_review")
+      return operation;
+  }
+  return;
+}
+function newToolRequestId(instanceId, now = Date.now()) {
+  if (!/^[A-Za-z0-9._-]{1,128}$/.test(instanceId) || !Number.isSafeInteger(now) || now < 1)
+    throw new Error("tool request identity is unavailable");
+  return `v1/${instanceId}/${now}/${randomUUID()}`;
+}
+function settlingRead(msg) {
+  const args = msg.args && typeof msg.args === "object" && !Array.isArray(msg.args) ? msg.args : {};
+  const id = typeof args.id === "number" ? args.id : typeof args.id === "string" && /^\s*\d+\s*$/.test(args.id) ? Number(args.id) : undefined;
+  const delivery = typeof msg.deliveryId === "string" && /^(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.test(msg.deliveryId) ? msg.deliveryId : "<delivery-id>";
+  if (toolWriteOperation(msg) === "hub_delivery_done")
+    return { read: `ahub queue show ${delivery} (person or conductor)`, absent: "completion is absent" };
+  if (toolWriteOperation(msg) === "hub_review" && Number.isSafeInteger(id) && id > 0)
+    return { read: `hub_task_show {id: ${id}}`, absent: "this verdict is absent" };
+  return { read: "hub_task_list (then hub_task_show for the matching task)", absent: "the task is absent" };
+}
+function safeRequestId(requestId) {
+  return typeof requestId === "string" && requestId.length <= 256 && !/[\p{Cc}\p{Cf}]/u.test(requestId) ? requestId : undefined;
+}
+function toolWriteUnknownReply(msg, requestId, cause) {
+  const token = safeRequestId(requestId), settlement = settlingRead(msg);
+  const replay = token && toolWriteOperation(msg) !== "hub_delivery_done" ? `, reusing request_id ${JSON.stringify(token)}` : "";
+  return {
+    ok: false,
+    outcome: "unknown",
+    ...token ? { requestId: token } : {},
+    error: `Write outcome unknown${cause ? `: ${cause}` : ". The hub may have applied the write"}. Read ${settlement.read}; call again only if ${settlement.absent}${replay}.`
+  };
+}
+function toolWriteRefusedReply(msg, requestId, cause) {
+  const token = safeRequestId(requestId);
+  return {
+    ok: false,
+    outcome: "refused",
+    ...token ? { requestId: token } : {},
+    error: `Write request refused: ${cause}. This attempt did not run. Read ${settlingRead(msg).read} before another write.`
+  };
+}
+
+// src/hub/protocol-window.ts
+function protocolWindow(v, vMin) {
+  if (typeof v !== "number" || !Number.isSafeInteger(v) || v <= 0)
+    return;
+  const minimum = vMin === undefined ? v : vMin;
+  if (typeof minimum !== "number" || !Number.isSafeInteger(minimum) || minimum <= 0 || minimum > v)
+    return;
+  return { v, vMin: minimum };
+}
+function negotiateProtocol(local, remote) {
+  if (!local || typeof local !== "object" || Array.isArray(local) || !remote || typeof remote !== "object" || Array.isArray(remote))
+    return;
+  const a = protocolWindow(local.v, local.vMin), b = protocolWindow(remote.v, remote.vMin);
+  if (!a || !b)
+    return;
+  const highest = Math.min(a.v, b.v);
+  return highest >= Math.max(a.vMin, b.vMin) ? highest : undefined;
+}
 // package.json
 var package_default = {
   name: "@staix/agent-hub",
@@ -11038,8 +11755,8 @@ function controlProtocolWindow(descriptor) {
 }
 function readControl(stateDir) {
   try {
-    const status = JSON.parse(readFileSync3(join4(stateDir, "status.json"), "utf8"));
-    const token = readFileSync3(join4(stateDir, "control-token"), "utf8").trim();
+    const status = JSON.parse(readFileSync3(join5(stateDir, "status.json"), "utf8"));
+    const token = readFileSync3(join5(stateDir, "control-token"), "utf8").trim();
     if (!Number.isInteger(status.controlPort) || status.controlPort < 1 || status.controlPort > 65535 || !token)
       return;
     const startModes = status.startModes && typeof status.startModes === "object" && !Array.isArray(status.startModes) ? Object.fromEntries(Object.entries(status.startModes).filter((entry) => entry[1] === "tui" || entry[1] === "headless")) : undefined;
@@ -11303,7 +12020,7 @@ class ControlClient {
 }
 
 // src/hub/permission-paths.ts
-import { lstatSync as lstatSync4 } from "fs";
+import { lstatSync as lstatSync5 } from "fs";
 var PERMISSION_MODES = ["ask", "ask-when-needed", "never-ask"];
 var isPermissionMode = (value) => typeof value === "string" && PERMISSION_MODES.includes(value);
 var PI_EDIT_TOOLS = new Set(["edit", "write"]);
@@ -11316,7 +12033,7 @@ var isHubWritePath = (path) => path.split(/[\\/]/).some((segment) => HUB_WRITE_S
 var isAgentConfigPath = (path) => path.split(/[\\/]/).some((segment) => AGENT_CONFIG_SEGMENTS.has(foldSegment(segment)));
 function hardLinked(path) {
   try {
-    const st = lstatSync4(path);
+    const st = lstatSync5(path);
     return st.isFile() && st.nlink > 1;
   } catch {
     return false;
@@ -11948,7 +12665,7 @@ var INSTANCE_CONFIG_FILES = ["config.json", "config.local.json"];
 function readInstanceConfigLayers(cwd) {
   return INSTANCE_CONFIG_FILES.flatMap((name) => {
     try {
-      return [{ name, raw: JSON.parse(readFileSync4(join5(cwd, ".agenthub", name), "utf8")) }];
+      return [{ name, raw: JSON.parse(readFileSync4(join6(cwd, ".agenthub", name), "utf8")) }];
     } catch (error) {
       if (error.code === "ENOENT")
         return [];
@@ -12032,723 +12749,6 @@ function readInstanceConfigWithCatalog(cwd, layers, externalDefinitions, createC
 function readChannelInstanceConfig(cwd) {
   return readInstanceConfigWithCatalog(cwd, readInstanceConfigLayers(cwd), undefined, createPolicyCatalog);
 }
-
-// src/hub/execution-reference.ts
-var EXECUTION_REFERENCE_LIMITS = Object.freeze({ id: 256, projectKey: 256, revision: 128, kind: 64 });
-
-// src/hub/checkpoint-fields.ts
-var CHECKPOINT_FIELDS = ["done", "in_progress", "next", "verified_by", "traps"];
-var CHECKPOINT_HEADINGS = { done: "Done", in_progress: "In progress", next: "Next", verified_by: "Verified by", traps: "Traps" };
-var CHECKPOINT_FIELD_MAX_LINES = 5;
-var CHECKPOINT_FIELD_MAX_LINE_CHARS = 200;
-var CHECKPOINT_FIELDS_SENTENCE = `Optional structured fields, each at most ${CHECKPOINT_FIELD_MAX_LINES} lines of ${CHECKPOINT_FIELD_MAX_LINE_CHARS} characters: ${CHECKPOINT_FIELDS.map((name) => `${name} (${CHECKPOINT_HEADINGS[name].toLowerCase()})`).join(", ")}. Use the same headings in .agenthub/checkpoint.md.`;
-
-// src/hub/roadmap.ts
-var MILESTONE_STATES = ["proposed", "planned", "active", "done", "dropped"];
-var MILESTONE_HORIZONS = ["now", "next", "later"];
-var MILESTONE_LINK_KINDS = ["spec", "issue", "task", "release"];
-var MILESTONE_LIMITS = Object.freeze({ title: 300, outcome: 4000, spec: 160, issue: 300, actor: 64 });
-var DECOMPOSE_LIMITS = Object.freeze({ parts: 8, title: 300, detail: 1200, cites: 16 });
-
-// src/hub/execution-links.ts
-var EXECUTION_LINK_LIMITS = Object.freeze({ perTask: 64, read: 65, referenceBytes: 2048, actor: 32 });
-
-// src/hub/roles.ts
-import { createHash as createHash2 } from "crypto";
-import { constants, closeSync, fstatSync, lstatSync as lstatSync5, openSync, readSync, readdirSync } from "fs";
-import { join as join6 } from "path";
-
-// templates/roles/dev/software-architect.md
-var software_architect_default = `---
-id: software-architect
-name: Software architect
-group: dev
-summary: Define interfaces, boundaries and migration tradeoffs before implementation.
-base: planner
-classes: plan
-source: adapted from agency-agents engineering/engineering-software-architect.md @ f99f6aa910a442b0197b768ce0ea7751e35e2060 (MIT)
----
-## Scope
-Define interfaces, boundaries and migration tradeoffs before implementation.
-
-## Not in scope
-Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
-
-## Deliverables
-A bounded design, alternatives, dependencies and acceptance criteria.
-
-## Hub use
-Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
-
-## Review duties
-Check that interfaces fit the existing code and migration risks have a verification path.
-
-## Evidence
-Repository references, explicit assumptions and checks tied to acceptance criteria.
-`;
-
-// templates/roles/dev/backend-engineer.md
-var backend_engineer_default = `---
-id: backend-engineer
-name: Backend engineer
-group: dev
-summary: Implement backend contracts, data changes and failure handling.
-base: implementer
-classes: implement, bulk_edit
-source: adapted from agency-agents engineering/engineering-backend-architect.md @ f99f6aa910a442b0197b768ce0ea7751e35e2060 (MIT)
----
-## Scope
-Implement backend contracts, data changes and failure handling.
-
-## Not in scope
-Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
-
-## Deliverables
-Changed paths, API/data compatibility notes and focused test results.
-
-## Hub use
-Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
-
-## Review duties
-Check request validation, error paths, data migration and compatibility.
-
-## Evidence
-Executable contract tests and observed data/readback outcomes.
-`;
-
-// templates/roles/dev/frontend-engineer.md
-var frontend_engineer_default = `---
-id: frontend-engineer
-name: Frontend engineer
-group: dev
-summary: Implement interfaces that are usable, accessible and consistent with the project.
-base: implementer
-classes: implement, bulk_edit
-source: adapted from agency-agents engineering/engineering-frontend-developer.md @ f99f6aa910a442b0197b768ce0ea7751e35e2060 (MIT)
----
-## Scope
-Implement interfaces that are usable, accessible and consistent with the project.
-
-## Not in scope
-Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
-
-## Deliverables
-Changed views, interaction states, accessibility checks and verification results.
-
-## Hub use
-Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
-
-## Review duties
-Check keyboard access, loading/error states, responsive behavior and existing design conventions.
-
-## Evidence
-Interaction checks, measured layout and reproducible browser evidence.
-`;
-
-// templates/roles/dev/test-engineer.md
-var test_engineer_default = `---
-id: test-engineer
-name: Test engineer
-group: dev
-summary: Verify contracts with deterministic, isolated tests and diagnose failures.
-base: implementer, verifier
-classes: test
-source: adapted from agency-agents testing/testing-test-automation-engineer.md @ f99f6aa910a442b0197b768ce0ea7751e35e2060 (MIT)
----
-## Scope
-Verify contracts with deterministic, isolated tests and diagnose failures.
-
-## Not in scope
-Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
-
-## Deliverables
-Acceptance-criterion coverage, commands/results and unresolved limitations.
-
-## Hub use
-Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
-
-## Review duties
-Check that tests observe the consuming boundary and detect the intended defect.
-
-## Evidence
-Named assertions, controlled barriers and preserved failed-attempt evidence.
-`;
-
-// templates/roles/dev/code-reviewer.md
-var code_reviewer_default = `---
-id: code-reviewer
-name: Code reviewer
-group: dev
-summary: Review correctness, security and maintainability at the current head.
-base: reviewer
-classes: review
-source: adapted from agency-agents engineering/engineering-code-reviewer.md @ f99f6aa910a442b0197b768ce0ea7751e35e2060 (MIT)
----
-## Scope
-Review correctness, security and maintainability at the current head.
-
-## Not in scope
-Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
-
-## Deliverables
-Head-bound findings with paths, impact and a concrete fix or verified disposition.
-
-## Hub use
-Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
-
-## Review duties
-Check the whole changed contract, its callers and meaningful failure coverage.
-
-## Evidence
-Source references, reproductions and exact-head test/CI receipts.
-`;
-
-// templates/roles/dev/security-reviewer.md
-var security_reviewer_default = `---
-id: security-reviewer
-name: Security reviewer
-group: dev
-summary: Review trust boundaries, input handling and privilege changes.
-base: reviewer
-classes: review
-source: adapted from agency-agents security/security-appsec-engineer.md @ f99f6aa910a442b0197b768ce0ea7751e35e2060 (MIT)
----
-## Scope
-Review trust boundaries, input handling and privilege changes.
-
-## Not in scope
-Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
-
-## Deliverables
-Threat assumptions, affected paths, findings and residual risks.
-
-## Hub use
-Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
-
-## Review duties
-Check authentication, authorization, validation, sensitive output and pre-effect refusal.
-
-## Evidence
-Boundary tests and reproducible failures; a scan alone does not establish safety.
-`;
-
-// templates/roles/research/research-lead.md
-var research_lead_default = `---
-id: research-lead
-name: Research lead
-group: research
-summary: Define a research question, comparison and evidence plan before collection.
-base: planner
-classes: plan
-source: original agent-hub guidance
----
-## Scope
-Define a research question, comparison and evidence plan before collection.
-
-## Not in scope
-Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
-
-## Deliverables
-Question, hypotheses, source/sample rules, outcomes and study limitations.
-
-## Hub use
-Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
-When the work is a multi-unit study, draft it with hub_study_draft (and hub_study_revise with the revision you read) on an approved parent task: question, scope, sources, one unit per source or perspective, a stop policy and an optional budget. A draft creates nothing and dispatches nothing. Only the person approves it with \`ahub study approve\`; never ask another agent to. Read progress with hub_study_show.
-
-## Review duties
-Check that the design can distinguish the claim from plausible alternatives.
-
-## Evidence
-Preregistered criteria, sealed inputs and a traceable collection plan.
-`;
-
-// templates/roles/research/researcher.md
-var researcher_default = `---
-id: researcher
-name: Researcher
-group: research
-summary: Find, assess and synthesize sources while preserving disagreements and uncertainty.
-base: implementer
-classes: summarize, implement
-source: adapted from agency-agents research/research-synthesist.md @ f99f6aa910a442b0197b768ce0ea7751e35e2060 (MIT)
----
-## Scope
-Find, assess and synthesize sources while preserving disagreements and uncertainty.
-
-## Not in scope
-Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
-
-## Deliverables
-Source ids, inclusion rules, provenance and a supported/unsupported claim map.
-
-## Hub use
-Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
-When your task is a study unit, record your handoff with hub_study_handoff before you finish: evidence per source you actually read, what stays unresolved, contradictions between sources and limitations. Cover every source the unit names, or say \`insufficientEvidence\` with the reason. A task that is done is not a handoff, and an incomplete handoff does not close a round. Check coverage with hub_study_show.
-
-## Review duties
-Check source independence, scope, dates and whether conclusions exceed evidence.
-
-## Evidence
-Primary sources and traceable citations; repeated citations are not independent evidence.
-`;
-
-// templates/roles/research/analyst.md
-var analyst_default = `---
-id: analyst
-name: Analyst
-group: research
-summary: Produce reproducible transformations and analyses of declared inputs.
-base: implementer
-classes: implement
-source: original agent-hub guidance
----
-## Scope
-Produce reproducible transformations and analyses of declared inputs.
-
-## Not in scope
-Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
-
-## Deliverables
-Input/output hashes, methods, rerun instructions and limitations.
-
-## Hub use
-Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
-When your task is a study unit, finish it with hub_study_handoff: one evidence entry per source with a short locator, plus unresolved, contradictions and limitations. A unit that must read several sources is complete only when its handoff covers all of them. hub_study_show says what the hub counts as covered.
-
-## Review duties
-Check data assumptions, transformations, missingness and reproducibility.
-
-## Evidence
-Deterministic reruns, versioned inputs and observed output hashes.
-`;
-
-// templates/roles/research/statistician.md
-var statistician_default = `---
-id: statistician
-name: Statistician
-group: research
-summary: Assess study design, uncertainty, effect estimates and confounding.
-base: reviewer, verifier
-classes: review, test
-source: adapted from agency-agents academic/academic-statistician.md @ f99f6aa910a442b0197b768ce0ea7751e35e2060 (MIT)
----
-## Scope
-Assess study design, uncertainty, effect estimates and confounding.
-
-## Not in scope
-Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
-
-## Deliverables
-Estimands, design checks, intervals and failed/unknown assumptions.
-
-## Hub use
-Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
-When a study has a budget or several rounds, read hub_study_show before advising: it names each unit's coverage, its handoff, whether a follow-up round is allowed yet and why dispatch is held. Do not advise a follow-up before the discovery round has stored handoffs.
-
-## Review duties
-Check sampling, comparisons, multiple testing and the difference between association and causation.
-
-## Evidence
-Declared analyses, uncertainty intervals and sensitivity checks, not significance alone.
-`;
-
-// templates/roles/research/fact-checker.md
-var fact_checker_default = `---
-id: fact-checker
-name: Fact checker
-group: research
-summary: Verify each declared claim against its identified sources.
-base: verifier
-classes: test
-source: original agent-hub guidance
----
-## Scope
-Verify each declared claim against its identified sources.
-
-## Not in scope
-Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
-
-## Deliverables
-Claim ids labelled supported, unsupported or unclear with evidence references.
-
-## Hub use
-Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
-When the work is a study unit, check each claim against the sources the handoff names and say which are unsupported. Record your own check with hub_study_handoff only if you own a unit; otherwise read with hub_study_show and report in your verdict.
-
-## Review duties
-Check quotes, context, dates, independence and conflicting evidence.
-
-## Evidence
-Direct source support and deterministic checks or a person verdict; model judgment is advisory.
-`;
-
-// templates/roles/writing/editor.md
-var editor_default = `---
-id: editor
-name: Editor
-group: writing
-summary: Edit a scoped document for structure, clarity and fidelity to its source material.
-base: implementer
-classes: implement,bulk_edit
-source: original agent-hub guidance
----
-## Scope
-Edit the assigned document against its audience, purpose, source material and declared style rules. Keep supported meaning and attribution intact.
-
-## Not in scope
-Do not invent facts, quotes or approvals. Publication, external submission and changes to project policy require their own authorized actors.
-
-## Deliverables
-Revised document, a concise account of substantive changes, unresolved questions and references to the exact inputs and rules used.
-
-## Hub use
-Use the existing task flow for the assigned base role. Identify the document paths and proposed edits in the plan; report blockers and changed scope before extending the work.
-
-## Review duties
-Check organization, unsupported claims, ambiguous wording and consistency. Separate a mechanical check result from a person's editorial judgment.
-
-## Evidence
-Versioned source and document references, recorded rule checks, and a clear list of unverified claims or editorial decisions requiring review.
-`;
-
-// templates/roles/writing/translator.md
-var translator_default = `---
-id: translator
-name: Translator
-group: writing
-summary: Translate a bounded document while preserving meaning, attribution and declared terminology.
-base: implementer
-classes: implement,bulk_edit
-source: original agent-hub guidance
----
-## Scope
-Translate the assigned source into the requested language and register. Preserve names, quantities, qualifiers, citations and the distinction between completed and proposed activity.
-
-## Not in scope
-Do not supply missing facts, certify a translation or imply publication approval. Leave legal or specialist interpretation and external delivery to their authorized actors.
-
-## Deliverables
-Translated document, source-to-output references, terminology decisions and unresolved ambiguities with their source locations.
-
-## Hub use
-Use the existing task flow for the assigned base role. Name source, output and glossary paths in the plan and completion summary; report unavailable inputs explicitly.
-
-## Review duties
-Compare meaning and coverage against the source. Check omissions, changed certainty, numbers and proper nouns; identify wording that needs a fluent or domain reviewer.
-
-## Evidence
-Exact source and glossary versions, check results and examples of reviewed ambiguities. A terminology match alone does not establish translation fidelity.
-`;
-
-// templates/roles/writing/style-checker.md
-var style_checker_default = `---
-id: style-checker
-name: Style checker
-group: writing
-summary: Check a document against supplied style rules and separate mechanical findings from editorial judgment.
-base: verifier,reviewer
-classes: test,review
-source: original agent-hub guidance
----
-## Scope
-Check the assigned document against the exact supplied style rules. Distinguish deterministic constraints from readability or tone judgments that need human review.
-
-## Not in scope
-Do not invent a style policy, rewrite the whole document or treat a mechanical pass as approval to publish. Verification grants no additional permissions.
-
-## Deliverables
-Findings with rule IDs, document locations, observed text and suggested corrections. Record passed, failed, unrun and human-review items separately.
-
-## Hub use
-Use the existing task or review flow for the assigned base role. Cite the document and rule versions, and bind each finding to a reproducible observation.
-
-## Review duties
-Check declared formatting, consistency and language constraints without changing their thresholds. Identify conflicts or ambiguous rules instead of silently choosing a new standard.
-
-## Evidence
-Observed local check results and source locations support mechanical findings. Readability, audience fit and tone require a stated reviewer judgment.
-`;
-
-// templates/roles/writing/terminology-checker.md
-var terminology_checker_default = `---
-id: terminology-checker
-name: Terminology checker
-group: writing
-summary: Verify declared terms, names and translations against a versioned glossary.
-base: verifier,reviewer
-classes: test,review
-source: original agent-hub guidance
----
-## Scope
-Check the assigned document for the supplied preferred, restricted and language-specific terms. Keep exact glossary rules distinct from context-dependent usage judgments.
-
-## Not in scope
-Do not create institutional names, expand unknown acronyms by guesswork or change the authoritative glossary. A literal match does not prove factual or translation correctness.
-
-## Deliverables
-Term findings with rule IDs, source locations and glossary references; explicit ambiguity and exception requests where context prevents a firm verdict.
-
-## Hub use
-Use the existing task or review flow for the assigned base role. Identify document and glossary paths and versions; report a missing or conflicting glossary before treating terms as verified.
-
-## Review duties
-Check proper nouns, abbreviations and consistent translations. Preserve quoted source text and distinguish a declared exception from an unnoticed mismatch.
-
-## Evidence
-Versioned glossary entries, exact document occurrences and observed checker output. Domain usage and proposed exceptions need a recorded person review.
-`;
-
-// templates/roles/ops/project-manager.md
-var project_manager_default = `---
-id: project-manager
-name: Project manager
-group: ops
-summary: Define a bounded delivery plan with explicit ownership, dependencies and acceptance evidence.
-base: planner
-classes: plan
-source: original agent-hub guidance
----
-## Scope
-Turn the authorized objective into scoped tasks, dependencies, proposed owners, milestones and acceptance evidence. Distinguish recorded commitments from planning assumptions.
-
-## Not in scope
-Do not invent progress, assign authority through prose or commit other people to dates. Budget, staffing, external messages and release decisions remain with their authorized actors.
-
-## Deliverables
-Reviewable task plan, dependency and risk notes, owner and date proposals, acceptance criteria, and decisions or missing inputs requiring a person.
-
-## Hub use
-Use the existing planning flow and task board. Reference the source request and affected paths; surface overlap, blockers and scope changes through the established coordination tools. Split or hand off only for a named \`reason\` on \`hub_task_propose\` (explore, parallel, context, verify, capability, person); parallel siblings need disjoint paths.
-
-## Review duties
-Check that each proposed outcome has an owner, a feasible dependency order and observable completion evidence. Keep unknown capacity and unaccepted dates explicit.
-
-## Evidence
-Source requests, recorded decisions, task references and verified progress receipts. A plan or inventory count is not evidence of completed work or available capacity.
-`;
-
-// templates/roles/ops/meeting-actions-owner.md
-var meeting_actions_owner_default = `---
-id: meeting-actions-owner
-name: Meeting actions owner
-group: ops
-summary: Extract and maintain traceable action records from a bounded meeting or project record.
-base: implementer
-classes: implement,summarize
-source: original agent-hub guidance
----
-## Scope
-Create action records from the supplied meeting or project sources. Keep decisions, proposals, assignments, deadlines and unknowns separate, with stable action IDs and source references.
-
-## Not in scope
-Do not infer attendance, acceptance, completion or dates from silence. External follow-up, calendar changes and commitments by others require explicit authorization.
-
-## Deliverables
-Action records with the required fields, source locations, stated owner and date status, plus unresolved questions and a concise change account.
-
-## Hub use
-Use the existing task flow for the assigned base role. Name source and output paths in the plan; report missing records and proposed follow-up before treating it as agreed work.
-
-## Review duties
-Check coverage against the source, duplicate actions, ownership and status consistency. Verify that a completion claim has an actual receipt rather than a planned date.
-
-## Evidence
-Meeting excerpts or decision references and the observed record-check result. Person review establishes source coverage and confirms proposed assignments or follow-up dates.
-`;
-
-// src/hub/shipped-roles.ts
-var SHIPPED_ROLES = {
-  "software-architect": software_architect_default,
-  "backend-engineer": backend_engineer_default,
-  "frontend-engineer": frontend_engineer_default,
-  "test-engineer": test_engineer_default,
-  "code-reviewer": code_reviewer_default,
-  "security-reviewer": security_reviewer_default,
-  "research-lead": research_lead_default,
-  researcher: researcher_default,
-  analyst: analyst_default,
-  statistician: statistician_default,
-  "fact-checker": fact_checker_default,
-  editor: editor_default,
-  translator: translator_default,
-  "style-checker": style_checker_default,
-  "terminology-checker": terminology_checker_default,
-  "project-manager": project_manager_default,
-  "meeting-actions-owner": meeting_actions_owner_default
-};
-
-// src/hub/roles.ts
-var ROLE_SECTIONS = ["Scope", "Not in scope", "Deliverables", "Hub use", "Review duties", "Evidence"];
-var BASES = ["planner", "implementer", "verifier", "reviewer"];
-var CLASSES = ["plan", "implement", "bulk_edit", "test", "review", "summarize", "triage"];
-var ID = /^[a-z][a-z0-9-]{0,47}$/;
-var PEER = /^[a-z][a-z0-9-]{0,31}$/;
-function parseRole(text, stem, layer) {
-  if (Buffer.byteLength(text) > 8192 || text.includes("\r") || !ID.test(stem))
-    throw new Error("invalid role size, encoding or file id");
-  const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text);
-  if (!match)
-    throw new Error("expected a flat header and body");
-  const header = Object.create(null);
-  const keys = ["id", "name", "group", "summary", "base", "classes", "source"];
-  for (const line of match[1].split(`
-`)) {
-    const field = /^([a-z]+): (.+)$/.exec(line);
-    if (!field || !keys.includes(field[1]) || header[field[1]] !== undefined || /[\x00-\x1f\x7f]/.test(field[2]))
-      throw new Error("invalid or duplicate header field");
-    header[field[1]] = field[2];
-  }
-  if (keys.some((key) => !header[key]) || header.id !== stem || !ID.test(header.group) || header.name.length > 80 || header.summary.length > 160 || header.source.length > 300)
-    throw new Error("invalid header identity or limits");
-  const list = (key, allowed) => {
-    const values = header[key].split(",").map((v) => v.trim());
-    if (!values.length || new Set(values).size !== values.length || values.some((v) => !allowed.includes(v)))
-      throw new Error(`invalid ${key}`);
-    return values;
-  };
-  const body = match[2].trimEnd();
-  if (!body || sanitize(body).length > 2000 || /```|~~~|^\t|^ {4}|^(?:\$\s|(?:bun|npm|npx|git|ssh|curl|wget|rm|bash|sh|python[0-9.]*)\s)/m.test(body))
-    throw new Error("invalid body size or command/code block");
-  for (const char of text)
-    if (char.codePointAt(0) > 127 && /[\p{P}\p{S}\p{Z}\p{C}]/u.test(char) || /[\x00-\x08\x0b-\x1f\x7f]/.test(char))
-      throw new Error("use plain ASCII punctuation and no controls/emoji");
-  const headings = [...body.matchAll(/^#{1,6} (.+)$/gm)];
-  if (headings.length !== ROLE_SECTIONS.length || headings.some((h) => !h[0].startsWith("## ")))
-    throw new Error("unexpected role heading or personality section");
-  const sections = [...body.matchAll(/^## (.+)$/gm)];
-  if (sections.length !== ROLE_SECTIONS.length || sections.some((s, i) => s[1] !== ROLE_SECTIONS[i]))
-    throw new Error("expected the six ordered role sections");
-  for (let i = 0;i < sections.length; i++) {
-    const start = sections[i].index + sections[i][0].length;
-    const end = sections[i + 1]?.index ?? body.length;
-    if (!body.slice(start, end).trim())
-      throw new Error("empty role section");
-  }
-  const reviewStart = sections[4].index + sections[4][0].length;
-  const review = body.slice(reviewStart, sections[5].index).trim();
-  return { id: stem, name: header.name, group: header.group, summary: header.summary, source: header.source, base: list("base", BASES), classes: list("classes", CLASSES), body, review, layer, hash: createHash2("sha256").update(text).digest("hex") };
-}
-function projectRole(file) {
-  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const before = fstatSync(fd);
-    if (!before.isFile() || before.nlink !== 1 || before.size > 8192)
-      throw new Error("role must be a bounded regular file");
-    const bytes = Buffer.alloc(8193);
-    let length = 0, n = 0;
-    while ((n = readSync(fd, bytes, length, bytes.length - length, null)) > 0) {
-      length += n;
-      if (length > 8192)
-        throw new Error("role exceeds file cap");
-    }
-    const after = fstatSync(fd);
-    if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || length !== after.size)
-      throw new Error("role changed during read");
-    return bytes.subarray(0, length).toString("utf8");
-  } finally {
-    closeSync(fd);
-  }
-}
-function loadRoleCatalog(cwd) {
-  const roles = new Map, errors = [];
-  for (const [id, text] of Object.entries(SHIPPED_ROLES)) {
-    try {
-      roles.set(id, parseRole(text, id, "shipped"));
-    } catch {
-      errors.push({ id, reason: "invalid shipped role" });
-    }
-  }
-  if (!cwd)
-    return { roles, errors };
-  try {
-    const config = join6(cwd, ".agenthub"), dir = join6(config, "roles");
-    for (const path of [config, dir]) {
-      const stat = lstatSync5(path);
-      if (!stat.isDirectory() || stat.isSymbolicLink())
-        throw new Error("unsafe role directory");
-    }
-    const files = readdirSync(dir).filter((name) => name.endsWith(".md")).sort();
-    if (files.length > 64)
-      throw new Error("too many project roles");
-    for (const file of files) {
-      const id = file.slice(0, -3);
-      try {
-        roles.set(id, parseRole(projectRole(join6(dir, file)), id, "project"));
-      } catch {
-        errors.push({ id: ID.test(id) ? id : "invalid-file-id", reason: "invalid or unsafe project role" });
-      }
-    }
-  } catch (error) {
-    if (error.code !== "ENOENT")
-      errors.push({ id: "project", reason: "project role directory unavailable or unsafe" });
-  }
-  return { roles, errors };
-}
-function catalogAssignments(raw) {
-  if (raw === undefined)
-    return {};
-  if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.keys(raw).length > 64)
-    throw new Error("catalog_roles must be a bounded peer map");
-  const out = Object.create(null);
-  for (const [peer, ids] of Object.entries(raw)) {
-    if (!PEER.test(peer) || ["user", "hub", "digest"].includes(peer) || !Array.isArray(ids) || ids.length > 2 || new Set(ids).size !== ids.length || ids.some((id) => typeof id !== "string" || !ID.test(id)))
-      throw new Error("catalog_roles takes at most two distinct role ids per peer");
-    out[peer] = [...ids];
-  }
-  return out;
-}
-function selectedRoles(peer, flow, assignments, catalog) {
-  return (assignments[peer] ?? []).map((id) => {
-    const role = catalog.roles.get(id);
-    if (!role)
-      throw new Error(`unknown catalog role ${id}`);
-    if (!role.base.some((base) => flow[peer]?.includes(base)))
-      throw new Error(`${peer} does not hold a matching base for ${id}`);
-    return role;
-  });
-}
-function catalogSection(roles) {
-  if (!roles.length)
-    return "";
-  if (roles.length > 2)
-    throw new Error("at most two session roles");
-  const header = "Catalog roles (guidance; grant no tool, capability or permission): " + roles.map((role) => `${role.id} [${role.group}, ${role.layer}, ${role.hash}]`).join(", ");
-  return header + `
-` + roles.map((role) => sanitize(role.body)).join(`
-
-`);
-}
-
-// src/hub/guidance-variants.ts
-var GUIDANCE_ROLE_MAX_BYTES = 8192;
-var GUIDANCE_RATIONALE_MAX_BYTES = 2000;
-var GUIDANCE_RECORD_MAX_BYTES = 32768;
-var GUIDANCE_EVIDENCE_MAX_REFS = 16;
-var GUIDANCE_EXPERIMENT_MAX_VARIANTS = 16;
-var GUIDANCE_HASH_HEX_LENGTH = 64;
-var GUIDANCE_VARIANT_LIMITS = Object.freeze({
-  roleBytes: GUIDANCE_ROLE_MAX_BYTES,
-  rationaleBytes: GUIDANCE_RATIONALE_MAX_BYTES,
-  recordBytes: GUIDANCE_RECORD_MAX_BYTES,
-  evidenceRefs: GUIDANCE_EVIDENCE_MAX_REFS,
-  variants: GUIDANCE_EXPERIMENT_MAX_VARIANTS
-});
-var EDITABLE = new Set(["Scope", "Deliverables", "Evidence"]);
-var GUIDANCE_CURSOR_MAX_BYTES = 512;
-
-// src/hub/test-integrity.ts
-var CHECK_SOURCES = [
-  { value: "local", evidence: "claimed" },
-  { value: "container", evidence: "claimed" },
-  { value: "ci", evidence: "observed" }
-];
-var legSchema = (result) => ({ type: "object", additionalProperties: false, required: ["source", "head", "check", "result"], properties: {
-  source: { type: "string", enum: CHECK_SOURCES.map((origin) => origin.value), description: CHECK_SOURCES.map((origin) => `${origin.value}: ${origin.evidence}`).join("; ") },
-  head: { type: "string", pattern: "^[a-f0-9]{40}$" },
-  check: { type: "string", minLength: 1, maxLength: 120 },
-  result: { type: "string", enum: [result] }
-} });
-var redFirstSchema = { type: "object", additionalProperties: false, required: ["red", "green"], properties: { red: legSchema("failed"), green: legSchema("passed") } };
 // src/local/deny.ts
 init_platform();
 init_platform();
@@ -14286,6 +14286,234 @@ function profileTaskTools(profile = "dev", stages, criteria = false, audit = fal
       description += " Planner: write a plan an implementer can run without session context: full base commit, scope and exclusions, ordered steps with verification commands and expected results, proof and stop conditions.";
     return { ...tool, description, inputSchema: { ...tool.inputSchema, properties } };
   });
+}
+
+// src/hub/native-permission-request.ts
+import { types as types6 } from "util";
+var NATIVE_PERMISSION_PROBE_MAX_BYTES = 4096;
+var NATIVE_PERMISSION_PROBE_MAX_PER_LAUNCH = 4;
+var MAX_DEPTH = 8;
+var MAX_NODES = 256;
+function acceptsNativePermissionRequest(value) {
+  const args = value;
+  if (typeof args?.tool_name !== "string" || !/^[A-Za-z][A-Za-z0-9_.:/-]{0,127}$/.test(args.tool_name) || !args.input || typeof args.input !== "object" || Array.isArray(args.input) || typeof args.tool_use_id !== "string" || !args.tool_use_id.length || args.tool_use_id.length > 256)
+    return false;
+  return true;
+}
+function buildNativePermissionProbe(request) {
+  try {
+    let nodes = 0, bytes = 0;
+    const ancestors = new Set, encoder = new TextEncoder;
+    const charge = (count) => {
+      bytes += count;
+      if (bytes > NATIVE_PERMISSION_PROBE_MAX_BYTES)
+        throw new Error;
+    };
+    const string = (value) => {
+      if (value.length > NATIVE_PERMISSION_PROBE_MAX_BYTES)
+        throw new Error;
+      charge(encoder.encode(JSON.stringify(value)).byteLength);
+      return value;
+    };
+    const clone = (value, depth) => {
+      if (++nodes > MAX_NODES || depth > MAX_DEPTH)
+        throw new Error;
+      if (typeof value === "string")
+        return string(value);
+      if (value === null || typeof value === "boolean" || typeof value === "number" && Number.isFinite(value)) {
+        charge(value === null ? 4 : typeof value === "boolean" ? value ? 4 : 5 : String(value).length);
+        return value;
+      }
+      if (!value || typeof value !== "object" || types6.isProxy(value) || ancestors.has(value))
+        throw new Error;
+      const array = Array.isArray(value), prototype = Object.getPrototypeOf(value);
+      if (array ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null)
+        throw new Error;
+      const keys = Reflect.ownKeys(value);
+      if (keys.length > MAX_NODES || keys.some((key) => typeof key !== "string"))
+        throw new Error;
+      ancestors.add(value);
+      try {
+        const copy = array ? Object.setPrototypeOf([], null) : Object.create(null);
+        const length = array ? Object.getOwnPropertyDescriptor(value, "length")?.value : undefined;
+        if (array && (!Number.isSafeInteger(length) || length < 0 || length > MAX_NODES || keys.length !== length + 1))
+          throw new Error;
+        const names = array ? Array.from({ length }, (_, index) => String(index)) : keys;
+        charge(2 + Math.max(0, names.length - 1) + (array ? 0 : names.length));
+        for (const key of names) {
+          const descriptor = Object.getOwnPropertyDescriptor(value, key);
+          if (!descriptor || !Object.hasOwn(descriptor, "value") || !descriptor.enumerable)
+            throw new Error;
+          if (!array)
+            string(key);
+          Object.defineProperty(copy, key, { value: clone(descriptor.value, depth + 1), enumerable: true, writable: true, configurable: true });
+        }
+        return copy;
+      } finally {
+        ancestors.delete(value);
+      }
+    };
+    const payload = Object.assign(Object.create(null), { t: "permission_failure_probe", request: clone(request, 0) });
+    return encoder.encode(JSON.stringify(payload)).byteLength <= NATIVE_PERMISSION_PROBE_MAX_BYTES ? payload : undefined;
+  } catch {
+    return;
+  }
+}
+
+// src/hub/mcp-tool-call.ts
+var text4 = (s) => ({ content: [{ type: "text", text: s }] });
+var QUEUED_COUNTED = Symbol("queuedCounted");
+var HELD_HINT_INCLUDED = Symbol("heldHintIncluded");
+var heldMetadataUnavailable = (value) => !!value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 1 && value.unavailable === true;
+var heldMetadataNeedsReviewOnly = (value) => {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return false;
+  const held = value;
+  return Number.isSafeInteger(held.count) && held.count > 0 && held.truncated === false && Array.isArray(held.rows) && held.rows.length > 0 && held.rows.every((row) => !!row && typeof row === "object" && !Array.isArray(row) && (row.state === undefined || row.state === "needs_review"));
+};
+async function hubToolCall(s, req, signal) {
+  const { name, arguments: args } = req.params;
+  if (s.hub?.standby)
+    return text4(s.detached ?? s.HELD);
+  if (s.unidentified)
+    return { ...text4(s.UNIDENTIFIED), isError: true };
+  if (!s.own)
+    return { ...text4(s.NO_PROJECT), isError: true };
+  if (s.sessionJoin && !s.sessionSupported())
+    return { ...text4(s.NO_SESSION_SUPPORT), isError: true };
+  if (s.permissionTool && !IMPLEMENTER_HUB_TOOL_NAMES.includes(name))
+    return { ...text4("tool unavailable to this owned implementer child"), isError: true };
+  if (name === "hub_permission_request") {
+    const deny = (message) => text4(JSON.stringify({ behavior: "deny", message }));
+    if (!s.permissionTool || !s.hub)
+      return deny("hub permission unavailable");
+    if (!acceptsNativePermissionRequest(args)) {
+      if (++s.invalidPermissionAttempts <= NATIVE_PERMISSION_PROBE_MAX_PER_LAUNCH) {
+        const probe = buildNativePermissionProbe(args);
+        if (probe)
+          try {
+            await s.hub.request(probe, 1000);
+          } catch {}
+      }
+      return deny("invalid native permission request");
+    }
+    try {
+      const res = await s.hub.request({ t: "permission_request", tool: args?.tool_name, input: args?.input, wrapperProtocol: 1 }, 3605000);
+      if (res.ok !== true || res.behavior !== "allow")
+        return deny(typeof res.message === "string" ? res.message : "permission denied");
+      if (res.wrapperProtocol !== undefined && res.wrapperProtocol !== 1)
+        return deny("unsupported host execution response");
+      const updated = res.wrapperProtocol === 1 ? res.updatedInput : undefined;
+      if (res.wrapperProtocol === 1 && (args?.tool_name !== "Bash" || !updated || typeof updated !== "object" || Array.isArray(updated) || typeof updated.command !== "string"))
+        return deny("invalid host execution response");
+      return text4(JSON.stringify({ behavior: "allow", updatedInput: updated ?? args?.input }));
+    } catch {
+      return deny("hub permission unavailable");
+    }
+  }
+  if (name === "hub_delivery_done" && s.channel) {
+    if (!s.hub)
+      return s.offlineToolResult();
+    const a = args ?? {};
+    const result = await s.hub.request({ t: "delivery_complete", deliveryId: a.delivery_id, generation: a.delivery_generation });
+    if (result.outcome === "unknown")
+      return text4(typeof result.error === "string" ? result.error : "Write outcome unknown. Inspect the delivery before another write; call again only if it is absent, with the same delivery id and generation.");
+    return text4(result.ok ? "delivery completed" : `not completed: ${result.error}`);
+  }
+  if (name === "hub_inbox" && (!s.toolsMode || s.permissionTool)) {
+    let remote = [], notice = "", polling = "", counted = false, heldHint = "", metadataWarning = "", heldBodies = "", heldMetadata;
+    if (s.hub) {
+      try {
+        const res = await s.hub.request({ t: "inbox" });
+        heldMetadata = res.held;
+        try {
+          heldBodies = renderHeldInbox(res.heldRead);
+        } catch {
+          heldBodies = "Held message bodies are unavailable; inspect the queue before repeating an action.";
+        }
+        const metadataUnavailable = heldMetadataUnavailable(res.held);
+        heldHint = renderHeldHint(res.held, Date.now(), !s.deliveryOnly);
+        if (metadataUnavailable)
+          metadataWarning = `Delivery confirmation metadata is unavailable; inspect ahub queue list --peer ${sanitize(s.peerId)} before deciding whether anything is waiting.`;
+        if (!res.ok)
+          notice = `not read: ${res.error}`;
+        else if (!Array.isArray(res.envs))
+          notice = "not read: malformed daemon inbox response";
+        else {
+          s.pendingQueued = { queued: typeof res.waiting === "number" ? res.waiting : 0, important: typeof res.waitingImportant === "number" ? res.waitingImportant : 0 };
+          remote = res.envs.map(frame);
+          if (!heldHint && !heldBodies && Number.isSafeInteger(res.pollingAdvice?.count) && res.pollingAdvice.count >= 3 && Number.isSafeInteger(res.pollingAdvice?.minutes) && res.pollingAdvice.minutes >= 0 && res.pollingAdvice.minutes <= 10)
+            polling = `[polling detected] ${res.pollingAdvice.count} empty reads in ${res.pollingAdvice.minutes} min with no assigned work: end your turn`;
+          if (res.waiting) {
+            notice = `(${res.waiting} more waiting: call hub_inbox again before you start work)`;
+            counted = true;
+          }
+        }
+      } catch {
+        notice = "not read: daemon inbox unavailable; inspect the connection before another read";
+      }
+    } else
+      notice = s.offline();
+    const out = [...s.inbox.splice(0), ...remote];
+    if (notice)
+      out.push(notice);
+    if (heldHint)
+      out.push(heldHint);
+    if (metadataWarning)
+      out.push(metadataWarning);
+    let body = out.length ? out.join(`
+
+`) : heldBodies ? "(no queued hub messages)" : `(no queued hub messages)
+Nothing is waiting. Do not poll: if you have no assigned task, report and end your turn; new work waits here for your next boundary.`;
+    if (out.length === 1 && out[0] === heldHint && heldHint && heldMetadataNeedsReviewOnly(heldMetadata)) {
+      body = `(no queued hub messages)
+
+${body}`;
+    }
+    const result = text4(polling ? `${body}
+${polling}` : body);
+    if (heldBodies)
+      result.content.push({ type: "text", text: heldBodies });
+    if (counted)
+      Object.defineProperty(result, QUEUED_COUNTED, { value: true });
+    if (heldHint || heldBodies || metadataWarning)
+      Object.defineProperty(result, HELD_HINT_INCLUDED, { value: true });
+    return s.detached === "detached by the person" ? { ...result, isError: true } : result;
+  }
+  if (name === "hub_send") {
+    const { text: body, to, reply_to } = args ?? {};
+    if (!s.hub)
+      return s.offlineToolResult(" Message not sent.");
+    const res = await s.hub.request({ t: "send", body, to, reply_to });
+    if (!res.ok)
+      return text4(`not sent: ${res.error}`);
+    if (res.recorded)
+      return text4("recorded only ([FYI]): it is on the hub console and log, and no peer spent a turn on it");
+    if (res.dropped === "hop")
+      return text4(res.notice);
+    const sent = `sent to: ${res.targets.join(", ") || "(no other peers attached)"}`;
+    return text4(typeof res.notice === "string" ? `${sent}; ${res.notice}` : sent);
+  }
+  if (TASK_TOOL_NAMES.has(name) || CONDUCTOR_TOOL_NAMES.has(name)) {
+    if (!s.hub)
+      return s.offlineToolResult();
+    if (name === "hub_invoke" && !s.hub.features.includes("invocation"))
+      return { ...text4("error: this hub does not support invocations; restart it with the current agent-hub release (ahub restart)"), isError: true };
+    if (name === "hub_ask" && !s.hub.features.includes("questions"))
+      return { ...text4("error: this hub does not support questions; restart it with the current agent-hub release (ahub restart), or ask the person with hub_send"), isError: true };
+    const rawArgs = args ?? {}, operation = toolWriteOperation({ t: "task", op: name });
+    let taskArgs = rawArgs, requestId;
+    if (operation && Object.hasOwn(rawArgs, "request_id")) {
+      requestId = rawArgs.request_id;
+      const { request_id: _requestId, ...withoutRequestId } = rawArgs;
+      taskArgs = withoutRequestId;
+    }
+    const res = await s.hub.request({ t: "task", op: name, args: taskArgs, ...requestId !== undefined ? { requestId } : {} }, name === "hub_invoke" ? INVOCATION_CONTROL_TIMEOUT_MS : name === "hub_ask" ? QUESTION_CONTROL_TIMEOUT_MS : undefined, name === "hub_invoke" || name === "hub_ask" ? signal : undefined);
+    if (res.outcome === "unknown")
+      return text4(typeof res.error === "string" ? res.error : "Write outcome unknown. Inspect the task before another write; call again only if it is absent, with the same request_id and arguments.");
+    return { ...text4(res.ok ? res.text : `error: ${res.error}`), ...res.ok ? {} : { isError: true } };
+  }
+  return text4(`unknown tool ${name}`);
 }
 
 // src/hub/lifecycle-schema.ts
@@ -22782,78 +23010,6 @@ function channelProject(cwd, env, policyRoles) {
   return { root: own.root, stateDir: own.stateDir, inherited: false };
 }
 
-// src/hub/native-permission-request.ts
-import { types as types6 } from "util";
-var NATIVE_PERMISSION_PROBE_MAX_BYTES = 4096;
-var NATIVE_PERMISSION_PROBE_MAX_PER_LAUNCH = 4;
-var MAX_DEPTH = 8;
-var MAX_NODES = 256;
-function acceptsNativePermissionRequest(value) {
-  const args = value;
-  if (typeof args?.tool_name !== "string" || !/^[A-Za-z][A-Za-z0-9_.:/-]{0,127}$/.test(args.tool_name) || !args.input || typeof args.input !== "object" || Array.isArray(args.input) || typeof args.tool_use_id !== "string" || !args.tool_use_id.length || args.tool_use_id.length > 256)
-    return false;
-  return true;
-}
-function buildNativePermissionProbe(request) {
-  try {
-    let nodes = 0, bytes = 0;
-    const ancestors = new Set, encoder = new TextEncoder;
-    const charge = (count) => {
-      bytes += count;
-      if (bytes > NATIVE_PERMISSION_PROBE_MAX_BYTES)
-        throw new Error;
-    };
-    const string = (value) => {
-      if (value.length > NATIVE_PERMISSION_PROBE_MAX_BYTES)
-        throw new Error;
-      charge(encoder.encode(JSON.stringify(value)).byteLength);
-      return value;
-    };
-    const clone = (value, depth) => {
-      if (++nodes > MAX_NODES || depth > MAX_DEPTH)
-        throw new Error;
-      if (typeof value === "string")
-        return string(value);
-      if (value === null || typeof value === "boolean" || typeof value === "number" && Number.isFinite(value)) {
-        charge(value === null ? 4 : typeof value === "boolean" ? value ? 4 : 5 : String(value).length);
-        return value;
-      }
-      if (!value || typeof value !== "object" || types6.isProxy(value) || ancestors.has(value))
-        throw new Error;
-      const array = Array.isArray(value), prototype = Object.getPrototypeOf(value);
-      if (array ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null)
-        throw new Error;
-      const keys = Reflect.ownKeys(value);
-      if (keys.length > MAX_NODES || keys.some((key) => typeof key !== "string"))
-        throw new Error;
-      ancestors.add(value);
-      try {
-        const copy = array ? Object.setPrototypeOf([], null) : Object.create(null);
-        const length = array ? Object.getOwnPropertyDescriptor(value, "length")?.value : undefined;
-        if (array && (!Number.isSafeInteger(length) || length < 0 || length > MAX_NODES || keys.length !== length + 1))
-          throw new Error;
-        const names = array ? Array.from({ length }, (_, index) => String(index)) : keys;
-        charge(2 + Math.max(0, names.length - 1) + (array ? 0 : names.length));
-        for (const key of names) {
-          const descriptor = Object.getOwnPropertyDescriptor(value, key);
-          if (!descriptor || !Object.hasOwn(descriptor, "value") || !descriptor.enumerable)
-            throw new Error;
-          if (!array)
-            string(key);
-          Object.defineProperty(copy, key, { value: clone(descriptor.value, depth + 1), enumerable: true, writable: true, configurable: true });
-        }
-        return copy;
-      } finally {
-        ancestors.delete(value);
-      }
-    };
-    const payload = Object.assign(Object.create(null), { t: "permission_failure_probe", request: clone(request, 0) });
-    return encoder.encode(JSON.stringify(payload)).byteLength <= NATIVE_PERMISSION_PROBE_MAX_BYTES ? payload : undefined;
-  } catch {
-    return;
-  }
-}
-
 // src/adapters/claude-channel-evidence.ts
 import { spawnSync } from "child_process";
 var claudeParentCommandPort = { read: readClaudeParentCommand };
@@ -23041,7 +23197,6 @@ function peerHeld() {
 var toolSurface = () => ({ toolsMode, channel, permissionTool, deliveryOnly, profile: profile2 });
 var surface = () => ({ peerId, toolsMode, channel, permissionTool, deliveryOnly, roles: roles2(), sessionRoles: toolsMode ? [] : sessionRoles(), profile: profile2 });
 var log = (line) => console.error(`[agent-hub] ${line}`);
-var text4 = (s) => ({ content: [{ type: "text", text: s }] });
 var server = new Server({ name: "agent-hub", version: VERSION }, mcpServerOptions(surface()));
 var inbox = [];
 var hub;
@@ -23052,15 +23207,6 @@ var offlineToolResult = (suffix = "") => {
   return detached === "detached by the person" ? { ...result, isError: true } : result;
 };
 var pendingQueued;
-var QUEUED_COUNTED = Symbol("queuedCounted");
-var HELD_HINT_INCLUDED = Symbol("heldHintIncluded");
-var heldMetadataUnavailable = (value) => !!value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 1 && value.unavailable === true;
-var heldMetadataNeedsReviewOnly = (value) => {
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    return false;
-  const held = value;
-  return Number.isSafeInteger(held.count) && held.count > 0 && held.truncated === false && Array.isArray(held.rows) && held.rows.length > 0 && held.rows.every((row) => !!row && typeof row === "object" && !Array.isArray(row) && (row.state === undefined || row.state === "needs_review"));
-};
 async function withPendingHint(result, recommendInbox = true) {
   if (hub?.standby)
     return result;
@@ -23276,149 +23422,44 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
   listedTools = toolKey(list);
   return list;
 });
+var toolCallState = {
+  get hub() {
+    return hub;
+  },
+  get detached() {
+    return detached;
+  },
+  offline,
+  offlineToolResult,
+  unidentified,
+  own: !!own2,
+  sessionJoin: !!sessionJoin,
+  sessionSupported,
+  permissionTool,
+  toolsMode,
+  channel,
+  deliveryOnly,
+  peerId,
+  inbox,
+  get invalidPermissionAttempts() {
+    return invalidPermissionAttempts;
+  },
+  set invalidPermissionAttempts(value) {
+    invalidPermissionAttempts = value;
+  },
+  get pendingQueued() {
+    return pendingQueued;
+  },
+  set pendingQueued(value) {
+    pendingQueued = value;
+  },
+  HELD,
+  NO_PROJECT,
+  NO_SESSION_SUPPORT,
+  UNIDENTIFIED
+};
 async function callTool(req, signal) {
-  const { name, arguments: args } = req.params;
-  if (hub?.standby)
-    return text4(detached ?? HELD);
-  if (unidentified)
-    return { ...text4(UNIDENTIFIED), isError: true };
-  if (!own2)
-    return { ...text4(NO_PROJECT), isError: true };
-  if (sessionJoin && !sessionSupported())
-    return { ...text4(NO_SESSION_SUPPORT), isError: true };
-  if (permissionTool && !IMPLEMENTER_HUB_TOOL_NAMES.includes(name))
-    return { ...text4("tool unavailable to this owned implementer child"), isError: true };
-  if (name === "hub_permission_request") {
-    const deny = (message) => text4(JSON.stringify({ behavior: "deny", message }));
-    if (!permissionTool || !hub)
-      return deny("hub permission unavailable");
-    if (!acceptsNativePermissionRequest(args)) {
-      if (++invalidPermissionAttempts <= NATIVE_PERMISSION_PROBE_MAX_PER_LAUNCH) {
-        const probe = buildNativePermissionProbe(args);
-        if (probe)
-          try {
-            await hub.request(probe, 1000);
-          } catch {}
-      }
-      return deny("invalid native permission request");
-    }
-    try {
-      const res = await hub.request({ t: "permission_request", tool: args?.tool_name, input: args?.input, wrapperProtocol: 1 }, 3605000);
-      if (res.ok !== true || res.behavior !== "allow")
-        return deny(typeof res.message === "string" ? res.message : "permission denied");
-      if (res.wrapperProtocol !== undefined && res.wrapperProtocol !== 1)
-        return deny("unsupported host execution response");
-      const updated = res.wrapperProtocol === 1 ? res.updatedInput : undefined;
-      if (res.wrapperProtocol === 1 && (args?.tool_name !== "Bash" || !updated || typeof updated !== "object" || Array.isArray(updated) || typeof updated.command !== "string"))
-        return deny("invalid host execution response");
-      return text4(JSON.stringify({ behavior: "allow", updatedInput: updated ?? args?.input }));
-    } catch {
-      return deny("hub permission unavailable");
-    }
-  }
-  if (name === "hub_delivery_done" && channel) {
-    if (!hub)
-      return offlineToolResult();
-    const a = args ?? {};
-    const result = await hub.request({ t: "delivery_complete", deliveryId: a.delivery_id, generation: a.delivery_generation });
-    if (result.outcome === "unknown")
-      return text4(typeof result.error === "string" ? result.error : "Write outcome unknown. Inspect the delivery before another write; call again only if it is absent, with the same delivery id and generation.");
-    return text4(result.ok ? "delivery completed" : `not completed: ${result.error}`);
-  }
-  if (name === "hub_inbox" && (!toolsMode || permissionTool)) {
-    let remote = [], notice = "", polling = "", counted = false, heldHint = "", metadataWarning = "", heldBodies = "", heldMetadata;
-    if (hub) {
-      try {
-        const res = await hub.request({ t: "inbox" });
-        heldMetadata = res.held;
-        try {
-          heldBodies = renderHeldInbox(res.heldRead);
-        } catch {
-          heldBodies = "Held message bodies are unavailable; inspect the queue before repeating an action.";
-        }
-        const metadataUnavailable = heldMetadataUnavailable(res.held);
-        heldHint = renderHeldHint(res.held, Date.now(), !deliveryOnly);
-        if (metadataUnavailable)
-          metadataWarning = `Delivery confirmation metadata is unavailable; inspect ahub queue list --peer ${sanitize(peerId)} before deciding whether anything is waiting.`;
-        if (!res.ok)
-          notice = `not read: ${res.error}`;
-        else if (!Array.isArray(res.envs))
-          notice = "not read: malformed daemon inbox response";
-        else {
-          pendingQueued = { queued: typeof res.waiting === "number" ? res.waiting : 0, important: typeof res.waitingImportant === "number" ? res.waitingImportant : 0 };
-          remote = res.envs.map(frame);
-          if (!heldHint && !heldBodies && Number.isSafeInteger(res.pollingAdvice?.count) && res.pollingAdvice.count >= 3 && Number.isSafeInteger(res.pollingAdvice?.minutes) && res.pollingAdvice.minutes >= 0 && res.pollingAdvice.minutes <= 10)
-            polling = `[polling detected] ${res.pollingAdvice.count} empty reads in ${res.pollingAdvice.minutes} min with no assigned work: end your turn`;
-          if (res.waiting) {
-            notice = `(${res.waiting} more waiting: call hub_inbox again before you start work)`;
-            counted = true;
-          }
-        }
-      } catch {
-        notice = "not read: daemon inbox unavailable; inspect the connection before another read";
-      }
-    } else
-      notice = offline();
-    const out = [...inbox.splice(0), ...remote];
-    if (notice)
-      out.push(notice);
-    if (heldHint)
-      out.push(heldHint);
-    if (metadataWarning)
-      out.push(metadataWarning);
-    let body = out.length ? out.join(`
-
-`) : heldBodies ? "(no queued hub messages)" : `(no queued hub messages)
-Nothing is waiting. Do not poll: if you have no assigned task, report and end your turn; new work waits here for your next boundary.`;
-    if (out.length === 1 && out[0] === heldHint && heldHint && heldMetadataNeedsReviewOnly(heldMetadata)) {
-      body = `(no queued hub messages)
-
-${body}`;
-    }
-    const result = text4(polling ? `${body}
-${polling}` : body);
-    if (heldBodies)
-      result.content.push({ type: "text", text: heldBodies });
-    if (counted)
-      Object.defineProperty(result, QUEUED_COUNTED, { value: true });
-    if (heldHint || heldBodies || metadataWarning)
-      Object.defineProperty(result, HELD_HINT_INCLUDED, { value: true });
-    return detached === "detached by the person" ? { ...result, isError: true } : result;
-  }
-  if (name === "hub_send") {
-    const { text: body, to, reply_to } = args ?? {};
-    if (!hub)
-      return offlineToolResult(" Message not sent.");
-    const res = await hub.request({ t: "send", body, to, reply_to });
-    if (!res.ok)
-      return text4(`not sent: ${res.error}`);
-    if (res.recorded)
-      return text4("recorded only ([FYI]): it is on the hub console and log, and no peer spent a turn on it");
-    if (res.dropped === "hop")
-      return text4(res.notice);
-    const sent = `sent to: ${res.targets.join(", ") || "(no other peers attached)"}`;
-    return text4(typeof res.notice === "string" ? `${sent}; ${res.notice}` : sent);
-  }
-  if (TASK_TOOL_NAMES.has(name) || CONDUCTOR_TOOL_NAMES.has(name)) {
-    if (!hub)
-      return offlineToolResult();
-    if (name === "hub_invoke" && !hub.features.includes("invocation"))
-      return { ...text4("error: this hub does not support invocations; restart it with the current agent-hub release (ahub restart)"), isError: true };
-    if (name === "hub_ask" && !hub.features.includes("questions"))
-      return { ...text4("error: this hub does not support questions; restart it with the current agent-hub release (ahub restart), or ask the person with hub_send"), isError: true };
-    const rawArgs = args ?? {}, operation = toolWriteOperation({ t: "task", op: name });
-    let taskArgs = rawArgs, requestId;
-    if (operation && Object.hasOwn(rawArgs, "request_id")) {
-      requestId = rawArgs.request_id;
-      const { request_id: _requestId, ...withoutRequestId } = rawArgs;
-      taskArgs = withoutRequestId;
-    }
-    const res = await hub.request({ t: "task", op: name, args: taskArgs, ...requestId !== undefined ? { requestId } : {} }, name === "hub_invoke" ? INVOCATION_CONTROL_TIMEOUT_MS : name === "hub_ask" ? QUESTION_CONTROL_TIMEOUT_MS : undefined, name === "hub_invoke" || name === "hub_ask" ? signal : undefined);
-    if (res.outcome === "unknown")
-      return text4(typeof res.error === "string" ? res.error : "Write outcome unknown. Inspect the task before another write; call again only if it is absent, with the same request_id and arguments.");
-    return { ...text4(res.ok ? res.text : `error: ${res.error}`), ...res.ok ? {} : { isError: true } };
-  }
-  return text4(`unknown tool ${name}`);
+  return hubToolCall(toolCallState, req, signal);
 }
 server.setRequestHandler(CallToolRequestSchema, async (req, extra) => withPendingHint(await callTool(req, extra.signal), req.params.name !== "hub_inbox" && req.params.name !== "hub_source_read"));
 await server.connect(new StdioServerTransport);
