@@ -123,23 +123,66 @@ test("relay reconnects after daemon replacement without repeating initialize or 
   expect(calls).toEqual(["hub_send", "hub_task_list"]);
 }, 20_000);
 
-test("relay delivers the bridge's terminal launch refusal and stops reconnecting", async () => {
+test("a terminal close after relay startup is reported and stops reconnecting", async () => {
   const f = fixture();
-  const endpoint = await fakeEndpoint(f, (socket, message) => {
-    if (message.v === 1) socket.end(JSON.stringify({ jsonrpc: "2.0", id: null,
-      error: { code: -32000, message: "fixture closed", data: { closeCode: 4430 } } }) + "\n");
+  const endpoint = await fakeEndpoint(f, (socket, message, sequence) => {
+    if (sequence > 1) {
+      if (message.v === 1) socket.end(JSON.stringify({ jsonrpc: "2.0", id: null,
+        error: { code: -32000, message: "fixture closed", data: { closeCode: 4430 } } }) + "\n");
+      return;
+    }
+    if (message.method === "ping") reply(socket, message.id, {});
+    if (message.method === "initialize") reply(socket, message.id, {
+      protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "fixture", version: "1" },
+    });
+    if (message.method === "tools/call") socket.destroy();
   });
-  const { connect } = host(f, "channel");
-  await expect(connect()).rejects.toThrow("this Claude launch ended; start a new session with ahub claude, or use a plain session with hub_inbox");
+  const { client, connect } = host(f, "channel");
+  await connect();
+  await expect(client.callTool({ name: "hub_send", arguments: {} })).rejects.toThrow("outcome may be unknown");
+  let text = "";
+  const deadline = Date.now() + 4000;
+  do {
+    const result = await client.callTool({ name: "hub_inbox", arguments: {} });
+    text = JSON.stringify(result.content);
+    if (text.includes("this Claude launch ended")) break;
+    await Bun.sleep(50);
+  } while (Date.now() < deadline);
+  expect(text).toContain("this Claude launch ended; start a new session with ahub claude, or use a plain session with hub_inbox");
   await Bun.sleep(1200);
-  expect(endpoint.connections()).toBe(1);
+  expect(endpoint.connections()).toBe(2);
 }, 20_000);
 
-test("relay refuses a descriptor that names a different project before sending hello", async () => {
+test("a descriptor naming a different project falls back before sending hello", async () => {
   const f = fixture();
   const endpoint = await fakeEndpoint(f, () => { throw new Error("unexpected connection to other project"); });
   endpoint.writeStatus("different-project", join(f.home, "other"));
-  const { connect } = host(f, "tools");
-  await expect(connect()).rejects.toThrow("the hub belongs to a different project or instance");
+  const { client, connect } = host(f, "tools");
+  await connect();
+  expect((await client.listTools()).tools.some(tool => tool.name === "hub_send")).toBe(true);
   expect(endpoint.connections()).toBe(0);
+}, 20_000);
+
+test("stale served status with no socket leaves initialize to the offline bridge", async () => {
+  const f = fixture();
+  writeFileSync(join(f.stateDir, "status.json"), JSON.stringify({
+    projectId: "p1", instanceId: "stale-instance", cwd: f.project, mcpServing: true, mcpSocket: f.endpoint,
+  }));
+  const { client, connect } = host(f, "channel");
+  await connect();
+  expect((await client.listTools()).tools.some(tool => tool.name === "hub_inbox")).toBe(true);
+  const result = await client.callTool({ name: "hub_inbox", arguments: {} });
+  expect(JSON.stringify(result.content)).toContain("hub is not running for this project");
+}, 20_000);
+
+for (const refusal of ["terminal", "silent"] as const) test(`an unsuccessful first endpoint probe leaves initialize to the bridge: ${refusal}`, async () => {
+  const f = fixture();
+  const endpoint = await fakeEndpoint(f, (socket, message) => {
+    if (refusal === "terminal" && message.v === 1) socket.end(JSON.stringify({ jsonrpc: "2.0", id: null,
+      error: { code: -32000, message: "fixture closed", data: { closeCode: 4430 } } }) + "\n");
+  });
+  const { client, connect } = host(f, "channel");
+  await connect();
+  expect((await client.listTools()).tools.some(tool => tool.name === "hub_inbox")).toBe(true);
+  expect(endpoint.connections()).toBe(1);
 }, 20_000);

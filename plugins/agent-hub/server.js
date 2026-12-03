@@ -28410,7 +28410,7 @@ import { homedir as homedir2 } from "os";
 import { dirname as dirname6, isAbsolute as isAbsolute7, join as join24, sep as sep4 } from "path";
 var LINE_LIMIT = 1024 * 1024;
 var REPLY_LIMIT = 8 * LINE_LIMIT;
-var CONNECT_TIMEOUT_MS = 1e4;
+var CONNECT_TIMEOUT_MS = 3000;
 var MAX_PENDING = 128;
 function readDescriptor(project) {
   try {
@@ -28476,12 +28476,10 @@ async function relay(project, initial, peer) {
   const home = configuredHome && isAbsolute7(configuredHome) ? configuredHome : join24(homedir2(), ".claude");
   const nativeSession = process.env.CLAUDE_CODE_SESSION_ID, launchId = process.env.AGENTHUB_LAUNCH_ID;
   const readyId = `ahub-relay-${crypto.randomUUID()}`;
-  let socket, ready = false, everServed = false, initialized = false, stopped = false;
+  let socket, ready = false, initialized = false, ownsStdio = false, stopped = false;
   let previousInstance, terminal, standby = false, delayedReason;
   let wake;
   const pending = new Map;
-  const queued = [];
-  let queuedBytes = 0;
   const output = (line) => {
     const current = socket;
     if (!process.stdout.write(line + `
@@ -28510,30 +28508,12 @@ async function relay(project, initial, peer) {
     socket.write(line + `
 `);
   };
-  const flush = () => {
-    queuedBytes = 0;
-    for (const item of queued.splice(0))
-      forward(item.line, item.request);
-  };
   const end = () => {
     stopped = true;
     process.stdin.pause();
     wake?.();
     socket?.destroy();
   };
-  process.stdin.setEncoding("utf8");
-  process.stdin.once("end", end);
-  process.stdin.once("close", end);
-  process.stdin.on("error", end);
-  process.stdout.on("error", end);
-  process.stdin.on("data", lineReader(LINE_LIMIT, (line) => {
-    const request = frame2(line);
-    if (!everServed && !terminal && !ready && queued.length < MAX_PENDING && queuedBytes + Buffer.byteLength(line) <= LINE_LIMIT) {
-      queued.push({ line, request });
-      queuedBytes += Buffer.byteLength(line);
-    } else
-      forward(line, request);
-  }, end));
   const delay = (ms) => new Promise((resolve) => {
     const timer = setTimeout(() => {
       wake = undefined;
@@ -28545,12 +28525,28 @@ async function relay(project, initial, peer) {
       resolve();
     };
   });
-  const connect = (status, path, token) => new Promise((resolve) => {
+  const connect = (status, path, token) => {
+    let admit, finish;
+    const admitted = new Promise((resolve) => {
+      admit = resolve;
+    });
+    const ended = new Promise((resolve) => {
+      finish = resolve;
+    });
     const link = createConnection(path);
     socket = link;
     let served = false, code, message, refused = false;
+    const earlyLines = [];
+    let earlyBytes = 0;
+    const flushEarly = () => {
+      if (!ownsStdio || link.destroyed)
+        return;
+      earlyBytes = 0;
+      for (const early of earlyLines.splice(0))
+        output(early);
+    };
     link.setEncoding("utf8");
-    link.setTimeout(CONNECT_TIMEOUT_MS, () => link.destroy());
+    const deadline = setTimeout(() => link.destroy(), CONNECT_TIMEOUT_MS);
     link.on("error", () => link.destroy());
     link.once("connect", () => {
       const hello = {
@@ -28580,6 +28576,8 @@ async function relay(project, initial, peer) {
 `);
     });
     link.on("data", lineReader(REPLY_LIMIT, (line) => {
+      if (refused || link.destroyed)
+        return;
       const response = frame2(line);
       if (response.id === null && response.error?.code === -32000) {
         code = Number.isSafeInteger(response.error.data?.closeCode) ? response.error.data?.closeCode : undefined;
@@ -28589,21 +28587,31 @@ async function relay(project, initial, peer) {
         return;
       }
       if (response.id === readyId) {
-        if (response.error) {
+        if (response.error || response.result === undefined) {
           link.destroy();
           return;
         }
-        link.setTimeout(0);
-        ready = served = everServed = true;
+        if (served)
+          return;
+        clearTimeout(deadline);
+        ready = served = true;
+        admit(true);
         delayedReason = undefined;
         if (initialized && previousInstance !== undefined && previousInstance !== status.instanceId)
           output(JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed" }));
         previousInstance = status.instanceId;
-        flush();
+        flushEarly();
         return;
       }
-      if (refused)
+      if (!served || !ownsStdio) {
+        earlyBytes += Buffer.byteLength(line);
+        if (earlyBytes > REPLY_LIMIT) {
+          link.destroy();
+          return;
+        }
+        earlyLines.push(line);
         return;
+      }
       if (requestId(response.id)) {
         if (pending.get(response.id) === "initialize" && !response.error)
           initialized = true;
@@ -28612,27 +28620,44 @@ async function relay(project, initial, peer) {
       output(line);
     }, () => link.destroy()));
     link.once("close", () => {
+      clearTimeout(deadline);
       ready = false;
       socket = undefined;
-      resolve({ served, code, message });
+      admit(false);
+      finish({ served, code, message });
     });
-  });
-  if (project.root && project.root !== initial.cwd)
-    terminal = claudeTerminalClose(4404, peer);
-  for (let attempt = 0;!stopped && !terminal; attempt++) {
-    const status = readDescriptor(project);
-    if (status && (status.projectId !== initial.projectId || status.cwd !== initial.cwd)) {
-      terminal = claudeTerminalClose(4404, peer);
-      break;
-    }
+    return { admitted, ended, flushEarly };
+  };
+  const connectTarget = (status) => {
     const path = status && endpointPath(status);
-    let token;
-    if (path) {
-      try {
-        token = readFileSync8(join24(project.stateDir, "control-token"), "utf8").trim() || undefined;
-      } catch {}
+    if (!status || !path)
+      return;
+    try {
+      const token = readFileSync8(join24(project.stateDir, "control-token"), "utf8").trim();
+      return token ? connect(status, path, token) : undefined;
+    } catch {
+      return;
     }
-    const ended = status && path && token ? await connect(status, path, token) : undefined;
+  };
+  if (project.root && project.root !== initial.cwd)
+    return false;
+  let connection = connectTarget(initial);
+  if (!connection)
+    return false;
+  if (!await connection.admitted || !ready) {
+    await connection.ended;
+    return false;
+  }
+  ownsStdio = true;
+  process.stdin.setEncoding("utf8");
+  process.stdin.once("end", end);
+  process.stdin.once("close", end);
+  process.stdin.on("error", end);
+  process.stdout.on("error", end);
+  process.stdin.on("data", lineReader(LINE_LIMIT, (line) => forward(line, frame2(line)), end));
+  connection.flushEarly();
+  for (let attempt = 0;!stopped && !terminal; attempt++) {
+    const ended = await connection?.ended;
     if (stopped)
       break;
     if (ended?.served)
@@ -28647,13 +28672,21 @@ async function relay(project, initial, peer) {
       fail(id, method, terminal ? offline() : "Hub connection closed; the outcome may be unknown. Inspect the hub before repeating the request.", true);
     }
     pending.clear();
-    if (!terminal)
-      await delay(ended?.code === WIRE_MISMATCH_CLOSE ? WIRE_MISMATCH_RETRY_MS : claudeReconnectDelay(attempt));
+    if (terminal)
+      break;
+    await delay(ended?.code === WIRE_MISMATCH_CLOSE ? WIRE_MISMATCH_RETRY_MS : claudeReconnectDelay(attempt));
+    if (stopped)
+      break;
+    const status = readDescriptor(project);
+    if (status && (status.projectId !== initial.projectId || status.cwd !== initial.cwd)) {
+      terminal = claudeTerminalClose(4404, peer);
+      break;
+    }
+    connection = connectTarget(status);
   }
-  if (terminal && !stopped) {
+  if (terminal && !stopped)
     console.error(`[agent-hub] stopped reconnecting: ${terminal}`);
-    flush();
-  }
+  return true;
 }
 async function resolveProject() {
   const peer = process.env.AGENTHUB_PEER_ID;
@@ -28666,8 +28699,5 @@ async function resolveProject() {
 var project2 = await resolveProject();
 var status = project2 && readDescriptor(project2);
 var peer = process.env.AGENTHUB_PEER_ID ?? (process.env.AGENTHUB_MODE === "tools" ? "" : "claude");
-if (!project2 || !status || status.mcpServing !== true || !status.mcpSocket || !/^[a-z][a-z0-9-]{0,31}$/.test(peer)) {
+if (!project2 || !status || !/^[a-z][a-z0-9-]{0,31}$/.test(peer) || !await relay(project2, status, peer))
   await init_claude_channel().then(() => ({}));
-} else {
-  await relay(project2, status, peer);
-}
