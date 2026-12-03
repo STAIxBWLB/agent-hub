@@ -4362,9 +4362,9 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.51.0 | 2026-11-30 |
+| 17 | v0.26.0 | 2026-11-01 | v0.52.0 | 2026-12-03 |
 
-Through 2026-11-30, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
+Through 2026-12-03, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
