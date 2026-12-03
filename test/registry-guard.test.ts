@@ -46,13 +46,14 @@ function inventory() {
   return cached;
 }
 
+// This test pays for the cold inventory scan, which has taken up to 23 seconds on hosted macOS.
 test("#451 registry guard matches every current source group to the reviewed frozen baseline", () => {
   const { sources, actual, baseline } = inventory();
   expect(Object.keys(sources)).toContain("src/ui/index.html");
   expect(Object.keys(sources)).toContain("src/hub/daemon.ts");
   const issues = compareRegistryBaseline(actual, baseline);
   expect(issues, "New groups/count changes need registry migration; remove stale entries only by an explicit reviewed baseline shrink.\n" + issues.join("\n")).toEqual([]);
-});
+}, 45_000);
 
 test("#451 registry guard refuses a raw comparison appended to an existing core source", () => {
   const { sources, actual, baseline } = inventory(), file = "src/hub/routing.ts";
