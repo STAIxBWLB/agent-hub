@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { classifyAction } from "../src/hub/action-class.ts";
 import { planRoadmapMirror, recoverMirrorBinding, readMirrorSnapshot } from "../src/hub/roadmap-sync.ts";
 import { roadmapConfig } from "../src/hub/roadmap.ts";
 
@@ -35,20 +36,57 @@ test("incomplete or duplicate remote membership cannot become a write plan", () 
   expect(() => planRoadmapMirror("example/repo", desired, remote, [{ number: 4, milestone: null }, { number: 4, milestone: null }])).toThrow("duplicate");
 });
 
-test("mirror reads all states, refuses incomplete pages and excludes pull requests", async () => {
+test("scoped mirror reads member issues per milestone and desired issues by graphql, never unfiltered all-state issues", async () => {
   const calls: string[][] = [];
   const run = async (args: string[]) => {
     calls.push(args);
+    if (args[1] === "graphql") {
+      const query = args.find(a => a.startsWith("query="))!;
+      const nodes = [...query.matchAll(/i(\d+):issue/g)].map(m => Number(m[1]));
+      const repository = Object.fromEntries(nodes.map(n => [`i${n}`, n === 6 ? null : { number: n, url: `https://github.com/example/repo/issues/${n}`, state: "OPEN", milestone: null }]));
+      // As gh does: a null node exits 1 with the data and a NOT_FOUND error.
+      return nodes.includes(6) ? { code: 1, stdout: JSON.stringify({ data: { repository }, errors: [{ type: "NOT_FOUND", path: ["repository", "i6"] }] }) } : { code: 0, stdout: JSON.stringify({ data: { repository } }) };
+    }
     return { code: 0, stdout: JSON.stringify(args[1]?.includes("/milestones?")
       ? [{ number: 7, title: "Outcome", state: "closed", description: "<!-- ahub-roadmap:project:4 -->", html_url: "https://github.com/example/repo/milestone/7" }]
       : [{ number: 4, milestone: { number: 7 }, html_url: "https://github.com/example/repo/issues/4", pull_request: false }, { number: 5, milestone: null, pull_request: true }]) };
   };
-  const snapshot = await readMirrorSnapshot("example/repo", run);
+  const scope = { boundNumbers: [], markers: [{ marker: "<!-- ahub-roadmap:project:4 -->", title: "Outcome" }], desiredIssues: [4, 8, 6] };
+  const snapshot = await readMirrorSnapshot("example/repo", scope, run);
   expect(snapshot.milestones).toMatchObject([{ number: 7, state: "closed" }]);
-  expect(snapshot.issues).toEqual([{ number: 4, milestone: 7 }]);
-  expect(calls.every(args => args[1]?.includes("state=all"))).toBe(true);
-  await expect(readMirrorSnapshot("example/repo", async () => ({ code: 0, stdout: JSON.stringify(Array.from({ length: 100 }, (_, i) => ({ number: i + 1 }))) }))).rejects.toThrow("duplicated");
-  await expect(readMirrorSnapshot("example/repo", async () => ({ code: 1, stdout: "" }))).rejects.toThrow("unavailable");
+  expect(snapshot.issues).toEqual([{ number: 4, milestone: 7 }, { number: 8, milestone: null }]);   // 6 resolved to null: omitted
+  expect(calls.some(args => /issues\?(?!milestone=)/.test(args[1] ?? "") && args[1]?.includes("issues?state="))).toBe(false);
+  expect(calls.some(args => args[1] === "repos/example/repo/issues?milestone=7&state=all&per_page=100&page=1")).toBe(true);
+  for (const args of calls.filter(a => a[1] === "graphql")) expect(classifyAction("bash", { command: `gh ${args.map(a => `'${a.replaceAll("'", "'\\''")}'`).join(" ")}` }, "/work/project")).toEqual([]);
+  const dup = { boundNumbers: [], markers: [], desiredIssues: [] };
+  await expect(readMirrorSnapshot("example/repo", dup, async () => ({ code: 0, stdout: JSON.stringify(Array.from({ length: 100 }, (_, i) => ({ number: i + 1 }))) }))).rejects.toThrow("duplicated");
+  await expect(readMirrorSnapshot("example/repo", dup, async () => ({ code: 1, stdout: "" }))).rejects.toThrow("unavailable");
+  await expect(readMirrorSnapshot("example/repo", { ...scope, desiredIssues: [4, 8] }, async a => a[1] === "graphql" ? { code: 1, stdout: "" } : run(a))).rejects.toThrow("unavailable");
+  await expect(readMirrorSnapshot("example/repo", { ...scope, desiredIssues: [8] }, async a => a[1] === "graphql" ? { code: 0, stdout: JSON.stringify({ data: { repository: { i8: { number: 8, url: "https://github.com/example/repo/issues/9", state: "OPEN", milestone: null } } } }) } : run(a))).rejects.toThrow("unavailable");
+  const full = (args: string[]) => args[1]?.includes("/milestones?") ? run(args) : Promise.resolve({ code: 0, stdout: JSON.stringify(Array.from({ length: 100 }, (_, i) => ({ number: i + 1 + 100 * (Number(/&page=(\d+)/.exec(args[1]!)![1]) - 1), milestone: { number: 7 }, html_url: `https://github.com/example/repo/issues/${i + 1 + 100 * (Number(/&page=(\d+)/.exec(args[1]!)![1]) - 1)}`, pull_request: false }))) });
+  await expect(readMirrorSnapshot("example/repo", scope, full)).rejects.toThrow("incomplete");
+  expect(() => planRoadmapMirror("example/repo", { title: "Outcome", state: "closed", issues: [6], marker: "<!-- ahub-roadmap:project:4 -->" }, { number: 7, title: "Outcome", state: "closed" }, snapshot.issues)).toThrow("incomplete");
+});
+
+test("scoped mirror succeeds on a repository with more than 2,000 closed rows without an unfiltered issues read", async () => {
+  const calls: string[][] = [];
+  const members = Array.from({ length: 30 }, (_, i) => i + 1);
+  const run = async (args: string[]) => {
+    calls.push(args);
+    if (args[1] === "graphql") {
+      const nodes = [...args.find(a => a.startsWith("query="))!.matchAll(/i(\d+):issue/g)].map(m => Number(m[1]));
+      return { code: 0, stdout: JSON.stringify({ data: { repository: Object.fromEntries(nodes.map(n => [`i${n}`, { number: n, url: `https://github.com/example/repo/issues/${n}`, state: "CLOSED", milestone: null }])) } }) };
+    }
+    if (args[1]?.includes("/milestones?")) return { code: 0, stdout: JSON.stringify([{ number: 7, title: "Outcome", state: "open", description: "", html_url: "https://github.com/example/repo/milestone/7" }]) };
+    if (args[1]!.startsWith("repos/example/repo/issues?milestone=7&")) return { code: 0, stdout: JSON.stringify(members.map(n => ({ number: n, milestone: { number: 7 }, html_url: `https://github.com/example/repo/issues/${n}`, pull_request: false }))) };
+    throw new Error(`unfiltered read ${args[1]} (2,500 rows would exceed the old ceiling)`);
+  };
+  const desired = [...members, ...Array.from({ length: 120 }, (_, i) => 1000 + i)];
+  const snapshot = await readMirrorSnapshot("example/repo", { boundNumbers: [7], markers: [], desiredIssues: desired }, run);
+  expect(snapshot.issues).toHaveLength(150);
+  expect(calls.filter(a => a[1] === "graphql")).toHaveLength(3);   // 120 non-members, chunks of 50
+  expect(calls.some(a => /issues\?state=/.test(a[1] ?? ""))).toBe(false);
+  await expect(readMirrorSnapshot("example/repo", { boundNumbers: [], markers: [], desiredIssues: Array.from({ length: 1001 }, (_, i) => i + 1) }, run)).rejects.toThrow("exceeds 1,000 desired issues; narrow the roadmap");
 });
 
 test("mirror binding reuses import marks, is idempotent and refuses either identity collision", async () => {
@@ -83,8 +121,12 @@ test("Tasks previews fixed writes, requires confirmation and persists a two-phas
   const remote: any[] = [], issues = [{ number: 4, milestone: null as null | { number: number }, html_url: "https://github.com/example/repo/issues/4", pull_request: false }], writes: string[][] = [];
   let origin: string | undefined = "example/repo";
   const gh = async (args: string[]) => {
+    if (args[1] === "graphql") {
+      const numbers = [...(args.find(a => a.startsWith("query="))?.matchAll(/i(\d+):issue/g) ?? [])].map(m => Number(m[1]));
+      return { code: 0, stdout: JSON.stringify({ data: { repository: Object.fromEntries(numbers.map(n => { const row = issues.find(i => i.number === n); return [`i${n}`, row ? { number: n, url: row.html_url, state: "OPEN", milestone: row.milestone } : null]; })) } }) };
+    }
     if (args[1]?.includes("/milestones?")) return { code: 0, stdout: JSON.stringify(remote) };
-    if (args[1]?.includes("/issues?")) return { code: 0, stdout: JSON.stringify(issues) };
+    if (args[1]?.includes("/issues?")) return { code: 0, stdout: JSON.stringify(issues.filter(i => args[1]!.includes(`milestone=${i.milestone?.number}&`))) };
     writes.push(args);
     if (args[1] === "repos/example/repo/milestones") {
       const created = { number: 7, title: "Outcome", state: "open", description: args.find(s => s.startsWith("description="))!.slice(12), html_url: "https://github.com/example/repo/milestone/7" };

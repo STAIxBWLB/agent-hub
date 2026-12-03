@@ -84,16 +84,16 @@ test("check and export share bounded live issue states and ignore cached reviews
   const firstWave = Promise.withResolvers<void>();
   const tasks = new Tasks({ cwd: dir, board, bus, project: "project", repository: "example/repo", routing: () => loadRouting(dir), notify: () => {},
     roadmapGh: async args => {
-      const number = Number(args.find(arg => arg.startsWith("number="))?.slice("number=".length));
-      calls.push(number);
+      const numbers = [...(args.find(arg => arg.startsWith("query="))?.matchAll(/i(\d+):issue/g) ?? [])].map(m => Number(m[1]));
+      calls.push(numbers.length);
       inFlight++;
       peak = Math.max(peak, inFlight);
-      if (calls.length === 4) firstWave.resolve();
+      if (calls.length === 3) firstWave.resolve();
       try {
-        if (calls.length <= 4) await firstWave.promise;
-        if (number === 101) return { code: 1, stdout: "" };
-        return { code: 0, stdout: JSON.stringify({ data: { repository: { issue: { number,
-          state: number === 100 ? "CLOSED" : "OPEN", createdAt: "2026-01-01T00:00:00Z", lastEditedAt: null } } } }) };
+        if (calls.length <= 3) await firstWave.promise;
+        if (numbers.includes(201)) return { code: 1, stdout: "" };
+        return { code: 0, stdout: JSON.stringify({ data: { repository: Object.fromEntries(numbers.map(number => [`i${number}`, { number, url: `https://github.com/example/repo/issues/${number}`,
+          state: number === 100 ? "CLOSED" : "OPEN", milestone: null }])) } }) };
       } finally { inFlight--; }
     } });
   try {
@@ -113,11 +113,10 @@ test("check and export share bounded live issue states and ignore cached reviews
     const exported = await tasks.roadmapExport("user");
     const rows = JSON.parse(exported.json).milestones.flatMap((row: { issues: { ref: string; state: string }[] }) => row.issues);
     expect(rows).toEqual(expect.arrayContaining([{ ref: "example/repo#100", state: "closed" },
-      { ref: "example/repo#101", state: "unknown" }, { ref: "example/repo#201", state: "unknown" }]));
-    expect(exported.markdown).toContain("1/34 closed; 1 unknown");
-    expect(calls).toHaveLength(100);
-    expect(calls).not.toContain(201);
-    expect(peak).toBe(4);
+      { ref: "example/repo#101", state: "open" }, { ref: "example/repo#201", state: "unknown" }]));
+    expect(exported.markdown).toContain("1/34 closed");
+    expect(calls).toEqual([50, 50, 2]);
+    expect(peak).toBe(3);
     expect(readState(100)).toBe("open");
     const exportCalls = [...calls];
     calls.length = 0;

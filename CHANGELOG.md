@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - The bundled plugin relays MCP over the project socket on a serving daemon and falls back to the existing bridge on older daemons (Refs #1780).
+- Roadmap mirror sync reads only bound or recovered milestone members plus batched GraphQL desired issues, and live issue states resolve up to 1,000 linked issues in batched GraphQL reads (Refs #1850).
 - The MCP endpoint checks a Claude relay's parent launch before enabling channel pushes and falls back to inbox polling when evidence is missing. Production relay wiring follows in T4 (Refs #1780).
 
 ## 0.52.0

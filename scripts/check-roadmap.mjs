@@ -105,11 +105,28 @@ try {
   }
   for (const row of document.milestones) if (row.parent !== null && (!ids.has(row.parent) || row.parent === row.id || document.milestones.find(parent => parent.id === row.parent)?.parent !== null)) fail("roadmap parent is missing or nested");
   if (process.env.GH_TOKEN || process.env.GITHUB_TOKEN) {
-    if (issueStates.size > 100) fail("roadmap issue inventory exceeds the GitHub read bound");
+    if (issueStates.size > 1000) fail("roadmap issue inventory exceeds the GitHub read bound");
+    const groups = new Map();
+    for (const ref of issueStates.keys()) { const [repo, number] = ref.split("#"); const list = groups.get(repo) ?? []; list.push(Number(number)); groups.set(repo, list); }
+    const actualStates = new Map();
+    for (const [repo, list] of groups) for (let i = 0; i < list.length; i += 50) {
+      const numbers = list.slice(i, i + 50), slash = repo.indexOf("/");
+      const query = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){${numbers.map(n => `i${n}:issue(number:${n}){number url state}`).join(" ")}}}`;
+      const result = run("gh", ["api", "graphql", "--hostname", "github.com", "-f", `query=${query}`, "-f", `owner=${repo.slice(0, slash)}`, "-f", `name=${repo.slice(slash + 1)}`]);
+      // gh exits 1 whenever an aliased issue is null and still prints the data: accept that only when every error is NOT_FOUND for a null member of this chunk.
+      let node; try {
+        const body = result && typeof result.stdout === "string" ? JSON.parse(result.stdout) : undefined, errors = body?.errors === undefined ? [] : body.errors;
+        node = body?.data?.repository;
+        if (!Array.isArray(errors) || result.status !== 0 && errors.length === 0 || errors.some(error => !plain(error) || error.type !== "NOT_FOUND" || !Array.isArray(error.path) || error.path.length !== 2 || error.path[0] !== "repository" || !numbers.some(n => `i${n}` === error.path[1]) || !plain(node) || node[error.path[1]] !== null)) node = undefined;
+      } catch { node = undefined; }
+      if (!plain(node)) continue;
+      for (const n of numbers) {
+        const row = node[`i${n}`];
+        if (plain(row) && row.number === n && typeof row.url === "string" && row.url.toLowerCase() === `https://github.com/${repo}/issues/${n}` && (row.state === "OPEN" || row.state === "CLOSED")) actualStates.set(`${repo}#${n}`, row.state.toLowerCase());
+      }
+    }
     for (const [ref, state] of issueStates) {
-      const [repo, number] = ref.split("#");
-      const result = run("gh", ["api", `repos/${repo}/issues/${number}`, "--hostname", "github.com", "--jq", ".state"]);
-      const actual = result?.status === 0 ? result.stdout.trim() : undefined;
+      const actual = actualStates.get(ref);
       const readable = actual === "open" || actual === "closed";
       if (readable && actual === state || !readable && state === "unknown" && !warnDrift) continue;
       const message = readable ? `roadmap issue state differs: ${ref}` : `roadmap issue state unavailable: ${ref}`;
