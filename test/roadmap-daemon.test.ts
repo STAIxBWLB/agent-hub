@@ -1,50 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Board } from "../src/hub/board.ts";
-import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
-import { ControlClient } from "../src/hub/control-client.ts";
-import { BasePeer } from "../src/hub/peers.ts";
-import { realPath } from "../src/hub/project.ts";
-import { sdlcConfig } from "../src/hub/sdlc.ts";
-import { gitProject } from "./fakes/git-project.ts";
-import { spawnMainCli } from "./helpers/cli-spawn.ts";
 
+import { roadmapDaemonRig } from "./helpers/roadmap-daemon-rig.ts";
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-class FixturePeer extends BasePeer {
-  async start() { this.setState("idle"); }
-  async stop() { this.setState("offline"); }
-  async deliver() {}
-}
-async function fixture() {
-  const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-roadmap-daemon-"))), stateDir = join(cwd, ".agenthub/state"), home = join(cwd, "home");
-  cleanup.push(() => rmSync(cwd, { recursive: true, force: true }));
-  gitProject(cwd); mkdirSync(join(cwd, ".agenthub"), { recursive: true }); mkdirSync(home);
-  writeFileSync(join(cwd, ".agenthub/config.local.json"), '{"instances":{}}\n');
-  const daemon = await startDaemon({ cwd, stateDir, projectId: "roadmap-fixture", controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false,
-    sdlc: sdlcConfig(undefined), config: { ...DEFAULT_CONFIG, roles: { claude: ["conductor"], kimi: ["planner"], codex: ["implementer"] }, batch_ms: 0,
-      roster: { claude: true, kimi: true, codex: true, qwen: false, jcode: false, pi: false, local: false },
-      memory: { ...DEFAULT_CONFIG.memory, enabled: false, native: false }, snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: false },
-      inference: { ...DEFAULT_CONFIG.inference, enabled: false, triage: false }, mlx: { ...DEFAULT_CONFIG.mlx, enabled: false },
-      pi: { ...DEFAULT_CONFIG.pi, enabled: false, auto_start: false }, omniroute: { ...DEFAULT_CONFIG.omniroute, urls: [], access_hosts: [] }, specs: { ...DEFAULT_CONFIG.specs, enabled: false } } });
-  cleanup.push(() => daemon.stop());
-  for (const id of ["claude", "kimi", "codex"]) { const peer = new FixturePeer(id); daemon.bus.add(peer); await peer.start(); }
-  const person = await ControlClient.connect(stateDir, { role: "console", projectRoot: cwd });
-  const planner = await ControlClient.connect(stateDir, { role: "tools", peer: "kimi", projectRoot: cwd });
-  const conductor = await ControlClient.connect(stateDir, { role: "tools", peer: "claude", projectRoot: cwd });
-  const ordinary = await ControlClient.connect(stateDir, { role: "tools", peer: "codex", projectRoot: cwd });
-  cleanup.push(() => { for (const client of [person, planner, conductor, ordinary]) client.close(); });
-  const board = new Board(join(stateDir, "hub.db")); cleanup.push(() => board.close());
-  const op = (client: ControlClient, name: string, args: object) => client.request({ t: "task", op: name, args }, 2000);
-  const cli = async (args: string[], markers: Record<string, string> = {}) => {
-    const env = { PATH: process.env.PATH ?? "", HOME: home, AGENTHUB_HOME: join(home, "hub"), NO_COLOR: "1", COLUMNS: "80", ...markers };
-    const r = await spawnMainCli(args, { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" }, 10_000);
-    return { code: r.code, out: r.stdout, err: r.stderr };
-  };
-  return { cwd, stateDir, daemon, person, planner, conductor, ordinary, board, op, cli };
-}
+const roadmapFixture = roadmapDaemonRig(cleanup);
+const fixture = () => roadmapFixture({ prefix: "ahub-roadmap-daemon-", projectId: "roadmap-fixture", opTimeoutMs: 2000, columns: "80", cliTimeoutMs: 10_000 });
 const fields = { title: "Roadmap acceptance", outcome: "Coherent roadmap", horizon: "now", order: 0 };
 
 test("real roadmap control ops preserve caller authority, CAS, reply unknown ops and hide private tasks", async () => {

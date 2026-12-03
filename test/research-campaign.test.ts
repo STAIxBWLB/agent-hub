@@ -12,6 +12,7 @@ import { ExecutionBudget } from "../src/hub/execution-budget.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import type { ResearchCampaignContract } from "../src/hub/research-campaign.ts";
 import { PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
+import { syntheticCampaignContract } from "./helpers/research-contracts.ts";
 
 const clean: (() => void)[] = [];
 afterEach(() => { for (const close of clean.splice(0).reverse()) close(); });
@@ -22,12 +23,7 @@ class Peer extends BasePeer {
   async stop() {}
   async deliver(envs: Envelope[]) { this.got.push(...envs); }
 }
-const contract = (): ResearchCampaignContract => ({ question: "What does the fixture show?", scope: "Synthetic inputs only", exclusions: [], sourceIds: [SOURCE],
-  units: [
-    { id: "discover", round: 0, question: "Inspect the synthetic source", perspective: "measurement", requiredOutput: "a bounded handoff", sourceIds: [SOURCE], dependsOn: [], purpose: "discovery" },
-    { id: "synthesis", round: 0, question: "Combine the synthetic evidence", perspective: "synthesis", requiredOutput: "the result section", sourceIds: [], dependsOn: ["discover"], purpose: "synthesis" },
-  ], deliverableSections: [{ id: "result", title: "Result", ownerUnitId: "synthesis" }],
-  stopPolicy: { maxUnits: 2, maxFollowUpRounds: 1, deadline: new Date(NOW + 86_400_000).toISOString() } });
+const contract = syntheticCampaignContract;
 async function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "ahub-study-")); clean.push(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, "hub.db"); let board = new Board(file); clean.push(() => board.close());
