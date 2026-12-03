@@ -126,7 +126,7 @@ import { GuidanceDomain, type GuidanceHost } from "./tasks-guidance.ts";
 import { ReleaseDomain } from "./tasks-release.ts";
 import { SpecDomain, type PreparedSpecInspection, type SpecGateRead } from "./tasks-specs.ts";
 import { ExperimentDomain, type ExperimentHost, type ComparisonPlanReceipt, type ExperimentReceipt } from "./tasks-experiment.ts";
-import type { TaskAssignmentRole, EvidenceReadOrigins, EvidenceReadResult, RememberInput, ReleaseWindow, AuditView, TasksDeps, QueuePressurePass, ResearchCampaignReceipt, CompletionRefresh, RefileHeadGuard, IdentityLink, DeliverableResult, DeliverableRow } from "./tasks-types.ts";
+import type { TaskAssignmentRole, EvidenceReadOrigins, EvidenceReadResult, RememberInput, ReleaseWindow, AuditView, TasksDeps, QueuePressurePass, ResearchCampaignReceipt, CompletionRefresh, RefileHeadGuard, IdentityLink, ManagedHandoffRefs, DeliverableResult, DeliverableRow } from "./tasks-types.ts";
 export type { TaskAssignmentRole, EvidenceReadOrigins, EvidenceReadResult, RememberInput, ReleaseWindow, AuditView, TasksDeps, ResearchCampaignReceipt, DeliverableResult, DeliverableRow } from "./tasks-types.ts";
 import { SurveyDomain, type SurveyHost } from "./tasks-survey.ts";
 
@@ -308,7 +308,6 @@ export const GROOM_FYI_WINDOW_MS = 10 * 60_000;
  */
 export type { ExperimentReceipt, ComparisonPlanReceipt, ProtocolApprovalReceipt, ExperimentAttemptView, ExperimentView } from "./tasks-experiment.ts";
 const MANAGED_HANDOFF = Symbol("managed worktree handoff");
-type ManagedHandoffRefs = TaskRefs & { [MANAGED_HANDOFF]?: { task: number; owner: PeerId; revision: number; commit: string; branch: string; repo?: string; pr?: number } };
 
 export const deliverableResult = (states: readonly DeliverableStatus["state"][]): DeliverableResult =>
   states.includes("changed") ? "changed" : states.includes("missing") ? "missing" : states.includes("unknown") || !states.length ? "unknown" : "unchanged";
@@ -6679,7 +6678,7 @@ export class Tasks {
       catch (error) { throw new Error(`managed branch was pushed; ${error instanceof Error && this.publicMetadataText(error.message) ? error.message : "PR outcome is unavailable; inspect GitHub before retrying hub_task_done"}`); }
       authority();
     }
-    const handed: ManagedHandoffRefs = { ...cleanRefs(refs), commit: result.commit, branch: result.branch };
+    const handed: ManagedHandoffRefs<typeof MANAGED_HANDOFF> = { ...cleanRefs(refs), commit: result.commit, branch: result.branch };
     Object.defineProperty(handed, MANAGED_HANDOFF, { value: { task: task.id, owner: by, revision, commit: result.commit, branch: result.branch, ...(repo && pr ? { repo, pr } : {}) } });
     return handed;
   }
@@ -6931,7 +6930,7 @@ export class Tasks {
   async done(by: PeerId, id: unknown, summary?: string, refs?: TaskRefs, deliverables?: unknown, specAck?: unknown, resolved?: unknown): Promise<Task> {
     try { return await this.doneWithHandoff(by, id, summary, refs, deliverables, specAck, resolved); }
     catch (error) {
-      if ((refs as ManagedHandoffRefs | undefined)?.[MANAGED_HANDOFF] && error instanceof PreEffectToolRefusal) throw new Error(`managed worktree was committed before completion was refused: ${error.message}; inspect the task and GitHub before retrying hub_task_done`);
+      if ((refs as ManagedHandoffRefs<typeof MANAGED_HANDOFF> | undefined)?.[MANAGED_HANDOFF] && error instanceof PreEffectToolRefusal) throw new Error(`managed worktree was committed before completion was refused: ${error.message}; inspect the task and GitHub before retrying hub_task_done`);
       throw error;
     }
   }
@@ -6981,7 +6980,7 @@ export class Tasks {
       task = valid();
     }
     // #694: stage the identities the hub can verify; the gates read them, and only the admitted done persists them.
-    const handoff = (refs as ManagedHandoffRefs | undefined)?.[MANAGED_HANDOFF];
+    const handoff = (refs as ManagedHandoffRefs<typeof MANAGED_HANDOFF> | undefined)?.[MANAGED_HANDOFF];
     const link: IdentityLink | undefined = handoff?.repo && handoff.pr ? { repo: handoff.repo, pr: handoff.pr, basis: { commit: handoff.commit, branch: handoff.branch }, managedRevision: handoff.revision } : !handoff && this.d.sdlc && this.d.sdlc.config().mode !== "off" ? await this.identityLink(task, refs) : undefined;
     let managedRevision = handoff?.revision;
     const stageHandoff = (row: Task) => {

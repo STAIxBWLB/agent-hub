@@ -13,7 +13,7 @@ import type { GeneratedNoteProof } from "../memory/record-provenance.ts";
 import type { MemorySymbolNodes } from "./memory-symbols.ts";
 import type { types } from "node:util";
 import type { ResearchCampaignStatus } from "./research-campaign.ts";
-import type { ResearchUnitBinding } from "./board.ts";
+import type { ResearchUnitBinding, TaskRefs } from "./board.ts";
 import type { ReviewBudgetSnapshot, ReviewGate, ReviewUnknownQuota } from "./review-budget.ts";
 import type { AuditSummary, PublicAuditFinding } from "./security-audit.ts";
 import type { AuditSource } from "./audit-source.ts";
@@ -324,3 +324,5 @@ export interface DeliverableRow {
   result?: DeliverableResult;
   files: { id: string; path?: string; format: string; version?: string; sha256: string; bytes: number; private?: true; state?: DeliverableStatus["state"] }[];
 }
+
+export type ManagedHandoffRefs<Key extends symbol> = TaskRefs & { [K in Key]?: { task: number; owner: PeerId; revision: number; commit: string; branch: string; repo?: string; pr?: number } };
