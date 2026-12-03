@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- The bundled plugin relays MCP over the project socket on a serving daemon and falls back to the existing bridge on older daemons (Refs #1780).
 - The MCP endpoint checks a Claude relay's parent launch before enabling channel pushes and falls back to inbox polling when evidence is missing. Production relay wiring follows in T4 (Refs #1780).
 
 ## 0.52.0

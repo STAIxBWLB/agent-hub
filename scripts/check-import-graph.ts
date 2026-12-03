@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import ts from "typescript";
 import { checkShrinkOnly } from "./lib/inventory-check.ts";
@@ -141,10 +141,28 @@ export function importGraphErrors(chains: readonly ImportChain[], baseline: read
 if (import.meta.main) {
   const root = resolve(import.meta.dir, "..");
   const chains = [...findForbiddenChains(root, entries, forbidden), ...findForbiddenChains(root, lightPath, lightForbidden).filter(item => !forbidden.includes(item.forbidden))];
+  // #1780 AC5: the live relay's eager graph may resolve its project, but not load the bridge or daemon.
+  const relay = "src/adapters/claude-relay.ts";
+  const resolution = new Set(["src/hub/channel-project-base.ts", "src/hub/project.ts", "src/hub/git.ts"]);
+  const relayForbidden = readdirSync(resolve(root, "src/hub"), { recursive: true, encoding: "utf8" })
+    .filter(file => file.endsWith(".ts")).map(file => `src/hub/${file}`).filter(file => !resolution.has(file));
+  const relayChains = findForbiddenChains(root, [relay], [...relayForbidden, "src/adapters/claude-channel.ts"]);
+  // Only the explicit old-daemon fallback and managed-worktree resolver may be lazy imports.
+  const relayLazy = new Set(["./claude-channel.ts", "../hub/channel-project.ts"]);
+  const relayLazyErrors: string[] = [];
+  const checkLazy = (node: ts.Node) => {
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      const target = node.arguments[0];
+      if (!target || !ts.isStringLiteral(target) || !relayLazy.has(target.text))
+        relayLazyErrors.push(`Unexpected dynamic import from ${relay}`);
+    }
+    ts.forEachChild(node, checkLazy);
+  };
+  checkLazy(parseSource(relay, readFileSync(resolve(root, relay), "utf8")));
   const baseline: string[] = process.argv.includes("--check")
     ? JSON.parse(readFileSync(resolve(import.meta.dir, "import-graph.baseline.json"), "utf8"))
     : [];
-  const errors = importGraphErrors(chains, baseline);
+  const errors = [...importGraphErrors(chains, baseline), ...importGraphErrors(relayChains), ...relayLazyErrors];
   for (const error of errors) console.error(error);
   if (errors.length) process.exitCode = 1;
 }
