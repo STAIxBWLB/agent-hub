@@ -1593,7 +1593,7 @@ var package_default = {
     bun: ">=1.4.4"
   },
   dependencies: {
-    "@staix/agent-mem": ">=0.45.0 <1.0.0",
+    "@staix/agent-mem": ">=0.46.0 <1.0.0",
     "@staix/cli-output": "0.1.5"
   },
   devDependencies: {

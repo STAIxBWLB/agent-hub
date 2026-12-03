@@ -5784,7 +5784,7 @@ export async function startDaemon(opts: DaemonOptions) {
     return { ok: true, guidance: excluded || stopping || recoveryActive() || bus.isRecoveryHeld ? { state: "unavailable" }
       : op === "list" ? tasks.guidanceVariantList(by, input) : tasks.guidanceVariantDiff(by, input) };
   }
-  async function taskOpBody(by: PeerId, op: string, a: Record<string, any>, inProcess = false, piiTurn = false): Promise<string> {
+  async function taskOpBody(by: PeerId, op: string, a: Record<string, any>, inProcess = false, piiTurn = false, toolSocket?: Sock): Promise<string> {
     if (startupSpecPending() && specRoutingOps.has(op)) {
       await firstSpecProbe;
       // refusal:by-design world-action: routing is held by the hub until it finishes stopping or recovering.
@@ -6330,7 +6330,12 @@ export async function startDaemon(opts: DaemonOptions) {
       }
       case "hub_remember": {
         const reviewCard = reviewTurnCard(by);
-        const { message: saved, outcome } = await tasks.rememberOutcome(by, a, reviewCard);
+        const owner = by === USER ? undefined : bus.peers.get(by);
+        // Socket-owned sessions must come from the active attachment. The native adapters publish their session through host-owned metadata.
+        const writerSession = owner && owner.state !== "offline" && (!owner.ownsSocket || (toolSocket && owner.ownsSocket(toolSocket)))
+          ? recordOwners.get(owner)?.session() ?? owner.nativeSession
+          : undefined;
+        const { message: saved, outcome } = await tasks.rememberOutcome(by, a, reviewCard, writerSession);
         // #1329 AC4: on a review card a note is a proposal, and the done report counts it by kind.
         if (reviewCard && outcome === "candidate") reviewCount(reviewCard.id, "remembered");
         // #1279: a saved note that names another entry cites it. `tasks.remember` already refused a PII task, a private path and a secret, so only a note it saved gets here.
@@ -13952,7 +13957,8 @@ export async function startDaemon(opts: DaemonOptions) {
           if (c.closed || sock.readyState !== WebSocket.OPEN || c.invocationRequests.size >= 64) return void reply({ t: "task", ok: false, error: "invocation request connection unavailable" });
           invocation = new AbortController(); c.invocationRequests.set(msg.rid, invocation);
         }
-        const run = async () => c.externalOwner ? childToolAuthority.run({ by: c.peer!, current: () => currentExternalTools(c, true) }, () => taskOp(c.peer!, String(msg.op), msg.args ?? {})) : c.toolsOwner ? childToolAuthority.run({ by: c.peer!, current: captureImplementerTools(c) }, () => taskOp(c.peer!, String(msg.op), msg.args ?? {})) : taskOp(c.peer ?? USER, String(msg.op), msg.args ?? {});
+        const dispatch = () => taskOp(c.peer ?? USER, String(msg.op), msg.args ?? {}, false, false, sock);
+        const run = async () => c.externalOwner ? childToolAuthority.run({ by: c.peer!, current: () => currentExternalTools(c, true) }, dispatch) : c.toolsOwner ? childToolAuthority.run({ by: c.peer!, current: captureImplementerTools(c) }, dispatch) : dispatch();
         const execute = () => (invocation ? invocationRequestSignal.run({ signal: invocation.signal, current: () => {
           const live = !c.closed && sock.readyState === WebSocket.OPEN && c.invocationRequests?.get(msg.rid) === invocation;
           if (!live) invocation?.abort();

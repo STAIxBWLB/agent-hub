@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Hub-saved notes carry a pseudonymous writer session key when the daemon knows the session (#1879). The bundled agent-mem dependency now requires 0.46.0 or later in the current major-compatible range.
+
 - A stale MCP endpoint socket is replaced automatically by a daemon that holds its project's fixed control port; a live socket or a daemon on another port keeps the refusal (Refs #1780).
 - `ahub jcode` replaces its wrapper process with the Jcode TUI through `process.execve`, so no ahub process stays resident and the agent's exit status or signal reaches the caller directly (Refs #1778, T6a). A runtime without `execve`, or a program that cannot be found or run, keeps the spawn path; Codex, Claude, Kimi, Pi and Qwen are unchanged.
 - `ahub version` and `ahub instruction-hook` run from the person's own shell without loading `src/cli/main.ts`: measured on an installed scratch tarball, each takes 10 ms and under 23 MB peak RSS (was 80 ms and 63 MB), inside the 40 ms and 40 MB budget; any flagged call or agent-marked caller still takes the shared path, and the import-graph check now guards the light path (#1778 T7).
