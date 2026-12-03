@@ -4507,7 +4507,7 @@
     },
     {
       "id": "refusal-missing-flag",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-experiment.ts",
       "search": "        if (!ports) throw new PreEffectToolRefusal(\"execution reference storage is unavailable; inspect ahub status before retrying\");",
       "replacement": "        if (!ports) throw new PreEffectToolRefusal(\"execution reference storage is unavailable; inspect ahub status --seeded-invalid before retrying\");",
       "testFile": "test/refusal-inventory.test.ts",

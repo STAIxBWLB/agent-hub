@@ -1,31 +1,19 @@
 import { ESCALATE_AFTER } from "./operational-settings.ts";
 import { conductorPeer, requireConductor } from "./conductor.ts";
-import { instructedExecution } from "./instructed-exact.ts";
 import { managedTaskPullRequest } from "./task-pr.ts";
-import { type Milestone, type MilestoneLinkKind, type MilestonePatch, type MilestoneState, type MilestoneSuggestion, type SuggestionItemKind, type DecomposePart, type DecomposeIntake, type MilestoneDecomposition } from "./roadmap.ts";
+import { type Milestone, type MilestoneLinkKind, type MilestonePatch, type MilestoneState, type MilestoneSuggestion, type DecomposePart, type DecomposeIntake, type MilestoneDecomposition } from "./roadmap.ts";
 import { type MilestoneView, type RoadmapSnapshot } from "./roadmap-view.ts";
 import { roadmapExport } from "./roadmap-export.ts";
 import { checkRoadmap, type RoadmapDrift } from "./roadmap-check.ts";
 import type { RoadmapConfig } from "./roadmap.ts";
 import { type ReadyToClose, type TreeRollup, type UnplacedResult } from "./roadmap-unplaced.ts";
 import { type PublishPlanPart } from "./roadmap-decompose.ts";
-import { pathCandidates } from "@staix/agent-mem";
-import { renderGuidanceVariantV1 } from "./guidance-variants.ts";
-import { GuidanceProbeFixtureHost, type GuidanceProbeStore } from "./guidance-probe-store.ts";
-import { GuidanceProbeError, GUIDANCE_PROBE_STOP_TIMEOUT_MS, GUIDANCE_PROBE_FENCE_INTERVAL_MS, GUIDANCE_PROBE_LIVE_LIMITS, isLiveGuidanceProbeManifest, guidanceProbeCanonical, guidanceProbeManifestKey,
-  parseGuidanceProbeRegistration, parseGuidanceProbeReceiptExport, probeHash, probeSha256, probeInteger, probeSessionGeneration,
-  type ProbeChildBinding, type ProbeStoredState, type ProbePublicReceipt, type ProbePublicStatus, type ProbeHostBinding,
-  type ProbeReceiptExport, type ProbeExportSlot, type ProbeReceiptV1, type ProbeRetentionState,
-  type ProbeAdmissionRecheck, type ProbeReservation, type ProbeSlot, type GuidanceProbeFakePorts, type GuidanceProbeManifestV1, type ProbeWorkerFramePreparer } from "./guidance-probes.ts";
-import { GuidanceVariantError, GUIDANCE_PAGE_MAX_RECORDS, GUIDANCE_REPLY_MAX_BYTES, guidanceVariantSectionDiff, guidanceProtectedSectionNames, parseGuidancePageResult, parseGuidanceDiffResult, parseGuidanceListQuery, parseGuidanceIdQuery, guidancePageCursor, guidancePageAfter, guidanceVariantMetadata, parseGuidanceVariantV1, validateGuidanceVariantV1, parseGuidanceSelector, type GuidanceVariantV1, type GuidanceStoredRecord, type GuidanceSelector, type GuidanceIdSelector, type GuidanceWriteFence, type GuidanceWriteReceipt, type GuidanceCurrent, type GuidancePublicRecord, type GuidancePageResult, type GuidanceDiffResult, type GuidanceReadResult } from "./guidance-variants.ts";
+import { type GuidanceProbeStore } from "./guidance-probe-store.ts";
+import { type ProbeStoredState, type ProbeSlot, type GuidanceProbeFakePorts, type ProbeWorkerFramePreparer } from "./guidance-probes.ts";
 import { buildEntryDiagnostic } from "./build-entry.ts";
 import { taskShowAllowed } from "./conductor.ts";
-import { executionOwnerSnapshot, parseOwnerLineageQuery, type ExecutionLineageOwnerPorts } from "./execution-lineage-owner.ts";
-import { readExecutionLineage, type LineageResult } from "./execution-lineage.ts";
-import { parseExecutionLinkInput, taskExecutionReference, executionLinkActor, executionReferenceDigest, type ExecutionLinkInput } from "./execution-links.ts";
-import { executionReferenceKey, executionText, EXECUTION_REFERENCE_LIMITS, type ExecutionReferenceV1 } from "./execution-reference.ts";
 import type { JournalDelivery } from "./delivery-journal.ts";
-import { checkSynthesis, inventoryBinding, parseSynthesisManifest, synthesisManifestHash, type SynthesisManifestV1, type SynthesisCurrent, type SynthesisCurrentClaim, type SynthesisArtifactSnapshot, type SynthesisReadiness } from "./synthesis-readiness.ts";
+import { inventoryBinding, parseSynthesisManifest, synthesisManifestHash, type SynthesisManifestV1, type SynthesisCurrent, type SynthesisReadiness } from "./synthesis-readiness.ts";
 import { parseEvidenceRecord, parseEvidenceLink, evidenceLinkId, evidenceLinkCanonical, type EvidenceRecordInput, type EvidenceReceipt, type EvidenceLinkV1 } from "./research-evidence.ts";
 import type { ActionMeta, ReviewAnchor } from "@staix/agent-console/contract";
 import { parseReviewAnchor, reviewAnchorErrorMessage, anchorStatus, type ReviewAnchorStatus } from "./review-anchor.ts";
@@ -36,21 +24,16 @@ import { reviewCommentFields, reviewCommentNumber, reviewCommentId, reviewCommen
   type ReviewCommentRecord, type ReviewCommentFence, type ReviewCommentMutation, type ReviewCommentCounts, type ReviewCommentView } from "./review-comments.ts";
 import { evidenceOriginKeys, type EvidenceSourceRead } from "./source-read.ts";
 import type { SourceMeta } from "./sources.ts";
-import { parseAttemptReceipt, parseResearchRunners, verifyAttemptReceipt } from "./research-runner.ts";
 import { approvalBinding, approvalText } from "./task-approval.ts";
 import type { InvocationRow } from "./invocations.ts";
 import type { ContextAdmission } from "./context-window.ts";
 import { queueBackpressure, queueBackpressurePolicy, type QueueBackpressureCode, type QueueBackpressurePolicy, type QueueBackpressureStatus, type QueuePressure } from "./queue-backpressure.ts";
 import { generatedRecordAnchors, type GeneratedNoteProof } from "../memory/record-provenance.ts";
 import { canonicalMemorySymbolNode, normalizeMemorySymbolInput, MEMORY_SYMBOL_LIMIT, type MemorySymbolNodes } from "./memory-symbols.ts";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { types } from "node:util";
-import { canonicalJson } from "./packs.ts";
-import { parseExperimentProtocol, parseExperimentAttempt, parseExperimentEvent, protocolHash, checkRunObservation, deliverableObservation, projectExperimentWithObservations, projectRunnerReceipt,
-  type ExperimentProtocolContract, type ExperimentProtocolRecord, type ExperimentAttemptRecord, type ExperimentWriteFence, type ExperimentHostEvidence, type ExperimentStatus } from "./research-experiments.ts";
-import { parseComparisonPlan, comparisonPlanHash, comparisonProjection, evaluatorIdentityHash, protocolApprovalBindingMatches, type ComparisonPlanV1 } from "./research-experiments.ts";
-import { parseResearchHandoff, studyProjection, campaignHash, parseResearchCampaign, type ResearchCampaignContract, type ResearchCampaignStatus } from "./research-campaign.ts";
-import type { ResearchCampaignRecord, ResearchUnitBinding, PreparedResearchUnit, HandoffOutboundRow } from "./board.ts";
+import { studyProjection, type ResearchCampaignStatus } from "./research-campaign.ts";
+import type { ResearchCampaignRecord, ResearchUnitBinding, HandoffOutboundRow } from "./board.ts";
 import { HANDOFF_EVENTS, HANDOFF_KEY, HandoffRefusal, handoffRequestDigest, duplicateIssueTasks, duplicateRefusalText, followBackLine, handoffEventFor, parseHandoff, type HandoffEvent } from "./handoff.ts";
 import { taskShellBindingValid, type TaskShellBinding } from "./task-shell-command.ts";
 import type { ReviewBudgetSnapshot, ReviewGate, ReviewUnknownQuota } from "./review-budget.ts";
@@ -60,12 +43,10 @@ import { publicTestIntegrity, readTestIntegrity, testIntegrityBlockers, type Tes
 import { evalAdvice, evalGapBlockers, evalRequiredChecks, readEvalFor } from "./eval-gate.ts";
 import { parseSecurityPass, securityPassBlockers, securityPassView, securityRequestLine, SECURITY_CHECKLIST, type SecurityPassRecord, type SecurityPassView } from "./security-pass.ts";
 import { deriveRiskTier, riskLine, riskPlanFloor, riskView, withoutRisk, type RiskCard, type RiskRecord, type RiskView } from "./risk-tier.ts";
-import { AUDIT_PROFILES, applyUnitReports, auditBrief, auditFindingView, auditIsPartial, auditSummary, needsVerification, parseUnitReports, seedLedger, settlementRefusal, SETTLEMENTS, unitId, verificationRefusal, type AuditFinding, type AuditProfile, type AuditSummary, type CarryLookup, type PublicAuditFinding } from "./security-audit.ts";
+import { AUDIT_PROFILES, applyUnitReports, auditBrief, auditFindingView, auditIsPartial, auditSummary, needsVerification, parseUnitReports, seedLedger, settlementRefusal, SETTLEMENTS, unitId, verificationRefusal, type AuditProfile, type AuditSummary, type CarryLookup, type PublicAuditFinding } from "./security-audit.ts";
 import type { AuditSource } from "./audit-source.ts";
-import { SURVEY_FOCUS, SURVEY_LIMITS, parseSurveyFindings, parseSurveyVetDecisions, publicSurveyFinding, surveyBrief, surveyFindingKey, surveyObject, surveyPath, surveyInputAt, surveyInputProblem,
-  type SurveyFinding, type SurveyFocus, type SurveyPass } from "./advisor-survey.ts";
+import { surveyPath, surveyInputProblem, type SurveyFinding, type SurveyFocus, type SurveyPass } from "./advisor-survey.ts";
 import { consideredFindingMatch, parseConsideredEntry, type ConsideredEntry } from "./considered-findings.ts";
-import type { StoredSurvey, SurveyPreparedCard } from "./board.ts";
 import { matchConfigPath } from "./eval-gate.ts";
 import { completePlanInventory, planDrift, planConformance, planConformanceBlockers, planFingerprint, type PlanConformance } from "./plan-conformance.ts";
 import { RELEASE_TRAIN_HISTORY_LIMIT, releaseTrainData, releaseTrainReadiness, releaseMetrics } from "./sdlc-release.ts";
@@ -89,8 +70,8 @@ import { mirrorVerdict as mirrorToGitHub, type MirrorVerdict } from "./sdlc-mirr
 import { CODE_SCOPE_LINE, evidenceOnlyNotice, type ReviewScope } from "./review-scope.ts";
 import { DEFAULT_MAX_NITS, parseReviewFindings, findingsForHead, findingHead as resolveFindingHead, findingTally, findingFollowUps, positionalFindingId, type ReviewFinding, type ReviewFindingSet } from "./review-findings.ts";
 import { readReleaseReadiness, type ReleaseReportPolicy } from "./sdlc-release.ts";
-import { loadRoleCatalog, roleIdentity, taskRole, taskRoleText, type RoleCatalog } from "./roles.ts";
-import { matchesPolicy, matchesPolicyLexically, policyRealPath, insideRoot } from "./path-policy.ts";
+import { loadRoleCatalog, taskRole, taskRoleText, type RoleCatalog } from "./roles.ts";
+import { matchesPolicy, policyRealPath, insideRoot } from "./path-policy.ts";
 import { isDenied } from "../local/deny.ts";
 import { foldSegment, isHubWritePath } from "./permission-mode.ts";
 import { correctionInput, resolveVisibleMemory } from "./memory-candidates.ts";
@@ -100,7 +81,7 @@ import { withoutPii, mentionsPrivatePath } from "./memory-policy.ts";
 import { createMemorySyncPolicy } from "./memory-sync-policy.ts";
 import { profileClass, profileData, profileTaskLabel, projectProfile, type ProfileName, type ProfileSelection, type ProjectProfile } from "./profiles.ts";
 import { criteriaView, unmetCriteriaIds, workflowHash } from "./workflow.ts";
-import { candidateCard, CHECKLIST_MAX_LINES, checklistLineMarker, criterionKey, groupUnmetCriteria, LEARNING_DEFAULTS, overridesDiff, parseCandidateCard, parseRemovalCard, removalCard, removalKey, selectGroups, withoutChecklistLine, type CriterionGroup } from "./learning.ts";
+import { candidateCard, CHECKLIST_MAX_LINES, checklistLineMarker, criterionKey, groupUnmetCriteria, LEARNING_DEFAULTS, overridesDiff, parseCandidateCard, parseRemovalCard, removalCard, removalKey, selectGroups, type CriterionGroup } from "./learning.ts";
 import { acceptanceSuffix, FOLLOWUP_DEFAULTS, outcomeOf, rateIn, readAcceptance, removalDue, weakest, type AcceptanceRecord, type OutcomeView, type Rate } from "./learn-followup.ts";
 /** #514b: how a closed candidate card says what the person decided; `learnCandidates` reads them back. */
 const LEARN_ACCEPTED = "candidate accepted", LEARN_REJECTED = "candidate rejected";
@@ -112,7 +93,7 @@ const learnVerdict = (card: Pick<Task, "state" | "history">): "accepted" | "reje
   return closed.note?.startsWith(LEARN_ACCEPTED) ? "accepted" : closed.note?.startsWith(LEARN_REJECTED) ? "rejected" : undefined;
 };
 import { approvedDeliverables, latestDeliverables, parseDeliverableClaims, publicDeliverables, type DeliverableRecord, type DeliverableStatus } from "./deliverables.ts";
-import { checkDeliverables, DeliverableRefusal, hashDeliverables, vetDeliverables, guardedDeliverableCurrent, type GuardedDeliverableRead, type DeliverablePorts } from "./deliverable-files.ts";
+import { checkDeliverables, DeliverableRefusal, hashDeliverables, vetDeliverables, type DeliverablePorts } from "./deliverable-files.ts";
 import { isAbsolute, relative, resolve } from "node:path";
 import type { Briefs, NativeItem } from "../memory/brief.ts";
 import type { MemoryClient } from "../memory/client.ts";
@@ -142,6 +123,8 @@ import { missingReadbackRefs, parseSpecReadbackReport, type ReadbackView, type S
 import { StudyDomain, type StudyHost } from "./tasks-study.ts";
 import { RoadmapDomain, type RoadmapHost } from "./tasks-roadmap.ts";
 import { RoadmapPlanDomain, type RoadmapPlanHost } from "./tasks-roadmap-plan.ts";
+import { GuidanceDomain, type GuidanceHost } from "./tasks-guidance.ts";
+import { ExperimentDomain, type ExperimentHost, type ComparisonPlanReceipt, type ExperimentReceipt } from "./tasks-experiment.ts";
 import { SurveyDomain, type SurveyHost } from "./tasks-survey.ts";
 
 /** #1176: refusals for an agent that reaches a person-run card by a path other than the pull gate. */
@@ -585,18 +568,7 @@ export const GROOM_FYI_WINDOW_MS = 10 * 60_000;
  */
 /** #694: a PR staged at done with the commit or branch it was read for. */
 export interface ResearchCampaignReceipt { id: string; parentTaskId: number; revision: number; status: ResearchCampaignStatus; unitCount: number; units: ResearchUnitBinding[] }
-export interface ExperimentReceipt { kind: "protocol" | "attempt" | "event" | "receipt"; protocolHash: string; attemptId?: string; seq?: number; receiptId?: string }
-export interface ComparisonPlanReceipt { kind: "plan"; planHash: string }
-export interface ProtocolApprovalReceipt { protocolHash: string; evaluatorHash: string; approvedBy: string; approvedAt: number }
-export interface ExperimentAttemptView {
-  id: string; protocolHash: string; taskId: number; phase: "development" | "final"; status: ExperimentStatus; private: boolean;
-  protocol: unknown; events: unknown[]; evidence: Record<string, unknown>; eventsComplete: boolean; nextEventCursor?: number;
-  campaignRevision: number; approval: "approved" | "unapproved"; postHoc: "unknown" | "predeclared" | "post-hoc";
-  retryOf?: string; reproducesAttemptId?: string; independentlyReproduced: false;
-}
-export interface ExperimentView { attempts: ExperimentAttemptView[]; counts: { all: number; statuses: Record<ExperimentStatus, number> }; nextCursor?: number;
-  comparison?: { planHash: string; baselineAttemptId: string; variantAttemptId: string; approved: boolean; private: boolean; projection: ReturnType<typeof comparisonProjection> | "[pii]" } }
-interface ExperimentContext { task: Task; campaign: ResearchCampaignRecord; private: boolean; key: string; fence: ExperimentWriteFence }
+export type { ExperimentReceipt, ComparisonPlanReceipt, ProtocolApprovalReceipt, ExperimentAttemptView, ExperimentView } from "./tasks-experiment.ts";
 interface CompletionRefresh { revision: number; commit: string; state: "in_review" | "approved" }
 interface RefileHeadGuard { recorded?: string }
 interface IdentityLink { repo: string; pr: number; basis: { commit?: string; branch?: string }; managedRevision?: number }
@@ -639,18 +611,7 @@ function hasReviewAnchorInput(raw: unknown): boolean {
   } catch { return true; }
 }
 
-interface GuidanceProbeRuntime {
-  id: string; by: PeerId; controller: AbortController; current: () => ProbeAdmissionRecheck;
-  requestedRevision: number; variantId?: string;
-  ports: GuidanceProbeFakePorts;
-  reservation?: ProbeReservation; promise?: Promise<ProbePublicReceipt>; stopPromise?: Promise<void>;
-  launched: boolean; launchSettled: boolean; stopSettled: boolean; stopKnown: boolean; stopRequested: boolean;
-  watch?: { handle: unknown }; failure?: Error;
-}
 export class Tasks {
-  private guidanceProbeStopping = false;
-  private guidanceProbeAdmissions = 0;
-  private readonly guidanceProbeActive = new Map<string, GuidanceProbeRuntime>();
   private readonly findingPlacements = new WeakMap<ReviewReadiness, { binding: string; placements: Map<string, ReviewAnchorStatus>; placementOnly: boolean }>();
   private findingPlacementBinding(task: Task): string {
     return JSON.stringify([task.id, task.created, this.reviewHead(task), task.refs.paths, task.plan, this.reviewFindingSets(task)]);
@@ -930,6 +891,8 @@ export class Tasks {
   private readonly survey: SurveyDomain;
   private readonly roadmap: RoadmapDomain;
   private readonly roadmapPlan: RoadmapPlanDomain;
+  private readonly guidance: GuidanceDomain;
+  private readonly experiment: ExperimentDomain;
 
   constructor(private readonly d: TasksDeps) {
     // #1830 S4a: a host property is read through a getter so it is the value at the call, never one captured here.
@@ -1021,6 +984,47 @@ export class Tasks {
       roadmapWriteAuthority: (...args: Parameters<RoadmapPlanHost["roadmapWriteAuthority"]>) => host.roadmapWriteAuthority(...args),
       screenCall: (...args: Parameters<RoadmapPlanHost["screenCall"]>) => host.screenCall(...args),
       get screenOn() { return host.screenOn; },
+    });
+    this.guidance = new GuidanceDomain(d, {
+      requireConductor: (peer, roles) => requireConductor(peer, roles),
+      lineageMetadata: (...args: Parameters<GuidanceHost["lineageMetadata"]>) => host.lineageMetadata(...args),
+      lineagePorts: (...args: Parameters<GuidanceHost["lineagePorts"]>) => host.lineagePorts(...args),
+      lineageVisible: (...args: Parameters<GuidanceHost["lineageVisible"]>) => host.lineageVisible(...args),
+      get nameable() { return host.nameable; },
+      personOrConductor: (...args: Parameters<GuidanceHost["personOrConductor"]>) => host.personOrConductor(...args),
+      get publicMetadataText() { return host.publicMetadataText; },
+      requestCheck: (...args: Parameters<GuidanceHost["requestCheck"]>) => host.requestCheck(...args),
+      reviewObserverTurn: (...args: Parameters<GuidanceHost["reviewObserverTurn"]>) => host.reviewObserverTurn(...args),
+      screenCall: (...args: Parameters<GuidanceHost["screenCall"]>) => host.screenCall(...args),
+      get screenOn() { return host.screenOn; },
+      studyHold: (...args: Parameters<GuidanceHost["studyHold"]>) => host.studyHold(...args),
+      studyWrite: <T>(write: () => Promise<T>) => host.studyWrite(write),
+    });
+    this.experiment = new ExperimentDomain(d, {
+      taskShowAllowed: (actor, task, roles, planner) => taskShowAllowed(actor, task, roles, planner),
+      deliverablePorts: (...args: Parameters<ExperimentHost["deliverablePorts"]>) => host.deliverablePorts(...args),
+      experimentOutputPrivate: (...args: Parameters<ExperimentHost["experimentOutputPrivate"]>) => host.experimentOutputPrivate(...args),
+      isConfiguredPlanner: (...args: Parameters<ExperimentHost["isConfiguredPlanner"]>) => host.isConfiguredPlanner(...args),
+      get isPii() { return host.isPii; },
+      get nameable() { return host.nameable; },
+      get publicMetadataText() { return host.publicMetadataText; },
+      get repositories() { return host.repositories; },
+      requireLocalTaskPeer: peer => requireLocalTaskPeer(peer),
+      requestCheck: (...args: Parameters<ExperimentHost["requestCheck"]>) => host.requestCheck(...args),
+      reviewTaskPrivate: (...args: Parameters<ExperimentHost["reviewTaskPrivate"]>) => host.reviewTaskPrivate(...args),
+      screenCall: (...args: Parameters<ExperimentHost["screenCall"]>) => host.screenCall(...args),
+      get screenOn() { return host.screenOn; },
+      studyFields: (...args: Parameters<ExperimentHost["studyFields"]>) => host.studyFields(...args),
+      studyHold: (...args: Parameters<ExperimentHost["studyHold"]>) => host.studyHold(...args),
+      studyId: (...args: Parameters<ExperimentHost["studyId"]>) => host.studyId(...args),
+      studyNumber: (...args: Parameters<ExperimentHost["studyNumber"]>) => host.studyNumber(...args),
+      studyParent: (...args: Parameters<ExperimentHost["studyParent"]>) => host.studyParent(...args),
+      studyRecord: (...args: Parameters<ExperimentHost["studyRecord"]>) => host.studyRecord(...args),
+      studyReplayPrivacy: (...args: Parameters<ExperimentHost["studyReplayPrivacy"]>) => host.studyReplayPrivacy(...args),
+      studySource: (...args: Parameters<ExperimentHost["studySource"]>) => host.studySource(...args),
+      studyTime: (...args: Parameters<ExperimentHost["studyTime"]>) => host.studyTime(...args),
+      studyWrite: <T>(write: () => Promise<T>) => host.studyWrite(write),
+      withholds: (...args: Parameters<ExperimentHost["withholds"]>) => host.withholds(...args),
     });
     this.ciWatchers = new CiWatchers({
       ...d.ciWatch,
@@ -2598,310 +2602,15 @@ export class Tasks {
 
   /** ORIGIN side, readback: what this project handed over, with the last state each target reported. */
   handoffList(): HandoffOutboundRow[] { return this.d.board.handoffOutbound(); }
+  experimentApproveProtocol(...args: Parameters<ExperimentDomain["experimentApproveProtocol"]>): ReturnType<ExperimentDomain["experimentApproveProtocol"]> { return this.experiment.experimentApproveProtocol(...args); }
 
-
-
-
-
-
-  private experimentHash(input: unknown): string { return createHash("sha256").update(canonicalJson(input)).digest("hex"); }
-
-  private experimentId(input: unknown): string {
-    if (typeof input !== "string" || !/^ra-[a-f0-9]{12}$/.test(input)) throw new PreEffectToolRefusal("experiment identity is invalid");
-    return input;
-  }
-
-  private experimentProtocol(hash: string): ExperimentProtocolRecord {
-    try {
-      const record = this.d.board.experimentProtocol(hash);
-      if (record?.project === this.d.project) return record;
-    } catch { /* damaged records are never returned as evidence */ }
-    throw new PreEffectToolRefusal("experiment protocol is unavailable in this project");
-  }
-
-  private experimentAttempt(id: string): ExperimentAttemptRecord {
-    try {
-      const record = this.d.board.experimentAttempt(id);
-      if (record?.project === this.d.project) return record;
-    } catch { /* fail closed without including any stored body */ }
-    throw new PreEffectToolRefusal("experiment attempt is unavailable in this project");
-  }
-
-  private experimentContext(by: PeerId, taskId: number, protocol: ExperimentProtocolContract, recordedForTaskId = taskId): ExperimentContext {
-    const task = this.studyParent(taskId), bound = this.d.board.researchDispatchBinding(taskId);
-    if (task.owner !== by || task.state !== "in_progress") throw new PreEffectToolRefusal("experiment records require the current in-progress task owner");
-    if (this.d.privateTurn?.(by) && !this.isPii(task)) throw new PreEffectToolRefusal("a private turn cannot write experiment records on a public task");
-    const campaign = bound?.campaign;
-    // ponytail: new attempts against an older revision's protocol are refused; upgrade: explicit membership+source fence.
-    if (!bound?.binding || !campaign || campaign.project !== this.d.project || campaign.id !== protocol.campaignId || campaign.revision !== protocol.campaignRevision || campaign.status !== "approved")
-      throw new PreEffectToolRefusal("experiment task must be a unit of the protocol's current approved campaign revision");
-    const recording = this.d.board.researchDispatchBinding(recordedForTaskId), origin = this.studyParent(recordedForTaskId);
-    if (!recording?.binding || recording.campaign.id !== campaign.id || recording.campaign.revision !== campaign.revision || recording.campaign.status !== "approved")
-      throw new PreEffectToolRefusal("experiment recording task is no longer a unit of this campaign");
-    const sources = protocol.inputs.map(input => {
-      const source = this.studySource(input.sourceId);
-      if (!campaign.contract.sourceIds.includes(input.sourceId) || !source || source.sha256 !== input.sha256) throw new PreEffectToolRefusal("experiment input source identity or hash is unavailable in this campaign");
-      return source;
-    });
-    let artifactPrivate = false;
-    if ("deliverable" in protocol.code) {
-      const reference = protocol.code.deliverable, artifact = latestDeliverables(origin.history)?.find(value => value.id === reference.id && value.sha256 === reference.sha256);
-      if (!artifact) throw new PreEffectToolRefusal("experiment code deliverable identity is not recorded for its task");
-      artifactPrivate = artifact.private === true;
-    }
-    const privateRecord = this.studyReplayPrivacy(campaign, this.studyParent(campaign.parentTaskId)) || this.isPii(task) || this.isPii(origin) || artifactPrivate || sources.some(source => source.private);
-    const fence: ExperimentWriteFence = { project: this.d.project, taskId, taskFlowRevision: task.history.length, owner: by,
-      campaignId: campaign.id, campaignRevision: campaign.revision, campaignHash: campaign.hash };
-    return { task, campaign, private: privateRecord, fence, key: JSON.stringify([fence, sources, privateRecord, origin.history.length, recording.binding]) };
-  }
-
-  private experimentFresh(before: ExperimentContext, by: PeerId, protocol: ExperimentProtocolContract, recordedForTaskId?: number): ExperimentContext {
-    const current = this.experimentContext(by, before.task.id, protocol, recordedForTaskId);
-    if (current.key !== before.key) throw new PreEffectToolRefusal("experiment authority, source or campaign changed during admission");
-    return current;
-  }
-
-  private async experimentScreen(text: string, task: Task): Promise<void> {
-    if (!this.isPii(task) && (!this.nameable(text) || looksSecret(text) || await this.withholds("note", text, task)))
-      throw new PreEffectToolRefusal("experiment text was not cleared; nothing was recorded");
-  }
-
-  private experimentPlanContext(by: PeerId, taskId: number, plan: ComparisonPlanV1): ExperimentContext {
-    const task = this.studyParent(taskId), bound = this.d.board.researchDispatchBinding(taskId), campaign = bound?.campaign;
-    if (task.owner !== by || task.state !== "in_progress" || !bound?.binding || !campaign || campaign.project !== this.d.project
-      || campaign.id !== plan.campaignId || campaign.status !== "approved")
-      throw new PreEffectToolRefusal("comparison plans require the current in-progress campaign unit owner");
-    if (this.d.privateTurn?.(by) && !this.isPii(task)) throw new PreEffectToolRefusal("a private turn cannot write comparison plans on a public task");
-    const sources = plan.fixed.inputs.map(input => {
-      const source = this.studySource(input.sourceId);
-      if (!campaign.contract.sourceIds.includes(input.sourceId) || !source || source.sha256 !== input.sha256)
-        throw new PreEffectToolRefusal("comparison input source identity or hash is unavailable in this campaign");
-      return source;
-    });
-    const privateRecord = this.studyReplayPrivacy(campaign, this.studyParent(campaign.parentTaskId)) || this.isPii(task) || sources.some(source => source.private);
-    const fence: ExperimentWriteFence = { project: this.d.project, taskId, taskFlowRevision: task.history.length, owner: by,
-      campaignId: campaign.id, campaignRevision: campaign.revision, campaignHash: campaign.hash };
-    return { task, campaign, private: privateRecord, fence, key: canonicalJson([fence, privateRecord, sources, bound.binding]) };
-  }
-
-  private experimentApproved(record: ExperimentProtocolRecord): boolean {
-    const approval = this.d.board.experimentProtocolApproval(record.hash);
-    return protocolApprovalBindingMatches(record.protocol, approval && { protocolHash: approval.protocolHash, evaluatorHash: approval.evaluatorHash });
-  }
-
-  /** Approval is an explicit person's decision about immutable bytes, including historical protocols. */
-  async experimentApproveProtocol(by: PeerId, input: unknown): Promise<ProtocolApprovalReceipt> {
-    const requestCheck = this.requestCheck(by, () => this.studyHold());
-    if (by !== USER) throw new PreEffectToolRefusal("protocol approval is person only");
-    const fields = this.studyFields(input, ["hash"]);
-    if (typeof fields.hash !== "string" || fields.hash.length !== 64 || !/^[a-f0-9]{64}$/.test(fields.hash)) throw new PreEffectToolRefusal("protocol approval needs an exact protocol hash");
-    const hash = fields.hash;
-    return this.studyWrite(async () => {
-      requestCheck();
-      const record = this.experimentProtocol(hash), evaluatorHash = evaluatorIdentityHash(record.protocol);
-      requestCheck();
-      let saved;
-      try { saved = this.d.board.approveExperimentProtocol(this.d.project, hash, evaluatorHash, by, this.studyTime()); }
-      catch (error) { throw new PreEffectToolRefusal(error instanceof Error ? error.message : "protocol approval was not saved"); }
-      return { protocolHash: saved.protocolHash, evaluatorHash: saved.evaluatorHash, approvedBy: saved.approvedBy, approvedAt: saved.at };
-    });
-  }
-
-  /** Record evidence only: this path never runs a check, a shell command or a runner. */
   async experimentRecord(by: PeerId, input: { kind: "plan"; [key: string]: unknown }): Promise<ComparisonPlanReceipt>;
   async experimentRecord(by: PeerId, input: { kind: "protocol" | "attempt" | "event" | "receipt"; [key: string]: unknown }): Promise<ExperimentReceipt>;
   async experimentRecord(by: PeerId, input: unknown): Promise<ExperimentReceipt | ComparisonPlanReceipt>;
-  async experimentRecord(by: PeerId, input: unknown): Promise<ExperimentReceipt | ComparisonPlanReceipt> {
-    const requestCheck = this.requestCheck(by, () => this.studyHold());
-    const envelope = this.studyFields(input, ["kind", "taskId", "protocol", "attempt", "attemptId", "idempotencyKey", "event", "plan", "receipt", "signature"]);
-    return this.studyWrite(async () => {
-      try {
-        if (envelope.kind === "receipt") {
-          const fields = this.studyFields(input, ["kind", "receipt", "signature"]), receipt = parseAttemptReceipt(fields.receipt);
-          const attempt = this.experimentAttempt(receipt.attemptId), record = this.experimentProtocol(attempt.attempt.protocolHash);
-          const relayOwner = by === USER ? this.studyParent(attempt.attempt.taskId).owner : by;
-          if (!relayOwner) throw new PreEffectToolRefusal("receipt relay requires a current task owner");
-          const before = this.experimentContext(relayOwner, attempt.attempt.taskId, record.protocol, record.recordedForTaskId);
-          requestCheck();
-          const proof = (stored: NonNullable<ReturnType<Board["runnerReceipt"]>>): ExperimentReceipt => ({ kind: "receipt", protocolHash: record.hash,
-            attemptId: attempt.attemptId, seq: stored.seq, receiptId: receipt.receiptId });
-          const known = this.d.board.runnerReceipt(receipt.receiptId);
-          if (known) {
-            if (canonicalJson(known.receipt) !== canonicalJson(receipt) || known.signature !== fields.signature)
-              throw new PreEffectToolRefusal("receiptId already records different signed bytes");
-            this.experimentFresh(before, relayOwner, record.protocol, record.recordedForTaskId); requestCheck();
-            return proof(known); // immutable stored proof: do not re-verify against a revoked/replaced registration or write on replay
-          }
-          const registrations = parseResearchRunners(this.d.researchRunners?.() ?? {}), registrationKey = canonicalJson(registrations);
-          const context = { projectId: this.d.project, attempt: { id: attempt.attemptId, projectId: attempt.project, protocolHash: attempt.attempt.protocolHash,
-            ...("commit" in record.protocol.code ? { codeCommit: record.protocol.code.commit } : {}) } };
-          verifyAttemptReceipt(receipt, fields.signature, { ...context, runners: registrations });
-          const lastSeq = this.d.board.experimentLastSeq(attempt.attemptId);
-          await this.experimentScreen(canonicalJson(receipt), before.task); requestCheck();
-          const current = this.experimentFresh(before, relayOwner, record.protocol, record.recordedForTaskId);
-          const latest = parseResearchRunners(this.d.researchRunners?.() ?? {});
-          if (canonicalJson(latest) !== registrationKey) throw new PreEffectToolRefusal("runner registration changed during receipt admission");
-          verifyAttemptReceipt(receipt, fields.signature, { ...context, runners: latest }); requestCheck();
-          const saved = this.d.board.appendRunnerReceipt({ receipt, signature: fields.signature as string, publicKey: latest[receipt.runner]!.publicKey,
-            by, at: this.studyTime(), private: current.private || record.private || attempt.private }, lastSeq, current.fence);
-          return proof(saved);
-        }
-        if (envelope.kind === "plan") {
-          const fields = this.studyFields(input, ["kind", "taskId", "plan"]), taskId = this.studyNumber(fields.taskId, "taskId"), plan = parseComparisonPlan(fields.plan);
-          const before = this.experimentPlanContext(by, taskId, plan);
-          await this.experimentScreen(canonicalJson(plan), before.task); requestCheck();
-          const current = this.experimentPlanContext(by, taskId, plan);
-          if (current.key !== before.key) throw new PreEffectToolRefusal("comparison authority, source or campaign changed during admission");
-          requestCheck();
-          const saved = this.d.board.saveExperimentComparisonPlan({ hash: comparisonPlanHash(plan), project: this.d.project, recordedForTaskId: taskId,
-            plan, by, at: this.studyTime(), private: current.private }, current.fence);
-          return { kind: "plan", planHash: saved.hash };
-        }
-        if (envelope.kind === "protocol") {
-          const fields = this.studyFields(input, ["kind", "taskId", "protocol"]), taskId = this.studyNumber(fields.taskId, "taskId"), protocol = parseExperimentProtocol(fields.protocol);
-          const before = this.experimentContext(by, taskId, protocol);
-          for (const reference of [protocol.variantOf, protocol.supersedes]) if (reference) {
-            const previous = this.experimentProtocol(reference);
-            if (previous.protocol.campaignId !== protocol.campaignId || reference === protocol.supersedes && previous.protocol.lineage !== protocol.lineage)
-              throw new PreEffectToolRefusal("experiment protocol reference belongs to another campaign or lineage");
-          }
-          await this.experimentScreen(canonicalJson(protocol), before.task); requestCheck();
-          const current = this.experimentFresh(before, by, protocol); requestCheck();
-          const saved = this.d.board.saveExperimentProtocol({ hash: protocolHash(protocol), project: this.d.project, recordedForTaskId: taskId, protocol, by, at: this.studyTime(), private: current.private }, current.fence);
-          return { kind: "protocol", protocolHash: saved.hash };
-        }
-        if (envelope.kind === "attempt") {
-          const fields = this.studyFields(input, ["kind", "attempt"]), attempt = parseExperimentAttempt(fields.attempt), record = this.experimentProtocol(attempt.protocolHash);
-          const before = this.experimentContext(by, attempt.taskId, record.protocol, record.recordedForTaskId);
-          for (const reference of [attempt.retryOf, attempt.reproducesAttemptId]) if (reference) {
-            const previous = this.experimentAttempt(reference), protocol = this.experimentProtocol(previous.attempt.protocolHash);
-            if (protocol.protocol.campaignId !== record.protocol.campaignId) throw new PreEffectToolRefusal("attempt reference belongs to another campaign");
-          }
-          await this.experimentScreen(canonicalJson(attempt), before.task); requestCheck();
-          const current = this.experimentFresh(before, by, record.protocol, record.recordedForTaskId); requestCheck();
-          const saved = this.d.board.createExperimentAttempt({ attemptId: `ra-${randomBytes(6).toString("hex")}`, project: this.d.project, attempt, bodyHash: this.experimentHash(attempt), by, at: this.studyTime(), private: current.private || record.private }, current.fence);
-          return { kind: "attempt", protocolHash: saved.attempt.protocolHash, attemptId: saved.attemptId };
-        }
-        if (envelope.kind === "event") {
-          const fields = this.studyFields(input, ["kind", "attemptId", "idempotencyKey", "event"]), id = this.experimentId(fields.attemptId), key = fields.idempotencyKey;
-          if (typeof key !== "string" || !key.trim() || key.length > 64 || Buffer.byteLength(key, "utf8") > 64 || Buffer.from(key, "utf8").toString("utf8") !== key) throw new PreEffectToolRefusal("event idempotencyKey needs at most 64 UTF-8 bytes");
-          const attempt = this.experimentAttempt(id), record = this.experimentProtocol(attempt.attempt.protocolHash), event = parseExperimentEvent(fields.event, record.protocol);
-          const before = this.experimentContext(by, attempt.attempt.taskId, record.protocol, record.recordedForTaskId), lastSeq = this.d.board.experimentLastSeq(id);
-          await this.experimentScreen(canonicalJson([key, event]), before.task); requestCheck();
-          this.experimentFresh(before, by, record.protocol, record.recordedForTaskId);
-          const observations: ExperimentHostEvidence[] = [];
-          let outputPrivate = event.kind === "output" && "path" in event.body ? this.experimentOutputPrivate(before.task, event.body.path) : false;
-          if (event.kind === "end" && event.body.run && this.d.experimentCheck) {
-            let receipt: unknown;
-            try { receipt = await this.d.experimentCheck(event.body.run); } catch { /* unavailable is unknown */ }
-            requestCheck(); this.experimentFresh(before, by, record.protocol, record.recordedForTaskId);
-            const observation = checkRunObservation(receipt, event.body.run, before.task.id, record.protocol);
-            if (observation) observations.push(observation);
-          } else if (event.kind === "output" && "path" in event.body) {
-            try {
-              const measured = await hashDeliverables([event.body], this.deliverablePorts(before.task));
-              const output = measured[0];
-              if (output) { observations.push(deliverableObservation(output)); outputPrivate ||= output.private === true; }
-            } catch { /* #509 refusal, missing or unreadable means unknown; never use a declared fallback hash */ }
-            requestCheck(); this.experimentFresh(before, by, record.protocol, record.recordedForTaskId);
-          }
-          const current = this.experimentFresh(before, by, record.protocol, record.recordedForTaskId); requestCheck();
-          if (event.kind === "output" && "path" in event.body) outputPrivate ||= this.experimentOutputPrivate(current.task, event.body.path);
-          const saved = this.d.board.appendExperimentEvent(id, key, event, observations, by, this.studyTime(), current.private || record.private || attempt.private || outputPrivate, lastSeq, current.fence);
-          return { kind: "event", protocolHash: record.hash, attemptId: id, seq: saved.event.seq };
-        }
-        throw new PreEffectToolRefusal("unsupported experiment record kind");
-      } catch (error) {
-        if (error instanceof PreEffectToolRefusal) throw error;
-        throw new PreEffectToolRefusal(error instanceof Error ? error.message : "experiment record was not saved");
-      }
-    });
-  }
+  async experimentRecord(by: PeerId, input: unknown): Promise<ExperimentReceipt | ComparisonPlanReceipt> { return this.experiment.experimentRecord(by, input); }
 
-  private runnerKeyStatus(stored: NonNullable<ReturnType<Board["runnerReceipt"]>>): "active" | "revoked" | "replaced" | "unavailable" {
-    try {
-      const runners = parseResearchRunners(this.d.researchRunners?.() ?? {});
-      if (!Object.hasOwn(runners, stored.receipt.runner)) return "unavailable";
-      const current = runners[stored.receipt.runner]!;
-      if (current.publicKey !== stored.publicKey) return "replaced";
-      if (current.revoked) return "revoked";
-      return current.projects.includes(stored.receipt.projectId) ? "active" : "unavailable";
-    } catch { return "unavailable"; }
-  }
+  experimentShow(...args: Parameters<ExperimentDomain["experimentShow"]>): ReturnType<ExperimentDomain["experimentShow"]> { return this.experiment.experimentShow(...args); }
 
-  private experimentPrivate(record: ExperimentProtocolRecord, attempt: ExperimentAttemptRecord): boolean {
-    try {
-      const campaign = this.d.board.researchCampaign(record.protocol.campaignId, record.protocol.campaignRevision), task = this.d.board.get(attempt.attempt.taskId);
-      return record.private || attempt.private || !campaign || this.studyReplayPrivacy(campaign, this.studyParent(campaign.parentTaskId)) || !task || this.isPii(task)
-        || record.protocol.inputs.some(input => { const source = this.studySource(input.sourceId); return !source || source.private; });
-    } catch { return true; }
-  }
-
-  async experimentShow(by: PeerId, input: unknown): Promise<ExperimentView> {
-    return this.experimentRead(by, input);
-  }
-
-  private experimentRead(by: PeerId, input: unknown): ExperimentView {
-    requireLocalTaskPeer(by);
-    const fields = this.studyFields(input, ["attemptId", "campaignId", "after", "eventAfter", "limit", "planHash", "baselineAttemptId", "variantAttemptId"]);
-    const cursor = (value: unknown, name: string) => value === undefined ? 0 : typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : (() => { throw new PreEffectToolRefusal(`${name} must be a nonnegative integer`); })();
-    const after = cursor(fields.after, "after"), eventAfter = cursor(fields.eventAfter, "eventAfter"), limit = fields.limit === undefined ? 50 : this.studyNumber(fields.limit, "limit");
-    if (limit > 50) throw new PreEffectToolRefusal("experiment readback is limited to 50 rows");
-    if (fields.planHash !== undefined || fields.baselineAttemptId !== undefined || fields.variantAttemptId !== undefined) {
-      if (fields.attemptId !== undefined || fields.campaignId !== undefined || fields.after !== undefined
-        || typeof fields.planHash !== "string" || fields.planHash.length !== 64 || !/^[a-f0-9]{64}$/.test(fields.planHash))
-        throw new PreEffectToolRefusal("comparison readback needs one plan hash and two attempt ids");
-      const plan = this.d.board.experimentComparisonPlan(fields.planHash);
-      if (!plan || plan.project !== this.d.project) throw new PreEffectToolRefusal("comparison plan is unavailable in this project");
-      const baseline = this.experimentAttempt(this.experimentId(fields.baselineAttemptId)), variant = this.experimentAttempt(this.experimentId(fields.variantAttemptId));
-      const first = this.experimentProtocol(baseline.attempt.protocolHash), second = this.experimentProtocol(variant.attempt.protocolHash);
-      if (first.protocol.campaignId !== plan.plan.campaignId || second.protocol.campaignId !== plan.plan.campaignId)
-        throw new PreEffectToolRefusal("comparison attempts must belong to the plan's campaign");
-      const left = this.experimentRead(by, { attemptId: baseline.attemptId, eventAfter, limit });
-      const right = this.experimentRead(by, { attemptId: variant.attemptId, eventAfter, limit });
-      let planPrivate = true;
-      try {
-        const campaign = this.studyRecord(plan.plan.campaignId);
-        planPrivate = plan.private || this.studyReplayPrivacy(campaign, this.studyParent(campaign.parentTaskId))
-          || plan.plan.fixed.inputs.some(input => { const source = this.studySource(input.sourceId); return !source || source.private; });
-      } catch { /* an unavailable privacy classification withholds the comparison */ }
-      const privateRecord = planPrivate || left.attempts.some(row => row.private) || right.attempts.some(row => row.private);
-      return { attempts: [...left.attempts, ...right.attempts], counts: left.counts,
-        comparison: { planHash: plan.hash, baselineAttemptId: baseline.attemptId, variantAttemptId: variant.attemptId,
-          approved: this.experimentApproved(first) && this.experimentApproved(second), private: privateRecord,
-          projection: privateRecord ? "[pii]" : comparisonProjection(plan.plan, first.protocol, second.protocol) } };
-    }
-    let campaignId: string, attempts: ExperimentAttemptRecord[], nextCursor: number | undefined;
-    if (fields.attemptId !== undefined) {
-      if (fields.campaignId !== undefined || fields.after !== undefined) throw new PreEffectToolRefusal("choose one attempt or campaign page");
-      const attempt = this.experimentAttempt(this.experimentId(fields.attemptId));
-      campaignId = this.experimentProtocol(attempt.attempt.protocolHash).protocol.campaignId; attempts = [attempt];
-    } else {
-      campaignId = this.studyId(fields.campaignId); this.studyRecord(campaignId);
-      const page = this.d.board.experimentAttempts(this.d.project, campaignId, after, limit); attempts = page.rows;
-      if (!page.done) nextCursor = page.afterRow;
-    }
-    const summary = this.d.board.experimentSummary(this.d.project, campaignId), views: ExperimentAttemptView[] = [];
-    for (const attempt of attempts) {
-      const record = this.experimentProtocol(attempt.attempt.protocolHash), page = this.d.board.experimentEvents(attempt.attemptId, eventAfter, limit);
-      const runnerReceipts = this.d.board.runnerReceipts(attempt.attemptId);
-      const privateRecord = this.experimentPrivate(record, attempt) || page.rows.some(row => row.private)
-        || runnerReceipts.some(row => row.private || !this.nameable(canonicalJson(row.receipt)) || looksSecret(canonicalJson(row.receipt)));
-      const status = this.d.board.experimentAttemptStatus(attempt.attemptId);
-      const observations = page.rows.flatMap(row => row.observations), events = page.rows.map(row => row.event);
-      const evidence = { ...projectExperimentWithObservations(record.protocol, events, observations),
-        ...(runnerReceipts.length ? { runnerAttested: runnerReceipts.map(row => ({ ...projectRunnerReceipt(record.protocol, row.receipt), key: { hash: row.keyHash, status: this.runnerKeyStatus(row) } })) } : {}) };
-      views.push({ id: attempt.attemptId, protocolHash: record.hash, taskId: attempt.attempt.taskId, phase: attempt.attempt.phase, status, private: privateRecord,
-        campaignRevision: record.protocol.campaignRevision, approval: this.experimentApproved(record) ? "approved" : "unapproved",
-        postHoc: this.d.board.experimentProtocolContext(record.hash).state,
-        ...(attempt.attempt.retryOf ? { retryOf: attempt.attempt.retryOf } : {}), ...(attempt.attempt.reproducesAttemptId ? { reproducesAttemptId: attempt.attempt.reproducesAttemptId } : {}), independentlyReproduced: false,
-        protocol: { value: privateRecord ? "[pii]" : record.protocol, provenance: "declared" },
-        events: page.rows.map(row => privateRecord ? { seq: row.event.seq, kind: row.event.kind, at: row.event.at, provenance: row.event.provenance, body: "[pii]" } : row.event),
-        evidence: privateRecord ? { declared: "[pii]", measured: evidence.measured.map(row => ({ eventSeq: row.eventSeq, source: row.source, provenance: "host-observed", values: "[pii]" })), ...(runnerReceipts.length ? { runnerAttested: runnerReceipts.map(() => ({ provenance: "runner-attested", values: "[pii]" })) } : {}) } : evidence,
-        eventsComplete: page.done, ...(!page.done ? { nextEventCursor: page.afterSeq } : {}) });
-    }
-    return { attempts: views, counts: { all: summary.total, statuses: summary.statuses }, ...(nextCursor === undefined ? {} : { nextCursor }) };
-  }
 
   /** Every new host proposal, including split children, consumes the same pure walk before its first notification. */
   private proposalPlanner(task: Task): PlannerBinding {
@@ -5281,668 +4990,42 @@ export class Tasks {
       return { state: "known", group: `origin:${createHash("sha256").update(JSON.stringify([...group].sort())).digest("hex").slice(0, 32)}`, groups: groups.length };
     } catch { return unknown; }
   }
+  private lineageMetadata(...args: Parameters<ExperimentDomain["lineageMetadata"]>): ReturnType<ExperimentDomain["lineageMetadata"]> { return this.experiment.lineageMetadata(...args); }
 
-  /** Pure read screen: never resolve an address or a path to decide whether to publish it. */
-  private lineageMetadata(text: string): boolean {
-    try {
-      if (!this.nameable(text) || looksSecret(text)) return false;
-      const policy = [...this.d.piiPaths ?? [], ...this.d.deny ?? []];
-      if (!policy.length) return true;
-      let parsed: unknown;
-      try { parsed = JSON.parse(text); } catch { return false; } // direct stored paths have no alias proof
-      const strings = (value: unknown): string[] => typeof value === "string" ? [value] : Array.isArray(value) ? value.flatMap(strings) : value && typeof value === "object" ? Object.values(value).flatMap(strings) : [];
-      // ponytail: a path-shaped opaque field has no cached alias proof. Withhold it until owner-maintained
-      // public metadata can prove it without filesystem discovery on this read path.
-      return strings(parsed).every(value => !/[\\/]|\.[a-zA-Z]/.test(value) && !matchesPolicyLexically(this.d.cwd, value, policy));
-    } catch { return false; }
-  }
+  private lineageVisible(...args: Parameters<ExperimentDomain["lineageVisible"]>): ReturnType<ExperimentDomain["lineageVisible"]> { return this.experiment.lineageVisible(...args); }
 
-  private lineageVisible(by: PeerId, task: Task): boolean {
-    try {
-      if (this.d.privateTurn?.(by) || this.d.reviewObserverInput?.(by) || this.reviewTaskPrivate(task)) return false;
-      if (this.d.piiPaths?.length && ((task.refs.paths?.length ?? 0) || (task.plan?.paths?.length ?? 0) || (task.plan?.sections?.length ?? 0))) return false;
-      if (this.repositories.cachedScope(task.refs)?.key !== this.repositories.project.key) return false;
-      return by === USER || this.d.bus.isRostered(by) && taskShowAllowed(by, task, this.d.roles, this.isConfiguredPlanner(by));
-    } catch { return false; }
-  }
+  private lineagePorts(...args: Parameters<ExperimentDomain["lineagePorts"]>): ReturnType<ExperimentDomain["lineagePorts"]> { return this.experiment.lineagePorts(...args); }
 
-  private lineagePorts(by: PeerId): ExecutionLineageOwnerPorts | undefined {
-    const binding = this.d.executionLineage;
-    if (!binding) return undefined;
-    // Agent-wide roles do not grant diagnostic authority over a hidden or staged source.
-    const diagnostics = by === USER;
-    // ponytail: raw50 event pages cannot prove current field privacy after policy narrowing.
-    // Refuse by policy alone until a privacy-aware page source supplies a complete public projection.
-    let eventProjectionSupported = false;
-    try { eventProjectionSupported = !this.d.piiPaths?.length && !this.d.deny?.length && !this.d.routing().signals.pii_patterns.length; } catch { /* unknown current policy cannot admit event projection */ }
-    return { project: this.d.project, projectKey: binding.projectKey, cursorKey: binding.cursorKey,
-      scope: createHash("sha256").update(by).digest("hex"), diagnostics, eventProjectionSupported,
-      task: id => this.d.board.get(id), visible: task => this.lineageVisible(by, task), metadata: text => this.lineageMetadata(text),
-      links: task => this.d.board.executionReferences(binding.projectKey, task.id, task.created),
-      delivery: binding.readDelivery,
-      attempt: id => this.d.board.experimentAttempt(id), events: (id, after, limit) => this.d.board.experimentEvents(id, after, limit),
-      receipts: id => this.d.board.runnerReceipts(id), attemptStatus: id => this.d.board.experimentAttemptStatus(id) };
-  }
+  executionLineage(...args: Parameters<ExperimentDomain["executionLineage"]>): ReturnType<ExperimentDomain["executionLineage"]> { return this.experiment.executionLineage(...args); }
 
-  /** Read one explicit owner neighborhood; unauthorized, private and missing roots are indistinguishable. */
-  executionLineage(by: PeerId, input: unknown): LineageResult {
-    if (!executionLinkActor(by) || by === HUB || by === "admin") return { state: "unavailable" };
-    try {
-      const check = this.requestCheck(by);
-      if (this.d.privateTurn?.(by) || this.d.reviewObserverInput?.(by)) return { state: "unavailable" };
-      const ports = this.lineagePorts(by);
-      if (!ports) return { state: "unavailable" };
-      let query;
-      try { query = parseOwnerLineageQuery(input); }
-      catch { return ports.diagnostics ? { state: "unavailable", reason: "invalid" } : { state: "unavailable" }; }
-      const snapshot = executionOwnerSnapshot(ports, query);
-      check();
-      if (this.d.privateTurn?.(by) || this.d.reviewObserverInput?.(by)) return { state: "unavailable" };
-      if (snapshot.task) {
-        const current = this.d.board.get(snapshot.task.id);
-        if (!current || current.created !== snapshot.task.created || current.history.length !== snapshot.task.history.length || !this.lineageVisible(by, current)) return { state: "unavailable" };
-      }
-      return readExecutionLineage(snapshot.source, snapshot.query);
-    } catch { return { state: "unavailable" }; }
-  }
+  guidanceProbesPending = (): number => this.guidance.guidanceProbesPending();
 
-  private guidanceProbeTimer(): NonNullable<NonNullable<TasksDeps["guidanceProbes"]>["timer"]> {
-    return this.d.guidanceProbes?.timer ?? {
-      set: (callback, ms) => { const timer = setTimeout(callback, ms); timer.unref?.(); return timer; },
-      clear: handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
-    };
-  }
-  /** Owned in-process work only, not persisted held lanes or a quiescence assertion. */
-  guidanceProbesPending = (): number => this.guidanceProbeAdmissions + this.guidanceProbeActive.size;
-  async stopGuidanceProbes(): Promise<void> {
-    this.guidanceProbeStopping = true;
-    const active = [...this.guidanceProbeActive.values()];
-    for (const entry of active) this.guidanceProbeAbort(entry, "observation", true);
-    if (this.guidanceProbesPending() === 0) return;
-    await this.guidanceProbeDrain(active);
-    if (this.guidanceProbesPending() !== 0) throw new Error("guidance probe admission drain is unconfirmed; retain project storage and explicitly retry after owned callbacks settle");
-  }
-  private async guidanceProbeDrain(active: GuidanceProbeRuntime[]): Promise<void> {
-    const settled = Promise.allSettled(active.flatMap(entry => [entry.promise, entry.stopPromise].filter((value): value is Promise<ProbePublicReceipt> | Promise<void> => value !== undefined)));
-    let timeout: { handle: unknown } | undefined;
-    try {
-      await Promise.race([settled, new Promise<never>((_resolve, reject) => {
-        timeout = { handle: this.guidanceProbeTimer().set(() => reject(new Error("guidance probe stop is unconfirmed after the owned drain bound; retain the held lane and explicitly drain after its fixture callbacks settle")), GUIDANCE_PROBE_STOP_TIMEOUT_MS) };
-      })]);
-      if (active.some(entry => this.guidanceProbeActive.get(entry.id) === entry)) throw new Error("guidance probe stop evidence is unknown; retain owned handles and explicitly retry the drain after matching fixture stop evidence");
-    } finally { if (timeout !== undefined) this.guidanceProbeTimer().clear(timeout.handle); }
-  }
-  private guidanceProbeClearWatch(entry: GuidanceProbeRuntime): void {
-    if (entry.watch !== undefined) { this.guidanceProbeTimer().clear(entry.watch.handle); entry.watch = undefined; }
-  }
-  private guidanceProbeRetire(entry: GuidanceProbeRuntime): void {
-    if (this.guidanceProbeActive.get(entry.id) !== entry || !entry.launchSettled || entry.stopRequested && (!entry.stopSettled || !entry.stopKnown)) return;
-    this.guidanceProbeClearWatch(entry); this.guidanceProbeActive.delete(entry.id);
-  }
-  private guidanceProbeAbort(entry: GuidanceProbeRuntime, reason: "elapsed" | "observation", explicitStop = false): void {
-    if (this.guidanceProbeActive.get(entry.id) !== entry) return;
-    this.guidanceProbeClearWatch(entry);
-    if (entry.reservation) {
-      try { this.d.guidanceProbes!.store.latchHold(entry.reservation, reason); }
-      catch { entry.failure = new Error("guidance probe hold bookkeeping is unconfirmed; inspect retained state before any further work"); }
-    }
-    entry.controller.abort();
-    if (!entry.launched || !entry.reservation) { this.guidanceProbeRetire(entry); return; }
-    if (entry.stopRequested && (!entry.stopSettled || entry.stopKnown || !explicitStop)) return;
-    const reservation = entry.reservation, ports = entry.ports;
-    entry.stopRequested = true; entry.stopSettled = false; entry.stopKnown = false;
-    entry.stopPromise = (async () => {
-      try {
-        const result = await ports.stop({ reservation }, new AbortController().signal);
-        entry.stopKnown = result?.stopped === "known_fixture" && guidanceProbeCanonical(result.reservation) === guidanceProbeCanonical(reservation);
-        if (!entry.stopKnown) entry.failure = new Error("guidance probe stop evidence is unknown; inspect the owned reservation and explicitly drain without replaying it");
-      } catch { entry.failure = new Error("guidance probe stop failed; retain owned handles and explicitly drain before closing project storage"); }
-      finally { entry.stopSettled = true; this.guidanceProbeRetire(entry); }
-    })();
-  }
-  private guidanceProbeWatch(entry: GuidanceProbeRuntime): void {
-    if (this.guidanceProbeActive.get(entry.id) !== entry || entry.controller.signal.aborted) return;
-    try {
-      entry.current();
-      const state = this.d.guidanceProbes!.store.read({ projectKey: this.guidanceProject(), id: entry.id });
-      if (!state || !entry.reservation || state.firstReservedAt === null) throw new Error("owned probe clock is unavailable");
-      const now = this.d.now?.() ?? Date.now(), elapsed = now - state.firstReservedAt;
-      if (!probeInteger(elapsed) || elapsed < state.counters.elapsedHighWaterMs || state.admissionHold !== "none") { this.guidanceProbeAbort(entry, "elapsed"); return; }
-      const live = state.sessions.find(session => session.slotId === entry.reservation!.slotId)?.live;
-      const remaining = Math.min(state.registration.manifest.limits.elapsedMs - elapsed,
-        live === undefined ? Infinity : GUIDANCE_PROBE_LIVE_LIMITS.elapsedMs - (now - live.reservedAt));
-      if (remaining <= 0) { this.guidanceProbeAbort(entry, "elapsed"); return; }
-      entry.watch = { handle: this.guidanceProbeTimer().set(() => {
-        if (this.guidanceProbeActive.get(entry.id) !== entry || entry.controller.signal.aborted) return;
-        entry.watch = undefined; this.guidanceProbeWatch(entry);
-      }, Math.min(GUIDANCE_PROBE_FENCE_INTERVAL_MS, remaining)) };
-    } catch { this.guidanceProbeAbort(entry, "observation"); }
-  }
-  private guidanceProbeProjection(state: ProbeStoredState, already = false): ProbePublicStatus {
-    const holds = state.admissionHold !== "none" || state.counters.usageUnknown;
-    const authoring: ProbePublicStatus["authoring"] = state.sessions.some(item => item.child?.authoring === "uncontrolled") ? "uncontrolled"
-      : state.sessions.some(item => item.child?.authoring === "admitted_fixture") ? "admitted_fixture" : "unknown";
-    const launchedSessions = state.sessions.filter(item => item.coverage.launchExposed);
-    const verifiedCoverage = launchedSessions.length > 0 && launchedSessions.every(item => item.coverage.coverageVerified)
-      && state.sessions.filter(item => item.state === "closed_fixture").every(item => item.coverage.coverageVerified)
-      && state.sessions.every(item => item.state !== "failed_known" || item.coverage.preLaunchFailure || item.coverage.coverageVerified);
-    const evidence: ProbePublicReceipt["evidence"] = state.counters.workerAttempts + state.counters.editorAttempts === 0 ? "declaration"
-      : holds || !verifiedCoverage || state.sessions.some(item => ["reserved", "running", "unknown_held"].includes(item.state)) ? "unknown" : launchedSessions.every(item => item.live !== undefined) ? "live" : "fixture";
-    return { ...state.receipt, already, taskId: state.registration.manifest.task.id,
-      experimentId: this.guidancePublicField(state.registration.manifest.experimentId), evidence,
-      counters: { ...state.counters }, cancelRequested: state.cancelRequested, notNeeded: state.notNeeded, authoring,
-      comparable: state.receipt.state === "closed_fixture" && !holds && verifiedCoverage && authoring === "admitted_fixture" };
-  }
-  private guidanceProbeReceipt(state: ProbeStoredState, already = false): ProbePublicReceipt {
-    const { counters: _counters, cancelRequested: _cancelRequested, notNeeded: _notNeeded, comparable: _comparable, authoring: _authoring, ...result } = this.guidanceProbeProjection(state, already);
-    return result;
-  }
-  private guidanceProbeState(by: PeerId, id: string, check: () => void): ProbeStoredState {
-    check();
-    if (!probeSha256(id)) throw new PreEffectToolRefusal("guidance probe id is invalid; use the exact registered content id");
-    if (!this.d.guidanceProbes) throw new PreEffectToolRefusal("guidance probe storage is unavailable; restart a supporting hub before retrying");
-    const state = this.d.guidanceProbes.store.read({ projectKey: this.guidanceProject(), id });
-    if (!state) throw new PreEffectToolRefusal("guidance probe is unavailable; inspect a registered declaration in this project");
-    this.guidanceProbeTask(by, state.registration.manifest.task, false); check(); return state;
-  }
-  private guidanceProbeHost(by: PeerId, manifest: GuidanceProbeManifestV1, request: ReturnType<Tasks["guidanceProbeRequest"]>, history?: ProbeHostBinding): ProbeHostBinding {
-    request.check();
-    const projectKey = this.guidanceProject();
-    if (projectKey !== manifest.projectKey) throw new PreEffectToolRefusal("guidance probe project changed; register within the current project namespace");
-    const task = this.guidanceProbeTask(by, manifest.task, history === undefined);
-    const binding = { projectKey, actor: by, task: { id: task.id, created: task.created, flowRevision: task.history.length },
-      sessionGeneration: request.generation, nativeSession: request.nativeSession, requestConnectionId: request.requestConnectionId };
-    // A narrowing cancellation carries its original baseline as history, never a new applicability grant.
-    if (history) return { ...binding, role: history.role, baselineGuidance: history.baselineGuidance };
-    const role = this.guidanceRole(task);
-    return { ...binding, role: { id: role.id, layer: role.layer, baselineSha256: role.hash }, baselineGuidance: taskRoleText(role) };
-  }
-  private guidanceProbeSnapshotClear(state: ProbeStoredState["registration"]): boolean {
-    return Object.entries(state.snapshots).every(([field, value]) => {
-      const text = field === "dataPolicy" ? guidanceProbeCanonical(value) : value as string;
-      return this.nameable(text) && !looksSecret(text);
-    });
-  }
-  private guidanceProbeRenderedClear(text: string): boolean {
-    if (!this.nameable(text) || looksSecret(text)) return false;
-    const policy = [...this.d.deny ?? [], ...this.d.piiPaths ?? []];
-    if ([...pathCandidates(text)].some(candidate => matchesPolicyLexically(this.d.cwd, candidate, policy))) return false;
-    return !policy.some(entry => {
-      const literal = entry.replace(/^\.\//, "").split(/[*?[\]{}]/)[0]!.replace(/\/+$/, "");
-      return /[/\s]/.test(literal) && text.includes(literal);
-    });
-  }
-  async guidanceProbeRegister(by: PeerId, value: unknown): Promise<ProbePublicReceipt> {
-    const request = this.guidanceProbeRequest(by), registration = parseGuidanceProbeRegistration(value);
-    if (!registration) throw new PreEffectToolRefusal("guidance probe declaration is invalid or oversized; use the closed V1 envelope without trimming its snapshots");
-    const binding = this.guidanceProbeHost(by, registration.manifest, request);
-    if (!this.guidanceProbeSnapshotClear(registration)) throw new PreEffectToolRefusal("guidance probe inputs are private; register public task-local inputs in a current public session");
-    this.guidanceProbeAdmissions++;
-    let wrote = false;
-    try {
-      const saved = this.d.guidanceProbes!.store.register(registration, binding, () => {
-        if (!this.guidanceProbeSnapshotClear(registration)) throw new PreEffectToolRefusal("guidance probe input policy changed; inspect its current public scope before retrying");
-        return this.guidanceProbeHost(by, registration.manifest, request);
-      });
-      wrote = !saved.already;
-      const state = this.guidanceProbeState(by, saved.id, request.check);
-      return this.guidanceProbeReceipt(state, saved.already);
-    } catch (error) {
-      if (!wrote && (error instanceof PreEffectToolRefusal || error instanceof GuidanceProbeError && error.reason !== "storage")) throw error;
-      throw new Error("guidance probe registration is unconfirmed; inspect retained state before explicitly retrying");
-    }
-    finally { this.guidanceProbeAdmissions--; }
-  }
-  async guidanceProbeShow(by: PeerId, id: string): Promise<ProbePublicStatus> {
-    const request = this.guidanceProbeRequest(by), state = this.guidanceProbeState(by, id, request.check);
-    request.check();
-    const status = this.guidanceProbeProjection(state);
-    // T3 (#1226): the sealed receipts can only make the verdict stricter, never grant one the older expression refused. The reasons and the denominator stay in
-    // the store's private status; public show keeps just this flag. A store that cannot be read is not comparable.
-    if (!status.comparable) return status;
-    let sealedComparable = false;
-    try { sealedComparable = this.d.guidanceProbes!.store.outcome({ projectKey: this.guidanceProject(), id: state.receipt.id })?.comparability.comparable === true; } catch { /* fail closed */ }
-    return sealedComparable ? status : { ...status, comparable: false };
-  }
-  /**
-   * T4 (#1226): the producer receipt reader and export. The same person/conductor, session and task fences as `guidanceProbeShow`, and read-only: it launches,
-   * reserves, writes and prunes nothing. It carries the status, the outcome denominator and the sealed receipts, each re-verified against its own digest by the
-   * Store, so a tampered row refuses the whole read instead of being skipped. Output names are model-written, so each receipt passes the same screen as any
-   * other public field; one that fails is replaced by its digest alone and the slot says `withheld`. A retained directory is a state, never a path.
-   */
-  async guidanceProbeReceipts(by: PeerId, id: string): Promise<ProbeReceiptExport> {
-    const request = this.guidanceProbeRequest(by), state = this.guidanceProbeState(by, id, request.check);
-    request.check();
-    const store = this.d.guidanceProbes!.store, key = { projectKey: this.guidanceProject(), id: state.receipt.id };
-    const status = await this.guidanceProbeShow(by, id);
-    let receipts: ProbeReceiptV1[], outcome: ReturnType<GuidanceProbeStore["outcome"]>, retention: Map<string, ProbeRetentionState>;
-    try { receipts = store.receipts(key); outcome = store.outcome(key); retention = store.retentionStates(key); }
-    catch (error) { if (error instanceof GuidanceProbeError) throw error; throw new GuidanceProbeError("storage"); }
-    if (!outcome) throw new GuidanceProbeError("storage");
-    request.check();
-    const bySlot = new Map(receipts.map(item => [item.slotId, item]));
-    const slots: ProbeExportSlot[] = state.registration.manifest.slots.map((slot, index) => {
-      const session = state.sessions[index]!, receipt = bySlot.get(slot.id);
-      const shown = receipt !== undefined && this.guidanceProbeReceiptClear(receipt);
-      return { slotId: slot.id, stage: slot.stage, role: slot.role, arm: slot.arm, state: session.state, receipt: shown ? receipt : null,
-        receiptDigest: receipt?.digest ?? null, withheld: receipt !== undefined && !shown, retention: retention.get(slot.id) ?? "none" };
-    });
-    // The sealed verdict can only make the public one stricter, exactly as in `show`: a status that already refused stays refused.
-    const comparable = status.comparable && outcome.comparability.comparable;
-    const result: ProbeReceiptExport = { v: 1, status: { ...status, comparable }, comparable, reasons: outcome.comparability.reasons, counts: outcome.counts, slots };
-    // What leaves this process is what the consumer's parser will accept: a result that does not round-trip is a storage fault, never a partial answer.
-    const checked = parseGuidanceProbeReceiptExport(JSON.parse(JSON.stringify(result)));
-    if (!checked) throw new GuidanceProbeError("storage");
-    return checked;
-  }
-  /** Every free-text name a receipt carries (output paths, exclusions, the served model) must pass the public-field screen; the digest alone is kept otherwise. */
-  private guidanceProbeReceiptClear(receipt: ProbeReceiptV1): boolean {
-    const names = [receipt.experimentId, receipt.slotId, receipt.servedModel ?? "", ...receipt.output.entries.map(item => item.relative), ...receipt.output.excluded.map(item => item.relative)];
-    return names.every(text => text === "" || this.guidanceFieldAllowed(text));
-  }
-  async guidanceProbeStart(by: PeerId, id: string, revision: number, variantId?: string): Promise<ProbePublicReceipt> {
-    const request = this.guidanceProbeRequest(by), state = this.guidanceProbeState(by, id, request.check);
-    const host = this.guidanceProbeHost(by, state.registration.manifest, request);
-    if (!probeInteger(revision) || variantId !== undefined && !probeSha256(variantId))
-      throw new PreEffectToolRefusal("guidance probe start selector is invalid; use its current CAS revision and exact G1 id");
-    const dependency = this.d.guidanceProbes!;
-    // Match a host-configured content ID, never a mode requested by the caller or carried by imported evidence.
-    const live = dependency.live?.id === id ? dependency.live.adapter : undefined;
-    if (live && (by === USER || request.nativeSession === null))
-      // refusal:by-design human-authority: live starts require an authenticated conductor session
-      throw new PreEffectToolRefusal("live guidance probes require the current authenticated conductor native session");
-    if (live && !isLiveGuidanceProbeManifest(state.registration.manifest))
-      // refusal:by-design operator-knowledge: the operator must supply the preregistered bounded declaration
-      throw new PreEffectToolRefusal("live guidance probe requires a bounded baseline and candidate declaration");
-    const selectedPorts = live?.ports ?? dependency.fakePorts;
-    // refusal:by-design human-authority: only the host operator can select a live registration
-    if (!selectedPorts) throw new PreEffectToolRefusal("guidance probe runner is unavailable in production T1 for this registration");
-    const key = { projectKey: host.projectKey, id }, original = dependency.store.startSelector(key, revision);
-    if (original && (original.actor !== by || original.sessionGeneration !== host.sessionGeneration || original.nativeSession !== host.nativeSession
-      || original.requestConnectionId !== host.requestConnectionId)) throw new PreEffectToolRefusal("guidance probe original start belongs to another request session; inspect its retained id without replaying it");
-    const slot = original ? state.registration.manifest.slots.find(item => item.id === original.slotId)
-      : state.registration.manifest.slots.find(item => state.sessions.find(session => session.slotId === item.id)?.state === "planned");
-    if (!slot) throw new PreEffectToolRefusal("guidance probe has no eligible slot; inspect its retained terminal or held state");
-    if (original && original.variantId !== (variantId ?? null)) throw new PreEffectToolRefusal("guidance probe original selector differs; inspect its original G1 id without rebinding the start");
-    const needsVariant = slot.role === "worker" && slot.arm !== "baseline";
-    if (needsVariant !== (variantId !== undefined)) throw new PreEffectToolRefusal("guidance probe next worker needs its existing G1 id only; use --variant for the next non-baseline worker");
-    const current = (): ProbeAdmissionRecheck => {
-      const fresh = this.guidanceProbeHost(by, state.registration.manifest, request);
-      if (!this.guidanceProbeSnapshotClear(state.registration)) throw new PreEffectToolRefusal("guidance probe input privacy changed; retain its declaration and use current public inputs");
-      return { host: fresh, ...(variantId === undefined ? {} : { child: this.guidanceProbeVariantBinding(by, this.guidanceProbeTask(by, state.registration.manifest.task, true), variantId) }) };
-    };
-    const prepared = current();
-    const active = this.guidanceProbeActive.get(id);
-    if (active) {
-      if (active.requestedRevision !== revision || active.variantId !== variantId)
-        throw new PreEffectToolRefusal("another owned probe attempt is still settling; inspect its state before explicitly starting the next stage");
-      const captured = active.current().host;
-      if (captured.actor !== host.actor || captured.sessionGeneration !== host.sessionGeneration || captured.nativeSession !== host.nativeSession
-        || captured.requestConnectionId !== host.requestConnectionId)
-        throw new PreEffectToolRefusal("guidance probe active start belongs to another request session; inspect its retained id without replaying it");
-      // Frame preparation has not granted a reservation. A duplicate is only a read of truthful current metadata.
-      if (!active.reservation) return this.guidanceProbeReceipt(this.guidanceProbeState(by, id, request.check), true);
-      const replay = dependency.store.reserveSession({ key, expectedRevision: revision, ...prepared, ...(live ? { mode: "live" as const } : {}), now: this.d.now?.() ?? Date.now() }, current);
-      if (replay.kind !== "existing") throw new Error("guidance probe start is unconfirmed; inspect retained state before any further work");
-      return this.guidanceProbeReceipt(this.guidanceProbeState(by, id, request.check), true);
-    }
-    const entry: GuidanceProbeRuntime = { id, by, requestedRevision: revision, ...(variantId === undefined ? {} : { variantId }), controller: new AbortController(), current, ports: selectedPorts, launched: false, launchSettled: false,
-      stopRequested: false, stopSettled: false, stopKnown: false };
-    this.guidanceProbeActive.set(id, entry);
-    const ports: GuidanceProbeFakePorts = {
-      launch: async (input, effects, signal) => {
-        entry.reservation = input.reservation;
-        this.guidanceProbeWatch(entry);
-        if (signal.aborted) throw new Error("owned probe was aborted before launch");
-        entry.launched = true;
-        return selectedPorts.launch(input, effects, signal);
-      },
-      stop: (input, signal) => selectedPorts.stop(input, signal),
-      ...(selectedPorts.discardRetained ? { discardRetained: record => selectedPorts.discardRetained!(record) } : {}),
-    };
-    let reserved = false, returned = false;
-    const runner = new GuidanceProbeFixtureHost(dependency.store, { ports, ...(live ? { mode: "live" as const } : {}), revalidate: current, now: () => this.d.now?.() ?? Date.now(),
-      prepareWorkerFrame: live?.prepareWorkerFrame ?? dependency.prepareWorkerFrame, prepareEditorFrame: dependency.prepareEditorFrame, onReserved: () => { reserved = true; } });
-    entry.promise = (async () => {
-      try {
-        const saved = await runner.start({ key, expectedRevision: revision, ...prepared, ...(live ? { mode: "live" as const } : {}), now: this.d.now?.() ?? Date.now() }, entry.controller.signal);
-        returned = true;
-        if (saved.state === "unknown_held" && entry.launched) {
-          this.guidanceProbeAbort(entry, "observation", true);
-          if (!entry.stopPromise) throw new Error("owned probe stop was not recorded; retain the held lane and explicitly inspect its outcome");
-          await entry.stopPromise;
-        }
-        request.check();
-        if (entry.failure) throw entry.failure;
-        return this.guidanceProbeReceipt(this.guidanceProbeState(by, id, request.check), saved.already);
-      } catch (error) {
-        this.guidanceProbeAbort(entry, "observation");
-        if (!reserved && !returned && (error instanceof PreEffectToolRefusal || error instanceof GuidanceProbeError && error.reason !== "storage")) throw error;
-        throw new Error("guidance probe attempt outcome is unconfirmed; inspect its retained id without replaying work");
-      } finally { entry.launchSettled = true; this.guidanceProbeClearWatch(entry); this.guidanceProbeRetire(entry); }
-    })();
-    return entry.promise;
-  }
-  async guidanceProbeCancel(by: PeerId, id: string, revision: number): Promise<ProbePublicReceipt> {
-    const request = this.guidanceProbeRequest(by), state = this.guidanceProbeState(by, id, request.check);
-    if (!probeInteger(revision)) throw new PreEffectToolRefusal("guidance probe cancellation revision is invalid; inspect its current CAS revision");
-    const current = () => this.guidanceProbeHost(by, state.registration.manifest, request, state.binding), host = current();
-    try {
-      const saved = this.d.guidanceProbes!.store.cancelIntent({ key: { projectKey: host.projectKey, id }, expectedRevision: revision, host }, current);
-      const entry = this.guidanceProbeActive.get(id);
-      if (entry) { this.guidanceProbeAbort(entry, "observation", true); await this.guidanceProbeDrain([entry]); }
-      request.check();
-      return this.guidanceProbeReceipt(this.guidanceProbeState(by, id, request.check), saved.already);
-    } catch { throw new Error("guidance probe cancellation is unconfirmed; inspect its retained intent and owned drain before retrying"); }
-  }
-  private guidanceProbeRequest(by: PeerId): { check: () => void; generation: number | string; nativeSession: string | null; requestConnectionId: string } {
-    const request = this.guidanceRequest(by, "probe");
-    if (!this.personOrConductor(by)) throw new PreEffectToolRefusal("guidance probes require the person or current configured conductor; use an admitted operational session");
-    const session = this.d.guidanceProbes?.session?.(by);
-    if (!session || !probeSessionGeneration(session.generation) || !executionText(session.requestConnectionId, EXECUTION_REFERENCE_LIMITS.id)
-      || session.nativeSession !== null && !executionText(session.nativeSession, EXECUTION_REFERENCE_LIMITS.id))
-      throw new PreEffectToolRefusal("guidance probe request session is unavailable; reconnect through a current authenticated project connection");
-    const sessionCurrent = session.current;
-    const current = () => {
-      sessionCurrent(); request();
-      if (this.guidanceProbeStopping) throw new PreEffectToolRefusal("guidance probe admission is stopping; inspect retained work after the owned drain");
-      if (this.d.reviewOnly?.(by)) throw new PreEffectToolRefusal("guidance probes are unavailable in a review-only context; use a current public operational session");
-      if (by !== USER) {
-        try { requireConductor(by, this.d.roles); }
-        catch { throw new PreEffectToolRefusal("guidance probe conductor authority changed; refresh the configured role before retrying"); }
-        if (!this.d.bus.isRostered(by)) throw new PreEffectToolRefusal("guidance probe conductor is not currently rostered; restore current membership before retrying");
-      }
-    };
-    current(); return { check: current, generation: session.generation, nativeSession: session.nativeSession, requestConnectionId: session.requestConnectionId };
-  }
-  private guidanceProbeTask(by: PeerId, selected: { id: number; created: number; flowRevision: number }, admission: boolean): Task {
-    const task = this.guidanceTask(by, { taskId: selected.id, taskCreated: selected.created }, false);
-    if (admission && (task.history.length !== selected.flowRevision || !["in_progress", "changes_requested"].includes(task.state)))
-      throw new PreEffectToolRefusal(`guidance probe admission is stale or task state is ${task.state}; accept current work in in_progress or changes_requested and reload its revision`);
-    return task;
-  }
-  /** Actual probe actor only; the source owner validates/hydrates G1, never an impersonated read or separate SQL parser. */
-  private guidanceProbeVariantBinding(by: PeerId, task: Task, variantId: string): ProbeChildBinding {
-    if (by !== USER) {
-      try { requireConductor(by, this.d.roles); }
-      catch { throw new PreEffectToolRefusal("guidance probe conductor authority changed; reconnect in a current operational session"); }
-      if (!this.d.bus.isRostered(by)) throw new PreEffectToolRefusal("guidance probe conductor membership changed; restore current roster membership before retrying");
-    }
-    const current = this.guidanceProbeTask(by, { id: task.id, created: task.created, flowRevision: task.history.length }, true);
-    if (!probeSha256(variantId)) throw new PreEffectToolRefusal("guidance probe variant selector is invalid; choose an existing current G1 content id");
-    const project = this.guidanceProject(), role = this.guidanceRole(current);
-    const experiment = this.guidanceStorage("read", () => this.d.board.guidanceVariantLocation(project, current.id, current.created, variantId));
-    const record = experiment === undefined ? undefined : this.guidanceStorage("read", () => this.d.board.guidanceVariants(project, current.id, current.created, experiment)).find(item => item.variant.id === variantId);
-    if (!record || record.withdrawn || record.variant.flowRevision !== current.history.length || record.variant.baseline.roleId !== role.id
-      || record.variant.baseline.layer !== role.layer || record.variant.baseline.sha256 !== role.hash)
-      throw new PreEffectToolRefusal("guidance probe G1 is unavailable, withdrawn or stale; separately admit a current owner/person variant before retrying");
-    const guidance = renderGuidanceVariantV1(record.variant);
-    if (!this.guidanceProbeRenderedClear(guidance))
-      throw new PreEffectToolRefusal("guidance probe handoff text is private; use a current public G1 before retrying");
-    return { variantId, candidateSha256: record.variant.candidate.sha256, guidanceSha256: probeHash(guidance), guidance,
-      task: { id: current.id, created: current.created, flowRevision: current.history.length },
-      role: { id: role.id, layer: role.layer, baselineSha256: role.hash }, authoring: "uncontrolled", sourceSessionId: null };
-  }
+  stopGuidanceProbes(...args: Parameters<GuidanceDomain["stopGuidanceProbes"]>): ReturnType<GuidanceDomain["stopGuidanceProbes"]> { return this.guidance.stopGuidanceProbes(...args); }
 
-  private guidanceRequest(by: PeerId, mode: "guidance" | "probe" = "guidance"): () => void {
-    if (!executionText(by, EXECUTION_REFERENCE_LIMITS.id) || !executionLinkActor(by) || by === HUB || by === "admin")
-      throw new PreEffectToolRefusal("guidance requires a current local task actor; ask the task owner or the person");
-    const request = this.requestCheck(by, () => this.studyHold());
-    const peer = by === USER ? undefined : this.d.bus.peers.get(by), generation = peer?.sessionGeneration, session = peer?.nativeSession;
-    const delivery = () => this.d.bus.lastDeliveredTo(by).map(item => item.id).join("\n"), delivered = mode === "guidance" ? delivery() : undefined;
-    const check = () => {
-      request();
-      if (this.d.privateTurn?.(by) || this.reviewObserverTurn(by))
-        throw new PreEffectToolRefusal("guidance is unavailable during private or review input; retry in a public owner context");
-      if (by !== USER && (!peer || this.d.bus.peers.get(by) !== peer || "sessionGeneration" in peer && generation === undefined
-        || peer.sessionGeneration !== generation || peer.nativeSession !== session || mode === "guidance" && delivery() !== delivered))
-        throw new PreEffectToolRefusal("guidance request session changed or is unavailable; reload the task in the current session before retrying");
-    };
-    check(); return check;
-  }
-  private guidanceTask(by: PeerId, selector: Pick<GuidanceSelector, "taskId" | "taskCreated">, write: boolean): Task {
-    const task = this.guidanceStorage("read", () => this.d.board.get(selector.taskId));
-    if (!task) throw new PreEffectToolRefusal("guidance task is unavailable; read a current task in this project before retrying");
-    if (task.created !== selector.taskCreated || !this.lineageVisible(by, task) || this.reviewObserverTurn(by, task.id))
-      throw new PreEffectToolRefusal("guidance task is unavailable; refresh the current public task and privacy context before retrying");
-    if (write && (isClosedTaskState(task.state) || by !== USER && (task.owner !== by || task.state === "in_review"
-      || !this.d.roles?.[by]?.includes(ownerRoleOfClass(task.class)) || !this.d.bus.isRostered(by))))
-      throw new PreEffectToolRefusal("guidance changes require the current task owner outside review, or the person, on an open task; refresh the task before retrying");
-    return task;
-  }
-  private guidanceProject(): string {
-    const key = this.d.executionLineage?.projectKey;
-    if (!key) throw new PreEffectToolRefusal("guidance project storage is unavailable; inspect hub status before retrying");
-    return key;
-  }
-  private guidanceRole(task: Task) {
-    let role;
-    try { role = taskRole(task.role, task.class, this.d.catalog ?? loadRoleCatalog(this.d.cwd)); }
-    catch { throw new Error("guidance catalog validation is unavailable; inspect the current task role and catalog before retrying"); }
-    if (!role) throw new PreEffectToolRefusal("guidance requires a current catalog task role; select a task role before proposing a variant");
-    return role;
-  }
-  private guidancePublic(record: GuidanceStoredRecord | { variant: GuidanceVariantV1 }): boolean {
-    const { evidenceRefs, ...text } = record.variant;
-    // Opaque evidence addresses never become filesystem/producer lookup instructions.
-    return this.publicMetadataText(JSON.stringify(text)) && evidenceRefs.every(reference => this.lineageMetadata(JSON.stringify(reference)));
-  }
-  /** Unknown storage/readback failures never certify a pre-effect refusal, even when SQLite rolled back. */
-  private guidanceStorage<T>(operation: "read" | "write", action: () => T): T {
-    try { return action(); }
-    catch { throw new Error(`guidance storage ${operation} failed; inspect the retained task experiment and its outcome before retrying`); }
-  }
-  private guidanceFence(by: PeerId, task: Task): GuidanceWriteFence {
-    return { by, at: this.d.now?.() ?? Date.now(), taskId: task.id, taskCreated: task.created, flowRevision: task.history.length,
-      owner: task.owner, state: task.state, roleId: task.role };
-  }
-  private guidanceFieldAllowed(text: string): boolean {
-    try { return this.nameable(text) && !looksSecret(text) && this.lineageMetadata(JSON.stringify(text)); }
-    catch { return false; }
-  }
-  private guidancePublicField(text: string): string { return this.guidanceFieldAllowed(text) ? text : "withheld"; }
-  private guidanceExperimentFor(projectKey: string, task: Task, selector: Pick<GuidanceSelector, "taskId" | "taskCreated" | "id"> & { experimentId?: string }): string | undefined {
-    return selector.experimentId ?? (selector.id ? this.guidanceStorage("read", () => this.d.board.guidanceVariantLocation(projectKey, task.id, task.created, selector.id!)) : undefined);
-  }
-  private guidanceCurrent(task: Task): GuidanceCurrent { return { taskId: task.id, taskCreated: task.created, flowRevision: task.history.length }; }
-  private guidanceReadFence(by: PeerId, selector: Pick<GuidanceSelector, "taskId" | "taskCreated">, task: Task, check: () => void): Task {
-    check(); const current = this.guidanceTask(by, selector, false);
-    if (JSON.stringify([current.created, current.history.length, current.owner, current.reviewer, current.state, current.role])
-      !== JSON.stringify([task.created, task.history.length, task.owner, task.reviewer, task.state, task.role])) throw new Error("guidance read binding changed");
-    return current;
-  }
-  private guidanceEvidence(by: PeerId, task: Task, records: readonly GuidanceStoredRecord[]): GuidancePublicRecord["evidence"][] {
-    const ports = this.lineagePorts(by), projectKey = this.guidanceProject();
-    return records.map(record => record.variant.evidenceRefs.map(reference => {
-      let known = false;
-      if (ports && reference.tool === "ahub" && reference.projectKey === projectKey) {
-        const snapshot = executionOwnerSnapshot(ports, { root: reference, task: { id: task.id, created: task.created } });
-        known = snapshot.source.health === "ready" && snapshot.source.nodes.some(node => executionReferenceKey(node.ref) === executionReferenceKey(reference));
-      }
-      return { key: executionReferenceDigest(reference), status: known ? "declared" as const : "unavailable" as const };
-    }));
-  }
-  private guidanceProjection(by: PeerId, task: Task, record: GuidanceStoredRecord, evidence: GuidancePublicRecord["evidence"]): GuidancePublicRecord {
-    return { ...guidanceVariantMetadata(record.variant), experimentId: this.guidancePublicField(record.variant.experimentId),
-      status: record.withdrawn ? "withdrawn" : "declared", applicable: this.guidanceApplicable(by, task, record),
-      rationale: { problemHypothesis: this.guidancePublicField(record.variant.rationale.problemHypothesis), expectedObservableDifference: this.guidancePublicField(record.variant.rationale.expectedObservableDifference) }, evidence };
-  }
-  private guidanceReceipt(saved: { record: GuidanceStoredRecord; already: boolean }): GuidanceWriteReceipt {
-    const value = saved.record.variant;
-    return { id: value.id, taskId: value.taskId, experimentId: this.guidancePublicField(value.experimentId), status: saved.record.withdrawn ? "withdrawn" : "declared", already: saved.already };
-  }
-  /** Immutable declarations only. Neither creation nor readback changes effective role guidance. */
-  async guidanceVariantCreate(by: PeerId, input: unknown): Promise<GuidanceWriteReceipt> {
-    const check = this.guidanceRequest(by);
-    let variant: Readonly<GuidanceVariantV1>;
-    try { variant = parseGuidanceVariantV1(input); } catch { throw new PreEffectToolRefusal("invalid guidance variant; use the closed V1 record and current task identity before retrying"); }
-    return this.studyWrite(async () => {
-      const context = () => {
-        check();
-        const task = this.guidanceTask(by, variant, true), projectKey = this.guidanceProject(), role = this.guidanceRole(task);
-        if (!this.guidancePublic({ variant })) throw new PreEffectToolRefusal("guidance text or evidence metadata is private; use public task-local metadata before retrying");
-        const experiment = this.guidanceStorage("read", () => this.d.board.guidanceExperiment(projectKey, task.id, task.created, variant.experimentId));
-        const records = this.guidanceStorage("read", () => this.d.board.guidanceVariants(projectKey, task.id, task.created, variant.experimentId));
-        try {
-          validateGuidanceVariantV1(variant, { projectKey, taskId: task.id, taskCreated: task.created, flowRevision: task.history.length,
-            experimentId: variant.experimentId, actor: by, baseline: experiment?.baseline ?? variant.baseline,
-            currentBaseline: roleIdentity(role), variantIds: records.map(item => item.variant.id) });
-        } catch (error) {
-          if (error instanceof GuidanceVariantError) throw new PreEffectToolRefusal("guidance variant or frozen baseline is invalid or changed; reload the task and use a new experiment for a changed baseline");
-          throw new Error("guidance validation is unavailable; inspect the task experiment before retrying");
-        }
-        return { task, key: JSON.stringify([task.created, task.history.length, task.owner, task.state, task.role, roleIdentity(role), experiment?.baseline ?? variant.baseline]) };
-      };
-      const before = context();
-      if (this.screenOn() && (await this.screenCall(JSON.stringify(variant))).label !== "clear")
-        throw new PreEffectToolRefusal("guidance privacy screening did not clear the proposal; retry with public metadata when local screening is available");
-      const current = context();
-      if (before.key !== current.key) throw new PreEffectToolRefusal("guidance context changed during admission; reload the task and experiment before retrying");
-      check();
-      const saved = this.guidanceStorage("write", () => this.d.board.recordGuidanceVariant(variant, this.guidanceFence(by, current.task)));
-      return this.guidanceReceipt(saved);
-    });
-  }
-  async guidanceVariantWithdraw(by: PeerId, input: unknown): Promise<GuidanceWriteReceipt> {
-    const check = this.guidanceRequest(by);
-    let selector: GuidanceSelector | GuidanceIdSelector;
-    try { try { selector = parseGuidanceSelector(input, true); } catch { selector = parseGuidanceIdQuery(input, true); } }
-    catch { throw new PreEffectToolRefusal("invalid guidance withdrawal; name a current task epoch, flow revision and existing variant selector"); }
-    return this.studyWrite(async () => {
-      check(); const task = this.guidanceTask(by, selector, true), projectKey = this.guidanceProject();
-      if (task.history.length !== selector.flowRevision) throw new PreEffectToolRefusal("guidance task revision changed; reload the task before withdrawing");
-      const experimentId = this.guidanceExperimentFor(projectKey, task, selector);
-      const record = experimentId === undefined ? undefined : this.guidanceStorage("read", () => this.d.board.guidanceVariants(projectKey, task.id, task.created, experimentId)).find(item => item.variant.id === selector.id);
-      if (!record) throw new PreEffectToolRefusal("guidance variant is unavailable; refresh the task experiment before withdrawing");
-      check();
-      const saved = this.guidanceStorage("write", () => this.d.board.withdrawGuidanceVariant(projectKey, experimentId!, selector.id!, this.guidanceFence(by, task)));
-      return this.guidanceReceipt(saved);
-    });
-  }
-  private guidanceApplicable(by: PeerId, task: Task, record: GuidanceStoredRecord): boolean {
-    try {
-      if (record.withdrawn || isClosedTaskState(task.state) || by !== USER && task.owner !== by || by !== USER && task.state === "in_review") return false;
-      const value = record.variant, role = this.guidanceRole(task);
-      return value.flowRevision === task.history.length && value.baseline.roleId === role.id && value.baseline.layer === role.layer
-        && value.baseline.sha256 === role.hash && (by === USER || this.d.roles?.[by]?.includes(ownerRoleOfClass(task.class)) === true);
-    } catch { return false; }
-  }
-  /** Historical data can be visible without being applicable. No model, external resolver or delivery runs here. */
-  guidanceVariantRead(by: PeerId, input: unknown): GuidanceReadResult {
-    try {
-      const check = this.guidanceRequest(by), selector = parseGuidanceSelector(input);
-      check(); const task = this.guidanceTask(by, selector, false), projectKey = this.guidanceProject();
-      const experimentId = this.guidanceExperimentFor(projectKey, task, selector);
-      if (experimentId === undefined) return { state: "unavailable" };
-      const records = this.d.board.guidanceVariants(projectKey, task.id, task.created, experimentId);
-      const selected = selector.id ? records.filter(item => item.variant.id === selector.id) : records;
-      if (!selected.length) return { state: "unavailable" };
-      const evidence = this.guidanceEvidence(by, task, selected), current = this.guidanceReadFence(by, selector, task, check);
-      if (this.guidanceExperimentFor(projectKey, current, selector) !== experimentId) return { state: "unavailable" };
-      const fresh = this.d.board.guidanceVariants(projectKey, current.id, current.created, experimentId);
-      const currentSelected = selector.id ? fresh.filter(item => item.variant.id === selector.id) : fresh;
-      if (JSON.stringify(selected) !== JSON.stringify(currentSelected)) return { state: "unavailable" };
-      const result: GuidanceReadResult = { state: "available", records: currentSelected.map((record, index) => this.guidanceProjection(by, current, record, evidence[index]!)) };
-      check();
-      return result;
-    } catch { return { state: "unavailable" }; }
-  }
-  /** Public T3 detail: private selection, screened editable fields, no raw snapshot readback. */
-  guidanceVariantDiff(by: PeerId, input: unknown): GuidanceDiffResult {
-    try {
-      const check = this.guidanceRequest(by), selector = parseGuidanceIdQuery(input);
-      const task = this.guidanceTask(by, selector, false), projectKey = this.guidanceProject(), experimentId = this.guidanceExperimentFor(projectKey, task, selector);
-      if (experimentId === undefined) return { state: "unavailable" };
-      const record = this.d.board.guidanceVariants(projectKey, task.id, task.created, experimentId).find(item => item.variant.id === selector.id);
-      if (!record) return { state: "unavailable" };
-      const evidence = this.guidanceEvidence(by, task, [record]), current = this.guidanceReadFence(by, selector, task, check);
-      if (this.guidanceExperimentFor(projectKey, current, selector) !== experimentId) return { state: "unavailable" };
-      const fresh = this.d.board.guidanceVariants(projectKey, current.id, current.created, experimentId).find(item => item.variant.id === selector.id);
-      if (!fresh || JSON.stringify(fresh) !== JSON.stringify(record)) return { state: "unavailable" };
-      const result = parseGuidanceDiffResult({ state: "available", current: this.guidanceCurrent(current), record: this.guidanceProjection(by, current, fresh, evidence[0]!),
-        sections: guidanceVariantSectionDiff(fresh.variant, text => this.guidanceFieldAllowed(text)), protectedSections: guidanceProtectedSectionNames() });
-      check(); return result;
-    } catch { return { state: "unavailable" }; }
-  }
-  /** Fixed indexed keyset pages; cursor contains only an existing public variant id and authenticated context. */
-  guidanceVariantList(by: PeerId, input: unknown): GuidancePageResult {
-    try {
-      const check = this.guidanceRequest(by), query = parseGuidanceListQuery(input), task = this.guidanceTask(by, query, false), projectKey = this.guidanceProject();
-      const key = this.d.executionLineage?.cursorKey; if (!key) return { state: "unavailable" };
-      const context = { ...this.guidanceCurrent(task), projectKey, actor: by };
-      const after = query.cursor ? guidancePageAfter(key, context, query.cursor) : "";
-      if (after && !this.d.board.guidanceVariantLocation(projectKey, task.id, task.created, after)) return { state: "unavailable" };
-      const page = this.d.board.guidanceVariantPage(projectKey, task.id, task.created, after), selected = page.slice(0, GUIDANCE_PAGE_MAX_RECORDS);
-      const evidence = this.guidanceEvidence(by, task, selected), current = this.guidanceReadFence(by, query, task, check);
-      const fresh = this.d.board.guidanceVariantPage(projectKey, current.id, current.created, after);
-      if (JSON.stringify(page) !== JSON.stringify(fresh)) return { state: "unavailable" };
-      const records: GuidancePublicRecord[] = [];
-      for (const [index, record] of selected.entries()) {
-        const candidate = this.guidanceProjection(by, current, record, evidence[index]!);
-        const sized = { state: "available", current: this.guidanceCurrent(current), records: [...records, candidate], truncated: true, cursor: guidancePageCursor(key, context, candidate.id) };
-        if (Buffer.byteLength(JSON.stringify(sized)) > GUIDANCE_REPLY_MAX_BYTES) break;
-        records.push(candidate);
-      }
-      const truncated = records.length < page.length;
-      if (truncated && !records.length) return { state: "unavailable" };
-      const result = parseGuidancePageResult({ state: "available", current: this.guidanceCurrent(current), records, truncated,
-        ...(truncated ? { cursor: guidancePageCursor(key, context, records.at(-1)!.id) } : {}) });
-      check(); return result;
-    } catch { return { state: "unavailable" }; }
-  }
+  guidanceProbeRegister(...args: Parameters<GuidanceDomain["guidanceProbeRegister"]>): ReturnType<GuidanceDomain["guidanceProbeRegister"]> { return this.guidance.guidanceProbeRegister(...args); }
 
-  /** Future probe admission must capture its own current runtime/turn fence; this boolean is no handoff receipt. */
-  guidanceVariantApplicable(by: PeerId, input: unknown): boolean {
-    try {
-      const selected = parseGuidanceIdQuery(input), read = this.guidanceVariantDiff(by, selected);
-      return read.state === "available" && read.record.applicable;
-    } catch { /* Existing explicit experiment selectors keep the T2 metadata-only path. */ }
-    try { if (parseGuidanceSelector(input).id === undefined) return false; } catch { return false; }
-    const read = this.guidanceVariantRead(by, input);
-    return read.state === "available" && read.records.length === 1 && read.records[0]!.applicable;
-  }
+  guidanceProbeShow(...args: Parameters<GuidanceDomain["guidanceProbeShow"]>): ReturnType<GuidanceDomain["guidanceProbeShow"]> { return this.guidance.guidanceProbeShow(...args); }
 
-  /** A declaration carries no resolver, runner attestation, review approval or model-execution authority. */
-  async linkExecutionReference(by: PeerId, input: unknown): Promise<{ id: string; taskId: number; reference: ExecutionReferenceV1; strength: "declared"; already: boolean }> {
-    if (!executionLinkActor(by) || by === HUB || by === "admin") throw new PreEffectToolRefusal("execution links require a current local task actor; ask the person or the task owner to record the declaration");
-    const check = this.requestCheck(by, () => this.studyHold() ? "execution links are held; inspect ahub status and retry after recovery or shutdown" : undefined);
-    let proposed: ExecutionLinkInput;
-    try { proposed = parseExecutionLinkInput(input); } catch { throw new PreEffectToolRefusal("execution link fields are invalid; refresh the task identity and use a bounded execution reference"); }
-    return this.studyWrite(async () => {
-      const context = () => {
-        check();
-        const ports = this.lineagePorts(by);
-        if (!ports) throw new PreEffectToolRefusal("execution reference storage is unavailable; inspect ahub status before retrying");
-        let task: Task;
-        try { task = this.studyParent(proposed.taskId); } catch { throw new PreEffectToolRefusal("execution link task is unavailable in this project; refresh ahub task show before retrying"); }
-        const role = by === task.owner ? ownerRoleOfClass(task.class) : by === task.reviewer ? "reviewer" : undefined;
-        if (by !== USER && (!role || !this.d.roles?.[by]?.includes(role) || !this.d.bus.isRostered(by))) throw new PreEffectToolRefusal("execution links require the task's current owner or reviewer role; ask that peer or the person to record the declaration");
-        if (!this.lineageVisible(by, task)) throw new PreEffectToolRefusal("execution links require a public task outside private or review input; refresh the current task policy before retrying");
-        if (task.created !== proposed.taskCreated || task.history.length !== proposed.flowRevision) throw new PreEffectToolRefusal("execution link task identity or revision changed; refresh ahub task show before retrying");
-        const from = proposed.from ?? taskExecutionReference(ports.projectKey, task.id, task.created);
-        const scope = { id: task.id, created: task.created };
-        const origin = executionOwnerSnapshot(ports, { root: from, task: scope });
-        if (origin.source.health !== "ready" || !origin.source.nodes.some(node => executionReferenceKey(node.ref) === executionReferenceKey(from))) throw new PreEffectToolRefusal("execution link origin is not recorded in this task; select an existing public task-scoped reference");
-        if (proposed.reference.tool === "ahub") {
-          const target = executionOwnerSnapshot(ports, { root: proposed.reference, task: scope });
-          if (target.source.health !== "ready" || !target.source.nodes.some(node => executionReferenceKey(node.ref) === executionReferenceKey(proposed.reference))) throw new PreEffectToolRefusal("local execution target is not recorded in this task; select a verified task-scoped reference");
-        }
-        const metadata = JSON.stringify([from, proposed.reference]);
-        if (!this.publicMetadataText(metadata)) throw new PreEffectToolRefusal("execution reference metadata is private or sensitive; use public metadata before retrying");
-        return { ports, task, from, metadata, key: JSON.stringify([task.created, task.history.length, task.owner, task.reviewer, task.state, origin.source.revision]) };
-      };
-      const before = context();
-      if (this.screenOn()) {
-        const result = await this.screenCall(before.metadata);
-        if (result.label !== "clear") throw new PreEffectToolRefusal("execution reference privacy screening did not clear the metadata; retry with public metadata when screening is available");
-      }
-      check();
-      const current = context();
-      if (current.key !== before.key) throw new PreEffectToolRefusal("execution link authority or source changed during admission; refresh the task and source references before retrying");
-      const saved = this.d.board.recordExecutionReference(current.ports.projectKey, { ...proposed, from: current.from }, { by, at: this.d.now?.() ?? Date.now() });
-      return { id: saved.record.id, taskId: saved.record.taskId, reference: saved.record.reference, strength: "declared", already: saved.already };
-    });
-  }
+  guidanceProbeReceipts(...args: Parameters<GuidanceDomain["guidanceProbeReceipts"]>): ReturnType<GuidanceDomain["guidanceProbeReceipts"]> { return this.guidance.guidanceProbeReceipts(...args); }
+
+  guidanceProbeStart(...args: Parameters<GuidanceDomain["guidanceProbeStart"]>): ReturnType<GuidanceDomain["guidanceProbeStart"]> { return this.guidance.guidanceProbeStart(...args); }
+
+  guidanceProbeCancel(...args: Parameters<GuidanceDomain["guidanceProbeCancel"]>): ReturnType<GuidanceDomain["guidanceProbeCancel"]> { return this.guidance.guidanceProbeCancel(...args); }
+
+  guidanceVariantCreate(...args: Parameters<GuidanceDomain["guidanceVariantCreate"]>): ReturnType<GuidanceDomain["guidanceVariantCreate"]> { return this.guidance.guidanceVariantCreate(...args); }
+
+  guidanceVariantWithdraw(...args: Parameters<GuidanceDomain["guidanceVariantWithdraw"]>): ReturnType<GuidanceDomain["guidanceVariantWithdraw"]> { return this.guidance.guidanceVariantWithdraw(...args); }
+
+  guidanceVariantRead(...args: Parameters<GuidanceDomain["guidanceVariantRead"]>): ReturnType<GuidanceDomain["guidanceVariantRead"]> { return this.guidance.guidanceVariantRead(...args); }
+
+  guidanceVariantDiff(...args: Parameters<GuidanceDomain["guidanceVariantDiff"]>): ReturnType<GuidanceDomain["guidanceVariantDiff"]> { return this.guidance.guidanceVariantDiff(...args); }
+
+  guidanceVariantList(...args: Parameters<GuidanceDomain["guidanceVariantList"]>): ReturnType<GuidanceDomain["guidanceVariantList"]> { return this.guidance.guidanceVariantList(...args); }
+
+  guidanceVariantApplicable(...args: Parameters<GuidanceDomain["guidanceVariantApplicable"]>): ReturnType<GuidanceDomain["guidanceVariantApplicable"]> { return this.guidance.guidanceVariantApplicable(...args); }
+
+  linkExecutionReference(...args: Parameters<ExperimentDomain["linkExecutionReference"]>): ReturnType<ExperimentDomain["linkExecutionReference"]> { return this.experiment.linkExecutionReference(...args); }
+
 
   /** T1 records declared provenance only; no locator resolution or #901 judgment is manufactured. */
   async evidenceRecord(by: PeerId, input: unknown): Promise<EvidenceReceipt> {
