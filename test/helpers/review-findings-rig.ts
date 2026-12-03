@@ -9,7 +9,7 @@ import { loadRouting } from "../../src/hub/routing.ts";
 import { sdlcConfig, type SdlcMode } from "../../src/hub/sdlc.ts";
 
 const A = "a".repeat(40);
-export const finding = (id = "missing-origin-check", extra: Record<string, unknown> = {}) => ({ id, pass: "security" as const, severity: "important" as const, disposition: "open" as const, path: "src/server.ts", ...extra });
+export const securityFinding = (id = "missing-origin-check", extra: Record<string, unknown> = {}) => ({ id, pass: "security" as const, severity: "important" as const, disposition: "open" as const, path: "src/server.ts", ...extra });
 
 export function reviewFindingsRig(cleanups: (() => void)[]) {
   function rig(mode: SdlcMode = "off", options: Partial<TasksDeps> = {}) {

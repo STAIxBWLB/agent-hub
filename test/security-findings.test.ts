@@ -4,7 +4,7 @@ import { Tasks } from "../src/hub/tasks.ts";
 import { parseReviewFindings, findingsForHead, findingTally, findingFollowUps, blocksApproval } from "../src/hub/review-findings.ts";
 import { profileTaskTools } from "../src/hub/hub-tools.ts";
 
-import { finding, reviewFindingsRig } from "./helpers/review-findings-rig.ts";
+import { securityFinding as finding, reviewFindingsRig } from "./helpers/review-findings-rig.ts";
 
 const A = "a".repeat(40), B = "b".repeat(40), cleanups: (() => void)[] = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup(); });
