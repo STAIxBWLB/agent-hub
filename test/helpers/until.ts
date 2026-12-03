@@ -167,7 +167,7 @@ function expectLabelAttempts(defaultAttempts: number, interval: number) {
 }
 export const untilExpectLabelAttempts300Sleep20P1 = expectLabelAttempts(300, 20);
 
-/** Async condition, tries, expect with an optional label (the loop's early return and its final check make the same calls). */
+/** Async condition, tries, expect with an optional label. It evaluates the condition once more after the loop; a condition with side effects that the removed declaration stopped calling on success needs `untilReturnEarlyAsyncTries500Sleep10P1`. */
 function asyncExpectTries(tries: number, interval: number) {
   return async (condition: UntilAsyncCondition, label?: string) => {
     for (let i = 0; i < tries && !(await condition()); i++) await Bun.sleep(interval);
@@ -242,4 +242,10 @@ export const untilExpectDiagnosticMs6000Sleep10P1 = async (condition: UntilCondi
 export async function untilExpectDiagnosticTries400Sleep5P1(condition: UntilCondition, diagnostic: () => string = () => "adapter barrier not reached") {
   for (let n = 0; n < 400 && !condition(); n++) await Bun.sleep(5);
   expect(condition(), diagnostic()).toBe(true);
+}
+
+/** Stops calling the async condition as soon as it holds, as the declaration it replaced did (the condition makes a request and assigns state, so a repeat call on success is observable). */
+export async function untilReturnEarlyAsyncTries500Sleep10P1(condition: UntilAsyncCondition, label: string) {
+  for (let attempt = 0; attempt < 500; attempt++) { if (await condition()) return; await Bun.sleep(10); }
+  expect(await condition(), label).toBe(true);
 }

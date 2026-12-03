@@ -14,6 +14,7 @@ import { readEvents } from "../src/hub/events.ts";
 import { settingDef, checkSettingValue } from "../src/hub/settings.ts";
 import { classifyPeerCommand } from "../src/cli/identity.ts";
 import type { Envelope } from "../src/hub/envelope.ts";
+import { untilExpectTries200Sleep5P1 as until } from "./helpers/until.ts";
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
 class Peer extends BasePeer {
@@ -176,7 +177,6 @@ test("turn role preparations retain the native start selection across pending ed
   f.client.send({t:"tail"});
   const events=()=>readEvents(join(f.state,"events.jsonl"));
   const ended=()=>events().filter(e=>e.type==="turn_end" && e.peer==="kimi");
-  const until=async (condition:()=>boolean)=>{for(let i=0;i<200 && !condition();i++)await Bun.sleep(5);expect(condition()).toBe(true);};
   expect((await f.client.request({t:"settings_set",key,value:["analyst"]})).ok).toBe(true);
   expect((await f.client.request({t:"peer_start",peer:"kimi"},15000)).ok).toBe(true);
   expect((await f.client.request({t:"send",body:"PERMISSION role preparation barrier",to:["kimi"]})).ok).toBe(true);
