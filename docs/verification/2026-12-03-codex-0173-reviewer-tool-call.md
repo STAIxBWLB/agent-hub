@@ -1,6 +1,6 @@
 # Codex 0.173.0 reviewer tool-call preflight
 
-Date 2026-12-03 KST. Refs #888, hub task 1295. The [model-free receipt](2026-12-03-codex-0173-reviewer-isolation.md) qualified native preparation. The account-backed review stopped at the credential-isolation preflight, with **zero of one authorized review turns used**. Codex 0.173.0 remains unverified for `codex-review`.
+Date 2026-12-03 KST. Refs #888, hub task 1295. The [model-free receipt](2026-12-03-codex-0173-reviewer-isolation.md) qualified native preparation. Hub task 1295 stopped at the credential-isolation preflight before using the account. Hub task 1299 records the subsequent account turn below. Codex 0.173.0 remains unverified for `codex-review`.
 
 ## Account-free results
 
@@ -13,4 +13,22 @@ The private macOS arm64 binary reported `codex-cli 0.173.0`. Its SHA-256 matched
 
 The authorized default account requires a read-only link and unchanged source metadata. Codex 0.173.0 resolves credential symlinks when saving refreshed credentials and checks write permission on the resolved destination. A plain symlink would expose the account file to writes by the native client. [Credential path resolution](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/login/src/auth/storage_file.rs) · [Credential save path](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/login/src/auth/storage.rs#L274)
 
-A Seatbelt profile allowed reads and denied writes through a symlink to a synthetic account file. With no outer profile, exact Codex ran `codex sandbox -- /usr/bin/true` and exited 0. Under the write-denying outer profile, the same command failed with exit 71 and `sandbox_apply: Operation not permitted`. The proposed restriction therefore could not preserve the production native sandbox on this host. No account symlink was created and no credential contents were opened or copied. The live verdict, live marker, served model ID and post-turn source metadata checks remain unmeasured.
+A Seatbelt profile allowed reads and denied writes through a symlink to a synthetic account file. With no outer profile, exact Codex ran `codex sandbox -- /usr/bin/true` and exited 0. Under the write-denying outer profile, the same command failed with exit 71 and `sandbox_apply: Operation not permitted`. The proposed restriction therefore could not preserve the production native sandbox on this host. No account symlink was created and no credential contents were opened or copied. The isolated procedure stopped before the live verdict and model checks.
+
+## One account-backed review
+
+Hub task 1299 used the one authorized review turn after the person chose to run with the default Codex home. The native process used the real Codex home without credential isolation. The harness used separate scratch `HOME`, `AGENTHUB_HOME`, `AMEM_HOME`, `XDG_CONFIG_HOME` and `TMPDIR`, and recorded exact-version trust only in the scratch hub. It created no auth link or copy and applied no outer sandbox. Codex used the production native reviewer preparation and sandbox. The harness read only the size and modification time of the account file, and both matched after cleanup.
+
+| Evidence | Observed |
+| --- | --- |
+| Hub source head | `1e06372ba70d7068e994396a19650f1891e5fa5d` |
+| Native executable | Exact 0.173.0, SHA-256 matched the model-free receipt before and after |
+| Fixture head | `81a7142ae78dd7afd45c70309ea66942681db863` |
+| Review envelope | Expected marker and exact head present, builder summary withheld |
+| Authorized turns used / native exit | 1 of 1 / 0 |
+| Tool call and verdict | One successful `hub_review`, one persisted approval |
+| Stored marker and head | Both matched |
+| Served model ID | Unavailable in the complete native diagnostic stream |
+| Cleanup | Fixture source unchanged, account size and mtime unchanged, no fixture processes remained |
+
+The live review resolved the missing verdict marker from 0.172.0. The scoped diagnostic worked with an account-free response carrying the model header, but the live run yielded no matching server-model diagnostic. Its absence does not establish what the server reported. The harness stored no requested alias in its place. The account-turn assertion failed on this leg, and there was no retry. **0.173.0 remains unverified for `codex-review`.**
