@@ -1,3 +1,4 @@
+import { channelPush } from "../hub/mcp-channel-push.ts";
 import { hubToolCall, text, QUEUED_COUNTED, HELD_HINT_INCLUDED, type McpToolCallState } from "../hub/mcp-tool-call.ts";
 import { realPath } from "../hub/project.ts";
 import { readChannelInstanceConfig } from "./declaration-data.ts";
@@ -19,7 +20,7 @@ import { ControlClient } from "../hub/control-client.ts";
 import { channelProject } from "../hub/channel-project.ts";
 import { VERSION } from "../version.ts";
 import { DEFAULT_ROLES } from "../hub/hub-tools.ts";
-import { frame, replyParent, sanitize, type Envelope } from "../hub/envelope.ts";
+import { frame, type Envelope } from "../hub/envelope.ts";
 import { renderHeldHint } from "../hub/delivery-hints.ts";
 import { currentClaudeChannelEvidence } from "./claude-channel-evidence.ts";
 
@@ -219,21 +220,8 @@ async function withPendingHint<T>(result: T, recommendInbox = true): Promise<T> 
 
 /** One delivery = one notification, because every notification can cost Claude a turn. */
 async function push(envs: Envelope[], deliveryId?: string, generation?: string): Promise<void> {
-  const parent = replyParent(envs); // reply_to on this id keeps the hop count honest
-  const single = envs.length === 1;
-  const channelBody = (body: string) => { const safe = sanitize(body); return safe.startsWith("/") ? `\\${safe}` : safe; };
-  const content = single ? channelBody(parent.body) : envs.map((e) => `--- from ${e.from} (id ${e.id}, kind ${e.kind}) ---\n${channelBody(e.body)}`).join("\n\n");
-  const meta = {
-    source: single ? parent.from : "hub-digest",
-    ...(single ? {} : { sources: [...new Set(envs.map((e) => e.from))].join(",") }),
-    message_id: parent.id,
-    ...(deliveryId && generation ? { delivery_id: deliveryId, delivery_generation: generation } : {}),
-    kind: parent.kind,
-    priority: envs.some((e) => e.priority === "important") ? "important" : "status",
-    ts: new Date(parent.ts).toISOString(),
-  };
   try {
-    await server.notification({ method: "notifications/claude/channel", params: { content, meta } });
+    await server.notification({ method: "notifications/claude/channel", params: channelPush(envs, deliveryId, generation) });
     if (deliveryId && hub) {
       try {
         const receipt = await hub.request({ t: "delivery_receipt", deliveryId, generation, state: "accepted" });

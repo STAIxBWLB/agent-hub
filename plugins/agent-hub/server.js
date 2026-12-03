@@ -8655,6 +8655,30 @@ function frame(env) {
 ${sanitize(env.body)}`;
 }
 
+// src/hub/mcp-channel-push.ts
+function channelPush(envs, deliveryId, generation) {
+  const parent = replyParent(envs);
+  const single = envs.length === 1;
+  const channelBody = (body) => {
+    const safe = sanitize(body);
+    return safe.startsWith("/") ? `\\${safe}` : safe;
+  };
+  const content = single ? channelBody(parent.body) : envs.map((e) => `--- from ${e.from} (id ${e.id}, kind ${e.kind}) ---
+${channelBody(e.body)}`).join(`
+
+`);
+  const meta = {
+    source: single ? parent.from : "hub-digest",
+    ...single ? {} : { sources: [...new Set(envs.map((e) => e.from))].join(",") },
+    message_id: parent.id,
+    ...deliveryId && generation ? { delivery_id: deliveryId, delivery_generation: generation } : {},
+    kind: parent.kind,
+    priority: envs.some((e) => e.priority === "important") ? "important" : "status",
+    ts: new Date(parent.ts).toISOString()
+  };
+  return { content, meta };
+}
+
 // src/hub/delivery-hints.ts
 var MAX_HELD_HINT_ROWS = 32;
 var DELIVERY_RETRY_WARNING = sanitize("Hub redelivery warning: An earlier attempt of this delivery is uncertain; check for its effects before acting.");
@@ -23297,27 +23321,8 @@ ${hint}`;
   return result;
 }
 async function push(envs, deliveryId, generation) {
-  const parent = replyParent(envs);
-  const single = envs.length === 1;
-  const channelBody = (body) => {
-    const safe = sanitize(body);
-    return safe.startsWith("/") ? `\\${safe}` : safe;
-  };
-  const content = single ? channelBody(parent.body) : envs.map((e) => `--- from ${e.from} (id ${e.id}, kind ${e.kind}) ---
-${channelBody(e.body)}`).join(`
-
-`);
-  const meta = {
-    source: single ? parent.from : "hub-digest",
-    ...single ? {} : { sources: [...new Set(envs.map((e) => e.from))].join(",") },
-    message_id: parent.id,
-    ...deliveryId && generation ? { delivery_id: deliveryId, delivery_generation: generation } : {},
-    kind: parent.kind,
-    priority: envs.some((e) => e.priority === "important") ? "important" : "status",
-    ts: new Date(parent.ts).toISOString()
-  };
   try {
-    await server.notification({ method: "notifications/claude/channel", params: { content, meta } });
+    await server.notification({ method: "notifications/claude/channel", params: channelPush(envs, deliveryId, generation) });
     if (deliveryId && hub) {
       try {
         const receipt = await hub.request({ t: "delivery_receipt", deliveryId, generation, state: "accepted" });
