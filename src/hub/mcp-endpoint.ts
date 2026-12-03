@@ -6,6 +6,7 @@ import { timingSafeEqual, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { isClaudeSessionUuid } from "./claude-state.ts";
+import type { ClaudeChannelEvidence } from "../adapters/claude-channel-evidence.ts";
 
 type McpMode = "channel" | "tools";
 /** What the hub keeps of one relay session: never the home path, only the account label it maps to. */
@@ -23,7 +24,8 @@ interface McpEndpointOptions {
   /** #1780 T2a: set only by a daemon that holds its project's fixed control port, which one daemon per project can bind; it alone lets a stale socket file be replaced. */
   exclusiveOwner?: boolean;
   /** #1780 T2a-2c: serves the session's JSON-RPC. Without it every request after the hello gets -32601 "not served yet". Returning undefined closes the connection (the serve step wrote its own reason). */
-  serve?: (session: McpSession, hello: McpHello, write: (line: string) => boolean, close: () => void) => Promise<McpSessionServer | undefined>;
+  serve?: (session: McpSession, hello: McpHello, write: (line: string) => boolean, close: () => void, evidence: ClaudeChannelEvidence) => Promise<McpSessionServer | undefined>;
+  channelEvidence?: (hello: McpHello) => ClaudeChannelEvidence | Promise<ClaudeChannelEvidence>;
   onSession?: (session: McpSession, socket: Socket) => void; onClose?: (session: McpSession) => void;
 }
 type McpEndpointResult = { ok: true; endpoint: McpEndpoint } | { ok: false; refusal: string };
@@ -152,13 +154,16 @@ export async function startMcpEndpoint(options: McpEndpointOptions): Promise<Mcp
             const owner = await uidOf(hello.pid);
             if (closed || socket.destroyed) return;
             if (uid !== undefined && owner !== uid) return close();
+            const evidence = options.serve && hello.mode === "channel" && hello.session === undefined
+              ? await options.channelEvidence?.(hello) ?? "unknown" : "unknown";
+            if (closed || socket.destroyed) return;
             clearTimeout(timer);
             const label = options.accountLabel(hello.home, hello.peer);
             session = { id: randomUUID(), peer: hello.peer, mode: hello.mode, pid: hello.pid, ppid: hello.ppid, ...(label ? { accountLabel: label } : {}), connectedAt: Date.now() };
             sessions.set(session.id, session);
             options.onSession?.(session, socket);
             if (options.serve) {
-              served = await options.serve(session, hello, text => { if (closed || socket.destroyed) return false; socket.write(`${text}\n`); return true; }, close);
+              served = await options.serve(session, hello, text => { if (closed || socket.destroyed) return false; socket.write(`${text}\n`); return true; }, close, evidence);
               // The serve step wrote its own reason; end the connection after it so the line is flushed.
               if (!served) { closed = true; socket.end(); return; }
               // The connection may have closed while the session was admitted: the close handler ran before `served` existed.
