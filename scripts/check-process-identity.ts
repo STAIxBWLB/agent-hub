@@ -8,7 +8,7 @@ import { join, relative } from "node:path";
 export interface Allowed { file: string; text: string; side: "cli" | "shared"; reason: string; }
 
 export const ALLOWED: readonly Allowed[] = [
-  { file: "src/hub/channel-project.ts", text: "env.AGENTHUB_STATE_DIR?.trim(), declared", side: "cli", reason: "the Claude plugin resolves which project it joins before any daemon exists" },
+  { file: "src/hub/channel-project-base.ts", text: "env.AGENTHUB_STATE_DIR?.trim(), declared", side: "cli", reason: "the Claude plugin resolves which project it joins before any daemon exists" },
   { file: "src/hub/lifecycle.ts", text: "AGENTHUB_STATE_DIR: project.stateDir", side: "cli", reason: "the CLI starts the daemon child and gives it the variables for the project it resolved" },
   { file: "src/hub/manager.ts", text: '"AGENTHUB_STATE_DIR", "AGENTHUB_PROJECT_DIR", "AGENTHUB_UNATTENDED"', side: "cli", reason: "removes inherited identity from the environment of a child the CLI starts" },
   { file: "src/hub/project-move.ts", text: "join(process.cwd(), oldRef)", side: "cli", reason: "`ahub project move` resolves its command-line argument against the shell's folder" },

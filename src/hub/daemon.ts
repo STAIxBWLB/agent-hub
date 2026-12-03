@@ -7701,7 +7701,7 @@ export async function startDaemon(opts: DaemonOptions) {
     pid: process.pid,
     cwd: opts.cwd,
     controlPort: server.port,
-    ...(mcpEndpoint ? { mcpSocket: mcpEndpoint.path } : {}),
+    ...(mcpEndpoint ? { mcpSocket: mcpEndpoint.path, ...(opts.mcpServe ? { mcpServing: true } : {}) } : {}),
     ...(dashboard ? { uiOrigin: dashboard.origin } : {}),
     codexProxyPort: opts.codexProxyPort,
     peers: Object.fromEntries(
@@ -14399,7 +14399,7 @@ export async function startDaemon(opts: DaemonOptions) {
     const channel = hello.mode !== "tools" && hello.session === undefined && evidence === "development-channel-launch";
     // The endpoint ends a refused connection itself, after the refusal line is written: closing it first would drop that line.
     let open = true, established = false, sock!: Sock;
-    const refuse = (reason: string) => { write(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message: `the hub refused this session: ${sanitize(reason)}` } })); };
+    const refuse = (reason: string, code?: number) => { write(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message: `the hub refused this session: ${sanitize(reason)}`, ...(hello.relay && code !== undefined ? { data: { closeCode: code } } : {}) } })); };
     let cwd: string | undefined;
     if (hello.mode !== "tools") { try { cwd = realPath(hello.cwd); } catch { /* an unresolvable cwd withholds root evidence only, as in the bridge */ } }
     let client;
@@ -14409,25 +14409,25 @@ export async function startDaemon(opts: DaemonOptions) {
           data: { authed: false } as Client,
           get readyState() { return open ? WebSocket.OPEN : WebSocket.CLOSED; },
           send: (text: string) => { let msg: unknown; try { msg = JSON.parse(text); } catch { return; } queueMicrotask(() => receive(msg)); },
-          close: (code?: number, reason?: string) => { if (!open) return; open = false; try { controlWebsocket.close!(sock, code ?? 1000, reason ?? ""); } finally { if (established) closeEndpoint(); closed(code ?? 1000, reason ?? ""); } },
+          close: (code?: number, reason?: string) => { if (!open) return; open = false; try { controlWebsocket.close!(sock, code ?? 1000, reason ?? ""); } finally { if (established) { if (hello.relay && code !== undefined && code !== 1000) refuse(reason ?? "", code); closeEndpoint(); } closed(code ?? 1000, reason ?? ""); } },
           getBufferedAmount: () => 0,
         } as unknown as Sock;
         // Every client message takes the WebSocket handler's own path, errors included.
         return { get readyState() { return open ? WebSocket.OPEN : WebSocket.CLOSED; }, send: (text: string) => controlWebsocket.message!(sock, text), close: () => sock.close(1000, "") } as never;
       }, {
-        token, role: tools ? "tools" : "peer", peer: hello.peer, v: acceptedBridgeWindow.v, vMin: acceptedBridgeWindow.vMin, projectId, instanceId, projectRoot: hello.projectRoot ?? opts.cwd, clientVersion: VERSION, clientPid: hello.pid,
-        ...(tools ? {} : { channel, channelEvidence: evidence, retainStandby: false, ...(hello.home !== undefined ? { home: hello.home } : {}) }),
+        token, role: tools ? "tools" : "peer", peer: hello.peer, v: acceptedBridgeWindow.v, vMin: acceptedBridgeWindow.vMin, projectId: hello.projectId ?? projectId, instanceId: hello.instanceId ?? instanceId, projectRoot: hello.projectRoot ?? opts.cwd, clientVersion: VERSION, clientPid: hello.pid,
+        ...(tools ? {} : { channel, channelEvidence: evidence, retainStandby: hello.relay === true, standby: hello.standby === true, ...(hello.home !== undefined ? { home: hello.home } : {}) }),
         ...(hello.session !== undefined ? { session: hello.session } : {}),
         ...(hello.claudeSessionId !== undefined ? { claudeSessionId: hello.claudeSessionId } : {}),
         ...(hello.launchId !== undefined ? { launchId: hello.launchId } : {}),
         ...(cwd !== undefined ? { cwd } : {}),
       });
-    } catch (error) { refuse((error as Error).message.replace(/^hub closed the connection: /, "")); return undefined; }
+    } catch (error) { refuse((error as Error).message.replace(/^hub closed the connection: /, ""), (error as { code?: number }).code); return undefined; }
     established = true;
     const surface = () => ({ peerId: hello.peer, toolsMode: hello.mode === "tools", channel, permissionTool: hello.mode === "tools" && hello.permissionTool === true, deliveryOnly: hello.deliveryOnly === true,
       roles: config.roles, sessionRoles: hello.mode === "tools" ? [] : selectedRoles(hello.peer, config.roles, roleAssignments, catalog), profile: resolvedProfile });
     const buffer = mcpPushBuffers.forSession(hello.peer, hello.session !== undefined);
-    return serveMcpSession({ client, channel, buffer, listed: mcpListedTools.forSession(hello.peer, hello.session !== undefined), log, mode: session.mode, peer: hello.peer, permissionTool: hello.permissionTool === true && hello.mode === "tools", deliveryOnly: hello.deliveryOnly === true, sessionJoin: hello.session !== undefined, surface, write, close: closeEndpoint });
+    return serveMcpSession({ client, channel, buffer, listed: mcpListedTools.forSession(hello.peer, hello.session !== undefined), reannounceOnAttach: hello.relay !== true || hello.reconnect === true, log, mode: session.mode, peer: hello.peer, permissionTool: hello.permissionTool === true && hello.mode === "tools", deliveryOnly: hello.deliveryOnly === true, sessionJoin: hello.session !== undefined, surface, write, close: closeEndpoint });
   }
 
   const tokenFile = join(opts.stateDir, "control-token");

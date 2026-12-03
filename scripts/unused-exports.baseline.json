@@ -375,7 +375,6 @@
   "src/hub/capabilities.ts#cleanDescription",
   "src/hub/capabilities.ts#declaredClass",
   "src/hub/capabilities.ts#flatSchema",
-  "src/hub/channel-project.ts#ChannelProject",
   "src/hub/check-runner.ts#CHECK_IMAGE",
   "src/hub/check-runner.ts#CheckRequest",
   "src/hub/check-runner.ts#CommandResult",

@@ -1,3 +1,4 @@
+import { claudeHeldReason } from "../adapters/claude-connection-policy.ts";
 // #1780 T2a-2c: the JSON-RPC 2.0 half of the MCP endpoint. One session per connection: `initialize` and `tools/list` come from the shared core (`mcp-bridge-core.ts`), `tools/call` from the bridge's own
 // translation (`mcp-tool-call.ts`), over a ControlClient the daemon opened for the session. Nothing here reads the hello's home or any path; the daemon derives roles, profile and catalog itself.
 import { hubToolCall, withPendingHint, text, type McpToolCallState } from "./mcp-tool-call.ts";
@@ -28,6 +29,7 @@ interface ServeMcpSessionInput {
   buffer: string[];
   /** The tool definitions the host was last given by a session of this peer (#490). A new session of the same peer that finds a different list asks the host to list again. Owned by the daemon, like the buffer. */
   listed?: { key?: string };
+  reannounceOnAttach?: boolean;
   log(line: string): void;
 }
 const INBOX_CAP = 200;
@@ -99,8 +101,7 @@ export function serveMcpSession(input: ServeMcpSessionInput): McpSessionServer {
     get invalidPermissionAttempts() { return invalidPermissionAttempts; }, set invalidPermissionAttempts(value) { invalidPermissionAttempts = value; },
     inbox: input.buffer,
     get pendingQueued() { return pendingQueued; }, set pendingQueued(value) { pendingQueued = value; },
-    // A session served here never stands by (the hello asks for no standby), and the project and identity are the daemon's own: the three refusals that guard the bridge's start are unreachable.
-    HELD: `another session is attached to the hub as "${peer}"`, NO_PROJECT: "agent-hub has no hub to join", NO_SESSION_SUPPORT: "the hub predates session identities", UNIDENTIFIED: "agent-hub tools refused: no peer identity",
+    HELD: `${claudeHeldReason(peer)}; a person can hand it over with ahub peer takeover ${peer}`, NO_PROJECT: "agent-hub has no hub to join", NO_SESSION_SUPPORT: "the hub predates session identities", UNIDENTIFIED: "agent-hub tools refused: no peer identity",
   };
 
   const handleRequest = async (id: unknown, method: string, params: any): Promise<string> => {
@@ -141,7 +142,7 @@ export function serveMcpSession(input: ServeMcpSessionInput): McpSessionServer {
       return;
     }
   };
-  if (listed.key !== undefined) void reannounce().catch(() => {});
+  if (input.reannounceOnAttach !== false && listed.key !== undefined) void reannounce().catch(() => {});
 
   return {
     handle(line) {

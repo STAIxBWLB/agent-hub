@@ -17,12 +17,13 @@ import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { homedir } from "node:os";
 import { ControlClient } from "../hub/control-client.ts";
-import { channelProject } from "../hub/channel-project.ts";
+import { channelProject, channelProjectRoles } from "../hub/channel-project.ts";
 import { VERSION } from "../version.ts";
 import { DEFAULT_ROLES } from "../hub/hub-tools.ts";
 import { frame, type Envelope } from "../hub/envelope.ts";
 import { renderHeldHint } from "../hub/delivery-hints.ts";
 import { currentClaudeChannelEvidence } from "./claude-channel-evidence.ts";
+import { claudeHeldReason, claudeOfflineText, claudeReconnectDelay, claudeTerminalClose, HELD_CLOSE, WIRE_MISMATCH_CLOSE, WIRE_MISMATCH_REASON, WIRE_MISMATCH_RETRY_MS } from "./claude-connection-policy.ts";
 
 // A native session is pinned at launch. Unlike a new CLI invocation after `cd`,
 // its MCP server must not silently move to another hub (including while offline).
@@ -32,10 +33,7 @@ import { currentClaudeChannelEvidence } from "./claude-channel-evidence.ts";
 // root recorded in it equals the resolved root of this process's cwd, or (a declared extra instance) when its managed worktree is this cwd. A session started in `<repo>/.worktrees/<name>`
 // uses its own project. A session with no project of its own that inherited another project's state joins THAT hub as a distinct session (`<peer>~<id>`, minted by the hub): it can send and
 // read, holds none of the peer's roles, and never replaces the attached session. Nothing is refused. Limit: this makes sessions distinguishable, it does not authenticate them.
-const own = channelProject(process.cwd(), process.env, root => {
-  const read = (name: string) => { try { return JSON.parse(readFileSync(join(root, ".agenthub", name), "utf8")).roles ?? {}; } catch { return {}; } };
-  return { ...DEFAULT_ROLES, ...read("config.json"), ...read("config.local.json") };
-});
+const own = channelProject(process.cwd(), process.env, channelProjectRoles);
 /** Set when this process joins as a distinct session. The hub's answer names the minted id; until then the session is only "a session". */
 const sessionJoin = own?.session;
 /** A hub that predates `session_identity` would ignore the request and bind the real peer id, which is the takeover this exists to prevent: such a session does not connect, and says why. */
@@ -114,22 +112,7 @@ function sessionRoles(): import("../hub/roles.ts").CatalogRole[] {
     return selectedRoles(peerId, roles(), assignments, catalog);
   } catch { console.error("[agent-hub] catalog role assignment refused: invalid id, shape or flow base"); return []; }
 }
-const MAX_RECONNECT_DELAY_MS = 30_000;
-const WIRE_MISMATCH_RETRY_MS = 5 * 60_000;
-const WIRE_MISMATCH_CLOSE = 4426;
-/** Close codes a retry cannot fix: bad token, wrong project, reserved or taken id. */
-const TERMINAL_CLOSES: Record<number, string> = {
-  4401: "the hub refused the control token",
-  4404: "the hub belongs to a different project or instance; restart this session from the intended project",
-  4403: `the hub refused "${peerId}": the id is reserved or malformed, or this process is not an owned launch of that peer (start it with ahub jcode)`,
-  4405: "detached by the person",
-  4409: `the peer id "${peerId}" is taken by a hub-managed adapter`,
-  4430: "this Claude launch ended; start a new session with ahub claude, or use a plain session with hub_inbox",
-};
-/** Another session attached under this peer id. Unlike the other closes this one ends on its own, so the
- *  session stands by and takes the peer back once the hub reports it offline (issue #30). */
-const HELD_CLOSE = 4000;
-const HELD = `another session is attached to the hub as "${peerId}"; this one is standing by and takes the peer back when that session leaves`;
+const HELD = claudeHeldReason(peerId);
 const INBOX_CAP = 200;
 
 /**
@@ -165,9 +148,7 @@ const server = new Server({ name: "agent-hub", version: VERSION }, mcpServerOpti
 const inbox: string[] = []; // pushes that failed; drained by hub_inbox
 let hub: ControlClient | undefined;
 let detached: string | undefined; // why this server stopped reconnecting; tool calls report it
-const offline = () => detached === "detached by the person"
-  ? `detached by the person; this session no longer acts as ${peerId}. Stop here and tell the person. If they want this session back, start a fresh ahub claude.`
-  : detached ?? "hub is not running for this project (start it with: ahub up).";
+const offline = () => claudeOfflineText(peerId, detached);
 const offlineToolResult = (suffix = "") => {
   const result = text(`${offline()}${suffix}`);
   return detached === "detached by the person" ? { ...result, isError: true } : result;
@@ -211,7 +192,7 @@ async function connectLoop(): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     // Standing by after a take-over: wait for the slot rather than evicting whoever holds it now.
     if (standingBy && peerHeld()) {
-      await new Promise((r) => setTimeout(r, Math.min(1000 * 2 ** Math.max(attempt, 0), MAX_RECONNECT_DELAY_MS)));
+      await new Promise((r) => setTimeout(r, claudeReconnectDelay(attempt)));
       continue;
     }
     let code: number | undefined;
@@ -272,15 +253,16 @@ async function connectLoop(): Promise<void> {
       if (attempt === 0) log((e as Error).message);
     }
     if (code === WIRE_MISMATCH_CLOSE) {
-      const reason = "wire version mismatch with the running hub; this session retries every 5 minutes. Check the project hub with ahub status. If the hub upgrade does not restore compatibility, run ahub setup and restart this session.";
+      const reason = WIRE_MISMATCH_REASON;
       if (detached !== reason) log(reason);
       detached = reason;
       await Bun.sleep(WIRE_MISMATCH_RETRY_MS);
       continue;
     }
     // Retrying these only hammers a hub that will refuse again.
-    if (code !== undefined && TERMINAL_CLOSES[code]) {
-      detached = TERMINAL_CLOSES[code];
+    const terminal = claudeTerminalClose(code, peerId);
+    if (terminal) {
+      detached = terminal;
       return log(`stopped reconnecting: ${detached}`);
     }
     if (code === HELD_CLOSE) {
@@ -289,7 +271,7 @@ async function connectLoop(): Promise<void> {
       standingBy = true;
       detached = reason;
     }
-    await new Promise((r) => setTimeout(r, Math.min(1000 * 2 ** Math.max(attempt, 0), MAX_RECONNECT_DELAY_MS)));
+    await new Promise((r) => setTimeout(r, claudeReconnectDelay(attempt)));
   }
 }
 

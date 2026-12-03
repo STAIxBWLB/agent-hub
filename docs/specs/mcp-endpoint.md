@@ -15,6 +15,9 @@ paths:
   - test/mcp-endpoint.test.ts
   - test/mcp-endpoint-daemon.test.ts
   - test/mcp-endpoint-parent.test.ts
+  - src/adapters/claude-relay.ts
+  - src/adapters/claude-connection-policy.ts
+  - test/claude-relay.test.ts
 ---
 
 # Per-project MCP endpoint socket (#1780 T1)
@@ -61,4 +64,11 @@ With `startDaemon({ mcpServe: true })` (off by default; no production caller set
 
 - **Footer:** `withPendingHint` (#221, #493, #1172) moved from the bridge into `src/hub/mcp-tool-call.ts`; the bridge and the endpoint both call it. A `tools/call` result carries the fresh `delivery_holds` counts and the held hint, and an inbox result keeps its own count and never repeats it.
 - **Re-announcement (#490), within one daemon's life:** the daemon keeps, per peer id (`ListedTools`, daemon memory), the tool definitions the host was last given. A new session of the same peer that finds a different list (or cannot read the lifecycle after two retries) writes `notifications/tools/list_changed`; an identical list writes nothing, and a peer whose host never listed gets nothing. A session-join keeps its own record. This does not cover a daemon replacement: the record is lost with the daemon, so the host that kept a stale list across an upgrade (the bridge's #490 case, where `listedTools` lives in the surviving bridge process) is not told.
-- **Parity left for later tasks:** (T3) channel evidence from the reported parent pid. (T4) the relay, its reconnect backoff, the bridge's `TERMINAL_CLOSES` texts (4401, 4403, 4404, 4405, 4409, 4430) and the standby handoff (`peer_attached`, `retainStandby`): an endpoint session never stands by and reports a refusal as one JSON-RPC error line. (T4) re-announcement after a daemon replacement: the relay outlives the daemon, so it closes this case, either by carrying the last-listed key or a reconnect flag in its hello (an additive optional field, validated like the others) or by the endpoint announcing whenever a reconnect cannot be compared. (T4) whether a relayed reconnect repeats `initialize`: `reannounce` starts at session creation, so a host whose first `initialize` is still to come could get `list_changed` before its reply; T4 either decides that a reconnect skips `initialize` or gates `reannounce` on `initialize` or the first `tools/list`. A live `tools/list_changed` on a configuration reload is not done by the bridge either.
+## Bundled relay (T4)
+
+The bundled plugin entry resolves the same project and inherited session as the bridge. Its eager import graph includes only the Hub modules for project resolution. Explicit non-default managed instances may load the existing resolver on demand. The legacy bridge loads only if the startup status does not advertise both a socket and MCP serving.
+
+- **Hello:** the relay supplies its existing peer and account hints, the pinned project identity and the instance id from the current status, and its pid and parent. The daemon applies its own parent check before granting pushes. A relay that lacks the inherited channel marker asks for pull-only attachment. Nonempty session labels and the empty origin label both follow control admission.
+- **Reconnect:** the relay verifies that status still describes the pinned project, then connects to the current instance with the bridge's backoff. It sends an internal ping to establish readiness and hides that response from the host. The host's initialize is forwarded once. In-flight requests are returned as uncertain on disconnect and are never replayed. After daemon replacement a previously initialized host gets one tool-list change notification.
+- **Standby and terminal closes:** the relay opts into the control path's retained standby and handles close codes with the bridge's text. The endpoint carries a terminal close as a JSON-RPC error with the closed control code, and the relay returns the matching message. An invalid token still closes silently.
+- **Scope:** T4 ships the Bun relay and retains bridge fallback in the same bundle. The process-memory saving needs the native relay (agent-suite#5).
