@@ -11,39 +11,21 @@ import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { readRestartSnapshot, writeRestartSnapshot, type RestartSnapshot } from "../src/hub/restart.ts";
 import { USER } from "../src/hub/envelope.ts";
 import { campaignHash, parseResearchCampaign } from "../src/hub/research-campaign.ts";
+import { isolatedHubRoot, seedResearchDraft } from "./helpers/research-recovery.ts";
 
 async function fixture(options: { draft?: boolean; experiment?: boolean; files?: Record<string, unknown> } = {}) {
-  const root = mkdtempSync(join(tmpdir(), "ahub-study-recovery-")), stateDir = join(root, "state");
-  mkdirSync(stateDir);
-  const envKeys = ["HOME", "CLAUDE_CONFIG_DIR", "AGENTHUB_HOME", "AMEM_HOME", "KIMI_CODE_HOME"] as const;
-  const savedEnv = Object.fromEntries(envKeys.map(key => [key, process.env[key]]));
-  for (const key of envKeys) {
-    const dir = join(root, key.toLowerCase());
-    mkdirSync(dir);
-    process.env[key] = dir;
-  }
-  const configDir = join(root, ".agenthub");
-  mkdirSync(configDir);
-  for (const [name, body] of Object.entries(options.files ?? {})) writeFileSync(join(configDir, name), JSON.stringify(body), { mode: 0o600 });
+  const { root, stateDir, configDir, dispose } = isolatedHubRoot("ahub-study-recovery-", options.files);
   let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined, client: ControlClient | undefined;
   const close = async () => {
     try { client?.close(); await daemon?.stop(); }
-    finally {
-      for (const key of envKeys) { const previous = savedEnv[key]; if (previous === undefined) delete process.env[key]; else process.env[key] = previous; }
-      rmSync(root, { recursive: true, force: true });
-    }
+    finally { dispose(); }
   };
   let expectedResearch: ReturnType<Board["researchIntegrity"]> | undefined;
   try {
     if (options.draft || options.experiment) {
       const board = new Board(join(stateDir, "hub.db"));
       try {
-        const parent = board.propose(USER, { title: "Research recovery fixture", class: "plan", backlog: true });
-        const contract = parseResearchCampaign({ question: "Which observations distinguish the alternatives?", scope: "Isolated recovery fixture", exclusions: [], sourceIds: [],
-          units: [{ id: "discovery", round: 0, question: "Collect observations", perspective: "Independent", requiredOutput: "Evidence list", sourceIds: [], dependsOn: [], purpose: "discovery" }],
-          deliverableSections: [], stopPolicy: { maxUnits: 1, maxFollowUpRounds: 0, deadline: "2030-01-01T00:00:00Z" } });
-        board.saveResearchCampaignDraft({ id: "rc-000000000001", project: root, parentTaskId: parent.id, revision: 1, status: "draft", contract,
-          hash: campaignHash(contract), private: false, createdBy: USER, createdAt: 1 }, undefined, parent.history.length);
+        const { parent } = seedResearchDraft(board, root);
         if (options.experiment) {
           const activated = board.activateCampaign("rc-000000000001", 1, root, USER, 2, [{ unitId: "discovery", create: { title: "Experiment fixture", class: "implement", signals: [] } }], board.get(parent.id)!.history.length, false, {});
           const task = board.update(activated.bindings[0]!.taskId, USER, "backlog pulled", {state:"proposed",owner:"local"});
