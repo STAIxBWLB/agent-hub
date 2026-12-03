@@ -8,7 +8,7 @@ import { encodeBase64url, generateHubIdentity, randomBytes, sha256 } from "../sr
 import { FakeBrokerClient } from "./fakes/broker-client.ts";
 import { RoomStore } from "../src/rooms/store.ts";
 import { RoomLink, type RoomLinkState, type RoomPresencePeer } from "../src/rooms/link.ts";
-import { signalShared1 as deferred } from "./helpers/shared-fns.ts";
+import { deferredSignal as deferred } from "./helpers/shared-fns.ts";
 
 const clients: FakeBrokerClient[] = [];
 const roots: string[] = [], stores: RoomStore[] = [], links: RoomLink[] = [], brokers: BrokerRuntime[] = [], fakes: ReturnType<typeof Bun.serve>[] = [];

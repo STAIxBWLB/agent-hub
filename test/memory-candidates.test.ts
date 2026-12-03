@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { CandidateStore, MemoryStore, candidateTargetRevision, type View } from "@staix/agent-mem";
 import { correctionInput, MemoryTelemetry, resolveVisibleMemory } from "../src/hub/memory-candidates.ts";
 import { memoryRead, type MemoryScreen } from "../src/hub/read-tools.ts";
-import { logsShared1 as logs } from "./helpers/shared-fns.ts";
+import { memoryLogs as logs } from "./helpers/shared-fns.ts";
 
 const screen: MemoryScreen = rows => rows.filter(row => !JSON.stringify(row).includes("PRIVATE"));
 const dirs: string[] = [], closers: (() => void)[] = [];

@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { generateHubIdentity } from "../src/rooms/crypto.ts";
-import { gateShared1 as gate } from "./helpers/shared-fns.ts";
+import { deferredSignal as gate } from "./helpers/shared-fns.ts";
 
 async function transport(features?: readonly string[]) {
   const owner = await generateHubIdentity(), recipient = await generateHubIdentity();

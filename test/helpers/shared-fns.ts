@@ -5,41 +5,36 @@ import { MemoryStore } from "@staix/agent-mem";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const gitInShared1 = (cwd: string) => (...args: string[]) => {
+export const gitInCwd = (cwd: string) => (...args: string[]) => {
   const result = spawnSync("git", ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], { cwd, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
   if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
   return result.stdout.trim();
 };
 
-export function gateShared1() {
-  let resolve!: () => void;
-  const promise = new Promise<void>(done => { resolve = done; });
-  return { promise, resolve };
-}
 
-export const gitShared1 = (cwd: string, ...args: string[]) => {
+export const hubGitIn = (cwd: string, ...args: string[]) => {
   const run = hubGitSync(["-C", cwd, "-c", "user.name=fixture", "-c", "user.email=fixture@localhost", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", timeout: 20_000 });
-  if (run.status !== 0) throw new Error(`gitShared1 ${args.join(" ")}: ${run.stderr}`);
+  if (run.status !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr}`);
   return String(run.stdout).trim();
 };
 
-export function logsShared1(store: MemoryStore) {
+export function memoryLogs(store: MemoryStore) {
   return Object.fromEntries(["log", "local"].flatMap(dir => readdirSync(join(store.dir, dir)).sort().filter(name => name.endsWith(".jsonl")).map(name => [`${dir}/${name}`, readFileSync(join(store.dir, dir, name), "utf8")])));
 }
 
-export function deferredShared1() {
+export function rejectableDeferred() {
   let resolve!: (value: unknown) => void, reject!: (error: Error) => void;
   const promise = new Promise<unknown>((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 }
 
-export function signalShared1<T = void>() {
+export function deferredSignal<T = void>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>(done => { resolve = done; });
   return { promise, resolve };
 }
 
-export function barrierShared1() {
+export function reachedBarrier() {
   let release!: () => void;
   const reached = new Promise<void>(resolve => { release = resolve; });
   return { reached, release };

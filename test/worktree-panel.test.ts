@@ -14,7 +14,7 @@ import { runInNewContext } from "node:vm";
 import { gitProject } from "./fakes/git-project.ts";
 import type { Lifecycle, ProjectRecord } from "../src/hub/manager.ts";
 import { PROTOCOL } from "../src/hub/control-client.ts";
-import { gitShared1 as git } from "./helpers/shared-fns.ts";
+import { hubGitIn as git } from "./helpers/shared-fns.ts";
 
 // #1057 PR 3: the panel's refresh action, the cached snapshot view, the plugin's actions and alert, and the settings rows.
 const DAY = 86_400_000;

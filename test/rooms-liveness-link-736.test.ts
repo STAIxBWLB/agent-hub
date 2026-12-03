@@ -9,7 +9,7 @@ import { canonicalBytes, createInvite, createJoin, createRoomEpoch, decodeFrame,
 
 import { encodeBase64url, sha256 } from "../src/rooms/crypto.ts";
 import { FakeBrokerClient } from "./fakes/broker-client.ts";
-import { signalShared1 as signal } from "./helpers/shared-fns.ts";
+import { deferredSignal as signal } from "./helpers/shared-fns.ts";
 
 const clients: FakeBrokerClient[] = [];
 const roots: string[] = [], stores: RoomStore[] = [], links: RoomLink[] = [], brokers: BrokerRuntime[] = [];

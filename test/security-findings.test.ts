@@ -1,51 +1,17 @@
 import { afterEach, expect, test } from "bun:test";
-import { Database } from "bun:sqlite";
-import { mkdtempSync, rmSync } from "node:fs";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
-import { Board, type Task } from "../src/hub/board.ts";
-import { Bus } from "../src/hub/bus.ts";
-import { Tasks, type TasksDeps } from "../src/hub/tasks.ts";
-import { loadRouting } from "../src/hub/routing.ts";
-import { sdlcConfig, type SdlcMode } from "../src/hub/sdlc.ts";
+import { type Task } from "../src/hub/board.ts";
+import { Tasks } from "../src/hub/tasks.ts";
 import { parseReviewFindings, findingsForHead, findingTally, findingFollowUps, blocksApproval } from "../src/hub/review-findings.ts";
 import { profileTaskTools } from "../src/hub/hub-tools.ts";
 
+import { securityFinding as finding, reviewFindingsRig } from "./helpers/review-findings-rig.ts";
+
 const A = "a".repeat(40), B = "b".repeat(40), cleanups: (() => void)[] = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup(); });
-const finding = (id = "missing-origin-check", extra: Record<string, unknown> = {}) => ({ id, pass: "security" as const, severity: "important" as const, disposition: "open" as const, path: "src/server.ts", ...extra });
 const boundary = { principal: "a web page", control: "Origin refusal", resource: "the control socket", result: "a request was accepted" };
 const proven = (id = "missing-origin-check", extra: Record<string, unknown> = {}) => finding(id, { state: "confirmed", boundary, ...extra });
 const hypothesis = (id = "maybe-ssrf", extra: Record<string, unknown> = {}) => finding(id, { state: "needs_validation", boundary, blocker: "whether the proxy follows redirects", ...extra });
-function rig(mode: SdlcMode = "off", options: Partial<TasksDeps> = {}) {
-  const cwd = mkdtempSync(join(tmpdir(), "ahub-structured-review-")), board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0 });
-  const notices: string[] = [], shared: string[] = [], policy = { mode, maxNits: 5, head: A };
-  const routing = loadRouting(cwd);
-  const deps: TasksDeps = { cwd, project: "fixture", repository: "o/r", board, bus, routing: () => routing,
-    notify: text => notices.push(text), share: (_by, text) => shared.push(text),
-    sdlc: { config: () => ({ ...sdlcConfig({ mode: policy.mode, required_checks: ["gate"] }), maxNits: policy.maxNits }),
-      gh: async args => {
-        const issueArg = args.find(arg => arg.startsWith("issue="));
-        return { code: 0, stdout: JSON.stringify(args[0] === "pr"
-          ? { headRefOid: policy.head, state: "OPEN", reviewDecision: "APPROVED", reviewRequests: [], statusCheckRollup: [{ name: "gate", conclusion: "SUCCESS" }], files: [], changedFiles: 0, unresolvedThreads: 0 }
-          : { data: { repository: {
-            pullRequest: { headRefOid: policy.head, reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } } },
-            ...(issueArg ? { issue: { number: Number(issueArg.split("=")[1]), labels: { nodes: [], pageInfo: { hasNextPage: false } } } } : {}),
-          } } }) };
-      } }, ...options };
-  const tasks = new Tasks(deps);
-  cleanups.push(() => { bus.closeJournal(); board.close(); rmSync(cwd, { recursive: true, force: true }); });
-  const create = (pii = false) => {
-    const row = board.propose("user", { title: "review fixture", class: "implement", plan: { paths: ["src/hub/tasks.ts"] }, ...(pii ? { signals: ["pii"] } : {}) });
-    board.update(row.id, "user", "accepted", { state: "in_progress", owner: "codex", reviewer: "claude" });
-    return board.update(row.id, "codex", "done", { state: "in_review", refs: { commit: policy.head }, sdlc: { stage: "review", repo: "o/r", issue: 1, pr: 100 + row.id, localHead: policy.head, localResult: "passed" } });
-  };
-  const reopen = (id: number) => {
-    board.update(id, "codex", "accepted", { state: "in_progress" });
-    return board.update(id, "codex", "done", { state: "in_review", refs: { commit: policy.head }, sdlc: { ...board.get(id)!.sdlc!, localHead: policy.head } });
-  };
-  return { cwd, board, bus, tasks, deps, policy, routing, notices, shared, create, reopen };
-}
+const rig = reviewFindingsRig(cleanups);
 const submit = (tasks: Tasks, id: number, findings: unknown, verdict = "changes_requested", by = "claude", head: string | undefined = A): Promise<Task> =>
   Reflect.apply(tasks.review, tasks, [by, id, verdict, undefined, undefined, head, undefined, findings]);
 

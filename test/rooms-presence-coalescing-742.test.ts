@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import type { RoomMessage } from "../src/rooms/application.ts";
 import { createRoomEpoch, openFrame } from "../src/rooms/wire.ts";
 import { encodeBase64url, generateHubIdentity, sha256 } from "../src/rooms/crypto.ts";
-import { gateShared1 as gate } from "./helpers/shared-fns.ts";
+import { deferredSignal as gate } from "./helpers/shared-fns.ts";
 
 
 // Keep crypto/sequence admission real; only the already-ready socket and bounded

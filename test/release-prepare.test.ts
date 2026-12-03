@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { renderFacts } from "../scripts/lib/readme-facts.ts";
 import { AGENT_TODO, bumpFor, ensureUpgradeNote, fileReader, globalUpdateStep, hasGlobalUpdateStep, moveUnreleased, nextVersion, prepareRelease, realRun, reportSkeleton, restampDocuments, setPackageVersion, setReadmeStatus, upgradeSection, type Run } from "../scripts/lib/release-plan.ts";
-import { gitInShared1 as gitIn } from "./helpers/shared-fns.ts";
+import { gitInCwd as gitIn } from "./helpers/shared-fns.ts";
 
 // #787 P3b: release preparation, with every git operation in a scratch repository whose only remote is a bare directory on this disk.
 // Nothing here can reach GitHub, push a tag anywhere real, publish, or grant the person's consent: the consent port is a fake the test sets.

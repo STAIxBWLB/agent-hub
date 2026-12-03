@@ -12,7 +12,7 @@ import { DASHBOARD_VIEWS } from "../src/hub/ui.ts";
 import { PROTOCOL } from "../src/hub/control-client.ts";
 import type { Lifecycle, ProjectRecord } from "../src/hub/manager.ts";
 import type { GuidanceDiffResult, GuidancePageResult, GuidancePublicRecord } from "../src/hub/guidance-variants.ts";
-import { deferredShared1 as deferred } from "./helpers/shared-fns.ts";
+import { rejectableDeferred as deferred } from "./helpers/shared-fns.ts";
 
 // Only scripted loopback control and a fake console DOM: no model, native session, accounts or actual handoff.
 const id = "a".repeat(64), secondId = "b".repeat(64);

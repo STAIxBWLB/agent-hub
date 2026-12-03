@@ -12,7 +12,7 @@ import { USER } from "../src/hub/envelope.ts";
 import type { Lifecycle, ProjectRecord } from "../src/hub/manager.ts";
 import type { ProbeReceiptExport } from "../src/hub/guidance-probes.ts";
 import { probeTasksFixture, runProbeExperiment } from "./helpers/guidance-probe-tasks.ts";
-import { deferredShared1 as deferred } from "./helpers/shared-fns.ts";
+import { rejectableDeferred as deferred } from "./helpers/shared-fns.ts";
 
 // #1226 T4: the producer's probe status through the REAL generated panel and the REAL provider, against a scripted loopback hub that serves a REAL export taken
 // from the real Tasks + Store. No model, worker, native session or account is used, and no action is ever advertised or forwarded.
