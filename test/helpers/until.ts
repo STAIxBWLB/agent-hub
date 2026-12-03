@@ -115,3 +115,131 @@ export async function until8000MsAt20MsWithLabel(condition: UntilCondition, labe
   while (!condition() && Date.now() < end) await Bun.sleep(20);
   expect(condition(), label).toBe(true);
 }
+
+// #1830 S5f: the remaining declarations, one factory per body shape. Each export keeps the loop bound, sleep, parameters and failure behavior of the declarations it replaced; nothing here unifies two shapes that differ in any of them.
+type UntilAsyncCondition = () => boolean | Promise<boolean>;
+const sleepTimeout = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+/** Tries then throws `timed out waiting for <label>`; sync condition. */
+function throwTries(tries: number, interval: number, defaultLabel: string) {
+  return async (condition: UntilCondition, label: string = defaultLabel) => {
+    for (let i = 0; i < tries && !condition(); i++) await Bun.sleep(interval);
+    if (!condition()) throw new Error(`timed out waiting for ${label}`);
+  };
+}
+export const untilThrowTries300Sleep10P1 = throwTries(300, 10, "condition");
+
+/** Async condition, tries and interval as parameters with defaults, then throws. */
+function asyncThrowTries(defaultAttempts: number, defaultInterval: number) {
+  return async (condition: UntilAsyncCondition, label: string, attempts = defaultAttempts, interval = defaultInterval) => {
+    for (let i = 0; i < attempts && !(await condition()); i++) await Bun.sleep(interval);
+    if (!(await condition())) throw new Error(`timed out waiting for ${label}`);
+  };
+}
+export const untilThrowAsyncAttempts200Interval10P1 = asyncThrowTries(200, 10);
+export const untilThrowAsyncAttempts400Interval10P1 = asyncThrowTries(400, 10);
+
+/** Sync condition, a label and an attempts parameter, then throws. */
+function throwAttempts(defaultAttempts: number, interval: number) {
+  return async (condition: UntilCondition, label: string, attempts = defaultAttempts) => {
+    for (let i = 0; i < attempts && !condition(); i++) await Bun.sleep(interval);
+    if (!condition()) throw new Error(`timed out waiting for ${label}`);
+  };
+}
+export const untilThrowAttempts400Sleep20P1 = throwAttempts(400, 20);
+
+/** Sync condition and a tries parameter, expect without a label. */
+function expectTriesParam(defaultTries: number, interval: number) {
+  return async (condition: UntilCondition, tries = defaultTries) => {
+    for (let i = 0; i < tries && !condition(); i++) await Bun.sleep(interval);
+    expect(condition()).toBe(true);
+  };
+}
+export const untilExpectTriesParam400Sleep5P1 = expectTriesParam(400, 5);
+export const untilExpectTriesParam400Sleep10P1 = expectTriesParam(400, 10);
+
+/** Sync condition, a label and an attempts parameter, expect with the label. */
+function expectLabelAttempts(defaultAttempts: number, interval: number) {
+  return async (condition: UntilCondition, label: string, attempts = defaultAttempts): Promise<void> => {
+    for (let i = 0; i < attempts && !condition(); i++) await Bun.sleep(interval);
+    expect(condition(), label).toBe(true);
+  };
+}
+export const untilExpectLabelAttempts300Sleep20P1 = expectLabelAttempts(300, 20);
+
+/** Async condition, tries, expect with an optional label (the loop's early return and its final check make the same calls). */
+function asyncExpectTries(tries: number, interval: number) {
+  return async (condition: UntilAsyncCondition, label?: string) => {
+    for (let i = 0; i < tries && !(await condition()); i++) await Bun.sleep(interval);
+    expect(await condition(), label).toBe(true);
+  };
+}
+export const untilExpectAsyncTries400Sleep5P1 = asyncExpectTries(400, 5);
+export const untilExpectAsyncTries500Sleep10P1 = asyncExpectTries(500, 10);
+export const untilExpectAsyncTries300Sleep10P1 = asyncExpectTries(300, 10);
+
+/** Sync condition, the deadline label as a parameter with a default timeout. */
+function deadlineLabel(defaultTimeout: number, interval: number) {
+  return async (condition: UntilCondition, label: string, timeout = defaultTimeout) => {
+    const deadline = Date.now() + timeout;
+    while (!condition() && Date.now() < deadline) await Bun.sleep(interval);
+    expect(condition(), label).toBe(true);
+  };
+}
+export const untilExpectDeadline5000Sleep10LabelP1 = deadlineLabel(5000, 10);
+
+/** Async condition with a label and a timeout. */
+function asyncDeadlineLabel(defaultTimeout: number, interval: number) {
+  return async (condition: UntilAsyncCondition, label: string, timeout = defaultTimeout) => {
+    const deadline = Date.now() + timeout;
+    while (!(await condition()) && Date.now() < deadline) await Bun.sleep(interval);
+    expect(await condition(), label).toBe(true);
+  };
+}
+export const untilExpectDeadline3500Sleep15AsyncLabelP1 = asyncDeadlineLabel(3500, 15);
+
+export const until2000MsAt5Ms = deadlineUntil(2000, 5);
+export const until2500MsAt5Ms = deadlineUntil(2500, 5);
+
+/** Returns the condition's last value after a deadline, sleeping with setTimeout. */
+function returnDeadline(defaultMs: number, interval: number) {
+  return async (condition: UntilCondition, ms = defaultMs) => { const end = Date.now() + ms; while (!condition() && Date.now() < end) await sleepTimeout(interval); return condition(); };
+}
+function returnDeadlineAsync(defaultMs: number, interval: number) {
+  return async (condition: UntilAsyncCondition, ms = defaultMs) => { const end = Date.now() + ms; while (!(await condition()) && Date.now() < end) await sleepTimeout(interval); return await condition(); };
+}
+export const untilReturnDeadline8000Sleep20P1 = returnDeadline(8000, 20);
+export const untilReturnDeadline8000Sleep20AsyncP1 = returnDeadlineAsync(8000, 20);
+
+/** Yields to setImmediate between checks. */
+export async function untilExpectImmediateTries200P1(condition: UntilCondition): Promise<void> {
+  for (let attempt = 0; attempt < 200 && !condition(); attempt++) await new Promise<void>(resolve => setImmediate(resolve));
+  expect(condition()).toBe(true);
+}
+
+/** Sleeps with setTimeout; sync condition, expect without a label. */
+function expectTriesTimeout(tries: number, interval: number) {
+  return async (condition: UntilCondition) => {
+    for (let i = 0; i < tries && !condition(); i++) await new Promise((resolve) => setTimeout(resolve, interval));
+    expect(condition()).toBe(true);
+  };
+}
+export const untilExpectTries400Sleep5XP1 = expectTriesTimeout(400, 5);
+export const untilExpectTries200Sleep10XP1 = expectTriesTimeout(200, 10);
+
+/** performance.now deadline, throws with the label. */
+export const untilThrowPerfDeadline5000Sleep10P1 = async (condition: UntilCondition, label: string) => {
+  const deadline = performance.now() + 5000;
+  while (!condition() && performance.now() < deadline) await Bun.sleep(10);
+  if (!condition()) throw new Error(`timed out waiting for ${label}`);
+};
+
+/** A millisecond budget counted as ms / 10 sleeps of 10 ms. */
+export const untilExpectMs3000Sleep10P1 = async (condition: UntilCondition, ms = 3000) => { for (let i = 0; i < ms / 10 && !condition(); i++) await Bun.sleep(10); expect(condition()).toBe(true); };
+export const untilExpectLabelMs4000Sleep10P1 = async (condition: UntilCondition, label: string, ms = 4000) => { for (let i = 0; i < ms / 10 && !condition(); i++) await Bun.sleep(10); expect(condition(), label).toBe(true); };
+export const untilExpectDiagnosticTries300Sleep10P1 = async (condition: UntilCondition, diagnostic?: () => string) => { for (let i = 0; i < 300 && !condition(); i++) await Bun.sleep(10); expect(condition(), diagnostic?.()).toBe(true); };
+export const untilExpectDiagnosticMs6000Sleep10P1 = async (condition: UntilCondition, diagnostic?: () => string, ms = 6000) => { for (let i = 0; i < ms / 10 && !condition(); i++) await Bun.sleep(10); expect(condition(), diagnostic?.()).toBe(true); };
+export async function untilExpectDiagnosticTries400Sleep5P1(condition: UntilCondition, diagnostic: () => string = () => "adapter barrier not reached") {
+  for (let n = 0; n < 400 && !condition(); n++) await Bun.sleep(5);
+  expect(condition(), diagnostic()).toBe(true);
+}

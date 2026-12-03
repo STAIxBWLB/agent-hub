@@ -11,14 +11,10 @@ import type { Envelope } from "../src/hub/envelope.ts";
 import { readEvents } from "../src/hub/events.ts";
 import { summarize } from "../src/hub/report.ts";
 import { startFakeModelServer } from "./fakes/model-server.ts";
+import { until3000MsAt10Ms as until } from "./helpers/until.ts";
 
 const clean: (() => unknown)[] = [];
 afterEach(async () => { for (const fn of clean.splice(0).reverse()) await fn(); });
-const until = async (f: () => boolean, ms = 3000) => {
-  const end = Date.now() + ms;
-  while (!f() && Date.now() < end) await Bun.sleep(10);
-  expect(f()).toBe(true);
-};
 async function hub(modelUrl?: string, snapshots = false) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-reliability-"));
   clean.push(() => rmSync(cwd, { recursive: true, force: true }));

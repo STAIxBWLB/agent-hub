@@ -10,6 +10,7 @@ import { Briefs } from "../src/memory/brief.ts";
 import { citedIds, gather } from "../src/hub/ask.ts";
 import { Board } from "../src/hub/board.ts";
 import { extractNodes, MemoryStore } from "@staix/agent-mem";
+import { untilThrowAsyncAttempts200Interval10P1 as until } from "./helpers/until.ts";
 
 // #258 phase 1 through the hub: notes from the task flow land in tiers, approval promotes, PII and secrets stay out,
 // and the dashboard, briefs and the CLI read the same store.
@@ -21,10 +22,6 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 const temp = (name: string) => { const d = realpathSync(mkdtempSync(join(tmpdir(), `ahub-memnative-${name}-`))); dirs.push(d); return d; };
-const until = async (condition: () => boolean | Promise<boolean>, label: string, attempts = 200, interval = 10) => {
-  for (let i = 0; i < attempts && !(await condition()); i++) await Bun.sleep(interval);
-  if (!(await condition())) throw new Error(`timed out waiting for ${label}`);
-};
 const MARKERS = ["900101-1234567", "SECRET-PII-TITLE", "SECRET-PII-DETAIL"];
 
 async function hub(home: string, extra: Partial<typeof DEFAULT_CONFIG> = {}) {

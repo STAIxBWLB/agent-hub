@@ -13,12 +13,9 @@ import { processLiveness, processSignature } from "../src/pi/process-signature.t
 import type { RecoveryOperation } from "../src/cli/upgrade.ts";
 import { emulatedBoundedTools } from "./fakes/bounded-capabilities.ts";
 import { COMPAT } from "../src/adapters/compat.ts";
+import { untilExpectLabelAttempts300Sleep20P1 as until } from "./helpers/until.ts";
 
 /** Poll a named completion condition, never infer completion from elapsed sleep. */
-async function until(check: () => boolean, label: string, attempts = 300): Promise<void> {
-  for (let index = 0; index < attempts && !check(); index++) await Bun.sleep(20);
-  expect(check(), label).toBe(true);
-}
 function freeWindow(): number {
   for (let attempt = 0; attempt < 10; attempt++) {
     const probes: { stop(closeActiveConnections?: boolean): void }[] = [];

@@ -8,6 +8,7 @@ import { Board } from "../src/hub/board.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { hubGitSync } from "../src/hub/git.ts";
+import { untilReturnDeadline8000Sleep20AsyncP1 as until } from "./helpers/until.ts";
 
 // #785 P1b through the real path: a started daemon, hub_task_done over the control socket as the owner, and a `gh` executable on PATH.
 // The shim reads the CI conclusion from a file, so the test flips it exactly as GitHub would, and logs every call.
@@ -16,7 +17,6 @@ const NAMES = ["check (ubuntu-latest)", "check (macos-latest)", "seeded guards"]
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-const until = async (condition: () => boolean | Promise<boolean>, ms = 8000) => { const end = Date.now() + ms; while (!(await condition()) && Date.now() < end) await sleep(20); return await condition(); };
 
 async function rig(initial: "IN_PROGRESS" | "SUCCESS" = "IN_PROGRESS") {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-ci-watch-daemon-"))), project = join(root, "project"), bin = join(root, "bin"), stateDir = join(project, "state");

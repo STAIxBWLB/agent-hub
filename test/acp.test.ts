@@ -8,6 +8,7 @@ import { Bus } from "../src/hub/bus.ts";
 import { newEnvelope, type Envelope } from "../src/hub/envelope.ts";
 import { processTable } from "../src/hub/child-process.ts";
 import { ActiveFailureLatch, activeExit, classifyNativeTermination, QWEN_0_24_7_LOOP_PROTECTION_MESSAGE } from "../scripts/benchmarks/native-pi-qwen.ts";
+import { untilExpectTries200Sleep10XP1 as until } from "./helpers/until.ts";
 
 const FAKE = ["bun", join(import.meta.dir, "fakes/acp-server.ts")];
 let peer: AcpPeer | undefined;
@@ -22,10 +23,6 @@ async function setup(extra: Partial<AcpOptions> = {}) {
   await peer.start();
   return { bus, said };
 }
-const until = async (cond: () => boolean) => {
-  for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setTimeout(r, 10));
-  expect(cond()).toBe(true);
-};
 
 test("prompt round trip: chunks are aggregated into one reply that inherits the trace", async () => {
   const { bus, said } = await setup();

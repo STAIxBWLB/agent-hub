@@ -9,11 +9,8 @@ import { isAcpPeer } from "../src/adapters/acp.ts";
 import { hubGitSync } from "../src/hub/git.ts";
 import { realPath } from "../src/hub/project.ts";
 import type { Envelope } from "../src/hub/envelope.ts";
+import { untilExpectAsyncTries500Sleep10P1 as until } from "./helpers/until.ts";
 
-async function until(check: () => boolean | Promise<boolean>, label: string) {
-  for (let attempt = 0; attempt < 500; attempt++) { if (await check()) return; await Bun.sleep(10); }
-  expect(await check(), label).toBe(true);
-}
 class Replacement extends BasePeer {
   readonly received: Envelope[] = [];
   async start() { this.setState("idle"); }

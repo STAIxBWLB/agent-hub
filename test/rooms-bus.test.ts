@@ -7,6 +7,7 @@ import { DeliveryJournal } from "../src/hub/delivery-journal.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { newEnvelope, replyAudience, type Envelope, type PeerState } from "../src/hub/envelope.ts";
 import { renderTailEvent } from "../src/cli/tail-render.ts";
+import { untilExpectImmediateTries200P1 as until } from "./helpers/until.ts";
 
 const roots: string[] = [], buses: Bus[] = [];
 afterEach(() => { for (const bus of buses.splice(0)) bus.closeJournal(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -33,10 +34,6 @@ function fixture(options: ConstructorParameters<typeof Bus>[0] = {}) {
   const journal = new DeliveryJournal({ file: join(root, "hub.db"), projectRoot: root, projectId: "rooms", instanceId: crypto.randomUUID() });
   const bus = new Bus({ batchMs: 0, ...options, journal }); buses.push(bus);
   return { root, bus, journal };
-}
-async function until(check: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 200 && !check(); attempt++) await new Promise<void>(resolve => setImmediate(resolve));
-  expect(check()).toBe(true);
 }
 function deferred() { let resolve!: () => void; const promise = new Promise<void>(done => { resolve = done; }); return { promise, resolve }; }
 const remote = "codex@hub-a", room = "room-a";

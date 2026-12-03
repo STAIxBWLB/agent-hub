@@ -14,14 +14,10 @@ import { realPath } from "../src/hub/project.ts";
 import type { InstancesConfig } from "../src/hub/instances.ts";
 import { PiPeer } from "../src/adapters/pi.ts";
 import { startFakeModelServer } from "./fakes/model-server.ts";
+import { untilExpectDeadline5000Sleep10LabelP1 as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-async function until(condition: () => boolean, label: string) {
-  const deadline = Date.now() + 5000;
-  while (!condition() && Date.now() < deadline) await Bun.sleep(10);
-  expect(condition(), label).toBe(true);
-}
 const instances: InstancesConfig = { "pi-a": { kind: "pi", roles: ["reviewer"], start_mode: "headless" }, "pi-b": { kind: "pi", roles: ["reviewer"], start_mode: "headless" } };
 async function fixture() {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-instance-pi-"))), stateDir = join(root, "state"), record = join(root, "native-identities.jsonl"), wrapper = join(root, "fake-pi.ts");

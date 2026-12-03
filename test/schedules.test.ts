@@ -11,6 +11,7 @@ import { validSourceId } from "../src/hub/sources.ts";
 import { MIN_EVERY_MS, SOURCE_ID, parseCron, cronNext, cronMinGapMinutes, scheduleNext, scheduleWhen, schedulePeriodText, checkZone, parseEvery, scheduledDetail, ScheduleStore, scheduleKeyOf, schedulesConfig, scheduleViews, type ScheduleEntry } from "../src/hub/schedules.ts";
 import { ALL_MACHINE_LOCAL, MACHINE_LOCAL } from "../src/hub/config-trust.ts";
 import { Tasks, type TasksDeps } from "../src/hub/tasks.ts";
+import { untilExpectTries400Sleep5XP1 as until } from "./helpers/until.ts";
 
 // agent-hub #512 (hub task #330): machine-local schedules, AC1 and AC3. Spec: "Schedules and folder triggers (#512)".
 class Peer extends BasePeer {
@@ -264,7 +265,6 @@ async function screened() {
   });
   return { ...f, screen, hold };
 }
-const until = async (condition: () => boolean) => { for (let i = 0; i < 400 && !condition(); i++) await new Promise(resolve => setTimeout(resolve, 5)); expect(condition()).toBe(true); };
 
 test("a hold that begins while the PII screen is awaited stops the write: nothing is proposed, the tick counts as a skip, and the next one runs", async () => {
   const f = await screened(), e = entry({ id: "late" });

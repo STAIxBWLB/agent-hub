@@ -10,16 +10,13 @@ import type { ReviewBrief } from "../src/hub/review-brief.ts";
 import { DEFAULT_SPECS_CONFIG, type SpecsCheckReport } from "../src/hub/specs.ts";
 import { Tasks, type TasksDeps } from "../src/hub/tasks.ts";
 import { TASK_TOOLS } from "../src/hub/hub-tools.ts";
+import { untilExpectImmediateTries200P1 as until } from "./helpers/until.ts";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const dispose of cleanup.splice(0).reverse()) dispose(); });
 
 const HEAD = "a".repeat(40);
 const baseReport = (head = HEAD) => ({ head, complete: true, errors: 0, unchanged: [{ id: "bus", path: "docs/design/bus.md", title: "Bus" }], changed: [] });
-const until = async (condition: () => boolean) => {
-  for (let i = 0; i < 200 && !condition(); i++) await new Promise<void>(resolve => setImmediate(resolve));
-  expect(condition()).toBe(true);
-};
 
 function fixture(review: "report" | "require" | "off" = "report", options: { complete?: boolean; hasHead?: boolean; piiTask?: boolean; enabled?: boolean; noConfig?: boolean; noInspector?: boolean; privateTurn?: (peer: string) => boolean; specsRead?: TasksDeps["specsRead"]; specNotice?: TasksDeps["specNotice"]; inspectSpecs?: TasksDeps["inspectSpecs"]; reviewBrief?: TasksDeps["reviewBrief"]; check?: TasksDeps["check"]; runCheck?: TasksDeps["runCheck"] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ahub-specs-tasks-"));

@@ -8,14 +8,10 @@ import { hubGitSync } from "../src/hub/git.ts";
 import { realPath } from "../src/hub/project.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { createHash } from "node:crypto";
+import { untilExpectDeadline3500Sleep15AsyncLabelP1 as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-async function until(condition: () => boolean | Promise<boolean>, label: string, timeout = 3500) {
-  const deadline = Date.now() + timeout;
-  while (!(await condition()) && Date.now() < deadline) await Bun.sleep(15);
-  expect(await condition(), label).toBe(true);
-}
 async function fixture(options: { claude?: boolean; trackedRouting?: boolean; codex?: boolean; kimi?: boolean; kimiTui?: boolean; roles?: Record<string, string[]>; limits?: boolean; embedded?: boolean; malformedInitial?: boolean } = {}) {
   const dir = realPath(mkdtempSync(join(tmpdir(), "ahub-reload-authority-"))), state = join(dir, ".agenthub/state");
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));

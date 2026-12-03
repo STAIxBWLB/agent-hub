@@ -23,16 +23,13 @@ import { parse as parseOverlaps } from "../scripts/overlaps.ts";
 import { startFakeMemWorker } from "./fakes/mem-worker.ts";
 import { startFakeModelServer, toolCall } from "./fakes/model-server.ts";
 import { syntheticClaudeParentEvidenceSetup } from "./fakes/claude-channel-parent.ts";
+import { untilThrowTries300Sleep10P1 as until } from "./helpers/until.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const fn of cleanup.splice(0).reverse()) await fn();
 });
-const until = async (cond: () => boolean, what = "condition") => {
-  for (let i = 0; i < 300 && !cond(); i++) await Bun.sleep(10);
-  if (!cond()) throw new Error(`timed out waiting for ${what}`);
-};
 
 test("global attention summary persists while full items stay console-role only (#280)", async () => {
   const { stateDir, console_ } = await hub();

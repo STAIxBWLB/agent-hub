@@ -7,13 +7,13 @@ import { Board } from "../src/hub/board.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { hubGitSync } from "../src/hub/git.ts";
+import { untilReturnDeadline8000Sleep20P1 as until } from "./helpers/until.ts";
 
 // #1856 T3 through the real path: a started daemon, the person's console socket and a `gh` shim on PATH.
 const head = "b".repeat(40);
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-const until = async (condition: () => boolean, ms = 8000) => { const end = Date.now() + ms; while (!condition() && Date.now() < end) await sleep(20); return condition(); };
 
 async function rig(conductor = false) {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-sdlc-sync-"))), project = join(root, "project"), bin = join(root, "bin"), stateDir = join(project, "state");

@@ -10,6 +10,7 @@ import { readEvents } from "../src/hub/events.ts";
 import { summarizeByTask } from "../src/hub/report.ts";
 import { taskRecords } from "../src/hub/research.ts";
 import { useEnvironmentScope } from "./helpers/env-scope.ts";
+import { untilThrowAttempts400Sleep20P1 as until } from "./helpers/until.ts";
 
 // #1278 through a real daemon and the fake ACP peer: the permission and completion the peer causes are written with the attribution of the task its delivery belongs to, and the report and the research record read the same numbers from the log.
 
@@ -17,7 +18,6 @@ useEnvironmentScope();
 const cleanup: (() => unknown | Promise<unknown>)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
 const ROOT = join(import.meta.dir, "..");
-const until = async (condition: () => boolean, label: string, attempts = 400) => { for (let i = 0; i < attempts && !condition(); i++) await Bun.sleep(20); if (!condition()) throw new Error(`timed out waiting for ${label}`); };
 
 test("a permission asked during a delivery of a task is attributed to that task, and the report and record agree", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ahub-person-attribution-")), stateDir = join(dir, "state");

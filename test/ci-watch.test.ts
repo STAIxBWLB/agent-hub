@@ -10,6 +10,7 @@ import { BasePeer } from "../src/hub/peers.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { sdlcConfig, type SdlcGh } from "../src/hub/sdlc.ts";
 import { Tasks } from "../src/hub/tasks.ts";
+import { untilReturnDeadlineMsSleep5P1 as until } from "./helpers/until.ts";
 
 // #785 P1b: one bounded CI watcher per exact PR head, with a fake gh. Intervals are a few milliseconds; nothing here waits on a real runner.
 const head = "a".repeat(40), newer = "b".repeat(40);
@@ -17,7 +18,6 @@ const NAMES = ["check (ubuntu-latest)", "check (macos-latest)", "seeded guards"]
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const close of cleanup.splice(0)) close(); });
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-const until = async (condition: () => boolean, ms = 3000) => { const end = Date.now() + ms; while (!condition() && Date.now() < end) await sleep(5); return condition(); };
 
 class Recorder extends BasePeer {
   received: Envelope[] = [];

@@ -12,10 +12,10 @@ import { InvocationLedger, RESULT_MAX } from "../src/hub/invocations.ts";
 import { acpManifest } from "../src/adapters/native-capabilities.ts";
 import { newEnvelope, replyAudience, replyParent, type Envelope } from "../src/hub/envelope.ts";
 import type { CapabilityManifest } from "../src/hub/capabilities.ts";
+import { untilExpectLabelMs4000Sleep10P1 as until } from "./helpers/until.ts";
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const fn of cleanups.splice(0).reverse()) await fn(); });
-const until = async (check: () => boolean, label: string, ms = 4000) => { for (let i = 0; i < ms / 10 && !check(); i++) await Bun.sleep(10); expect(check(), label).toBe(true); };
 
 /** A peer that records each delivery and answers like an adapter: `answer` returns the text of its reply (or undefined for no reply). */
 class Callee extends BasePeer {

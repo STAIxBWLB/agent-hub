@@ -8,15 +8,11 @@ import { CompletionStore } from "../src/hub/completions-store.ts";
 import { realPath } from "../src/hub/project.ts";
 import { readEvents } from "../src/hub/events.ts";
 import { readFileSync } from "node:fs";
+import { untilThrowPerfDeadline5000Sleep10P1 as until } from "./helpers/until.ts";
 
 const session = "session_12345678-1234-1234-1234-123456789abc";
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
-const until = async (condition: () => boolean, label: string) => {
-  const deadline = performance.now() + 5000;
-  while (!condition() && performance.now() < deadline) await Bun.sleep(10);
-  if (!condition()) throw new Error(`timed out waiting for ${label}`);
-};
 
 async function rig() {
   const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-kimi-completion-"))), stateDir = join(cwd, "state"), home = join(cwd, "kimi-home");

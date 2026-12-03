@@ -7,12 +7,12 @@ import { realPath } from "../src/hub/project.ts";
 import { mcpServerOptions, mcpToolList } from "../src/hub/mcp-bridge-core.ts";
 import { DEFAULT_ROLES } from "../src/hub/hub-tools.ts";
 import { projectProfile } from "../src/hub/profiles.ts";
+import { untilReturnDeadline8000Sleep20P1 as until } from "./helpers/until.ts";
 
 // #1780 T2a-2c: an endpoint session is admitted by the control path, serves initialize, tools/list and tools/call, and keeps the account label and no path (AC7).
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-const until = async (condition: () => boolean, ms = 8000) => { const end = Date.now() + ms; while (!condition() && Date.now() < end) await sleep(20); return condition(); };
 
 async function boot(extra: Record<string, unknown> = {}) {
   const root = realPath(mkdtempSync(join(process.env.TMPDIR ?? "/tmp", "ahs-"))), project = join(root, "project"), stateDir = join(project, "state"), home = mkdtempSync("/tmp/ahm-");

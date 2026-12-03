@@ -11,6 +11,7 @@ import { shellQuote } from "../src/cli/shell-quote.ts";
 import { profile, sandboxAvailable, sandboxedExec } from "../src/local/sandbox.ts";
 import { proveReadOnlyShell } from "../src/hub/read-only-shell-proof.ts";
 import { hostShellEnvironment } from "../src/local/shell-environment.ts";
+import { untilExpectDeadlineTimeoutSleep10AsyncP1 as until } from "./helpers/until.ts";
 
 const cleanup: (() => Promise<void> | void)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
@@ -40,11 +41,6 @@ async function raw(command: string, headers: Record<string, string> = {}, extra:
     });
     call.once("error", reject); call.end(body);
   });
-}
-async function until(condition: () => boolean | Promise<boolean>, label: string) {
-  const end = Date.now() + 4000;
-  while (!await condition() && Date.now() < end) await Bun.sleep(10);
-  expect(await condition(), label).toBe(true);
 }
 
 test("wrapper preserves exact fd bytes and target status; command contains no grant payload", async () => {

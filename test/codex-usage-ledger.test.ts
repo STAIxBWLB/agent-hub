@@ -2,12 +2,12 @@ import { afterEach, expect, test } from "bun:test";
 import { CodexPeer } from "../src/adapters/codex-appserver.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { newEnvelope } from "../src/hub/envelope.ts";
+import { untilExpectMs3000Sleep10P1 as until } from "./helpers/until.ts";
 
 // #683 U1: Codex's usage breakdown. A fake app-server that reports a distinct, non-zero value for every kind, so a mix-up of
 // input, cached input, output and reasoning cannot cancel out (the shared fake reports cached and reasoning as 0).
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); await Bun.sleep(100); /* let a stopped native child report its exit before the next test */ });
-const until = async (cond: () => boolean, ms = 3000) => { for (let i = 0; i < ms / 10 && !cond(); i++) await Bun.sleep(10); expect(cond()).toBe(true); };
 
 type Kinds = { totalTokens: number; inputTokens: number; cachedInputTokens: number; outputTokens: number; reasoningOutputTokens: number };
 /** A minimal `codex app-server`: one thread, one turn per prompt, and a `thread/tokenUsage/updated` per turn from `script`. */

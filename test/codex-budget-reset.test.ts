@@ -5,15 +5,11 @@ import { join } from "node:path";
 import { CodexPeer } from "../src/adapters/codex-appserver.ts";
 import { Budget, codexWindows, DEFAULT_BUDGET, type BudgetLedgerEntry } from "../src/hub/budget.ts";
 import { startFakeAppServer } from "./fakes/app-server.ts";
+import { until2500MsAt5Ms as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown | Promise<unknown>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 const NORMAL = 424_242;
-const until = async (condition: () => boolean) => {
-  const deadline = Date.now() + 2500;
-  while (!condition() && Date.now() < deadline) await Bun.sleep(5);
-  expect(condition()).toBe(true);
-};
 function pollClock() {
   const set = globalThis.setTimeout, clear = globalThis.clearTimeout;
   type Timer = ReturnType<typeof setTimeout>;
