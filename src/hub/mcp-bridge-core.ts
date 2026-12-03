@@ -47,8 +47,11 @@ const TOOLS_INSTRUCTIONS = ["agent-hub task tools for this project. Messages fro
     : { capabilities: channel ? { experimental: { "claude/channel": {} }, tools: { listChanged: true } } : { tools: { listChanged: true } }, instructions: INSTRUCTIONS };
 }
 
+/** What the tool list reads of a surface: no roles and no catalog, so a list or a reconnect comparison never rereads them. */
+export type McpToolSurface = Pick<McpSurface, "toolsMode" | "channel" | "permissionTool" | "deliveryOnly" | "profile">;
+
 /** The `tools/list` result for this surface and the lifecycle facts the hub reported. */
-export function mcpToolList(surface: McpSurface, lifecycle: Awaited<ReturnType<typeof activeLifecycle>>) {
+export function mcpToolList(surface: McpToolSurface, lifecycle: Awaited<ReturnType<typeof activeLifecycle>>) {
   const { toolsMode, channel, permissionTool, deliveryOnly, profile } = surface;
   return {
   tools: projectToolList([
