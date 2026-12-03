@@ -2,13 +2,13 @@ import type { SdlcGh } from "./sdlc.ts";
 
 type IssueState = "open" | "closed";
 
-export const ROADMAP_ISSUE_CEILING = 1000;
+const ROADMAP_ISSUE_CEILING = 1000;
 export const GRAPHQL_CHUNK = 50;
 
-export interface GraphqlIssue { number: number; state: "OPEN" | "CLOSED"; milestone: number | null }
+interface GraphqlIssue { number: number; state: "OPEN" | "CLOSED"; milestone: number | null }
 
 /** One literal read-only query for up to 50 integer issue aliases of one repository (`graphqlQueryOnly`-compatible). */
-export function graphqlIssueArgs(repo: string, numbers: readonly number[]): string[] {
+function graphqlIssueArgs(repo: string, numbers: readonly number[]): string[] {
   const slash = repo.indexOf("/");
   if (slash < 1 || numbers.length < 1 || numbers.length > GRAPHQL_CHUNK || numbers.some(n => !Number.isSafeInteger(n) || n < 1)) throw new Error("invalid graphql issue chunk");
   const fields = numbers.map(n => `i${n}:issue(number:${n}){number url state milestone{number}}`).join(" ");
