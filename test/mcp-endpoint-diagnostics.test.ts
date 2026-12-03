@@ -14,7 +14,8 @@ function leaveStaleSocket(path: string) {
   expect(existsSync(path)).toBe(true);
 }
 
-test("a probe that fails with EACCES names the errno and what to check, and does not claim another hub serves the socket", async () => {
+// Root ignores a mode-000 socket file, so on a privileged runner the probe would not fail with EACCES.
+test.skipIf(process.getuid?.() === 0)("a probe that fails with EACCES names the errno and what to check, and does not claim another hub serves the socket", async () => {
   const home = homeDir();
   const first = await start(home);
   if (!first.ok) throw new Error(first.refusal);
