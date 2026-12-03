@@ -26,7 +26,7 @@ const compatOut = "plugins/agent-hub/compat.json";
 const version = JSON.parse(readFileSync("package.json", "utf8")).version;
 const compatTable = publishedCompatText(version);
 
-const result = await Bun.build({ entrypoints: ["src/adapters/claude-channel.ts", "src/cli/kimi-facts-hook.ts"], target: "bun", minify: false });
+const result = await Bun.build({ entrypoints: ["src/adapters/claude-relay.ts", "src/cli/kimi-facts-hook.ts"], target: "bun", minify: false });
 if (!result.success) {
   console.error(result.logs.join("\n"));
   process.exit(1);
@@ -36,7 +36,7 @@ const output = async (name) => {
   if (!found) throw new Error(`build output missing: ${name}`);
   return found.text();
 };
-const code = await output("claude-channel.js");
+const code = await output("claude-relay.js");
 const kimiHook = await output("kimi-facts-hook.js");
 const policyWorker = await Bun.build({ entrypoints: ["src/adapters/kimi-review-policy-worker.ts"], target: "bun", minify: false });
 if (!policyWorker.success) {
