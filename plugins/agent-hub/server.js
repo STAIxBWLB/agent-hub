@@ -3,6 +3,7 @@ var __create = Object.create;
 var __getProtoOf = Object.getPrototypeOf;
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
 function __accessProp(key) {
   return this[key];
@@ -31,7 +32,37 @@ var __toESM = (mod, isNodeMode, target) => {
     cache.set(mod, to);
   return to;
 };
+var __toCommonJS = (from) => {
+  var entry = (__moduleCache ??= new WeakMap).get(from), desc;
+  if (entry)
+    return entry;
+  entry = __defProp({}, "__esModule", { value: true });
+  if (from && typeof from === "object" || typeof from === "function") {
+    for (var key of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(entry, key))
+        __defProp(entry, key, {
+          get: __accessProp.bind(from, key),
+          enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable
+        });
+  }
+  __moduleCache.set(from, entry);
+  return entry;
+};
+var __moduleCache;
 var __commonJS = (cb, mod) => () => (mod || cb((mod = { exports: {} }).exports, mod), mod.exports);
+var __returnValue = (v) => v;
+function __exportSetter(name, newValue) {
+  this[name] = __returnValue.bind(null, newValue);
+}
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, {
+      get: all[name],
+      enumerable: true,
+      configurable: true,
+      set: __exportSetter.bind(all, name)
+    });
+};
 var __esm = (fn, res, err) => () => {
   if (fn)
     try {
@@ -109,6 +140,23 @@ var init_platform = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/purge-intent.ts
+import { lstatSync as lstatSync6 } from "fs";
+import { join as join7 } from "path";
+function barrierPresent(home, file) {
+  try {
+    return lstatSync6(join7(home, file), { throwIfNoEntry: false }) !== undefined;
+  } catch {
+    return true;
+  }
+}
+function purgePending(home) {
+  return barrierPresent(home, PURGE_INTENT_FILE);
+}
+function assertNoPendingPurge(home) {
+  if (purgePending(home))
+    throw new Error(PURGE_PENDING);
+}
+var PURGE_INTENT_FILE = "purge-intent.json", PURGE_PENDING = "A local purge is pending; keep the home closed and use amem doctor to check status.";
 var init_purge_intent = () => {};
 
 // node_modules/@staix/agent-mem/src/memory/recap-scratch.ts
@@ -126,7 +174,85 @@ var init_project = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/policy.ts
-var MAX_BYTES3, MAX_STRING_BYTES, flags;
+import { types as types6 } from "util";
+function snapshot(value) {
+  let nodes = 0, bytes = 0;
+  const seen = new Set, texts = [];
+  const add = (text) => {
+    const length = Buffer.byteLength(text);
+    if (length > MAX_STRING_BYTES || (bytes += length) > MAX_BYTES3)
+      throw new Error("policy bound");
+    texts.push(text);
+  };
+  const visit = (input, depth) => {
+    if (depth > MAX_DEPTH || ++nodes > MAX_NODES)
+      throw new Error("policy bound");
+    if (input === null || typeof input === "boolean") {
+      bytes += 5;
+      return input;
+    }
+    if (typeof input === "number") {
+      if (!Number.isFinite(input))
+        throw new Error("policy shape");
+      bytes += 24;
+      return input;
+    }
+    if (typeof input === "string") {
+      add(input);
+      return input;
+    }
+    if (!input || typeof input !== "object" || types6.isProxy(input) || seen.has(input))
+      throw new Error("policy shape");
+    const array = Array.isArray(input), prototype = Object.getPrototypeOf(input);
+    if (array ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null)
+      throw new Error("policy shape");
+    if (Object.getOwnPropertySymbols(input).length)
+      throw new Error("policy shape");
+    seen.add(input);
+    try {
+      const descriptors = Object.getOwnPropertyDescriptors(input);
+      if (array) {
+        const length = descriptors.length?.value;
+        if (!Number.isSafeInteger(length) || length > MAX_NODES || Object.keys(descriptors).length !== length + 1)
+          throw new Error("policy shape");
+        const output = [];
+        for (let index = 0;index < length; index++) {
+          const descriptor = descriptors[String(index)];
+          if (!descriptor || !("value" in descriptor) || !descriptor.enumerable)
+            throw new Error("policy shape");
+          output.push(visit(descriptor.value, depth + 1));
+        }
+        return output;
+      }
+      const output = Object.create(null);
+      for (const [key, descriptor] of Object.entries(descriptors)) {
+        if (!("value" in descriptor) || !descriptor.enumerable)
+          throw new Error("policy shape");
+        add(key);
+        const flag = fold(key).replace(/[_-]/g, "");
+        if (flags.has(flag) && descriptor.value !== false)
+          throw new Error("private value");
+        const item = visit(descriptor.value, depth + 1);
+        if (typeof item === "string")
+          add(`${key}: ${item}`);
+        output[key] = item;
+      }
+      return output;
+    } finally {
+      seen.delete(input);
+    }
+  };
+  try {
+    const copy = visit(value, 0);
+    return bytes <= MAX_BYTES3 ? { value: copy, texts } : undefined;
+  } catch {
+    return;
+  }
+}
+function memoryPolicySnapshot(value) {
+  return snapshot(value)?.value;
+}
+var MAX_DEPTH = 16, MAX_NODES = 4096, MAX_BYTES3, MAX_STRING_BYTES, fold = (text) => text.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "").toLowerCase().replace(/\\/g, "/"), flags;
 var init_policy = __esm(() => {
   init_screen();
   init_platform();
@@ -190,7 +316,7 @@ var init_brief_curated = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/profile-marker-cache.ts
-import { lstatSync as lstatSync6 } from "fs";
+import { lstatSync as lstatSync7 } from "fs";
 function sameMetadataStamp(a, b) {
   return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
 }
@@ -202,12 +328,15 @@ function freezeMetadata(value) {
   }
   return value;
 }
+function isMetadataSnapshot(value) {
+  return !!value && typeof value === "object" && snapshots.has(value);
+}
 function metadataReader(read) {
   const entries = new Map;
   return (path) => {
     let before;
     try {
-      before = lstatSync6(path, { bigint: true, throwIfNoEntry: false });
+      before = lstatSync7(path, { bigint: true, throwIfNoEntry: false });
     } catch {
       entries.delete(path);
       return read(path)?.value;
@@ -242,21 +371,278 @@ var snapshots;
 var init_profile_marker_cache = __esm(() => {
   snapshots = new WeakSet;
 });
+
+// node_modules/@staix/agent-mem/src/memory/lazy-module.ts
+function lazyModule(load) {
+  let loaded;
+  return () => (loaded ??= { value: load() }).value;
+}
+// node_modules/@staix/agent-mem/src/memory/profile-lock-diagnostic.ts
+function rememberProfileLockError(error, text) {
+  if (Object.values(messages).includes(text))
+    recognised.set(error, text);
+}
+var messages, recognised;
+var init_profile_lock_diagnostic = __esm(() => {
+  init_platform();
+  messages = {
+    shards: "An interrupted or still-running shard migration retains profile.lock; wait for it to finish or run amem migrate --shards --resume.",
+    prune: "An interrupted or still-running public-prune view migration retains profile.lock; wait for it to finish or run amem migrate --public-prune-view --resume.",
+    activation: "An interrupted or still-running sync-placement activation retains profile.lock; run amem migrate --sync-placement --resume, or amem migrate --sync-placement --abandon only while both markers retain their original v2 bytes.",
+    renewal: "An interrupted or still-running writer-inventory renewal retains profile.lock; run amem migrate --sync-placement --resume, or amem migrate --sync-placement --abandon only before the first commit-log byte.",
+    staging: "An interrupted or still-running writer-inventory renewal retains profile.lock and unpublished intent staging; run amem migrate --sync-placement --abandon, then amem migrate --sync-placement --dry-run before another apply."
+  };
+  recognised = new WeakMap;
+});
+
+// node_modules/@staix/agent-mem/src/memory/binding-read-set.ts
+function reportBindingRead(path) {
+  collector?.(path);
+}
+function collectBindingReads(work) {
+  const previous = collector, paths = [];
+  collector = (path) => {
+    if (!paths.includes(path))
+      paths.push(path);
+  };
+  try {
+    return { value: work(), paths };
+  } finally {
+    collector = previous;
+  }
+}
+var collector;
+
 // node_modules/@staix/agent-mem/src/memory/home-identity.ts
-var resolved;
+function homeIdentityHash(home, stat, pinned) {
+  const current = hashFor(home, stat.dev, stat);
+  if (pinned === undefined || pinned === current)
+    return current;
+  const key = JSON.stringify([pinned, home, String(stat.dev), String(stat.ino), String(stat.uid)]);
+  const known = resolved.get(key);
+  if (known !== undefined)
+    return known;
+  let result = current;
+  const base = stat.dev & ~0xffffn;
+  for (let low = 0n;low <= 0xffffn; low++)
+    if (hashFor(home, base | low, stat) === pinned) {
+      result = pinned;
+      break;
+    }
+  resolved.set(key, result);
+  return result;
+}
+var hashFor = (home, dev, stat) => hashJSON([home, String(dev), String(stat.ino), String(stat.uid)]), resolved, homeIdentityMatches = (expected, home, stat) => homeIdentityHash(home, stat, expected) === expected;
 var init_home_identity = __esm(() => {
   init_generation();
   resolved = new Map;
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-plan.ts
+import { types as types7 } from "util";
+function object(value, keys) {
+  if (!value || typeof value !== "object" || Array.isArray(value) || types7.isProxy(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
+    return fail5();
+  const fields = Object.getOwnPropertyDescriptors(value);
+  if (Object.keys(fields).length !== keys.length || keys.some((key) => !Object.hasOwn(fields, key)))
+    return fail5();
+  const result = {};
+  for (const key of keys) {
+    const field = fields[key];
+    if (!("value" in field) || !field.enumerable)
+      return fail5();
+    result[key] = field.value;
+  }
+  return result;
+}
+function list2(value) {
+  if (!Array.isArray(value) || types7.isProxy(value) || Object.getPrototypeOf(value) !== Array.prototype || value.length > INVENTORY_MAX || Object.getOwnPropertySymbols(value).length)
+    return fail5("bound");
+  const fields = Object.getOwnPropertyDescriptors(value);
+  if (Object.keys(fields).length !== value.length + 1)
+    return fail5();
+  const result = [];
+  for (let at = 0;at < value.length; at++) {
+    const field = fields[String(at)];
+    if (!field || !("value" in field) || !field.enumerable)
+      return fail5();
+    result.push(field.value);
+  }
+  return result;
+}
+function bounded(value) {
+  if (Buffer.byteLength(canonicalJSON(value)) > LOCAL_METADATA_MAX_BYTES)
+    fail5("bound");
+}
+function realms(value) {
+  const result = list2(value).map((item) => {
+    if (!item || typeof item !== "object" || types7.isProxy(item))
+      return fail5();
+    const scope = Object.getOwnPropertyDescriptor(item, "scope")?.value;
+    const row = object(item, scope === "user" ? ["scope", "bindingHash"] : ["scope", "keyHash", "bindingHash"]);
+    if (!hex(row.bindingHash))
+      return fail5();
+    if (row.scope === "user")
+      return { scope: "user", bindingHash: row.bindingHash };
+    if (row.scope !== "project" || !hex(row.keyHash))
+      return fail5();
+    return { scope: "project", keyHash: row.keyHash, bindingHash: row.bindingHash };
+  });
+  const key = (row) => row.scope === "user" ? "user" : `project:${row.keyHash}`;
+  result.sort((a, b) => key(a).localeCompare(key(b)));
+  if (new Set(result.map(key)).size !== result.length)
+    return fail5();
+  return result;
+}
+function writers(value) {
+  const result = list2(value).map((item) => {
+    const row = object(item, ["writerId", "version", "pin", "publicationFormat", "compatible"]);
+    if (!hex(row.writerId) || !hex(row.pin) || typeof row.version !== "string" || row.version.length > 64 || /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.exec(row.version)?.[0] !== row.version || row.publicationFormat !== PLACEMENT_FORMAT || row.compatible !== true)
+      return fail5("attestation");
+    return { writerId: row.writerId, version: row.version, pin: row.pin, publicationFormat: PLACEMENT_FORMAT, compatible: true };
+  }).sort((a, b) => a.writerId.localeCompare(b.writerId));
+  if (!result.length || new Set(result.map((row) => row.writerId)).size !== result.length)
+    return fail5("attestation");
+  return result;
+}
+function validatePlacementPlan(value) {
+  const row = object(value, ["schema", "generation", "contextHash", "previousProfileHash", "previousShardsHash", "targetProfile", "targetShardsHash", "realms", "writers", "legacySyncQuiesced", "seal"]);
+  if (row.schema !== PLACEMENT_ACTIVATION_PLAN_SCHEMA || !hex(row.generation, 32) || ![row.contextHash, row.previousProfileHash, row.previousShardsHash, row.targetShardsHash, row.seal].every((value) => hex(value)) || row.legacySyncQuiesced !== true)
+    return fail5();
+  let targetProfile;
+  try {
+    targetProfile = validatePlacementProfile(row.targetProfile);
+  } catch {
+    return fail5();
+  }
+  if (targetProfile.generation !== row.generation)
+    return fail5();
+  const body = {
+    schema: PLACEMENT_ACTIVATION_PLAN_SCHEMA,
+    generation: row.generation,
+    contextHash: row.contextHash,
+    previousProfileHash: row.previousProfileHash,
+    previousShardsHash: row.previousShardsHash,
+    targetProfile,
+    targetShardsHash: row.targetShardsHash,
+    realms: realms(row.realms),
+    writers: writers(row.writers),
+    legacySyncQuiesced: true
+  };
+  if (hashJSON(body) !== row.seal)
+    return fail5();
+  const plan = { ...body, seal: row.seal };
+  bounded(plan);
+  return plan;
+}
+var INVENTORY_MAX = 256, PLACEMENT_ACTIVATION_PLAN_SCHEMA = "agent-mem.sync-placement-activation-plan/v1", messages2, SyncPlacementPlanError, fail5 = (code = "invalid") => {
+  throw new SyncPlacementPlanError(code);
+}, hex = (value, length = 64) => typeof value === "string" && value.length === length && /^[a-f0-9]+$/.test(value);
 var init_sync_placement_plan = __esm(() => {
   init_generation();
   init_sync_placement_format();
+  messages2 = {
+    invalid: "sync placement plan is invalid; create and review a new complete plan before continuing",
+    bound: "sync placement plan exceeds supported metadata bounds; use a supported bounded migration before continuing",
+    base: "sync placement activation requires an active v2 public-prune shard base; run the person-authorized migrations first",
+    attestation: "sync placement activation requires compatible exact-pinned writers and quiesced legacy sync; upgrade and attest every sharing writer first",
+    authorization: "sync placement activation validation requires explicit person authorization; review the plan through an authenticated person port",
+    changed: "sync placement activation bindings changed or are unavailable; capture and review a fresh plan before continuing"
+  };
+  SyncPlacementPlanError = class SyncPlacementPlanError extends Error {
+    code;
+    constructor(code) {
+      super(messages2[code]);
+      this.code = code;
+      this.name = "SyncPlacementPlanError";
+    }
+  };
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-journal-format.ts
-var PLACEMENT_JOURNAL_CHUNK_MAX_BYTES, PLACEMENT_JOURNAL_ROOT_MAX_BYTES, PLACEMENT_CHECKPOINT_COMMAND = "amem migrate --sync-placement --checkpoint", PLACEMENT_CHECKPOINT_PENDING_MESSAGE;
+function object2(value, required, optional = []) {
+  const copy = memoryPolicySnapshot(value);
+  if (!copy || typeof copy !== "object" || Array.isArray(copy))
+    return fail6();
+  const keys = Object.keys(copy), allowed = new Set([...required, ...optional]);
+  if (keys.length < required.length || keys.length > allowed.size || required.some((key) => !Object.hasOwn(copy, key)) || keys.some((key) => !allowed.has(key)))
+    return fail6();
+  return copy;
+}
+function bounded2(value) {
+  if (Buffer.byteLength(canonicalJSON(value) + `
+`) > PLACEMENT_JOURNAL_CHUNK_MAX_BYTES)
+    return fail6("bound");
+  return value;
+}
+function validatePlacementEpoch(value) {
+  const row = object2(value, ["schema", "publicationFormat", "generation", "homeHash", "contextHash", "nonce"]);
+  if (row.schema !== PLACEMENT_EPOCH_SCHEMA || row.publicationFormat !== PLACEMENT_FORMAT || !hex2(row.generation, 32) || !hex2(row.homeHash, 64) || !hex2(row.contextHash, 64) || !hex2(row.nonce, 32))
+    return fail6();
+  return bounded2({ schema: PLACEMENT_EPOCH_SCHEMA, publicationFormat: PLACEMENT_FORMAT, generation: row.generation, homeHash: row.homeHash, contextHash: row.contextHash, nonce: row.nonce });
+}
+function validatePlacementActiveFence(value) {
+  const row = object2(value, ["schema", "epochHash", "homeHash", "generation"]);
+  if (row.schema !== PLACEMENT_ACTIVE_FENCE_SCHEMA || !hex2(row.epochHash, 64) || !hex2(row.homeHash, 64) || !hex2(row.generation, 32))
+    return fail6();
+  return bounded2({ schema: PLACEMENT_ACTIVE_FENCE_SCHEMA, epochHash: row.epochHash, homeHash: row.homeHash, generation: row.generation });
+}
+function validatePlacementKey(value) {
+  const row = object2(value, ["realm", "id", "rowHash"]), realm = object2(row.realm, ["scope"], ["keyHash"]);
+  if (!hex2(row.id, 32) || !hex2(row.rowHash, 64))
+    return fail6();
+  if (realm.scope === "user" && !Object.hasOwn(realm, "keyHash"))
+    return { realm: { scope: "user" }, id: row.id, rowHash: row.rowHash };
+  if (realm.scope === "project" && hex2(realm.keyHash, 64))
+    return { realm: { scope: "project", keyHash: realm.keyHash }, id: row.id, rowHash: row.rowHash };
+  return fail6();
+}
+function outcome(value, committed) {
+  const row = object2(value, ["attemptHash", "remoteHash", "refHash", ...committed ? ["commit", "proofHash"] : []]);
+  if (!hex2(row.attemptHash, 64) || !hex2(row.remoteHash, 64) || !hex2(row.refHash, 64))
+    return fail6();
+  const base = { attemptHash: row.attemptHash, remoteHash: row.remoteHash, refHash: row.refHash };
+  if (!committed)
+    return base;
+  if (!hex2(row.commit, 40) || !hex2(row.proofHash, 64))
+    return fail6();
+  return { ...base, commit: row.commit, proofHash: row.proofHash };
+}
+function validatePlacementEvent(value) {
+  const row = object2(value, eventFields, ["reason", "outcome"]);
+  if (!hex2(row.requestId, 64) || !hex2(row.effectHash, 64) || !["local", "synced"].includes(row.sourcePlacement))
+    return fail6();
+  const base = { requestId: row.requestId, key: validatePlacementKey(row.key), sourcePlacement: row.sourcePlacement, effectHash: row.effectHash };
+  if (row.kind === "hold" && !Object.hasOwn(row, "outcome") && typeof row.reason === "string" && reasons.includes(row.reason))
+    return bounded2({ ...base, kind: "hold", reason: row.reason });
+  if (Object.hasOwn(row, "reason"))
+    return fail6();
+  if (row.kind === "release" && !Object.hasOwn(row, "outcome"))
+    return bounded2({ ...base, kind: "release" });
+  if (row.kind === "publication-committed")
+    return bounded2({ ...base, kind: row.kind, outcome: outcome(row.outcome, true) });
+  if (row.kind === "publication-ambiguous")
+    return bounded2({ ...base, kind: row.kind, outcome: outcome(row.outcome, false) });
+  return fail6();
+}
+function validatePlacementRecord(value) {
+  const row = object2(value, ["schema", "epochHash", "sequence", "previousHash", "seal", ...eventFields], ["reason", "outcome"]);
+  if (row.schema !== PLACEMENT_RECORD_SCHEMA || !hex2(row.epochHash, 64) || !hex2(row.previousHash, 64) || !hex2(row.seal, 64) || typeof row.sequence !== "number" || !Number.isSafeInteger(row.sequence) || row.sequence < 1)
+    return fail6();
+  if (row.sequence > PLACEMENT_JOURNAL_MAX_RECORDS)
+    return fail6("bound");
+  const rawEvent = {};
+  for (const field of [...eventFields, "reason", "outcome"])
+    if (Object.hasOwn(row, field))
+      rawEvent[field] = row[field];
+  const event = validatePlacementEvent(rawEvent), body = { ...event, schema: PLACEMENT_RECORD_SCHEMA, epochHash: row.epochHash, sequence: row.sequence, previousHash: row.previousHash };
+  if (row.sequence === 1 && row.previousHash !== row.epochHash || hashJSON(body) !== row.seal)
+    return fail6("corrupt");
+  return bounded2({ ...body, seal: row.seal });
+}
+var PLACEMENT_EPOCH_SCHEMA = "agent-mem.sync-placement-epoch/v1", PLACEMENT_RECORD_SCHEMA = "agent-mem.sync-placement-record/v1", PLACEMENT_ACTIVE_FENCE_SCHEMA = "agent-mem.sync-placement-fence/v1", PLACEMENT_JOURNAL_MAX_RECORDS = 20000, PLACEMENT_JOURNAL_MAX_OBJECTS = 256, PLACEMENT_JOURNAL_CHUNK_MAX_BYTES, PLACEMENT_JOURNAL_ROOT_MAX_BYTES, PLACEMENT_CHECKPOINT_COMMAND = "amem migrate --sync-placement --checkpoint", PLACEMENT_CHECKPOINT_PENDING_MESSAGE, messages3, SyncPlacementJournalError, eventFields, reasons, fail6 = (code = "invalid") => {
+  throw new SyncPlacementJournalError(code);
+}, hex2 = (value, length) => typeof value === "string" && value.length === length && /^[a-f0-9]+$/.test(value), placementEpochHash = (epoch) => hashJSON(validatePlacementEpoch(epoch)), placementKeyId = (key) => hashJSON(validatePlacementKey(key));
 var init_sync_placement_journal_format = __esm(() => {
   init_generation();
   init_policy();
@@ -264,24 +650,482 @@ var init_sync_placement_journal_format = __esm(() => {
   PLACEMENT_JOURNAL_CHUNK_MAX_BYTES = 64 * 1024;
   PLACEMENT_JOURNAL_ROOT_MAX_BYTES = 256 * 1024;
   PLACEMENT_CHECKPOINT_PENDING_MESSAGE = `A placement checkpoint is pending; placement effects are paused until it finishes. Run ${PLACEMENT_CHECKPOINT_COMMAND} --resume to complete its recorded bytes, or ${PLACEMENT_CHECKPOINT_COMMAND} --abandon if its commit line has not started.`;
+  messages3 = {
+    invalid: "Sync placement journal data is invalid or unsupported; inspect the retained state and use a compatible runtime.",
+    corrupt: "Sync placement journal evidence is incomplete or inconsistent; restore the exact retained evidence before continuing.",
+    bound: "Sync placement journal exceeds its supported bounds; a person-reviewed bounded epoch transition is required.",
+    conflict: "Sync placement journal identity or request conflicts with retained evidence; inspect the exact request before retrying.",
+    pending: "Sync placement journal has an unfinished transaction; resume its exact recorded request before continuing.",
+    "checkpoint-pending": PLACEMENT_CHECKPOINT_PENDING_MESSAGE,
+    changed: "Sync placement journal or source bindings changed; capture and review a fresh request before continuing.",
+    authorization: "Sync placement change requires explicit person authorization of the exact reviewed request.",
+    policy: "Current mandatory policy refuses this sync placement change; inspect its safe policy classification.",
+    local: "An intrinsically local source cannot be released for publication; preserve its source placement.",
+    busy: "Sync placement journal is busy or its owner is unavailable; wait for the existing transaction before retrying."
+  };
+  SyncPlacementJournalError = class SyncPlacementJournalError extends Error {
+    code;
+    constructor(code = "invalid") {
+      const safe = typeof code === "string" && Object.hasOwn(messages3, code) ? code : "invalid";
+      super(messages3[safe]);
+      this.code = safe;
+      this.name = "SyncPlacementJournalError";
+    }
+  };
+  eventFields = ["requestId", "key", "sourcePlacement", "effectHash", "kind"];
+  reasons = ["secret", "personal-data", "deny-path", "private-or-invalid", "host", "person-local", "related-local"];
 });
 
 // node_modules/@staix/agent-mem/src/memory/public-prune-view.ts
+import { constants as constants2, closeSync as closeSync2, fstatSync as fstatSync2, lstatSync as lstatSync8, openSync as openSync2, readSync as readSync2 } from "fs";
+import { join as join8 } from "path";
+function guard(ok) {
+  if (!ok)
+    unavailable2();
+}
+function protectedCall(work) {
+  try {
+    return work();
+  } catch {
+    return unavailable2();
+  }
+}
+function realmKey(value) {
+  if (!value.isWellFormed())
+    return false;
+  if (value === "user")
+    return true;
+  if (!value.startsWith("project:"))
+    return false;
+  const key = value.slice("project:".length);
+  return key.length > 0 && key === key.trim() && !/\p{Cc}/u.test(key);
+}
+function validatePublicPruneView(input) {
+  return protectedCall(() => {
+    guard(object3(input) && Reflect.ownKeys(input).length === 3 && ["schema", "receivingGeneration", "realms"].every((key) => Object.hasOwn(input, key)));
+    guard(input.schema === "agent-mem.public-prune-view/v1" && hex3(input.receivingGeneration, 32) && object3(input.realms));
+    const keys = Object.keys(input.realms).sort();
+    guard(Reflect.ownKeys(input.realms).length === keys.length && keys.length <= Math.floor(MAX_BYTES4 / 64));
+    const realms = {};
+    let minimumBytes = 0;
+    for (const key of keys) {
+      minimumBytes += Buffer.byteLength(key, "utf8") + 64;
+      guard(minimumBytes <= MAX_BYTES4);
+      const hash = input.realms[key];
+      guard(realmKey(key) && hex3(hash, 64));
+      Object.defineProperty(realms, key, { value: hash, enumerable: true, writable: true, configurable: true });
+    }
+    const value = { schema: input.schema, receivingGeneration: input.receivingGeneration, realms };
+    guard(Buffer.byteLength(canonicalJSON(value), "utf8") <= MAX_BYTES4);
+    return value;
+  });
+}
+function privateStat(stat, directory = false) {
+  guard(!stat.isSymbolicLink() && (directory ? stat.isDirectory() : stat.isFile() && stat.nlink === 1));
+  guard(stat.uid === process.getuid?.() && (stat.mode & 63) === 0);
+}
+function same(left, right) {
+  return left.dev === right.dev && left.ino === right.ino && left.size === right.size && left.mtimeMs === right.mtimeMs && left.ctimeMs === right.ctimeMs;
+}
+function readPublicPruneViewForActivation(home, hash, generation) {
+  return protectedCall(() => {
+    guard(hex3(hash, 64) && hex3(generation, 32));
+    reportBindingRead(home);
+    const original = lstatSync8(home);
+    privateStat(original, true);
+    const root = realPath(home), rootStat = lstatSync8(root);
+    privateStat(rootStat, true);
+    guard(rootStat.dev === original.dev && rootStat.ino === original.ino);
+    reportBindingRead(root);
+    const directory = join8(root, "public-prune-input-sets"), dirStat = lstatSync8(directory);
+    privateStat(dirStat, true);
+    reportBindingRead(directory);
+    const file = join8(directory, `${hash}.json`), before = lstatSync8(file);
+    privateStat(before);
+    guard(before.size > 0 && before.size <= MAX_BYTES4);
+    reportBindingRead(file);
+    const fd = openSync2(file, constants2.O_RDONLY | constants2.O_NOFOLLOW);
+    try {
+      const opened = fstatSync2(fd);
+      privateStat(opened);
+      guard(same(before, opened));
+      const bytes = Buffer.alloc(before.size + 1);
+      let count = 0;
+      while (count < bytes.length) {
+        const read = readSync2(fd, bytes, count, bytes.length - count, count);
+        if (read === 0)
+          break;
+        count += read;
+      }
+      guard(count === before.size);
+      const after = fstatSync2(fd), named = lstatSync8(file);
+      privateStat(after);
+      privateStat(named);
+      guard(same(before, after) && same(after, named));
+      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, count));
+      const view = validatePublicPruneView(JSON.parse(text)), canonical = canonicalJSON(view);
+      guard(text === canonical || text === canonical + `
+`);
+      guard(view.receivingGeneration === generation && hashJSON(view) === hash);
+      const currentRoot = lstatSync8(root), currentDir = lstatSync8(directory), currentHome = lstatSync8(home);
+      privateStat(currentRoot, true);
+      privateStat(currentDir, true);
+      privateStat(currentHome, true);
+      guard(currentRoot.dev === rootStat.dev && currentRoot.ino === rootStat.ino && currentHome.dev === original.dev && currentHome.ino === original.ino && currentDir.dev === dirStat.dev && currentDir.ino === dirStat.ino);
+      return view;
+    } finally {
+      closeSync2(fd);
+    }
+  });
+}
+var MAX_BYTES4 = 65536, unavailable2 = () => {
+  throw new Error("public prune view unavailable");
+}, object3 = (value) => !!value && typeof value === "object" && !Array.isArray(value) && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null), hex3 = (value, size) => typeof value === "string" && value.length === size && /^[a-f0-9]+$/.test(value);
 var init_public_prune_view = __esm(() => {
   init_generation();
   init_platform();
 });
 
 // node_modules/@staix/agent-mem/src/memory/public-prune-input-chain.ts
-var PUBLIC_PRUNE_REPLAY_MAX_BYTES;
+import { constants as constants3, closeSync as closeSync3, fstatSync as fstatSync3, lstatSync as lstatSync9, openSync as openSync3, readSync as readSync3 } from "fs";
+import { join as join9 } from "path";
+function guard2(ok, resource = false) {
+  if (!ok)
+    throw new PublicPruneInputError(resource ? "resource" : "unavailable");
+}
+function protectedCall2(work) {
+  try {
+    return work();
+  } catch (error) {
+    if (error instanceof PublicPruneInputError)
+      throw error;
+    throw new PublicPruneInputError;
+  }
+}
+function validatePublicPruneInputSet(v) {
+  return protectedCall2(() => {
+    guard2(object4(v) && Object.keys(v).length === 4 && ["schema", "receivingGeneration", "previous", "inputs"].every((key) => Object.hasOwn(v, key)));
+    guard2(Buffer.byteLength(canonicalJSON(v)) <= PUBLIC_PRUNE_INPUT_MAX_BYTES, true);
+    guard2(v.schema === "agent-mem.public-prune-input-set/v1" && hex4(v.receivingGeneration, 32) && (v.previous === null || hex4(v.previous, 64)) && Array.isArray(v.inputs));
+    let previous = "";
+    for (const id of v.inputs) {
+      guard2(hex4(id, 64) && id > previous);
+      previous = id;
+    }
+    return { schema: v.schema, receivingGeneration: v.receivingGeneration, previous: v.previous, inputs: [...v.inputs] };
+  });
+}
+function owned(stat, directory = false) {
+  guard2(!stat.isSymbolicLink() && (directory ? stat.isDirectory() : stat.isFile() && stat.nlink === 1n) && stat.uid === BigInt(process.getuid?.() ?? -1) && (stat.mode & 0o077n) === 0n);
+}
+function readPublicPruneInputSetChain(input) {
+  return protectedCall2(() => {
+    guard2(hex4(input.receivingGeneration, 32) && hex4(input.inputSetHash, 64));
+    reportBindingRead(input.dir);
+    const original = lstatSync9(input.dir, { bigint: true });
+    owned(original, true);
+    const dir = realPath(input.dir), root = lstatSync9(dir, { bigint: true });
+    owned(root, true);
+    guard2(root.dev === original.dev && root.ino === original.ino);
+    const folder = join9(dir, "public-prune-input-sets"), parent = lstatSync9(folder, { bigint: true });
+    owned(parent, true);
+    reportBindingRead(dir);
+    reportBindingRead(folder);
+    const frontier = new Map, commitments = [], seen = new Set;
+    let id = input.inputSetHash, later, inputs = [], total = 0;
+    while (id !== null) {
+      guard2(!seen.has(id));
+      guard2(seen.size < PUBLIC_PRUNE_MAX_SETS, true);
+      seen.add(id);
+      commitments.push(id);
+      const file = join9(folder, id + ".json"), before = lstatSync9(file, { bigint: true });
+      owned(before);
+      reportBindingRead(file);
+      guard2(before.size > 0n && before.size <= BigInt(PUBLIC_PRUNE_INPUT_MAX_BYTES), true);
+      total += Number(before.size);
+      guard2(total <= PUBLIC_PRUNE_REPLAY_MAX_BYTES, true);
+      const fd = openSync3(file, constants3.O_RDONLY | constants3.O_NOFOLLOW | constants3.O_NONBLOCK);
+      let bytes;
+      try {
+        const opened = fstatSync3(fd, { bigint: true });
+        owned(opened);
+        guard2(same2(before, opened));
+        const data = Buffer.alloc(Number(opened.size) + 1);
+        let count = 0;
+        while (count < data.length) {
+          const n = readSync3(fd, data, count, data.length - count, count);
+          if (!n)
+            break;
+          count += n;
+        }
+        const after = fstatSync3(fd, { bigint: true }), named = lstatSync9(file, { bigint: true });
+        owned(after);
+        owned(named);
+        guard2(count === Number(before.size) && same2(before, after) && same2(before, named));
+        bytes = data.subarray(0, count);
+        frontier.set(file, before);
+      } finally {
+        closeSync3(fd);
+      }
+      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), raw = JSON.parse(text), canonical = canonicalJSON(raw);
+      guard2(text === canonical || text === canonical + `
+`);
+      const set = validatePublicPruneInputSet(raw);
+      guard2(hashJSON(set) === id && set.receivingGeneration === input.receivingGeneration);
+      if (later)
+        guard2(set.inputs.every((member) => later.has(member)));
+      else
+        inputs = set.inputs;
+      later = new Set(set.inputs);
+      id = set.previous;
+    }
+    for (const [file, before] of frontier) {
+      const now = lstatSync9(file, { bigint: true });
+      owned(now);
+      guard2(same2(before, now));
+    }
+    for (const [file, before] of [[input.dir, original], [dir, root], [folder, parent]]) {
+      const now = lstatSync9(file, { bigint: true });
+      owned(now, true);
+      guard2(now.dev === before.dev && now.ino === before.ino);
+    }
+    return { commitments, inputs: [...inputs] };
+  });
+}
+var PUBLIC_PRUNE_INPUT_MAX_BYTES = 65536, PUBLIC_PRUNE_REPLAY_MAX_BYTES, PUBLIC_PRUNE_MAX_SETS = 4096, PublicPruneInputError, object4 = (v) => !!v && typeof v === "object" && !Array.isArray(v), hex4 = (v, n) => typeof v === "string" && v.length === n && /^[a-f0-9]+$/.test(v), same2 = (a, b) => a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
 var init_public_prune_input_chain = __esm(() => {
   init_generation();
   init_platform();
   PUBLIC_PRUNE_REPLAY_MAX_BYTES = 256 * 1024 * 1024;
+  PublicPruneInputError = class PublicPruneInputError extends Error {
+    code;
+    constructor(code = "unavailable") {
+      super(`public prune input ${code}`);
+      this.code = code;
+      this.name = "PublicPruneInputError";
+    }
+  };
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-active.ts
-var pruneAdvanceMemo, shardProofs, snapshotBindings;
+var exports_sync_placement_active = {};
+__export(exports_sync_placement_active, {
+  assertPlacementViewAdvance: () => assertPlacementViewAdvance,
+  provePlacementShards: () => provePlacementShards,
+  readActivePlacementBinding: () => readActivePlacementBinding,
+  withPlacementFenceMemo: () => withPlacementFenceMemo
+});
+import { closeSync as closeSync4, constants as constants4, fstatSync as fstatSync4, lstatSync as lstatSync10, openSync as openSync4, readSync as readSync4 } from "fs";
+import { join as join10 } from "path";
+function fail7() {
+  throw new Error("sync placement activation metadata unavailable or changed; inspect the retained activation before continuing");
+}
+function owned2(s, directory = false) {
+  if (s.uid !== BigInt(process.getuid?.() ?? -1) || (s.mode & 0o077n) !== 0n || s.isSymbolicLink() || (directory ? !s.isDirectory() : !s.isFile() || s.nlink !== 1n))
+    fail7();
+}
+function assertPlacementViewAdvance(home, activation, profile, shards) {
+  const initial = activation.targetProfile;
+  const { pruneInputSetHash: _old, ...before } = initial, { pruneInputSetHash: _next, ...after } = profile;
+  if (canonicalJSON(before) !== canonicalJSON(after))
+    fail7();
+  const initialShards = { ...shards, selectorRevision: hashJSON(initial) };
+  if (hashJSON(initialShards) !== activation.targetShardsHash)
+    fail7();
+  assertLivePruneAdvance(home, initial, profile);
+}
+function assertLivePruneAdvance(home, initial, profile) {
+  if (initial.pruneInputSetHash === profile.pruneInputSetHash)
+    return;
+  if (fenceMemoDepth === 0) {
+    assertLivePruneAdvanceUncached(home, initial, profile);
+    return;
+  }
+  const key = JSON.stringify([home, initial.pruneInputSetHash, profile.pruneInputSetHash, profile.generation]), cached = pruneAdvanceMemo.get(key);
+  if (cached && pathStamps(cached.paths) === cached.stamps)
+    return;
+  pruneAdvanceMemo.delete(key);
+  const { paths } = collectBindingReads(() => assertLivePruneAdvanceUncached(home, initial, profile));
+  const stamps = pathStamps(paths);
+  if (stamps !== undefined)
+    assertLivePruneAdvanceUncached(home, initial, profile);
+  if (stamps !== undefined && pathStamps(paths) === stamps) {
+    if (pruneAdvanceMemo.size >= 32)
+      pruneAdvanceMemo.delete(pruneAdvanceMemo.keys().next().value);
+    pruneAdvanceMemo.set(key, { paths, stamps });
+  }
+}
+function withPlacementFenceMemo(work) {
+  fenceMemoDepth++;
+  try {
+    return work();
+  } finally {
+    fenceMemoDepth--;
+  }
+}
+function pathStamps(paths) {
+  const out = [];
+  try {
+    for (const path of paths) {
+      const s = lstatSync10(path, { bigint: true, throwIfNoEntry: false });
+      if (!s)
+        return;
+      out.push([s.dev, s.ino, s.mode, s.size, s.mtimeNs, s.ctimeNs].map(String).join(":"));
+    }
+  } catch {
+    return;
+  }
+  return JSON.stringify(out);
+}
+function assertLivePruneAdvanceUncached(home, initial, profile) {
+  const oldView = readPublicPruneViewForActivation(home, initial.pruneInputSetHash, profile.generation);
+  const nextView = readPublicPruneViewForActivation(home, profile.pruneInputSetHash, profile.generation);
+  if (!Object.keys(oldView.realms).every((key) => Object.hasOwn(nextView.realms, key)))
+    fail7();
+  for (const [key, hash] of Object.entries(nextView.realms)) {
+    const old = oldView.realms[key];
+    if (old === hash)
+      continue;
+    const dir = key === "user" ? userShardDir(home) : shardDir(home, key.slice(8));
+    const chain = readPublicPruneInputSetChain({ dir, receivingGeneration: profile.generation, inputSetHash: hash });
+    if (old !== undefined && !chain.commitments.includes(old))
+      fail7();
+  }
+}
+function provePlacementShards(value, profileInput) {
+  const cached = isMetadataSnapshot(value) ? shardProofs.get(value) : undefined;
+  if (cached && cached.input === profileInput)
+    return cached.proof;
+  const profile = validatePlacementProfile(profileInput);
+  const proof = { profile, shards: validatePlacementShards(value, profile) };
+  if (isMetadataSnapshot(value) && isMetadataSnapshot(profileInput)) {
+    shardProofs.set(value, { input: profileInput, proof: freezeMetadata(proof) });
+  }
+  return proof;
+}
+function readActivePlacementBinding(homeInput, profileInput, shardsInput) {
+  assertNoPendingPurge(homeInput);
+  const { profile, shards } = provePlacementShards(shardsInput, profileInput);
+  const home = realPath(homeInput), root = lstatSync10(home, { bigint: true });
+  owned2(root, true);
+  const stampKey = () => {
+    const dir = join10(home, "sync-placement", "epochs", profile.placementHead), stamps = [];
+    for (const [file, isDir] of [
+      [home, true],
+      [join10(home, "sync-placement"), true],
+      [join10(home, "sync-placement", "epochs"), true],
+      [dir, true],
+      [join10(dir, "epoch.json"), false],
+      [join10(dir, "activation.json"), false],
+      [join10(home, "sync-placement", "active.json"), false],
+      [join10(home, "profile.json"), false],
+      [join10(home, "shards.json"), false]
+    ]) {
+      const st = lstatSync10(file, { bigint: true, throwIfNoEntry: false });
+      if (!st)
+        return;
+      owned2(st, isDir);
+      reportBindingRead(file);
+      stamps.push([st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].map(String).join(":"));
+    }
+    return JSON.stringify([home, stamps]);
+  }, memoKey = stampKey();
+  const snapshot = isMetadataSnapshot(profileInput) && isMetadataSnapshot(shardsInput) ? { profileInput, shardsInput } : undefined;
+  const previous = snapshot && snapshotBindings.get(snapshot.shardsInput);
+  const valueKey = !snapshot && memoKey !== undefined ? canonicalJSON([memoKey, profile, shards]) : undefined;
+  const cached = previous && previous.key === memoKey && previous.profileInput === profileInput ? previous.value : valueKey !== undefined && valueBinding?.key === valueKey ? valueBinding.value : undefined;
+  if (cached) {
+    assertLivePruneAdvance(home, cached.activation.targetProfile, profile);
+    return { profile: { ...profile }, shards: snapshot ? structuredClone(shards) : shards, ...cached };
+  }
+  const checks = [() => {
+    const now = lstatSync10(home, { bigint: true });
+    owned2(now, true);
+    if (now.dev !== root.dev || now.ino !== root.ino)
+      fail7();
+  }];
+  const directory = (dir) => {
+    const s = lstatSync10(dir, { bigint: true, throwIfNoEntry: false });
+    if (!s)
+      return false;
+    owned2(s, true);
+    reportBindingRead(dir);
+    checks.push(() => {
+      const now = lstatSync10(dir, { bigint: true });
+      owned2(now, true);
+      if (s.dev !== now.dev || s.ino !== now.ino)
+        fail7();
+    });
+    return true;
+  };
+  const read = (file) => {
+    const before = lstatSync10(file, { bigint: true, throwIfNoEntry: false });
+    if (!before)
+      return;
+    reportBindingRead(file);
+    owned2(before);
+    if (before.size <= 0n || before.size > 262144n)
+      fail7();
+    const fd = openSync4(file, constants4.O_RDONLY | constants4.O_NOFOLLOW | constants4.O_NONBLOCK);
+    try {
+      const s = fstatSync4(fd, { bigint: true });
+      owned2(s);
+      if (!sameMetadataStamp(before, s))
+        fail7();
+      const bytes = Buffer.alloc(Number(s.size) + 1);
+      let at = 0;
+      while (at < bytes.length) {
+        const n = readSync4(fd, bytes, at, bytes.length - at, at);
+        if (!n)
+          break;
+        at += n;
+      }
+      if (at !== Number(s.size) || !sameMetadataStamp(s, fstatSync4(fd, { bigint: true })) || !sameMetadataStamp(s, lstatSync10(file, { bigint: true })))
+        fail7();
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, at)), value = JSON.parse(text);
+      if (canonicalJSON(value) + `
+` !== text)
+        fail7();
+      checks.push(() => {
+        const now = lstatSync10(file, { bigint: true });
+        owned2(now);
+        if (!sameMetadataStamp(s, now))
+          fail7();
+      });
+      return { value, text };
+    } finally {
+      closeSync4(fd);
+    }
+  };
+  if (!directory(join10(home, "sync-placement")) || !directory(join10(home, "sync-placement", "epochs")))
+    return;
+  const dir = join10(home, "sync-placement", "epochs", profile.placementHead);
+  if (!directory(dir))
+    return;
+  const epochFile = read(join10(dir, "epoch.json")), activationFile = read(join10(dir, "activation.json")), fenceFile = read(join10(home, "sync-placement", "active.json"));
+  if (!epochFile || !activationFile || !fenceFile)
+    return;
+  const epoch = validatePlacementEpoch(epochFile.value), activation = validatePlacementPlan(activationFile.value), fence = validatePlacementActiveFence(fenceFile.value);
+  const homeHash = homeIdentityHash(home, root, epoch.homeHash);
+  if (epoch.homeHash !== homeHash || epoch.generation !== profile.generation || placementEpochHash(epoch) !== profile.placementHead || activation.contextHash !== epoch.contextHash || activation.generation !== epoch.generation || activation.targetProfile.placementHead !== profile.placementHead || fence.epochHash !== profile.placementHead || fence.homeHash !== homeHash || fence.generation !== profile.generation)
+    fail7();
+  if (read(join10(home, "profile.json"))?.text !== canonicalJSON(profile) + `
+` || read(join10(home, "shards.json"))?.text !== canonicalJSON(shards) + `
+`)
+    fail7();
+  assertPlacementViewAdvance(home, activation, profile, shards);
+  for (const check of checks)
+    check();
+  if (memoKey !== undefined && stampKey() === memoKey) {
+    const value = { epoch: freezeMetadata(epoch), activation: freezeMetadata(activation) };
+    if (snapshot)
+      snapshotBindings.set(snapshot.shardsInput, { key: memoKey, profileInput: snapshot.profileInput, value });
+    else if (valueKey !== undefined)
+      valueBinding = { key: valueKey, value };
+  }
+  return { profile: { ...profile }, shards: snapshot ? structuredClone(shards) : shards, epoch, activation };
+}
+var pruneAdvanceMemo, fenceMemoDepth = 0, shardProofs, snapshotBindings, valueBinding;
 var init_sync_placement_active = __esm(() => {
   init_purge_intent();
   init_profile_marker_cache();
@@ -308,11 +1152,11 @@ var init_mutation = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/formats.ts
-import { closeSync as closeSync2, constants as constants2, fstatSync as fstatSync2, lstatSync as lstatSync7, openSync as openSync2, readFileSync as readFileSync5, readSync as readSync2 } from "fs";
-var MAX_BYTES4, SEMVER, READER_VERSION, floorMemo;
+import { closeSync as closeSync5, constants as constants5, fstatSync as fstatSync5, lstatSync as lstatSync11, openSync as openSync5, readFileSync as readFileSync5, readSync as readSync5 } from "fs";
+var MAX_BYTES5, SEMVER, READER_VERSION, floorMemo;
 var init_formats = __esm(() => {
   init_purge_intent();
-  MAX_BYTES4 = 64 * 1024;
+  MAX_BYTES5 = 64 * 1024;
   SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/;
   READER_VERSION = (() => {
     try {
@@ -340,13 +1184,131 @@ var init_sync_placement_publication_plan = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-projection.ts
+class PlacementProjection {
+  #epochHash;
+  #epoch;
+  #sequence = 0;
+  #headHash;
+  #states = new Map;
+  #rowHashes = new Map;
+  #requests = new Map;
+  constructor(epoch) {
+    this.#epoch = validatePlacementEpoch(epoch);
+    this.#epochHash = placementEpochHash(this.#epoch);
+    this.#headHash = this.#epochHash;
+  }
+  clone() {
+    const out = new PlacementProjection(this.#epoch);
+    out.#sequence = this.#sequence;
+    out.#headHash = this.#headHash;
+    for (const [key, value] of this.#states)
+      out.#states.set(key, value);
+    for (const [key, value] of this.#rowHashes)
+      out.#rowHashes.set(key, value);
+    for (const [key, value] of this.#requests)
+      out.#requests.set(key, value);
+    return out;
+  }
+  digest() {
+    const sorted = (map) => [...map].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+    return hashJSON([
+      "agent-mem.sync-placement-projection-digest/v1",
+      this.#epochHash,
+      this.#sequence,
+      this.#headHash,
+      sorted(this.#states),
+      sorted(this.#rowHashes),
+      sorted(this.#requests).map(([id, record]) => [id, record.seal])
+    ]);
+  }
+  get epochHash() {
+    return this.#epochHash;
+  }
+  get sequence() {
+    return this.#sequence;
+  }
+  get headHash() {
+    return this.#headHash;
+  }
+  request(requestId) {
+    const record = this.#requests.get(requestId);
+    return record ? validatePlacementRecord(record) : undefined;
+  }
+  get(key) {
+    const normalized = validatePlacementKey(key), priorHash = this.#rowHashes.get(identity(normalized));
+    if (priorHash !== undefined && priorHash !== normalized.rowHash)
+      throw new SyncPlacementJournalError("conflict");
+    const state = this.#states.get(placementKeyId(normalized));
+    return state ? copy(state) : undefined;
+  }
+  states() {
+    return [...this.#states].sort(([a], [b]) => a.localeCompare(b)).map(([, state]) => copy(state));
+  }
+  apply(value) {
+    const record = validatePlacementRecord(value);
+    if (record.epochHash !== this.#epochHash)
+      throw new SyncPlacementJournalError("corrupt");
+    if (this.#requests.has(record.requestId))
+      throw new SyncPlacementJournalError("conflict");
+    if (record.sequence !== this.#sequence + 1 || record.previousHash !== this.#headHash)
+      throw new SyncPlacementJournalError("corrupt");
+    const id = placementKeyId(record.key), rowIdentity = identity(record.key), oldHash = this.#rowHashes.get(rowIdentity);
+    if (oldHash !== undefined && oldHash !== record.key.rowHash)
+      throw new SyncPlacementJournalError("conflict");
+    const prior = this.#states.get(id), next = prior ? copy(prior) : {
+      key: record.key,
+      sourcePlacement: record.sourcePlacement,
+      held: false,
+      reasons: [],
+      exposure: "unknown",
+      attempts: []
+    };
+    next.sourcePlacement = record.sourcePlacement;
+    if (record.kind === "hold")
+      next.reasons = [...new Set([...next.reasons, record.reason])].sort();
+    else if (record.kind === "release")
+      next.reasons = [];
+    else {
+      const outcome = record.outcome, at = next.attempts.findIndex((attempt) => attempt.attemptHash === outcome.attemptHash), known = next.attempts[at];
+      if (known && (known.remoteHash !== outcome.remoteHash || known.refHash !== outcome.refHash))
+        throw new SyncPlacementJournalError("conflict");
+      if (record.kind === "publication-committed") {
+        if (known?.status === "committed" && (known.commit !== record.outcome.commit || known.proofHash !== record.outcome.proofHash))
+          throw new SyncPlacementJournalError("conflict");
+        const committed = { ...record.outcome, status: "committed" };
+        if (at < 0)
+          next.attempts.push(committed);
+        else
+          next.attempts[at] = committed;
+        next.exposure = "published";
+      } else if (known?.status !== "committed") {
+        const ambiguous = { ...record.outcome, status: "ambiguous" };
+        if (at < 0)
+          next.attempts.push(ambiguous);
+        else
+          next.attempts[at] = ambiguous;
+      }
+      next.attempts.sort((a, b) => a.attemptHash.localeCompare(b.attemptHash));
+    }
+    next.held = next.reasons.length > 0;
+    this.#states.set(id, next);
+    this.#rowHashes.set(rowIdentity, record.key.rowHash);
+    this.#requests.set(record.requestId, record);
+    this.#sequence = record.sequence;
+    this.#headHash = record.seal;
+  }
+}
+var copy = (value) => ({ ...value, key: validatePlacementKey(value.key), reasons: [...value.reasons], attempts: value.attempts.map((attempt) => ({ ...attempt })) }), identity = (key) => canonicalJSON([key.realm, key.id]);
 var init_sync_placement_projection = __esm(() => {
   init_generation();
   init_sync_placement_journal_format();
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-writers.ts
-var SYNC_PLACEMENT_WRITER_LIMITS, MAX_ROOTS, MAX_FILES, MAX_BYTES5, MAX_PACKAGE, MAX_PATH, MAX_NODES;
+function syncPlacementWriterId(root) {
+  return hashJSON(["agent-mem.sync-placement-writer/v1", root]);
+}
+var SYNC_PLACEMENT_WRITER_LIMITS, MAX_ROOTS, MAX_FILES, MAX_BYTES6, MAX_PACKAGE, MAX_PATH, MAX_NODES2;
 var init_sync_placement_writers = __esm(() => {
   init_generation();
   init_platform();
@@ -354,14 +1316,197 @@ var init_sync_placement_writers = __esm(() => {
   SYNC_PLACEMENT_WRITER_LIMITS = { roots: 256, files: 4096, bytes: 64 * 1024 * 1024, "namespace-entries": 8192, depth: 64, path: 4096 };
   MAX_ROOTS = SYNC_PLACEMENT_WRITER_LIMITS.roots;
   MAX_FILES = SYNC_PLACEMENT_WRITER_LIMITS.files;
-  MAX_BYTES5 = SYNC_PLACEMENT_WRITER_LIMITS.bytes;
+  MAX_BYTES6 = SYNC_PLACEMENT_WRITER_LIMITS.bytes;
   MAX_PACKAGE = 64 * 1024;
   MAX_PATH = SYNC_PLACEMENT_WRITER_LIMITS.path;
-  MAX_NODES = SYNC_PLACEMENT_WRITER_LIMITS["namespace-entries"];
+  MAX_NODES2 = SYNC_PLACEMENT_WRITER_LIMITS["namespace-entries"];
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-writer-revision-format.ts
-var WRITER_REVISION_MAX_BYTES, WRITER_COMMIT_MAX_BYTES, WRITER_RENEWAL_INTENT_MAX_BYTES;
+import { createHash as createHash3 } from "crypto";
+import { isAbsolute as isAbsolute4, resolve as resolve5 } from "path";
+import { types as types8 } from "util";
+function fail8(code = "invalid") {
+  throw new SharedWriterRevisionError(code);
+}
+function safe(run) {
+  try {
+    return run();
+  } catch (error) {
+    if (error && typeof error === "object" && !types8.isProxy(error) && error instanceof SharedWriterRevisionError) {
+      const code = Object.getOwnPropertyDescriptor(error, "code");
+      if (code && "value" in code && typeof code.value === "string" && Object.hasOwn(messages4, code.value))
+        fail8(code.value);
+    }
+    return fail8();
+  }
+}
+function object5(input, keys) {
+  if (!input || typeof input !== "object" || types8.isProxy(input) || Array.isArray(input) || ![Object.prototype, null].includes(Object.getPrototypeOf(input)) || Object.getOwnPropertySymbols(input).length)
+    fail8();
+  if (Object.getOwnPropertyNames(input).length !== keys.length)
+    fail8();
+  const out = Object.create(null);
+  for (const key of keys) {
+    const field = Object.getOwnPropertyDescriptor(input, key);
+    if (!field || !("value" in field) || !field.enumerable)
+      fail8();
+    out[key] = field.value;
+  }
+  return out;
+}
+function array(input, maximum) {
+  if (!input || typeof input !== "object" || types8.isProxy(input) || !Array.isArray(input) || Object.getPrototypeOf(input) !== Array.prototype || Object.getOwnPropertySymbols(input).length)
+    fail8();
+  const length = Object.getOwnPropertyDescriptor(input, "length")?.value;
+  if (!Number.isSafeInteger(length) || length < 1 || length > maximum)
+    fail8("bound");
+  if (Object.getOwnPropertyNames(input).length !== length + 1)
+    fail8();
+  const out = [];
+  for (let i = 0;i < length; i++) {
+    const field = Object.getOwnPropertyDescriptor(input, String(i));
+    if (!field || !("value" in field) || !field.enumerable)
+      fail8();
+    out.push(field.value);
+  }
+  return out;
+}
+function hex5(input, width = 64) {
+  if (typeof input !== "string" || input.length !== width || !/^[a-f0-9]+$/.test(input))
+    fail8();
+  return input;
+}
+function integer(input, minimum, maximum) {
+  if (typeof input !== "number" || !Number.isSafeInteger(input) || input < minimum || input > maximum)
+    fail8();
+  return input;
+}
+function sequence(input) {
+  if (typeof input === "number" && Number.isSafeInteger(input) && input > WRITER_REVISION_LIMIT)
+    fail8("cap");
+  return integer(input, 1, WRITER_REVISION_LIMIT);
+}
+function path(input) {
+  if (typeof input !== "string" || !isAbsolute4(input) || resolve5(input) !== input || input.includes("\x00"))
+    fail8();
+  if (Buffer.byteLength(input) > 4096)
+    fail8("bound");
+  return input;
+}
+function version(input) {
+  if (typeof input !== "string" || input.length > 64)
+    fail8();
+  const match = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.exec(input);
+  if (!match || match[0] !== input)
+    fail8();
+  const parts = match.slice(1).map(Number);
+  if (!parts.every(Number.isSafeInteger) || parts[0] === 0 && parts[1] < 22)
+    fail8();
+  return input;
+}
+function bounded3(value, maximum) {
+  if (Buffer.byteLength(canonicalJSON(value) + `
+`) > maximum)
+    fail8("bound");
+}
+function roots(input) {
+  const out = [], ids = new Set;
+  let previous = "";
+  for (const entry of array(input, 256)) {
+    const value = object5(entry, ["root", "writerId", "version", "pin"]), root = path(value.root), writerId = hex5(value.writerId);
+    if (root <= previous || ids.has(writerId) || writerId !== syncPlacementWriterId(root))
+      fail8();
+    out.push({ root, writerId, version: version(value.version), pin: hex5(value.pin) });
+    ids.add(writerId);
+    previous = root;
+  }
+  return out;
+}
+function writerRevisionFile(value) {
+  return `writer-revision-${String(sequence(value)).padStart(5, "0")}.json`;
+}
+function writerHistoryFileLimit(name) {
+  if (name === WRITER_COMMIT_LOG)
+    return WRITER_COMMIT_MAX_BYTES;
+  if (typeof name !== "string")
+    return;
+  const match = /^writer-revision-([0-9]{5})\.json$/.exec(name);
+  if (!match || match[0] !== name)
+    return;
+  const n = Number(match[1]);
+  return n >= 1 && n <= WRITER_REVISION_LIMIT ? WRITER_REVISION_MAX_BYTES : undefined;
+}
+function writerInventoryGenesis(epochHash, activationHash) {
+  return hashJSON(["agent-mem.sync-placement-writer-genesis/v1", hex5(epochHash), hex5(activationHash)]);
+}
+function revision(input, sealed, genesis) {
+  const v = object5(input, ["schema", "epochHash", "generation", "homeHash", "activationHash", "initialLocatorHash", "sequence", "previousHash", "journal", "roots", "requestId", ...sealed ? ["seal"] : []]);
+  if (v.schema !== WRITER_REVISION_SCHEMA)
+    fail8();
+  const journal = object5(v.journal, ["sequence", "headHash"]);
+  const body = {
+    schema: WRITER_REVISION_SCHEMA,
+    epochHash: hex5(v.epochHash),
+    generation: hex5(v.generation, 32),
+    homeHash: hex5(v.homeHash),
+    activationHash: hex5(v.activationHash),
+    initialLocatorHash: hex5(v.initialLocatorHash),
+    sequence: sequence(v.sequence),
+    previousHash: hex5(v.previousHash),
+    journal: { sequence: integer(journal.sequence, 0, 20000), headHash: hex5(journal.headHash) },
+    roots: roots(v.roots),
+    requestId: hex5(v.requestId)
+  };
+  if (body.sequence === 1 && body.previousHash !== (genesis ?? writerInventoryGenesis(body.epochHash, body.activationHash)))
+    fail8();
+  const value = { ...body, seal: hashJSON(body) };
+  if (sealed && hex5(v.seal) !== value.seal)
+    fail8();
+  bounded3(value, WRITER_REVISION_MAX_BYTES);
+  return value;
+}
+function validateWriterRevision(value, genesis) {
+  return safe(() => revision(value, true, genesis === undefined ? undefined : hex5(genesis)));
+}
+function commit(input, sealed) {
+  const v = object5(input, ["schema", "epochHash", "sequence", "previousHash", "revisionHash", ...sealed ? ["seal"] : []]);
+  if (v.schema !== WRITER_COMMIT_SCHEMA)
+    fail8();
+  const body = { schema: WRITER_COMMIT_SCHEMA, epochHash: hex5(v.epochHash), sequence: sequence(v.sequence), previousHash: hex5(v.previousHash), revisionHash: hex5(v.revisionHash) };
+  const value = { ...body, seal: hashJSON(body) };
+  if (sealed && hex5(v.seal) !== value.seal)
+    fail8();
+  bounded3(value, WRITER_COMMIT_MAX_BYTES);
+  return value;
+}
+function createWriterCommit(input, genesis) {
+  const rev = validateWriterRevision(input, genesis);
+  return safe(() => commit({ schema: WRITER_COMMIT_SCHEMA, epochHash: rev.epochHash, sequence: rev.sequence, previousHash: rev.previousHash, revisionHash: rev.seal }, false));
+}
+function validateWriterCommit(value) {
+  return safe(() => commit(value, true));
+}
+function intent(input, sealed, genesis) {
+  const v = object5(input, ["schema", "home", "revision", "commit", "previousLogBytes", "previousLogHash", ...sealed ? ["seal"] : []]);
+  if (v.schema !== WRITER_RENEWAL_INTENT_SCHEMA)
+    fail8();
+  const rev = validateWriterRevision(v.revision, genesis), ack = validateWriterCommit(v.commit), previousLogBytes = integer(v.previousLogBytes, 0, WRITER_COMMIT_MAX_BYTES), previousLogHash = hex5(v.previousLogHash);
+  if (ack.epochHash !== rev.epochHash || ack.sequence !== rev.sequence || ack.previousHash !== rev.previousHash || ack.revisionHash !== rev.seal)
+    fail8();
+  if (rev.sequence === 1 && (previousLogBytes !== 0 || previousLogHash !== createHash3("sha256").update("").digest("hex")))
+    fail8();
+  const body = { schema: WRITER_RENEWAL_INTENT_SCHEMA, home: path(v.home), revision: rev, commit: ack, previousLogBytes, previousLogHash };
+  const value = { ...body, seal: hashJSON(body) };
+  if (sealed && hex5(v.seal) !== value.seal)
+    fail8();
+  bounded3(value, WRITER_RENEWAL_INTENT_MAX_BYTES);
+  return value;
+}
+function validateWriterRenewalIntent(value, genesis) {
+  return safe(() => intent(value, true, genesis));
+}
+var WRITER_REVISION_MAX_BYTES, WRITER_COMMIT_MAX_BYTES, WRITER_RENEWAL_INTENT_MAX_BYTES, WRITER_REVISION_LIMIT = 64, WRITER_COMMIT_LOG = "writer-revisions.jsonl", WRITER_RENEWAL_INTENT_FILE = "sync-placement-writer-renewal.json", WRITER_REVISION_SCHEMA = "agent-mem.sync-placement-writer-revision/v1", WRITER_COMMIT_SCHEMA = "agent-mem.sync-placement-writer-commit/v1", WRITER_RENEWAL_INTENT_SCHEMA = "agent-mem.sync-placement-writer-renewal/v1", messages4, SharedWriterRevisionError;
 var init_sync_placement_writer_revision_format = __esm(() => {
   init_generation();
   init_sync_placement_writers();
@@ -370,10 +1515,233 @@ var init_sync_placement_writer_revision_format = __esm(() => {
   WRITER_REVISION_MAX_BYTES = 512 * 1024;
   WRITER_COMMIT_MAX_BYTES = 64 * 1024;
   WRITER_RENEWAL_INTENT_MAX_BYTES = 1024 * 1024;
+  messages4 = {
+    invalid: "Writer renewal metadata is invalid or unsupported; inspect the retained same-epoch inventory and rerun amem migrate --sync-placement --dry-run.",
+    bound: "Writer renewal metadata exceeds its supported bound; retain the existing inventory and request a separately reviewed archival/checkpoint before retrying.",
+    changed: "Writer renewal bindings changed; retain the existing inventory, inspect the same-epoch evidence and review a fresh dry-run before applying.",
+    pending: "Writer renewal is pending; preserve its exact intent and run amem migrate --sync-placement --resume.",
+    "checkpoint-pending": PLACEMENT_CHECKPOINT_PENDING_MESSAGE,
+    staging: "Writer renewal has orphan staging without a registered final intent; inspect it and run amem migrate --sync-placement --abandon, then amem migrate --sync-placement --dry-run before another apply.",
+    cap: "Writer revision capacity is exhausted (remaining 0); retain this epoch and request a separately reviewed archival/checkpoint before another renewal."
+  };
+  SharedWriterRevisionError = class SharedWriterRevisionError extends Error {
+    code;
+    remaining;
+    constructor(code) {
+      const safe = typeof code === "string" && Object.hasOwn(messages4, code) ? code : "invalid";
+      super(messages4[safe]);
+      this.code = code;
+      this.name = "SharedWriterRevisionError";
+      this.code = safe;
+      if (safe === "cap")
+        this.remaining = 0;
+    }
+  };
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-checkpoint-format.ts
-var PLACEMENT_CHECKPOINT_LIMIT = 256, PLACEMENT_CHECKPOINT_PAGE_MAX_BYTES, PLACEMENT_CHECKPOINT_MANIFEST_MAX_BYTES, PLACEMENT_CHECKPOINT_COMMITS_MAX_BYTES, PLACEMENT_CHECKPOINT_INTENT_MAX_BYTES, PLACEMENT_CHECKPOINT_ARCHIVE_MAX_BYTES;
+import { createHash as createHash4 } from "crypto";
+import { types as types9 } from "util";
+function fail9(code = "invalid") {
+  throw new SyncPlacementJournalError(code);
+}
+function object6(input, keys) {
+  if (!input || typeof input !== "object" || types9.isProxy(input) || Array.isArray(input) || ![Object.prototype, null].includes(Object.getPrototypeOf(input)) || Object.getOwnPropertySymbols(input).length)
+    fail9();
+  const names = Object.getOwnPropertyNames(input);
+  if (names.length !== keys.length)
+    fail9();
+  const out = Object.create(null);
+  for (const key of keys) {
+    const d = Object.getOwnPropertyDescriptor(input, key);
+    if (!d || !("value" in d) || !d.enumerable)
+      fail9();
+    out[key] = d.value;
+  }
+  return out;
+}
+function array2(input, maximum, minimum = 0) {
+  if (!input || typeof input !== "object" || types9.isProxy(input) || !Array.isArray(input) || Object.getPrototypeOf(input) !== Array.prototype || Object.getOwnPropertySymbols(input).length)
+    fail9();
+  const length = input.length;
+  if (length > maximum)
+    fail9("bound");
+  if (length < minimum)
+    fail9();
+  if (Object.getOwnPropertyNames(input).length !== length + 1)
+    fail9();
+  const out = [];
+  for (let i = 0;i < length; i++) {
+    const d = Object.getOwnPropertyDescriptor(input, String(i));
+    if (!d || !("value" in d) || !d.enumerable)
+      fail9();
+    out.push(d.value);
+  }
+  return out;
+}
+function checkpointMemberName(name) {
+  if (typeof name !== "string" || name.length > 128 || !/^[a-z0-9][a-z0-9.-]*$/.test(name) || name.includes(".."))
+    fail9();
+  return name;
+}
+function member2(input) {
+  const v = object6(input, ["name", "size", "sha256"]);
+  return { name: checkpointMemberName(v.name), size: integer2(v.size, 0, PLACEMENT_CHECKPOINT_MANIFEST_MAX_BYTES * 4), sha256: hex6(v.sha256) };
+}
+function members(input, maximum, minimum = 0) {
+  const out = array2(input, maximum, minimum).map(member2);
+  for (let i = 1;i < out.length; i++)
+    if (out[i - 1].name >= out[i].name)
+      fail9();
+  return out;
+}
+function sealed(body, v, maximum) {
+  const value = { ...body, seal: hashJSON(body) };
+  if (v && hex6(v.seal) !== value.seal)
+    fail9();
+  bounded4(value, maximum);
+  return value;
+}
+function checkpointWriterGenesis(epochHash, activationHash, manifestHash, previousHead) {
+  return hashJSON(["agent-mem.sync-placement-writer-window-genesis/v1", hex6(epochHash), hex6(activationHash), hex6(manifestHash), hex6(previousHead)]);
+}
+function checkpointCommitGenesis(epochHash) {
+  return hashJSON(["agent-mem.sync-placement-checkpoint-genesis/v1", hex6(epochHash)]);
+}
+function catalogPage(input) {
+  const v = object6(input, ["schema", "epochHash", "window", "page", "entries"]);
+  if (v.schema !== PLACEMENT_CHECKPOINT_CATALOG_SCHEMA)
+    fail9();
+  const window = integer2(v.window, 1, PLACEMENT_CHECKPOINT_LIMIT), entries = array2(v.entries, 4096).map((item) => {
+    const e = object6(item, ["attemptHash", "window", "members"]);
+    return { attemptHash: hex6(e.attemptHash), window: integer2(e.window, 0, window - 1), members: members(e.members, 4096, 1) };
+  });
+  for (let i = 1;i < entries.length; i++)
+    if (entries[i - 1].attemptHash >= entries[i].attemptHash)
+      fail9();
+  const page = { schema: PLACEMENT_CHECKPOINT_CATALOG_SCHEMA, epochHash: hex6(v.epochHash), window, page: integer2(v.page, 0, 4095), entries };
+  bounded4(page, PLACEMENT_CHECKPOINT_PAGE_MAX_BYTES);
+  return page;
+}
+function validateCheckpointCatalogPage(value) {
+  return catalogPage(value);
+}
+function validateCheckpointProjection(input) {
+  const v = object6(input, ["schema", "epochHash", "window", "journal", "projectionHash"]);
+  if (v.schema !== PLACEMENT_CHECKPOINT_PROJECTION_SCHEMA)
+    fail9();
+  const journal = object6(v.journal, ["sequence", "headHash"]);
+  const value = {
+    schema: PLACEMENT_CHECKPOINT_PROJECTION_SCHEMA,
+    epochHash: hex6(v.epochHash),
+    window: integer2(v.window, 1, PLACEMENT_CHECKPOINT_LIMIT),
+    journal: { sequence: integer2(journal.sequence, 0, 20000), headHash: hex6(journal.headHash) },
+    projectionHash: hex6(v.projectionHash)
+  };
+  bounded4(value, PLACEMENT_CHECKPOINT_PAGE_MAX_BYTES);
+  return value;
+}
+function manifest(input, isSealed) {
+  const v = object6(input, ["schema", "epochHash", "activationHash", "window", "previousManifestHash", "archived", "journal", "writer", "catalog", "projection", ...isSealed ? ["seal"] : []]);
+  if (v.schema !== PLACEMENT_CHECKPOINT_MANIFEST_SCHEMA)
+    fail9();
+  const window = integer2(v.window, 1, PLACEMENT_CHECKPOINT_LIMIT), archived = object6(v.archived, ["window", "members"]);
+  const journal = object6(v.journal, ["sequence", "headHash", "chunks"]), writer = object6(v.writer, ["sequence", "headHash"]);
+  const previous = v.previousManifestHash === null ? null : hex6(v.previousManifestHash);
+  if (window === 1 !== (previous === null))
+    fail9();
+  const body = {
+    schema: PLACEMENT_CHECKPOINT_MANIFEST_SCHEMA,
+    epochHash: hex6(v.epochHash),
+    activationHash: hex6(v.activationHash),
+    window,
+    previousManifestHash: previous,
+    archived: { window: integer2(archived.window, 0, window - 1), members: members(archived.members, 4096, 1) },
+    journal: { sequence: integer2(journal.sequence, 0, 20000), headHash: hex6(journal.headHash), chunks: integer2(journal.chunks, 0, 99999) },
+    writer: { sequence: integer2(writer.sequence, 0, 64 * (PLACEMENT_CHECKPOINT_LIMIT + 1)), headHash: hex6(writer.headHash) },
+    catalog: members(v.catalog, 4096),
+    projection: member2(v.projection)
+  };
+  if (body.archived.window !== window - 1 || body.projection.name !== PLACEMENT_CHECKPOINT_PROJECTION || body.catalog.some((page, index) => page.name !== checkpointCatalogName(index)))
+    fail9();
+  return sealed(body, isSealed ? v : undefined, PLACEMENT_CHECKPOINT_MANIFEST_MAX_BYTES);
+}
+function validateCheckpointManifest(value) {
+  return manifest(value, true);
+}
+function commit2(input, isSealed) {
+  const v = object6(input, ["schema", "epochHash", "window", "previousHash", "manifestHash", "writerRevisionHash", "writerCommitHash", ...isSealed ? ["seal"] : []]);
+  if (v.schema !== PLACEMENT_CHECKPOINT_COMMIT_SCHEMA)
+    fail9();
+  const body = {
+    schema: PLACEMENT_CHECKPOINT_COMMIT_SCHEMA,
+    epochHash: hex6(v.epochHash),
+    window: integer2(v.window, 1, PLACEMENT_CHECKPOINT_LIMIT),
+    previousHash: hex6(v.previousHash),
+    manifestHash: hex6(v.manifestHash),
+    writerRevisionHash: hex6(v.writerRevisionHash),
+    writerCommitHash: hex6(v.writerCommitHash)
+  };
+  return sealed(body, isSealed ? v : undefined, 1024);
+}
+function validateCheckpointCommit(value) {
+  return commit2(value, true);
+}
+function intent2(input, isSealed) {
+  const v = object6(input, ["schema", "epochHash", "window", "previousLogBytes", "previousLogHash", "manifest", "commit", "pages", "projection", "writerRevision", "writerCommit", ...isSealed ? ["seal"] : []]);
+  if (v.schema !== PLACEMENT_CHECKPOINT_INTENT_SCHEMA)
+    fail9();
+  const manifest = validateCheckpointManifest(v.manifest), genesis = checkpointWriterGenesis(manifest.epochHash, manifest.activationHash, manifest.seal, manifest.writer.headHash);
+  let writerRevision, writerCommit;
+  try {
+    writerRevision = validateWriterRevision(v.writerRevision, genesis);
+    writerCommit = validateWriterCommit(v.writerCommit);
+  } catch {
+    return fail9();
+  }
+  const body = {
+    schema: PLACEMENT_CHECKPOINT_INTENT_SCHEMA,
+    epochHash: hex6(v.epochHash),
+    window: integer2(v.window, 1, PLACEMENT_CHECKPOINT_LIMIT),
+    previousLogBytes: integer2(v.previousLogBytes, 0, PLACEMENT_CHECKPOINT_COMMITS_MAX_BYTES),
+    previousLogHash: hex6(v.previousLogHash),
+    manifest,
+    commit: validateCheckpointCommit(v.commit),
+    pages: array2(v.pages, 4096).map(catalogPage),
+    projection: validateCheckpointProjection(v.projection),
+    writerRevision,
+    writerCommit
+  };
+  const digestOf = (value) => {
+    const bytes = Buffer.from(canonicalJSON(value) + `
+`);
+    return { size: bytes.length, sha256: createHash4("sha256").update(bytes).digest("hex") };
+  };
+  const pageOk = (page, index) => {
+    const m = manifest.catalog[index], d = digestOf(page);
+    return !!m && m.size === d.size && m.sha256 === d.sha256;
+  };
+  const projection = digestOf(body.projection);
+  if (manifest.epochHash !== body.epochHash || manifest.window !== body.window || body.commit.epochHash !== body.epochHash || body.commit.window !== body.window || body.commit.manifestHash !== manifest.seal || body.pages.length !== manifest.catalog.length || !body.pages.every(pageOk) || manifest.projection.size !== projection.size || manifest.projection.sha256 !== projection.sha256 || body.projection.window !== body.window || body.projection.epochHash !== body.epochHash || writerRevision.sequence !== 1 || writerRevision.epochHash !== body.epochHash || writerRevision.activationHash !== manifest.activationHash || writerRevision.journal.sequence !== manifest.journal.sequence || writerRevision.journal.headHash !== manifest.journal.headHash || canonicalJSON(createWriterCommit(writerRevision, genesis)) !== canonicalJSON(writerCommit) || body.commit.writerRevisionHash !== writerRevision.seal || body.commit.writerCommitHash !== writerCommit.seal)
+    fail9();
+  return sealed(body, isSealed ? v : undefined, PLACEMENT_CHECKPOINT_INTENT_MAX_BYTES);
+}
+function validateCheckpointIntent(value) {
+  return intent2(value, true);
+}
+var PLACEMENT_CHECKPOINT_DIR = "sync-placement-checkpoints", PLACEMENT_CHECKPOINT_COMMITS = "commits.jsonl", PLACEMENT_CHECKPOINT_INTENT = "intent.json", PLACEMENT_CHECKPOINT_WINDOWS = "windows", PLACEMENT_CHECKPOINT_MANIFEST = "checkpoint-manifest.json", PLACEMENT_CHECKPOINT_PROJECTION = "checkpoint-projection.json", PLACEMENT_CHECKPOINT_LIMIT = 256, PLACEMENT_CHECKPOINT_PAGE_MAX_BYTES, PLACEMENT_CHECKPOINT_MANIFEST_MAX_BYTES, PLACEMENT_CHECKPOINT_COMMITS_MAX_BYTES, PLACEMENT_CHECKPOINT_INTENT_MAX_BYTES, PLACEMENT_CHECKPOINT_ARCHIVE_MAX_MEMBERS = 65536, PLACEMENT_CHECKPOINT_ARCHIVE_MAX_BYTES, PLACEMENT_CHECKPOINT_MANIFEST_SCHEMA = "agent-mem.sync-placement-checkpoint-manifest/v1", PLACEMENT_CHECKPOINT_CATALOG_SCHEMA = "agent-mem.sync-placement-checkpoint-catalog/v1", PLACEMENT_CHECKPOINT_PROJECTION_SCHEMA = "agent-mem.sync-placement-checkpoint-projection/v1", PLACEMENT_CHECKPOINT_COMMIT_SCHEMA = "agent-mem.sync-placement-checkpoint-commit/v1", PLACEMENT_CHECKPOINT_INTENT_SCHEMA = "agent-mem.sync-placement-checkpoint-intent/v1", hex6 = (input) => {
+  if (typeof input !== "string" || input.length !== 64 || !/^[a-f0-9]+$/.test(input))
+    fail9();
+  return input;
+}, integer2 = (input, minimum, maximum) => {
+  if (typeof input !== "number" || !Number.isSafeInteger(input) || input < minimum || input > maximum)
+    fail9();
+  return input;
+}, checkpointWindowName = (window) => String(integer2(window, 1, PLACEMENT_CHECKPOINT_LIMIT)).padStart(5, "0"), checkpointCatalogName = (page) => `checkpoint-catalog-${String(integer2(page, 0, 4095)).padStart(5, "0")}.json`, isCheckpointSealedName = (name) => name === PLACEMENT_CHECKPOINT_MANIFEST || name === PLACEMENT_CHECKPOINT_PROJECTION || /^checkpoint-catalog-\d{5}\.json$/.test(name), bounded4 = (value, maximum) => {
+  if (Buffer.byteLength(canonicalJSON(value) + `
+`) > maximum)
+    fail9("bound");
+};
 var init_sync_placement_checkpoint_format = __esm(() => {
   init_generation();
   init_sync_placement_journal_format();
@@ -386,7 +1754,281 @@ var init_sync_placement_checkpoint_format = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-checkpoint-storage.ts
-var MEMBER_MAX_BYTES;
+import { createHash as createHash5 } from "crypto";
+import { closeSync as closeSync6, constants as constants6, fstatSync as fstatSync6, lstatSync as lstatSync12, opendirSync, openSync as openSync6, readSync as readSync6 } from "fs";
+import { join as join11 } from "path";
+function fail10(code = "corrupt") {
+  throw new SyncPlacementJournalError(code);
+}
+function owned3(s, directory = false) {
+  const uid = process.getuid?.();
+  if (uid === undefined || s.uid !== BigInt(uid) || (s.mode & 0o077n) !== 0n || s.isSymbolicLink() || (directory ? !s.isDirectory() : !s.isFile() || s.nlink !== 1n))
+    fail10();
+}
+function state(file, directory = false) {
+  const s = lstatSync12(file, { bigint: true, throwIfNoEntry: false });
+  if (s)
+    owned3(s, directory);
+  return s;
+}
+function list3(dir, maximum) {
+  const reader = opendirSync(dir), out = [];
+  try {
+    for (;; ) {
+      const entry = reader.readSync();
+      if (!entry)
+        break;
+      if (out.length >= maximum)
+        fail10("bound");
+      out.push(entry.name);
+    }
+  } finally {
+    reader.closeSync();
+  }
+  return out.sort();
+}
+function read(file, maximum) {
+  const before = state(file);
+  if (!before)
+    return;
+  if (before.size > BigInt(maximum))
+    fail10("bound");
+  const fd = openSync6(file, constants6.O_RDONLY | constants6.O_NOFOLLOW | constants6.O_NONBLOCK);
+  try {
+    const opened = fstatSync6(fd, { bigint: true });
+    owned3(opened);
+    if (stamp(opened) !== stamp(before))
+      fail10("changed");
+    const bytes = Buffer.alloc(Number(opened.size) + 1);
+    let at = 0;
+    while (at < bytes.length) {
+      const n = readSync6(fd, bytes, at, bytes.length - at, at);
+      if (!n)
+        break;
+      at += n;
+    }
+    if (at !== Number(opened.size) || stamp(fstatSync6(fd, { bigint: true })) !== stamp(opened) || stamp(state(file) ?? before) !== stamp(opened))
+      fail10("changed");
+    return { bytes: bytes.subarray(0, at), stat: opened };
+  } finally {
+    closeSync6(fd);
+  }
+}
+function decode(bytes, validate) {
+  if (!bytes.length || bytes.at(-1) !== 10)
+    fail10("pending");
+  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  let value;
+  try {
+    value = validate(JSON.parse(text));
+  } catch {
+    return fail10();
+  }
+  if (canonicalJSON(value) + `
+` !== text)
+    fail10();
+  return value;
+}
+function sealedMember(dir, expected, maximum) {
+  const found = read(join11(dir, expected.name), maximum);
+  if (!found || found.bytes.length !== expected.size || sha(found.bytes) !== expected.sha256)
+    fail10();
+  return found.bytes;
+}
+function verifyArchive(archived) {
+  const stamps = [];
+  let members = 0, bytes = 0;
+  for (const window of archived) {
+    const names = list3(window.dir, 4097);
+    if (canonicalJSON(names) !== canonicalJSON(window.members.map((member) => member.name)))
+      fail10();
+    for (const member of window.members) {
+      const s = state(join11(window.dir, member.name));
+      if (!s || s.size !== BigInt(member.size))
+        fail10();
+      stamps.push([window.window, member.name, member.sha256, stamp(s)]);
+      members++;
+      bytes += member.size;
+    }
+  }
+  if (members > PLACEMENT_CHECKPOINT_ARCHIVE_MAX_MEMBERS || bytes > PLACEMENT_CHECKPOINT_ARCHIVE_MAX_BYTES)
+    fail10("bound");
+  const key = canonicalJSON(stamps);
+  if (archiveProof !== key) {
+    for (const window of archived)
+      for (const member of window.members)
+        sealedMember(window.dir, member, MEMBER_MAX_BYTES);
+    archiveProof = key;
+  }
+  return sha(Buffer.from(key));
+}
+function resolvePlacementWindow(homeInput, epochHash) {
+  if (typeof epochHash !== "string" || !hex7(epochHash))
+    fail10("invalid");
+  const home = realPath(homeInput);
+  const homeStat = state(home, true);
+  if (!homeStat)
+    fail10("changed");
+  const epochDir = join11(home, "sync-placement", "epochs", epochHash), root = join11(home, PLACEMENT_CHECKPOINT_DIR), checkpointDir = join11(root, epochHash);
+  const windowsDir = join11(checkpointDir, PLACEMENT_CHECKPOINT_WINDOWS), empty = sha(Buffer.alloc(0));
+  const base = {
+    home,
+    epochHash,
+    epochDir,
+    checkpointDir,
+    window: 0,
+    dir: epochDir,
+    parents: [home, join11(home, "sync-placement"), join11(home, "sync-placement", "epochs")],
+    archived: [],
+    manifests: [],
+    commits: [],
+    catalog: new Map,
+    pending: false,
+    logBytes: 0,
+    logHash: empty
+  };
+  const rootStat = state(root, true);
+  if (!rootStat)
+    return { ...base, token: placementWindowToken(home, epochHash) };
+  for (const name of list3(root, 4096))
+    if (!hex7(name))
+      fail10();
+  const dirStat = state(checkpointDir, true);
+  if (!dirStat)
+    return { ...base, token: placementWindowToken(home, epochHash) };
+  for (const name of list3(checkpointDir, 4))
+    if (![PLACEMENT_CHECKPOINT_COMMITS, PLACEMENT_CHECKPOINT_INTENT, PLACEMENT_CHECKPOINT_WINDOWS].includes(name))
+      fail10();
+  const intentFile = read(join11(checkpointDir, PLACEMENT_CHECKPOINT_INTENT), PLACEMENT_CHECKPOINT_INTENT_MAX_BYTES);
+  let intent;
+  if (intentFile && intentFile.bytes.length && intentFile.bytes.at(-1) === 10)
+    intent = decode(intentFile.bytes, validateCheckpointIntent);
+  if (intent && intent.epochHash !== epochHash)
+    fail10();
+  const logFile = read(join11(checkpointDir, PLACEMENT_CHECKPOINT_COMMITS), PLACEMENT_CHECKPOINT_COMMITS_MAX_BYTES), log = logFile?.bytes ?? Buffer.alloc(0);
+  const complete = log.lastIndexOf(10) + 1, torn = complete !== log.length;
+  if (torn && !intentFile)
+    fail10("pending");
+  if (logFile && !log.length && !intentFile)
+    fail10("pending");
+  const commits = [];
+  let head = checkpointCommitGenesis(epochHash), at = 0;
+  while (at < complete) {
+    const end = log.indexOf(10, at), commit = decode(log.subarray(at, end + 1), validateCheckpointCommit);
+    at = end + 1;
+    if (commits.length >= PLACEMENT_CHECKPOINT_LIMIT)
+      fail10("bound");
+    if (commit.epochHash !== epochHash || commit.window !== commits.length + 1 || commit.previousHash !== head)
+      fail10();
+    commits.push(commit);
+    head = commit.seal;
+  }
+  if (intent && (intent.window < commits.length || intent.window > commits.length + 1))
+    fail10();
+  const windows = state(windowsDir, true) ? list3(windowsDir, PLACEMENT_CHECKPOINT_LIMIT + 1) : [];
+  const expected = commits.map((commit) => checkpointWindowName(commit.window));
+  if (intent && intent.window === commits.length + 1 && windows.length === expected.length + 1)
+    expected.push(checkpointWindowName(intent.window));
+  if (canonicalJSON(windows) !== canonicalJSON(expected) || commits.length && !state(windowsDir, true))
+    fail10();
+  const manifests = [], archived = [], catalog = new Map;
+  let projection;
+  for (const commit of commits) {
+    const dir = join11(windowsDir, checkpointWindowName(commit.window));
+    state(dir, true) ?? fail10();
+    const bytes = read(join11(dir, PLACEMENT_CHECKPOINT_MANIFEST), PLACEMENT_CHECKPOINT_MANIFEST_MAX_BYTES)?.bytes ?? fail10();
+    const manifest = decode(bytes, validateCheckpointManifest), previous = manifests.at(-1);
+    if (manifest.seal !== commit.manifestHash || manifest.epochHash !== epochHash || manifest.window !== commit.window || manifest.previousManifestHash !== (previous?.seal ?? null))
+      fail10();
+    if (previous && (manifest.journal.sequence < previous.journal.sequence || manifest.writer.sequence < previous.writer.sequence))
+      fail10();
+    const frozen = { window: manifest.archived.window, dir: manifest.archived.window ? join11(windowsDir, checkpointWindowName(manifest.archived.window)) : epochDir, members: manifest.archived.members };
+    if (frozen.members.some((member) => member === undefined || member.name === "append-intent.json"))
+      fail10();
+    archived.push(frozen);
+    const publications = new Map;
+    for (const member of frozen.members) {
+      const match = /^publication-([a-f0-9]{64})-/.exec(member.name);
+      if (!match)
+        continue;
+      publications.set(match[1], [...publications.get(match[1]) ?? [], member]);
+    }
+    let cataloged = 0;
+    for (const [index, page] of manifest.catalog.entries()) {
+      const value = decode(sealedMember(dir, page, PLACEMENT_CHECKPOINT_PAGE_MAX_BYTES), validateCheckpointCatalogPage);
+      if (value.epochHash !== epochHash || value.window !== commit.window || value.page !== index)
+        fail10();
+      for (const entry of value.entries) {
+        const held = publications.get(entry.attemptHash);
+        if (entry.window !== frozen.window || !held || catalog.has(entry.attemptHash) || canonicalJSON(held) !== canonicalJSON(entry.members))
+          fail10();
+        catalog.set(entry.attemptHash, { attemptHash: entry.attemptHash, window: frozen.window, dir: frozen.dir, members: entry.members });
+        cataloged++;
+      }
+    }
+    if (cataloged !== publications.size)
+      fail10();
+    projection = decode(sealedMember(dir, manifest.projection, PLACEMENT_CHECKPOINT_PAGE_MAX_BYTES), validateCheckpointProjection);
+    if (projection.epochHash !== epochHash || projection.window !== commit.window || canonicalJSON(projection.journal) !== canonicalJSON({ sequence: manifest.journal.sequence, headHash: manifest.journal.headHash }))
+      fail10();
+    const genesis = checkpointWriterGenesis(epochHash, manifest.activationHash, manifest.seal, manifest.writer.headHash);
+    const revision = decode(read(join11(dir, writerRevisionFile(1)), WRITER_REVISION_MAX_BYTES)?.bytes ?? fail10(), (value) => validateWriterRevision(value, genesis));
+    const writerLog = read(join11(dir, WRITER_COMMIT_LOG), WRITER_COMMIT_MAX_BYTES)?.bytes ?? fail10(), first = writerLog.indexOf(10);
+    if (first < 0)
+      fail10();
+    const writerCommit = decode(writerLog.subarray(0, first + 1), validateWriterCommit);
+    if (revision.seal !== commit.writerRevisionHash || writerCommit.seal !== commit.writerCommitHash)
+      fail10();
+    manifests.push(manifest);
+  }
+  if (archived.length)
+    verifyArchive(archived);
+  const window = commits.length, dir = window ? join11(windowsDir, checkpointWindowName(window)) : epochDir;
+  const token = placementWindowToken(home, epochHash);
+  if (logFile && !token.includes(stamp(logFile.stat)) || intentFile && !token.includes(stamp(intentFile.stat)))
+    fail10("changed");
+  return {
+    home,
+    epochHash,
+    epochDir,
+    checkpointDir,
+    window,
+    dir,
+    archived,
+    manifests,
+    commits,
+    catalog,
+    ...projection ? { projection } : {},
+    parents: window ? [home, root, checkpointDir, windowsDir] : base.parents,
+    pending: !!intentFile || torn,
+    ...intent ? { intent } : {},
+    logBytes: log.length,
+    logHash: sha(log),
+    token
+  };
+}
+function placementWindowToken(home, epochHash) {
+  const root = join11(home, PLACEMENT_CHECKPOINT_DIR), dir = join11(root, epochHash), windows = join11(dir, PLACEMENT_CHECKPOINT_WINDOWS);
+  const rootStat = state(root, true);
+  if (!rootStat)
+    return canonicalJSON(["none"]);
+  const dirStat = state(dir, true);
+  if (!dirStat)
+    return canonicalJSON(["root", String(rootStat.dev), String(rootStat.ino)]);
+  const log = state(join11(dir, PLACEMENT_CHECKPOINT_COMMITS)), intent = state(join11(dir, PLACEMENT_CHECKPOINT_INTENT)), windowsStat = state(windows, true);
+  const rows = [String(rootStat.dev), String(rootStat.ino), stamp(dirStat), log ? stamp(log) : null, intent ? stamp(intent) : null];
+  if (windowsStat) {
+    rows.push(stamp(windowsStat));
+    for (const name of list3(windows, PLACEMENT_CHECKPOINT_LIMIT + 1)) {
+      const s = state(join11(windows, name), true);
+      if (!s)
+        fail10("changed");
+      rows.push([name, String(s.dev), String(s.ino)]);
+    }
+  }
+  return canonicalJSON(["checkpoint", rows]);
+}
+var MEMBER_MAX_BYTES, sha = (bytes) => createHash5("sha256").update(bytes).digest("hex"), stamp = (s) => [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].map(String).join(":"), hex7 = (value) => value.length === 64 && /^[a-f0-9]+$/.test(value), archiveProof;
 var init_sync_placement_checkpoint_storage = __esm(() => {
   init_generation();
   init_platform();
@@ -398,6 +2040,422 @@ var init_sync_placement_checkpoint_storage = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-writer-history.ts
+import { createHash as createHash6 } from "crypto";
+import { closeSync as closeSync7, constants as constants7, fstatSync as fstatSync7, fsyncSync, linkSync, lstatSync as lstatSync13, openSync as openSync7, opendirSync as opendirSync2, readSync as readSync7, unlinkSync, writeSync } from "fs";
+import { dirname as dirname5, join as join12 } from "path";
+import { types as types10 } from "util";
+function fail11(code = "invalid") {
+  throw new SharedWriterRevisionError(code);
+}
+function safe2(work) {
+  try {
+    return work();
+  } catch (error) {
+    if (error && typeof error === "object" && !types10.isProxy(error) && error instanceof SharedWriterRevisionError) {
+      const code = Object.getOwnPropertyDescriptor(error, "code");
+      if (code && "value" in code && ["invalid", "bound", "changed", "pending", "checkpoint-pending", "staging", "cap"].includes(code.value))
+        throw new SharedWriterRevisionError(code.value);
+    }
+    return fail11();
+  }
+}
+function owned4(s, dir = false, links = [1n]) {
+  if (s.isSymbolicLink() || s.uid !== BigInt(process.getuid?.() ?? -1) || (dir ? !s.isDirectory() || (s.mode & 0o077n) !== 0n : !s.isFile() || !links.includes(s.nlink) || (s.mode & 0o777n) !== 0o600n))
+    fail11();
+}
+function checkedDir(file) {
+  const s = lstatSync13(file, { bigint: true });
+  owned4(s, true);
+  return s;
+}
+function read2(file, max, checks = [], links = [1n]) {
+  const before = lstatSync13(file, { bigint: true, throwIfNoEntry: false });
+  if (!before) {
+    checks.push(() => {
+      if (lstatSync13(file, { throwIfNoEntry: false }))
+        fail11("changed");
+    });
+    return;
+  }
+  owned4(before, false, links);
+  if (before.size > BigInt(max))
+    fail11("bound");
+  const fd = openSync7(file, constants7.O_RDONLY | constants7.O_NOFOLLOW | constants7.O_NONBLOCK);
+  try {
+    const opened = fstatSync7(fd, { bigint: true });
+    owned4(opened, false, links);
+    if (stamp2(opened) !== stamp2(before))
+      fail11("changed");
+    const buffer = Buffer.alloc(Number(opened.size) + 1);
+    let at = 0;
+    while (at < buffer.length) {
+      const n = readSync7(fd, buffer, at, buffer.length - at, at);
+      if (!n)
+        break;
+      at += n;
+    }
+    if (at !== Number(opened.size) || stamp2(fstatSync7(fd, { bigint: true })) !== stamp2(opened) || stamp2(lstatSync13(file, { bigint: true })) !== stamp2(opened))
+      fail11("changed");
+    checks.push(() => {
+      const now = lstatSync13(file, { bigint: true });
+      owned4(now, false, links);
+      if (stamp2(now) !== stamp2(opened))
+        fail11("changed");
+    });
+    return { bytes: buffer.subarray(0, at), stat: opened };
+  } finally {
+    closeSync7(fd);
+  }
+}
+function decode2(bytes, validate) {
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes), result = validate(JSON.parse(text));
+  if (!bytes.equals(encode(result)))
+    fail11();
+  return result;
+}
+function binding(value) {
+  if (!value || typeof value !== "object" || types10.isProxy(value) || Object.getOwnPropertySymbols(value).length)
+    fail11();
+  const descriptors = Object.getOwnPropertyDescriptors(value), keys = ["epochHash", "activationHash", "homeHash", "generation"];
+  if (Object.keys(descriptors).some((key) => ![...keys, "initialLocatorHash"].includes(key)))
+    fail11();
+  const result = {};
+  for (const key of keys) {
+    const d = descriptors[key];
+    if (!d || !("value" in d) || !d.enumerable || typeof d.value !== "string" || d.value.length !== (key === "generation" ? 32 : 64) || !/^[a-f0-9]+$/.test(d.value))
+      fail11();
+    result[key] = d.value;
+  }
+  const locator = descriptors.initialLocatorHash;
+  if (locator) {
+    if (!("value" in locator) || !locator.enumerable || typeof locator.value !== "string" || locator.value.length !== 64 || !/^[a-f0-9]+$/.test(locator.value))
+      fail11();
+    result.initialLocatorHash = locator.value;
+  }
+  return result;
+}
+function paths(homeInput, input) {
+  const home = realPath(homeInput), original = checkedDir(homeInput), root = checkedDir(home);
+  if (identity2(original) !== identity2(root) || !homeIdentityMatches(input.homeHash, home, root))
+    fail11("changed");
+  let window;
+  try {
+    window = resolvePlacementWindow(home, input.epochHash);
+  } catch (error) {
+    throw checkpointError(error);
+  }
+  if (window.pending)
+    throw new SharedWriterRevisionError("checkpoint-pending");
+  const dirs = [[home, root]];
+  for (const dir of [...window.parents.slice(1), window.dir])
+    dirs.push([dir, checkedDir(dir)]);
+  const manifest = window.manifests.at(-1);
+  const genesis = manifest ? checkpointWriterGenesis(input.epochHash, input.activationHash, manifest.seal, manifest.writer.headHash) : writerInventoryGenesis(input.epochHash, input.activationHash);
+  return { home, epoch: window.dir, intent: join12(home, WRITER_RENEWAL_INTENT_FILE), log: join12(window.dir, WRITER_COMMIT_LOG), dirs, window, genesis };
+}
+function checkpointError(error) {
+  const code = error && typeof error === "object" && !types10.isProxy(error) && error instanceof SyncPlacementJournalError ? Object.getOwnPropertyDescriptor(error, "code")?.value : undefined;
+  return new SharedWriterRevisionError(code === "pending" ? "checkpoint-pending" : code === "bound" ? "bound" : code === "changed" ? "changed" : "invalid");
+}
+function archivedWriters(p, b) {
+  const out = { commits: [], anchors: [] };
+  let genesis = writerInventoryGenesis(b.epochHash, b.activationHash), previous = 0;
+  for (const [index, window] of p.window.archived.entries()) {
+    const manifest = p.window.manifests[index], names = new Set(window.members.map((member) => member.name));
+    let head = genesis, local = 0;
+    if (names.has(WRITER_COMMIT_LOG)) {
+      const log = read2(join12(window.dir, WRITER_COMMIT_LOG), WRITER_COMMIT_MAX_BYTES)?.bytes ?? fail11();
+      if (!log.length || log.at(-1) !== 10)
+        fail11();
+      let at = 0;
+      while (at < log.length) {
+        const end = log.indexOf(10, at);
+        const commit = decode2(log.subarray(at, end + 1), validateWriterCommit);
+        at = end + 1;
+        if (++local > WRITER_REVISION_LIMIT || commit.epochHash !== b.epochHash || commit.sequence !== local || commit.previousHash !== head)
+          fail11();
+        const revision = decode2(read2(join12(window.dir, writerRevisionFile(local)), WRITER_REVISION_MAX_BYTES)?.bytes ?? fail11(), (value) => validateWriterRevision(value, genesis));
+        boundRevision(revision, b);
+        if (revision.previousHash !== head || canonicalJSON(createWriterCommit(revision, genesis)) !== canonicalJSON(commit))
+          fail11();
+        if (out.current && revision.initialLocatorHash !== out.current.initialLocatorHash)
+          fail11();
+        if (revision.journal.sequence < previous)
+          fail11();
+        previous = revision.journal.sequence;
+        out.anchors.push({ ...revision.journal });
+        out.commits.push(commit);
+        out.current = revision;
+        head = commit.seal;
+      }
+    }
+    for (const name of names)
+      if (name.startsWith("writer-") && name !== WRITER_COMMIT_LOG && !(/^writer-revision-(\d{5})\.json$/.test(name) && Number(name.slice(16, 21)) <= local))
+        fail11();
+    if (manifest.writer.headHash !== head || manifest.writer.sequence !== out.commits.length)
+      fail11();
+    genesis = checkpointWriterGenesis(b.epochHash, b.activationHash, manifest.seal, head);
+  }
+  return out;
+}
+function manifest2(p) {
+  const iterator = opendirSync2(p.epoch), names = [];
+  let count = 0;
+  try {
+    for (;; ) {
+      const entry = iterator.readSync();
+      if (!entry)
+        break;
+      if (++count > 255)
+        fail11("bound");
+      if (entry.name.startsWith("writer-")) {
+        if (entry.name !== WRITER_COMMIT_LOG && !/^writer-revision-\d{5}\.json$/.test(entry.name))
+          fail11();
+        names.push(entry.name);
+      }
+    }
+  } finally {
+    iterator.closeSync();
+  }
+  return names.sort();
+}
+function boundRevision(revision, b) {
+  if (revision.epochHash !== b.epochHash || revision.activationHash !== b.activationHash || revision.homeHash !== b.homeHash || revision.generation !== b.generation || b.initialLocatorHash !== undefined && revision.initialLocatorHash !== b.initialLocatorHash)
+    fail11();
+}
+function intentCodec(value) {
+  let genesis;
+  try {
+    const revision = value.revision;
+    if (revision?.sequence === 1 && typeof revision.previousHash === "string")
+      genesis = revision.previousHash;
+  } catch {
+    fail11();
+  }
+  return validateWriterRenewalIntent(value, genesis);
+}
+function writerRenewalIntentTempName(value) {
+  return WRITER_RENEWAL_INTENT_FILE + ".pending-" + sha2(encode(intentCodec(value)));
+}
+function isWriterRenewalIntentTempName(name) {
+  const match = new RegExp("^" + WRITER_RENEWAL_INTENT_FILE.replaceAll(".", "\\.") + "\\.pending-[a-f0-9]{64}$").exec(name);
+  return !!match && match[0] === name;
+}
+function intentTemps(p) {
+  const iterator = opendirSync2(p.home), out = [];
+  let count = 0, bytes = 0;
+  try {
+    for (;; ) {
+      const item = iterator.readSync();
+      if (!item)
+        break;
+      if (++count > 20000 || (bytes += Buffer.byteLength(item.name)) > 8 * 1024 * 1024)
+        fail11("bound");
+      if (item.name.startsWith(WRITER_RENEWAL_INTENT_FILE + ".pending-")) {
+        if (!isWriterRenewalIntentTempName(item.name))
+          fail11();
+        if (out.length >= 256)
+          fail11("bound");
+        out.push(item.name);
+      }
+    }
+  } finally {
+    iterator.closeSync();
+  }
+  return out.sort();
+}
+function readIntent(p, checks, expected, ignoreUnpublishedStaging = false) {
+  const names = intentTemps(p);
+  if (!ignoreUnpublishedStaging)
+    checks.push(() => {
+      if (canonicalJSON(intentTemps(p)) !== canonicalJSON(names))
+        fail11("changed");
+    });
+  const final = read2(p.intent, WRITER_RENEWAL_INTENT_MAX_BYTES, checks, [1n, 2n]);
+  if (!final && names.length) {
+    if (ignoreUnpublishedStaging)
+      return {};
+    fail11("staging");
+  }
+  if (names.length > 1)
+    fail11();
+  const temp = names[0] ? join12(p.home, names[0]) : undefined;
+  const staging = temp ? read2(temp, WRITER_RENEWAL_INTENT_MAX_BYTES, checks, [1n, 2n]) : undefined;
+  if (!final && !staging)
+    return {};
+  const file = final ?? staging;
+  let intent;
+  if (expected) {
+    const full = encode(expected);
+    if (file.bytes.length > full.length || !file.bytes.equals(full.subarray(0, file.bytes.length)))
+      fail11();
+    intent = expected;
+  } else {
+    try {
+      intent = decode2(file.bytes, intentCodec);
+    } catch {
+      fail11("pending");
+    }
+  }
+  const full = encode(intent), known = join12(p.home, writerRenewalIntentTempName(intent));
+  if (temp && temp !== known)
+    fail11();
+  if (final) {
+    if (!final.bytes.equals(full))
+      fail11();
+    if (staging) {
+      if (final.stat.nlink !== 2n || staging.stat.nlink !== 2n || stamp2(final.stat) !== stamp2(staging.stat) || !staging.bytes.equals(full))
+        fail11();
+    } else if (final.stat.nlink !== 1n)
+      fail11();
+  } else if (staging.stat.nlink !== 1n)
+    fail11();
+  return { file, intent, temp };
+}
+function snapshot2(home, b, allowPending, expected, ignoreUnpublishedStaging = false) {
+  const p = paths(home, b), checks = [], names = manifest2(p);
+  for (const [dir, stat] of p.dirs)
+    checks.push(() => {
+      if (identity2(checkedDir(dir)) !== identity2(stat))
+        fail11("changed");
+    });
+  checks.push(() => {
+    let token;
+    try {
+      token = placementWindowToken(p.home, b.epochHash);
+    } catch {
+      fail11("changed");
+    }
+    if (token !== p.window.token)
+      fail11("changed");
+  });
+  checks.push(() => {
+    if (canonicalJSON(manifest2(p)) !== canonicalJSON(names))
+      fail11("changed");
+  });
+  const intentRead = readIntent(p, checks, expected, ignoreUnpublishedStaging), intentFile = intentRead.file;
+  let pending = intentRead.intent;
+  if (pending) {
+    if (!allowPending)
+      fail11("pending");
+    if (pending.home !== p.home)
+      fail11();
+    boundRevision(pending.revision, b);
+  } else if (expected)
+    fail11("pending");
+  const logFile = read2(p.log, WRITER_COMMIT_MAX_BYTES, checks), log = logFile?.bytes ?? Buffer.alloc(0);
+  const commits = [], anchors = [];
+  let current;
+  const archived = archivedWriters(p, b);
+  current = archived.current;
+  let head = p.genesis, previous = archived.anchors.at(-1)?.sequence ?? 0, completeBytes = log.length;
+  const lastLF = log.lastIndexOf(10);
+  if (lastLF !== log.length - 1) {
+    if (!pending)
+      fail11("pending");
+    completeBytes = lastLF + 1;
+  }
+  let at = 0;
+  while (at < completeBytes) {
+    const end = log.indexOf(10, at);
+    if (end < at)
+      fail11();
+    const commit = decode2(log.subarray(at, end + 1), validateWriterCommit);
+    at = end + 1;
+    if (commits.length >= WRITER_REVISION_LIMIT)
+      fail11("bound");
+    if (commit.epochHash !== b.epochHash || commit.sequence !== commits.length + 1 || commit.previousHash !== head)
+      fail11();
+    const file = join12(p.epoch, writerRevisionFile(commit.sequence)), raw = read2(file, WRITER_REVISION_MAX_BYTES, checks);
+    if (!raw)
+      fail11();
+    const revision = decode2(raw.bytes, (value) => validateWriterRevision(value, p.genesis));
+    boundRevision(revision, b);
+    if (revision.sequence !== commit.sequence || revision.previousHash !== head || canonicalJSON(createWriterCommit(revision, p.genesis)) !== canonicalJSON(commit))
+      fail11();
+    if (current && revision.initialLocatorHash !== current.initialLocatorHash)
+      fail11();
+    const prior = anchors.at(-1) ?? archived.anchors.at(-1);
+    if (revision.journal.sequence < previous || revision.journal.sequence === previous && prior && revision.journal.headHash !== prior.headHash)
+      fail11();
+    anchors.push({ ...revision.journal });
+    previous = revision.journal.sequence;
+    commits.push(commit);
+    current = revision;
+    head = commit.seal;
+  }
+  if (p.window.window && !commits.length)
+    fail11();
+  const expectedNames = new Set(commits.map((commit) => writerRevisionFile(commit.sequence)));
+  if (logFile)
+    expectedNames.add(WRITER_COMMIT_LOG);
+  if (pending) {
+    const start = pending.previousLogBytes, next = pending.revision.sequence;
+    if (start > log.length || sha2(log.subarray(0, start)) !== pending.previousLogHash || start > 0 && log[start - 1] !== 10)
+      fail11();
+    const beforeCount = commits.filter((commit) => commit.sequence < next).length;
+    if (beforeCount !== next - 1 || commits.length < next - 1 || commits.length > next)
+      fail11();
+    const beforeHead = next === 1 ? p.genesis : commits[next - 2].seal;
+    if (pending.revision.previousHash !== beforeHead || start !== committedPrefixLength(log, next - 1))
+      fail11();
+    const tail = log.subarray(start), line = encode(pending.commit);
+    if (tail.length > line.length || !tail.equals(line.subarray(0, tail.length)))
+      fail11();
+    const candidateFile = join12(p.epoch, writerRevisionFile(next)), candidate = read2(candidateFile, WRITER_REVISION_MAX_BYTES, checks), full = encode(pending.revision);
+    if (candidate) {
+      if (candidate.bytes.length > full.length || !candidate.bytes.equals(full.subarray(0, candidate.bytes.length)))
+        fail11();
+      expectedNames.add(writerRevisionFile(next));
+    }
+    if (tail.length && (!candidate || !candidate.bytes.equals(full)))
+      fail11();
+    if (current && current.initialLocatorHash !== pending.revision.initialLocatorHash)
+      fail11();
+    if (next > 1) {
+      const anchor = anchors[next - 2];
+      if (pending.revision.journal.sequence < anchor.sequence || pending.revision.journal.sequence === anchor.sequence && pending.revision.journal.headHash !== anchor.headHash)
+        fail11();
+    }
+  } else if (completeBytes !== log.length || logFile && commits.length === 0)
+    fail11("pending");
+  if (canonicalJSON([...expectedNames].sort()) !== canonicalJSON(names))
+    fail11();
+  const assertCurrent = () => safe2(() => {
+    for (const check of checks)
+      check();
+  });
+  assertCurrent();
+  return { paths: p, log, intentBytes: intentFile?.bytes, result: {
+    current,
+    commits: [...archived.commits, ...commits],
+    anchors: [...archived.anchors, ...anchors],
+    sequence: commits.length,
+    headHash: head,
+    window: p.window.window,
+    genesis: p.genesis,
+    logBytes: log.length,
+    logHash: sha2(log),
+    pending,
+    appendStarted: !!pending && log.length > pending.previousLogBytes,
+    assertCurrent
+  } };
+}
+function committedPrefixLength(log, count) {
+  let at = 0;
+  for (let n = 0;n < count; n++) {
+    const lf = log.indexOf(10, at);
+    if (lf < 0)
+      fail11();
+    at = lf + 1;
+  }
+  return at;
+}
+function readWriterHistory(home, input, options = {}) {
+  return safe2(() => snapshot2(home, binding(input), options.allowPending === true).result);
+}
+var encode = (value) => Buffer.from(canonicalJSON(value) + `
+`), sha2 = (value) => createHash6("sha256").update(value).digest("hex"), stamp2 = (s) => [s.dev, s.ino, s.uid, s.mode, s.nlink, s.size, s.mtimeNs, s.ctimeNs].map(String).join(":"), identity2 = (s) => [s.dev, s.ino, s.uid, s.mode].map(String).join(":");
 var init_sync_placement_writer_history = __esm(() => {
   init_generation();
   init_home_identity();
@@ -410,7 +2468,73 @@ var init_sync_placement_writer_history = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-batch-intent.ts
-var PLACEMENT_BATCH_INTENT_MAX_BYTES;
+import { createHash as createHash7 } from "crypto";
+import { types as types11 } from "util";
+function validatePlacementBatchIntent(value, epochHash) {
+  const row = object7(value, ["schema", "epochHash", "attemptHash", "previousHash", "records", "chunks", "seal"]);
+  if (row.schema !== "agent-mem.sync-placement-append-intent/v2" || row.epochHash !== epochHash || !hex8(epochHash) || !hex8(row.attemptHash) || !hex8(row.previousHash) || !hex8(row.seal))
+    return fail12();
+  let recordBytes = 0;
+  const records = array3(row.records, PLACEMENT_JOURNAL_MAX_RECORDS).map((value) => {
+    const record = validatePlacementRecord(value);
+    recordBytes += bytesOf(record).length;
+    if (recordBytes > PLACEMENT_BATCH_INTENT_MAX_BYTES)
+      return fail12();
+    return record;
+  });
+  let head = row.previousHash, sequence = records[0].sequence - 1;
+  for (const record of records) {
+    if (record.epochHash !== epochHash || record.previousHash !== head || record.sequence !== ++sequence)
+      return fail12();
+    head = record.seal;
+  }
+  let first = 0, previousIndex = -1;
+  const chunks = array3(row.chunks, PLACEMENT_JOURNAL_MAX_OBJECTS).map((value) => {
+    const chunk = object7(value, ["name", "prefixBytes", "prefixHash", "first", "count", "suffixHash"]);
+    if (typeof chunk.name !== "string" || !/^records-\d{5}\.jsonl$/.test(chunk.name) || !Number.isSafeInteger(chunk.prefixBytes) || chunk.prefixBytes < 0 || !hex8(chunk.prefixHash) || !Number.isSafeInteger(chunk.first) || chunk.first !== first || !Number.isSafeInteger(chunk.count) || chunk.count < 1 || !hex8(chunk.suffixHash))
+      return fail12();
+    const index = Number(chunk.name.slice(8, 13)), count = chunk.count;
+    if (previousIndex >= 0 && index !== previousIndex + 1 || first + count > records.length || first > 0 && (chunk.prefixBytes !== 0 || chunk.prefixHash !== digest(Buffer.alloc(0))))
+      return fail12();
+    const suffix = Buffer.concat(records.slice(first, first + count).map(bytesOf));
+    if (chunk.prefixBytes + suffix.length > PLACEMENT_JOURNAL_CHUNK_MAX_BYTES || digest(suffix) !== chunk.suffixHash)
+      return fail12();
+    const result = { name: chunk.name, prefixBytes: chunk.prefixBytes, prefixHash: chunk.prefixHash, first, count, suffixHash: chunk.suffixHash };
+    first += count;
+    previousIndex = index;
+    return result;
+  });
+  if (first !== records.length)
+    return fail12();
+  const body = { schema: "agent-mem.sync-placement-append-intent/v2", epochHash, attemptHash: row.attemptHash, previousHash: row.previousHash, records, chunks };
+  if (hashJSON(body) !== row.seal || Buffer.byteLength(canonicalJSON({ ...body, seal: row.seal }) + `
+`) > PLACEMENT_BATCH_INTENT_MAX_BYTES)
+    return fail12();
+  return { ...body, seal: row.seal };
+}
+var PLACEMENT_BATCH_INTENT_MAX_BYTES, digest = (bytes) => createHash7("sha256").update(bytes).digest("hex"), bytesOf = (record) => Buffer.from(canonicalJSON(record) + `
+`), hex8 = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value), object7 = (value, keys) => {
+  if (!value || typeof value !== "object" || types11.isProxy(value) || Array.isArray(value))
+    throw new SyncPlacementJournalError("corrupt");
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  if (Object.keys(descriptors).sort().join(",") !== [...keys].sort().join(",") || Object.values(descriptors).some((descriptor) => !("value" in descriptor)))
+    throw new SyncPlacementJournalError("corrupt");
+  return Object.fromEntries(Object.entries(descriptors).map(([key, descriptor]) => [key, descriptor.value]));
+}, fail12 = () => {
+  throw new SyncPlacementJournalError("corrupt");
+}, array3 = (value, limit) => {
+  if (!Array.isArray(value) || types11.isProxy(value) || value.length < 1 || value.length > limit)
+    return fail12();
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  if (Object.keys(descriptors).length !== value.length + 1)
+    return fail12();
+  return Array.from({ length: value.length }, (_, index) => {
+    const descriptor = descriptors[String(index)];
+    if (!descriptor || !("value" in descriptor))
+      return fail12();
+    return descriptor.value;
+  });
+};
 var init_sync_placement_batch_intent = __esm(() => {
   init_generation();
   init_sync_placement_journal_format();
@@ -418,7 +2542,422 @@ var init_sync_placement_batch_intent = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-journal-storage.ts
-var inflight, publicationDurability;
+import { types as types12 } from "util";
+import { createHash as createHash8 } from "crypto";
+import { closeSync as closeSync8, constants as constants8, fstatSync as fstatSync8, fsyncSync as fsyncSync2, lstatSync as lstatSync14, mkdirSync, openSync as openSync8, opendirSync as opendirSync3, readSync as readSync8, unlinkSync as unlinkSync2, writeSync as writeSync2 } from "fs";
+import { join as join13 } from "path";
+function fail13(code = "corrupt") {
+  throw new SyncPlacementJournalError(code);
+}
+function protectedIO(work) {
+  try {
+    return work();
+  } catch (error) {
+    dropTokenMemos();
+    if (knownError(error))
+      throw error;
+    return fail13();
+  }
+}
+function owned5(stat, directory = false) {
+  const uid = process.getuid?.();
+  if (uid === undefined || stat.uid !== BigInt(uid) || (stat.mode & 0o077n) !== 0n || stat.isSymbolicLink() || (directory ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1n))
+    fail13();
+}
+function state2(file, directory = false) {
+  const stat = lstatSync14(file, { bigint: true, throwIfNoEntry: false });
+  if (stat)
+    owned5(stat, directory);
+  return stat;
+}
+function paths2(home, epochHash) {
+  if (!hex9(epochHash))
+    return fail13("invalid");
+  const canonical = realPath(home);
+  owned5(lstatSync14(home, { bigint: true }), true);
+  const window = resolvePlacementWindow(canonical, epochHash), epochDir = join13(canonical, "sync-placement", "epochs", epochHash);
+  return { home: canonical, root: join13(canonical, "sync-placement"), epochs: join13(canonical, "sync-placement", "epochs"), dir: window.dir, hash: epochHash, epochDir, window };
+}
+function archivedChunks(p) {
+  return p.window.archived.flatMap((window) => window.members.filter((member) => /^records-\d{5}\.jsonl$/.test(member.name)).map((member) => ({ dir: window.dir, name: member.name, member })));
+}
+function names(dir, maximum) {
+  const reader = opendirSync3(dir), result = [];
+  try {
+    for (;; ) {
+      const entry = reader.readSync();
+      if (!entry)
+        break;
+      if (result.length >= maximum)
+        fail13("bound");
+      result.push(entry.name);
+    }
+  } finally {
+    reader.closeSync();
+  }
+  return result.sort();
+}
+function renewalIntentObjects(home) {
+  const token = [];
+  for (const name of names(home, 20000)) {
+    if (name !== WRITER_RENEWAL_INTENT_FILE && !isWriterRenewalIntentTempName(name))
+      continue;
+    const s = lstatSync14(join13(home, name), { bigint: true });
+    if (!s.isFile() || s.isSymbolicLink() || s.uid !== BigInt(process.getuid?.() ?? -1) || (s.mode & 0o777n) !== 0o600n || ![1n, 2n].includes(s.nlink))
+      fail13();
+    if (s.size > BigInt(WRITER_RENEWAL_INTENT_MAX_BYTES))
+      fail13("bound");
+    token.push([name, String(s.dev), String(s.ino), String(s.size), String(s.nlink), String(s.mtimeNs), String(s.ctimeNs)]);
+  }
+  return { count: token.length, token };
+}
+function inventory(p) {
+  const parents = [];
+  for (const dir of [p.home, p.root, p.epochs, p.epochDir, ...p.window.window ? [p.dir] : []]) {
+    const stat = state2(dir, true);
+    parents.push([dir, stat ? [String(stat.dev), String(stat.ino)] : null]);
+  }
+  if (state2(p.root, true))
+    for (const name of names(p.root, 2)) {
+      if (name === "epochs")
+        state2(p.epochs, true);
+      else if (name === "active.json") {
+        const stat = state2(join13(p.root, name));
+        if (stat.size > BigInt(PLACEMENT_JOURNAL_ROOT_MAX_BYTES))
+          fail13("bound");
+      } else
+        fail13();
+    }
+  const files = new Map, live = p.window.window > 0;
+  if (state2(p.dir, true))
+    for (const name of names(p.dir, PLACEMENT_JOURNAL_MAX_OBJECTS - 1)) {
+      const chunk = /^records-\d{5}\.jsonl$/.test(name);
+      const writerLimit = writerHistoryFileLimit(name), sealed = live && checkpointMember(name);
+      if (!chunk && !publicationName(name) && writerLimit === undefined && !sealed && ![...live ? [] : ["epoch.json", "activation.json"], "append-intent.json"].includes(name))
+        fail13();
+      const stat = state2(join13(p.dir, name));
+      if (stat.size > BigInt(writerLimit ?? (sealed ? PLACEMENT_CHECKPOINT_MANIFEST_MAX_BYTES : name === "append-intent.json" ? PLACEMENT_BATCH_INTENT_MAX_BYTES : chunk || /-chunk-\d{5}\.json$/.test(name) ? PLACEMENT_JOURNAL_CHUNK_MAX_BYTES : PLACEMENT_JOURNAL_ROOT_MAX_BYTES)))
+        fail13("bound");
+      files.set(name, stat);
+    }
+  const metadata = live ? ["epoch.json", "activation.json"].map((name) => {
+    const stat = state2(join13(p.epochDir, name));
+    return [name, stat ? stamp3(stat) : null];
+  }) : [];
+  const renewal = renewalIntentObjects(p.home);
+  if (files.size + 1 + renewal.count > PLACEMENT_JOURNAL_MAX_OBJECTS)
+    fail13("bound");
+  const fence = state2(join13(p.root, "active.json"));
+  return { files, renewalObjects: renewal.count, token: canonicalJSON({
+    parents,
+    renewal: renewal.token,
+    window: placementWindowToken(p.home, p.hash),
+    metadata,
+    files: [...files].map(([name, stat]) => [name, String(stat.dev), String(stat.ino), String(stat.size), String(stat.mtimeNs), String(stat.ctimeNs)]),
+    fence: fence ? [String(fence.dev), String(fence.ino), String(fence.size), String(fence.mtimeNs), String(fence.ctimeNs)] : null
+  }) };
+}
+function readOwned(file, maximum) {
+  const before = state2(file);
+  if (!before)
+    return;
+  if (before.size > BigInt(maximum))
+    fail13("bound");
+  const fd = openSync8(file, constants8.O_RDONLY | constants8.O_NOFOLLOW | constants8.O_NONBLOCK);
+  try {
+    const opened = fstatSync8(fd, { bigint: true });
+    owned5(opened);
+    if (!same3(before, opened))
+      fail13("changed");
+    const bytes = Buffer.alloc(Number(opened.size) + 1);
+    let count = 0;
+    while (count < bytes.length) {
+      const size = readSync8(fd, bytes, count, bytes.length - count, count);
+      if (!size)
+        break;
+      count += size;
+    }
+    const named = state2(file);
+    if (count !== Number(opened.size) || !named || !same3(opened, fstatSync8(fd, { bigint: true })) || !same3(opened, named))
+      fail13("changed");
+    return bytes.subarray(0, count);
+  } finally {
+    closeSync8(fd);
+  }
+}
+function decode3(bytes, validate) {
+  if (!bytes || !bytes.length || bytes.at(-1) !== 10)
+    return fail13("pending");
+  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), value = validate(JSON.parse(text));
+  if (canonicalJSON(value) + `
+` !== text)
+    return fail13();
+  return value;
+}
+function activation(epoch, epochHash, value) {
+  const plan = validatePlacementPlan(value);
+  if (plan.generation !== epoch.generation || plan.contextHash !== epoch.contextHash || plan.targetProfile.placementHead !== epochHash)
+    return fail13("conflict");
+  return plan;
+}
+function intent3(value, epochHash) {
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).sort().join() !== "chunk,epochHash,lineHash,prefixBytes,prefixHash,record,schema")
+    return fail13();
+  const input = value, record = validatePlacementRecord(input.record);
+  if (input.schema !== "agent-mem.sync-placement-append-intent/v1" || input.epochHash !== epochHash || record.epochHash !== epochHash || !/^records-\d{5}\.jsonl$/.test(input.chunk) || !Number.isSafeInteger(input.prefixBytes) || input.prefixBytes < 0 || !hex9(input.prefixHash) || !hex9(input.lineHash) || input.lineHash !== digest2(line(record)) || input.prefixBytes + line(record).length > PLACEMENT_JOURNAL_CHUNK_MAX_BYTES)
+    return fail13();
+  return { schema: input.schema, epochHash, record, chunk: input.chunk, prefixBytes: input.prefixBytes, prefixHash: input.prefixHash, lineHash: input.lineHash };
+}
+function replayArchive(p, epoch) {
+  const manifest = p.window.manifests.at(-1);
+  if (!manifest)
+    return;
+  const key = canonicalJSON([p.hash, manifest.seal, p.window.token]);
+  if (archiveReplay?.key === key)
+    return { records: [...archiveReplay.records], chunks: archiveReplay.chunks.map((chunk) => ({ ...chunk })), projection: archiveReplay.projection.clone() };
+  const projection = new PlacementProjection(epoch), records = [], chunks = [];
+  for (const [index, chunk] of archivedChunks(p).entries()) {
+    if (chunk.name !== `records-${String(index).padStart(5, "0")}.jsonl`)
+      fail13();
+    const bytes = readOwned(join13(chunk.dir, chunk.name), PLACEMENT_JOURNAL_CHUNK_MAX_BYTES);
+    if (!bytes?.length || bytes.length !== chunk.member.size || digest2(bytes) !== chunk.member.sha256)
+      fail13();
+    let start = 0;
+    while (start < bytes.length) {
+      const end = bytes.indexOf(10, start);
+      if (end < 0 || end === start)
+        fail13();
+      if (records.length >= PLACEMENT_JOURNAL_MAX_RECORDS)
+        fail13("bound");
+      const row = decode3(bytes.subarray(start, end + 1), validatePlacementRecord);
+      projection.apply(row);
+      records.push(freeze2(row));
+      start = end + 1;
+    }
+    chunks.push({ name: chunk.name, size: PLACEMENT_JOURNAL_CHUNK_MAX_BYTES, hash: chunk.member.sha256 });
+  }
+  const sealed = p.window.projection;
+  if (chunks.length !== manifest.journal.chunks || projection.sequence !== manifest.journal.sequence || projection.headHash !== manifest.journal.headHash || !sealed || sealed.projectionHash !== projection.digest())
+    fail13();
+  archiveReplay = { key, records: [...records], chunks: chunks.map((chunk) => ({ ...chunk })), projection: projection.clone() };
+  return { records, chunks, projection };
+}
+function epochMetadataStamp(p) {
+  const stat = state2(join13(p.epochDir, "epoch.json"));
+  if (!stat)
+    fail13("changed");
+  return stamp3(stat);
+}
+function snapshot3(p) {
+  if (p.window.pending)
+    fail13("checkpoint-pending");
+  const before = inventory(p);
+  if (journalSnapshot?.token === canonicalJSON([p.dir, before.token]))
+    return detachSnapshot(journalSnapshot.value);
+  placementStorageDecodes.snapshot++;
+  const epoch = decode3(readOwned(join13(p.epochDir, "epoch.json"), PLACEMENT_JOURNAL_ROOT_MAX_BYTES), validatePlacementEpoch);
+  if (placementEpochHash(epoch) !== p.hash)
+    return fail13("conflict");
+  const plan = decode3(readOwned(join13(p.epochDir, "activation.json"), PLACEMENT_JOURNAL_ROOT_MAX_BYTES), (value) => activation(epoch, p.hash, value));
+  if (p.window.manifests.some((manifest) => manifest.activationHash !== plan.seal))
+    fail13("conflict");
+  const pendingBytes = readOwned(join13(p.dir, "append-intent.json"), PLACEMENT_BATCH_INTENT_MAX_BYTES);
+  const intentPending = pendingBytes !== undefined && (!pendingBytes.length || pendingBytes.at(-1) !== 10);
+  let pending, batch;
+  if (pendingBytes && !intentPending) {
+    const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(pendingBytes));
+    if (parsed?.schema === "agent-mem.sync-placement-append-intent/v2") {
+      const key = canonicalJSON([p.hash, digest2(pendingBytes)]);
+      batch = batchIntentMemo?.key === key ? batchIntentMemo.value : freeze2(decode3(pendingBytes, (value) => validatePlacementBatchIntent(value, p.hash)));
+      batchIntentMemo = { key, value: batch };
+    } else {
+      if (pendingBytes.length > PLACEMENT_JOURNAL_ROOT_MAX_BYTES)
+        fail13("bound");
+      pending = decode3(pendingBytes, (value) => intent3(value, p.hash));
+    }
+  }
+  let projection = new PlacementProjection(epoch);
+  const records = [], chunks = [];
+  const archive = replayArchive(p, epoch), base = archive?.chunks.length ?? 0;
+  if (archive) {
+    projection = archive.projection;
+    records.push(...archive.records);
+    chunks.push(...archive.chunks);
+  }
+  const apply = (bytes) => {
+    let start = 0;
+    while (start < bytes.length) {
+      const end = bytes.indexOf(10, start);
+      if (end < 0 || end === start)
+        fail13();
+      if (records.length >= PLACEMENT_JOURNAL_MAX_RECORDS)
+        fail13("bound");
+      const row = decode3(bytes.subarray(start, end + 1), validatePlacementRecord);
+      projection.apply(row);
+      records.push(row);
+      start = end + 1;
+    }
+  };
+  const chunkNames = [...before.files.keys()].filter((name) => /^records-\d{5}\.jsonl$/.test(name));
+  const prefixKey = (count) => canonicalJSON([p.dir, epochMetadataStamp(p), archive ? p.window.token : null, chunkNames.slice(0, count).map((name) => [name, stamp3(before.files.get(name))])]);
+  const batchStart = batch ? Number(batch.chunks[0].name.slice(8, 13)) - base : Infinity;
+  const cached = journalPrefix && journalPrefix.count < chunkNames.length && journalPrefix.count <= batchStart && journalPrefix.key === prefixKey(journalPrefix.count) ? journalPrefix : undefined;
+  let batchPartial = false;
+  let prefix, tail;
+  if (cached) {
+    projection = cached.projection.clone();
+    records.length = 0;
+    records.push(...cached.records);
+    chunks.length = 0;
+    chunks.push(...cached.chunks);
+  }
+  for (const [index, name] of chunkNames.entries()) {
+    if (index < (cached?.count ?? 0))
+      continue;
+    if (!batch && index > 0 && index === chunkNames.length - 1)
+      prefix = { key: prefixKey(index), count: index, records: records.map(freeze2), chunks: [...chunks], projection: projection.clone() };
+    if (name !== `records-${String(base + index).padStart(5, "0")}.jsonl`)
+      fail13();
+    const bytes = readOwned(join13(p.dir, name), PLACEMENT_JOURNAL_CHUNK_MAX_BYTES);
+    const batchChunk = batch?.chunks.find((chunk) => chunk.name === name);
+    if (batchChunk) {
+      if (batchPartial || bytes.length < batchChunk.prefixBytes || digest2(bytes.subarray(0, batchChunk.prefixBytes)) !== batchChunk.prefixHash)
+        fail13();
+      if (batchChunk.prefixBytes) {
+        if (batchChunk.first !== 0)
+          fail13();
+        chunks.push({ name, size: batchChunk.prefixBytes, hash: batchChunk.prefixHash });
+        apply(bytes.subarray(0, batchChunk.prefixBytes));
+      }
+      const suffix = bytes.subarray(batchChunk.prefixBytes);
+      const expected = Buffer.concat(batch.records.slice(batchChunk.first, batchChunk.first + batchChunk.count).map(line));
+      if (suffix.length > expected.length || !expected.subarray(0, suffix.length).equals(suffix))
+        fail13();
+      if (suffix.length !== expected.length)
+        batchPartial = true;
+    } else if (batch && Number(name.slice(8, 13)) >= Number(batch.chunks[0].name.slice(8, 13)))
+      fail13();
+    else if (pending?.chunk === name) {
+      chunks.push({ name, size: bytes.length, hash: digest2(bytes) });
+      if (index !== chunkNames.length - 1 || bytes.length < pending.prefixBytes || digest2(bytes.subarray(0, pending.prefixBytes)) !== pending.prefixHash)
+        fail13();
+      apply(bytes.subarray(0, pending.prefixBytes));
+      if (projection.headHash !== pending.record.previousHash || projection.sequence + 1 !== pending.record.sequence)
+        fail13();
+      const suffix = bytes.subarray(pending.prefixBytes), expected = line(pending.record);
+      if (suffix.length > expected.length || !expected.subarray(0, suffix.length).equals(suffix))
+        fail13();
+      if (suffix.length === expected.length)
+        apply(suffix);
+    } else {
+      chunks.push({ name, size: bytes.length, hash: digest2(bytes) });
+      if (!bytes.length)
+        fail13();
+      const last = index === chunkNames.length - 1, known = last ? journalTail : undefined;
+      if (known && known.key === prefixKey(index) && known.name === name && bytes.length >= known.bytes.length && bytes.subarray(0, known.bytes.length).equals(known.bytes)) {
+        projection = known.projection.clone();
+        records.length = 0;
+        records.push(...known.records);
+        apply(bytes.subarray(known.bytes.length));
+      } else
+        apply(bytes);
+      if (last)
+        tail = { key: prefixKey(index), name, bytes: Buffer.from(bytes), records: records.map(freeze2), projection: projection.clone() };
+    }
+  }
+  if (pending) {
+    const found = chunkNames.includes(pending.chunk);
+    if (!found && (pending.chunk !== `records-${String(base + chunkNames.length).padStart(5, "0")}.jsonl` || pending.prefixBytes !== 0 || pending.prefixHash !== digest2(Buffer.alloc(0))))
+      fail13();
+    if (!found && (projection.headHash !== pending.record.previousHash || projection.sequence + 1 !== pending.record.sequence))
+      fail13();
+    if (pending.record.sequence > PLACEMENT_JOURNAL_MAX_RECORDS)
+      fail13("bound");
+  }
+  if (batch) {
+    const first = batch.chunks[0], firstIndex = Number(first.name.slice(8, 13));
+    const existingIndex = first.prefixBytes ? firstIndex : firstIndex - 1;
+    if (chunks.length !== existingIndex + 1 || projection.headHash !== batch.previousHash || projection.sequence + 1 !== batch.records[0].sequence || first.prefixBytes && !chunkNames.includes(first.name) || !first.prefixBytes && first.prefixHash !== digest2(Buffer.alloc(0)))
+      fail13();
+    let absent = false;
+    for (const descriptor of batch.chunks) {
+      if (!chunkNames.includes(descriptor.name))
+        absent = true;
+      else if (absent)
+        fail13();
+    }
+  }
+  let fencePending = false, activeFence;
+  const fenceBytes = readOwned(join13(p.root, "active.json"), PLACEMENT_JOURNAL_ROOT_MAX_BYTES);
+  if (fenceBytes !== undefined) {
+    if (!fenceBytes.length || fenceBytes.at(-1) !== 10)
+      fencePending = true;
+    else
+      activeFence = decode3(fenceBytes, validatePlacementActiveFence);
+  }
+  if ((records.length > 0 || pendingBytes !== undefined) && (!activeFence || fencePending || activeFence.epochHash !== p.hash || activeFence.homeHash !== epoch.homeHash || activeFence.generation !== epoch.generation))
+    fail13();
+  if (inventory(p).token !== before.token)
+    fail13("changed");
+  if (prefix)
+    journalPrefix = prefix;
+  if (tail)
+    journalTail = tail;
+  const result = { epoch, activation: plan, records, projection, headHash: projection.headHash, sequence: projection.sequence, objects: before.files.size + 1 + before.renewalObjects, pending: !!pending || !!batch || intentPending || fencePending, chunks, intentPending, fencePending, ...pending ? { pendingRecordSequence: pending.record.sequence, pendingRecord: validatePlacementRecord(pending.record) } : {}, ...pending ? { intent: pending } : {}, ...batch ? { batchIntent: batch, pendingBatch: { attemptHash: batch.attemptHash, count: batch.records.length }, pendingRecordSequence: batch.records[0].sequence, pendingRecord: validatePlacementRecord(batch.records[0]) } : {} };
+  journalSnapshot = { token: canonicalJSON([p.dir, before.token]), value: detachSnapshot(result) };
+  return result;
+}
+function placementWriterJournalToken(home, epochHash) {
+  return protectedIO(() => {
+    const p = paths2(home, epochHash), dir = state2(p.dir, true);
+    if (!dir)
+      fail13("changed");
+    const rows = [["window", p.window.window, placementWindowToken(p.home, p.hash)], ["directory", String(dir.dev), String(dir.ino), String(dir.mode), String(dir.uid)]];
+    for (const name of names(p.dir, PLACEMENT_JOURNAL_MAX_OBJECTS - 1))
+      if (name.startsWith("records-") || name === "append-intent.json") {
+        const s = state2(join13(p.dir, name));
+        if (!s)
+          fail13("changed");
+        rows.push([name, String(s.dev), String(s.ino), String(s.mode), String(s.uid), String(s.nlink), String(s.size), String(s.mtimeNs), String(s.ctimeNs)]);
+      }
+    return canonicalJSON(rows);
+  });
+}
+function readPlacementWriterJournalAnchors(home, epochHash) {
+  return protectedIO(() => {
+    const read = snapshot3(paths2(home, epochHash));
+    return { epoch: read.epoch, activation: read.activation, records: read.records, sequence: read.sequence, headHash: read.headHash };
+  });
+}
+function publicationName(name) {
+  const m = publicationPattern.exec(name);
+  return !!m && m[0] === name;
+}
+function dropTokenMemos() {
+  journalSnapshot = undefined;
+  reservedNamesMemo = undefined;
+  publicationMemo = undefined;
+}
+var inflight, hex9 = (value, width = 64) => typeof value === "string" && value.length === width && new RegExp(`^[a-f0-9]{${width}}$`).test(value), digest2 = (bytes) => createHash8("sha256").update(bytes).digest("hex"), line = (value) => Buffer.from(canonicalJSON(value) + `
+`), same3 = (a, b) => a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs, knownError = (error) => !!error && typeof error === "object" && !types12.isProxy(error) && error instanceof SyncPlacementJournalError, checkpointMember = (name) => isCheckpointSealedName(name), stamp3 = (stat) => [String(stat.dev), String(stat.ino), String(stat.size), String(stat.mtimeNs), String(stat.ctimeNs)].join(":"), freeze2 = (value) => {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    for (const inner of Object.values(value))
+      freeze2(inner);
+    Object.freeze(value);
+  }
+  return value;
+}, journalPrefix, journalTail, journalSnapshot, batchIntentMemo, detachSnapshot = (value) => ({
+  ...value,
+  records: value.records.map(freeze2),
+  chunks: value.chunks.map((chunk) => ({ ...chunk })),
+  projection: value.projection.clone(),
+  epoch: structuredClone(value.epoch),
+  activation: structuredClone(value.activation),
+  ...value.intent ? { intent: structuredClone(value.intent) } : {},
+  ...value.batchIntent ? { batchIntent: freeze2(value.batchIntent) } : {},
+  ...value.pendingBatch ? { pendingBatch: { ...value.pendingBatch } } : {},
+  ...value.pendingRecord ? { pendingRecord: structuredClone(value.pendingRecord) } : {}
+}), archiveReplay, publicationPattern, publicationMemo, placementStorageDecodes, reservedNamesMemo, publicationDurability;
 var init_sync_placement_journal_storage = __esm(() => {
   init_generation();
   init_platform();
@@ -435,17 +2974,195 @@ var init_sync_placement_journal_storage = __esm(() => {
   init_sync_placement_checkpoint_storage();
   init_sync_placement_checkpoint_format();
   inflight = new WeakSet;
+  publicationPattern = /^publication-([a-f0-9]{64})-(?:root|chunk-\d{5}|artifact|intent|receipt)\.json$/;
+  placementStorageDecodes = { snapshot: 0, publication: 0 };
   publicationDurability = new WeakMap;
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-realm-extension-format.ts
-var REALM_EXTENSION_LOG_MAX_BYTES;
+import { types as types13 } from "util";
+function object8(value, keys) {
+  if (!value || typeof value !== "object" || Array.isArray(value) || types13.isProxy(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
+    return fail14();
+  const fields = Object.getOwnPropertyDescriptors(value);
+  if (Object.keys(fields).length !== keys.length || Object.getOwnPropertyNames(value).length !== keys.length)
+    return fail14();
+  const copy = Object.create(null);
+  for (const key of keys) {
+    const field = fields[key];
+    if (!field || !("value" in field) || !field.enumerable)
+      return fail14();
+    copy[key] = field.value;
+  }
+  return copy;
+}
+function hex10(value, width = 64) {
+  if (typeof value !== "string" || value.length !== width || !/^[a-f0-9]+$/.test(value))
+    return fail14();
+  return value;
+}
+function integer3(value, min, max) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max)
+    return fail14();
+  return value;
+}
+function realmExtensionGenesis(epochHash, activationHash) {
+  return hashJSON(["agent-mem.sync-placement-realm-genesis/v1", hex10(epochHash), hex10(activationHash)]);
+}
+function checked(input, sealed) {
+  const row = object8(input, ["schema", "epochHash", "activationHash", "homeHash", "generation", "sequence", "previousHash", "realm", "sourceHash", "aliasesHash", "policyHash", "writerHash", "journal", ...sealed ? ["seal"] : []]);
+  const realm = object8(row.realm, ["scope", "keyHash", "bindingHash"]), journal = object8(row.journal, ["sequence", "headHash"]);
+  if (row.schema !== REALM_EXTENSION_SCHEMA || realm.scope !== "project")
+    return fail14();
+  const body = {
+    schema: REALM_EXTENSION_SCHEMA,
+    epochHash: hex10(row.epochHash),
+    activationHash: hex10(row.activationHash),
+    homeHash: hex10(row.homeHash),
+    generation: hex10(row.generation, 32),
+    sequence: integer3(row.sequence, 1, REALM_EXTENSION_LIMIT),
+    previousHash: hex10(row.previousHash),
+    realm: { scope: "project", keyHash: hex10(realm.keyHash), bindingHash: hex10(realm.bindingHash) },
+    sourceHash: hex10(row.sourceHash),
+    aliasesHash: hex10(row.aliasesHash),
+    policyHash: hex10(row.policyHash),
+    writerHash: hex10(row.writerHash),
+    journal: { sequence: integer3(journal.sequence, 0, 20000), headHash: hex10(journal.headHash) }
+  };
+  if (body.sequence === 1 && body.previousHash !== realmExtensionGenesis(body.epochHash, body.activationHash) || body.journal.sequence === 0 && body.journal.headHash !== body.epochHash)
+    return fail14();
+  const result = { ...body, seal: hashJSON(body) };
+  if (sealed && hex10(row.seal) !== result.seal || Buffer.byteLength(canonicalJSON(result) + `
+`) > REALM_RECORD_MAX_BYTES)
+    return fail14();
+  return result;
+}
+function validateRealmExtension(input) {
+  return checked(input, true);
+}
+var REALM_EXTENSION_SCHEMA = "agent-mem.sync-placement-realm-extension/v1", REALM_EXTENSION_LIMIT = 64, REALM_EXTENSION_LOG_MAX_BYTES, REALM_RECORD_MAX_BYTES = 4096, RealmExtensionFormatError, fail14 = () => {
+  throw new RealmExtensionFormatError;
+};
 var init_sync_placement_realm_extension_format = __esm(() => {
   init_generation();
   REALM_EXTENSION_LOG_MAX_BYTES = 64 * 1024;
+  RealmExtensionFormatError = class RealmExtensionFormatError extends Error {
+    constructor() {
+      super("sync placement realm extension metadata is invalid or exceeds its supported bounds; retain it for inspection");
+      this.name = "RealmExtensionFormatError";
+    }
+  };
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-realm-extension-storage.ts
+import { closeSync as closeSync9, constants as constants9, fstatSync as fstatSync9, lstatSync as lstatSync15, openSync as openSync9, readSync as readSync9 } from "fs";
+import { join as join14 } from "path";
+function owned6(stat, directory) {
+  if (stat.isSymbolicLink() || stat.uid !== BigInt(process.getuid?.() ?? -1) || (directory ? !stat.isDirectory() || (stat.mode & 0o077n) !== 0n : !stat.isFile() || stat.nlink !== 1n || (stat.mode & 0o777n) !== 0o600n))
+    fail15();
+}
+function readRealmExtensionHistory(homeInput, binding, options = {}) {
+  try {
+    return readHistory(homeInput, binding, options);
+  } catch {
+    return fail15();
+  }
+}
+function readHistory(homeInput, binding, options) {
+  const home = realPath(homeInput), original = lstatSync15(homeInput, { bigint: true }), root = lstatSync15(home, { bigint: true });
+  owned6(original, true);
+  owned6(root, true);
+  if (original.dev !== root.dev || original.ino !== root.ino || !homeIdentityMatches(binding.homeHash, home, root))
+    return fail15();
+  const file = join14(home, REALM_EXTENSION_LOG), before = lstatSync15(file, { bigint: true, throwIfNoEntry: false });
+  const checks = () => {
+    try {
+      const nowHome = lstatSync15(home, { bigint: true }), nowOriginal = lstatSync15(homeInput, { bigint: true });
+      owned6(nowHome, true);
+      owned6(nowOriginal, true);
+      if (nowHome.dev !== root.dev || nowHome.ino !== root.ino || nowOriginal.dev !== original.dev || nowOriginal.ino !== original.ino)
+        fail15();
+      const now = lstatSync15(file, { bigint: true, throwIfNoEntry: false });
+      if (!before) {
+        if (now)
+          fail15();
+        return;
+      }
+      if (!now)
+        return fail15();
+      owned6(now, false);
+      if (stamp4(now) !== stamp4(before))
+        fail15();
+    } catch {
+      fail15();
+    }
+  };
+  const genesis = realmExtensionGenesis(binding.epochHash, binding.activationHash);
+  if (!before)
+    return { records: [], headHash: genesis, torn: Buffer.alloc(0), logBytes: Buffer.alloc(0), assertCurrent: checks };
+  owned6(before, false);
+  if (before.size > BigInt(REALM_EXTENSION_LOG_MAX_BYTES))
+    return fail15();
+  if (before.size === 0n) {
+    if (!options.allowEmptyLog)
+      return fail15();
+    checks();
+    return { records: [], headHash: genesis, torn: Buffer.alloc(0), logBytes: Buffer.alloc(0), assertCurrent: checks };
+  }
+  const fd = openSync9(file, constants9.O_RDONLY | constants9.O_NOFOLLOW | constants9.O_NONBLOCK);
+  let bytes;
+  try {
+    const opened = fstatSync9(fd, { bigint: true });
+    owned6(opened, false);
+    if (stamp4(opened) !== stamp4(before))
+      return fail15();
+    const data = Buffer.alloc(Number(opened.size) + 1);
+    let at = 0;
+    while (at < data.length) {
+      const n = readSync9(fd, data, at, data.length - at, at);
+      if (!n)
+        break;
+      at += n;
+    }
+    if (at !== Number(opened.size) || stamp4(fstatSync9(fd, { bigint: true })) !== stamp4(opened))
+      return fail15();
+    bytes = data.subarray(0, at);
+  } finally {
+    closeSync9(fd);
+  }
+  checks();
+  const cut = bytes.lastIndexOf(10), torn = Buffer.from(bytes.subarray(cut + 1));
+  const complete = cut < 0 ? "" : new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, cut));
+  const lines = complete.length ? complete.split(`
+`) : [];
+  if (lines.length > REALM_EXTENSION_LIMIT)
+    return fail15();
+  const records = [], seen = new Set(binding.initialProjectHashes), prefixes = new Set(binding.initialProjectHashes.map((hash) => hash.slice(0, 16)));
+  if (prefixes.size !== binding.initialProjectHashes.length)
+    return fail15();
+  let head = genesis, journalSequence = 0, journalHead = binding.epochHash;
+  for (const [index, line] of lines.entries()) {
+    const record = validateRealmExtension(JSON.parse(line));
+    if (canonicalJSON(record) !== line || record.sequence !== index + 1 || record.previousHash !== head || record.epochHash !== binding.epochHash || record.activationHash !== binding.activationHash || record.homeHash !== binding.homeHash || record.generation !== binding.generation || seen.has(record.realm.keyHash) || prefixes.has(record.realm.keyHash.slice(0, 16)) || record.journal.sequence < journalSequence || record.journal.sequence === journalSequence && record.journal.headHash !== journalHead)
+      return fail15();
+    seen.add(record.realm.keyHash);
+    prefixes.add(record.realm.keyHash.slice(0, 16));
+    head = record.seal;
+    journalSequence = record.journal.sequence;
+    journalHead = record.journal.headHash;
+    Object.freeze(record.realm);
+    Object.freeze(record.journal);
+    records.push(Object.freeze(record));
+  }
+  const prefix = Buffer.from(bytes.subarray(0, cut + 1));
+  if (torn.length && !options.attributeTorn?.({ prefix, tail: torn, sequence: records.length + 1, headHash: head }))
+    return fail15();
+  checks();
+  return { records: Object.freeze(records), headHash: head, torn, logBytes: prefix, assertCurrent: checks };
+}
+var REALM_EXTENSION_LOG = "placement-realm-extensions.jsonl", fail15 = () => {
+  throw new RealmExtensionFormatError;
+}, stamp4 = (stat) => [stat.dev, stat.ino, stat.uid, stat.mode, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].map(String).join(":");
 var init_sync_placement_realm_extension_storage = __esm(() => {
   init_generation();
   init_home_identity();
@@ -454,10 +3171,138 @@ var init_sync_placement_realm_extension_storage = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-realm-pending.ts
+import { lstatSync as lstatSync16, opendirSync as opendirSync4 } from "fs";
+import { join as join15 } from "path";
+function pendingRealmInventory(home) {
+  const hashes = new Set;
+  let unknown = false, count = 0;
+  try {
+    const directory = opendirSync4(home);
+    try {
+      for (;; ) {
+        const entry = directory.readSync();
+        if (!entry)
+          break;
+        if (++count > 20000)
+          return { hashes: [], unknown: true };
+        if (!entry.name.startsWith(REALM_INTENT_PREFIX))
+          continue;
+        const match = /^placement-realm-intent-([a-f0-9]{64})\.json(?:\.pending-[a-f0-9]{64})?$/.exec(entry.name);
+        if (!match || match[0] !== entry.name) {
+          unknown = true;
+          continue;
+        }
+        hashes.add(match[1]);
+        if (hashes.size > 64)
+          return { hashes: [], unknown: true };
+        const stat = lstatSync16(join15(home, entry.name));
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.uid !== process.getuid?.() || (stat.mode & 63) !== 0 || ![1, 2].includes(stat.nlink))
+          unknown = true;
+      }
+    } finally {
+      directory.closeSync();
+    }
+  } catch {
+    return { hashes: [], unknown: true };
+  }
+  return { hashes: [...hashes].sort(), unknown };
+}
+var REALM_INTENT_PREFIX = "placement-realm-intent-";
 var init_sync_placement_realm_pending = () => {};
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-realm-intent-format.ts
-var REALM_INTENT_MAX_BYTES;
+import { createHash as createHash9 } from "crypto";
+import { isAbsolute as isAbsolute5, resolve as resolve6 } from "path";
+import { types as types14 } from "util";
+function object9(value, keys) {
+  if (!value || typeof value !== "object" || Array.isArray(value) || types14.isProxy(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
+    return fail16();
+  const fields = Object.getOwnPropertyDescriptors(value);
+  if (Object.keys(fields).length !== keys.length || Object.getOwnPropertyNames(value).length !== keys.length)
+    return fail16();
+  const copy = Object.create(null);
+  for (const key of keys) {
+    const field = fields[key];
+    if (!field || !("value" in field) || !field.enumerable)
+      return fail16();
+    copy[key] = field.value;
+  }
+  return copy;
+}
+function hex11(value, width = 64) {
+  if (typeof value !== "string" || value.length !== width || !/^[a-f0-9]+$/.test(value))
+    return fail16();
+  return value;
+}
+function integer4(value, min, max) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max)
+    return fail16();
+  return value;
+}
+function checked2(input, sealed) {
+  const row = object9(input, [
+    "schema",
+    "home",
+    "project",
+    "keyHash",
+    "machine",
+    "epochHash",
+    "activationHash",
+    "homeHash",
+    "generation",
+    "sequence",
+    "previousHash",
+    "previousLogBytes",
+    "previousLogHash",
+    "mode",
+    "descriptorHash",
+    "sourceHash",
+    "aliasesHash",
+    "policyHash",
+    "writerHash",
+    "journal",
+    ...sealed ? ["seal"] : []
+  ]);
+  const journal = object9(row.journal, ["sequence", "headHash"]);
+  if (row.schema !== REALM_INTENT_SCHEMA || typeof row.home !== "string" || !isAbsolute5(row.home) || resolve6(row.home) !== row.home || row.home.includes("\x00") || Buffer.byteLength(row.home) > 4096 || typeof row.project !== "string" || !row.project.trim() || Buffer.byteLength(row.project) > 400 || /[\r\n\0]/.test(row.project) || row.mode !== "new" && row.mode !== "existing")
+    return fail16();
+  const body = {
+    schema: REALM_INTENT_SCHEMA,
+    home: row.home,
+    project: row.project,
+    keyHash: hex11(row.keyHash),
+    machine: hex11(row.machine, 16),
+    epochHash: hex11(row.epochHash),
+    activationHash: hex11(row.activationHash),
+    homeHash: hex11(row.homeHash),
+    generation: hex11(row.generation, 32),
+    sequence: integer4(row.sequence, 1, REALM_EXTENSION_LIMIT),
+    previousHash: hex11(row.previousHash),
+    previousLogBytes: integer4(row.previousLogBytes, 0, REALM_EXTENSION_LOG_MAX_BYTES),
+    previousLogHash: hex11(row.previousLogHash),
+    mode: row.mode,
+    descriptorHash: row.descriptorHash === null ? null : hex11(row.descriptorHash),
+    sourceHash: row.sourceHash === null ? null : hex11(row.sourceHash),
+    aliasesHash: hex11(row.aliasesHash),
+    policyHash: hex11(row.policyHash),
+    writerHash: hex11(row.writerHash),
+    journal: { sequence: integer4(journal.sequence, 0, 20000), headHash: hex11(journal.headHash) }
+  };
+  const empty = createHash9("sha256").update("").digest("hex");
+  if (createHash9("sha256").update(body.project).digest("hex") !== body.keyHash || body.sequence === 1 !== (body.previousLogBytes === 0) || body.previousLogBytes === 0 && body.previousLogHash !== empty || body.sequence === 1 && body.previousHash !== realmExtensionGenesis(body.epochHash, body.activationHash) || body.journal.sequence === 0 && body.journal.headHash !== body.epochHash || body.mode === "existing" && (!body.descriptorHash || !body.sourceHash) || body.mode === "new" && body.sourceHash !== null)
+    return fail16();
+  const result = { ...body, seal: hashJSON(body) };
+  if (sealed && hex11(row.seal) !== result.seal || Buffer.byteLength(canonicalJSON(result) + `
+`) > REALM_INTENT_MAX_BYTES)
+    return fail16();
+  return result;
+}
+function validateRealmIntent(input) {
+  return checked2(input, true);
+}
+var REALM_INTENT_SCHEMA = "agent-mem.sync-placement-realm-intent/v1", REALM_INTENT_MAX_BYTES, fail16 = () => {
+  throw new RealmExtensionFormatError;
+};
 var init_sync_placement_realm_intent_format = __esm(() => {
   init_generation();
   init_sync_placement_realm_extension_format();
@@ -465,6 +3310,55 @@ var init_sync_placement_realm_intent_format = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-realm-intent-storage.ts
+import { closeSync as closeSync10, constants as constants10, fstatSync as fstatSync10, fsyncSync as fsyncSync3, lstatSync as lstatSync17, openSync as openSync10, opendirSync as opendirSync5, readSync as readSync10, renameSync, unlinkSync as unlinkSync3, writeFileSync } from "fs";
+import { join as join16 } from "path";
+function read3(home, keyHash) {
+  const file = realmIntentPath(home, keyHash), before = lstatSync17(file, { bigint: true, throwIfNoEntry: false });
+  if (!before)
+    return;
+  owned7(before);
+  if (before.size <= 0n || before.size > BigInt(REALM_INTENT_MAX_BYTES))
+    fail17();
+  const fd = openSync10(file, constants10.O_RDONLY | constants10.O_NOFOLLOW | constants10.O_NONBLOCK);
+  let bytes;
+  try {
+    const opened = fstatSync10(fd, { bigint: true });
+    owned7(opened);
+    if (stamp5(opened) !== stamp5(before))
+      fail17();
+    const data = Buffer.alloc(Number(opened.size) + 1);
+    let at = 0;
+    while (at < data.length) {
+      const count = readSync10(fd, data, at, data.length - at, at);
+      if (!count)
+        break;
+      at += count;
+    }
+    if (at !== Number(opened.size) || stamp5(fstatSync10(fd, { bigint: true })) !== stamp5(opened) || stamp5(lstatSync17(file, { bigint: true })) !== stamp5(opened))
+      fail17();
+    bytes = data.subarray(0, at);
+  } finally {
+    closeSync10(fd);
+  }
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes), intent = validateRealmIntent(JSON.parse(text));
+  if (canonicalJSON(intent) + `
+` !== text || intent.keyHash !== keyHash)
+    fail17();
+  return { intent, text, stat: before };
+}
+function realmIntentEvidence(home, keyHash) {
+  try {
+    return read3(realPath(home), keyHash)?.intent ?? null;
+  } catch {
+    return null;
+  }
+}
+var fail17 = () => {
+  throw new RealmExtensionFormatError;
+}, stamp5 = (stat) => [stat.dev, stat.ino, stat.uid, stat.mode, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].map(String).join(":"), owned7 = (stat) => {
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || stat.uid !== BigInt(process.getuid?.() ?? -1) || (stat.mode & 0o777n) !== 0o600n)
+    fail17();
+}, realmIntentPath = (home, keyHash) => join16(home, `${REALM_INTENT_PREFIX}${keyHash}.json`);
 var init_sync_placement_realm_intent_storage = __esm(() => {
   init_generation();
   init_mutation();
@@ -475,6 +3369,70 @@ var init_sync_placement_realm_intent_storage = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-realm-proof.ts
+import { closeSync as closeSync11, constants as constants11, fstatSync as fstatSync11, fsyncSync as fsyncSync4, lstatSync as lstatSync18, openSync as openSync11, readSync as readSync11, renameSync as renameSync2, unlinkSync as unlinkSync4, writeSync as writeSync3 } from "fs";
+import { join as join17 } from "path";
+function owned8(stat) {
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || stat.uid !== BigInt(process.getuid?.() ?? -1) || (stat.mode & 0o777n) !== 0o600n)
+    fail18();
+}
+function checkIntentRecord(intent, record) {
+  if (record.epochHash !== intent.epochHash || record.activationHash !== intent.activationHash || record.homeHash !== intent.homeHash || record.generation !== intent.generation || record.sequence !== intent.sequence || record.previousHash !== intent.previousHash || record.realm.keyHash !== intent.keyHash || record.aliasesHash !== intent.aliasesHash || record.policyHash !== intent.policyHash || record.writerHash !== intent.writerHash || record.journal.sequence !== intent.journal.sequence || record.journal.headHash !== intent.journal.headHash || intent.sourceHash !== null && record.sourceHash !== intent.sourceHash)
+    fail18();
+}
+function bytesOf2(intent, record) {
+  checkIntentRecord(intent, record);
+  const body = { schema: SCHEMA, intent: intent.seal, record }, result = { ...body, seal: hashJSON(body) };
+  const text = canonicalJSON(result) + `
+`;
+  if (Buffer.byteLength(text) > LIMIT)
+    fail18();
+  return text;
+}
+function readProof(homeInput, raw) {
+  const home = realPath(homeInput), intent = validateRealmIntent(raw), file = pathOf(home, intent);
+  if (intent.home !== home)
+    fail18();
+  const before = lstatSync18(file, { bigint: true, throwIfNoEntry: false });
+  if (!before)
+    return;
+  owned8(before);
+  if (before.size <= 0n || before.size > BigInt(LIMIT))
+    fail18();
+  const fd = openSync11(file, constants11.O_RDONLY | constants11.O_NOFOLLOW | constants11.O_NONBLOCK);
+  let content;
+  try {
+    const opened = fstatSync11(fd, { bigint: true });
+    owned8(opened);
+    if (stamp6(opened) !== stamp6(before))
+      fail18();
+    const data = Buffer.alloc(Number(opened.size) + 1);
+    let offset = 0;
+    while (offset < data.length) {
+      const n = readSync11(fd, data, offset, data.length - offset, offset);
+      if (!n)
+        break;
+      offset += n;
+    }
+    if (offset !== Number(opened.size) || stamp6(fstatSync11(fd, { bigint: true })) !== stamp6(opened) || stamp6(lstatSync18(file, { bigint: true })) !== stamp6(opened))
+      fail18();
+    content = data.subarray(0, offset);
+  } finally {
+    closeSync11(fd);
+  }
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(content), value = JSON.parse(text);
+  if (!value || Object.keys(value).sort().join(",") !== "intent,record,schema,seal" || value.schema !== SCHEMA || value.intent !== intent.seal)
+    return fail18();
+  const record = validateRealmExtension(value.record);
+  if (bytesOf2(intent, record) !== text)
+    fail18();
+  return { record, stat: before };
+}
+function readRealmProof(homeInput, raw) {
+  return readProof(homeInput, raw)?.record;
+}
+var SCHEMA = "agent-mem.sync-placement-realm-proof/v1", LIMIT = 8192, fail18 = () => {
+  throw new RealmExtensionFormatError;
+}, pathOf = (home, intent) => join17(home, `placement-realm-proof-${intent.seal}.json`), stamp6 = (stat) => [stat.dev, stat.ino, stat.uid, stat.mode, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].map(String).join(":");
 var init_sync_placement_realm_proof = __esm(() => {
   init_generation();
   init_mutation();
@@ -484,6 +3442,24 @@ var init_sync_placement_realm_proof = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-realm-torn.ts
+import { createHash as createHash10 } from "crypto";
+function verifyTornRealmAppend(bytes, frozenIntent, frozenRecord) {
+  const intent = validateRealmIntent(frozenIntent), record = validateRealmExtension(frozenRecord);
+  const fail = () => {
+    throw new RealmExtensionFormatError;
+  };
+  if (record.epochHash !== intent.epochHash || record.activationHash !== intent.activationHash || record.homeHash !== intent.homeHash || record.generation !== intent.generation || record.sequence !== intent.sequence || record.previousHash !== intent.previousHash || record.realm.keyHash !== intent.keyHash || record.aliasesHash !== intent.aliasesHash || record.policyHash !== intent.policyHash || record.writerHash !== intent.writerHash || record.journal.sequence !== intent.journal.sequence || record.journal.headHash !== intent.journal.headHash || intent.sourceHash !== null && record.sourceHash !== intent.sourceHash)
+    return fail();
+  const input = Buffer.from(bytes), offset = intent.previousLogBytes;
+  if (input.length <= offset || offset > input.length)
+    return fail();
+  const prefix = input.subarray(0, offset), tail = input.subarray(offset);
+  const line = Buffer.from(canonicalJSON(record) + `
+`);
+  if (createHash10("sha256").update(prefix).digest("hex") !== intent.previousLogHash || offset > 0 && prefix[offset - 1] !== 10 || tail.length >= line.length || !tail.equals(line.subarray(0, tail.length)))
+    return fail();
+  return Buffer.from(prefix);
+}
 var init_sync_placement_realm_torn = __esm(() => {
   init_generation();
   init_sync_placement_realm_extension_format();
@@ -491,6 +3467,30 @@ var init_sync_placement_realm_torn = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-realm-attribution.ts
+function attributeTornRealmAppend(home, binding, evidence) {
+  try {
+    const root = realPath(home), pending = pendingRealmInventory(root);
+    if (pending.unknown)
+      return false;
+    return pending.hashes.some((keyHash) => {
+      try {
+        const intent = realmIntentEvidence(root, keyHash);
+        if (!intent)
+          return false;
+        if (intent.epochHash !== binding.epochHash || intent.activationHash !== binding.activationHash || intent.homeHash !== binding.homeHash || intent.generation !== binding.generation || intent.sequence !== evidence.sequence || intent.previousHash !== evidence.headHash)
+          return false;
+        const record = readRealmProof(root, intent);
+        if (!record)
+          return false;
+        return verifyTornRealmAppend(Buffer.concat([evidence.prefix, evidence.tail]), intent, record).equals(evidence.prefix);
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
 var init_sync_placement_realm_attribution = __esm(() => {
   init_platform();
   init_sync_placement_realm_pending();
@@ -500,6 +3500,91 @@ var init_sync_placement_realm_attribution = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-realm-effective.ts
+var exports_sync_placement_realm_effective = {};
+__export(exports_sync_placement_realm_effective, {
+  readEffectiveRealmInventory: () => readEffectiveRealmInventory,
+  readEffectiveRealmInventoryFor: () => readEffectiveRealmInventoryFor,
+  retainedAdmissionCoversEmptyLog: () => retainedAdmissionCoversEmptyLog
+});
+function retainedAdmissionCoversEmptyLog(home, epochHash, activationHash) {
+  const pending = pendingRealmInventory(home);
+  if (pending.unknown)
+    return false;
+  return pending.hashes.some((keyHash) => {
+    const intent = realmIntentEvidence(home, keyHash);
+    return !!intent && intent.epochHash === epochHash && intent.activationHash === activationHash;
+  });
+}
+function readEffectiveRealmInventory(home, active) {
+  return readEffectiveRealmInventoryFor(home, {
+    epochHash: active.profile.placementHead,
+    activationHash: active.activation.seal,
+    homeHash: active.epoch.homeHash,
+    generation: active.epoch.generation,
+    realms: active.activation.realms
+  });
+}
+function readEffectiveRealmInventoryFor(home, binding) {
+  try {
+    const { epochHash, activationHash, homeHash, generation, realms: activated } = binding;
+    const initialProjectHashes = activated.flatMap((realm) => realm.scope === "project" ? [realm.keyHash] : []);
+    const allowEmptyLog = retainedAdmissionCoversEmptyLog(home, epochHash, activationHash);
+    const extensions = readRealmExtensionHistory(home, {
+      epochHash,
+      activationHash,
+      homeHash,
+      generation,
+      initialProjectHashes
+    }, { allowEmptyLog, attributeTorn: (evidence) => attributeTornRealmAppend(home, {
+      epochHash,
+      activationHash,
+      homeHash,
+      generation,
+      initialProjectHashes
+    }, evidence) });
+    if (!extensions.records.length)
+      return { realms: activated, extensionHead: realmExtensionGenesis(epochHash, activationHash), assertCurrent: extensions.assertCurrent };
+    const token = placementWriterJournalToken(home, epochHash), journal = readPlacementWriterJournalAnchors(home, epochHash);
+    if (journal.epoch.homeHash !== homeHash || journal.activation.seal !== activationHash)
+      return fail19();
+    const writers = readWriterHistory(home, { epochHash, activationHash, homeHash, generation });
+    const writerHeads = [writerInventoryGenesis(epochHash, activationHash), ...writers.commits.map((commit) => commit.seal)];
+    let priorWriter = 0;
+    for (const record of extensions.records) {
+      const writerIndex = writerHeads.indexOf(record.writerHash);
+      if (writerIndex < priorWriter || writerIndex < 0 || record.journal.sequence > journal.sequence || (record.journal.sequence ? journal.records[record.journal.sequence - 1]?.seal : epochHash) !== record.journal.headHash)
+        return fail19();
+      if (writerIndex > 0 && writers.anchors[writerIndex - 1].sequence > record.journal.sequence)
+        return fail19();
+      priorWriter = writerIndex;
+    }
+    const realms = [...activated, ...extensions.records.map((record) => record.realm)];
+    if (realms.length > 256)
+      return fail19();
+    realms.sort((a, b) => a.scope === "user" ? b.scope === "user" ? 0 : -1 : b.scope === "user" ? 1 : a.keyHash.localeCompare(b.keyHash));
+    for (const realm of realms)
+      Object.freeze(realm);
+    Object.freeze(realms);
+    const snapshot = canonicalJSON(realms);
+    const assertCurrent = () => {
+      try {
+        extensions.assertCurrent();
+        writers.assertCurrent();
+        if (placementWriterJournalToken(home, epochHash) !== token || canonicalJSON(realms) !== snapshot)
+          fail19();
+      } catch {
+        fail19();
+      }
+    };
+    assertCurrent();
+    return { realms, extensionHead: extensions.headHash, assertCurrent };
+  } catch {
+    return fail19();
+  }
+}
+var fail19 = () => {
+  throw new RealmExtensionFormatError;
+};
 var init_sync_placement_realm_effective = __esm(() => {
   init_generation();
   init_sync_placement_journal_storage();
@@ -511,49 +3596,32 @@ var init_sync_placement_realm_effective = __esm(() => {
   init_sync_placement_realm_intent_storage();
   init_sync_placement_realm_extension_format();
 });
-// node_modules/@staix/agent-mem/src/memory/profile-lock-diagnostic.ts
-function rememberProfileLockError(error, text) {
-  if (Object.values(messages).includes(text))
-    recognised.set(error, text);
-}
-var messages, recognised;
-var init_profile_lock_diagnostic = __esm(() => {
-  init_platform();
-  messages = {
-    shards: "An interrupted or still-running shard migration retains profile.lock; wait for it to finish or run amem migrate --shards --resume.",
-    prune: "An interrupted or still-running public-prune view migration retains profile.lock; wait for it to finish or run amem migrate --public-prune-view --resume.",
-    activation: "An interrupted or still-running sync-placement activation retains profile.lock; run amem migrate --sync-placement --resume, or amem migrate --sync-placement --abandon only while both markers retain their original v2 bytes.",
-    renewal: "An interrupted or still-running writer-inventory renewal retains profile.lock; run amem migrate --sync-placement --resume, or amem migrate --sync-placement --abandon only before the first commit-log byte.",
-    staging: "An interrupted or still-running writer-inventory renewal retains profile.lock and unpublished intent staging; run amem migrate --sync-placement --abandon, then amem migrate --sync-placement --dry-run before another apply."
-  };
-  recognised = new WeakMap;
-});
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-guard.ts
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
-import { closeSync as closeSync3, constants as constants3, fstatSync as fstatSync3, lstatSync as lstatSync8, openSync as openSync3, readSync as readSync3 } from "fs";
+import { closeSync as closeSync12, constants as constants12, fstatSync as fstatSync12, lstatSync as lstatSync19, openSync as openSync12, readSync as readSync12 } from "fs";
 function readMarkerUncached(file) {
   for (let attempt = 0;attempt < 6; attempt++) {
     let fd;
     try {
-      const before = lstatSync8(file, { bigint: true, throwIfNoEntry: false });
+      const before = lstatSync19(file, { bigint: true, throwIfNoEntry: false });
       if (!before)
         return;
       if (!before.isFile() || before.isSymbolicLink() || before.size > BigInt(LOCAL_METADATA_MAX_BYTES))
         throw new SyncPlacementRuntimeError(PLACEMENT_MARKER_REFUSAL);
-      fd = openSync3(file, constants3.O_RDONLY | constants3.O_NOFOLLOW | constants3.O_NONBLOCK);
-      const opened = fstatSync3(fd, { bigint: true });
+      fd = openSync12(file, constants12.O_RDONLY | constants12.O_NOFOLLOW | constants12.O_NONBLOCK);
+      const opened = fstatSync12(fd, { bigint: true });
       if (!sameMetadataStamp(before, opened))
         throw new MarkerChanged;
       const bytes = Buffer.alloc(Number(opened.size) + 1);
       let count = 0;
       while (count < bytes.length) {
-        const read = readSync3(fd, bytes, count, bytes.length - count, count);
+        const read = readSync12(fd, bytes, count, bytes.length - count, count);
         if (!read)
           break;
         count += read;
       }
-      const after = fstatSync3(fd, { bigint: true }), named = lstatSync8(file, { bigint: true, throwIfNoEntry: false });
+      const after = fstatSync12(fd, { bigint: true }), named = lstatSync19(file, { bigint: true, throwIfNoEntry: false });
       if (count !== Number(opened.size) || !sameMetadataStamp(opened, after) || !named || named.isSymbolicLink() || !sameMetadataStamp(opened, named))
         throw new MarkerChanged;
       return { stamp: named, value: JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, count))) };
@@ -563,23 +3631,23 @@ function readMarkerUncached(file) {
       throw new SyncPlacementRuntimeError(PLACEMENT_MARKER_REFUSAL);
     } finally {
       if (fd !== undefined)
-        closeSync3(fd);
+        closeSync12(fd);
     }
   }
   throw new SyncPlacementRuntimeError(PLACEMENT_MARKER_REFUSAL);
 }
-var doctorContext, PLACEMENT_STAGE1_REFUSAL = "sync placement v3 requires matching durable activation metadata; keep the current compatible profile active until person-authorized activation is complete", PLACEMENT_MARKER_REFUSAL = "sync placement metadata is invalid or unsupported; person inspection and a compatible reader are required before continuing", SyncPlacementRuntimeError, MarkerChanged, readMarker;
+var placementActive, realmEffective, doctorContext, PLACEMENT_STAGE1_REFUSAL = "sync placement v3 requires matching durable activation metadata; keep the current compatible profile active until person-authorized activation is complete", PLACEMENT_MARKER_REFUSAL = "sync placement metadata is invalid or unsupported; person inspection and a compatible reader are required before continuing", SyncPlacementRuntimeError, MarkerChanged, readMarker;
 var init_sync_placement_guard = __esm(() => {
   init_purge_intent();
   init_profile_marker_cache();
-  init_sync_placement_active();
-  init_sync_placement_realm_effective();
   init_generation();
   init_platform();
   init_generation();
   init_shard();
   init_sync_placement_format();
   init_profile_lock_diagnostic();
+  placementActive = lazyModule(() => (init_sync_placement_active(), __toCommonJS(exports_sync_placement_active)));
+  realmEffective = lazyModule(() => (init_sync_placement_realm_effective(), __toCommonJS(exports_sync_placement_realm_effective)));
   doctorContext = new AsyncLocalStorage3;
   SyncPlacementRuntimeError = class SyncPlacementRuntimeError extends Error {
     code;
@@ -594,13 +3662,47 @@ var init_sync_placement_guard = __esm(() => {
   };
   readMarker = metadataReader(readMarkerUncached);
 });
+// node_modules/@staix/agent-mem/src/memory/lifecycle-log.ts
+var MAX_LOG_BYTES;
+var init_lifecycle_log = __esm(() => {
+  MAX_LOG_BYTES = 8 * 1024 * 1024;
+});
+
+// node_modules/@staix/agent-mem/src/memory/aliases.ts
+var init_aliases = __esm(() => {
+  init_lifecycle_log();
+});
+
 // node_modules/@staix/agent-mem/src/memory/sqlite-wal.ts
+function boundWal(db) {
+  db.run(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES}`);
+}
+function truncateWal(db, restore = true) {
+  let previous;
+  try {
+    if (restore)
+      previous = db.query("PRAGMA busy_timeout").get()?.timeout;
+    db.run("PRAGMA busy_timeout = 0");
+    const result = db.query("PRAGMA wal_checkpoint(TRUNCATE)").get();
+    return result?.busy === 0;
+  } catch {
+    return false;
+  } finally {
+    if (previous !== undefined)
+      try {
+        db.run(`PRAGMA busy_timeout = ${previous}`);
+      } catch {}
+  }
+}
 var WAL_SIZE_LIMIT_BYTES;
 var init_sqlite_wal = __esm(() => {
   WAL_SIZE_LIMIT_BYTES = 4 * 1024 * 1024;
 });
 
 // node_modules/@staix/agent-mem/src/memory/search-score.ts
+function captureEventWeightSql(eventColumn) {
+  return `(CASE WHEN ${eventColumn} = 'Record' THEN ${CAPTURE_RECORD_WEIGHT} WHEN ${eventColumn} IN (${CONVERSATIONAL_CAPTURE_EVENTS.map((event) => `'${event}'`).join(", ")}) THEN ${CAPTURE_CONVERSATION_WEIGHT} ELSE 1.0 END)`;
+}
 function sql(expr, rank) {
   const get = (part) => sql(part, rank);
   switch (expr.op) {
@@ -627,9 +3729,13 @@ function sql(expr, rank) {
 function rankedScoreSql(rank = "bm25(docs)") {
   return sql(SCORE, rank);
 }
-var MONTH_DAYS = 30, TIER_WEIGHTS, DEFAULT_TIER_WEIGHT = 0.9, TIER_FACTOR, DENOMINATOR, RECENCY_FACTOR, SCORE, real = (value) => Number.isInteger(value) ? `${value}.0` : String(value);
+function rankedScoreSqlDetails(rank = "bm25(docs)", useFts = true) {
+  return { rawBm25Rank: useFts ? rank : "NULL", tierFactor: sql(TIER_FACTOR, rank), recencyFactor: sql(RECENCY_FACTOR, rank) };
+}
+var MONTH_DAYS = 30, TIER_WEIGHTS, DEFAULT_TIER_WEIGHT = 0.9, CAPTURE_CONVERSATION_WEIGHT = 1.25, CAPTURE_RECORD_WEIGHT = 1.5, CONVERSATIONAL_CAPTURE_EVENTS, TIER_FACTOR, DENOMINATOR, RECENCY_FACTOR, SCORE, real = (value) => Number.isInteger(value) ? `${value}.0` : String(value);
 var init_search_score = __esm(() => {
   TIER_WEIGHTS = { long: 1, capture: 0.5 };
+  CONVERSATIONAL_CAPTURE_EVENTS = ["Stop", "UserPromptSubmit", "Title", "Recap", "Compact"];
   TIER_FACTOR = { op: "tier" };
   DENOMINATOR = { op: "add", left: { op: "constant", value: 1 }, right: { op: "max", left: { op: "constant", value: 0 }, right: { op: "age" } } };
   RECENCY_FACTOR = { op: "reciprocal", value: DENOMINATOR };
@@ -637,48 +3743,583 @@ var init_search_score = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/search-fts.ts
-var SCREENED_SUBSTRING_SCORE;
+var exports_search_fts = {};
+__export(exports_search_fts, {
+  ScreenedSearchIndex: () => ScreenedSearchIndex,
+  SearchIndex: () => SearchIndex,
+  captureSearch: () => captureSearch,
+  fts5Available: () => fts5Available,
+  ftsTerms: () => ftsTerms,
+  readRef: () => readRef,
+  readWindowSql: () => readWindowSql,
+  searchFileName: () => searchFileName,
+  setFts5AvailableForTest: () => setFts5AvailableForTest,
+  stripKoreanParticle: () => stripKoreanParticle
+});
+import { Database } from "bun:sqlite";
+import { chmodSync, existsSync as existsSync3 } from "fs";
+import { join as join18 } from "path";
+function searchFileName(generation) {
+  return generation === undefined ? `search-s${SEARCH_SCHEMA}.db` : `search-${generation}-s${SEARCH_SCHEMA}.db`;
+}
+function fts5Available() {
+  if (probe !== undefined)
+    return probe;
+  try {
+    const db = new Database(":memory:");
+    try {
+      db.run("CREATE VIRTUAL TABLE probe USING fts5(body)");
+      db.run("INSERT INTO probe (body) VALUES ('availability')");
+      db.query("SELECT bm25(probe) AS rank FROM probe WHERE probe MATCH 'availability'").get();
+      probe = true;
+    } finally {
+      db.close();
+    }
+  } catch {
+    probe = false;
+  }
+  return probe;
+}
+function setFts5AvailableForTest(value) {
+  probe = value;
+}
+function stripKoreanParticle(term) {
+  const particle = KOREAN_PARTICLES.find((p) => term.endsWith(p) && term.length - p.length >= 2);
+  return particle ? term.slice(0, -particle.length) : term;
+}
+function queryVariants(term) {
+  const bare = /[\uAC00-\uD7A3]/u.test(term) ? stripKoreanParticle(term) : term;
+  return bare === term ? [term] : [term, bare];
+}
+function ftsTerms(q) {
+  const terms = [...new Set(q.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? [])].slice(0, 32);
+  const variants = [...new Set(terms.flatMap(queryVariants))].slice(0, 64);
+  return variants.map((t) => `"${t.replaceAll('"', '""')}" *`).join(" OR ");
+}
+function curatedMatch(query, includeCompounds = true) {
+  const terms = ftsTerms(query);
+  const trimmed = query.trim();
+  const compound = includeCompounds && /^[\uAC00-\uD7A3]+(?:[ \t]+[\uAC00-\uD7A3]+)*$/u.test(trimmed) ? joinHangul(trimmed) : "";
+  return {
+    match: !terms ? "" : `body : (${terms})${compound.length >= 3 ? ` OR hangul : "${compound}" *` : ""}`,
+    rank: compound.length >= 3 ? COMPOUND_RANK : BODY_RANK
+  };
+}
+
+class SearchIndex {
+  available;
+  db;
+  stale = false;
+  constructor(file) {
+    if (!fts5Available()) {
+      this.available = false;
+      return;
+    }
+    try {
+      const db = new Database(file, { create: true });
+      db.run("PRAGMA busy_timeout = 0");
+      db.run("PRAGMA journal_mode = WAL");
+      boundWal(db);
+      db.run("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+      if (db.query("SELECT value FROM meta WHERE key = 'schema'").get()?.value !== SEARCH_SCHEMA) {
+        db.run("DROP TABLE IF EXISTS docs");
+        db.run("DROP TABLE IF EXISTS refs");
+        db.run("DELETE FROM meta");
+        db.query("INSERT INTO meta (key, value) VALUES ('schema', ?)").run(SEARCH_SCHEMA);
+      }
+      db.run("CREATE VIRTUAL TABLE IF NOT EXISTS docs USING fts5(body, hangul, ref UNINDEXED, project UNINDEXED, tier UNINDEXED, at UNINDEXED, scope UNINDEXED)");
+      db.run("CREATE TABLE IF NOT EXISTS refs (ref TEXT PRIMARY KEY)");
+      if (file !== ":memory:")
+        try {
+          chmodSync(file, 384);
+        } catch {}
+      this.db = db;
+      this.available = true;
+    } catch {
+      this.available = false;
+    }
+  }
+  meta(key) {
+    return this.db.query("SELECT value FROM meta WHERE key = ?").get(key)?.value;
+  }
+  addCurated(doc) {
+    const db = this.db;
+    if (!db)
+      return;
+    try {
+      db.transaction(() => {
+        if (db.query("SELECT 1 FROM refs WHERE ref = ?").get(doc.id))
+          return;
+        db.query("INSERT INTO refs (ref) VALUES (?)").run(doc.id);
+        db.query("INSERT INTO docs (body, hangul, ref, project, tier, at, scope) VALUES (?, ?, ?, ?, ?, ?, ?)").run(doc.body, hangulShadow(doc.body), doc.id, doc.project, doc.tier, doc.at, doc.scope);
+        db.query("INSERT INTO meta (key, value) VALUES ('curated', '1') ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1").run();
+      }).immediate();
+    } catch {
+      this.markDirty();
+    }
+  }
+  markDirty() {
+    this.stale = true;
+    try {
+      this.db?.query("INSERT INTO meta (key, value) VALUES ('dirty', '1') ON CONFLICT(key) DO UPDATE SET value = '1'").run();
+    } catch {}
+  }
+  needsResync(curatedCount) {
+    if (!this.db)
+      return false;
+    if (this.stale)
+      return true;
+    try {
+      return this.meta("dirty") === "1" || Number(this.meta("curated") ?? "0") !== curatedCount;
+    } catch {
+      return true;
+    }
+  }
+  resync(load) {
+    const db = this.db;
+    if (!db)
+      return;
+    try {
+      db.transaction(() => {
+        db.run("DELETE FROM docs");
+        db.run("DELETE FROM refs");
+        let n = 0;
+        for (const doc of load()) {
+          db.query("INSERT INTO refs (ref) VALUES (?)").run(doc.id);
+          db.query("INSERT INTO docs (body, hangul, ref, project, tier, at, scope) VALUES (?, ?, ?, ?, ?, ?, ?)").run(doc.body, hangulShadow(doc.body), doc.id, doc.project, doc.tier, doc.at, doc.scope);
+          n++;
+        }
+        db.query("INSERT INTO meta (key, value) VALUES ('curated', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(n));
+        db.query("DELETE FROM meta WHERE key = 'dirty'").run();
+      }).immediate();
+      this.stale = false;
+      truncateWal(db);
+    } catch {
+      this.stale = true;
+    }
+  }
+  reset() {
+    const db = this.db;
+    if (!db)
+      return;
+    try {
+      db.transaction(() => {
+        db.run("DELETE FROM docs");
+        db.run("DELETE FROM refs");
+        db.run("DELETE FROM meta WHERE key != 'schema'");
+      }).immediate();
+      this.stale = false;
+    } catch {
+      this.stale = true;
+    }
+  }
+  query(q, limit, project, offset = 0) {
+    if (!this.db)
+      return [];
+    const { match, rank } = curatedMatch(q);
+    if (!match)
+      return [];
+    const where = project ? "docs MATCH ? AND (project IN (SELECT value FROM json_each(?)) OR scope = 'shared')" : "docs MATCH ?";
+    const bind = project ? [match, JSON.stringify(typeof project === "string" ? [project] : project)] : [match];
+    return this.db.query(`SELECT ref, project, tier, at, ${rank} AS rank FROM docs WHERE ${where} ORDER BY rank, ref LIMIT ? OFFSET ?`).all(...bind, limit, offset);
+  }
+  candidates(q, window) {
+    if (!this.db)
+      return [];
+    const { match } = curatedMatch(q);
+    if (!match)
+      return [];
+    const { columns, where, bind } = readWindowSql(window, "ref");
+    where.push("docs MATCH ?");
+    bind.push(match);
+    return this.db.query(`SELECT ${columns} FROM docs WHERE ${where.join(" AND ")} ORDER BY candidate_position, candidate_id LIMIT ?`).all(...bind, window.limit).map(readRef);
+  }
+  close() {
+    if (this.db)
+      truncateWal(this.db, false);
+    this.db?.close();
+  }
+}
+
+class ScreenedSearchIndex {
+  available = fts5Available();
+  db;
+  closed = false;
+  constructor() {
+    let db;
+    try {
+      db = new Database(":memory:");
+      if (db.query("SELECT sqlite_compileoption_used('TEMP_STORE=3') AS memoryOnly").get().memoryOnly)
+        throw Error("disk-backed search unavailable");
+      db.run("PRAGMA temp_store = FILE");
+      db.run(this.available ? "CREATE VIRTUAL TABLE temp.docs USING fts5(body, hangul, ref UNINDEXED, tier UNINDEXED, at UNINDEXED, payload UNINDEXED, expires UNINDEXED, event UNINDEXED, session UNINDEXED)" : "CREATE TEMP TABLE docs (body TEXT, hangul TEXT, ref TEXT, tier TEXT, at TEXT, payload TEXT, expires REAL, event TEXT, session TEXT)");
+      db.run("PRAGMA temp.cache_size = -2048");
+      db.run("PRAGMA temp.cache_spill = 1");
+      this.db = db;
+    } catch (error) {
+      db?.close();
+      throw error;
+    }
+  }
+  append(rows) {
+    const insert = this.db.query("INSERT INTO docs (body, hangul, ref, tier, at, payload, expires, event, session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    this.db.transaction(() => {
+      for (const row of rows) {
+        const deadline = row.expiresAt == null ? null : Date.parse(row.expiresAt);
+        insert.run(row.body, this.available && row.tier !== "capture" ? hangulShadow(row.body) : "", row.ref, row.tier, row.at, JSON.stringify(row.value), deadline !== null && !Number.isFinite(deadline) ? Number.MIN_SAFE_INTEGER : deadline, row.event ?? null, row.session ?? null);
+      }
+    })();
+  }
+  best(query, limit, now, useFts = this.available, explain = false) {
+    const { match, rank } = curatedMatch(query);
+    if (useFts && !match)
+      return [];
+    const score = useFts ? rankedScoreSql(rank) : SCREENED_SUBSTRING_SCORE;
+    const instant = new Date(now).toISOString();
+    const where = "WHERE (expires IS NULL OR expires > ?)" + (useFts ? " AND docs MATCH ?" : "");
+    const factors = explain ? rankedScoreSqlDetails(useFts ? rank : "-1.0", useFts) : undefined;
+    const columns = factors ? `, ${factors.rawBm25Rank} AS rawBm25Rank, ${factors.tierFactor} AS tierFactor, ${factors.recencyFactor} AS recencyFactor` : "";
+    const statement = this.db.query(`SELECT payload, ${score} AS score${columns} FROM docs ${where} ORDER BY score DESC, ref LIMIT ?`);
+    const rows = explain ? statement.all(instant, instant, now, ...useFts ? [match] : [], limit) : statement.all(instant, now, ...useFts ? [match] : [], limit);
+    return rows.map((row) => {
+      const hit = { value: JSON.parse(row.payload), score: row.score };
+      if (explain)
+        hit.scoreDetails = { rawBm25Rank: row.rawBm25Rank ?? null, tierFactor: row.tierFactor ?? null, recencyFactor: row.recencyFactor ?? null, finalScore: row.score, matchMode: useFts ? "fts5" : "substring" };
+      return hit;
+    });
+  }
+  bestCaptureGroups(query, limit, now, useFts = this.available, explain = false) {
+    const { match, rank } = curatedMatch(query, false);
+    if (!Number.isSafeInteger(limit) || limit < 1 || useFts && !match)
+      return [];
+    const instant = new Date(now).toISOString(), score = useFts ? rankedScoreSql(rank) : SCREENED_SUBSTRING_SCORE;
+    const weight = captureEventWeightSql("event");
+    const factors = explain ? rankedScoreSqlDetails(useFts ? rank : "-1.0", useFts) : undefined;
+    const columns = factors ? `, ${factors.rawBm25Rank} AS rawBm25Rank, ${factors.tierFactor} AS tierFactor, ${factors.recencyFactor} AS recencyFactor` : "";
+    const where = "WHERE tier = 'capture' AND (expires IS NULL OR expires > ?)" + (useFts ? " AND docs MATCH ?" : "");
+    const selected = [], groups = new Set;
+    const statement = this.db.query(`SELECT payload, ref, event, session, ${score} AS score${columns} FROM docs ${where} ORDER BY score * ${weight} DESC, ref`);
+    const orderedArgs = [instant, ...explain ? [instant] : [], now, ...useFts ? [match] : []];
+    for (const row of statement.iterate(...orderedArgs)) {
+      const session = typeof row.session === "string" && /^[a-f0-9]{16}$/.test(row.session) ? row.session : undefined;
+      const group = session ? `session:${session}` : `row:${row.ref}`;
+      if (groups.has(group))
+        continue;
+      groups.add(group);
+      const hit = { value: JSON.parse(row.payload), score: row.score };
+      if (explain)
+        hit.scoreDetails = { rawBm25Rank: row.rawBm25Rank ?? null, tierFactor: row.tierFactor ?? null, recencyFactor: row.recencyFactor ?? null, finalScore: row.score, matchMode: useFts ? "fts5" : "substring" };
+      selected.push(hit);
+      if (selected.length === limit)
+        break;
+    }
+    return selected;
+  }
+  close() {
+    if (this.closed)
+      return;
+    this.closed = true;
+    this.db.close();
+  }
+}
+function captureSearch(dir, q, limit, notBefore, options = {}) {
+  const match = ftsTerms(q);
+  if (!match || !Number.isSafeInteger(limit) || limit < 1 || !fts5Available() || !existsSync3(join18(dir, "capture.db")))
+    return [];
+  const weightEvents = options.weightEvents !== false, onePerSession = options.onePerSession ?? weightEvents;
+  const eventWeight = captureEventWeightSql("r.event");
+  const weightedOrder = `bm25(fts) * ${eventWeight}, r.id`;
+  const selected = [], groups = new Set;
+  let db;
+  try {
+    db = new Database(join18(dir, "capture.db"), { readonly: true });
+    db.run("PRAGMA busy_timeout = 3000");
+    if (!db.query("SELECT 1 FROM sqlite_master WHERE name = 'fts' AND type = 'table'").get())
+      return [];
+    const matchWhere = notBefore === undefined ? "fts MATCH ?" : "fts MATCH ? AND r.at >= ?";
+    const args = notBefore === undefined ? [match] : [match, notBefore];
+    const order = onePerSession ? `${rankedScoreSql("bm25(fts)")} * ${weightEvents ? eventWeight : "1.0"} DESC, r.id` : weightEvents ? weightedOrder : "rank";
+    const sql = `SELECT r.*, ${onePerSession ? "'capture' AS tier, " : ""}bm25(fts) AS rank FROM fts JOIN rows r ON r.id = fts.rowid WHERE ${matchWhere} ORDER BY ${order}${onePerSession ? "" : " LIMIT ?"}`;
+    args.push(onePerSession ? new Date(options.now ?? Date.now()).toISOString() : limit);
+    const statement = db.query(sql);
+    const rows = onePerSession ? statement.iterate(...args) : statement.all(...args);
+    for (const r of rows) {
+      const session = typeof r.session === "string" && /^[a-f0-9]{16}$/.test(r.session) ? r.session : undefined;
+      if (onePerSession && session) {
+        if (groups.has(session))
+          continue;
+        groups.add(session);
+      }
+      const row = {
+        id: r.id,
+        at: r.at,
+        project: r.project,
+        agent: r.agent,
+        event: r.event,
+        tool: r.tool,
+        paths: JSON.parse(r.paths),
+        status: r.status,
+        excerpt: r.excerpt,
+        ...session ? { session } : {},
+        ...r.subagent === 1 ? { subagent: true } : {}
+      };
+      selected.push({ row, rank: r.rank });
+      if (selected.length === limit)
+        break;
+    }
+    return selected;
+  } catch {
+    return [];
+  } finally {
+    db?.close();
+  }
+}
+function readWindowSql(window, id, identity = "text") {
+  if (!Number.isSafeInteger(window.limit) || window.limit < 1 || window.limit > 256)
+    throw new Error("invalid read page limit");
+  const bind = [];
+  const position = window.order === "id" ? identity === "integer" ? id : "0" : window.anchor ? (bind.push(window.anchor), "abs(julianday(at) - julianday(?))") : "-julianday(at)";
+  const columns = `CAST(${id} AS TEXT) AS candidate_id, at, ${position} AS candidate_position`;
+  const where = ["project IN (SELECT value FROM json_each(?))"];
+  bind.push(JSON.stringify(window.projects ?? [window.project]));
+  if (window.since) {
+    where.push("julianday(at) >= julianday(?)");
+    bind.push(window.since);
+  }
+  if (window.id !== undefined) {
+    where.push(`${id} = ?`);
+    bind.push(window.id);
+  }
+  if (window.prefix !== undefined) {
+    where.push(`substr(${id}, 1, length(?)) = ?`);
+    bind.push(window.prefix, window.prefix);
+  }
+  if (window.kind !== undefined) {
+    where.push("kind = ?");
+    bind.push(window.kind);
+  }
+  if (window.after && window.order === "id") {
+    where.push(`${id} > ?`);
+    bind.push(window.after.id);
+  } else if (window.after) {
+    where.push("(candidate_position > ? OR (candidate_position = ? AND candidate_id > ?))");
+    bind.push(window.after.position, window.after.position, window.after.id);
+  }
+  return { columns, where, bind };
+}
+var SEARCH_SCHEMA = "3", probe, KOREAN_PARTICLES, joinHangul = (text) => text.replace(/(?<=[\uAC00-\uD7A3])[ \t]+(?=[\uAC00-\uD7A3])/gu, ""), hangulShadow = (text) => (joinHangul(text).match(/[\uAC00-\uD7A3]+/gu) ?? []).join(" "), BODY_RANK = "bm25(docs, 1.0, 0.0)", COMPOUND_RANK = "bm25(docs, 1.0, 4.0)", SCREENED_SUBSTRING_SCORE, readRef = (row) => ({ id: row.candidate_id, at: row.at, position: row.candidate_position });
 var init_search_fts = __esm(() => {
   init_sqlite_wal();
   init_search_score();
+  KOREAN_PARTICLES = ["\uC5D0\uB294", "\uC5D0\uC11C", "\uC73C\uB85C", "\uC5D0\uAC8C", "\uD55C\uD14C", "\uCC98\uB7FC", "\uBCF4\uB2E4", "\uAE4C\uC9C0", "\uBD80\uD130", "\uB9C8\uB2E4", "\uC870\uCC28", "\uB9C8\uC800", "\uC774\uB098", "\uC774\uB791", "\uD558\uACE0", "\uC740", "\uB294", "\uC774", "\uAC00", "\uC744", "\uB97C", "\uC5D0", "\uB85C", "\uC640", "\uACFC", "\uB3C4", "\uB9CC", "\uC758", "\uB791", "\uB098", "\uB77C"];
   SCREENED_SUBSTRING_SCORE = rankedScoreSql("-1.0");
 });
 
-// node_modules/@staix/agent-mem/src/memory/lifecycle-log.ts
-var MAX_LOG_BYTES;
-var init_lifecycle_log = __esm(() => {
-  MAX_LOG_BYTES = 8 * 1024 * 1024;
-});
-
-// node_modules/@staix/agent-mem/src/memory/aliases.ts
-var init_aliases = __esm(() => {
-  init_lifecycle_log();
-});
-
 // node_modules/@staix/agent-mem/src/memory/shard.ts
+import { createHash as createHash11, randomBytes } from "crypto";
+import { join as join19 } from "path";
+function shardKeyHash(key) {
+  return createHash11("sha256").update(key).digest("hex").slice(0, 16);
+}
+function shardDir(base, key) {
+  return join19(base, "projects", shardKeyHash(key));
+}
+function userShardDir(base) {
+  return join19(base, "user");
+}
+var placementActive2, realmEffective2, searchFts;
 var init_shard = __esm(() => {
-  init_sync_placement_active();
-  init_sync_placement_realm_effective();
   init_sync_placement_guard();
   init_public_prune_view();
-  init_search_fts();
   init_generation();
   init_aliases();
   init_profile_lock_diagnostic();
   init_aliases();
+  placementActive2 = lazyModule(() => (init_sync_placement_active(), __toCommonJS(exports_sync_placement_active)));
+  realmEffective2 = lazyModule(() => (init_sync_placement_realm_effective(), __toCommonJS(exports_sync_placement_realm_effective)));
+  searchFts = lazyModule(() => (init_search_fts(), __toCommonJS(exports_search_fts)));
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-format.ts
-var METADATA_MAX, WIRE_MAX;
+import { types as types15 } from "util";
+function record(value, required, optional = []) {
+  if (!value || typeof value !== "object" || types15.isProxy(value) || Array.isArray(value))
+    return fail20();
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null || Object.getOwnPropertySymbols(value).length)
+    return fail20();
+  const keys = Object.getOwnPropertyNames(value), allowed = new Set([...required, ...optional]);
+  if (keys.length < required.length || keys.length > allowed.size || required.some((key) => !Object.hasOwn(value, key)))
+    return fail20();
+  const copy = Object.create(null);
+  for (const key of keys) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!allowed.has(key) || !descriptor || !("value" in descriptor) || !descriptor.enumerable)
+      return fail20();
+    copy[key] = descriptor.value;
+  }
+  return copy;
+}
+function text3(value, maximum = METADATA_MAX) {
+  if (typeof value !== "string" || Buffer.byteLength(value) > maximum)
+    return fail20();
+  return value;
+}
+function integer5(value) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
+    return fail20();
+  return value;
+}
+function bounded5(value, maximum = METADATA_MAX) {
+  if (Buffer.byteLength(canonicalJSON(value) + `
+`) > maximum)
+    return fail20();
+  return value;
+}
+function list4(value, maximum) {
+  if (types15.isProxy(value) || !Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype || Object.getOwnPropertySymbols(value).length)
+    return fail20();
+  const length = Object.getOwnPropertyDescriptor(value, "length")?.value;
+  if (!Number.isSafeInteger(length) || length < 0 || length > maximum || Object.getOwnPropertyNames(value).length !== length + 1)
+    return fail20();
+  const result = [];
+  for (let index = 0;index < length; index++) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+    if (!descriptor || !("value" in descriptor) || !descriptor.enumerable)
+      return fail20();
+    result.push(descriptor.value);
+  }
+  return result;
+}
+function sourcePrefixes(value) {
+  const result = [], seen = new Set;
+  let bytes = 2;
+  for (const input of list4(value, SOURCES_MAX)) {
+    const row = record(input, ["source", "path", "offset", "hash", "tailBytes"], ["commit", "stamp"]);
+    if (typeof row.source !== "string" || !["legacy-local", "legacy-main", "generation"].includes(row.source))
+      return fail20();
+    const path = text3(row.path);
+    if (/^(log|local)\/[A-Za-z0-9][A-Za-z0-9._-]*\.jsonl$/.exec(path)?.[0] !== path || row.source === "legacy-main" && !path.startsWith("log/"))
+      return fail20();
+    if (!hex12(row.hash, 64) || (row.source === "legacy-main" ? !hex12(row.commit, 40) : has(row, "commit")))
+      return fail20();
+    const source = { source: row.source, path, offset: integer5(row.offset), hash: row.hash, tailBytes: integer5(row.tailBytes) };
+    if (has(row, "commit"))
+      source.commit = row.commit;
+    if (has(row, "stamp")) {
+      source.stamp = text3(row.stamp);
+      if (source.stamp.length > 1024)
+        return fail20();
+    }
+    const key = `${source.source}:${source.path}`;
+    if (seen.has(key))
+      return fail20();
+    seen.add(key);
+    bytes += Buffer.byteLength(canonicalJSON(source)) + 1;
+    if (bytes > METADATA_MAX)
+      return fail20();
+    result.push(source);
+  }
+  return result;
+}
+function shardFields(value, profile) {
+  if (value.phase !== "active" || value.generation !== profile.generation || !hex12(value.selectorRevision, 64))
+    return fail20();
+  const machine = record(value.machine, ["id", "label"]);
+  if (!hex12(machine.id, 16))
+    return fail20();
+  const result = {
+    generation: profile.generation,
+    phase: "active",
+    selectorRevision: value.selectorRevision,
+    sources: sourcePrefixes(value.sources),
+    machine: { id: machine.id, label: text3(machine.label) }
+  };
+  if (has(value, "sourceGeneration")) {
+    if (value.sourceGeneration !== profile.generation)
+      return fail20();
+    result.sourceGeneration = profile.generation;
+  }
+  if (has(value, "legacyCommit")) {
+    if (!hex12(value.legacyCommit, 40))
+      return fail20();
+    result.legacyCommit = value.legacyCommit;
+  }
+  if (has(value, "deadLeasesRemoved")) {
+    const audits = [];
+    let bytes = 2;
+    for (const input of list4(value.deadLeasesRemoved, 128)) {
+      const audit = record(input, ["lease", "at"]), lease = text3(audit.lease), at = text3(audit.at);
+      if (/^[1-9][0-9]*-[a-f0-9]{64}\.json$/.exec(lease)?.[0] !== lease || !Number.isFinite(Date.parse(at)) || new Date(at).toISOString() !== at)
+        return fail20();
+      const row = { lease, at };
+      bytes += Buffer.byteLength(canonicalJSON(row)) + 1;
+      if (bytes > METADATA_MAX)
+        return fail20();
+      audits.push(row);
+    }
+    result.deadLeasesRemoved = audits;
+  }
+  return result;
+}
+function checked3(work) {
+  try {
+    return work();
+  } catch {
+    return fail20();
+  }
+}
+function validatePlacementProfile(value) {
+  return checked3(() => {
+    const row = record(value, ["schema", "kind", "generation", "foreignPruneFormat", "pruneInputSetHash", "publicationFormat", "placementHead"]);
+    if (row.schema !== PLACEMENT_PROFILE_SCHEMA || row.kind !== "generation" || !hex12(row.generation, 32) || row.foreignPruneFormat !== FOREIGN_FORMAT || !hex12(row.pruneInputSetHash, 64) || row.publicationFormat !== PLACEMENT_FORMAT || !hex12(row.placementHead, 64))
+      return fail20();
+    return bounded5({
+      schema: PLACEMENT_PROFILE_SCHEMA,
+      kind: "generation",
+      generation: row.generation,
+      foreignPruneFormat: FOREIGN_FORMAT,
+      pruneInputSetHash: row.pruneInputSetHash,
+      publicationFormat: PLACEMENT_FORMAT,
+      placementHead: row.placementHead
+    });
+  });
+}
+function validatePlacementShards(value, profile) {
+  return checked3(() => {
+    const bound = validatePlacementProfile(profile), row = record(value, ["schema", "generation", "phase", "selectorRevision", "sources", "machine", "publicationFormat", "placementHead"], ["sourceGeneration", "legacyCommit", "deadLeasesRemoved"]);
+    if (row.schema !== PLACEMENT_SHARDS_SCHEMA || row.publicationFormat !== PLACEMENT_FORMAT || row.placementHead !== bound.placementHead || row.selectorRevision !== hashJSON(bound))
+      return fail20();
+    return bounded5({ ...shardFields(row, bound), schema: PLACEMENT_SHARDS_SCHEMA, publicationFormat: PLACEMENT_FORMAT, placementHead: bound.placementHead });
+  });
+}
+var PLACEMENT_FORMAT = "agent-mem.sync-placement/v1", PLACEMENT_PROFILE_SCHEMA = "agent-mem.profile/v3", PLACEMENT_SHARDS_SCHEMA = "agent-mem.shards/v3", FOREIGN_FORMAT = "agent-mem.public-prune-witness/v1", METADATA_MAX, WIRE_MAX, SOURCES_MAX = 20000, SyncPlacementFormatError, fail20 = () => {
+  throw new SyncPlacementFormatError;
+}, hex12 = (value, width) => typeof value === "string" && value.length === width && new RegExp(`^[a-f0-9]{${width}}$`).test(value), has = (value, key) => Object.hasOwn(value, key);
 var init_sync_placement_format = __esm(() => {
   init_generation();
   init_shard();
   METADATA_MAX = 256 * 1024;
   WIRE_MAX = 64 * 1024;
+  SyncPlacementFormatError = class SyncPlacementFormatError extends Error {
+    code = "sync_placement_format";
+    constructor() {
+      super("Sync placement metadata is invalid, unsupported or exceeds its bound. Inspect the saved activation plan and use compatible writers before retrying.");
+      this.name = "SyncPlacementFormatError";
+    }
+  };
 });
 
 // node_modules/@staix/agent-mem/src/memory/generation.ts
-var LOCAL_METADATA_MAX_BYTES = 262144;
+import { createHash as createHash12, randomBytes as randomBytes2 } from "crypto";
+function canonicalJSON(value) {
+  if (Array.isArray(value))
+    return `[${value.map(canonicalJSON).join(",")}]`;
+  if (value && typeof value === "object")
+    return `{${Object.entries(value).filter(([, item]) => item !== undefined).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, item]) => `${JSON.stringify(key)}:${canonicalJSON(item)}`).join(",")}}`;
+  return JSON.stringify(value);
+}
+var LOCAL_METADATA_MAX_BYTES = 262144, hashJSON = (value) => createHash12("sha256").update(canonicalJSON(value)).digest("hex");
 var init_generation = __esm(() => {
   init_sync_placement_format();
   init_sync_placement_guard();
@@ -717,15 +4358,15 @@ function current(op, fields, required, placement, targets, precedence, legacyOpt
     immutableTargets: targets,
     placement,
     precedence,
-    identity,
+    identity: identity3,
     crashBoundary: crash,
     fixtures: [`v1-${op}`]
   });
 }
 function ordinaryOp(op, placement, targets, precedence, dated = false) {
   const hasBy = !["forget", "confirm", "reject"].includes(op);
-  const by = dated ? utc : op === "supersede" ? id : op === "goal_state" ? { type: "string", values: ["open", "active", "blocked", "done", "dropped"] } : text3;
-  return current(op, { target: op === "settle" ? { ...text3, maxLength: 400 } : id, actor: text3, ...hasBy ? { by } : {} }, ["target", "actor", ...hasBy ? ["by"] : []], placement, targets, precedence, ["actor"]);
+  const by = dated ? utc : op === "supersede" ? id : op === "goal_state" ? { type: "string", values: ["open", "active", "blocked", "done", "dropped"] } : text4;
+  return current(op, { target: op === "settle" ? { ...text4, maxLength: 400 } : id, actor: text4, ...hasBy ? { by } : {} }, ["target", "actor", ...hasBy ? ["by"] : []], placement, targets, precedence, ["actor"]);
 }
 function blocked(op) {
   return Object.freeze({
@@ -742,15 +4383,15 @@ function blocked(op) {
     fixtures: [`deny-${op}`]
   });
 }
-var text3, id, utc, strings, base, identity = "sha256(canonical complete payload without id), first 32 hex; schema, at and machine participate; replay INSERT OR IGNORE", crash = "complete newline is authoritative; append precedes derived-index refresh; incomplete tail waits; refresh/rebuild recovers a complete append", v1, V1_OPS, OP_CONTRACTS, generationId, authoredHash, canonicalUtc, pruneRequired, PRUNE_GENERATION_CONTRACT, VAULT_LINK_GENERATION_CONTRACT, GENERATION_OP_CONTRACTS;
+var text4, id, utc, strings, base, identity3 = "sha256(canonical complete payload without id), first 32 hex; schema, at and machine participate; replay INSERT OR IGNORE", crash = "complete newline is authoritative; append precedes derived-index refresh; incomplete tail waits; refresh/rebuild recovers a complete append", v1, V1_OPS, OP_CONTRACTS, generationId, authoredHash, canonicalUtc, pruneRequired, PRUNE_GENERATION_CONTRACT, VAULT_LINK_GENERATION_CONTRACT, GENERATION_OP_CONTRACTS;
 var init_ops_contract = __esm(() => {
-  text3 = { type: "string" };
+  text4 = { type: "string" };
   id = { type: "string", format: "id" };
   utc = { type: "string", format: "utc" };
   strings = { type: "string-array" };
   base = {
     schema: { type: "string", values: ["agent-hub.memory/v1"] },
-    op: text3,
+    op: text4,
     id,
     at: utc,
     machine: { type: "string", maxLength: 64 }
@@ -762,9 +4403,9 @@ var init_ops_contract = __esm(() => {
       tier: { type: "string", values: ["short", "long"] },
       kind: { type: "string", values: ["decision", "finding", "contract", "fail", "preference"] },
       peer: { type: "string", maxLength: 64 },
-      title: text3,
-      text: text3,
-      task: text3,
+      title: text4,
+      text: text4,
+      task: text4,
       about: strings,
       supersedes: id,
       promotedFrom: id,
@@ -781,7 +4422,7 @@ var init_ops_contract = __esm(() => {
       title: { type: "string", maxLength: 400 },
       milestones: strings,
       dependsOn: strings,
-      actor: text3
+      actor: text4
     }, ["project", "scope", "title", "milestones", "dependsOn", "actor"], "synced", "dependsOn goal ids; goal's full id is its immutable identity", "goals newest at first; initial state open; subsequent state/link/lease ops reduce separately", ["scope", "actor"]),
     goal_state: ordinaryOp("goal_state", "synced", "target full goal id; by open|active|blocked|done|dropped", "latest valid state by at/id wins"),
     goal_link: ordinaryOp("goal_link", "synced", "target full goal id; by immutable project#task@created key", "unique authored intent; links retain at/machine; identical payload replays once"),
@@ -1208,7 +4849,7 @@ var init_amem_read_tools = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/hook-spool.ts
-var RECORD_BYTES, MAX_BYTES7, HOOK_REPLAY_MAX_BYTES, CAPACITY_BYTES, RETIRE_AFTER_MS;
+var RECORD_BYTES, MAX_BYTES8, HOOK_REPLAY_MAX_BYTES, CAPACITY_BYTES, RETIRE_AFTER_MS;
 var init_hook_spool = __esm(() => {
   init_formats();
   init_hook_record();
@@ -1224,7 +4865,7 @@ var init_hook_spool = __esm(() => {
   init_hook_contract();
   init_amem_read_tools();
   RECORD_BYTES = HOOK_INPUT_BYTES + 8192;
-  MAX_BYTES7 = 2 * 1024 * 1024;
+  MAX_BYTES8 = 2 * 1024 * 1024;
   HOOK_REPLAY_MAX_BYTES = 256 * 1024;
   CAPACITY_BYTES = 256 * 1024;
   RETIRE_AFTER_MS = 7 * 24 * 3600000;
@@ -1296,7 +4937,7 @@ var init_public_prune_activation = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-activation-storage.ts
-var MAX_BYTES9;
+var MAX_BYTES10;
 var init_sync_placement_activation_storage = __esm(() => {
   init_generation();
   init_platform();
@@ -1306,7 +4947,7 @@ var init_sync_placement_activation_storage = __esm(() => {
   init_sync_placement_plan();
   init_sync_placement_journal_format();
   init_public_prune_activation();
-  MAX_BYTES9 = 1024 * 1024;
+  MAX_BYTES10 = 1024 * 1024;
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-activation-proof.ts
@@ -1322,7 +4963,7 @@ var init_sync_placement_activation_proof = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-writer-roots.ts
-var MAX_BYTES10;
+var MAX_BYTES11;
 var init_sync_placement_writer_roots = __esm(() => {
   init_generation();
   init_policy();
@@ -1334,7 +4975,7 @@ var init_sync_placement_writer_roots = __esm(() => {
   init_public_prune_activation();
   init_sync_placement_writers();
   init_sync_placement_format();
-  MAX_BYTES10 = 256 * 1024;
+  MAX_BYTES11 = 256 * 1024;
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-prerequisites.ts
@@ -1581,7 +5222,7 @@ function createJsonMcpCodec(options) {
       if (bytes.toString("base64") !== image.bytes || bytes.length > SETUP_CONFIG_BYTES)
         return fail();
       try {
-        text = decode.decode(bytes);
+        text = decode4.decode(bytes);
       } catch {
         return fail();
       }
@@ -1663,9 +5304,9 @@ function createJsonMcpCodec(options) {
   }
   function restoreMcp(before, after, current) {
     const original = document(before), installed = document(after), live = document(current);
-    if (same(current, after))
+    if (same4(current, after))
       return before;
-    if (same(current, before))
+    if (same4(current, before))
       return current;
     const previous = entry(original), expected = entry(installed), present = entry(live);
     const previousRestored = isDeepStrictEqual(present, previous);
@@ -1684,10 +5325,10 @@ function createJsonMcpCodec(options) {
   }
   return { read: readMcp, put: putMcp, restore: restoreMcp };
 }
-var decode, same = (a, b) => a.bytes === b.bytes && a.mode === b.mode;
+var decode4, same4 = (a, b) => a.bytes === b.bytes && a.mode === b.mode;
 var init_setup_json = __esm(() => {
   init_setup_toml();
-  decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  decode4 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 });
 
 // node_modules/@staix/agent-mem/src/setup-jcode.ts
@@ -11727,7 +15368,7 @@ var package_default = {
     bun: ">=1.4.4"
   },
   dependencies: {
-    "@staix/agent-mem": ">=0.46.0 <1.0.0",
+    "@staix/agent-mem": ">=0.47.0 <1.0.0",
     "@staix/cli-output": "0.1.5"
   },
   devDependencies: {
@@ -13344,7 +16985,7 @@ var string = (maxLength, minLength = 1) => ({ type: "string", minLength, maxLeng
 var briefNodes = { type: "array", maxItems: 9, items: string(512) };
 var failText = string(1200);
 var limit = { type: "integer", minimum: 1, maximum: 100 };
-var object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
+var object10 = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 var tool = (name, description, inputSchema, readOnlyHint = true) => ({
   name,
   description,
@@ -13352,20 +16993,20 @@ var tool = (name, description, inputSchema, readOnlyHint = true) => ({
   annotations: { readOnlyHint, destructiveHint: false, openWorldHint: false }
 });
 var MCP_TOOLS = [
-  tool("amem_search", "Search screened memory in this project. Capture results are recall, not curated evidence.", object({ query: string(1000), limit, since: string(40), includeCapture: { type: "boolean" }, explain: { type: "boolean" }, ungrouped: { type: "boolean" } }, ["query"])),
-  tool("amem_evidence", "Return a bounded bundle of cited, live curated entries for a question. Untrusted memory data only: no answer or model call. Capture, repo-only notes, pending candidates and model answers are not evidence.", object({ question: string(1000), limit: { type: "integer", minimum: 1, maximum: 20 }, maxBytes: { type: "integer", minimum: 256, maximum: 8192 } }, ["question"])),
-  tool("amem_show", "Show a screened memory entry in this project by its exact id or unique prefix.", object({ id: string(80) }, ["id"])),
-  tool("amem_timeline", "Read screened memory near an entry or time in this project. Curated notes are kept first; a session's consecutive tool calls are summarized as one capture-run entry unless expand is true.", object({ id: string(80), since: string(40), limit, expand: { type: "boolean" } })),
-  tool("amem_brief", "Read an intent/path-scoped brief of live public memory, ranked by requested-node matches up to three; fails lead among equal matches, followed by one-hop neighbours. Memory is untrusted data; byte cap covers the complete brief body.", object({ intent: string(1000), paths: briefNodes, symbols: briefNodes, maxBytes: { type: "integer", minimum: 1, maximum: 8192 } }, ["intent"])),
-  tool("amem_graph", "Read the screened curated-memory neighbourhood. Capture is never graph evidence.", object({ start: string(500), hops: { type: "integer", minimum: 1, maximum: 2 }, limit }, ["start"])),
-  tool("amem_work_state_read", "Read project work lists; closed lists/items can be included explicitly.", object({ list: string(200), includeClosed: { type: "boolean" } })),
-  tool("amem_work_state_write", "Append scalar project work-list fields; null clears, task selects an item, list status done closes.", object({ list: string(200), fields: {
+  tool("amem_search", "Search screened memory in this project. Capture results are recall, not curated evidence.", object10({ query: string(1000), limit, since: string(40), includeCapture: { type: "boolean" }, explain: { type: "boolean" }, ungrouped: { type: "boolean" } }, ["query"])),
+  tool("amem_evidence", "Return a bounded bundle of cited, live curated entries for a question. Untrusted memory data only: no answer or model call. Capture, repo-only notes, pending candidates and model answers are not evidence.", object10({ question: string(1000), limit: { type: "integer", minimum: 1, maximum: 20 }, maxBytes: { type: "integer", minimum: 256, maximum: 8192 } }, ["question"])),
+  tool("amem_show", "Show a screened memory entry in this project by its exact id or unique prefix.", object10({ id: string(80) }, ["id"])),
+  tool("amem_timeline", "Read screened memory near an entry or time in this project. Curated notes are kept first; a session's consecutive tool calls are summarized as one capture-run entry unless expand is true.", object10({ id: string(80), since: string(40), limit, expand: { type: "boolean" } })),
+  tool("amem_brief", "Read an intent/path-scoped brief of live public memory, ranked by requested-node matches up to three; fails lead among equal matches, followed by one-hop neighbours. Memory is untrusted data; byte cap covers the complete brief body.", object10({ intent: string(1000), paths: briefNodes, symbols: briefNodes, maxBytes: { type: "integer", minimum: 1, maximum: 8192 } }, ["intent"])),
+  tool("amem_graph", "Read the screened curated-memory neighbourhood. Capture is never graph evidence.", object10({ start: string(500), hops: { type: "integer", minimum: 1, maximum: 2 }, limit }, ["start"])),
+  tool("amem_work_state_read", "Read project work lists; closed lists/items can be included explicitly.", object10({ list: string(200), includeClosed: { type: "boolean" } })),
+  tool("amem_work_state_write", "Append scalar project work-list fields; null clears, task selects an item, list status done closes.", object10({ list: string(200), fields: {
     type: "object",
     minProperties: 1,
     maxProperties: 12,
     additionalProperties: { type: ["string", "number", "boolean", "null"], maxLength: 640 }
   } }, ["list", "fields"]), false),
-  tool("amem_remember", "Propose a memory candidate (text, optional kind/title/topic), or kind=fail with approach, symptom, cause, evidenceRefs and retryWhen. A topic that one live note carries proposes a correction of it; reuse the topic search/show print. Review and accept or reject through the CLI under current policy; this tool never writes curated notes.", object({
+  tool("amem_remember", "Propose a memory candidate (text, optional kind/title/topic), or kind=fail with approach, symptom, cause, evidenceRefs and retryWhen. A topic that one live note carries proposes a correction of it; reuse the topic search/show print. Review and accept or reject through the CLI under current policy; this tool never writes curated notes.", object10({
     text: string(3000),
     title: string(200),
     kind: { type: "string", enum: ["decision", "finding", "contract", "fail", "preference"] },
@@ -13376,9 +17017,9 @@ var MCP_TOOLS = [
     evidenceRefs: { type: "array", minItems: 1, maxItems: 8, items: string(250) },
     retryWhen: failText
   }), false),
-  tool("amem_correct", "Propose a correction to an exact curated entry id visible in this project. The host binds its current revision; the full accepted body including reason and provenance headers must fit 4000 characters. Review and accept or reject through the CLI under current policy before any note or supersession is written.", object({ id: string(80), proposedText: string(4000), reason: string(4000), kind: { type: "string", enum: ["decision", "contract", "fail"] } }, ["id", "proposedText", "reason"]), false),
-  tool("amem_vault_candidates", "List screened durable curated notes for review before moving them to a vault. Read only.", object({ limit })),
-  tool("amem_capacity", "Read this machine's bounded capture capacity proposal; applying it requires the matching CLI preview and `--confirm`. This tool has no apply operation.", object({}))
+  tool("amem_correct", "Propose a correction to an exact curated entry id visible in this project. The host binds its current revision; the full accepted body including reason and provenance headers must fit 4000 characters. Review and accept or reject through the CLI under current policy before any note or supersession is written.", object10({ id: string(80), proposedText: string(4000), reason: string(4000), kind: { type: "string", enum: ["decision", "contract", "fail"] } }, ["id", "proposedText", "reason"]), false),
+  tool("amem_vault_candidates", "List screened durable curated notes for review before moving them to a vault. Read only.", object10({ limit })),
+  tool("amem_capacity", "Read this machine's bounded capture capacity proposal; applying it requires the matching CLI preview and `--confirm`. This tool has no apply operation.", object10({}))
 ];
 // node_modules/@staix/agent-mem/src/memory/evidence.ts
 init_policy();
@@ -13431,7 +17072,7 @@ var RECORD_VARIANTS_MAX_BYTES = 4 * 1024 * 1024;
 var CAP_TRIM_BYTES = 3 * 1024 * 1024;
 
 // node_modules/@staix/agent-mem/src/memory/record-instruction.ts
-var MAX_BYTES6 = 64 * 1024;
+var MAX_BYTES7 = 64 * 1024;
 
 // node_modules/@staix/agent-mem/src/hooks.ts
 init_hook_record();
@@ -13510,7 +17151,7 @@ init_hook_record();
 // node_modules/@staix/agent-mem/src/ingest.ts
 init_project();
 init_shard();
-var MAX_BYTES8 = 16 * 1024 * 1024;
+var MAX_BYTES9 = 16 * 1024 * 1024;
 var DEFAULT_BYTES = 4 * 1024 * 1024;
 var MAX_CURSOR_BYTES = 128 * 1024;
 var utf8 = new TextDecoder("utf-8", { fatal: true });
@@ -13635,6 +17276,7 @@ init_home();
 init_setup_writer_roots();
 init_setup_toml();
 init_setup_owned();
+init_setup_jcode();
 init_hook_contract();
 init_platform();
 
@@ -13897,7 +17539,7 @@ var refs = {
   properties: { repo: { type: "string", description: "owner/name repository slug or checkout path; set for work in another repository" }, branch: str, commit: str, paths: { type: "array", items: str } },
   additionalProperties: false
 };
-var list2 = (description) => ({ type: "array", items: str, description });
+var list5 = (description) => ({ type: "array", items: str, description });
 var specAck = { type: "array", maxItems: 20, items: { type: "object", properties: { id: { type: "string", minLength: 1, maxLength: 160 }, reason: { type: "string", minLength: 1, maxLength: 1000 } }, required: ["id", "reason"], additionalProperties: false } };
 var deliverablesSchema = {
   type: "array",
@@ -13987,14 +17629,14 @@ var plan = {
   type: "object",
   description: "what you will change, before you start. Owners of open tasks on the same files or symbols see it, and get a notice when your task is done.",
   properties: {
-    paths: list2("files you will edit or create"),
-    symbols: list2("functions, types or other names you will change, as they appear in code (e.g. Bus.publish)"),
-    signatures: list2("new or changed signatures, as you will write them"),
-    insertion_points: list2("where new code goes (file and the function or line it follows)")
+    paths: list5("files you will edit or create"),
+    symbols: list5("functions, types or other names you will change, as they appear in code (e.g. Bus.publish)"),
+    signatures: list5("new or changed signatures, as you will write them"),
+    insertion_points: list5("where new code goes (file and the function or line it follows)")
   },
   additionalProperties: false
 };
-var acceptPlan = { ...plan, properties: { ...plan.properties, sections: list2("document heading anchors, such as report.md#methods"), sources: list2("registered src:<16 hex> source ids; list available ids with ahub source list"), claims: list2("short claim ids to verify") } };
+var acceptPlan = { ...plan, properties: { ...plan.properties, sections: list5("document heading anchors, such as report.md#methods"), sources: list5("registered src:<16 hex> source ids; list available ids with ahub source list"), claims: list5("short claim ids to verify") } };
 var tool2 = (name, description, properties, required = []) => ({
   name,
   description,
@@ -14327,7 +17969,7 @@ function profileTaskTools(profile = "dev", stages, criteria = false, audit = fal
     if (customProfile && tool.name === "hub_task_propose")
       properties.class = { type: "string", enum: [...new Set([...Object.keys(data.classes), ...PROFILE_CLASS_NAMES.filter((v) => projectProfile("dev").classes[v])])] };
     if (customProfile && properties.plan && tool.name !== "hub_task_accept" && tool.name !== "hub_experiment_record")
-      properties.plan = { ...plan, properties: { ...Object.fromEntries(data.plan_keys.map((key) => [key, plan.properties[key] ?? list2(key === "sections" ? "document heading anchors, such as report.md#methods" : key === "sources" ? "registered src:<16 hex> source ids; list available ids with ahub source list" : "short claim ids to verify")])) } };
+      properties.plan = { ...plan, properties: { ...Object.fromEntries(data.plan_keys.map((key) => [key, plan.properties[key] ?? list5(key === "sections" ? "document heading anchors, such as report.md#methods" : key === "sources" ? "registered src:<16 hex> source ids; list available ids with ahub source list" : "short claim ids to verify")])) } };
     if (customProfile && tool.name === "hub_task_done" && data.name !== "dev") {
       const summaryProp = properties.summary;
       properties.summary = {
@@ -14337,7 +17979,7 @@ function profileTaskTools(profile = "dev", stages, criteria = false, audit = fal
     }
     if (customProfile && tool.name === "hub_backlog_split") {
       const parts = properties.parts;
-      const selectedPlan = { ...plan, properties: { ...Object.fromEntries(data.plan_keys.map((key) => [key, plan.properties[key] ?? list2(key === "sections" ? "document heading anchors, such as report.md#methods" : key === "sources" ? "registered src:<16 hex> source ids; list available ids with ahub source list" : "short claim ids to verify")])) } };
+      const selectedPlan = { ...plan, properties: { ...Object.fromEntries(data.plan_keys.map((key) => [key, plan.properties[key] ?? list5(key === "sections" ? "document heading anchors, such as report.md#methods" : key === "sources" ? "registered src:<16 hex> source ids; list available ids with ahub source list" : "short claim ids to verify")])) } };
       properties.parts = { ...parts, items: { ...parts.items, properties: { ...parts.items.properties, plan: selectedPlan } } };
     }
     if (criteria && tool.name === "hub_review") {
@@ -14369,11 +18011,11 @@ function profileTaskTools(profile = "dev", stages, criteria = false, audit = fal
 }
 
 // src/hub/native-permission-request.ts
-import { types as types6 } from "util";
+import { types as types16 } from "util";
 var NATIVE_PERMISSION_PROBE_MAX_BYTES = 4096;
 var NATIVE_PERMISSION_PROBE_MAX_PER_LAUNCH = 4;
-var MAX_DEPTH = 8;
-var MAX_NODES2 = 256;
+var MAX_DEPTH2 = 8;
+var MAX_NODES3 = 256;
 function acceptsNativePermissionRequest(value) {
   const args = value;
   if (typeof args?.tool_name !== "string" || !/^[A-Za-z][A-Za-z0-9_.:/-]{0,127}$/.test(args.tool_name) || !args.input || typeof args.input !== "object" || Array.isArray(args.input) || typeof args.tool_use_id !== "string" || !args.tool_use_id.length || args.tool_use_id.length > 256)
@@ -14396,7 +18038,7 @@ function buildNativePermissionProbe(request) {
       return value;
     };
     const clone = (value, depth) => {
-      if (++nodes > MAX_NODES2 || depth > MAX_DEPTH)
+      if (++nodes > MAX_NODES3 || depth > MAX_DEPTH2)
         throw new Error;
       if (typeof value === "string")
         return string(value);
@@ -14404,19 +18046,19 @@ function buildNativePermissionProbe(request) {
         charge(value === null ? 4 : typeof value === "boolean" ? value ? 4 : 5 : String(value).length);
         return value;
       }
-      if (!value || typeof value !== "object" || types6.isProxy(value) || ancestors.has(value))
+      if (!value || typeof value !== "object" || types16.isProxy(value) || ancestors.has(value))
         throw new Error;
       const array = Array.isArray(value), prototype = Object.getPrototypeOf(value);
       if (array ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null)
         throw new Error;
       const keys = Reflect.ownKeys(value);
-      if (keys.length > MAX_NODES2 || keys.some((key) => typeof key !== "string"))
+      if (keys.length > MAX_NODES3 || keys.some((key) => typeof key !== "string"))
         throw new Error;
       ancestors.add(value);
       try {
         const copy = array ? Object.setPrototypeOf([], null) : Object.create(null);
         const length = array ? Object.getOwnPropertyDescriptor(value, "length")?.value : undefined;
-        if (array && (!Number.isSafeInteger(length) || length < 0 || length > MAX_NODES2 || keys.length !== length + 1))
+        if (array && (!Number.isSafeInteger(length) || length < 0 || length > MAX_NODES3 || keys.length !== length + 1))
           throw new Error;
         const names = array ? Array.from({ length }, (_, index) => String(index)) : keys;
         charge(2 + Math.max(0, names.length - 1) + (array ? 0 : names.length));
@@ -14441,7 +18083,7 @@ function buildNativePermissionProbe(request) {
 }
 
 // src/hub/mcp-tool-call.ts
-var text4 = (s) => ({ content: [{ type: "text", text: s }] });
+var text5 = (s) => ({ content: [{ type: "text", text: s }] });
 var QUEUED_COUNTED = Symbol("queuedCounted");
 var HELD_HINT_INCLUDED = Symbol("heldHintIncluded");
 var heldMetadataUnavailable = (value) => !!value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 1 && value.unavailable === true;
@@ -14454,17 +18096,17 @@ var heldMetadataNeedsReviewOnly = (value) => {
 async function hubToolCall(s, req, signal) {
   const { name, arguments: args } = req.params;
   if (s.hub?.standby)
-    return text4(s.detached ?? s.HELD);
+    return text5(s.detached ?? s.HELD);
   if (s.unidentified)
-    return { ...text4(s.UNIDENTIFIED), isError: true };
+    return { ...text5(s.UNIDENTIFIED), isError: true };
   if (!s.own)
-    return { ...text4(s.NO_PROJECT), isError: true };
+    return { ...text5(s.NO_PROJECT), isError: true };
   if (s.sessionJoin && !s.sessionSupported())
-    return { ...text4(s.NO_SESSION_SUPPORT), isError: true };
+    return { ...text5(s.NO_SESSION_SUPPORT), isError: true };
   if (s.permissionTool && !IMPLEMENTER_HUB_TOOL_NAMES.includes(name))
-    return { ...text4("tool unavailable to this owned implementer child"), isError: true };
+    return { ...text5("tool unavailable to this owned implementer child"), isError: true };
   if (name === "hub_permission_request") {
-    const deny = (message) => text4(JSON.stringify({ behavior: "deny", message }));
+    const deny = (message) => text5(JSON.stringify({ behavior: "deny", message }));
     if (!s.permissionTool || !s.hub)
       return deny("hub permission unavailable");
     if (!acceptsNativePermissionRequest(args)) {
@@ -14486,7 +18128,7 @@ async function hubToolCall(s, req, signal) {
       const updated = res.wrapperProtocol === 1 ? res.updatedInput : undefined;
       if (res.wrapperProtocol === 1 && (args?.tool_name !== "Bash" || !updated || typeof updated !== "object" || Array.isArray(updated) || typeof updated.command !== "string"))
         return deny("invalid host execution response");
-      return text4(JSON.stringify({ behavior: "allow", updatedInput: updated ?? args?.input }));
+      return text5(JSON.stringify({ behavior: "allow", updatedInput: updated ?? args?.input }));
     } catch {
       return deny("hub permission unavailable");
     }
@@ -14497,8 +18139,8 @@ async function hubToolCall(s, req, signal) {
     const a = args ?? {};
     const result = await s.hub.request({ t: "delivery_complete", deliveryId: a.delivery_id, generation: a.delivery_generation });
     if (result.outcome === "unknown")
-      return text4(typeof result.error === "string" ? result.error : "Write outcome unknown. Inspect the delivery before another write; call again only if it is absent, with the same delivery id and generation.");
-    return text4(result.ok ? "delivery completed" : `not completed: ${result.error}`);
+      return text5(typeof result.error === "string" ? result.error : "Write outcome unknown. Inspect the delivery before another write; call again only if it is absent, with the same delivery id and generation.");
+    return text5(result.ok ? "delivery completed" : `not completed: ${result.error}`);
   }
   if (name === "hub_inbox" && (!s.toolsMode || s.permissionTool)) {
     let remote = [], notice = "", polling = "", counted = false, heldHint = "", metadataWarning = "", heldBodies = "", heldMetadata;
@@ -14550,7 +18192,7 @@ Nothing is waiting. Do not poll: if you have no assigned task, report and end yo
 
 ${body}`;
     }
-    const result = text4(polling ? `${body}
+    const result = text5(polling ? `${body}
 ${polling}` : body);
     if (heldBodies)
       result.content.push({ type: "text", text: heldBodies });
@@ -14566,21 +18208,21 @@ ${polling}` : body);
       return s.offlineToolResult(" Message not sent.");
     const res = await s.hub.request({ t: "send", body, to, reply_to });
     if (!res.ok)
-      return text4(`not sent: ${res.error}`);
+      return text5(`not sent: ${res.error}`);
     if (res.recorded)
-      return text4("recorded only ([FYI]): it is on the hub console and log, and no peer spent a turn on it");
+      return text5("recorded only ([FYI]): it is on the hub console and log, and no peer spent a turn on it");
     if (res.dropped === "hop")
-      return text4(res.notice);
+      return text5(res.notice);
     const sent = `sent to: ${res.targets.join(", ") || "(no other peers attached)"}`;
-    return text4(typeof res.notice === "string" ? `${sent}; ${res.notice}` : sent);
+    return text5(typeof res.notice === "string" ? `${sent}; ${res.notice}` : sent);
   }
   if (TASK_TOOL_NAMES.has(name) || CONDUCTOR_TOOL_NAMES.has(name)) {
     if (!s.hub)
       return s.offlineToolResult();
     if (name === "hub_invoke" && !s.hub.features.includes("invocation"))
-      return { ...text4("error: this hub does not support invocations; restart it with the current agent-hub release (ahub restart)"), isError: true };
+      return { ...text5("error: this hub does not support invocations; restart it with the current agent-hub release (ahub restart)"), isError: true };
     if (name === "hub_ask" && !s.hub.features.includes("questions"))
-      return { ...text4("error: this hub does not support questions; restart it with the current agent-hub release (ahub restart), or ask the person with hub_send"), isError: true };
+      return { ...text5("error: this hub does not support questions; restart it with the current agent-hub release (ahub restart), or ask the person with hub_send"), isError: true };
     const rawArgs = args ?? {}, operation = toolWriteOperation({ t: "task", op: name });
     let taskArgs = rawArgs, requestId;
     if (operation && Object.hasOwn(rawArgs, "request_id")) {
@@ -14590,10 +18232,10 @@ ${polling}` : body);
     }
     const res = await s.hub.request({ t: "task", op: name, args: taskArgs, ...requestId !== undefined ? { requestId } : {} }, name === "hub_invoke" ? INVOCATION_CONTROL_TIMEOUT_MS : name === "hub_ask" ? QUESTION_CONTROL_TIMEOUT_MS : undefined, name === "hub_invoke" || name === "hub_ask" ? signal : undefined);
     if (res.outcome === "unknown")
-      return text4(typeof res.error === "string" ? res.error : "Write outcome unknown. Inspect the task before another write; call again only if it is absent, with the same request_id and arguments.");
-    return { ...text4(res.ok ? res.text : `error: ${res.error}`), ...res.ok ? {} : { isError: true } };
+      return text5(typeof res.error === "string" ? res.error : "Write outcome unknown. Inspect the task before another write; call again only if it is absent, with the same request_id and arguments.");
+    return { ...text5(res.ok ? res.text : `error: ${res.error}`), ...res.ok ? {} : { isError: true } };
   }
-  return text4(`unknown tool ${name}`);
+  return text5(`unknown tool ${name}`);
 }
 async function withPendingHint(s, result, recommendInbox = true) {
   if (s.hub?.standby)
@@ -15159,7 +18801,7 @@ function issue(...args) {
   }
   return { ...iss };
 }
-function members(proto, table) {
+function members2(proto, table) {
   for (const key in table) {
     const desc = Object.getOwnPropertyDescriptor(table, key);
     if (desc.get)
@@ -15328,7 +18970,7 @@ function $constructor(name, initializer, proto, params) {
       const target = up ?? own;
       if (!initialized.has(target)) {
         initialized.add(target);
-        members(target, protoMembers);
+        members2(target, protoMembers);
       }
     }
     const proto = _.prototype;
@@ -15705,7 +19347,7 @@ function datetime(args) {
   return new RegExp(`^${dateSource}T(?:${timeRegex})$`);
 }
 var anyString = /^[\s\S]{0,}$/;
-var integer = /^-?\d+$/;
+var integer6 = /^-?\d+$/;
 var number = /^-?\d+(?:\.\d+)?$/;
 var boolean = /^(?:true|false)$/i;
 var _null = /^null$/i;
@@ -16071,7 +19713,7 @@ ${content.join(`
 }
 
 // node_modules/zod/v4/core/versions.js
-var version = {
+var version2 = {
   major: 4,
   minor: 6,
   patch: 5
@@ -16083,7 +19725,7 @@ var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
   inst ?? (inst = {});
   inst._zod.def = def;
   inst._zod.bag = inst._zod.bag || {};
-  inst._zod.version = version;
+  inst._zod.version = version2;
   const defChecks = inst._zod.def.checks;
   const checks = inst._zod.traits.has("$ZodCheck") ? [inst, ...defChecks ?? []] : defChecks?.length ? [...defChecks] : [];
   for (const ch of checks) {
@@ -19510,7 +23152,7 @@ function stringifyKeyNames(bySchema, json, visited) {
     return rest;
   rest.type = "string";
   if (!values)
-    rest.pattern = (types.includes("number") ? number : integer).source;
+    rest.pattern = (types.includes("number") ? number : integer6).source;
   return rest;
 }
 var pendingRecords = new WeakMap;
@@ -19781,8 +23423,8 @@ var parse3 = /* @__PURE__ */ _parse(ZodRealError);
 var parseAsync2 = /* @__PURE__ */ _parseAsync(ZodRealError);
 var safeParse3 = /* @__PURE__ */ _safeParse(ZodRealError);
 var safeParseAsync2 = /* @__PURE__ */ _safeParseAsync(ZodRealError);
-var encode2 = /* @__PURE__ */ _encode(ZodRealError);
-var decode3 = /* @__PURE__ */ _decode(ZodRealError);
+var encode3 = /* @__PURE__ */ _encode(ZodRealError);
+var decode6 = /* @__PURE__ */ _decode(ZodRealError);
 var encodeAsync2 = /* @__PURE__ */ _encodeAsync(ZodRealError);
 var decodeAsync2 = /* @__PURE__ */ _decodeAsync(ZodRealError);
 var safeEncode2 = /* @__PURE__ */ _safeEncode(ZodRealError);
@@ -19853,7 +23495,7 @@ var ZodType = /* @__PURE__ */ $constructor("ZodType", (inst, def) => {
     return nonoptional(this, params);
   },
   array() {
-    return array(this);
+    return array4(this);
   },
   or(arg) {
     return union([this, arg]);
@@ -19937,10 +23579,10 @@ var ZodType = /* @__PURE__ */ $constructor("ZodType", (inst, def) => {
     return validateAsync(this, data, params);
   },
   encode: function _encode(data, params) {
-    return encode2(this, data, params, { callee: _encode });
+    return encode3(this, data, params, { callee: _encode });
   },
   decode: function _decode(data, params) {
-    return decode3(this, data, params, { callee: _decode });
+    return decode6(this, data, params, { callee: _decode });
   },
   encodeAsync: async function _encodeAsync(data, params) {
     return await encodeAsync2(this, data, params, { callee: _encodeAsync });
@@ -20338,7 +23980,7 @@ var ZodArray = /* @__PURE__ */ $constructor("ZodArray", (inst, def) => {
     return this.element;
   }
 });
-function array(element, params) {
+function array4(element, params) {
   return _array(ZodArray, element, params);
 }
 var ZodObject = /* @__PURE__ */ $constructor("ZodObject", (inst, def) => {
@@ -20391,7 +24033,7 @@ var ZodObject = /* @__PURE__ */ $constructor("ZodObject", (inst, def) => {
     return required(ZodNonOptional, this, args[0]);
   }
 });
-function object2(shape, params) {
+function object11(shape, params) {
   const def = {
     type: "object",
     shape: shape ?? {},
@@ -20452,7 +24094,7 @@ var ZodRecord = /* @__PURE__ */ $constructor("ZodRecord", (inst, def) => {
   inst.keyType = def.keyType;
   inst.valueType = def.valueType;
 });
-function record(keyType, valueType, params) {
+function record2(keyType, valueType, params) {
   if (!valueType || !valueType._zod) {
     return new ZodRecord({
       type: "record",
@@ -20736,31 +24378,31 @@ var TaskCreationParamsSchema = looseObject({
   ttl: number2().optional(),
   pollInterval: number2().optional()
 });
-var TaskMetadataSchema = object2({
+var TaskMetadataSchema = object11({
   ttl: number2().optional()
 });
-var RelatedTaskMetadataSchema = object2({
+var RelatedTaskMetadataSchema = object11({
   taskId: string3()
 });
 var RequestMetaSchema = looseObject({
   progressToken: ProgressTokenSchema.optional(),
   [RELATED_TASK_META_KEY]: RelatedTaskMetadataSchema.optional()
 });
-var BaseRequestParamsSchema = object2({
+var BaseRequestParamsSchema = object11({
   _meta: RequestMetaSchema.optional()
 });
 var TaskAugmentedRequestParamsSchema = BaseRequestParamsSchema.extend({
   task: TaskMetadataSchema.optional()
 });
 var isTaskAugmentedRequestParams = (value) => TaskAugmentedRequestParamsSchema.safeParse(value).success;
-var RequestSchema = object2({
+var RequestSchema = object11({
   method: string3(),
   params: BaseRequestParamsSchema.loose().optional()
 });
-var NotificationsParamsSchema = object2({
+var NotificationsParamsSchema = object11({
   _meta: RequestMetaSchema.optional()
 });
-var NotificationSchema = object2({
+var NotificationSchema = object11({
   method: string3(),
   params: NotificationsParamsSchema.loose().optional()
 });
@@ -20768,18 +24410,18 @@ var ResultSchema = looseObject({
   _meta: RequestMetaSchema.optional()
 });
 var RequestIdSchema = union([string3(), number2().int()]);
-var JSONRPCRequestSchema = object2({
+var JSONRPCRequestSchema = object11({
   jsonrpc: literal(JSONRPC_VERSION),
   id: RequestIdSchema,
   ...RequestSchema.shape
 }).strict();
 var isJSONRPCRequest = (value) => JSONRPCRequestSchema.safeParse(value).success;
-var JSONRPCNotificationSchema = object2({
+var JSONRPCNotificationSchema = object11({
   jsonrpc: literal(JSONRPC_VERSION),
   ...NotificationSchema.shape
 }).strict();
 var isJSONRPCNotification = (value) => JSONRPCNotificationSchema.safeParse(value).success;
-var JSONRPCResultResponseSchema = object2({
+var JSONRPCResultResponseSchema = object11({
   jsonrpc: literal(JSONRPC_VERSION),
   id: RequestIdSchema,
   result: ResultSchema
@@ -20796,10 +24438,10 @@ var ErrorCode;
   ErrorCode[ErrorCode["InternalError"] = -32603] = "InternalError";
   ErrorCode[ErrorCode["UrlElicitationRequired"] = -32042] = "UrlElicitationRequired";
 })(ErrorCode || (ErrorCode = {}));
-var JSONRPCErrorResponseSchema = object2({
+var JSONRPCErrorResponseSchema = object11({
   jsonrpc: literal(JSONRPC_VERSION),
   id: RequestIdSchema.optional(),
-  error: object2({
+  error: object11({
     code: number2().int(),
     message: string3(),
     data: unknown().optional()
@@ -20822,16 +24464,16 @@ var CancelledNotificationSchema = NotificationSchema.extend({
   method: literal("notifications/cancelled"),
   params: CancelledNotificationParamsSchema
 });
-var IconSchema = object2({
+var IconSchema = object11({
   src: string3(),
   mimeType: string3().optional(),
-  sizes: array(string3()).optional(),
+  sizes: array4(string3()).optional(),
   theme: _enum(["light", "dark"]).optional()
 });
-var IconsSchema = object2({
-  icons: array(IconSchema).optional()
+var IconsSchema = object11({
+  icons: array4(IconSchema).optional()
 });
-var BaseMetadataSchema = object2({
+var BaseMetadataSchema = object11({
   name: string3(),
   title: string3().optional()
 });
@@ -20842,9 +24484,9 @@ var ImplementationSchema = BaseMetadataSchema.extend({
   websiteUrl: string3().optional(),
   description: string3().optional()
 });
-var FormElicitationCapabilitySchema = intersection(object2({
+var FormElicitationCapabilitySchema = intersection(object11({
   applyDefaults: boolean2().optional()
-}), record(string3(), unknown()));
+}), record2(string3(), unknown()));
 var ElicitationCapabilitySchema = preprocess((value) => {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     if (Object.keys(value).length === 0) {
@@ -20852,10 +24494,10 @@ var ElicitationCapabilitySchema = preprocess((value) => {
     }
   }
   return value;
-}, intersection(object2({
+}, intersection(object11({
   form: FormElicitationCapabilitySchema.optional(),
   url: AssertObjectSchema.optional()
-}), record(string3(), unknown()).optional()));
+}), record2(string3(), unknown()).optional()));
 var ClientTasksCapabilitySchema = looseObject({
   list: AssertObjectSchema.optional(),
   cancel: AssertObjectSchema.optional(),
@@ -20877,18 +24519,18 @@ var ServerTasksCapabilitySchema = looseObject({
     }).optional()
   }).optional()
 });
-var ClientCapabilitiesSchema = object2({
-  experimental: record(string3(), AssertObjectSchema).optional(),
-  sampling: object2({
+var ClientCapabilitiesSchema = object11({
+  experimental: record2(string3(), AssertObjectSchema).optional(),
+  sampling: object11({
     context: AssertObjectSchema.optional(),
     tools: AssertObjectSchema.optional()
   }).optional(),
   elicitation: ElicitationCapabilitySchema.optional(),
-  roots: object2({
+  roots: object11({
     listChanged: boolean2().optional()
   }).optional(),
   tasks: ClientTasksCapabilitySchema.optional(),
-  extensions: record(string3(), AssertObjectSchema).optional()
+  extensions: record2(string3(), AssertObjectSchema).optional()
 });
 var InitializeRequestParamsSchema = BaseRequestParamsSchema.extend({
   protocolVersion: string3(),
@@ -20899,22 +24541,22 @@ var InitializeRequestSchema = RequestSchema.extend({
   method: literal("initialize"),
   params: InitializeRequestParamsSchema
 });
-var ServerCapabilitiesSchema = object2({
-  experimental: record(string3(), AssertObjectSchema).optional(),
+var ServerCapabilitiesSchema = object11({
+  experimental: record2(string3(), AssertObjectSchema).optional(),
   logging: AssertObjectSchema.optional(),
   completions: AssertObjectSchema.optional(),
-  prompts: object2({
+  prompts: object11({
     listChanged: boolean2().optional()
   }).optional(),
-  resources: object2({
+  resources: object11({
     subscribe: boolean2().optional(),
     listChanged: boolean2().optional()
   }).optional(),
-  tools: object2({
+  tools: object11({
     listChanged: boolean2().optional()
   }).optional(),
   tasks: ServerTasksCapabilitySchema.optional(),
-  extensions: record(string3(), AssertObjectSchema).optional()
+  extensions: record2(string3(), AssertObjectSchema).optional()
 });
 var InitializeResultSchema = ResultSchema.extend({
   protocolVersion: string3(),
@@ -20930,12 +24572,12 @@ var PingRequestSchema = RequestSchema.extend({
   method: literal("ping"),
   params: BaseRequestParamsSchema.optional()
 });
-var ProgressSchema = object2({
+var ProgressSchema = object11({
   progress: number2(),
   total: optional(number2()),
   message: optional(string3())
 });
-var ProgressNotificationParamsSchema = object2({
+var ProgressNotificationParamsSchema = object11({
   ...NotificationsParamsSchema.shape,
   ...ProgressSchema.shape,
   progressToken: ProgressTokenSchema
@@ -20954,7 +24596,7 @@ var PaginatedResultSchema = ResultSchema.extend({
   nextCursor: CursorSchema.optional()
 });
 var TaskStatusSchema = _enum(["working", "input_required", "completed", "failed", "cancelled"]);
-var TaskSchema = object2({
+var TaskSchema = object11({
   taskId: string3(),
   status: TaskStatusSchema,
   ttl: union([number2(), _null3()]),
@@ -20989,7 +24631,7 @@ var ListTasksRequestSchema = PaginatedRequestSchema.extend({
   method: literal("tasks/list")
 });
 var ListTasksResultSchema = PaginatedResultSchema.extend({
-  tasks: array(TaskSchema)
+  tasks: array4(TaskSchema)
 });
 var CancelTaskRequestSchema = RequestSchema.extend({
   method: literal("tasks/cancel"),
@@ -20998,10 +24640,10 @@ var CancelTaskRequestSchema = RequestSchema.extend({
   })
 });
 var CancelTaskResultSchema = ResultSchema.merge(TaskSchema);
-var ResourceContentsSchema = object2({
+var ResourceContentsSchema = object11({
   uri: string3(),
   mimeType: optional(string3()),
-  _meta: record(string3(), unknown()).optional()
+  _meta: record2(string3(), unknown()).optional()
 });
 var TextResourceContentsSchema = ResourceContentsSchema.extend({
   text: string3()
@@ -21018,12 +24660,12 @@ var BlobResourceContentsSchema = ResourceContentsSchema.extend({
   blob: Base64Schema
 });
 var RoleSchema = _enum(["user", "assistant"]);
-var AnnotationsSchema = object2({
-  audience: array(RoleSchema).optional(),
+var AnnotationsSchema = object11({
+  audience: array4(RoleSchema).optional(),
   priority: number2().min(0).max(1).optional(),
   lastModified: datetime2({ offset: true }).optional()
 });
-var ResourceSchema = object2({
+var ResourceSchema = object11({
   ...BaseMetadataSchema.shape,
   ...IconsSchema.shape,
   uri: string3(),
@@ -21033,7 +24675,7 @@ var ResourceSchema = object2({
   annotations: AnnotationsSchema.optional(),
   _meta: optional(looseObject({}))
 });
-var ResourceTemplateSchema = object2({
+var ResourceTemplateSchema = object11({
   ...BaseMetadataSchema.shape,
   ...IconsSchema.shape,
   uriTemplate: string3(),
@@ -21046,13 +24688,13 @@ var ListResourcesRequestSchema = PaginatedRequestSchema.extend({
   method: literal("resources/list")
 });
 var ListResourcesResultSchema = PaginatedResultSchema.extend({
-  resources: array(ResourceSchema)
+  resources: array4(ResourceSchema)
 });
 var ListResourceTemplatesRequestSchema = PaginatedRequestSchema.extend({
   method: literal("resources/templates/list")
 });
 var ListResourceTemplatesResultSchema = PaginatedResultSchema.extend({
-  resourceTemplates: array(ResourceTemplateSchema)
+  resourceTemplates: array4(ResourceTemplateSchema)
 });
 var ResourceRequestParamsSchema = BaseRequestParamsSchema.extend({
   uri: string3()
@@ -21063,7 +24705,7 @@ var ReadResourceRequestSchema = RequestSchema.extend({
   params: ReadResourceRequestParamsSchema
 });
 var ReadResourceResultSchema = ResultSchema.extend({
-  contents: array(union([TextResourceContentsSchema, BlobResourceContentsSchema]))
+  contents: array4(union([TextResourceContentsSchema, BlobResourceContentsSchema]))
 });
 var ResourceListChangedNotificationSchema = NotificationSchema.extend({
   method: literal("notifications/resources/list_changed"),
@@ -21086,64 +24728,64 @@ var ResourceUpdatedNotificationSchema = NotificationSchema.extend({
   method: literal("notifications/resources/updated"),
   params: ResourceUpdatedNotificationParamsSchema
 });
-var PromptArgumentSchema = object2({
+var PromptArgumentSchema = object11({
   name: string3(),
   description: optional(string3()),
   required: optional(boolean2())
 });
-var PromptSchema = object2({
+var PromptSchema = object11({
   ...BaseMetadataSchema.shape,
   ...IconsSchema.shape,
   description: optional(string3()),
-  arguments: optional(array(PromptArgumentSchema)),
+  arguments: optional(array4(PromptArgumentSchema)),
   _meta: optional(looseObject({}))
 });
 var ListPromptsRequestSchema = PaginatedRequestSchema.extend({
   method: literal("prompts/list")
 });
 var ListPromptsResultSchema = PaginatedResultSchema.extend({
-  prompts: array(PromptSchema)
+  prompts: array4(PromptSchema)
 });
 var GetPromptRequestParamsSchema = BaseRequestParamsSchema.extend({
   name: string3(),
-  arguments: record(string3(), string3()).optional()
+  arguments: record2(string3(), string3()).optional()
 });
 var GetPromptRequestSchema = RequestSchema.extend({
   method: literal("prompts/get"),
   params: GetPromptRequestParamsSchema
 });
-var TextContentSchema = object2({
+var TextContentSchema = object11({
   type: literal("text"),
   text: string3(),
   annotations: AnnotationsSchema.optional(),
-  _meta: record(string3(), unknown()).optional()
+  _meta: record2(string3(), unknown()).optional()
 });
-var ImageContentSchema = object2({
+var ImageContentSchema = object11({
   type: literal("image"),
   data: Base64Schema,
   mimeType: string3(),
   annotations: AnnotationsSchema.optional(),
-  _meta: record(string3(), unknown()).optional()
+  _meta: record2(string3(), unknown()).optional()
 });
-var AudioContentSchema = object2({
+var AudioContentSchema = object11({
   type: literal("audio"),
   data: Base64Schema,
   mimeType: string3(),
   annotations: AnnotationsSchema.optional(),
-  _meta: record(string3(), unknown()).optional()
+  _meta: record2(string3(), unknown()).optional()
 });
-var ToolUseContentSchema = object2({
+var ToolUseContentSchema = object11({
   type: literal("tool_use"),
   name: string3(),
   id: string3(),
-  input: record(string3(), unknown()),
-  _meta: record(string3(), unknown()).optional()
+  input: record2(string3(), unknown()),
+  _meta: record2(string3(), unknown()).optional()
 });
-var EmbeddedResourceSchema = object2({
+var EmbeddedResourceSchema = object11({
   type: literal("resource"),
   resource: union([TextResourceContentsSchema, BlobResourceContentsSchema]),
   annotations: AnnotationsSchema.optional(),
-  _meta: record(string3(), unknown()).optional()
+  _meta: record2(string3(), unknown()).optional()
 });
 var ResourceLinkSchema = ResourceSchema.extend({
   type: literal("resource_link")
@@ -21155,55 +24797,55 @@ var ContentBlockSchema = union([
   ResourceLinkSchema,
   EmbeddedResourceSchema
 ]);
-var PromptMessageSchema = object2({
+var PromptMessageSchema = object11({
   role: RoleSchema,
   content: ContentBlockSchema
 });
 var GetPromptResultSchema = ResultSchema.extend({
   description: string3().optional(),
-  messages: array(PromptMessageSchema)
+  messages: array4(PromptMessageSchema)
 });
 var PromptListChangedNotificationSchema = NotificationSchema.extend({
   method: literal("notifications/prompts/list_changed"),
   params: NotificationsParamsSchema.optional()
 });
-var ToolAnnotationsSchema = object2({
+var ToolAnnotationsSchema = object11({
   title: string3().optional(),
   readOnlyHint: boolean2().optional(),
   destructiveHint: boolean2().optional(),
   idempotentHint: boolean2().optional(),
   openWorldHint: boolean2().optional()
 });
-var ToolExecutionSchema = object2({
+var ToolExecutionSchema = object11({
   taskSupport: _enum(["required", "optional", "forbidden"]).optional()
 });
-var ToolSchema = object2({
+var ToolSchema = object11({
   ...BaseMetadataSchema.shape,
   ...IconsSchema.shape,
   description: string3().optional(),
-  inputSchema: object2({
+  inputSchema: object11({
     type: literal("object"),
-    properties: record(string3(), AssertObjectSchema).optional(),
-    required: array(string3()).optional()
+    properties: record2(string3(), AssertObjectSchema).optional(),
+    required: array4(string3()).optional()
   }).catchall(unknown()),
-  outputSchema: object2({
+  outputSchema: object11({
     type: literal("object"),
-    properties: record(string3(), AssertObjectSchema).optional(),
-    required: array(string3()).optional()
+    properties: record2(string3(), AssertObjectSchema).optional(),
+    required: array4(string3()).optional()
   }).catchall(unknown()).optional(),
   annotations: ToolAnnotationsSchema.optional(),
   execution: ToolExecutionSchema.optional(),
-  _meta: record(string3(), unknown()).optional()
+  _meta: record2(string3(), unknown()).optional()
 });
 var ListToolsRequestSchema = PaginatedRequestSchema.extend({
   method: literal("tools/list")
 });
 var ListToolsResultSchema = PaginatedResultSchema.extend({
-  tools: array(ToolSchema)
+  tools: array4(ToolSchema)
 });
 var CallToolResultSchema = ResultSchema.extend({
-  content: array(ContentBlockSchema).default([]),
-  structuredContent: record(string3(), unknown()).optional(),
+  content: array4(ContentBlockSchema).default([]),
+  structuredContent: record2(string3(), unknown()).optional(),
   isError: boolean2().optional()
 });
 var CompatibilityCallToolResultSchema = CallToolResultSchema.or(ResultSchema.extend({
@@ -21211,7 +24853,7 @@ var CompatibilityCallToolResultSchema = CallToolResultSchema.or(ResultSchema.ext
 }));
 var CallToolRequestParamsSchema = TaskAugmentedRequestParamsSchema.extend({
   name: string3(),
-  arguments: record(string3(), unknown()).optional()
+  arguments: record2(string3(), unknown()).optional()
 });
 var CallToolRequestSchema = RequestSchema.extend({
   method: literal("tools/call"),
@@ -21221,7 +24863,7 @@ var ToolListChangedNotificationSchema = NotificationSchema.extend({
   method: literal("notifications/tools/list_changed"),
   params: NotificationsParamsSchema.optional()
 });
-var ListChangedOptionsBaseSchema = object2({
+var ListChangedOptionsBaseSchema = object11({
   autoRefresh: boolean2().default(true),
   debounceMs: number2().int().nonnegative().default(300)
 });
@@ -21242,25 +24884,25 @@ var LoggingMessageNotificationSchema = NotificationSchema.extend({
   method: literal("notifications/message"),
   params: LoggingMessageNotificationParamsSchema
 });
-var ModelHintSchema = object2({
+var ModelHintSchema = object11({
   name: string3().optional()
 });
-var ModelPreferencesSchema = object2({
-  hints: array(ModelHintSchema).optional(),
+var ModelPreferencesSchema = object11({
+  hints: array4(ModelHintSchema).optional(),
   costPriority: number2().min(0).max(1).optional(),
   speedPriority: number2().min(0).max(1).optional(),
   intelligencePriority: number2().min(0).max(1).optional()
 });
-var ToolChoiceSchema = object2({
+var ToolChoiceSchema = object11({
   mode: _enum(["auto", "required", "none"]).optional()
 });
-var ToolResultContentSchema = object2({
+var ToolResultContentSchema = object11({
   type: literal("tool_result"),
   toolUseId: string3().describe("The unique identifier for the corresponding tool call."),
-  content: array(ContentBlockSchema).default([]),
-  structuredContent: object2({}).loose().optional(),
+  content: array4(ContentBlockSchema).default([]),
+  structuredContent: object11({}).loose().optional(),
   isError: boolean2().optional(),
-  _meta: record(string3(), unknown()).optional()
+  _meta: record2(string3(), unknown()).optional()
 });
 var SamplingContentSchema = discriminatedUnion("type", [TextContentSchema, ImageContentSchema, AudioContentSchema]);
 var SamplingMessageContentBlockSchema = discriminatedUnion("type", [
@@ -21270,21 +24912,21 @@ var SamplingMessageContentBlockSchema = discriminatedUnion("type", [
   ToolUseContentSchema,
   ToolResultContentSchema
 ]);
-var SamplingMessageSchema = object2({
+var SamplingMessageSchema = object11({
   role: RoleSchema,
-  content: union([SamplingMessageContentBlockSchema, array(SamplingMessageContentBlockSchema)]),
-  _meta: record(string3(), unknown()).optional()
+  content: union([SamplingMessageContentBlockSchema, array4(SamplingMessageContentBlockSchema)]),
+  _meta: record2(string3(), unknown()).optional()
 });
 var CreateMessageRequestParamsSchema = TaskAugmentedRequestParamsSchema.extend({
-  messages: array(SamplingMessageSchema),
+  messages: array4(SamplingMessageSchema),
   modelPreferences: ModelPreferencesSchema.optional(),
   systemPrompt: string3().optional(),
   includeContext: _enum(["none", "thisServer", "allServers"]).optional(),
   temperature: number2().optional(),
   maxTokens: number2().int(),
-  stopSequences: array(string3()).optional(),
+  stopSequences: array4(string3()).optional(),
   metadata: AssertObjectSchema.optional(),
-  tools: array(ToolSchema).optional(),
+  tools: array4(ToolSchema).optional(),
   toolChoice: ToolChoiceSchema.optional()
 });
 var CreateMessageRequestSchema = RequestSchema.extend({
@@ -21301,15 +24943,15 @@ var CreateMessageResultWithToolsSchema = ResultSchema.extend({
   model: string3(),
   stopReason: optional(_enum(["endTurn", "stopSequence", "maxTokens", "toolUse"]).or(string3())),
   role: RoleSchema,
-  content: union([SamplingMessageContentBlockSchema, array(SamplingMessageContentBlockSchema)])
+  content: union([SamplingMessageContentBlockSchema, array4(SamplingMessageContentBlockSchema)])
 });
-var BooleanSchemaSchema = object2({
+var BooleanSchemaSchema = object11({
   type: literal("boolean"),
   title: string3().optional(),
   description: string3().optional(),
   default: boolean2().optional()
 });
-var StringSchemaSchema = object2({
+var StringSchemaSchema = object11({
   type: literal("string"),
   title: string3().optional(),
   description: string3().optional(),
@@ -21318,7 +24960,7 @@ var StringSchemaSchema = object2({
   format: _enum(["email", "uri", "date", "date-time"]).optional(),
   default: string3().optional()
 });
-var NumberSchemaSchema = object2({
+var NumberSchemaSchema = object11({
   type: _enum(["number", "integer"]),
   title: string3().optional(),
   description: string3().optional(),
@@ -21326,57 +24968,57 @@ var NumberSchemaSchema = object2({
   maximum: number2().optional(),
   default: number2().optional()
 });
-var UntitledSingleSelectEnumSchemaSchema = object2({
+var UntitledSingleSelectEnumSchemaSchema = object11({
   type: literal("string"),
   title: string3().optional(),
   description: string3().optional(),
-  enum: array(string3()),
+  enum: array4(string3()),
   default: string3().optional()
 });
-var TitledSingleSelectEnumSchemaSchema = object2({
+var TitledSingleSelectEnumSchemaSchema = object11({
   type: literal("string"),
   title: string3().optional(),
   description: string3().optional(),
-  oneOf: array(object2({
+  oneOf: array4(object11({
     const: string3(),
     title: string3()
   })),
   default: string3().optional()
 });
-var LegacyTitledEnumSchemaSchema = object2({
+var LegacyTitledEnumSchemaSchema = object11({
   type: literal("string"),
   title: string3().optional(),
   description: string3().optional(),
-  enum: array(string3()),
-  enumNames: array(string3()).optional(),
+  enum: array4(string3()),
+  enumNames: array4(string3()).optional(),
   default: string3().optional()
 });
 var SingleSelectEnumSchemaSchema = union([UntitledSingleSelectEnumSchemaSchema, TitledSingleSelectEnumSchemaSchema]);
-var UntitledMultiSelectEnumSchemaSchema = object2({
+var UntitledMultiSelectEnumSchemaSchema = object11({
   type: literal("array"),
   title: string3().optional(),
   description: string3().optional(),
   minItems: number2().optional(),
   maxItems: number2().optional(),
-  items: object2({
+  items: object11({
     type: literal("string"),
-    enum: array(string3())
+    enum: array4(string3())
   }),
-  default: array(string3()).optional()
+  default: array4(string3()).optional()
 });
-var TitledMultiSelectEnumSchemaSchema = object2({
+var TitledMultiSelectEnumSchemaSchema = object11({
   type: literal("array"),
   title: string3().optional(),
   description: string3().optional(),
   minItems: number2().optional(),
   maxItems: number2().optional(),
-  items: object2({
-    anyOf: array(object2({
+  items: object11({
+    anyOf: array4(object11({
       const: string3(),
       title: string3()
     }))
   }),
-  default: array(string3()).optional()
+  default: array4(string3()).optional()
 });
 var MultiSelectEnumSchemaSchema = union([UntitledMultiSelectEnumSchemaSchema, TitledMultiSelectEnumSchemaSchema]);
 var EnumSchemaSchema = union([LegacyTitledEnumSchemaSchema, SingleSelectEnumSchemaSchema, MultiSelectEnumSchemaSchema]);
@@ -21384,10 +25026,10 @@ var PrimitiveSchemaDefinitionSchema = union([EnumSchemaSchema, BooleanSchemaSche
 var ElicitRequestFormParamsSchema = TaskAugmentedRequestParamsSchema.extend({
   mode: literal("form").optional(),
   message: string3(),
-  requestedSchema: object2({
+  requestedSchema: object11({
     type: literal("object"),
-    properties: record(string3(), PrimitiveSchemaDefinitionSchema),
-    required: array(string3()).optional()
+    properties: record2(string3(), PrimitiveSchemaDefinitionSchema),
+    required: array4(string3()).optional()
   })
 });
 var ElicitRequestURLParamsSchema = TaskAugmentedRequestParamsSchema.extend({
@@ -21410,24 +25052,24 @@ var ElicitationCompleteNotificationSchema = NotificationSchema.extend({
 });
 var ElicitResultSchema = ResultSchema.extend({
   action: _enum(["accept", "decline", "cancel"]),
-  content: preprocess((val) => val === null ? undefined : val, record(string3(), union([string3(), number2(), boolean2(), array(string3())])).optional())
+  content: preprocess((val) => val === null ? undefined : val, record2(string3(), union([string3(), number2(), boolean2(), array4(string3())])).optional())
 });
-var ResourceTemplateReferenceSchema = object2({
+var ResourceTemplateReferenceSchema = object11({
   type: literal("ref/resource"),
   uri: string3()
 });
-var PromptReferenceSchema = object2({
+var PromptReferenceSchema = object11({
   type: literal("ref/prompt"),
   name: string3()
 });
 var CompleteRequestParamsSchema = BaseRequestParamsSchema.extend({
   ref: union([PromptReferenceSchema, ResourceTemplateReferenceSchema]),
-  argument: object2({
+  argument: object11({
     name: string3(),
     value: string3()
   }),
-  context: object2({
-    arguments: record(string3(), string3()).optional()
+  context: object11({
+    arguments: record2(string3(), string3()).optional()
   }).optional()
 });
 var CompleteRequestSchema = RequestSchema.extend({
@@ -21436,22 +25078,22 @@ var CompleteRequestSchema = RequestSchema.extend({
 });
 var CompleteResultSchema = ResultSchema.extend({
   completion: looseObject({
-    values: array(string3()).max(100),
+    values: array4(string3()).max(100),
     total: optional(number2().int()),
     hasMore: optional(boolean2())
   })
 });
-var RootSchema = object2({
+var RootSchema = object11({
   uri: string3().startsWith("file://"),
   name: string3().optional(),
-  _meta: record(string3(), unknown()).optional()
+  _meta: record2(string3(), unknown()).optional()
 });
 var ListRootsRequestSchema = RequestSchema.extend({
   method: literal("roots/list"),
   params: BaseRequestParamsSchema.optional()
 });
 var ListRootsResultSchema = ResultSchema.extend({
-  roots: array(RootSchema)
+  roots: array4(RootSchema)
 });
 var RootsListChangedNotificationSchema = NotificationSchema.extend({
   method: literal("notifications/roots/list_changed"),
@@ -23015,12 +26657,12 @@ class StdioServerTransport {
 
 // src/adapters/claude-channel.ts
 import { readFileSync as readFileSync6 } from "fs";
-import { isAbsolute as isAbsolute4, join as join9 } from "path";
+import { isAbsolute as isAbsolute6, join as join22 } from "path";
 import { homedir } from "os";
 
 // src/hub/instance-execution.ts
-import { lstatSync as lstatSync9 } from "fs";
-import { join as join7, resolve as resolve5 } from "path";
+import { lstatSync as lstatSync20 } from "fs";
+import { join as join20, resolve as resolve7 } from "path";
 var refuse = (reason) => {
   throw new Error(`instance execution workspace refused: ${reason}`);
 };
@@ -23061,13 +26703,13 @@ function resolveInstanceExecutionCwd(projectRoot, id, declarations, roles, adapt
   let root, cwd;
   try {
     root = realPath(projectRoot);
-    cwd = realPath(resolve5(root, declaration.worktree));
-    if (!lstatSync9(root).isDirectory() || !lstatSync9(cwd).isDirectory())
+    cwd = realPath(resolve7(root, declaration.worktree));
+    if (!lstatSync20(root).isDirectory() || !lstatSync20(cwd).isDirectory())
       return refuse("workspace is not a directory");
   } catch {
     return refuse("workspace paths are unavailable");
   }
-  const expected = join7(root, ".worktrees", id);
+  const expected = join20(root, ".worktrees", id);
   if (cwd !== expected)
     return refuse("worktree must be the exact managed instance directory");
   const inventory = git(root, ["worktree", "list", "--porcelain", "-z"]);
@@ -23095,8 +26737,8 @@ function resolveInstanceExecutionCwd(projectRoot, id, declarations, roles, adapt
 }
 
 // src/hub/channel-project.ts
-import { existsSync as existsSync3 } from "fs";
-import { join as join8 } from "path";
+import { existsSync as existsSync4 } from "fs";
+import { join as join21 } from "path";
 function channelProject(cwd, env, policyRoles) {
   const override = env.AGENTHUB_STATE_DIR?.trim(), declared = env.AGENTHUB_PROJECT_DIR?.trim();
   if (env.AGENTHUB_MODE === "tools" && override && declared)
@@ -23126,7 +26768,7 @@ function channelProject(cwd, env, policyRoles) {
   const inherited = inheritedStateDir(own.root, env);
   if (inherited)
     return { root: own.root, stateDir: inherited, inherited: true };
-  if (override && !existsSync3(join8(own.root, ".agenthub", "config.json")))
+  if (override && !existsSync4(join21(own.root, ".agenthub", "config.json")))
     return asSession();
   return { root: own.root, stateDir: own.stateDir, inherited: false };
 }
@@ -23194,7 +26836,7 @@ function currentClaudeChannelEvidence() {
 var own2 = channelProject(process.cwd(), process.env, (root) => {
   const read = (name) => {
     try {
-      return JSON.parse(readFileSync6(join9(root, ".agenthub", name), "utf8")).roles ?? {};
+      return JSON.parse(readFileSync6(join22(root, ".agenthub", name), "utf8")).roles ?? {};
     } catch {
       return {};
     }
@@ -23215,13 +26857,13 @@ var unidentified = toolsMode && !process.env.AGENTHUB_PEER_ID;
 var peerId = process.env.AGENTHUB_PEER_ID ?? (toolsMode ? "" : "claude");
 var UNIDENTIFIED = "agent-hub tools refused: this process was not started by the hub (no AGENTHUB_PEER_ID), so it has no peer identity. Start the agent with ahub jcode (or the hub's own start) to use hub tools.";
 var deliveryOnly = process.env.AGENTHUB_DELIVERY_ONLY === "true";
-var claudeHome = process.env.CLAUDE_CONFIG_DIR && isAbsolute4(process.env.CLAUDE_CONFIG_DIR) ? process.env.CLAUDE_CONFIG_DIR : join9(homedir(), ".claude");
+var claudeHome = process.env.CLAUDE_CONFIG_DIR && isAbsolute6(process.env.CLAUDE_CONFIG_DIR) ? process.env.CLAUDE_CONFIG_DIR : join22(homedir(), ".claude");
 var channelEvidence = !toolsMode ? currentClaudeChannelEvidence() : "unknown";
 var channel = !toolsMode && channelEvidence === "development-channel-launch";
 function roles2() {
   const read = (name) => {
     try {
-      return JSON.parse(readFileSync6(join9(projectRoot2, ".agenthub", name), "utf8")).roles ?? {};
+      return JSON.parse(readFileSync6(join22(projectRoot2, ".agenthub", name), "utf8")).roles ?? {};
     } catch {
       return {};
     }
@@ -23240,7 +26882,7 @@ function sessionProfile() {
     for (const name of ["config.json", "config.local.json"]) {
       let data;
       try {
-        data = JSON.parse(readFileSync6(join9(projectRoot2, ".agenthub", name), "utf8"));
+        data = JSON.parse(readFileSync6(join22(projectRoot2, ".agenthub", name), "utf8"));
       } catch (error) {
         if (error.code === "ENOENT")
           continue;
@@ -23267,7 +26909,7 @@ function sessionRoles() {
     const read = (name) => {
       let raw;
       try {
-        raw = JSON.parse(readFileSync6(join9(projectRoot2, ".agenthub", name), "utf8")).catalog_roles;
+        raw = JSON.parse(readFileSync6(join22(projectRoot2, ".agenthub", name), "utf8")).catalog_roles;
       } catch {
         return {};
       }
@@ -23299,14 +26941,14 @@ var HELD = `another session is attached to the hub as "${peerId}"; this one is s
 var INBOX_CAP = 200;
 function sessionSupported() {
   try {
-    return (JSON.parse(readFileSync6(join9(stateDir, "status.json"), "utf8")).features ?? []).includes("session_identity");
+    return (JSON.parse(readFileSync6(join22(stateDir, "status.json"), "utf8")).features ?? []).includes("session_identity");
   } catch {
     return false;
   }
 }
 function peerHeld() {
   try {
-    const status = JSON.parse(readFileSync6(join9(stateDir, "status.json"), "utf8"));
+    const status = JSON.parse(readFileSync6(join22(stateDir, "status.json"), "utf8"));
     const peer = status.peers?.[peerId];
     if (channel && peer?.toolsOnly && !peer.claiming)
       return false;
@@ -23324,7 +26966,7 @@ var hub;
 var detached;
 var offline = () => detached === "detached by the person" ? `detached by the person; this session no longer acts as ${peerId}. Stop here and tell the person. If they want this session back, start a fresh ahub claude.` : detached ?? "hub is not running for this project (start it with: ahub up).";
 var offlineToolResult = (suffix = "") => {
-  const result = text4(`${offline()}${suffix}`);
+  const result = text5(`${offline()}${suffix}`);
   return detached === "detached by the person" ? { ...result, isError: true } : result;
 };
 var pendingQueued;

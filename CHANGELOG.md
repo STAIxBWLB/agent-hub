@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Raise the agent-mem floor to 0.47.0 for capture-only MCP startup outside the placement inventory and placement diagnostics fixes.
 - Hub-saved notes carry a pseudonymous writer session key when the daemon knows the session (#1879). The bundled agent-mem dependency now requires 0.46.0 or later in the current major-compatible range.
 - Show the safe cause class when CI admission cannot verify full-gate evidence (Refs #548).
 - A stale MCP endpoint socket is replaced automatically by a daemon that holds its project's fixed control port; a live socket or a daemon on another port keeps the refusal (Refs #1780).

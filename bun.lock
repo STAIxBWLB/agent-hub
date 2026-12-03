@@ -5,7 +5,7 @@
     "": {
       "name": "@staix/agent-hub",
       "dependencies": {
-        "@staix/agent-mem": ">=0.46.0 <1.0.0",
+        "@staix/agent-mem": ">=0.47.0 <1.0.0",
         "@staix/cli-output": "0.1.5",
       },
       "devDependencies": {
@@ -23,7 +23,7 @@
 
     "@staix/agent-console": ["@staix/agent-console@0.2.0", "", { "bin": { "acon": "bin/acon.js" } }, "sha512-FSthEczbMWG2XSfxlMSZjtNkOcRj3J9xmtDdPBpE3uAvp1N8ZW74K3OxJAQ8ustESgJ6ahAJ/DLTaQLqhLmLGA=="],
 
-    "@staix/agent-mem": ["@staix/agent-mem@0.46.0", "", { "dependencies": { "@staix/cli-output": "0.1.5", "@staix/mcp-stdio": "1.2.1" }, "bin": { "amem": "bin/amem.js" } }, "sha512-/Wc7emZ0T3OsjGKxqntBgoKTXCnkWB6B6lMn/ITBX95hdHOr7gk7oFpHZ9yM+v8HhXwf2dZSCItca9hjoCOnHA=="],
+    "@staix/agent-mem": ["@staix/agent-mem@0.47.0", "", { "dependencies": { "@staix/cli-output": "0.1.5", "@staix/mcp-stdio": "1.2.1" }, "bin": { "amem": "bin/amem.js" } }, "sha512-HXRRcljFjtg3PX/qrre2yfpPbQkvDY1ehNCPu7vot5jv1txMpHjCwR46WP4BWjLGlTQcVfFhDg37qwaRoj7uwA=="],
 
     "@staix/cli-output": ["@staix/cli-output@0.1.5", "", {}, "sha512-RaOZI1X3YAa1tQ8MBO5MANJ58vSqQhtoHlExSm9eyW+2IZuNFEPekaynwsr2l6nOq9MzqDwA7EtCiYbF9p8wYg=="],
 
