@@ -1,6 +1,6 @@
 // #1780 T2a-2c: the JSON-RPC 2.0 half of the MCP endpoint. One session per connection: `initialize` and `tools/list` come from the shared core (`mcp-bridge-core.ts`), `tools/call` from the bridge's own
 // translation (`mcp-tool-call.ts`), over a ControlClient the daemon opened for the session. Nothing here reads the hello's home or any path; the daemon derives roles, profile and catalog itself.
-import { hubToolCall, text, type McpToolCallState } from "./mcp-tool-call.ts";
+import { hubToolCall, withPendingHint, text, type McpToolCallState } from "./mcp-tool-call.ts";
 import { mcpServerOptions, mcpToolList, type McpSurface } from "./mcp-bridge-core.ts";
 import { activeLifecycle } from "./lifecycle-schema.ts";
 import type { ControlClient } from "./control-client.ts";
@@ -26,6 +26,8 @@ interface ServeMcpSessionInput {
   channel: boolean;
   /** The failed-push buffer of this peer (up to INBOX_CAP, drained by hub_inbox). Owned by the daemon, so it survives a reconnect of the same peer. */
   buffer: string[];
+  /** The tool definitions the host was last given by a session of this peer (#490). A new session of the same peer that finds a different list asks the host to list again. Owned by the daemon, like the buffer. */
+  listed?: { key?: string };
   log(line: string): void;
 }
 const INBOX_CAP = 200;
@@ -46,6 +48,7 @@ const failure = (id: unknown, code: number, message: string) => JSON.stringify({
 
 export function serveMcpSession(input: ServeMcpSessionInput): McpSessionServer {
   const { client, peer } = input;
+  const listed = input.listed ?? {};
   const toolsMode = input.mode === "tools";
   let detached: string | undefined, closed = false;
   let pendingQueued: { queued: number; important: number } | undefined;
@@ -109,18 +112,36 @@ export function serveMcpSession(input: ServeMcpSessionInput): McpSessionServer {
     }
     if (method === "tools/list") {
       const lifecycle = await activeLifecycle("", peer, "", closed ? undefined : client);
-      return reply(id, mcpToolList(input.surface(), lifecycle));
+      const list = mcpToolList(input.surface(), lifecycle);
+      listed.key = JSON.stringify(list.tools);
+      return reply(id, list);
     }
     if (method === "tools/call") {
       if (!params || typeof params !== "object" || typeof params.name !== "string" || (params.arguments !== undefined && (typeof params.arguments !== "object" || params.arguments === null || Array.isArray(params.arguments))))
         return failure(id, -32602, "Invalid params");
       const key = typeof id === "string" || typeof id === "number" ? id : undefined, abort = new AbortController();
       if (key !== undefined) inflight.set(key, abort);
-      try { return reply(id, await hubToolCall(state, { params: { name: params.name, ...(params.arguments ? { arguments: params.arguments } : {}) } }, abort.signal)); }
+      try {
+        // Inbox results still show fresh counts, without telling a held or refused reader to retry in a loop (the bridge's footer).
+        const result = await hubToolCall(state, { params: { name: params.name, ...(params.arguments ? { arguments: params.arguments } : {}) } }, abort.signal);
+        return reply(id, await withPendingHint(state, result, params.name !== "hub_inbox" && params.name !== "hub_source_read"));
+      }
       finally { if (key !== undefined) inflight.delete(key); }
     }
     return failure(id, -32601, "Method not found");
   };
+
+  /** After a reconnect of the same peer: when the host last listed tools and the hub's list now differs, ask it to list again. The status probe can time out right after a restart; retry it, and when it stays unavailable announce anyway (#490). */
+  const reannounce = async () => {
+    for (let tries = 0; ; tries++) {
+      if (closed) return;
+      const lifecycle = await activeLifecycle("", peer, "", client);
+      if (lifecycle === undefined && tries < 2) { await new Promise(resolve => setTimeout(resolve, 1000)); continue; }
+      if (lifecycle === undefined || JSON.stringify(mcpToolList(input.surface(), lifecycle).tools) !== listed.key) input.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed" }));
+      return;
+    }
+  };
+  if (listed.key !== undefined) void reannounce().catch(() => {});
 
   return {
     handle(line) {
@@ -143,4 +164,15 @@ export function serveMcpSession(input: ServeMcpSessionInput): McpSessionServer {
     },
     close() { if (closed) return; closed = true; for (const call of inflight.values()) call.abort(); client.close(); },
   };
+}
+
+/** What the host last listed, per peer id; a session-join keeps its own (it is not the peer's host). */
+export class ListedTools {
+  private readonly byPeer = new Map<string, { key?: string }>();
+  forSession(peer: string, sessionJoin: boolean): { key?: string } {
+    if (sessionJoin) return {};
+    const kept = this.byPeer.get(peer) ?? {};
+    this.byPeer.set(peer, kept);
+    return kept;
+  }
 }
