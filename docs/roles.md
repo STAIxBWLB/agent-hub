@@ -124,7 +124,7 @@ Baseline reconciliation, 2026-10-13: ROLE_TEXT and roleContract source blocks
 are byte-identical at original1cbbc57 and laterd83cb8dd; the latter changes only
 default role construction to the peer catalog. The five original rendered
 contracts match both fixtures. A new independent original-baseline assertion
-retains the existingd83 assertion unchanged. Assignment-notice byte comparison
+retains the existing d83cb8dd assertion unchanged. Assignment-notice byte comparison
 is separately verified by the five-peer fixture; role strings alone still do
 not establish native consumption. Native/visual consumption and role-effect
 measurement remain unverified.

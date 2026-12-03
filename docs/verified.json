@@ -369,7 +369,10 @@
         "src/hub/kimi-usage.ts",
         "src/hub/token-window.ts",
         "src/hub/window-kind.ts",
-        "src/hub/budget-notes.ts"
+        "src/hub/budget-notes.ts",
+        "src/hub/accounts.ts",
+        "src/hub/home-tag.ts",
+        "src/hub/quota-origin.ts"
       ]
     },
     "docs/agent-notes/bus.md": {
@@ -482,7 +485,12 @@
         "src/cli/start-agents-run.ts",
         "src/cli/runtime-version-warning.ts",
         "src/cli/warn-line.ts",
-        "src/ui/overview-model.ts"
+        "src/ui/overview-model.ts",
+        "src/hub/host.ts",
+        "src/hub/mcp-endpoint.ts",
+        "src/hub/mcp-bridge-core.ts",
+        "src/hub/orca-state.ts",
+        "src/cli/light-dispatch.ts"
       ]
     },
     "docs/agent-notes/local-worker.md": {
@@ -558,7 +566,12 @@
         "src/hub/research-runner.ts",
         "src/hub/risk-tier.ts",
         "src/hub/review-checkout.ts",
-        "src/hub/learn-followup.ts"
+        "src/hub/learn-followup.ts",
+        "src/hub/tasks-*.ts",
+        "src/hub/sdlc-check.ts",
+        "src/hub/sdlc-sync.ts",
+        "src/hub/structure-budget.ts",
+        "src/hub/structure-scan.ts"
       ]
     },
     "docs/agent-notes/tests.md": {
@@ -643,7 +656,11 @@
         "REVIEW.md",
         "src/hub/daemon.ts",
         "src/hub/tasks.ts",
-        "src/adapters/claude-channel.ts"
+        "src/adapters/claude-channel.ts",
+        "src/hub/mcp-endpoint.ts",
+        "src/hub/host.ts",
+        "src/hub/mcp-bridge-core.ts",
+        "src/hub/tasks-*.ts"
       ]
     }
   }
