@@ -1,5 +1,5 @@
 import { channelPush } from "../hub/mcp-channel-push.ts";
-import { hubToolCall, text, QUEUED_COUNTED, HELD_HINT_INCLUDED, type McpToolCallState } from "../hub/mcp-tool-call.ts";
+import { hubToolCall, withPendingHint, text, type McpToolCallState } from "../hub/mcp-tool-call.ts";
 import { realPath } from "../hub/project.ts";
 import { readChannelInstanceConfig } from "./declaration-data.ts";
 import { effectiveInstanceRoles } from "../hub/instances.ts";
@@ -177,46 +177,6 @@ const offlineToolResult = (suffix = "") => {
  * Surfaced on the next tool result; the pull itself still happens only through hub_inbox.
  */
 let pendingQueued: { queued: number; important: number } | undefined;
-/** Fresh own-peer counts accompany all tool modes; only old plain sessions use advisory queued nudges. */
-async function withPendingHint<T>(result: T, recommendInbox = true): Promise<T> {
-  if (hub?.standby) return result;
-  const r = result as { content?: { type: string; text?: string }[] };
-  const appendQueued = (hint: string) => {
-    // Preserve the inbox's existing first-block refusal/readback contract; counts remain separate advisory text.
-    if (!recommendInbox) { r.content?.push({ type: "text", text: hint }); return; }
-    const last = r.content?.[r.content.length - 1];
-    if (last?.type === "text" && typeof last.text === "string") last.text += `\n\n${hint}`;
-    else r.content?.push({ type: "text", text: hint });
-  };
-  if (hub && r.content) {
-    let freshCounts = false;
-    let hint = "";
-    try {
-      const response = await hub.request({ t: "delivery_holds" }, 1000);
-      // A hold that refuses pulls (#221): hub_inbox would only be refused again, so the counts stay and the advice goes.
-      hint = response?.ok ? renderHeldHint(response.held, Date.now(), !deliveryOnly) : "";
-      if (response?.ok && Number.isSafeInteger(response.queued) && response.queued >= 0
-        && Number.isSafeInteger(response.important) && response.important >= 0 && response.important <= response.queued) {
-        freshCounts = true;
-        pendingQueued = undefined; // A current zero must never resurrect an earlier queued nudge.
-        if (response.important > 0) {
-          const next = !recommendInbox || hint ? "" : toolsMode
-            ? ": use hub_inbox on a pull-capable peer session; otherwise finish the current turn to receive queued deliveries"
-            : ": call hub_inbox before starting long local work";
-          // One queued count per result (#221): a hub_inbox result that already says how many remain unread adds only the important count.
-          const counted = (result as { [QUEUED_COUNTED]?: boolean })[QUEUED_COUNTED] === true;
-          appendQueued(counted ? `(${response.important} important hub message(s) waiting${next})` : `(${response.queued} queued hub message(s), ${response.important} important hub message(s) waiting${next})`);
-        }
-      }
-      if (hint && (result as { [HELD_HINT_INCLUDED]?: boolean })[HELD_HINT_INCLUDED] !== true) r.content.push({ type: "text", text: hint });
-    } catch { /* advisory metadata can never change a saved tool result or its effect classification */ }
-    // A pre-#493 daemon sends held rows without counts; the legacy nudge must not advise a read the hold refuses (#221).
-    if (!freshCounts && !hint && recommendInbox && !channel && !toolsMode && pendingQueued && pendingQueued.important > 0) {
-      appendQueued(`(${pendingQueued.important} important hub message(s) waiting: call hub_inbox before starting long local work)`);
-    }
-  }
-  return result;
-}
 
 /** One delivery = one notification, because every notification can cost Claude a turn. */
 async function push(envs: Envelope[], deliveryId?: string, generation?: string): Promise<void> {
@@ -370,7 +330,7 @@ const toolCallState: McpToolCallState = {
 async function callTool(req: { params: { name: string; arguments?: Record<string, unknown> } }, signal?: AbortSignal) { return hubToolCall(toolCallState, req, signal); }
 
 // Inbox results still show fresh counts, without telling a held or refused reader to retry in a loop.
-server.setRequestHandler(CallToolRequestSchema, async (req, extra) => withPendingHint(await callTool(req, extra.signal), req.params.name !== "hub_inbox" && req.params.name !== "hub_source_read"));
+server.setRequestHandler(CallToolRequestSchema, async (req, extra) => withPendingHint(toolCallState, await callTool(req, extra.signal), req.params.name !== "hub_inbox" && req.params.name !== "hub_source_read"));
 
 await server.connect(new StdioServerTransport());
 // The host (Claude Code, Codex, Kimi) talks over stdin; once it is gone nothing can use this server, and a leftover would keep reconnecting.

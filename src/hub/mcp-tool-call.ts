@@ -10,9 +10,9 @@ import { INVOCATION_CONTROL_TIMEOUT_MS, QUESTION_CONTROL_TIMEOUT_MS, type Contro
 
 export const text = (s: string) => ({ content: [{ type: "text" as const, text: s }] });
 /** Marks a tool result whose text already states the queued count (#221), so the fresh-count block does not repeat it. Symbol keys never reach the client. */
-export const QUEUED_COUNTED = Symbol("queuedCounted");
+const QUEUED_COUNTED = Symbol("queuedCounted");
 /** Marks an inbox result that already renders its own bounded held/accepted delivery metadata. */
-export const HELD_HINT_INCLUDED = Symbol("heldHintIncluded");
+const HELD_HINT_INCLUDED = Symbol("heldHintIncluded");
 const heldMetadataUnavailable = (value: unknown): boolean => !!value && typeof value === "object" && !Array.isArray(value)
   && Object.keys(value).length === 1 && (value as { unavailable?: unknown }).unavailable === true;
 const heldMetadataNeedsReviewOnly = (value: unknown): boolean => {
@@ -137,4 +137,45 @@ export async function hubToolCall(s: McpToolCallState, req: { params: { name: st
     return { ...text(res.ok ? res.text : `error: ${res.error}`), ...(res.ok ? {} : { isError: true }) };
   }
   return text(`unknown tool ${name}`);
+}
+
+/** Fresh own-peer counts accompany all tool modes; only old plain sessions use advisory queued nudges. */
+export async function withPendingHint<T>(s: McpToolCallState, result: T, recommendInbox = true): Promise<T> {
+  if (s.hub?.standby) return result;
+  const r = result as { content?: { type: string; text?: string }[] };
+  const appendQueued = (hint: string) => {
+    // Preserve the inbox's existing first-block refusal/readback contract; counts remain separate advisory text.
+    if (!recommendInbox) { r.content?.push({ type: "text", text: hint }); return; }
+    const last = r.content?.[r.content.length - 1];
+    if (last?.type === "text" && typeof last.text === "string") last.text += `\n\n${hint}`;
+    else r.content?.push({ type: "text", text: hint });
+  };
+  if (s.hub && r.content) {
+    let freshCounts = false;
+    let hint = "";
+    try {
+      const response = await s.hub.request({ t: "delivery_holds" }, 1000);
+      // A hold that refuses pulls (#221): hub_inbox would only be refused again, so the counts stay and the advice goes.
+      hint = response?.ok ? renderHeldHint(response.held, Date.now(), !s.deliveryOnly) : "";
+      if (response?.ok && Number.isSafeInteger(response.queued) && response.queued >= 0
+        && Number.isSafeInteger(response.important) && response.important >= 0 && response.important <= response.queued) {
+        freshCounts = true;
+        s.pendingQueued = undefined; // A current zero must never resurrect an earlier queued nudge.
+        if (response.important > 0) {
+          const next = !recommendInbox || hint ? "" : s.toolsMode
+            ? ": use hub_inbox on a pull-capable peer session; otherwise finish the current turn to receive queued deliveries"
+            : ": call hub_inbox before starting long local work";
+          // One queued count per result (#221): a hub_inbox result that already says how many remain unread adds only the important count.
+          const counted = (result as { [QUEUED_COUNTED]?: boolean })[QUEUED_COUNTED] === true;
+          appendQueued(counted ? `(${response.important} important hub message(s) waiting${next})` : `(${response.queued} queued hub message(s), ${response.important} important hub message(s) waiting${next})`);
+        }
+      }
+      if (hint && (result as { [HELD_HINT_INCLUDED]?: boolean })[HELD_HINT_INCLUDED] !== true) r.content.push({ type: "text", text: hint });
+    } catch { /* advisory metadata can never change a saved tool result or its effect classification */ }
+    // A pre-#493 daemon sends held rows without counts; the legacy nudge must not advise a read the hold refuses (#221).
+    if (!freshCounts && !hint && recommendInbox && !s.channel && !s.toolsMode && s.pendingQueued && s.pendingQueued.important > 0) {
+      appendQueued(`(${s.pendingQueued.important} important hub message(s) waiting: call hub_inbox before starting long local work)`);
+    }
+  }
+  return result;
 }

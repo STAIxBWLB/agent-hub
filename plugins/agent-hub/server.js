@@ -14587,6 +14587,47 @@ ${polling}` : body);
   }
   return text4(`unknown tool ${name}`);
 }
+async function withPendingHint(s, result, recommendInbox = true) {
+  if (s.hub?.standby)
+    return result;
+  const r = result;
+  const appendQueued = (hint) => {
+    if (!recommendInbox) {
+      r.content?.push({ type: "text", text: hint });
+      return;
+    }
+    const last = r.content?.[r.content.length - 1];
+    if (last?.type === "text" && typeof last.text === "string")
+      last.text += `
+
+${hint}`;
+    else
+      r.content?.push({ type: "text", text: hint });
+  };
+  if (s.hub && r.content) {
+    let freshCounts = false;
+    let hint = "";
+    try {
+      const response = await s.hub.request({ t: "delivery_holds" }, 1000);
+      hint = response?.ok ? renderHeldHint(response.held, Date.now(), !s.deliveryOnly) : "";
+      if (response?.ok && Number.isSafeInteger(response.queued) && response.queued >= 0 && Number.isSafeInteger(response.important) && response.important >= 0 && response.important <= response.queued) {
+        freshCounts = true;
+        s.pendingQueued = undefined;
+        if (response.important > 0) {
+          const next = !recommendInbox || hint ? "" : s.toolsMode ? ": use hub_inbox on a pull-capable peer session; otherwise finish the current turn to receive queued deliveries" : ": call hub_inbox before starting long local work";
+          const counted = result[QUEUED_COUNTED] === true;
+          appendQueued(counted ? `(${response.important} important hub message(s) waiting${next})` : `(${response.queued} queued hub message(s), ${response.important} important hub message(s) waiting${next})`);
+        }
+      }
+      if (hint && result[HELD_HINT_INCLUDED] !== true)
+        r.content.push({ type: "text", text: hint });
+    } catch {}
+    if (!freshCounts && !hint && recommendInbox && !s.channel && !s.toolsMode && s.pendingQueued && s.pendingQueued.important > 0) {
+      appendQueued(`(${s.pendingQueued.important} important hub message(s) waiting: call hub_inbox before starting long local work)`);
+    }
+  }
+  return result;
+}
 
 // src/hub/lifecycle-schema.ts
 async function activeLifecycle(stateDir, peer, projectRoot, active) {
@@ -23279,47 +23320,6 @@ var offlineToolResult = (suffix = "") => {
   return detached === "detached by the person" ? { ...result, isError: true } : result;
 };
 var pendingQueued;
-async function withPendingHint(result, recommendInbox = true) {
-  if (hub?.standby)
-    return result;
-  const r = result;
-  const appendQueued = (hint) => {
-    if (!recommendInbox) {
-      r.content?.push({ type: "text", text: hint });
-      return;
-    }
-    const last = r.content?.[r.content.length - 1];
-    if (last?.type === "text" && typeof last.text === "string")
-      last.text += `
-
-${hint}`;
-    else
-      r.content?.push({ type: "text", text: hint });
-  };
-  if (hub && r.content) {
-    let freshCounts = false;
-    let hint = "";
-    try {
-      const response = await hub.request({ t: "delivery_holds" }, 1000);
-      hint = response?.ok ? renderHeldHint(response.held, Date.now(), !deliveryOnly) : "";
-      if (response?.ok && Number.isSafeInteger(response.queued) && response.queued >= 0 && Number.isSafeInteger(response.important) && response.important >= 0 && response.important <= response.queued) {
-        freshCounts = true;
-        pendingQueued = undefined;
-        if (response.important > 0) {
-          const next = !recommendInbox || hint ? "" : toolsMode ? ": use hub_inbox on a pull-capable peer session; otherwise finish the current turn to receive queued deliveries" : ": call hub_inbox before starting long local work";
-          const counted = result[QUEUED_COUNTED] === true;
-          appendQueued(counted ? `(${response.important} important hub message(s) waiting${next})` : `(${response.queued} queued hub message(s), ${response.important} important hub message(s) waiting${next})`);
-        }
-      }
-      if (hint && result[HELD_HINT_INCLUDED] !== true)
-        r.content.push({ type: "text", text: hint });
-    } catch {}
-    if (!freshCounts && !hint && recommendInbox && !channel && !toolsMode && pendingQueued && pendingQueued.important > 0) {
-      appendQueued(`(${pendingQueued.important} important hub message(s) waiting: call hub_inbox before starting long local work)`);
-    }
-  }
-  return result;
-}
 async function push(envs, deliveryId, generation) {
   try {
     await server.notification({ method: "notifications/claude/channel", params: channelPush(envs, deliveryId, generation) });
@@ -23514,7 +23514,7 @@ var toolCallState = {
 async function callTool(req, signal) {
   return hubToolCall(toolCallState, req, signal);
 }
-server.setRequestHandler(CallToolRequestSchema, async (req, extra) => withPendingHint(await callTool(req, extra.signal), req.params.name !== "hub_inbox" && req.params.name !== "hub_source_read"));
+server.setRequestHandler(CallToolRequestSchema, async (req, extra) => withPendingHint(toolCallState, await callTool(req, extra.signal), req.params.name !== "hub_inbox" && req.params.name !== "hub_source_read"));
 await server.connect(new StdioServerTransport);
 process.stdin.on("end", () => process.exit(0));
 process.stdin.on("close", () => process.exit(0));
