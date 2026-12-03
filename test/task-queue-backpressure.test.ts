@@ -12,6 +12,7 @@ import { Tasks } from "../src/hub/tasks.ts";
 import { parseRouting } from "../src/hub/routing.ts";
 import { sdlcConfig, type SdlcGh } from "../src/hub/sdlc.ts";
 import type { QueueBackpressurePolicy } from "../src/hub/queue-backpressure.ts";
+import { gateShared1 as deferred } from "./helpers/shared-fns.ts";
 
 class QueuePeer extends BasePeer {
   constructor(id: string, readonly pullOnly = false) { super(id); }
@@ -52,11 +53,6 @@ async function fixture(options: { roles?: Record<string, string[]>; onlyOwner?: 
   return { cwd, get board() { return board; }, bus, get tasks() { return tasks; }, peers, roles, control, notices, enqueue, wire, restart };
 }
 
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>(done => { resolve = done; });
-  return { promise, resolve };
-}
 function bounded<T>(promise: Promise<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("queue pressure test barrier timed out")), 5000);

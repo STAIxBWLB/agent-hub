@@ -16,21 +16,17 @@ import { preserveSource } from "../src/cli/upgrade-runtime.ts";
 import { planFingerprint, type Inspection, type RecoveryOperation, type RecoveryPeer, type UpgradePlan } from "../src/cli/upgrade.ts";
 import { VERSION } from "../src/version.ts";
 import { emulatedBoundedTools } from "./fakes/bounded-capabilities.ts";
+import { recoverySandbox } from "./helpers/recovery-sandbox.ts";
 
 async function versionFixture() {
-  const root = realPath(mkdtempSync(join(tmpdir(), "ahub-recovery-version-"))), stateDir = join(root, ".agenthub", "state"), home = join(root, "home");
-  const overrides = Object.keys(process.env).filter(key => key.startsWith("OMNIROUTE_") || key.startsWith("CF_ACCESS_"));
-  const keys = ["HOME", "PATH", "AGENTHUB_HOME", "AGENTHUB_PEER_ID", "AMEM_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "KIMI_CODE_HOME", "JCODE_HOME", "AGENTHUB_RECOVERY_OPERATION", "AGENTHUB_RECOVERY_CONDUCTOR", "AGENTHUB_RECOVERY_CONTINUATION", ...overrides];
-  const old = Object.fromEntries(keys.map(key => [key, process.env[key]]));
-  for (const key of [...overrides, "AGENTHUB_PEER_ID", "AGENTHUB_RECOVERY_OPERATION", "AGENTHUB_RECOVERY_CONDUCTOR", "AGENTHUB_RECOVERY_CONTINUATION"]) delete process.env[key];
-  Object.assign(process.env, { HOME: home, PATH: "/usr/bin:/bin", AGENTHUB_HOME: home, AMEM_HOME: join(home, "memory"), CLAUDE_CONFIG_DIR: join(home, "claude"), CODEX_HOME: join(home, "codex"), KIMI_CODE_HOME: join(home, "kimi"), JCODE_HOME: join(home, "jcode") });
+  const { root, stateDir, home, restoreEnv } = recoverySandbox("ahub-recovery-version-");
   const file = join(root, ".agenthub", "config.local.json"), routingFile = join(root, ".agenthub", "routing.toml");
   let registry: Registry | undefined, source: Awaited<ReturnType<typeof import("../src/hub/daemon.ts")["startDaemon"]>> | undefined;
   let released: Promise<void> | undefined, target: typeof source;
   const clients: ControlClient[] = [];
   const close = async () => {
     for (const client of clients) client.close(); await target?.stop(); await source?.stop(); await released; registry?.close();
-    for (const [key, value] of Object.entries(old)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    restoreEnv();
     rmSync(root, { recursive: true, force: true });
   };
   try {

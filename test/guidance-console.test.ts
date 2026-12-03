@@ -12,6 +12,7 @@ import { DASHBOARD_VIEWS } from "../src/hub/ui.ts";
 import { PROTOCOL } from "../src/hub/control-client.ts";
 import type { Lifecycle, ProjectRecord } from "../src/hub/manager.ts";
 import type { GuidanceDiffResult, GuidancePageResult, GuidancePublicRecord } from "../src/hub/guidance-variants.ts";
+import { deferredShared1 as deferred } from "./helpers/shared-fns.ts";
 
 // Only scripted loopback control and a fake console DOM: no model, native session, accounts or actual handoff.
 const id = "a".repeat(64), secondId = "b".repeat(64);
@@ -215,11 +216,6 @@ class Element {
   all(): Element[] { return [this, ...this.children.flatMap(child => child.all())]; }
   querySelectorAll(selector: string): Element[] { return this.all().slice(1).filter(child => child.tag === selector); }
   remove() { if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this); this.parent = undefined; }
-}
-function deferred() {
-  let resolve!: (value: unknown) => void, reject!: (error: Error) => void;
-  const promise = new Promise<unknown>((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
 }
 // One I/O turn drains the promises whose responses this fixture explicitly releases. No polling or timer assertions.
 const turn = () => new Promise<void>(resolve => setImmediate(resolve));

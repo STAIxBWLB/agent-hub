@@ -11,12 +11,8 @@ import { HUB, newEnvelope } from "../src/hub/envelope.ts";
 import { realPath } from "../src/hub/project.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { gitProject } from "./fakes/git-project.ts";
+import { barrierShared1 as barrier } from "./helpers/shared-fns.ts";
 
-function barrier() {
-  let release!: () => void;
-  const reached = new Promise<void>(resolve => { release = resolve; });
-  return { reached, release };
-}
 
 async function currentState(ready: () => boolean, label: string) {
   const deadline = performance.now() + 5_000;

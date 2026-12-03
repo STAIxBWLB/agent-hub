@@ -8,6 +8,7 @@ import { ControlClient } from "../src/hub/control-client.ts";
 import { hubGitSync } from "../src/hub/git.ts";
 import { boundTask, displayPath, overrideInForce, parseWorktreeList, partition, prFromTask, readWorktreeFacts, realShelfGit, shelfReadAllowed, taskWorkAt, type ShelfGitPort, type WorktreeFact, type WorktreeOverride } from "../src/hub/worktree-shelf.ts";
 import { gitProject } from "./fakes/git-project.ts";
+import { gitShared1 as git } from "./helpers/shared-fns.ts";
 
 const DAY = 86_400_000, NOW = 100 * DAY;
 const cleanup: (() => unknown)[] = [];
@@ -143,11 +144,6 @@ test("no module the daemon reaches for the shelf contains a worktree or branch r
 });
 
 // A real repository with real linked worktrees: AC2.
-const git = (cwd: string, ...args: string[]) => {
-  const run = hubGitSync(["-C", cwd, "-c", "user.name=fixture", "-c", "user.email=fixture@localhost", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", timeout: 20_000 });
-  if (run.status !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr}`);
-  return String(run.stdout).trim();
-};
 const commitAt = (cwd: string, unix: number, message: string) => {
   writeFileSync(join(cwd, `${message}.txt`), message); git(cwd, "add", "."); 
   const run = hubGitSync(["-C", cwd, "-c", "user.name=fixture", "-c", "user.email=fixture@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", message], { encoding: "utf8", timeout: 20_000, env: { ...process.env, GIT_AUTHOR_DATE: `${unix} +0000`, GIT_COMMITTER_DATE: `${unix} +0000` } });

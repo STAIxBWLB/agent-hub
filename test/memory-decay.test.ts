@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { MemoryStore, memoryProjectKey, type NoteInput } from "@staix/agent-mem";
 import { memoryCommand } from "../src/cli/memory.ts";
 import { classifyPeerCommand, cliCommandLabel, liveTestRefusal } from "../src/cli/identity.ts";
+import { logsShared1 as logs } from "./helpers/shared-fns.ts";
 
 const DAY = 24 * 3600_000, NOW = Date.parse("2026-10-20T00:00:00Z");
 const dirs: string[] = [], stores: MemoryStore[] = [];
@@ -19,9 +20,6 @@ function fixture(clock = { now: NOW }) {
   stores.push(store);
   const note = (text: string, age: number, extra: Partial<NoteInput> = {}) => store.importNote({ op: "note", project, scope: "project", tier: "long", kind: "decision", peer: "codex", text, about: [], source: "person", ...extra }, new Date(NOW - age * DAY).toISOString()).id;
   return { cwd, home, project, store, note };
-}
-function logs(store: MemoryStore) {
-  return Object.fromEntries(["log", "local"].flatMap(dir => readdirSync(join(store.dir, dir)).sort().filter(name => name.endsWith(".jsonl")).map(name => [`${dir}/${name}`, readFileSync(join(store.dir, dir, name), "utf8")])));
 }
 
 test("decay reviews only old long notes belonging to this project, excluding nonterminal goal links", async () => {

@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { generateHubIdentity } from "../src/rooms/crypto.ts";
+import { gateShared1 as gate } from "./helpers/shared-fns.ts";
 
 async function transport(features?: readonly string[]) {
   const owner = await generateHubIdentity(), recipient = await generateHubIdentity();
@@ -70,11 +71,6 @@ test("codec advertisements have a bounded canonical vocabulary without inferring
 });
 
 
-function gate() {
-  let resolve!: () => void;
-  const promise = new Promise<void>(done => { resolve = done; });
-  return { promise, resolve };
-}
 async function durableTransport(withOther = false) {
   const root = mkdtempSync(join(tmpdir(), "ahub-codec-race-"));
   let now = Date.now();

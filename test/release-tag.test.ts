@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { AGENT_TODO, globalUpdateStep, realRun, releaseTag, tagPreflight, tagPushArgv, type Cmd, type TagPorts } from "../scripts/lib/release-plan.ts";
+import { gitInShared1 as gitIn } from "./helpers/shared-fns.ts";
 
 // #787 P3b: the guarded tag. Every git operation runs in a scratch repository whose only remote is a bare directory on this disk, so a push
 // can only ever reach that directory. The person's consent is a port the test controls: nothing here calls `ahub sdlc authorize-release`.
@@ -11,11 +12,6 @@ const ROOT = resolve(import.meta.dir, "..");
 const VERSION = "0.2.0";
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); });
-const gitIn = (cwd: string) => (...args: string[]) => {
-  const result = spawnSync("git", ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], { cwd, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
-  if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
-  return result.stdout.trim();
-};
 const DOCS = ["README.md", "docs/security.md", "docs/operations.md", "docs/quickstart.md", "docs/agent-notes/example.md"];
 
 /** main at a merged release: v0.1.0, work, then release/0.2.0 merged with a merge commit, pushed to the bare remote. */

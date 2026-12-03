@@ -8,6 +8,7 @@ import { encodeBase64url, generateHubIdentity, randomBytes, sha256 } from "../sr
 import { FakeBrokerClient } from "./fakes/broker-client.ts";
 import { RoomStore } from "../src/rooms/store.ts";
 import { RoomLink, type RoomLinkState, type RoomPresencePeer } from "../src/rooms/link.ts";
+import { signalShared1 as deferred } from "./helpers/shared-fns.ts";
 
 const clients: FakeBrokerClient[] = [];
 const roots: string[] = [], stores: RoomStore[] = [], links: RoomLink[] = [], brokers: BrokerRuntime[] = [], fakes: ReturnType<typeof Bun.serve>[] = [];
@@ -19,11 +20,6 @@ afterEach(async () => {
   for (const store of stores.splice(0)) store.close();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
-function deferred<T = void>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>(done => { resolve = done; });
-  return { promise, resolve };
-}
 function bounded<T>(promise: Promise<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("room link test barrier timed out")), 5000);

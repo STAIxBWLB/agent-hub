@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { CandidateStore, MemoryStore, candidateTargetRevision, type View } from "@staix/agent-mem";
 import { correctionInput, MemoryTelemetry, resolveVisibleMemory } from "../src/hub/memory-candidates.ts";
 import { memoryRead, type MemoryScreen } from "../src/hub/read-tools.ts";
+import { logsShared1 as logs } from "./helpers/shared-fns.ts";
 
 const screen: MemoryScreen = rows => rows.filter(row => !JSON.stringify(row).includes("PRIVATE"));
 const dirs: string[] = [], closers: (() => void)[] = [];
@@ -18,9 +19,6 @@ function fixture() {
   closers.push(() => sidecar.close(), () => store.close());
   const note = (text: string, over: Partial<Parameters<MemoryStore["note"]>[0]> = {}) => store.note({ op: "note", project, scope: "project", tier: "long", kind: "decision", peer: "codex", source: "person", text, about: [], ...over });
   return { home, project, store, sidecar, note };
-}
-function logs(store: MemoryStore) {
-  return Object.fromEntries(["log", "local"].flatMap(dir => readdirSync(join(store.dir, dir)).sort().filter(name => name.endsWith(".jsonl")).map(name => [`${dir}/${name}`, readFileSync(join(store.dir, dir, name), "utf8")])));
 }
 
 test("correction input enforces UTF-8 and combined caps before any storage access", () => {
