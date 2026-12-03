@@ -19,7 +19,7 @@ async function api(path) {
   });
   if (!response.ok) throw Object.assign(new Error(`GitHub read failed (${response.status})`), { status: response.status });
   const text = await response.text();
-  if (Buffer.byteLength(text) > 2 * 1024 * 1024) throw new Error("CI admission response exceeded bound");
+  if (Buffer.byteLength(text) > 2 * 1024 * 1024) throw Object.assign(new Error("CI admission response exceeded bound"), { code: "CI_RESPONSE_SIZE" });
   return JSON.parse(text);
 }
 const decision = await readFullGateAdmission(api, tree, { currentRunId: process.env.GITHUB_RUN_ID, deadline, now: Date.now });

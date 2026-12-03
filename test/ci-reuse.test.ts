@@ -282,7 +282,7 @@ for (const phase of ["inventory", "jobs", "commit"] as const) for (const loss of
     if (path.startsWith("actions/runs/")) return phase === "jobs" ? lostProof(loss) : { total_count: 1, jobs: [{ name: "check (ubuntu-latest)", status: "in_progress" }] };
     return lostProof(loss);
   };
-  expect(await gates.readFullGateAdmission(api, "expected")).toMatchObject({ kind: "unknown" });
+  expect(await gates.readFullGateAdmission(api, "expected")).toEqual({ kind: "unknown", reason: `GitHub full-gate evidence unavailable or incomplete (${loss === "404" ? "read 404" : loss === "timeout" ? "read timeout" : "malformed"})` });
   expect(calls.some(path => path.includes("status=in_progress"))).toBe(true);
 });
 
@@ -294,7 +294,7 @@ for (const kind of ["truncated", "unidentifiable"] as const) test("F1c " + kind 
       : successPage([{ head_sha: "active", status: "in_progress" }]);
     throw new Error("active inventory cannot be identified");
   };
-  expect(await gates.readFullGateAdmission(api, "expected")).toMatchObject({ kind: "unknown" });
+  expect(await gates.readFullGateAdmission(api, "expected")).toEqual({ kind: "unknown", reason: `GitHub full-gate evidence unavailable or incomplete (${kind === "truncated" ? "active inventory incomplete" : "malformed"})` });
 });
 
 test("F1d global request budget remains unknown even when every unsuccessful proof read is lost", async () => {
@@ -307,7 +307,7 @@ test("F1d global request budget remains unknown even when every unsuccessful pro
     if (/actions\/runs\/[1-9][0-9]?\//.test(path) || path.includes("/100/")) return lostProof("404");
     return { total_count: 1, jobs: [{ name: "check (ubuntu-latest)", status: "in_progress" }] };
   };
-  expect(await gates.readFullGateAdmission(api, "expected")).toMatchObject({ kind: "unknown" });
+  expect(await gates.readFullGateAdmission(api, "expected")).toEqual({ kind: "unknown", reason: `GitHub full-gate evidence unavailable or incomplete (${"request budget"})` });
   expect(calls).toHaveLength(240);
 });
 
@@ -322,7 +322,7 @@ for (const outcome of ["reject", "valid-proof"] as const) test("F1d shared deadl
     return emptyRuns();
   };
   // Host-only clock/deadline ports make the global 60-second ceiling deterministic; no wall-clock sleep.
-  expect(await gates.readFullGateAdmission(api, "expected", { deadline: 100, now: () => now })).toMatchObject({ kind: "unknown" });
+  expect(await gates.readFullGateAdmission(api, "expected", { deadline: 100, now: () => now })).toEqual({ kind: "unknown", reason: `GitHub full-gate evidence unavailable or incomplete (${"deadline"})` });
   expect(calls.some(path => path.includes("status=in_progress"))).toBe(false);
 });
 
@@ -333,7 +333,7 @@ test("F1c truncated active jobs remain unknown after lost proof", async () => {
     if (path.startsWith("git/")) return { tree: { sha: "expected" } };
     return { total_count: 101, jobs: [{ name: "check (ubuntu-latest)", status: "in_progress" }] };
   };
-  expect(await gates.readFullGateAdmission(api, "expected")).toMatchObject({ kind: "unknown" });
+  expect(await gates.readFullGateAdmission(api, "expected")).toEqual({ kind: "unknown", reason: `GitHub full-gate evidence unavailable or incomplete (${"active jobs incomplete"})` });
 });
 
 test("F1d already-exhausted shared deadline grants no API reads", async () => {
@@ -474,7 +474,7 @@ const unknownProofFailures: [string, () => never][] = [
   ...[403, 429, 500, 503].map(status => [String(status), () => { throw Object.assign(new Error("fixture HTTP failure"), { status }); }] as [string, () => never]),
   ["response-size", () => { throw Object.assign(new Error("CI admission response exceeded bound"), { code: "CI_RESPONSE_SIZE" }); }],
   ["authentication", () => { throw new Error("CI admission requires repository and scoped Actions read access"); }],
-  ["other", () => { throw new Error("fixture transport failure"); }],
+  ["other", () => { throw new Error("fixture transport failure: https://example.invalid/?token=private-canary"); }],
   ["type-error", () => { throw new TypeError("fixture transport implementation failed"); }],
   ["limit-looking-error", () => { throw new Error("gate read budget exhausted"); }],
 ];
@@ -489,7 +489,7 @@ for (const phase of ["success-list", "commit", "jobs"] as const) for (const [fai
   };
   // A 429 or 5xx is retried twice (#872) before it is given up, so the failing read is attempted three times; every other failure is attempted once. Either way the answer is unknown.
   const attempts = ["429", "500", "503"].includes(failure) ? 3 : 1;
-  expect(await gates.readFullGateAdmission(api, "expected", { sleep: async () => {} })).toMatchObject({ kind: "unknown" });
+  expect(await gates.readFullGateAdmission(api, "expected", { sleep: async () => {} })).toEqual({ kind: "unknown", reason: `GitHub full-gate evidence unavailable or incomplete (${Number.isInteger(Number(failure)) ? "read " + failure : failure === "response-size" ? "response exceeds size limit" : "read failed"})` });
   expect(calls).toHaveLength(phase === "success-list" ? attempts : phase === "commit" ? 1 + attempts : 2 + attempts);
 });
 
@@ -513,7 +513,7 @@ test("CLI HTTP failures retain their status: 503 proof failure refuses fresh adm
       env: { PATH: process.env.PATH, HOME: root, GITHUB_REPOSITORY: "fixture/repo", GITHUB_TOKEN: "fixture-token", GITHUB_RUN_ID: "99", GITHUB_OUTPUT: output },
     });
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain("CI admission refused");
+    expect(result.stderr).toContain("CI admission refused: GitHub full-gate evidence unavailable or incomplete (read 503)");
     expect(readFileSync(output, "utf8")).toBe("run_gate=false\nverified_run=\nadmission=unknown\n");
   } finally { rmSync(root, { recursive: true, force: true }); }
 }, 20_000);
