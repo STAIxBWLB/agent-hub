@@ -9,6 +9,7 @@ import { processLiveness, processSignature } from "../src/pi/process-signature.t
 import { recordProjectRuntime } from "../src/hub/project-runtime.ts";
 import { Registry, type Project } from "../src/hub/registry.ts";
 import { VERSION } from "../src/version.ts";
+import { untilExpectDeadlineTimeoutSleep10AsyncP1 as until } from "./helpers/until.ts";
 
 const repo = resolve(import.meta.dir, "..");
 const root = realPath(mkdtempSync(join(tmpdir(), "ahub-host-retarget-")));
@@ -24,20 +25,14 @@ function projectOf(registry: Registry, name: string): Project {
   return registry.register(dir);
 }
 
-async function until(check: () => boolean | Promise<boolean>, ms: number, what: string) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) { if (await check()) return; await Bun.sleep(100); }
-  throw new Error(`timed out: ${what}`);
-}
-
 test("#1779 AC6 retargeting A's runtime.json moves A to the host of its new runtime; B keeps serving; each host exits with its last project", async () => {
   const home = join(root, "hub-home");
-  for (const key of Object.keys(process.env)) if (key.startsWith("AGENTHUB_") || key === "CLAUDECODE") delete process.env[key];
+  for (const key of Object.keys(process.env)) if (key.startsWith("AGENTHUB_") || key.startsWith("ORCA_") || ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"].includes(key)) delete process.env[key];
   Object.assign(process.env, { HOME: join(root, "home"), AGENTHUB_HOME: home, AMEM_HOME: join(root, "amem"), CODEX_HOME: join(root, "codex"), CLAUDE_CONFIG_DIR: join(root, "claude") });
   mkdirSync(process.env.HOME!, { recursive: true });
   const lifecycle = await import("../src/hub/lifecycle.ts");
   const registry = new Registry(join(home, "registry.db"));
-  const hostPids = new Set<number>();
+  const hosts = new Map<number, string>(); // pid -> process signature, recorded as soon as a host is seen
   try {
     const a = projectOf(registry, "a"), b = projectOf(registry, "b");
     // R1 is what an ordinary start stages from this checkout. R2 is a second, distinct capture: a copy of the tree with one comment changed, so its digest and root differ.
@@ -59,15 +54,16 @@ test("#1779 AC6 retargeting A's runtime.json moves A to the host of its new runt
     expect(first.hostId).toBe(second.hostId);
     expect(first.pid).toBe(second.pid);
     expect(first.pid).not.toBe(process.pid); // a real host process, not this test
-    hostPids.add(first.pid);
     const hostOneSignature = processSignature(first.pid)!;
+    hosts.set(first.pid, hostOneSignature);
     const bInstance = second.instanceId;
 
     await lifecycle.stopProject(registry.get(a.id)!);
     recordProjectRuntime(registry.get(a.id)!, { ...r2, kind: "restart" }, null, registry);
     await lifecycle.startProject(registry.get(a.id)!, { env: process.env });
     const moved = await status(a), stayed = await status(b);
-    hostPids.add(moved.pid);
+    const hostTwoSignature = processSignature(moved.pid)!;
+    hosts.set(moved.pid, hostTwoSignature);
     expect(moved.hostId).not.toBe(stayed.hostId);
     expect(moved.pid).not.toBe(stayed.pid);
     expect(await healthy(a)).toBe("ok");
@@ -76,15 +72,14 @@ test("#1779 AC6 retargeting A's runtime.json moves A to the host of its new runt
     expect(stayed.pid).toBe(first.pid);
 
     await lifecycle.stopProject(registry.get(b.id)!);
-    await until(() => processLiveness(first.pid, hostOneSignature) === "gone", 15_000, "host 1 exits with its last project");
+    await until(() => processLiveness(first.pid, hostOneSignature) === "gone", "host 1 exits with its last project", 15_000);
     expect(existsSync(hostSocketPath(r1.root, home))).toBe(false);
     expect(await healthy(a)).toBe("ok");
-    const hostTwoSignature = processSignature(moved.pid)!;
     await lifecycle.stopProject(registry.get(a.id)!);
-    await until(() => processLiveness(moved.pid, hostTwoSignature) === "gone", 15_000, "host 2 exits with its last project");
+    await until(() => processLiveness(moved.pid, hostTwoSignature) === "gone", "host 2 exits with its last project", 15_000);
     expect(existsSync(hostSocketPath(r2.root, home))).toBe(false);
   } finally {
-    for (const pid of hostPids) { try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ } }
+    for (const [pid, signature] of hosts) if (processLiveness(pid, signature) !== "gone") { try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ } }
     registry.close();
   }
 }, 180_000);
