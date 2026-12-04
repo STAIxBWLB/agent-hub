@@ -8032,3 +8032,7 @@ skills directory or a link inside a tree is reported as linked and left alone.
 `ahub doctor` has one `hub skills` row covering the Claude plugin's own copy and each installed host's state:
 `installed`, `stale`, `missing`, `modified`, `foreign` or `linked`. A stale or missing tree makes the row fail and
 names the repair command; a tree the hub will not touch is a warning, never a failure.
+
+## Claude tool calls during a hub replacement (#1807 T4)
+
+While a controlled upgrade replaces the hub, the Claude bridge and relay hold a new tool call for up to 30 seconds (`GAP_HOLD_MS`) and forward held calls in arrival order once the next connection is ready. A call that waits the whole bound fails with a message naming the upgrade and the next step (`ahub status`). A call already written to the old connection keeps its unconfirmed-outcome answer and is never resent. A push queued for a kept session during the gap stays in the delivery journal and is delivered once, with one receipt, after the session reattaches.

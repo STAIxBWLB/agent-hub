@@ -6664,3 +6664,7 @@ restoring old sendability.
 Source and isolated fixture coverage are listed in [dogfood](../dogfood.md).
 Those fixtures do not establish installed or two-machine liveness. #1204 remains
 open for T4's full capability advertisement and compatibility work.
+
+## Amendment: gap handling for kept Claude sessions (#1807 T4)
+
+During a hub replacement the Claude bridge (`claude-channel.ts`) and relay (`claude-relay.ts`) hold each new `tools/call` for at most `GAP_HOLD_MS` (30 s, `src/adapters/claude-connection-policy.ts`, no env var or file) and release held calls in arrival order when the next connection is ready; the hold also ends on standby, detach and terminal. An expired call returns `claudeGapText`, which names the upgrade and the next step. A call already written to the closed connection is never resent. A push queued for a kept session is held by the existing delivery journal and delivered once with one receipt after reattach (`test/upgrade-keep-delivery.test.ts`).

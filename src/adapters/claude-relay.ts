@@ -4,7 +4,7 @@ import { createConnection, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, sep } from "node:path";
 import { channelProjectBase, type ChannelProject } from "../hub/channel-project-base.ts";
-import { claudeHeldReason, claudeOfflineText, claudeReconnectDelay, claudeTerminalClose, HELD_CLOSE, WIRE_MISMATCH_CLOSE, WIRE_MISMATCH_REASON, WIRE_MISMATCH_RETRY_MS } from "./claude-connection-policy.ts";
+import { claudeGapText, claudeHeldReason, claudeOfflineText, createGapHold, claudeReconnectDelay, claudeTerminalClose, HELD_CLOSE, WIRE_MISMATCH_CLOSE, WIRE_MISMATCH_REASON, WIRE_MISMATCH_RETRY_MS } from "./claude-connection-policy.ts";
 
 const LINE_LIMIT = 1024 * 1024;
 const REPLY_LIMIT = 8 * LINE_LIMIT;
@@ -70,6 +70,9 @@ async function relay(project: ChannelProject, initial: Descriptor, peer: string)
   let previousInstance: string | undefined, terminal: string | undefined, standby = false, delayedReason: string | undefined;
   let wake: (() => void) | undefined;
   const pending = new Map<RequestId, string | undefined>();
+  // #1807 T4: while a served connection is being re-established, a new tool call waits instead of failing at once.
+  let reconnecting = false;
+  const gap = createGapHold<{ line: string; id: RequestId }>({ expire: held => fail(held.id, "tools/call", claudeGapText(peer)) });
   const output = (line: string) => {
     const current = socket;
     if (!process.stdout.write(line + "\n") && current) {
@@ -87,6 +90,7 @@ async function relay(project: ChannelProject, initial: Descriptor, peer: string)
   const forward = (line: string, request: Frame) => {
     const id = request.id;
     if (!socket || socket.destroyed || !ready || pending.size >= MAX_PENDING || socket.writableLength > LINE_LIMIT) {
+      if (reconnecting && !terminal && request.method === "tools/call" && requestId(id) && gap.add({ line, id }, MAX_PENDING - pending.size)) return;
       if (requestId(id)) fail(id, request.method, offline());
       return;
     }
@@ -149,10 +153,13 @@ async function relay(project: ChannelProject, initial: Descriptor, peer: string)
         ready = served = true;
         admit(true);
         delayedReason = undefined;
+        reconnecting = false;
         if (initialized && previousInstance !== undefined && previousInstance !== status.instanceId)
           output(JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed" }));
         previousInstance = status.instanceId;
         flushEarly();
+        // Held calls were never written to a socket: run them now, in arrival order.
+        if (ownsStdio) for (const held of gap.release()) forward(held.line, frame(held.line));
         return;
       }
       if (!served || !ownsStdio) {
@@ -214,6 +221,9 @@ async function relay(project: ChannelProject, initial: Descriptor, peer: string)
       fail(id, method, terminal ? offline() : "Hub connection closed; the outcome may be unknown. Inspect the hub before repeating the request.", true);
     }
     pending.clear();
+    // A served connection that closed without a terminal, standby or wire-mismatch reason is a gap; the hold lasts until the next one is ready.
+    reconnecting = !terminal && ended?.code !== HELD_CLOSE && ended?.code !== WIRE_MISMATCH_CLOSE && (reconnecting || ended?.served === true);
+    if (!reconnecting) for (const held of gap.release()) fail(held.id, "tools/call", offline());
     if (terminal) break;
     await delay(ended?.code === WIRE_MISMATCH_CLOSE ? WIRE_MISMATCH_RETRY_MS : claudeReconnectDelay(attempt));
     if (stopped) break;
