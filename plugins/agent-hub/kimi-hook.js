@@ -85,7 +85,8 @@ function safeModelLabel(value) {
 }
 
 // src/primitives.ts
-var isRecord = (value) => !!value && typeof value === "object" && !Array.isArray(value);
+var isRecord = (value) => !!value && typeof value === "object" && !Array.isArray(value), shellQuote = (value) => `'${value.replace(/'/g, `'\\''`)}'`;
+var init_primitives = () => {};
 
 // node_modules/@staix/agent-mem/src/memory/platform.ts
 import { lstatSync as lstatSync2, realpathSync } from "fs";
@@ -329,6 +330,7 @@ var init_envelope = __esm(() => {
 var MAX_PUBLISH_BYTES, CONTROL_CHARS = "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]", CONTROL, HAS_CONTROL;
 var init_capabilities = __esm(() => {
   init_envelope();
+  init_primitives();
   MAX_PUBLISH_BYTES = 64 * 1024;
   CONTROL = new RegExp(CONTROL_CHARS, "g");
   HAS_CONTROL = new RegExp(CONTROL_CHARS);
@@ -970,6 +972,7 @@ class ControlWriteTelemetry {
 }
 var CONTROL_WRITE_KINDS, CONTROL_WRITE_PHASES, CONTROL_WRITE_SLOW_MS = 1000, CONTROL_WRITE_LOOP_DELAY_MS = 250, CONTROL_WRITE_SAMPLE_MS = 100, CONTROL_WRITE_MAX_LINE_BYTES = 2048, CONTROL_WRITE_MAX_DURATION_MS = 86400000, CONTROL_WRITE_REQUEST_MAX_AGE_MS, MAX_ACTIVE_REQUESTS = 128, MAX_ACTIVE_SPANS = 256, MAX_RECENT_SPANS = 512, MAX_LOOP_SPANS = 8, MIN_SYNC_PREFIX_MS = 10, MAX_REQUEST_HOPS = 16, MAX_EMITS_PER_MINUTE = 60, RATE_LIMIT_MS = 1000, currentTrace, OPERATIONS;
 var init_control_write_trace = __esm(() => {
+  init_primitives();
   CONTROL_WRITE_KINDS = [
     "hub_task_propose",
     "hub_review",
@@ -1461,6 +1464,7 @@ var init_src = __esm(() => {
   EXIT = Object.freeze({ ok: 0, fail: 1, usage: 2, tempfail: 75 });
 });
 // src/adapters/agy/hooks.ts
+init_primitives();
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "fs";
 import { homedir } from "os";
 import { isAbsolute, join, relative } from "path";
@@ -1615,6 +1619,7 @@ var AGY_FACTS_HOOK = { decode: decodeAgyHook, encode: encodeAgyHook, read: readA
 
 // src/adapters/kimi-tui-facts.ts
 init_project();
+init_primitives();
 import { closeSync as closeSync2, constants as constants2, fstatSync as fstatSync2, lstatSync as lstatSync4, openSync as openSync2, readSync as readSync2, readdirSync } from "fs";
 import { createHash as createHash2 } from "crypto";
 import { basename as basename2, dirname as dirname3, isAbsolute as isAbsolute3, join as join4, relative as relative2 } from "path";

@@ -1,6 +1,7 @@
+import { sha256Hex as digest } from "../primitives.ts";
 import { ADAPTERS } from "../adapters/registry.ts";
 import { Database } from "bun:sqlite";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { chmodSync, closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, unlinkSync } from "node:fs";
 import { isAbsolute, join, normalize } from "node:path";
 import { realPath } from "./project.ts";
@@ -56,7 +57,6 @@ function privateFile(path: string, missing = false): void {
     if (!stat.isFile() || stat.isSymbolicLink() || stat.mode & 0o077) return unavailable();
   } catch (error) { if (!missing || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
 }
-const digest = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
 
 /** Read one bounded project-local file; invalid evidence is deliberately distinct from no bookmark. */
 export function readRecoveryContinuity(stateDir: string, expected: RecoveryContinuityExpected): RecoveryContinuityReading {

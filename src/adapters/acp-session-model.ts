@@ -1,3 +1,4 @@
+import { asRecord as record } from "../primitives.ts";
 import { safeModelLabel } from "../omniroute/usage.ts";
 import { ACP_MODEL_OPTIONS_MAX, acpLogicalModelId, type AcpModelPolicy } from "./acp-model-policy.ts";
 
@@ -11,7 +12,6 @@ function label(value: unknown, policy: AcpModelPolicy | undefined): string | und
   const safe = safeModelLabel(id);
   return safe !== undefined && safe.toLowerCase() !== "unknown" ? safe : undefined;
 }
-const record = (value: unknown): Record<string, unknown> | undefined => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 /** The model in a `session/new` or `session/load` result (or a `configOptions`-only holder). */
 export function sessionModelId(session: unknown, policy?: AcpModelPolicy): string | undefined {
   const holder = record(session);

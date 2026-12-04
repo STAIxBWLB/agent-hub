@@ -1,3 +1,4 @@
+import { shellQuote } from "../../primitives.ts";
 import { NATIVE_ROUTING_POLICY, NATIVE_ADAPTER_POLICY } from "../definitions/native-adapter-policy.ts";
 import { runAgyEntry } from "./entry.ts";
 import type { AdapterDefinition, LaunchContext, LaunchPlan } from "../registry-types.ts";
@@ -5,7 +6,6 @@ import { AGY_REVIEWER_VARIANT } from "../definitions/reviewer-variants.ts";
 import { NATIVE_FACTS_HOOKS } from "../native-facts-hooks.ts";
 
 const DISPLAY = { palette: { fg: "#6558a6", bg: "#f1effa" } };
-const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
 
 function agyLaunch(ctx: LaunchContext): LaunchPlan {
   const argv = ["agy", ...ctx.userArgs], command = argv.map(shellQuote).join(" ");

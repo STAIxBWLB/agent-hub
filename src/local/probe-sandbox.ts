@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256Hex as digest } from "../primitives.ts";
 import { closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { realPath } from "../hub/project.ts";
@@ -25,7 +25,6 @@ interface ProofState { workspace: ProbeWorkspace; profile: string; digest: strin
 interface OwnedProofPath { file: string; dev: number; ino: number; directory: boolean; optional?: boolean; removed?: boolean }
 const proofs = new WeakMap<ProbeConfinement, ProofState>();
 let proofOwner: { workspace: ProbeWorkspace; stop(): Promise<void> } | undefined;
-const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
 const q = sbplString;
 const literal = (value: string) => `(literal ${q(value)})`;
 const subpath = (value: string) => `(subpath ${q(value)})`;
