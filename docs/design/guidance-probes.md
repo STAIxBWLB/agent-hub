@@ -13,6 +13,7 @@ paths:
   - src/hub/guidance-probes.ts
   - src/hub/guidance-probe-store.ts
   - src/hub/tasks.ts
+  - src/hub/tasks-guidance.ts
   - src/hub/operational-authority.ts
   - src/hub/daemon.ts
   - src/hub/control-client.ts

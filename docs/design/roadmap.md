@@ -19,6 +19,8 @@ paths:
   - src/hub/specs-task.ts
   - src/hub/board.ts
   - src/hub/tasks.ts
+  - src/hub/tasks-roadmap.ts
+  - src/hub/tasks-roadmap-plan.ts
   - src/hub/hub-tools.ts
   - src/hub/daemon.ts
   - src/hub/restart.ts
