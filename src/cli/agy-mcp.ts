@@ -1,3 +1,4 @@
+import { shellQuote } from "../primitives.ts";
 import { AGY_DEFINITION } from "../adapters/agy/definition.ts";
 import type { Stats } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -42,7 +43,6 @@ function parseJson(bytes: Buffer, name: string): JsonObject {
   try { return jsonFile(JSON.parse(bytes.toString("utf8")), name); }
   catch (error) { if (error instanceof SyntaxError) throw new Error(`${name} is invalid JSON`); throw error; }
 }
-function shellQuote(value: string): string { return `'${value.replace(/'/g, `'\\''`)}'`; }
 function shellUnquote(value: string): string | undefined {
   if (!value.startsWith("'") || !value.endsWith("'")) return undefined;
   let out = "";

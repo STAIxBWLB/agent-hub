@@ -1,3 +1,4 @@
+import { recordOrEmpty as object } from "../../primitives.ts";
 import { readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { readEvents } from "../../hub/events.ts";
@@ -23,7 +24,6 @@ export function nativeRecordedSessionState(binding: TerminalBinding, kind: "roll
 const startupArgs = (peer: RecoveryPeer): Record<string, string> => Object.fromEntries(["mode", "backend", "model", "route"]
   .flatMap(key => typeof peer.args?.[key] === "string" ? [[key, peer.args[key]!]] : []));
 const text = (value: unknown): value is string => typeof value === "string" && value.length > 0;
-const object = (value: unknown): Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
 export const CODEX_RECOVERY_SESSION: SessionPolicy = {
   contractKind: "codex",

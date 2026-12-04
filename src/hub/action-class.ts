@@ -1,3 +1,4 @@
+import { asRecord as object } from "../primitives.ts";
 import { basename, isAbsolute, relative, resolve } from "node:path";
 
 export const ACTION_CLASSES = ["publish", "external-write", "destroy", "install"] as const;
@@ -168,9 +169,6 @@ function commands(text: string, nest = 0): Command[] | undefined {
   return result;
 }
 
-function object(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-}
 /**
  * #725 (#1193): the device files a redirect can name without writing any file: `2>/dev/null` is the common case. Matched as the exact literal the command wrote, never as a resolved path, so
  * `/dev/../tmp/x`, `/dev//null`, `/dev/null/x` and `/dev/sda` stay outputs outside the root. Only `/dev/null` and `/dev/tty` are listed (the person's ruling): no descriptor stands behind either. `/dev/stdout`,

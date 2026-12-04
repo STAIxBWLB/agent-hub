@@ -1,9 +1,8 @@
+import { recordOrEmpty as object, isRecord as record } from "../../primitives.ts";
 import type { ContextReading } from "../../hub/context-window.ts";
-import { isRecord as record } from "../../primitives.ts";
 
 export const nonnegative = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
 export const positive = (n: unknown): n is number => nonnegative(n) && n > 0;
-const object = (v: unknown): Record<string, unknown> => record(v) ? v : {};
 export function claudeContext(value: unknown, sessionId: string, measuredAt: number): ContextReading {
   const c = object(value);
   const current = object(c.current_usage);

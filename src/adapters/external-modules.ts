@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
+import { sha256Hex as digest } from "../primitives.ts";
+import { randomUUID } from "node:crypto";
 import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -16,7 +17,6 @@ export { adapterModuleDeclarations, readAdapterModuleDeclarations, type AdapterM
 
 const MAX_MODULE_BYTES = 2 * 1024 * 1024;
 const ADAPTER_IMPORT = "@staix/agent-hub/adapter";
-const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 export interface ExternalModuleIdentity {
   readonly projectRoot: string;
   readonly modulePath: string;

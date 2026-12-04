@@ -1,3 +1,4 @@
+import { asRecord as record } from "../primitives.ts";
 import type { ReleaseGit } from "./sdlc-release.ts";
 
 export type ReleaseVersionPolicy =
@@ -13,8 +14,6 @@ export const DEFAULT_RELEASE_POLICY: ReleasePolicy = {
 };
 export const DEFAULT_RELEASE_NOTES_PATH = "docs/releases/v{version}.md";
 
-const record = (value: unknown): Record<string, unknown> | undefined =>
-  !!value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 
 function checkedNotesPath(value: unknown): string {
   if (typeof value !== "string" || value.length > 1024 || !value.includes("{version}")

@@ -1,8 +1,8 @@
+import { sha256Hex as digest } from "../primitives.ts";
 import { isNativeModelToken } from "./model-token.ts";
 import { codexReviewerQuota } from "./definitions/native-quota.ts";
 import { DENY_NAMES, DENY_SEGMENTS } from "@staix/agent-mem/platform";
 import { assessVersion, COMPAT } from "./compat.ts";
-import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -16,7 +16,6 @@ const TOOLS = ["hub_review", "hub_task_show"];
 /** A version refusal names only versions and a command, so the daemon may show it (#691). */
 class VersionRefusal extends Error {}
 const CAP = 128 * 1024, MAX_SERVERS = 64;
-const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 /** Conservative translation of the portable core's regex sources; unfamiliar syntax refuses the receipt. */
 export function codexCoreDenyGlobs(names: readonly string[] = DENY_NAMES, segments: readonly string[] = DENY_SEGMENTS): string[] {
   if (names.length > 64 || segments.length > 64) throw new Error("core deny policy bound exceeded");

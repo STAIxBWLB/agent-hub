@@ -473,10 +473,14 @@ var init_configured_adapter_policy = __esm(() => {
   ROLES = ["planner", "implementer", "verifier", "reviewer"];
 });
 
+// src/primitives.ts
+var isRecord = (value) => !!value && typeof value === "object" && !Array.isArray(value), shellQuote = (value) => `'${value.replace(/'/g, `'\\''`)}'`;
+var init_primitives = () => {};
+
 // src/cli/shell-quote.ts
-function shellQuote(value) {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
+var init_shell_quote = __esm(() => {
+  init_primitives();
+});
 
 // templates/presets/agents.json
 var agents_default;
@@ -598,6 +602,7 @@ function presetStatusById(id, presets = loadPresets()) {
 }
 var REPOSITORY_ROOT, KIND, BRIDGE_BUNDLE;
 var init_presets = __esm(() => {
+  init_shell_quote();
   init_agents();
   REPOSITORY_ROOT = new URL("../../", import.meta.url);
   KIND = /^[a-z][a-z0-9-]{0,31}$/;
@@ -646,6 +651,7 @@ var CONFIGURED_PULL_NOTICE = "pull-only TUI: messages wait for hub_inbox; no pus
 var init_configured_pull = __esm(() => {
   init_configured_adapter_policy();
   init_presets();
+  init_shell_quote();
   declarations = new WeakMap;
 });
 
@@ -1572,13 +1578,11 @@ var init_envelope = __esm(() => {
   NOTE_KINDS = ["decision", "finding", "contract", "fail"];
 });
 
-// src/primitives.ts
-var isRecord = (value) => !!value && typeof value === "object" && !Array.isArray(value);
-
 // src/hub/capabilities.ts
 var MAX_PUBLISH_BYTES, CONTROL_CHARS = "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]", CONTROL, HAS_CONTROL;
 var init_capabilities = __esm(() => {
   init_envelope();
+  init_primitives();
   MAX_PUBLISH_BYTES = 64 * 1024;
   CONTROL = new RegExp(CONTROL_CHARS, "g");
   HAS_CONTROL = new RegExp(CONTROL_CHARS);
@@ -2112,6 +2116,7 @@ class ControlWriteTelemetry {
 }
 var CONTROL_WRITE_KINDS, CONTROL_WRITE_PHASES, CONTROL_WRITE_SLOW_MS = 1000, CONTROL_WRITE_LOOP_DELAY_MS = 250, CONTROL_WRITE_SAMPLE_MS = 100, CONTROL_WRITE_MAX_LINE_BYTES = 2048, CONTROL_WRITE_MAX_DURATION_MS = 86400000, CONTROL_WRITE_REQUEST_MAX_AGE_MS, MAX_ACTIVE_REQUESTS = 128, MAX_ACTIVE_SPANS = 256, MAX_RECENT_SPANS = 512, MAX_LOOP_SPANS = 8, MIN_SYNC_PREFIX_MS = 10, MAX_REQUEST_HOPS = 16, MAX_EMITS_PER_MINUTE = 60, RATE_LIMIT_MS = 1000, currentTrace, OPERATIONS;
 var init_control_write_trace = __esm(() => {
+  init_primitives();
   CONTROL_WRITE_KINDS = [
     "hub_task_propose",
     "hub_review",
@@ -3262,6 +3267,7 @@ function readChannelInstanceConfig(cwd) {
 var builtinFactories, member, agyReviewer, declarations2, builtinCatalog, builtinPolicyOf, DECLARATION_SUPPORTED_PEERS, DECLARATION_PLANNER_PEERS, DECLARATION_REVIEW_POOL_KINDS, DECLARATION_DEFAULT_REVIEW_POOL, DECLARATION_START_MODE_PEERS, CONDUCTOR_START_PRIORITY, CONDUCTOR_START_PEERS, configuredFactories, INSTANCE_CONFIG_FILES;
 var init_declaration_data = __esm(() => {
   init_configured_pull();
+  init_shell_quote();
   init_configured_adapter_policy();
   init_presets();
   init_native_adapter_policy();
@@ -11543,6 +11549,7 @@ var init_specs = __esm(() => {
   init_git();
   init_project();
   init_specs_config();
+  init_primitives();
   init_specs_config();
   MAX_FRONTMATTER_BYTES = 8 * 1024;
   MAX_STAMPS_FILE_BYTES = 4 * 1024 * 1024;

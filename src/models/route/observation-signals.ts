@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256Hex as digest } from "../../primitives.ts";
 import { types } from "node:util";
 import { captureJudgeConversation, type JudgeMessage } from "./conversation-view.ts";
 import { captureStageInput, estimateStageInputTokens } from "./stage-input.ts";
@@ -33,7 +33,6 @@ interface ResultFacts {
 const WIRE_BYTES = 2_000_000;
 const OPERATION_BYTES = 256;
 const unavailable = Symbol("observation unavailable");
-const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
 const testName = /\b(?:test|tests|spec|specs|pytest|vitest|jest|cargo test|go test)\b|^(?:run_tests|run_test|unittest)$/iu;
 // Local lexical evidence only, never an executable/exit-status attestation.
 const testCommand = /\b(?:bun test|pytest|vitest|jest|cargo test|go test|npm test|pnpm test|yarn test)\b|(?:^|[\s;&|])(?:(?:bun|npm|pnpm|yarn)\s+(?:run\s+)?test(?:$|[\s:])|python(?:3(?:\.\d+)?)?\s+-m\s+(?:pytest|unittest)\b|(?:make|just)\s+test\b)/iu;

@@ -1,3 +1,4 @@
+import { recordOrEmpty as record } from "../../primitives.ts";
 import { quotaAccountUsage, type QuotaAccountUsage } from "../../hub/quota-account.ts";
 import { types } from "node:util";
 import type { UsageWindow } from "../../hub/budget.ts";
@@ -33,7 +34,6 @@ export function claudeWindows(rateLimits: any): UsageWindow[] {
 
 /** Bounds inspection of native detail rows; the native availableCount remains authoritative. */
 const MAX_RESET_CREDIT_DETAILS = 128;
-const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const epochMillis = (value: unknown): number | undefined => {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) return undefined;
   const ms = value * 1000;

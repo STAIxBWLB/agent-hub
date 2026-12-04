@@ -1,3 +1,4 @@
+import { asRecord as record } from "../primitives.ts";
 import { EscalationControl } from "../models/route/escalation-control.ts";
 import type { EscalationCategory, EscalationReply } from "../models/route/judge-replies.ts";
 import { diagnoseStageResult } from "../models/route/stage-diagnostics.ts";
@@ -207,7 +208,6 @@ export class ProgressObserver {
 }
 
 function key(peer: string, task: number): string { return `${peer}\0${task}`; }
-function record(value: unknown): Record<string, unknown> | undefined { return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined; }
 function boundedObservation(item: NativeToolObservation): NativeToolObservation {
   return {
     name: item.name.slice(0, 80),
