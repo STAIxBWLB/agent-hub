@@ -1,3 +1,5 @@
+import type { SessionContract } from "../hub/upgrade-session-contract.ts";
+import type { KeptSession } from "../hub/recovery-kept-roster.ts";
 import { scheduleRuntimeCapturePrune } from "../hub/runtime-capture-prune.ts";
 import { RecoveryLaunchError, type RecoveryLaunchFailure } from "./recovery-launch.ts";
 import { nativeRestoreGroup } from "../adapters/definitions/native-identity-defaults.ts";
@@ -30,6 +32,8 @@ const projectDefinition = (peer: string, root?: string) => {
 export interface RecoveryPeer {
   id: string;
   controlProtocol?: number;
+  reportedClaudeSessionId?: string;
+  claudeRelay?: true;
   /** Read-only source observation; never consumed as restoration arguments. */
   observation?: { kind: string; attached: boolean; sessionDigest?: string };
   /** Captured stable module/instance identity; never a portable current-owner proof. */
@@ -47,6 +51,7 @@ export interface Inspection {
   protocol?: number;
   protocolMin?: number;
   protocolMax?: number;
+  sessionContract?: SessionContract;
   peers: RecoveryPeer[];
   /** `waiting` (#272): what the running hub says keeps it from being quiet (busy peers, pending approvals); display only. */
   recovery?: { operationId?: string; phase?: string; ready?: boolean; waiting?: string[] };
@@ -63,6 +68,8 @@ export interface PlannedProject {
   blockers: string[];
   /** Unmanaged sessions (#206): their plugin reattaches to the new daemon; no terminal is closed or relaunched and no session id is compared. */
   reconnectOnly?: string[];
+  keptRoster?: readonly KeptSession[];
+  peerActions?: readonly { peerId: string; action: "keep" | "resume" | "fresh" | "blocked"; reason: string }[];
   /** Attached native terminals with neither a current live launcher record nor an independently verified terminal binding. */
   unrecordedTerminals?: string[];
   /** #215: Codex threads with no rollout and no turn the hub recorded; they restart as a new session, nothing to lose. */
@@ -77,6 +84,8 @@ export interface UpgradePlan {
   kind: "restart" | "upgrade";
   version: string;
   integrity?: string;
+  targetSessionContract?: SessionContract;
+  recreate?: true;
   sourceRoot: string;
   sourceDigest: string;
   projects: PlannedProject[];
@@ -580,7 +589,7 @@ function validateReceipt(id: string, op: RecoveryOperation, historical = false):
 export interface RecoveryDriver {
   stage(op: RecoveryOperation): Promise<{ root: string; digest: string; targetFeatures?: readonly string[] }>;
   inspect(project: Project, targetFeatures?: readonly string[], purpose?: "cleanup"): Promise<Inspection>;
-  prepare(project: Project, operation: string, instance: string, targetFeatures?: readonly string[]): Promise<void>;
+  prepare(project: Project, operation: string, instance: string, targetFeatures?: readonly string[], keptRoster?: readonly KeptSession[], targetContract?: SessionContract): Promise<void>;
   abort(project: Project, operation: string, instance: string): Promise<void>;
   commit(project: Project, operation: string, instance: string, targetFeatures?: readonly string[]): Promise<void>;
   closeTerminals(planned: PlannedProject, progress: ProjectProgress, op: RecoveryOperation, save: () => void): Promise<void>;
@@ -710,6 +719,8 @@ export async function runRecovery(id: string, driver: RecoveryDriver, home = hub
     const changed = extra ?? expected.find((peer) => {
       const current = active.find((p) => p.id === peer.id);
       if (closed(peer.id)) return !!current;
+      const kept = planned.keptRoster?.find(row => row.peerId === peer.id);
+      if (kept) return current?.reportedClaudeSessionId !== kept.sessionId;
       if (!current) return !again;
       return !planned.reconnectOnly?.includes(peer.id) && (current.threadId !== peer.threadId || current.sessionId !== peer.sessionId);
     });
@@ -727,7 +738,11 @@ export async function runRecovery(id: string, driver: RecoveryDriver, home = hub
       catch { console.warn("Recovery timing observation could not be saved; recovery continues"); }
     };
     const project = planned.project, instance = planned.source.instanceId!;
-    await driver.prepare(project, id, instance, targetFeatures);
+    if (planned.keptRoster !== undefined) {
+      await driver.prepare(project, id, instance, targetFeatures, planned.keptRoster, op.plan.targetSessionContract);
+    } else {
+      await driver.prepare(project, id, instance, targetFeatures);
+    }
     const startedAt = driver.now(), deadline = startedAt + idleTimeoutMs;
     const waitStep = op.step;
     if (waitStep) {

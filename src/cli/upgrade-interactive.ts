@@ -111,6 +111,8 @@ export function peerKind(planned: PlannedProject, peer: RecoveryPeer): "tui" | "
 
 function peerAction(planned: PlannedProject, peer: RecoveryPeer): string {
   if (peer.state === "offline") return "offline, left as it is";
+  const plannedAction = planned.peerActions?.find(row => row.peerId === peer.id);
+  if (plannedAction) return `${plannedAction.action}: ${plannedAction.reason}`;
   if (planned.unrecordedTerminals?.includes(peer.id)) return planned.reconnectOnly?.includes(peer.id)
     ? "attached, launcher unrecorded; reconnects by itself (its terminal is left alone)"
     : "attached, launcher unrecorded; end it in its terminal or resume the original conversation, then press [r] refresh";
@@ -127,7 +129,10 @@ function peerAction(planned: PlannedProject, peer: RecoveryPeer): string {
 const KINDS = { tui: "TUI", headless: "headless", unmanaged: "own", offline: "-" } as const;
 
 /** What the source says keeps it from being quiet; an older hub names only its busy peers. */
-const inProgress = (source: Inspection): string[] => source.recovery?.waiting ?? source.peers.filter((p) => p.state === "busy").map((p) => `${p.id} is busy`);
+const inProgress = (source: Inspection, kept: PlannedProject["keptRoster"]): string[] => {
+  const waiting = source.recovery?.waiting ?? source.peers.filter(peer => peer.state === "busy").map(peer => `${peer.id} is busy`);
+  return waiting.filter(line => !kept?.some(row => line === `${row.peerId} is busy`));
+};
 
 export function planLines(plan: UpgradePlan, current: string): string[] {
   const lines = [plan.kind === "upgrade" ? `upgrade to ${plan.version} (coordinator ${current})` : `restart on ${plan.version}`];
@@ -135,7 +140,7 @@ export function planLines(plan: UpgradePlan, current: string): string[] {
     lines.push("", `${p.project.id}  ${p.project.root}  hub ${p.source.version ?? "unknown"} (${p.source.state})`);
     const width = Math.max(0, ...p.source.peers.map((peer) => peer.id.length));
     for (const peer of p.source.peers) lines.push(`  ${peer.id.padEnd(width)}  ${peer.state.padEnd(7)}  ${KINDS[peerKind(p, peer)].padEnd(8)}  ${peerAction(p, peer)}`);
-    const waiting = inProgress(p.source);
+    const waiting = inProgress(p.source, p.keptRoster);
     if (waiting.length) lines.push(`  in progress: ${waiting.join(", ")} (apply waits up to 10 minutes for it, then leaves this hub running)`);
     for (const blocker of p.blockers) lines.push(`  blocker: ${blocker}`);
   }

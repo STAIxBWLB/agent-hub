@@ -105,6 +105,7 @@ import { startMcpEndpoint, type McpEndpoint, type McpHello, type McpSessionServe
 import { ListedTools, PushBuffers, serveMcpSession } from "./mcp-endpoint-serve.ts";
 import { requiredChecksFor } from "./sdlc-merge.ts";
 import { discoverInitChecks } from "../cli/init-required-checks.ts";
+import { assertKeptRosterCurrent, readKeptRoster, type KeptRoster } from "./recovery-kept-roster.ts";
 import { claudePeer as defaultChannelPeer, claudeStateFile, isClaudeSessionUuid, ownTerminalRow, pathEvidence, transcriptPersisted } from "./claude-state.ts";
 import { peerRosterConfig, rosterAllows, staleInstanceKey, type PeerRoster } from "./roster.ts";
 import { KNOWN_PEERS, OPTIONAL_PEERS, PLANNER_PEERS, SUPPORTED_PEERS, START_MODE_PEERS, isSupportedPeer, STARTABLE_PEERS, isStartablePeer } from "../adapters/registry.ts";
@@ -262,7 +263,7 @@ import { MAX_HOP, isInvocationKind, newEnvelope, parseMarker, replyParent, sanit
 import { BasePeer, type FrontendProxyPort, type PeerAdapter, type PeerTakeoverClaim } from "./peers.ts";
 import { ClaudeTodoSource, DoingTracker, readAiTitle, DOING_STUB, SESSION_TITLE_HINT, sessionTitleText, sessionTitleBindings, unnamedSessionLabel, type DoingKind, type PeerDoing, type TitleCursor } from "./peer-doing.ts";
 import { MemoryClient } from "../memory/client.ts";
-import { VERSION, displayVersion } from "../version.ts";
+import { SESSION_CONTRACT, VERSION, displayVersion } from "../version.ts";
 import { appendRecords, ResearchTail, taskRecords } from "./research.ts";
 import { readEvidence } from "./research-record.ts";
 import { memoryFigures, onlyTaskMemory, UNKNOWN_MEMORY_FIGURES, type MemoryFigures } from "./research-memory.ts";
@@ -519,6 +520,7 @@ interface Client {
   session?: true;
   launchId?: string;
   claudeSessionId?: string;
+  claudeRelay?: boolean;
   /** Display-only retained standby id; peer operations stay fenced until ownsSocket confirms attachment. */
   standbyId?: string;
   /** Host-minted per connection and durable only as a private replay comparator; never a token, live authority or wire claim. */
@@ -1566,6 +1568,10 @@ export async function startDaemon(opts: DaemonOptions) {
   let recoveryPhase: RecoveryPhase | undefined;
   let recoveryCommitted = false;
   let recoveryPeerSnapshot: RestartPeerSnapshot[] | undefined;
+  let keptRoster: KeptRoster | undefined;
+  const liveClaudeRecoverySession = (id: string): string | undefined => claudeLaunchProof.owner(id)?.reportedClaudeSessionId;
+  const recoveryBusy = (peer: PeerAdapter) => peer.state === "busy"
+    && !(keptRoster?.operationId === recoveryOperationId && keptRoster?.sessions.has(peer.id));
   let recoveryLeaseTimer: ReturnType<typeof setTimeout> | undefined;
   const recoveryActive = () => !!recoveryOperationId && (recoveryPhase !== "released" || bus.isRecoveryHeld);
   if (restored) {
@@ -1598,6 +1604,7 @@ export async function startDaemon(opts: DaemonOptions) {
       recoveryOperationId = undefined;
       recoveryPhase = undefined;
       recoveryPeerSnapshot = undefined;
+      keptRoster = undefined;
       budget.setRecoveryHold(false);
       removeRestartSnapshot(opts.stateDir);
       writeStatus();
@@ -7183,7 +7190,7 @@ export async function startDaemon(opts: DaemonOptions) {
   };
   let releasing = false; // gone-owner release (#6) and the ready sweep (#34): one run at a time, and a recovery commit waits for it
   const recoveryReady = () => {
-    if (!recoveryActive() || releasing || taskOpsInFlight !== 0 || tasks.checksPending() !== 0 || piCallsInFlight() !== 0 || permissions.size !== 0 || starting.size !== 0 || requestedPeerStops.size !== 0 || rosterChanging !== undefined || !budget.recoverySettled || [...bus.peers.values()].filter(peer => !peer.id.includes("@")).some((peer) => peer.state === "busy" || ("recoveryReady" in peer && peer.recoveryReady !== true))) return false;
+    if (!recoveryActive() || releasing || taskOpsInFlight !== 0 || tasks.checksPending() !== 0 || piCallsInFlight() !== 0 || permissions.size !== 0 || starting.size !== 0 || requestedPeerStops.size !== 0 || rosterChanging !== undefined || !budget.recoverySettled || [...bus.peers.values()].filter(peer => !peer.id.includes("@")).some((peer) => recoveryBusy(peer) || ("recoveryReady" in peer && peer.recoveryReady !== true))) return false;
     if (tasks.guidanceProbesPending() !== 0) return false; // Active and uncertain fixture work retains its project lane.
     if (checkPending.size !== 0) return false;
     if (mergeReadbackPass) return false; // A host readback awaiting GitHub must settle before recovery commits.
@@ -11405,7 +11412,7 @@ export async function startDaemon(opts: DaemonOptions) {
     blockers: [
       ...(starting.size ? ["peer startup in progress"] : []),
       ...(!budget.recoverySettled ? ["budget transition in progress"] : []),
-      ...([...bus.peers].filter(([id, peer]) => !id.includes("@") && peer.state === "busy").map(([id]) => `${id} is busy`)),
+      ...([...bus.peers].filter(([id, peer]) => !id.includes("@") && recoveryBusy(peer)).map(([id]) => `${id} is busy`)),
       ...(permissions.size ? ["pending approvals"] : []),
       // #272: the rest of what recoveryReady() waits for, so the upgrade screen can name the wait. Display only.
       ...(taskOpsInFlight !== 0 ? ["a task command in flight"] : []),
@@ -11426,15 +11433,18 @@ export async function startDaemon(opts: DaemonOptions) {
     peers: Object.fromEntries([...(recoveryPeerSnapshot ?? []), ...Object.values(recoveryPeers()).filter((peer) => !(recoveryPeerSnapshot ?? []).some((saved) => saved.id === peer.id))].map((peer) => {
       const now = recoveryPeers()[peer.id];
       const owner = bus.peers.get(peer.id), definition = definitionOf(peer.id);
-      const observation = definition?.transport === "claude-channel" && isWsPeer(owner)
-        ? { kind: definition.kind, attached: owner.attached, ...(now?.sessionId === undefined ? {} : { sessionDigest: recoverySessionDigest(now.sessionId) }) } : undefined;
+      const channel = definition?.transport === "claude-channel" && isWsPeer(owner) ? owner : undefined;
+      const observation = channel && definition
+        ? { kind: definition.kind, attached: channel.attached, ...(now?.sessionId === undefined ? {} : { sessionDigest: recoverySessionDigest(now.sessionId) }) } : undefined;
       const visible = recoveryPhase === "restored" || recoveryPhase === "released" ? now ?? { id: peer.id, state: "offline", queueIds: bus.queueIds(peer.id) }
         : now ? { ...peer, ...now, queueIds: now.queueIds } : peer;
-      return [peer.id, { ...visible, ...(observation === undefined ? {} : { observation }) }];
+      const reported = channel?.reportedClaudeSessionId;
+      return [peer.id, { ...visible, ...(observation === undefined ? {} : { observation }),
+        ...(reported ? { reportedClaudeSessionId: reported } : {}), ...(reported && channel?.claudeRelay ? { claudeRelay: true } : {}) }];
     })),
   });
   const recoveryError = (error: string) => ({ t: "recovery", ok: false, error });
-  async function recoveryOp(msg: any, checkCurrent: () => void = () => {}): Promise<Record<string, unknown>> {
+  async function recoveryOp(msg: any, checkCurrent: () => void = () => {}, approvedPrepare?: ConductorRecoveryBinding): Promise<Record<string, unknown>> {
     checkCurrent();
     if (typeof msg.op !== "string" || !["inspect", "prepare", "commit", "abort", "release"].includes(msg.op)) return recoveryError("unknown recovery operation");
     if (typeof msg.expectedInstanceId !== "string" || msg.expectedInstanceId !== instanceId) return recoveryError("expected daemon instance does not match");
@@ -11664,9 +11674,30 @@ export async function startDaemon(opts: DaemonOptions) {
         recoveryOperationId = undefined;
         recoveryPhase = undefined;
         recoveryPeerSnapshot = undefined;
+        keptRoster = undefined;
       }
       if (recoveryOperationId && recoveryOperationId !== op) return recoveryError("another recovery operation is active");
       { const error = incompatibleRecoveryTarget(); if (error) return recoveryError(error); }
+      try {
+        if (approvedPrepare) {
+          const operation = readOperation<import("../cli/upgrade.ts").RecoveryOperation>(op);
+          const { fingerprint, ...body } = operation.plan;
+          const { planFingerprint } = await import("../cli/upgrade.ts");
+          checkCurrent();
+          if (rosterChanging || requestedPeerStops.size || recoveryCommitted || recoveryOperationId && recoveryOperationId !== op)
+            throw new RecoveryAuthorityError();
+          const row = operation.plan.projects.find(item => item.project.id === projectId);
+          if (fingerprint !== approvedPrepare.planFingerprint || planFingerprint(body) !== fingerprint ||
+            !row || JSON.stringify(row.keptRoster) !== JSON.stringify(msg.keptRoster) ||
+            JSON.stringify(operation.plan.targetSessionContract) !== JSON.stringify(msg.targetSessionContract))
+            throw new RecoveryAuthorityError();
+        }
+        const proposed = readKeptRoster(op, msg.keptRoster, msg.targetSessionContract, SESSION_CONTRACT, liveClaudeRecoverySession);
+        if (keptRoster?.operationId === op && (keptRoster.sessions.size !== proposed.sessions.size ||
+          [...keptRoster.sessions].some(([id, row]) => proposed.sessions.get(id)?.sessionId !== row.sessionId)))
+          return recoveryError("kept Claude roster changed during preparation; abort this operation and run ahub upgrade again");
+        keptRoster = proposed;
+      } catch (error) { return recoveryError((error as Error).message); }
       recoveryOperationId = op;
       if (!recoveryPhase) recoveryPhase = "preparing";
       armRecoveryLease();
@@ -11677,7 +11708,7 @@ export async function startDaemon(opts: DaemonOptions) {
       await bus.fenceRecovery();
       checkCurrent();
       { const error = incompatibleRecoveryTarget(); if (error) return recoveryError(error); }
-      const blocked = [...bus.peers].filter(([id, peer]) => !id.includes("@") && peer.state === "busy").map(([id]) => id);
+      const blocked = [...bus.peers].filter(([id, peer]) => !id.includes("@") && recoveryBusy(peer)).map(([id]) => id);
       if (!blocked.length && permissions.size === 0 && recoveryReady()) {
         recoveryPeerSnapshot ??= Object.values(recoveryPeers());
         recoveryPhase = "prepared";
@@ -11696,12 +11727,15 @@ export async function startDaemon(opts: DaemonOptions) {
       recoveryOperationId = undefined;
       recoveryPhase = undefined;
       recoveryPeerSnapshot = undefined;
+      keptRoster = undefined;
       clearTimeout(recoveryLeaseTimer);
       budget.setRecoveryHold(false); tasks.scheduleQueuePressureRecheck(); tasks.refreshReviewerQuotaWaits();
       writeStatus();
       return { t: "recovery", ok: true, aborted: true, recovery: recoveryView() };
     }
     if (msg.op === "commit") {
+      try { if (keptRoster?.operationId === op) assertKeptRosterCurrent(keptRoster, liveClaudeRecoverySession); }
+      catch (error) { return recoveryError((error as Error).message); }
       if ((recoveryPhase !== "prepared" && recoveryPhase !== "preparing") || !recoveryReady()) return recoveryError("recovery is not ready; inspect until peers are idle, approvals are complete and completion checks have finished");
       // Person ruling 2026-10-19: upgrade is excluded from release resource gates; original readiness still binds.
       recoveryPhase = "prepared";
@@ -11752,6 +11786,7 @@ export async function startDaemon(opts: DaemonOptions) {
       }
       archiveRestartSnapshot(opts.stateDir, op);
       recoveryPhase = "released";
+      keptRoster = undefined;
       clearTimeout(recoveryLeaseTimer);
       reconcileGuidanceProbes();
       bus.setRecoveryHold(false);
@@ -12609,6 +12644,7 @@ export async function startDaemon(opts: DaemonOptions) {
       case "recovery": {
         let recoveryMessage = msg;
         let recoveryCurrent: () => void = () => {};
+        let approvedPrepare: ConductorRecoveryBinding | undefined;
         if (c.role !== "console") {
           try {
             if (!["inspect", "prepare", "commit", "abort", "release"].includes(msg.op)) throw new RecoveryAuthorityError();
@@ -12621,11 +12657,12 @@ export async function startDaemon(opts: DaemonOptions) {
               recoveryCurrent = () => { current(); assertConductorRecovery(proof); if (recoveryTargetDigest(raw.kind, raw.targetRoot) !== raw.targetDigest) throw new RecoveryAuthorityError(); };
               recoveryCurrent();
               recoveryMessage = { ...msg, targetFeatures: readRecoveryTargetFeatures(raw.targetRoot) };
+              if (msg.op === "prepare" && msg.keptRoster !== undefined) approvedPrepare = raw;
             } else recoveryCurrent = current;
             recoveryCurrent();
           } catch { return void reply(recoveryError("conductor recovery authority unavailable; the person runs it in ahub console or a terminal")); }
         }
-        void recoveryOp(recoveryMessage, recoveryCurrent).then(reply, (error) => {
+        void recoveryOp(recoveryMessage, recoveryCurrent, approvedPrepare).then(reply, (error) => {
           if (isDatabaseBusy(error)) {
             try { log(`recovery ${sanitize(String(msg.op))} database contention: ${databaseBusySite(error).join("\n")}`); } catch { /* the reply still settles its rid */ }
             const busy = new RecoveryDatabaseBusy();
@@ -14406,7 +14443,7 @@ export async function startDaemon(opts: DaemonOptions) {
     try {
       client = await ControlClient.inProcess((receive, closed) => {
         sock = {
-          data: { authed: false } as Client,
+          data: { authed: false, claudeRelay: hello.relay === true } as Client,
           get readyState() { return open ? WebSocket.OPEN : WebSocket.CLOSED; },
           send: (text: string) => { let msg: unknown; try { msg = JSON.parse(text); } catch { return; } queueMicrotask(() => receive(msg)); },
           close: (code?: number, reason?: string) => { if (!open) return; open = false; try { controlWebsocket.close!(sock, code ?? 1000, reason ?? ""); } finally { if (established) { if (hello.relay && code !== undefined && code !== 1000) refuse(reason ?? "", code); closeEndpoint(); } closed(code ?? 1000, reason ?? ""); } },

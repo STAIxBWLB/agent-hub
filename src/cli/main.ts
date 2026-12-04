@@ -702,13 +702,13 @@ async function onTerminal(screens: (io: ScreenIO) => Promise<void>, presentation
   } finally { process.off("SIGINT", onInterrupt); rl.close(); }
 }
 
-function upgradeHost(kind: "restart" | "upgrade", version: string): UpgradeHost {
+function upgradeHost(kind: "restart" | "upgrade", version: string, recreate = false): UpgradeHost {
   const scope = cwd;
   return {
-    plan: () => makeUpgradePlan(kind, version, scope),
+    plan: () => makeUpgradePlan(kind, version, scope, undefined, undefined, recreate),
     apply: async (plan, interrupted) => {
       assertLifecycleAvailable(cwd);
-      const current = await makeUpgradePlan(kind, plan.version, scope);
+      const current = await makeUpgradePlan(kind, plan.version, scope, undefined, undefined, recreate);
       if (current.fingerprint !== plan.fingerprint) throw new Error("the plan changed during review; review it again");
       // The check above takes seconds: a Ctrl+C in that time is still a no.
       if (interrupted()) throw new Error("interrupted; nothing was started");
@@ -784,9 +784,9 @@ async function stoppedUpgrade(to: string, all: boolean, display: ReturnType<type
 async function upgrade(kind: "restart" | "upgrade"): Promise<void> {
   const display = recoveryDisplay();
   const { one, rest } = takeFlags(display.args, ["--to"], []);
-  if (rest.some((a) => !["--dry-run", "--yes", ...(kind === "upgrade" ? ["--all-stopped"] : [])].includes(a)) || (kind === "restart" && one["--to"])) fail("usage: ahub upgrade [--project <path|id> | --all-stopped] [--to <version>] [--dry-run] [--yes] | ahub restart [--dry-run] [--yes]");
+  if (rest.some((a) => !["--dry-run", "--yes", ...(kind === "upgrade" ? ["--all-stopped", "--recreate"] : [])].includes(a)) || (kind === "restart" && one["--to"])) fail("usage: ahub upgrade [--project <path|id> | --all-stopped] [--to <version>] [--recreate] [--dry-run] [--yes] | ahub restart [--dry-run] [--yes]");
   const yes = rest.includes("--yes"), dry = rest.includes("--dry-run") || (display.json && !yes);
-  const allStopped = rest.includes("--all-stopped");
+  const allStopped = rest.includes("--all-stopped"), recreate = rest.includes("--recreate");
   if (allStopped && selector !== undefined) fail("--all-stopped and --project are conflicting selectors: --all-stopped covers every registered stopped project");
   // #272: on a terminal, with neither flag, the plan is reviewed, applied and followed in one session.
   const interactive = !dry && !yes && humanRecovery(display.json);
@@ -819,8 +819,8 @@ async function upgrade(kind: "restart" | "upgrade"): Promise<void> {
   }
   if (kind === "upgrade" && await stoppedUpgrade(to!, allStopped, display, yes, dry)) return;
   if (kind === "upgrade") warn("Kimi now defaults to its own TUI (pull-only) in projects without peers.kimi.start_mode; to keep ACP, run the next command", "ahub settings set peers.kimi.start_mode headless");
-  if (interactive) return onTerminal((io) => planScreen(upgradeHost(kind, to ?? VERSION), io), display.options);
-  const plan = await makeUpgradePlan(kind, to ?? VERSION, cwd, undefined, conductorPeer);
+  if (interactive) return onTerminal((io) => planScreen(upgradeHost(kind, to ?? VERSION, recreate), io), display.options);
+  const plan = await makeUpgradePlan(kind, to ?? VERSION, cwd, undefined, conductorPeer, recreate);
   if (conductorPeer) await preflightConductorRecovery(plan, conductorPeer);
   const jsonApply = display.json && yes && !dry;
   // #814: a person reading a pipe or a dry run gets the plan screen's rows, with every blocker, reconnect-only session and
@@ -842,7 +842,7 @@ async function upgrade(kind: "restart" | "upgrade"): Promise<void> {
       if (!/^(y|yes)$/i.test((await rl.question("Apply this project list and restore its sessions? [y/N] ")).trim())) return;
     } finally { rl.close(); }
   }
-  const current = await makeUpgradePlan(kind, plan.version, cwd, undefined, conductorPeer);
+  const current = await makeUpgradePlan(kind, plan.version, cwd, undefined, conductorPeer, recreate);
   if (current.fingerprint !== plan.fingerprint) fail("plan changed during review; run the command again");
   const routingDefaults = conductorPeer ? await preflightConductorRecovery(plan, conductorPeer) : undefined;
   const sourceRoot = preserveSource(plan);

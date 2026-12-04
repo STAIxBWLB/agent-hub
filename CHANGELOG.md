@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - Review anchors use the shared AREV validator and refuse paths such as `" .env"` when the trimmed path is denied (Refs #1874).
+- Controlled upgrades can keep compatible attached Claude sessions open while the hub changes versions. Use `--recreate` to restart them with the previous plan (Refs #1807).
 
 - The bundled plugin relays MCP over the project socket on a serving daemon and falls back to the existing bridge on older daemons (Refs #1780).
 - Roadmap mirror sync reads only bound or recovered milestone members plus batched GraphQL desired issues, and live issue states resolve up to 1,000 linked issues in batched GraphQL reads (Refs #1850).

@@ -6,8 +6,19 @@ import { configRepositoryPresent } from "./config-trust.ts";
 import { childEnv } from "./child-process.ts";
 import { hubGitSync } from "./git.ts";
 
+export type SessionContract = Readonly<{ claude: number; codex: number }>;
+
+export function parseSessionContract(value: unknown): SessionContract | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return;
+  const row = value as Record<string, unknown>;
+  const { claude, codex } = row;
+  if (Object.keys(row).length !== 2 || typeof claude !== "number" || !Number.isSafeInteger(claude) || claude <= 0
+    || typeof codex !== "number" || !Number.isSafeInteger(codex) || codex <= 0) return;
+  return value as SessionContract;
+}
+
 export type RuntimeProject = Pick<Project, "id" | "root" | "stateDir">;
-export interface ProjectRuntimeSelection { version: string; root: string; digest: string; kind: "restart" | "upgrade" }
+export interface ProjectRuntimeSelection { version: string; root: string; digest: string; kind: "restart" | "upgrade"; sessionContract?: SessionContract }
 export interface ProjectRuntimeIdentity extends ProjectRuntimeSelection {
   schema: 1; projectId: string; projectRoot: string; stateDir: string; instanceId: string | null;
 }
@@ -23,13 +34,15 @@ const invalid = (): Error => new Error("project runtime record is invalid; inspe
 export function parseProjectRuntime(project: RuntimeProject, input: unknown): ProjectRuntimeIdentity {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw invalid();
   const row = input as Record<string, unknown>;
-  if (Object.keys(row).sort().join(",") !== "digest,instanceId,kind,projectId,projectRoot,root,schema,stateDir,version"
+  const sessionContract = parseSessionContract(row.sessionContract);
+  if (Object.keys(row).filter(key => key !== "sessionContract").sort().join(",") !== "digest,instanceId,kind,projectId,projectRoot,root,schema,stateDir,version"
+    || (Object.hasOwn(row, "sessionContract") && !sessionContract)
     || row.schema !== 1 || row.projectId !== project.id || row.projectRoot !== project.root || row.stateDir !== project.stateDir
     || !version(row.version) || !pathText(row.root) || typeof row.digest !== "string" || row.digest.length !== 64 || !/^[a-f0-9]{64}$/.test(row.digest)
     || row.kind !== "restart" && row.kind !== "upgrade"
     || row.instanceId !== null && (typeof row.instanceId !== "string" || /^[a-zA-Z0-9-]{1,128}$/.exec(row.instanceId)?.[0] !== row.instanceId)) throw invalid();
   return { schema: 1, projectId: project.id, projectRoot: project.root, stateDir: project.stateDir,
-    version: row.version, root: row.root, digest: row.digest, kind: row.kind, instanceId: row.instanceId as string | null };
+    version: row.version, root: row.root, digest: row.digest, kind: row.kind, instanceId: row.instanceId as string | null, ...(sessionContract ? { sessionContract } : {}) };
 }
 
 const ACCESS = Symbol("project runtime access");
@@ -147,7 +160,7 @@ export function readProjectRuntimeReference(project: RuntimeProject): ProjectRun
 /** Caller holds the shared runtime-capture lock until publication and its launch/reference effects finish. */
 function writeRuntimeState(project: RuntimeProject, runtime: ProjectRuntimeSelection, instanceId: string | null): ProjectRuntimeIdentity {
   const record = parseProjectRuntime(project, { schema: 1, projectId: project.id, projectRoot: project.root, stateDir: project.stateDir,
-    version: runtime.version, root: runtime.root, digest: runtime.digest, kind: runtime.kind, instanceId });
+    version: runtime.version, root: runtime.root, digest: runtime.digest, kind: runtime.kind, instanceId, ...(runtime.sessionContract ? { sessionContract: runtime.sessionContract } : {}) });
   assertExecutableRuntimeRoot(record.root);
   readProjectRuntimeReference(project); // refuse to overwrite an unknown binding or an unsafe file
   const body = JSON.stringify(record);

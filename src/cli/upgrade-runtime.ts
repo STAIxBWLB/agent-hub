@@ -5,7 +5,11 @@ import { configuredCommands } from "../adapters/compat.ts";
 import { recoveryVersionGates, readRecoveryVersionPreflight } from "./recovery-version-preflight.ts";
 import { authorizeConductorOperation, conductorRecoveryBinding } from "./conductor-recovery.ts";
 import { resolveAcceptedBinding } from "./recovery-guidance.ts";
-import { claudeStateFile } from "../hub/claude-state.ts";
+import { planClaudeKeep, targetBridgeWindow, type KeepDecision } from "./upgrade-keep-plan.ts";
+import type { KeptSession } from "../hub/recovery-kept-roster.ts";
+import { readProjectRuntime } from "../hub/project-runtime-state.ts";
+import { readSessionContract, type SessionContract } from "../hub/upgrade-session-contract.ts";
+import { isClaudeSessionUuid, claudeStateFile } from "../hub/claude-state.ts";
 import { ADAPTERS, definitionOf } from "../adapters/registry.ts";
 import { readInstanceConfig, readInstanceConfigLayers } from "../hub/instance-config.ts";
 import { readRecoveryWaits } from "./recovery-waits.ts";
@@ -317,6 +321,8 @@ export async function inspectRecovery(project: Project, targetFeatures?: readonl
   return { state: "running", instanceId: status.instanceId, version: status.version, ...wire,
     recovery: { operationId: response.recovery?.operationId, phase: response.recovery?.phase, ready: response.recovery?.ready, ...(waiting.length ? { waiting } : {}) }, peers: peers.map((peer) => ({ id: peer.id, state: peer.state,
       ...(protocolWindow(peer.controlProtocol) ? { controlProtocol: peer.controlProtocol } : {}),
+      ...(isClaudeSessionUuid(peer.reportedClaudeSessionId) ? { reportedClaudeSessionId: peer.reportedClaudeSessionId } : {}),
+      ...(peer.claudeRelay === true ? { claudeRelay: true as const } : {}),
       ...(peer.observation === undefined ? {} : { observation: peer.observation }),
       ...(peer.externalInstance === undefined ? {} : { externalInstance: peer.externalInstance }),
       ...(peer.threadId ? { threadId: peer.threadId } : {}), ...(peer.sessionId ? { sessionId: peer.sessionId } : {}),
@@ -324,14 +330,14 @@ export async function inspectRecovery(project: Project, targetFeatures?: readonl
       ...(peer.launch ? { args: Object.fromEntries(Object.entries(peer.launch).filter(([k, v]) => ["model", "route", "sessionFile", "mode", "backend"].includes(k) && typeof v === "string")) as Record<string, string> } : {}) })), blockers: [] };
 }
 
-export async function makeUpgradePlan(kind: "restart" | "upgrade", version: string, selectedRoot?: string, run: RunCommand = runCommand, conductorPeer?: string): Promise<UpgradePlan> {
+export async function makeUpgradePlan(kind: "restart" | "upgrade", version: string, selectedRoot?: string, run: RunCommand = runCommand, conductorPeer?: string, recreate = false): Promise<UpgradePlan> {
   const projects = registeredProjects();
   const selected = selectedRoot === undefined ? undefined : canonicalPath(selectedRoot);
   const sourceDigest = packageDigest(PACKAGE_ROOT);
   const currentVersion = JSON.parse(readFileSync(join(PACKAGE_ROOT, "package.json"), "utf8")).version;
   const release = kind === "upgrade" ? await registryRelease(version, run) : undefined;
   const body: Omit<UpgradePlan, "fingerprint"> = { schema: 1, kind, version: kind === "restart" ? currentVersion : version,
-    sourceRoot: PACKAGE_ROOT, sourceDigest, ...(release ? { integrity: release.integrity } : {}), ...(selected === undefined ? {} : { scope: { projectRoot: selected } }), projects: [], blockers: [] };
+    sourceRoot: PACKAGE_ROOT, sourceDigest, ...(recreate ? { recreate: true } : {}), ...(release ? { integrity: release.integrity } : {}), ...(selected === undefined ? {} : { scope: { projectRoot: selected } }), projects: [], blockers: [] };
   if (kind === "upgrade" && selected === undefined) {
     try {
       if ((await run([...SHARED_CHANNEL_VERSION_ARGV], { timeoutMs: 10_000 })).code !== 0) body.blockers.push("shared Claude plugin installer is unavailable");
@@ -344,6 +350,21 @@ export async function makeUpgradePlan(kind: "restart" | "upgrade", version: stri
       if (recoveryProtocol(manager) === undefined) body.blockers.push("manager requires manual bootstrap with its matching CLI before current-protocol recovery");
     } catch { body.blockers.push("manager ownership manifest is unreadable"); }
   }
+  let targetContractChecked = false;
+  let packageRoot: string | undefined;
+  const loadTargetContract = async () => {
+    if (targetContractChecked) return;
+    targetContractChecked = true;
+    if (kind === "restart") {
+      packageRoot = PACKAGE_ROOT;
+    } else {
+      const descriptor = await registryRelease(body.version, run, true);
+      if (descriptor.integrity !== release!.integrity) throw new Error("release identity changed; run ahub upgrade again");
+      if (!descriptor.sessionContract) return;
+      packageRoot = (await stageRelease(body.version, descriptor.integrity, run, hubHome(), selected !== undefined)).root;
+    }
+    body.targetSessionContract = readSessionContract(packageRoot);
+  };
   const orcaProjects = new Set<string>();
   for (const project of projects) {
     if (kind === "restart" && selected === undefined || selected !== undefined && project.root !== selected) continue;
@@ -351,10 +372,31 @@ export async function makeUpgradePlan(kind: "restart" | "upgrade", version: stri
     try { source = await inspectRecovery(project, undefined, undefined, conductorPeer); }
     catch { source = { state: "unavailable", peers: [], blockers: ["source recovery metadata could not be authenticated"] }; }
     if (source.state === "stopped" || source.state === "missing") continue;
+    try {
+      const selectedRuntime = readProjectRuntime(project);
+      if (selectedRuntime?.instanceId === source.instanceId && selectedRuntime?.version === source.version && selectedRuntime?.sessionContract)
+        source.sessionContract = selectedRuntime.sessionContract;
+    } catch { /* A source without an authenticated selection uses the legacy plan. */ }
     const blockers = [...source.blockers];
     if (!RECOVERY_SOURCE_PROTOCOLS.includes(source.protocol as (typeof RECOVERY_SOURCE_PROTOCOLS)[number]) || source.state !== "running") blockers.push(`manual-bootstrap-required: an authenticated source overlapping protocols ${PROTOCOL_MIN}..${PROTOCOL}, or an explicit recovery protocol 9..15, is required`);
     if (source.recovery?.operationId && source.recovery.phase !== "released") blockers.push(`existing recovery operation ${source.recovery.operationId} must be resolved first`);
     const sessions: Partial<Record<TerminalBinding["peer"], string | SessionRef>> = {};
+    let accepted: ReturnType<typeof protocolWindow>;
+    const comparesContracts = source.peers.some(peer => {
+      if (peer.state === "offline") return false;
+      const adapter = projectDefinition(peer.id, project.root);
+      return !!adapter?.session.contractKind && (adapter.transport !== "claude-channel" || !!peer.reportedClaudeSessionId);
+    });
+    if (source.sessionContract && !recreate && comparesContracts) {
+      try {
+        await loadTargetContract();
+        if (packageRoot && body.targetSessionContract && source.peers.some(peer => peer.reportedClaudeSessionId && !peer.claudeRelay)) {
+          accepted = await targetBridgeWindow(packageRoot, project.root, run);
+        }
+      } catch { blockers.push("target session admission could not be verified; make the target release available, then run ahub upgrade again"); }
+    }
+    const keptRoster: KeptSession[] = [];
+    const keepDecisions = new Map<string, KeepDecision>();
     const reconnectOnly: string[] = [];
     const unrecordedTerminals: string[] = [];
     for (const peer of source.peers) {
@@ -363,6 +405,9 @@ export async function makeUpgradePlan(kind: "restart" | "upgrade", version: stri
       const refusal = adapter?.session.recoveryRefusal?.(peer);
       if (refusal) { blockers.push(refusal); continue; }
       if (adapter?.transport === "claude-channel") {
+        const decision = planClaudeKeep(peer, source.sessionContract, body.targetSessionContract, accepted, recreate);
+        if (source.sessionContract || recreate) keepDecisions.set(peer.id, decision);
+        if (decision.kept) { keptRoster.push(decision.kept); continue; }
         // #206: managed means a live `ahub claude` launcher recorded for this daemon and a session record written by
         // that launch. Anything else cannot be bound to the attached session, so its record never becomes a target.
         // ponytail: the channel's hello carries no launch id, so a plain `claude` that took the peer id from a live
@@ -377,8 +422,14 @@ export async function makeUpgradePlan(kind: "restart" | "upgrade", version: stri
         const launcher = recorded?.state === "live" ? recorded.record! : undefined;
         if (!launcher) {
           unrecordedTerminals.push(peer.id);
+          if (decision.contractChanged) {
+            blockers.push(`${peer.id}: Claude session contract changed and there is no verified Orca launcher; next action: end that Claude session, then run ahub upgrade again`);
+            continue;
+          }
           delete peer.sessionId;
           delete peer.args; // An unmanaged channel reconnects itself; its observed identity is not restoration data.
+          delete peer.reportedClaudeSessionId;
+          delete peer.claudeRelay;
           const sourceWindow = source.protocolMin === undefined || source.protocolMax === undefined ? undefined : controlProtocolWindow(source);
           const pluginProtocol = peer.controlProtocol ?? (sourceWindow?.v === sourceWindow?.vMin ? sourceWindow?.v : undefined);
           if (pluginProtocol !== undefined && negotiateProtocol(protocolWindow(PROTOCOL, PROTOCOL_MIN)!, protocolWindow(pluginProtocol)!) !== undefined) reconnectOnly.push(peer.id);
@@ -411,7 +462,7 @@ export async function makeUpgradePlan(kind: "restart" | "upgrade", version: stri
     });
     blockers.push(...terminals.blockers.map((b) => `${b.message}${b.terminalReference ? ` (terminal ${b.terminalReference})` : ""}${b.nextAction ? `; next action: ${b.nextAction}` : ""}`));
     for (const peer of source.peers) {
-      if (peer.state === "offline" || unrecordedTerminals.includes(peer.id) || terminals.bindings.some(binding => binding.peer === peer.id)) continue;
+      if (peer.state === "offline" || keptRoster.some(row => row.peerId === peer.id) || unrecordedTerminals.includes(peer.id) || terminals.bindings.some(binding => binding.peer === peer.id)) continue;
       const unrecorded = projectDefinition(peer.id, project.root)?.session.unrecordedTerminal;
       if (unrecorded !== "always" && !(unrecorded === "tui" && peer.args?.mode === "tui")) continue;
       const recorded = await launcherOf(peer.id, project.root, { ...terminalOptions(run), stateDir: project.stateDir, instanceId: source.instanceId });
@@ -429,7 +480,23 @@ export async function makeUpgradePlan(kind: "restart" | "upgrade", version: stri
         ? `${unresumable(binding)}; manual-required; next action: make that store readable, then make a new plan`
         : `${unresumable(binding)}, and the hub cannot show that no turn ran on it, so its conversation may not come back after the restart; manual-required; next action: end that Codex session and close its Orca terminal ${binding.handle} (ahub codex starts a new one later), then make a new plan`);
     }
-    body.projects.push({ project, source, terminals: terminals.bindings, blockers, ...(reconnectOnly.length ? { reconnectOnly } : {}), ...(unrecordedTerminals.length ? { unrecordedTerminals } : {}), ...(freshStart.length ? { freshStart } : {}), ...(terminals.orphaned?.length ? { orphanedTerminals: terminals.orphaned } : {}) });
+    const peerActions = source.peers.filter(peer => peer.state !== "offline").map(peer => {
+      const decision = keepDecisions.get(peer.id);
+      const terminalBlocker = terminals.blockers.find(row => row.peer === peer.id);
+      const blocker = blockers.find(row => row.startsWith(`${peer.id}:`))
+        ?? (terminalBlocker ? [terminalBlocker.message, terminalBlocker.nextAction].filter(Boolean).join("; ") : undefined);
+      const action = blocker ? "blocked" : decision?.kept ? "keep"
+        : freshStart.includes(peer.id) || projectDefinition(peer.id, project.root)?.session.freshOnRestore ? "fresh" : "resume";
+      const adapter = projectDefinition(peer.id, project.root), contractKind = adapter?.session.contractKind;
+      const changedContract = !decision && !recreate && contractKind && source.sessionContract && body.targetSessionContract
+        && source.sessionContract[contractKind] !== body.targetSessionContract[contractKind];
+      const reason = [changedContract ? `${adapter.displayName} session contract changed` : undefined,
+        blocker ?? decision?.reason ?? (action === "fresh" ? "start a new session" : reconnectOnly.includes(peer.id) ? "bridge reconnects on its own" : "resume the recorded session")]
+        .filter(Boolean).join("; ");
+      return { peerId: peer.id, action, reason } as const;
+    });
+    body.projects.push({ project, source, terminals: terminals.bindings, blockers, ...(keptRoster.length || recreate ? { keptRoster } : {}),
+      ...(source.sessionContract || recreate ? { peerActions } : {}), ...(reconnectOnly.length ? { reconnectOnly } : {}), ...(unrecordedTerminals.length ? { unrecordedTerminals } : {}), ...(freshStart.length ? { freshStart } : {}), ...(terminals.orphaned?.length ? { orphanedTerminals: terminals.orphaned } : {}) });
   }
   // #1808 T4: only a plan with Orca rows (a project with a peer whose terminal the recovery looks up) reads Orca's own answers, and only before anything is closed. A failed shape check of the commands
   // the recovery uses blocks those rows; a newer Orca than the last one checked is a note and blocks nothing. A plan with no Orca rows runs no Orca command here.
@@ -532,10 +599,10 @@ export function makeRecoveryDriver(run: RunCommand = runCommand, liveTestPeer?: 
     if (result.code !== 0) throw new Error(`target command ${args[0]} failed; inspect recovery state before retrying`);
     return result;
   };
-  const control = async (project: Project, op: string, id: string, instance: string, targetFeatures?: readonly string[]) => {
+  const control = async (project: Project, op: string, id: string, instance: string, targetFeatures?: readonly string[], keptRoster?: readonly KeptSession[], targetContract?: SessionContract) => {
     await recoveryCurrent();
     const protocol = recoveryProtocol(readControl(project.stateDir));
-    return rpc(project, { t: "recovery", op, operationId: id, expectedInstanceId: instance, ...(targetFeatures === undefined ? {} : { targetFeatures }), ...(conductorPeer && authorizedOperation ? { authority: conductorRecoveryBinding(authorizedOperation, project, conductorPeer) } : {}) }, protocol, conductorPeer).then(() => {});
+    return rpc(project, { t: "recovery", op, operationId: id, expectedInstanceId: instance, ...(targetFeatures === undefined ? {} : { targetFeatures }), ...(keptRoster === undefined ? {} : { keptRoster, targetSessionContract: targetContract }), ...(conductorPeer && authorizedOperation ? { authority: conductorRecoveryBinding(authorizedOperation, project, conductorPeer) } : {}) }, protocol, conductorPeer).then(() => {});
   };
   const nativeFailure = (planned: PlannedProject, peer: string, reason: RecoveryNativeCause["reason"], message: string,
     details: Omit<RecoveryNativeCause, "kind" | "reason" | "projectId" | "peer"> = {}) =>
@@ -772,6 +839,11 @@ export function makeRecoveryDriver(run: RunCommand = runCommand, liveTestPeer?: 
           : await stageRelease(op.plan.version, op.plan.integrity!, run, hubHome(), scoped);
         target = scoped && op.plan.kind === "upgrade" ? stageCurrentRuntime(staged.root, op.plan.version) : staged;
       }
+      if (op.plan.targetSessionContract) {
+        const expected = op.plan.targetSessionContract, actual = readSessionContract(target.root);
+        if (actual?.claude !== expected.claude || actual?.codex !== expected.codex)
+          throw new FinalRefusal("target session contract changed; run ahub upgrade again to make a new plan");
+      }
       const identityPath = join(target.root, "src/cli/identity.ts");
       if (liveTestPeer && (!existsSync(identityPath) || !readFileSync(identityPath, "utf8").includes("export const LIVE_TEST_SUPPORTED = true;"))) {
         throw new FinalRefusal("target does not support live-test delegation; choose a supporting target before retrying; runtimes unchanged");
@@ -786,6 +858,16 @@ export function makeRecoveryDriver(run: RunCommand = runCommand, liveTestPeer?: 
           const progress = op.projects?.find(project => project.id === planned.project?.id);
           if (progress?.commitSent || progress && ["stopped", "started", "peers-restored", "verified"].includes(progress.phase)) continue;
           if (typeof planned.project?.root !== "string" || !Array.isArray(planned.source?.peers)) continue;
+          const keptBridges = (planned.keptRoster ?? []).map(row => planned.source.peers.find(peer => peer.id === row.peerId))
+            .filter(peer => peer && !peer.claudeRelay);
+          if (keptBridges.length) {
+            const accepted = await targetBridgeWindow(target.root, planned.project.root, run);
+            for (const peer of keptBridges) {
+              const bridge = protocolWindow(peer?.controlProtocol);
+              if (!accepted || !bridge || negotiateProtocol(accepted, bridge) === undefined)
+                throw new FinalRefusal(`${peer?.id ?? "kept Claude"}: target bridge window changed; run ahub upgrade again to make a new plan`);
+            }
+          }
           const gates = recoveryVersionGates(planned, peer => projectDefinition(peer, planned.project.root), configuredCommands(loadConfig(planned.project.root)));
           const rows = await readRecoveryVersionPreflight(target.root, planned.project.root, gates, { run, current: () => { try { return recoveryTargetDigest(op.plan.kind, target.root) === target.digest; } catch { return false; } } });
           const failures = rows.filter(row => row.state !== "accepted");
@@ -840,7 +922,7 @@ export function makeRecoveryDriver(run: RunCommand = runCommand, liveTestPeer?: 
         if (!legacyTargetLists(target.root, probe, adapter.kind)) throw new FinalRefusal(probe.refusal);
       }
       // Reconnect-only (#206) and fresh sessions (#215) need a target hub that reads recovery-waivers.json.
-      if (op.plan.projects.some((p) => p.reconnectOnly?.length || p.freshStart?.length) && !targetReadsWaivers({ targetRoot: target.root })) {
+      if (op.plan.projects.some((p) => p.reconnectOnly?.length || p.keptRoster?.length || p.freshStart?.length) && !targetReadsWaivers({ targetRoot: target.root })) {
         throw new FinalRefusal(`target ${op.plan.version} predates recovery waivers, so its hub could never accept a reconnect-only Claude or a fresh Codex start; staged package retained, runtimes unchanged; choose a newer target once this operation is cancelled or ended`);
       }
       for (const planned of op.plan.projects) for (const id of planned.reconnectOnly ?? []) {
@@ -852,7 +934,7 @@ export function makeRecoveryDriver(run: RunCommand = runCommand, liveTestPeer?: 
       }
       return verified;
     },
-    prepare: (p, id, instance, features) => control(p, "prepare", id, instance, features),
+    prepare: (p, id, instance, features, keptRoster, targetContract) => control(p, "prepare", id, instance, features, keptRoster, targetContract),
     abort: (p, id, instance) => control(p, "abort", id, instance),
     commit: (p, id, instance, features) => control(p, "commit", id, instance, features),
     release: async (p, id, instance) => {
@@ -897,7 +979,7 @@ export function makeRecoveryDriver(run: RunCommand = runCommand, liveTestPeer?: 
         }
         // Refresh the same prepared lease immediately before the terminal effect. Preserve
         // the original peer roster and verified target features, including after a resume.
-        await control(planned.project, "prepare", op.id, planned.source.instanceId!, op.targetFeatures);
+        await control(planned.project, "prepare", op.id, planned.source.instanceId!, op.targetFeatures, planned.keptRoster, op.plan.targetSessionContract);
         progress.terminals[key] = "pending"; save();
         await recoveryCurrent();
         const result = await closeTerminal(binding, 0, terminalOptions(run));
@@ -910,7 +992,8 @@ export function makeRecoveryDriver(run: RunCommand = runCommand, liveTestPeer?: 
       if (checkpoint.projectId !== p.id || checkpoint.projectRoot !== p.root || checkpoint.operationId !== op.id) {
         throw new Error("committed restart snapshot is missing or belongs to another operation");
       }
-      const reconnect = op.plan.projects.find((planned) => planned.project.id === p.id)?.reconnectOnly ?? [];
+      const planned = op.plan.projects.find((row) => row.project.id === p.id);
+      const reconnect = [...(planned?.reconnectOnly ?? []), ...(planned?.keptRoster ?? []).map(row => row.peerId)];
       await recoveryCurrent();
       if (reconnect.length) waiveRecoveryPeers(p.stateDir, op.id, Object.fromEntries(reconnect.map((peer) => [peer, "reconnect-only"])));
       await command(op, ["up"], p);
@@ -1162,13 +1245,25 @@ export function makeRecoveryDriver(run: RunCommand = runCommand, liveTestPeer?: 
           throw error;
         }
       }
-      if (group !== "native" && !onlyPeer) for (const id of planned.reconnectOnly ?? []) {
-        // #206: nothing is launched for an unmanaged session; its plugin reconnects by itself, within a bound.
-        const unmanagedWaitMs = readRecoveryWaits(planned.project.root).unmanagedReconnectWaitMs;
-        const deadline = now() + unmanagedWaitMs;
-        while (!(await inspectRecovery(planned.project)).peers.some((p) => p.id === id && p.state !== "offline")) {
-          if (now() >= deadline) throw nativeFailure(planned, id, "attachment_timeout", `${id}: the unmanaged session did not reconnect within ${unmanagedWaitMs / 1000} s; if that Claude session was closed, start Claude in the project again (its plugin reconnects) first`, { timeoutMs: unmanagedWaitMs });
-          await sleep(1000);
+      if (group !== "native" && !onlyPeer) {
+        const kept = planned.keptRoster ?? [];
+        for (const id of [...(planned.reconnectOnly ?? []), ...kept.map(row => row.peerId)]) {
+          const expectedSession = kept.find(row => row.peerId === id)?.sessionId;
+          const waitMs = readRecoveryWaits(planned.project.root).unmanagedReconnectWaitMs;
+          const deadline = now() + waitMs;
+          for (;;) {
+            const latest = await inspectRecovery(planned.project);
+            const attached = latest.peers.find(peer => peer.id === id && peer.state !== "offline");
+            if (expectedSession) {
+              if (latest.instanceId !== progress.instanceId) throw new Error("target daemon changed while a kept Claude session reattached; inspect ahub recovery status");
+              if (attached?.reportedClaudeSessionId === expectedSession) break;
+              if (attached?.reportedClaudeSessionId) throw nativeFailure(planned, id, "session_changed", `${id}: a different Claude session attached; restore the original session and run ahub recovery resume ${op.id}`);
+            } else if (attached) break;
+            if (now() >= deadline) throw nativeFailure(planned, id, "attachment_timeout", expectedSession
+              ? `${id}: kept session did not reconnect; reconnect it and run ahub recovery resume ${op.id}`
+              : `${id}: the unmanaged session did not reconnect within ${waitMs / 1000} s; if that Claude session was closed, start Claude in the project again (its plugin reconnects) first`, { timeoutMs: waitMs });
+            await sleep(1000);
+          }
         }
       }
     },
@@ -1231,6 +1326,12 @@ export function makeRecoveryDriver(run: RunCommand = runCommand, liveTestPeer?: 
           const receipt = decodeRestoreReceipt(progress.terminals[`restored:${old.id}`]);
           if (receipt?.state === "done") await detached(planned, progress, op, receipt.binding, save);
           throw new Error(`${old.id}: peer reattachment not verified`);
+        }
+        const kept = planned.keptRoster?.find(row => row.peerId === old.id);
+        if (kept) {
+          if (peer.reportedClaudeSessionId !== kept.sessionId)
+            throw nativeFailure(planned, old.id, "session_changed", `${old.id}: kept Claude session changed; reconnect the original session and run ahub recovery resume ${op.id}`);
+          continue;
         }
         const accepted = decodeRestoreReceipt(progress.terminals[`restored:${old.id}`]);
         const repair = progress.reattachments?.[old.id as "codex" | "pi" | "claude"];

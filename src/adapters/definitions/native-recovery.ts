@@ -26,6 +26,7 @@ const text = (value: unknown): value is string => typeof value === "string" && v
 const object = (value: unknown): Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
 export const CODEX_RECOVERY_SESSION: SessionPolicy = {
+  contractKind: "codex",
   resumeArgv: (binding, fresh) => ["codex", ...(fresh ? [] : ["resume", binding.sessionId])],
   transcriptPath: binding => checkedSessionPath(binding, "rollout"), transcriptExists: rolloutState,
   personFresh: true, missingEvidence: "rollout",
@@ -42,6 +43,7 @@ export const CODEX_RECOVERY_SESSION: SessionPolicy = {
   },
 };
 export const CLAUDE_RECOVERY_SESSION: SessionPolicy = {
+  contractKind: "claude",
   resumeArgv: (binding, fresh) => ["claude", ...(fresh ? [] : ["--resume", binding.sessionId])],
   transcriptPath: binding => checkedSessionPath(binding, "transcript"), transcriptExists: transcriptState,
   zeroTurn: ({ binding, phase }) => phase !== "plan" && transcriptState(binding) !== true,
