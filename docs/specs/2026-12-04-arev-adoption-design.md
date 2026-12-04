@@ -76,7 +76,7 @@ agent-mem 0.47.0 uses 1.2.1, so the dependency tree contains both versions.
 ## Delivery order
 
 1. Hub task 1313 promotes this specification.
-2. Hub task 1314 pins the core, checks the contract, adopts anchors and the shared fixture, and updates the runtime dependency convention in `AGENTS.md`.
+2. Hub task 1314 pins the core, checks the contract, adopts anchors and the shared fixture, and updates the runtime dependency convention in `AGENTS.md`. Recovery captures the AREV core source and manifest with its reviewed siblings.
 3. Hub task 1315 adopts packet data in review briefs.
 4. Hub task 1316 adopts reviewer ordering, adds execution references and retires the OCR note.
 5. Hub task 1317 integrates recording and resolution with the AREV ledger and tests gate parity.

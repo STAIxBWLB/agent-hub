@@ -10,7 +10,7 @@ import { hubHome, realPath } from "./project.ts";
 import { readProjectRuntimeReference, projectRuntimeFile } from "./project-runtime-state.ts";
 import { Registry, REGISTRY_DB_BUSY_TIMEOUT_MS } from "./registry.ts";
 import { anyRecoveryHold, retireOperation } from "./recovery-store.ts";
-import { MEMORY_RUNTIME_LAYOUTS } from "./runtime-package-assets.ts";
+import { MEMORY_RUNTIME_LAYOUTS, REVIEW_RUNTIME_LAYOUT } from "./runtime-package-assets.ts";
 
 export interface RuntimeCapturePrunePlan { remove: string[]; kept: string[]; deferred?: string }
 export interface RuntimeCapturePruneResult { removed: string[]; kept: string[]; quarantined?: string[]; deferred?: string }
@@ -285,7 +285,13 @@ function captureLayout(root: string): void {
   if (optionalInfo(modules)) {
     knownLayout(modules, ["@staix"], []);
     const scope = join(modules, "@staix"), layouts = Object.entries(MEMORY_RUNTIME_LAYOUTS);
-    knownLayout(scope, ["agent-mem"], [], layouts.map(([name]) => basename(name)));
+    knownLayout(scope, ["agent-mem"], [], [...layouts.map(([name]) => basename(name)), "agent-review"]);
+    const review = join(scope, "agent-review");
+    if (optionalInfo(review)) {
+      const hub = metadata(join(root, "package.json")) as { dependencies?: Record<string, unknown> } | null;
+      if (typeof hub?.dependencies?.["@staix/agent-review"] !== "string") fail("a runtime capture contains an undeclared AREV dependency");
+      knownLayout(review, REVIEW_RUNTIME_LAYOUT.directories, REVIEW_RUNTIME_LAYOUT.files);
+    }
     const memory = join(scope, "agent-mem");
     knownLayout(memory, ["src", "bin"], ["package.json", "README.md", "LICENSE"]);
     const present = layouts.filter(([name]) => optionalInfo(join(scope, basename(name))));
