@@ -749,6 +749,8 @@ export class Tasks {
       linkOnWrite: task => host.linkOnWrite(task),
       publicTitle: task => host.publicTitle(task),
       requireLocalTaskPeer,
+      saveHandoffOutbound: (...args) => host.d.board.recordHandoffOutbound(...args),
+      saveHandoffProposal: (...args) => host.d.board.proposeHandoff(...args),
       screenCall: text => host.screenCall(text),
       get screenOn() { return host.screenOn; },
       screenText,

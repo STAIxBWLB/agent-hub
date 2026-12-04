@@ -1,5 +1,5 @@
 // #1830 S4e-3: the cross-project handoff methods. Tasks owns the board writes and supplies the host operations.
-import { taskHasStarted, taskHasWorkEvidence, type Task, type TaskPlan, type TaskRefs } from "./board.ts";
+import { taskHasStarted, taskHasWorkEvidence, type Board, type Task, type TaskPlan, type TaskRefs } from "./board.ts";
 import { HUB, newEnvelope, sanitize, USER, type PeerId } from "./envelope.ts";
 import { HANDOFF_EVENTS, HANDOFF_KEY, HandoffRefusal, duplicateIssueTasks, duplicateRefusalText, followBackLine, handoffEventFor, handoffRequestDigest, parseHandoff, type HandoffEvent } from "./handoff.ts";
 import type { PiiVerdict } from "./inference.ts";
@@ -13,6 +13,9 @@ interface HandoffHost {
   linkOnWrite: (task: Task) => Task;
   publicTitle: (task: Task) => string;
   requireLocalTaskPeer: (peer: unknown) => void;
+  /** Board writes stay behind Tasks: the proposal with its origin row, and the outbound row. */
+  saveHandoffOutbound: Board["recordHandoffOutbound"];
+  saveHandoffProposal: Board["proposeHandoff"];
   screenCall: (text: string) => Promise<PiiVerdict>;
   readonly screenOn: () => boolean;
   screenText: (task: { title: string; detail: string; plan?: TaskPlan; external?: Task["external"] }) => string;
@@ -48,7 +51,7 @@ export class HandoffDomain {
   handoffSent(by: PeerId, target: { projectId: string }, remoteTask: number, title: string, localTask?: number): void {
     // #731: a row that already exists is never reset to "proposed": a replayed answer can arrive after the target's own event for the same task was recorded.
     if (this.d.board.handoffOutboundFor(target.projectId, remoteTask)) return;
-    this.d.board.recordHandoffOutbound({ remoteProject: target.projectId, remoteTask, originPeer: by, ...(localTask === undefined ? {} : { localTask }), title: title.slice(0, 300), state: "proposed" });
+    this.host.saveHandoffOutbound({ remoteProject: target.projectId, remoteTask, originPeer: by, ...(localTask === undefined ? {} : { localTask }), title: title.slice(0, 300), state: "proposed" });
   }
 
   /**
@@ -96,7 +99,7 @@ export class HandoffDomain {
       if (open.length) throw new HandoffRefusal("duplicate", duplicateRefusalText(request.issue, open));
     }
     // #731 (H9): the proposal and its origin row are one board transaction. A request with no key (an older origin) is written the same way, without a key, so it is never left without its origin either.
-    const made = this.d.board.proposeHandoff(HUB, { title: request.title, detail, class: request.class, refs, plan: {}, signals },
+    const made = this.host.saveHandoffProposal(HUB, { title: request.title, detail, class: request.class, refs, plan: {}, signals },
       { projectId: origin.projectId, peer: origin.peer, ...(origin.taskId === undefined ? {} : { originTask: origin.taskId as number }), ...(key === undefined ? {} : { key, digest }) });
     if (made.replayed) return { task: made.task.id, state: made.task.state, replayed: true };
     let task = made.task;
@@ -137,10 +140,10 @@ export class HandoffDomain {
     if (seq !== undefined && row.seq !== null && seq <= row.seq) return { recorded: false };
     if (row.state === e.state && (pr === undefined || pr === row.pr) && (head === undefined || head === row.head)) {
       // Nothing to tell the peer, but a newer sequence is still kept, so a later stale event is judged against it.
-      if (seq !== undefined && (row.seq === null || seq > row.seq)) this.d.board.recordHandoffOutbound({ remoteProject: row.remoteProject, remoteTask: row.remoteTask, originPeer: row.originPeer, ...(row.localTask === null ? {} : { localTask: row.localTask }), title: row.title, state: row.state, seq });
+      if (seq !== undefined && (row.seq === null || seq > row.seq)) this.host.saveHandoffOutbound({ remoteProject: row.remoteProject, remoteTask: row.remoteTask, originPeer: row.originPeer, ...(row.localTask === null ? {} : { localTask: row.localTask }), title: row.title, state: row.state, seq });
       return { recorded: false };
     }
-    const written = this.d.board.recordHandoffOutbound({ remoteProject: row.remoteProject, remoteTask: row.remoteTask, originPeer: row.originPeer, ...(row.localTask === null ? {} : { localTask: row.localTask }), title: row.title, state: e.state, ...(pr === undefined ? {} : { pr }), ...(head === undefined ? {} : { head }), ...(seq === undefined ? {} : { seq }) });
+    const written = this.host.saveHandoffOutbound({ remoteProject: row.remoteProject, remoteTask: row.remoteTask, originPeer: row.originPeer, ...(row.localTask === null ? {} : { localTask: row.localTask }), title: row.title, state: e.state, ...(pr === undefined ? {} : { pr }), ...(head === undefined ? {} : { head }), ...(seq === undefined ? {} : { seq }) });
     if (!written.applied) return { recorded: false };   // a newer event won the race between the read above and this write
     const body = followBackLine(row.remoteTask, e.state as HandoffEvent, { pr, head });
     if (row.originPeer !== USER && row.originPeer !== HUB) {
