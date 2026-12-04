@@ -1,13 +1,13 @@
+import type { ReviewMaterial } from "@staix/agent-review/core";
 import { createHash } from "node:crypto";
 import { extname, join } from "node:path";
 import { projectionPath, snapshotBytes, PROJECTED_DIFF_BYTES } from "./projected-diff.ts";
 import type { Repo } from "./snapshots.ts";
 import type { TextProjections } from "./text-projection.ts";
 
+export type { ReviewMaterial } from "@staix/agent-review/core";
+
 export interface ReviewReadRequest { path: string; side?: "base" | "head" }
-export type ReviewMaterial =
-  | { state: "available"; path: string; side: "base" | "head"; text: string; rawHash: string; contentHash: string; projection?: { name: string; version: string } }
-  | { state: "unavailable"; path: string; side: "base" | "head" };
 export interface ReviewMaterialBatch { head: string; materials: ReviewMaterial[] }
 export interface ReviewMaterialOptions {
   repo: Repo;
