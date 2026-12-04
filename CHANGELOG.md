@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- The design spec instructions written by `ahub init` now tell agents to acknowledge unchanged covering specs with `spec_ack`.
 - Review anchors use the shared AREV validator and refuse paths such as `" .env"` when the trimmed path is denied (Refs #1874).
 - Controlled upgrades can keep compatible attached Claude sessions open while the hub changes versions. Use `--recreate` to restart them with the previous plan (Refs #1807).
 - A Claude bridge tool call made while the hub is being replaced is held up to 30 seconds and runs on the new hub in arrival order. If no hub returns, it fails with a named upgrade message and its next step. A call already sent is never resent (Refs #1807).
