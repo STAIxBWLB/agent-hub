@@ -15,9 +15,9 @@ function fixture() {
   const root = join(base, "runtime"), target = join(base, "capture");
   for (const dir of ["src", "plugins", "templates", ".claude-plugin"]) mkdirSync(join(root, dir), { recursive: true });
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "@staix/agent-hub", version: "0.0.0", dependencies: hubPackage.dependencies }));
-  // Stage the installed agent-mem with every first-party sibling it declares (cli-output, and mcp-stdio since 0.42.0).
-  for (const name of ["agent-mem", ...Object.keys(memoryPackage.dependencies ?? {}).map(dep => dep.slice("@staix/".length))]) {
-    const entry = fileURLToPath(import.meta.resolve(`@staix/${name}`));
+  // Stage the declared runtime packages and agent-mem's siblings. Keep AREV's installed nested tree in the source fixture.
+  for (const name of ["agent-mem", "agent-review", ...Object.keys(memoryPackage.dependencies ?? {}).map(dep => dep.slice("@staix/".length))]) {
+    const entry = fileURLToPath(import.meta.resolve(name === "agent-review" ? "@staix/agent-review/core" : `@staix/${name}`));
     cpSync(dirname(dirname(entry)), join(root, "node_modules", "@staix", name), { recursive: true });
   }
   return { root, target, output: join(root, "node_modules/@staix/cli-output") };
