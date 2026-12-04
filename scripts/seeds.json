@@ -1483,7 +1483,7 @@
     },
     {
       "id": "backlog-agent-list",
-      "file": "src/hub/daemon.ts",
+      "file": "src/hub/control/task-ops.ts",
       "search": "(by === USER || t.state !== \"backlog\")",
       "replacement": "true",
       "testFile": "test/daemon.test.ts",
@@ -1899,9 +1899,9 @@
     },
     {
       "id": "release-public-id-mutation",
-      "file": "src/hub/daemon.ts",
-      "search": "case \"release_change\": {\n        const release = a.id !== undefined ? (Number.isSafeInteger(a.id) && a.id > 0 ? board.release(a.id) : undefined) : board.releases().find(release => release.name === a.name);",
-      "replacement": "case \"release_change\": {\n        const release = board.releases().find(release => release.name === a.name);",
+      "file": "src/hub/control/task-ops-more.ts",
+      "search": "case \"release_change\": {\n      const release = a.id !== undefined ? (Number.isSafeInteger(a.id) && a.id > 0 ? scope.board.release(a.id) : undefined) : scope.board.releases().find(release => release.name === a.name);",
+      "replacement": "case \"release_change\": {\n      const release = scope.board.releases().find(release => release.name === a.name);",
       "testFile": "test/planning-surfaces.test.ts",
       "testName": "redacted release labels retain stable mutation and console lookup identity (#263)"
     },
@@ -2123,7 +2123,7 @@
     },
     {
       "id": "board-release-read-filter",
-      "file": "src/hub/daemon.ts",
+      "file": "src/hub/control/task-ops.ts",
       "search": "(releaseId === undefined || t.release === releaseId)",
       "replacement": "true",
       "testFile": "test/board-followup-surfaces.test.ts",
@@ -2163,7 +2163,7 @@
     },
     {
       "id": "board-column-started-projection",
-      "file": "src/hub/daemon.ts",
+      "file": "src/hub/control/task-ops.ts",
       "search": "...(a.columnMetadata === true ? { started: taskHasStarted(t) } : {})",
       "replacement": "...{}",
       "testFile": "test/board-followup-surfaces.test.ts",

@@ -113,8 +113,8 @@
       "bytes": 67460
     },
     "src/hub/daemon.ts": {
-      "lines": 14258,
-      "bytes": 1223762
+      "lines": 13576,
+      "bytes": 1156743
     },
     "src/hub/delivery-journal.ts": {
       "lines": 1923,
