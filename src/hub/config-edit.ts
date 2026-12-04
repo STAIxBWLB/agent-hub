@@ -5,6 +5,7 @@ import { configRepositoryPresent, configTracked } from "./config-trust.ts";
 import { configTier, CONFIG_EDIT_FILES, TIER3_INSTANCE_FIELDS, type ConfigEditFile } from "./config-tier.ts";
 import { sdlcConfig } from "./sdlc.ts";
 import { VERSION } from "../version.ts";
+import { isRecord as isObject } from "../primitives.ts";
 
 /**
  * #689: structural config edits. This module is pure file work plus the loaders' verdict: it never publishes, never
@@ -23,7 +24,6 @@ export const MAX_EDIT_SETS = 16;
 export const MAX_VALUE_BYTES = 16 * 1024;
 const MAX_FILE_BYTES: Record<ConfigEditFile, number> = { "config.local.json": 1024 * 1024, "sdlc.toml": 64 * 1024 };
 export const BACKUPS_KEPT = 5;
-const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
 export const fileRevision = (text: string | null): string => text === null ? "absent" : sha(text);
 /** A short, stable hash of a value for the audit event: the value itself never enters it. */

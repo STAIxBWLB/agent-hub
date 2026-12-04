@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { isRecord as isObject } from "../primitives.ts";
 
 export const CONTROL_WRITE_KINDS = [
   "hub_task_propose", "hub_review", "hub_task_accept", "hub_task_done", "hub_task_decline", "hub_task_cancel",
@@ -77,10 +78,6 @@ interface SpanInterval {
 }
 
 const currentTrace = new AsyncLocalStorage<RequestTrace>();
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value);
-}
 
 function validTaskId(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;

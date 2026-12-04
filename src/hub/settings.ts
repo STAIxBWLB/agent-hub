@@ -18,6 +18,7 @@ import { PERMISSION_MODES, permissionBoundary } from "./permission-mode.ts";
 import { START_MODES } from "./start-mode.ts";
 import { checkStartAgents } from "./start-agents.ts";
 import { OVERLAY_FILE, overlayToml, parseOverlay, parseRouting, routingText, type Routing, type RoutingOverlay } from "./routing.ts";
+import { isRecord as isObject } from "../primitives.ts";
 
 /**
  * #269: the settings a person may change from the dashboard or `ahub settings`. A key that is not in SETTINGS cannot be
@@ -277,7 +278,6 @@ const readText = (file: string): string | null => {
     throw new Error(`.agenthub/${basename(file)} could not be read (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`);
   }
 };
-const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 function parseObject(text: string, name: string): Record<string, unknown> {
   let doc: unknown;
   try { doc = JSON.parse(text); } catch { throw new Error(`.agenthub/${name} is not valid JSON; fix it in your editor first`); }

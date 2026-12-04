@@ -2,6 +2,7 @@ import presetJson from "../../templates/presets/autonomous.json";
 import { checkSettingValue, settingDef } from "./settings.ts";
 import { confirmationMatrix, MATRIX_ENVIRONMENTS, type ConfirmationMatrix, type ConfirmationRow, type MatrixEnvironment } from "./confirmation-matrix.ts";
 import { PERMISSION_MODES, type PermissionMode } from "./permission-mode.ts";
+import { isRecord as object } from "../primitives.ts";
 
 export type AutonomyEnvironment = string;
 export type AutonomyForm = "tui" | "headless";
@@ -58,7 +59,6 @@ export interface AutonomyStatusInput {
   matrix?: ConfirmationMatrix;
 }
 const FORMS: readonly AutonomyForm[] = ["tui", "headless"];
-const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const same = (left: readonly string[], right: readonly string[]) => left.length === right.length && [...left].sort().join("\0") === [...right].sort().join("\0");
 const form = (value: unknown): value is AutonomyForm => value === "tui" || value === "headless";
 const peerId = (value: string) => /^[a-z][a-z0-9_-]{0,63}$/.test(value);

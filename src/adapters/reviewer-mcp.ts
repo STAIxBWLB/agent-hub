@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { HubTool } from "../hub/hub-tools.ts";
 import { sanitize } from "../hub/envelope.ts";
+import { isRecord as record } from "../primitives.ts";
 
 export type ReviewerToolName = "hub_review" | "hub_task_show";
 export interface ReviewerMcpSession { config: string; close(): void }
@@ -15,7 +16,6 @@ export interface ReviewerMcpOptions {
 }
 const NAMES: readonly ReviewerToolName[] = ["hub_review", "hub_task_show"];
 const BODY_CAP = 256 * 1024, RESULT_CAP = 4 * 1024 * 1024;
-const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 
 /** One revocable review capability. This server never reads a daemon control token or accepts a peer/role. */
 export function createReviewerMcpSession(options: ReviewerMcpOptions): ReviewerMcpSession {

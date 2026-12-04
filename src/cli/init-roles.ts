@@ -10,6 +10,7 @@
 import { SUPPORTED_PEERS, defaultPeerRoles, definitionOf } from "../adapters/registry.ts";
 import { roleEligibility, type EligibleRole } from "../adapters/role-eligibility.ts";
 import { START_MODES, type StartMode } from "../hub/start-mode.ts";
+import { isRecord as isObject } from "../primitives.ts";
 
 export const ROLE_FLAGS = { "--conductor": "conductor", "--planner": "planner", "--reviewer": "reviewer" } as const satisfies Record<string, EligibleRole>;
 export type RoleFlag = keyof typeof ROLE_FLAGS;
@@ -72,7 +73,6 @@ export function installedPeers(which: (binary: string) => string | null | undefi
   });
 }
 
-const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const listOf = (value: unknown): string[] | undefined => Array.isArray(value) && value.every(item => typeof item === "string") ? [...value] : undefined;
 /** The effective start mode of a peer in the two files: `config.local.json` wins over the shared file, as the loader reads them. */
 export function startModeIn(peer: string, shared: Record<string, unknown>, local: Record<string, unknown>): StartMode | undefined {

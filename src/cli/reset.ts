@@ -8,6 +8,7 @@ import { DeliveryJournal } from "../hub/delivery-journal.ts";
 import { validateDeferredHub } from "../hub/deferred-hub.ts";
 import type { Project } from "../hub/registry.ts";
 import { HUB_DB_BUSY_TIMEOUT_MS } from "../hub/db-timeout.ts";
+import { isRecord as isObject } from "../primitives.ts";
 
 /** Agent session resume pointers. `pi-sessions/` holds Pi transcripts, history rather than pointers, and stays. */
 export const SESSION_POINTERS = ["sessions.json", "claude-session.json", "claude-context.json"];
@@ -46,7 +47,6 @@ export interface ResetPlan {
 
 const isList = (value: unknown, item: (v: unknown) => boolean) => Array.isArray(value) && value.every(item);
 const isText = (v: unknown) => typeof v === "string";
-const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const isEnvelope = (v: unknown) => isObject(v) && typeof v.id === "string";
 /** Valid JSON of the wrong shape is damage as well: the journal refuses it on every open, so the message says so. */
 const shaped = (ok: boolean, what: string) => { if (!ok) throw new Error(`invalid delivery journal: ${what} has the wrong shape`); };
