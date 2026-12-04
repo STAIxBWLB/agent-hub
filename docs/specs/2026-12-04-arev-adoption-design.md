@@ -20,7 +20,7 @@ Plan of record: entelecheia/ai-workspace#78, phase **V4 hub adoption** ("agent-h
 ## Design
 
 - **Import, do not copy.** Depend on `@staix/agent-review` through a versioned core export (findings schema and validation, anchors, framing, packet building, ledger append and read, gate decision). The hub keeps authority: `hub_review`, head binding to tasks, reviewer peers, routing, budgets and privacy.
-- **Findings and anchors.** Re-export anchors through `src/hub/review-anchor.ts` now. Re-export findings through `src/hub/review-findings.ts` after STAIxBWLB/agent-review#150 ships. Deleting the files requires a person decision allowing test import edits.
+- **Findings and anchors.** Re-export anchors and findings through `src/hub/review-anchor.ts` and `src/hub/review-findings.ts` from AREV 0.17.1. Deleting the files requires a person decision allowing test import edits.
 - **Brief.** `review_brief` builds its file list, exclusions and rule groups from the arev packet core for the same head and merge base. Hub-only sections (symbols, spec report, risk tier, structure budget, plan conformance, security pass) stay in the hub and are appended as hub sections.
 - **One answer per head.** Each `hub_review` bound to a task head records through the arev core's record function (the same validation as `arev record`, never a raw `appendEvent`, never a child process) into the ledger the hub already owns (`$AGENTHUB_HOME/review/<project-id>/`): reviewer = the reviewing peer and its model family, implementer = the task owner, verdict and findings as filed. A later disposition of a hub finding appends an arev resolution event, never a rewrite. Then `arev gate --head <task head>` and the hub verdict agree.
 - **`unmet` items.** A `hub_review` whose `unmet` items have no structured finding records each item as a blocking finding with a semantic id `compliance:unmet-<item slug>` (never positional). `arev gate` ignores the verdict word and fails only on open blocking findings and its other conditions, so a verdict-only record would pass a head the hub rejected. Each item is settled with `arev resolve`.
@@ -59,24 +59,24 @@ Plan of record: entelecheia/ai-workspace#78, phase **V4 hub adoption** ("agent-h
 - 2026-12-03: Reviewer ordering comes from arev `chooseHost`; the candidate list stays hub policy. Basis: owner approved the recommendation; keeps one rotation rule without moving routing out of the hub.
 - 2026-12-03: `unmet` items without findings become blocking `compliance:unmet-<slug>` findings. Basis: owner approved the recommendation; `arev gate` does not read the verdict (`src/gate.ts` pass conditions in agent-review 0.12.0).
 
-- 2026-12-04: Keep the hub's `findingsForHead` behavior for a finding already settled on the queried head. STAIxBWLB/agent-review#150 tracks parity before the findings re-export.
+- 2026-12-04: Keep the hub's `findingsForHead` behavior for a finding already settled on the queried head. STAIxBWLB/agent-review#150 restored parity in 0.17.1 and enables the findings re-export.
 - 2026-12-04: Use AREV's stricter anchor path policy. It checks trimmed paths against the deny list, so leading spacing cannot make a denied path name acceptable.
 
 ## Upstream contract
 
-The owner approved V4 on 2026-12-04. Agent-review 0.17.0 publishes
+The owner approved V4 on 2026-12-04. Agent-review 0.17.1 publishes
 `@staix/agent-review/core` with `CORE_CONTRACT = "1.0.0"` and
-`@staix/agent-review/fixtures/review-cases.json`. Pin 0.17.0 exactly and
+`@staix/agent-review/fixtures/review-cases.json`. Pin 0.17.1 exactly and
 assert the contract at startup or in a test. Agent-review 1.0.0 waits for
 this adoption to verify the contract.
 
-Agent-review 0.17.0 pins `@staix/mcp-stdio` 1.3.0. The hub's locked
+Agent-review 0.17.1 pins `@staix/mcp-stdio` 1.3.0. The hub's locked
 agent-mem 0.47.0 uses 1.2.1, so the dependency tree contains both versions.
 
 ## Delivery order
 
 1. Hub task 1313 promotes this specification.
-2. Hub task 1314 pins the core, checks the contract, adopts anchors and the shared fixture, and updates the runtime dependency convention in `AGENTS.md`. Recovery captures the AREV core source and manifest with its reviewed siblings.
+2. Hub task 1314 pins the core, checks the contract, adopts findings, anchors and the shared fixture, and updates the runtime dependency convention in `AGENTS.md`. Recovery captures the AREV core source and manifest with its reviewed siblings.
 3. Hub task 1315 adopts packet data in review briefs.
 4. Hub task 1316 adopts reviewer ordering, adds execution references and retires the OCR note.
 5. Hub task 1317 integrates recording and resolution with the AREV ledger and tests gate parity.

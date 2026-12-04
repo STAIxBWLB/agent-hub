@@ -2149,7 +2149,7 @@ var init_package = __esm(() => {
     },
     dependencies: {
       "@staix/agent-mem": ">=0.47.0 <1.0.0",
-      "@staix/agent-review": "0.17.0",
+      "@staix/agent-review": "0.17.1",
       "@staix/cli-output": "0.1.5"
     },
     devDependencies: {
@@ -4892,17 +4892,9 @@ var init_core = __esm(() => {
   init_host();
 });
 
-// src/hub/review-anchor.ts
-var init_review_anchor = __esm(() => {
-  init_core();
-});
-
 // src/hub/review-findings.ts
-var MAX_BYTES3;
 var init_review_findings = __esm(() => {
-  init_envelope();
-  init_review_anchor();
-  MAX_BYTES3 = 64 * 1024;
+  init_core();
 });
 
 // src/hub/sdlc-metrics.ts
@@ -5314,6 +5306,11 @@ var init_research_evidence = __esm(() => {
   INPUT_FIELDS = FIELDS.filter((field) => field !== "recordedBy");
 });
 
+// src/hub/review-anchor.ts
+var init_review_anchor = __esm(() => {
+  init_core();
+});
+
 // src/hub/review-comments.ts
 var init_review_comments = __esm(() => {
   init_envelope();
@@ -5361,7 +5358,7 @@ function snapshot(value) {
   const seen = new Set, texts = [];
   const add = (text) => {
     const length = Buffer.byteLength(text);
-    if (length > MAX_STRING_BYTES || (bytes += length) > MAX_BYTES4)
+    if (length > MAX_STRING_BYTES || (bytes += length) > MAX_BYTES3)
       throw new Error("policy bound");
     texts.push(text);
   };
@@ -5425,7 +5422,7 @@ function snapshot(value) {
   };
   try {
     const copy = visit(value, 0);
-    return bytes <= MAX_BYTES4 ? { value: copy, texts } : undefined;
+    return bytes <= MAX_BYTES3 ? { value: copy, texts } : undefined;
   } catch {
     return;
   }
@@ -5433,12 +5430,12 @@ function snapshot(value) {
 function memoryPolicySnapshot(value) {
   return snapshot(value)?.value;
 }
-var MAX_DEPTH = 16, MAX_NODES = 4096, MAX_BYTES4, MAX_STRING_BYTES, fold = (text) => text.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "").toLowerCase().replace(/\\/g, "/"), flags;
+var MAX_DEPTH = 16, MAX_NODES = 4096, MAX_BYTES3, MAX_STRING_BYTES, fold = (text) => text.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "").toLowerCase().replace(/\\/g, "/"), flags;
 var init_policy = __esm(() => {
   init_screen();
   init_platform();
   init_project2();
-  MAX_BYTES4 = 256 * 1024;
+  MAX_BYTES3 = 256 * 1024;
   MAX_STRING_BYTES = 16 * 1024;
   flags = new Set(["private", "pii", "privateturn", "isprivate", "ispii"]);
 });
@@ -5886,18 +5883,18 @@ function validatePublicPruneView(input) {
     guard(object3(input) && Reflect.ownKeys(input).length === 3 && ["schema", "receivingGeneration", "realms"].every((key) => Object.hasOwn(input, key)));
     guard(input.schema === "agent-mem.public-prune-view/v1" && hex3(input.receivingGeneration, 32) && object3(input.realms));
     const keys = Object.keys(input.realms).sort();
-    guard(Reflect.ownKeys(input.realms).length === keys.length && keys.length <= Math.floor(MAX_BYTES5 / 64));
+    guard(Reflect.ownKeys(input.realms).length === keys.length && keys.length <= Math.floor(MAX_BYTES4 / 64));
     const realms = {};
     let minimumBytes = 0;
     for (const key of keys) {
       minimumBytes += Buffer.byteLength(key, "utf8") + 64;
-      guard(minimumBytes <= MAX_BYTES5);
+      guard(minimumBytes <= MAX_BYTES4);
       const hash = input.realms[key];
       guard(realmKey(key) && hex3(hash, 64));
       Object.defineProperty(realms, key, { value: hash, enumerable: true, writable: true, configurable: true });
     }
     const value = { schema: input.schema, receivingGeneration: input.receivingGeneration, realms };
-    guard(Buffer.byteLength(canonicalJSON(value), "utf8") <= MAX_BYTES5);
+    guard(Buffer.byteLength(canonicalJSON(value), "utf8") <= MAX_BYTES4);
     return value;
   });
 }
@@ -5923,7 +5920,7 @@ function readPublicPruneViewForActivation(home, hash, generation) {
     reportBindingRead(directory);
     const file = join11(directory, `${hash}.json`), before = lstatSync9(file);
     privateStat(before);
-    guard(before.size > 0 && before.size <= MAX_BYTES5);
+    guard(before.size > 0 && before.size <= MAX_BYTES4);
     reportBindingRead(file);
     const fd = openSync2(file, constants2.O_RDONLY | constants2.O_NOFOLLOW);
     try {
@@ -5959,7 +5956,7 @@ function readPublicPruneViewForActivation(home, hash, generation) {
     }
   });
 }
-var MAX_BYTES5 = 65536, unavailable2 = () => {
+var MAX_BYTES4 = 65536, unavailable2 = () => {
   throw new Error("public prune view unavailable");
 }, object3 = (value) => !!value && typeof value === "object" && !Array.isArray(value) && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null), hex3 = (value, size) => typeof value === "string" && value.length === size && /^[a-f0-9]+$/.test(value);
 var init_public_prune_view = __esm(() => {
@@ -6334,10 +6331,10 @@ var init_mutation = __esm(() => {
 
 // node_modules/@staix/agent-mem/src/memory/formats.ts
 import { closeSync as closeSync5, constants as constants5, fstatSync as fstatSync5, lstatSync as lstatSync12, openSync as openSync5, readFileSync as readFileSync6, readSync as readSync5 } from "fs";
-var MAX_BYTES6, SEMVER, READER_VERSION, floorMemo;
+var MAX_BYTES5, SEMVER, READER_VERSION, floorMemo;
 var init_formats = __esm(() => {
   init_purge_intent();
-  MAX_BYTES6 = 64 * 1024;
+  MAX_BYTES5 = 64 * 1024;
   SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/;
   READER_VERSION = (() => {
     try {
@@ -6489,7 +6486,7 @@ var init_sync_placement_projection = __esm(() => {
 function syncPlacementWriterId(root) {
   return hashJSON(["agent-mem.sync-placement-writer/v1", root]);
 }
-var SYNC_PLACEMENT_WRITER_LIMITS, MAX_ROOTS, MAX_FILES, MAX_BYTES7, MAX_PACKAGE, MAX_PATH, MAX_NODES2;
+var SYNC_PLACEMENT_WRITER_LIMITS, MAX_ROOTS, MAX_FILES, MAX_BYTES6, MAX_PACKAGE, MAX_PATH, MAX_NODES2;
 var init_sync_placement_writers = __esm(() => {
   init_generation();
   init_platform();
@@ -6497,7 +6494,7 @@ var init_sync_placement_writers = __esm(() => {
   SYNC_PLACEMENT_WRITER_LIMITS = { roots: 256, files: 4096, bytes: 64 * 1024 * 1024, "namespace-entries": 8192, depth: 64, path: 4096 };
   MAX_ROOTS = SYNC_PLACEMENT_WRITER_LIMITS.roots;
   MAX_FILES = SYNC_PLACEMENT_WRITER_LIMITS.files;
-  MAX_BYTES7 = SYNC_PLACEMENT_WRITER_LIMITS.bytes;
+  MAX_BYTES6 = SYNC_PLACEMENT_WRITER_LIMITS.bytes;
   MAX_PACKAGE = 64 * 1024;
   MAX_PATH = SYNC_PLACEMENT_WRITER_LIMITS.path;
   MAX_NODES2 = SYNC_PLACEMENT_WRITER_LIMITS["namespace-entries"];
@@ -10407,9 +10404,9 @@ var init_record_variant_log = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/record-instruction.ts
-var MAX_BYTES8;
+var MAX_BYTES7;
 var init_record_instruction = __esm(() => {
-  MAX_BYTES8 = 64 * 1024;
+  MAX_BYTES7 = 64 * 1024;
 });
 
 // node_modules/@staix/agent-mem/src/hook-git.ts
@@ -10441,7 +10438,7 @@ var init_amem_read_tools = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/hook-spool.ts
-var RECORD_BYTES, MAX_BYTES9, HOOK_REPLAY_MAX_BYTES, CAPACITY_BYTES, RETIRE_AFTER_MS;
+var RECORD_BYTES, MAX_BYTES8, HOOK_REPLAY_MAX_BYTES, CAPACITY_BYTES, RETIRE_AFTER_MS;
 var init_hook_spool = __esm(() => {
   init_formats();
   init_hook_record();
@@ -10457,7 +10454,7 @@ var init_hook_spool = __esm(() => {
   init_hook_contract();
   init_amem_read_tools();
   RECORD_BYTES = HOOK_INPUT_BYTES + 8192;
-  MAX_BYTES9 = 2 * 1024 * 1024;
+  MAX_BYTES8 = 2 * 1024 * 1024;
   HOOK_REPLAY_MAX_BYTES = 256 * 1024;
   CAPACITY_BYTES = 256 * 1024;
   RETIRE_AFTER_MS = 7 * 24 * 3600000;
@@ -10549,7 +10546,7 @@ var init_ingest_records = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/ingest.ts
-var MAX_BYTES10, DEFAULT_BYTES, MAX_CURSOR_BYTES, utf8, MAX_RECORD;
+var MAX_BYTES9, DEFAULT_BYTES, MAX_CURSOR_BYTES, utf8, MAX_RECORD;
 var init_ingest = __esm(() => {
   init_capture();
   init_home();
@@ -10563,7 +10560,7 @@ var init_ingest = __esm(() => {
   init_ingest_records();
   init_project2();
   init_shard();
-  MAX_BYTES10 = 16 * 1024 * 1024;
+  MAX_BYTES9 = 16 * 1024 * 1024;
   DEFAULT_BYTES = 4 * 1024 * 1024;
   MAX_CURSOR_BYTES = 128 * 1024;
   utf8 = new TextDecoder("utf-8", { fatal: true });
@@ -10696,7 +10693,7 @@ var init_public_prune_activation = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-activation-storage.ts
-var MAX_BYTES11;
+var MAX_BYTES10;
 var init_sync_placement_activation_storage = __esm(() => {
   init_generation();
   init_platform();
@@ -10706,7 +10703,7 @@ var init_sync_placement_activation_storage = __esm(() => {
   init_sync_placement_plan();
   init_sync_placement_journal_format();
   init_public_prune_activation();
-  MAX_BYTES11 = 1024 * 1024;
+  MAX_BYTES10 = 1024 * 1024;
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-activation-proof.ts
@@ -10722,7 +10719,7 @@ var init_sync_placement_activation_proof = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-writer-roots.ts
-var MAX_BYTES12;
+var MAX_BYTES11;
 var init_sync_placement_writer_roots = __esm(() => {
   init_generation();
   init_policy();
@@ -10734,7 +10731,7 @@ var init_sync_placement_writer_roots = __esm(() => {
   init_public_prune_activation();
   init_sync_placement_writers();
   init_sync_placement_format();
-  MAX_BYTES12 = 256 * 1024;
+  MAX_BYTES11 = 256 * 1024;
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-prerequisites.ts
