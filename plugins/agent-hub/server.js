@@ -28889,6 +28889,8 @@ async function relay(project, initial, peer) {
     const status = readDescriptor(project);
     if (status && (status.projectId !== initial.projectId || status.cwd !== initial.cwd)) {
       terminal = claudeTerminalClose(4404, peer);
+      for (const held of gap.release())
+        fail(held.id, "tools/call", offline());
       break;
     }
     connection = connectTarget(status);
