@@ -115,14 +115,15 @@ import { DEFAULT_SPECS_CONFIG, type SpecsConfig } from "./specs-config.ts";
 import type { SpecsCheckReport, SpecsCoverReport } from "./specs.ts";
 import { definitionOf as builtinDefinitionOf } from "../adapters/registry.ts";
 import { ADAPTERS, DEFAULT_REVIEW_POOL, definitionOf, familyOf, type ProjectAdapterCatalog } from "../adapters/registry.ts";
-import { plannerGrooming, nextSweep, plannedStartPending, taskSweepConfig, taskWait, TASK_WAIT_MAX_MS, TASK_WAIT_REASON_MAX, type TaskSweepConfig, type SweepRecord } from "./task-sweep.ts";
+import { nextSweep, plannedStartPending, taskSweepConfig, taskWait, TASK_WAIT_MAX_MS, TASK_WAIT_REASON_MAX, type TaskSweepConfig, type SweepRecord } from "./task-sweep.ts";
 import { CiWatchers, pollCi, type CiOutcome, type CiRetryDecision, type CiShardRetry, type CiSnapshot, type CiWatch } from "./ci-watch.ts";
-import { acceptedSpecEdit, planningIssueReceipt, linkedReceipt, openPrFor, readPrCostHistory, readReviewReadiness, reviewReadinessFromEvidence, type PrEvidence, type ReviewReadiness, readPlanIssueMetadata, canonicalStage, checklistOf, readSdlcPr, readSdlcPrHead, readSpecEdit, sdlcConfig, sdlcReceipt, sdlcStatus, specState, stageDefinition, lifecycleStage, type SdlcConfig, type MergeRecord, type ReadbackMergeRecord, type PlanIssueMetadata, sdlcGh, type SdlcGh, type SdlcStatus, type SpecEdit, type SpecState } from "./sdlc.ts";
+import { acceptedSpecEdit, linkedReceipt, openPrFor, readPrCostHistory, readReviewReadiness, reviewReadinessFromEvidence, type PrEvidence, type ReviewReadiness, readPlanIssueMetadata, canonicalStage, checklistOf, readSdlcPr, readSdlcPrHead, readSpecEdit, sdlcConfig, sdlcReceipt, sdlcStatus, specState, stageDefinition, lifecycleStage, type SdlcConfig, type MergeRecord, type ReadbackMergeRecord, sdlcGh, type SdlcGh, type SdlcStatus, type SpecEdit, type SpecState } from "./sdlc.ts";
 import { parseSpecReadbackReport, type ReadbackView, type SpecReadbackReport } from "./spec-readback.ts";
 import { StudyDomain, type StudyHost } from "./tasks-study.ts";
 import { RoadmapDomain, type RoadmapHost } from "./tasks-roadmap.ts";
 import { RoadmapPlanDomain, type RoadmapPlanHost } from "./tasks-roadmap-plan.ts";
 import { GuidanceDomain, type GuidanceHost } from "./tasks-guidance.ts";
+import { BacklogDomain } from "./tasks-backlog.ts";
 import { ReleaseDomain } from "./tasks-release.ts";
 import { SpecDomain, type PreparedSpecInspection, type SpecGateRead } from "./tasks-specs.ts";
 import { ExperimentDomain, type ExperimentHost, type ComparisonPlanReceipt, type ExperimentReceipt } from "./tasks-experiment.ts";
@@ -297,10 +298,7 @@ const planText = (plan: TaskPlan = {}) => [
 const screenText = (t: { title: string; detail: string; plan?: TaskPlan; external?: Task["external"] }) => [t.title, t.detail, planText(t.plan), t.external?.repo, t.external?.url].filter(value => value !== undefined).join("\n");
 /** Re-screens of one task whose verdict was unknown, per hub run (#198). */
 export const RESCREEN_MAX = 10;
-/** #758: the planner "board changed" notice. Its body starts with this, so an unsettled copy is found (and replaced) by the prefix. */
-const GROOM_NOTICE_PREFIX = "The board changed";
-/** #758: a board change that needs no plan review is recorded at most once per planner in this window. */
-export const GROOM_FYI_WINDOW_MS = 10 * 60_000;
+export { GROOM_FYI_WINDOW_MS } from "./tasks-backlog.ts";
 
 /**
  * The task flow. Adapters and tools never touch the board: every change comes through here, where assignment,
@@ -586,19 +584,9 @@ export class Tasks {
   }
   private readonly planReviewRequests = new Map<number, string>();
   private readonly repositories: TaskRepositories;
-  private readonly incomingBacklog = new Set<number>();
-  /** One accept attempt per (answer, part), so two concurrent accepts of one part make one draft (#1480 R2 part 2). */
-  /** One apply per milestone while it creates issues, so a retried call cannot POST every planned issue twice (#1480 R2 part 3). */
-  private readonly plannerBacklog = new Map<PeerId, Set<number>>();
-  private readonly plannerBlockedQueue = new Map<PeerId, string>();
-  private readonly knownPlanners = new Set<PeerId>();
-  /**
-   * #758: what the planner board-changed notice has read of the board. `revision` is the board status revision last scanned, `lengths` each task's
-   * history length at that scan (so only entries added since are read), `pending` what each planner has not yet been told (`review`: a planning
-   * revision or dependency change of a card it plans; `other`: a state move, review or assignment) and `sent` when it was last told.
-   * ponytail: a scan lists the whole board once per status revision (at most one per flush); the upgrade is an indexed history read.
-   */
-  private readonly groomScan = { revision: -1, lengths: new Map<number, number>(), deps: new Map<number, string>(), pending: new Map<PeerId, { review: boolean; other: boolean }>(), sent: new Map<PeerId, { fyiAt: number }>() };
+  private get incomingBacklog() { return this.backlog.incomingBacklog; }
+  private get knownPlanners() { return this.backlog.knownPlanners; }
+  private get plannerBlockedQueue() { return this.backlog.plannerBlockedQueue; }
   /** Turn-free cohorts (issue #107): who works without messages, and who integrates. */
   readonly cohorts: Cohorts;
   private readonly coordinationModes = new Map<number, boolean>();
@@ -608,7 +596,7 @@ export class Tasks {
   /** #785 P1b: one bounded CI watcher per exact PR head, and the reviews the hub held as premature, by task id. */
   private readonly ciWatchers: CiWatchers;
   private readonly heldReviews = new Map<number, { head: string; reviewer: PeerId; revision: number }>();
-  private readonly autoPullAttached = new Set<PeerId>();
+  private get autoPullAttached() { return this.backlog.autoPullAttached; }
 
   private readonly study: StudyDomain;
   private readonly survey: SurveyDomain;
@@ -616,6 +604,7 @@ export class Tasks {
   private readonly roadmapPlan: RoadmapPlanDomain;
   private readonly guidance: GuidanceDomain;
   private readonly experiment: ExperimentDomain;
+  private readonly backlog: BacklogDomain;
   private readonly release: ReleaseDomain;
   private readonly specs: SpecDomain;
 
@@ -751,6 +740,46 @@ export class Tasks {
       studyWrite: <T>(write: () => Promise<T>) => host.studyWrite(write),
       withholds: (...args: Parameters<ExperimentHost["withholds"]>) => host.withholds(...args),
     });
+    this.backlog = new BacklogDomain(d, {
+      assignOwner: (...args) => this.assignOwner(...args),
+      backfillIssueLinks: (...args) => this.backfillIssueLinks(...args),
+      get excluded() { return host.excluded; },
+      explicitQueueAssignment: (...args) => this.explicitQueueAssignment(...args),
+      fillPick: (...args) => this.fillPick(...args),
+      fillSlot: (...args) => this.fillSlot(...args),
+      hasPersonReservation: (...args) => this.hasPersonReservation(...args),
+      health: (...args) => this.health(...args),
+      get isPii() { return host.isPii; },
+      ownedReadyDependents: (...args) => this.ownedReadyDependents(...args),
+      ownedReadyNow: (...args) => this.ownedReadyNow(...args),
+      ownerRefusals: (...args) => this.ownerRefusals(...args),
+      planIssueIdentity: (...args) => this.planIssueIdentity(...args),
+      plannerAssignment: (...args) => this.plannerAssignment(...args),
+      plannerBinding: (...args) => this.plannerBinding(...args),
+      plannerPullRecord: (...args) => this.plannerPullRecord(...args),
+      plannerRefusal: (...args) => this.plannerRefusal(...args),
+      planningAuthority: (...args) => this.planningAuthority(...args),
+      planningRecorded: (...args) => this.planningRecorded(...args),
+      prerequisiteOf: (...args) => this.prerequisiteOf(...args),
+      get publicMetadataText() { return host.publicMetadataText; },
+      get publicTitle() { return host.publicTitle; },
+      publicView: (...args) => this.publicView(...args),
+      queueAutoPulls: (...args) => this.queueAutoPulls(...args),
+      releaseNotice: (...args) => this.releaseNotice(...args),
+      requestCheck: (...args) => this.requestCheck(...args),
+      requireCapabilities: (...args) => this.requireCapabilities(...args),
+      stalled: (...args) => this.stalled(...args),
+      states: (...args) => this.states(...args),
+      studyDispatchCheck: (...args) => this.studyDispatchCheck(...args),
+      taskPlanner: (...args) => this.taskPlanner(...args),
+      topReservedReady: (...args) => this.topReservedReady(...args),
+      get waitsFor() { return host.waitsFor; },
+      wip: (...args) => this.wip(...args),
+      wipLimit: (...args) => this.wipLimit(...args),
+      withholds: (...args) => this.withholds(...args),
+      saveBacklogPlan: (...args) => d.board.plan(...args),
+      savePlannedPull: (...args) => d.board.pullPlanned(...args),
+    });
     this.release = new ReleaseDomain(d, {
       auditLine: () => host.auditLine(),
       costReport: (...args) => host.costReport(...args),
@@ -824,14 +853,14 @@ export class Tasks {
     // board keeps the text: `ahub task show <id>` is where the console user reads it, a refusal included.
     d.bus.onPeerAdded = peer => {
       this.autoPullAttached.delete(peer);
-      if (d.bus.stateOf(peer) === "idle") this.autoPullForAttachment(peer);
+      if (d.bus.stateOf(peer) === "idle") this.backlog.autoPullForAttachment(peer);
     };
     d.bus.tap((e) => {
       if (e.t === "state" && e.state === "offline") { this.autoPullAttached.delete(e.peer); this.capacityBackoff.delete(e.peer); }
       // #1626 A2: the back-off ends at the peer's next idle state, and that idle is a trigger to offer it work (B).
       if (e.t === "state" && e.state === "idle" && this.capacityBackoff.delete(e.peer) && this.d.autoPull?.() === true && (this.topReservedReady(e.peer, undefined, true) || this.fillPick(e.peer))) this.queueAutoPulls(new Set([e.peer]), "idle after a capacity decline");
       if (e.t === "state" && e.state === "idle" && !this.autoPullAttached.has(e.peer) && this.d.autoPull?.() === true) {
-        this.autoPullForAttachment(e.peer);
+        this.backlog.autoPullForAttachment(e.peer);
       }
       if (e.t === "overflow" && e.env.from === HUB && e.env.kind === "task" && Array.isArray(e.env.refs?.backlog)) {
         const ids = e.env.refs.backlog;
@@ -848,13 +877,6 @@ export class Tasks {
         // the task is gone: nothing to attach the answer to
       }
     });
-  }
-
-  private autoPullForAttachment(peer: PeerId): void {
-    if (this.autoPullAttached.has(peer) || this.d.autoPull?.() !== true) return;
-    this.autoPullAttached.add(peer);
-    // #1626 B: a ready unowned task also starts a pull, so a reservation is not needed.
-    if (this.topReservedReady(peer, undefined, true) || this.fillPick(peer)) this.queueAutoPulls(new Set([peer]), "peer available");
   }
 
   isPii = (task: Pick<Task, "signals">) => task.signals.includes("pii_path") || (task.signals.includes("pii") && this.d.routing().constraints.pii === "local_only");
@@ -2246,64 +2268,7 @@ export class Tasks {
   }
 
   /** Write-driven wake-ups (#785): one unsettled ids-only task notice per planner, never a polling pull. */
-  private writePlannerNotices(task: Task, before: ReadonlyMap<PeerId, number>, approved = false): void {
-    this.releaseNotice(`task #${task.id}: could not notify planner about ready work`, () => {
-      const now = this.d.now?.() ?? Date.now();
-      const changes = new Map<PeerId, { capacity: Set<PeerId>; ready: Set<number>; owned: Set<number> }>();
-      const add = (planner: PeerId, peer?: PeerId, id?: number, owned?: number) => {
-        if (!this.d.bus.isRostered(planner)) return;
-        const change = changes.get(planner) ?? { capacity: new Set<PeerId>(), ready: new Set<number>(), owned: new Set<number>() };
-        if (peer) change.capacity.add(peer);
-        if (id !== undefined) change.ready.add(id);
-        if (owned !== undefined) change.owned.add(owned);
-        changes.set(planner, change);
-      };
-      const released = new Set<PeerId>();
-      const readied = new Set<PeerId>();
-      for (const [peer, used] of before) if (this.wip(peer) < used) { released.add(peer); for (const planner of this.taskPlanner(task)) add(planner, peer); }
-      if (approved) for (const card of this.d.board.list("backlog")) {
-        if (card.deps?.includes(task.id) && !this.waitsFor(card).length && !plannedStartPending(card, now)) {
-          for (const planner of this.taskPlanner(card)) add(planner, undefined, card.id);
-          if (card.reserved) readied.add(card.reserved);
-        }
-      }
-      // #1801: a dependent that already has an owner is ready too; the planner sees it beside the reserved ready ones.
-      if (approved) for (const card of this.ownedReadyDependents(task)) for (const planner of this.taskPlanner(card)) add(planner, undefined, undefined, card.id);
-      for (const [planner, change] of changes) this.releaseNotice(`could not notify planner ${planner} about ready work`, () => {
-        const pending = this.d.bus.pendingEnvelopes(planner).filter(env => env.from === HUB && env.kind === "task" && env.body.startsWith("Planner work ready:"));
-        // The bus retains these hub-written lines across restart; an in-memory cache would lose unsettled events.
-        for (const env of pending) for (const line of env.body.split("\n")) {
-          const capacity = /^capacity_released: (\S+) WIP \d+; reserved ready (?:#\d+|none)$/.exec(line);
-          if (capacity) change.capacity.add(capacity[1]!);
-          const ready = /^backlog_ready: #(\d+)$/.exec(line);
-          if (ready && Number.isSafeInteger(Number(ready[1]))) change.ready.add(Number(ready[1]));
-          const owned = /^owned_ready: #(\d+) \(\S+\)$/.exec(line);
-          if (owned && Number.isSafeInteger(Number(owned[1]))) change.owned.add(Number(owned[1]));
-        }
-        const lines: string[] = [];
-        for (const peer of change.capacity) {
-          const top = this.topReservedReady(peer, planner);
-          lines.push(`capacity_released: ${peer} WIP ${this.wip(peer)}; reserved ready ${top ? `#${top.id}` : "none"}`);
-        }
-        for (const id of change.ready) {
-          const card = this.d.board.get(id);
-          if (card?.state === "backlog" && this.taskPlanner(card).includes(planner) && !this.waitsFor(card).length && !plannedStartPending(card, now)) lines.push(`backlog_ready: #${id}`);
-          else change.ready.delete(id);
-        }
-        for (const id of change.owned) {
-          const card = this.d.board.get(id);
-          if (card?.owner && this.ownedReadyNow(card) && this.taskPlanner(card).includes(planner)) lines.push(`owned_ready: #${id} (${card.owner})`);
-          else change.owned.delete(id);
-        }
-        for (const env of pending) this.d.bus.withdraw(env.id);
-        const env = newEnvelope(HUB, sanitize(`Planner work ready:\n${lines.join("\n")}\nRead the current board before planning or pulling work.`), { to: [planner], kind: "task" });
-        if (!this.d.bus.publish(env).includes(planner)) throw new Error("the notice was not queued");
-      });
-      // Only this write's own release or newly ready dependency, never a merged earlier notice.
-      if (this.d.autoPull?.() === true) this.queueAutoPulls(released);
-      if (this.d.autoPull?.() === true) this.queueAutoPulls(new Set([...readied].filter(peer => !released.has(peer))), "backlog ready");
-    });
-  }
+  private writePlannerNotices(task: Task, before: ReadonlyMap<PeerId, number>, approved = false): void { return this.backlog.writePlannerNotices(task, before, approved); }
 
   /** #1801: an owned dependent that has not started and has nothing left to wait for. */
   private ownedReadyNow(card: Task): boolean {
@@ -2322,7 +2287,6 @@ export class Tasks {
       && (planner === undefined || this.taskPlanner(card).includes(planner)) && !plannedStartPending(card, now) && !(pullable && this.isPii(card)) && !card.pinned && !card.needsPerson && !card.draft && taskCanPlan(card) && !this.waitsFor(card).length && !this.excluded(card).includes(peer)
       && (card.release == null || ["planning", "active"].includes(this.d.board.release(card.release)?.state ?? ""))).sort(this.readyOrder)[0];
   }
-
   /**
    * #785 P1c: `tasks.auto_pull`. A trigger pulls the one top backlog card explicitly reserved for a peer, through `pullPlanned` as the hub acting for that card's planner of
    * record: revision, dependency, reservation, pinned, frozen-release, P0 order and WIP checks all run there unchanged. One card per release. Never an unreserved card, never PII.
@@ -2335,34 +2299,12 @@ export class Tasks {
   private queueAutoPulls(released: ReadonlySet<PeerId>, cause = "capacity released"): void {
     for (const peer of released) {
       this.autoPullsOpen++;
-      this.autoPulls = this.autoPulls.then(() => this.autoPull(peer, cause)).catch(() => { /* autoPull reports its own refusals */ }).finally(() => { this.autoPullsOpen--; });
+      this.autoPulls = this.autoPulls.then(() => this.backlog.autoPull(peer, cause)).catch(() => { /* autoPull reports its own refusals */ }).finally(() => { this.autoPullsOpen--; });
     }
   }
+
   /** Whether the hub may still start work on its own: the setting is on, and no recovery, shutdown or storage hold is active. Read at entry and again right before the assignment write. */
-  private autoPullAdmitted(): boolean {
-    return this.d.autoPull?.() === true && !this.d.sweepHeld?.() && !this.d.bus.isRecoveryHeld && !this.d.bus.storageError;
-  }
-  private async autoPull(peer: PeerId, cause: string): Promise<void> {
-    if (!this.autoPullAdmitted()) return;
-    const card = this.topReservedReady(peer, undefined, true);
-    if (!card) { await this.fillSlot(peer, cause); return; }
-    // The planner of record is the card's own: its bound planner, else the first current holder, and it must be rostered. A private card never gets here (topReservedReady skips it).
-    const planner = this.taskPlanner(card)[0];
-    if (!planner || !this.d.bus.isRostered(planner)) return;
-    const reason = `auto_pull: ${cause} for ${peer}; hub acted for planner ${planner}`;
-    try {
-      await this.pullPlanned(HUB, { id: card.id, revision: card.planningRevision ?? 0, reason }, { onBehalfOf: planner, guard: () => {
-        if (!this.autoPullAdmitted()) throw new PreEffectToolRefusal("auto pull is no longer admitted: tasks.auto_pull was turned off or a recovery, shutdown or storage hold began");
-        const current = this.d.board.get(card.id);
-        if (current && plannedStartPending(current, this.d.now?.() ?? Date.now())) throw new PreEffectToolRefusal("auto pull is waiting for the planned start");
-      } });
-    } catch (e) {
-      // A guard refusal is the setting or a hold doing its job, not a failure to report.
-      const current = this.d.board.get(card.id);
-      if (!this.autoPullAdmitted() || current && plannedStartPending(current, this.d.now?.() ?? Date.now())) return;
-      this.releaseNotice(`task ${this.publicTitle(card)}: auto_pull for ${peer} refused: ${e instanceof Error ? e.message : String(e)}`);
-    }
-  }
+  private autoPullAdmitted(): boolean { return this.backlog.autoPullAdmitted(); }
 
   /** The first ready unowned task `peer` could be offered now, or undefined. Read-only. */
   private fillPick(peer: PeerId): Task | undefined {
@@ -2465,12 +2407,6 @@ export class Tasks {
     const refused = (assignment.refusals ?? []).filter(row => row.role === "owner");
     return refused.length ? `routing refusals: ${refused.map(row => `${row.peer}: ${row.reason}`).join("; ")}` : undefined;
   }
-  /** Keep routing refusals even when other peers also have known WIP or delivery pressure. */
-  private pullRefusal(task: Task, assignment: Assignment): string {
-    const known = this.plannerRefusal(task);
-    const routing = this.ownerRefusals(assignment);
-    return routing ? `${known}; ${routing}` : known;
-  }
   private plannerAssignment(task: Task, reservedOnly = false, routing: Routing = this.d.routing(), queueOverride?: "owner", projectedHealth?: ReturnType<Tasks["health"]>): Assignment {
     const states = this.states();
     const full = this.plannerFull(task);
@@ -2478,199 +2414,13 @@ export class Tasks {
     return assign({ ...task, state: "proposed" }, states, routing, { exclude: this.excluded(task), excludeOwners: [...full, ...this.studyExcludedOwners(task)], ...(reservedOnly && task.reserved ? { candidates: [task.reserved], namedOwner: task.reserved } : {}), waitsFor: this.waitsFor(task), ...this.weights(task.class, task, projectedHealth), ...(queueOverride ? { queueOverride, contextOverride: true } : {}) });
   }
 
-  async pullPlanned(by: PeerId, input: { id: number; revision: number; reason: string }, opts: { onBehalfOf?: PeerId; guard?: () => void } = {}): Promise<Task> {
-    // #455: one authority check, made before the screen and again after it (a person may move the planner meanwhile).
-    // #785 P1c: `by` is the actor the history records; the hub's opt-in auto pull names the planner it acts for, and that planner's authority is what is checked.
-    if (opts.onBehalfOf !== undefined && by !== HUB) throw new PreEffectToolRefusal("only the hub pulls on a planner's behalf");
-    const planner = opts.onBehalfOf ?? by;
-    let queueAssignment: { current: () => void } | undefined;
-    // `opts.guard` (the auto pull's own admission, #785 P1c) throws a PreEffectToolRefusal once the pull is no longer wanted; it runs wherever authority is rechecked, so it
-    // also runs after the awaited PII screen and right before the assignment write, where a setting turned off or a recovery that began meanwhile must still stop it.
-    const instructionCheck = this.requestCheck(by);
-    const authorized = () => { instructionCheck(); this.planningAuthority(planner); opts.guard?.(); queueAssignment?.current(); };
-    authorized();
-    if (!Number.isSafeInteger(input.id) || input.id <= 0 || !Number.isSafeInteger(input.revision) || input.revision < 0 || typeof input.reason !== "string" || !input.reason.trim() || input.reason.length > 1000) throw new PreEffectToolRefusal("planner pull needs an id, revision and bounded reason");
-    queueAssignment = by !== HUB && opts.onBehalfOf === undefined && this.d.board.get(input.id)?.reserved
-      ? this.explicitQueueAssignment(by, "owner", true) : undefined;
-    queueAssignment?.current();
-    const validate = () => {
-      const task = this.d.board.get(input.id);
-      if (task?.draft) throw new PreEffectToolRefusal(`task #${task.id} is an intake draft; the person approves it first`);
-      if (!task || (task.planningRevision ?? 0) !== input.revision || task.state !== "backlog" || task.owner || !taskCanPlan(task) || task.pinned) throw new PreEffectToolRefusal("planner pull changed, pinned or already started");
-      // #1176: the one gate every agent pull passes (a planner's hub_backlog_pull and the opt-in auto pull alike): a person-run leg is never pulled into an agent's To Do.
-      if (task.needsPerson) throw new PreEffectToolRefusal(`task #${task.id} is a person-run leg: it waits on the person (live receipts, their accounts or approvals), so no agent is offered it; the person runs it or clears the mark with ahub backlog plan`);
-      this.planningAuthority(planner, task);
-      const release = task.release == null ? undefined : this.d.board.release(task.release);
-      if (task.release != null && (!release || ["frozen", "shipped", "dropped"].includes(release.state))) throw new PreEffectToolRefusal("planner pull requires unfrozen release scope");
-      if (this.waitsFor(task).length) throw new PreEffectToolRefusal("planner pull waits for dependency approval");
-      const priority = task.priority ?? (task.signals.includes("urgent") ? 0 : 2);
-      if (priority === 0) {
-        const goals = this.d.board.list().filter(goal => !isClosedTaskState(goal.state) && (goal.priority ?? (goal.signals.includes("urgent") ? 0 : 2)) === 0 && goal.rank != null && goal.history.some(entry => entry.by === USER && entry.planning?.fields.includes("rank")));
-        const effectiveOrder = (candidate: Task) => goals.filter(goal => goal.id === candidate.id || this.prerequisiteOf(goal, candidate.id)).map(goal => ({ rank: goal.rank!, id: goal.id })).sort((a,b) => a.rank-b.rank || a.id-b.id)[0];
-        const order = effectiveOrder(task) ?? { rank: task.rank ?? Number.MAX_SAFE_INTEGER, id: task.id };
-        if (this.d.board.list("backlog").some(other => {
-          if (other.id === task.id || this.prerequisiteOf(other, task.id) || (other.priority ?? (other.signals.includes("urgent") ? 0 : 2)) !== 0) return false;
-          const competing = effectiveOrder(other);
-          return !!competing && (competing.rank < order.rank || competing.rank === order.rank && competing.id < order.id);
-        })) throw new PreEffectToolRefusal("a person's P0 backlog order is retained");
-      }
-      if (task.reserved && this.excluded(task).includes(task.reserved)) throw new PreEffectToolRefusal(this.plannerRefusal(task));
-      const assignment = this.plannerAssignment(task, !!task.reserved, this.d.routing(), queueAssignment ? "owner" : undefined);
-      if (!assignment.owner) {
-        // #1430: an unreserved card names what routing refused instead of dropping it, and every pull refusal names the route out.
-        const personReserved = this.hasPersonReservation(task);
-        const nextStep = personReserved ? "ask the person to change the reservation" : "reserve a peer with hub_backlog_plan fields.reserved, then pull again";
-        const refusal = task.reserved
-          ? `reserved peer ${task.reserved} cannot take the planner pull: ${assignment.refusals?.find(row => row.role === "owner" && row.peer === task.reserved)?.reason ?? "not eligible"}; ${this.plannerRefusal(task)}`
-          : this.pullRefusal(task, assignment);
-        throw new PreEffectToolRefusal(`${personReserved ? "a person's reservation is retained; " : ""}${refusal}; ${nextStep}`);
-      }
-      this.studyDispatchCheck(task, assignment.owner);
-      return { task, owner: assignment.owner, assignment };
-    };
-    const initial = validate(), withheld = await this.withholds("note", input.reason, initial.task);
-    authorized();
-    const current = validate();
-    if (current.task.reserved) {
-      return this.assignOwner(current.task, by, { candidates: [current.owner], namedOwner: current.owner, planner: true, refuseNamed: "pre", ...(queueAssignment ? { queueOverride: "owner" as const, current: queueAssignment.current } : {}),
-        plannerPull: { revision: input.revision, note: input.reason.trim(), withheld, guard: () => {
-          authorized();
-          const checked = validate();
-          if (checked.task.history.length !== current.task.history.length || checked.owner !== current.owner) throw new PreEffectToolRefusal("planner pull changed during admission");
-        } } });
-    }
-    opts.guard?.();
-    this.studyDispatchCheck(current.task, current.owner);
-    const pulled = this.d.board.pullPlanned(current.task.id, by, current.owner, input.revision, input.reason.trim(), withheld, this.plannerBinding(current.task, current.assignment, true));
-    this.planningRecorded({ by, task: pulled.id, fields: ["pull", "reserved"], revision: pulled.planningRevision! });
-    return pulled;
-  }
+  async pullPlanned(by: PeerId, input: { id: number; revision: number; reason: string }, opts: { onBehalfOf?: PeerId; guard?: () => void } = {}): Promise<Task> { return this.backlog.pullPlanned(by, input, opts); }
 
-  backlogList(by: PeerId): Record<string, unknown>[] {
-    this.planningAuthority(by);
-    return this.d.board.list("backlog").sort((a, b) => (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER) || a.id - b.id).map(task => this.publicView(task));
-  }
-  private addPlannerBacklog(peer: PeerId, ids: readonly number[]): void {
-    if (!this.d.roles?.[peer]?.includes("planner")) return;
-    const pending = this.plannerBacklog.get(peer) ?? new Set<number>();
-    for (const id of ids) {
-      const task = this.d.board.get(id);
-      if (task?.state === "backlog" && !task.draft && this.taskPlanner(task).includes(peer)) pending.add(id);
-    }
-    if (pending.size) this.plannerBacklog.set(peer, pending);
-  }
-  /**
-   * The planner "board changed" notice (#758). Read only what was added to a card's history since the last scan, and tell each attached planner of
-   * what it did not write itself and plans (`taskPlanner`, the #525-2 scoping): a planning revision or dependency change (in or outside a
-   * `planning` entry) or the creation of a card is a task notice, replacing a copy that
-   * is still unsettled so the planner meets the latest revision once; a state move, review or assignment is recorded at `fyi` weight (no turn),
-   * at most once per planner per ten minutes. The hub's own bookkeeping entries tell nobody. A planner with no earlier notice gets one task notice
-   * (a restart, or the first one after it was attached), as before.
-   */
-  private groomNotices(configured: readonly PeerId[], planners: readonly PeerId[]): void {
-    const scan = this.groomScan, revision = this.d.board.statusRevision(), first = scan.revision < 0;
-    if (scan.revision !== revision) {
-      for (const task of this.d.board.list()) {
-        const seen = scan.lengths.get(task.id), depsKey = JSON.stringify(task.deps ?? []), depsBefore = scan.deps.get(task.id);
-        scan.lengths.set(task.id, task.history.length); scan.deps.set(task.id, depsKey);
-        if (first || seen === task.history.length && depsBefore === depsKey) continue;
-        const holders = this.taskPlanner(task);
-        const tell = (author: string, review: boolean) => {
-          for (const holder of configured) {              // every configured planner, so a change made while one was offline is not lost
-            if (holder === author || !holders.includes(holder)) continue;
-            const pending = scan.pending.get(holder) ?? { review: false, other: false };
-            if (review) pending.review = true; else pending.other = true;
-            scan.pending.set(holder, pending);
-          }
-        };
-        // A card's creation (a propose, with or without `after`, a split child, a generated card) is new work to consolidate, so it needs a plan review.
-        if (seen === undefined) tell(task.history[0]?.by ?? HUB, true);
-        for (const entry of seen === undefined ? task.history.slice(1) : task.history.slice(seen)) {
-          if (entry.by === HUB && entry.planning === undefined) continue;   // the hub's own bookkeeping (lifecycle links, sweeps, holds) is not a board change to tell anyone about
-          tell(entry.by, entry.planning !== undefined);
-        }
-        // Dependencies changed outside a `planning` entry (a propose with `after`, a split, any other write): the same as a planning change.
-        // Its author is the last entry's only when this scan saw a new entry; a write with no entry has no known author, so no planner is skipped.
-        if (depsBefore !== undefined && depsBefore !== depsKey) tell(seen !== undefined && seen < task.history.length ? task.history.at(-1)!.by : "", true);
-      }
-      scan.revision = revision;
-    }
-    const now = this.d.now?.() ?? Date.now();
-    const configuredFyiMin = this.d.groomFyiWindowMin?.();
-    const fyiWindowMs = configuredFyiMin === undefined ? GROOM_FYI_WINDOW_MS : configuredFyiMin * 60_000;
-    for (const peer of planners) {
-      const told = scan.sent.get(peer), pending = scan.pending.get(peer);
-      const review = told === undefined || pending?.review === true;
-      if (!review && !pending?.other) continue;
-      if (!review && now - told!.fyiAt < fyiWindowMs) { scan.pending.delete(peer); continue; }
-      this.releaseNotice(`could not notify planner ${peer} about grooming`, () => {
-        if (review) this.sendGroomNotice(peer, revision);
-        else this.d.bus.publish(newEnvelope(HUB, `${GROOM_NOTICE_PREFIX} (revision ${revision}): state moves, reviews or assignments only. No plan review is needed.`, { to: [peer], kind: "task", priority: "fyi" }));
-        scan.pending.delete(peer);
-        scan.sent.set(peer, { fyiAt: review ? told?.fyiAt ?? 0 : now });
-      });
-    }
-  }
-
-  /** The task-weight notice: an unsettled earlier copy for this planner is withdrawn and replaced, never a second one queued. */
-  private sendGroomNotice(peer: PeerId, revision: number): void {
-    const body = `${GROOM_NOTICE_PREFIX} (revision ${revision}). Before offering or accepting build work, read hub_planner_groom, consolidate dependencies and priorities, and record hub_plan_review against the current planning revision.`;
-    for (const old of this.d.bus.pendingEnvelopes(peer)) if (old.from === HUB && old.kind === "task" && old.body.startsWith(GROOM_NOTICE_PREFIX)) this.d.bus.withdraw(old.id);
-    const recipients = this.d.bus.publish(newEnvelope(HUB, body, { to: [peer], kind: "task" }));
-    if (!recipients.includes(peer)) throw new Error("the notice was not queued");
-  }
+  backlogList(by: PeerId): Record<string, unknown>[] { return this.backlog.backlogList(by); }
+  private addPlannerBacklog(peer: PeerId, ids: readonly number[]): void { return this.backlog.addPlannerBacklog(peer, ids); }
 
   /** One bounded ids-only batch per attached planner; failed or evicted copies stay pending. */
-  flushPlannerNotices(): number {
-    const configured = Object.entries(this.d.roles ?? {}).filter(([peer, roles]) => !isRemotePeerId(peer) && roles.includes("planner")).map(([peer]) => peer);
-    for (const peer of this.knownPlanners) if (!configured.includes(peer)) {
-      this.knownPlanners.delete(peer); this.plannerBacklog.delete(peer); this.plannerBlockedQueue.delete(peer);
-      this.groomScan.pending.delete(peer); this.groomScan.sent.delete(peer);
-    }
-    for (const peer of configured) if (!this.knownPlanners.has(peer)) {
-      this.knownPlanners.add(peer);
-      const retained = this.d.bus.queuedBacklogIds(peer);
-      this.addPlannerBacklog(peer, this.d.board.list("backlog").filter(task => !retained.has(task.id)).map(task => task.id));
-    }
-    const planners = configured.filter(peer => this.d.bus.isRostered(peer) && this.d.bus.peers.has(peer) && this.d.bus.stateOf(peer) !== "offline");
-    if (!planners.length) return 0;
-    if ((this.d.sdlc?.config().mode ?? "off") !== "off") this.groomNotices(configured, planners);
-    for (const id of this.incomingBacklog) if (this.d.board.get(id)?.state !== "backlog") this.incomingBacklog.delete(id);
-    const incoming = [...this.incomingBacklog].sort((a, b) => a - b).slice(0, 64);
-    if (incoming.length) {
-      for (const peer of configured) {
-        const queued = this.d.bus.queuedBacklogIds(peer);
-        this.addPlannerBacklog(peer, incoming.filter(id => !queued.has(id)));
-      }
-    }
-    for (const id of incoming) this.incomingBacklog.delete(id);
-    const notified = new Set<number>();
-    for (const peer of planners) {
-      const pending = this.plannerBacklog.get(peer);
-      if (!pending) continue;
-      for (const id of pending) {
-        const task = this.d.board.get(id);
-        if (task?.state !== "backlog") pending.delete(id);
-        else if (!this.taskPlanner(task).includes(peer)) {
-          pending.delete(id);
-          for (const recipient of this.taskPlanner(task)) this.addPlannerBacklog(recipient, [id]);
-        }
-      }
-      const blockedQueue = this.plannerBlockedQueue.get(peer);
-      if (blockedQueue !== undefined && blockedQueue === JSON.stringify(this.d.bus.queueIds(peer))) continue;
-      this.plannerBlockedQueue.delete(peer);
-      const ids = [...pending].sort((a, b) => a - b).slice(0, 64);
-      if (!ids.length) continue;
-      // Remove before publish: an immediate overflow callback may put this recipient's ids back.
-      for (const id of ids) pending.delete(id);
-      try {
-        const queued = this.d.bus.publish(newEnvelope(HUB, `Backlog items ${ids.map(id => `#${id}`).join(", ")}. Read hub_backlog_list and plan the next work with a reason for each change.`, { to: [peer], kind: "task", refs: { backlog: ids } }));
-        if (!queued.includes(peer)) this.addPlannerBacklog(peer, ids);
-        for (const id of ids) notified.add(id);
-      } catch (error) { this.addPlannerBacklog(peer, ids); throw error; }
-    }
-    return notified.size;
-  }
+  flushPlannerNotices(): number { return this.backlog.flushPlannerNotices(); }
   private roadmapReadAuthority(by: PeerId): void { return this.roadmap.roadmapReadAuthority(by); }
   private roadmapWriteAuthority(by: PeerId): () => void { return this.roadmap.roadmapWriteAuthority(by); }
   private roadmapParsed<T>(read: () => T): T { return this.roadmap.roadmapParsed(read); }
@@ -2707,77 +2457,7 @@ export class Tasks {
   async roadmapImportGitHub(by: PeerId, input: { repo?: unknown; apply?: unknown } = {}, run?: SdlcGh): Promise<{ repo: string; apply: boolean; partial: boolean; milestones: { number: number; title: string; milestone: number | null; action: "create" | "exists"; issues: string[]; newLinks: number }[]; created: number; linked: number; withheld: number; }> { return this.roadmapPlan.roadmapImportGitHub(by, input, run); }
   releaseList(by: PeerId): Record<string, unknown>[] { return this.release.releaseList(by); }
 
-  async planBacklog(by: PeerId, input: { id: number; revision: number; fields?: unknown; reason: string }): Promise<Task> {
-    const instructionCheck = this.requestCheck(by);
-    this.planningAuthority(by);
-    if (!Number.isSafeInteger(input.id) || input.id <= 0 || !Number.isSafeInteger(input.revision) || input.revision < 0) throw new PreEffectToolRefusal("invalid planning identity or revision");
-    if (typeof input.reason !== "string" || !input.reason.trim() || input.reason.length > 1000) throw new PreEffectToolRefusal("planning needs a bounded reason");
-    let patch: PlanningFields;
-    try { patch = planningPatch(input.fields); } catch (error) { throw new PreEffectToolRefusal((error as Error).message); }
-    const validate = () => {
-      const task = this.d.board.get(input.id);
-      if (!task || (task.planningRevision ?? 0) !== input.revision) throw new PreEffectToolRefusal("planning revision changed");
-      this.planningAuthority(by, task);
-      if (patch.sdlc !== undefined) {
-        if (task.state !== "backlog" || task.owner || taskHasStarted(task)) throw new PreEffectToolRefusal("issue identity changes require unstarted backlog work");
-        if (by !== USER && this.isPii(task)) throw new PreEffectToolRefusal("private issue identity changes require the person");
-        if (!this.isPii(task) && !this.publicMetadataText(JSON.stringify(patch.sdlc))) throw new PreEffectToolRefusal("planning identity metadata is private or sensitive");
-      }
-      if (isClosedTaskState(task.state)) throw new PreEffectToolRefusal("closed work is final");
-      // #1176: marking a card an agent already owns (an offer in its queue, or work it accepted) would leave the agent on it: the offer is not withdrawn by a mark. Refused, with the way out named.
-      if (patch.needsPerson === true && !task.needsPerson && (task.owner || !["backlog", "proposed"].includes(task.state))) throw new PreEffectToolRefusal(`task #${task.id} is already ${task.owner ? `${task.state} with ${task.owner}` : task.state}: take it off the agent first (its owner declines the offer, or ahub task cancel ${task.id} --reason <text>), then mark it person-run`);
-      if (by !== USER && (task.state !== "backlog" || !taskCanPlan(task) || task.pinned || Object.hasOwn(patch, "pinned"))) throw new PreEffectToolRefusal("planner changes only unpinned backlog work");
-      // #1176: whether a leg is the person's to run is the person's call, set or cleared: an agent that could clear the mark would put the card back in front of an agent.
-      if (by !== USER && (Object.hasOwn(patch, "needsPerson") || task.needsPerson)) throw new PreEffectToolRefusal("a person-run card is the person's to mark and plan: ask the person (ahub backlog plan <id> <revision> '{\"needsPerson\":true|false}' <reason>)");
-      if (by !== USER && patch.rank !== undefined && task.history.some(entry => entry.by === USER && entry.planning?.fields.includes("rank"))) throw new PreEffectToolRefusal("a person's backlog order is retained");
-      if (by !== USER && Object.hasOwn(patch, "reserved") && this.hasPersonReservation(task)) throw new PreEffectToolRefusal("a person's reservation is retained");
-      if (Object.hasOwn(patch, "deps") || Object.hasOwn(patch, "reserved")) {
-        const returnedUntouched = task.state === "backlog" && !task.owner && taskHasStarted(task) && taskCanPlan(task);
-        if (!returnedUntouched) {
-          if (task.state !== "backlog" || taskHasStarted(task) || task.owner) throw new PreEffectToolRefusal("dependency and reservation changes require unstarted backlog work");
-        }
-        const definitionOf = this.d.adapterCatalog?.definitionOf ?? builtinDefinitionOf;
-        if (patch.reserved && !definitionOf(patch.reserved, this.d.instances?.()) && !this.d.bus.knownPeers().includes(patch.reserved) && !this.d.routing().classes[task.class]?.peers.includes(patch.reserved)) throw new PreEffectToolRefusal("reserved owner is not a supported or configured peer");
-        if (patch.reserved && !this.d.bus.isRostered(patch.reserved)) throw new PreEffectToolRefusal("reserved owner is off roster");
-        // #531 D3: a reservation for a peer routing leaves out for good could never be honoured. Say so, and who can lift it.
-        if (patch.reserved && this.excluded(task).includes(patch.reserved)) throw new PreEffectToolRefusal(`${patch.reserved} is excluded from this task (it declined it or was escalated away from it for good); a reservation for it can never be honoured. Only a person's ahub task assign lifts the exclusion`);
-        if (patch.reserved) this.requireCapabilities(task, patch.reserved);
-        const rows = new Map(this.d.board.list().map(row => [row.id, row]));
-        const pending = [...(patch.deps ?? task.deps ?? [])], seen = new Set<number>();
-        while (pending.length) {
-          const id = pending.pop()!;
-          if (id === task.id) throw new PreEffectToolRefusal("planning dependencies would form a cycle");
-          if (seen.has(id)) continue;
-          seen.add(id);
-          const dependency = rows.get(id);
-          if (!dependency) throw new PreEffectToolRefusal(`no dependency task #${id}`);
-          pending.push(...(dependency.deps ?? []));
-        }
-      }
-      const target = patch.release === undefined ? task.release : patch.release;
-      if (target != null && !this.d.board.release(target)) throw new PreEffectToolRefusal("no such release");
-      for (const id of new Set([task.release, target])) {
-        if (id == null) continue;
-        const release = this.d.board.release(id)!;
-        if (Object.hasOwn(patch, "release")) this.planningAuthority(by, release);
-        if (["shipped", "dropped"].includes(release.state)) throw new PreEffectToolRefusal("settled release scope is final");
-        if (by !== USER && release.state === "frozen") throw new PreEffectToolRefusal("frozen release changes require a person");
-      }
-      return task;
-    };
-    const task = validate(), withheld = await this.withholds("note", input.reason, task);
-    instructionCheck();
-    this.planningAuthority(by); // #455: or moved the planner
-    const latest = validate(); // a person may have changed planning or frozen a release while the screen ran
-    let receipt: Task["sdlc"];
-    try { receipt = patch.sdlc === undefined ? undefined : planningIssueReceipt(patch.sdlc, latest.sdlc, this.d.sdlc?.config() ?? sdlcConfig(undefined)); }
-    catch (error) { throw new PreEffectToolRefusal((error as Error).message); }
-    const updated = this.d.board.plan(task.id, by, patch, input.revision, input.reason.trim(), withheld, receipt);
-    this.planningRecorded({ by, task: task.id, fields: Object.keys(patch), revision: updated.planningRevision! });
-    if (updated.state === "backlog" && updated.reserved && ["reserved", "pinned", "deps", "plannedStart", "release", "needsPerson"].some(key => Object.hasOwn(patch, key)) && this.d.autoPull?.() === true)
-      this.queueAutoPulls(new Set([updated.reserved]), "backlog planned");
-    return updated; // persistence/readback failures must never claim no effect
-  }
+  async planBacklog(by: PeerId, input: { id: number; revision: number; fields?: unknown; reason: string }): Promise<Task> { return this.backlog.planBacklog(by, input); }
 
   async undoPlanning(by: PeerId, id: number, revision: number): Promise<Task> {
     this.planningAuthority(by);
@@ -4765,59 +4445,7 @@ export class Tasks {
     return issues[0] ? { repo: repository, issue: issues[0] } : undefined;
   }
 
-  async groomingDigest(by: PeerId): Promise<Record<string, unknown>> {
-    this.planningAuthority(by);
-    this.backfillIssueLinks(by); // #723: first, bounded, before the slow reads
-    const included = (task: Task) => !isClosedTaskState(task.state) || task.state === "cancelled" && task.history.some(entry => !!entry.supersededBy);
-    const snapshot = this.d.board.list().filter(included), issues = new Map<string, PlanIssueMetadata>(), attempted = new Set<string>();
-    const deadline = performance.now() + 4_000;
-    let reads = 0, incomplete = false;
-    // ponytail: at most eight metadata reads within four seconds; add paginated revision-bound readback for larger boards.
-    for (const listed of snapshot) {
-      this.planningAuthority(by);
-      const task = this.d.board.get(listed.id);
-      if (!task || this.isPii(task) || isClosedTaskState(task.state)) continue;
-      let source: { repo: string; issue: number } | undefined;
-      try { source = this.planIssueIdentity(task); } catch { continue; }
-      if (!source) continue;
-      const key = `${source.repo.toLowerCase()}#${source.issue}`;
-      if (attempted.has(key)) continue;
-      attempted.add(key);
-      if (reads >= 8 || performance.now() >= deadline) { incomplete = true; break; }
-      reads++;
-      const run = this.d.sdlc?.gh ?? sdlcGh;
-      const issue = await readPlanIssueMetadata(source.repo, source.issue, (args, timeout, cwd, cap) => run(args, Math.max(1, Math.min(timeout ?? 10_000, deadline - performance.now())), cwd, cap));
-      if (issue) issues.set(key, issue);
-    }
-    this.planningAuthority(by);
-    const all = this.d.board.list(), current = all.filter(included), visible = current.filter(task => !this.isPii(task));
-    // Include only bounded public dependency context, so approved intermediate phases do not disappear from reachability.
-    const indexed = new Map(all.map(task => [task.id, task])), dependencies = new Map<number, readonly number[]>();
-    const pending = visible.slice(0, 500).map(task => task.id).reverse(), visited = new Set<number>();
-    while (pending.length && visited.size < 500) {
-      const id = pending.pop()!; if (visited.has(id)) continue; visited.add(id);
-      const task = indexed.get(id); if (!task || this.isPii(task)) continue;
-      dependencies.set(id, task.deps ?? []); pending.push(...task.deps ?? []);
-    }
-    const dependencyTruncated = pending.some(id => !visited.has(id));
-    const peers = [...new Set([...Object.keys(this.states()), ...current.flatMap(task => task.owner ? [task.owner] : [])])];
-    const reviewedIssues = new Map(visible.flatMap(task => task.sdlc?.planReview?.issue ? [[task.id, task.sdlc.planReview.issue] as const] : []));
-    const acceptedIssues = new Map(visible.flatMap(task => task.sdlc?.acceptance ? [[task.id, task.sdlc.acceptance] as const] : []));
-    const currentNoWrites = new Set(this.stalled().filter(stall => stall.cause.kind === "no-writes").map(stall => stall.task));
-    const blockers: { task: number; code: string }[] = this.d.board.stalls().filter(stall => stall.cause.kind !== "no-writes" || currentNoWrites.has(stall.task)).map(stall => ({ task: stall.task, code: stall.cause.code }));
-    const health = this.health(), states = this.states(), routing = this.d.routing(), hostBlocks = this.d.plannerBlocks?.() ?? {};
-    for (const task of visible.filter(task => !isClosedTaskState(task.state)).slice(0, 500)) {
-      const owner = task.owner ?? task.reserved;
-      if (owner) for (const code of peerEntry(hostBlocks, owner) ?? []) blockers.push({ task: task.id, code });
-      const result = assign(task.state === "backlog" ? { ...task, state: "proposed" } : task, states, routing, { ...health, waitsFor: this.waitsFor(task), ...(owner ? { candidates: [owner], namedOwner: owner } : {}) });
-      if (!result.owner) for (const refusal of result.refusals ?? []) if (refusal.role === "owner") blockers.push({ task: task.id, code: refusal.code === "instance" || refusal.code === "family" ? "policy" : refusal.code });
-      if (this.waitsFor(task).length) blockers.push({ task: task.id, code: "dependency" });
-    }
-    const digest = plannerGrooming(visible, { dependencies, dependencyTruncated, repository: this.d.repository ?? `path:${realPath(this.d.cwd)}`, now: this.d.now?.() ?? Date.now(),
-      limits: Object.fromEntries(peers.map(peer => [peer, this.wipLimit(peer)])), wip: Object.fromEntries(peers.map(peer => [peer, this.wip(peer)])),
-      states, issues, reviewedIssues, acceptedIssues, blockers });
-    return { ...digest, truncated: digest.truncated || incomplete, ...(current.some(task => this.isPii(task)) ? { privateTasks: "withheld" } : {}) };
-  }
+  async groomingDigest(by: PeerId): Promise<Record<string, unknown>> { return this.backlog.groomingDigest(by); }
 
   /**
    * #694, #723: backfill lifecycle issue links with their own bounds, run first and apart from the slow metadata reads and
@@ -6388,15 +6016,7 @@ export class Tasks {
    * (state proposed), `reserved` is ownerless planner-pulled work held for it, and `accepted` is everything the owner is actually carrying
    * (in progress, changes requested, in review).
    */
-  private wipSplit(owner: PeerId, except: number): { accepted: Task[]; offered: Task[]; reserved: Task[] } {
-    const open = this.d.board.list().filter(other => other.id !== except && !["backlog", "approved", "cancelled"].includes(other.state)
-      && (other.owner === owner || !other.owner && other.reserved === owner && this.plannerPullRecord(other)?.pull));
-    return {
-      accepted: open.filter(other => other.owner === owner && other.state !== "proposed"),
-      offered: open.filter(other => other.owner === owner && other.state === "proposed"),
-      reserved: open.filter(other => !other.owner),
-    };
-  }
+  private wipSplit(owner: PeerId, except: number): { accepted: Task[]; offered: Task[]; reserved: Task[] } { return this.backlog.wipSplit(owner, except); }
   private static isUrgent(task: Pick<Task, "priority" | "signals">): boolean {
     return (task.priority ?? (task.signals?.includes("urgent") ? 0 : 2)) === 0;
   }
