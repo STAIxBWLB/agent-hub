@@ -2,7 +2,7 @@
 
 Source [agent-hub issue #1874](https://github.com/STAIxBWLB/agent-hub/issues/1874).
 
-Plan of record: entelecheia/ai-workspace#78, phase **V4 hub adoption** ("agent-hub imports the core; hub-local copies removed"). Large, multi-PR and contract-changing: promote this body to `docs/specs/<date>-arev-adoption-design.md` at go-ahead and keep this issue as the summary and link.
+Plan of record: entelecheia/ai-workspace#78, phase **V4 hub adoption** ("agent-hub imports the core; hub-local copies removed").
 
 ## Problem
 
@@ -13,14 +13,14 @@ Plan of record: entelecheia/ai-workspace#78, phase **V4 hub adoption** ("agent-h
 ## Existing assets
 
 - Hub: `review-brief.ts`, `review-findings.ts`, `review-anchor.ts`, `reviewer-pool.ts`, `risk-tier.ts`, `security-pass.ts`, `plan-conformance.ts`, `review-scope.ts`, `execution-reference.ts` (`EXECUTION_PRODUCERS`: ahub, ares, amem, vmem, atex).
-- arev 0.12.0: `findings.ts`, `anchor.ts`, `frame.ts`, `packet.ts`, `host.ts`, `ledger.ts`, `gate.ts`, `export --to hub`, `import --from brief` (wrapping `hub_review` arguments). Package exports today: `./ui-plugin` only.
+- AREV: findings, anchors, framing, packets, reviewer ordering, ledger and gate. The CLI also supports `export --to hub` and `import --from brief`.
 - Shared anchor fixture `test/fixtures/review/cases.json` (agent-review), also read by agent-console.
 - Precedent: the hub imports `@staix/agent-mem` core while keeping authority and policy (plan decision 9).
 
 ## Design
 
 - **Import, do not copy.** Depend on `@staix/agent-review` through a versioned core export (findings schema and validation, anchors, framing, packet building, ledger append and read, gate decision). The hub keeps authority: `hub_review`, head binding to tasks, reviewer peers, routing, budgets and privacy.
-- **Findings and anchors.** `hub_review` `findings` validate through the arev core. Delete `src/hub/review-findings.ts` and `src/hub/review-anchor.ts` once their tests pass unchanged against the import.
+- **Findings and anchors.** Re-export anchors and findings through `src/hub/review-anchor.ts` and `src/hub/review-findings.ts` from AREV 0.17.1. Deleting the files requires a person decision allowing test import edits.
 - **Brief.** `review_brief` builds its file list, exclusions and rule groups from the arev packet core for the same head and merge base. Hub-only sections (symbols, spec report, risk tier, structure budget, plan conformance, security pass) stay in the hub and are appended as hub sections.
 - **One answer per head.** Each `hub_review` bound to a task head records through the arev core's record function (the same validation as `arev record`, never a raw `appendEvent`, never a child process) into the ledger the hub already owns (`$AGENTHUB_HOME/review/<project-id>/`): reviewer = the reviewing peer and its model family, implementer = the task owner, verdict and findings as filed. A later disposition of a hub finding appends an arev resolution event, never a rewrite. Then `arev gate --head <task head>` and the hub verdict agree.
 - **`unmet` items.** A `hub_review` whose `unmet` items have no structured finding records each item as a blocking finding with a semantic id `compliance:unmet-<item slug>` (never positional). `arev gate` ignores the verdict word and fails only on open blocking findings and its other conditions, so a verdict-only record would pass a head the hub rejected. Each item is settled with `arev resolve`.
@@ -30,15 +30,14 @@ Plan of record: entelecheia/ai-workspace#78, phase **V4 hub adoption** ("agent-h
 - **OCR note.** Mark `docs/addons/open-code-review.md` retired. Keep `open-code-review` in the closed `ADDONS` list so stored `tooling` events still parse.
 - **Reviewer role text.** Unchanged: reviewers keep calling `hub_review`; the hub writes the arev record.
 
-## Dependencies
+## Upstream dependencies
 
-- agent-review: a stable core export with a contract version (the plan's "arev 1.0 contract"), filed in that repository at go-ahead.
-- STAIxBWLB/agent-review#126 (gate measured against the PR target branch), so hub task PRs to non-default branches gate correctly.
-- STAIxBWLB/agent-review#127 (ledger lock across processes), because the hub daemon and a person's `arev resolve` can write the same ledger.
+- Agent-review 0.17.0 ships the versioned core export and shared fixture.
+- Agent-review 0.13.0 shipped the gate against a PR's target branch (agent-review#126) and the cross-process ledger lock (agent-review#127).
 
 ## Acceptance criteria
 
-- [ ] The hub's existing review tests pass unchanged with the arev imports in place of the removed copies.
+- [ ] The hub's existing review tests pass unchanged with the existing import paths backed by the AREV core. The two shared-fixture readers use the published fixture path.
 - [ ] One review fixture set (findings, anchors, brief file lists) runs green in both repositories.
 - [ ] For an approved and a changes_requested `hub_review` on a fixture repository, `arev gate --head <head>` gives the matching answer, and a later finding resolution changes it as `arev gate` defines.
 - [ ] A `[pii]` task review writes nothing under the arev ledger, packet or copy paths (test asserts the directory is unchanged).
@@ -60,21 +59,26 @@ Plan of record: entelecheia/ai-workspace#78, phase **V4 hub adoption** ("agent-h
 - 2026-12-03: Reviewer ordering comes from arev `chooseHost`; the candidate list stays hub policy. Basis: owner approved the recommendation; keeps one rotation rule without moving routing out of the hub.
 - 2026-12-03: `unmet` items without findings become blocking `compliance:unmet-<slug>` findings. Basis: owner approved the recommendation; `arev gate` does not read the verdict (`src/gate.ts` pass conditions in agent-review 0.12.0).
 
+- 2026-12-04: Keep the hub's `findingsForHead` behavior for a finding already settled on the queried head. STAIxBWLB/agent-review#150 restored parity in 0.17.1 and enables the findings re-export.
+- 2026-12-04: Use AREV's stricter anchor path policy. It checks trimmed paths against the deny list, so leading spacing cannot make a denied path name acceptable.
+
 ## Upstream contract
 
-The owner approved V4 on 2026-12-04. Agent-review 0.17.0 publishes
+The owner approved V4 on 2026-12-04. Agent-review 0.17.1 publishes
 `@staix/agent-review/core` with `CORE_CONTRACT = "1.0.0"` and
-`@staix/agent-review/fixtures/review-cases.json`. Pin 0.17.0 exactly and
+`@staix/agent-review/fixtures/review-cases.json`. Pin 0.17.1 exactly and
 assert the contract at startup or in a test. Agent-review 1.0.0 waits for
-this adoption to verify the contract. The PR-target gate and shared ledger
-lock shipped in agent-review 0.13.0.
+this adoption to verify the contract.
+
+Agent-review 0.17.1 pins `@staix/mcp-stdio` 1.3.0. The hub's locked
+agent-mem 0.47.0 uses 1.2.1, so the dependency tree contains both versions.
 
 ## Delivery order
 
 1. Hub task 1313 promotes this specification.
-2. Hub task 1314 pins the core, checks the contract, and adopts findings, anchors and the shared fixture.
+2. Hub task 1314 pins the core, checks the contract, adopts findings, anchors and the shared fixture, and updates the runtime dependency convention in `AGENTS.md`. Recovery captures the AREV core source and manifest with its reviewed siblings, and pruning recognizes that captured layout.
 3. Hub task 1315 adopts packet data in review briefs.
 4. Hub task 1316 adopts reviewer ordering, adds execution references and retires the OCR note.
 5. Hub task 1317 integrates recording and resolution with the AREV ledger and tests gate parity.
 
-Each implementation starts after the preceding prerequisite has landed on the target branch. Each PR requires an AREV review and gate at its full head.
+Each implementation starts after the preceding prerequisite has landed on the target branch. Each PR requires an AREV review and gate at its full head. Implementation PRs that change `review-findings.ts` or `review-brief.ts` also update `docs/design/task-board.md`.

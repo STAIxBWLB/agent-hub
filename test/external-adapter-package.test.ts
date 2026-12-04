@@ -20,6 +20,7 @@ test("A4 an external package runs the exported kit using only the actual npm tar
     renameSync(join(extracted, "package"), join(scope, "agent-hub"));
     // Supply only the declared published first-party runtime dependencies, never an ancestor node_modules tree.
     symlinkSync(realPath(join(source, "node_modules", "@staix", "agent-mem")), join(scope, "agent-mem"));
+    symlinkSync(realPath(join(source, "node_modules", "@staix", "agent-review")), join(scope, "agent-review"));
     symlinkSync(realPath(join(source, "node_modules", "@staix", "cli-output")), join(scope, "cli-output"));
     writeFileSync(join(root, "package.json"), JSON.stringify({ type: "module" }));
     const module = `import {ADAPTER_API,AcpPeer} from "@staix/agent-hub/adapter";
@@ -88,6 +89,6 @@ for(const decoy of [false,true]) test("installed daemon binds its own SDK outsid
     expect(output).toContain("P4 kit-fixture: transport delivery, synchronous occupancy and owned teardown");
     expect(output).toContain("watchdog cancellation fences the consumed late native result");
     const manifest = JSON.parse(readFileSync(join(scope, "agent-hub", "package.json"), "utf8"));
-    expect(Object.keys(manifest.dependencies).sort()).toEqual(["@staix/agent-mem", "@staix/cli-output"]);
+    expect(Object.keys(manifest.dependencies).sort()).toEqual(["@staix/agent-mem", "@staix/agent-review", "@staix/cli-output"]);
   } finally { rmSync(root, { recursive: true, force: true }); rmSync(project, { recursive: true, force: true }); }
 }, 40_000);

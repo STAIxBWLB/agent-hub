@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { hubHome, realPath } from "../hub/project.ts";
 import { Registry } from "../hub/registry.ts";
 import { AGENT_MEM_HOST_API_RANGE, agentMemHostApiOk, agentMemVersionInRange, isAgentMemFloorRange, readHostApiConstants } from "../hub/agent-mem-range.ts";
-import { MEMORY_RUNTIME_LAYOUTS } from "../hub/runtime-package-assets.ts";
+import { MEMORY_RUNTIME_LAYOUTS, REVIEW_RUNTIME_LAYOUT } from "../hub/runtime-package-assets.ts";
 
 export type CommandResult = { code: number; stdout: string; stderr: string };
 export type RunCommand = (args: string[], options?: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; input?: string; pipeExitGraceMs?: number }) => Promise<CommandResult>;
@@ -98,7 +98,7 @@ function memoryRuntime(root: string, dependencyRoot?: string): RuntimePackage[] 
   const declared = deps["@staix/agent-mem"];
   // #1611: a current package declares a floor range `>=X.Y.Z <M.0.0`; a package staged under #1605 declares `~X.Y.Z` and one before it an exact
   // version, so a cached release still verifies (legacy forms need no host API); compound ranges, `^`, `*` and prereleases stay refused.
-  if (Object.keys(deps).some(name => !["@staix/agent-mem", "@staix/cli-output"].includes(name)) || typeof declared !== "string" || !(/^~?\d+\.\d+\.\d+$/.test(declared) || isAgentMemFloorRange(declared))) throw new Error("unsupported runtime dependencies in recovery package");
+  if (Object.keys(deps).some(name => !["@staix/agent-mem", "@staix/agent-review", "@staix/cli-output"].includes(name)) || typeof declared !== "string" || !(/^~?\d+\.\d+\.\d+$/.test(declared) || isAgentMemFloorRange(declared))) throw new Error("unsupported runtime dependencies in recovery package");
   let dir = dependencyRoot ? join(dependencyRoot, "node_modules/@staix/agent-mem")
     : dirname(createRequire(join(root, "package.json")).resolve("@staix/agent-mem"));
   if (dependencyRoot && !existsSync(dir)) throw new Error("memory runtime dependency is unavailable");
@@ -162,6 +162,55 @@ function outputRuntime(root: string, dependencyRoot?: string): string | undefine
   }
 }
 
+/** Bind the core to the same reviewed siblings used by this recovery package. */
+function reviewRuntime(root: string, memory: RuntimePackage | undefined, output: string | undefined): RuntimePackage | undefined {
+  const name = "@staix/agent-review";
+  const deps = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).dependencies ?? {};
+  const pin: unknown = deps[name];
+  if (pin === undefined) return undefined;
+  const refuse = (cause: string): never => {
+    throw new Error(`AREV recovery dependency: ${cause}; reinstall the reviewed agent-hub package with its runtime dependencies, then retry`);
+  };
+  if (typeof pin !== "string" || !/^\d+\.\d+\.\d+$/.test(pin)) return refuse("@staix/agent-review must use an exact version");
+  if (!memory || !output) return refuse("agent-mem and cli-output are required siblings");
+  const scope = dirname(memory.source), modules = dirname(scope), source = join(scope, "agent-review");
+  if (basename(scope) !== "@staix" || basename(modules) !== "node_modules" || dirname(output) !== scope)
+    return refuse("agent-review, agent-mem and cli-output must share one node_modules/@staix directory");
+  const manifest = join(source, "package.json"), entry = join(source, "src/core.ts");
+  let installed;
+  try {
+    if ([modules, scope, source, join(source, "src")].some(path => !lstatSync(path).isDirectory())
+      || !lstatSync(manifest).isFile() || !lstatSync(entry).isFile()) throw new Error("invalid AREV runtime layout");
+    installed = JSON.parse(readFileSync(manifest, "utf8"));
+  } catch { return refuse("agent-review has no readable, regular sibling manifest or core entry"); }
+  if (installed?.name !== name || installed.version !== pin || installed.exports?.["./core"] !== "./src/core.ts")
+    return refuse("the agent-review manifest name, version or core entry does not match the reviewed package");
+  const required = installed.dependencies;
+  if (!required || typeof required !== "object" || Array.isArray(required)
+    || Object.keys(required).some(key => !["@staix/agent-mem", "@staix/cli-output", "@staix/mcp-stdio"].includes(key))
+    || [installed.optionalDependencies, installed.peerDependencies].some(value => value !== undefined
+      && (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length)))
+    return refuse("agent-review declares an unsupported dependency");
+  const memoryVersion: unknown = JSON.parse(readFileSync(join(memory.source, "package.json"), "utf8")).version;
+  if (typeof required["@staix/agent-mem"] !== "string" || !agentMemVersionInRange(memoryVersion, required["@staix/agent-mem"]))
+    return refuse("the reviewed agent-mem sibling does not satisfy agent-review's range");
+  if (required["@staix/cli-output"] !== deps["@staix/cli-output"])
+    return refuse("agent-review and the hub require different cli-output pins");
+  // The AREV CLI uses mcp-stdio. Its core does not, so never copy that nested installation.
+  if (required["@staix/mcp-stdio"] !== undefined &&
+    (typeof required["@staix/mcp-stdio"] !== "string" || !/^\d+\.\d+\.\d+$/.test(required["@staix/mcp-stdio"])))
+    return refuse("agent-review's unused mcp-stdio dependency must have an exact pin");
+  const inspect = (dir: string): void => {
+    for (const item of readdirSync(dir, { withFileTypes: true })) {
+      if (item.name === "node_modules" || item.isSymbolicLink() || !item.isFile() && !item.isDirectory())
+        return refuse("agent-review src contains a symlink, special file or nested node_modules");
+      if (item.isDirectory()) inspect(join(dir, item.name));
+    }
+  };
+  inspect(join(source, "src"));
+  return { source, name, assets: [...REVIEW_RUNTIME_LAYOUT.directories, ...REVIEW_RUNTIME_LAYOUT.files] };
+}
+
 /** Preserve the historical digest order, hashing shared cli-output only once. */
 function runtimeDependencies(root: string, dependencyRoot?: string): RuntimePackage[] {
   const [memory, ...pinned] = memoryRuntime(root, dependencyRoot);
@@ -173,7 +222,10 @@ function runtimeDependencies(root: string, dependencyRoot?: string): RuntimePack
   }
   const packages = memory ? [memory] : [];
   if (output) packages.push({ source: output, name: "@staix/cli-output", assets: memoryRuntimeAssets("@staix/cli-output") });
-  return packages.concat(pinned.filter(pkg => pkg.name !== "@staix/cli-output"));
+  packages.push(...pinned.filter(pkg => pkg.name !== "@staix/cli-output"));
+  const review = reviewRuntime(root, memory, output);
+  if (review) packages.push(review);
+  return packages;
 }
 
 export function preserveRuntimeDependencies(root: string, destination: string): void {

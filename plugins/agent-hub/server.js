@@ -2149,6 +2149,7 @@ var init_package = __esm(() => {
     },
     dependencies: {
       "@staix/agent-mem": ">=0.47.0 <1.0.0",
+      "@staix/agent-review": "0.17.1",
       "@staix/cli-output": "0.1.5"
     },
     devDependencies: {
@@ -4662,92 +4663,238 @@ var init_risk_tier = __esm(() => {
   init_plan_conformance();
 });
 
-// src/adapters/definitions/kimi-native.ts
-var init_kimi_native = () => {};
-
-// src/adapters/definitions/qwen-native.ts
-var init_qwen_native = __esm(() => {
-  init_compat();
+// node_modules/@staix/cli-output/src/index.ts
+function terminalText(value, options = {}) {
+  const text = String(value ?? "").replace(/\r\n?/g, `
+`).replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)/g, "").replace(/\x1b[P_X^][\s\S]*?(?:\x1b\\|$)/g, "").replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*(?:[@-~]|(?=\n|$))/g, "").replace(/\x1b[^\n]?/gu, "");
+  return options.singleLine ? text.replace(/[\x00-\x1f\x7f-\x9f]/g, " ") : text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
+}
+function paint(spans, color, styles = {}) {
+  return spans.map((span) => {
+    const text = terminalText(span.text);
+    const role = span.role && Object.hasOwn(ROLE_SGR, span.role) ? ROLE_SGR[span.role] : undefined;
+    const custom = span.style && Object.hasOwn(styles, span.style) ? styles[span.style] : undefined;
+    if (custom && !/^\x1b\[[0-9;]+m$/.test(custom))
+      throw new Error(`invalid SGR for style ${span.style}`);
+    const sgr = role !== undefined ? role : custom;
+    return color && sgr && text ? sgr + text + SGR_RESET : text;
+  }).join("");
+}
+var SGR_RESET = "\x1B[0m", ROLE_SGR, MARKERS, EXIT;
+var init_src = __esm(() => {
+  ROLE_SGR = Object.freeze({
+    header: "\x1B[1;34m",
+    section: "\x1B[1;35m",
+    key: "\x1B[34m",
+    value: "",
+    success: "\x1B[1;32m",
+    warning: "\x1B[1;33m",
+    error: "\x1B[1;31m",
+    hint: "\x1B[90m",
+    accent: "\x1B[36m"
+  });
+  MARKERS = Object.freeze({
+    ok: { glyph: "\u2713", ascii: "ok", role: "success" },
+    fail: { glyph: "\u2717", ascii: "x", role: "error" },
+    warn: { glyph: "\u26A0", ascii: "!", role: "warning" },
+    absent: { glyph: "-", ascii: "-", role: "hint" },
+    unknown: { glyph: "?", ascii: "?", role: "hint" },
+    pending: { glyph: "~", ascii: "~", role: "hint" },
+    active: { glyph: "*", ascii: "*", role: "success" },
+    next: { glyph: "\u2192", ascii: "->", role: "accent" }
+  });
+  EXIT = Object.freeze({ ok: 0, fail: 1, usage: 2, tempfail: 75 });
 });
 
-// src/hub/permission-mode.ts
-var init_permission_mode = __esm(() => {
-  init_declaration_data();
-  init_permission_paths();
-  init_kimi_native();
-  init_qwen_native();
-  init_permission_paths();
+// node_modules/@staix/agent-review/src/frame.ts
+var init_frame = __esm(() => {
+  init_src();
 });
 
-// src/local/deny.ts
-var sbplEscape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), HFS_IGNORABLE_POINTS, HFS_IGNORABLE, hfsFoldedName = (name) => `${HFS_IGNORABLE}*${[...name].map((c) => sbplEscape(c)).join(`${HFS_IGNORABLE}*`)}${HFS_IGNORABLE}*`, CONFIG_WORKTREE_NAME;
+// node_modules/@staix/agent-review/src/review-git.ts
+import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
+var MCP_ENV_KEYS, reviewSession;
+var init_review_git = __esm(() => {
+  init_platform();
+  MCP_ENV_KEYS = Object.freeze([
+    "AGENTHUB_HOME",
+    "HOME",
+    "PATH",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "XDG_CONFIG_HOME",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_NOSYSTEM",
+    "GIT_CONFIG_SYSTEM",
+    "GH_CONFIG_DIR",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR"
+  ]);
+  reviewSession = new AsyncLocalStorage2;
+});
+
+// node_modules/@staix/agent-review/src/ledger.ts
+function keywordSecretPattern(boundary) {
+  return new RegExp(String.raw`\b(?i:password|passwd|secret|api[_-]?key|token)\s*[:=]\s*(?![a-z]+[.,;:)](?=${boundary}))\S{8,}`);
+}
+var COMMON_SECRET_SHAPES, PROSE_BOUNDARY, SHAPE_SECRETS, JSON_WHITESPACE_ESCAPE, LINE_SHAPE_SECRETS, URL_USERINFO, SECRETS, MAX_EVENT_BYTES, MAX_PACKET_EVENT_BYTES, MAX_REPORT_BYTES, heldLedgerLocks;
+var init_ledger = __esm(() => {
+  init_review_git();
+  COMMON_SECRET_SHAPES = [
+    /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+    /\bAKIA[0-9A-Z]{16}\b/,
+    /\bgh[pousr]_[A-Za-z0-9]{30,}/,
+    /\bgithub_pat_[A-Za-z0-9_]{40,}/,
+    /\bsk-[A-Za-z0-9_-]{20,}/,
+    /\bxox[abprs]-[A-Za-z0-9-]{10,}/,
+    /\bAIza[0-9A-Za-z_-]{35}\b/,
+    /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/
+  ];
+  PROSE_BOUNDARY = String.raw`\s|$`;
+  SHAPE_SECRETS = [...COMMON_SECRET_SHAPES, keywordSecretPattern(PROSE_BOUNDARY)];
+  JSON_WHITESPACE_ESCAPE = /\\(?:[fnrt]|u(?i:000[9a-d]|0020|00a0|1680|200[0-9a]|202[89f]|205f|3000|feff))/;
+  LINE_SHAPE_SECRETS = [
+    ...COMMON_SECRET_SHAPES,
+    keywordSecretPattern(String.raw`${PROSE_BOUNDARY}|"|${JSON_WHITESPACE_ESCAPE.source}`)
+  ];
+  URL_USERINFO = /\b[a-z][a-z0-9+.-]*:\/\/[^\s\/?#:@\"<>]*:[^\s\/?#@\"<>]+@/i;
+  SECRETS = [...SHAPE_SECRETS, URL_USERINFO];
+  MAX_EVENT_BYTES = 256 * 1024;
+  MAX_PACKET_EVENT_BYTES = 1024 * 1024;
+  MAX_REPORT_BYTES = 1024 * 1024;
+  heldLedgerLocks = new Set;
+});
+
+// node_modules/@staix/agent-review/src/deny.ts
 var init_deny = __esm(() => {
   init_platform();
+  init_ledger();
+});
+
+// node_modules/@staix/agent-review/src/anchor.ts
+var init_anchor = __esm(() => {
+  init_deny();
+  init_frame();
+});
+
+// node_modules/@staix/agent-review/src/findings.ts
+var MAX_BYTES2;
+var init_findings = __esm(() => {
+  init_frame();
+  init_anchor();
+  MAX_BYTES2 = 64 * 1024;
+});
+
+// node_modules/@staix/agent-review/src/review-md.ts
+var init_review_md = __esm(() => {
+  init_ledger();
+});
+
+// node_modules/@staix/agent-review/src/rules.ts
+var init_rules = __esm(() => {
   init_platform();
-  HFS_IGNORABLE_POINTS = ["\u200C", "\u200D", "\u200E", "\u200F", "\u202A", "\u202B", "\u202C", "\u202D", "\u202E", "\u206A", "\u206B", "\u206C", "\u206D", "\u206E", "\u206F", "\uFEFF"];
-  HFS_IGNORABLE = `(${HFS_IGNORABLE_POINTS.join("|")})`;
-  CONFIG_WORKTREE_NAME = [`^.*/${hfsFoldedName("config")}\\.[^/]*$`, `^.*/[^/]*${hfsFoldedName("worktree")}$`];
+  init_frame();
+  init_ledger();
+  init_review_git();
 });
 
-// src/local/shell-environment.ts
-var init_shell_environment = () => {};
-
-// src/local/sandbox.ts
-var init_sandbox = __esm(() => {
-  init_project();
-  init_git();
+// node_modules/@staix/agent-review/src/packet.ts
+var MAX_PATCH_BYTES, MAX_PACKET_BYTES, LOCKFILES, MAX_CONTRACT_BYTES;
+var init_packet = __esm(() => {
+  init_platform();
   init_deny();
-  init_child_process();
-  init_shell_environment();
+  init_frame();
+  init_ledger();
+  init_review_md();
+  init_review_git();
+  init_rules();
+  MAX_PATCH_BYTES = 256 * 1024;
+  MAX_PACKET_BYTES = 8 * 1024 * 1024;
+  LOCKFILES = new Set([
+    "bun.lock",
+    "bun.lockb",
+    "package-lock.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "Cargo.lock",
+    "poetry.lock",
+    "uv.lock",
+    "go.sum",
+    "composer.lock",
+    "Gemfile.lock"
+  ]);
+  MAX_CONTRACT_BYTES = 128 * 1024;
 });
 
-// src/hub/text-projection.ts
-var MAX_PROJECTION_INPUT, MAX_PROJECTION_TEXT;
-var init_text_projection = __esm(() => {
+// node_modules/@staix/agent-review/src/record.ts
+var MAX_FINDING_BYTES;
+var init_record = __esm(() => {
+  init_src();
+  init_anchor();
+  init_findings();
   init_deny();
-  init_project();
-  init_sandbox();
-  MAX_PROJECTION_INPUT = 16 * 1024 * 1024;
-  MAX_PROJECTION_TEXT = 256 * 1024;
-});
-// src/hub/db-schema.ts
-var init_db_schema = __esm(() => {
-  init_version();
+  init_frame();
+  init_ledger();
+  init_packet();
+  init_review_git();
+  init_review_md();
+  MAX_FINDING_BYTES = 64 * 1024;
 });
 
-// src/hub/snapshots.ts
-var SNAPSHOT_COOLDOWN_MS, HEAD_LOG_MAX_APPEND_BYTES;
-var init_snapshots = __esm(() => {
-  init_db_schema();
-  init_child_process();
-  init_git();
-  init_project();
-  SNAPSHOT_COOLDOWN_MS = 10 * 60000;
-  HEAD_LOG_MAX_APPEND_BYTES = 128 * 1024;
+// node_modules/@staix/agent-review/src/gate.ts
+var GH_READ_MAX_BUFFER;
+var init_gate = __esm(() => {
+  init_src();
+  init_ledger();
+  init_packet();
+  init_record();
+  init_review_md();
+  init_review_git();
+  init_rules();
+  GH_READ_MAX_BUFFER = 16 * 1024 * 1024;
 });
 
-// src/hub/projected-diff.ts
-var init_projected_diff = __esm(() => {
-  init_git();
-  init_envelope();
-  init_permission_mode();
-  init_deny();
-  init_text_projection();
-  init_snapshots();
+// node_modules/@staix/agent-review/src/host.ts
+var MAX_CONFIG_BYTES, MAX_CLAUDE_CONFIG_BYTES, HOST_CONFIG, KIMI_CONFIG_DIRECTORY;
+var init_host = __esm(() => {
+  init_src();
+  init_ledger();
+  init_packet();
+  init_record();
+  MAX_CONFIG_BYTES = 64 * 1024;
+  MAX_CLAUDE_CONFIG_BYTES = 1024 * 1024;
+  HOST_CONFIG = {
+    claude: { directory: ".claude", file: "settings.json", key: "model" },
+    codex: { directory: ".codex", file: "config.toml", key: "model" },
+    kimi: { directory: ".kimi-code", file: "config.toml", key: "default_model" }
+  };
+  KIMI_CONFIG_DIRECTORY = HOST_CONFIG.kimi.directory;
 });
 
-// src/hub/review-anchor.ts
-var init_review_anchor = __esm(() => {
-  init_envelope();
-  init_projected_diff();
+// node_modules/@staix/agent-review/src/core.ts
+var init_core = __esm(() => {
+  init_findings();
+  init_anchor();
+  init_frame();
+  init_packet();
+  init_ledger();
+  init_record();
+  init_gate();
+  init_host();
 });
 
 // src/hub/review-findings.ts
-var MAX_BYTES2;
 var init_review_findings = __esm(() => {
-  init_envelope();
-  init_review_anchor();
-  MAX_BYTES2 = 64 * 1024;
+  init_core();
 });
 
 // src/hub/sdlc-metrics.ts
@@ -5064,14 +5211,14 @@ var init_inference = __esm(() => {
 });
 
 // src/hub/instructed-exact.ts
-import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
+import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
 var INSTRUCTION_CHILD_TIMEOUT_MS = 30000, INSTRUCTION_CONTROL_TIMEOUT_MS, instructedExecution;
 var init_instructed_exact = __esm(() => {
   init_model();
   init_study();
   init_inference();
   INSTRUCTION_CONTROL_TIMEOUT_MS = INSTRUCTION_CHILD_TIMEOUT_MS + 3 * SCREEN_TIMEOUT_MS + 5000;
-  instructedExecution = new AsyncLocalStorage2;
+  instructedExecution = new AsyncLocalStorage3;
 });
 
 // templates/packs/example.pack.json
@@ -5110,6 +5257,38 @@ var init_research_runner = __esm(() => {
   RUNNER_RECEIPT_DOMAIN = "agent-hub.runner-receipt/v1" + String.fromCharCode(0);
 });
 
+// src/local/deny.ts
+var sbplEscape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), HFS_IGNORABLE_POINTS, HFS_IGNORABLE, hfsFoldedName = (name) => `${HFS_IGNORABLE}*${[...name].map((c) => sbplEscape(c)).join(`${HFS_IGNORABLE}*`)}${HFS_IGNORABLE}*`, CONFIG_WORKTREE_NAME;
+var init_deny2 = __esm(() => {
+  init_platform();
+  init_platform();
+  HFS_IGNORABLE_POINTS = ["\u200C", "\u200D", "\u200E", "\u200F", "\u202A", "\u202B", "\u202C", "\u202D", "\u202E", "\u206A", "\u206B", "\u206C", "\u206D", "\u206E", "\u206F", "\uFEFF"];
+  HFS_IGNORABLE = `(${HFS_IGNORABLE_POINTS.join("|")})`;
+  CONFIG_WORKTREE_NAME = [`^.*/${hfsFoldedName("config")}\\.[^/]*$`, `^.*/[^/]*${hfsFoldedName("worktree")}$`];
+});
+
+// src/local/shell-environment.ts
+var init_shell_environment = () => {};
+
+// src/local/sandbox.ts
+var init_sandbox = __esm(() => {
+  init_project();
+  init_git();
+  init_deny2();
+  init_child_process();
+  init_shell_environment();
+});
+
+// src/hub/text-projection.ts
+var MAX_PROJECTION_INPUT, MAX_PROJECTION_TEXT;
+var init_text_projection = __esm(() => {
+  init_deny2();
+  init_project();
+  init_sandbox();
+  MAX_PROJECTION_INPUT = 16 * 1024 * 1024;
+  MAX_PROJECTION_TEXT = 256 * 1024;
+});
+
 // src/hub/sources.ts
 var MAX_META_BYTES;
 var init_sources = __esm(() => {
@@ -5125,6 +5304,11 @@ var init_research_evidence = __esm(() => {
   init_envelope();
   FIELDS = ["id", "claimId", "claimRevision", "sourceId", "rawSha256", "projectionSha256", "projectionVersion", "locator", "relation", "recordedBy", "taskId", "revision", "status"];
   INPUT_FIELDS = FIELDS.filter((field) => field !== "recordedBy");
+});
+
+// src/hub/review-anchor.ts
+var init_review_anchor = __esm(() => {
+  init_core();
 });
 
 // src/hub/review-comments.ts
@@ -5257,10 +5441,10 @@ var init_policy = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/config.ts
-var MAX_CONFIG_BYTES;
+var MAX_CONFIG_BYTES2;
 var init_config = __esm(() => {
   init_policy();
-  MAX_CONFIG_BYTES = 64 * 1024;
+  MAX_CONFIG_BYTES2 = 64 * 1024;
 });
 
 // node_modules/@staix/agent-mem/src/memory/private-spans.ts
@@ -8592,7 +8776,7 @@ var init_sync_placement_realm_effective = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-guard.ts
-import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
+import { AsyncLocalStorage as AsyncLocalStorage4 } from "async_hooks";
 import { closeSync as closeSync12, constants as constants12, fstatSync as fstatSync12, lstatSync as lstatSync20, openSync as openSync12, readSync as readSync12 } from "fs";
 function readMarkerUncached(file) {
   for (let attempt = 0;attempt < 6; attempt++) {
@@ -8642,7 +8826,7 @@ var init_sync_placement_guard = __esm(() => {
   init_profile_lock_diagnostic();
   placementActive = lazyModule(() => (init_sync_placement_active(), __toCommonJS(exports_sync_placement_active)));
   realmEffective = lazyModule(() => (init_sync_placement_realm_effective(), __toCommonJS(exports_sync_placement_realm_effective)));
-  doctorContext = new AsyncLocalStorage3;
+  doctorContext = new AsyncLocalStorage4;
   SyncPlacementRuntimeError = class SyncPlacementRuntimeError extends Error {
     code;
     constructor(reason) {
@@ -9529,10 +9713,10 @@ var init_shard_bridge = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/cli-attribution.ts
-import { AsyncLocalStorage as AsyncLocalStorage4 } from "async_hooks";
+import { AsyncLocalStorage as AsyncLocalStorage5 } from "async_hooks";
 var scope;
 var init_cli_attribution = __esm(() => {
-  scope = new AsyncLocalStorage4;
+  scope = new AsyncLocalStorage5;
 });
 
 // node_modules/@staix/agent-mem/src/memory/home.ts
@@ -9735,49 +9919,6 @@ var init_capacity = __esm(() => {
   init_catalog();
   init_lifecycle();
   init_capture();
-});
-
-// node_modules/@staix/cli-output/src/index.ts
-function terminalText(value, options = {}) {
-  const text = String(value ?? "").replace(/\r\n?/g, `
-`).replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)/g, "").replace(/\x1b[P_X^][\s\S]*?(?:\x1b\\|$)/g, "").replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*(?:[@-~]|(?=\n|$))/g, "").replace(/\x1b[^\n]?/gu, "");
-  return options.singleLine ? text.replace(/[\x00-\x1f\x7f-\x9f]/g, " ") : text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
-}
-function paint(spans, color, styles = {}) {
-  return spans.map((span) => {
-    const text = terminalText(span.text);
-    const role = span.role && Object.hasOwn(ROLE_SGR, span.role) ? ROLE_SGR[span.role] : undefined;
-    const custom = span.style && Object.hasOwn(styles, span.style) ? styles[span.style] : undefined;
-    if (custom && !/^\x1b\[[0-9;]+m$/.test(custom))
-      throw new Error(`invalid SGR for style ${span.style}`);
-    const sgr = role !== undefined ? role : custom;
-    return color && sgr && text ? sgr + text + SGR_RESET : text;
-  }).join("");
-}
-var SGR_RESET = "\x1B[0m", ROLE_SGR, MARKERS, EXIT;
-var init_src = __esm(() => {
-  ROLE_SGR = Object.freeze({
-    header: "\x1B[1;34m",
-    section: "\x1B[1;35m",
-    key: "\x1B[34m",
-    value: "",
-    success: "\x1B[1;32m",
-    warning: "\x1B[1;33m",
-    error: "\x1B[1;31m",
-    hint: "\x1B[90m",
-    accent: "\x1B[36m"
-  });
-  MARKERS = Object.freeze({
-    ok: { glyph: "\u2713", ascii: "ok", role: "success" },
-    fail: { glyph: "\u2717", ascii: "x", role: "error" },
-    warn: { glyph: "\u26A0", ascii: "!", role: "warning" },
-    absent: { glyph: "-", ascii: "-", role: "hint" },
-    unknown: { glyph: "?", ascii: "?", role: "hint" },
-    pending: { glyph: "~", ascii: "~", role: "hint" },
-    active: { glyph: "*", ascii: "*", role: "success" },
-    next: { glyph: "\u2192", ascii: "->", role: "accent" }
-  });
-  EXIT = Object.freeze({ ok: 0, fail: 1, usage: 2, tempfail: 75 });
 });
 
 // node_modules/@staix/agent-mem/src/memory/style.ts
@@ -10212,7 +10353,7 @@ var init_path_glob = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/repo-scope.ts
-var REPO_DIR = ".amem", REPO_LOG = "log.jsonl", REPO_ATTRIBUTES_LINE, MAX_LINE_BYTES, MAX_FILE_BYTES, MAX_CONFIG_BYTES2;
+var REPO_DIR = ".amem", REPO_LOG = "log.jsonl", REPO_ATTRIBUTES_LINE, MAX_LINE_BYTES, MAX_FILE_BYTES, MAX_CONFIG_BYTES3;
 var init_repo_scope = __esm(() => {
   init_platform();
   init_policy();
@@ -10222,7 +10363,7 @@ var init_repo_scope = __esm(() => {
   REPO_ATTRIBUTES_LINE = `${REPO_DIR}/${REPO_LOG} merge=union`;
   MAX_LINE_BYTES = 16 * 1024;
   MAX_FILE_BYTES = 1024 * 1024;
-  MAX_CONFIG_BYTES2 = 1024 * 1024;
+  MAX_CONFIG_BYTES3 = 1024 * 1024;
 });
 
 // node_modules/@staix/agent-mem/src/mcp-memory.ts
@@ -11266,6 +11407,10 @@ var init_person_figures = __esm(() => {
 
 // src/hub/cost-governance.ts
 var init_cost_governance = () => {};
+// src/hub/db-schema.ts
+var init_db_schema = __esm(() => {
+  init_version();
+});
 
 // src/hub/research-record.ts
 var NO_EVIDENCE;
@@ -12936,7 +13081,7 @@ function constantCatch(value) {
 }
 var captureStackTrace, allowsEval, propertyKeyTypes, NUMBER_FORMAT_RANGES, BIGINT_FORMAT_RANGES, highSurrogate, installing, broke = false, breaker, CONSTANT_CATCH = "~constantCatch";
 var init_util = __esm(() => {
-  init_core();
+  init_core2();
   captureStackTrace = "captureStackTrace" in Error ? Error.captureStackTrace : (..._args) => {};
   allowsEval = /* @__PURE__ */ cached(() => {
     if (globalConfig.jitless) {
@@ -13077,7 +13222,7 @@ function config(newConfig) {
   return globalConfig;
 }
 var _a, _zodDesc, _E, $ZodAsyncError, $ZodEncodeError, globalConfig;
-var init_core = __esm(() => {
+var init_core2 = __esm(() => {
   init_util();
   _zodDesc = { value: undefined, enumerable: false };
   _E = "captureStackTrace" in Error ? Error : null;
@@ -13199,7 +13344,7 @@ var _messageDesc, _issuesDesc, _installedToString, initializer = (inst, def) => 
   }
 }, $ZodError, $ZodRealError;
 var init_errors = __esm(() => {
-  init_core();
+  init_core2();
   init_util();
   _messageDesc = {
     get: _getMessage,
@@ -13348,7 +13493,7 @@ var _parse = (_Err) => {
   return _safeParseAsync(_Err)(schema, value, _ctx);
 };
 var init_parse = __esm(() => {
-  init_core();
+  init_core2();
   init_errors();
   init_util();
   safeParse = /* @__PURE__ */ _safeParse($ZodRealError);
@@ -13421,7 +13566,7 @@ var $ZodCheck, _whenHasLength = (payload) => {
   return !nullish(val) && val.length !== undefined;
 }, numericOriginMap, $ZodCheckLessThan, $ZodCheckGreaterThan, $ZodCheckMultipleOf, $ZodCheckNumberFormat, $ZodCheckMaxLength, $ZodCheckMinLength, $ZodCheckLengthEquals, $ZodCheckStringFormat, $ZodCheckRegex, $ZodCheckLowerCase, $ZodCheckUpperCase, $ZodCheckIncludes, $ZodCheckStartsWith, $ZodCheckEndsWith, $ZodCheckOverwrite;
 var init_checks = __esm(() => {
-  init_core();
+  init_core2();
   init_regexes();
   init_util();
   $ZodCheck = /* @__PURE__ */ $constructor("$ZodCheck", (inst, def) => {
@@ -14218,7 +14363,7 @@ function handleRefineResult(result, payload, input, inst) {
 var $ZodType, toStandardResult = (r, ctx) => r.issues.length ? { issues: r.issues.map((iss) => finalizeIssue(iss, ctx, config())) } : { value: r.value }, $ZodString, $ZodStringFormat, $ZodGUID, $ZodUUID, $ZodEmail, URL_BAD_FORMAT = 1, URL_UNPARSEABLE = 2, asciiTabOrNewline, $ZodURL, $ZodEmoji, $ZodNanoID, $ZodCUID, $ZodCUID2, $ZodULID, $ZodXID, $ZodKSUID, $ZodISODateTime, $ZodISODate, $ZodISOTime, $ZodISODuration, $ZodIPv4, ipv6Alphabet, $ZodIPv6, $ZodCIDRv4, $ZodCIDRv6, base64Charset, $ZodBase64, base64urlCharset, $ZodBase64URL, $ZodE164, $ZodJWT, $ZodNumber, $ZodNumberFormat, $ZodBoolean, $ZodNull, $ZodUnknown, $ZodNever, $ZodArray, NO_SYMBOL_KEYS, $ZodObject, $ZodObjectJIT, $ZodUnion, $ZodDiscriminatedUnion, $ZodIntersection, $ZodRecord, $ZodEnum, $ZodLiteral, $ZodTransform, $ZodOptional, $ZodExactOptional, $ZodNullable, $ZodDefault, $ZodPrefault, $ZodNonOptional, $ZodCatch, $ZodPipe, $ZodPreprocess, $ZodReadonly, $ZodCustom;
 var init_schemas = __esm(() => {
   init_checks();
-  init_core();
+  init_core2();
   init_regexes();
   init_util();
   init_versions();
@@ -17425,12 +17570,12 @@ var init_json_schema_processors = __esm(() => {
 var init_json_schema = () => {};
 
 // node_modules/zod/v4/core/index.js
-var init_core2 = __esm(() => {
+var init_core3 = __esm(() => {
   init_util();
   init_regexes();
   init_locales();
   init_json_schema();
-  init_core();
+  init_core2();
   init_parse();
   init_errors();
   init_schemas();
@@ -17445,7 +17590,7 @@ var init_core2 = __esm(() => {
 
 // node_modules/zod/v4/mini/parse.js
 var init_parse2 = __esm(() => {
-  init_core2();
+  init_core3();
 });
 
 // node_modules/zod/v4/mini/schemas.js
@@ -17462,7 +17607,7 @@ var init_coerce = () => {};
 
 // node_modules/zod/v4/mini/external.js
 var init_external = __esm(() => {
-  init_core2();
+  init_core3();
   init_locales();
   init_iso();
   init_coerce();
@@ -17544,7 +17689,7 @@ var init_zod_compat = __esm(() => {
 
 // node_modules/zod/v4/classic/checks.js
 var init_checks3 = __esm(() => {
-  init_core2();
+  init_core3();
 });
 
 // node_modules/zod/v4/classic/errors.js
@@ -17588,8 +17733,8 @@ var _installedErrorProtos, initializer2 = (inst, issues) => {
   });
 }, ZodRealError;
 var init_errors2 = __esm(() => {
-  init_core2();
-  init_core2();
+  init_core3();
+  init_core3();
   init_util();
   _installedErrorProtos = /* @__PURE__ */ new WeakSet([Object.prototype, Error.prototype]);
   ZodRealError = /* @__PURE__ */ $constructor("ZodError", initializer2, undefined, {
@@ -17600,9 +17745,9 @@ var init_errors2 = __esm(() => {
 // node_modules/zod/v4/classic/parse.js
 var parse4, parseAsync2, safeParse3, safeParseAsync2, encode3, decode6, encodeAsync2, decodeAsync2, safeEncode2, safeDecode2, safeEncodeAsync2, safeDecodeAsync2;
 var init_parse3 = __esm(() => {
-  init_core2();
+  init_core3();
   init_errors2();
-  init_core2();
+  init_core3();
   parse4 = /* @__PURE__ */ _parse(ZodRealError);
   parseAsync2 = /* @__PURE__ */ _parseAsync(ZodRealError);
   safeParse3 = /* @__PURE__ */ _safeParse(ZodRealError);
@@ -17806,8 +17951,8 @@ function preprocess(fn, schema) {
 }
 var ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodJWT, ZodNumber, ZodNumberFormat, ZodBoolean, ZodNull, ZodUnknown, ZodNever, ZodArray, ZodObject, ZodUnion, ZodDiscriminatedUnion, ZodIntersection, ZodRecord, ZodEnum, ZodLiteral, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodCatch, ZodPipe, ZodPreprocess, ZodReadonly, ZodCustom;
 var init_schemas3 = __esm(() => {
-  init_core2();
-  init_core2();
+  init_core3();
+  init_core3();
   init_json_schema_processors();
   init_to_json_schema();
   init_en();
@@ -18569,7 +18714,7 @@ function datetime2(params) {
   return _isoDateTime(ZodISODateTime, params);
 }
 var init_iso2 = __esm(() => {
-  init_core2();
+  init_core3();
   init_schemas3();
 });
 
@@ -18578,7 +18723,7 @@ var init_coerce2 = () => {};
 
 // node_modules/zod/v4/classic/external.js
 var init_external2 = __esm(() => {
-  init_core2();
+  init_core3();
   init_locales();
   init_iso2();
   init_coerce2();
@@ -19486,7 +19631,7 @@ var init_string = __esm(() => {
 });
 
 // node_modules/zod-to-json-schema/dist/esm/parsers/record.js
-var init_record = __esm(() => {
+var init_record2 = __esm(() => {
   init_parseDef();
   init_string();
   init_branded();
@@ -19496,7 +19641,7 @@ var init_record = __esm(() => {
 // node_modules/zod-to-json-schema/dist/esm/parsers/map.js
 var init_map = __esm(() => {
   init_parseDef();
-  init_record();
+  init_record2();
   init_any();
 });
 // node_modules/zod-to-json-schema/dist/esm/parsers/never.js
@@ -19582,7 +19727,7 @@ var init_selectParser = __esm(() => {
   init_optional();
   init_pipeline();
   init_promise();
-  init_record();
+  init_record2();
   init_set();
   init_string();
   init_tuple();
@@ -19634,7 +19779,7 @@ var init_esm = __esm(() => {
   init_pipeline();
   init_promise();
   init_readonly();
-  init_record();
+  init_record2();
   init_set();
   init_string();
   init_tuple();
@@ -28436,7 +28581,7 @@ function endpointPath(status) {
     return;
   }
 }
-function frame2(line) {
+function frame3(line) {
   try {
     return JSON.parse(line) ?? {};
   } catch {
@@ -28578,7 +28723,7 @@ async function relay(project, initial, peer) {
     link.on("data", lineReader(REPLY_LIMIT, (line) => {
       if (refused || link.destroyed)
         return;
-      const response = frame2(line);
+      const response = frame3(line);
       if (response.id === null && response.error?.code === -32000) {
         code = Number.isSafeInteger(response.error.data?.closeCode) ? response.error.data?.closeCode : undefined;
         message = typeof response.error.message === "string" ? response.error.message : undefined;
@@ -28654,7 +28799,7 @@ async function relay(project, initial, peer) {
   process.stdin.once("close", end);
   process.stdin.on("error", end);
   process.stdout.on("error", end);
-  process.stdin.on("data", lineReader(LINE_LIMIT, (line) => forward(line, frame2(line)), end));
+  process.stdin.on("data", lineReader(LINE_LIMIT, (line) => forward(line, frame3(line)), end));
   connection.flushEarly();
   for (let attempt = 0;!stopped && !terminal; attempt++) {
     const ended = await connection?.ended;
