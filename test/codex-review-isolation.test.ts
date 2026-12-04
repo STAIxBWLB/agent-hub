@@ -17,13 +17,16 @@ function fixture(mode = "ok") {
   mkdirSync(cwd);
   const script = join(root, "fake.ts"), calls = join(root, "calls.jsonl");
   writeFileSync(calls, "");
-  writeFileSync(script, `import { appendFileSync } from "node:fs";
+  writeFileSync(script, `import { appendFileSync, renameSync } from "node:fs";
 const [mode, calls, ...a] = process.argv.slice(2);
 appendFileSync(calls!, JSON.stringify(a) + "\\n");
 if(a[0] === "--version") { console.log(mode === "version" ? "codex-cli 0.165.0" : mode === "modern" ? "codex-cli 0.163.0" : "codex-cli 0.146.0"); process.exit(0); }
 if(a[0] === "exec") {
  if(mode !== "capture-home") throw new Error("model must not run in isolation prepare");
- await Bun.write(calls + ".env", JSON.stringify({ HOME: process.env.HOME, CODEX_HOME: process.env.CODEX_HOME }));
+ const capture = calls + ".env";
+ const temporary = capture + ".tmp";
+ await Bun.write(temporary, JSON.stringify({ HOME: process.env.HOME, CODEX_HOME: process.env.CODEX_HOME }));
+ renameSync(temporary, capture);
  for(let i = 0; i < 400 && !await Bun.file(calls + ".release").exists(); i++) await Bun.sleep(5);
  process.exit(0);
 }
