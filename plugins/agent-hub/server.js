@@ -1572,6 +1572,9 @@ var init_envelope = __esm(() => {
   NOTE_KINDS = ["decision", "finding", "contract", "fail"];
 });
 
+// src/primitives.ts
+var isRecord = (value) => !!value && typeof value === "object" && !Array.isArray(value);
+
 // src/hub/capabilities.ts
 var MAX_PUBLISH_BYTES, CONTROL_CHARS = "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]", CONTROL, HAS_CONTROL;
 var init_capabilities = __esm(() => {
@@ -1665,9 +1668,6 @@ var init_protocol_window = () => {};
 
 // src/hub/control-write-trace.ts
 import { AsyncLocalStorage } from "async_hooks";
-function isObject(value) {
-  return !!value && typeof value === "object" && !Array.isArray(value);
-}
 function validTaskId(value) {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
@@ -1679,7 +1679,7 @@ function ownValue(value, key) {
   return descriptor && Object.hasOwn(descriptor, "value") ? descriptor.value : undefined;
 }
 function controlWriteMetadata(message) {
-  if (!isObject(message))
+  if (!isRecord(message))
     return;
   try {
     let kind;
@@ -1690,7 +1690,7 @@ function controlWriteMetadata(message) {
     else if (type === "task" && typeof operation === "string") {
       kind = Object.hasOwn(OPERATIONS, operation) ? OPERATIONS[operation] : undefined;
       const rawArgs = ownValue(message, "args");
-      args = isObject(rawArgs) ? rawArgs : undefined;
+      args = isRecord(rawArgs) ? rawArgs : undefined;
     }
     if (!kind)
       return;
@@ -2079,7 +2079,7 @@ class ControlWriteTelemetry {
     }
   }
   safeMetadata(metadata) {
-    if (!isObject(metadata))
+    if (!isRecord(metadata))
       return;
     try {
       const kind = ownValue(metadata, "kind"), task = ownValue(metadata, "task");
@@ -12729,11 +12729,11 @@ function esc(str) {
 function slugify(input) {
   return input.toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/[\s_-]+/g, "-").replace(/^-+|-+$/g, "");
 }
-function isObject2(data) {
+function isObject(data) {
   return typeof data === "object" && data !== null && !Array.isArray(data);
 }
 function isPlainObject(o) {
-  if (isObject2(o) === false)
+  if (isObject(o) === false)
     return false;
   const ctor = o.constructor;
   if (ctor === undefined)
@@ -12741,7 +12741,7 @@ function isPlainObject(o) {
   if (typeof ctor !== "function")
     return true;
   const prot = ctor.prototype;
-  if (isObject2(prot) === false)
+  if (isObject(prot) === false)
     return false;
   if (Object.prototype.hasOwnProperty.call(prot, "isPrototypeOf") === false) {
     return false;
@@ -14913,7 +14913,7 @@ var init_schemas = __esm(() => {
       }
       return propValues;
     });
-    const isObject = isObject2;
+    const isObject2 = isObject;
     const catchall = def.catchall;
     let value;
     const memo = globalConfig.memoizer;
@@ -14921,7 +14921,7 @@ var init_schemas = __esm(() => {
     inst._zod.parse = (payload, ctx) => {
       value ?? (value = _normalized.value);
       const input = payload.value;
-      if (!isObject(input)) {
+      if (!isObject2(input)) {
         payload.issues.push({
           expected: "object",
           code: "invalid_type",
@@ -15057,7 +15057,7 @@ var init_schemas = __esm(() => {
       return doc.compile();
     };
     let fastpass;
-    const isObject = isObject2;
+    const isObject2 = isObject;
     const jit = !globalConfig.jitless;
     const allowsEval2 = allowsEval;
     const fastEnabled = jit && allowsEval2.value;
@@ -15066,7 +15066,7 @@ var init_schemas = __esm(() => {
     inst._zod.parse = (payload, ctx) => {
       value ?? (value = _normalized.value);
       const input = payload.value;
-      if (!isObject(input)) {
+      if (!isObject2(input)) {
         payload.issues.push({
           expected: "object",
           code: "invalid_type",
@@ -15166,7 +15166,7 @@ var init_schemas = __esm(() => {
     const disc = cached(() => discriminatorMap(def));
     inst._zod.parse = (payload, ctx) => {
       const input = payload.value;
-      if (!isObject2(input)) {
+      if (!isObject(input)) {
         payload.issues.push({
           code: "invalid_type",
           expected: "object",

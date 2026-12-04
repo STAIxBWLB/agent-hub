@@ -84,6 +84,9 @@ function safeModelLabel(value) {
   return label.length > 0 && label.length <= 160 && /^[A-Za-z0-9][A-Za-z0-9._:/+@-]*$/.test(label) ? label : undefined;
 }
 
+// src/primitives.ts
+var isRecord = (value) => !!value && typeof value === "object" && !Array.isArray(value);
+
 // node_modules/@staix/agent-mem/src/memory/platform.ts
 import { lstatSync as lstatSync2, realpathSync } from "fs";
 import { basename, dirname, join as join2, resolve, sep } from "path";
@@ -523,9 +526,6 @@ var init_protocol_window = () => {};
 
 // src/hub/control-write-trace.ts
 import { AsyncLocalStorage } from "async_hooks";
-function isObject(value) {
-  return !!value && typeof value === "object" && !Array.isArray(value);
-}
 function validTaskId(value) {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
@@ -537,7 +537,7 @@ function ownValue(value, key) {
   return descriptor && Object.hasOwn(descriptor, "value") ? descriptor.value : undefined;
 }
 function controlWriteMetadata(message) {
-  if (!isObject(message))
+  if (!isRecord(message))
     return;
   try {
     let kind;
@@ -548,7 +548,7 @@ function controlWriteMetadata(message) {
     else if (type === "task" && typeof operation === "string") {
       kind = Object.hasOwn(OPERATIONS, operation) ? OPERATIONS[operation] : undefined;
       const rawArgs = ownValue(message, "args");
-      args = isObject(rawArgs) ? rawArgs : undefined;
+      args = isRecord(rawArgs) ? rawArgs : undefined;
     }
     if (!kind)
       return;
@@ -937,7 +937,7 @@ class ControlWriteTelemetry {
     }
   }
   safeMetadata(metadata) {
-    if (!isObject(metadata))
+    if (!isRecord(metadata))
       return;
     try {
       const kind = ownValue(metadata, "kind"), task = ownValue(metadata, "task");
@@ -1467,18 +1467,17 @@ import { isAbsolute, join, relative } from "path";
 import { createHash } from "crypto";
 var EVENTS = ["SessionStart", "PreInvocation", "PostInvocation", "PreToolUse", "PostToolUse", "Stop"];
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-var record = (value) => !!value && typeof value === "object" && !Array.isArray(value);
 function agyModel(value) {
   const model = safeModelLabel(value);
   return model !== undefined && model.toLowerCase() !== "unknown" ? model : undefined;
 }
 function decodeAgyHook(event, value) {
-  if (!EVENTS.includes(event) || !record(value) || typeof value.conversationId !== "string" || !UUID.test(value.conversationId) || typeof value.transcriptPath !== "string" || !isAbsolute(value.transcriptPath) || value.transcriptPath.length > 4096 || !Array.isArray(value.workspacePaths) || !value.workspacePaths.length || value.workspacePaths.length > 32 || !value.workspacePaths.every((path) => typeof path === "string" && path.length <= 4096 && isAbsolute(path)))
+  if (!EVENTS.includes(event) || !isRecord(value) || typeof value.conversationId !== "string" || !UUID.test(value.conversationId) || typeof value.transcriptPath !== "string" || !isAbsolute(value.transcriptPath) || value.transcriptPath.length > 4096 || !Array.isArray(value.workspacePaths) || !value.workspacePaths.length || value.workspacePaths.length > 32 || !value.workspacePaths.every((path) => typeof path === "string" && path.length <= 4096 && isAbsolute(path)))
     return;
   if (event === "Stop" && typeof value.fullyIdle !== "boolean")
     return;
-  const call = record(value.toolCall) ? value.toolCall : undefined;
-  if ((event === "PreToolUse" || event === "PostToolUse") && (!call || typeof call.name !== "string" || call.name.length > 128 || !record(call.args)))
+  const call = isRecord(value.toolCall) ? value.toolCall : undefined;
+  if ((event === "PreToolUse" || event === "PostToolUse") && (!call || typeof call.name !== "string" || call.name.length > 128 || !isRecord(call.args)))
     return;
   const native = call?.args;
   const readPath = call?.name === "view_file" ? native?.AbsolutePath : call?.name === "read_file" ? native?.Path : undefined;
@@ -1584,7 +1583,7 @@ function readAgyTranscript(session, transcript, options) {
         } catch {
           continue;
         }
-        if (!record(row) || row.status !== "DONE")
+        if (!isRecord(row) || row.status !== "DONE")
           continue;
         if (row.source === "SYSTEM_SDK" && (row.type === "EPHEMERAL_MESSAGE" || row.type === "SYSTEM_MESSAGE") && typeof row.content === "string") {
           for (const match of row.content.matchAll(/agent-hub facts \[([a-zA-Z0-9-]{1,128})\]/g))
@@ -1629,14 +1628,13 @@ var WIRE_CAP = 8 * 1024 * 1024;
 var TASK_CAP = 64 * 1024;
 var MAX_AGENTS = 256;
 var MAX_TASKS = 256;
-var record2 = (value) => !!value && typeof value === "object" && !Array.isArray(value);
 var integer = (value) => Number.isSafeInteger(value) && value >= 0;
 var inside = (root, path) => {
   const rel = relative2(root, path);
   return rel !== "" && rel !== ".." && !rel.startsWith("../") && !isAbsolute3(rel);
 };
 function decodeKimiTuiHook(event, value) {
-  if (!EVENTS2.includes(event) || !record2(value) || value.hook_event_name !== event || value.client_type !== "kimi_code_cli" || typeof value.session_id !== "string" || !SESSION.test(value.session_id) || typeof value.cwd !== "string" || !isAbsolute3(value.cwd) || value.cwd.length > 4096)
+  if (!EVENTS2.includes(event) || !isRecord(value) || value.hook_event_name !== event || value.client_type !== "kimi_code_cli" || typeof value.session_id !== "string" || !SESSION.test(value.session_id) || typeof value.cwd !== "string" || !isAbsolute3(value.cwd) || value.cwd.length > 4096)
     return;
   if ((event === "TurnStarted" || event === "Interrupt") && !integer(value.turn_id))
     return;
@@ -1688,7 +1686,7 @@ function sessionDirectory(index, session) {
     } catch {
       continue;
     }
-    if (record2(row) && row.sessionId === session && typeof row.sessionDir === "string") {
+    if (isRecord(row) && row.sessionId === session && typeof row.sessionDir === "string") {
       if (listed)
         throw new Error("duplicate session");
       listed = row.sessionDir;
@@ -1724,7 +1722,7 @@ function taskInventory(agents) {
       if (!TASK.test(name.slice(0, -5)))
         throw new Error("invalid task name");
       const row = JSON.parse(readBytes(join4(tasks, name), TASK_CAP).toString("utf8"));
-      if (!record2(row) || row.taskId !== name.slice(0, -5) || typeof row.status !== "string")
+      if (!isRecord(row) || row.taskId !== name.slice(0, -5) || typeof row.status !== "string")
         throw new Error("invalid task");
       if (row.status === "running" && row.endedAt === null) {
         active++;
@@ -1767,9 +1765,9 @@ function readKimiTuiTranscript(session, index) {
       } catch {
         return empty();
       }
-      if (!record2(row))
+      if (!isRecord(row))
         return empty();
-      if (row.type === "turn.prompt" && integer(row.turnId) && record2(row.origin) && typeof row.origin.kind === "string") {
+      if (row.type === "turn.prompt" && integer(row.turnId) && isRecord(row.origin) && typeof row.origin.kind === "string") {
         const turn = row.turnId, id = typeof row.promptId === "string" ? row.promptId : typeof row.origin.notificationId === "string" ? row.origin.notificationId : `turn-${turn}`;
         const prompt = { turn, id, origin: row.origin.kind };
         prompts.set(turn, prompt);
