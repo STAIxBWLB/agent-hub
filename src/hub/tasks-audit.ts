@@ -1,5 +1,5 @@
 // #1830 S4e-4: the audit and evidence methods. Tasks owns the board writes and supplies the host operations.
-import { taskShowAllowed } from "./conductor.ts";
+import type { taskShowAllowed } from "./conductor.ts";
 import { parseEvidenceRecord, parseEvidenceLink, evidenceLinkId, evidenceLinkCanonical, type EvidenceReceipt, type EvidenceLinkV1 } from "./research-evidence.ts";
 import { evidenceOriginKeys, type EvidenceSourceRead } from "./source-read.ts";
 import { createHash } from "node:crypto";
@@ -19,6 +19,7 @@ import type { Tasks } from "./tasks.ts";
 import type { TasksDeps } from "./tasks-types.ts";
 
 interface AuditHost {
+  taskShowAllowed: typeof taskShowAllowed;
   cancel: Tasks["cancel"];
   configuredManualConductor: (by: PeerId) => boolean;
   consideredBrief: Tasks["consideredBrief"];
@@ -87,7 +88,7 @@ export class AuditDomain {
       const context = () => {
         check(); let task: Task;
         try { task = this.host.studyParent(link.taskId); } catch { throw refuse(); }
-        if (task.profile !== "research" || by !== USER && !taskShowAllowed(by, task, this.d.roles, this.host.isConfiguredPlanner(by))) throw refuse();
+        if (task.profile !== "research" || by !== USER && !this.host.taskShowAllowed(by, task, this.d.roles, this.host.isConfiguredPlanner(by))) throw refuse();
         let status: "private" | "stale" | "unavailable" | undefined;
         try {
           if (this.d.privateTurn?.(by) || task.signals.includes("pii") || task.signals.includes("pii_path") || this.host.isPii(task)
