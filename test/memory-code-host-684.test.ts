@@ -64,9 +64,10 @@ test("#367 daemon skips PII before queries and withholds changed task/head resul
 
 test("#367 model graph fences invalid/private inputs before code queries and rechecks capability after await", async () => {
   const f = fixture(); let allowed = true, calls = 0;
-  const start = source.indexOf('    if (MEMORY_READ_TOOLS.has(op)) {\n      validateMemoryRead'), end = source.indexOf('    if (op === "hub_memory_correct")', start);
+  const moved = readFileSync(new URL("../src/hub/control/task-ops.ts", import.meta.url), "utf8");
+  const start = moved.indexOf('  if (MEMORY_READ_TOOLS.has(op)) {\n    validateMemoryRead'), end = moved.indexOf('  if (op === "hub_memory_correct")', start);
   expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
-  const block = source.slice(start, end);
+  const block = moved.slice(start, end).replace(/\bscope\./g, "");
   const ports = { ...f.ports, MEMORY_READ_TOOLS: new Set(["hub_memory_graph"]), validateMemoryRead, memoryRead, PreEffectToolRefusal,
     need: () => { if (!allowed) throw new PreEffectToolRefusal("unavailable"); }, connectionGeneration: () => "session", by: "codex", may: () => allowed,
     staleness: () => () => false, currentMemoryCode: f.publish, memoryCode: async () => { calls++; allowed = false; return unavailableMemoryCodeOverlay(); } };

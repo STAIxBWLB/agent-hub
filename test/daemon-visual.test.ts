@@ -380,8 +380,9 @@ test("a known rate refusal precedes model screening and image reads and does not
 for (const cause of ["stopping", "stale-authority", "wrong-owner", "throwing-authority"] as const) test(`production visual actor refuses ${cause} before privacy or effect ports`, () => {
   // Unit evidence only: execute the actual closure; this does not qualify a native child's identity or lifecycle.
   const source = readFileSync(join(import.meta.dir, "../src/hub/daemon.ts"), "utf8");
-  const operationalStart = source.indexOf("  const visualOperational ="), operationalEnd = source.indexOf("  type VisualFilePolicy =", operationalStart);
-  const toolStart = source.indexOf("  async function visualTool("), actorStart = source.indexOf("    const actor =", toolStart), actorEnd = source.indexOf("    actor(op !==", actorStart);
+  const operationalStart = source.indexOf("  const visualOperational ="), operationalEnd = source.indexOf("  let visualPolicyCache", operationalStart);
+  const moved = readFileSync(join(import.meta.dir, "../src/hub/control/hub-tool-helpers.ts"), "utf8");
+  const toolStart = moved.indexOf("async function visualTool("), actorStart = moved.indexOf("  const actor =", toolStart), actorEnd = moved.indexOf("  actor(op !==", actorStart);
   expect(operationalStart).toBeGreaterThan(0); expect(operationalEnd).toBeGreaterThan(operationalStart);
   expect(toolStart).toBeGreaterThan(0); expect(actorStart).toBeGreaterThan(toolStart); expect(actorEnd).toBeGreaterThan(actorStart);
   let unexpectedCalls = 0, authorityChecks = 0;
@@ -392,7 +393,7 @@ for (const cause of ["stopping", "stale-authority", "wrong-owner", "throwing-aut
     if (cause === "throwing-authority") throw Error("PRIVATE-ERROR");
     return false;
   } };
-  const script = new Bun.Transpiler({ loader: "ts" }).transformSync(source.slice(operationalStart, operationalEnd) + source.slice(actorStart, actorEnd) + "\nglobalThis.actorUnderTest = actor;");
+  const script = new Bun.Transpiler({ loader: "ts" }).transformSync(source.slice(operationalStart, operationalEnd) + moved.slice(actorStart, actorEnd).replace(/\bscope\./g, "") + "\nglobalThis.actorUnderTest = actor;");
   const context = { PreEffectToolRefusal, stopping: cause === "stopping", authority, by: "codex", piiTurn: false,
     turns: { get: unexpected }, contextPii: unexpected, visualUnavailable: unexpected, membershipAllowed: unexpected,
     recoveryActive: unexpected, readOnlyPeer: unexpected, may: unexpected, reviewObserverHeld: unexpected,
@@ -410,7 +411,7 @@ for (const cause of ["stopping", "stale-authority", "wrong-owner", "throwing-aut
 
 for (const op of ["hub_visual", "hub_visual_show", "hub_task_list"] as const) test(`actual outer stopping guard returns the correct guidance before dispatch: ${op}`, () => {
   const source = readFileSync(join(import.meta.dir, "../src/hub/daemon.ts"), "utf8");
-  const start = source.indexOf("  const visualOperational ="), end = source.indexOf("  type VisualFilePolicy =", start);
+  const start = source.indexOf("  const visualOperational ="), end = source.indexOf("  let visualPolicyCache", start);
   const lines = source.split("\n").filter(line => line.trimStart().startsWith("if (stopping && !committedSourceProof &&"));
   expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start); expect(lines).toHaveLength(1);
   const replies: unknown[] = []; let fallthroughs = 0;
