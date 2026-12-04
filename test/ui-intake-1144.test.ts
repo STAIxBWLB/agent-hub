@@ -90,11 +90,11 @@ test("ordinary dashboard intake creates the CLI's draft and public projection; i
 });
 
 test("daemon intake callback refuses a live-test session before task dispatch even when HTTP is bypassed (#1144)", async () => {
-  const source = readFileSync(new URL("../src/hub/daemon.ts", import.meta.url), "utf8");
-  const start = source.indexOf("  async function uiAction("), end = source.indexOf("  const recoverySessionDigest", start);
+  const source = readFileSync(new URL("../src/hub/control/ui-actions.ts", import.meta.url), "utf8");
+  const start = source.indexOf("export async function uiAction("), end = source.length;
   expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
   let calls = 0;
-  const script = new Bun.Transpiler({ loader: "ts" }).transformSync(`${source.slice(start, end)}\nglobalThis.extracted = uiAction;`);
+  const script = new Bun.Transpiler({ loader: "ts" }).transformSync(`${source.slice(start, end).replace(/^export /, "")}\nglobalThis.extracted = uiAction.bind(undefined, { taskOp });`);
   const context = { extracted: undefined as undefined | ((input: Record<string, unknown>, session: Record<string, unknown>) => Promise<unknown>), taskOp: () => { calls++; throw new Error("effect reached"); } };
   runInNewContext(script, context);
   const action = context.extracted!;
