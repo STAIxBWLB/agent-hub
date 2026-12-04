@@ -5,6 +5,7 @@ import { chmodSync, closeSync, constants, fstatSync, lstatSync, openSync, readSy
 import { isAbsolute, join, normalize } from "node:path";
 import { realPath } from "./project.ts";
 import { atomicPrivateJSON, operationIdPattern } from "./recovery-store.ts";
+import { isRecord as record } from "../primitives.ts";
 
 export const RECOVERY_CONTINUITY_BUSY_TIMEOUT_MS = 3000;
 const MAX_BOOKMARK_BYTES = 16 * 1024;
@@ -26,7 +27,6 @@ export type RecoveryContinuityReading =
   | { state: "ready"; bookmark: RecoveryContinuityBookmark; digest: string };
 
 const unavailable = (): never => { throw new Error("recovery continuity metadata unavailable or invalid"); };
-const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const keys = (value: Record<string, unknown>, allowed: readonly string[]): boolean => Object.keys(value).every(key => allowed.includes(key));
 const text = (value: unknown, max: number): value is string => typeof value === "string" && value.length > 0 && value.length <= max && !/[\x00-\x1f\x7f]/.test(value);
 const id = (value: unknown): value is string => text(value, 256) && /^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(value);

@@ -11,9 +11,9 @@ import { KimiUsage } from "../hub/kimi-usage.ts";
 import type { ReviewerBackend, ReviewerLaunch, ReviewerPrepareContext } from "./reviewer-print.ts";
 import { assertCleanCwdAncestors, checkKimiReviewPolicy, kimiReviewFingerprint as hash, projectKimiReviewPolicyBinding, readKimiReviewFile as read } from "./kimi-review-policy.ts";
 import { startKimiReviewPolicyWatch, type KimiReviewPolicyFactory } from "./kimi-review-policy-worker.ts";
+import { isRecord as object } from "../primitives.ts";
 
 const MANAGED = "managed:kimi-code";
-const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const scalar = (value: unknown, depth = 0): string => {
   if (depth > 4) throw new Error("managed model setting too deeply nested");
   if (typeof value === "string" || typeof value === "boolean" || typeof value === "number" && Number.isFinite(value)) return JSON.stringify(value);

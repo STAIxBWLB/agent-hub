@@ -5,6 +5,7 @@ import { join, relative, resolve } from "node:path";
 import { hubGitSync } from "./git.ts";
 import { realPath } from "./project.ts";
 import { parseSpecsConfig, type SpecsConfig } from "./specs-config.ts";
+import { isRecord } from "../primitives.ts";
 
 export { DEFAULT_SPECS_CONFIG, parseSpecsConfig, type SpecsConfig, type SpecsReview } from "./specs-config.ts";
 
@@ -139,10 +140,6 @@ interface ScanResult {
 
 function item(severity: SpecsSeverity, code: string, message: string, cause: string, nextSteps: string, extra: Partial<SpecsDiagnostic> = {}): SpecsDiagnostic {
   return { severity, code, message, cause, nextSteps, ...extra };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
 function isSafeRepoPath(value: string): boolean {

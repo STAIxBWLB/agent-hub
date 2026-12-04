@@ -2,6 +2,7 @@ import type { RecoveryLaunchFailure } from "./recovery-launch.ts";
 import { ADAPTERS, definitionOf } from "../adapters/registry.ts";
 import { readInstanceConfig } from "../hub/instance-config.ts";
 import type { TerminalBinding } from "./terminal-recovery.ts";
+import { isRecord as object } from "../primitives.ts";
 
 export type RestoreReceipt =
   | { state: "pending" }
@@ -23,7 +24,6 @@ export interface RestoreTransition { next: RestoreReceipt; action: RestoreAction
 export type RestoreReceiptStatus = "unstarted" | "pending" | "waiting:pending" | "waiting:failed" | "done" | "failed";
 
 function malformed(): never { throw new Error("invalid restore receipt"); }
-const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const text = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 function terminalBinding(value: unknown, historical = false): TerminalBinding {
   if (!object(value) || typeof value.peer !== "string") malformed();

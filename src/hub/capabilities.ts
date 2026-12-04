@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { sanitize } from "./envelope.ts";
+import { isRecord as object } from "../primitives.ts";
 
 /**
  * #445 C1: what an agent can offer another, and what a person has agreed to share. Pure: no I/O, no clock, no process. The hub never calls any of these capabilities itself (C2 sends a request to the
@@ -44,7 +45,6 @@ export interface Capability {
 }
 export interface CapabilityManifest { capabilities: Capability[]; observedAt: number }
 
-const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const CONTROL_CHARS = "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]";
 /** Two regexes on purpose: the global one replaces, the plain one tests (a global regex keeps lastIndex between test calls and would miss the second of two strings). */
 const CONTROL = new RegExp(CONTROL_CHARS, "g"), HAS_CONTROL = new RegExp(CONTROL_CHARS);

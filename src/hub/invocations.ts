@@ -6,6 +6,7 @@ import { openHubDatabase } from "./db-schema.ts";
 import { createHash } from "node:crypto";
 import { MAX_HOP, sanitize } from "./envelope.ts";
 import type { FlatSchema, ShareState, SideEffect } from "./capabilities.ts";
+import { isRecord as object } from "../primitives.ts";
 
 export const OUTCOMES = ["queued", "delivered", "completed", "refused", "failed", "expired", "timeout", "needs_review", "withheld"] as const;
 export type InvocationOutcome = (typeof OUTCOMES)[number];
@@ -24,7 +25,6 @@ export const MAX_OPEN_PER_TARGET = 8;
 
 const NATIVE_INPUT: FlatSchema = { type: "object", properties: { input: { type: "string" } }, additionalProperties: false };
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
-const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 
 export type ArgsCheck = { ok: true; args: Record<string, string | number | boolean> } | { ok: false; reason: string };
 /**
