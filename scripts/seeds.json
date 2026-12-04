@@ -1739,7 +1739,7 @@
     },
     {
       "id": "planning-pinned-floor",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-backlog.ts",
       "search": " || task.pinned || Object.hasOwn(patch, \"pinned\")",
       "replacement": " || Object.hasOwn(patch, \"pinned\")",
       "testFile": "test/planning.test.ts",
@@ -1747,7 +1747,7 @@
     },
     {
       "id": "planning-person-order",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-backlog.ts",
       "search": "task.history.some(entry => entry.by === USER && entry.planning?.fields.includes(\"rank\"))",
       "replacement": "false",
       "testFile": "test/planning.test.ts",
@@ -1755,7 +1755,7 @@
     },
     {
       "id": "planning-frozen-scope",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-backlog.ts",
       "search": "if (by !== USER && release.state === \"frozen\")",
       "replacement": "if (false)",
       "testFile": "test/planning.test.ts",
@@ -1795,7 +1795,7 @@
     },
     {
       "id": "planning-dependency-cycle",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-backlog.ts",
       "search": "if (id === task.id) throw new PreEffectToolRefusal(\"planning dependencies would form a cycle\");",
       "replacement": "if (false) throw new PreEffectToolRefusal(\"planning dependencies would form a cycle\");",
       "testFile": "test/planning.test.ts",
@@ -1803,7 +1803,7 @@
     },
     {
       "id": "planning-reservation-roster",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-backlog.ts",
       "search": "if (patch.reserved && !this.d.bus.isRostered(patch.reserved))",
       "replacement": "if (false)",
       "testFile": "test/planning.test.ts",
@@ -1811,7 +1811,7 @@
     },
     {
       "id": "planning-dependency-started-floor",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-backlog.ts",
       "search": "if (task.state !== \"backlog\" || taskHasStarted(task) || task.owner) throw new PreEffectToolRefusal(\"dependency and reservation changes require unstarted backlog work\");",
       "replacement": "if (false) throw new PreEffectToolRefusal(\"dependency and reservation changes require unstarted backlog work\");",
       "testFile": "test/planning.test.ts",
@@ -1843,7 +1843,7 @@
     },
     {
       "id": "planning-list-rank",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-backlog.ts",
       "search": ".sort((a, b) => (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER) || a.id - b.id)",
       "replacement": ".sort((a, b) => a.id - b.id)",
       "testFile": "test/planning.test.ts",
@@ -1859,7 +1859,7 @@
     },
     {
       "id": "planner-notice-role",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-backlog.ts",
       "search": "to: [peer], kind: \"task\", refs: { backlog: ids }",
       "replacement": "to: [peer, \"codex\"], kind: \"task\", refs: { backlog: ids }",
       "testFile": "test/planning-notices.test.ts",
@@ -1867,7 +1867,7 @@
     },
     {
       "id": "planner-notice-ids-only",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-backlog.ts",
       "search": "ids.map(id => `#${id}`).join(\", \")",
       "replacement": "ids.map(id => this.d.board.get(id)!.title).join(\", \")",
       "testFile": "test/planning-notices.test.ts",
@@ -1875,7 +1875,7 @@
     },
     {
       "id": "planner-notice-bounded",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-backlog.ts",
       "search": "[...pending].sort((a, b) => a - b).slice(0, 64)",
       "replacement": "[...pending].sort((a, b) => a - b)",
       "testFile": "test/planning-notices.test.ts",
@@ -1915,7 +1915,7 @@
     },
     {
       "id": "planner-pull-after-screen",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-backlog.ts",
       "search": "const current = validate();",
       "replacement": "const current = initial;",
       "testFile": "test/planner-pull.test.ts",
@@ -1923,15 +1923,15 @@
     },
     {
       "id": "planner-pull-person-reservation",
-      "file": "src/hub/tasks.ts",
-      "search": "const assignment = this.plannerAssignment(task, !!task.reserved, this.d.routing(), queueAssignment ? \"owner\" : undefined);",
-      "replacement": "const assignment = this.plannerAssignment({ ...task, reserved: null });",
+      "file": "src/hub/tasks-backlog.ts",
+      "search": "const assignment = this.host.plannerAssignment(task, !!task.reserved, this.d.routing(), queueAssignment ? \"owner\" : undefined);",
+      "replacement": "const assignment = this.host.plannerAssignment({ ...task, reserved: null });",
       "testFile": "test/planner-pull.test.ts",
       "testName": "planner pull preserves person P0 order and unavailable person reservations (#263)"
     },
     {
       "id": "planner-pull-person-order",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-backlog.ts",
       "search": "if (priority === 0) {",
       "replacement": "if (false) {",
       "testFile": "test/planner-pull.test.ts",
@@ -2099,8 +2099,8 @@
     },
     {
       "id": "split-prerequisite-effective-rank",
-      "file": "src/hub/tasks.ts",
-      "search": "goal.id === candidate.id || this.prerequisiteOf(goal, candidate.id)",
+      "file": "src/hub/tasks-backlog.ts",
+      "search": "goal.id === candidate.id || this.host.prerequisiteOf(goal, candidate.id)",
       "replacement": "goal.id === candidate.id",
       "testFile": "test/planner-split.test.ts",
       "testName": "split prerequisites inherit the higher-ranked P0 goal ahead of unrelated work (#263)"
@@ -2379,7 +2379,7 @@
     },
     {
       "id": "planning-reservation-supported",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-backlog.ts",
       "search": "if (patch.reserved && !definitionOf(patch.reserved, this.d.instances?.()) && !this.d.bus.knownPeers().includes(patch.reserved) && !this.d.routing().classes[task.class]?.peers.includes(patch.reserved))",
       "replacement": "if (false)",
       "testFile": "test/planning.test.ts",
@@ -2395,7 +2395,7 @@
     },
     {
       "id": "planner-notice-delivery-refs",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-backlog.ts",
       "search": "refs: { backlog: ids }",
       "replacement": "refs: {}",
       "testFile": "test/planning-notices.test.ts",
@@ -2435,7 +2435,7 @@
     },
     {
       "id": "planner-notice-pressure-backoff",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-backlog.ts",
       "search": "if (blockedQueue !== undefined && blockedQueue === JSON.stringify(this.d.bus.queueIds(peer))) continue;",
       "replacement": "if (false) continue;",
       "testFile": "test/planning-notices.test.ts",
@@ -2451,7 +2451,7 @@
     },
     {
       "id": "planner-notice-roster-retention",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-backlog.ts",
       "search": "for (const peer of configured) {",
       "replacement": "for (const peer of planners) {",
       "testFile": "test/planning-notices.test.ts",
@@ -2643,7 +2643,7 @@
     },
     {
       "id": "planner-notice-new-role-seeding",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-backlog.ts",
       "search": "for (const peer of configured) if (!this.knownPlanners.has(peer)) {",
       "replacement": "for (const peer of configured) if (false) {",
       "testFile": "test/planning-notices.test.ts",
@@ -2731,7 +2731,7 @@
     },
     {
       "id": "split-proposed-parent-p0",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-backlog.ts",
       "search": "this.d.board.list().filter(goal => !isClosedTaskState(goal.state) && (goal.priority",
       "replacement": "this.d.board.list(\"backlog\").filter(goal => !isClosedTaskState(goal.state) && (goal.priority",
       "testFile": "test/planner-split.test.ts",
@@ -3091,8 +3091,8 @@
     },
     {
       "id": "planner-person-reservation-grooming",
-      "file": "src/hub/tasks.ts",
-      "search": "if (by !== USER && Object.hasOwn(patch, \"reserved\") && this.hasPersonReservation(task))",
+      "file": "src/hub/tasks-backlog.ts",
+      "search": "if (by !== USER && Object.hasOwn(patch, \"reserved\") && this.host.hasPersonReservation(task))",
       "replacement": "if (false)",
       "testFile": "test/planner-pull.test.ts",
       "testName": "planner cannot reassert a person's backlog owner before pull (#378)"
