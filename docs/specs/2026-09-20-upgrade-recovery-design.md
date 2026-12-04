@@ -914,3 +914,5 @@ excluded. Commit revalidates every connection's reported session ID.
 Abort, release and preparation expiry clear the roster. A kept session
 reconnects to the replacement without a terminal command and must report
 the original ID.
+
+Gap handling (#1807 T4): During a hub replacement the Claude bridge (`claude-channel.ts`) and relay (`claude-relay.ts`) hold each new `tools/call` for at most `GAP_HOLD_MS` (30 s, `src/adapters/claude-connection-policy.ts`, no env var or file) and release held calls in arrival order when the next connection is ready; the hold also ends on standby, detach and terminal. An expired call returns `claudeGapText`, which names the upgrade and the next step. A call already written to the closed connection is never resent. A push queued for a kept session before the hub stops stays in the delivery journal and is delivered once, with one accepted receipt, after the replacement hub starts on the same state dir and the session reattaches (`test/upgrade-keep-delivery.test.ts`).

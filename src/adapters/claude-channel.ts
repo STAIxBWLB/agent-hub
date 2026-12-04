@@ -23,7 +23,7 @@ import { DEFAULT_ROLES } from "../hub/hub-tools.ts";
 import { frame, type Envelope } from "../hub/envelope.ts";
 import { renderHeldHint } from "../hub/delivery-hints.ts";
 import { currentClaudeChannelEvidence } from "./claude-channel-evidence.ts";
-import { claudeHeldReason, claudeOfflineText, claudeReconnectDelay, claudeTerminalClose, HELD_CLOSE, WIRE_MISMATCH_CLOSE, WIRE_MISMATCH_REASON, WIRE_MISMATCH_RETRY_MS } from "./claude-connection-policy.ts";
+import { claudeGapText, claudeHeldReason, claudeOfflineText, createGapHold, claudeReconnectDelay, claudeTerminalClose, HELD_CLOSE, WIRE_MISMATCH_CLOSE, WIRE_MISMATCH_REASON, WIRE_MISMATCH_RETRY_MS } from "./claude-connection-policy.ts";
 
 // A native session is pinned at launch. Unlike a new CLI invocation after `cd`,
 // its MCP server must not silently move to another hub (including while offline).
@@ -148,6 +148,8 @@ const server = new Server({ name: "agent-hub", version: VERSION }, mcpServerOpti
 const inbox: string[] = []; // pushes that failed; drained by hub_inbox
 let hub: ControlClient | undefined;
 let detached: string | undefined; // why this server stopped reconnecting; tool calls report it
+let reconnecting = false; // a served hub connection was lost and the loop is reconnecting (#1807 T4)
+const gap = createGapHold<(connected: boolean) => void>({ expire: resolve => resolve(false) });
 const offline = () => claudeOfflineText(peerId, detached);
 const offlineToolResult = (suffix = "") => {
   const result = text(`${offline()}${suffix}`);
@@ -236,6 +238,8 @@ async function connectLoop(): Promise<void> {
         }).catch(() => log(`delivery receipt for ${msg.deliveryId} remains unconfirmed by hub`));
       };
       hub = client;
+      reconnecting = false;
+      for (const resolve of gap.release()) resolve(true);
       attempt = -1;
       standingBy = client.standby;
       detached = client.standby ? `${HELD}; a person can hand it over with ahub peer takeover ${peerId}` : undefined;
@@ -246,6 +250,7 @@ async function connectLoop(): Promise<void> {
       if (listedTools !== undefined) void reannounce(client).catch(() => {});
       code = await new Promise<number>((r) => { client.onClose = (value, reason) => { closeReason = reason; r(value); }; });
       hub = undefined;
+      reconnecting = !client.standby;
       log("hub connection lost");
     } catch (e) {
       code = (e as { code?: number }).code;
@@ -256,6 +261,8 @@ async function connectLoop(): Promise<void> {
       const reason = WIRE_MISMATCH_REASON;
       if (detached !== reason) log(reason);
       detached = reason;
+      reconnecting = false;
+      for (const resolve of gap.release()) resolve(true);   // detached now: each held call answers with today's text
       await Bun.sleep(WIRE_MISMATCH_RETRY_MS);
       continue;
     }
@@ -263,6 +270,8 @@ async function connectLoop(): Promise<void> {
     const terminal = claudeTerminalClose(code, peerId);
     if (terminal) {
       detached = terminal;
+      reconnecting = false;
+      for (const resolve of gap.release()) resolve(true);
       return log(`stopped reconnecting: ${detached}`);
     }
     if (code === HELD_CLOSE) {
@@ -270,6 +279,8 @@ async function connectLoop(): Promise<void> {
       if (!standingBy || detached !== reason) log(`standing by: ${reason}`);
       standingBy = true;
       detached = reason;
+      reconnecting = false;
+      for (const resolve of gap.release()) resolve(true);
     }
     await new Promise((r) => setTimeout(r, claudeReconnectDelay(attempt)));
   }
@@ -309,7 +320,11 @@ const toolCallState: McpToolCallState = {
   get pendingQueued() { return pendingQueued; }, set pendingQueued(value) { pendingQueued = value; },
   HELD, NO_PROJECT, NO_SESSION_SUPPORT, UNIDENTIFIED,
 };
-async function callTool(req: { params: { name: string; arguments?: Record<string, unknown> } }, signal?: AbortSignal) { return hubToolCall(toolCallState, req, signal); }
+async function callTool(req: { params: { name: string; arguments?: Record<string, unknown> } }, signal?: AbortSignal) {
+  // #1807 T4: while a served hub connection is being re-established, the call waits for it (up to the hold) instead of failing at once.
+  if (!hub && reconnecting && !detached && !(await new Promise<boolean>(resolve => { if (!gap.add(resolve, 128)) resolve(true); }))) return text(claudeGapText(peerId));
+  return hubToolCall(toolCallState, req, signal);
+}
 
 // Inbox results still show fresh counts, without telling a held or refused reader to retry in a loop.
 server.setRequestHandler(CallToolRequestSchema, async (req, extra) => withPendingHint(toolCallState, await callTool(req, extra.signal), req.params.name !== "hub_inbox" && req.params.name !== "hub_source_read"));

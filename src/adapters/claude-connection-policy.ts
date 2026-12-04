@@ -31,3 +31,32 @@ export function claudeOfflineText(peer: string, reason?: string): string {
     ? `detached by the person; this session no longer acts as ${peer}. Stop here and tell the person. If they want this session back, start a fresh ahub claude.`
     : reason ?? "hub is not running for this project (start it with: ahub up).";
 }
+
+/** How long a tool call waits for the hub to come back while it is being replaced (#1807 T4). */
+const GAP_HOLD_MS = 30_000;
+
+export function claudeGapText(peer: string): string {
+  return `the hub for this project is being replaced (upgrade or restart); this call was not run for ${peer}. Retry it; if it keeps failing, check ahub status.`;
+}
+
+/**
+ * Calls held while a connection that was served is re-established. `release` hands the held items back in arrival
+ * order, `expire` runs for an item that waited the whole hold. Nothing is held past `max` items, and a held item was
+ * never written to a socket, so it is safe to run later.
+ */
+export function createGapHold<T>(options: { holdMs?: number; expire: (item: T) => void }) {
+  const held: { item: T; timer: ReturnType<typeof setTimeout> }[] = [];
+  return {
+    get size() { return held.length; },
+    add(item: T, room: number): boolean {
+      if (held.length >= room) return false;
+      const entry = { item, timer: setTimeout(() => { held.splice(held.indexOf(entry), 1); options.expire(item); }, options.holdMs ?? GAP_HOLD_MS) };
+      held.push(entry);
+      return true;
+    },
+    release(): T[] {
+      const items = held.splice(0).map(entry => { clearTimeout(entry.timer); return entry.item; });
+      return items;
+    },
+  };
+}

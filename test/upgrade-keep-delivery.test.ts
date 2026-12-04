@@ -1,0 +1,52 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { startDaemon, DEFAULT_CONFIG } from "../src/hub/daemon.ts";
+import { ControlClient, DAEMON_FEATURES } from "../src/hub/control-client.ts";
+import { newEnvelope } from "../src/hub/envelope.ts";
+import { realPath } from "../src/hub/project.ts";
+import { untilExpectTries200Sleep5P1 as until } from "./helpers/until.ts";
+
+const cleanup: (() => unknown)[] = [];
+afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
+
+test("AC8 (#1807): a push queued before the hub is replaced is delivered once, with one accepted receipt, after the replacement hub starts and the kept Claude reattaches", async () => {
+  const dir = realPath(mkdtempSync(join(tmpdir(), "ahub-keep-delivery-")));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const config = { ...DEFAULT_CONFIG, batch_ms: 0, memory: { ...DEFAULT_CONFIG.memory, enabled: false }, inference: { ...DEFAULT_CONFIG.inference, enabled: false } };
+  const options = { cwd: dir, projectId: "project-keep", stateDir: dir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, config, configWatch: false, agentDrift: false };
+  const source = await startDaemon({ ...options, instanceId: "source" });
+  cleanup.push(() => source.stop());
+  const person = await ControlClient.connect(dir, { role: "console" });
+  cleanup.push(() => person.close());
+  const old = await ControlClient.connect(dir, { role: "peer", peer: "claude", channel: true });
+  await until(() => source.bus.peers.get("claude")?.state === "idle");
+  old.close();
+  await until(() => source.bus.peers.get("claude")?.state === "offline");
+  source.bus.publish(newEnvelope("user", "queued before the replacement", { to: ["claude"], kind: "review", priority: "important" }));
+  const recover = (op: string, id: string) => person.request({ t: "recovery", op, operationId: "keep-delivery", expectedInstanceId: id, targetFeatures: DAEMON_FEATURES });
+  expect((await recover("prepare", "source")).ok).toBe(true);
+  expect((await recover("commit", "source")).committed).toBe(true);
+  await source.stopped;
+  person.close();
+
+  process.env.AGENTHUB_RECOVERY_OPERATION = "keep-delivery";
+  const target = await startDaemon({ ...options, instanceId: "target" });
+  delete process.env.AGENTHUB_RECOVERY_OPERATION;
+  cleanup.push(() => target.stop());
+  const pushes: { deliveryId: string; generation: string }[] = [];
+  const next = await ControlClient.connect(dir, { role: "peer", peer: "claude", channel: true });
+  cleanup.push(() => next.close());
+  next.onPush = message => { if (message.t === "deliver") pushes.push(message); };
+  const operator = await ControlClient.connect(dir, { role: "console" });
+  cleanup.push(() => operator.close());
+  expect((await operator.request({ t: "recovery", op: "release", operationId: "keep-delivery", expectedInstanceId: "target" })).ok).toBe(true);
+  await until(() => pushes.length === 1);
+  await new Promise(resolve => setTimeout(resolve, 150));
+  expect(pushes).toHaveLength(1);
+  const push = pushes[0]!;
+  expect((await next.request({ t: "delivery_receipt", deliveryId: push.deliveryId, generation: push.generation, state: "accepted" })).ok).toBe(true);
+  expect(target.bus.queueShow(push.deliveryId)?.state).toBe("accepted");
+  expect(target.bus.queueList("claude").filter(row => row.state === "accepted")).toHaveLength(1);
+}, 30_000);

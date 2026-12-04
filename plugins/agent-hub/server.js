@@ -284,7 +284,35 @@ function claudeHeldReason(peer) {
 function claudeOfflineText(peer, reason) {
   return reason === "detached by the person" ? `detached by the person; this session no longer acts as ${peer}. Stop here and tell the person. If they want this session back, start a fresh ahub claude.` : reason ?? "hub is not running for this project (start it with: ahub up).";
 }
-var WIRE_MISMATCH_RETRY_MS, WIRE_MISMATCH_CLOSE = 4426, HELD_CLOSE = 4000, WIRE_MISMATCH_REASON = "wire version mismatch with the running hub; this session retries every 5 minutes. Check the project hub with ahub status. If the hub upgrade does not restore compatibility, run ahub setup and restart this session.", MAX_RECONNECT_DELAY_MS = 30000;
+function claudeGapText(peer) {
+  return `the hub for this project is being replaced (upgrade or restart); this call was not run for ${peer}. Retry it; if it keeps failing, check ahub status.`;
+}
+function createGapHold(options) {
+  const held = [];
+  return {
+    get size() {
+      return held.length;
+    },
+    add(item, room) {
+      if (held.length >= room)
+        return false;
+      const entry = { item, timer: setTimeout(() => {
+        held.splice(held.indexOf(entry), 1);
+        options.expire(item);
+      }, options.holdMs ?? GAP_HOLD_MS) };
+      held.push(entry);
+      return true;
+    },
+    release() {
+      const items = held.splice(0).map((entry) => {
+        clearTimeout(entry.timer);
+        return entry.item;
+      });
+      return items;
+    }
+  };
+}
+var WIRE_MISMATCH_RETRY_MS, WIRE_MISMATCH_CLOSE = 4426, HELD_CLOSE = 4000, WIRE_MISMATCH_REASON = "wire version mismatch with the running hub; this session retries every 5 minutes. Check the project hub with ahub status. If the hub upgrade does not restore compatibility, run ahub setup and restart this session.", MAX_RECONNECT_DELAY_MS = 30000, GAP_HOLD_MS = 30000;
 var init_claude_connection_policy = __esm(() => {
   WIRE_MISMATCH_RETRY_MS = 5 * 60000;
 });
@@ -28388,6 +28416,9 @@ async function connectLoop() {
         }).catch(() => log(`delivery receipt for ${msg.deliveryId} remains unconfirmed by hub`));
       };
       hub = client;
+      reconnecting = false;
+      for (const resolve of gap.release())
+        resolve(true);
       attempt = -1;
       standingBy = client.standby;
       detached = client.standby ? `${HELD}; a person can hand it over with ahub peer takeover ${peerId}` : undefined;
@@ -28401,6 +28432,7 @@ async function connectLoop() {
         };
       });
       hub = undefined;
+      reconnecting = !client.standby;
       log("hub connection lost");
     } catch (e) {
       code = e.code;
@@ -28413,12 +28445,18 @@ async function connectLoop() {
       if (detached !== reason)
         log(reason);
       detached = reason;
+      reconnecting = false;
+      for (const resolve of gap.release())
+        resolve(true);
       await Bun.sleep(WIRE_MISMATCH_RETRY_MS);
       continue;
     }
     const terminal = claudeTerminalClose(code, peerId);
     if (terminal) {
       detached = terminal;
+      reconnecting = false;
+      for (const resolve of gap.release())
+        resolve(true);
       return log(`stopped reconnecting: ${detached}`);
     }
     if (code === HELD_CLOSE) {
@@ -28427,6 +28465,9 @@ async function connectLoop() {
         log(`standing by: ${reason}`);
       standingBy = true;
       detached = reason;
+      reconnecting = false;
+      for (const resolve of gap.release())
+        resolve(true);
     }
     await new Promise((r) => setTimeout(r, claudeReconnectDelay(attempt)));
   }
@@ -28452,9 +28493,14 @@ function toolListFor(lifecycle) {
   return mcpToolList(toolSurface(), lifecycle);
 }
 async function callTool(req, signal) {
+  if (!hub && reconnecting && !detached && !await new Promise((resolve) => {
+    if (!gap.add(resolve, 128))
+      resolve(true);
+  }))
+    return text5(claudeGapText(peerId));
   return hubToolCall(toolCallState, req, signal);
 }
-var own2, sessionJoin, NO_SESSION_SUPPORT = "this process has no project of its own and the hub it inherited predates session identities, so it would be taken for the peer it names; restart the hub (ahub restart) or start this session from its own project", NO_PROJECT = "agent-hub has no hub to join: this process has no project of its own and inherited no state directory. Start it from a project that runs agent-hub.", stateDir, projectRoot2, toolsMode, permissionTool, invalidPermissionAttempts = 0, unidentified, peerId, UNIDENTIFIED = "agent-hub tools refused: this process was not started by the hub (no AGENTHUB_PEER_ID), so it has no peer identity. Start the agent with ahub jcode (or the hub's own start) to use hub tools.", deliveryOnly, claudeHome, channelEvidence, channel, profile2, HELD, INBOX_CAP = 200, toolSurface = () => ({ toolsMode, channel, permissionTool, deliveryOnly, profile: profile2 }), surface = () => ({ peerId, toolsMode, channel, permissionTool, deliveryOnly, roles: roles2(), sessionRoles: toolsMode ? [] : sessionRoles(), profile: profile2 }), log = (line) => console.error(`[agent-hub] ${line}`), server, inbox, hub, detached, offline = () => claudeOfflineText(peerId, detached), offlineToolResult = (suffix = "") => {
+var own2, sessionJoin, NO_SESSION_SUPPORT = "this process has no project of its own and the hub it inherited predates session identities, so it would be taken for the peer it names; restart the hub (ahub restart) or start this session from its own project", NO_PROJECT = "agent-hub has no hub to join: this process has no project of its own and inherited no state directory. Start it from a project that runs agent-hub.", stateDir, projectRoot2, toolsMode, permissionTool, invalidPermissionAttempts = 0, unidentified, peerId, UNIDENTIFIED = "agent-hub tools refused: this process was not started by the hub (no AGENTHUB_PEER_ID), so it has no peer identity. Start the agent with ahub jcode (or the hub's own start) to use hub tools.", deliveryOnly, claudeHome, channelEvidence, channel, profile2, HELD, INBOX_CAP = 200, toolSurface = () => ({ toolsMode, channel, permissionTool, deliveryOnly, profile: profile2 }), surface = () => ({ peerId, toolsMode, channel, permissionTool, deliveryOnly, roles: roles2(), sessionRoles: toolsMode ? [] : sessionRoles(), profile: profile2 }), log = (line) => console.error(`[agent-hub] ${line}`), server, inbox, hub, detached, reconnecting = false, gap, offline = () => claudeOfflineText(peerId, detached), offlineToolResult = (suffix = "") => {
   const result = text5(`${offline()}${suffix}`);
   return detached === "detached by the person" ? { ...result, isError: true } : result;
 }, pendingQueued, listedTools, toolKey = (list) => JSON.stringify(list.tools), toolCallState;
@@ -28496,6 +28542,7 @@ var init_claude_channel = __esm(async () => {
   HELD = claudeHeldReason(peerId);
   server = new Server({ name: "agent-hub", version: VERSION }, mcpServerOptions(surface()));
   inbox = [];
+  gap = createGapHold({ expire: (resolve) => resolve(false) });
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     const list = await buildToolList();
     listedTools = toolKey(list);
@@ -28630,6 +28677,8 @@ async function relay(project, initial, peer) {
   let previousInstance, terminal, standby = false, delayedReason;
   let wake;
   const pending = new Map;
+  let reconnecting = false;
+  const gap = createGapHold({ expire: (held) => fail(held.id, "tools/call", claudeGapText(peer)) });
   const output = (line) => {
     const current = socket;
     if (!process.stdout.write(line + `
@@ -28649,6 +28698,8 @@ async function relay(project, initial, peer) {
   const forward = (line, request) => {
     const id = request.id;
     if (!socket || socket.destroyed || !ready || pending.size >= MAX_PENDING || socket.writableLength > LINE_LIMIT) {
+      if (reconnecting && !terminal && request.method === "tools/call" && requestId(id) && gap.add({ line, id }, MAX_PENDING - pending.size))
+        return;
       if (requestId(id))
         fail(id, request.method, offline());
       return;
@@ -28747,10 +28798,14 @@ async function relay(project, initial, peer) {
         ready = served = true;
         admit(true);
         delayedReason = undefined;
+        reconnecting = false;
         if (initialized && previousInstance !== undefined && previousInstance !== status.instanceId)
           output(JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed" }));
         previousInstance = status.instanceId;
         flushEarly();
+        if (ownsStdio)
+          for (const held of gap.release())
+            forward(held.line, frame3(held.line));
         return;
       }
       if (!served || !ownsStdio) {
@@ -28822,6 +28877,10 @@ async function relay(project, initial, peer) {
       fail(id, method, terminal ? offline() : "Hub connection closed; the outcome may be unknown. Inspect the hub before repeating the request.", true);
     }
     pending.clear();
+    reconnecting = !terminal && ended?.code !== HELD_CLOSE && ended?.code !== WIRE_MISMATCH_CLOSE && (reconnecting || ended?.served === true);
+    if (!reconnecting)
+      for (const held of gap.release())
+        fail(held.id, "tools/call", offline());
     if (terminal)
       break;
     await delay(ended?.code === WIRE_MISMATCH_CLOSE ? WIRE_MISMATCH_RETRY_MS : claudeReconnectDelay(attempt));
@@ -28830,6 +28889,8 @@ async function relay(project, initial, peer) {
     const status = readDescriptor(project);
     if (status && (status.projectId !== initial.projectId || status.cwd !== initial.cwd)) {
       terminal = claudeTerminalClose(4404, peer);
+      for (const held of gap.release())
+        fail(held.id, "tools/call", offline());
       break;
     }
     connection = connectTarget(status);

@@ -4186,6 +4186,10 @@ A refused restoration command now produces a private, per-attempt exit observati
 
 Fix the named cause, then run the exact `ahub recovery resume <op>` command in the operation status. While its runner is still working, close the refused launch terminal and check status; resume after the runner blocks or exits. A direct peer start cannot bypass the recovery hold. A fresh resume launches once and retains the recorded conversation; it does not silently choose a new one.
 
+### Claude tool calls during a hub replacement (#1807 T4)
+
+While a controlled upgrade replaces the hub, the Claude bridge and relay hold a new tool call for up to 30 seconds and forward held calls in arrival order once the next connection is ready. A call that waits the whole bound fails with a message naming the upgrade and the next step (`ahub status`). A call already written to the old connection keeps its unconfirmed-outcome answer and is never resent. A push queued for a kept session stays in the delivery journal and is delivered once, with one accepted receipt, after the session reattaches.
+
 ### Side by side project versions (#1039)
 
 For running projects, `ahub upgrade --dry-run` explains which sessions it
