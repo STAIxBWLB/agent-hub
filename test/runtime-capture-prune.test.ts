@@ -56,7 +56,7 @@ function copyPruner(target: string, verifier?: string): string {
   if (verifier) put(target, "src/cli/recovery-package.ts", verifier);
   else reexport("src/cli/recovery-package.ts", "verifyPackage", "../src/cli/recovery-package.ts");
   reexport("src/pi/process-signature.ts", "processLiveness, processSignature", "../src/pi/process-signature.ts");
-  reexport("src/hub/runtime-package-assets.ts", "MEMORY_RUNTIME_LAYOUTS", "../src/hub/runtime-package-assets.ts");
+  reexport("src/hub/runtime-package-assets.ts", "MEMORY_RUNTIME_LAYOUTS, REVIEW_RUNTIME_LAYOUT", "../src/hub/runtime-package-assets.ts");
   reexport("src/hub/project.ts", "hubHome, realPath", "../src/hub/project.ts");
   reexport("src/hub/project-runtime-state.ts", "readProjectRuntimeReference, projectRuntimeFile", "../src/hub/project-runtime-state.ts");
   reexport("src/hub/registry.ts", "Registry, REGISTRY_DB_BUSY_TIMEOUT_MS", "../src/hub/registry.ts");
