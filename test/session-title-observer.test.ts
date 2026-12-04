@@ -81,7 +81,7 @@ test("unknown optional journal evidence does not fail live DOING projection", as
   const source = readFileSync(new URL("../src/hub/daemon.ts", import.meta.url), "utf8");
   const start = source.indexOf("  const doingRows ="), end = source.indexOf("  // A Claude session's title", start);
   const privacy = source.split("\n").find(line => line.startsWith("  const contextPii ="))!;
-  const titleStart = source.indexOf("  const titlePrivate ="), titleEnd = source.indexOf("  type TitleResult", titleStart);
+  const titleStart = source.indexOf("  const titlePrivate ="), titleEnd = source.indexOf("  async function setSessionTitle(", titleStart);
   const scopeStart = source.indexOf("  const reviewObserverHeld ="), scopeEnd = source.indexOf("  const invocations =", scopeStart);
   expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
   expect(scopeStart).toBeGreaterThan(0); expect(scopeEnd).toBeGreaterThan(scopeStart);

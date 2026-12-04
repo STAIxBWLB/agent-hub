@@ -156,6 +156,8 @@ const CONDUCTOR_DEBT: Record<string, string> = {
   hub_task_assign: "conductor assign", hub_task_escalate: "conductor escalate",
 };
 /** Only the tool-op switch (from the first op this file converts to the last it names), never a control-message switch that also has words like "assign". */
+// #1830 S2a: the tool switches moved out of daemon.ts; the same text is read from where it lives now (cases sit two spaces shallower there).
+const daemonSource = () => ["../src/hub/daemon.ts", "../src/hub/control/task-ops.ts", "../src/hub/control/task-ops-more.ts"].map(file => readFileSync(join(import.meta.dir, file), "utf8")).join("\n");
 const daemonToolCase = (daemon: string, op: string): string | undefined => {
   const first = daemon.indexOf('case "hub_backlog_list":');
   return first < 0 ? undefined : daemonCase(daemon.slice(first), op);
@@ -166,7 +168,7 @@ const daemonCase = (daemon: string, op: string): string | undefined => {
   let from = start + label.length;
   // fall-through labels share the next body
   for (let m = /^\s*case "[a-z_]+":/.exec(daemon.slice(from)); m; m = /^\s*case "[a-z_]+":/.exec(daemon.slice(from))) from += m[0].length;
-  const end = daemon.indexOf('\n      case "', from);
+  const ends = ['\n      case "', '\n    case "'].map(delimiter => daemon.indexOf(delimiter, from)).filter(index => index >= 0), end = ends.length ? Math.min(...ends) : -1;
   return daemon.slice(from, end < 0 ? from + 4000 : end);
 };
 interface TaskPrint { ops: string[]; where: string; site: string; guarded: boolean; refusalContext: string }
@@ -194,7 +196,7 @@ function underJson(call: ts.Node, source: ts.SourceFile): boolean {
  */
 export function taskOpPrints(file: string, text: string): TaskPrint[] {
   const source = parseSource(file, text), found: TaskPrint[] = [];
-  const hubTools = readFileSync(join(import.meta.dir, "../src/hub/hub-tools.ts"), "utf8"), daemon = readFileSync(join(import.meta.dir, "../src/hub/daemon.ts"), "utf8");
+  const hubTools = readFileSync(join(import.meta.dir, "../src/hub/hub-tools.ts"), "utf8"), daemon = daemonSource();
   const produced = (node: ts.Expression): string[] => ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) ? [node.text]
     : ts.isConditionalExpression(node) ? [...produced(node.whenTrue), ...produced(node.whenFalse)] : ts.isParenthesizedExpression(node) ? produced(node.expression) : [];
   const opsOf = (call: ts.CallExpression): string[] => {
@@ -264,7 +266,7 @@ export function taskOpPrints(file: string, text: string): TaskPrint[] {
 const allTaskPrints = () => cliSources().flatMap(name => taskOpPrints(name, readFileSync(join(CLI_DIR, name), "utf8")));
 
 test("AC2 every print of a hub tool's text in src/cli is behind --json, a named sentence op, or named debt, checked against the daemon", () => {
-  const prints = allTaskPrints(), daemon = readFileSync(join(import.meta.dir, "../src/hub/daemon.ts"), "utf8");
+  const prints = allTaskPrints(), daemon = daemonSource();
   const unnamed = prints.filter(print => !print.guarded).flatMap(print => print.ops.length
     ? print.ops.filter(op => !SENTENCE_OPS.has(op) && !(op in TEXT_DEBT) && !(op in CONDUCTOR_DEBT) && !(refusalKey(print, op) in REFUSAL_FALLBACK)).map(op => `${op} in ${print.where}`) : [`an op the hub has no tool for in ${print.where}`]);
   expect(unnamed, "print it through showToolText with a renderer, behind --json, or name it with its reason").toEqual([]);

@@ -3,15 +3,13 @@ import { codexActivityServers } from "../adapters/definitions/native-activity.ts
 import { QuotaEventFilter } from "./quota-events.ts";
 import { piFailureText } from "./pi-failure.ts";
 import { nativeReviewerQuota } from "../adapters/definitions/native-quota.ts";
-import { parseGuidanceCreateInput, parseGuidanceIdQuery } from "./guidance-variants.ts";
 import { GuidanceProbeStore } from "./guidance-probe-store.ts";
 import { GuidanceProbeError, probeSessionGeneration, probeSha256, type ProbePublicReceipt, type ProbePublicStatus, type ProbeReceiptExport } from "./guidance-probes.ts";
 import { executionText, EXECUTION_REFERENCE_LIMITS } from "./execution-reference.ts";
 import { publicDeliveryBodies, publicDeliveryReason } from "./delivery-public.ts";
 import { GeneratedNoteRegistry, type GeneratedNoteProof } from "../memory/record-provenance.ts";
 import { RecordCapture, type RecordCapturePolicy } from "../memory/records.ts";
-import { VisualStore, validateVisualInput, validateVisualPayload, VISUAL_ID_PATTERN, type VisualRecord, type VisualSummary } from "./visual.ts";
-import { resolveVisualAssets } from "./visual-assets.ts";
+import { VisualStore, validateVisualPayload, VISUAL_ID_PATTERN, type VisualRecord, type VisualSummary } from "./visual.ts";
 import type { DeliverablePorts } from "./deliverable-files.ts";
 import { readStartupEventSeeds } from "./startup-event-seeds.ts";
 import { StartupTimings } from "./startup-timing.ts";
@@ -64,14 +62,13 @@ import { usedClaudeHomes } from "../cli/autonomy-homes.ts";
 import { readReleaseHostAdmission, type ReleaseHostAdmission } from "./release-admission.ts";
 import { MERGE_READBACK_INTERVAL_MS } from "./sdlc-merge.ts";
 import { ContainerRunner, RemoteRunner, type RunnerOptions, type RunnerState, type RunReceipt } from "./check-runner.ts";
-import { fetchSpec, specAvailable, specRefs } from "./spec-read.ts";
+import { fetchSpec, specAvailable } from "./spec-read.ts";
 import { readbackAcceptField } from "./spec-readback.ts";
 import { isDenied, sbplString } from "../local/deny.ts";
 import { hostShellPath } from "./host-executable.ts";
 import { supersededDeliveryReason, deliveryTaskContext } from "./delivery-superseded.ts";
 import { renderHeldHint } from "./delivery-hints.ts";
-import { compactRow, pageTasks, parseListQuery } from "./task-list-page.ts";
-import { correctionInput, MemoryTelemetry } from "./memory-candidates.ts";
+import { MemoryTelemetry } from "./memory-candidates.ts";
 import { MemoryObservations } from "./memory-observations.ts";
 import { createStalenessProbe } from "./memory-staleness.ts";
 import { matchingPlanFails, planGuardNodes, taskMemoryQueryNodes } from "./memory-plan-guard.ts";
@@ -87,9 +84,7 @@ import { policyPaths, policyRealPath, matchesPolicy } from "./path-policy.ts";
 import { CodeFacts, type CodeFactResult, type CodeSymbol } from "./code-facts.ts";
 import { gitAuditSource, checkoutAuditSource } from "./audit-source.ts";
 import { buildReviewBrief, withCodeSymbols } from "./review-brief.ts";
-import { structureNotice } from "./structure-budget.ts";
-import { readStructureBaseline, scanStructure } from "./structure-scan.ts";
-import { profileName, projectProfile, resolveProfile } from "./profiles.ts";
+import { profileName, resolveProfile } from "./profiles.ts";
 import { catalogAssignments, loadRoleCatalog, selectedRoles, roleIdentity } from "./roles.ts";
 import { ActivityRing } from "./activity.ts";
 import { buildHubCheck, expectedHubLink } from "./hub-check.ts";
@@ -112,11 +107,11 @@ import { KNOWN_PEERS, OPTIONAL_PEERS, PLANNER_PEERS, SUPPORTED_PEERS, START_MODE
 import { RecoveryDeferredHubError } from "./deferred-hub.ts";
 import { databaseBusySite, isDatabaseBusy, RecoveryDatabaseBusy } from "./recovery-error.ts";
 import { ADAPTERS, DEFAULT_REVIEW_POOL, REVIEW_POOL_KINDS, QUOTA_HANDOFF_PLATFORMS, retainNativeRouting, DAEMON_PORTS, definitionOf, createProjectAdapterCatalog, isFixedBuiltinDefinition } from "../adapters/registry.ts";
-import { isSupportedPeer as registrySupportedPeer, definitionOf as builtinDefinitionOf, KNOWN_PEERS as BASE_KNOWN_PEERS, SUPPORTED_PEERS as BASE_SUPPORTED_PEERS, STARTABLE_PEERS as BASE_STARTABLE_PEERS } from "../adapters/registry.ts";
+import { definitionOf as builtinDefinitionOf, KNOWN_PEERS as BASE_KNOWN_PEERS, SUPPORTED_PEERS as BASE_SUPPORTED_PEERS, STARTABLE_PEERS as BASE_STARTABLE_PEERS } from "../adapters/registry.ts";
 import type { NativeFactsTranscript } from "../adapters/registry-types.ts";
 import type { ReviewScope } from "./review-scope.ts";
-import { checkJcodeInstanceHomes, instanceDefinitionOf, effectiveInstanceRoles, isPlannerOnly, instancePeerIds, validateInstances, type InstancesConfig } from "./instances.ts";
-import { readInstanceConfig, readInstanceConfigLayers, readInstanceRoleConfig } from "./instance-config.ts";
+import { checkJcodeInstanceHomes, instanceDefinitionOf, effectiveInstanceRoles, isPlannerOnly, validateInstances, type InstancesConfig, instancePeerIds } from "./instances.ts";
+import { readInstanceConfig, readInstanceConfigLayers } from "./instance-config.ts";
 import { instanceBudgetHooks, projectBudgetHeadroom } from "./instance-budget.ts";
 import { resolveInstanceExecutionCwd } from "./instance-execution.ts";
 import { presetStatusById } from "../adapters/presets.ts";
@@ -135,7 +130,7 @@ import { modelOperationalReaders } from "./operational-settings.ts";
 import { adapterOperationalReaders } from "./operational-settings.ts";
 import { busOperationalReaders } from "./operational-settings.ts";
 import { scheduleKeyOf, scheduleViews, ScheduleStore, type ScheduleEntry } from "./schedules.ts";
-import { MEMORY_REVIEW_DEFAULTS, MEMORY_REVIEW_SCHEDULE_ID, memoryReviewCountLine, memoryReviewEntry, memoryReviewScope, memoryReviewTask, reviewBudgetNote, reviewBudgetStop, reviewCheckpointRequest, type ReviewSpend } from "./memory-review.ts";
+import { MEMORY_REVIEW_DEFAULTS, memoryReviewEntry, memoryReviewTask, reviewBudgetNote, reviewBudgetStop, reviewCheckpointRequest, type ReviewSpend } from "./memory-review.ts";
 import { FolderStore, registerScanned, scanFolder, type FolderPolicy } from "./folder-trigger.ts";
 import { QuestionStore, QUESTION_SURFACES, questionView } from "./questions.ts";
 import { RunTracker, outcomeOf, settleVerdict, type Run } from "./completions.ts";
@@ -166,7 +161,6 @@ import { KimiUsage, kimiSeedRows, type KimiRowAttribution, type KimiUsageSchedul
 import { KimiEventWriter } from "./kimi-events.ts";
 import { TokenWindow } from "./token-window.ts";
 import { budgetNotes, type BudgetPeerNote } from "./budget-notes.ts";
-import { kimiRowTotal } from "../adapters/kimi-wire-usage.ts";
 import { ExecutionBudget } from "./execution-budget.ts";
 import { claudeReportedTokens, readClaudeTranscriptCompletion, readClaudeTranscriptUsage, waitForClaudeCompletion } from "./usage.ts";
 import type { ServerWebSocket, WebSocketHandler } from "bun";
@@ -180,7 +174,7 @@ import { PiToolReceipts, packPiShellResult } from "../pi/tool-receipts.ts";
 import { preparePiDependencies } from "../pi/task-dependencies.ts";
 import { publishPiDependencies } from "../pi/dependency-publish.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
-import { CHECKPOINT_FIELDS, CHECKPOINT_FIELDS_SENTENCE, checkpointFieldCount, parseCheckpointFields, renderCheckpoint } from "./checkpoint-fields.ts";
+import { CHECKPOINT_FIELDS_SENTENCE, checkpointFieldCount } from "./checkpoint-fields.ts";
 import { ModelOverrides, ModelOverrideLatches, type RuntimeModelStatus, type ModelSource } from "./model-overrides.ts";
 import { isNativeModelToken } from "../adapters/model-token.ts";
 import { processSignature, processLiveness } from "../pi/process-signature.ts";
@@ -221,13 +215,13 @@ import { closeSync, constants as fsConstants, openSync, lstatSync, readSync, sta
 import { basename, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { canonicalPath, realPath, hubHome, daemonProjectContext, projectChildEnv, type DaemonProjectContext } from "./project.ts";
-import { HandoffRefusal, checkTarget, handoffAge, handoffCatchUpRow, handoffChunks, handoffConnectFailure, handoffLogGate, handoffOutcomeUnknown, handoffReach, handoffStateGate, handoffTargetStopped, parseHandoff, resolveTarget, handoffEventFor, type HandoffEvent } from "./handoff.ts";
+import { HandoffRefusal, checkTarget, handoffCatchUpRow, handoffChunks, handoffConnectFailure, handoffLogGate, handoffStateGate, handoffTargetStopped, handoffEventFor, type HandoffEvent } from "./handoff.ts";
 import { mainCheckoutBranch, mainCheckoutWarning } from "./main-checkout.ts";
 import type { BusEvent, PublishResult } from "./bus.ts";
-import { QUESTION_TOOLS, CONDUCTOR_TOOLS, CONDUCTOR_TOOL_NAMES, IMPLEMENTER_HUB_TOOL_NAMES, roleContract, TASK_TOOL_NAMES, TASK_TOOLS, BOUNDED_TASK_TOOLS, LINEAGE_TOOL_NAMES, GUIDANCE_TOOL_NAMES, CAPABILITY_TOOLS, DEFAULT_ROLES, profileTaskTools, sessionTitleTools } from "./hub-tools.ts";
-import { effectiveClass, listedCapabilities, PublishRefusal, readShare, shareView, validatePublished, type CapabilityManifest } from "./capabilities.ts";
+import { QUESTION_TOOLS, CONDUCTOR_TOOLS, CONDUCTOR_TOOL_NAMES, IMPLEMENTER_HUB_TOOL_NAMES, roleContract, TASK_TOOL_NAMES, TASK_TOOLS, GUIDANCE_TOOL_NAMES, DEFAULT_ROLES, profileTaskTools, sessionTitleTools } from "./hub-tools.ts";
+import { readShare, shareView, type CapabilityManifest, effectiveClass } from "./capabilities.ts";
 import { invocationApproval, checkArgs, DEFAULT_TIMEOUT_S, InvocationLedger, invocationRefusal, refusedBy, renderInvocationResult, requestText, type InvocationOutcome, type InvocationRow } from "./invocations.ts";
-import { Conductor, ConductorHolds, conductorPeer, requireConductor, conductorProgressSink, publicConductorTask, publicPeerBudget, taskShowAllowed, type ConductEvent } from "./conductor.ts";
+import { Conductor, ConductorHolds, conductorPeer, requireConductor, conductorProgressSink, publicPeerBudget, type ConductEvent } from "./conductor.ts";
 import { SupervisionFeed } from "./supervision.ts";
 import { MAX_REFS, taskRevision, type SupervisionFacts, type SupervisionHistoryFact } from "./supervision-rules.ts";
 import { ProposalStore, SupervisionProposals, type SupervisionProposal } from "./supervision-proposals.ts";
@@ -237,13 +231,11 @@ import { AssignmentUndeliveredError, ESCALATE_AFTER, Tasks } from "./tasks.ts";
 import { DIGEST, Inference, SCREEN_MAX_BYTES, SCREEN_TIMEOUT_MS, screenPii, type PiiVerdict } from "./inference.ts";
 import { taskEvidencePrivacy, type TaskEvidencePrivacy, ask, ASK_NOTE_TITLE, RUN_START } from "./ask.ts";
 import { currentRouting, detectSignals, OVERLAY_FILE, overlayToml, parseRouting, routingText, type Routing } from "./routing.ts";
-import { withChecklistLine, withoutChecklistLine } from "./learning.ts";
-import { FOLLOWUP_DEFAULTS } from "./learn-followup.ts";
 import { autonomyConsentStateDir, createAutonomyConsent, type AutonomyConsentValues } from "./autonomy-consent.ts";
 import { insideRoot } from "./path-policy.ts";
 import { autonomyPreset, autonomyEnvironment, planAutonomy, autonomyRemovalKeys, autonomyStatus, type AutonomyEnvironment, type AutonomyPeer } from "./autonomy.ts";
 import { readAutonomyDefaults } from "./autonomy-defaults.ts";
-import { AUTONOMY_UNDO, autonomyOwnershipDigest, autonomyUndoKeys, writeAutonomyPreset, LEARN_CHECKLIST, NEVER_EDITABLE, projectSettings, checkSettingValue, ignoredLine, pendingUndo, pendingUndoIdentity, readOverlay, restoredValue, routingCandidate, storedLocally, sharedValue, settingDef as instanceSettingDef, settingRefusal, settingRows, settingText, undoSetting, valueAt, writeConfigSetting, writeRoutingSetting, type SettingAuthority, type SettingSource, type SettingDef, type SettingRow, type SettingValue, type UndoIdentity } from "./settings.ts";
+import { AUTONOMY_UNDO, autonomyOwnershipDigest, autonomyUndoKeys, writeAutonomyPreset, LEARN_CHECKLIST, NEVER_EDITABLE, projectSettings, checkSettingValue, pendingUndo, pendingUndoIdentity, readOverlay, restoredValue, routingCandidate, storedLocally, sharedValue, settingDef as instanceSettingDef, settingRefusal, settingRows, settingText, undoSetting, valueAt, writeConfigSetting, writeRoutingSetting, type SettingAuthority, type SettingSource, type SettingDef, type SettingRow, type SettingValue, type UndoIdentity, ignoredLine } from "./settings.ts";
 import { githubOriginRepository, githubRemoteRepository } from "./task-repository.ts";
 import { TaskWorktrees, originVerdict } from "./task-worktree.ts";
 import { displayPath, shelfInsideRoot, partition, readWorktreeFacts, type ShelfRow } from "./worktree-shelf.ts";
@@ -255,11 +247,11 @@ import { ACCEPTED_SETTLE_TIMEOUT_REASON, DeliveryJournal } from "./delivery-jour
 import { assertHubDbCompatible } from "./db-schema.ts";
 import { startDashboard, dashboardView, type DashboardSession } from "./ui.ts";
 import { codeGroup } from "./task-code-group.ts";
-import { ControlClient, DAEMON_FEATURES, HANDOFF_CONNECT_MS, HANDOFF_LOOKUP_CONNECT_MS, HANDOFF_LOOKUP_REQUEST_MS, HANDOFF_REQUEST_MS, PROTOCOL, PROTOCOL_MIN, readControl, stateDirFor } from "./control-client.ts";
+import { ControlClient, DAEMON_FEATURES, HANDOFF_LOOKUP_CONNECT_MS, HANDOFF_LOOKUP_REQUEST_MS, PROTOCOL, PROTOCOL_MIN, readControl, stateDirFor } from "./control-client.ts";
 import { BRIDGE_PROTOCOL_RELEASES, DEFAULT_BRIDGE_WINDOW, bridgeProtocolWindow, bridgeWindowSettings, negotiateProtocol, protocolWindow } from "./protocol-window.ts";
 import { attachEvent, originOf, type Origin } from "./provenance.ts";
 import { mintSessionId, sessionGate } from "./session-identity.ts";
-import { MAX_HOP, isInvocationKind, newEnvelope, parseMarker, replyParent, sanitize, USER, type Envelope, type PeerId, type Priority } from "./envelope.ts";
+import { MAX_HOP, isInvocationKind, newEnvelope, parseMarker, replyParent, sanitize, USER, type Envelope, type PeerId } from "./envelope.ts";
 import { BasePeer, type FrontendProxyPort, type PeerAdapter, type PeerTakeoverClaim } from "./peers.ts";
 import { ClaudeTodoSource, DoingTracker, readAiTitle, DOING_STUB, SESSION_TITLE_HINT, sessionTitleText, sessionTitleBindings, unnamedSessionLabel, type DoingKind, type PeerDoing, type TitleCursor } from "./peer-doing.ts";
 import { MemoryClient } from "../memory/client.ts";
@@ -297,7 +289,7 @@ import { AGENT_MEM_VERSION, MEMORY_SPLIT_INCOMPLETE, createMemoryPolicyVersion, 
 import { syncMemory, createIntentBriefSource, createStandalonePolicy } from "@staix/agent-mem";
 import { SourceRegistry, SOURCE_UTF8_PROJECTION_VERSION, type SourceMeta } from "./sources.ts";
 import { evidenceSnapshotKey, readEvidenceSource } from "./source-read.ts";
-import { MEMORY_READ_TOOLS, memoryRead, validateMemoryRead, sourceRead, validateSourceRead } from "./read-tools.ts";
+import { MEMORY_READ_TOOLS, memoryRead, validateMemoryRead } from "./read-tools.ts";
 import { nativeRecall } from "../memory/recall.ts";
 import { promotionScreen, withoutPii, mentionsPrivatePath } from "./memory-policy.ts";
 import { hostPlacementAttestation, memorySyncErrorText, writerRefusalOf, type WriterRefusal } from "./memory-sync-attestation.ts";
@@ -305,6 +297,8 @@ import { classifyMemorySyncFailure, initialMemorySyncState, memorySyncDeclinedDe
 import { createMemorySyncPolicy, inspectDeclinedMemoryRows } from "./memory-sync-policy.ts";
 
 import { CONFIG_FILES, DEFAULT_CONFIG as declarationDefaults, loadConfig as loadDeclarationConfig, loadConductorPolicy, mlxLaunchProblem, type HubConfig } from "./config.ts";
+import { taskOpBody as runTaskOpBody } from "./control/hub-tools.ts";
+import type { DaemonScope, TitleResult, VisualFilePolicy } from "./control/scope.ts";
 
 export { loadConductorPolicy, type ConfigLayer, type HubConfig } from "./config.ts";
 export const DEFAULT_CONFIG: HubConfig = { ...declarationDefaults, roles: DEFAULT_ROLES };
@@ -545,7 +539,7 @@ interface Client {
   invocationRequests?: Map<number, AbortController>;
   closed?: true;
 }
-type Sock = ServerWebSocket<Client>;
+export type Sock = ServerWebSocket<Client>;
 interface GuidanceProbeRequestContext {
   actor: PeerId;
   requestConnectionId: string;
@@ -650,22 +644,7 @@ export async function startDaemon(opts: DaemonOptions) {
   const lifecycleConfig = opts.sdlc ?? loadSdlc(opts.cwd, VERSION);
   /** The file's lifecycle as the status and settings views report it; a supplied fixture config stands in for it. */
   const readSdlcFile = () => opts.sdlc ?? loadSdlc(opts.cwd, VERSION);
-  function planStructureNotice(task: Task): string | undefined {
-    try {
-      const rules = readSdlcFile().structure;
-      if (!rules) return;
-      const plan = tasks.publicView(task).plan as { paths?: string[] } | undefined;
-      if (!plan?.paths?.length) return;
-      const baseline = readStructureBaseline(join(opts.cwd, rules.baseline));
-      if (!baseline) return;
-      const paths = plan.paths.filter(path => Object.hasOwn(baseline.sizes, path));
-      if (!paths.length) return;
-      return structureNotice(rules, baseline, scanStructure(opts.cwd, { ...rules, roots: paths, shared: [] }), paths);
-    } catch {
-      return;
-    }
-  }
-
+  
   // Preserve embedding-owned policy references, but never publish reloads into shared defaults.
   const ownedConfig = Object.fromEntries(Object.entries(loadedConfig).map(([key, value]) => [key, !opts.config || value === (DEFAULT_CONFIG as unknown as Record<string, unknown>)[key] ? structuredClone(value) : value])) as unknown as HubConfig;
   const adapterCatalog = createProjectAdapterCatalog(loadedConfig.adapters, externalDefinitions);
@@ -823,28 +802,12 @@ export async function startDaemon(opts: DaemonOptions) {
     return { form, capableRoles: [...capableRoles] };
   }
 
-  /** #520: a task under review shows its review brief to whoever may read it (owner, reviewer, conductor). */
-  const briefField = (task: Task): { brief?: string } => { if (task.state !== "in_review") return {}; const text = tasks.briefText(task); return text ? { brief: text } : {}; };
-  const holderReasons = (view: Record<string, unknown>) => ({
+    const holderReasons = (view: Record<string, unknown>) => ({
     ...(typeof view.plannerReason === "string" ? { plannerReason: view.plannerReason } : {}),
     ...(typeof view.ownerReason === "string" ? { ownerReason: view.ownerReason } : {}),
     ...(typeof view.reviewerReason === "string" ? { reviewerReason: view.reviewerReason } : {}),
   });
-  /** #223 R2: a review-only instance reads the spec, refs and earlier verdicts of a task, never the builder's narrative. */
-  const reviewerView = (peer: string, view: Record<string, unknown>): Record<string, unknown> => {
-    if (!reviewOnlyPeer(peer) || !Array.isArray(view.history)) return view;
-    const task = typeof view.id === "number" && Number.isSafeInteger(view.id) ? board.get(view.id) : undefined;
-    // Public task views retain full original history order. A filtered/stale view cannot prove an original index.
-    const history = view.history as { event?: unknown; note?: unknown; by?: unknown; at?: unknown }[];
-    const rulings = new Map((task && history.length === task.history.length ? tasks.plannerRulings(task, peer) : []).map(ruling => [ruling.historyIndex, ruling]));
-    return { ...view, history: history.map(({ note, ...entry }, historyIndex) => {
-      if (entry.event === "approved" || entry.event === "changes_requested") return { ...entry, note };
-      const ruling = rulings.get(historyIndex), original = task?.history[historyIndex];
-      return ruling && original && entry.event === "plan reviewed" && entry.by === original.by && entry.at === original.at
-        ? { ...entry, note: ruling.note } : entry;
-    }) };
-  };
-  const reviewOnlyItem = (peer: string, env: Envelope): boolean => env.from === USER || env.from === HUB && (env.kind === "review" || (env.kind === "task" && env.to?.includes(peer) === true));
+    const reviewOnlyItem = (peer: string, env: Envelope): boolean => env.from === USER || env.from === HUB && (env.kind === "review" || (env.kind === "task" && env.to?.includes(peer) === true));
   const readOnlyPeer = (peer: string): boolean => declarations[peer]?.readOnly === true;
   const SETTINGS = projectSettings(declarations, adapterCatalog);
   // #225: a roster key whose instance was undeclared has no row of its own. The only thing a person can do with it is delete it,
@@ -3504,10 +3467,7 @@ export async function startDaemon(opts: DaemonOptions) {
   const checkpointWaits = new Map<PeerId, { reason: "quota" | "context"; requestId: string; session: string | undefined; valid: () => boolean; ownershipFailure?: () => string | undefined; done: (summary: string | undefined) => void }>();
   // One body-free invalidation per peer, retained only to its original request deadline.
   const checkpointOwnershipRefusals = new Map<PeerId, { requestId: string; reason: "quota" | "context"; current: () => boolean; cause: string; timer: ReturnType<typeof setTimeout> }>();
-  const checkpointRefusalMessage = (cause?: string) => cause
-    ? `checkpoint refused because ${cause}; read the move or cancel notice and call hub_task_list before answering a fresh checkpoint request`
-    : "checkpoint request expired or absent; read pending notices and wait for a fresh checkpoint request";
-  const contextSession = (peer: PeerId): string | undefined => {
+    const contextSession = (peer: PeerId): string | undefined => {
     const p = bus.peers.get(peer);
     if (isWsPeer(p) && p.claiming) return undefined;
     if (definitionOf(peer)?.transport === "claude-channel") { const c = claudeSession(peer); return c.sessionId ? `${c.sessionId}:${c.launchId ?? ""}` : undefined; }
@@ -3706,7 +3666,6 @@ export async function startDaemon(opts: DaemonOptions) {
     try { return reviewObserverHeld(peer) || contextPii(peer) || text !== undefined && !tasks.publicMetadataText(text); } catch { return true; }
   };
   const titlePreface = (peer: PeerId): string | undefined => definitionOf(peer)?.title === "hub" && bus.peers.get(peer)?.sessionTitle === "" && !titlePrivate(peer) ? SESSION_TITLE_HINT : undefined;
-  type TitleResult = { ok: true } | { ok: false; reason: "already_named" | "private" | "invalid"; error: string; mayHaveApplied?: true };
   async function setSessionTitle(peer: PeerId, value: unknown, onlyIfUnnamed: boolean, privateTurn = false, instructionCurrent?: () => boolean): Promise<TitleResult> {
     const owner = bus.peers.get(peer);
     if (definitionOf(peer)?.title !== "hub") return { ok: false, reason: "invalid", error: "this peer has no hub-owned title slot; choose a Pi/local peer from ahub status or rename its session in its own UI" };
@@ -3985,11 +3944,7 @@ export async function startDaemon(opts: DaemonOptions) {
   // card's turns (memory entries read, proposals filed) and are written to the board as counts only when the card is done.
   const reviewCounts = new Map<number, { notes: number; corrections: number; remembered: number }>();
   const REVIEW_WEEK_MS = 7 * 86_400_000;
-  const reviewCount = (task: number, field: "notes" | "corrections" | "remembered", by = 1): void => {
-    const row = reviewCounts.get(task) ?? { notes: 0, corrections: 0, remembered: 0 };
-    row[field] += by; reviewCounts.set(task, row);
-  };
-  const reviewCountedTokens = (ids: readonly number[]): number => {
+    const reviewCountedTokens = (ids: readonly number[]): number => {
     if (!ids.length) return 0;
     pollUsageRollup();
     const wanted = new Set(ids.map(String));
@@ -3999,14 +3954,7 @@ export async function startDaemon(opts: DaemonOptions) {
     const week = board.list().filter(task => memoryReviewTask(task) && task.created >= Date.now() - REVIEW_WEEK_MS).map(task => task.id);
     return { run: reviewCountedTokens([card.id]), week: reviewCountedTokens(week) };
   };
-  const reviewCountLine = (card: Task): string => memoryReviewCountLine({ ...(reviewCounts.get(card.id) ?? { notes: 0, corrections: 0, remembered: 0 }), tokens: reviewCountedTokens([card.id]) });
-  /**
-   * #1329 AC3: the review card the caller's current turn is bound to. The turn's own attribution names it: the card is
-   * delivered to its owner, `Tasks.ownerTurnTasks` excludes a `review` card, and a call made outside that turn - the
-   * reviewer's, or the owner's work on another task - is not in the review's scope.
-   */
-  const reviewTurnCard = (by: PeerId): Task | undefined => tasks.reviewCardFor(by, turns.get(by)?.attribution.task);
-  /**
+      /**
    * The stop itself: a counted spend at either cap asks the owner for one checkpoint and then escalates the card with reason
    * `budget`, through the ordinary escalation path, so the board records who moved it and why. Each card stops once: the stop
    * is read from the card's own history, so it survives a daemon restart and a second turn cannot escalate it again.
@@ -5154,22 +5102,7 @@ export async function startDaemon(opts: DaemonOptions) {
       return true;
     } catch { return false; }
   };
-  /**
-   * #734 (AC6): the person's list of handoffs this project made, each with its age since the last report and whether its target can be reached now: `reachable`, `unreachable` with the cause
-   * (the last failure this hub logged, else what the registry and the target's descriptor say) or `moved` (the project id is not in the registry). Read from the registry and the descriptor
-   * files only: a list never opens a connection, so it answers at once and a slow target cannot hold it.
-   */
-  const handoffListView = () => {
-    const now = Date.now(), projects = registeredProjects(hubHome());
-    return tasks.handoffList().map(row => {
-      const project = projects.find(candidate => candidate.id === row.remoteProject);
-      const descriptor = project && readControl(project.stateDir);
-      const failure = handoffFailures.get(row.remoteProject);
-      const reach = handoffReach({ registered: project !== undefined, descriptor: descriptor && { ...(descriptor.features ? { features: descriptor.features } : {}) }, ...(failure ? { lastFailure: failure.cause } : {}) });
-      return { ...row, age: handoffAge(now - row.updatedAt), ageMs: Math.max(0, now - row.updatedAt), ...reach };
-    });
-  };
-  /**
+    /**
    * #734 (agent-hub#1203 H7): one log line per target and cause in each window (`handoffLogWindowMs`, 15 minutes), for a failed notify, catch-up or handoff. The cause is a fixed phrase
    * (never a task title or the target's text), so a down target writes a line per window and not one per attempt. `handoffFailures` keeps the last cause per target, so `--list` can say why a
    * target is unreachable without asking it again.
@@ -5180,75 +5113,7 @@ export async function startDaemon(opts: DaemonOptions) {
     handoffFailures.set(target, { cause, at: Date.now() });
     if (handoffLogGate(handoffLogSeen, `${target}|${cause}`, Date.now(), opts.handoffLogWindowMs ?? 15 * 60_000)) log(line);
   };
-  /**
-   * #604 ORIGIN side. Order matters: the caller's authority and the PII gates run first (nothing has left this project), then the target is resolved from the machine registry and its own
-   * status descriptor is read, and only then is the request sent. The target answers with the task id it created, which is recorded here. A refusal at any step leaves no row in either board.
-   */
-  async function handoffOut(by: PeerId, input: unknown): Promise<{ project: string; task: number; state: string; note?: string }> {
-    const request = parseHandoff(input);
-    const own = request.task === undefined ? undefined : board.get(request.task);
-    if (request.task !== undefined && !own) throw new HandoffRefusal("invalid", `no task #${request.task} in this project to hand off from`);
-    tasks.handoffOutAuthority(by, own);
-    const self = { id: projectId, root: opts.cwd };
-    const target = resolveTarget(request.project, registeredProjects(hubHome()).map(project => ({ id: project.id, root: project.root, stateDir: project.stateDir })), self, canonicalPath);
-    const descriptor = readControl(target.stateDir);
-    checkTarget(target, descriptor && { ...(descriptor.features ? { features: descriptor.features } : {}), ...(descriptor.projectId ? { projectId: descriptor.projectId } : {}) });
-    // #731 (agent-hub#1203): the request carries a key this origin minted (or the caller passed to retry), so the target files it once however many times it arrives. Only a target that advertises
-    // `task_handoff_key` is sent one: an older target refuses the unknown field, and keeps today's behavior without it.
-    const keyed = descriptor!.features?.includes("task_handoff_key") === true;
-    const { project: _project, task: originTask, handoffKey: given, ...body } = request;
-    const key = keyed ? given ?? randomUUID() : undefined;
-    const requestMs = opts.handoffRequestMs ?? HANDOFF_REQUEST_MS;
-    const attempt = async (): Promise<{ reply: any } | { unreachable: unknown }> => {
-      let client: ControlClient;
-      try { client = await ControlClient.connect(target.stateDir, { role: "console", projectRoot: descriptor!.cwd ?? target.root }, HANDOFF_CONNECT_MS); }
-      catch (error) { return { unreachable: error }; }
-      try { return { reply: await client.request({ t: "task_handoff", origin: { projectId, peer: by, ...(originTask === undefined ? {} : { taskId: originTask }) }, request: key === undefined ? body : { ...body, handoffKey: key } }, requestMs) }; }
-      finally { client.close(); }
-    };
-    const result = await attempt();
-    if ("unreachable" in result) {
-      // #734 (H8): a wire-version or instance-pin refusal is named for what it is, with the target's upgrade step, and never reported as "not running".
-      const failure = handoffConnectFailure(result.unreachable, target);
-      handoffLog(target.id, failure.cause, `handoff to ${target.id} failed: ${failure.cause}`);
-      throw new HandoffRefusal(failure.code, failure.message);
-    }
-    // A timeout or a closed connection is not a refusal: the target may have written the task. With a key the same request is sent once more (the target answers a key it has with its task);
-    // then the target is asked by key, and only then is the outcome reported as unknown, naming the key to retry with. The first attempt keeps running on the target after the origin stopped waiting, so
-    // a refusal of the RESEND settles nothing about it (the resend's PII screen may refuse while the first one's still pending and later files the task): it is kept as a note, and the lookup still runs.
-    let reply = result.reply, resendRefused: string | undefined;
-    if (key !== undefined && handoffOutcomeUnknown(reply)) {
-      const again = await attempt();
-      if ("reply" in again) {
-        if (again.reply.ok === true || handoffOutcomeUnknown(again.reply)) reply = again.reply;
-        else resendRefused = sanitize(String(again.reply.error ?? "the resend was refused")).slice(0, 160);
-      }
-    }
-    if (key !== undefined && handoffOutcomeUnknown(reply)) {
-      const found = await handoffStateByKey(target, descriptor!.cwd ?? target.root, key);
-      if (found) reply = { ok: true, task: found.task, state: found.state, byKey: found };
-    }
-    if (handoffOutcomeUnknown(reply)) {
-      const cause = sanitize(String(reply.error)).slice(0, 120) + (resendRefused ? `; the resend was refused: ${resendRefused}` : "");
-      throw new HandoffRefusal("outcome_unknown", key === undefined
-        ? `the hub of ${target.id} did not confirm the handoff (${cause}); it may exist on its board: check \`ahub board\` there before handing it off again. That hub is too old to take a handoff key (run \`ahub upgrade\` in ${target.root}), so a retry could file a second task`
-        : `the hub of ${target.id} did not confirm the handoff (${cause}); it may exist on its board. Retry with the same key and it is filed once: --key ${key} (handoffKey ${key} in hub_task_handoff)`);
-    }
-    if (!reply.ok) {
-      const text = sanitize(String(reply.error ?? "the target refused the handoff")).slice(0, 300);
-      // #1175: a target from before the duplicate check refuses the new field as unknown; name the step instead of repeating its closed-shape error.
-      if (request.duplicate_ok !== undefined && /unknown field: duplicate_ok/.test(text)) throw new HandoffRefusal("older_target", `the hub of ${target.id} predates duplicate_ok: run \`ahub upgrade\` in ${target.root}, or hand the task off without duplicate_ok`);
-      throw new HandoffRefusal("invalid", text);
-    }
-    const remote = Number(reply.task);
-    if (!Number.isSafeInteger(remote) || remote < 1) throw new HandoffRefusal("invalid", "the target answered without a task id");
-    tasks.handoffSent(by, { projectId: target.id }, remote, request.title, request.task);
-    // An answer that came from the by-key lookup, or a replay, may already be past "proposed": record where the target says it stands, so the origin is not behind until some later event.
-    const known = reply.byKey ?? (reply.replayed === true ? await handoffStateByKey(target, descriptor!.cwd ?? target.root, key) : undefined);
-    if (known && known.state !== "proposed") tasks.handoffCaughtUp(target.id, [known]);
-    return { project: target.id, task: remote, state: String(reply.state ?? "proposed"), ...(typeof reply.note === "string" && reply.note ? { note: sanitize(reply.note).slice(0, 300) } : {}) };
-  }
-  /** #731 ORIGIN side: where the task a handoff key made stands on the target, or undefined when it holds none or cannot be asked. Never throws: it only narrows an unknown outcome. */
+    /** #731 ORIGIN side: where the task a handoff key made stands on the target, or undefined when it holds none or cannot be asked. Never throws: it only narrows an unknown outcome. */
   async function handoffStateByKey(target: { id: string; stateDir: string; root: string }, projectRoot: string, key: string | undefined): Promise<{ task: number; state: string; pr?: number; head?: string; seq?: number } | undefined> {
     if (key === undefined) return undefined;
     try {
@@ -5384,10 +5249,7 @@ export async function startDaemon(opts: DaemonOptions) {
     }
     if (changed.size) void handoffCatchUp(changed);   // one request for the whole changed set: none of them waits for another to finish
   };
-  // Routing can skip a sandboxed owner that needs the issue. The board's read-only tools remain available while auth is probed.
-  const specRoutingOps = new Set(["hub_task_propose", "hub_task_accept", "hub_task_decline", "hub_task_cancel", "hub_task_wait",
-    "hub_roadmap_decompose", "hub_backlog_pull", "hub_backlog_split", "task_assign", "task_assign_checked", "task_unassign", "task_escalate", "route_explain"]);
-  const conductedMutations = new Set(["hub_task_propose", "hub_task_accept", "hub_task_decline", "hub_task_done", "hub_review", "hub_checkpoint", "hub_remember"]);
+    const conductedMutations = new Set(["hub_task_propose", "hub_task_accept", "hub_task_decline", "hub_task_done", "hub_review", "hub_checkpoint", "hub_remember"]);
   const taskOp = async (...args: Parameters<typeof taskOpBody>): Promise<string> => {
     const [by, op, input] = args;
     if (readOnlyPeer(by) && !READ_ONLY_HUB_TOOLS.has(op)) throw op === "hub_visual" ? visualOperational("role") : new PreEffectToolRefusal("read-only instance cannot mutate hub state");
@@ -5607,7 +5469,6 @@ export async function startDaemon(opts: DaemonOptions) {
     screen: "visual privacy screen is unavailable or returned no clear verdict; shorten the visual if it exceeds the screen limit, or restore the configured screen, check ahub status and retry",
     policy: "visual file policy is unavailable; repair the project configuration and retry",
   }[cause]);
-  type VisualFilePolicy = { pii: string[]; deny: string[] };
   let visualPolicyCache: { key: string; value: VisualFilePolicy } | undefined;
   // These two non-machine-local path policies use ordinary per-key local-over-shared precedence.
   // Reading a candidate cannot relax accepted runtime restrictions until they are actually adopted.
@@ -5693,97 +5554,7 @@ export async function startDaemon(opts: DaemonOptions) {
       (record, paths) => visualPublic(record, policy) && paths.every(path => visualPathPublic(path, policy))); }
     catch { return []; }
   };
-  async function visualTool(by: PeerId, op: string, a: Record<string, unknown>, piiTurn: boolean): Promise<string> {
-    if (!a || typeof a !== "object" || Array.isArray(a)) throw new PreEffectToolRefusal("visual arguments must be an object; retry with the documented fields");
-    const authority = childToolAuthority.getStore();
-    const actor = (publishing: boolean) => {
-      if (stopping) throw visualOperational("stopping");
-      let current = false;
-      try { current = !authority || authority.by === by && authority.current(); } catch { /* stale authority */ }
-      if (!current) throw visualOperational("authority");
-      if (piiTurn || turns.get(by)?.private || contextPii(by)) throw visualUnavailable();
-      if (!membershipAllowed(by)) throw visualOperational("membership");
-      if (!publishing) return;
-      if (recoveryActive() || bus.isRecoveryHeld) throw visualOperational("recovery");
-      if (readOnlyPeer(by) || !may(by, "remember")) throw visualOperational("role");
-      if (reviewObserverHeld(by) || bus.lastDeliveredTo(by).some(isReviewObserverExcluded)) throw visualOperational("observer");
-      if (!bus.deliveryJournalAvailable()) throw visualOperational("storage");
-    };
-    actor(op !== "hub_visual_show");
-    if (op === "hub_visual_show") {
-      if (Object.keys(a).some(key => key !== "id")) throw new PreEffectToolRefusal("visual show takes only id; retry with a visual id");
-      const record = visualRecord(a.id, visualFilePolicy());
-      if (!record) throw visualUnavailable();
-      return JSON.stringify(visualView(record));
-    }
-    if (Object.keys(a).some(key => !["payload", "task", "to"].includes(key))) throw new PreEffectToolRefusal("visual has an unsupported field; use payload, task and to only");
-    if (a.task !== undefined && (!Number.isSafeInteger(a.task) || Number(a.task) < 1)) throw new PreEffectToolRefusal("visual task must be a positive integer; retry with a task id");
-    const task = a.task as number | undefined, before = task === undefined ? undefined : board.get(task);
-    if (task !== undefined && !before) throw new PreEffectToolRefusal("visual task is unavailable; choose an existing public task and retry");
-    const generation = connectionGeneration(by), turn = turns.get(by);
-    const policyVersion = (filePolicy: VisualFilePolicy) => JSON.stringify({ revision: configRevision, filePolicy, pii: config.pii, deny: config.local.deny, signals: activeRouting().signals, constraints: activeRouting().constraints, mlx: config.mlx, model: activeRouting().local.fixed_model });
-    const initialPolicy = visualFilePolicy(), policy = policyVersion(initialPolicy);
-    const current = (): VisualFilePolicy => {
-      actor(true);
-      const filePolicy = visualFilePolicy();
-      if (policyVersion(filePolicy) !== policy || connectionGeneration(by) !== generation || turns.get(by) !== turn)
-        throw visualOperational("concurrency");
-      if (task !== undefined) {
-        const now = board.get(task);
-        if (!before || !now || now.created !== before.created || now.updated !== before.updated || now.history.length !== before.history.length)
-          throw visualOperational("concurrency");
-      }
-      if (!visualTaskPublic(task, filePolicy)) throw visualUnavailable();
-      return filePolicy;
-    };
-    current();
-    const recipients = typeof a.to === "string" && a.to.length ? [a.to] : a.to;
-    if (a.to !== undefined && (!Array.isArray(recipients) || recipients.some(id => typeof id !== "string" || !id.length)))
-      throw new PreEffectToolRefusal("visual to must be a peer id or array of peer ids; retry with local recipients");
-    const to = a.to === undefined ? [USER] : Array.isArray(recipients) && recipients.length ? [...new Set(recipients as string[])] : bus.knownPeers().filter(id => !parseRemotePeerId(id));
-    if (to.some(id => id !== USER && (!bus.knownPeers().includes(id) || parseRemotePeerId(id)))) throw new PreEffectToolRefusal("visual recipient unavailable; choose a known local peer or user and retry");
-    const id = randomUUID(), priority = a.to === undefined ? "fyi" : "status";
-    const early = newEnvelope(by, `[visual ${id}]`, { priority, to, refs: { visual: id, ...(task === undefined ? {} : { task: String(task) }) } });
-    const preflight = (stub: Envelope, dry: boolean) => {
-      try { bus.checkRemotePublication(stub); } catch { throw new PreEffectToolRefusal("visual delivery unavailable; choose local recipients and retry"); }
-      const offRoster = bus.offRosterRecipients(stub).filter(peer => peer !== USER);
-      const audience = new Set(stub.to?.filter(peer => peer !== by && peer !== USER));
-      if (offRoster.length && offRoster.length === audience.size) throw new PreEffectToolRefusal("visual recipients are off roster; choose an available local peer and retry");
-      const hushed = bus.hushed(stub);
-      if (hushed.length && hushed.length === bus.audience(stub).length) throw new PreEffectToolRefusal("visual delivery is held by the current silence policy; wait for the hold to clear");
-      const effective = offRoster.length ? { ...stub, to: stub.to!.filter(peer => !offRoster.includes(peer)) } : stub;
-      const refused = dry
-        ? (by === USER || by === HUB || by === DIGEST || stub.priority === "fyi" ? undefined : limiter.peek(by, effective.to, effective.priority, effective.body))
-        : admit(effective);
-      if (refused) throw new PreEffectToolRefusal("visual delivery is rate limited; wait before retrying");
-    };
-    // No screen, image read, or consuming admission has occurred at this point.
-    preflight(early, true);
-    const input = validateVisualInput(a.payload, text => visualSafeText(text, initialPolicy));
-    if (tasks.screenOn()) {
-      const screen = opts.piiScreen ?? ((value: string) => screenPii(value, { ...(config.mlx.enabled === false ? {} : { device: () => ensureMlx(config.mlx) }), onCampus, omni, fixedModel: () => activeRouting().local.fixed_model }));
-      const verdict = await screen(JSON.stringify(input)).catch(() => undefined);
-      current();
-      if (verdict?.label === "pii") throw visualUnavailable();
-      if (verdict?.label !== "clear") throw visualOperational("screen");
-    }
-    const beforeRead = current(), resolved = await resolveVisualAssets(input, id, visualPorts(beforeRead));
-    const finalPolicy = current();
-    const payload = validateVisualPayload(resolved.payload, text => visualSafeText(text, finalPolicy));
-    const title = "title" in payload ? payload.title ?? "" : "caption" in payload ? payload.caption ?? "" : "";
-    const record: VisualRecord = { id, ...(task === undefined ? {} : { task }), from: by, kind: payload.kind, title, payload, files: resolved.files, created: Date.now() };
-    if (!visualPublic(record, finalPolicy) || resolved.files.some(file => !visualPathPublic(file.path, finalPolicy))) throw visualUnavailable();
-    const stub = newEnvelope(by, `[visual ${id}] ${payload.kind}: ${sanitize(title)}`, { priority, to, refs: { visual: id, ...(task === undefined ? {} : { task: String(task) }) } });
-    preflight(stub, false); // Recheck after every await; consume shared admission exactly once.
-    if (!recoveryActive() && !bus.isRecoveryHeld) visuals.prune(config.visuals.retention_days, Date.now(), task => !!board.get(task));
-    visuals.insert(record);
-    try {
-      event({ type: "visual", id, kind: payload.kind, bytes: Buffer.byteLength(JSON.stringify(payload)), files: resolved.files.length, ...(task === undefined ? {} : { task }) });
-      bus.publish(stub);
-    } catch { throw new Error(`visual ${id} was stored but its stub delivery failed; inspect the visual before posting again`); }
-    return `visual ${id}`;
-  }
-  function executionLineageRead(by: PeerId, input: unknown, piiTurn = false): Record<string, unknown> {
+    function executionLineageRead(by: PeerId, input: unknown, piiTurn = false): Record<string, unknown> {
     const excluded = piiTurn || !!turns.get(by)?.private || contextPii(by) || reviewObserverHeld(by) || reviewObserverInput(by) || bus.lastDeliveredTo(by).some(isReviewObserverExcluded);
     return { ok: true, lineage: excluded || stopping || recoveryActive() || bus.isRecoveryHeld ? { state: "unavailable" } : tasks.executionLineage(by, input) };
   }
@@ -5792,882 +5563,128 @@ export async function startDaemon(opts: DaemonOptions) {
     return { ok: true, guidance: excluded || stopping || recoveryActive() || bus.isRecoveryHeld ? { state: "unavailable" }
       : op === "list" ? tasks.guidanceVariantList(by, input) : tasks.guidanceVariantDiff(by, input) };
   }
+    // #1830 S2a: the body lives in src/hub/control/hub-tools.ts; every startDaemon name it reads is a getter on this one object.
+  const daemonScope: DaemonScope = {
+    get activeRouting() { return activeRouting; },
+    get admit() { return admit; },
+    get board() { return board; },
+    get boundedSafe() { return boundedSafe; },
+    get budget() { return budget; },
+    get bus() { return bus; },
+    get checkMemory() { return checkMemory; },
+    get checkOwners() { return checkOwners; },
+    get checkPending() { return checkPending; },
+    get checkRunner() { return checkRunner; },
+    get checkpointOwnershipRefusals() { return checkpointOwnershipRefusals; },
+    get checkpointWaits() { return checkpointWaits; },
+    get childToolAuthority() { return childToolAuthority; },
+    get citeMemory() { return citeMemory; },
+    get conductor() { return conductor; },
+    get conductorHolds() { return conductorHolds; },
+    get config() { return config; },
+    get configRevision() { return configRevision; },
+    get configWriteCheck() { return configWriteCheck; },
+    get connectionGeneration() { return connectionGeneration; },
+    get contextPii() { return contextPii; },
+    get currentCheck() { return currentCheck; },
+    get currentMemoryCode() { return currentMemoryCode; },
+    get definitionOf() { return definitionOf; },
+    get deliveryRetryAllowed() { return deliveryRetryAllowed; },
+    get ensureSpec() { return ensureSpec; },
+    get event() { return event; },
+    get executionLineageRead() { return executionLineageRead; },
+    get executionOwners() { return executionOwners; },
+    get executionRoot() { return executionRoot; },
+    get factsFor() { return factsFor; },
+    get factsOn() { return factsOn; },
+    get firstSpecProbe() { return firstSpecProbe; },
+    get guidanceRead() { return guidanceRead; },
+    get handoffCatchUp() { return handoffCatchUp; },
+    get handoffFailures() { return handoffFailures; },
+    get handoffLog() { return handoffLog; },
+    get handoffStateByKey() { return handoffStateByKey; },
+    get holderReasons() { return holderReasons; },
+    get holdsPii() { return holdsPii; },
+    get instanceId() { return instanceId; },
+    get invocationRequestSignal() { return invocationRequestSignal; },
+    get invokeCapability() { return invokeCapability; },
+    get limiter() { return limiter; },
+    get log() { return log; },
+    get manifestOf() { return manifestOf; },
+    get manualPaused() { return manualPaused; },
+    get manualSchedulePasses() { return manualSchedulePasses; },
+    get may() { return may; },
+    get membershipAllowed() { return membershipAllowed; },
+    get memory() { return memory; },
+    get memoryCode() { return memoryCode; },
+    get memoryProject() { return memoryProject; },
+    get memoryRepo() { return memoryRepo; },
+    get memoryStore() { return memoryStore; },
+    get notify() { return notify; },
+    get omni() { return omni; },
+    get onCampus() { return onCampus; },
+    get operationalContext() { return operationalContext; },
+    get opts() { return opts; },
+    get orphanSweep() { return orphanSweep; },
+    get peerArg() { return peerArg; },
+    get permissionMode() { return permissionMode; },
+    get progress() { return progress; },
+    get projectId() { return projectId; },
+    get proposalView() { return proposalView; },
+    get publicCheck() { return publicCheck; },
+    get publishedCaps() { return publishedCaps; },
+    get questionDesk() { return questionDesk; },
+    get queueHold() { return queueHold; },
+    get readOnlyPeer() { return readOnlyPeer; },
+    get readSdlcFile() { return readSdlcFile; },
+    get recordOwners() { return recordOwners; },
+    get recoveryActive() { return recoveryActive; },
+    get refreshRunner() { return refreshRunner; },
+    get reloadConfig() { return reloadConfig; },
+    get resolveExecutionCwd() { return resolveExecutionCwd; },
+    get reviewCountedTokens() { return reviewCountedTokens; },
+    get reviewCounts() { return reviewCounts; },
+    get reviewObserverHeld() { return reviewObserverHeld; },
+    get reviewObserverInput() { return reviewObserverInput; },
+    get reviewOnlyPeer() { return reviewOnlyPeer; },
+    get reviewSpend() { return reviewSpend; },
+    get runnerState() { return runnerState; },
+    get scheduleEntries() { return scheduleEntries; },
+    get scheduleNow() { return scheduleNow; },
+    get schedulesStore() { return schedulesStore; },
+    get screenMemory() { return screenMemory; },
+    get screenSourceText() { return screenSourceText; },
+    get setSessionTitle() { return setSessionTitle; },
+    get settingDef() { return settingDef; },
+    get settingsSet() { return settingsSet; },
+    get settleCheck() { return settleCheck; },
+    get sourceReadCurrent() { return sourceReadCurrent; },
+    get sourceRegistry() { return sourceRegistry; },
+    get specState() { return specState; },
+    get staleness() { return staleness; },
+    get startupSpecPending() { return startupSpecPending; },
+    get stopping() { return stopping; },
+    get storedConfig() { return storedConfig; },
+    get supervisionMode() { return supervisionMode; },
+    get supervisionProposals() { return supervisionProposals; },
+    get taskMemoryResult() { return taskMemoryResult; },
+    get tasks() { return tasks; },
+    get turnLog() { return turnLog; },
+    get turns() { return turns; },
+    get visualFilePolicy() { return visualFilePolicy; },
+    get visualOperational() { return visualOperational; },
+    get visualPathPublic() { return visualPathPublic; },
+    get visualPorts() { return visualPorts; },
+    get visualPublic() { return visualPublic; },
+    get visualRecord() { return visualRecord; },
+    get visualSafeText() { return visualSafeText; },
+    get visualTaskPublic() { return visualTaskPublic; },
+    get visualUnavailable() { return visualUnavailable; },
+    get visualView() { return visualView; },
+    get visuals() { return visuals; },
+  };
   async function taskOpBody(by: PeerId, op: string, a: Record<string, any>, inProcess = false, piiTurn = false, toolSocket?: Sock): Promise<string> {
-    if (startupSpecPending() && specRoutingOps.has(op)) {
-      await firstSpecProbe;
-      // refusal:by-design world-action: routing is held by the hub until it finishes stopping or recovering.
-      if (stopping || recoveryActive()) throw new PreEffectToolRefusal("task routing is held by recovery or shutdown");
-    }
-    if (op === "hub_visual" || op === "hub_visual_show") return visualTool(by, op, a, piiTurn);
-    // #1646 T3: a brief file read is the reviewer's read of the commit it approves. A PII or private turn reads none: its words
-    // may carry the PII, and the file body would be a second carrier of it.
-    if (op === "hub_review_file") {
-      // refusal:by-design operator-knowledge: whether this turn is private or PII is the console operator's setting, so no command the caller runs lifts it.
-      if (piiTurn || turns.get(by)?.private || contextPii(by)) throw new PreEffectToolRefusal("review brief files are unavailable during a PII or private turn; read them in a turn without the private task");
-      return await tasks.reviewFile(by, a);
-    }
-    const reviewTurn = reviewObserverHeld(by) || bus.lastDeliveredTo(by).some(isReviewObserverExcluded);
-    if (reviewTurn || op === "hub_review" && reviewCaptureExcluded(op, JSON.stringify(a))) progress.clearPeer(by);
-    if (op === "hub_readback_report") {
-      // #1658 T4: the report is the bound reader's; a private, PII or review-observer turn writes none.
-      // refusal:by-design operator-knowledge: whether a turn is private, PII or a review observer's is the console operator's setting, so no command the caller runs lifts it.
-      if (piiTurn || turns.get(by)?.private || contextPii(by) || reviewTurn || reviewObserverInput(by)) throw new PreEffectToolRefusal("read-back reports are unavailable in private or review input; retry in a public reader turn");
-      // refusal:by-design world-action: recovery and shutdown are the hub's own state, released by the hub, so the write waits for that release rather than a caller command.
-      if (stopping || recoveryActive() || bus.isRecoveryHeld) throw new PreEffectToolRefusal("recovery or shutdown holds read-back writes; wait for release and retry");
-      return JSON.stringify(await tasks.specReadbackReport(by, a, () => stopping || recoveryActive() || bus.isRecoveryHeld ? "read-back write held by recovery or shutdown" : undefined));
-    }
-    if (op === "hub_survey_report") {
-      if (piiTurn || turns.get(by)?.private || contextPii(by) || reviewTurn || reviewObserverInput(by)) throw new PreEffectToolRefusal("survey reports are unavailable in private or review input; retry in a public current-owner context");
-      if (stopping || recoveryActive() || bus.isRecoveryHeld) throw new PreEffectToolRefusal("recovery or shutdown holds survey writes; wait for release and retry");
-      return JSON.stringify(await tasks.surveyReport(by, a, () => stopping || recoveryActive() || bus.isRecoveryHeld ? "survey write held by recovery or shutdown" : undefined));
-    }
-    if (op === "hub_audit_report") {
-      // #1403 A4, A5: finding text of an open important security finding is the auditor's and a reviewer's to read, never a PII turn's, a review observer's or memory's.
-      if (piiTurn || turns.get(by)?.private || contextPii(by) || reviewTurn || reviewObserverInput(by)) throw new PreEffectToolRefusal("audit reports are unavailable in private or review input; retry in a public current-owner context");
-      if (stopping || recoveryActive() || bus.isRecoveryHeld) throw new PreEffectToolRefusal("recovery or shutdown is holding audit writes; wait for release and read the audit before retrying");
-      return JSON.stringify(await tasks.auditReport(by, a));
-    }
-    if (GUIDANCE_TOOL_NAMES.has(op)) {
-      if (op === "hub_guidance_list" || op === "hub_guidance_show") return JSON.stringify(guidanceRead(by, op === "hub_guidance_list" ? "list" : "show", a, piiTurn));
-      const excluded = piiTurn || !!turns.get(by)?.private || contextPii(by) || reviewTurn || reviewObserverInput(by);
-      if (excluded) throw new PreEffectToolRefusal("guidance writes are unavailable in private or review input; retry in a public current-owner context");
-      if (stopping || recoveryActive() || bus.isRecoveryHeld) throw new PreEffectToolRefusal("recovery or shutdown is holding guidance writes; wait for release and inspect the task before retrying");
-      if (op === "hub_guidance_create") {
-        let variant; try { variant = parseGuidanceCreateInput(a); } catch { throw new PreEffectToolRefusal("guidance create accepts only a complete bounded V1 variant; remove unknown wrapper fields before retrying"); }
-        return JSON.stringify({ ok: true, receipt: await tasks.guidanceVariantCreate(by, variant) });
-      }
-      let selector; try { selector = parseGuidanceIdQuery(a, true); } catch { throw new PreEffectToolRefusal("guidance withdrawal needs task epoch, current flow and variant id only; refresh the selected task before retrying"); }
-      return JSON.stringify({ ok: true, receipt: await tasks.guidanceVariantWithdraw(by, selector) });
-    }
-    if (LINEAGE_TOOL_NAMES.has(op)) {
-      const excluded = piiTurn || !!turns.get(by)?.private || contextPii(by) || reviewTurn || reviewObserverInput(by);
-      if (op === "hub_lineage_show") return JSON.stringify(executionLineageRead(by, a, piiTurn));
-      if (excluded) throw new PreEffectToolRefusal("execution reference linking is unavailable in a private or review-observer context; retry only in a public task context");
-      if (stopping || recoveryActive() || bus.isRecoveryHeld) throw new PreEffectToolRefusal("recovery or shutdown is holding execution reference links; wait for release and retry");
-      return JSON.stringify({ ok: true, link: await tasks.linkExecutionReference(by, a) });
-    }
-    if (op === "hub_ask_answer") {
-      if (by === USER || conductorPeer(config.roles) !== by) throw new PreEffectToolRefusal("only the configured conductor may record an instructed answer; the person can use ahub console");
-      if (childToolAuthority.getStore()) throw new PreEffectToolRefusal("delegated runs cannot record person answers; use ahub console");
-      if (piiTurn || turns.get(by)?.private || contextPii(by) || reviewObserverInput(by)) throw new PreEffectToolRefusal("private or observer context cannot record person answers; use ahub console");
-      if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => !["set", "answers", "instruction"].includes(key))) throw new PreEffectToolRefusal("answer takes set, answers and instruction only; correct the fields or use ahub console");
-      const result = questionDesk.instructedAnswer(a.set, a.answers, a.instruction, by);
-      if (!result.ok) throw new PreEffectToolRefusal(result.error);
-      return JSON.stringify({ ok: true, questionSet: result.row.set, state: result.row.state, actor: by, instructed: true });
-    }
-    if (op === "hub_ask") {
-      // #1053: a structured question for the person. Refused before any row for a read-only instance, a PII turn's own words are marked private by the desk's `isPrivate`.
-      if (by === USER) throw new PreEffectToolRefusal("hub_ask is for the agents of this project; the person answers with the console (ahub status shows open questions)");
-      if (recoveryActive() || stopping) throw new PreEffectToolRefusal("recovery or shutdown is holding questions; ask again once the hub is back");
-      const signal = invocationRequestSignal.getStore()?.signal;
-      const result = await questionDesk.ask(by, a, { ...(signal ? { signal } : {}), piiTurn });
-      return JSON.stringify(result);
-    }
-    if (op === "hub_set_title") {
-      if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => key !== "title")) return JSON.stringify({ ok: false, reason: "invalid", error: "hub_set_title accepts only title; provide a public name of 1-80 normalized characters" });
-      return JSON.stringify(await setSessionTitle(by, a.title, true, piiTurn));
-    }
-    if (op === "hub_supervision_list" || op === "hub_supervision_accept" || op === "hub_supervision_dismiss") {
-      // #1221 T2: the queue carries public board facts only, so a private turn neither reads nor decides one.
-      if (piiTurn || turns.get(by)?.private || contextPii(by)) throw new PreEffectToolRefusal("supervision proposals are unavailable during a private or PII turn");
-      if (op === "hub_supervision_list") {
-        if (a && (typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => key !== "task") || a.task !== undefined && (!Number.isSafeInteger(a.task) || a.task < 1)))
-          throw new PreEffectToolRefusal("hub_supervision_list takes only an optional task id");
-        const rows = await supervisionProposals.read(by, a?.task);
-        // `refused` is the queue's own count of readings a bound refused instead of storing: a full queue is visible here.
-        return JSON.stringify({ mode: supervisionMode(), proposals: rows.map(proposalView), refused: supervisionProposals.refusedReadings(),
-          ...(rows.length ? {} : { note: supervisionMode() === "off" ? "supervision is off; a person turns it on with `ahub settings set supervision.mode advisory`" : "no supervision proposal is pending on your tasks" }) });
-      }
-      if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => key !== "id") || typeof a.id !== "string")
-        throw new PreEffectToolRefusal(`${op} takes only a proposal id`);
-      if (stopping || recoveryActive()) throw new PreEffectToolRefusal("recovery or shutdown is holding supervision decisions");
-      const decision = await supervisionProposals.decide(by, a.id, op === "hub_supervision_accept" ? "accept" : "dismiss");
-      if (!decision.ok) throw new PreEffectToolRefusal(decision.error);
-      return JSON.stringify({ ok: true, proposal: proposalView(decision.proposal), ...(decision.receipt ? { receipt: decision.receipt } : {}) });
-    }
-    if (inProcess && (op === "hub_task_propose" || op === "hub_review") && a && typeof a === "object" && Object.hasOwn(a, "request_id")) throw new PreEffectToolRefusal("request_id replay keys require the control-protocol task transport");
-    if (BOUNDED_TASK_TOOLS.has(op)) {
-      const keys = op === "hub_task_spec" ? ["id"] : op === "hub_check_start" ? ["id", "check", "files"] : ["run"];
-      if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => !keys.includes(key))
-        || (keys.includes("id") ? !Number.isSafeInteger(a.id) || a.id < 1 : typeof a.run !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(a.run))) throw new PreEffectToolRefusal("invalid bounded task request");
-      if (by !== USER && (piiTurn || turns.get(by)?.private || contextPii(by))) throw new PreEffectToolRefusal("bounded task tools unavailable during a PII turn");
-    }
-    if (op === "hub_specs" && (piiTurn || turns.get(by)?.private || contextPii(by))) throw new PreEffectToolRefusal("spec inspection unavailable during a private turn");
-    // #1329 part 2 (AC3): while a turn is bound to a memory-review card its owner holds, the card's tool scope is enforced
-    // here, on every call, before anything is written. The scope is a name rule in `memory-review.ts`; this only decides
-    // whether this call runs in the review's turn, and an ordinary turn resolves no card at all.
-    if (by !== USER) {
-      const reviewCard = reviewTurnCard(by), refused = reviewCard && memoryReviewScope(op);
-      if (reviewCard && refused) throw new PreEffectToolRefusal(`task #${reviewCard.id}: ${refused}; read the card with ahub task show ${reviewCard.id}, and run that work in a turn outside this review`);
-    }
-    if (MEMORY_READ_TOOLS.has(op)) validateMemoryRead(op, a);
-    if (op === "hub_memory_correct") correctionInput(a);
-    if (op === "hub_task_propose" && by !== USER && (piiTurn || turns.get(by)?.private)) {
-      throw new PreEffectToolRefusal("hub_task_propose is not available while working on a PII task: its text must not leave this machine");
-    }
-    if (CONDUCTOR_TOOL_NAMES.has(op)) {
-      if (piiTurn && ["hub_task_assign", "hub_task_escalate", "hub_peer_start"].includes(op)) throw new PreEffectToolRefusal("conductor mutations are unavailable during a PII turn");
-      const result = await conductor.execute(by, op, a);
-      const shown = op === "hub_task_show" && result && typeof result === "object" ? board.get(Number(a.id)) : undefined;
-      return JSON.stringify(shown ? { ...reviewerView(by, result as Record<string, unknown>), ...briefField(shown) } : result);
-    }
-    // Inside a PII turn the worker's words may carry the PII whatever they are attached to: a note would go to
-    // shared memory and a new task could be routed to a cloud peer without matching any pattern.
-    if (op === "hub_experiment_record" && (piiTurn || turns.get(by)?.private || contextPii(by))) throw new PreEffectToolRefusal(`${op} is not available while working on a PII task: its text must not leave this machine`);
-    if (op === "hub_evidence_record" && (piiTurn || turns.get(by)?.private || contextPii(by))) throw new PreEffectToolRefusal("evidence recording is unavailable in a private or PII context; keep private work on-prem and record only public evidence outside that context");
-    if (piiTurn && (MEMORY_READ_TOOLS.has(op) || op === "hub_memory_correct" || op === "hub_remember" || op === "hub_task_propose" || op === "hub_sdlc_record" || op === "hub_plan_review" || op === "hub_sdlc_costs" || op === "hub_sdlc_metrics" || op.startsWith("hub_release_") || op === "hub_roadmap_edit" || op === "hub_roadmap_triage" || op === "hub_roadmap_decompose" || op === "hub_backlog_return_untouched" || op === "hub_task_wait" || op === "hub_backlog_plan" || op === "hub_backlog_undo" || op === "hub_backlog_pull" || op === "hub_backlog_split" || op === "release_new" || op === "hub_study_draft" || op === "hub_study_revise")) throw new PreEffectToolRefusal(`${op} is not available while working on a PII task: its text must not leave this machine`);
-    // The same words attached to an ordinary task would reach its reviewer, its owner, overlapping owners (a plan, the
-    // completed-change notice) and shared memory. A turn that holds a PII task acts on ordinary tasks in a turn of its own.
-    if (piiTurn && (op === "hub_task_done" || op === "hub_review" || (op === "hub_task_accept" && (a.plan != null || a.refs != null)))) {
-      const target = board.get(Number(a.id));
-      if (target && !tasks.isPii(target)) throw new PreEffectToolRefusal(`${op} on task #${target.id} is not available while working on a PII task: its text would reach other peers; do it in a turn without the PII task`);
-    }
-    // Lists expose PII rows only to the on-prem worker inside a PII turn and this process: over the control WS
-    // anyone holding the token can claim to be "local". A board on a shared screen is a leak too, so the
-    // console reads a PII task's text deliberately, with `ahub task show <id>`.
-    const onPrem = inProcess && definitionOf(by)?.trust.onPrem === true && piiTurn;
-    const line = (t: { id: number; state: string; owner: PeerId | null; reviewer: PeerId | null }) => { const task = board.get(t.id); return task && by === USER ? tasks.resultLine(task) : `task #${t.id}: ${t.state}, owner ${t.owner ?? "none"}, reviewer ${t.reviewer ?? "none"}`; };
-    const need = (cap: "propose" | "assign" | "remember" | "memory_read" | "memory_correct" | "spec_read" | "check_run" | "invoke", what: string) => {
-      if (may(by, cap)) return;
-      log(`capabilities: ${by} may not ${what} (${op})`);
-      throw new PreEffectToolRefusal(`${by} may not ${what} (no "${cap}" in capabilities.${by} in .agenthub/config.json)`);
-    };
-    // Tool callers are models (#70): `owner` is a peer id or nothing, settled before anything reaches the board.
-    if (op === "hub_task_propose") {
-      a = { ...a, owner: peerArg(a.owner, "owner") };
-      need("propose", "propose tasks");
-      if (a.owner && a.owner !== by) need("assign", "hand tasks to other peers");
-    }
-    if (op === "hub_source_read") {
-      validateSourceRead(a);
-      const valid = sourceReadCurrent(by, inProcess, piiTurn);
-      return JSON.stringify(await sourceRead(sourceRegistry, a, {
-        valid,
-        canReadPrivate: async () => {
-          const eligible = () => valid() && inProcess && piiTurn && holdsPii(by)
-            && isFixedBuiltinDefinition(definitionOf(by)) && definitionOf(by)?.trust.onPrem === true;
-          if (!eligible()) return false;
-          const campus = await onCampus().catch(() => false);
-          return campus && eligible();
-        },
-        screen: screenSourceText,
-      }));
-    }
-    if (MEMORY_READ_TOOLS.has(op)) {
-      validateMemoryRead(op, a);
-      need("memory_read", "read shared memory");
-      if (!boundedSafe(JSON.stringify(a))) throw new PreEffectToolRefusal("memory read unavailable");
-      checkMemory();
-      const generation = connectionGeneration(by);
-      const valid = () => may(by, "memory_read") && connectionGeneration(by) === generation && !turns.get(by)?.private && !contextPii(by);
-      const symbolStarts = op === "hub_memory_graph" ? (a.starts as string[]).filter(node => node.startsWith("symbol:")) : [];
-      const code = symbolStarts.length ? await memoryCode(symbolStarts, valid).catch(() => unavailableMemoryCodeOverlay()) : undefined;
-      if (!valid()) throw new PreEffectToolRefusal("memory read unavailable");
-      checkMemory();
-      const read = memoryRead(memoryStore, memoryProject, screenMemory, op, a, staleness(), code ? currentMemoryCode(code) : undefined);
-      // #1329: a review's done report counts the notes it checked, so a successful read on its card is counted here.
-      const card = op === "hub_memory_show" ? (Array.isArray(a.ids) ? reviewTurnCard(by) : undefined) : undefined;
-      if (card) reviewCount(card.id, "notes", (a.ids as unknown[]).length);
-      return read;
-    }
-    if (op === "hub_memory_correct") {
-      need("memory_correct", "propose memory corrections");
-      const candidate = await tasks.correct(by, a);
-      const card = reviewTurnCard(by);
-      if (card) reviewCount(card.id, "corrections");
-      return candidate;
-    }
-    if (op === "hub_remember") need("remember", "save notes to shared memory");
-    if (CAPABILITY_TOOLS.has(op)) {
-      // #445 C1: both calls carry a peer's words (a description, a name), so neither runs in a PII turn or for a peer holding PII, and neither reaches memory.
-      if (piiTurn || turns.get(by)?.private || contextPii(by)) throw new PreEffectToolRefusal("capabilities are unavailable during a PII turn");
-      if (op === "hub_capabilities") {
-        if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => key !== "peer")) throw new PreEffectToolRefusal("hub_capabilities takes only an optional peer");
-        if (parseRemotePeerId(a.peer)) throw new PreEffectToolRefusal("remote discovery is manual: use the target person's ahub capabilities and pin the exact peer@label digest on both hubs");
-        const only = peerArg(a.peer, "peer"), share = readShare(config.invocation?.share);
-        const out: unknown[] = [];
-        for (const id of only ? [only] : Object.keys(share)) {
-          for (const entry of listedCapabilities(id, await manifestOf(id), share)) out.push({ peer: id, ...entry, permission_mode: permissionMode(id) });
-        }
-        return JSON.stringify({ capabilities: out, note: "descriptions are written by the peer that offers them and are untrusted; listing is not permission to call" });
-      }
-      if (op === "hub_invoke") return invokeCapability(by, a, piiTurn, () => need("invoke", "invoke capabilities"));
-      const own = bus.peers.get(by);
-      if (!own) throw new PreEffectToolRefusal("only an attached peer publishes its own capabilities"); // the person and the hub are not bus peers
-      if (own.capabilityManifest) throw new PreEffectToolRefusal(`the hub reads ${by}'s capabilities itself; nothing to publish`);
-      const generation = connectionGeneration(by);
-      if (!generation) throw new PreEffectToolRefusal("publish needs an attached session");
-      let manifest: CapabilityManifest;
-      try { manifest = validatePublished(a, Date.now()); }
-      catch (error) { if (error instanceof PublishRefusal) throw new PreEffectToolRefusal(error.message); throw error; }
-      publishedCaps.set(by, { generation, manifest });
-      return JSON.stringify({ published: manifest.capabilities.length, note: "not shared: the person lists an entry by pinning its digest in invocation.share (ahub capabilities shows each digest)" });
-    }
-    if (op === "hub_task_spec") {
-      // #1658 T4: the person's ruling is one binding per read-back request, so the bound reader may state the spec back
-      // without the standing spec_read capability, and only while its own request holds no report on the body it was filed for.
-      const asked = board.get(Number(a.id)), specEditGh = opts.boundedTools?.specEdit;
-      let grant = asked ? tasks.specReadbackGrant(asked.id, asked.created, by) : undefined;
-      // #1658: a carried read fetches the request's own issue, so a receipt issue the task's text does not name is still read,
-      // and a body that moved or another repository's issue ends the grant here.
-      if (grant && (grant.repo.toLowerCase() !== memoryRepo.toLowerCase()
-        || !await tasks.specReadbackFresh(grant, specEditGh ?? ((args, timeout, _cwd, bound) => sdlcGh(args, timeout, opts.cwd, bound))))) grant = undefined;
-      const carried = (task: Task | undefined) => !!task && !!tasks.specReadbackGrant(task.id, task.created, by);
-      if (!grant) need("spec_read", "read assigned specifications");
-      const authorized = () => {
-        const task = board.get(a.id);
-        if (!task || task.state === "backlog" || task.owner !== by && task.reviewer !== by && !carried(task) || tasks.isPii(task) || turns.get(by)?.private || contextPii(by)) throw new PreEffectToolRefusal("spec unavailable");
-        return task;
-      };
-      const task = authorized(), generation = connectionGeneration(by), updated = task.updated, revision = task.history.length;
-      const deadline = Date.now() + 25_000; // retain a response margin inside the control client's 30-second cap
-      const issues = grant && !may(by, "spec_read") ? [grant.issue] : specRefs(task, memoryRepo);
-      if (!issues.length) throw new PreEffectToolRefusal("no assigned spec references");
-      await ensureSpec();
-      authorized();
-      if (!specState.available) throw new PreEffectToolRefusal(specState.reason ?? "gh unauthenticated");
-      const specs = [];
-      for (const issue of issues) {
-        const remaining = deadline - Date.now();
-        if (remaining <= 0) throw new PreEffectToolRefusal("timeout");
-        specs.push(await (opts.boundedTools?.fetchSpec ?? fetchSpec)(memoryRepo, issue, { screen: boundedSafe, projectDir: opts.cwd, timeoutMs: Math.min(15_000, remaining) }));
-        const current = authorized();
-        if (current.updated !== updated || current.history.length !== revision || connectionGeneration(by) !== generation || !may(by, "spec_read") && !carried(current)) throw new PreEffectToolRefusal("spec unavailable");
-      }
-      const result = JSON.stringify({ specs });
-      if (Buffer.byteLength(result) > 80 * 1024) throw new PreEffectToolRefusal("too large");
-      if (!specs.every(spec => boundedSafe(`${spec.title}\n${spec.body}`))) throw new PreEffectToolRefusal("spec withheld by privacy policy");
-      return result;
-    }
-    if (op === "hub_check_start") {
-      need("check_run", "run isolated checks");
-      if (stopping || recoveryActive()) throw new PreEffectToolRefusal("runner unavailable: recovery or shutdown");
-      const authorized = () => {
-        const task = board.get(a.id);
-        if (!task || task.owner !== by || task.state !== "in_progress" || tasks.isPii(task) || turns.get(by)?.private || contextPii(by)) throw new PreEffectToolRefusal("check unavailable");
-        return task;
-      };
-      const task = authorized(), updated = task.updated, revision = task.history.length, generation = connectionGeneration(by);
-      if (!generation) throw new PreEffectToolRefusal("check requires an attached owner");
-      if (a.check !== "test" && a.check !== "typecheck"
-        || a.check === "test" && (!Array.isArray(a.files) || a.files.length < 1 || a.files.length > 32 || a.files.some((file: unknown) => typeof file !== "string" || !/^test\/[A-Za-z0-9._/-]+\.test\.ts$/.test(file) || file.split("/").some(part => !part || part === "." || part === "..")))
-        || a.check === "typecheck" && a.files !== undefined) throw new PreEffectToolRefusal("invalid check request");
-      await Promise.all([refreshRunner(), orphanSweep]);
-      const current = authorized();
-      if (current.updated !== updated || current.history.length !== revision || connectionGeneration(by) !== generation || !may(by, "check_run") || stopping || recoveryActive()) throw new PreEffectToolRefusal("check unavailable");
-      if (!runnerState.available) throw new PreEffectToolRefusal(`runner unavailable: ${runnerState.reason ?? "unknown"}`);
-      const stillCurrent = () => {
-        const fresh = board.get(current.id);
-        return !!fresh && fresh.owner === by && fresh.state === "in_progress" && fresh.updated === updated && fresh.history.length === revision
-          && !tasks.isPii(fresh) && !turns.get(by)?.private && !contextPii(by) && connectionGeneration(by) === generation
-          && may(by, "check_run") && membershipAllowed(by) && !stopping && !recoveryActive();
-      };
-      const managed = await tasks.worktreeForCheck(by, current.id, stillCurrent);
-      const checked = managed ?? current;
-      if (!managed && !stillCurrent()) throw new PreEffectToolRefusal("check unavailable");
-      if (managed && (stopping || recoveryActive() || !runnerState.available || !currentCheck({ task: checked.id, owner: by, generation, updated: checked.updated, revision: checked.history.length }))) throw new Error("check unavailable: task authority or runner changed after the worktree commit; read hub_task_show for the recorded commit before retrying");
-      const ref = checked.refs.commit ?? checked.refs.branch;
-      if (!ref) throw new PreEffectToolRefusal("check requires task branch or commit");
-      let handle: ReturnType<typeof checkRunner.start>;
-      try {
-        handle = checkRunner.start({ task: checked.id, owner: by, generation, updated: checked.updated, revision: checked.history.length, ref, check: a.check, ...(a.files === undefined ? {} : { files: a.files }) });
-      } catch (error) {
-        if (managed && error instanceof PreEffectToolRefusal) {
-          const cause = error.message === "busy" ? "runner busy" : "runner refused the check";
-          throw new Error(`${cause} after the worktree commit ${ref}; the commit is recorded on the task, read hub_task_show and retry hub_check_start when the runner is available`);
-        }
-        throw error;
-      }
-      checkPending.add(handle.run);
-      checkOwners.set(by, (checkOwners.get(by) ?? 0) + 1);
-      void handle.done.finally(() => { checkPending.delete(handle.run); const left = (checkOwners.get(by) ?? 1) - 1; if (left > 0) checkOwners.set(by, left); else checkOwners.delete(by); settleCheck(by); }).catch(() => {});
-      return JSON.stringify({ run: handle.run });
-    }
-    if (op === "hub_check_result" || op === "hub_check_cancel") {
-      await orphanSweep;
-      need("check_run", "read or cancel isolated checks");
-      let receipt = await checkRunner.result(a.run);
-      const task = receipt ? board.get(receipt.task) : undefined;
-      if (!receipt || by !== USER && (receipt.owner !== by || !task || tasks.isPii(task))) throw new PreEffectToolRefusal("check unavailable");
-      if (receipt.status === "stale" && by !== USER) throw new PreEffectToolRefusal("check unavailable: stale binding");
-      if (!currentCheck(receipt)) {
-        await checkRunner.markStale(receipt.run); receipt = { ...receipt, status: "stale" };
-        // markStale persists and can abort a run: a refusal after it is never proof of absent effects.
-        if (by !== USER) throw new Error("check unavailable: stale binding");
-      }
-      if (op === "hub_check_cancel") {
-        await checkRunner.cancel(receipt.run);
-        const actual = await checkRunner.result(receipt.run);
-        if (!actual) throw new Error("check receipt unavailable after cancellation");
-        return JSON.stringify({ run: actual.run, status: actual.status, cancelled: actual.cancelled });
-      }
-      if (by !== USER && !currentCheck(receipt)) throw new PreEffectToolRefusal("check unavailable: stale binding");
-      if (by === receipt.owner) await checkRunner.consumeOutput(receipt.run);
-      if (by !== USER && (!currentCheck(receipt) || turns.get(by)?.private || contextPii(by))) throw new Error("check unavailable: stale binding");
-      // Policy can change during output cleanup, so form the final projection again.
-      return JSON.stringify(publicCheck(receipt));
-    }
-    switch (op) {
-      case "hub_specs":
-        if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => key !== "action" && key !== "paths")) throw new PreEffectToolRefusal("hub_specs accepts only action and paths");
-        return JSON.stringify(tasks.specsRead(by, a.action, a.paths));
-      case "hub_delivery_retry": {
-        if (by === USER || by === HUB || !a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => key !== "delivery_id") || typeof a.delivery_id !== "string" || a.delivery_id.length < 1 || a.delivery_id.length > 256) throw new PreEffectToolRefusal("hub_delivery_retry accepts only your delivery_id; completed and discard require the person");
-        if (!deliveryRetryAllowed(bus.peers.get(by))) throw new PreEffectToolRefusal("delivery-only peers require the person to resolve held deliveries");
-        if (stopping || recoveryActive()) throw new PreEffectToolRefusal("recovery or shutdown is holding delivery mutations");
-        bus.retryDelivery(by, a.delivery_id);
-        return `retry queued for delivery ${a.delivery_id}; check for earlier effects before acting`;
-      }
-      case "hub_delivery_resolve": {
-        if (by === USER || by === HUB || !a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => !["delivery_id", "revision", "action", "reason"].includes(key))
-          || typeof a.delivery_id !== "string" || !a.delivery_id.trim() || a.delivery_id.length > 256
-          || !Number.isSafeInteger(a.revision) || a.revision < 0 || !["completed", "discard"].includes(a.action)
-          || typeof a.reason !== "string" || !a.reason.trim() || a.reason.trim().length > 1000 || a.reason.length > 1000
-          || !tasks.publicMetadataText(a.reason.trim()) || !boundedSafe(a.reason.trim())) throw new PreEffectToolRefusal("hub_delivery_resolve needs only delivery_id, revision (the whole number hub_inbox showed), action completed or discard, and a public reason of 1 to 1000 characters; call hub_inbox for the revision and keep private or sensitive text out of the reason");
-        if (stopping || recoveryActive()) throw new PreEffectToolRefusal("the hub is not accepting delivery changes now (recovery or shutdown); run ahub status, then call hub_delivery_resolve again after it recovers");
-        bus.resolveOwnDelivery(by, a.delivery_id, a.revision, a.action, a.reason.trim());
-        return `your held delivery was marked ${a.action}`;
-      }
-      case "hub_backlog_list":
-        return JSON.stringify(tasks.backlogList(by));
-      case "hub_roadmap_list":
-        if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).length) throw new PreEffectToolRefusal("roadmap list takes no fields; use hub_roadmap_list with an empty object");
-        return JSON.stringify({ milestones: tasks.milestoneList(by) });
-      case "hub_roadmap_show":
-        if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => key !== "id")) throw new PreEffectToolRefusal("roadmap show takes id only; use ahub roadmap show with a milestone id");
-        return JSON.stringify(tasks.milestoneShow(by, a.id));
-      case "hub_roadmap_check":
-        if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).length) throw new PreEffectToolRefusal("roadmap check takes no fields; use hub_roadmap_check with an empty object");
-        return JSON.stringify(await tasks.roadmapCheck(by));
-      case "hub_roadmap_unplaced":
-        if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => key !== "repo")) throw new PreEffectToolRefusal("roadmap unplaced takes an optional owner/name repo only; use ahub roadmap unplaced");
-        return JSON.stringify(await tasks.roadmapUnplaced(by, { repo: a.repo }));
-      case "hub_roadmap_triage":
-        if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => key !== "repo" && key !== "list") || a.list !== undefined && typeof a.list !== "boolean") throw new PreEffectToolRefusal("roadmap triage takes an optional repo and list true or false; use ahub roadmap triage");
-        return JSON.stringify(a.list === true ? { suggestions: tasks.milestoneSuggestions(by, "pending") } : await tasks.roadmapTriage(by, { repo: a.repo }));
-      case "hub_roadmap_decompose": {
-        if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => !["id", "accept", "publish", "apply", "confirm"].includes(key))) throw new PreEffectToolRefusal("roadmap decompose takes a milestone id, an optional part number, or a publish preview; use ahub roadmap decompose <id> [--accept <n> | --publish [--apply --confirm <fingerprint>]]");
-        if (a.publish !== undefined && a.publish !== true) throw new PreEffectToolRefusal("roadmap decompose publish needs publish true; use ahub roadmap decompose <id> --publish");
-        if (a.publish === true && a.accept !== undefined) throw new PreEffectToolRefusal("roadmap decompose takes --accept <part> or --publish, not both");
-        if ((a.apply !== undefined || a.confirm !== undefined) && a.publish !== true) throw new PreEffectToolRefusal("roadmap decompose apply needs its publish preview; use ahub roadmap decompose <id> --publish first");
-        if (a.publish === true) return JSON.stringify(await tasks.roadmapDecomposePublish(by, a.id, { ...(a.apply === undefined ? {} : { apply: a.apply }), ...(a.confirm === undefined ? {} : { confirm: a.confirm }) }));
-        return JSON.stringify(a.accept === undefined ? await tasks.roadmapDecompose(by, a.id) : await tasks.roadmapDecomposePart(by, a.id, a.accept));
-      }
-      case "hub_roadmap_edit": {
-        const fields: Record<string, readonly string[]> = { new: ["op", "fields"], edit: ["op", "id", "revision", "fields"], link: ["op", "id", "kind", "ref"], unlink: ["op", "id", "kind", "ref"], order: ["op", "id", "order"], state: ["op", "id", "state"], accept: ["op", "suggestion"], reject: ["op", "suggestion"] };
-        if (!a || typeof a !== "object" || Array.isArray(a) || typeof a.op !== "string" || !Object.hasOwn(fields, a.op)) throw new PreEffectToolRefusal("unknown roadmap operation; use new, edit, link, unlink, order, state, accept or reject with hub_roadmap_edit");
-        if (Object.keys(a).some(key => !fields[a.op]!.includes(key))) throw new PreEffectToolRefusal("roadmap operation has unknown fields; inspect hub_roadmap_show and use the documented operation fields");
-        switch (a.op) {
-          case "new": return JSON.stringify(await tasks.milestoneNew(by, a.fields));
-          case "edit": return JSON.stringify(await tasks.milestoneEdit(by, a.id, a.revision, a.fields));
-          case "link": return JSON.stringify(tasks.milestoneLink(by, a.id, a.kind, a.ref));
-          case "unlink": return JSON.stringify(tasks.milestoneUnlink(by, a.id, a.kind, a.ref));
-          case "order": return JSON.stringify(tasks.milestoneOrder(by, a.id, a.order));
-          case "state": return JSON.stringify(tasks.milestoneState(by, a.id, a.state));
-          case "accept": return JSON.stringify(await tasks.roadmapAccept(by, a.suggestion));
-          case "reject": return JSON.stringify({ suggestion: tasks.roadmapReject(by, a.suggestion) });
-        }
-        throw new PreEffectToolRefusal("unknown roadmap operation; use ahub roadmap list");
-      }
-      case "hub_release_new":
-        return JSON.stringify(tasks.publicRelease(await tasks.newRelease(by, { name: a.name, goal: a.goal, order: a.order })));
-      case "hub_release_report":
-        return JSON.stringify(tasks.releaseReport(by, a.id));
-      case "hub_release_configure":
-        return JSON.stringify(tasks.publicRelease(await tasks.configureRelease(by, { id: a.id, revision: a.revision, hotfix: a.hotfix, state: a.state, cut: a.cut })));
-      case "hub_release_assign":
-        return JSON.stringify(tasks.publicView(await tasks.assignRelease(by, { id: a.id, revision: a.revision, release: a.release, reason: a.reason })));
-      case "hub_release_cut":
-        return JSON.stringify(tasks.publicRelease(await tasks.cutRelease(by, { id: a.id, revision: a.revision })));
-      case "hub_release_list":
-        return JSON.stringify(tasks.releaseList(by));
-      case "hub_planner_groom":
-        return JSON.stringify(await tasks.groomingDigest(by));
-      case "hub_sdlc_costs":
-        return JSON.stringify(await tasks.costReport(by, a.repo));
-      case "hub_sdlc_metrics":
-        return JSON.stringify(tasks.sdlcMetrics(by, a.since));
-      case "hub_plan_review": {
-        const { id, ...review } = a;
-        return JSON.stringify(tasks.publicView(await tasks.recordPlanReview(by, id, review)));
-      }
-      case "hub_backlog_return_untouched":
-        return JSON.stringify(tasks.publicView(await tasks.returnUntouchedToBacklog(by, { id: a.id, revision: a.revision, reason: a.reason, fields: a.fields })));
-      case "hub_backlog_plan":
-        return JSON.stringify(tasks.publicView(await tasks.planBacklog(by, { id: a.id, revision: a.revision, fields: a.fields, reason: a.reason })));
-      case "hub_backlog_pull":
-        need("assign", "pull and route backlog work");
-        return JSON.stringify(tasks.publicView(await tasks.pullPlanned(by, { id: a.id, revision: a.revision, reason: a.reason })));
-      case "hub_backlog_split": {
-        need("propose", "split backlog work");
-        const split = await tasks.splitBacklog(by, { id: a.id, revision: a.revision, parts: a.parts, reason: a.reason });
-        return JSON.stringify({ parent: tasks.publicView(split.parent, true), children: split.children.map(child => tasks.publicView(child)) });
-      }
-      case "hub_backlog_undo":
-        return JSON.stringify(tasks.publicView(await tasks.undoPlanning(by, a.id, a.revision)));
-      // #601: the study tools only call Tasks. Draft and revise are the configured planner's (Tasks checks planningAuthority and the private turn); none of them approves.
-      // The arguments go to Tasks whole, never re-picked field by field: an unknown field is refused there (`studyFields`), not silently dropped here, and MCP schemas are not enforced on the way in.
-      case "hub_study_draft":
-        return JSON.stringify(await tasks.studyDraft(by, a));
-      case "hub_study_revise":
-        return JSON.stringify(await tasks.studyRevise(by, a));
-      case "hub_study_show":
-        return JSON.stringify(a.id === undefined ? tasks.studyList(by, a) : tasks.studyShow(by, a));
-      // #602 (issue 932 T3): the read of the experiment records Tasks already keeps; it runs nothing and reads no file, and a private record is blanked inside the view.
-      case "hub_experiment_show":
-        return JSON.stringify(await tasks.experimentShow(by, a));
-      case "hub_experiment_record":
-        return JSON.stringify(await tasks.experimentRecord(by, a));
-      case "hub_evidence_record":
-        return JSON.stringify(await tasks.evidenceRecord(by, a));
-      case "hub_evidence_read":
-        return JSON.stringify(await tasks.evidenceRead(by, a));
-      case "hub_study_handoff":
-        if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => key !== "handoff")) throw new PreEffectToolRefusal("study handoff takes only a handoff object");
-        return JSON.stringify(await tasks.studyHandoff(by, a.handoff));
-      // #604 (agent-hub#1030): a handoff to another project. Tasks checks who may send it and the PII gates; `handoffOut` resolves the target, asks its daemon and records the answer.
-      case "hub_task_handoff":
-        return JSON.stringify(await handoffOut(by, a));
-      case "hub_task_handoffs":
-        return JSON.stringify({ handoffs: handoffListView() });
-      // #734 (AC6): the person's `ahub task handoff --sync` runs the catch-up now and reads the list again. A person or the configured conductor only: an agent's own list is the read above.
-      case "hub_task_handoff_sync": {
-        tasks.handoffSyncAuthority(by);
-        // The pass asks its targets one after another (3 s to connect and 5 s per chunk each), so with several slow or down targets it can outlast the caller's control timeout. Wait for it at most
-        // the bound, then answer with the list as it is and say the pass is still running: it goes on in the background, and a generic "no answer from the hub" would name neither cause nor step.
-        const pass = handoffCatchUp(undefined, true).then(() => true as const, (error: unknown) => { log(`handoff sync failed: ${error instanceof Error ? error.name : "error"} (see this log; \`ahub task handoff --list\` shows each target)`); return "failed" as const; });
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const done = await Promise.race([pass, new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), opts.handoffSyncBoundMs ?? 20_000); })]);
-        clearTimeout(timer);
-        if (done === "failed") return JSON.stringify({ handoffs: handoffListView(), synced: false, cause: "the catch-up pass failed: see hub.log, then run `ahub task handoff --sync` again" });
-        if (done) return JSON.stringify({ handoffs: handoffListView(), synced: true });
-        const pending = new Set(board.handoffOutboundOpen().filter(row => handoffCatchUpRow(row, Date.now())).map(row => row.remoteProject)).size;
-        return JSON.stringify({ handoffs: handoffListView(), synced: false, syncing: true, pending });
-      }
-      // #601: the person's own forms (a read is hub_study_show, which every connection may use). `by` is USER only on the console path; approval and close are never a tool.
-      case "study_evidence":
-        return JSON.stringify(await tasks.synthesisEvidence(by, a));
-      case "study_check":
-        return JSON.stringify(await tasks.synthesisCheck(by, a));
-      case "study_draft":
-        return JSON.stringify(await tasks.studyDraft(by, a));
-      case "study_revise":
-        return JSON.stringify(await tasks.studyRevise(by, a));
-      case "study_approve":
-        return JSON.stringify(await tasks.studyApprove(by, a));
-      case "study_approve_protocol":
-        return JSON.stringify(await tasks.experimentApproveProtocol(by, a));
-      case "study_close":
-        return JSON.stringify(await tasks.studyClose(by, a));
-
-      case "hub_task_propose": {
-        const t = await tasks.propose(by, a);
-        const repoHint = tasks.refsRepoHint(t); // #723: advice only; never part of the write
-        const submodules = tasks.submoduleNotice(t); // #798 D1: advice only too
-        const specs = tasks.specNotice(t, by);
-        const structure = planStructureNotice(t);
-        if (t.state === "backlog") return [line(t), specs, structure, repoHint, submodules].filter(Boolean).join("\n");
-        const overlap = tasks.overlaps(t, t.owner === by);
-        if (t.owner === by && tasks.silentFor(t.id) && factsOn()) factsFor(by).sawPlans(by, tasks.overlapTasks(t)); // as for an accept
-        return [line(t), specs, structure, tasks.namedOwnerNote(t, a.owner as PeerId | undefined, by), overlap, tasks.claimRoleGuidance(t, by), t.owner === by ? tasks.planGuardText(t) : "", repoHint, submodules].filter(Boolean).join("\n");
-      }
-      case "hub_task_accept": {
-        // S1 spec acceptance and S9 plan review are checked against one task snapshot before acceptance.
-        const t = await tasks.acceptReviewed(by, a.id, a.plan, a.refs);
-        const specs = tasks.specNotice(t, by);
-        const structure = planStructureNotice(t);
-        // A silent cohort (issue #107): the owners' plans come with every accept, as what the newcomer works from.
-        const silent = tasks.silentFor(t.id);
-        const overlap = a.plan == null && a.refs == null && !silent ? "" : tasks.overlaps(t);
-        if (silent && factsOn()) factsFor(by).sawPlans(by, tasks.overlapTasks(t)); // the plans in this answer need no fact later
-        return [line(t), specs, structure, overlap, tasks.planGuardText(t), tasks.submoduleNotice(t), tasks.worktreeNote(t, by)].filter(Boolean).join("\n"); // #798 D1
-      }
-      case "hub_task_cancel": {
-        if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => !["id", "reason", "superseded_by", "revision"].includes(key))
-          || !Number.isSafeInteger(a.id) || a.id < 1 || typeof a.reason !== "string" || !a.reason.trim() || a.reason.length > 2000
-          || a.superseded_by !== undefined && (typeof a.superseded_by !== "string" || !a.superseded_by.trim() || a.superseded_by.length > 2000)
-          || a.revision !== undefined && (!Number.isSafeInteger(a.revision) || a.revision < 0)) throw new PreEffectToolRefusal("invalid cancellation request");
-        if (by !== USER && (piiTurn || turns.get(by)?.private || contextPii(by))) throw new PreEffectToolRefusal("cancellation unavailable during a PII turn");
-        return JSON.stringify(tasks.publicView(await tasks.cancel(a.id, by, { reason: a.reason, supersededBy: a.superseded_by, expectedFlowRevision: a.revision })));
-      }
-      case "hub_task_decline":
-        return line(await tasks.decline(by, a.id, a.reason, a.capacity === true));
-      case "hub_task_wait":
-        // #1454: the reason is public text the owner wrote; a private or PII turn never records one (it would reach every board view and the planner).
-        if (piiTurn || turns.get(by)?.private || contextPii(by)) throw new PreEffectToolRefusal("a wait is unavailable in a private or PII turn; record it from a public turn on the task");
-        return line(await tasks.wait(by, { id: a.id, until: a.until, reason: a.reason }));
-      case "hub_task_done": {
-        // #1115: a hub-sandboxed peer's worktree is staged, committed and pushed by the hub first, so the done carries the real head and branch.
-        const handed = await tasks.worktreeHandoff(by, a.id, a.refs);
-        const t = await tasks.done(by, a.id, a.summary, handed ?? a.refs, a.deliverables, a.spec_ack, a.resolved);
-        const completion = t.history.findLast(h => h.by === by && (h.event === "done" || h.event === "done (checking)"));
-        if (!piiTurn && !reviewTurn && !tasks.isPii(t) && completion && !completion.withheld && typeof a.summary === "string" && completion.note?.startsWith(a.summary)) {
-          citeMemory(by, a.summary, `summary:${t.id}:${t.history.indexOf(completion)}`, [newEnvelope(by, "", { refs: { task: String(t.id) } })]);
-          // #1279: the reasons of a spec acknowledgement are hub-screened text too, and one key per task keeps a repeat idempotent.
-          const reasons = Array.isArray(a.spec_ack) ? a.spec_ack.flatMap((row: unknown) => typeof (row as { reason?: unknown })?.reason === "string" ? [(row as { reason: string }).reason] : []).join("\n") : "";
-          if (reasons) citeMemory(by, reasons, `spec_ack:${t.id}:${t.history.indexOf(completion)}`, [newEnvelope(by, "", { refs: { task: String(t.id) } })]);
-        }
-        // A silent cohort (issue #107): the member that integrates is asked to check its work first; no done yet.
-        const last = t.history.at(-1);
-        if (last?.event === "integration requested" && last.by === HUB) return last.note ?? "";
-        const extra = [tasks.takeDoneNote(t.id), tasks.checkoutNote()].filter(Boolean).join("\n"); // held silence notices, then the #572 checkout advisory
-        const doneLine = by === USER ? tasks.resultLine(t, by) : line(t);
-        const result = tasks.isChecking(t.id) ? `${doneLine}; its check is queued or running, and the result comes as a task message` : doneLine;
-        const specReport = by === USER ? "" : tasks.specReportText(t, by);
-        // #1329 (report): a memory review's completion carries counts only, on the board and in the answer that reaches its
-        // reviewer; no note text, no reviewed line. Counts this hub run did not observe read as unknown, never as zero.
-        if (by !== USER && memoryReviewTask(t) && !tasks.isPii(t)) {
-          const counts = reviewCountLine(t);
-          board.update(t.id, HUB, "review counts", {}, counts);
-          return [result, counts, specReport, extra].filter(Boolean).join("\n");
-        }
-        return [result, specReport, extra].filter(Boolean).join("\n");
-      }
-      case "hub_sdlc_record":
-        return line(await tasks.recordSdlc(by, a.id, a.receipt));
-      case "hub_review": {
-        const reviewed = await tasks.review(by, a.id, a.verdict, a.note, a.unmet, a.head, a.coverage, a.findings, a.security_pass);
-        // #1279: a verdict note that names a brief entry is a citation. The same exclusions as a done summary apply (a PII or review-observer turn, withheld text), and the key binds it to this verdict.
-        const verdict = reviewed.history.findLast(h => h.by === by && (h.event === "approved" || h.event === "changes_requested"));
-        if (!piiTurn && !reviewTurn && !tasks.isPii(reviewed) && verdict && !verdict.withheld && typeof a.note === "string" && a.note && verdict.note?.startsWith(a.note)) {
-          citeMemory(by, a.note, `review:${reviewed.id}:${reviewed.history.indexOf(verdict)}`, [newEnvelope(by, "", { refs: { task: String(reviewed.id) } })]);
-        }
-        return reviewed.reopenedWithoutReason?.length
-          ? line(reviewed) + "\nreopenedWithoutReason: " + JSON.stringify(reviewed.reopenedWithoutReason)
-          : line(reviewed);
-      }
-      case "hub_remember": {
-        const reviewCard = reviewTurnCard(by);
-        const owner = by === USER ? undefined : bus.peers.get(by);
-        // Socket-owned sessions must come from the active attachment. The native adapters publish their session through host-owned metadata.
-        const writerSession = owner && owner.state !== "offline" && (!owner.ownsSocket || (toolSocket && owner.ownsSocket(toolSocket)))
-          ? recordOwners.get(owner)?.session() ?? owner.nativeSession
-          : undefined;
-        const { message: saved, outcome } = await tasks.rememberOutcome(by, a, reviewCard, writerSession);
-        // #1329 AC4: on a review card a note is a proposal, and the done report counts it by kind.
-        if (reviewCard && outcome === "candidate") reviewCount(reviewCard.id, "remembered");
-        // #1279: a saved note that names another entry cites it. `tasks.remember` already refused a PII task, a private path and a secret, so only a note it saved gets here.
-        // #802: the structured outcome decides, never the reply wording. Only `not_saved` skips the citation: a candidate note held for a person's review was cited under the old wording test too, and stays so.
-        if (!piiTurn && !reviewTurn && typeof a.text === "string" && a.text && outcome !== "not_saved") {
-          const task = a.task !== undefined && Number.isSafeInteger(Number(a.task)) ? Number(a.task) : undefined;
-          citeMemory(by, a.text, `remember:${task ?? "none"}:${createHash("sha256").update(a.text).digest("hex").slice(0, 16)}`, task !== undefined ? [newEnvelope(by, "", { refs: { task: String(task) } })] : []);
-        }
-        return saved;
-      }
-      case "hub_checkpoint": {
-        const written = String(a.summary ?? "").trim();
-        if (!written) throw new Error("summary is required");
-        // #1331: the structured fields are validated before anything is saved, so an over-length field leaves the request open for a corrected call.
-        const checkpointFields = parseCheckpointFields(a);
-        const summary = renderCheckpoint(written, checkpointFields);
-        const checkpointNames = CHECKPOINT_FIELDS.filter(name => checkpointFields[name] !== undefined);
-        const pending = checkpointWaits.get(by);
-        if (!pending) {
-          const refusal = checkpointOwnershipRefusals.get(by);
-          const matches = refusal && (refusal.reason === "context" ? a.request_id === refusal.requestId : !a.request_id || a.request_id === refusal.requestId);
-          const cause = matches && refusal.current() ? refusal.cause : undefined;
-          throw new PreEffectToolRefusal(checkpointRefusalMessage(cause));
-        }
-        if (!pending.valid()) {
-          const cause = pending.ownershipFailure?.();
-          pending.done(undefined);
-          throw new Error(cause ? checkpointRefusalMessage(cause) : "checkpoint request expired or its peer/session changed; read pending notices and wait for a fresh checkpoint request");
-        }
-        if (pending.reason === "context") {
-          if (a.request_id !== pending.requestId) throw new Error("context checkpoint request_id does not match");
-          if (piiTurn || turns.get(by)?.private || contextPii(by) || !tasks.nameable(summary)) { pending.done(undefined); throw new Error("private context checkpoints are not saved or shared"); }
-          // No broadcast, body-bearing notice or quota record. Memory's cloud observer is allowed only after the PII/session fences.
-          const file = join(opts.stateDir, `context-checkpoint-${by}.json`);
-          writeFileSync(`${file}.tmp`, JSON.stringify({ at: Date.now(), instanceId, session: pending.session, summary }), { mode: 0o600 });
-          chmodSync(`${file}.tmp`, 0o600);
-          renameSync(`${file}.tmp`, file);
-          pending.done(summary);
-          if (config.memory.enabled) await memory.save({ text: summary, title: `agent-hub ${by} context checkpoint`, project: memoryProject, metadata: { peer: by, kind: "handover" } }).catch(() => undefined);
-          event({ type: "checkpoint", peer: by, reason: "context", fields: [...checkpointNames] });
-          notify(`context: ${by} checkpoint saved locally; no tasks or session changed`);
-          return "context checkpoint saved locally; keep your tasks and session, the operator decides the next step";
-        }
-        if (a.request_id && a.request_id !== pending.requestId) throw new Error("checkpoint request_id does not match");
-        budget.checkpointed(by, summary);
-        event({ type: "checkpoint", peer: by, reason: "quota", fields: [...checkpointNames] });
-        pending.done(summary);
-        return "checkpoint received; you will be paused now and resumed when your window resets";
-      }
-      case "hub_task_list": {
-        let releaseId: number | undefined;
-        if (a.release !== undefined) {
-          if (typeof a.release !== "string" || !a.release || a.release.length > 100) throw new PreEffectToolRefusal("invalid release filter");
-          const release = /^#[1-9]\d*$/.test(a.release) ? board.release(Number(a.release.slice(1))) : board.releases().find(item => item.name === a.release);
-          if (!release) throw new PreEffectToolRefusal("no such release");
-          releaseId = release.id;
-        }
-        // #1083: an agent always pages (default 50 compact rows) because the whole board is over every tool-output limit; the person's console keeps the full array unless it names a paging argument.
-        const listQuery = parseListQuery(a, by !== USER);
-        const shown = board.list(a.ready === true ? "proposed" : a.state).filter((t) => (by === USER || t.state !== "backlog") && (releaseId === undefined || t.release === releaseId) && (a.ready !== true || !tasks.waitsFor(t).length));
-        const listRow = (t: Task) => { const publicTask = tasks.publicView(t); const view: Record<string, unknown> = onPrem ? { ...t, ...holderReasons(publicTask) } : publicTask; const { history: _h, ...rest } = view; return { ...rest, flowRevision: t.history.length, ...(a.columnMetadata === true ? { started: taskHasStarted(t) } : {}) }; };
-        if (!listQuery) return JSON.stringify(shown.map(listRow));
-        const page = pageTasks(shown, listQuery);
-        return JSON.stringify({ tasks: page.rows.map(t => listQuery.detail ? listRow(t) : compactRow(listRow(t))), total: page.total, ...(page.next ? { next: page.next } : {}) });
-      }
-    }
-    if (op === "task_show" && by !== USER) {
-      const task = board.get(Number(a.id));
-      if (task?.state === "backlog") throw new PreEffectToolRefusal("backlog is read through planner tools");
-      if (!task) return JSON.stringify(`no task #${a.id}`);
-      const peerDeliverables = await tasks.deliverableStatus(task);
-      return JSON.stringify({ ...reviewerView(by, publicConductorTask(task, (t) => tasks.publicView(t, true))), ...briefField(task), ...(peerDeliverables ? { deliverables: peerDeliverables } : {}), flowRevision: task.history.length });
-    }
-    if (op === "route_explain" && by !== USER) {
-      if (a.id !== undefined && board.get(Number(a.id))?.state === "backlog") throw new PreEffectToolRefusal("backlog is read through planner tools");
-      return tasks.publicExplain(a.id !== undefined ? Number(a.id) : { title: String(a.title ?? ""), class: a.class as TaskClass }).join("\n");
-    }
-    if (op === "deliverables" && by !== USER) {
-      // #933: an agent's list holds only the rows hub_task_show would show it (conductor or planner any non-backlog task, an owner or reviewer its own), through the same public records.
-      if (a.task !== undefined && (!Number.isSafeInteger(a.task) || (a.task as number) <= 0)) throw new PreEffectToolRefusal("task must be a positive integer");
-      const visible = (task: Task) => taskShowAllowed(by, task, config.roles, tasks.isConfiguredPlanner(by));
-      return JSON.stringify(await tasks.deliverableList({ ...(a.task !== undefined ? { task: a.task as number } : {}), approvedOnly: a.approved === true, check: a.check === true, visible }));
-    }
-    if (op === "task_label_check" && by !== USER) {
-      // #933: an agent labels only a task it owns; the CLI writes the research record after this answer.
-      const task = Number.isSafeInteger(a.id) && a.id > 0 ? board.get(a.id) : undefined;
-      if (!task || task.owner !== by) throw new PreEffectToolRefusal(`task #${Number.isSafeInteger(a.id) ? a.id : "?"} is not yours: an agent labels its own task only`);
-      return JSON.stringify({ task: task.id, owner: by });
-    }
-    if (op === "task_unassign" && by !== USER) {
-      if (a.role !== undefined && a.role !== "owner" && a.role !== "reviewer") throw new PreEffectToolRefusal("role must be owner or reviewer");
-      if (a.revision !== undefined && (!Number.isSafeInteger(a.revision) || a.revision < 0)) throw new PreEffectToolRefusal("revision must be a nonnegative integer");
-      return line(await tasks.unassign(a.id, by, true, a.role, a.revision));
-    }
-    if (op === "roadmap_sync" || op === "roadmap_export") {
-      if (!a || typeof a !== "object" || Array.isArray(a) || Object.hasOwn(a, "apply") || Object.hasOwn(a, "confirm")) throw new PreEffectToolRefusal("roadmap preview accepts no apply or confirmation fields");
-      return JSON.stringify(op === "roadmap_sync" ? await tasks.roadmapSync(by, a) : await tasks.roadmapExport(by, a));
-    }
-    if (by !== USER && !(Object.hasOwn(CONDUCTOR_TASK_OPS, op) && operationalContext.getStore()?.actor === by)) throw new Error(`${op} is a console command`);
-    switch (op) {
-      case "release_new":
-        return JSON.stringify(await tasks.newRelease(by, { name: a.name, goal: a.goal, order: a.order }));
-      case "claim_verdict": { // #901: same person-only record; a synthesis descriptor is validated transiently, never retained.
-        const claim = { slot: a.slot, verdict: a.verdict, ...(a.model === undefined ? {} : { model: a.model }), ...(a.modelVerdict === undefined ? {} : { modelVerdict: a.modelVerdict }), ...(a.synthesis === undefined ? {} : { synthesis: a.synthesis }) };
-        const task = a.synthesis === undefined ? tasks.recordClaimVerdict(by, a.id, claim) : await tasks.recordSynthesisClaimVerdict(by, a.id, claim, a.manifest);
-        return JSON.stringify({ task: task.id, recorded: task.history.at(-1)?.claim });
-      }
-      case "github_import":
-        return JSON.stringify(await tasks.importGitHub(by, { repo: a.repo, label: a.label, milestone: a.milestone }));
-      // R3 (#1481): not in CONDUCTOR_TASK_OPS on purpose: only the person imports GitHub milestones, and a dry run is the default.
-      case "roadmap_import_github":
-        return JSON.stringify(await tasks.roadmapImportGitHub(by, { repo: a.repo, apply: a.apply }));
-      case "roadmap_sync_apply":
-        if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => !["apply", "confirm"].includes(key)) || a.apply !== true) throw new PreEffectToolRefusal("invalid roadmap sync operation; preview before applying");
-        return JSON.stringify(await tasks.roadmapSync(by, a));
-      case "roadmap_export_apply":
-        if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => !["issue", "apply", "confirm"].includes(key)) || a.apply !== true) throw new PreEffectToolRefusal("invalid roadmap export operation; preview before applying");
-        return JSON.stringify(await tasks.roadmapExport(by, a));
-      case "release_show": {
-        const release = a.id !== undefined ? (Number.isSafeInteger(a.id) && a.id > 0 ? board.release(a.id) : undefined) : board.releases().find(release => release.name === a.name);
-        if (!release) throw new PreEffectToolRefusal("no such release");
-        return JSON.stringify(tasks.releaseList(USER).find(row => row.id === release.id));
-      }
-      case "release_change": {
-        const release = a.id !== undefined ? (Number.isSafeInteger(a.id) && a.id > 0 ? board.release(a.id) : undefined) : board.releases().find(release => release.name === a.name);
-        if (!release) throw new PreEffectToolRefusal("no such release");
-        if (!a.fields || typeof a.fields !== "object" || Array.isArray(a.fields) || Object.hasOwn(a.fields, "id") || Object.hasOwn(a.fields, "revision")) throw new PreEffectToolRefusal("invalid release fields");
-        const updated = tasks.changeRelease(by, { ...a.fields, id: release.id, revision: a.revision });
-        return JSON.stringify(tasks.releaseList(USER).find(row => row.id === updated.id));
-      }
-      case "backlog_pull":
-      case "backlog_return":
-        return line(await tasks.moveBacklog(by, a.id, op === "backlog_pull"));
-      // #335: the person's schedule commands; #933: the admitted conductor's too. Tasks refuses any other actor.
-      case "schedule_list":
-        if (by !== USER) throw new PreEffectToolRefusal("schedule list is a console command");
-        return JSON.stringify(scheduleViews(scheduleEntries(), schedulesStore.rows(), scheduleNow(), tasks.openScheduled(), tasks.schedulesHeld() || opts.schedulesHeld?.() === true));
-      case "schedule_run": {
-        // The run is registered with the shutdown drain, so `stopOnce` waits for it, as for a timer pass, before the board and the store close (#335). A run that arrives
-        // once stop has begun is refused earlier still, by the control layer ("hub is stopping"); the test below holds that, so nothing here repeats it.
-        const run = tasks.runScheduleNow(by, schedulesStore, scheduleEntries(), a.id, scheduleNow(), () => opts.schedulesHeld?.() === true);
-        const drained = run.then(() => undefined, () => undefined);
-        manualSchedulePasses.add(drained); void drained.finally(() => manualSchedulePasses.delete(drained));
-        return JSON.stringify(await run);
-      }
-      case "schedule_pause":
-      case "schedule_resume":
-        tasks.setSchedulePaused(by, schedulesStore, scheduleEntries(), a.id, op === "schedule_pause", scheduleNow());
-        return JSON.stringify(scheduleViews(scheduleEntries(), schedulesStore.rows(), scheduleNow(), tasks.openScheduled(), tasks.schedulesHeld() || opts.schedulesHeld?.() === true).filter(view => view.id === a.id));
-      // #1329 part 1: `ahub memory review on|off|status`. Person only: it is deliberately absent from CONDUCTOR_TASK_OPS, so the
-      // gate above refuses every other caller. The switch is the machine-local `memory.review.enabled` key, written through the
-      // same writer and loader check as `ahub settings set`, so enabling without both caps is refused by the config, not here;
-      // a store write beside it makes the change take effect now instead of at the next period, and `off` cancels the card the
-      // last run left open through `Tasks.cancel`, the normal cancel path (AC2).
-      case "memory_review": {
-        const reviewView = () => scheduleViews(scheduleEntries(), schedulesStore.rows(), scheduleNow(), tasks.openScheduled(), tasks.schedulesHeld() || opts.schedulesHeld?.() === true).find(candidate => candidate.id === MEMORY_REVIEW_SCHEDULE_ID);
-        const action = a.action;
-        if (action === "status") {
-          const view = reviewView();
-          // #1329 AC5: the spend is the hub's own counted tokens for the last card and, when one is open, for this week.
-          const open = tasks.openScheduled().get(MEMORY_REVIEW_SCHEDULE_ID);
-          const card = open === undefined ? undefined : board.get(open);
-          const spend = card ? reviewSpend(card) : undefined;
-          return JSON.stringify({ action: "status", enabled: config.memory.review?.enabled === true, review: config.memory.review ?? MEMORY_REVIEW_DEFAULTS,
-            ...(spend ? { spend, ...(card ? { task: card.id } : {}) } : {}), ...(view ? { schedule: view } : {}) });
-        }
-        if (action !== "on" && action !== "off") throw new PreEffectToolRefusal("memory review takes on, off or status; ahub memory review status shows the switch");
-        const def = settingDef("memory.review.enabled");
-        if (typeof def === "string") throw new PreEffectToolRefusal(`this hub has no memory.review setting; upgrade it, then run ahub memory review ${action}`);
-        // The fence and the cancellation come before the config write: the write reloads the entries, and a pass already past its
-        // hold check must meet the paused epoch rather than a schedule list that no longer explains why it is running.
-        let cancelled: number | undefined;
-        if (action === "off") {
-          // #335's epoch, set before the write on purpose: the `tasks.cancel` below yields, so a timer pass can begin while the
-          // config still says enabled, and that pass has to meet the paused epoch. Nothing has to undo it afterwards: the row
-          // goes with the entry the reload drops (`Tasks.proposeFromSchedules` prunes a removed schedule).
-          schedulesStore.setPaused(MEMORY_REVIEW_SCHEDULE_ID, true, scheduleNow());
-          const open = tasks.openScheduled().get(MEMORY_REVIEW_SCHEDULE_ID);
-          if (open !== undefined) { await tasks.cancel(open, by, { reason: "ahub memory review off stopped the schedule" }); cancelled = open; }
-        }
-        writeConfigSetting(opts.cwd, opts.stateDir, def, action === "on", scratch => configWriteCheck(scratch, "terminal", def.path.join(".")));
-        const reloaded = await reloadConfig("terminal", def.key);
-        // The write is on disk, so the switch survives a restart either way; only this daemon's view of it failed to catch up.
-        if (reloaded.ok !== true) throw new Error(`memory.review.enabled was ${action === "on" ? "set" : "cleared"} in .agenthub/config.local.json but this hub did not apply it: ${sanitize(typeof reloaded.error === "string" ? reloaded.error : "the reload failed")}; fix the config and run ahub memory review status`);
-        // `on` clears the pause here rather than leaving it to the reload: a key that is already `true` changes nothing, so
-        // there is no reload to carry the fence, and this command must still resume a schedule a person paused by hand.
-        if (action === "on") schedulesStore.setPaused(MEMORY_REVIEW_SCHEDULE_ID, false, scheduleNow());
-        const view = reviewView();
-        return JSON.stringify({ action, enabled: action === "on", review: config.memory.review ?? MEMORY_REVIEW_DEFAULTS, ...(cancelled === undefined ? {} : { cancelled }), ...(view ? { schedule: view } : {}) });
-      }
-      // #334: natural-language intake. Person only, except approve for the admitted conductor (#933): Tasks refuses any other actor.
-      case "intake": {
-        const result = await tasks.intake(by, { text: a.text, sources: a.sources });
-        return JSON.stringify({ draft: tasks.publicView(result.draft), children: result.children.map(child => tasks.publicView(child)), split: result.split, ...(result.reason ? { reason: result.reason } : {}) });
-      }
-      case "intake_approve":
-        return JSON.stringify((await tasks.approveIntake(by, a.id)).map(task => tasks.publicView(task)));
-      case "intake_discard":
-        return JSON.stringify((await tasks.discardIntake(by, a.id)).map(task => tasks.publicView(task)));
-      // #514b: the person's verdict on a recurring-criterion candidate. Person only (Tasks refuses any other `by`, and the generic gate above already refuses every non-person caller, the configured
-      // conductor included: none of these is in CONDUCTOR_TASK_OPS). Accept writes ONE key, derived from the card's key line, through the settings writer.
-      // #1642 T2: `--accepted` reads what each followed line did, against the checklist this project uses now. A config that does not load reads no checklist: refused, never an empty one.
-      case "learn_list": {
-        if (a.accepted !== true) return JSON.stringify(tasks.learnCandidates(by, { all: a.all === true }));
-        const stored = storedConfig();
-        if (!stored) throw new PreEffectToolRefusal("the config files do not load; no checklist was read. Fix .agenthub/config.json or config.local.json in your editor, then run ahub learn list --accepted again");
-        const current = resolveProfile(stored.profile, stored.profile_overrides).review_checklist ?? [];
-        return JSON.stringify({ view: "accepted", minReviewed: FOLLOWUP_DEFAULTS.minReviewed, ...tasks.learnFollowed(by, current) });
-      }
-      // #445 C1: the person's view of every peer's capabilities, shared or not. Person only (not in CONDUCTOR_TASK_OPS); it shows what a peer offers, never calls it.
-      case "capabilities_list": {
-        const share = readShare(config.invocation?.share), peers: unknown[] = [];
-        for (const id of [...bus.peers.keys()].sort()) {
-          const manifest = await manifestOf(id);
-          if (manifest?.capabilities.length) peers.push({ peer: id, observedAt: manifest.observedAt, permission_mode: permissionMode(id), entries: shareView(id, manifest, share) });
-        }
-        return JSON.stringify({ peers });
-      }
-      case "learn_reject":
-        return JSON.stringify(tasks.publicView(await tasks.learnClose(by, a.id, "rejected")));
-      case "learn_accept": {
-        // A card the person already accepted answers with a success that writes nothing: no config, no undo record, no event. A rejected or otherwise closed card falls through and is refused.
-        const decided = tasks.learnAccepted(by, a.id);
-        if (decided) return JSON.stringify({ card: tasks.publicView(board.get(decided.id)!), accepted: { profile: decided.profile, class: decided.class, criterion: decided.criterion, alreadyAccepted: true, file: ".agenthub/config.local.json" } });
-        const plan = tasks.learnAcceptPlan(by, a.id);
-        const stored = storedConfig();
-        if (!stored) throw new PreEffectToolRefusal("the config files do not load; fix them in your editor first: nothing was written");
-        const active = profileName(stored.profile);
-        if (plan.profile !== active) throw new PreEffectToolRefusal(`this card is for the ${plan.profile} profile and the project's profile is ${active}: nothing was written; reject the card, or switch profile first`);
-        // review_checklist replaces as a unit: extend, or for a removal card shorten, the checklist the profile uses now (the person's, else the shipped one), never start from one line.
-        const current = resolveProfile(stored.profile, stored.profile_overrides).review_checklist ?? [];
-        if ("marker" in plan) {
-          // #1642 T3: exactly the one line the card's criterion names, and only while it is the checklist's own generated line.
-          const removed = withoutChecklistLine(current, plan.marker);
-          if ("refused" in removed) throw new PreEffectToolRefusal(`${removed.refused}. ahub learn reject ${plan.id} closes this card; ahub learn list --all shows the removal cards and their windows`);
-          const written = await settingsSet(LEARN_CHECKLIST.key, removed.list, "terminal", undefined, undefined, `ahub learn accept #${plan.id}: remove the checklist line`, LEARN_CHECKLIST);
-          if (written.ok !== true) throw new PreEffectToolRefusal(`${written.error ?? "the checklist could not be written"}; the removal card stays open: fix what the error names, then run ahub learn accept on it again`);
-          const closed = await tasks.learnClose(by, a.id, "accepted");
-          return JSON.stringify({ card: tasks.publicView(closed), accepted: { kind: "removal", profile: plan.profile, class: plan.class, criterion: plan.criterion, removed: true, lines: removed.list.length, file: ".agenthub/config.local.json", applies: "after a restart (profile contracts are bound at startup)", undo: "ahub settings undo" } });
-        }
-        const next = withChecklistLine(current, plan.line);
-        if ("refused" in next) throw new PreEffectToolRefusal(next.refused);
-        const already = next.list.length === current.length;
-        if (!already) {
-          const written = await settingsSet(LEARN_CHECKLIST.key, next.list, "terminal", undefined, undefined, `ahub learn accept #${plan.id}`, LEARN_CHECKLIST);
-          if (written.ok !== true) throw new PreEffectToolRefusal(String(written.error ?? "the checklist could not be written") + "; the candidate stays open");
-        }
-        // #1642 T1: the before rate rides the closed card's own note, so the outcome view compares against what was true at acceptance.
-        const before = tasks.learnBeforeRate(by, a.id);
-        const closed = await tasks.learnClose(by, a.id, "accepted", before);
-        return JSON.stringify({ card: tasks.publicView(closed), accepted: { kind: "addition", profile: plan.profile, class: plan.class, criterion: plan.criterion, line: plan.line, tasks: plan.tasks, before, lines: next.list.length, alreadyPresent: already, file: ".agenthub/config.local.json", applies: "after a restart (profile contracts are bound at startup)", undo: already ? undefined : "ahub settings undo" } });
-      }
-      case "review_brief": {
-        const task = board.get(Number(a.id));
-        return task ? tasks.briefText(task) || `task #${task.id} names no commit, or is private: no brief` : `no task #${a.id}`;
-      }
-      case "task_show": {
-        const task = board.get(Number(a.id));
-        if (!task) return JSON.stringify(`no task #${a.id}`);
-        const { codeSymbols: _storedCodeSymbols, ...detail } = task;
-        const publicTask = tasks.publicView(task), codeSymbols = publicTask.codeSymbols;
-        const consoleDeliverables = await tasks.deliverableStatus(task);
-        const related = tasks.isPii(task) ? undefined : await taskMemoryResult(task, true).catch(() => ({ items: [], state: "unknown" as const }));
-        const fresh = board.get(task.id);
-        const relatedMemory = related && fresh?.updated === task.updated && !tasks.isPii(fresh) ? { state: related.state, count: related.items.length, ...("head" in related ? { head: related.head } : {}) } : { state: "unknown" };
-        return JSON.stringify({ ...detail, ...holderReasons(publicTask), relatedMemory, ...(publicTask.claims !== undefined ? { claims: publicTask.claims } : {}), ...(publicTask.handoffOrigin ? { handoffOrigin: publicTask.handoffOrigin } : {}), ...(codeSymbols ? { codeSymbols } : {}), ...(consoleDeliverables ? { deliverables: consoleDeliverables } : {}), symbolOverlaps: tasks.symbolOverlaps(task), flowRevision: task.history.length, reviews: board.reviews({ task: task.id }) }, null, 2);
-      }
-      case "deliverables": {
-        // #317 (`ahub deliverables`): the board's deliverable records, person only. `check` measures the files now; without it nothing is opened.
-        if (a.task !== undefined && (!Number.isSafeInteger(a.task) || (a.task as number) <= 0)) throw new PreEffectToolRefusal("task must be a positive integer");
-        return JSON.stringify(await tasks.deliverableList({ ...(a.task !== undefined ? { task: a.task as number } : {}), approvedOnly: a.approved === true, check: a.check === true }));
-      }
-      case "task_assign":
-      case "task_assign_checked": {
-        const peer = peerArg(a.peer, "peer");
-        if (!peer) throw new Error("peer is required");
-        if (a.role !== undefined && a.role !== "owner" && a.role !== "reviewer" && a.role !== "planner") throw new Error("role must be owner, reviewer or planner");
-        if (op === "task_assign_checked" && (typeof a.revision !== "number" || !Number.isSafeInteger(a.revision) || a.revision < 0)) throw new Error("revision must be a nonnegative integer");
-        return line(await tasks.assignTo(a.id, peer, USER, true, a.role, op === "task_assign_checked" ? a.revision : undefined));
-      }
-      case "task_unassign": {
-        if (a.role !== undefined && a.role !== "owner" && a.role !== "reviewer") throw new Error("role must be owner or reviewer");
-        if (a.revision !== undefined && (typeof a.revision !== "number" || !Number.isSafeInteger(a.revision) || a.revision < 0)) throw new Error("revision must be a nonnegative integer");
-        return line(await tasks.unassign(a.id, USER, true, a.role, a.revision));
-      }
-      case "task_escalate":
-        return line(await tasks.escalate(USER, a.id, undefined, undefined, true));
-      case "route_explain": {
-        const trace = tasks.explain(a.id !== undefined ? Number(a.id) : { title: String(a.title ?? ""), class: a.class as TaskClass });
-        return [...trace, ...bus.knownPeers().flatMap(peer => {
-          if (trace.some(line => line.startsWith(`  hold: ${peer}'s queue is held:`))) return [];
-          const hold = queueHold(peer); return hold ? [`${peer} queue: ${hold}`] : [];
-        })].join("\n");
-      }
-      case "turn_revert": {
-        // `ahub undo --context` (issue #33): the conversation half of an undo; the CLI restores the files itself.
-        const turn = turnLog?.get(String(a.turn));
-        if (!turn) throw new Error(`no turn ${a.turn} recorded`);
-        if (!isFixedBuiltinDefinition(definitionOf(turn.peer)) || !definitionOf(turn.peer)?.session.nativeRevert || !turn.native) throw new Error(`turn ${turn.id} has no Codex conversation turn to revert`);
-        if (turnLog!.latest(turn.peer)?.id !== turn.id) throw new Error(`turn ${turn.id} is not Codex's latest turn; reverting it would drop the later ones too`);
-        const codex = bus.peers.get(turn.peer);
-        if (!codex?.revertTurn) throw new Error("codex is not attached");
-        const workspace = turnLog!.workspace(turn.id);
-        if (workspace !== undefined) {
-          const current = readInstanceRoleConfig(opts.cwd), adapter = instanceDefinitionOf(turn.peer, current.instances, current.catalog);
-          if (!current.instances?.[turn.peer] || adapter?.kind !== definitionOf(turn.peer)?.kind) throw new Error("turn workspace declaration changed; inspect before reverting");
-          const validated = resolveExecutionCwd(turn.peer, current.instances, effectiveInstanceRoles(turn.peer, current.instances, current.roles, current.catalog), current.catalog);
-          const bound = executionOwners.get(turn.peer);
-          if (validated !== workspace || executionRoot(turn.peer) !== workspace || bound?.owner !== codex || bound.cwd !== workspace) throw new Error("turn workspace differs from the current native owner; inspect before reverting");
-        }
-        // Nothing may reach Codex while its history is rewritten: a turn started meanwhile would go with the reverted ones.
-        const held = bus.stateOf(turn.peer) !== "paused";
-        if (held) bus.pause(turn.peer);
-        try {
-          await codex.revertTurn(turn.native);
-        } finally {
-          if (held && !manualPaused.has(turn.peer) && !budget.record(turn.peer) && !conductorHolds.has(turn.peer)) bus.resume(turn.peer);
-        }
-        log(`turn_revert ${turn.id}: Codex conversation reverted to before ${turn.native}`);
-        return `Codex's conversation no longer holds turn ${turn.id}`;
-      }
-    }
-    if (op.startsWith("hub_roadmap_")) throw new PreEffectToolRefusal("unknown roadmap operation; use hub_roadmap_list or ahub roadmap list");
-    throw new Error(`unknown task operation ${op}`);
+    return runTaskOpBody(daemonScope, by, op, a, inProcess, piiTurn, toolSocket);
   }
   function recoveryTaskPreface(peer: PeerId): void {
     if (recoveryPhase !== "restored") return;
