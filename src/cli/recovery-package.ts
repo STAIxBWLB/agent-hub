@@ -7,6 +7,7 @@ import { hubHome, realPath } from "../hub/project.ts";
 import { Registry } from "../hub/registry.ts";
 import { AGENT_MEM_HOST_API_RANGE, agentMemHostApiOk, agentMemVersionInRange, isAgentMemFloorRange, readHostApiConstants } from "../hub/agent-mem-range.ts";
 import { MEMORY_RUNTIME_LAYOUTS, REVIEW_RUNTIME_LAYOUT } from "../hub/runtime-package-assets.ts";
+import { parseSessionContract, type SessionContract } from "../hub/upgrade-session-contract.ts";
 
 export type CommandResult = { code: number; stdout: string; stderr: string };
 export type RunCommand = (args: string[], options?: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; input?: string; pipeExitGraceMs?: number }) => Promise<CommandResult>;
@@ -385,16 +386,17 @@ function npmViewJson(stdout: string): unknown {
   return value.length === 1 ? value[0] : undefined;
 }
 
-export async function registryRelease(version: string, run: RunCommand = runCommand): Promise<{ version: string; integrity: string }> {
+export async function registryRelease(version: string, run: RunCommand = runCommand, includeSessionContract = false): Promise<{ version: string; integrity: string; sessionContract?: SessionContract }> {
   exactVersion(version);
-  const result = await run(["npm", "view", `@staix/agent-hub@${version}`, "version", "dist.integrity", "--json"], { timeoutMs: 30_000 });
+  const result = await run(["npm", "view", `@staix/agent-hub@${version}`, "version", "dist.integrity", ...(includeSessionContract ? ["sessionContract"] : []), "--json"], { timeoutMs: 30_000 });
   if (result.code !== 0) throw new Error(`registry metadata unavailable for @staix/agent-hub@${version}`);
   const data = npmViewJson(result.stdout) as Record<string, unknown> | undefined;
   const integrity = data?.["dist.integrity"];
   if (data?.version !== version || typeof integrity !== "string" || !integrity.startsWith("sha512-")) {
     throw new Error(`registry returned an unexpected release identity for @staix/agent-hub@${version} (expected one release with a sha512 integrity from \`npm view --json\`); check \`npm view @staix/agent-hub@${version} version dist.integrity --json\` and your npm version`);
   }
-  return { version, integrity };
+  const sessionContract = includeSessionContract ? parseSessionContract(data.sessionContract) : undefined;
+  return { version, integrity, ...(sessionContract ? { sessionContract } : {}) };
 }
 
 /** #272: the registry's latest release, the target when `--to` is left out. */

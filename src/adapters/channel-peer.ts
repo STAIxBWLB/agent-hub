@@ -7,7 +7,7 @@ import type { ClaudeChannelEvidence } from "./claude-channel-evidence.ts";
 /** Only the control socket operations the peer owns; authentication remains in the daemon. */
 export interface ChannelSocket {
   readyState: number;
-  data: { launchId?: string; claudeSessionId?: string; protocol?: number; standbyId?: string; retainStandby?: boolean; clientPid?: number; clientVersion?: string; channel?: boolean; channelEvidence?: ClaudeChannelEvidence; cwd?: string; peerGeneration?: string | number; detachedByPerson?: boolean; accountLabel?: string };
+  data: { launchId?: string; claudeSessionId?: string; claudeRelay?: boolean; protocol?: number; standbyId?: string; retainStandby?: boolean; clientPid?: number; clientVersion?: string; channel?: boolean; channelEvidence?: ClaudeChannelEvidence; cwd?: string; peerGeneration?: string | number; detachedByPerson?: boolean; accountLabel?: string };
   send(data: string): unknown;
   close(code?: number, reason?: string): void;
 }
@@ -77,6 +77,8 @@ export class WsPeer extends BasePeer {
     return [...this.standbys.values()].map(session => ({ ...session }));
   }
   get managedLaunchId(): string | undefined { return this.attached ? this.sock?.data.launchId : undefined; }
+  get reportedClaudeSessionId(): string | undefined { return this.attached ? this.sock?.data.claudeSessionId : undefined; }
+  get claudeRelay(): boolean { return this.attached && this.sock?.data.claudeRelay === true; }
   /**
    * Who holds this peer now, for display only (#1310). Absent while a newer hello is claiming (the peer reads as offline until its preface ends), while offline and after a detach, so a claimant or a
    * previous owner is never shown as attached. `ownerPid` is the current socket's bounded client pid, `attachedAt` is when its attach completed (not the hello), and `nativeSessionId` appears only

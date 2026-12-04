@@ -892,3 +892,25 @@ publishes the accepted range. It reports the floor limit only when at least
 one setting exceeds its default and the requested range reaches below the
 implementation floor. Retain the scalar field at the accepted
 minimum so published clients can still read the descriptor.
+
+
+## Keep-first Claude upgrades
+
+The package manifest declares one session contract number each for Claude and
+Codex. The project runtime record copies that data from the verified package.
+An unknown contract follows the legacy plan. The upgrade can compare the
+target's published contract and staged manifest before committing the source.
+
+An attached Claude session is eligible for `keep` when the reported live
+session ID is available, its contract matches the target, and its bridge
+fits the target window or it uses the project relay. A live session ID comes
+only from the attached connection. A missing ID follows the legacy plan with
+`session id unknown`. `--recreate` uses the legacy plan and sends an empty
+kept roster.
+
+Prepare validates the kept roster against the current live connections and
+binds it to the operation. Only the busy-state wait for those peers is
+excluded. Commit revalidates every connection's reported session ID.
+Abort, release and preparation expiry clear the roster. A kept session
+reconnects to the replacement without a terminal command and must report
+the original ID.

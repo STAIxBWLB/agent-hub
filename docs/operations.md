@@ -4188,6 +4188,13 @@ Fix the named cause, then run the exact `ahub recovery resume <op>` command in t
 
 ### Side by side project versions (#1039)
 
+For running projects, `ahub upgrade --dry-run` explains which sessions it
+will keep, resume, start fresh or block. A matching attached Claude session
+can stay open when the connection reported its live ID and uses a compatible
+bridge or relay. The keep path needs no Orca terminal command, and a busy kept
+session does not delay the source commit. Use `ahub upgrade --recreate` to
+apply the existing restart plan to every peer.
+
 `ahub --project <path|id> upgrade --to <version>` reviews and changes only that
 project. With no selector, the current project is selected. Its recovery hold is
 per project, so another project can keep working, start, or perform its own
@@ -4202,6 +4209,13 @@ the retained runtime; an older caller refuses with `this project runs X; use X o
 later / ahub upgrade`. A scoped upgrade changes only that project's selection and
 does not refresh the shared manager. The daemon records its claimed instance,
 and readiness confirms the same selection before returning.
+
+The runtime record includes `sessionContract` only for a selected release
+that declares the field in its verified manifest. A project retargeted to an
+earlier release gets the original record layout, so its earlier reader can
+start it. A CLI from before the field was introduced can report a record
+for a newer selection as invalid. Use the selected release's CLI or a newer
+one for that project.
 
 With no runtime record, the first managed startup captures the invoking package
 and its exact first-party memory core under

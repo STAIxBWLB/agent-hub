@@ -2132,6 +2132,10 @@ var init_package = __esm(() => {
   package_default = {
     name: "@staix/agent-hub",
     version: "0.52.0",
+    sessionContract: {
+      claude: 1,
+      codex: 1
+    },
     description: "Native multi-agent hub: Claude Code, Codex, Kimi Code, Pi and local inference as peers in one project",
     license: "MIT",
     type: "module",
@@ -2187,10 +2191,11 @@ var init_package = __esm(() => {
 });
 
 // src/version.ts
-var VERSION;
+var VERSION, SESSION_CONTRACT;
 var init_version = __esm(() => {
   init_package();
   VERSION = package_default.version;
+  SESSION_CONTRACT = package_default.sessionContract;
 });
 
 // src/hub/control-client.ts

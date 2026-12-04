@@ -302,6 +302,8 @@ export interface AdapterDefinition {
     recoveryRefusal?(peer: RecoveryPeer, phase?: "plan" | "restore"): string | undefined;
     personFresh?: boolean;
     missingEvidence?: "rollout" | "transcript";
+    /** Native release contract key for sessions that may be affected by an upgrade. */
+    contractKind?: keyof import("../hub/upgrade-session-contract.ts").SessionContract;
     /** Fixed source-only compatibility reads used by released recovery coordinators. */
     legacyTargetSupport?: { file: "src/hub/peer-catalog.ts"; exportName: "OPTIONAL_PEERS"; refusal: string };
     legacyHeadlessArgv?: { file: "src/hub/start-mode.ts"; exportName: "START_MODE_PEERS"; argv: readonly string[] };

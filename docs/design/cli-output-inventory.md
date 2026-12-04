@@ -100,7 +100,7 @@ Overview width: 79 cells. Dispatch entries: 94. Help command words: 96.
 | ui | commands/ui.ts | 78 | Dashboard / open the local dashboard (24) | Yes | --no-open --json --settings --all --stop | Repeated forms |
 | undo | commands/undo.ts | 79 | History and reports / put back the files a turn changed (33) | Yes | --yes --context | Repeated forms |
 | up | commands/up.ts | 80 | Daemon and runtime / start the daemon and this project's default agents (50) | Yes | --unattended --no-console --no-agents --wait --json | Repeated forms |
-| upgrade | commands/upgrade.ts | 79 | Daemon and runtime / review and upgrade this project (31) | Yes | --project --all-stopped --to --dry-run --yes --json --verbose --color | Repeated forms |
+| upgrade | commands/upgrade.ts | 79 | Daemon and runtime / review and upgrade this project (31) | Yes | --project --all-stopped --to --recreate --dry-run --yes --json --verbose --color | Repeated forms |
 | usage | commands/usage.ts | 79 | History and reports / tokens per group from the roll-up (33) | Yes | --since --by --json --color --peer --limit | Repeated forms |
 | version | commands/version.ts | 40 | Projects / print the installed version (27) | Yes | --version | Repeated forms |
 | watch | commands/watch.ts | 77 | Messages and approvals / watch a headless ACP peer's activity (36) | Yes | --no-thoughts --color | Repeated forms |

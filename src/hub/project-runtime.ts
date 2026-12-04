@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { stageCurrentRuntime, verifyRecoveryTarget, newerVersion, exactVersion } from "../cli/recovery-package.ts";
 import { hubHome, realPath } from "./project.ts";
 import { Registry, type Project } from "./registry.ts";
+import { readSessionContract } from "./upgrade-session-contract.ts";
 import { processLiveness } from "../pi/process-signature.ts";
 import { assertExecutableRuntimeRoot, createProjectRuntimeAccess, readProjectRuntime, writeProjectRuntimeState, type ProjectRuntimeAccess, type ProjectRuntimeIdentity, type ProjectRuntimeSelection } from "./project-runtime-state.ts";
 export { readProjectRuntime } from "./project-runtime-state.ts";
@@ -44,7 +45,8 @@ export function recordProjectRuntime(project: Project, runtime: ProjectRuntimeSe
       || instanceId === null && current.instanceId && processLiveness(current.pid, current.pidSignature) !== "gone")
       throw new Error("project runtime owner changed; refresh before starting");
     verifyProjectRuntime(runtime);
-    writeProjectRuntimeState(project, runtime, instanceId, admitted);
+    const sessionContract = readSessionContract(runtime.root);
+    writeProjectRuntimeState(project, { ...runtime, sessionContract }, instanceId, admitted);
   });
 }
 

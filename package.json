@@ -1,6 +1,10 @@
 {
   "name": "@staix/agent-hub",
   "version": "0.52.0",
+  "sessionContract": {
+    "claude": 1,
+    "codex": 1
+  },
   "description": "Native multi-agent hub: Claude Code, Codex, Kimi Code, Pi and local inference as peers in one project",
   "license": "MIT",
   "type": "module",
