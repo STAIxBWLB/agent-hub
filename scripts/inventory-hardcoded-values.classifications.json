@@ -514,6 +514,7 @@
   "src/adapters/claude-channel.ts:<anonymous>:inline:setTimeout=1000#0": "operational",
   "src/adapters/claude-channel.ts:INBOX_CAP:constant:INBOX_CAP=200#0": "safety floor",
   "src/adapters/claude-channel.ts:reannounce:inline:tries < 2=2#0": "operational",
+  "src/adapters/claude-connection-policy.ts:GAP_HOLD_MS:constant:GAP_HOLD_MS=30000#0": "contract",
   "src/adapters/claude-connection-policy.ts:HELD_CLOSE:constant:HELD_CLOSE=4000#0": "contract",
   "src/adapters/claude-connection-policy.ts:MAX_RECONNECT_DELAY_MS:constant:MAX_RECONNECT_DELAY_MS=30000#0": "operational",
   "src/adapters/claude-connection-policy.ts:WIRE_MISMATCH_CLOSE:constant:WIRE_MISMATCH_CLOSE=4426#0": "contract",
