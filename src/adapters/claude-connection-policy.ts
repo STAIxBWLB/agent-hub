@@ -33,7 +33,7 @@ export function claudeOfflineText(peer: string, reason?: string): string {
 }
 
 /** How long a tool call waits for the hub to come back while it is being replaced (#1807 T4). */
-export const GAP_HOLD_MS = 30_000;
+const GAP_HOLD_MS = 30_000;
 
 export function claudeGapText(peer: string): string {
   return `the hub for this project is being replaced (upgrade or restart); this call was not run for ${peer}. Retry it; if it keeps failing, check ahub status.`;

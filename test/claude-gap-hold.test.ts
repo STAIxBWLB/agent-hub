@@ -1,10 +1,9 @@
 import { expect, test } from "bun:test";
-import { claudeGapText, createGapHold, GAP_HOLD_MS } from "../src/adapters/claude-connection-policy.ts";
+import { claudeGapText, createGapHold } from "../src/adapters/claude-connection-policy.ts";
 
 test("a held item that waits the whole hold expires once, and the text names the upgrade and its next step", async () => {
   const expired: string[] = [];
   const hold = createGapHold<string>({ holdMs: 20, expire: item => expired.push(item) });
-  expect(GAP_HOLD_MS).toBe(30_000);
   expect(hold.add("a", 4)).toBe(true);
   await new Promise(resolve => setTimeout(resolve, 60));
   expect(expired).toEqual(["a"]);
