@@ -11,6 +11,7 @@ import { checkStartAgents, START_AGENTS_ALLOWED } from "../hub/start-agents.ts";
 import { editSdlcText } from "../hub/config-edit.ts";
 import { ADAPTERS } from "../adapters/registry.ts";
 import { ROLE_ALLOWED, ROLE_FLAGS, ROLE_KEYS, parseRoleFlag, planRoles, roleKeyOf, type RoleFlag } from "./init-roles.ts";
+import { isRecord as isObject } from "../primitives.ts";
 
 export type InitSettingFile = "config.json" | "config.local.json" | "sdlc.toml";
 export const SDLC_MODES = ["off", "advise", "enforce"] as const;
@@ -140,7 +141,6 @@ export function parseInitSettings(args: readonly string[]): { request: InitSetti
   return { request, rest };
 }
 
-const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const valueAt = (doc: Record<string, unknown>, path: readonly string[]): unknown => path.reduce<unknown>((at, key) => isObject(at) ? at[key] : undefined, doc);
 
 const indentOf = (text: string, at: number): string => { const lineStart = text.lastIndexOf("\n", at - 1) + 1; return /^[ \t]*/.exec(text.slice(lineStart))![0]; };

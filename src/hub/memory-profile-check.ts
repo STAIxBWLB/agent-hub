@@ -6,6 +6,7 @@ import { canonicalPath, hubHome, realPath } from "./project.ts";
 import { processLiveness, type Liveness } from "../pi/process-signature.ts";
 import type { Project } from "./registry.ts";
 import { MEMORY_SPLIT_INCOMPLETE, shardProfileForProject, type UnboundMemoryProfileReceipt } from "./memory-profile.ts";
+import { isRecord as object } from "../primitives.ts";
 
 export interface ExpectedMemoryProfile {
   home: string;
@@ -49,7 +50,6 @@ export interface MemoryProfileCheck {
   daemons: CheckedMemoryDaemon[];
   reason?: string;
 }
-const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const revision = (value: unknown): value is string => value === "absent" || typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const generationCapable = (version: string): boolean => {
   const parts = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.exec(version);

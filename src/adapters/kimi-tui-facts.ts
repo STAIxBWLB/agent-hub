@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { homedir } from "node:os";
 import { realPath } from "../hub/project.ts";
 import type { NativeFactsInput, NativeFactsPort, NativeFactsTranscript } from "./registry-types.ts";
+import { isRecord as record } from "../primitives.ts";
 
 const EVENTS = ["TurnStarted", "Stop", "StopFailure", "Interrupt", "SessionEnd", "TaskStarted", "Notification"] as const;
 const SESSION = /^session_[A-Za-z0-9_-]{1,120}$/;
@@ -14,7 +15,6 @@ const WIRE_CAP = 8 * 1024 * 1024;
 const TASK_CAP = 64 * 1024;
 const MAX_AGENTS = 256;
 const MAX_TASKS = 256;
-const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const integer = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const inside = (root: string, path: string) => { const rel = relative(root, path); return rel !== "" && rel !== ".." && !rel.startsWith("../") && !isAbsolute(rel); };
 

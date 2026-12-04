@@ -6,13 +6,13 @@ import { replaceJsonValue } from "./json-text-spans.ts";
 import { shellQuote } from "./shell-quote.ts";
 import { stableBunRuntime, stablePackageRoot } from "./install-paths.ts";
 import type { ClaudeHome } from "./claude-homes.ts";
+import { isRecord as object } from "../primitives.ts";
 
 export interface ClaudeProfileHookOptions { script?: string; runtime?: string; instruction?: boolean }
 export interface ClaudeProfileHookCheck { state: "installed" | "missing" | "refused"; reason: string; outdated?: true }
 export interface ClaudeProfileHookInstall extends ClaudeProfileHookCheck { changed: boolean }
 const MAX_SETTINGS_BYTES = 1024 * 1024;
 const validPath = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 4096 && isAbsolute(value) && !/[\x00-\x1f\x7f]/.test(value);
-const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const owned = (info: Stats) => !!process.getuid && info.uid === process.getuid() && (info.mode & 0o022) === 0;
 const same = (left: Stats | undefined, right: Stats | undefined) => !left && !right || !!left && !!right && left.dev === right.dev && left.ino === right.ino;
 

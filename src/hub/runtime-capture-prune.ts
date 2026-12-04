@@ -11,6 +11,7 @@ import { readProjectRuntimeReference, projectRuntimeFile } from "./project-runti
 import { Registry, REGISTRY_DB_BUSY_TIMEOUT_MS } from "./registry.ts";
 import { anyRecoveryHold, retireOperation } from "./recovery-store.ts";
 import { MEMORY_RUNTIME_LAYOUTS, REVIEW_RUNTIME_LAYOUT } from "./runtime-package-assets.ts";
+import { isRecord as object } from "../primitives.ts";
 
 export interface RuntimeCapturePrunePlan { remove: string[]; kept: string[]; deferred?: string }
 export interface RuntimeCapturePruneResult { removed: string[]; kept: string[]; quarantined?: string[]; deferred?: string }
@@ -37,7 +38,6 @@ export const RUNTIME_PRUNE_MAX_BATCH = 3;
 export const RUNTIME_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 const RUNTIME_PRUNE_ADMISSION_BUSY_TIMEOUT_MS = 1;
 function fail(reason: string): never { throw new Error(reason); }
-const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const stamp = (info: Stats | undefined): string | null => info ? JSON.stringify([info.dev, info.ino, info.mode, info.nlink, info.size, info.mtimeMs, info.ctimeMs]) : null;
 function tick(budget?: LockBudget): void {
   if (budget && (--budget.remaining < 0 || performance.now() > budget.deadline)) fail("runtime retention metadata lock budget exhausted");

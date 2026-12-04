@@ -1,5 +1,6 @@
 import matrixJson from "../../templates/presets/confirmation-matrix.json";
 import { ADAPTERS } from "../adapters/registry.ts";
+import { isRecord as isObject } from "../primitives.ts";
 
 /**
  * #999 T0: the model-free inventory of every place a person is asked to confirm during a standard task, per agent kind and
@@ -84,7 +85,6 @@ export function catalogKinds(): CatalogKind[] {
 }
 
 const same = (left: readonly string[], right: readonly string[]): boolean => left.length === right.length && [...left].sort().join("\0") === [...right].sort().join("\0");
-const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const oneOf = <T extends string>(list: readonly T[], value: unknown): value is T => typeof value === "string" && (list as readonly string[]).includes(value);
 
 /** Every kind and environment the rows cover, or name: a pair with neither the two required points nor an `unavailable` entry is a gap. */

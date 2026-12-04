@@ -1,5 +1,6 @@
 import { NEVER_EDITABLE, SETTINGS } from "./settings.ts";
 import { DEFAULT_BRIDGE_WINDOW } from "./protocol-window.ts";
+import { isRecord as isObject } from "../primitives.ts";
 
 /**
  * #689: which structural keys a person may edit, and from where.
@@ -32,7 +33,6 @@ const REGISTRY_PREFIXES = ["roster", "tasks.wip_limits", "permission_modes", "ca
 const registryKey = (key: string): boolean => SETTINGS.some(def => def.key === key || def.path.join(".") === key) || REGISTRY_PREFIXES.some(prefix => key === prefix || key.startsWith(`${prefix}.`));
 
 const refuse = (reason: string): { refused: string } => ({ refused: `${reason}; nothing was written` });
-const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 
 /**
  * The tier of one edit. `value` is only read for a whole `instances.<id>` object, whose fields are classified one by one
