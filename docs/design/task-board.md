@@ -12,6 +12,15 @@ tags: [agent-hub, dogfood]
 paths:
   - src/hub/review-budget.ts
   - src/hub/tasks.ts
+  - src/hub/tasks-audit.ts
+  - src/hub/tasks-backlog.ts
+  - src/hub/tasks-experiment.ts
+  - src/hub/tasks-handoff.ts
+  - src/hub/tasks-release.ts
+  - src/hub/tasks-specs.ts
+  - src/hub/tasks-study.ts
+  - src/hub/tasks-survey.ts
+  - src/hub/tasks-types.ts
   - src/hub/sdlc.ts
   - src/hub/build-entry.ts
   - src/hub/sdlc-metrics.ts

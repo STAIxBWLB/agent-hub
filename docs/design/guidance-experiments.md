@@ -12,6 +12,7 @@ tags: [agent-hub]
 paths:
   - src/hub/roles.ts
   - src/hub/guidance-variants.ts
+  - src/hub/tasks-guidance.ts
   - test/guidance-variants.test.ts
   - test/fixtures/guidance-variant-v1.json
   - test/guidance-variants-lifecycle.test.ts
