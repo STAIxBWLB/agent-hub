@@ -338,7 +338,7 @@ test("delivery completion replay remains bound to the attached socket and genera
 test("the final revoked-owner reply fence preserves uncertainty metadata without returning cached text", () => {
   const source = readFileSync(join(import.meta.dir, "../src/hub/daemon.ts"), "utf8");
   const start = source.indexOf("    const reply = (body: Record<string, unknown>) => {", source.indexOf("  function onMessage("));
-  const end = source.indexOf("    const runTaskRequest", start);
+  const end = source.indexOf("    if (!c.authed) {", start);
   expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
   const snippet = new Bun.Transpiler({ loader: "ts" }).transformSync(source.slice(start, end));
   const makeReply = new Function("c", "msg", "sock", "operationalRequestLabel", "currentExternalTools", "currentImplementerTools", "event", "operationalRefusal", "OPERATIONAL_PERSON_GUIDANCE", "toolWriteOperation", "toolWriteUnknownReply", "controlWriteSpan", "finishControlWrite", `let refusalRecorded = false; ${snippet}; return reply;`);

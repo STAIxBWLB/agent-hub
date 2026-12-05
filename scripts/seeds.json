@@ -891,8 +891,8 @@
     },
     {
       "id": "task-role-console-wire",
-      "file": "src/hub/daemon.ts",
-      "search": "if (c.role !== \"console\" && (c.role !== \"tools\" || !c.peer || c.toolsOwner || c.externalOwner || readOnlyPeer(c.peer) || contextPii(c.peer))) return void reply({ ok: false, error: \"task roles are a person command\" });",
+      "file": "src/hub/control/board-messages.ts",
+      "search": "if (c.role !== \"console\" && (c.role !== \"tools\" || !c.peer || c.toolsOwner || c.externalOwner || scope.readOnlyPeer(c.peer) || scope.contextPii(c.peer))) return void reply({ ok: false, error: \"task roles are a person command\" });",
       "replacement": "if (false) return void reply({ ok: false, error: \"task roles are a person command\" });",
       "testFile": "test/role-settings.test.ts",
       "testName": "agent shells and tools clients cannot mutate session or existing task roles (#295)"
@@ -1651,9 +1651,9 @@
     },
     {
       "id": "sdlc-aggregate-backlog-floor",
-      "file": "src/hub/daemon.ts",
-      "search": "task.state !== \"backlog\" && (task.sdlc || lifecycleConfig.mode !== \"off\" || lifecycleConfig.workflow === \"gsd-lite\")",
-      "replacement": "(task.sdlc || lifecycleConfig.mode !== \"off\" || lifecycleConfig.workflow === \"gsd-lite\")",
+      "file": "src/hub/control/sdlc-messages.ts",
+      "search": "task.state !== \"backlog\" && (task.sdlc || scope.lifecycleConfig.mode !== \"off\" || scope.lifecycleConfig.workflow === \"gsd-lite\")",
+      "replacement": "(task.sdlc || scope.lifecycleConfig.mode !== \"off\" || scope.lifecycleConfig.workflow === \"gsd-lite\")",
       "testFile": "test/sdlc-status-default.test.ts",
       "testName": "#1856 AC3 neither the bare default nor --all lists a backlog card that has sdlc state"
     },
