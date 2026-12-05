@@ -1,5 +1,5 @@
 import { DecisionRouteController, type DecisionHost, type DecisionTrace, type DecisionSelection, DecisionPolicyChangedError } from "./decision.ts";
-import type { ChatMessage, ChatResult } from "../../omniroute/client.ts";
+import type { ChatMessage, ChatResult, ChatOptions } from "../../omniroute/client.ts";
 import { AdvisorTrigger } from "./advisor-trigger.ts";
 import { buildAdvisorRequest, buildEscalationRequest, planningInstruction, redoFeedback } from "./hub-prompts.ts";
 import { captureJudgeConversation, captureRouteView } from "./conversation-view.ts";
@@ -22,7 +22,7 @@ export interface RouteEvent extends Partial<SwitchTrace>, Partial<DecisionTrace>
 export interface AdvisorEvent { route: string; trigger: string; verdict: "approve" | "redo" | "failed"; discardedChars: number }
 interface RouteState { fingerprint: string; stage: FallbackStageState; pin?: Tier; plan: PlanPhase; escalation: EscalationControl; advisor: AdvisorTrigger }
 export interface RouteHost extends DecisionHost {
-  execute: (model: string, messages: ChatMessage[], judge: boolean, signal: AbortSignal, maxTokens?: number) => Promise<ChatResult>;
+  execute: (model: string, messages: ChatMessage[], judge: boolean, signal: AbortSignal, maxTokens?: number, decisionChoice?: ChatOptions["decisionChoice"]) => Promise<ChatResult>;
   /** Read on every stage call (#197); absent is the shadow default. */
   staySwitch?: () => StaySwitchPolicy | undefined;
   onRoute?: (event: RouteEvent) => void;
@@ -114,8 +114,11 @@ export class HubRouteRuntime {
     }
     const picked = this.decisions.confirm(proposed);
     source = picked.trace ? "decision" : source;
+    if (picked.apply) model = picked.apply.alias;
     let decisionId = this.emitRoute({ route, tier: model, source, score, ms: performance.now() - started, ...trace, ...picked?.trace }, labelTurn, dimensions, pii, messages);
-    const result = await this.host.execute(model, sent, false, signal);
+    const result = picked.apply
+      ? await this.host.execute(model, sent, false, signal, undefined, { effort: picked.apply.effort, assertCurrent: () => { this.decisions.confirm(picked); } })
+      : await this.host.execute(model, sent, false, signal);
     phaseGuard?.("executor reply");
     if (config.type !== "escalation" || state.escalation.snapshot().latched) return this.withDecision(result, decisionId);
     const conversation = captureJudgeConversation([...messages, result.message]);

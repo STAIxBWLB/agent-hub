@@ -5,7 +5,7 @@ import { AMBIGUOUS_BAND_DEFAULT, AMBIGUOUS_BAND_MAX } from "./stage-fallback.ts"
 export interface HubRoute {
   type: "stage" | "plan_execute" | "advisor" | "escalation" | "decision";
   decision_backend?: "adec";
-  decision_mode?: "off" | "shadow";
+  decision_mode?: "off" | "shadow" | "enforce";
   adec_endpoint?: string;
   policy_id?: string;
   candidates?: { alias: string; efforts: string[] }[];
@@ -96,11 +96,11 @@ const SERVICE_FIELDS = ["decision_backend", "decision_mode", "policy_id", "adec_
 function parseServiceConfig(id: string, r: Record<string, unknown>): Pick<HubRoute, "decision_backend" | "decision_mode" | "adec_endpoint"> {
   const problem = (field: string, step: string): never => { throw new Error(`routing.toml: invalid ${id}.${field}; ${step}`); };
   if (r.decision_backend !== "adec") problem("decision_backend", 'set decision_backend = "adec" for a loopback policy service');
-  if (r.decision_mode === "enforce") throw new Error("decision_mode enforce is not available yet; use shadow; tracked in #554");
-  if (r.decision_mode !== undefined && !["off", "shadow"].includes(String(r.decision_mode))) problem("decision_mode", 'use "off" or "shadow"');
+  if (r.decision_mode === "enforce" && r.type !== "decision") throw new Error("decision_mode enforce is not available yet; use shadow; tracked in #554");
+  if (r.decision_mode !== undefined && (typeof r.decision_mode !== "string" || !["off", "shadow", "enforce"].includes(r.decision_mode))) problem("decision_mode", 'use "off", "shadow", or "enforce" on a decision route');
   if (typeof r.policy_id !== "string" || !/^[a-z0-9][a-z0-9._-]{0,49}$/.test(r.policy_id)) problem("policy_id", "name a configured adec policy with 1 to 50 lowercase identifier characters");
   const endpoint = r.adec_endpoint ?? "http://127.0.0.1:8740/v1/route";
   if (!isAdecRouteEndpoint(endpoint)) return problem("adec_endpoint", "use an HTTP numeric loopback /v1/route URL without credentials, query or fragment");
   if (r.decision_timeout_ms !== undefined && (!Number.isSafeInteger(r.decision_timeout_ms) || Number(r.decision_timeout_ms) < 1 || Number(r.decision_timeout_ms) > 30_000)) problem("decision_timeout_ms", "use 1 to 30000 milliseconds");
-  return { decision_backend: "adec", decision_mode: (r.decision_mode ?? "off") as "off" | "shadow", adec_endpoint: endpoint };
+  return { decision_backend: "adec", decision_mode: (r.decision_mode ?? "off") as HubRoute["decision_mode"], adec_endpoint: endpoint };
 }

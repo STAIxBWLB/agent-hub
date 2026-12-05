@@ -24,10 +24,10 @@ function project(roster: Record<string, boolean>, peers?: readonly string[]): { 
   return { dir, env };
 }
 
-async function routingRow(fixture: { dir: string; env: NodeJS.ProcessEnv }): Promise<{ name: string; level: string; detail: string }> {
+async function routingRow(fixture: { dir: string; env: NodeJS.ProcessEnv }, name = "routing classes"): Promise<{ name: string; level: string; detail: string }> {
   const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "doctor", "--json"], { cwd: fixture.dir, env: fixture.env, stdout: "pipe", stderr: "pipe" });
   const [output] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-  return (JSON.parse(output) as { name: string; level: string; detail: string }[]).find(item => item.name === "routing classes")!;
+  return (JSON.parse(output) as { name: string; level: string; detail: string }[]).find(item => item.name === name)!;
 }
 
 test("routing classes warns for a rostered implementer that no class list names", async () => {
@@ -57,3 +57,19 @@ test("routing classes warns for a rostered implementer that no class list names"
     expect(unshipped.detail).toContain("no such file yet, so the shipped default is in use");
   } finally { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); }
 }, 60_000);
+
+test("doctor names decision routes with enforce enabled", async () => {
+  try {
+    const fixture = project({ codex: true }, ["codex"]);
+    const path = join(fixture.dir, ".agenthub", "routing.toml");
+    writeFileSync(path, readFileSync(path, "utf8") + `
+[hub_routes."hub/decision"]
+type = "decision"
+decision_backend = "adec"
+decision_mode = "enforce"
+policy_id = "test"
+candidates = [{ alias = "fast", efforts = ["low"] }]
+`);
+    expect(await routingRow(fixture, "adec route")).toMatchObject({ level: "ok", detail: '"hub/decision": enforce' });
+  } finally { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); }
+}, 20_000);

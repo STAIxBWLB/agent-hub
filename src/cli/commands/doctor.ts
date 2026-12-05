@@ -107,7 +107,11 @@ export async function run(context: CommandContext) {
           .filter(peer => roster(peer) && ((config.roles[peer] ?? []).includes("implementer") || [...(definitionOf(peer, scope.instances)?.roles ?? [])].includes("implementer")))
           .sort();
         const file = join(cwd, ".agenthub", "routing.toml");
-        const result = classListRow(implementers, loadRouting(cwd), file, existsSync(file));
+        const routing = loadRouting(cwd);
+        const result = classListRow(implementers, routing, file, existsSync(file));
+        for (const [id, route] of Object.entries(routing.hub_routes ?? {})) {
+          if (route.decision_mode === "enforce") row(true, "adec route", `${JSON.stringify(id)}: enforce`);
+        }
         // An advisory row, so it warns rather than failing: only a row the person must repair is a fail.
         checks.push({ name: "routing classes", section: "Config", level: result.ok === undefined ? "warn" : result.ok ? "ok" : "fail", detail: result.detail });
       } catch (error) { row(undefined, "routing classes", `could not be checked: ${error instanceof Error ? error.message : "unknown error"}`); }
