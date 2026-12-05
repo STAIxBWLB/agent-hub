@@ -1,8 +1,7 @@
 name: closing-refs
 
-# #760: fail a PR that GitHub will use to close an issue its title and body only mention (`Refs #N`, or "Does not close #N", which GitHub
-# reads as a closing keyword). The logic and its tests are scripts/check-closing-refs.mjs and test/closing-refs.test.ts; the rule is the
-# "Closing keywords" bullet in AGENTS.md, and docs/agent-notes/tests.md says how to run the check by hand.
+# #1938: the closing-reference rule (AGENTS.md, "Closing keywords") runs from the shared @staix/repo-tools workflow, pinned by full commit
+# SHA (tag v0.1.0), with read-only permissions. The check name stays `closing-refs`, which branch protection requires.
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize]
@@ -13,16 +12,7 @@ permissions:
 
 jobs:
   closing-refs:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-      - name: Compare closing references with the PR text
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: node scripts/check-closing-refs.mjs
+    uses: STAIxBWLB/repo-tools/.github/workflows/closing-refs.yml@82424e6db25023884254f7dd2325189b8e6b931f
+    permissions:
+      contents: read
+      pull-requests: read

@@ -1,0 +1,78 @@
+[
+  {
+    "name": "fresh stamp",
+    "setup": "fresh",
+    "flags": [
+      "--committed"
+    ],
+    "status": 0,
+    "fresh": true,
+    "state": "fresh"
+  },
+  {
+    "name": "covered source changed",
+    "setup": "stale",
+    "flags": [
+      "--require-fresh"
+    ],
+    "status": 1,
+    "fresh": false,
+    "state": "stale"
+  },
+  {
+    "name": "uncommitted documentation evidence",
+    "setup": "dirty",
+    "flags": [
+      "--committed"
+    ],
+    "status": 1,
+    "fresh": false,
+    "state": "fresh"
+  },
+  {
+    "name": "nonancestor stamp",
+    "setup": "nonancestor",
+    "flags": [],
+    "status": 1,
+    "fresh": false,
+    "state": "nonancestor"
+  },
+  {
+    "name": "invalid schema",
+    "setup": "invalid",
+    "flags": [],
+    "status": 1,
+    "fresh": false
+  },
+  {
+    "name": "omitted required documentation stamps",
+    "setup": "missing-required",
+    "flags": [],
+    "status": 1,
+    "fresh": false,
+    "state": "fresh"
+  },
+  {
+    "name": "unstamped documentation page",
+    "setup": "unstamped-page",
+    "flags": [],
+    "status": 1,
+    "fresh": false,
+    "state": "fresh"
+  },
+  {
+    "name": "missing agent-notes directory",
+    "setup": "missing-notes",
+    "flags": [],
+    "status": 1,
+    "fresh": false
+  },
+  {
+    "name": "missing README status version",
+    "setup": "missing-version",
+    "flags": [],
+    "status": 1,
+    "fresh": false,
+    "state": "fresh"
+  }
+]
