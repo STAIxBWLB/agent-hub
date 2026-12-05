@@ -1,3 +1,4 @@
+import { runCompanionCli as cli } from "./helpers/cli-rig.ts";
 import { until600TriesAt5MsWithLabel as until } from "./helpers/until.ts";
 // #1387 T0: ahub is held to docs/contracts/companion-cli-v1.json, the only thing the companion repositories may assume about it.
 import { afterEach, expect, test } from "bun:test";
@@ -121,17 +122,6 @@ async function fixture(companion = false) {
   await until(() => daemon.bus.queueSummary("held").needsReview === 1, "held delivery");
   return { root, home, project, person, stop };
 }
-
-async function cli(home: string, cwd: string, args: string[], preload?: string) {
-  const env = { ...process.env };
-  for (const key of Object.keys(env)) if (key.startsWith("AGENTHUB_") || ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT", "CODEX_THREAD_ID", "QWEN_CODE", "QWEN_CODE_SESSION_ID", "KIMI_CODE"].includes(key)) delete env[key];
-  env.AGENTHUB_HOME = home;
-  const entry = preload ? ["--preload", preload, join(ROOT, "src/cli/main.js")] : [join(ROOT, "src/cli/main.ts")];
-  const child = Bun.spawn([process.execPath, ...entry, ...args], { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-  const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
-  return { code, stdout, stderr };
-}
-
 test("status reply and ahub status/projects --json carry every contract path with its type", async () => {
   const f = await fixture();
   const reply = (await f.person.request({ t: "status", specs: true })).status;

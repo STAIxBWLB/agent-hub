@@ -1,7 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildPacket, gateReport, ledgerPath, readLedger, resolveFinding } from "@staix/agent-review/core";
 import { Board } from "../src/hub/board.ts";
@@ -10,22 +8,19 @@ import { loadRouting } from "../src/hub/routing.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { recordHubReview, type HubReviewRecord } from "../src/hub/review-ledger.ts";
+import { inReview, reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
 
 // #1874 V4 step 5: a head-bound hub verdict is recorded in the AREV ledger and `arev gate` answers for it.
 const cleanup: (() => void)[] = [];
 const saved = process.env.AGENTHUB_HOME;
 afterEach(() => { for (const f of cleanup.splice(0).reverse()) f(); if (saved === undefined) delete process.env.AGENTHUB_HOME; else process.env.AGENTHUB_HOME = saved; });
-const scratch = (prefix: string) => { const dir = mkdtempSync(join(tmpdir(), prefix)); cleanup.push(() => rmSync(dir, { recursive: true, force: true })); return dir; };
+const scratch = reviewScratch(cleanup);
 const privatePath = (path: string) => path === "private.txt";
 
 function fixture() {
   const home = scratch("ahub-ledger-home-"); process.env.AGENTHUB_HOME = home;
   const dir = scratch("ahub-ledger-repo-");
-  const git = (...args: string[]) => {
-    const r = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
-    if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
-    return r.stdout.trim();
-  };
+  const git = reviewGit(dir, "throw");
   git("init", "-q", "-b", "main");
   mkdirSync(join(dir, "src"));
   writeFileSync(join(dir, "REVIEW.md"), "# Review\nRULES\n");
@@ -113,13 +108,6 @@ function tasksFor(dir: string, over: Record<string, unknown> = {}) {
     sdlc: { config: () => sdlcConfig({ mode: "off" }) }, ...over });
   return { board, tasks, notices };
 }
-const inReview = (board: Board, head: string, extra: Record<string, unknown> = {}) => {
-  const t = board.propose("codex", { title: "fixture", class: "implement", refs: { commit: head }, ...extra });
-  board.update(t.id, "codex", "accepted", { state: "in_progress", owner: "codex" });
-  board.update(t.id, "codex", "done", { state: "in_review", reviewer: "claude" }, "done");
-  return t;
-};
-
 test("hub_review records its verdict through the daemon's hook, and the gate agrees", async () => {
   const { dir, head, units } = fixture();
   const { board, tasks } = tasksFor(dir, { reviewLedger: (_t: unknown, i: HubReviewRecord) => recordHubReview(i, target(dir)) });

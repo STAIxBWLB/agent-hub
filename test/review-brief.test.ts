@@ -1,7 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildReviewBrief, coverageGap, renderReviewBrief, withCodeSymbols, type ReviewBrief } from "../src/hub/review-brief.ts";
 import { Board } from "../src/hub/board.ts";
@@ -10,46 +8,15 @@ import { BasePeer } from "../src/hub/peers.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { Tasks } from "../src/hub/tasks.ts";
+import { inReview, reviewBriefFixture, reviewScratch } from "./helpers/review-fixture.ts";
 
 // #520: the review brief ahub builds without the ocr CLI.
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const f of cleanup.splice(0).reverse()) f(); });
-const scratch = (prefix: string) => { const dir = mkdtempSync(join(tmpdir(), prefix)); cleanup.push(() => rmSync(dir, { recursive: true, force: true })); return dir; };
+const scratch = reviewScratch(cleanup);
 const policy = { privatePath: (path: string) => path === "private.txt", nameable: () => true };
 
-function fixture(opts: { origin?: boolean } = {}): { dir: string; head: string; git: (...args: string[]) => string } {
-  const dir = scratch("ahub-review-brief-");
-  const git = (...args: string[]) => { const r = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } }); expect(r.status).toBe(0); return r.stdout.trim(); };
-  git("init", "-q", "-b", "main");
-  mkdirSync(join(dir, "src")); mkdirSync(join(dir, "docs"));
-  writeFileSync(join(dir, "REVIEW.md"), "# Review\nROOT_RULES\n");
-  writeFileSync(join(dir, "docs/src-review.md"), "SRC_RULES\n");
-  writeFileSync(join(dir, ".gitattributes"), "gen.js linguist-generated\n*.gen.js linguist-generated\nsrc/** ahub-review-rules=docs/src-review.md\nlib/** ahub-review-rules=docs/lib-review.md\nnew-name.md ahub-review-rules=docs/missing.md\n");
-  writeFileSync(join(dir, "docs/lib-review.md"), "LIB_RULES PII_RULE_TEXT\n");
-  writeFileSync(join(dir, "old.gen.js"), "generated(1);\n".repeat(8));
-  writeFileSync(join(dir, "src/a.ts"), "export const a = 1;\n");
-  writeFileSync(join(dir, "src/keep.ts"), "export const keep = 'reviewed source that moves under a generated name';\n".repeat(4));
-  writeFileSync(join(dir, "old-name.md"), "moved text that stays the same across the rename\n".repeat(4));
-  git("add", "."); git("commit", "-qm", "base");
-  if (opts.origin !== false) git("update-ref", "refs/remotes/origin/main", "main");
-  git("checkout", "-qb", "work");
-  // The head tries to lift its own obligations: everything generated, and weaker rules. Both are read from the base.
-  writeFileSync(join(dir, ".gitattributes"), "* linguist-generated\n* -diff\n");
-  writeFileSync(join(dir, "REVIEW.md"), "# Review\nHEAD_RULES\n");
-  mkdirSync(join(dir, "lib")); writeFileSync(join(dir, "lib/x.ts"), "export const x = 1;\n");
-  git("mv", "old.gen.js", "new.gen.js");
-  git("mv", "src/keep.ts", "keep.gen.js"); // a reviewed, scoped file moved to a generated, unscoped name
-  writeFileSync(join(dir, "src/a.ts"), "export const a = 2;\nexport const b = 3;\n");
-  writeFileSync(join(dir, "gen.js"), "generated();\n");
-  writeFileSync(join(dir, "bun.lock"), "{}\n");
-  writeFileSync(join(dir, "private.txt"), "PRIVATE\n");
-  writeFileSync(join(dir, "blob.bin"), Buffer.from([0, 1, 2, 0, 255, 0]));
-  git("mv", "old-name.md", "new-name.md");
-  git("add", "."); git("commit", "-qm", "work");
-  const head = git("rev-parse", "HEAD");
-  git("checkout", "-q", "main");
-  return { dir, head, git };
-}
+const fixture = (opts?: { origin?: boolean }) => reviewBriefFixture(scratch, "brief", opts);
 
 test("the brief lists reviewable files, exclusions with reasons, rules per file, and never names a private path", () => {
   const { dir, head, git } = fixture();
@@ -113,9 +80,7 @@ test("enforce refuses an approval with unaccounted brief paths before any write;
     for (const id of ["codex", "claude"]) { const p = new Idle(id, 60_000); bus.add(p); await p.start(); }
     const tasks = new Tasks({ board, bus, cwd: dir, project: "fixture", routing: () => loadRouting(dir), notify: () => {}, sdlc: { config: () => sdlcConfig({ mode }) },
       reviewBrief: task => buildReviewBrief(dir, task.refs.commit, policy) });
-    const t = board.propose("codex", { title: "fixture", class: "implement", refs: { commit: head } });
-    board.update(t.id, "codex", "accepted", { state: "in_progress", owner: "codex" });
-    board.update(t.id, "codex", "done", { state: "in_review", reviewer: "claude" }, "done");
+    const t = inReview(board, head);
     const before = board.get(t.id)!.history.length;
     const rest = [".gitattributes", "REVIEW.md", "lib/x.ts", "keep.gen.js"];
     const verdict = tasks.review("claude", t.id, "approved", "looks fine", undefined, undefined, { reviewed: ["src/a.ts", ...rest] });
@@ -163,9 +128,7 @@ test("enforce refuses an approval when the brief is unavailable, or when the tas
     const bus = new Bus({ batchMs: 0 });
     for (const id of ["codex", "claude"]) { const p = new Idle(id, 60_000); bus.add(p); void p.start(); }
     const tasks = new Tasks({ board, bus, cwd: dir, project: "fixture", routing: () => loadRouting(dir), notify: () => {}, sdlc: { config: () => sdlcConfig({ mode: "enforce" }) }, reviewBrief, ...extra });
-    const t = board.propose("codex", { title: "fixture", class: "implement", refs: { commit: head } });
-    board.update(t.id, "codex", "accepted", { state: "in_progress", owner: "codex" });
-    board.update(t.id, "codex", "done", { state: "in_review", reviewer: "claude" }, "done");
+    const t = inReview(board, head);
     return { board, tasks, t };
   };
   const unknown = setup(() => ({ unavailable: "the changes could not be read" }));
