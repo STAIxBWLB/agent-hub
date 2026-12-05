@@ -256,7 +256,7 @@
       ]
     },
     "docs/sdlc.md": {
-      "verifiedAgainst": "f0089eebafb8f0acc6d671c85ae17986eff7ce9a",
+      "verifiedAgainst": "45d64622aa7f56546ce7f54a24a835474e4e4cf7",
       "paths": [
         "src/hub/sdlc.ts",
         "src/hub/sdlc-merge.ts",
