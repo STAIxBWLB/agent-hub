@@ -63,7 +63,14 @@ async function launchWithCallbackFault(project: Project, options: Partial<Daemon
       },
       websocket: { ...websocket, message(socket: ServerWebSocket<{ authed?: boolean }>, value) {
         if (mode === "control-ws" && socket.data.authed && String(value).includes('"host-receipt-fault"')) {
-          throw new Error("host receipt control-ws fault in A");
+          // Inject inside the registered handler, so the real Bun callback wrapper can contain the throw.
+          const faulty = new Proxy(socket, {
+            get(_target, key) {
+              if (key === "data") throw new Error("host receipt control-ws fault in A");
+              return Reflect.get(socket, key, socket);
+            },
+          });
+          return websocket.message(faulty, value);
         }
         websocket.message(socket, value);
       } },
@@ -73,8 +80,8 @@ async function launchWithCallbackFault(project: Project, options: Partial<Daemon
   finally { Bun.serve = serve; }
 }
 
-const launch: Launch = async (project, { hostId }) => {
-  const options = { context: hostedProjectContext(project, process.env), hostId };
+const launch: Launch = async (project, { hostId, runControlWebSocket }) => {
+  const options = { context: hostedProjectContext(project, process.env), hostId, runControlWebSocket };
   if (project.id === "A" && (mode === "delay" || mode === "chunked")) {
     await Bun.$`git -C ${project.root} init -q`.quiet();
     await Bun.$`git -C ${project.root} remote add origin https://github.com/fixture/repo.git`.quiet();
@@ -115,6 +122,7 @@ if (mode === "standalone") {
   }
   if (mode === "fetch" || mode === "control-ws") {
     await waitForGo(host);
+    if (mode === "control-ws") while (host.has("A")) await Bun.sleep(5);
     await publish("outcome.json", { running: host.ids.slice().sort(), logs });
   }
   await host.done;

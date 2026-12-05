@@ -63,7 +63,7 @@ for (const mode of ["delay", "chunked"] as const) {
 }
 
 for (const mode of ["fetch", "control-ws"] as const) {
-  test(`#1779 AC4 observes Bun's handling of a throw in A's ${mode} callback`, () => withReceipt(mode, async (root, state) => {
+  test(`#1779 AC4 contains a throw in A's ${mode} callback`, () => withReceipt(mode, async (root, state) => {
     const a = readControl(state("A"));
     if (!a) throw new Error("fixture A did not publish its control endpoint");
     let http: number | string | undefined;
@@ -83,8 +83,13 @@ for (const mode of ["fetch", "control-ws"] as const) {
     const outcome = await Bun.file(join(root, "outcome.json")).json();
     console.log(JSON.stringify({ mode, http, ...outcome }));
     if (mode === "control-ws") {
-      expect(outcome.running).toEqual([]);
-      expect(outcome.logs).toContain("uncaught exception outside any project; stopping the host: host receipt control-ws fault in A");
+      expect(outcome).toEqual({
+        running: ["B"],
+        logs: ["uncaught exception in project A; stopping that project only: host receipt control-ws fault in A"],
+      });
+      const b = await ControlClient.connect(state("B"), { role: "console" });
+      try { expect((await b.request({ t: "status" })).status.projectId).toBe("B"); }
+      finally { b.close(); }
     } else {
       expect(http).toBe(500);
       expect(outcome).toEqual({ running: ["A", "B"], logs: [] });

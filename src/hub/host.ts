@@ -1,3 +1,4 @@
+import type { WebSocketHandler } from "bun";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
@@ -12,7 +13,21 @@ import { processSignature } from "../pi/process-signature.ts";
 /** What a launched project gives the host: the daemon's stop and its end, and the registry claim to give back. */
 export interface HostedDaemon { stop(): Promise<void>; stopped: Promise<unknown> }
 export interface Launched { daemon: HostedDaemon; release(): void }
-export type Launch = (project: Project, options: { unattended: boolean; hostId: string }) => Promise<Launched>;
+export interface HostLaunchOptions {
+  unattended: boolean;
+  hostId: string;
+  runControlWebSocket(callback: () => void): void;
+}
+export type Launch = (project: Project, options: HostLaunchOptions) => Promise<Launched>;
+
+export function hostedControlWebSocket<T>(handler: WebSocketHandler<T>, run?: HostLaunchOptions["runControlWebSocket"]): WebSocketHandler<T> {
+  if (!run) return handler;
+  return {
+    ...handler,
+    message(socket, data) { run(() => handler.message(socket, data)); },
+    close(socket, code, reason) { run(() => handler.close?.(socket, code, reason)); },
+  };
+}
 
 export interface HostOptions {
   launch: Launch;
@@ -59,7 +74,23 @@ export class Host {
     if (this.projects.has(project.id) || this.pending.has(project.id)) throw new Error("project already runs in this host");
     this.pending.add(project.id); // reserve the id across the await
     let launched: Launched;
-    try { launched = await this.within(project.id, () => this.options.launch(project, { unattended, hostId: this.id })); }
+    let controlFailure: { error: unknown } | undefined;
+    const stopForControlFailure = (error: unknown) => {
+      const running = this.projects.get(project.id);
+      if (running && running.launched === launched) {
+        void this.stopFailedProject(project.id, error, "uncaught exception").catch(() => {});
+      }
+    };
+    const runControlWebSocket = (callback: () => void) => this.within(project.id, () => {
+      try { callback(); }
+      catch (error) {
+        if (controlFailure) return;
+        // Bun may lose the async context when a WebSocket throw escapes into the process hook.
+        controlFailure = { error };
+        stopForControlFailure(error);
+      }
+    });
+    try { launched = await this.within(project.id, () => this.options.launch(project, { unattended, hostId: this.id, runControlWebSocket })); }
     catch (error) { this.pending.delete(project.id); this.maybeFinish(); throw error; }
     finally { this.pending.delete(project.id); }
     this.everAdded = true;
@@ -69,6 +100,7 @@ export class Host {
       this.maybeFinish();
     });
     this.projects.set(project.id, { project, launched, ended });
+    if (controlFailure) stopForControlFailure(controlFailure.error);
   }
 
   /** Stop one project, leaving the others serving. Removes its listener, timers and children through the daemon's own stop. */
@@ -106,16 +138,16 @@ export class Host {
     if (this.everAdded && this.projects.size === 0 && this.pending.size === 0 && !this.closing) { this.uninstall(); this.finish(); }
   }
 
+  private async stopFailedProject(id: string, error: unknown, kind: string): Promise<void> {
+    this.log(`${kind} in project ${id}; stopping that project only: ${error instanceof Error ? error.message : String(error)}`);
+    await this.stopProject(id);
+  }
+
   /** An uncaught error: stops the project it belongs to, or, with no attribution, the host. */
   async handleUncaught(error: unknown, kind = "uncaught exception"): Promise<void> {
-    const text = error instanceof Error ? error.message : String(error);
     const id = this.currentProject();
-    if (id !== undefined && this.projects.has(id)) {
-      this.log(`${kind} in project ${id}; stopping that project only: ${text}`);
-      await this.stopProject(id);
-      return;
-    }
-    this.log(`${kind} outside any project; stopping the host: ${text}`);
+    if (id !== undefined && this.projects.has(id)) return this.stopFailedProject(id, error, kind);
+    this.log(`${kind} outside any project; stopping the host: ${error instanceof Error ? error.message : String(error)}`);
     await this.stopAll();
   }
 
