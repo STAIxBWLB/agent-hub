@@ -4,6 +4,10 @@
 
 The relay bridges host stdio and the project Unix socket using UTF-8, newline-delimited JSON. This contract describes the bundled Bun relay. The endpoint applies its own admission and MCP rules as described in [Per-project MCP endpoint](mcp-endpoint.md).
 
+## Launcher negotiation
+
+The Claude plugin looks up `asuite` on its inherited PATH. It checks that executable with `mcp-shim ahub --contract`, a 500 ms limit, and stdio isolated from the MCP host. The command advertises version 1 by exiting successfully with only `1` on stdout. On a match, the launcher replaces itself with the same executable and arguments `mcp-shim ahub`, preserving stdio and the process identity. A missing executable, failed probe, version mismatch or exec error selects the bundled `server.js` with the usual Bun invocation. No shell interprets the probe output.
+
 ## Startup and hello
 
 - Pin the resolved project before reading stdio. Read `status.json` in its state directory. A served endpoint requires `mcpServing: true` and an absolute `mcpSocket` ending in `run/<projectId>/mcp.sock`. The socket and its parent must belong to the current uid and have modes 0600 and 0700 respectively. Read the trimmed token from `control-token` in that state directory.
