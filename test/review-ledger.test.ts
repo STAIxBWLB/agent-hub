@@ -1,0 +1,183 @@
+import { afterEach, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildPacket, gateReport, ledgerPath, readLedger, resolveFinding } from "@staix/agent-review/core";
+import { Board } from "../src/hub/board.ts";
+import { Bus } from "../src/hub/bus.ts";
+import { loadRouting } from "../src/hub/routing.ts";
+import { sdlcConfig } from "../src/hub/sdlc.ts";
+import { Tasks } from "../src/hub/tasks.ts";
+import { recordHubReview, unmetSlug, type HubReviewRecord } from "../src/hub/review-ledger.ts";
+
+// #1874 V4 step 5: a head-bound hub verdict is recorded in the AREV ledger and `arev gate` answers for it.
+const cleanup: (() => void)[] = [];
+const saved = process.env.AGENTHUB_HOME;
+afterEach(() => { for (const f of cleanup.splice(0).reverse()) f(); if (saved === undefined) delete process.env.AGENTHUB_HOME; else process.env.AGENTHUB_HOME = saved; });
+const scratch = (prefix: string) => { const dir = mkdtempSync(join(tmpdir(), prefix)); cleanup.push(() => rmSync(dir, { recursive: true, force: true })); return dir; };
+const privatePath = (path: string) => path === "private.txt";
+
+function fixture() {
+  const home = scratch("ahub-ledger-home-"); process.env.AGENTHUB_HOME = home;
+  const dir = scratch("ahub-ledger-repo-");
+  const git = (...args: string[]) => {
+    const r = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+    if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+  git("init", "-q", "-b", "main");
+  mkdirSync(join(dir, "src"));
+  writeFileSync(join(dir, "REVIEW.md"), "# Review\nRULES\n");
+  writeFileSync(join(dir, "src/a.ts"), "export const a = 1;\n");
+  git("add", "."); git("commit", "-qm", "base");
+  git("update-ref", "refs/remotes/origin/main", "main");
+  git("checkout", "-qb", "work");
+  writeFileSync(join(dir, "src/a.ts"), "export const a = 2;\nexport const b = 3;\n");
+  writeFileSync(join(dir, "src/b.ts"), "export const b = 1;\n");
+  git("add", "."); git("commit", "-qm", "work");
+  const head = git("rev-parse", "HEAD");
+  git("checkout", "-q", "main");
+  const units = buildPacket(dir, { kind: "range", base: "origin/main", head }).packet.units.map(unit => unit.path);
+  return { dir, home, head, units, git };
+}
+
+const target = (dir: string) => ({ cwd: dir, base: "origin/main", privatePath });
+const input = (head: string, units: string[], over: Partial<HubReviewRecord> = {}): HubReviewRecord => ({
+  task: 7, head, reviewer: "claude", family: "claude", implementer: "codex", implementerFamily: "codex", verdict: "approved",
+  findings: [], unmet: [], coverage: { reviewed: units }, person: false, ...over,
+});
+const finding = (id: string, over: Record<string, unknown> = {}) => ({ id, pass: "bugs" as const, severity: "important" as const, disposition: "open" as const, rationale: `${id} text`, ...over });
+
+test("an approved head gates ok, naming the chosen peer and family in the record", () => {
+  const { dir, head, units } = fixture();
+  const out = recordHubReview(input(head, units), target(dir));
+  expect(out.kind).toBe("recorded");
+  const gate = gateReport(dir, { head });
+  expect(gate.open).toEqual([]);
+  expect(gate.ok).toBe(true);
+  const record = readLedger(dir).findLast(event => event.type === "record");
+  expect(record?.type === "record" && record.record.reviewer).toMatchObject({ id: "claude", modelFamily: "claude", implementer: "codex", sameFamilyFallback: false });
+});
+
+test("a changes_requested head fails the gate until its blocking finding is resolved, by a later disposition", () => {
+  const { dir, head, units } = fixture();
+  recordHubReview(input(head, units, { verdict: "changes_requested", findings: [finding("bugs:off-by-one")] }), target(dir));
+  expect(gateReport(dir, { head }).open.join("\n")).toContain("blocking findings are open: bugs:off-by-one");
+  // The same head, the same finding, now fixed: a resolution is appended, never a second record.
+  const events = () => readLedger(dir);
+  const records = events().filter(event => event.type === "record").length;
+  const out = recordHubReview(input(head, units, { findings: [finding("bugs:off-by-one", { disposition: "fixed" })] }), target(dir));
+  expect(out).toEqual({ kind: "resolved", count: 1 });
+  expect(events().filter(event => event.type === "record").length).toBe(records);
+  expect(events().filter(event => event.type === "resolve").length).toBe(1);
+  expect(gateReport(dir, { head }).ok).toBe(true);
+  // The same disposition again changes nothing.
+  expect(recordHubReview(input(head, units, { findings: [finding("bugs:off-by-one", { disposition: "fixed" })] }), target(dir))).toEqual({ kind: "unchanged" });
+});
+
+test("an unmet-only rejection becomes semantic blocking findings and fails the gate until each is resolved", () => {
+  const { dir, head, units } = fixture();
+  recordHubReview(input(head, units, { verdict: "changes_requested", unmet: ["Tests are missing for b.ts", "Docs not updated"] }), target(dir));
+  const open = gateReport(dir, { head }).open.join("\n");
+  expect(open).toContain("compliance:unmet-tests-are-missing-for-b-ts");
+  expect(open).toContain("compliance:unmet-docs-not-updated");
+  expect(unmetSlug("  Tests are missing!  ")).toBe("tests-are-missing");
+  resolveFinding(dir, "compliance:unmet-tests-are-missing-for-b-ts", { as: "fixed", person: false, head });
+  expect(gateReport(dir, { head }).ok).toBe(false);
+  resolveFinding(dir, "compliance:unmet-docs-not-updated", { as: "fixed", person: false, head });
+  expect(gateReport(dir, { head }).ok).toBe(true);
+  // A rejection with no finding and no unmet item is still a rejection: the verdict itself is the finding.
+  const other = fixture();
+  recordHubReview(input(other.head, other.units, { verdict: "changes_requested" }), target(other.dir));
+  expect(gateReport(other.dir, { head: other.head }).open.join("\n")).toContain("compliance:changes-requested");
+});
+
+test("a verdict that leaves a unit out of its coverage records it as skipped, so the gate names it", () => {
+  const { dir, head, units } = fixture();
+  recordHubReview(input(head, units, { coverage: { reviewed: [units[0]!] } }), target(dir));
+  const gate = gateReport(dir, { head });
+  expect(gate.ok).toBe(false);
+  expect(gate.open.join("\n")).toContain(`coverage:${units[1]}`);
+});
+
+test("a subject that touches a withheld path writes nothing", () => {
+  const { dir, head, units, home } = fixture();
+  expect(() => recordHubReview(input(head, units), { ...target(dir), privatePath: path => path === "src/b.ts" })).toThrow("no AREV record was written");
+  expect(readdirSync(home)).toEqual([]);
+});
+
+function tasksFor(dir: string, over: Record<string, unknown> = {}) {
+  const board = new Board(join(scratch("ahub-ledger-board-"), "hub.db")); cleanup.push(() => board.close());
+  const notices: string[] = [];
+  const tasks = new Tasks({ board, bus: new Bus({ batchMs: 0 }), cwd: dir, project: "fixture", routing: () => loadRouting(dir), notify: line => { notices.push(line); },
+    sdlc: { config: () => sdlcConfig({ mode: "off" }) }, ...over });
+  return { board, tasks, notices };
+}
+const inReview = (board: Board, head: string, extra: Record<string, unknown> = {}) => {
+  const t = board.propose("codex", { title: "fixture", class: "implement", refs: { commit: head }, ...extra });
+  board.update(t.id, "codex", "accepted", { state: "in_progress", owner: "codex" });
+  board.update(t.id, "codex", "done", { state: "in_review", reviewer: "claude" }, "done");
+  return t;
+};
+
+test("hub_review records its verdict through the daemon's hook, and the gate agrees", async () => {
+  const { dir, head, units } = fixture();
+  const { board, tasks } = tasksFor(dir, { reviewLedger: (_t: unknown, i: HubReviewRecord) => recordHubReview(i, target(dir)) });
+  const t = inReview(board, head);
+  await tasks.review("claude", t.id, "approved", "fine", undefined, undefined, { reviewed: units });
+  expect(board.get(t.id)!.state).toBe("approved");
+  const gate = gateReport(dir, { head });
+  expect(gate.open).toEqual([]);
+  expect(gate.ok).toBe(true);
+});
+
+test("a PII task and a private turn write nothing under the review home, whatever the verdict says", async () => {
+  const { dir, head, units, home } = fixture();
+  let calls = 0;
+  const hook = (_t: unknown, i: HubReviewRecord) => { calls++; return recordHubReview(i, target(dir)); };
+  const pii = tasksFor(dir, { reviewLedger: hook });
+  const t = pii.board.propose("local", { title: "private fixture", class: "implement", signals: ["pii_path"], refs: { commit: head } });
+  pii.board.update(t.id, "local", "accepted", { state: "in_progress", owner: "local", reviewer: "claude" });
+  pii.board.update(t.id, "local", "done", { state: "in_review", reviewer: "claude" }, "done");
+  await pii.tasks.review("claude", t.id, "changes_requested", "CANARY-7f3a note", ["CANARY-7f3a unmet"], undefined, { reviewed: units }, [finding("bugs:canary", { rationale: "CANARY-7f3a" })]).catch((e: Error) => e);
+  // The verdicts did land on the board (or were refused for another reason, which the assertion names); only the ledger stayed empty.
+  expect(pii.board.get(t.id)!.history.some(h => h.event === "changes_requested")).toBe(true);
+  const turn = tasksFor(dir, { reviewLedger: hook, privateTurn: () => true });
+  const u = inReview(turn.board, head);
+  await turn.tasks.review("claude", u.id, "approved", "CANARY-7f3a", undefined, undefined, { reviewed: units });
+  expect(turn.board.get(u.id)!.state).toBe("approved");
+  expect(calls).toBe(0);
+  expect(readdirSync(home)).toEqual([]);
+  expect(() => readFileSync(ledgerPath(dir))).toThrow();
+});
+
+test("a failed ledger write leaves the verdict on the board, is reported with its cause, and the next verdict records once", async () => {
+  const { dir, head, units } = fixture();
+  let fail = true;
+  const { board, tasks, notices } = tasksFor(dir, { reviewLedger: (_t: unknown, i: HubReviewRecord) => {
+    if (fail) throw new Error("the AREV ledger refused the record (disk full); next: free space and retry");
+    return recordHubReview(i, target(dir));
+  } });
+  const t = inReview(board, head);
+  await tasks.review("claude", t.id, "changes_requested", "no", undefined, undefined, { reviewed: units }, [finding("bugs:x")]);
+  expect(board.get(t.id)!.history.some(h => h.event === "changes_requested")).toBe(true);
+  expect(notices.join("\n")).toContain("review saved but the AREV record for");
+  expect(notices.join("\n")).toContain("disk full");
+  expect(() => readFileSync(ledgerPath(dir))).toThrow();
+  // The owner files the same head again and the reviewer disposes of the finding: the pending verdict is written first, once.
+  fail = false;
+  board.update(t.id, "codex", "done", { state: "in_review", reviewer: "claude" }, "done");
+  await tasks.review("claude", t.id, "approved", "ok", undefined, undefined, { reviewed: units }, [finding("bugs:x", { disposition: "fixed" })]);
+  const events = readLedger(dir);
+  expect(events.filter(event => event.type === "record").length).toBe(1);
+  expect(events.filter(event => event.type === "resolve").length).toBe(1);
+  expect(gateReport(dir, { head }).ok).toBe(true);
+});
+
+test("hub_task_show says arev gate will not pass a private task's head", () => {
+  const { dir, head } = fixture();
+  const { board, tasks } = tasksFor(dir);
+  const t = board.propose("local", { title: "private fixture", class: "implement", signals: ["pii_path"], refs: { commit: head } });
+  expect(tasks.publicView(board.get(t.id)!).arevGate).toContain("arev gate will not pass its head");
+});

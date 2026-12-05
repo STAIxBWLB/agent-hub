@@ -1,0 +1,149 @@
+// #1874 V4 step 5: a head-bound hub verdict is recorded in the AREV ledger, so `arev gate` answers for a hub-reviewed head
+// the way it does for any other. Only the AREV core writes the ledger (`recordReview`, `resolveFinding`, `appendPacketEvent`);
+// this module builds the report from what the hub already validated and never touches the ledger files itself.
+import {
+  appendPacketEvent, buildPacket, packetSettings, readLedger, recordReview, resolveFinding, Refusal,
+  type PacketBundle, type RecordFinding, type ReviewFinding,
+} from "@staix/agent-review/core";
+
+export interface HubReviewRecord {
+  task: number;
+  /** The reviewed head: a full commit SHA. */
+  head: string;
+  /** The PR the packet is built for, when the task links one. */
+  pr?: number;
+  reviewer: string;
+  /** The reviewer's model family (`familyOf`); a person's verdict is `human`. */
+  family: string;
+  implementer?: string;
+  implementerFamily?: string;
+  verdict: "approved" | "changes_requested";
+  findings: ReviewFinding[];
+  /** The `unmet` items of the verdict, in the reviewer's words. */
+  unmet: string[];
+  /** hub_review's coverage argument, as given (any shape). */
+  coverage: unknown;
+  /** The verdict is a person's: only a person's `accepted` is written, and as a resolution. */
+  person: boolean;
+}
+
+export interface HubLedgerTarget {
+  cwd: string;
+  base: string;
+  /** The hub's path policy: a subject that touches a withheld path is not recorded, so no such path is named in the ledger. */
+  privatePath(path: string): boolean;
+}
+
+export type LedgerOutcome = { kind: "recorded"; id: string } | { kind: "resolved"; count: number } | { kind: "unchanged" };
+
+const SLUG_MAX = 60;
+export const unmetSlug = (item: string): string => item.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, SLUG_MAX).replace(/-+$/g, "") || "item";
+
+/** One blocking finding per unmet item that no structured finding already carries, with a semantic id (never positional). */
+export function unmetFindings(unmet: readonly string[], taken: ReadonlySet<string>): RecordFinding[] {
+  const used = new Set(taken), out: RecordFinding[] = [];
+  for (const item of unmet) {
+    const base = `compliance:unmet-${unmetSlug(item)}`;
+    let id = base;
+    for (let n = 2; used.has(id); n++) id = `${base}-${n}`;
+    used.add(id);
+    out.push({ id, term: "compliance", severity: "blocking", disposition: "open", origin: "introduced", text: item });
+  }
+  return out;
+}
+
+const REJECTED_ID = "compliance:changes-requested";
+
+function coverageOf(packet: PacketBundle["packet"], given: unknown): { reviewed: string[]; skipped: { path: string; reason: string }[] } {
+  const c = given && typeof given === "object" && !Array.isArray(given) ? given as { reviewed?: unknown; skipped?: unknown } : {};
+  const reviewed = Array.isArray(c.reviewed) ? c.reviewed.filter((p): p is string => typeof p === "string") : [];
+  const skipped = Array.isArray(c.skipped) ? c.skipped.flatMap((s: { path?: unknown; reason?: unknown } | null) =>
+    s && typeof s.path === "string" && typeof s.reason === "string" && s.reason.trim() ? [{ path: s.path, reason: s.reason }] : []) : [];
+  const accounted = new Set([...reviewed, ...skipped.map(s => s.path)]);
+  // A unit the verdict did not account for is recorded as skipped, never as reviewed: the gate then names it, which is the truth.
+  for (const unit of packet.units) if (!accounted.has(unit.path)) skipped.push({ path: unit.path, reason: "not accounted for in the verdict's coverage" });
+  return { reviewed, skipped };
+}
+
+function toRecordFinding(task: number, item: ReviewFinding, input: HubReviewRecord, target: HubLedgerTarget): RecordFinding {
+  const open = item.disposition === "accepted" ? "open" : item.disposition;
+  const path = item.path && !target.privatePath(item.path) ? item.path : undefined;
+  return {
+    id: item.id, term: item.pass, severity: item.severity === "important" ? "blocking" : "advisory",
+    ...(path ? { path } : {}),
+    text: item.rationale ?? `${item.pass} finding ${item.id}`,
+    disposition: open, origin: item.origin === "pre_existing" ? "pre_existing" : "introduced",
+    ...(item.rationale ? { rationale: item.rationale } : {}),
+    // A false_positive needs evidence in the ledger; the filed verdict is the hub's evidence.
+    ...(open === "false_positive" ? { evidence: [`hub task ${task} review by ${input.reviewer}`] } : {}),
+  };
+}
+
+/**
+ * Record `input` for its head, or append the resolutions it carries, through the AREV core. Idempotent: the same verdict twice is one
+ * record. Throws an Error naming the cause and the next step when the ledger cannot be written; the verdict on the board stands.
+ */
+export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget): LedgerOutcome {
+  const { cwd } = target;
+  let bundle: PacketBundle;
+  try { bundle = buildPacket(cwd, { kind: "range", base: target.base, head: input.head, ...(input.pr === undefined ? {} : { pr: input.pr }) }); }
+  catch (error) { throw new Error(`the AREV packet for ${input.head} could not be built (${reason(error)}); run arev packet and arev record by hand`); }
+  const packet = bundle.packet;
+  if (packet.subject.head !== input.head) throw new Error(`the AREV packet names head ${packet.subject.head}, not ${input.head}; nothing was recorded`);
+  const named = [...packet.units.map(u => u.path), ...packet.excluded.map(e => e.path)];
+  if (named.some(path => target.privatePath(path))) {
+    throw new Error("the subject changes paths the hub withholds, so no AREV record was written; record the review by hand with arev record");
+  }
+  try {
+    const events = readLedger(cwd);
+    const existing = events.findLast(e => e.type === "record" && e.record.packet.id === packet.id);
+    const structured = new Set(input.findings.map(f => f.id));
+    const known = existing?.type === "record" ? new Set(existing.record.findings.map(f => f.id)) : undefined;
+    const unmet = unmetFindings(input.unmet, structured);
+    const resolvable = known !== undefined && input.findings.every(f => known.has(f.id)) && unmet.every(f => known.has(f.id));
+    if (known !== undefined && resolvable) return resolveKnown(cwd, input, packet.subject.head, events);
+
+    const accepted = input.findings.filter(f => f.disposition === "accepted");
+    const findings = [...input.findings.map(f => toRecordFinding(input.task, f, input, target)), ...unmet];
+    if (input.verdict === "changes_requested" && !findings.some(f => f.severity === "blocking" && f.disposition === "open")) {
+      // A rejection that names no open blocking finding would pass `arev gate`; the verdict itself is the finding.
+      findings.push({ id: REJECTED_ID, term: "compliance", severity: "blocking", disposition: "open", origin: "introduced", text: "The reviewer requested changes without a structured finding." });
+    }
+    const sameFamily = input.implementerFamily !== undefined && input.implementerFamily === input.family;
+    const report = {
+      v: 1, packet: { id: packet.id, subject: { head: packet.subject.head } },
+      reviewer: { id: input.reviewer, modelFamily: input.family, started: "self", sameFamilyFallback: sameFamily, ...(input.implementer ? { implementer: input.implementer } : {}) },
+      coverage: coverageOf(packet, input.coverage), findings, verdict: input.verdict, call: { ok: true },
+    };
+    // A retry is idempotent: a record at this packet that carries every finding takes the resolve branch above, so it never doubles.
+    if (!events.some(e => e.type === "packet" && e.packet.id === packet.id)) appendPacketEvent(cwd, bundle, packetSettings(cwd, bundle));
+    const done = recordReview(cwd, report, { label: `hub task ${input.task}`, ...(input.implementer ? { implementer: input.implementer } : {}) });
+    // `accepted` is a person's decision and a report cannot carry it: the finding is recorded open, then resolved.
+    if (input.person) for (const f of accepted) resolveFinding(cwd, f.id, { as: "accepted", person: true, head: input.head, ...(input.pr === undefined ? {} : { pr: input.pr }), ...(f.rationale ? { rationale: f.rationale } : { rationale: `accepted by the person in hub task ${input.task}` }) });
+    return { kind: "recorded", id: done.id };
+  } catch (error) {
+    if (error instanceof Refusal) throw new Error(`the AREV ledger refused the record (${error.message}); next: ${error.next}`);
+    throw error;
+  }
+}
+
+function resolveKnown(cwd: string, input: HubReviewRecord, head: string, events: ReturnType<typeof readLedger>): LedgerOutcome {
+  let count = 0;
+  for (const f of input.findings) {
+    if (f.disposition === "open") continue;
+    // Accepting is the person's; a peer's `accepted` is not a ledger resolution.
+    if (f.disposition === "accepted" && !input.person) continue;
+    const already = events.some(e => e.type === "resolve" && e.head === head && e.finding === f.id && e.as === f.disposition);
+    if (already) continue;
+    resolveFinding(cwd, f.id, {
+      as: f.disposition, person: input.person, head, ...(input.pr === undefined ? {} : { pr: input.pr }),
+      ...(f.disposition === "false_positive" ? { evidence: [`hub task ${input.task} review by ${input.reviewer}`] } : {}),
+      ...(f.rationale ? { rationale: f.rationale } : f.disposition === "accepted" ? { rationale: `accepted by the person in hub task ${input.task}` } : {}),
+    });
+    count++;
+  }
+  return count ? { kind: "resolved", count } : { kind: "unchanged" };
+}
+
+const reason = (error: unknown): string => (error instanceof Error ? error.message : "unknown error").replace(/\s+/g, " ").slice(0, REASON_CHARS);
+const REASON_CHARS = 200;

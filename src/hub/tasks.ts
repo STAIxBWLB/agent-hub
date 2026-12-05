@@ -67,6 +67,7 @@ import { readMergeQueue, type DeliveryTask, type MergeQueue } from "./sdlc-queue
 import { INLINE_MERGE_READBACK_DEADLINE_MS, MERGE_READBACK_DEADLINE_MS, adoptMergeGates, guardedMerge, mergeModeFor, mergeView, readAdoptMergeEvidence, requiredChecksFor, type MergeView } from "./sdlc-merge.ts";
 import { mirrorVerdict as mirrorToGitHub, type MirrorVerdict } from "./sdlc-mirror.ts";
 import { CODE_SCOPE_LINE, evidenceOnlyNotice, type ReviewScope } from "./review-scope.ts";
+import type { HubReviewRecord } from "./review-ledger.ts";
 import { DEFAULT_MAX_NITS, parseReviewFindings, findingsForHead, findingHead as resolveFindingHead, findingTally, findingFollowUps, positionalFindingId, type ReviewFinding, type ReviewFindingSet } from "./review-findings.ts";
 import type { ReleaseReportPolicy } from "./sdlc-release.ts";
 import { loadRoleCatalog, taskRole, taskRoleText, type RoleCatalog } from "./roles.ts";
@@ -333,6 +334,9 @@ function hasReviewAnchorInput(raw: unknown): boolean {
     return false;
   } catch { return true; }
 }
+
+/** #1874 V4: shown on a private task's view, which has no AREV record by design. */
+const PRIVATE_AREV_NOTE = "no AREV record: a private task writes nothing under the review home, so arev gate will not pass its head";
 
 export class Tasks {
   private readonly findingPlacements = new WeakMap<ReviewReadiness, { binding: string; placements: Map<string, ReviewAnchorStatus>; placementOnly: boolean }>();
@@ -1510,7 +1514,7 @@ export class Tasks {
       ...(ownerBinding?.reason && TASK_MOVE_REASONS.includes(ownerBinding.reason) ? { ownerReason: ownerBinding.reason === "manual" && ownerBinding.event === "reassigned" && ownerBinding.by !== HUB ? "named" : ownerBinding.reason } : {}),
       ...(reviewerBinding?.reviewerReason && ["rotation", "implementer skip", "unavailable skip", "same-family fallback"].includes(reviewerBinding.reviewerReason) ? { reviewerReason: reviewerBinding.reviewerReason } : reviewerBinding?.event === "reviewer changed" && reviewerBinding.reason === "manual" ? { reviewerReason: "named" } : {}),
       ...(history.some(h => h.by === USER && h.planDeparture) ? { planDepartureAccepted: true } : {}) };
-    if (this.isPii(task)) return { ...rest, actualDates: actualTaskDates(task), refs: {}, plan: {}, ...(task.sdlc ? { sdlc: { stage: stageDefinition(this.d.sdlc?.config() ?? sdlcConfig(undefined), task.sdlc.stage)?.base ?? "unknown" } } : {}), title: "[pii]", detail: "[pii]" };
+    if (this.isPii(task)) return { ...rest, arevGate: PRIVATE_AREV_NOTE, actualDates: actualTaskDates(task), refs: {}, plan: {}, ...(task.sdlc ? { sdlc: { stage: stageDefinition(this.d.sdlc?.config() ?? sdlcConfig(undefined), task.sdlc.stage)?.base ?? "unknown" } } : {}), title: "[pii]", detail: "[pii]" };
     if (rest.sdlc?.redFirst && !this.publicMetadataText(JSON.stringify(rest.sdlc.redFirst))) {
       const { redFirst: _withheld, ...receipt } = rest.sdlc; rest.sdlc = receipt;
     }
@@ -7330,6 +7334,7 @@ export class Tasks {
       this.watchCi(next);
       notifyAcceptedReopens();
       this.recordConsideredAfter(next, parsed.filter(finding => finding.disposition === "false_positive"), "review", findingHead ?? reviewedHead);
+      this.recordInLedger(next, by, "approved", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn);
       this.writePlannerNotices(next, capacity, next.state === "approved");
       if (next.owner) {
         this.d.board.recordOutcome(next.owner, next.class, true);
@@ -7356,6 +7361,7 @@ export class Tasks {
     this.watchCi(rejected);
     notifyAcceptedReopens();
     this.recordConsideredAfter(rejected, parsed.filter(finding => finding.disposition === "false_positive"), "review", findingHead ?? reviewedHead);
+    this.recordInLedger(rejected, by, "changes_requested", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn);
     void this.mirrorVerdict(rejected, by, "changes_requested", reviewedHead ?? rejected.sdlc?.reviewedHead, note, withheld || observerExcluded);
     if (!evidenceOnly) this.releaseNotice(`task #${rejected.id}: review saved but recurring-finding proposal unavailable`, () => this.proposeRecurringFindings(rejected, by, parsed, withheld));
     if (!evidenceOnly) this.releaseNotice(`task #${rejected.id}: review saved but recurring-criterion proposal unavailable`, () => { this.proposeCriterionCandidates(rejected, by, withheld); this.proposeRemovalCandidates(by, withheld); });
@@ -7396,6 +7402,32 @@ export class Tasks {
     this.releaseNotice(`task ${this.publicTitle(reopened)}: could not tell ${reopened.owner ?? "its owner"} changes were requested`, () =>
       this.tell(reopened, `Task #${reopened.id}: ${by} requests changes.${note ? ` ${this.screen(reopened, note, "review note", reopened.owner, withheld)}` : ""} Fix it and call hub_task_done again.`, pii, "owner", observerExcluded));
     return result(reopened);
+  }
+
+  /** #1874 V4: verdicts whose AREV record did not land, by task; the next verdict of that task tries them again first (the write is idempotent). */
+  private readonly ledgerPending = new Map<number, HubReviewRecord[]>();
+
+  /**
+   * #1874 V4: record a head-bound verdict in the AREV ledger through `TasksDeps.reviewLedger`. The verdict on the board stands whatever
+   * happens here: a failed write is one console notice naming the cause and the next step, never a throw. A PII task, a private turn and a
+   * withheld verdict write nothing, so such a head has no record and `arev gate` will not pass it.
+   */
+  private recordInLedger(task: Task, by: PeerId, verdict: "approved" | "changes_requested", head: string | undefined, findings: ReviewFinding[], unmet: string[], coverage: unknown, withheld: boolean): void {
+    const hook = this.d.reviewLedger;
+    if (!hook || withheld || this.isPii(task) || this.d.privateTurn?.(by) || !/^[a-f0-9]{40}$/.test(head ?? "")) return;
+    const family: string = by === USER ? "human" : (this.d.adapterCatalog?.familyOf ?? familyOf)(by, this.d.instances?.()) ?? by;
+    const implementerFamily = task.owner ? (this.d.adapterCatalog?.familyOf ?? familyOf)(task.owner, this.d.instances?.()) : undefined;
+    const input: HubReviewRecord = { task: task.id, head: head!, ...(task.sdlc?.pr !== undefined ? { pr: task.sdlc.pr } : {}), reviewer: by, family,
+      ...(task.owner ? { implementer: task.owner } : {}), ...(implementerFamily ? { implementerFamily } : {}), verdict, findings, unmet, coverage, person: by === USER };
+    const queue = [...(this.ledgerPending.get(task.id) ?? []), input];
+    this.ledgerPending.delete(task.id);
+    const failed: HubReviewRecord[] = [];
+    for (const item of queue) {
+      this.releaseNotice(`task #${task.id}: review saved but the AREV record for ${item.head.slice(0, 12)} was not written (the next verdict of this task retries it; arev record writes it by hand)`, () => {
+        try { hook(task, item); } catch (error) { failed.push(item); throw error; }
+      });
+    }
+    if (failed.length) this.ledgerPending.set(task.id, failed);
   }
 
   /**
