@@ -5,6 +5,9 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - Declared accounts: once a kind has a declared account, an unaccounted peer of that kind budgets as `<kind>:default` instead of the bare kind, so a declared base session and an unaccounted peer (for example `instances.claude-2`) no longer collide and `ahub status --json` works again; pauses stored under the bare id move there at start (Refs #1941).
+- A `type = "decision"` route, plan_execute and advisor/escalation choice now send the pair the heuristic picked as `constraints.current` on every adec request, so shadow rows carry what adec is compared with. `decision_mode = "enforce"` stays refused (#554's remaining half is a follow-up) (Refs #1936).
+- `[inference] triage_adec` in `routing.toml` (default `off`) asks a loopback adec the `ahub.triage.v1` question beside the hub's own triage, with `current`, a `ko` tag and `pii`, and posts the settled class as the outcome label on approval; `enforce`, set only by a person, lets a non-abstaining answer name the class and falls open otherwise (#1936, refs #554).
+
 ## 0.53.0
 
 - Release N-1 for 0.53.x is published 0.52.0, which declares agent-mem `>=0.47.0 <1.0.0`; its fixture lock pins the 0.47.0 that the 0.52.0 release resolved (with cli-output 0.1.5 and mcp-stdio 1.2.1), with control protocol 17 (descriptor floor 16). Wire and protocol, `hub.db` format, settings and MCP tools are unchanged and compatible both ways: this release adds no setting a 0.52.0 hub refuses. The 0.53.0 plugin relays MCP over the project socket only when the daemon advertises it is serving one, so with a 0.52.0 daemon it keeps the stdio bridge; `ahub upgrade --recreate` is not in the 0.52.0 CLI. No capability or format ceiling is raised. The N-1 fixture and matrix pin that package; the separate protocol-16 fixture stays at 0.25.0.
