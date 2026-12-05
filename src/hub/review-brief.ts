@@ -71,7 +71,7 @@ export function renderSpecTaskReport(report: SpecTaskReport): string {
 }
 export interface BriefPolicy { privatePath(path: string): boolean; nameable(text: string): boolean; structureRules?(config: unknown): StructureRules | undefined }
 
-const MAX_FILES = 500, RULE_BYTES = 32_000, MAX_RULE_FILES = 8;
+const MAX_FILES = 500, RULE_BYTES = 32_000, MAX_RULE_FILES = 8, CAUSE_CHARS = 200;
 const LOCKFILES = new Set(["bun.lock", "bun.lockb", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "poetry.lock", "uv.lock", "go.sum", "composer.lock", "Gemfile.lock"]);
 const HEX = /^[0-9a-f]{7,40}$/i;
 
@@ -121,7 +121,7 @@ export function buildReviewBrief(cwd: string, head: unknown, policy: BriefPolicy
   const shown = groups.filter(g => !g.paths.some(path => policy.privatePath(path) || !policy.nameable(path)));
   if (shown.length > MAX_FILES) return { unavailable: `${shown.length} changed files, over the brief's ${MAX_FILES}` };
   let withheld = groups.length - shown.length;
-  const classified = options.private ? classifyLocally(cwd, commit, from, mergeBase, shown, head) : classifyWithPacket(cwd, commit, from, mergeBase, shown, head);
+  const classified = options.private ? classifyLocally(cwd, commit, from, mergeBase, shown, head) : classifyWithPacket(cwd, commit, from, mergeBase, shown, head, policy);
   if ("unavailable" in classified) return classified;
   const { reviewable, excluded, scopedRules } = classified;
   withheld += classified.withheld;
@@ -187,10 +187,14 @@ function classifyLocally(cwd: string, commit: string, from: string, mergeBase: s
 }
 
 /** The AREV packet of the same head and merge base decides which files are reviewable, which are excluded and why (its reason names, verbatim), and which rules apply to each. */
-function classifyWithPacket(cwd: string, commit: string, from: string, mergeBase: string, shown: Shown, head: unknown): Classified | { unavailable: string } {
+function classifyWithPacket(cwd: string, commit: string, from: string, mergeBase: string, shown: Shown, head: unknown, policy: BriefPolicy): Classified | { unavailable: string } {
   let bundle: ReturnType<typeof buildPacket>;
   try { bundle = buildPacket(cwd, { kind: "range", base: from, head: commit }); }
-  catch { return { unavailable: `the review packet of ${head} could not be built` }; }
+  catch (error) {
+    // AREV's own refusal (over its file or patch limit, an unreadable subject) is the cause a reviewer needs; it is screened first.
+    const cause = sanitize(error instanceof Error ? error.message : "unknown error").slice(0, CAUSE_CHARS);
+    return { unavailable: policy.nameable(cause) ? `the review packet of ${head} could not be built: ${cause}` : "the review packet could not be built (AREV refused the subject; run arev packet --pr <n> in the repository to see why)" };
+  }
   const packet = bundle.packet;
   if (packet.subject.head !== commit || packet.subject.mergeBase !== mergeBase) return { unavailable: `the review packet of ${head} names another head or merge base` };
   const units = new Map(packet.units.map(unit => [unit.path, unit])), omitted = new Map(packet.excluded.map(item => [item.path, item.reason]));

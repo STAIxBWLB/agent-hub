@@ -86,3 +86,22 @@ test("a private task builds no packet and the review home stays unchanged", () =
     if (saved === undefined) delete process.env.AGENTHUB_HOME; else process.env.AGENTHUB_HOME = saved;
   }
 });
+
+test("a subject over AREV's packet limit gives an unavailable brief that names AREV's cause, screened by the hub policy", () => {
+  const { dir } = fixture();
+  const git = (...args: string[]) => spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+  git("checkout", "-qb", "big", "main");
+  // 45 files of about 190 KiB each: each fits the per-file limit, together they exceed the packet's 8 MiB.
+  for (let i = 0; i < 45; i++) writeFileSync(join(dir, `big${i}.txt`), Array.from({ length: 4000 }, (_, n) => `line ${i} ${n} ${"x".repeat(36)}`).join("\n") + "\n");
+  git("add", "."); git("commit", "-qm", "big");
+  const head = git("rev-parse", "HEAD").stdout.trim();
+  git("checkout", "-q", "main");
+  const brief = buildReviewBrief(dir, head, policy);
+  expect("unavailable" in brief).toBe(true);
+  const reason = (brief as { unavailable: string }).unavailable;
+  expect(reason).toContain("could not be built:");
+  expect(reason).toMatch(/exceed|limit|MiB/i);
+  // A cause the policy will not name falls back to the fixed text with the next step.
+  const screened = buildReviewBrief(dir, head, { ...policy, nameable: text => !/MiB|exceed/i.test(text) }) as { unavailable: string };
+  expect(screened.unavailable).toContain("run arev packet --pr <n>");
+});

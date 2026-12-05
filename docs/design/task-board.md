@@ -18,6 +18,8 @@ paths:
   - src/hub/tasks-handoff.ts
   - src/hub/tasks-release.ts
   - src/hub/tasks-specs.ts
+  - src/hub/spec-report-history.ts
+  - src/hub/spec-ack-tool.ts
   - src/hub/tasks-study.ts
   - src/hub/tasks-survey.ts
   - src/hub/tasks-types.ts
@@ -454,7 +456,7 @@ Lifecycle policy can be off, advisory or enforced; this is separate from always-
 
 Enabled lifecycle plans may retain a full base commit, excluded literal paths, stop conditions and ordered steps with verification text. Exclusions override broader includes in PR conformance, including the merge queue. Accept drift compares the base with the local remote-tracking default tip resolved through `refs/remotes/origin/HEAD`, without requiring a task head. Done drift compares the base with the unique merge-base of the recorded task head and that default tip, excluding own commits. Require the base to be an ancestor of the selected endpoint, recheck the default tip, and keep missing, shallow, ambiguous, reversed, foreign or incomplete evidence unknown. Use bounded hardened local-only Git and privacy-screened names; never fetch, use checkout HEAD or guess a default branch. Drift is advisory in every lifecycle mode, independent of the existing PR conformance approval gate. Verification text grants no execution authority. Off exposes no new plan schema or drift readback ([#1403](https://github.com/STAIxBWLB/agent-hub/issues/1403)).
 
-When the specs policy is enabled, covering design specs participate in proposal/accept notices and completion/review reports. Report mode informs; require mode needs an updated spec or a recorded acknowledgement for each applicable unchanged spec. Commitless and verified no-change work remains quiet, and private evidence is withheld rather than exposed to satisfy a report. These modes preserve owner choice while making design drift visible ([#1064](https://github.com/STAIxBWLB/agent-hub/issues/1064)).
+When the specs policy is enabled, covering design specs participate in proposal/accept notices and completion/review reports. Report mode informs; require mode needs an updated spec or a recorded acknowledgement for each applicable unchanged spec. Commitless and verified no-change work remains quiet, and private evidence is withheld rather than exposed to satisfy a report. These modes preserve owner choice while making design drift visible ([#1064](https://github.com/STAIxBWLB/agent-hub/issues/1064)). The owner or configured conductor can add missing acknowledgements with `hub_spec_ack` at the filed head of an in-review or approved task, including after merge. It uses the same public-reason screening as completion, appends an ids-only history entry and preserves the current review and approval bindings.
 
 ## Worktree shelf (#1057)
 

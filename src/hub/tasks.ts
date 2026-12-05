@@ -1586,7 +1586,7 @@ export class Tasks {
 
   private requestSpecRefile(task: Task): void { this.specs.requestSpecRefile(task); }
 
-  private async inspectTaskSpecs(task: Task, by: PeerId, rawAcks: unknown, validate: () => Task): Promise<PreparedSpecInspection> { return this.specs.inspectTaskSpecs(task, by, rawAcks, validate); }
+  specAck(by: PeerId, id: unknown, head: unknown, acks: unknown): Promise<Task> { return this.specs.specAck(by, id, head, acks); }
 
   /** Narrow public task-path notice used by the tool response after propose/accept. */
   specNotice(task: Task, by?: PeerId): string { return this.specs.specNotice(task, by); }
@@ -6193,7 +6193,7 @@ export class Tasks {
       if (currentHead !== refileHead.recorded) throw this.reviewHeadMoveRefusal(task.id, refileHead.recorded, currentHead);
     }
     const currentSpecTask = () => { const fresh = current(); return { ...fresh, refs: { ...fresh.refs, ...cleanRefs(refs) } }; };
-    const specInspection = await this.inspectTaskSpecs(currentSpecTask(), by, specAck, currentSpecTask);
+    const specInspection = await this.specs.inspectTaskSpecs(currentSpecTask(), by, specAck, currentSpecTask);
     task = current(); // the host head and task authority are revalidated after spec inspection
     this.assertSpecInspection(specInspection, { ...task, refs: { ...task.refs, ...cleanRefs(refs) } }, by);
     // A member of a silent cohort (issue #107): its done is an intent, and the last of them integrates first.
