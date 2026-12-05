@@ -11,6 +11,7 @@ import { MAX_DEFERRED_HUB, RecoveryDeferredHubError, validateDeferredHub } from 
 import { parseRemotePeerId } from "../rooms/application.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
 import { stripRecordLines } from "../memory/records.ts";
+import { renderHeldHint } from "./delivery-hints.ts";
 
 export type { DeliveryReceipt } from "./peers.ts";
 
@@ -290,7 +291,7 @@ export class Bus {
       for (const id of state.manualPaused) { this.manualPaused.add(id); this.paused.add(id); }
       for (const row of this.journal.list()) {
         for (const env of row.originals) if (env.kind === "invocation") this.invocationDeliveries.set(env.id, row.id);
-        if (row.state === "dispatching" || row.state === "accepted" || row.state === "needs_review" && (!remoteId(row.peer) || row.originals.some(isInvocationKind))) this.recoveryHeldPeers.add(row.peer);
+        if (row.state === "dispatching" || row.state === "accepted" || row.state === "needs_review" && row.originals.some(isInvocationKind)) this.recoveryHeldPeers.add(row.peer); // #1946: a plain uncertainty row holds only itself, for a local peer as for a room peer
       }
     }
   }
@@ -926,7 +927,7 @@ export class Bus {
     const queued = this.queues.get(peer) ?? [];
     const review = rows.filter((r) => r.state === "needs_review");
     const needsReview = review.length;
-    const blocked = rows.find((r) => (r.state === "needs_review" && (!remoteId(peer) || r.originals.some(isInvocationKind))) || (["dispatching", "accepted"].includes(r.state) && !this.activeDeliveries.has(r.id)));
+    const blocked = rows.find((r) => (r.state === "needs_review" && r.originals.some(isInvocationKind)) || (["dispatching", "accepted"].includes(r.state) && !this.activeDeliveries.has(r.id)));
     const liveAccepted = rows.filter((r) => r.state === "accepted" && this.activeDeliveries.get(r.id) === peer).map((r) => r.id);
     const hold = { ...(blocked ? { heldBy: blocked.id } : {}), ...(liveAccepted.length ? { liveAccepted } : {}) };
     const oldest = queued.reduce<number | undefined>((a, r) => a === undefined ? r.ts : Math.min(a, r.ts), undefined);
@@ -994,20 +995,30 @@ export class Bus {
     for (const env of before?.originals ?? []) if (isInvocationKind(env) && (receipt.state === "completed" || receipt.state === "needs_review")) {
       try { this.onInvocationReceipt?.(env.id, receipt.state); } catch { /* a ledger observer cannot undo a durable transport receipt */ }
     }
-    if (state === "needs_review" && (!remoteId(peer) || before?.originals.some(isInvocationKind))) {
+    if (state === "needs_review" && before?.originals.some(isInvocationKind)) {
       this.recoveryHeldPeers.add(peer);
       for (const env of before?.originals ?? []) if (env.kind === "invocation") {
         try { this.onInvocationUncertain?.(env.id); } catch { /* uncertainty hold remains durable */ }
       }
     }
-    if (state === "completed" || state === "failed" || state === "needs_review" && remoteId(peer)) { this.refreshRecoveryHold(peer); void this.drain(peer); }
+    if (state === "needs_review" && !remoteId(peer) && !before?.originals.some(isInvocationKind)) this.prefaceHeld(peer);
+    if (state === "completed" || state === "failed" || state === "needs_review") { this.refreshRecoveryHold(peer); void this.drain(peer); }
     this.onQueues?.();
+  }
+
+  /** #1946: a plain local needs_review row no longer stops later work, so the next delivery names it once through the bounded, body-free held hint. */
+  private prefaceHeld(peer: PeerId): void {
+    try {
+      const adapter = this.peers.get(peer) as { deliveryOnly?: boolean } | undefined;
+      const hint = renderHeldHint(this.heldDeliveryHints(peer), Date.now(), !adapter || !("deliveryOnly" in adapter) || adapter.deliveryOnly === false);
+      if (hint) this.preface(peer, hint);
+    } catch { /* a missing hint is not a delivery failure */ }
   }
 
   private refreshRecoveryHold(peer: PeerId): void {
     if (!this.journal) return;
     // Live accepted notifications are awaiting explicit correlation, not crash recovery.
-    const blocked = this.journal.list(peer).some((r) => (r.state === "needs_review" && (!remoteId(peer) || r.originals.some(isInvocationKind))) || (["dispatching", "accepted"].includes(r.state) && this.activeDeliveries.get(r.id) !== peer));
+    const blocked = this.journal.list(peer).some((r) => (r.state === "needs_review" && r.originals.some(isInvocationKind)) || (["dispatching", "accepted"].includes(r.state) && this.activeDeliveries.get(r.id) !== peer));
     if (blocked) this.recoveryHeldPeers.add(peer); else this.recoveryHeldPeers.delete(peer);
   }
 
