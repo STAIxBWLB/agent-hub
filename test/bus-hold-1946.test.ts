@@ -6,6 +6,7 @@ import { Bus } from "../src/hub/bus.ts";
 import { DeliveryJournal } from "../src/hub/delivery-journal.ts";
 import { newEnvelope, USER, type Envelope } from "../src/hub/envelope.ts";
 import { BasePeer } from "../src/hub/peers.ts";
+import { REVIEWER_FALLBACK_UNCONFIRMED } from "../src/adapters/reviewer-print.ts";
 import { SupervisionFeed, type SupervisionNotice } from "../src/hub/supervision.ts";
 
 // #1946: a local needs_review row holds only itself, unless it carries an invocation.
@@ -16,10 +17,10 @@ class Peer extends BasePeer {
   async stop() { this.setState("offline"); }
 }
 const settle = () => new Promise(resolve => setTimeout(resolve, 30));
-async function rig(original: Envelope) {
+async function rig(original: Envelope, reason = "ACP session stopped before settlement") {
   const dir = mkdtempSync(join(tmpdir(), "ahub-hold-1946-"));
   const journal = new DeliveryJournal({ file: join(dir, "hub.db"), projectRoot: dir, projectId: "hold", instanceId: "t" });
-  const held = journal.createDelivery({ id: "held", peer: "kimi", state: "needs_review", createdAt: original.ts, originals: [original], out: [], reason: "ACP session stopped before settlement" });
+  const held = journal.createDelivery({ id: "held", peer: "kimi", state: "needs_review", createdAt: original.ts, originals: [original], out: [], reason });
   const bus = new Bus({ batchMs: 0, journal }), peer = new Peer("kimi"); bus.add(peer); await peer.start();
   return { bus, peer, journal, held, done: () => { bus.closeJournal(); rmSync(dir, { recursive: true, force: true }); } };
 }
@@ -84,4 +85,20 @@ test("AC3 a delivery receipt that ends needs_review lets later work through and 
     expect(hint?.body).toContain(row.id);
     expect(JSON.stringify(delivered)).not.toContain("SECRET ORIGINAL BODY");
   } finally { bus.closeJournal(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#804 exception: an unconfirmed reviewer-fallback row keeps the peer-wide hold, a plain local row does not", async () => {
+  const fallback = await rig(newEnvelope(USER, "review request", { to: ["kimi"], kind: "review" }), `${REVIEWER_FALLBACK_UNCONFIRMED}no verdict recorded for task #1`);
+  try {
+    fallback.bus.publish(newEnvelope(USER, "next request", { to: ["kimi"] })); await settle();
+    expect(fallback.peer.got).toEqual([]);
+    expect(fallback.bus.queueSummary("kimi").heldBy).toBe("held");
+  } finally { fallback.done(); }
+  const plain = await rig(newEnvelope(USER, "review request", { to: ["kimi"], kind: "review" }));
+  try {
+    const next = newEnvelope(USER, "next request", { to: ["kimi"] });
+    plain.bus.publish(next); await settle();
+    expect(plain.peer.got.map(e => e.id)).toEqual([next.id]);
+    expect(plain.bus.queueSummary("kimi").heldBy).toBeUndefined();
+  } finally { plain.done(); }
 });
