@@ -41,7 +41,7 @@ interface TriageAdecDeps {
   fetch?: typeof fetch;
 }
 interface TriageAsk { title: string; detail: string; current: TaskClass | undefined; pii: boolean }
-interface TriageAnswer { cls?: TaskClass; id?: string }
+interface TriageAnswer { cls?: TaskClass; id?: string; /** true only when adec itself said abstain; a failure is no answer at all */ abstain?: true }
 
 const key = (title: string, detail: string) => createHash("sha256").update(`${title}\0${detail}`).digest("hex");
 
@@ -72,7 +72,7 @@ export class TriageAdec {
       const answer = JSON.parse(text) as { answers?: { decision?: { choice?: unknown } }; adec?: { id?: unknown; abstain?: unknown } } | null;
       const id = typeof answer?.adec?.id === "string" ? answer.adec.id : undefined;
       if (id) this.remember(key(input.title, input.detail), id);
-      if (answer?.adec?.abstain === true) return id ? { id } : {};
+      if (answer?.adec?.abstain === true) return { abstain: true, ...(id ? { id } : {}) };
       const cls = CLASSES.find(name => name === answer?.answers?.decision?.choice);
       return { ...(cls ? { cls } : {}), ...(id ? { id } : {}) };
     } catch (error) {

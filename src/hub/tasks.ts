@@ -2698,11 +2698,16 @@ export class Tasks {
     task = this.linkOnWrite(task); // #723
     if (goal) this.linkNative(task, goal, by);
     if (triaged) task = this.d.board.update(task.id, "hub", "triaged", {}, adecClass ? `class ${cls} named by adec (inference.triage_adec = enforce)` : `class ${cls} named by the hub's model`);
-    if (adecClass) this.adecNamed.set(task.id, cls as TaskClass);
+    if (adecClass) {
+      this.adecNamed.set(task.id, cls as TaskClass);
+      // Bounded like TriageAdec.ids: a cancelled task never reaches approval, so the oldest entry goes first.
+      while (this.adecNamed.size > 256) this.adecNamed.delete(this.adecNamed.keys().next().value as number);
+    }
     if (adecShadow && this.d.triage?.adec) {
       // The class adec named, or `abstain`, beside the hub's own; never the text. A failure records nothing.
       const shadowTask = task.id, own = cls;
       void this.d.triage.adec.ask(adecShadow).then(answer => {
+        if (!answer.cls && !answer.abstain) return; // a down, slow or malformed adec is not an abstention
         this.d.board.update(shadowTask, "hub", "adec shadow", {}, `adec ${answer.cls ?? "abstain"} beside ${own ?? "no class"} (inference.triage_adec = shadow)`);
       }).catch(() => {});
     }
@@ -7360,7 +7365,9 @@ export class Tasks {
       this.recordInLedger(next, by, "approved", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn);
       // #1936: the settled class is the outcome label of adec's triage decision; a down adec never blocks the approval.
       // Under enforce the class adec itself named is not an outcome: it would label its own answer.
-      if (this.adecNamed.get(next.id) !== next.class) void this.d.triage?.adec?.settled(next.title, next.detail, next.class).catch(() => {});
+      const adecNamedClass = this.adecNamed.get(next.id);
+      this.adecNamed.delete(next.id);
+      if (adecNamedClass !== next.class) void this.d.triage?.adec?.settled(next.title, next.detail, next.class).catch(() => {});
       this.writePlannerNotices(next, capacity, next.state === "approved");
       if (next.owner) {
         this.d.board.recordOutcome(next.owner, next.class, true);

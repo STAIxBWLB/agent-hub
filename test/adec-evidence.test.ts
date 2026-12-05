@@ -49,7 +49,7 @@ test("off sends nothing, and a down, slow, abstaining or malformed adec is no an
   expect(adec.seen).toEqual([]);
   expect(await triage("http://127.0.0.1:9/v1/systemone", "shadow").ask({ title: "t", detail: "", current: "plan", pii: false })).toEqual({});
   const abstain = fakeAdec(() => reply(null, true, "dec-9"));
-  expect(await triage(abstain.endpoint, "enforce").ask({ title: "t", detail: "", current: "plan", pii: false })).toEqual({ id: "dec-9" });
+  expect(await triage(abstain.endpoint, "enforce").ask({ title: "t", detail: "", current: "plan", pii: false })).toEqual({ abstain: true, id: "dec-9" });
   const bad = fakeAdec(() => new Response("not json", { status: 200 }));
   expect(await triage(bad.endpoint, "shadow").ask({ title: "t", detail: "", current: "plan", pii: false })).toEqual({});
   const outside = fakeAdec(() => reply("deploy"));
@@ -135,4 +135,16 @@ test("AC2 a PII task off campus asks neither the hub model nor adec; on campus a
   await Bun.sleep(100);
   expect(adec.seen.length).toBe(1);
   expect(adec.seen[0]!.body.adec.pii).toBe(true);
+});
+
+test("a down adec writes no shadow note, and a real abstain is recorded as one", async () => {
+  const down = await rig("shadow", "http://127.0.0.1:9/v1/systemone");
+  const task = await down.tasks.propose("claude", { title: "write the plan" });
+  await Bun.sleep(150);
+  expect(JSON.stringify(down.board.get(task.id) ?? {})).not.toContain("adec shadow");
+  const quiet = fakeAdec(() => reply(null, true));
+  const abstain = await rig("shadow", quiet.endpoint);
+  const t2 = await abstain.tasks.propose("claude", { title: "write the plan" });
+  await Bun.sleep(150);
+  expect(JSON.stringify(abstain.board.get(t2.id) ?? {})).toContain("adec abstain beside implement");
 });
