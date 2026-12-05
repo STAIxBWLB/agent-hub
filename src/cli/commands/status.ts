@@ -6,15 +6,26 @@ import { goalCommand } from "../memory.ts";
 import { memoryIndexExists } from "../../hub/memory-profile.ts";
 import { asciiMarkers } from "../console-state.ts";
 import { renderStatus, renderStatusDefault } from "../output.ts";
+import { launcherOf } from "../terminal-recovery.ts";
 import type { CommandContext } from "../command-context.ts";
 
-export async function run({ args, connect, cwd, outputOptions, printOutput, printProjects }: CommandContext) {
+export async function run({ args, caller, connect, cwd, stateDir, outputOptions, printOutput, printProjects }: CommandContext) {
     const options = outputOptions();
     if (args.includes("--all")) return printProjects(options);
     const hub = await connect();
     try {
-      const { status } = await hub.request({ t: "status", specs: true });
-      if (options.json) return console.log(JSON.stringify(status, null, 2));
+      const companion = options.json && caller.role === "console";
+      const { status } = await hub.request({ t: "status", specs: true, ...(companion ? { companion: true } : {}) });
+      if (options.json) {
+        if (companion && typeof status.instanceId === "string") {
+          await Promise.all(Object.entries(status.peers ?? {}).map(async ([peer, row]) => {
+            if (!row || typeof row !== "object" || !("state" in row) || row.state === "offline") return;
+            const launch = await launcherOf(peer, cwd, { stateDir, instanceId: status.instanceId }).catch(() => undefined);
+            if (launch?.state === "live" && launch.record?.paneKey) Object.assign(row, { orcaPaneKey: launch.record.paneKey });
+          }));
+        }
+        return console.log(JSON.stringify(status, null, 2));
+      }
       const quota = await hub.request({ t: "budget" });
       // CLI output standard v1: the default view answers "is it OK, and what do I do next"; every detail the older view printed stays behind --verbose (and --full, which adds the long ids).
       const data = { ...status, budget: quota.budget ?? {} };

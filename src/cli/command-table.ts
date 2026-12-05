@@ -25,6 +25,7 @@ const commandLoaders: Readonly<Partial<Record<string, Loader>>> = Object.freeze(
   pet: () => import("./commands/pet.ts"),
   roles: () => import("./commands/roles.ts"),
   status: () => import("./commands/status.ts"),
+  "launch-line": () => import("./commands/launch-line.ts"),
   logs: () => import("./commands/logs.ts"),
   export: () => import("./commands/export.ts"),
   bench: () => import("./commands/bench.ts"),
