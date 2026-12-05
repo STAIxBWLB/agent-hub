@@ -12,6 +12,7 @@ export { QwenIdentityError } from "./definitions/qwen-native.ts";
 import { BasePeer } from "../hub/peers.ts";
 import type { DeliveryFailureCause } from "../hub/delivery-failure.ts";
 import { peerChildEnv, stopOwnedProcess, trackGroup } from "../hub/child-process.ts";
+import { ACP_STOPPED_BEFORE_SETTLEMENT } from "../hub/delivery-hints.ts";
 import { AcpOwnedGroup } from "./acp-owned-group.ts";
 import type { StartForm, ModelOverrideSelection } from "./registry-types.ts";
 import { assessVersion, readTrust } from "./compat.ts";
@@ -646,8 +647,8 @@ export class AcpPeer extends BasePeer {
     // invalidates its generation, while stopping still prevents a drain.
     if (legacy?.turn === this.turn) this.onFailed?.(legacy.envs);
     if (reason !== undefined) this.turn++; // a requested stop cannot escalate or complete the cancelled turn
-    if (this.activeDeliveryId) this.delivery({ id: this.activeDeliveryId, state: "needs_review", reason: reason ?? "ACP session stopped before settlement", failureCause: "turn aborted" });
-    this.settleSteers("needs_review", reason ?? "ACP session stopped before settlement");
+    if (this.activeDeliveryId) this.delivery({ id: this.activeDeliveryId, state: "needs_review", reason: reason ?? ACP_STOPPED_BEFORE_SETTLEMENT, failureCause: "turn aborted" });
+    this.settleSteers("needs_review", reason ?? ACP_STOPPED_BEFORE_SETTLEMENT);
     this.activeDeliveryId = undefined;
     const proc = this.proc;
     if (!proc) { this.setState("offline"); return; }

@@ -90,7 +90,7 @@ test("channel pull retains pause, recovery and journal hold fences (#493)", asyn
     expect((await f.peer.request({ t: "inbox" })).envs.map((e: Envelope) => e.id)).toEqual([env.id]);
     // A push whose outcome is uncertain still holds the remaining queue; a pull cannot consume it.
     f.native.nativeStopped("fixture-session");
-    f.daemon.bus.publish(newEnvelope("user", "uncertain push", { to: ["claude"], kind: "invocation" })); // #1946: an invocation row keeps the peer-wide hold; a plain row holds only itself
+    f.daemon.bus.publish(newEnvelope("user", "uncertain push", { to: ["claude"] }));
     await until(() => f.pushes.length === 1);
     const row = f.daemon.bus.queueList("claude").find(r => r.state === "dispatching")!;
     f.daemon.bus.deliveryReceipt("claude", { id: row.id, state: "needs_review", reason: "fixture uncertainty" });

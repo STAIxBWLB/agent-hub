@@ -163,10 +163,16 @@ export class SupervisionFeed {
    * The hold notice for a needs_review row. #1946: the conductor may run `ahub queue resolve` for a plain row, so the notice says so; an invocation row stays person-only.
    * It repeats once after `afterMs` while the row is still held, then stops. A thunk is built only when a notice is sent, not on every tick.
    */
-  needsReview(peer: string, deliveryId: string, command: string | (() => string) = () => queueResolveCommand({ id: deliveryId, peer }), opts: { personOnly?: boolean; afterMs?: number } = {}): boolean {
+  needsReview(peer: string, deliveryId: string, command: string | (() => string) = () => queueResolveCommand({ id: deliveryId, peer }), opts?: { personOnly?: boolean; afterMs: number }): boolean {
     const conductor = this.recipient();
     const key = `${conductor}:${peer}:${deliveryId}`;
     if (!conductor) return false;
+    if (!opts) { // a row that holds the peer wide keeps the notice it always had
+      if (this.holds.has(key)) return false;
+      const sent = this.send(`hold:${peer}:${deliveryId}`, `${peer}: needs_review hold; delivery ${deliveryId}; give the person this command exactly as printed: ${typeof command === "string" ? command : command()}`, "important");
+      if (sent) this.holds.add(key);
+      return sent;
+    }
     const text = (prefix: string) => `${peer}: needs_review hold; delivery ${deliveryId}; ${prefix}${opts.personOnly
       ? "an invocation row is person-only: give the person this command exactly as printed"
       : "you, the conductor, may run this command exactly as printed (the person may too)"}: ${typeof command === "string" ? command : command()}`;
@@ -176,7 +182,7 @@ export class SupervisionFeed {
       return sent;
     }
     const at = this.holdSentAt.get(key);
-    if (opts.afterMs !== undefined && opts.afterMs > 0 && at !== undefined && !this.holdRepeated.has(key) && (this.d.now?.() ?? Date.now()) - at >= opts.afterMs) {
+    if (opts.afterMs > 0 && at !== undefined && !this.holdRepeated.has(key) && (this.d.now?.() ?? Date.now()) - at >= opts.afterMs) {
       const sent = this.send(`hold:${peer}:${deliveryId}:repeat`, text("still unresolved; "), "important");
       if (sent) this.holdRepeated.add(key);
       return sent;

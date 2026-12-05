@@ -7,9 +7,10 @@ import { DeliveryJournal } from "../src/hub/delivery-journal.ts";
 import { newEnvelope, USER, type Envelope } from "../src/hub/envelope.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { REVIEWER_FALLBACK_UNCONFIRMED } from "../src/adapters/reviewer-print.ts";
+import { ACP_STOPPED_BEFORE_SETTLEMENT } from "../src/hub/delivery-hints.ts";
 import { SupervisionFeed, type SupervisionNotice } from "../src/hub/supervision.ts";
 
-// #1946: a local needs_review row holds only itself, unless it carries an invocation.
+// #1946: a local needs_review row left by an ACP session stop holds only itself; every other local needs_review row holds the peer as before.
 class Peer extends BasePeer {
   got: Envelope[] = [];
   async deliver(envs: Envelope[]) { this.got.push(...envs); }
@@ -17,7 +18,7 @@ class Peer extends BasePeer {
   async stop() { this.setState("offline"); }
 }
 const settle = () => new Promise(resolve => setTimeout(resolve, 30));
-async function rig(original: Envelope, reason = "ACP session stopped before settlement") {
+async function rig(original: Envelope, reason = ACP_STOPPED_BEFORE_SETTLEMENT) {
   const dir = mkdtempSync(join(tmpdir(), "ahub-hold-1946-"));
   const journal = new DeliveryJournal({ file: join(dir, "hub.db"), projectRoot: dir, projectId: "hold", instanceId: "t" });
   const held = journal.createDelivery({ id: "held", peer: "kimi", state: "needs_review", createdAt: original.ts, originals: [original], out: [], reason });
@@ -25,7 +26,7 @@ async function rig(original: Envelope, reason = "ACP session stopped before sett
   return { bus, peer, journal, held, done: () => { bus.closeJournal(); rmSync(dir, { recursive: true, force: true }); } };
 }
 
-test("AC1 a plain local needs_review row holds only itself: later work delivers, the held row is unchanged and never replayed", async () => {
+test("AC1 an ACP-stopped local needs_review row holds only itself: later work delivers, the held row is unchanged and never replayed", async () => {
   const r = await rig(newEnvelope(USER, "uncertain original", { to: ["kimi"] }));
   try {
     const later = newEnvelope(USER, "later work", { to: ["kimi"] });
@@ -43,6 +44,17 @@ test("AC2 a local row carrying an invocation still holds the peer", async () => 
     expect(r.peer.got).toEqual([]);
     expect(r.bus.queueSummary("kimi").heldBy).toBe("held");
   } finally { r.done(); }
+});
+
+test("AC2b a plain local row with another reason (turn aborted, accepted-settle timeout) still holds the peer", async () => {
+  for (const reason of ["turn aborted", "accepted delivery settlement timed out", "adapter failure"]) {
+    const r = await rig(newEnvelope(USER, "plain", { to: ["kimi"] }), reason);
+    try {
+      r.bus.publish(newEnvelope(USER, "later work", { to: ["kimi"] })); await settle();
+      expect(r.peer.got).toEqual([]);
+      expect(r.bus.queueSummary("kimi").heldBy).toBe("held");
+    } finally { r.done(); }
+  }
 });
 
 function feed() {
@@ -65,6 +77,9 @@ test("AC4 the hold notice tells the conductor it may run the command, repeats on
   expect(notices).toHaveLength(2);
   expect(f.needsReview("kimi", "inv", cmd, { personOnly: true, afterMs: 5000 })).toBe(true);
   expect(notices[2]!.body).toContain("person-only");
+  expect(f.needsReview("kimi", "wide", cmd)).toBe(true); // no options: the notice a peer-wide hold always had
+  expect(notices[3]!.body).toContain("give the person this command exactly as printed");
+  tick(10_000_000); expect(f.needsReview("kimi", "wide", cmd)).toBe(false);
 });
 
 test("AC3 a delivery receipt that ends needs_review lets later work through and the next delivery carries the bounded, body-free held hint", async () => {
@@ -75,7 +90,7 @@ test("AC3 a delivery receipt that ends needs_review lets later work through and 
     const first = newEnvelope(USER, "SECRET ORIGINAL BODY", { to: ["kimi"] });
     bus.publish(first); await settle();
     const row = journal.list("kimi")[0]!;
-    bus.deliveryReceipt("kimi", { id: row.id, state: "needs_review", reason: "ACP session stopped before settlement" }); await settle();
+    bus.deliveryReceipt("kimi", { id: row.id, state: "needs_review", reason: ACP_STOPPED_BEFORE_SETTLEMENT }); await settle();
     expect(journal.get(row.id)?.state).toBe("needs_review");
     const later = newEnvelope(USER, "later work", { to: ["kimi"] });
     bus.publish(later); await settle();
@@ -87,7 +102,7 @@ test("AC3 a delivery receipt that ends needs_review lets later work through and 
   } finally { bus.closeJournal(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("#804 exception: an unconfirmed reviewer-fallback row keeps the peer-wide hold, a plain local row does not", async () => {
+test("#804 exception: an unconfirmed reviewer-fallback row keeps the peer-wide hold, an ACP-stopped row does not", async () => {
   const fallback = await rig(newEnvelope(USER, "review request", { to: ["kimi"], kind: "review" }), `${REVIEWER_FALLBACK_UNCONFIRMED}no verdict recorded for task #1`);
   try {
     fallback.bus.publish(newEnvelope(USER, "next request", { to: ["kimi"] })); await settle();
@@ -107,7 +122,7 @@ test("AC3 a plain needs_review row restored from the journal gets the held hint 
   const dir = mkdtempSync(join(tmpdir(), "ahub-hold-1946-restored-"));
   const options = { file: join(dir, "hub.db"), projectRoot: dir, projectId: "hold", instanceId: "r" };
   const first = new DeliveryJournal(options);
-  const row = first.createDelivery({ id: "old-held", peer: "kimi", state: "needs_review", createdAt: Date.now() - 60_000, originals: [newEnvelope(USER, "SECRET OLD BODY", { to: ["kimi"] })], out: [], reason: "left by an older daemon" });
+  const row = first.createDelivery({ id: "old-held", peer: "kimi", state: "needs_review", createdAt: Date.now() - 60_000, originals: [newEnvelope(USER, "SECRET OLD BODY", { to: ["kimi"] })], out: [], reason: ACP_STOPPED_BEFORE_SETTLEMENT });
   first.close();
   const bus = new Bus({ batchMs: 0, journal: new DeliveryJournal(options) }), peer = new Peer("kimi"); bus.add(peer); await peer.start();
   try {
