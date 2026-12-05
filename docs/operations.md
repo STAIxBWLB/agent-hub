@@ -1957,6 +1957,12 @@ to attached peers. `[IMPORTANT]` can bypass batching where the peer supports
 it; `[STATUS]` may batch, and `[FYI]` is recorded without follow-on
 delivery. A delivery or answer is not a task completion receipt.
 
+### Hub reviews in the AREV ledger (#1874)
+
+A `hub_review` verdict bound to a task head is recorded in the AREV ledger under `$AGENTHUB_HOME/review/<project-id>/`, the ledger `arev gate` and `arev show` read for the checkout. The hub writes it through the AREV core (a packet for the head, then the record), so a manual `arev record` for a hub task is no longer needed. The record names the reviewing peer and its model family and the task owner as implementer. An `unmet` item with no structured finding becomes a blocking finding `compliance:unmet-<item>`, and a rejection with neither findings nor unmet items records `compliance:changes-requested`, so `arev gate` fails until each is resolved. A later hub disposition (fixed, false_positive, or a person's accepted) of a finding already recorded for that head is appended as an AREV resolution, never a rewrite. A task marked private, a private turn, a withheld verdict and a subject that touches a path the hub withholds write nothing: such a head has no record and `arev gate` will not pass it. `hub_task_show` says so for a private task; a subject with a withheld path is a skip with one notice, never queued for a retry. An approval at a head the hub rejected before settles that rejection's blocking findings that the approval no longer carries, so `arev gate` agrees with the board.
+
+A failed ledger write never undoes the verdict on the board. The hub prints one notice naming the cause, and the next verdict of that task writes the pending record first, once. `arev record` writes it by hand after a daemon restart.
+
 ## Telemetry: export and report
 
 The hub writes structured events to `.agenthub/state/events.jsonl` alongside
@@ -2174,7 +2180,7 @@ ahub memory forget 1a2b3c4d              # also promote, demote, supersede, rebu
 
 A scheduled memory review is off by default. `memory.review` in `.agenthub/config.local.json` (it needs both `max_tokens_run` and `max_tokens_week`) files one `review`-class card per period over the notes whose code anchors no longer resolve, and `ahub memory review on|off|status` is the person's switch. While a turn works that card, the hub refuses tool calls outside the review's scope and stops the review at either token cap ([scheduled review](memory.md#scheduled-review-and-its-switch-1329-part-1)).
 
-The declared `@staix/agent-mem` range (`>=0.42.0 <1.0.0` in `package.json`, resolved to 0.43.0 by `bun.lock`) resolves `AMEM_HOME`, then `$AGENTHUB_HOME/memory`, then `~/.agenthub/memory`. A plain release inside that range opens memory without a hub release when its host API range intersects the supported `[1, 1]`; an out-of-range, unattested, prerelease or host-API-incompatible package refuses to open it. A new minor can raise the store format floor: an older hub or amem cannot read a store a newer one wrote, so roll back the hub together with the store. An absent `M/profile.json` selects shared v1; an explicit generation selects `M/generations/G` with the package's readonly legacy bridge. All daemon memory consumers and the hub memory/goal CLI use that selected profile. Invalid metadata or a missing selected generation makes native memory unavailable while the bus and board continue; there is no fallback to legacy writes. Inspect the daemon's memory binding/availability before interpreting missing memory as an empty store.
+The declared `@staix/agent-mem` range (`>=0.47.0 <1.0.0` in `package.json`, resolved to 0.47.0 by `bun.lock`) resolves `AMEM_HOME`, then `$AGENTHUB_HOME/memory`, then `~/.agenthub/memory`. A plain release inside that range opens memory without a hub release when its host API range intersects the supported `[1, 1]`; an out-of-range, unattested, prerelease or host-API-incompatible package refuses to open it. A new minor can raise the store format floor: an older hub or amem cannot read a store a newer one wrote, so roll back the hub together with the store. An absent `M/profile.json` selects shared v1; an explicit generation selects `M/generations/G` with the package's readonly legacy bridge. All daemon memory consumers and the hub memory/goal CLI use that selected profile. Invalid metadata or a missing selected generation makes native memory unavailable while the bus and board continue; there is no fallback to legacy writes. Inspect the daemon's memory binding/availability before interpreting missing memory as an empty store.
 
 The daemon checks its selector at hub operation entry and before candidate/counter writes. It does not hot-switch handles or provide an atomic fence against selection changes during an in-flight core call. Quiesce consumers and close their handles before migration or selection changes; reopen through the supported session-preserving lifecycle afterward. Candidate/counter storage remains `M/candidates.db`, independent of `G`; since agent-mem 0.7.0 `amem review` also lists and accepts candidates on a selected generation. Every running hub using this home needs an authenticated receipt: a matching ready binding, or a generation-capable unbound receipt (`disabled` when native memory is off, `unavailable` when opening failed) proving it holds no memory handle. An unbound daemon and zero running hubs are quiesced for memory; a stale bound handle, unreadable registry or unknown runtime is not ready. Existing JSON memory/goal results remain unchanged; the additive binding receipt belongs to daemon status, profile-check and the decay object. This source integration does not authorize installing a new runtime, migrating real memory, restarting sessions or claiming real-machine sync/capture receipts. Migration/deactivation and their limits belong to [agent-mem](https://github.com/STAIxBWLB/agent-mem); see [the hub profile contract](memory.md#selected-memory-profile).
 
@@ -4382,9 +4388,9 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.52.0 | 2026-12-03 |
+| 17 | v0.26.0 | 2026-11-01 | v0.53.0 | 2026-12-05 |
 
-Through 2026-12-03, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
+Through 2026-12-05, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
@@ -7254,8 +7260,11 @@ board writes do not invalidate it. Changed or unreadable authority evidence
 stops the next effect and leaves the operation for the person.
 
 An upgrade digest includes the exact staged `@staix/agent-mem` and, when declared,
-`@staix/cli-output` packages from their hoisted install; a restart digest includes
-their verified source dependencies. Legacy packages without the output dependency
+`@staix/cli-output` and `@staix/agent-review` packages from their hoisted install
+(the AREV core must be an exact pin in the same `node_modules/@staix` directory,
+with a regular manifest and core entry, depending only on the reviewed agent-mem
+and cli-output siblings); a restart
+digest includes their verified source dependencies. Legacy packages without the output dependency
 keep their original digest.
 Protected or restart-bound source config/routing edits that have not been
 accepted remain person-only. The replacement validates the captured inputs
