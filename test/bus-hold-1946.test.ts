@@ -30,7 +30,7 @@ test("AC1 a plain local needs_review row holds only itself: later work delivers,
   try {
     const later = newEnvelope(USER, "later work", { to: ["kimi"] });
     r.bus.publish(later); await settle();
-    expect(r.peer.got.map(e => e.id)).toEqual([later.id]);
+    expect(r.peer.got.filter(e => e.kind !== "presence").map(e => e.id)).toEqual([later.id]); // plus the one held hint of the restored row
     expect(r.journal.get("held")).toEqual(r.held);
     expect(r.bus.queueSummary("kimi")).toEqual({ needsReview: 1 });
   } finally { r.done(); }
@@ -98,7 +98,24 @@ test("#804 exception: an unconfirmed reviewer-fallback row keeps the peer-wide h
   try {
     const next = newEnvelope(USER, "next request", { to: ["kimi"] });
     plain.bus.publish(next); await settle();
-    expect(plain.peer.got.map(e => e.id)).toEqual([next.id]);
+    expect(plain.peer.got.filter(e => e.kind !== "presence").map(e => e.id)).toEqual([next.id]);
     expect(plain.bus.queueSummary("kimi").heldBy).toBeUndefined();
   } finally { plain.done(); }
+});
+
+test("AC3 a plain needs_review row restored from the journal gets the held hint on the first delivery after the peer attaches", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-hold-1946-restored-"));
+  const options = { file: join(dir, "hub.db"), projectRoot: dir, projectId: "hold", instanceId: "r" };
+  const first = new DeliveryJournal(options);
+  const row = first.createDelivery({ id: "old-held", peer: "kimi", state: "needs_review", createdAt: Date.now() - 60_000, originals: [newEnvelope(USER, "SECRET OLD BODY", { to: ["kimi"] })], out: [], reason: "left by an older daemon" });
+  first.close();
+  const bus = new Bus({ batchMs: 0, journal: new DeliveryJournal(options) }), peer = new Peer("kimi"); bus.add(peer); await peer.start();
+  try {
+    const later = newEnvelope(USER, "later work", { to: ["kimi"] });
+    bus.publish(later); await settle();
+    expect(peer.got.map(e => e.id)).toContain(later.id);
+    const hint = peer.got.find(e => e.kind === "presence");
+    expect(hint?.body).toContain(row.id);
+    expect(JSON.stringify(peer.got)).not.toContain("SECRET OLD BODY");
+  } finally { bus.closeJournal(); rmSync(dir, { recursive: true, force: true }); }
 });

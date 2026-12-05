@@ -183,6 +183,8 @@ export class Bus {
   private queueTimeEntries = 0;
   private queuePressureWasTracked = false;
   private readonly prefaces = new Map<PeerId, Envelope>();
+  /** #1946: peers restored from the journal with a plain needs_review row; their held hint is prefaced once when the peer is first attached. */
+  private readonly restoredPlainHolds = new Set<PeerId>();
   private readonly remoteQueueMembers = new Map<PeerId, string>();
   private readonly remoteQueueRooms = new Map<PeerId, string>();
   private readonly remoteQueueExpires = new Map<PeerId, Map<string, number>>();
@@ -299,6 +301,7 @@ export class Bus {
       for (const row of this.journal.list()) {
         for (const env of row.originals) if (env.kind === "invocation") this.invocationDeliveries.set(env.id, row.id);
         if (row.state === "dispatching" || row.state === "accepted" || row.state === "needs_review" && holdsPeerWide(row.originals, row.reason)) this.recoveryHeldPeers.add(row.peer); // #1946: a plain uncertainty row holds only itself, for a local peer as for a room peer
+        if (row.state === "needs_review" && !remoteId(row.peer) && !holdsPeerWide(row.originals, row.reason)) this.restoredPlainHolds.add(row.peer);
       }
     }
   }
@@ -329,6 +332,7 @@ export class Bus {
     if (peer.remoteRoom !== undefined && !pendingRemote) { this.remoteQueueRooms.delete(peer.id); this.remoteQueueMembers.delete(peer.id); }
     this.clearReviewProvenance(peer.id);
     this.peers.set(peer.id, peer);
+    if (this.restoredPlainHolds.delete(peer.id)) this.prefaceHeld(peer.id);
     if (!this.queues.has(peer.id)) this.queues.set(peer.id, []);
     peer.onDelivery = (receipt) => { if (this.peers.get(peer.id) === peer) this.deliveryReceipt(peer.id, receipt); };
     peer.onActivity = kind => {
