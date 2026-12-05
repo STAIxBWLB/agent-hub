@@ -887,7 +887,6 @@
   "test/office-model.test.ts": 87,
   "test/check-lock.test.ts": 85,
   "test/corpus-evidence.test.ts": 85,
-  "test/closing-refs.test.ts": 83,
   "test/console-settings.test.ts": 81,
   "test/registry-guard-fixtures.test.ts": 81,
   "test/risk-tier.test.ts": 80,
