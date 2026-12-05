@@ -27,7 +27,7 @@ export interface HubReviewRecord {
   person: boolean;
 }
 
-export interface HubLedgerTarget {
+interface HubLedgerTarget {
   cwd: string;
   base: string;
   /** The hub's path policy: a subject that touches a withheld path is not recorded, so no such path is named in the ledger. */
@@ -37,10 +37,10 @@ export interface HubLedgerTarget {
 export type LedgerOutcome = { kind: "recorded"; id: string } | { kind: "resolved"; count: number } | { kind: "unchanged" };
 
 const SLUG_MAX = 60;
-export const unmetSlug = (item: string): string => item.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, SLUG_MAX).replace(/-+$/g, "") || "item";
+const unmetSlug = (item: string): string => item.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, SLUG_MAX).replace(/-+$/g, "") || "item";
 
 /** One blocking finding per unmet item that no structured finding already carries, with a semantic id (never positional). */
-export function unmetFindings(unmet: readonly string[], taken: ReadonlySet<string>): RecordFinding[] {
+function unmetFindings(unmet: readonly string[], taken: ReadonlySet<string>): RecordFinding[] {
   const used = new Set(taken), out: RecordFinding[] = [];
   for (const item of unmet) {
     const base = `compliance:unmet-${unmetSlug(item)}`;

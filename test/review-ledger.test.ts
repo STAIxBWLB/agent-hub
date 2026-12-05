@@ -9,7 +9,7 @@ import { Bus } from "../src/hub/bus.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { Tasks } from "../src/hub/tasks.ts";
-import { recordHubReview, unmetSlug, type HubReviewRecord } from "../src/hub/review-ledger.ts";
+import { recordHubReview, type HubReviewRecord } from "../src/hub/review-ledger.ts";
 
 // #1874 V4 step 5: a head-bound hub verdict is recorded in the AREV ledger and `arev gate` answers for it.
 const cleanup: (() => void)[] = [];
@@ -82,7 +82,6 @@ test("an unmet-only rejection becomes semantic blocking findings and fails the g
   const open = gateReport(dir, { head }).open.join("\n");
   expect(open).toContain("compliance:unmet-tests-are-missing-for-b-ts");
   expect(open).toContain("compliance:unmet-docs-not-updated");
-  expect(unmetSlug("  Tests are missing!  ")).toBe("tests-are-missing");
   resolveFinding(dir, "compliance:unmet-tests-are-missing-for-b-ts", { as: "fixed", person: false, head });
   expect(gateReport(dir, { head }).ok).toBe(false);
   resolveFinding(dir, "compliance:unmet-docs-not-updated", { as: "fixed", person: false, head });
