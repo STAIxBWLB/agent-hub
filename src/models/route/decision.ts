@@ -31,6 +31,8 @@ interface Context {
   hostChoice?: { purpose: HostChoicePurpose; phase?: HostPhase };
   deadline?: number;
   closed?(): boolean;
+  /** #1936: the alias the heuristic picked for this call, sent as adec's `current`. */
+  heuristic?: string;
 }
 /** What one stage classification needs: bounded evidence instead of a conversation projection. */
 export interface StageClassifyContext {
@@ -42,7 +44,7 @@ export type DecisionPurpose = "stage" | "decision" | "phase" | "judge";
 export interface HostChoiceContext {
   route: string; scope: string; turn: ReturnType<RouteLabelTracker["captureTurn"]>;
   current(): boolean; messages: ChatMessage[]; evidence: StageEvidence; pii: boolean; signal: AbortSignal;
-  purpose: HostChoicePurpose; phase?: HostPhase; deadline?: number;
+  purpose: HostChoicePurpose; phase?: HostPhase; deadline?: number; heuristic?: string;
 }
 interface Options { pairs: AdecPair[]; candidates: string[]; current?: AdecPair }
 interface Privacy { pii: boolean; private: boolean; excluded: boolean }
@@ -83,7 +85,7 @@ export class DecisionRouteController {
       this.fence(context, privacy);
       return { ...selection, check: () => { this.fence(context, privacy); selection.check?.(); } };
     };
-    try { return checked(await this.select(config, context, "decision", this.decisionOptions(config))); }
+    try { return checked(await this.select(config, context, "decision", this.decisionOptions(config, context.heuristic))); }
     catch (error) {
       if (context.signal.aborted || context.turn?.closed) throw ended();
       this.fence(context, privacy); // a rejected await is still an authority boundary
@@ -132,10 +134,10 @@ export class DecisionRouteController {
   private turnKey(purpose: DecisionPurpose, context: Context): string {
     return createHash("sha256").update(JSON.stringify([purpose, context.route, context.scope, context.turn?.context.turn])).digest("hex");
   }
-  private decisionOptions(config: HubRoute): Options {
+  private decisionOptions(config: HubRoute, heuristic?: string): Options {
     const pairs = config.candidates?.flatMap(candidate => candidate.efforts.map(effort => ({ alias: candidate.alias, effort }))) ?? [];
-    // #1936: the pair the route would use without adec (the efficient alias, else the first offered), so the shadow rows carry what adec is compared with.
-    const current = pairs.find(pair => pair.alias === config.efficient) ?? pairs[0];
+    // #1936: the pair the route would use without adec (the alias the heuristic picked, else the efficient alias, else the first offered), so the shadow rows carry what adec is compared with.
+    const current = pairs.find(pair => pair.alias === (heuristic ?? config.efficient)) ?? pairs.find(pair => pair.alias === config.efficient) ?? pairs[0];
     return { pairs, candidates: [...new Set(pairs.map(pair => pair.alias))], ...(current ? { current } : {}) };
   }
   /** A tier carries no effort, so both offerings use "none" and the answer maps back by alias equality. */
@@ -163,11 +165,11 @@ export class DecisionRouteController {
     const purpose: DecisionPurpose = context.purpose === "plan_execute_model" ? "phase" : "judge";
     const inner: Context = { route: context.route, scope: context.scope, turn: context.turn, current: context.current,
       messages: context.messages, dimensions: context.evidence.dimensions, stageEvidence: context.evidence,
-      hostChoice: { purpose: context.purpose, ...(context.phase ? { phase: context.phase } : {}) },
+      hostChoice: { purpose: context.purpose, ...(context.phase ? { phase: context.phase } : {}) }, ...(context.heuristic ? { heuristic: context.heuristic } : {}),
       pii: context.pii, signal: context.signal, ...(context.deadline === undefined ? {} : { deadline: context.deadline }) };
     const initial = this.privacy(context.pii);
     let state: State | undefined, key: string | undefined;
-    const began = performance.now(), options = this.decisionOptions(config);
+    const began = performance.now(), options = this.decisionOptions(config, context.heuristic);
     type Prepared = PreparedRequest | { cached: AdecResult; privacy: Privacy };
     return startChoiceWindow<Prepared, Selection>({
       signal: context.signal,

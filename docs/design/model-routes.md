@@ -78,7 +78,19 @@ behavior, configuration grammar or generic decision-evidence v1 payload.
 
 The active `decision` configuration supports `decision_backend = "adec"` and
 `decision_mode = "off" | "shadow"`, default off. `enforce` remains a load-time
-refusal naming the #554 follow-up. Shadow preserves the exact fallback model,
+refusal naming the #554 follow-up.
+
+Evidence for the shadow gate (#1936): every adec route request carries
+`constraints.current`, the pair the heuristic picked for that call (the picked
+tier's alias with its configured effort; the efficient alias, else the first
+offered pair, when none matches). It is never adec's own proposal. Tags are not
+sent on `/v1/route`: adec accepts `tags` (the closed word `ko` for Hangul) only
+on `/v1/systemone`, which the triage question `ahub.triage.v1` uses
+(`inference.triage_adec`, off by default, set only by a person in routing.toml;
+shadow records adec's class or `abstain` beside the hub's own in the task
+history, enforce uses a non-abstaining answer and falls open otherwise).
+`decision_mode = "enforce"` on a hub route stays refused until #554's gateway
+effort application lands; the hub never flips a switch itself. Shadow preserves the exact fallback model,
 effort and forwarded conversation. This is separate from `stay_switch`, whose
 existing off/shadow/enforce behavior remains supported. R1 adds no service-call
 path, classifier option, gateway effort application, service launch or credential

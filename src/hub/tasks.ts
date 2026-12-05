@@ -589,6 +589,8 @@ export class Tasks {
     catch { throw new PreEffectToolRefusal("comment resolution requires the task owner and sent comment ids; refresh the task review before hub_task_done"); }
   }
   private readonly planReviewRequests = new Map<number, string>();
+  /** #1936: tasks whose class adec named under enforce, so approval does not post that class back as adec's outcome. */
+  private readonly adecNamed = new Map<number, TaskClass>();
   private readonly repositories: TaskRepositories;
   private get incomingBacklog() { return this.backlog.incomingBacklog; }
   private get knownPlanners() { return this.backlog.knownPlanners; }
@@ -2652,6 +2654,7 @@ export class Tasks {
     let triaged = false;
     let fenced = false; // a PII task off campus: triage is not asked
     let adecClass = false;
+    let adecShadow: { title: string; detail: string; current: TaskClass | undefined; pii: boolean } | undefined;
     if (!cls && this.d.triage) {
       // Signals first: a PII task's text may only go to a model that is reached without leaving the campus network.
       const pii = this.isPii({ signals });
@@ -2664,9 +2667,12 @@ export class Tasks {
       // fails the proposal: shadow records its answer, and only a person's enforce switch lets a non-abstaining answer replace the class.
       const adec = reached ? this.d.triage.adec : undefined;
       if (adec && adec.mode !== "off") {
-        const answer = await adec.ask({ title: text.title, detail: text.detail, current: cls, pii }).catch(() => ({} as { cls?: TaskClass }));
-        requestCheck();
-        if (adec.mode === "enforce" && answer.cls) { cls = answer.cls; adecClass = true; }
+        // Shadow adds no latency: it is asked after the board write below. Only enforce waits, because its answer is the class.
+        if (adec.mode === "enforce") {
+          const answer = await adec.ask({ title: text.title, detail: text.detail, current: cls, pii }).catch(() => ({} as { cls?: TaskClass }));
+          requestCheck();
+          if (answer.cls) { cls = answer.cls; adecClass = true; }
+        } else adecShadow = { title: text.title, detail: text.detail, current: cls, pii };
       }
       triaged = !!cls;
     }
@@ -2692,6 +2698,14 @@ export class Tasks {
     task = this.linkOnWrite(task); // #723
     if (goal) this.linkNative(task, goal, by);
     if (triaged) task = this.d.board.update(task.id, "hub", "triaged", {}, adecClass ? `class ${cls} named by adec (inference.triage_adec = enforce)` : `class ${cls} named by the hub's model`);
+    if (adecClass) this.adecNamed.set(task.id, cls as TaskClass);
+    if (adecShadow && this.d.triage?.adec) {
+      // The class adec named, or `abstain`, beside the hub's own; never the text. A failure records nothing.
+      const shadowTask = task.id, own = cls;
+      void this.d.triage.adec.ask(adecShadow).then(answer => {
+        this.d.board.update(shadowTask, "hub", "adec shadow", {}, `adec ${answer.cls ?? "abstain"} beside ${own ?? "no class"} (inference.triage_adec = shadow)`);
+      }).catch(() => {});
+    }
     if (defaulted) task = this.d.board.update(task.id, "hub", "class defaulted", {}, "class implement for a claim without one");
     if (backlog) {
       this.incomingBacklog.add(task.id);
@@ -7345,7 +7359,8 @@ export class Tasks {
       this.recordConsideredAfter(next, parsed.filter(finding => finding.disposition === "false_positive"), "review", findingHead ?? reviewedHead);
       this.recordInLedger(next, by, "approved", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn);
       // #1936: the settled class is the outcome label of adec's triage decision; a down adec never blocks the approval.
-      void this.d.triage?.adec?.settled(next.title, next.detail, next.class).catch(() => {});
+      // Under enforce the class adec itself named is not an outcome: it would label its own answer.
+      if (this.adecNamed.get(next.id) !== next.class) void this.d.triage?.adec?.settled(next.title, next.detail, next.class).catch(() => {});
       this.writePlannerNotices(next, capacity, next.state === "approved");
       if (next.owner) {
         this.d.board.recordOutcome(next.owner, next.class, true);

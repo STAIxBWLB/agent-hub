@@ -113,6 +113,7 @@ test("AC2 shadow leaves the board class exactly the hub model's on a recorded se
     expect(a.class).toBe(b.class);
     expect(a.class).toBe("implement");
   }
+  await Bun.sleep(100); // shadow is asked after the board write, so the proposal never waits for adec
   expect(adec.seen.length).toBe(titles.length);
   expect(adec.seen.every(entry => entry.body.adec.current === "implement")).toBe(true);
   const enforce = await rig("enforce", adec.endpoint);
@@ -131,6 +132,7 @@ test("AC2 a PII task off campus asks neither the hub model nor adec; on campus a
   expect(adec.seen).toEqual([]);
   const on = await rig("shadow", adec.endpoint, "implement", true, true);
   await on.tasks.propose("claude", { title: "update the record", detail: "her new phone" }).catch(() => {});
+  await Bun.sleep(100);
   expect(adec.seen.length).toBe(1);
   expect(adec.seen[0]!.body.adec.pii).toBe(true);
 });
