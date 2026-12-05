@@ -8,7 +8,7 @@ import { Tasks } from "../src/hub/tasks.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { checkOverlay, loadRouting, parseRouting, routingText } from "../src/hub/routing.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
-import { isTriageEndpoint, koTag, TriageAdec, type TriageAdecMode } from "../src/hub/adec-triage.ts";
+import { isTriageEndpoint, TriageAdec, type TriageAdecMode } from "../src/hub/adec-triage.ts";
 
 // #1936: adec evidence (current and ko on every decision row, outcome labels) and the triage enforce switch.
 const cleanup: (() => unknown)[] = [];
@@ -31,11 +31,6 @@ function fakeAdec(answer: (body: any) => Response | object) {
 const reply = (choice: string | null, abstain = false, id = "dec-1") => ({ answers: { decision: { choice } }, adec: { id, abstain } });
 
 function triage(endpoint: string, mode: TriageAdecMode) { return new TriageAdec({ mode: () => mode, endpoint: () => endpoint, log: () => {} }); }
-
-test("koTag names Hangul as a closed word and never carries text", () => {
-  expect(koTag("fix the bug")).toEqual([]);
-  expect(koTag("fix", "한국어 상세")).toEqual(["ko"]);
-});
 
 test("AC1 a triage decision request carries current, ko and pii, and the question id", async () => {
   const adec = fakeAdec(() => reply("plan"));

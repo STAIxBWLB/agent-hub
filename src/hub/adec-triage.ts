@@ -4,7 +4,7 @@ import { CLASSES, type TaskClass } from "./board.ts";
 // #1936: the hub's triage question for a loopback adec. The board class is always the hub model's own answer unless a
 // person set `[inference] triage_adec = "enforce"` in routing.toml; shadow only records adec's answer beside it.
 export type TriageAdecMode = "off" | "shadow" | "enforce";
-export const TRIAGE_QUESTION = "ahub.triage.v1";
+const TRIAGE_QUESTION = "ahub.triage.v1";
 export const DEFAULT_TRIAGE_ENDPOINT = "http://127.0.0.1:8740/v1/systemone";
 const TIMEOUT_MS = 8000;
 const BODY_BYTES = 64 * 1024;
@@ -21,7 +21,7 @@ const CRITERIA: Record<TaskClass, string> = {
 };
 
 /** `ko` when the text holds Hangul. A closed word, never the text. */
-export function koTag(...texts: string[]): readonly string[] {
+function koTag(...texts: string[]): readonly string[] {
   return texts.some(text => /\p{Script=Hangul}/u.test(text)) ? ["ko"] : [];
 }
 
@@ -33,15 +33,15 @@ export function isTriageEndpoint(value: unknown): value is string {
 }
 const labelEndpoint = (endpoint: string) => endpoint.replace(/\/v1\/systemone$/, "/v1/shadow/label");
 
-export interface TriageAdecDeps {
+interface TriageAdecDeps {
   mode: () => TriageAdecMode;
   endpoint: () => string;
   log: (line: string) => void;
   timeoutMs?: number;
   fetch?: typeof fetch;
 }
-export interface TriageAsk { title: string; detail: string; current: TaskClass | undefined; pii: boolean }
-export interface TriageAnswer { cls?: TaskClass; id?: string }
+interface TriageAsk { title: string; detail: string; current: TaskClass | undefined; pii: boolean }
+interface TriageAnswer { cls?: TaskClass; id?: string }
 
 const key = (title: string, detail: string) => createHash("sha256").update(`${title}\0${detail}`).digest("hex");
 
