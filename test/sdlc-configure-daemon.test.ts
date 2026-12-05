@@ -86,17 +86,17 @@ test("PII task context and recovery hold refuse conductor writes while person re
 });
 
 test("actual configure control closure rejects child, private, observer and stale external/session contexts before host writes", async () => {
-  const source = readFileSync(new URL("../src/hub/daemon.ts", import.meta.url), "utf8"), section = source.indexOf('      case "sdlc": {'), begin = source.indexOf('        if (msg.op === "configure") {', section), end = source.indexOf('        if (msg.op === "authorize-release") {', begin);
+  const source = readFileSync(new URL("../src/hub/control/sdlc-messages.ts", import.meta.url), "utf8"), section = source.indexOf('export function sdlcMessage('), begin = source.indexOf('    if (msg.op === "configure") {', section), end = source.indexOf('    if (msg.op === "authorize-release") {', begin);
   expect(section).toBeGreaterThan(0); expect(begin).toBeGreaterThan(section); expect(end).toBeGreaterThan(begin);
   const code = new Bun.Transpiler({ loader: "ts" }).transformSync(`(function(){${source.slice(begin, end)}})()`);
   for (const variant of ["child", "private-turn", "pii-context", "observer-held", "observer-input", "external-root", "session", "stopping", "recovery"] as const) {
     const c = { role: "tools", peer: "claude", ...(variant === "child" ? { toolsOwner: {} } : {}), ...(variant === "external-root" ? { externalOwner: {} } : {}) };
     const replies: Record<string, unknown>[] = []; let writes = 0;
     const context = { msg: { t: "sdlc", op: "configure", mode: "advise", instructionClaim: true }, c, USER: "user", sock: { data: c, readyState: 1 }, WebSocket: { OPEN: 1 },
-      config: { roles: { claude: ["conductor"] } }, conductorPeer, turns: new Map(variant === "private-turn" ? [["claude", { private: true }]] : []),
+      conductorPeer, scope: { config: { roles: { claude: ["conductor"] } }, turns: new Map(variant === "private-turn" ? [["claude", { private: true }]] : []),
       contextPii: () => variant === "pii-context", operationalCurrent: () => () => { if (variant === "session") throw new Error("session changed"); }, currentExternalTools: () => variant !== "external-root",
       reviewObserverHeld: () => variant === "observer-held", reviewObserverInput: () => variant === "observer-input", stopping: variant === "stopping", recoveryActive: () => variant === "recovery", bus: { isRecoveryHeld: false }, taskOpsInFlight: 0,
-      configEditor: { configureSdlc: async () => { writes++; return { ok: true }; } }, reply: (row: Record<string, unknown>) => { replies.push(row); } };
+      configEditor: { configureSdlc: async () => { writes++; return { ok: true }; } } }, reply: (row: Record<string, unknown>) => { replies.push(row); } };
     runInNewContext(code, context); await Promise.resolve();
     expect(writes, variant).toBe(0); expect(replies[0]?.ok, variant).toBe(false);
   }
