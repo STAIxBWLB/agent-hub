@@ -1,3 +1,4 @@
+import { REMEMBERED } from "./adec-triage.ts";
 import { ESCALATE_AFTER } from "./operational-settings.ts";
 import { conductorPeer, requireConductor } from "./conductor.ts";
 import { managedTaskPullRequest } from "./task-pr.ts";
@@ -2701,7 +2702,7 @@ export class Tasks {
     if (adecClass) {
       this.adecNamed.set(task.id, cls as TaskClass);
       // Bounded like TriageAdec.ids: a cancelled task never reaches approval, so the oldest entry goes first.
-      while (this.adecNamed.size > 256) this.adecNamed.delete(this.adecNamed.keys().next().value as number);
+      while (this.adecNamed.size > REMEMBERED) this.adecNamed.delete(this.adecNamed.keys().next().value as number);
     }
     if (adecShadow && this.d.triage?.adec) {
       // The class adec named, or `abstain`, beside the hub's own; never the text. A failure records nothing.

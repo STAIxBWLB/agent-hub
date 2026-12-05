@@ -3060,7 +3060,6 @@
   "src/hub/tasks.ts:note:inline:native.about.length < 64=64#0": "operational",
   "src/hub/tasks.ts:plannerRulings:inline:rulings.length < 5=5#0": "operational",
   "src/hub/tasks.ts:propose:inline:detail.length > 8000=8000#0": "contract",
-  "src/hub/tasks.ts:propose:inline:this.adecNamed.size > 256=256#0": "safety floor",
   "src/hub/tasks.ts:publicHistory:inline:history.slice=-5#0": "operational",
   "src/hub/tasks.ts:read:inline:timeout ?? 10_000=10_000#0": "test seam",
   "src/hub/tasks.ts:read:inline:timeout ?? 10_000=10_000#1": "test seam",
