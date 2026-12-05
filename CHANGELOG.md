@@ -6,6 +6,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## 0.53.0
 
+- Release N-1 for 0.53.x is published 0.52.0, which declares agent-mem `>=0.47.0 <1.0.0`; its fixture lock pins the 0.47.0 that the 0.52.0 release resolved (with cli-output 0.1.5 and mcp-stdio 1.2.1), with control protocol 17 (descriptor floor 16). Wire and protocol, `hub.db` format, settings and MCP tools are unchanged and compatible both ways: this release adds no setting a 0.52.0 hub refuses. The 0.53.0 plugin relays MCP over the project socket only when the daemon advertises it is serving one, so with a 0.52.0 daemon it keeps the stdio bridge; `ahub upgrade --recreate` is not in the 0.52.0 CLI. No capability or format ceiling is raised. The N-1 fixture and matrix pin that package; the separate protocol-16 fixture stays at 0.25.0.
+- Dependencies: adds the first-party AREV core `@staix/agent-review` 0.17.1, pinned exactly; upgrade, restart and recovery retain it beside agent-mem and cli-output (Refs #1874).
 - Antigravity `agy` 1.5.24 is verified: the CLI, hooks, permission, tmux helper and actual-launcher legs pass on a scratch copy with the repository producers (Refs #843).
 - Claude Code 2.1.337 is verified for the headless implementer: the 44 model-free native transport and host-wrapper cases pass and match the 2.1.334 control (Refs #888).
 - The design spec instructions written by `ahub init` now tell agents to acknowledge unchanged covering specs with `spec_ack` (Refs #1830).

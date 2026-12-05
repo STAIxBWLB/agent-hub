@@ -61,7 +61,7 @@ A project whose hub is stopped is upgraded without starting it: `ahub upgrade
 
 ## Upgrading to 0.53.0
 
-TODO(agent): say what changes for a person who upgrades, or that nothing does until they use something new.
+Claude sessions see the most change. `ahub upgrade` now keeps compatible attached Claude sessions open while the hub changes versions (`--recreate` restarts them as before), and a hub tool call a Claude session makes during the replacement waits up to 30 seconds and runs on the new hub. Run `ahub setup` after the global update: the new plugin talks to the hub over the project's MCP socket and falls back to the old bridge on a hub that does not serve one. No setting is added, so the same `.agenthub/` files work with 0.52.0 and 0.53.0. Release N-1 for 0.53.x is 0.52.0.
 
 `ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.53.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
