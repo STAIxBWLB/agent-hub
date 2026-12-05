@@ -399,6 +399,9 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
       // #1454: the reason is public text the owner wrote; a private or PII turn never records one (it would reach every board view and the planner).
       if (piiTurn || scope.turns.get(by)?.private || scope.contextPii(by)) throw new PreEffectToolRefusal("a wait is unavailable in a private or PII turn; record it from a public turn on the task");
       return line(await scope.tasks.wait(by, { id: a.id, until: a.until, reason: a.reason }));
+    case "hub_spec_ack":
+      if (piiTurn || scope.turns.get(by)?.private || scope.contextPii(by)) throw new PreEffectToolRefusal("spec acknowledgement is unavailable in a private or PII turn; use hub_spec_ack from a public turn");
+      return line(await scope.tasks.specAck(by, a.id, a.head, a.spec_ack));
     case "hub_task_done": {
       // #1115: a hub-sandboxed peer's worktree is staged, committed and pushed by the hub first, so the done carries the real head and branch.
       const handed = await scope.tasks.worktreeHandoff(by, a.id, a.refs);

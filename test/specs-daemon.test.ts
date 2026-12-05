@@ -15,13 +15,13 @@ afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await
 const quote = (value: string) => `'${value.replaceAll("'", "'\"'\"'")}'`;
 const fakePiiScreen = async () => ({ label: "clear" as const, ms: 0 });
 
-async function project(extraSpecs = 0, includeSpecs = true) {
+async function project(extraSpecs = 0, includeSpecs = true, review: "require" | "report" = "require") {
   const home = mkdtempSync(join(tmpdir(), "ahub-specs-daemon-")), projectRoot = join(home, "project"), stateDir = join(home, "state"), bin = join(home, "bin");
   mkdirSync(projectRoot, { recursive: true });
   const root = realPath(projectRoot);
   mkdirSync(join(root, ".agenthub"), { recursive: true }); mkdirSync(bin);
   const sharedConfig = join(root, ".agenthub", "config.json"), shared = {
-    specs: { enabled: true, review: "require", roots: [], stamps_file: "" },
+    specs: { enabled: true, review, roots: [], stamps_file: "" },
     memory: { enabled: false, native: false }, inference: { enabled: false, triage: false }, mlx: { enabled: false },
     snapshots: { enabled: false, keep: 1 }, pi: { enabled: false, auto_start: false }, batch_ms: 0,
   };
@@ -149,4 +149,25 @@ test("opt-in status stays quiet for projects with no specs or stamps", async () 
   const f = await project(0, false), person = await f.connect("console");
   const status = await person.request({ t: "status", specs: true });
   expect(status.status).not.toHaveProperty("specs");
+});
+
+test("the owner can acknowledge an unchanged spec over control without re-filing", async () => {
+  const f = await project(0, true, "report"), codex = await f.connect("tools", "codex");
+  const board = new Board(join(f.stateDir, "hub.db"));
+  const { id } = board.propose(USER, { title: "change bus", class: "implement", refs: { branch: "feature/specs", commit: f.head, paths: ["src/hub/bus.ts"] } });
+  board.update(id, USER, "assigned", { owner: "codex", reviewer: USER });
+  board.close();
+  expect((await codex.request({ t: "task", op: "hub_task_accept", args: { id } })).ok).toBe(true);
+  const done = { id, summary: "updated the bus", refs: { commit: f.head, paths: ["src/hub/bus.ts"] } };
+  expect((await codex.request({ t: "task", op: "hub_task_done", args: done })).ok).toBe(true);
+  const taskShow = async () => JSON.parse((await codex.request({ t: "task", op: "hub_task_show", args: { id } })).text);
+  const before = await taskShow();
+  expect(before).toMatchObject({ state: "in_review", reviewer: USER, specReport: { head: f.head } });
+  const reason = "The public contract is unchanged.";
+  const spec_ack = [{ id: "bus", reason }];
+  expect((await codex.request({ t: "task", op: "hub_spec_ack", args: { id, head: f.head, spec_ack } })).ok).toBe(true);
+  const after = await taskShow();
+  expect(after).toMatchObject({ state: "in_review", reviewer: USER, specReport: { head: f.head, unchanged: spec_ack } });
+  expect(after.history.at(-1)).toMatchObject({ event: "spec acknowledged" });
+  expect((await codex.request({ t: "task", op: "hub_task_done", args: { ...done, spec_ack } })).error).toContain("different full head SHA");
 });

@@ -122,6 +122,60 @@ export class SpecDomain {
     });
   }
 
+  private async screenSpecAcks(acks: SpecAck[], task: Task, validate: () => void): Promise<void> {
+    for (const ack of acks) {
+      if (!this.host.publicMetadataText(ack.reason)) throw new PreEffectToolRefusal("spec_ack reason is private or sensitive");
+      if (await this.host.withholds("note", ack.reason, task)) throw new PreEffectToolRefusal(`spec_ack reason for ${ack.id} was withheld; use a public, non-sensitive rationale`);
+      validate();
+    }
+  }
+
+  async specAck(by: PeerId, id: unknown, head: unknown, input: unknown): Promise<Task> {
+    const check = this.host.requestCheck(by);
+    const current = () => {
+      check();
+      if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) throw new PreEffectToolRefusal("invalid task id; select a task with hub_task_list and retry hub_spec_ack");
+      const task = this.d.board.get(id);
+      if (!task) throw new PreEffectToolRefusal("task id was not found; select a task with hub_task_list and retry hub_spec_ack");
+      if (task.owner !== by && !this.host.configuredManualConductor(by)) throw new PreEffectToolRefusal("only the task owner or configured conductor may acknowledge specs; ask one of them to run hub_spec_ack");
+      if (this.host.isPii(task) || this.d.privateTurn?.(by)) throw new PreEffectToolRefusal("spec acknowledgement is unavailable for private work; use hub_spec_ack only for public tasks and turns");
+      const config = this.d.specsConfig?.() ?? DEFAULT_SPECS_CONFIG;
+      if (!config.enabled || config.review === "off") throw new PreEffectToolRefusal("specs review is disabled; ask the person to enable it before running hub_spec_ack");
+      if (task.state !== "in_review" && task.state !== "approved") throw new PreEffectToolRefusal("task is neither in review nor approved; use hub_task_done for the initial filing");
+      const report = this.currentSpecReport(task);
+      if (typeof head !== "string" || !/^[0-9a-f]{40}$/.test(head) || report?.head !== head) throw new PreEffectToolRefusal("head does not match a current filed spec report; check hub_task_show and use its full report head");
+      return { task, report };
+    };
+    const initial = current();
+    let acks: SpecAck[];
+    try { acks = this.parseSpecAcks(input); }
+    catch (error) {
+      if (!(error instanceof PreEffectToolRefusal)) throw error;
+      throw new PreEffectToolRefusal(`${error.message}; retry hub_spec_ack with unique public ids and reasons`);
+    }
+    if (!acks.length) throw new PreEffectToolRefusal("no spec acknowledgements supplied; pass at least one public id and reason to hub_spec_ack");
+    const reasons = new Map(acks.map(ack => [ack.id, ack.reason]));
+    const validate = () => {
+      const snapshot = current();
+      for (const { id } of acks) {
+        const spec = snapshot.report.unchanged.find(row => row.id === id);
+        if (!spec || spec.reason?.trim()) throw new PreEffectToolRefusal(`spec ${id} is already acknowledged or is not unchanged at this head; select a pending unchanged spec in hub_task_show`);
+      }
+      return snapshot;
+    };
+    validate();
+    try { await this.screenSpecAcks(acks, initial.task, validate); }
+    catch (error) {
+      if (!(error instanceof PreEffectToolRefusal) || error.message !== "spec_ack reason is private or sensitive") throw error;
+      throw new PreEffectToolRefusal("spec_ack reason is private or sensitive; retry hub_spec_ack with a public reason");
+    }
+    const { task, report } = validate();
+    const unchanged = report.unchanged.map(spec => reasons.has(spec.id) ? { ...spec, reason: reasons.get(spec.id) } : spec);
+    return this.host.update(task.id, by, "spec acknowledged", {}, [...reasons.keys()].join(", "), {
+      specReport: { ...report, unchanged }, specRefBinding: this.specRefBinding(task),
+    }, task.history.length);
+  }
+
   private specsPolicyKey(config = this.d.specsConfig?.() ?? DEFAULT_SPECS_CONFIG): string {
     return JSON.stringify([config.enabled, config.review, config.roots, config.stamps_file]);
   }
@@ -197,15 +251,9 @@ export class SpecDomain {
         } else changedEvidenceReason = "the verified changed-file inventory includes private paths";
       }
     } else changedEvidenceReason = "a full task commit head was not supplied";
-    const screenedAcks: SpecAck[] = [];
-    for (const ack of acks) {
-      if (!this.host.publicMetadataText(ack.reason)) throw new PreEffectToolRefusal("spec_ack reason is private or sensitive");
-      if (await this.host.withholds("note", ack.reason, task)) throw new PreEffectToolRefusal(`spec_ack reason for ${ack.id} was withheld; use a public, non-sensitive rationale`);
-      screenedAcks.push(ack);
-      this.assertSpecInspection(inspection, validate(), by);
-    }
+    await this.screenSpecAcks(acks, task, () => this.assertSpecInspection(inspection, validate(), by));
     this.assertSpecInspection(inspection, validate(), by);
-    const report = await this.d.inspectSpecs(task, declaredHead, changedFiles, screenedAcks);
+    const report = await this.d.inspectSpecs(task, declaredHead, changedFiles, acks);
     this.assertSpecInspection(inspection, validate(), by);
     if (!report) {
       if (acks.length) throw new PreEffectToolRefusal("spec_ack was supplied but no spec requires acknowledgement");
@@ -234,8 +282,8 @@ export class SpecDomain {
     else if (!safe.complete) safe.reason = this.specInspectionReason(report.reason ?? "spec coverage could not be verified at the submitted task head");
     if (config.review === "require" && report.unchanged.length > 20) throw new PreEffectToolRefusal(`task #${task.id}: ${report.unchanged.length} covering specs are unchanged; update the specs or split the task scope so each task covers at most 20 specs`);
     const pendingIds = new Set(safe.unchanged.map(spec => spec.id));
-    for (const ack of screenedAcks) if (!pendingIds.has(ack.id)) throw new PreEffectToolRefusal(`spec_ack ${ack.id} does not name a covering spec that is unchanged at this head`);
-    const reasons = new Map(screenedAcks.map(ack => [ack.id, ack.reason]));
+    for (const ack of acks) if (!pendingIds.has(ack.id)) throw new PreEffectToolRefusal(`spec_ack ${ack.id} does not name a covering spec that is unchanged at this head`);
+    const reasons = new Map(acks.map(ack => [ack.id, ack.reason]));
     safe.unchanged = safe.unchanged.map(spec => ({ ...spec, ...(reasons.has(spec.id) ? { reason: reasons.get(spec.id)! } : {}) }));
     if (config.review === "require") {
       // refusal:by-design operator-knowledge: the screened reason already supplies the scope or policy remedy.
