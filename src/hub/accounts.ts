@@ -142,7 +142,11 @@ export function handoffEvents(peer: string, moves: readonly HandoffMove[], label
  * kind an instance declares, `label` the session's or the instance's declared account label. No label keeps the bare account, so a project without accounts is unchanged;
  * a key resolves to itself (the budget requires an idempotent resolver).
  */
-export function accountKeyFor(peer: string, definitionAccount: string | undefined, declaredKind: string | undefined, label: string | undefined): string {
+export function accountKeyFor(peer: string, definitionAccount: string | undefined, declaredKind: string | undefined, label: string | undefined,
+  defaultNamed?: (account: string) => boolean): string {
   if (peer.includes(":")) return peer;
-  return accountKey(definitionAccount ?? (label === undefined ? undefined : declaredKind) ?? peer, label);
+  const account = definitionAccount ?? (label === undefined ? undefined : declaredKind) ?? peer;
+  // #1941: once a kind has a declared account, its undeclared (default) account is `<kind>:default`, never the bare kind, which is also the base peer's id. A kind with no declared account keeps the bare key.
+  if ((label === undefined || label === DEFAULT_ACCOUNT_LABEL) && defaultNamed?.(account)) return `${account}:${DEFAULT_ACCOUNT_LABEL}`;
+  return accountKey(account, label);
 }
