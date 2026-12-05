@@ -89,7 +89,7 @@ test("shadow lets adec own turn pins and hard-rule rechecks without applying the
   expect(h.calls.map(call => [call.model, call.effort])).toEqual([["fast", undefined], ["fast", undefined], ["fast", undefined]]);
   expect(h.events.map(event => [event.chosenAlias, event.chosenEffort])).toEqual([["coding", "high"], ["coding", "high"], ["fast", "low"]]);
   expect(s.requests[0].turnId).toBe(s.requests[1].turnId); expect(s.requests[2].turnId).not.toBe(s.requests[0].turnId);
-  expect(s.requests[1].constraints.current).toBeUndefined(); // a shadow proposal is not the applied model/effort
+  expect(s.requests[1].constraints.current).toEqual({ alias: "fast", effort: "low" }); // #1936: the pair the heuristic picked, never adec's own proposal
   expect(s.requests[1].evidence).toContain("fresh tool evidence"); // server rechecks get current bounded state, not a cached decision
 });
 
@@ -300,4 +300,18 @@ test("unchanged rejected authority yields a fenced fallback that confirmation ca
   expect(selection.trace?.decisionReason).toBe("unavailable"); expect(s.requests).toHaveLength(0);
   facts.excluded = true;
   expect(() => controller.confirm(selection)).toThrow("privacy or observer policy");
+});
+
+test("#1936: constraints.current is the pair the heuristic picked, for both tiers", async () => {
+  const hard: ChatMessage[] = [...messages, { role: "assistant", content: null, tool_calls: [{ id: "x", type: "function", function: { name: "read", arguments: '{"path":"a.ts"}' } }] }, { role: "tool", tool_call_id: "x", content: "ImportError: failed" }];
+  const seen = new Set<string>();
+  for (const transcript of [messages, hard, [...hard, ...hard], [...hard, ...hard, ...hard]]) {
+    const s = service(), config = { ...s.config, efficient: "fast", capable: "coding" } as HubRoute;
+    const h = host(); h.runtime.beginTurn({ turn: `t${seen.size}`, pii: false });
+    await h.runtime.call("hub/test", config, transcript, "scope", false, signal());
+    const picked = h.calls[0]?.model;
+    expect(s.requests[0].constraints.current.alias).toBe(picked);
+    seen.add(String(picked));
+  }
+  expect([...seen].sort()).toEqual(["coding", "fast"]);
 });
