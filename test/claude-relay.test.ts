@@ -1,7 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { z } from "zod/v4";
@@ -62,7 +65,7 @@ for (const mcpServe of [true, false]) test(`the bundled relay uses the served en
   }
 }, 30_000);
 
-async function fakeEndpoint(f: ReturnType<typeof fixture>, handle: (socket: Socket, frame: any, sequence: number) => void) {
+async function fakeEndpoint(f: ReturnType<typeof fixture>, handle: (socket: Socket, frame: any, sequence: number, line: string) => void) {
   mkdirSync(dirname(f.endpoint), { recursive: true, mode: 0o700 });
   let connections = 0;
   const sockets = new Set<Socket>();
@@ -78,7 +81,7 @@ async function fakeEndpoint(f: ReturnType<typeof fixture>, handle: (socket: Sock
       while ((i = pending.indexOf("\n")) >= 0) {
         const line = pending.slice(0, i);
         pending = pending.slice(i + 1);
-        handle(socket, JSON.parse(line), sequence);
+        handle(socket, JSON.parse(line), sequence, line);
       }
     });
   });
@@ -186,3 +189,93 @@ for (const refusal of ["terminal", "silent"] as const) test(`an unsuccessful fir
   expect((await client.listTools()).tools.some(tool => tool.name === "hub_inbox")).toBe(true);
   expect(endpoint.connections()).toBe(1);
 }, 20_000);
+
+for (const scenario of ["normal", "absent-endpoint", "reconnect", "terminal-close", "refusal", "daemon-replacement"]) {
+  test(`relay contract v1 replays ${scenario}`, async () => {
+    const f = fixture();
+    const received = { "endpoint<": [] as string[], "host<": [] as string[], "stderr<": [] as string[] };
+    const checked = { "endpoint<": 0, "host<": 0, "stderr<": 0 };
+    let activeSocket: Socket | undefined;
+    const endpoint = scenario === "absent-endpoint" ? undefined : await fakeEndpoint(f, (socket, _frame, _sequence, line) => {
+      activeSocket = socket;
+      received["endpoint<"].push(line);
+    });
+    if (!endpoint) writeFileSync(join(f.stateDir, "status.json"), JSON.stringify({
+      projectId: "p1", instanceId: "first", cwd: f.project, mcpServing: false,
+    }));
+    const nativeHome = join(f.home, "fixture-native-home");
+    const child = spawn(process.execPath, [resolve(import.meta.dir, "../src/adapters/claude-relay.ts")], {
+      cwd: f.project,
+      env: {
+        PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: f.home, AMEM_HOME: join(f.home, "amem"), AGENTHUB_HOME: f.home,
+        AGENTHUB_PROJECT_DIR: f.project, AGENTHUB_STATE_DIR: f.stateDir, AGENTHUB_PEER_ID: "codex", AGENTHUB_MODE: "tools",
+        CLAUDE_CONFIG_DIR: nativeHome, CLAUDE_CODE_SESSION_ID: "feedface-0000-4000-8000-000000000001",
+        AGENTHUB_LAUNCH_ID: "fixture-launch", AGENTHUB_PERMISSION_TOOL: "1", AGENTHUB_DELIVERY_ONLY: "true",
+      },
+    });
+    const closed = once(child, "close");
+    cleanup.push(async () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      await closed;
+    });
+    createInterface({ input: child.stdout }).on("line", line => received["host<"].push(line));
+    createInterface({ input: child.stderr }).on("line", line => received["stderr<"].push(line));
+
+    const jsonStringBody = (value: string) => JSON.stringify(value).slice(1, -1);
+    const values: Record<string, string> = {
+      PID: String(child.pid), PPID: String(process.pid), PROJECT: jsonStringBody(f.project),
+      HOME: jsonStringBody(nativeHome), TOKEN: "synthetic",
+    };
+    const expand = (line: string) => line.replaceAll(/\{\{([A-Z_]+)\}\}/g, (_, key: string) => {
+      const value = values[key];
+      if (value === undefined) throw new Error(`Unbound transcript placeholder: ${key}`);
+      return value;
+    });
+
+    const transcript = readFileSync(join(import.meta.dir, "fixtures", "relay", `${scenario}.txt`), "utf8");
+    for (const [index, row] of transcript.trimEnd().split("\n").entries()) {
+      const space = row.indexOf(" ");
+      const direction = row.slice(0, space), line = row.slice(space + 1);
+      switch (direction) {
+        case "host>":
+          child.stdin.write(expand(line) + "\n");
+          break;
+        case "endpoint>":
+          if (!activeSocket) throw new Error("No connected fixture socket");
+          activeSocket.write(expand(line) + "\n");
+          break;
+        case "control":
+          if (!activeSocket || !endpoint) throw new Error("No fixture endpoint to disconnect");
+          if (line === "replace") endpoint.writeStatus("replacement");
+          else if (line !== "drop") throw new Error(`Unknown transcript control: ${line}`);
+          activeSocket.destroy();
+          break;
+        case "endpoint<":
+        case "host<":
+        case "stderr<": {
+          const offset = checked[direction]++;
+          expect(await until(() => received[direction].length > offset), `${scenario}:${index + 1} ${row}`).toBe(true);
+          const actual = received[direction][offset]!;
+          if (direction === "endpoint<" && line.includes("{{READY_ID}}") && values.READY_ID === undefined) {
+            const { id } = JSON.parse(actual);
+            expect(id).toMatch(/^ahub-relay-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+            values.READY_ID = id;
+          }
+          expect(actual, `${scenario}:${index + 1}`).toBe(expand(line));
+          break;
+        }
+        default:
+          throw new Error(`Unknown transcript direction: ${direction}`);
+      }
+    }
+    child.stdin.end();
+    expect(await closed).toEqual([0, null]);
+    // The legacy bridge emits its own startup diagnostics outside the endpoint contract.
+    for (const direction of ["endpoint<", "host<", "stderr<"] as const) {
+      if (direction !== "stderr<" || checked[direction] > 0) {
+        expect(received[direction].slice(checked[direction]), `Unexpected ${direction} lines`).toEqual([]);
+      }
+    }
+    expect(endpoint?.connections() ?? 0).toBe(transcript.split("\n").filter(line => line.startsWith('endpoint< {"v":')).length);
+  }, 20_000);
+}
