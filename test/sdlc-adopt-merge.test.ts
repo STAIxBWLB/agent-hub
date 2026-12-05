@@ -307,8 +307,8 @@ test("CLI policy admits only conductor routing and refuses delegated person attr
 });
 
 test("daemon rechecks socket authority after a fresh external-root proof services callbacks", async () => {
-  const source = readFileSync(join(import.meta.dir, "../src/hub/daemon.ts"), "utf8");
-  const start = source.indexOf('        if (msg.op === "adopt-merge") {'), end = source.indexOf('        if (msg.op === "merge") {', start);
+  const source = readFileSync(join(import.meta.dir, "../src/hub/control/sdlc-messages.ts"), "utf8");
+  const start = source.indexOf('    if (msg.op === "adopt-merge") {'), end = source.indexOf('    if (msg.op === "merge") {', start);
   expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
   const client = { role: "tools", peer: "conductor", externalOwner: {} }, socket = { data: client, readyState: 1 };
   let closeDuringProbe = false, writes = 0;
@@ -316,14 +316,15 @@ test("daemon rechecks socket authority after a fresh external-root proof service
   const reply = new Promise<Record<string, unknown>>(resolve => { receive = resolve; });
   const compiled = new Bun.Transpiler({ loader: "ts" }).transformSync(`(() => { ${source.slice(start, end)} })();`);
   vm.runInNewContext(compiled, { c: client, sock: socket, msg: { op: "adopt-merge", id: 1, pr: 7 }, USER,
-    WebSocket: { OPEN: 1 }, reply: receive, recoveryActive: () => false, stopping: false, turns: new Map(), taskOpsInFlight: 0, sanitize: (text: string) => text,
+    WebSocket: { OPEN: 1 }, reply: receive, sanitize: (text: string) => text,
+    scope: { recoveryActive: () => false, stopping: false, turns: new Map(), taskOpsInFlight: 0,
     operationalCurrent: () => () => { if (socket.readyState !== 1) throw new Error("session closed"); },
     currentExternalTools: () => { if (closeDuringProbe) socket.readyState = 3; return true; },
     tasks: { adoptMerge: async (_by: string, _id: number, _pr: number, fence: () => string | undefined) => {
       // Model the final write fence after the remote await. The synchronous root proof services a close callback.
       closeDuringProbe = true; const reason = fence(); if (reason) throw new Error(reason);
       writes++; return { task: 1, state: "approved" };
-    } },
+    } } },
   });
   expect(await reply).toMatchObject({ ok: false, error: expect.stringContaining("reconnect") });
   expect(writes).toBe(0);
