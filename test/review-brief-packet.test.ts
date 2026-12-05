@@ -1,46 +1,18 @@
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildPacket } from "@staix/agent-review/core";
 import { buildReviewBrief, type ReviewBrief } from "../src/hub/review-brief.ts";
+import { reviewBriefFixture, reviewScratch } from "./helpers/review-fixture.ts";
 
 // #1874 V4: the brief's file list, exclusions and rule groups are the AREV packet's for the same head and merge base.
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const f of cleanup.splice(0).reverse()) f(); });
-const scratch = (prefix: string) => { const dir = mkdtempSync(join(tmpdir(), prefix)); cleanup.push(() => rmSync(dir, { recursive: true, force: true })); return dir; };
+const scratch = reviewScratch(cleanup);
 const policy = { privatePath: (path: string) => path === "private.txt", nameable: () => true };
 
-function fixture() {
-  const dir = scratch("ahub-brief-packet-");
-  const git = (...args: string[]) => {
-    const r = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
-    if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
-    return r.stdout.trim();
-  };
-  git("init", "-q", "-b", "main");
-  mkdirSync(join(dir, "src"));
-  writeFileSync(join(dir, "REVIEW.md"), "# Review\nROOT_RULES\n");
-  writeFileSync(join(dir, "src-rules.md"), "SRC_RULES\n");
-  writeFileSync(join(dir, ".gitattributes"), "gen.js linguist-generated\nsrc/** ahub-review-rules=src-rules.md\n");
-  writeFileSync(join(dir, "src/a.ts"), "export const a = 1;\n");
-  writeFileSync(join(dir, "old-name.md"), "moved text that stays the same across the rename\n".repeat(4));
-  git("add", "."); git("commit", "-qm", "base");
-  git("update-ref", "refs/remotes/origin/main", "main");
-  git("checkout", "-qb", "work");
-  writeFileSync(join(dir, "src/a.ts"), "export const a = 2;\nexport const b = 3;\n");
-  writeFileSync(join(dir, "src/b.ts"), "export const b = 1;\n");
-  writeFileSync(join(dir, "gen.js"), "generated();\n");
-  writeFileSync(join(dir, "bun.lock"), "{}\n");
-  writeFileSync(join(dir, "private.txt"), "PRIVATE\n");
-  writeFileSync(join(dir, "blob.bin"), Buffer.from([0, 1, 2, 0, 255, 0]));
-  git("mv", "old-name.md", "new-name.md");
-  git("add", "."); git("commit", "-qm", "work");
-  const head = git("rev-parse", "HEAD");
-  git("checkout", "-q", "main");
-  return { dir, head };
-}
+const fixture = () => reviewBriefFixture(scratch, "packet");
 
 test("the brief's files and exclusions equal the AREV packet's units and excluded for the same head and merge base", () => {
   const { dir, head } = fixture();
