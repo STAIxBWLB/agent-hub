@@ -77,7 +77,7 @@ agent-mem 0.47.0 uses 1.2.1, so the dependency tree contains both versions.
 
 1. Hub task 1313 promotes this specification.
 2. Hub task 1314 pins the core, checks the contract, adopts findings, anchors and the shared fixture, and updates the runtime dependency convention in `AGENTS.md`. Recovery captures the AREV core source and manifest with its reviewed siblings, and pruning recognizes that captured layout.
-3. Hub task 1315 adopts packet data in review briefs.
+3. Hub task 1315 adopts packet data in review briefs (done in PR #1934, hub task 1348).
 4. Hub task 1346 adopts `chooseHost` for declared-kind rotation, adds the `arev` execution producer and retires the OCR note. Hub instance admission and reviewer continuity remain local policy. Step 4 can run alongside step 3 after step 2.
 5. Hub task 1317 integrates recording and resolution with the AREV ledger and tests gate parity.
 
