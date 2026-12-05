@@ -53,8 +53,11 @@ test("the brief's files and exclusions equal the AREV packet's units and exclude
   const visible = <T extends { path: string }>(rows: T[]) => rows.filter(row => row.path !== "private.txt");
   expect(brief.reviewable.map(file => [file.path, file.insertions, file.deletions])).toEqual(visible(packet.units).map(unit => [unit.path, unit.insertions, unit.deletions]));
   expect(brief.excluded.map(item => item.path)).toEqual(visible(packet.excluded).map(item => item.path));
+  // The packet's reason names, verbatim, for the binary, the lockfile and the linguist-generated file.
   expect(packet.excluded.map(item => item.reason).sort()).toEqual(["binary", "generated", "generated"]);
-  expect(brief.excluded.map(item => item.reason).sort()).toEqual(["binary", "generated (linguist-generated)", "lockfile"]);
+  expect(brief.excluded.map(item => [item.path, item.reason])).toEqual(visible(packet.excluded).map(item => [item.path, item.reason]));
+  expect(brief.excluded.find(item => item.path === "bun.lock")!.reason).toBe(packet.excluded.find(item => item.path === "bun.lock")!.reason);
+  expect(brief.excluded.find(item => item.path === "gen.js")!.reason).toBe(packet.excluded.find(item => item.path === "gen.js")!.reason);
   expect(brief.withheld).toBe(1);
   // Rule groups are the packet's `appliesTo`, with REVIEW.md first.
   const scoped = packet.rules.find(rule => rule.name === "src-rules.md")!;
@@ -74,7 +77,8 @@ test("a private task builds no packet and the review home stays unchanged", () =
     expect("unavailable" in brief).toBe(false);
     // The hub-local classification is what a private task keeps, and it agrees with the packet's on the public fixture.
     expect(brief.reviewable).toEqual(publicBrief.reviewable);
-    expect(brief.excluded).toEqual(publicBrief.excluded);
+    // A private brief keeps the hub's own labels ("lockfile", "generated (linguist-generated)"); the paths agree.
+    expect(brief.excluded.map(item => item.path)).toEqual(publicBrief.excluded.map(item => item.path));
     expect(brief.ruleGroups).toEqual(publicBrief.ruleGroups);
     expect(readdirSync(home)).toEqual(before);
     expect(existsSync(join(home, "review"))).toBe(false);

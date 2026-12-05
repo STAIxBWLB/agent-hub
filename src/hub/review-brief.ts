@@ -161,7 +161,6 @@ export function buildReviewBrief(cwd: string, head: unknown, policy: BriefPolicy
 
 interface Classified { reviewable: BriefFile[]; excluded: BriefExcluded[]; withheld: number; scopedRules: (file: BriefFile) => string[]; missing: { source: string; reason: string }[] }
 type Shown = { status: string; paths: string[] }[];
-const GENERATED_REASON = (paths: string[]) => paths.every(p => LOCKFILES.has(p.split("/").at(-1)!)) ? "lockfile" : "generated (linguist-generated)";
 
 /** Hub-local classification, kept for a private task: no AREV packet is built for it. */
 function classifyLocally(cwd: string, commit: string, from: string, mergeBase: string, shown: Shown, head: unknown): Classified | { unavailable: string } {
@@ -187,11 +186,11 @@ function classifyLocally(cwd: string, commit: string, from: string, mergeBase: s
   return { reviewable, excluded, withheld: 0, scopedRules, missing: [] };
 }
 
-/** The AREV packet of the same head and merge base decides which files are reviewable, which are excluded and why, and which rules apply to each. */
+/** The AREV packet of the same head and merge base decides which files are reviewable, which are excluded and why (its reason names, verbatim), and which rules apply to each. */
 function classifyWithPacket(cwd: string, commit: string, from: string, mergeBase: string, shown: Shown, head: unknown): Classified | { unavailable: string } {
   let bundle: ReturnType<typeof buildPacket>;
   try { bundle = buildPacket(cwd, { kind: "range", base: from, head: commit }); }
-  catch (error) { return { unavailable: `the review packet of ${head} could not be built: ${sanitize(error instanceof Error ? error.message : "unknown error").slice(0, 200)}` }; }
+  catch { return { unavailable: `the review packet of ${head} could not be built` }; }
   const packet = bundle.packet;
   if (packet.subject.head !== commit || packet.subject.mergeBase !== mergeBase) return { unavailable: `the review packet of ${head} names another head or merge base` };
   const units = new Map(packet.units.map(unit => [unit.path, unit])), omitted = new Map(packet.excluded.map(item => [item.path, item.reason]));
@@ -204,7 +203,7 @@ function classifyWithPacket(cwd: string, commit: string, from: string, mergeBase
     // The core's own deny list withholds a path the hub policy did not: counted, never named.
     if (reason === "denied") { withheld++; continue; }
     if (!reason) return { unavailable: `the review packet of ${head} does not account for every changed file` };
-    excluded.push({ path, ...sides, reason: reason === "generated" ? GENERATED_REASON(g.paths) : reason });
+    excluded.push({ path, ...sides, reason });
   }
   // AGENTS.md is the reviewer's instructions in the core, not a hub review rule; REVIEW.md is read by the hub itself.
   const scoped = packet.rules.filter(rule => rule.name !== "REVIEW.md" && rule.name !== "AGENTS.md");
