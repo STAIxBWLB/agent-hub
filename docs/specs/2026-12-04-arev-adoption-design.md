@@ -37,15 +37,15 @@ Plan of record: entelecheia/ai-workspace#78, phase **V4 hub adoption** ("agent-h
 
 ## Acceptance criteria
 
-- [ ] The hub's existing review tests pass unchanged with the existing import paths backed by the AREV core. The two shared-fixture readers use the published fixture path.
-- [ ] One review fixture set (findings, anchors, brief file lists) runs green in both repositories.
-- [ ] For an approved and a changes_requested `hub_review` on a fixture repository, `arev gate --head <head>` gives the matching answer, and a later finding resolution changes it as `arev gate` defines.
-- [ ] A `[pii]` task review writes nothing under the arev ledger, packet or copy paths (test asserts the directory is unchanged).
-- [ ] A `hub_review` with `unmet` items and no findings makes `arev gate` fail until each `compliance:unmet-*` finding is resolved.
-- [ ] Reviewer choice for a fixture pool matches `chooseHost` for the same candidates, and the record names the chosen peer and family.
+- [x] The hub's existing review tests pass unchanged with the existing import paths backed by the AREV core. The two shared-fixture readers use the published fixture path.
+- [x] One review fixture set (findings, anchors, brief file lists) runs green in both repositories.
+- [x] For an approved and a changes_requested `hub_review` on a fixture repository, `arev gate --head <head>` gives the matching answer, and a later finding resolution changes it as `arev gate` defines.
+- [x] A `[pii]` task review writes nothing under the arev ledger, packet or copy paths (test asserts the directory is unchanged).
+- [x] A `hub_review` with `unmet` items and no findings makes `arev gate` fail until each `compliance:unmet-*` finding is resolved.
+- [x] Reviewer choice for a fixture pool matches `chooseHost` for the same candidates, and the record names the chosen peer and family.
 - [x] `arev` is an accepted execution producer and round-trips through `parseExecutionReference`.
 - [x] `docs/addons/open-code-review.md` says retired; stored `tooling` events with `open-code-review` still parse.
-- [ ] Tests use a temporary `AGENTHUB_HOME` and touch no network.
+- [x] Tests use a temporary `AGENTHUB_HOME` and touch no network.
 
 ## Out of scope
 
