@@ -1063,7 +1063,7 @@ for (const held of [false, true]) test(`a journal restored off roster retains it
     if (uncertain) expect(journal.get(uncertain.id)).toEqual(uncertain);
     on = true; restored.rosterChanged(peer.id); await rosterTurnSettled();
     if (uncertain) {
-      expect(peer.got).toEqual([]); expect(journal.get(uncertain.id)).toEqual(uncertain); // recovery hold wins after roster return
+      expect(peer.got.map(item => item.id)).toEqual([env.id]); expect(journal.get(uncertain.id)).toEqual(uncertain); // #1946: later queued work delivers after roster return; the plain uncertain row stays needs_review, unreplayed
       restored.resolveDelivery(uncertain.id, uncertain.revision, "discard", "fixture resolved uncertainty"); await rosterTurnSettled();
     }
     expect(peer.got.map(item => item.id)).toEqual([env.id]); expect(restored.queueIds(peer.id)).toEqual([]); expect(restored.attemptState()).toEqual({});

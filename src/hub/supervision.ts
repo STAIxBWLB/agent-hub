@@ -47,6 +47,8 @@ export interface SupervisionDeps {
 export class SupervisionFeed {
   private readonly approvals = new Set<string>();
   private readonly holds = new Set<string>();
+  private readonly holdSentAt = new Map<string, number>();
+  private readonly holdRepeated = new Set<string>();
   private readonly rounds = new Map<string, string>();
   /** #1738: the key of the last round check that sent nothing; never set after a refused send, which must stay retryable. */
   private quietRound: string | undefined;
@@ -59,7 +61,7 @@ export class SupervisionFeed {
   /** Pending notices may have been withdrawn on role/off change; live requests can notify again on regrant. */
   resetPending(peer: string): void {
     for (const key of this.approvals) if (key.startsWith(`${peer}:`)) this.approvals.delete(key);
-    for (const key of this.holds) if (key.startsWith(`${peer}:`)) this.holds.delete(key);
+    for (const key of this.holds) if (key.startsWith(`${peer}:`)) { this.holds.delete(key); this.holdSentAt.delete(key); this.holdRepeated.delete(key); }
   }
 
   private recipient(): string | undefined {
@@ -157,13 +159,29 @@ export class SupervisionFeed {
     return sent;
   }
 
-  needsReview(peer: string, deliveryId: string, command: string | (() => string) = () => queueResolveCommand({ id: deliveryId, peer })): boolean { // a thunk is built only when the notice is sent, not on every tick
+  /**
+   * The hold notice for a needs_review row. #1946: the conductor may run `ahub queue resolve` for a plain row, so the notice says so; an invocation row stays person-only.
+   * It repeats once after `afterMs` while the row is still held, then stops. A thunk is built only when a notice is sent, not on every tick.
+   */
+  needsReview(peer: string, deliveryId: string, command: string | (() => string) = () => queueResolveCommand({ id: deliveryId, peer }), opts: { personOnly?: boolean; afterMs?: number } = {}): boolean {
     const conductor = this.recipient();
     const key = `${conductor}:${peer}:${deliveryId}`;
-    if (!conductor || this.holds.has(key)) return false;
-    const sent = this.send(`hold:${peer}:${deliveryId}`, `${peer}: needs_review hold; delivery ${deliveryId}; give the person this command exactly as printed: ${typeof command === "string" ? command : command()}`, "important");
-    if (sent) this.holds.add(key);
-    return sent;
+    if (!conductor) return false;
+    const text = (prefix: string) => `${peer}: needs_review hold; delivery ${deliveryId}; ${prefix}${opts.personOnly
+      ? "an invocation row is person-only: give the person this command exactly as printed"
+      : "you, the conductor, may run this command exactly as printed (the person may too)"}: ${typeof command === "string" ? command : command()}`;
+    if (!this.holds.has(key)) {
+      const sent = this.send(`hold:${peer}:${deliveryId}`, text(""), "important");
+      if (sent) { this.holds.add(key); this.holdSentAt.set(key, this.d.now?.() ?? Date.now()); }
+      return sent;
+    }
+    const at = this.holdSentAt.get(key);
+    if (opts.afterMs !== undefined && opts.afterMs > 0 && at !== undefined && !this.holdRepeated.has(key) && (this.d.now?.() ?? Date.now()) - at >= opts.afterMs) {
+      const sent = this.send(`hold:${peer}:${deliveryId}:repeat`, text("still unresolved; "), "important");
+      if (sent) this.holdRepeated.add(key);
+      return sent;
+    }
+    return false;
   }
 
   checkRound(): boolean {
