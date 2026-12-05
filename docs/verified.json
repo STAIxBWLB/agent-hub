@@ -602,7 +602,6 @@
         "src/cli/upgrade-interactive.ts",
         "src/adapters/conformance/",
         "scripts/changed-tests.mjs",
-        "scripts/check-closing-refs.mjs",
         ".github/workflows/closing-refs.yml",
         "scripts/lib/ts-ast.ts",
         "test/cli-json-guard.test.ts",

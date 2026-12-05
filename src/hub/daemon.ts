@@ -1,3 +1,4 @@
+import { dispatchControlMessage } from "./control/dispatch.ts";
 import { PeerActivityTracker } from "./peer-activity.ts";
 import { codexActivityServers } from "../adapters/definitions/native-activity.ts";
 import { QuotaEventFilter } from "./quota-events.ts";
@@ -6,7 +7,6 @@ import { nativeReviewerQuota } from "../adapters/definitions/native-quota.ts";
 import { GuidanceProbeStore } from "./guidance-probe-store.ts";
 import { GuidanceProbeError, probeSessionGeneration, probeSha256, type ProbePublicReceipt, type ProbePublicStatus, type ProbeReceiptExport } from "./guidance-probes.ts";
 import { executionText, EXECUTION_REFERENCE_LIMITS } from "./execution-reference.ts";
-import { publicDeliveryBodies, publicDeliveryReason } from "./delivery-public.ts";
 import { GeneratedNoteRegistry, type GeneratedNoteProof } from "../memory/record-provenance.ts";
 import { RecordCapture, type RecordCapturePolicy } from "../memory/records.ts";
 import { VisualStore, validateVisualPayload, VISUAL_ID_PATTERN, type VisualRecord, type VisualSummary } from "./visual.ts";
@@ -18,8 +18,7 @@ import { createReviewMaterialReader, type ReviewReadRequest, type ReviewMaterial
 import { readSdlcPr } from "./sdlc.ts";
 import type { ActionMeta } from "@staix/agent-console/contract";
 import { isReviewObserverExcluded, reviewCaptureExcluded } from "./memory-policy.ts";
-import { RoomStoreError } from "../rooms/store.ts";
-import { RoomCommands, RoomRotationHoldError, type RoomPreview } from "../rooms/commands.ts";
+import { RoomCommands, type RoomPreview } from "../rooms/commands.ts";
 import { queueBackpressurePolicy } from "./queue-backpressure.ts";
 import { RoomChat, type RoomInvocationIngress } from "../rooms/service.ts";
 import { RoomInvocations, roomInvocationHash } from "./room-invocations.ts";
@@ -27,7 +26,7 @@ import { parseRemotePeerId, roomInvocationArgs, encodeRoomInvocationBody, type R
 import { assertNativeProofPorts } from "../adapters/native-proof-ports.ts";
 import { externalInstanceCatalog } from "../adapters/external-metadata.ts";
 import { externalInstanceBinding, sameExternalInstanceBinding, externalInstanceStateDir, readExternalInstanceRecord, writeExternalInstanceRecord, type ExternalInstanceBinding } from "./external-instance.ts";
-import { OperationalAuthorityError, OPERATIONAL_PERSON_GUIDANCE, operationalRosterSetting, operationalSetting, operationalRefusal, operationalRequestLabel, CONDUCTOR_DAEMON_OPERATIONS, CONDUCTOR_TASK_OPS, conductorLocalOperation } from "./operational-authority.ts";
+import { OperationalAuthorityError, OPERATIONAL_PERSON_GUIDANCE, operationalRefusal, operationalRequestLabel, CONDUCTOR_DAEMON_OPERATIONS, CONDUCTOR_TASK_OPS, conductorLocalOperation } from "./operational-authority.ts";
 import { operationalView, redactBusEvent } from "./operational-view.ts";
 import { inspectSelectedOrphans, stopSelectedOrphan, orphanProcessPorts } from "./orphan-process.ts";
 import { lastEventTime, rotateEventsIfLarge, textLogRotator } from "./log-rotation.ts";
@@ -87,7 +86,7 @@ import { profileName, resolveProfile } from "./profiles.ts";
 import { catalogAssignments, loadRoleCatalog, selectedRoles, roleIdentity } from "./roles.ts";
 import { ActivityRing } from "./activity.ts";
 import { buildHubCheck, expectedHubLink } from "./hub-check.ts";
-import { JcodeOptionMismatch, JcodeTuiRefusal, isJcodePeer, jcodeDetachedNotice, jcodeToolCeilingCause, jcodeVersionAsync, refusedHelloProcess, type JcodePeer } from "../adapters/jcode.ts";
+import { jcodeDetachedNotice, jcodeToolCeilingCause, jcodeVersionAsync, refusedHelloProcess, type JcodePeer } from "../adapters/jcode.ts";
 import { VERSION_REFUSAL, configuredCommands, describe, isCompatId } from "../adapters/compat.ts";
 import { agentVersionsAsync, type AgentVersionRow } from "../cli/agents.ts";
 import { driftedAgents, noticeDrift, type DriftedAgent } from "./agent-drift.ts";
@@ -130,7 +129,7 @@ import { busOperationalReaders } from "./operational-settings.ts";
 import { scheduleKeyOf, scheduleViews, ScheduleStore, type ScheduleEntry } from "./schedules.ts";
 import { MEMORY_REVIEW_DEFAULTS, memoryReviewEntry, memoryReviewTask, reviewBudgetNote, reviewBudgetStop, reviewCheckpointRequest, type ReviewSpend } from "./memory-review.ts";
 import { FolderStore, registerScanned, scanFolder, type FolderPolicy } from "./folder-trigger.ts";
-import { QuestionStore, QUESTION_SURFACES, questionView } from "./questions.ts";
+import { QuestionStore, questionView } from "./questions.ts";
 import { RunTracker, outcomeOf, settleVerdict, type Run } from "./completions.ts";
 import { resultDetail, type ResultDetail } from "./completion-detail.ts";
 import { CompletionStore } from "./completions-store.ts";
@@ -160,7 +159,7 @@ import { ExecutionBudget } from "./execution-budget.ts";
 import { claudeReportedTokens, readClaudeTranscriptUsage, waitForClaudeCompletion } from "./usage.ts";
 import type { ServerWebSocket, WebSocketHandler } from "bun";
 import { isAcpPeer, managedAcpLaunch, verifyManagedAcpLaunch, type AcpOptions, type AcpPeer, QwenIdentityError, ACTION_BUDGET_OPTION, type PermissionRequest, type ActionGateVerdict } from "../adapters/acp.ts";
-import { compareNextCodexQuotaHome, isCodexPeer, type CodexPeer } from "../adapters/codex-appserver.ts";
+import { isCodexPeer, type CodexPeer } from "../adapters/codex-appserver.ts";
 import { isPiPeer, PiVersionRefusal, type PiPeer } from "../adapters/pi.ts";
 import { isQwenDualPeer, qwenDualVersionAsync, type QwenDualPeer } from "../adapters/qwen-dual.ts";
 import { startModelRelay, type ModelRelay } from "../models/relay.ts";
@@ -199,7 +198,7 @@ import { CorpusIndex } from "./corpus.ts";
 import { corpusEvidence } from "./corpus-evidence.ts";
 import { Briefs, preferRecordItems, type NativeItem, type BriefTask } from "../memory/brief.ts";
 import { Board, isClosedTaskState, taskProposalAt, taskHasStarted, CLASSES, type Task, type TaskClass } from "./board.ts";
-import { UsageRollup, USAGE_GROUPS, LIMITS_MAX, type UsageGroup } from "./usage-rollup.ts";
+import { UsageRollup } from "./usage-rollup.ts";
 import { Budget, readNativeQuota } from "./budget.ts";
 import { earlyBudgetWarning, projectExhaustion, windowLeft, WINDOW_MINS, type ExhaustionProjection } from "./budget-projection.ts";
 import { remoteEnvelope, HUB } from "./envelope.ts";
@@ -215,7 +214,7 @@ import type { BusEvent, PublishResult } from "./bus.ts";
 import { QUESTION_TOOLS, CONDUCTOR_TOOLS, CONDUCTOR_TOOL_NAMES, IMPLEMENTER_HUB_TOOL_NAMES, roleContract, TASK_TOOL_NAMES, TASK_TOOLS, GUIDANCE_TOOL_NAMES, DEFAULT_ROLES, profileTaskTools, sessionTitleTools } from "./hub-tools.ts";
 import { readShare, shareView, type CapabilityManifest, effectiveClass } from "./capabilities.ts";
 import { invocationApproval, checkArgs, DEFAULT_TIMEOUT_S, InvocationLedger, invocationRefusal, refusedBy, renderInvocationResult, requestText, type InvocationOutcome, type InvocationRow } from "./invocations.ts";
-import { Conductor, ConductorHolds, conductorPeer, requireConductor, conductorProgressSink, publicPeerBudget, type ConductEvent } from "./conductor.ts";
+import { Conductor, ConductorHolds, conductorPeer, requireConductor, conductorProgressSink, type ConductEvent } from "./conductor.ts";
 import { SupervisionFeed } from "./supervision.ts";
 import { MAX_REFS, taskRevision, type SupervisionFacts, type SupervisionHistoryFact } from "./supervision-rules.ts";
 import { ProposalStore, SupervisionProposals, type SupervisionProposal } from "./supervision-proposals.ts";
@@ -223,29 +222,29 @@ import { drainCliAudits } from "../cli/identity-audit.ts";
 import { launcherPreview } from "../cli/preview.ts";
 import { AssignmentUndeliveredError, ESCALATE_AFTER, Tasks } from "./tasks.ts";
 import { DIGEST, Inference, screenPii, type PiiVerdict } from "./inference.ts";
-import { taskEvidencePrivacy, type TaskEvidencePrivacy, ask, ASK_NOTE_TITLE, RUN_START } from "./ask.ts";
-import { currentRouting, detectSignals, OVERLAY_FILE, overlayToml, parseRouting, routingText, type Routing } from "./routing.ts";
+import { ASK_NOTE_TITLE, RUN_START } from "./ask.ts";
+import { currentRouting, OVERLAY_FILE, overlayToml, parseRouting, routingText, type Routing } from "./routing.ts";
 import { autonomyConsentStateDir, createAutonomyConsent, type AutonomyConsentValues } from "./autonomy-consent.ts";
 import { insideRoot } from "./path-policy.ts";
 import { autonomyPreset, autonomyEnvironment, planAutonomy, autonomyRemovalKeys, autonomyStatus, type AutonomyEnvironment, type AutonomyPeer } from "./autonomy.ts";
 import { readAutonomyDefaults } from "./autonomy-defaults.ts";
-import { AUTONOMY_UNDO, autonomyOwnershipDigest, autonomyUndoKeys, writeAutonomyPreset, LEARN_CHECKLIST, NEVER_EDITABLE, projectSettings, checkSettingValue, pendingUndo, pendingUndoIdentity, readOverlay, restoredValue, routingCandidate, storedLocally, sharedValue, settingDef as instanceSettingDef, settingRefusal, settingRows, settingText, undoSetting, valueAt, writeConfigSetting, writeRoutingSetting, type SettingAuthority, type SettingSource, type SettingDef, type SettingRow, type SettingValue, type UndoIdentity, ignoredLine } from "./settings.ts";
+import { AUTONOMY_UNDO, autonomyOwnershipDigest, autonomyUndoKeys, writeAutonomyPreset, LEARN_CHECKLIST, projectSettings, checkSettingValue, pendingUndo, pendingUndoIdentity, readOverlay, restoredValue, routingCandidate, storedLocally, sharedValue, settingDef as instanceSettingDef, settingRefusal, settingRows, settingText, undoSetting, valueAt, writeConfigSetting, writeRoutingSetting, type SettingAuthority, type SettingSource, type SettingDef, type SettingRow, type SettingValue, type UndoIdentity, ignoredLine } from "./settings.ts";
 import { githubOriginRepository, githubRemoteRepository } from "./task-repository.ts";
 import { TaskWorktrees, originVerdict } from "./task-worktree.ts";
 import { displayPath, shelfInsideRoot, partition, readWorktreeFacts, type ShelfRow } from "./worktree-shelf.ts";
 import { PrObservations, refreshPrStates, refreshTargets } from "./worktree-prs.ts";
-import { Bus, ReviewInputHandoffError } from "./bus.ts";
+import { Bus } from "./bus.ts";
 import { queueResolveChoices, queueResolveCommand } from "./person-command.ts";
 import { attribute, deliveryTask, type TaskAttribution } from "./attribution.ts";
 import { ACCEPTED_SETTLE_TIMEOUT_REASON, DeliveryJournal } from "./delivery-journal.ts";
 import { assertHubDbCompatible } from "./db-schema.ts";
-import { startDashboard, dashboardView, type DashboardSession } from "./ui.ts";
+import { startDashboard, type DashboardSession } from "./ui.ts";
 import { codeGroup } from "./task-code-group.ts";
 import { ControlClient, DAEMON_FEATURES, HANDOFF_LOOKUP_CONNECT_MS, HANDOFF_LOOKUP_REQUEST_MS, PROTOCOL, PROTOCOL_MIN, readControl, stateDirFor } from "./control-client.ts";
 import { BRIDGE_PROTOCOL_RELEASES, DEFAULT_BRIDGE_WINDOW, bridgeProtocolWindow, bridgeWindowSettings, negotiateProtocol, protocolWindow } from "./protocol-window.ts";
 import { attachEvent, originOf, type Origin } from "./provenance.ts";
 import { mintSessionId, sessionGate } from "./session-identity.ts";
-import { MAX_HOP, isInvocationKind, newEnvelope, parseMarker, replyParent, sanitize, USER, type Envelope, type PeerId } from "./envelope.ts";
+import { MAX_HOP, isInvocationKind, newEnvelope, replyParent, sanitize, USER, type Envelope, type PeerId } from "./envelope.ts";
 import { BasePeer, type FrontendProxyPort, type PeerAdapter, type PeerTakeoverClaim } from "./peers.ts";
 import { ClaudeTodoSource, DoingTracker, DOING_STUB, SESSION_TITLE_HINT, sessionTitleText, sessionTitleBindings, unnamedSessionLabel, type DoingKind, type PeerDoing, type TitleCursor } from "./peer-doing.ts";
 import { MemoryClient } from "../memory/client.ts";
@@ -266,7 +265,7 @@ import { Limiter, PROJECT_LIMITS, type LimitsConfig } from "./limits.ts";
 import { soleWorktree, branchHeads, changedPaths, dirtySubmodules, submodulePaths, knownChangedPaths, hasTree, headState, headMoveCursor, incomingHeadPaths, repoOf, snapshot, SnapshotBudgetExceeded, SnapshotCooldown, budgetNow, Turns, type SnapshotBudget, type HeadMoveCursor, type Repo, type TurnRecord } from "./snapshots.ts";
 import { readRecoveryWaivers, readRestartSnapshot, restartPath, type RecoveryPhase, type RestartPeerSnapshot } from "./restart.ts";
 import { consumeRecoveryContinuity, readRecoveryContinuity, retireRecoveryContinuity } from "./recovery-continuity.ts";
-import { shellQuote, publishTerminalLaunch, terminalLaunchCandidate, launcherOf, orcaExecutable } from "../cli/terminal-recovery.ts";
+import { shellQuote, publishTerminalLaunch, launcherOf, orcaExecutable } from "../cli/terminal-recovery.ts";
 import { OrcaPaneWatch, orcaAgentRunner } from "./orca-state.ts";
 import { TerminalLaunches, terminalOwnerReads } from "./terminal-launch.ts";
 
@@ -291,11 +290,7 @@ import { createMemorySyncPolicy, inspectDeclinedMemoryRows } from "./memory-sync
 
 import { CONFIG_FILES, DEFAULT_CONFIG as declarationDefaults, loadConfig as loadDeclarationConfig, loadConductorPolicy, mlxLaunchProblem, type HubConfig } from "./config.ts";
 import { taskOpBody as runTaskOpBody } from "./control/hub-tools.ts";
-import { boardRevision, conductorOperational, goalLink, guidanceMessage, guidanceProbeMessage, lineageMessage, reviewBlob, reviewCommentWrite, reviewCommentsRead, taskCatalogRole, taskHandoff, taskHandoffByKey, taskHandoffEvent, taskHandoffStates, taskMessage } from "./control/board-messages.ts";
-import { sdlcMessage } from "./control/sdlc-messages.ts";
 import { uiAction as runUiAction } from "./control/ui-actions.ts";
-import { requestCancelMessage, permissionFailureProbeMessage, permissionRequestMessage, permissionDefaultMessage, permissionMessage, executionBudgetMessage, recoveryRestoreMessage, recoveryAuthorityMessage, recoveryMessage } from "./control/recovery-messages.ts";
-import { nativeHookLaunchMessage, nativeFactsMessage, instructionExecuteMessage, instructionHookMessage, factsMessage } from "./control/native-messages.ts";
 import type { DaemonScope, NativeTurnStart, ImplementerFailureEntry, GuidanceProbeRequestContext, ModelGrant, ReceiptSurface, RoadmapDrift, TitleResult, VisualFilePolicy } from "./control/scope.ts";
 
 export { loadConductorPolicy, type ConfigLayer, type HubConfig } from "./config.ts";
@@ -658,7 +653,6 @@ export async function startDaemon(opts: DaemonOptions) {
   const envelopeOrigins = new Map<string, Origin>();
   /** agent-hub#1036: the ids this daemon minted for live distinct sessions. Only the daemon makes them, so `PEER_ID` is not widened and no `@` reaches the remote-room paths. */
   const sessionIds = new Set<string>();
-  const rememberOrigin = (id: string, origin: Origin): void => { envelopeOrigins.set(id, origin); if (envelopeOrigins.size > 1024) envelopeOrigins.delete(envelopeOrigins.keys().next().value as string); };
   const takeOrigin = (id: string): Origin | undefined => { const origin = envelopeOrigins.get(id); envelopeOrigins.delete(id); return origin; };
   /**
    * agent-hub#1036: the origin of an envelope that no control connection sent, one an adapter published itself (a native peer's final answer goes through `peer.onMessage`, not the `send` case).
@@ -882,16 +876,6 @@ export async function startDaemon(opts: DaemonOptions) {
     for (const row of rejected) rows.set(sanitize(row.key).slice(0, 160), sanitize(row.reason).slice(0, 1200));
     return [...rows].map(([key, reason]) => ({ key, reason })).sort((left, right) => left.key.localeCompare(right.key));
   }
-  function retainedLaunchConfig(peer: string): Record<string, unknown> | undefined {
-    const keys = definitionOf(peer)?.cli.launchConfigKeys ?? [];
-    const pending = retainedConfig.filter(row => keys.some(key => row.key === key || row.key.startsWith(`${key}.`)));
-    if (!pending.length) return;
-    return Object.fromEntries(pending.map(row => [row.key, valueAt(config, row.key.split("."))]));
-  }
-  const includeRetainedLaunchConfig = (peer: string, result: Record<string, unknown>): Record<string, unknown> => {
-    const values = retainedLaunchConfig(peer);
-    return values ? { ...result, retainedLaunchConfig: values } : result;
-  };
   let lastReloadFailure: string | undefined;
   let reloadDebounce: ReturnType<typeof setTimeout> | undefined;
   let configWatchPending = false;
@@ -5119,10 +5103,6 @@ export async function startDaemon(opts: DaemonOptions) {
     try { return renderHeldHint(bus.heldDeliveryHints(peer), Date.now(), deliveryRetryAllowed(bus.peers.get(peer))); }
     catch { return ""; } // unavailable telemetry is not a zero count or a reason to fail the tool itself
   }
-  function inboxHeldMetadata(peer: PeerId, includeAccepted = false) {
-    try { return bus.heldDeliveryHints(peer, includeAccepted) ?? { unavailable: true as const }; }
-    catch { return { unavailable: true as const }; } // advisory failure is explicit without exposing an error or hiding a settled pull
-  }
   /** A model-written peer argument: a peer id, or nothing for absent, null or "". Anything else is refused. */
   const peerArg = (v: unknown, name: string): PeerId | undefined => {
     if (v == null || v === "") return undefined;
@@ -5675,6 +5655,65 @@ export async function startDaemon(opts: DaemonOptions) {
     set transcriptRead(value) { transcriptRead = value; },
     get turnEnded() { return turnEnded; },
     get writeStatus() { return writeStatus; },
+    get SERVER_JS() { return SERVER_JS; },
+    get accountMembers() { return accountMembers; },
+    get accountOf() { return accountOf; },
+    get activityRings() { return activityRings; },
+    get autonomyCommand() { return autonomyCommand; },
+    get budgetPeerNotes() { return budgetPeerNotes; },
+    get budgetViews() { return budgetViews; },
+    get channelTakeoverAdmission() { return channelTakeoverAdmission; },
+    get clearKimiAdmission() { return clearKimiAdmission; },
+    get contextSession() { return contextSession; },
+    get contexts() { return contexts; },
+    get controlOperationFailed() { return controlOperationFailed; },
+    get corpusPolicyVersion() { return corpusPolicyVersion; },
+    get dashboard() { return dashboard; },
+    set dashboard(value) { dashboard = value; },
+    get dashboardSnapshot() { return dashboardSnapshot; },
+    get drainCliAuditsNow() { return drainCliAuditsNow; },
+    get envelopeOrigins() { return envelopeOrigins; },
+    get implementerChatTask() { return implementerChatTask; },
+    get inboxPolling() { return inboxPolling; },
+    get inference() { return inference; },
+    get instructedQuestionViews() { return instructedQuestionViews; },
+    get kimiAdmissionId() { return kimiAdmissionId; },
+    get kimiSessionMode() { return kimiSessionMode; },
+    get kimiUsage() { return kimiUsage; },
+    get logFile() { return logFile; },
+    get memoryLine() { return memoryLine; },
+    get noteSteeredReviewInput() { return noteSteeredReviewInput; },
+    get orphanChecks() { return orphanChecks; },
+    get ownedObserverInputs() { return ownedObserverInputs; },
+    get peerAccountLabel() { return peerAccountLabel; },
+    get piReplacementAuthority() { return piReplacementAuthority; },
+    get projectSpecs() { return projectSpecs; },
+    get publicCorpus() { return publicCorpus; },
+    get recoveryPeerAllowed() { return recoveryPeerAllowed; },
+    get redact() { return redact; },
+    get resolutionRefusal() { return resolutionRefusal; },
+    get resultView() { return resultView; },
+    get retainedCliAudits() { return retainedCliAudits; },
+    get retainedConfig() { return retainedConfig; },
+    get reviewInputHeld() { return reviewInputHeld; },
+    get reviewOnlyItem() { return reviewOnlyItem; },
+    get reviewerBudgetView() { return reviewerBudgetView; },
+    get revokeTerminalExecution() { return revokeTerminalExecution; },
+    get roomChat() { return roomChat; },
+    get roomCommands() { return roomCommands; },
+    get roomTickets() { return roomTickets; },
+    get rosterView() { return rosterView; },
+    get settingsView() { return settingsView; },
+    get specsMissingBlockHintShown() { return specsMissingBlockHintShown; },
+    set specsMissingBlockHintShown(value) { specsMissingBlockHintShown = value; },
+    get startHeldByRecovery() { return startHeldByRecovery; },
+    get startMode() { return startMode; },
+    get startPeerTakeover() { return startPeerTakeover; },
+    get status() { return status; },
+    get stopPeer() { return stopPeer; },
+    get terminalLaunches() { return terminalLaunches; },
+    get uiAction() { return uiAction; },
+    get usageRollup() { return usageRollup; },
   };
   async function taskOpBody(by: PeerId, op: string, a: Record<string, any>, inProcess = false, piiTurn = false, toolSocket?: Sock): Promise<string> {
     return runTaskOpBody(daemonScope, by, op, a, inProcess, piiTurn, toolSocket);
@@ -6050,7 +6089,6 @@ export async function startDaemon(opts: DaemonOptions) {
    * `uiAction`. A receipt is only ever the person's: the callers check the role or the session before they get here. Each write is held during recovery or shutdown, names its
    * refusal, and emits `completion_seen` (id and surface, no text) for exactly the rows it changed.
    */
-  const receiptSurface = (value: unknown): ReceiptSurface => (["terminal", "console", "dashboard", "acon"] as const).find(known => known === value) ?? "console";
   const receiptHeld = () => recoveryActive() || stopping;
   const markResultSeen = (id: unknown, surface: ReceiptSurface): { ok: true; id: string } | { ok: false; error: string } => {
     if (receiptHeld()) return { ok: false, error: "recovery or shutdown is holding receipts; mark it read again once the hub is back" };
@@ -6193,10 +6231,6 @@ export async function startDaemon(opts: DaemonOptions) {
     return { importantWaitingSince: since, importantWaitingNote: `${count} important message${count === 1 ? "" : "s"} waiting on a busy ACP peer for ${minutes} min; its turn is never cancelled to deliver, so decide whether to stop it` };
   };
   /** Why a paused peer gets nothing; the bus pause itself is the hold. */
-  const pauseReason = (id: PeerId) => {
-    const r = budget.record(id), hold = conductorHolds.get(id);
-    return r ? `paused by the budget coordinator: ${r.reason}; to override: ahub budget resume ${id}` : manualPaused.has(id) ? `paused by the console user; ahub resume ${id}` : hold ? `held by the conductor ${hold.actor}; it releases it with hub_peer_release, or the console user with ahub resume ${id}` : "paused";
-  };
   let releasing = false; // gone-owner release (#6) and the ready sweep (#34): one run at a time, and a recovery commit waits for it
   const recoveryReady = () => {
     if (!recoveryActive() || releasing || taskOpsInFlight !== 0 || tasks.checksPending() !== 0 || piCallsInFlight() !== 0 || permissions.size !== 0 || starting.size !== 0 || requestedPeerStops.size !== 0 || rosterChanging !== undefined || !budget.recoverySettled || [...bus.peers.values()].filter(peer => !peer.id.includes("@")).some((peer) => recoveryBusy(peer) || ("recoveryReady" in peer && peer.recoveryReady !== true))) return false;
@@ -8877,54 +8911,8 @@ export async function startDaemon(opts: DaemonOptions) {
   });
 
   // Queue diagnostics are public metadata by default. Private bodies stay behind the existing task console.
-  function queueView(row: ReturnType<Bus["queueShow"]>, detail = false, publicOnly = false) {
-    if (!row) return undefined;
-    const originals = row.originals;
-
-    return {
-      id: row.id, peer: row.peer, state: row.state, revision: row.revision,
-      ...(row.failureCause ? { failureCause: row.failureCause } : {}),
-      // #1795: the stored reason of a failed or held delivery, through the same private and public rules as its bodies.
-      ...(detail && row.reason ? { reason: publicDeliveryReason(originals, row.reason, { publicOnly, taskPrivate: id => { const task = board.get(Number(id)); return !task || tasks.isPii(task); }, publicMetadataText: text => tasks.publicMetadataText(text) }) } : {}),
-      ...roomChat.evidence(row.peer, row.id),
-      ...(detail && bus.deliveryResolution(row.id) ? { resolvedBy: bus.deliveryResolution(row.id) } : {}),
-      ...(!membershipAllowed(row.peer) ? { rostered: false, holdReason: "off roster" } : {}),
-      createdAt: row.createdAt, updatedAt: row.updatedAt,
-      envelopeIds: originals.map((env) => env.id),
-      important: originals.some((env) => env.priority === "important"),
-      ...(detail ? { messages: publicDeliveryBodies(originals, { publicOnly, taskPrivate: id => { const task = board.get(Number(id)); return !task || tasks.isPii(task); }, publicMetadataText: text => tasks.publicMetadataText(text) }) } : {}),
-    };
-  }
 
   /** Separate from pull: failure here must never discard an already committed normal handout. */
-  function inboxHeldRead(c: Client, current: () => boolean) {
-    try {
-      const peer = c.peer;
-      if (!peer || !current() || contextPii(peer)) throw new Error("held inbox authority unavailable");
-      const policy = config, configVersion = configRevision, boardVersion = board.statusRevision();
-      const held = bus.heldInbox(peer);
-      const launch = c.toolsOwner ? currentImplementerTools(c) : undefined;
-      const rows = held.rows.map(row => {
-        if (!current() || reviewOnlyPeer(peer) && row.originals.some(env => !reviewOnlyItem(peer, env))) throw new Error("held inbox scope unavailable");
-        if (c.toolsOwner && (!launch || row.originals.some(env => (env.refs?.task === undefined ? implementerChatTask(peer) : Number(env.refs.task)) !== launch.task))) throw new Error("held inbox belongs to another task session");
-        return { id: row.id, revision: row.revision, state: row.state, messages: publicDeliveryBodies(row.originals, {
-          publicOnly: true, taskPrivate: id => { const task = board.get(Number(id)); return !task || tasks.isPii(task); },
-          publicMetadataText: text => tasks.publicMetadataText(text),
-        }) };
-      });
-      // Screening may consult host ports. Revalidate the exact caller and current privacy before exposure.
-      if (!current() || contextPii(peer) || config !== policy || configRevision !== configVersion || board.statusRevision() !== boardVersion) throw new Error("held inbox changed during projection");
-      for (const row of held.rows) {
-        if (reviewInputHeld(peer, row.originals)) {
-          const owner = bus.peers.get(peer), active = ownedObserverInputs.get(peer);
-          if (active && active.owner === owner) active.supersededByReviewInput = true;
-          noteSteeredReviewInput(peer, row.originals); // RAM observation only: no ACK or durable handoff.
-        }
-      }
-      if (!current() || contextPii(peer)) throw new Error("held inbox authority changed");
-      return { count: held.count, rows, truncated: held.truncated, ...(held.unavailable ? { unavailable: true } : {}) };
-    } catch { return { unavailable: true, next: "Held bodies were not read; inspect ahub queue list for this peer, then retry hub_inbox after authority or storage recovers." }; }
-  }
 
   let operationalViewCache: { board: number; config: number; routing: ReturnType<typeof activeRouting>; privacy: string; view: ReturnType<typeof operationalView> } | undefined;
   function publicOperationalView() {
@@ -8953,40 +8941,6 @@ export async function startDaemon(opts: DaemonOptions) {
     if (Array.isArray(value)) return value.length > 1000 ? "[withheld: read bound]" : value.map(item => publicReadValue(item, depth + 1));
     if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).slice(0, 128).filter(([key]) => /^[A-Za-z][A-Za-z0-9_]*$/.test(key)).map(([key, item]) => [key, publicReadValue(item, depth + 1)]));
     return null;
-  }
-  function sdlcSettingsView() {
-    let file: ReturnType<typeof loadSdlc> | undefined;
-    try { file = readSdlcFile(); } catch { /* unreadable file stays unknown */ }
-    return {
-      "sdlc.mode": { value: lifecycleConfig.mode, fileValue: file?.mode ?? null, ...(!file ? { problem: "file unavailable" } : {}) },
-      "sdlc.required_checks": { value: lifecycleConfig.requiredChecks, fileValue: file?.requiredChecks ?? null, ...(!file ? { problem: "file unavailable" } : {}) },
-    };
-  }
-  function publicSettingsView() {
-    const view = settingsView();
-    const rows = view.rows.flatMap(row => {
-      if (!tasks.publicMetadataText(row.key)) return [];
-      const def = settingDef(row.key);
-      if (typeof def === "string") return [];
-      // Program/credential/location configuration is never a public value, even when its text passes screening.
-      // Route ids locate person-defined execution configuration; keep them opaque too.
-      const opaque = NEVER_EDITABLE.some(key => def.key === key || def.key.startsWith(`${key}.`))
-        || def.store === "routing" && def.path.at(-1) === "route";
-      const safeValue = (value: unknown): unknown => {
-        if (opaque) return "[withheld]";
-        if (typeof value === "string" && (!/^[A-Za-z0-9_.:-]{1,128}$/.test(value) || !tasks.publicMetadataText(value))) return "[withheld]";
-        if (Array.isArray(value)) return value.slice(0, 128).map(safeValue);
-        return publicReadValue(value);
-      };
-      return [{ key: row.key, group: row.group, label: publicReadValue(row.label), type: row.type,
-        file: "[withheld]", source: "[withheld]", applies: row.applies, risk: row.risk,
-        value: safeValue(row.value), fileValue: safeValue(row.fileValue),
-        ...(row.pending !== undefined ? { pending: safeValue(row.pending) } : {}),
-        ...(row.values ? { values: opaque ? [] : row.values.map(safeValue) } : {}),
-        ...(row.min !== undefined ? { min: row.min } : {}), ...(row.max !== undefined ? { max: row.max } : {}),
-        ...(row.locked ? { locked: "read-only" } : {}), ...(opaque ? { withheld: true } : {}) }];
-    });
-    return { rows, sdlc: Object.fromEntries(Object.entries(sdlcSettingsView()).map(([key, value]) => [key, publicReadValue(value)])), roster: rosterView().map(row => ({ peer: row.peer, on: row.on, startMode: row.startMode, state: row.state, queued: row.queued, tasks: row.tasks })), public: true, withheld: ["file", "source", "notes", "undo", "configEdit"] };
   }
   function operationalCurrent(sock:Sock,acceptedAfterClose=false,committedRecovery=false):()=>void {
     const client=sock.data,peer=client.peer;
@@ -10456,784 +10410,7 @@ export async function startDaemon(opts: DaemonOptions) {
       const refusal = sessionGate(c.peer!, msg);
       if (refusal) return void reply({ t: msg.t, ok: false, error: refusal });
     }
-    switch (msg.t) {
-      case "request_cancel": requestCancelMessage(daemonScope, { sock, c, msg, reply }); break;
-      case "permission_failure_probe": permissionFailureProbeMessage(daemonScope, { sock, c, msg, reply }); break;
-      case "permission_request": permissionRequestMessage(daemonScope, { sock, c, msg, reply }); break;
-      case "conductor_operational": conductorOperational(daemonScope, { sock, c, msg, reply });
-        break;
-      case "permission_default": permissionDefaultMessage(daemonScope, { sock, c, msg, reply }); break;
-      case "permission": permissionMessage(daemonScope, { sock, c, msg, reply }); break;
-      case "title": {
-        if (c.role !== "console" || msg.liveTest === true) return void reply({ ok: false, reason: "invalid", error: "session titles are person console commands" });
-        if (typeof msg.peer !== "string" || !PEER_ID.test(msg.peer)) return void reply({ ok: false, reason: "invalid", error: "invalid peer id; choose a Pi or local-worker peer from ahub status" });
-        if (definitionOf(msg.peer)?.title !== "hub") return void reply({ ok: false, reason: "invalid", error: "this peer has no hub-owned title slot; choose a Pi/local peer from ahub status or rename its session in its own UI" });
-        if (!bus.peers.has(msg.peer) || bus.stateOf(msg.peer) === "offline") return void reply({ ok: false, reason: "invalid", error: `peer is offline; start it with ahub ${msg.peer}, then retry ahub title` });
-        if (stopping || recoveryActive()) return void reply({ ok: false, reason: "invalid", error: "recovery or shutdown is holding titles; wait for ahub status to settle, then retry" });
-        if (!sessionTitleText(msg.title)) return void reply({ ok: false, reason: "invalid", error: "title needs 1-80 normalized characters; enter a short public title" });
-        const instruction = c.instructed;
-        const titleOwner = bus.peers.get(msg.peer), previousTitle = titleOwner?.sessionTitle;
-        if (instruction && (!isLocalPeer(titleOwner) || !previousTitle || titlePrivate(msg.peer, previousTitle))) return void reply({ ok: false, reason: "invalid", error: "this title cannot be safely restored or fenced; run the command in a terminal" });
-        const instructionCurrent = instruction ? () => { try { instruction.current(); return titleOwner?.sessionTitle === previousTitle; } catch { return false; } } : undefined;
-        void setSessionTitle(msg.peer, msg.title, false, false, instructionCurrent).then(result => reply(result.ok && instruction ? { ...result, previousTitle } : result), () => reply({ ok: false, reason: "invalid", mayHaveApplied: true, error: "session title result is unconfirmed; the title may have been applied; check ahub status before retrying" }));
-        return;
-      }
-      case "queue": {
-        if (c.role !== "console" && msg.op === "list") {
-          try { publicReadCurrent(sock)(); } catch { return void reply({ ok: false, error: "public queue read unavailable for this caller" }); }
-        } else if(c.role!=="console") {
-          try {if(!["show","resolve","discard"].includes(msg.op))throw new Error("queue inspection and resolution are console-only");const current=msg.op==="show"?operationalCurrent(sock):admitOperational(sock,`queue ${msg.op}`);current();}catch(error){return void reply(operationalFailure(error));}
-        }
-        if(c.role!=="console" && msg.reason!==undefined && (typeof msg.reason!=="string" || !tasks.publicMetadataText(msg.reason)))return void reply({ok:false,error:"queue reason withheld by privacy policy"});
-        if (msg.op === "list") {
-          if (msg.peer !== undefined && (typeof msg.peer !== "string" || !PEER_ID.test(msg.peer) && !parseRemotePeerId(msg.peer))) return void reply({ ok: false, error: "invalid peer" });
-          if (msg.all !== undefined && typeof msg.all !== "boolean") return void reply({ ok: false, error: "all is true or false" });
-          // #1096: a row an operator action already settled (a retry parent left `failed` for good, a discarded or completed row) is history, not open work: hidden unless `all`.
-          const everything = bus.queueList(msg.peer), settled = msg.all === true ? new Set<string>() : bus.settledIds();
-          const shown = everything.filter((row) => !settled.has(row.id));
-          return void reply({ ok: true, deliveries: shown.map((row) => queueView(row,false,c.role!=="console")), ...(shown.length < everything.length ? { hiddenSettled: everything.length - shown.length } : {}) });
-        }
-        if (msg.op === "discard") {
-          // #713: the person's bulk clear of one peer's backlog. Without `confirmed` it only counts; with it, every queued (or needs_review) delivery of that peer is discarded
-          // through the same `resolveDelivery` as one by one, each with the reason, so the journal records each as a `resolve ... discard`. Push peers' queues are never touched
-          // because only the named peer is read. Refused while recovery or shutdown holds queue mutations, like every queue resolution.
-          if (typeof msg.peer !== "string" || !PEER_ID.test(msg.peer) && !parseRemotePeerId(msg.peer)) return void reply({ ok: false, error: "peer must be a peer id" });
-          if (msg.peer.includes("@") && c.role !== "console") return void reply({ ok: false, error: "remote delivery disposition is person-only" });
-          // #1096: `states` (a list of queued, needs_review, failed) clears several kinds in one call, and a `failed` row counts only while no resolution settled it. The older single `state` keeps its meaning.
-          const KINDS = ["queued", "needs_review", "failed"] as const;
-          if (msg.states !== undefined && msg.state !== undefined) return void reply({ ok: false, error: "give state or states, not both" });
-          if (msg.states !== undefined && (!Array.isArray(msg.states) || !msg.states.length || msg.states.some((entry: unknown) => !(KINDS as readonly unknown[]).includes(entry)) || new Set(msg.states).size !== msg.states.length)) return void reply({ ok: false, error: `states is a list of ${KINDS.join(", ")}` });
-          if (msg.states === undefined && msg.state !== undefined && msg.state !== "queued" && msg.state !== "needs_review") return void reply({ ok: false, error: "state is queued or needs_review" });
-          const wanted: readonly string[] = msg.states ?? [msg.state === undefined ? "queued" : msg.state];
-          const settledRows = wanted.includes("failed") ? bus.settledIds() : new Set<string>();
-          const rows = bus.queueList(msg.peer).filter((row) => wanted.includes(row.state) && !(row.state === "failed" && settledRows.has(row.id)));
-          const byState = Object.fromEntries(wanted.map((kind) => [kind, rows.filter((row) => row.state === kind).length]));
-          const state = wanted.length === 1 ? wanted[0]! : wanted.join("+");
-          const many = msg.states !== undefined ? { states: wanted, byState } : {};
-          if (msg.confirmed !== true) return void reply({ ok: true, op: "discard", peer: msg.peer, state, ...many, count: rows.length, discarded: 0, refused: 0 });
-          if (typeof msg.reason !== "string" || !msg.reason.trim() || msg.reason.length > 2000) return void reply({ ok: false, error: "discard needs a reason" });
-          if (recoveryActive() || stopping) return void reply({ ok: false, error: "recovery or shutdown is holding queue mutations" });
-          let discarded = 0; const refused: Record<string, number> = {};
-          for (const row of rows) {
-            // A queued row with no journal record of its own carries the journal's global revision, which every discard moves: read the row's current revision just before
-            // discarding it, so the 12th discard is not refused as stale because of the 11 before it. A row that is gone or changed state meanwhile is counted as refused.
-            const current = bus.queueShow(row.id) ?? bus.queueList(msg.peer).find((r) => r.id === row.id);
-            try {
-              if (!current || current.state !== row.state) throw new Error("unknown delivery");
-              bus.resolveDelivery(row.id, current.revision, "discard", msg.reason.trim());
-              if (row.peer.includes("@")) roomChat.disposition(row.peer, row.id, "discard");
-              discarded++;
-            }
-            catch (error) { const why = resolutionRefusal(error).split(":")[0]!; refused[why] = (refused[why] ?? 0) + 1; }
-          }
-          writeStatus();
-          return void reply({ ok: true, op: "discard", peer: msg.peer, state, ...many, count: rows.length, discarded, refused: rows.length - discarded, ...(rows.length - discarded ? { refusedBy: refused } : {}) });
-        }
-        if (typeof msg.id !== "string" || !msg.id || msg.id.length > 256) return void reply({ ok: false, error: "invalid delivery ID" });
-        if (msg.op === "show") {
-          const row = bus.queueShow(msg.id);
-          return void reply(row ? { ok: true, delivery: queueView(row, true,c.role!=="console") } : { ok: false, error: "delivery not found" });
-        }
-        if (msg.op !== "resolve" || !["completed", "retry", "discard"].includes(msg.action) || !Number.isSafeInteger(msg.revision) || msg.revision < 0 || typeof msg.reason !== "string" || !msg.reason.trim() || msg.reason.length > 2000) return void reply({ ok: false, error: "resolution needs an action, observed revision and reason" });
-        if (recoveryActive() || stopping) return void reply({ ok: false, error: "recovery or shutdown is holding queue mutations" });
-        try {
-          const before = bus.queueShow(msg.id);
-          if (before?.peer.includes("@") && c.role !== "console") return void reply({ ok: false, error: "remote delivery disposition is person-only" });
-          bus.resolveDelivery(msg.id, msg.revision, msg.action, msg.reason.trim());
-          if (before?.peer.includes("@")) roomChat.disposition(before.peer, msg.id, msg.action);
-          writeStatus();
-          return void reply({ ok: true, delivery: queueView(bus.queueShow(msg.id),false,c.role!=="console") });
-        } catch (error) { return void reply({ ok: false, error: resolutionRefusal(error) }); }
-      }
-      case "delivery_holds": {
-        if (!c.peer || (c.role !== "peer" && c.role !== "tools")) return void reply({ ok: false, error: "held metadata requires a peer identity" });
-        try {
-          const held = bus.heldDeliveryHints(c.peer);
-          return void reply(held ? { ok: true, held, queued: bus.queued(c.peer), important: bus.queuedImportant(c.peer) } : { ok: false, error: "held metadata unavailable" });
-        } catch { return void reply({ ok: false, error: "held metadata unavailable" }); }
-      }
-      case "delivery_receipt": {
-        const peer = c.peer ? bus.peers.get(c.peer) : undefined;
-        if (c.role !== "peer" || !isWsPeer(peer) || typeof msg.deliveryId !== "string" || !peer.ownsDelivery(sock, msg.generation, msg.deliveryId) || !["accepted", "needs_review", "failed_safe"].includes(msg.state)) return void reply({ ok: false, error: "invalid delivery receipt" });
-        if (msg.state === "failed_safe" && (!peer.pullOnly || bus.queueShow(msg.deliveryId)?.state !== "dispatching")) return void reply({ ok: false, error: "safe failure requires an unseen push to a pull-only session" });
-        const reason = typeof msg.reason === "string" ? sanitize(msg.reason).replace(/\s+/g, " ").trim().slice(0, 300) : "";
-        bus.deliveryReceipt(peer.id, { id: msg.deliveryId, state: msg.state, ...(msg.state !== "accepted" ? { reason: reason || "Claude bridge could not confirm notification delivery", failureCause: msg.state === "failed_safe" ? "adapter refused" : "push error" } : {}) });
-        return void reply({ ok: true });
-      }
-      case "inbox": {
-        if (msg.peer !== undefined && msg.peer !== c.peer) return void reply({ ok: false, error: "hub_inbox reads only your authenticated peer; omit peer and ask the person to inspect another peer's queue" });
-        if (stopping || recoveryActive()) return void reply({ ok: false, error: "the hub is not serving inbox reads now (recovery or shutdown); run ahub status, then call hub_inbox again after it recovers" });
-        if (c.toolsOwner) {
-          const peer = c.peer!, current = captureImplementerTools(c), launch = currentImplementerTools(c);
-          const heldRead = () => inboxHeldRead(c, current);
-          try {
-            // Inspect the still-pending batch before pull commits/removes it: private work never reaches this native child.
-            const pending = bus.pendingEnvelopes(peer);
-            if (!current() || pending.some(env => { const task = env.refs?.task === undefined ? undefined : board.get(Number(env.refs.task)); return env.private || contextPii(peer) || !!task && tasks.isPii(task); })) return void reply({ ok: false, error: "private inbox delivery refused" });
-            if (!launch || pending.some(env => (env.refs?.task === undefined ? implementerChatTask(peer) : Number(env.refs.task)) !== launch.task)) return void reply({ ok: false, error: "inbox delivery belongs to another task session" });
-            const envs = bus.pull(peer, { allowNeedsReviewHold: true });
-            if (!envs) return void reply({ ok: false, error: queueHold(peer) ?? "delivery held", held: inboxHeldMetadata(peer, true), heldRead: heldRead(), waiting: bus.queued(peer), waitingImportant: bus.queuedImportant(peer) });
-            return void reply({ ok: true, envs, held: inboxHeldMetadata(peer, true), heldRead: heldRead(), waiting: bus.queued(peer), waitingImportant: bus.queuedImportant(peer) });
-          } catch (error) {
-            if (error instanceof ReviewInputHandoffError) return void reply({ ok: false, error: error.message, held: inboxHeldMetadata(peer, true), heldRead: heldRead(), waiting: bus.queued(peer), waitingImportant: bus.queuedImportant(peer) });
-            return void reply({ ok: false, error: "delivery journal unavailable" });
-          }
-        }
-        // The attached session can explicitly claim queued work even during a native turn (#493).
-        // Pull and push share holds and journal settlement; work read here is completed, never pushed again.
-        const peer = c.peer ? bus.peers.get(c.peer) : undefined;
-        if (c.role !== "peer" || !isWsPeer(peer) || !peer.owns(sock)) return void reply({ ok: false, error: "not attached to the hub yet; retry hub_inbox in a moment" });
-        const current = () => sock.data === c && sock.readyState === WebSocket.OPEN && c.role === "peer" && c.peer === peer.id && membershipAllowed(peer.id) && bus.peers.get(peer.id) === peer && peer.owns(sock) && !stopping && !recoveryActive();
-        const heldRead = () => inboxHeldRead(c, current);
-        try {
-          const envs = bus.pull(peer.id, { allowNeedsReviewHold: true });
-          if (!envs) {
-            const held = inboxHeldMetadata(peer.id, true);
-            const heldRows = held && typeof held === "object" && !Array.isArray(held) && Array.isArray((held as { rows?: unknown }).rows)
-              ? (held as { rows: { state?: unknown }[] }).rows : undefined;
-            const accepted = heldRows?.some(row => row.state === "accepted") === true;
-            const blockingCause = queueHold(peer.id)
-              ?? (bus.isRecoveryHeld ? "recovery is holding deliveries" : undefined)
-              ?? (bus.stateOf(peer.id) === "paused" ? pauseReason(peer.id) : undefined);
-            const error = blockingCause ?? (accepted ? "an accepted delivery is awaiting your explicit confirmation" : "delivery held");
-            return void reply({ ok: false, error, held, heldRead: heldRead(), waiting: bus.queued(peer.id), waitingImportant: bus.queuedImportant(peer.id) });
-          }
-          peer.lastInboxAt = Date.now();
-          let polling: ReturnType<InboxPolling["read"]>;
-          try {
-            const assigned = peer.pullOnly && board.statusTasks().some(task => !isClosedTaskState(task.state) && task.state !== "backlog" && (task.owner === peer.id || task.reviewer === peer.id));
-            polling = peer.pullOnly ? inboxPolling.read(peer.id, envs.length === 0, assigned, peer.lastInboxAt) : undefined;
-            if (polling?.notice) notify(`${peer.id} is polling an empty inbox with no task (${polling.count} empty reads in ${polling.minutes} min)`);
-          } catch { polling = undefined; } // The pull already completed: advice must never discard its envelopes.
-          writeStatus();
-          if (envs.length) log(`${peer.id} read ${envs.length} queued message(s) through hub_inbox`);
-          return void reply({ ok: true, envs, held: inboxHeldMetadata(peer.id, true), heldRead: heldRead(), waiting: bus.queued(peer.id), waitingImportant: bus.queuedImportant(peer.id), ...(polling ? { pollingAdvice: { count: polling.count, minutes: polling.minutes } } : {}) });
-        } catch (error) {
-          if (error instanceof ReviewInputHandoffError) return void reply({ ok: false, error: error.message, held: inboxHeldMetadata(peer.id, true), heldRead: heldRead(), waiting: bus.queued(peer.id), waitingImportant: bus.queuedImportant(peer.id) });
-          return void reply({ ok: false, error: "delivery journal unavailable" });
-        }
-      }
-      case "delivery_complete": {
-        const peer = c.peer ? bus.peers.get(c.peer) : undefined;
-        if (c.role !== "peer" || !isWsPeer(peer) || typeof msg.deliveryId !== "string" || !peer.ownsDelivery(sock, msg.generation, msg.deliveryId)) return void reply({ ok: false, error: "delivery does not belong to this connection generation" });
-        return void reply(bus.completeDelivery(peer.id, msg.deliveryId) ? { ok: true } : { ok: false, error: "delivery is not live and accepted; inspect ahub queue show before resolving" });
-      }
-      case "execution_budget": executionBudgetMessage(daemonScope, { sock, c, msg, reply }); break;
-      case "recovery_restore": recoveryRestoreMessage(daemonScope, { sock, c, msg, reply }); break;
-      case "recovery_authority": recoveryAuthorityMessage(daemonScope, { sock, c, msg, reply }); break;
-      case "recovery": recoveryMessage(daemonScope, { sock, c, msg, reply }); break;
-      case "send": {
-        if (recoveryActive()) return void reply({ t: "sent", ok: false, error: "recovery is holding new deliveries" });
-        // A human at the console should not wait out the batch window; agents default to status.
-        const { priority, body } = parseMarker(String(msg.body ?? ""), c.peer ? "status" : "important");
-        if (!body) return void reply({ t: "sent", ok: false, error: "empty body" });
-        const recipients = typeof msg.to === "string" && msg.to.length ? [msg.to] : msg.to;
-        if (Object.hasOwn(msg, "to") && (!Array.isArray(recipients) || recipients.some(id => typeof id !== "string" || !id.length))) {
-          return void reply({ t: "sent", ok: false, error: "to must be an array of peer ids" });
-        }
-        const to: PeerId[] | undefined = Array.isArray(recipients) && recipients.length ? [...new Set<string>(recipients)] : undefined;
-        const unknown = to?.filter((id) => !bus.knownPeers().includes(id) && membershipAllowed(id)) ?? [];
-        if (unknown.length) return void reply({ t: "sent", ok: false, error: `unknown peer: ${unknown.join(", ")}` });
-        const inReplyTo = msg.reply_to ? bus.get(String(msg.reply_to)) : undefined;
-        // #445 C2: an explicit hub_send that answers an invocation request is the answer, not a message: it is settled like any other answer and published nowhere.
-        if (c.peer && inReplyTo?.kind === "invocation" && inReplyTo.from === HUB) {
-          bus.onAnswer?.(c.peer, body, [inReplyTo]);
-          bus.completeReply(c.peer, inReplyTo.id);
-          return void reply({ t: "sent", ok: true, targets: [], recorded: false });
-        }
-        // Built first: limits count the audience it really has (a reply goes to the parent's sender).
-        let env = newEnvelope(c.peer ?? USER, body, { priority, ...(to ? { to } : {}), ...(inReplyTo ? { inReplyTo } : {}) });
-        if (c.session) env = { ...env, session: true };   // agent-hub#1036: sent by a distinct session; `from` is its minted id, and the header a recipient reads shows it as is
-        env = bus.reviewResponse(env, inReplyTo?.id);
-        rememberOrigin(env.id, originOf({ role: c.role, peer: c.peer, launchId: c.launchId, ...(c.session ? { session: true } : {}) })); // the connection that sent it, for events.jsonl (never a path or text)
-        try { bus.checkRemotePublication(env); }
-        catch (error) { return void reply({ t: "sent", ok: false, error: error instanceof Error && /^(?:room|remote) /.test(error.message) ? sanitize(error.message).slice(0, 8192) : "message admission unavailable" }); }
-        const offRoster = bus.offRosterRecipients(env);
-        if (offRoster.length && offRoster.length === new Set(env.to?.filter(id => id !== env.from)).size) return void reply({ t: "sent", ok: false, error: `off roster: ${offRoster.join(", ")}` });
-        const admittedEnv = offRoster.length ? { ...env, to: env.to!.filter(id => !offRoster.includes(id)) } : env;
-        // A silent cohort (issue #107): the members it is held back from are left out, the rest get it; the sender is
-        // told. Held back from everyone, it costs the sender nothing against its limits.
-        const hushed = bus.hushed(env);
-        const heldBack = hushed.length > 0 && hushed.length === bus.audience(env).length;
-        const refused = c.peer && !heldBack ? admit(admittedEnv, inReplyTo?.id) : undefined;
-        if (refused) return void reply({ t: "sent", ok: false, error: refused });
-        let published: ReturnType<Bus["publishResult"]>;
-        try { published = bus.publishResult(env); }
-        catch (error) { return void reply({ t: "sent", ok: false, error: error instanceof Error && /^(?:room|remote) /.test(error.message) ? sanitize(error.message).slice(0, 8192) : "message admission unavailable" }); }
-        const { targets, dropped } = published;
-        if (c.peer && inReplyTo) bus.completeReply(c.peer, inReplyTo.id); // the delivery it answers was handled all the same
-        if (dropped === "hop") return void reply({ t: "sent", ok: true, targets, dropped, recorded: priority === "fyi",
-          notice: `not delivered: reply chain reached the hop cap (${MAX_HOP}); send a new message without reply_to` });
-        if (hushed.length && !targets.length) return void reply({ t: "sent", ok: false, error: `not delivered to ${hushed.map((h) => h.peer).join(", ")}: ${hushed[0]!.reason}` });
-        return void reply({ t: "sent", ok: true, targets, recorded: priority === "fyi", ...(offRoster.length ? { offRoster } : {}), ...(hushed.length ? { hushed: hushed.map((h) => h.peer) } : {}), ...((offRoster.length || hushed.length) ? { notice: [offRoster.length ? `retained off roster for ${offRoster.join(", ")}` : "", hushed.length ? `not delivered to ${hushed.map((h) => h.peer).join(", ")}: ${hushed[0]!.reason}` : ""].filter(Boolean).join("; ") } : {}) });
-      }
-      case "native_hook_launch": nativeHookLaunchMessage(daemonScope, { sock, c, msg, reply }); break;
-      case "native_facts": nativeFactsMessage(daemonScope, { sock, c, msg, reply }); break;
-      case "instruction_execute": instructionExecuteMessage(daemonScope, { sock, c, msg, reply }); break;
-      case "instruction_hook": instructionHookMessage(daemonScope, { sock, c, msg, reply }); break;
-      case "facts": factsMessage(daemonScope, { sock, c, msg, reply }); break;
-      case "silenced": {
-        // `ahub check-path` (issue #107): which of these owners the asking peer shares a silent cohort with.
-        if (!c.peer) return void reply({ t: "silenced", ok: false, error: "silenced is for a peer" });
-        const owners = Array.isArray(msg.owners) ? msg.owners.filter((o: unknown): o is string => typeof o === "string").slice(0, 20) : [];
-        return void reply({ t: "silenced", ok: true, owners: owners.filter((o: string) => !!tasks.silenced(c.peer!, o)) });
-      }
-      case "watch": {
-        if (c.role !== "console") return void reply({ ok: false, error: "watch is a person-only console command" });
-        if (typeof msg.peer !== "string" || !definitionOf(msg.peer)?.capabilities?.watch) return void reply({ ok: false, error: "watch supports headless kimi and qwen only" });
-        const peer = msg.peer;
-        // Judged by the live owner: a headless Kimi started by --mode headless is watchable under a TUI start mode.
-        const owner = bus.peers.get(peer);
-        const admission = definitionOf(peer)?.attach?.admission;
-        if (admission && !isAcpPeer(owner) && (isWsPeer(owner) || (kimiSessionMode ?? startMode(peer)) === "tui")) return void reply({ ok: false, error: admission.watchRefusal });
-        if (!membershipAllowed(peer)) return void reply({ ok: false, error: `${peer} is off roster` });
-        c.watch?.();
-        c.watch = activityRings[peer]!.subscribe(item => {
-          // Bound slow observers instead of accumulating command output on the socket.
-          if (sock.getBufferedAmount() > 256 * 1024) { sock.close(1013, "watch observer is too slow"); return; }
-          sock.send(JSON.stringify({ t: "activity", peer, item }));
-        });
-        return void reply({ ok: true, t: "watch", peer });
-      }
-      case "tail":
-        if (c.role !== "console" || c.tail) return;
-        c.tail = bus.tap((e) => sock.send(JSON.stringify({ t: "event", e: redact(e) })));
-        for (const p of permissions.values()) sock.send(p.push);
-        for (const peer of bus.knownPeers()) sock.send(JSON.stringify({ t: "context", peer, reading: contexts.view(peer, contextSession(peer), bus.peers.has(peer) && ["idle", "busy", "paused"].includes(bus.stateOf(peer))) }));
-        return;
-      case "ui":
-        if (c.role !== "console") return void reply({ t: "ui", ok: false, error: "ui is a console command" });
-        try {
-          dashboard ??= startDashboard({ snapshot: dashboardSnapshot, action: uiAction });
-          writeStatus();
-          // #269: `ahub ui --settings` is the same person's command; its ticket marks the session it opens.
-          if (msg.settings === true) notify("settings session opened from ahub ui --settings: for 15 minutes that dashboard session may change permission modes, routing and start settings");
-          return void reply({ t: "ui", ok: true, url: dashboard.issue(msg.settings === true, msg.liveTest === true), ...(msg.settings === true ? { settings: true } : {}), ...(msg.liveTest === true ? { liveTest: true } : {}) });
-        } catch {
-          return void reply({ t: "ui", ok: false, error: "could not start the dashboard" });
-        }
-      case "sdlc": sdlcMessage(daemonScope, { sock, c, msg, reply });
-        break;
-      case "room": {
-        const client = sock.data;
-        const personRoom = c.role === "console";
-        const roomCurrent = () => !stopping && !recoveryActive() && !bus.isRecoveryHeld
-          && sock.data === client && sock.readyState === WebSocket.OPEN && personRoom;
-        const roomFailure = (error?: unknown) => error instanceof RoomRotationHoldError
-          ? reply({ ok: false, code: "epoch_rotated_hold_unavailable", error: error.message })
-          : reply({ ok: false, error: "room operation refused; check room state, authority and arguments" });
-        if (msg.op === "list" || msg.op === "status") {
-          if (msg.input !== undefined && (!msg.input || typeof msg.input !== "object" || Array.isArray(msg.input)
-            || Object.keys(msg.input).some(key => key !== "name") || (msg.input.name !== undefined && typeof msg.input.name !== "string"))) return roomFailure();
-          void roomCommands.rows(msg.input?.name, msg.op === "status").then(rooms => reply({ ok: true, rooms }), error => {
-            const roomsUnavailable = roomCommands.unavailable();
-            if (roomsUnavailable) reply({ ok: false, code: "rooms_unavailable", roomsUnavailable });
-            else roomFailure(error);
-          });
-          return;
-        }
-        if (["inbox_list", "inbox_show", "inbox_done", "inbox_discard"].includes(msg.op)) {
-          if (!personRoom) return void reply({ ok: false, error: "room inbox is person-only" });
-          if (!roomCurrent() || Object.keys(msg).some(key => !["t", "op", "input", "rid"].includes(key))) return roomFailure();
-          const input = msg.input;
-          if (!input || typeof input !== "object" || Array.isArray(input)) return roomFailure();
-          if (msg.op === "inbox_list") {
-            if (Object.keys(input).some(key => key !== "name") || (input.name !== undefined && typeof input.name !== "string")) return roomFailure();
-            void roomCommands.inboxRows(input.name, roomCurrent).then(inbox => {
-              if (!roomCurrent()) return roomFailure();
-              reply({ ok: true, inbox });
-            }, error => {
-              if (!roomCurrent()) return roomFailure();
-              if (error instanceof RoomStoreError && error.code === "inbox_list_limit") return reply({ ok: false, code: "inbox_list_limit" });
-              roomFailure();
-            });
-            return;
-          }
-          if (Object.keys(input).length !== 1 || typeof input.id !== "string" || !Object.hasOwn(input, "id")) return roomFailure();
-          const operation = msg.op === "inbox_show" ? roomCommands.inboxShow(input.id, roomCurrent)
-            : roomCommands.inboxDispose(input.id, msg.op === "inbox_done" ? "done" : "discard", roomCurrent);
-          void operation.then(item => {
-            if (!roomCurrent()) return roomFailure();
-            if (!item) return reply({ ok: false, code: "inbox_not_found" });
-            reply({ ok: true, item });
-            if (msg.op !== "inbox_show") roomCommands.retryInboxPending();
-          }, roomFailure);
-          return;
-        }
-        if (!personRoom) return void reply({ ok: false, error: "room mutations are person-only" });
-        if (!roomCurrent()) return roomFailure();
-        if (msg.op === "preview") {
-          roomTickets.delete(sock);
-          void roomCommands.preview(msg.action, msg.input, roomCurrent).then(preview => {
-            if (!roomCurrent()) return roomFailure();
-            const ticket = crypto.randomUUID();
-            roomTickets.set(sock, { id: ticket, expires: Date.now() + 30_000, preview });
-            reply({ ok: true, owner: preview.owner, member: preview.member, ticket, ...(preview.outstanding ? { outstanding: preview.outstanding } : {}) });
-          }, roomFailure);
-          return;
-        }
-        if (msg.op === "execute") {
-          const ticket = roomTickets.get(sock); roomTickets.delete(sock);
-          if (!ticket || msg.ticket !== ticket.id || Date.now() >= ticket.expires
-            || typeof msg.confirm !== "string" || !/^[0-9a-f]{16,64}$/.test(msg.confirm) || !ticket.preview.member.startsWith(msg.confirm)
-            || Object.keys(msg).some(key => !["t", "op", "ticket", "confirm", "rid"].includes(key))) return roomFailure();
-          void ticket.preview.commit().then(result => reply({ ok: true, ...result }), roomFailure);
-          return;
-        }
-        return void reply({ ok: false, error: "unknown room operation" });
-      }
-      case "status": {
-        const sendStatus = () => {
-          const current = status(c.role === "console", false, true, c.role === "console" || (c.role === "tools" || c.role === "peer") && c.peer === conductorPeer(config.roles), c.role === "console");
-          if (c.role === "console" && msg.companion === true) for (const [id, row] of Object.entries(current.peers)) {
-            const label = peerAccountLabel(id);
-            if (label !== undefined) Object.assign(row, { accountLabel: label });
-          }
-          // #1798 T3, display only: whether this tools connection runs under the launch the peer's current channel socket attached with. It labels a startup
-          // notice and decides nothing: not admission, routing, delivery or permissions. Anyone holding the control token can send any launch id, so it is
-          // a hint, never evidence. Per request, never cached or stored; the launch id itself is never returned, logged or recorded. Absent for every
-          // other requester: a console, a minted session, a hub-owned tools child, a connection with no launch id, or a peer that is not a Claude channel.
-          const thisLaunch = c.role === "tools" && !c.session && !c.toolsOwner && c.peer && c.launchId && definitionOf(c.peer)?.transport === "claude-channel"
-            ? { thisLaunch: (bus.peers.get(c.peer) as { managedLaunchId?: unknown } | undefined)?.managedLaunchId === c.launchId } : {};
-          if ((c.role === "console" || c.role === "tools") && msg.specs === true) {
-            const summary = projectSpecs.status();
-            if (summary) {
-              const missingBlockHint = !specsMissingBlockHintShown && projectSpecs.missingBlock() === true;
-              if (missingBlockHint) specsMissingBlockHintShown = true;
-              return void reply({ t: "status", status: { ...current, ...thisLaunch, specs: { ...summary, ...(missingBlockHint ? { missingBlockHint: true } : {}) } } });
-            }
-          }
-          return void reply({ t: "status", status: { ...current, ...thisLaunch } });
-        };
-        if (orphanChecks && !startupSpecPending()) return sendStatus();
-        void Promise.all([orphanSweep, firstSpecProbe]).then(() => {
-          if (stopping) return void reply({ ok: false, error: "hub stopping; run ahub status again after it restarts" });
-          sendStatus();
-        }).catch(error => controlOperationFailed(sock, msg, error));
-        return;
-      }
-      case "peer_takeover": {
-        if (c.role !== "console") return void reply({ t: "peer_takeover", ok: false, error: "peer takeover is a person-only command; run it from the console or a terminal" });
-        if (Object.keys(msg).some(key => !["t", "rid", "peer", "standbyId"].includes(key))
-          || typeof msg.peer !== "string" || !PEER_ID.test(msg.peer)
-          || msg.standbyId !== undefined && (typeof msg.standbyId !== "string" || msg.standbyId.length > 64 || /[\p{Cc}\p{Cf}]/u.test(msg.standbyId))) {
-          return void reply({ t: "peer_takeover", ok: false, error: "peer takeover needs a peer id and optional live standby id; usage: ahub peer takeover <peer> [standby-id]" });
-        }
-        const peerId = msg.peer as PeerId;
-        if (stopping || recoveryActive() || rosterChanging === peerId || requestedPeerStops.has(peerId) || starting.has(peerId)
-          || !membershipAllowed(peerId) || !recoveryPeerAllowed(peerId)) {
-          return void reply({ t: "peer_takeover", ok: false, error: "peer takeover is unavailable while the hub, peer or roster is changing; retry ahub peer takeover <peer> once ahub status shows the peer attached and idle" });
-        }
-        const peer = bus.peers.get(peerId), claim = peer?.takeover?.(msg.standbyId as string | undefined, socket => channelTakeoverAdmission(peerId, socket as Sock));
-        if (!peer || !claim) return void reply({ t: "peer_takeover", ok: false, error: "no eligible standby session is available; inspect ahub status and reconnect the intended standby session" });
-        revokeTerminalExecution(peerId);
-        startPeerTakeover(peer, claim);
-        return void reply({ t: "peer_takeover", ok: true, outcome: "requested", standbyId: claim.standbyId });
-      }
-      case "cli_audit_ack": {
-        if (c.role !== "console") return void reply({ ok: false, error: "cli_audit_ack is a console command" });
-        if (typeof msg.auditId !== "string" || !/^[a-f0-9-]{36}$/.test(msg.auditId)) return void reply({ ok: false, error: "invalid audit id" });
-        try { drainCliAuditsNow(); }
-        catch { return void reply({ ok: false, error: "CLI audit was not retained" }); }
-        return void reply({ ok: retainedCliAudits.has(msg.auditId), auditId: msg.auditId, instanceId });
-      }
-      case "review_comment_put":
-      case "review_comment_delete":
-      case "review_comment_send": reviewCommentWrite(daemonScope, { sock, c, msg, reply });
-        break;
-      case "review_comments":
-        reviewCommentsRead(daemonScope, { sock, c, msg, reply });
-        break;
-      case "review_blob": reviewBlob(daemonScope, { sock, c, msg, reply });
-        break;
-      case "ui_snapshot":
-        if (c.role !== "console") return void reply({ ok: false, error: "ui_snapshot is a console command" });
-        if (!Number.isSafeInteger(msg.after ?? 0) || (msg.after ?? 0) < 0) return void reply({ ok: false, error: "invalid cursor" });
-        void dashboardSnapshot(msg.after ?? 0, msg.memory !== undefined || msg.reviewRefresh === true || dashboardView(msg.view) || msg.visual !== undefined || msg.visualTask !== undefined || msg.visualAsset !== undefined ? { ...(msg.visual !== undefined ? { visual: msg.visual } : {}), ...(msg.visualTask !== undefined ? { visualTask: msg.visualTask } : {}), ...(msg.visualAsset !== undefined ? { visualAsset: msg.visualAsset } : {}), ...(msg.memory !== undefined ? { memory: msg.memory } : {}), ...(msg.reviewRefresh === true && msg.reviewTask !== undefined ? { reviewTask: msg.reviewTask, reviewRefresh: true } : {}), ...(dashboardView(msg.view) ? { view: msg.view } : {}) } : undefined).then(value => reply(value), () => reply({ ok: false, error: "memory view unavailable" }));
-        return;
-      case "ui_action":
-        if (c.role !== "console") return void reply({ ok: false, error: "ui_action is a console command" });
-        if (recoveryActive()) return void reply({ ok: false, error: "recovery is holding mutations" });
-        if (msg.instanceId !== instanceId) return void reply({ ok: false, error: "hub restarted; refresh before acting" });
-        if (!msg.action || typeof msg.action !== "object" || Array.isArray(msg.action)) return void reply({ ok: false, error: "invalid dashboard action" });
-        void uiAction(msg.action).then((result) => reply(result as Record<string, unknown>), () => reply({ ok: false, error: "dashboard action failed; check its inputs" }));
-        return;
-      case "task_catalog_role":
-        // #933: an agent changes its own task's role (Tasks.setRole refuses another peer's task); a child, read-only or private context never does.
-        taskCatalogRole(daemonScope, { sock, c, msg, reply });
-        break;
-      case "autonomy":
-        if (c.role !== "console") return void reply({ ok: false, error: "autonomy is a person-only command; run ahub autonomy in a person's terminal" });
-        void autonomyCommand(msg.action, msg.environment, msg.confirmed, msg.confirmation).then(reply, () => reply({ ok: false, error: "project autonomy could not be changed" }));
-        return;
-      case "guidance_list":
-      case "guidance_show":
-      case "guidance_create":
-      case "guidance_withdraw": guidanceMessage(daemonScope, { sock, c, msg, reply });
-        break;
-      case "guidance_probe_register":
-      case "guidance_probe_start":
-      case "guidance_probe_show":
-      case "guidance_probe_receipts":
-      case "guidance_probe_cancel": guidanceProbeMessage(daemonScope, { sock, c, msg, reply });
-        break;
-      case "lineage_show":
-      case "lineage_link": lineageMessage(daemonScope, { sock, c, msg, reply });
-        break;
-      case "model":
-        if (c.role !== "console") return void reply(modelFailure("model overrides are person-only; run ahub model in a person's terminal"));
-        return void reply(modelCommandSafe(msg, { source: "cli", scope: c, current: () => { try { c.instructed?.current(); } catch { return false; } return c.authed === true && !c.closed && c.role === "console" && sock.readyState === WebSocket.OPEN; } }));
-      case "settings_get":
-        if (c.role !== "console") {
-          try { const current = publicReadCurrent(sock); current(); const view = publicSettingsView(); current(); return void reply({ ok: true, ...view }); }
-          catch { return void reply({ ok: false, error: "public settings read unavailable for this caller" }); }
-        }
-        return void reply({ ok: true, ...settingsView(), sdlc: sdlcSettingsView(), roster: rosterView(), configEdit: (() => { const view = configEditor!.view(); return { revisions: view.revisions, known: view.known }; })() });
-      case "settings_reload":
-        if (c.role !== "console") return void reply({ ok: false, error: "settings are a person command" });
-        return void reloadConfig("terminal", undefined, msg.confirm).then(reply, () => reply({ ok: false, error: "configuration reload could not be confirmed; inspect hub.log" }));
-      case "settings_preview":
-        if(c.role!=="console")try {const def=settingDef(msg.key);if(msg.undo===true || typeof def==="string" || !(operationalSetting(def)||operationalRosterSetting(def)))throw new OperationalAuthorityError(`this setting is reserved for the person; ${OPERATIONAL_PERSON_GUIDANCE}`,"person");operationalCurrent(sock)();}catch(error){return void reply(operationalFailure(error));}
-        return void reply(msg.undo === true ? settingsUndoPreview() : settingsPreview(msg.key, msg.value));
-      case "settings_set":
-        let settingsCurrent:(()=>void)|undefined;
-        if(c.role!=="console")try {const def=settingDef(msg.key);if(typeof def==="string" || !(operationalSetting(def)||operationalRosterSetting(def)))throw new OperationalAuthorityError(`this setting is reserved for the person; ${OPERATIONAL_PERSON_GUIDANCE}`,"person");settingsCurrent=admitOperational(sock,"settings set");}catch(error){return void reply(operationalFailure(error));}
-        void operationalContext.run(settingsCurrent?{actor:c.peer!,current:settingsCurrent}:undefined,()=>settingsSet(msg.key,msg.value,settingsCurrent?"conductor":"terminal",msg.confirm,msg.now,msg.reason)).then(reply, error => reply(operationalFailure(error,"the setting could not be changed; inspect hub.log")));
-        return;
-      case "settings_undo":
-        if (c.role !== "console") return void reply({ ok: false, error: "settings are a person's: run ahub settings in a terminal" });
-        return void settingsUndo("terminal", msg.confirm, msg.now, msg.reason, msg.key, msg.undoDigest).then(reply, () => reply({ ok: false, error: "the setting could not be undone; inspect hub.log" }));
-      case "config_edit_get":
-        if (c.role !== "console") return void reply({ ok: false, error: "config edits are a person's: run ahub settings edit in a terminal" });
-        return void reply({ ok: true, ...configEditor!.view() });
-      case "config_edit_preview":
-        if (c.role !== "console") return void reply({ ok: false, error: "config edits are a person's: run ahub settings edit in a terminal" });
-        return void reply(configEditor!.preview(msg.edit, "terminal"));
-      case "config_edit_apply":
-        if (c.role !== "console") return void reply({ ok: false, error: "config edits are a person's: run ahub settings edit in a terminal" });
-        void configEditor!.apply(msg.edit, "terminal", msg.confirm, msg.reason).then(reply, () => reply({ ok: false, error: "the config edit could not be completed; inspect hub.log" }));
-        return;
-      case "kimi_launch_end": {
-        if (c.role !== "console") return void reply({ ok: false, error: "Kimi launch cleanup is console only" });
-        if (typeof msg.admissionId === "string" && msg.admissionId === kimiAdmissionId) clearKimiAdmission();
-        return void reply({ ok: true });
-      }
-      case "terminal_launch": {
-        if (c.role !== "console") return void reply({ ok: false, error: "terminal launch registration is console only" });
-        if (stopping || recoveryActive() && !(recoveryPhase === "restored" && msg.operationId === recoveryOperationId)) return void reply({ ok: false, error: "recovery is holding terminal launches" });
-        const row = terminalLaunchCandidate(msg.launch, opts.cwd, opts.stateDir, instanceId);
-        if (!row || !membershipAllowed(row.peer) || !definitionOf(row.peer)?.session.launchRecord || recoveryActive() && !recoveryPeerAllowed(row.peer)) return void reply({ ok: false, error: "terminal launch identity unavailable" });
-        try { terminalLaunches.register(row); return void reply({ ok: true }); }
-        catch { return void reply({ ok: false, error: "terminal launch could not be registered; managed recovery is unavailable" }); }
-      }
-      case "native_tui_launch": {
-        if (c.role !== "console") return void reply({ ok: false, error: "native TUI launch is console only" });
-        const peer = String(msg.peer), owner = bus.peers.get(peer);
-        // #1085: every refusal names its cause class, in the reply and as one hub.log line. The class is a closed word: never a session id, launch id, socket or path.
-        const refuseTui = (code: string, error: string, resumed?: boolean) => { log(`native_tui_launch jcode refused: ${code}${resumed ? " (resumed session)" : ""}`); return void reply({ ok: false, code, ...(resumed ? { resumed: true } : {}), error }); };
-        if (stopping || recoveryActive() || !membershipAllowed(peer) || rosterChanging === peer || requestedPeerStops.has(peer)) return refuseTui("hub_busy", "owned native TUI launch is unavailable");
-        if (peer !== definitionOf(peer)?.kind || !isJcodePeer(owner)) return refuseTui("not_running", "owned native TUI launch is unavailable");
-        if (!jcodeMcpReady(opts.cwd, opts.stateDir, SERVER_JS)) return refuseTui("mcp_stale", "owned native TUI launch is unavailable");
-        try {
-          if (msg.binding !== undefined && (!msg.binding || typeof msg.binding.launchId !== "string" || typeof msg.binding.sessionId !== "string")) throw new Error("invalid binding");
-          const options = msg.args ?? {};
-          for (const key of ["model", "providerProfile", "sessionId"]) if (options[key] !== undefined && typeof options[key] !== "string") throw new Error("invalid option");
-          return void reply({ ok: true, ...owner.tuiLaunch(msg.binding, options) });
-        } catch (error) {
-          if (error instanceof JcodeOptionMismatch) return void reply({ ok: false, option: error.option, error: `owned Jcode launch differs from its running session in ${error.option}; start without it or stop jcode first` });
-          if (error instanceof JcodeTuiRefusal) return refuseTui(error.code, "owned Jcode launch or saved session could not be verified; details withheld", owner.resumedSession);
-          return refuseTui("bad_request", "owned Jcode launch or saved session could not be verified; details withheld");
-        }
-      }
-      case "peer_start":
-        // #269: a start the hub makes in the peer's start mode, for a console child with no terminal of its own.
-        if (c.role !== "console") return void reply({ ok: false, error: "peer_start is a console command; use hub_peer_start with the conductor role" });
-        void hubStart(msg.peer, "the console", true).then(result => reply(includeRetainedLaunchConfig(String(msg.peer), result)), (error) => { log(`peer_start ${String(msg.peer)} failed: ${(error as Error).message}`); reply({ ok: false, error: "peer start failed; inspect ahub status and hub.log" }); });
-        return;
-      case "peer_stop":
-        let stopCurrent:(()=>void)|undefined = c.instructed?.current;
-        if(c.role!=="console")try{stopCurrent=admitOperational(sock,"stop");}catch(error){return void reply(operationalFailure(error));}
-        void stopPeer(msg.peer,false,stopCurrent?{actor:c.instructed ? USER : c.peer!,current:stopCurrent}:undefined).then(reply).catch(error => reply(operationalFailure(error,"peer stop failed; inspect ahub status and logs before retrying")));
-        return;
-      case "start":
-        if (c.role !== "console") return void reply({ t: "started", ok: false, error: "start is a console command; use hub_peer_start with the conductor role" });
-        if (recoveryActive() && !(recoveryPhase === "restored" && msg.operationId === recoveryOperationId)) return void reply({ t: "started", ok: false, error: startHeldByRecovery(msg.peer) });
-        if (recoveryActive() && !recoveryPeerAllowed(String(msg.peer))) return void reply({ t: "started", ok: false, error: "peer is not part of the recovery roster" });
-        startPeer(String(msg.peer), msg.args ?? {}, msg.args?.replaceSession === true ? piReplacementAuthority : undefined)
-          .catch((e: Error) => ({ ok: false, error: e.message }))
-          .then((r) => {
-            if (!r.ok) log(`start ${msg.peer} failed: ${r.error}`);
-            reply({ t: "started", ...includeRetainedLaunchConfig(String(msg.peer), r) });
-          });
-        return;
-      case "task":
-        taskMessage(daemonScope, { sock, c, msg, reply });
-        break;
-      case "pause":
-      case "resume": {
-        if (c.role !== "console") return void reply({ t: msg.t, ok: false, error: "pause/resume is a console command; use the conductor hold/release tools" });
-        if (recoveryActive()) return void reply({ t: msg.t, ok: false, error: "recovery is holding mutations" });
-        void holdPeer(msg.t, String(msg.peer)).then((result) => reply({ t: msg.t, ...result }), () => reply({ t: msg.t, ok: false, error: "peer resume validation failed" }));
-        return;
-      }
-      case "goal_link":
-        // #258: a person links a board task to a long-term task (`ahub goal link`); the link goes through Tasks. #933: the configured conductor too, admitted and audited here.
-        goalLink(daemonScope, { sock, c, msg, reply });
-        break;
-      case "ask": {
-        // Console only: the evidence may hold PII task text (on campus), and the answer is for the person at the terminal.
-        if (c.role !== "console") return void reply({ t: "ask", ok: false, error: "ask is a console command" });
-        const client = sock.data, revision = configRevision, policy = corpusPolicyVersion();
-        const callerPrivate = () => !!client.peer && contextPii(client.peer);
-        const initialPrivate = callerPrivate();
-        const isPiiText = (text: string) => activeRouting().constraints.pii === "local_only" && detectSignals({ title: text, detail: "", refs: {} }, activeRouting(), opts.cwd).includes("pii");
-        let evidencePrivacy: readonly TaskEvidencePrivacy[] = [];
-        const askCurrent = () => !stopping && sock.data === client && sock.readyState === WebSocket.OPEN
-          && configRevision === revision && corpusPolicyVersion() === policy && callerPrivate() === initialPrivate
-          && evidencePrivacy.every(previous => {
-            const latest = board.get(previous.id);
-            if (!latest || latest.created !== previous.created) return false;
-            const privacy = taskEvidencePrivacy(latest, { isPii: task => tasks.isPii(task), isPiiText });
-            return privacy.pii === previous.pii && privacy.notePii === previous.notePii;
-          });
-        ask(String(msg.question ?? ""), {
-          board,
-          isPii: (t) => tasks.isPii(t),
-          onCampus,
-          current: askCurrent,
-          privateContext: callerPrivate,
-          bindTaskEvidence: rows => { evidencePrivacy = rows; },
-          corpus: keys => publicCorpus(keys.join(" "), askCurrent),
-          isPiiText,
-          ...(config.memory.enabled ? { memory } : {}),
-          // #258: entries that match the question, then the graph neighbourhood of what they are about.
-          ...(memoryStore ? { native: (keys: string[]) => {
-            checkMemory();
-            const score = (v: MemoryView) => keys.filter((k) => `${v.title ?? ""} ${v.text} ${v.about.join(" ")}`.toLowerCase().includes(k)).length;
-            // Screened before the caps: withheld entries never crowd out readable evidence.
-            const hits = screenMemory(memoryStore!.list({ project: memoryProject, limit: Number.MAX_SAFE_INTEGER })).map((v) => [v, score(v)] as const).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([v]) => v);
-            const near = screenMemory(memoryStore!.related(memoryProject, [...new Set(hits.flatMap((v) => v.about))], Number.MAX_SAFE_INTEGER)).slice(0, 6);
-            return [...hits, ...near].map((v) => ({ id: `mem:${v.id}`, text: memoryLine(v).slice(13) }));
-          } } : {}),
-          project: chain.at(-1)!,
-          logFile,
-          ...(inference ? { inference } : {}),
-        })
-          .then(async (res) => {
-            if (!askCurrent()) return void reply({ t: "ask", ok: true, found: false, evidence: [], pii: true, note: "evidence context changed" });
-            let saved: string | undefined;
-            if (msg.remember) {
-              if (res.pii) saved = "not saved: PII is involved";
-              else if (!res.found) saved = "not saved: there was no answer to save";
-              else if (!config.memory.enabled) saved = "not saved: memory is disabled";
-              else {
-                // Saved as what it is: a model's answer, attributed to the hub, under a title later asks exclude from their evidence.
-                const ok = await memory.save({
-                  title: `${ASK_NOTE_TITLE}: ${String(msg.question).slice(0, 80)}`,
-                  text: `Model-written answer from ahub ask, not a person's own finding.\nQ: ${String(msg.question).slice(0, 300)}\nA: ${res.answer}\nEvidence ids: ${res.evidence.map((e) => e.id).join(", ").slice(0, 600)}`,
-                  project: chain.at(-1)!,
-                  metadata: { peer: "hub", asked_by: USER, kind: "finding", source: "ahub ask" },
-                });
-                saved = ok ? "saved as a candidate model-written answer; a person must review it" : "memory store unavailable; nothing saved";
-              }
-            }
-            reply({ t: "ask", ok: true, ...res, ...(saved ? { saved } : {}) });
-          })
-          .catch((e: Error) => reply({ t: "ask", ok: false, error: e.message }));
-        return;
-      }
-      case "budget_renew": {
-        // Authenticate the person before reading even the shape of the optional home field.
-        if (c.role !== "console" || c.instructed) {
-          return void reply({ t: "budget_renew", ok: false, error: "only the person may renew quota; run ahub budget renew in a person terminal" });
-        }
-        const peer = typeof msg.peer === "string" && PEER_ID.test(msg.peer) ? msg.peer : undefined;
-        const mode = msg.mode;
-        if (!peer || (mode !== "reset" && mode !== "switched")) {
-          return void reply({ t: "budget_renew", ok: false, error: "renew requires a peer and exactly one mode; run ahub budget renew <peer> --reset or --switched" });
-        }
-        const def = definitionOf(peer);
-        if (!def) return void reply({ t: "budget_renew", ok: false, error: "unknown peer; choose a peer shown by ahub budget" });
-        if (!def.budget || def.budget.quotaExempt) return void reply({ t: "budget_renew", ok: false, error: "this peer has no renewable quota; inspect ahub budget" });
-        const account = accountOf(peer);
-        const accountBase = def.budget.account;
-        const compareHomes = mode === "switched" && definitionOf(accountBase)?.start.daemonPort === "codex-appserver";
-        const quotaRuntime = (id: string) => isFixedBuiltinDefinition(definitionOf(id)) ? bus.peers.get(id) : undefined;
-        const compare = () => {
-          if (!compareHomes) return [];
-          const caller = typeof msg.callerHome === "string" ? msg.callerHome : undefined;
-          return accountMembers(account).map(id => {
-            try {
-              const result = quotaRuntime(id)?.compareQuotaHome?.(caller) ?? compareNextCodexQuotaHome(id, caller);
-              return { peer: id, result };
-            } catch {
-              return { peer: id, result: "unknown" as const };
-            }
-          });
-        };
-        const refused = (matches: ReturnType<typeof compare>) => {
-          const mismatches = matches.filter(match => match.result !== "same");
-          if (!mismatches.length) return false;
-          reply({ t: "budget_renew", ok: false, homes: mismatches, error: "Codex home differs or could not be verified; quota was not renewed" });
-          return true;
-        };
-        if (recoveryActive() || stopping) return void reply({ t: "budget_renew", ok: false, error: "quota was not renewed during recovery or shutdown; retry when the hub is ready" });
-        if (refused(compare())) return;
-        const changed = new Error("renewal home comparison changed");
-        void budget.renew(peer, mode, () => {
-          if (refused(compare())) throw changed;
-        }).then(result => {
-          const members = accountMembers(account);
-          if (definitionOf(accountBase)?.start.daemonPort === "codex-appserver") {
-            for (const id of members) {
-              try { quotaRuntime(id)?.readQuotaNow?.(); }
-              catch { /* The renewal is already saved. A failed read must not replace its reply. */ }
-            }
-          }
-          reply({ t: "budget_renew", ok: true, ...result, ...(compareHomes ? { homeComparison: "same" } : {}),
-            ...(compareHomes ? { pending: members.filter(id => definitionOf(id)?.start.daemonPort === "codex-appserver") } : {}),
-            ...(mode === "switched" && definitionOf(accountBase)?.transport === "claude-channel" ? {
-              softQuota: "Claude quota stays unknown after switching. Its soft gate is off. A hard refusal still pauses Claude, and you can supply a value with ahub budget set.",
-            } : {}) });
-        }, error => {
-          if (error === changed) return;
-          const stalled = error instanceof Error && error.message.startsWith("budget renewal was not saved;");
-          reply({ t: "budget_renew", ok: false, error: stalled ? error.message : "quota renewal did not finish; inspect ahub budget and retry when the hub is ready" });
-        });
-        return;
-      }
-      case "budget":
-        if (c.role !== "console") {
-          if (msg.resume !== undefined || msg.set !== undefined) return void reply({ t: "budget", ok: false, error: "budget mutations are console commands" });
-          return void reply({ t: "budget", ok: true, budget: publicPeerBudget(budgetViews(budget.status()), text => tasks.nameable(text)), peers: budgetPeerNotes(), kimiSource: kimiUsage.status(), gate: config.budget.gate, review: reviewerBudgetView() });
-        }
-        if (recoveryActive()) return void reply({ t: "budget", ok: false, error: "recovery is holding mutations" });
-        if (msg.resume) {
-          if (!budget.override(String(msg.resume))) return void reply({ t: "budget", ok: false, error: `${msg.resume} is not paused by the budget coordinator` });
-        } else if (msg.set) {
-          if (c.instructed) return void reply({ t: "budget", ok: false, error: "only the person may set quota; use ahub budget in a person terminal" });
-          const used = Number(msg.set.used);
-          if (!bus.peers.has(String(msg.set.peer)) && !budget.record(String(msg.set.peer)) && budget.renewalAt(String(msg.set.peer)) === undefined) return void reply({ t: "budget", ok: false, error: `unknown peer: ${msg.set.peer}` });
-          if (!(used >= 0 && used <= 1)) return void reply({ t: "budget", ok: false, error: "used must be between 0 and 1" });
-          budget.report(String(msg.set.peer), [{ id: msg.set.window === "week" ? "week" : "5h", kind: "manual", used, ...(msg.set.resetsInMs ? { resetsAt: Date.now() + Number(msg.set.resetsInMs) } : {}), source: "ahub budget set" }]);
-        }
-        return void reply({ t: "budget", ok: true, budget: budgetViews(budget.status()), peers: budgetPeerNotes(), kimiSource: kimiUsage.status(), gate: config.budget.gate, review: reviewerBudgetView() });
-      case "usage": {
-        // #683 U2: the console, the person and a configured planner read usage; every other agent is refused. Always answered (rid).
-        const planner = c.role === "tools" && !!c.peer && !!config.roles[c.peer]?.includes("planner");
-        if (c.role !== "console" && !planner) return void reply({ t: "usage", ok: false, error: "usage is read by the person and a configured planner" });
-        if (planner && c.peer && turns.get(c.peer)?.private) return void reply({ t: "usage", ok: false, error: "usage is unavailable during a private turn" });
-        const op = msg.op === undefined ? "query" : msg.op;
-        const num = (v: unknown): number | undefined | null => v === undefined ? undefined : typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
-        const since = num(msg.since), until = num(msg.until);
-        if (since === null || until === null) return void reply({ t: "usage", ok: false, error: "since and until are epoch milliseconds" });
-        if (msg.task !== undefined && !(Number.isSafeInteger(msg.task) && (msg.task as number) > 0)) return void reply({ t: "usage", ok: false, error: "task is a positive task id" });
-        try {
-          // Fold what the log has now, within a time budget: a hub that has just started is still behind a large log, and an answer built from the
-          // part folded so far would read as "no records" for a peer that did use tokens. `behind` says so when the budget ran out (#683 U3).
-          // ponytail: catchUp runs synchronously on the daemon loop, so a request on a log far behind stalls it for up to this budget (about 250 ms
-          // folds the real 47 MB log). Ceiling: a log several times larger answers `behind` and finishes over the 10 s polls; move the fold to a worker if a stall is felt.
-          const behind = !usageRollup.catchUp(250);
-          const reply_ = (body: Record<string, unknown>) => reply({ ...body, ...(behind ? { behind: true } : {}) });
-          if (op === "limits") {
-            if (msg.peer !== undefined && (typeof msg.peer !== "string" || !PEER_ID.test(msg.peer))) return void reply({ t: "usage", ok: false, error: "peer must be a peer id" });
-            if (msg.limit !== undefined && !(Number.isInteger(msg.limit) && (msg.limit as number) >= 1 && (msg.limit as number) <= LIMITS_MAX)) return void reply({ t: "usage", ok: false, error: `limit is an integer from 1 to ${LIMITS_MAX}` });
-            const status = budget.status();
-            // The pauses the hub holds now: an event-open pause it no longer holds (an `ahub reset` cleared it) is reported as ended, not open.
-            const live = new Set(Object.entries(status).filter(([, v]) => v.paused).map(([peer]) => peer));
-            return void reply_({ t: "usage", ok: true, op, limits: usageRollup.limits(msg.peer, { ...(msg.limit !== undefined ? { limit: msg.limit as number } : {}), live }), current: publicPeerBudget(status, text => tasks.nameable(text)) });
-          }
-          if (op === "total") return void reply_({ t: "usage", ok: true, op, total: usageRollup.total() });
-          if (op !== "query") return void reply({ t: "usage", ok: false, error: "op is query, limits or total" });
-          const by = (msg.by ?? "peer") as UsageGroup;
-          if (!USAGE_GROUPS.includes(by)) return void reply({ t: "usage", ok: false, error: `by is one of ${USAGE_GROUPS.join(", ")}` });
-          // issue, pr and release are the board's current links of each task (ids only, never a title).
-          const board_ = new Map(board.list().map(t => [t.id, t]));
-          const links = (id: number) => { const t = board_.get(id); return t ? { ...(t.sdlc?.issue ? { issue: t.sdlc.issue } : {}), ...(t.sdlc?.pr ? { pr: t.sdlc.pr } : {}), ...(t.release ? { release: t.release } : {}) } : undefined; };
-          return void reply_({ t: "usage", ok: true, op, usage: usageRollup.query({ by, ...(since !== undefined ? { since } : {}), ...(until !== undefined ? { until } : {}), ...(msg.task !== undefined ? { task: msg.task as number } : {}) }, links) });
-        } catch (error) { return void reply({ t: "usage", ok: false, error: `usage unavailable: ${(error as Error).message.slice(0, 120)}` }); }
-      }
-      case "permit":
-        if (c.role !== "console") return void reply({ t: "permit", ok: false, error: "permit is a console command" });
-        return void reply({ t: "permit", ok: permissions.get(String(msg.id))?.done(msg.option ? String(msg.option) : undefined, msg.surface === "console" ? "console" : "terminal") === true });
-      // #1053: a person's answer to a question a peer asked. Console role ONLY, like `permit`: a peer's connection, a `hub_send` body or a tool result that quotes an answer
-      // is text and never reaches this case. The reply is always sent (rid), and a refusal names the row's terminal state, never its text.
-      case "answer": {
-        if (c.role !== "console" || msg.instructed !== undefined) {
-          if (c.role !== "tools" || !c.peer || conductorPeer(config.roles) !== c.peer) return void reply({ t: "answer", ok: false, error: "answer is a console command unless explicitly instructed through the configured conductor; use ahub console" });
-          if (c.toolsOwner || c.externalOwner) return void reply({ t: "answer", ok: false, error: "delegated runs cannot record person answers; use ahub console" });
-          if (readOnlyPeer(c.peer)) return void reply({ t: "answer", ok: false, error: "read-only sessions cannot record person answers; use ahub console" });
-          if (turns.get(c.peer)?.private || contextPii(c.peer) || reviewObserverInput(c.peer)) return void reply({ t: "answer", ok: false, error: "private or observer context cannot record person answers; use ahub console" });
-          const result = questionDesk.instructedAnswer(msg.questionSet, msg.answers, msg.instructed, c.peer);
-          return void reply(result.ok ? { t: "answer", ok: true, questionSet: result.row.set, state: result.row.state, actor: c.peer, instructed: true } : { t: "answer", ok: false, error: result.error });
-        }
-        if (recoveryActive() || stopping) return void reply({ t: "answer", ok: false, error: "recovery or shutdown is holding answers; answer again once the hub is back" });
-        const surface = msg.surface !== "conductor" && QUESTION_SURFACES.includes(msg.surface as never) ? msg.surface : "console";
-        // The verified identity the acon plugin read from its console's `ActionMeta` rides only on the `acon` surface, one line and bounded, never text of the question or the answer.
-        const person = surface === "acon" && typeof msg.person === "string" && msg.person.trim() ? sanitize(msg.person).replace(/\s+/g, " ").trim().slice(0, 200) : undefined;
-        const result = questionDesk.answer(msg.questionSet, msg.answers, surface, person);
-        return void reply(result.ok ? { t: "answer", ok: true, questionSet: result.row.set, state: result.row.state } : { t: "answer", ok: false, error: `${result.error}; the questions read lists the open ones (console)`, ...(result.state ? { state: result.state } : {}) });
-      }
-      // The person's read of the open questions (the console, `ahub`, the panel). Question text is the person's surface only: a tools connection is refused.
-      case "questions": {
-        if (c.role !== "console") return void reply({ t: "questions", ok: false, error: "questions are shown to the person: use the console" });
-        return void reply({ t: "questions", ok: true, questions: questionStore.list(msg.state === "all" ? {} : { state: "open" }, 100).map(questionView), answeredQuestions: instructedQuestionViews() });
-      }
-      // #1635: the board's write counter alone, for acon's revision polling. A console-role read of one bare number: no task, title or text, and no board write. An older hub answers an unknown message with ok:false, which the plugin maps to "0" (always fetch).
-      case "board_revision": boardRevision(daemonScope, { sock, c, msg, reply });
-        break;
-      // #1054: a person's receipt for a result. Console role ONLY, like `permit`: a peer's connection, a `hub_send` body or a tool result that quotes a receipt is text and never reaches
-      // the store. A snapshot or a `results` read never writes one. Every message gets a reply (rid), a refusal included.
-      case "result_seen": {
-        if (c.role !== "console") return void reply({ t: "result_seen", ok: false, error: "result_seen is a console command: only the person marks a result read" });
-        const marked = markResultSeen(msg.id, receiptSurface(msg.surface));
-        return void reply({ t: "result_seen", ...marked });
-      }
-      case "results": {
-        if (c.role !== "console") return void reply({ t: "results", ok: false, error: "results are shown to the person: use the console" });
-        if (msg.action === "read-all" || msg.action === "unread-last") {
-          return void reply({ t: "results", ...(msg.action === "read-all" ? markAllResultsSeen(receiptSurface(msg.surface)) : unmarkLastResult()) });
-        }
-        const unreadOnly = msg.unread === true;
-        const rows = completionStore.listWithState(100, unreadOnly).map(resultView);
-        // Say so when the listing is shorter than the truth, instead of letting "no unread results" hide an older one status still counts.
-        const more = unreadOnly ? Math.max(0, completionStore.unreadCount() - rows.length) : 0;
-        return void reply({ t: "results", ok: true, results: rows, ...(more ? { more } : {}) });
-      }
-      case "kill":
-        if (c.role !== "console") return void reply({ ok: false, error: "kill is a console command" });
-        if (msg.instanceId !== undefined && msg.instanceId !== instanceId) return void reply({ ok: false, error: "hub restarted; refresh before stopping" });
-        reply({ t: "stopping", ok: true, instanceId });
-        // Let the acknowledgement flush before closing the control listener.
-        setTimeout(() => void stop().catch((error) => log(`shutdown incomplete: ${(error as Error).message}`)), 0);
-        return;
-      // #1057: the worktree shelf. `worktrees` is a read (facts and the derived partition, never a GitHub call); `worktree_override_set|clear` write the person's
-      // park or pin; `worktrees_refresh_prs` is the one explicit action that reads GitHub. Console role only except the read, always answered (rid). The daemon deletes
-      // no worktree and no branch: removal is the person's CLI process (AC4).
-      case "worktrees":
-      case "worktree_override_set":
-      case "worktree_override_clear":
-      case "worktrees_refresh_prs": {
-        // The read is open to an agent (it can preview a tidy); setting or clearing an override and the GitHub refresh are the person's.
-        const person = c.role === "console";
-        if (!person && (msg.t !== "worktrees" || c.role !== "tools" || !c.peer || turns.get(c.peer)?.private)) return void reply({ t: msg.t, ok: false, error: "the worktree shelf is the person's: ask them to run ahub worktrees" });
-        void worktreeShelf({ t: msg.t, path: msg.path, value: msg.value }).then(reply, () => reply({ t: msg.t, ok: false, error: "the worktree shelf could not be read; inspect the hub log" }));
-        return;
-      }
-      // #604 (agent-hub#1030): another project's daemon hands us a task, or reports a state change of one we handed it. Console role only (the same token and the same machine user as every
-      // control message): an agent connection never reaches these. The origin peer named in the request is a record, never an identity here, and nothing in it grants a role.
-      case "task_handoff": taskHandoff(daemonScope, { sock, c, msg, reply });
-        break;
-      case "task_handoff_event": taskHandoffEvent(daemonScope, { sock, c, msg, reply });
-        break;
-      case "task_handoff_by_key": taskHandoffByKey(daemonScope, { sock, c, msg, reply });
-        break;
-      case "task_handoff_states": taskHandoffStates(daemonScope, { sock, c, msg, reply });
-        break;
-      default:
-        // A newer CLI talking to an older hub must get an answer, not wait forever.
-        if (msg.rid !== undefined) reply({ t: String(msg.t), ok: false, error: `this hub does not know "${msg.t}" (restart it: ahub kill && ahub up)` });
-    }
+    dispatchControlMessage(daemonScope, { sock, c, msg, reply });
   }
 
 

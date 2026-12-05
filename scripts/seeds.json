@@ -139,9 +139,9 @@
     },
     {
       "id": "roster-d-send",
-      "file": "src/hub/daemon.ts",
-      "search": "        if (offRoster.length && offRoster.length === new Set(env.to?.filter(id => id !== env.from)).size) return void reply({ t: \"sent\", ok: false, error: `off roster: ${offRoster.join(\", \")}` });",
-      "replacement": "        // negative control: all-off send falsely confirmed",
+      "file": "src/hub/control/delivery-messages.ts",
+      "search": "  if (offRoster.length && offRoster.length === new Set(env.to?.filter(id => id !== env.from)).size) return void reply({ t: \"sent\", ok: false, error: `off roster: ${offRoster.join(\", \")}` });",
+      "replacement": "  // negative control: all-off send falsely confirmed",
       "testFile": "test/roster.test.ts",
       "testName": "a confirmed live removal fences Claude admission and retains its queue until return without applying file edits (#315)"
     },
@@ -603,7 +603,7 @@
     },
     {
       "id": "watch-console-authority",
-      "file": "src/hub/daemon.ts",
+      "file": "src/hub/control/dashboard-messages.ts",
       "search": "if (c.role !== \"console\") return void reply({ ok: false, error: \"watch is a person-only console command\" });",
       "replacement": "if (false) return void reply({ ok: false, error: \"watch is a person-only console command\" });",
       "testFile": "test/watch.test.ts",
@@ -3155,7 +3155,7 @@
     },
     {
       "id": "kimi-watch-live-owner",
-      "file": "src/hub/daemon.ts",
+      "file": "src/hub/control/dashboard-messages.ts",
       "search": "if (admission && !isAcpPeer(owner) && (",
       "replacement": "if (admission && (",
       "testFile": "test/kimi-tui.test.ts",
@@ -3715,15 +3715,15 @@
     },
     {
       "id": "ask-gathered-privacy-not-global-board",
-      "file": "src/hub/daemon.ts",
-      "search": "        let evidencePrivacy: readonly TaskEvidencePrivacy[] = [];\n        const askCurrent = () => !stopping",
-      "replacement": "        let evidencePrivacy: readonly TaskEvidencePrivacy[] = [];\n        const initialBoardRevision = board.statusRevision();\n        const askCurrent = () => board.statusRevision() === initialBoardRevision && !stopping",
+      "file": "src/hub/control/delivery-messages.ts",
+      "search": "  let evidencePrivacy: readonly TaskEvidencePrivacy[] = [];\n  const askCurrent = () => !scope.stopping",
+      "replacement": "  let evidencePrivacy: readonly TaskEvidencePrivacy[] = [];\n  const initialBoardRevision = scope.board.statusRevision();\n  const askCurrent = () => scope.board.statusRevision() === initialBoardRevision && !scope.stopping",
       "testFile": "test/corpus-privacy-daemon.test.ts",
       "testName": "an unrelated task write or public history update does not invalidate a slow ask"
     },
     {
       "id": "room-person-only-mutation",
-      "file": "src/hub/daemon.ts",
+      "file": "src/hub/control/operations-messages.ts",
       "search": "const personRoom = c.role === \"console\";",
       "replacement": "const personRoom = true;",
       "testFile": "test/rooms-daemon.test.ts",
@@ -3763,7 +3763,7 @@
     },
     {
       "id": "room-host-fingerprint-confirmation",
-      "file": "src/hub/daemon.ts",
+      "file": "src/hub/control/operations-messages.ts",
       "search": "typeof msg.confirm !== \"string\" || !/^[0-9a-f]{16,64}$/.test(msg.confirm) || !ticket.preview.member.startsWith(msg.confirm)",
       "replacement": "false",
       "testFile": "test/rooms-daemon.test.ts",
@@ -3947,8 +3947,8 @@
     },
     {
       "id": "room-x4-control-preflight-before-limits",
-      "file": "src/hub/daemon.ts",
-      "search": "try { bus.checkRemotePublication(env); }",
+      "file": "src/hub/control/delivery-messages.ts",
+      "search": "try { scope.bus.checkRemotePublication(env); }",
       "replacement": "try { void env; }",
       "testFile": "test/rooms-control.test.ts",
       "testName": "a control remote-cap refusal spends neither repeat identity nor limiter tokens"
@@ -4179,9 +4179,9 @@
     },
     {
       "id": "room-person-inbox-authority",
-      "file": "src/hub/daemon.ts",
-      "search": "        const personRoom = c.role === \"console\";",
-      "replacement": "        const personRoom = true;",
+      "file": "src/hub/control/operations-messages.ts",
+      "search": "  const personRoom = c.role === \"console\";",
+      "replacement": "  const personRoom = true;",
       "testFile": "test/rooms-daemon.test.ts",
       "testName": "person inbox operations answer every rid and refuse a tools conductor before body access"
     },
@@ -4475,9 +4475,9 @@
     },
     {
       "id": "model-person-control-fence",
-      "file": "src/hub/daemon.ts",
-      "search": "        if (c.role !== \"console\") return void reply(modelFailure(\"model overrides are person-only; run ahub model in a person's terminal\"));\n        return void reply(modelCommandSafe(msg, { source: \"cli\", scope: c, current: () => { try { c.instructed?.current(); } catch { return false; } return c.authed === true && !c.closed && c.role === \"console\" && sock.readyState === WebSocket.OPEN; } }));",
-      "replacement": "        if (false) return void reply(modelFailure(\"model overrides are person-only; run ahub model in a person's terminal\"));\n        return void reply(modelCommandSafe(msg, { source: \"cli\", scope: c, current: () => { try { c.instructed?.current(); } catch { return false; } return c.authed === true && !c.closed && sock.readyState === WebSocket.OPEN; } }));",
+      "file": "src/hub/control/dashboard-messages.ts",
+      "search": "  if (c.role !== \"console\") return void reply(ds.modelFailure(\"model overrides are person-only; run ahub model in a person's terminal\"));\n  return void reply(ds.modelCommandSafe(msg, { source: \"cli\", scope: c, current: () => { try { c.instructed?.current(); } catch { return false; } return c.authed === true && !c.closed && c.role === \"console\" && sock.readyState === WebSocket.OPEN; } }));",
+      "replacement": "  if (false) return void reply(ds.modelFailure(\"model overrides are person-only; run ahub model in a person's terminal\"));\n  return void reply(ds.modelCommandSafe(msg, { source: \"cli\", scope: c, current: () => { try { c.instructed?.current(); } catch { return false; } return c.authed === true && !c.closed && sock.readyState === WebSocket.OPEN; } }));",
       "testFile": "test/daemon-model-overrides.test.ts",
       "testName": "tools cannot list or mutate override state and no hub tool gains a model mutation"
     },
