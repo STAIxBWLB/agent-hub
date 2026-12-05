@@ -110,26 +110,29 @@ test("#1806 foreign same-account products never expose quota port getters to ren
     get compareQuotaHome() { getterReads++; throw new Error("untrusted quota getter"); },
     get readQuotaNow() { getterReads++; throw new Error("untrusted read getter"); },
   };
-  const start = source.indexOf('      case "budget_renew":');
-  const end = source.indexOf('      case "budget":', start);
+  const operations = readFileSync(new URL("../src/hub/control/operations-messages.ts", import.meta.url), "utf8");
+  const start = operations.indexOf("export function budgetRenewMessage(");
+  const end = operations.indexOf("export function budgetMessage(", start);
   expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
   const run = runInNewContext(new Bun.Transpiler({ loader: "ts" }).transformSync(
-    `function renewCase(msg, reply) { const c = { role: "console" }; switch (msg.t) { ${source.slice(start, end)} } }`,
-  ) + "\nrenewCase", {
-    PEER_ID: /^[a-z-]+$/,
+    operations.slice(start, end).replace(/^export /, ""),
+  ) + "\n((msg, reply) => budgetRenewMessage(scope, { c: { role: 'console' }, msg, reply }))", {
     isFixedBuiltinDefinition,
-    definitionOf: (id: string) => id === "foreign" ? foreign : builtin,
-    accountOf: () => "codex",
-    accountMembers: () => ["codex", "foreign"],
-    bus: { peers: new Map([["foreign", product]]) },
     compareNextCodexQuotaHome: (id: string) => id === "foreign" ? "different" : "same",
-    recoveryActive: () => false,
-    stopping: false,
-    budget: { async renew(_peer: string, _mode: string, beforeSave: () => void) {
-      beforeSave();
-      saved++;
-      return { account: "codex", moved: [] };
-    } },
+    scope: {
+      peerIdPattern: /^[a-z-]+$/,
+      definitionOf: (id: string) => id === "foreign" ? foreign : builtin,
+      accountOf: () => "codex",
+      accountMembers: () => ["codex", "foreign"],
+      bus: { peers: new Map([["foreign", product]]) },
+      recoveryActive: () => false,
+      stopping: false,
+      budget: { async renew(_peer: string, _mode: string, beforeSave: () => void) {
+        beforeSave();
+        saved++;
+        return { account: "codex", moved: [] };
+      } },
+    },
   });
   const renew = (mode: string) => new Promise(resolve =>
     run({ t: "budget_renew", peer: "codex", mode, callerHome: "/fixture-private-home" }, resolve));
