@@ -2735,7 +2735,7 @@ export async function startDaemon(opts: DaemonOptions) {
     prepareReviewBrief: async task => {
       if (tasks.isPii(task) || !task.refs.commit) return;
       const root = executionRoot(task.owner ?? "");
-      const brief = buildReviewBrief(root, task.refs.commit, briefPolicy(root));
+      const brief = buildReviewBrief(root, task.refs.commit, briefPolicy(root), { private: tasks.isPii(task) });
       if ("unavailable" in brief) return;
       const key = JSON.stringify([root, brief.head, brief.mergeBase]);
       // prepareOnly and completion share one exact-tree pass, including an unknown result.
@@ -2758,7 +2758,7 @@ export async function startDaemon(opts: DaemonOptions) {
     },
     reviewBrief: task => {
       const root = executionRoot(task.owner ?? "");
-      const brief = buildReviewBrief(root, task.refs.commit, briefPolicy(root));
+      const brief = buildReviewBrief(root, task.refs.commit, briefPolicy(root), { private: tasks.isPii(task) });
       return "unavailable" in brief ? brief : withCodeSymbols(brief, reviewSymbols.get(JSON.stringify([root, brief.head, brief.mergeBase])) ?? { state: "unknown" }, task.plan?.symbols, tasks.publicMetadataText);
     },
     specsConfig: () => config.specs,
@@ -4427,7 +4427,7 @@ export async function startDaemon(opts: DaemonOptions) {
       // #1646 T3: a reviewer reading its brief at the reviewed head is scoped to exactly the paths the brief lists, which the host
       // builds itself. The reader's caps (MAX_FILES per operation, PROJECTED_DIFF_BYTES) still bound every answer.
       if (scope === "brief") {
-        const brief = buildReviewBrief(root, head, briefPolicy(root));
+        const brief = buildReviewBrief(root, head, briefPolicy(root), { private: tasks.isPii(task) });
         if ("unavailable" in brief) return unavailable();
         scopes.push(...brief.reviewable.map(file => file.path));
       }

@@ -2514,6 +2514,7 @@
   "src/hub/restart.ts:RESTART_TERMINAL_BODY:constant:RESTART_TERMINAL_BODY=256#0": "operational",
   "src/hub/restart.ts:isEnvelope:inline:e.id.length <= 256=256#0": "contract",
   "src/hub/restart.ts:isEnvelope:inline:e.trace.length <= 256=256#0": "contract",
+  "src/hub/review-brief.ts:CAUSE_CHARS:constant:CAUSE_CHARS=200#0": "safety floor",
   "src/hub/review-brief.ts:MAX_FILES:constant:MAX_FILES=500#0": "safety floor",
   "src/hub/review-brief.ts:MAX_RULE_FILES:constant:MAX_RULE_FILES=8#0": "safety floor",
   "src/hub/review-brief.ts:RULE_BYTES:constant:RULE_BYTES=32000#0": "safety floor",

@@ -67,8 +67,8 @@ test("the brief lists reviewable files, exclusions with reasons, rules per file,
   expect(brief.ruleGroups.find(g => g.paths.includes("keep.gen.js"))!.sources).toEqual(["REVIEW.md", "docs/src-review.md"]);
   expect(brief.reviewable.find(f => f.path === "new-name.md")).toMatchObject({ status: "R", oldPath: "old-name.md" });
   expect(brief.reviewable.find(f => f.path === "src/a.ts")).toMatchObject({ status: "M", insertions: 2, deletions: 1 });
-  expect(brief.excluded).toEqual(expect.arrayContaining([{ path: "gen.js", status: "A", reason: "generated (linguist-generated)" }, { path: "bun.lock", status: "A", reason: "lockfile" }, { path: "blob.bin", status: "A", reason: "binary" },
-    { path: "new.gen.js", status: "R", oldPath: "old.gen.js", reason: "generated (linguist-generated)" }]));
+  expect(brief.excluded).toEqual(expect.arrayContaining([{ path: "gen.js", status: "A", reason: "generated" }, { path: "bun.lock", status: "A", reason: "generated" }, { path: "blob.bin", status: "A", reason: "binary" },
+    { path: "new.gen.js", status: "R", oldPath: "old.gen.js", reason: "generated" }]));
   expect(brief.withheld).toBe(1);
   expect(brief.ruleGroups).toEqual(expect.arrayContaining([{ sources: ["REVIEW.md", "docs/src-review.md"], paths: expect.arrayContaining(["src/a.ts"]) }, { sources: ["REVIEW.md", "docs/lib-review.md"], paths: ["lib/x.ts"] }, { sources: ["REVIEW.md"], paths: expect.arrayContaining(["new-name.md"]) }]));
   expect(brief.unlisted).toEqual([]);
