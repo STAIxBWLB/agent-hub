@@ -4348,8 +4348,8 @@
     {
       "id": "conductor-recovery-replacement",
       "file": "src/hub/control/recovery-messages.ts",
-      "search": "      if (ds.instanceId !== raw.sourceInstanceId && (ds.restored?.operationId !== raw.operationId || ds.restored.sourceInstanceId !== raw.sourceInstanceId || recoveryTargetDigest(raw.kind, resolve(import.meta.dir, \"../../..\")) !== raw.targetDigest)) throw new RecoveryAuthorityError();",
-      "replacement": "      // mutant: replacement is trusted by project identity alone.",
+      "search": "        if (scope.instanceId !== raw.sourceInstanceId && (scope.restored?.operationId !== raw.operationId || scope.restored.sourceInstanceId !== raw.sourceInstanceId || recoveryTargetDigest(raw.kind, resolve(import.meta.dir, \"../../..\")) !== raw.targetDigest)) throw new RecoveryAuthorityError();",
+      "replacement": "        // mutant: replacement is trusted by project identity alone.",
       "testFile": "test/conductor-recovery.test.ts",
       "testName": "a source-issued grant cannot prepare an unrelated replacement daemon"
     },
@@ -4461,7 +4461,7 @@
       "id": "runner-release-stored-integrity",
       "file": "src/hub/control/recovery-operation.ts",
       "search": "const researchRunners = scope.board.runnerReceiptIntegrity();",
-      "replacement": "const storedRunners = scope.board.runnerReceiptIntegrity(); const researchRunners = { count: storedRunners.count, scope.digest: scope.digest({ receipts: storedRunners.digest, runners: scope.config.research.runners ?? null }) };",
+      "replacement": "const storedRunners = scope.board.runnerReceiptIntegrity(); const researchRunners = { count: storedRunners.count, digest: scope.digest({ receipts: storedRunners.digest, runners: scope.config.research.runners ?? null }) };",
       "testFile": "test/research-runner-recovery.test.ts",
       "testName": "stored receipt runner integrity survives a two-daemon recovery with a pending raw revocation"
     },
