@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- In shared-host mode, an uncaught control WebSocket callback error stops only its project. Other projects keep serving (Refs #1779).
+
 ## 0.53.0
 
 - Release N-1 for 0.53.x is published 0.52.0, which declares agent-mem `>=0.47.0 <1.0.0`; its fixture lock pins the 0.47.0 that the 0.52.0 release resolved (with cli-output 0.1.5 and mcp-stdio 1.2.1), with control protocol 17 (descriptor floor 16). Wire and protocol, `hub.db` format, settings and MCP tools are unchanged and compatible both ways: this release adds no setting a 0.52.0 hub refuses. The 0.53.0 plugin relays MCP over the project socket only when the daemon advertises it is serving one, so with a 0.52.0 daemon it keeps the stdio bridge; `ahub upgrade --recreate` is not in the 0.52.0 CLI. No capability or format ceiling is raised. The N-1 fixture and matrix pin that package; the separate protocol-16 fixture stays at 0.25.0.
