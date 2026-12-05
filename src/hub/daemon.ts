@@ -2760,6 +2760,8 @@ export async function startDaemon(opts: DaemonOptions) {
     reviewLedger: (task, input) => {
       // #1874 V4: the ledger is the one `arev gate` reads for this checkout. The brief supplies the base the packet is built from.
       const root = executionRoot(task.owner ?? "");
+      // ponytail: the brief builds a packet and recordHubReview builds it again, both synchronously per verdict (one git call per reviewable file each);
+      // the upgrade is a buildReviewBrief option that returns its packet bundle so the recorder reuses it.
       const brief = buildReviewBrief(root, input.head, briefPolicy(root));
       if ("unavailable" in brief) throw new Error(`the review brief is unavailable (${brief.unavailable}); nothing was recorded`);
       return recordHubReview(input, { cwd: root, base: brief.base, privatePath: briefPolicy(root).privatePath });

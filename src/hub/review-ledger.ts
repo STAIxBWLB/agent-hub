@@ -34,7 +34,7 @@ interface HubLedgerTarget {
   privatePath(path: string): boolean;
 }
 
-export type LedgerOutcome = { kind: "recorded"; id: string } | { kind: "resolved"; count: number } | { kind: "unchanged" };
+export type LedgerOutcome = { kind: "recorded"; id: string } | { kind: "resolved"; count: number } | { kind: "unchanged" } | { kind: "skipped"; why: string };
 
 const SLUG_MAX = 60;
 const unmetSlug = (item: string): string => item.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, SLUG_MAX).replace(/-+$/g, "") || "item";
@@ -91,9 +91,8 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget)
   const packet = bundle.packet;
   if (packet.subject.head !== input.head) throw new Error(`the AREV packet names head ${packet.subject.head}, not ${input.head}; nothing was recorded`);
   const named = [...packet.units.map(u => u.path), ...packet.excluded.map(e => e.path)];
-  if (named.some(path => target.privatePath(path))) {
-    throw new Error("the subject changes paths the hub withholds, so no AREV record was written; record the review by hand with arev record");
-  }
+  // A subject with a withheld path can never be recorded: a skip, not a failure, so nothing is queued for a retry.
+  if (named.some(path => target.privatePath(path))) return { kind: "skipped", why: "the subject changes paths the hub withholds, so no AREV record is written; record the review by hand with arev record" };
   try {
     const events = readLedger(cwd);
     const existing = events.findLast(e => e.type === "record" && e.record.packet.id === packet.id);
@@ -101,7 +100,7 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget)
     const known = existing?.type === "record" ? new Set(existing.record.findings.map(f => f.id)) : undefined;
     const unmet = unmetFindings(input.unmet, structured);
     const resolvable = known !== undefined && input.findings.every(f => known.has(f.id)) && unmet.every(f => known.has(f.id));
-    if (known !== undefined && resolvable) return resolveKnown(cwd, input, packet.subject.head, events);
+    if (known !== undefined && resolvable && existing?.type === "record") return resolveKnown(cwd, input, packet.subject.head, events, existing.record);
 
     const accepted = input.findings.filter(f => f.disposition === "accepted");
     const findings = [...input.findings.map(f => toRecordFinding(input.task, f, input, target)), ...unmet];
@@ -127,8 +126,9 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget)
   }
 }
 
-function resolveKnown(cwd: string, input: HubReviewRecord, head: string, events: ReturnType<typeof readLedger>): LedgerOutcome {
+function resolveKnown(cwd: string, input: HubReviewRecord, head: string, events: ReturnType<typeof readLedger>, record: { findings: RecordFinding[] }): LedgerOutcome {
   let count = 0;
+  const settled = new Set<string>();
   for (const f of input.findings) {
     if (f.disposition === "open") continue;
     // Accepting is the person's; a peer's `accepted` is not a ledger resolution.
@@ -140,7 +140,20 @@ function resolveKnown(cwd: string, input: HubReviewRecord, head: string, events:
       ...(f.disposition === "false_positive" ? { evidence: [`hub task ${input.task} review by ${input.reviewer}`] } : {}),
       ...(f.rationale ? { rationale: f.rationale } : f.disposition === "accepted" ? { rationale: `accepted by the person in hub task ${input.task}` } : {}),
     });
+    settled.add(f.id);
     count++;
+  }
+  // An approval at a head the hub rejected before: the blocking findings of that rejection that this verdict no longer carries open are
+  // settled by it, so `arev gate` agrees with the board. The filed verdict is the evidence.
+  if (input.verdict === "approved") {
+    const carried = new Set(input.findings.filter(f => f.disposition === "open").map(f => f.id));
+    for (const f of record.findings) {
+      if (f.severity !== "blocking" || f.disposition !== "open" || carried.has(f.id) || settled.has(f.id)) continue;
+      if (events.some(e => e.type === "resolve" && e.head === head && e.finding === f.id)) continue;
+      resolveFinding(cwd, f.id, { as: "fixed", person: input.person, head, ...(input.pr === undefined ? {} : { pr: input.pr }),
+        rationale: `settled by the approval of ${input.reviewer} in hub task ${input.task}` });
+      count++;
+    }
   }
   return count ? { kind: "resolved", count } : { kind: "unchanged" };
 }

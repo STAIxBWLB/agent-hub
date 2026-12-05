@@ -7424,7 +7424,11 @@ export class Tasks {
     const failed: HubReviewRecord[] = [];
     for (const item of queue) {
       this.releaseNotice(`task #${task.id}: review saved but the AREV record for ${item.head} was not written (the next verdict of this task retries it; arev record writes it by hand)`, () => {
-        try { hook(task, item); } catch (error) { failed.push(item); throw error; }
+        try {
+          const outcome = hook(task, item);
+          // A skip is not a failure: it can never be recorded, so it is not queued; the reader is told once why.
+          if (outcome.kind === "skipped") this.releaseNotice(`task #${task.id}: no AREV record for ${item.head}: ${outcome.why}`);
+        } catch (error) { failed.push(item); throw error; }
       });
     }
     if (failed.length) this.ledgerPending.set(task.id, failed);

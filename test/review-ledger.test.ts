@@ -100,9 +100,9 @@ test("a verdict that leaves a unit out of its coverage records it as skipped, so
   expect(gate.open.join("\n")).toContain(`coverage:${units[1]}`);
 });
 
-test("a subject that touches a withheld path writes nothing", () => {
+test("a subject that touches a withheld path is a skip that writes nothing", () => {
   const { dir, head, units, home } = fixture();
-  expect(() => recordHubReview(input(head, units), { ...target(dir), privatePath: path => path === "src/b.ts" })).toThrow("no AREV record was written");
+  expect(recordHubReview(input(head, units), { ...target(dir), privatePath: path => path === "src/b.ts" })).toMatchObject({ kind: "skipped", why: expect.stringContaining("no AREV record is written") });
   expect(readdirSync(home)).toEqual([]);
 });
 
@@ -179,4 +179,36 @@ test("hub_task_show says arev gate will not pass a private task's head", () => {
   const { board, tasks } = tasksFor(dir);
   const t = board.propose("local", { title: "private fixture", class: "implement", signals: ["pii_path"], refs: { commit: head } });
   expect(tasks.publicView(board.get(t.id)!).arevGate).toContain("arev gate will not pass its head");
+});
+
+test("an approval at a head the hub rejected before settles the rejection's blocking findings, so the gate agrees with the board", () => {
+  const { dir, head, units } = fixture();
+  recordHubReview(input(head, units, { verdict: "changes_requested", unmet: ["Tests are missing"] }), target(dir));
+  expect(gateReport(dir, { head }).ok).toBe(false);
+  expect(recordHubReview(input(head, units), target(dir))).toEqual({ kind: "resolved", count: 1 });
+  expect(gateReport(dir, { head }).ok).toBe(true);
+  // A rejection with no finding at all: its compliance:changes-requested finding is settled the same way.
+  const other = fixture();
+  recordHubReview(input(other.head, other.units, { verdict: "changes_requested" }), target(other.dir));
+  recordHubReview(input(other.head, other.units), target(other.dir));
+  expect(gateReport(other.dir, { head: other.head }).ok).toBe(true);
+  // A finding the approval still carries open stays open.
+  const third = fixture();
+  recordHubReview(input(third.head, third.units, { verdict: "changes_requested", findings: [finding("bugs:still")] }), target(third.dir));
+  recordHubReview(input(third.head, third.units, { findings: [finding("bugs:still")] }), target(third.dir));
+  expect(gateReport(third.dir, { head: third.head }).open.join("\n")).toContain("bugs:still");
+});
+
+test("a withheld-path subject is not queued for a retry, and the reader is told once", async () => {
+  const { dir, head, units } = fixture();
+  let calls = 0;
+  const { board, tasks, notices } = tasksFor(dir, { reviewLedger: (_t: unknown, i: HubReviewRecord) => { calls++; return recordHubReview(i, { ...target(dir), privatePath: path => path === "src/b.ts" }); } });
+  const t = inReview(board, head);
+  await tasks.review("claude", t.id, "changes_requested", "no", undefined, undefined, { reviewed: units }, [finding("bugs:x")]);
+  board.update(t.id, "codex", "done", { state: "in_review", reviewer: "claude" }, "done");
+  await tasks.review("claude", t.id, "approved", "ok", undefined, undefined, { reviewed: units });
+  // One call per verdict: the first was a skip, so nothing was pending when the second ran.
+  expect(calls).toBe(2);
+  expect(notices.filter(line => line.includes("no AREV record for")).length).toBe(2);
+  expect(notices.join("\n")).not.toContain("was not written");
 });
