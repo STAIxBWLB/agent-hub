@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { once } from "node:events";
+import { createConnection } from "node:net";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,10 +10,10 @@ import { processLiveness, processSignature } from "../src/pi/process-signature.t
 import { untilThrowLoopSleepIntervalAsyncP1 as until } from "./helpers/until.ts";
 
 async function withReceipt(
-  mode: "delay" | "chunked" | "fetch" | "control-ws",
+  mode: "delay" | "chunked" | "fetch" | "control-ws" | "mcp",
   action: (root: string, state: (id: string) => string) => Promise<void>,
 ) {
-  const root = realPath(mkdtempSync(join(tmpdir(), "ahub-host-receipt-")));
+  const root = realPath(mkdtempSync(mode === "mcp" ? "/tmp/ahr-" : join(tmpdir(), "ahub-host-receipt-")));
   const home = join(root, "home");
   mkdirSync(home);
   const env = { PATH: process.env.PATH, HOME: home, TMPDIR: root, AGENTHUB_HOME: join(home, "hub"),
@@ -62,7 +64,7 @@ for (const mode of ["delay", "chunked"] as const) {
   }), 30_000);
 }
 
-for (const mode of ["fetch", "control-ws"] as const) {
+for (const mode of ["fetch", "control-ws", "mcp"] as const) {
   test(`#1779 AC4 contains a throw in A's ${mode} callback`, () => withReceipt(mode, async (root, state) => {
     const a = readControl(state("A"));
     if (!a) throw new Error("fixture A did not publish its control endpoint");
@@ -73,6 +75,19 @@ for (const mode of ["fetch", "control-ws"] as const) {
         http = response.status;
         await response.text();
       } catch (error) { http = error instanceof Error ? error.name : "unknown"; }
+    } else if (mode === "mcp") {
+      const { mcpSocket, mcpServing } = await Bun.file(join(state("A"), "status.json")).json();
+      expect(mcpServing).toBe(true);
+      const socket = createConnection(mcpSocket);
+      try {
+        await once(socket, "connect", { signal: AbortSignal.timeout(2_000) });
+        const closed = once(socket, "close", { signal: AbortSignal.timeout(3_000) });
+        socket.write(`${JSON.stringify({ v: 1, mode: "tools", peer: "codex", pid: process.pid, ppid: process.ppid,
+          cwd: join(root, "A"), token: a.token })}\n`);
+        // tools/list makes the authenticated in-process client ask the shared control handler for status.
+        socket.write('{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n');
+        await closed;
+      } finally { socket.destroy(); }
     } else {
       const connection = await ControlClient.connect(state("A"), { role: "console" });
       try { await connection.request({ t: "host-receipt-fault" }, 150).catch(() => undefined); }
@@ -82,10 +97,10 @@ for (const mode of ["fetch", "control-ws"] as const) {
     await until(() => Bun.file(join(root, "outcome.json")).exists(), "host processed callback");
     const outcome = await Bun.file(join(root, "outcome.json")).json();
     console.log(JSON.stringify({ mode, http, ...outcome }));
-    if (mode === "control-ws") {
+    if (mode !== "fetch") {
       expect(outcome).toEqual({
         running: ["B"],
-        logs: ["uncaught exception in project A; stopping that project only: host receipt control-ws fault in A"],
+        logs: [`uncaught exception in project A; stopping that project only: host receipt ${mode} fault in A`],
       });
       const b = await ControlClient.connect(state("B"), { role: "console" });
       try { expect((await b.request({ t: "status" })).status.projectId).toBe("B"); }

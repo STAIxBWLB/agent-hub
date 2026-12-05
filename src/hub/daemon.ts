@@ -1038,7 +1038,7 @@ export async function startDaemon(opts: DaemonOptions) {
       if (new URL(req.url).pathname === "/healthz") return new Response("ok");
       return srv.upgrade(req, { data: { authed: false } }) ? undefined : new Response("agent-hub control");
     },
-    websocket: hostedControlWebSocket(controlWebsocket = {
+    websocket: controlWebsocket = hostedControlWebSocket({
       message(sock, data) {
         let parsed: any;
         try {

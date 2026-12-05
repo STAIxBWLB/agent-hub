@@ -4,7 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
-- In shared-host mode, an uncaught control WebSocket callback error stops only its project. Other projects keep serving (Refs #1779).
+- In shared-host mode, an uncaught control callback error on WebSocket or MCP stops only its project. Other projects keep serving (Refs #1779).
 
 ## 0.53.0
 
