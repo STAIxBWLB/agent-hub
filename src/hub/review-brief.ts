@@ -193,7 +193,7 @@ function classifyWithPacket(cwd: string, commit: string, from: string, mergeBase
   catch (error) {
     // AREV's own refusal (over its file or patch limit, an unreadable subject) is the cause a reviewer needs; it is screened first.
     const cause = sanitize(error instanceof Error ? error.message : "unknown error").slice(0, CAUSE_CHARS);
-    return { unavailable: policy.nameable(cause) ? `the review packet of ${head} could not be built: ${cause}` : "the review packet could not be built (AREV refused the subject; run arev packet --pr <n> in the repository to see why)" };
+    return { unavailable: policy.nameable(cause) ? `the review packet of ${head} could not be built: ${cause}` : `the review packet of ${head} could not be built (AREV refused the subject ${from}..${commit}; run arev packet for that range in the repository to see why, arev packet --help lists its subject options)` };
   }
   const packet = bundle.packet;
   if (packet.subject.head !== commit || packet.subject.mergeBase !== mergeBase) return { unavailable: `the review packet of ${head} names another head or merge base` };

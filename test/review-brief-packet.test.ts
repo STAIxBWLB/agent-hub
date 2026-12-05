@@ -103,5 +103,7 @@ test("a subject over AREV's packet limit gives an unavailable brief that names A
   expect(reason).toMatch(/exceed|limit|MiB/i);
   // A cause the policy will not name falls back to the fixed text with the next step.
   const screened = buildReviewBrief(dir, head, { ...policy, nameable: text => !/MiB|exceed/i.test(text) }) as { unavailable: string };
-  expect(screened.unavailable).toContain("run arev packet --pr <n>");
+  expect(screened.unavailable).toContain("run arev packet for that range");
+  expect(screened.unavailable).toMatch(/origin\/main\.\.[a-f0-9]{40}/);
+  expect(screened.unavailable).not.toContain("<n>");
 });
