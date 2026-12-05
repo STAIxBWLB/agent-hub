@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - A head-bound `hub_review` verdict and its later finding dispositions are now recorded in the AREV ledger, so `arev gate` answers for a hub-reviewed head without a manual `arev record`. Unmet items become `compliance:unmet-<item>` blocking findings, and a private task writes nothing (Refs #1874).
+- The review brief now takes its file list, exclusions and rule groups from the AREV packet of the same head and merge base, so it matches `arev packet`. Exclusion reasons are AREV's own names (generated, binary, too large), and a private task still builds no packet (Refs #1874).
 - Task owners and configured conductors can add a missed design-spec acknowledgement at the filed head without restarting review (Refs #1928).
 - Antigravity `agy` 1.5.24 is verified: the CLI, hooks, permission, tmux helper and actual-launcher legs pass on a scratch copy with the repository producers (Refs #843).
 - Claude Code 2.1.337 is verified for the headless implementer: the 44 model-free native transport and host-wrapper cases pass and match the 2.1.334 control (Refs #888).
