@@ -16,6 +16,7 @@ if (Bun.version !== pinned) {
 }
 
 const out = "plugins/agent-hub/server.js";
+const launcherOut = "plugins/agent-hub/relay-launcher.js";
 const kimiHookOut = "plugins/agent-hub/kimi-hook.js";
 const policyWorkerOut = "plugins/agent-hub/kimi-review-policy-worker.js";
 const manifest = "plugins/agent-hub/.claude-plugin/plugin.json";
@@ -26,7 +27,7 @@ const compatOut = "plugins/agent-hub/compat.json";
 const version = JSON.parse(readFileSync("package.json", "utf8")).version;
 const compatTable = publishedCompatText(version);
 
-const result = await Bun.build({ entrypoints: ["src/adapters/claude-relay.ts", "src/cli/kimi-facts-hook.ts"], target: "bun", minify: false });
+const result = await Bun.build({ entrypoints: ["src/adapters/claude-relay.ts", "src/adapters/relay-launcher.ts", "src/cli/kimi-facts-hook.ts"], target: "bun", minify: false });
 if (!result.success) {
   console.error(result.logs.join("\n"));
   process.exit(1);
@@ -37,6 +38,7 @@ const output = async (name) => {
   return found.text();
 };
 const code = await output("claude-relay.js");
+const launcher = await output("relay-launcher.js");
 const kimiHook = await output("kimi-facts-hook.js");
 const policyWorker = await Bun.build({ entrypoints: ["src/adapters/kimi-review-policy-worker.ts"], target: "bun", minify: false });
 if (!policyWorker.success) {
@@ -44,7 +46,7 @@ if (!policyWorker.success) {
   process.exit(1);
 }
 const policyWorkerCode = await policyWorker.outputs[0].text();
-const bundles = [[out, code], [kimiHookOut, kimiHook], [policyWorkerOut, policyWorkerCode]];
+const bundles = [[out, code], [launcherOut, launcher], [kimiHookOut, kimiHook], [policyWorkerOut, policyWorkerCode]];
 const runtimeAdapterMarker = /^\/\/ (?:\.\/)?src\/adapters\/(?:acp|codex-appserver|pi)\.ts$/gm;
 
 const stamped = `${JSON.stringify({ ...JSON.parse(readFileSync(manifest, "utf8")), version }, null, 2)}\n`;
@@ -63,7 +65,7 @@ if (process.argv.includes("--check")) {
     console.error(`build: ${out} contains runtime adapter sources: ${forbidden.join(", ")}`);
     process.exit(1);
   }
-  const stale = [[out, code], [kimiHookOut, kimiHook], [policyWorkerOut, policyWorkerCode], [manifest, stamped], [roleNoticeOut, roleNotice], [compatOut, compatTable]].filter(([file, want]) => read(file) !== want).map(([file]) => file);
+  const stale = [...bundles, [manifest, stamped], [roleNoticeOut, roleNotice], [compatOut, compatTable]].filter(([file, want]) => read(file) !== want).map(([file]) => file);
   if (stale.length) {
     console.error(`${stale.join(", ")} stale against package.json ${version}: run "bun run build" and commit the result`);
     process.exit(1);
@@ -71,9 +73,7 @@ if (process.argv.includes("--check")) {
 } else {
   writeFileSync(roleNoticeOut, roleNotice);
   writeFileSync(compatOut, compatTable);
-  writeFileSync(out, code);
-  writeFileSync(kimiHookOut, kimiHook);
-  writeFileSync(policyWorkerOut, policyWorkerCode);
+  for (const [file, source] of bundles) writeFileSync(file, source);
   writeFileSync(manifest, stamped);
 }
 for (const [file, source] of bundles) {
