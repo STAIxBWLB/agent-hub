@@ -134,7 +134,9 @@ export class DecisionRouteController {
   }
   private decisionOptions(config: HubRoute): Options {
     const pairs = config.candidates?.flatMap(candidate => candidate.efforts.map(effort => ({ alias: candidate.alias, effort }))) ?? [];
-    return { pairs, candidates: [...new Set(pairs.map(pair => pair.alias))] };
+    // #1936: the pair the route would use without adec (the efficient alias, else the first offered), so the shadow rows carry what adec is compared with.
+    const current = pairs.find(pair => pair.alias === config.efficient) ?? pairs[0];
+    return { pairs, candidates: [...new Set(pairs.map(pair => pair.alias))], ...(current ? { current } : {}) };
   }
   /** A tier carries no effort, so both offerings use "none" and the answer maps back by alias equality. */
   private stageOptions(config: HubRoute, tier: StageTier): Options | undefined {
