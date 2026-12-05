@@ -359,11 +359,12 @@ test("every COMPAT entry names a receipt that exists and has a watcher source, s
   // The receipt to repeat is the newest one for each of the three #843 AC5 CLIs.
   expect(COMPAT.jcode.receipt).toBe("docs/verification/2026-11-22-jcode-1.0.3.md");
   expect(COMPAT.agy.receipt).toBe("docs/verification/2026-12-05-agy-1.5.24.md");
-  expect(COMPAT.pi.receipt).toBe("docs/verification/2026-11-26-compat-pi-1.6.1.md");
+  expect(COMPAT.pi.receipt).toBe("docs/verification/2026-12-06-compat-pi-1.8.0.md");
 });
 
-test("Pi 1.4.0, 1.5.0, 1.5.2, 1.6.0 and 1.6.1 have exact receipt gates; other versions need the person's trust (#843 AC2, #888)", () => {
-  expect(COMPAT.pi.verified).toEqual(["1.4.0", "1.5.0", "1.5.2", "1.6.0", "1.6.1"]);
+test("Pi verified releases, including 1.8.0, have exact receipt gates; other versions need the person's trust (#843 AC2, #888)", () => {
+  expect(COMPAT.pi.verified).toEqual(["1.4.0", "1.5.0", "1.5.2", "1.6.0", "1.6.1", "1.8.0"]);
+  expect(assessVersion("pi", "1.8.0", [])).toEqual({ ok: true, state: "verified", version: "1.8.0" });
   expect(assessVersion("pi", "1.6.1", [])).toEqual({ ok: true, state: "verified", version: "1.6.1" });
   expect(assessVersion("pi", "1.6.0", [])).toEqual({ ok: true, state: "verified", version: "1.6.0" });
   expect(assessVersion("pi", "1.4.0", [])).toEqual({ ok: true, state: "verified", version: "1.4.0" });
@@ -372,7 +373,7 @@ test("Pi 1.4.0, 1.5.0, 1.5.2, 1.6.0 and 1.6.1 have exact receipt gates; other ve
   expect(COMPAT.pi.gate).toBe("contract");
   expect(COMPAT.pi).not.toHaveProperty("line");
   expect(COMPAT.pi.parse("1.4.0\n")).toBe("1.4.0");
-  for (const version of ["1.4.1", "1.5.1", "1.5.3", "1.6.2", "1.6.1-rc.1", "1.6.0-rc.1", "1.5.2-rc.1", "1.4.0-rc.1"]) {
+  for (const version of ["1.4.1", "1.5.1", "1.5.3", "1.6.2", "1.8.1", "1.8.0-rc.1", "1.6.1-rc.1", "1.6.0-rc.1", "1.5.2-rc.1", "1.4.0-rc.1"]) {
     const verdict = assessVersion("pi", version, []);
     expect(verdict).toMatchObject({ ok: false, state: "refused" });
     if (!verdict.ok) expect(verdict.reason).toContain(`ahub agents trust pi ${version}`);
