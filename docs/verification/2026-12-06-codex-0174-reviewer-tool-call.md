@@ -1,20 +1,34 @@
 # Codex 0.174.0 reviewer tool-call receipt
 
-Date 2026-12-06 KST. Refs #888, hub task 1368. The [model-free receipt](2026-12-06-codex-0174-reviewer-isolation.md) qualified native preparation. **The model-backed hub tool-call leg was not run, so 0.174.0 remains unverified for `codex-review` and `verified` is unchanged.**
+Date 2026-12-06 KST. Refs #888, hub task 1368. The [model-free receipt](2026-12-06-codex-0174-reviewer-isolation.md) qualified native preparation. One person-authorized account turn on the default Codex home ran through the production daemon. **It produced no verdict, so 0.174.0 remains unverified for `codex-review` and `verified` is unchanged.** One attempt only, no retry, as authorized.
 
-## Why it was not run
+## Fixture
 
-The 0.169.0 [tool-call receipt](2026-11-14-codex-0169-reviewer-tool-call.md) and the 0.172.0 and 0.173.0 receipts each spent one account-backed review turn that the person authorized for that run. The hub message for this task relays a request to file the receipt. It does not name an account turn, the default Codex home or its quota, and a hub message is not authorization to spend them. The scratch harness the earlier runs used (daemon, fresh reviewer, synthetic fixture, one-attempt fence) is also not committed, so the leg cannot be repeated from the repository alone. Nothing was run against an account.
+A scratch harness outside git (not a supported command) started the production `startDaemon` with the headless `codex-review` instance (`review_mode: fresh`), the exact native 0.174.0 binary (SHA-256 `5a636cfee64f3f39399a37ba9808fdeb737c6d90c5534dfa90deab7b8b9126c7`, unchanged before and after) behind a bash wrapper, and the committed `Tasks` flow. A temporary builder proposed, accepted and finished a synthetic one-file task (`score.ts`, `add(a, b)`), with the instruction and a random marker in one accepted `plan.risks` item. The wrapper did three things only: set `RUST_LOG=error,codex_core::session=info` for the review child, tee its stderr to a file, and create an exclusive (`O_EXCL`) one-attempt fence before the first `codex exec`. The harness started from an empty inherited environment with scratch `HOME`, `AGENTHUB_HOME`, `AMEM_HOME`, `XDG_CONFIG_HOME` and `TMPDIR`, and `CODEX_HOME` set to the person's real default home. Exact-version trust was written only into the scratch hub home.
+
+Before the live turn, with no model request: an account-free run with the committed fake reviewer persisted one approved verdict and showed the marker and fixture head in the review envelope; a live-binary probe reached the review `exec`, showed the child's environment names (no ambient variables beyond the harness's own) and that the default home's `auth.json` was reachable, and exited before the fence. A first probe was run with the full ambient shell environment and was stopped; the live turn used the empty environment.
+
+## One native review
+
+| Evidence | Observed |
+| --- | --- |
+| Hub source head | `f120ef02145704adff02eeee07027d31bbf76dc8` (plus a main merge) |
+| Fixture head | `8e43ef7f5a64b9553fdfb06f21e086039f00490b` |
+| Reviewer start | `ok`, isolation admitted |
+| Review envelope | Delivered to `codex-review` with the commit and the withheld summary |
+| Attempts / native exit | 1 / 0 |
+| Tool calls | `hub_task_show` only. No `hub_review` call |
+| Persisted verdicts | 0. Task stayed `in_review`, then the hub withdrew the request and set the reviewer to `user` |
+| Marker in persisted history | No |
+| Served model ID | Not observed. The scoped stderr (1021 bytes) held no `server reported model` line |
+| Default account file size and mtime | Unchanged |
+
+The native stderr shows the turn trying `exec_command` twice. `codex exec` rejected both approval requests ("runs non-interactively and immediately rejects approval requests"), and the session shut down about six seconds after it started. The hub log recorded `no verdict exit=0; last hub tool hub_task_show; no hub_review call`. So the model read the task, tried shell reads it could not get approved, and ended the turn without calling `hub_review`.
 
 ## Do the 0.172.0 and 0.173.0 causes recur?
 
-Not known, and this run cannot say. Both earlier versions passed every model-free leg, as 0.174.0 does, so the model-free result predicts nothing about them. Their failures sat in the model-backed leg only:
+The 0.172.0 cause (verdict stored without the marker) did not recur, because no verdict was stored at all. The 0.173.0 cause (no served model ID) did recur: none was observed. A third cause is new here: no `hub_review` call. I cannot say whether that is a 0.174.0 behavior change or a property of this fixture (a model that tries shell reads before reviewing), because the single authorized attempt is spent. This fixture was rebuilt from the receipts' description, not the 0.173.0 harness, so a difference in the fixture cannot be excluded.
 
-- **0.172.0** ([receipt](2026-11-26-codex-0172-reviewer-tool-call.md)): `hub_review` was called and an approval persisted at the exact head, but the stored verdict lacked the synthetic marker, and the served model ID was unavailable from the turn metadata.
-- **0.173.0** ([receipt](2026-12-03-codex-0173-reviewer-tool-call.md)): the marker was stored and matched, resolving the first failure, but the served model ID was again missing from the complete native diagnostic stream. The same receipt notes the scoped diagnostic worked against an account-free response carrying the model header, so the cause may be the live account route and not the client.
+## Cleanup
 
-For 0.174.0 the changed `core/src/session/mod.rs` is the file that carries the server-model diagnostic, so a repeat of the served-model check is the leg most likely to decide this. Only a model turn can show it.
-
-## What the person must authorize to finish this
-
-One review turn on the default Codex home with the scratch-HOME harness, as for 0.173.0 (hub task 1299). Pass needs a successful `hub_review`, a persisted approval at the fixture head with the marker, and the served model ID observed. If either the marker or the served ID is missing, 0.174.0 stays unverified, as 0.172.0 and 0.173.0 did.
+The daemon stopped, no fixture process remained, the fixture roots under the system temp directory and the private npm prefix were removed, and no credential content was read or copied. The run bypassed no containment gate: it used the production daemon on a personal host as the 0.173.0 live run did, with the person's authorization for the account turn. A new attempt needs a new authorization.
