@@ -5748,7 +5748,7 @@ for each shard, or from one unsharded leg's log, then `bun scripts/make-test-tim
 A red CI job gets one rerun of its failed jobs on the same head, then an investigation; the weekly flake ledger issue and the rerun policy are in `docs/agent-notes/tests.md` (#1257).
 The `closing-refs` workflow fails a PR whose title, body or commit messages would make
 GitHub close an issue the text only mentions (`Refs #N`, a negated or qualified keyword);
-an issue linked only in the sidebar passes (#760).
+an issue linked only in the sidebar passes (#760). It is the shared `@staix/repo-tools` workflow, pinned by commit SHA (#1938).
 The gate holds `<git common dir>/ahub-heavy.lock` across every worktree of a
 repository. A second gate waits up to `AHUB_CHECK_LOCK_WAIT_S` (1800 seconds by
 default; 0 fails immediately) and names the holder. A holder whose PID is gone

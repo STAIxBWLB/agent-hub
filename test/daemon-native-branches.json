@@ -86,20 +86,8 @@
   {
     "predicate": "isAcpPeer",
     "function": "src/hub/daemon.ts:startDaemon.onMessage",
-    "count": 2,
-    "reason": "Authenticated channel hello/receipts/inbox and native facts/Stop bind to the host socket generation; Jcode TUI tuple and Kimi admission remain fixed native proofs, with Claude hook extraction in 2e."
-  },
-  {
-    "predicate": "isJcodePeer",
-    "function": "src/hub/daemon.ts:startDaemon.onMessage",
     "count": 1,
     "reason": "Authenticated channel hello/receipts/inbox and native facts/Stop bind to the host socket generation; Jcode TUI tuple and Kimi admission remain fixed native proofs, with Claude hook extraction in 2e."
-  },
-  {
-    "predicate": "isLocalPeer",
-    "function": "src/hub/daemon.ts:startDaemon.onMessage",
-    "count": 1,
-    "reason": "Instructed title writes admit only the hub-owned local worker, whose synchronous title mutation can be fenced; native Pi writes remain closed."
   },
   {
     "predicate": "isLocalPeer",
@@ -110,7 +98,7 @@
   {
     "predicate": "isWsPeer",
     "function": "src/hub/daemon.ts:startDaemon.onMessage",
-    "count": 5,
+    "count": 1,
     "reason": "Intentional authenticated channel hello/receipts/inbox, native-facts socket ownership and Kimi admission. Channel permission/native-turn proof uses host ClaudeLaunchProof.owner. Conductor recovery additionally verifies an actual daemon-owned WsPeer before treating its socket generation and unmanaged-launch evidence as reconnect-only proof (#900)."
   },
   {
@@ -248,6 +236,48 @@
   {
     "predicate": "isWsPeer",
     "function": "src/hub/control/recovery-messages.ts:recoveryAuthorityMessage",
+    "count": 1,
+    "reason": "Intentional authenticated channel hello/receipts/inbox, native-facts socket ownership and Kimi admission. Channel permission/native-turn proof uses host ClaudeLaunchProof.owner. Conductor recovery additionally verifies an actual daemon-owned WsPeer before treating its socket generation and unmanaged-launch evidence as reconnect-only proof (#900)."
+  },
+  {
+    "predicate": "isAcpPeer",
+    "function": "src/hub/control/dashboard-messages.ts:watchMessage",
+    "count": 1,
+    "reason": "Authenticated channel hello/receipts/inbox and native facts/Stop bind to the host socket generation; Jcode TUI tuple and Kimi admission remain fixed native proofs, with Claude hook extraction in 2e."
+  },
+  {
+    "predicate": "isJcodePeer",
+    "function": "src/hub/control/peer-messages.ts:nativeTuiLaunchMessage",
+    "count": 1,
+    "reason": "Authenticated channel hello/receipts/inbox and native facts/Stop bind to the host socket generation; Jcode TUI tuple and Kimi admission remain fixed native proofs, with Claude hook extraction in 2e."
+  },
+  {
+    "predicate": "isLocalPeer",
+    "function": "src/hub/control/delivery-messages.ts:titleMessage",
+    "count": 1,
+    "reason": "Instructed title writes admit only the hub-owned local worker, whose synchronous title mutation can be fenced; native Pi writes remain closed."
+  },
+  {
+    "predicate": "isWsPeer",
+    "function": "src/hub/control/dashboard-messages.ts:watchMessage",
+    "count": 1,
+    "reason": "Intentional authenticated channel hello/receipts/inbox, native-facts socket ownership and Kimi admission. Channel permission/native-turn proof uses host ClaudeLaunchProof.owner. Conductor recovery additionally verifies an actual daemon-owned WsPeer before treating its socket generation and unmanaged-launch evidence as reconnect-only proof (#900)."
+  },
+  {
+    "predicate": "isWsPeer",
+    "function": "src/hub/control/delivery-messages.ts:deliveryCompleteMessage",
+    "count": 1,
+    "reason": "Intentional authenticated channel hello/receipts/inbox, native-facts socket ownership and Kimi admission. Channel permission/native-turn proof uses host ClaudeLaunchProof.owner. Conductor recovery additionally verifies an actual daemon-owned WsPeer before treating its socket generation and unmanaged-launch evidence as reconnect-only proof (#900)."
+  },
+  {
+    "predicate": "isWsPeer",
+    "function": "src/hub/control/delivery-messages.ts:deliveryReceiptMessage",
+    "count": 1,
+    "reason": "Intentional authenticated channel hello/receipts/inbox, native-facts socket ownership and Kimi admission. Channel permission/native-turn proof uses host ClaudeLaunchProof.owner. Conductor recovery additionally verifies an actual daemon-owned WsPeer before treating its socket generation and unmanaged-launch evidence as reconnect-only proof (#900)."
+  },
+  {
+    "predicate": "isWsPeer",
+    "function": "src/hub/control/delivery-messages.ts:inboxMessage",
     "count": 1,
     "reason": "Intentional authenticated channel hello/receipts/inbox, native-facts socket ownership and Kimi admission. Channel permission/native-turn proof uses host ClaudeLaunchProof.owner. Conductor recovery additionally verifies an actual daemon-owned WsPeer before treating its socket generation and unmanaged-launch evidence as reconnect-only proof (#900)."
   }
