@@ -45,7 +45,7 @@ It names evidence; it does not attest to it or grant access to it.
 | Field | Rule |
 | --- | --- |
 | `v` | Exactly the integer 1 |
-| `tool` | Known producer id: `ahub`, `ares`, `amem`, `vmem`, `atex` |
+| `tool` | Known producer id: `ahub`, `ares`, `amem`, `vmem`, `atex`, `arev` |
 | `projectKey` | Opaque producer project identity, nonempty, at most 256 UTF-8 bytes |
 | `kind` | Producer-namespaced by `(tool, kind)`, lowercase token matching `[a-z][a-z0-9._-]*`, at most 64 bytes |
 | `id` | Opaque source identity, nonempty, at most 256 UTF-8 bytes |
