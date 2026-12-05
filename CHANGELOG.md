@@ -4,7 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
-- Dependencies: `@staix/cli-output` is pinned exactly to 0.1.6 and the `@staix/agent-mem` floor is raised to 0.50.0, which pins the same cli-output, so recovery accepts it. No TypeScript behavior change (cli-output 0.1.6 fixes Rust-crate Indic and Lam-Alef widths).
+- Dependencies: `@staix/cli-output` is pinned exactly to 0.1.6, the `@staix/agent-mem` floor is raised to 0.50.0 and `@staix/agent-review` to exactly 0.17.3, which pin the same cli-output, so recovery accepts them. No TypeScript behavior change (cli-output 0.1.6 fixes Rust-crate Indic and Lam-Alef widths).
 ## 0.53.0
 
 - Release N-1 for 0.53.x is published 0.52.0, which declares agent-mem `>=0.47.0 <1.0.0`; its fixture lock pins the 0.47.0 that the 0.52.0 release resolved (with cli-output 0.1.5 and mcp-stdio 1.2.1), with control protocol 17 (descriptor floor 16). Wire and protocol, `hub.db` format, settings and MCP tools are unchanged and compatible both ways: this release adds no setting a 0.52.0 hub refuses. The 0.53.0 plugin relays MCP over the project socket only when the daemon advertises it is serving one, so with a 0.52.0 daemon it keeps the stdio bridge; `ahub upgrade --recreate` is not in the 0.52.0 CLI. No capability or format ceiling is raised. The N-1 fixture and matrix pin that package; the separate protocol-16 fixture stays at 0.25.0.

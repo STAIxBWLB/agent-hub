@@ -2186,7 +2186,7 @@ var init_package = __esm(() => {
     },
     dependencies: {
       "@staix/agent-mem": ">=0.50.0 <1.0.0",
-      "@staix/agent-review": "0.17.1",
+      "@staix/agent-review": "0.17.3",
       "@staix/cli-output": "0.1.6"
     },
     devDependencies: {
@@ -4710,8 +4710,24 @@ var init_risk_tier = __esm(() => {
   init_plan_conformance();
 });
 
-// node_modules/@staix/agent-review/node_modules/@staix/cli-output/src/index.ts
-var ROLE_SGR, MARKERS, EXIT;
+// node_modules/@staix/cli-output/src/index.ts
+function terminalText(value, options = {}) {
+  const text = String(value ?? "").replace(/\r\n?/g, `
+`).replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)/g, "").replace(/\x1b[P_X^][\s\S]*?(?:\x1b\\|$)/g, "").replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*(?:[@-~]|(?=\n|$))/g, "").replace(/\x1b[^\n]?/gu, "");
+  return options.singleLine ? text.replace(/[\x00-\x1f\x7f-\x9f]/g, " ") : text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
+}
+function paint(spans, color, styles = {}) {
+  return spans.map((span) => {
+    const text = terminalText(span.text);
+    const role = span.role && Object.hasOwn(ROLE_SGR, span.role) ? ROLE_SGR[span.role] : undefined;
+    const custom = span.style && Object.hasOwn(styles, span.style) ? styles[span.style] : undefined;
+    if (custom && !/^\x1b\[[0-9;]+m$/.test(custom))
+      throw new Error(`invalid SGR for style ${span.style}`);
+    const sgr = role !== undefined ? role : custom;
+    return color && sgr && text ? sgr + text + SGR_RESET : text;
+  }).join("");
+}
+var SGR_RESET = "\x1B[0m", ROLE_SGR, MARKERS, EXIT;
 var init_src = __esm(() => {
   ROLE_SGR = Object.freeze({
     header: "\x1B[1;34m",
@@ -10790,49 +10806,6 @@ var init_capacity = __esm(() => {
   init_capture();
 });
 
-// node_modules/@staix/cli-output/src/index.ts
-function terminalText2(value, options = {}) {
-  const text = String(value ?? "").replace(/\r\n?/g, `
-`).replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)/g, "").replace(/\x1b[P_X^][\s\S]*?(?:\x1b\\|$)/g, "").replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*(?:[@-~]|(?=\n|$))/g, "").replace(/\x1b[^\n]?/gu, "");
-  return options.singleLine ? text.replace(/[\x00-\x1f\x7f-\x9f]/g, " ") : text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
-}
-function paint(spans, color, styles = {}) {
-  return spans.map((span) => {
-    const text = terminalText2(span.text);
-    const role = span.role && Object.hasOwn(ROLE_SGR2, span.role) ? ROLE_SGR2[span.role] : undefined;
-    const custom = span.style && Object.hasOwn(styles, span.style) ? styles[span.style] : undefined;
-    if (custom && !/^\x1b\[[0-9;]+m$/.test(custom))
-      throw new Error(`invalid SGR for style ${span.style}`);
-    const sgr = role !== undefined ? role : custom;
-    return color && sgr && text ? sgr + text + SGR_RESET : text;
-  }).join("");
-}
-var SGR_RESET = "\x1B[0m", ROLE_SGR2, MARKERS2, EXIT2;
-var init_src2 = __esm(() => {
-  ROLE_SGR2 = Object.freeze({
-    header: "\x1B[1;34m",
-    section: "\x1B[1;35m",
-    key: "\x1B[34m",
-    value: "",
-    success: "\x1B[1;32m",
-    warning: "\x1B[1;33m",
-    error: "\x1B[1;31m",
-    hint: "\x1B[90m",
-    accent: "\x1B[36m"
-  });
-  MARKERS2 = Object.freeze({
-    ok: { glyph: "\u2713", ascii: "ok", role: "success" },
-    fail: { glyph: "\u2717", ascii: "x", role: "error" },
-    warn: { glyph: "\u26A0", ascii: "!", role: "warning" },
-    absent: { glyph: "-", ascii: "-", role: "hint" },
-    unknown: { glyph: "?", ascii: "?", role: "hint" },
-    pending: { glyph: "~", ascii: "~", role: "hint" },
-    active: { glyph: "*", ascii: "*", role: "success" },
-    next: { glyph: "\u2192", ascii: "->", role: "accent" }
-  });
-  EXIT2 = Object.freeze({ ok: 0, fail: 1, usage: 2, tempfail: 75 });
-});
-
 // node_modules/@staix/agent-mem/src/memory/style.ts
 function style(color, ascii = true) {
   return {
@@ -10847,14 +10820,14 @@ function style(color, ascii = true) {
 }
 var PLAIN, CLI_MEMORY_RENDER;
 var init_style = __esm(() => {
-  init_src2();
+  init_src();
   PLAIN = style(false);
   CLI_MEMORY_RENDER = Symbol("cli-memory-render");
 });
 
 // node_modules/@staix/agent-mem/src/memory/capacity-text.ts
 var init_capacity_text = __esm(() => {
-  init_src2();
+  init_src();
   init_style();
 });
 
@@ -10872,7 +10845,7 @@ var init_gc = __esm(() => {
 
 // node_modules/@staix/agent-mem/src/memory/gc-text.ts
 var init_gc_text = __esm(() => {
-  init_src2();
+  init_src();
   init_style();
 });
 
@@ -11014,7 +10987,7 @@ var init_sync_progress = __esm(() => {
 });
 // node_modules/@staix/agent-mem/src/memory/report-text.ts
 var init_report_text = __esm(() => {
-  init_src2();
+  init_src();
   init_sync_progress();
   init_style();
 });
@@ -11071,7 +11044,7 @@ var init_commands = __esm(() => {
   init_import();
   init_report_text();
   init_style();
-  init_src2();
+  init_src();
   init_project2();
   init_forget_nearby();
   init_topic();
@@ -11683,7 +11656,7 @@ var init_setup_drift = __esm(() => {
 var SETUP_ALL_TARGETS, PACKAGE_JSON_MAX;
 var init_setup = __esm(() => {
   init_skills_install();
-  init_src2();
+  init_src();
   init_cli_attribution();
   init_config();
   init_setup_toml();
@@ -11720,7 +11693,7 @@ var init_sync_placement_writer_context = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/index.ts
-var init_src3 = __esm(() => {
+var init_src2 = __esm(() => {
   init_platform();
   init_store();
   init_cli_attribution();
@@ -11893,7 +11866,7 @@ var init_deliverables = __esm(() => {
 // src/hub/research-experiments.ts
 var BODY2;
 var init_research_experiments = __esm(() => {
-  init_src3();
+  init_src2();
   init_packs();
   init_research2();
   init_events();
