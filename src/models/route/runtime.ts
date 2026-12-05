@@ -97,12 +97,12 @@ export class HubRouteRuntime {
     const current = () => !signal.aborted && !labelTurn?.closed && this.labels.captureTurn() === labelTurn;
     let phaseGuard: ReturnType<DecisionRouteController["captureGuard"]> | undefined;
     let proposed: DecisionSelection = {};
-    if (config.type === "decision") proposed = await this.decisions.pick(config, { route, scope, turn: labelTurn, messages, dimensions, pii, signal, current });
+    if (config.type === "decision") proposed = await this.decisions.pick(config, { route, scope, turn: labelTurn, messages, dimensions, pii, signal, current, heuristic: model });
     else if (config.type === "plan_execute" && config.decision_backend === "adec" && (config.decision_mode ?? "off") === "shadow") {
       phaseGuard = this.decisions.captureGuard(pii, current);
       const timeout = config.decision_timeout_ms ?? this.judgeTimeoutMs;
       const window = this.decisions.openHostChoice(config, { route, scope, turn: labelTurn, messages, evidence, pii, signal, current,
-        purpose: "plan_execute_model", phase, deadline: performance.now() + timeout });
+        purpose: "plan_execute_model", phase, heuristic: model, deadline: performance.now() + timeout });
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         if (window) {

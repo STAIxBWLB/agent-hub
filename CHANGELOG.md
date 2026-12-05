@@ -5,6 +5,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - The Claude plugin uses the native agent-suite MCP relay when it advertises relay contract v1, and falls back to its bundled Bun relay otherwise (Refs #1942).
+- A `type = "decision"` route, plan_execute and advisor/escalation choice now send the pair the heuristic picked as `constraints.current` on every adec request, so shadow rows carry what adec is compared with. `decision_mode = "enforce"` stays refused (#554's remaining half is a follow-up) (Refs #1936).
+- `[inference] triage_adec` in `routing.toml` (default `off`) asks a loopback adec the `ahub.triage.v1` question beside the hub's own triage, with `current`, a `ko` tag and `pii`, and posts the settled class as the outcome label on approval; `enforce`, set only by a person, lets a non-abstaining answer name the class and falls open otherwise (#1936, refs #554).
 
 ## 0.53.0
 
