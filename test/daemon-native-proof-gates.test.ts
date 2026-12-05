@@ -50,7 +50,7 @@ test("#625 offline Codex clear reads native proof state only under the fixed res
     expect(isSupportedPeer("codex")).toBe(true); expect(isSupportedPeer("foreign-unregistered")).toBe(false);
     expect(readOnlyPeer("locked")).toBe(true); expect(readOnlyPeer("codex")).toBe(false);
     const frontendProxyState = hostFunction("function frontendProxyState(", "const manualPaused =", { isFixedBuiltinDefinition, definitionOf: () => definition });
-    const run = hostFunction("async function changePermission(", "async function confirmPermissionDefault(", {
+    const run = hostFunction("async function changePermission(", "async function permissionChange(", {
       isFixedBuiltinDefinition, isCodexPeer, definitionOf: () => definition, isSupportedPeer, readOnlyPeer,
       frontendProxyState,
       requestedPeerStops: new Set(), bus: { peers: new Map([["codex", owner]]) },

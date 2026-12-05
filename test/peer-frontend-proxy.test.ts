@@ -118,17 +118,20 @@ test("#625 fixed-builtin status projection preserves Codex and Qwen notice codes
   }
 });
 
-const source = readFileSync(new URL("../src/hub/daemon.ts", import.meta.url), "utf8");
-const ast = ts.createSourceFile("daemon.ts", source, ts.ScriptTarget.Latest, true);
+const sources = ["daemon.ts", "control/recovery-messages.ts"].map(file =>
+  ts.createSourceFile(file, readFileSync(new URL(`../src/hub/${file}`, import.meta.url), "utf8"), ts.ScriptTarget.Latest, true));
 function hostFunctions(names: string[], ports: Record<string, unknown>): Record<string, (...args: any[]) => any> {
   const found = new Map<string, string>();
   const visit = (node: ts.Node) => {
+    const ast = node.getSourceFile();
     if (ts.isFunctionDeclaration(node) && node.name && names.includes(node.name.text)) found.set(node.name.text, node.getText(ast));
     if (ts.isVariableDeclaration(node) && names.includes(node.name.getText(ast)) && node.initializer) found.set(node.name.getText(ast), `const ${node.name.getText(ast)} = ${node.initializer.getText(ast)};`);
     ts.forEachChild(node, visit);
   };
-  visit(ast); expect(found.size).toBe(names.length);
-  return runInNewContext(new Bun.Transpiler({ loader: "ts" }).transformSync(names.map(name => found.get(name)!).join("\n")) + `\n({${names.join(",")}});`, ports);
+  for (const source of sources) visit(source);
+  expect(found.size).toBe(names.length);
+  const bindings = names.map(name => name === "confirmPermissionDefault" ? "confirmPermissionDefault: confirmPermissionDefault.bind(undefined, scope)" : name);
+  return runInNewContext(new Bun.Transpiler({ loader: "ts" }).transformSync(names.map(name => found.get(name)!).join("\n")) + `\nObject.assign(scope, { readOnlyPeer, frontendProxyState, nativeUnattended });\n({${bindings.join(",")}});`, { ...ports, scope: ports });
 }
 function lifecycleRig(peer: PlainPeer, foreign = false) {
   const adapterCatalog = createProjectAdapterCatalog(foreign ? configured : undefined), declarations = {};

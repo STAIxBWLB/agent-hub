@@ -563,7 +563,6 @@
   "src/hub/external-instance.ts#ExternalInstanceRecord",
   "src/hub/facts.ts#FactsOptions",
   "src/hub/facts.ts#MAX_LINES",
-  "src/hub/facts.ts#Offered",
   "src/hub/facts.ts#ReadReceipt",
   "src/hub/facts.ts#applyEdit",
   "src/hub/facts.ts#codexEffect",
