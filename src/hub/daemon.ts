@@ -217,7 +217,7 @@ import { QUESTION_TOOLS, CONDUCTOR_TOOLS, CONDUCTOR_TOOL_NAMES, IMPLEMENTER_HUB_
 import { readShare, shareView, type CapabilityManifest, effectiveClass } from "./capabilities.ts";
 import { invocationApproval, checkArgs, DEFAULT_TIMEOUT_S, InvocationLedger, invocationRefusal, refusedBy, renderInvocationResult, requestText, type InvocationOutcome, type InvocationRow } from "./invocations.ts";
 import { Conductor, ConductorHolds, conductorPeer, requireConductor, conductorProgressSink, type ConductEvent } from "./conductor.ts";
-import { SupervisionFeed } from "./supervision.ts";
+import { SupervisionFeed, holdNoticeDelivery } from "./supervision.ts";
 import { MAX_REFS, taskRevision, type SupervisionFacts, type SupervisionHistoryFact } from "./supervision-rules.ts";
 import { ProposalStore, SupervisionProposals, type SupervisionProposal } from "./supervision-proposals.ts";
 import { drainCliAudits } from "../cli/identity-audit.ts";
@@ -3068,7 +3068,7 @@ export async function startDaemon(opts: DaemonOptions) {
     const key = env.refs.supervisionKey ?? "";
     const approval = key.match(/:approval:([^:]+)$/)?.[1];
     if (approval) { const pending = permissions.get(approval); return !!pending && pending.expiresAt > Date.now(); }
-    const delivery = key.match(/:hold:[^:]+:([^:]+)$/)?.[1];
+    const delivery = holdNoticeDelivery(key);
     if (delivery) return bus.queueShow(delivery)?.state === "needs_review";
     if (env.refs.task && config.conductor.feed === "own") { const task = board.get(Number(env.refs.task)); return !!task && supervision.includes(task); }
     return true;

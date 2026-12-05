@@ -8,10 +8,10 @@ import { newEnvelope, USER, type Envelope } from "../src/hub/envelope.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { REVIEWER_FALLBACK_UNCONFIRMED } from "../src/adapters/reviewer-print.ts";
 import { ACP_STOPPED_BEFORE_SETTLEMENT } from "../src/hub/delivery-hints.ts";
-import { SupervisionFeed, type SupervisionNotice } from "../src/hub/supervision.ts";
+import { SupervisionFeed, holdNoticeDelivery, type SupervisionNotice } from "../src/hub/supervision.ts";
 
 // #1946: a local needs_review row left by an ACP session stop holds only itself; every other local needs_review row holds the peer as before.
-class Peer extends BasePeer {
+class HoldPeer extends BasePeer {
   got: Envelope[] = [];
   async deliver(envs: Envelope[]) { this.got.push(...envs); }
   async start() { this.setState("idle"); }
@@ -22,7 +22,7 @@ async function rig(original: Envelope, reason = ACP_STOPPED_BEFORE_SETTLEMENT) {
   const dir = mkdtempSync(join(tmpdir(), "ahub-hold-1946-"));
   const journal = new DeliveryJournal({ file: join(dir, "hub.db"), projectRoot: dir, projectId: "hold", instanceId: "t" });
   const held = journal.createDelivery({ id: "held", peer: "kimi", state: "needs_review", createdAt: original.ts, originals: [original], out: [], reason });
-  const bus = new Bus({ batchMs: 0, journal }), peer = new Peer("kimi"); bus.add(peer); await peer.start();
+  const bus = new Bus({ batchMs: 0, journal }), peer = new HoldPeer("kimi"); bus.add(peer); await peer.start();
   return { bus, peer, journal, held, done: () => { bus.closeJournal(); rmSync(dir, { recursive: true, force: true }); } };
 }
 
@@ -73,6 +73,8 @@ test("AC4 the hold notice tells the conductor it may run the command, repeats on
   tick(4000); expect(f.needsReview("kimi", "held", cmd, { afterMs: 5000 })).toBe(false);
   tick(2000); expect(f.needsReview("kimi", "held", cmd, { afterMs: 5000 })).toBe(true);
   expect(notices[1]!.body).toContain("still unresolved");
+  expect(notices[0]!.key).not.toEndWith(":repeat"); expect(notices[1]!.key).toEndWith(":repeat");
+  expect(holdNoticeDelivery(notices[0]!.key)).toBe("held"); expect(holdNoticeDelivery(notices[1]!.key)).toBe("held"); // the repeat gets the same staleness check
   tick(60_000); expect(f.needsReview("kimi", "held", cmd, { afterMs: 5000 })).toBe(false);
   expect(notices).toHaveLength(2);
   expect(f.needsReview("kimi", "inv", cmd, { personOnly: true, afterMs: 5000 })).toBe(true);
@@ -85,7 +87,7 @@ test("AC4 the hold notice tells the conductor it may run the command, repeats on
 test("AC3 a delivery receipt that ends needs_review lets later work through and the next delivery carries the bounded, body-free held hint", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ahub-hold-1946-hint-"));
   const journal = new DeliveryJournal({ file: join(dir, "hub.db"), projectRoot: dir, projectId: "hold", instanceId: "h" });
-  const bus = new Bus({ batchMs: 0, journal }), peer = new Peer("kimi"); bus.add(peer); await peer.start();
+  const bus = new Bus({ batchMs: 0, journal }), peer = new HoldPeer("kimi"); bus.add(peer); await peer.start();
   try {
     const first = newEnvelope(USER, "SECRET ORIGINAL BODY", { to: ["kimi"] });
     bus.publish(first); await settle();
@@ -124,7 +126,7 @@ test("AC3 a plain needs_review row restored from the journal gets the held hint 
   const first = new DeliveryJournal(options);
   const row = first.createDelivery({ id: "old-held", peer: "kimi", state: "needs_review", createdAt: Date.now() - 60_000, originals: [newEnvelope(USER, "SECRET OLD BODY", { to: ["kimi"] })], out: [], reason: ACP_STOPPED_BEFORE_SETTLEMENT });
   first.close();
-  const bus = new Bus({ batchMs: 0, journal: new DeliveryJournal(options) }), peer = new Peer("kimi"); bus.add(peer); await peer.start();
+  const bus = new Bus({ batchMs: 0, journal: new DeliveryJournal(options) }), peer = new HoldPeer("kimi"); bus.add(peer); await peer.start();
   try {
     const later = newEnvelope(USER, "later work", { to: ["kimi"] });
     bus.publish(later); await settle();
