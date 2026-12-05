@@ -36,6 +36,7 @@ import type { PeerCapabilities, Routing, SplitPrediction } from "./routing.ts";
 import type { ExecutionBudget } from "./execution-budget.ts";
 import type { TaskWorktreePort } from "./task-worktree.ts";
 import type { BriefFile, ReviewBrief } from "./review-brief.ts";
+import type { HubReviewRecord, LedgerOutcome } from "./review-ledger.ts";
 import type { SpecsConfig } from "./specs-config.ts";
 import type { SpecsCheckReport, SpecsCoverReport } from "./specs.ts";
 import type { ProjectAdapterCatalog } from "../adapters/registry.ts";
@@ -123,6 +124,8 @@ export interface TasksDeps {
   /** #520: the review brief for a task's commit (git only, bounded); undefined when the task names no commit. */
   prepareReviewBrief?: (task: Task) => Promise<void>;
   reviewBrief?: (task: Task) => ReviewBrief | { unavailable: string } | undefined;
+  /** #1874 V4: records a head-bound verdict in the AREV ledger (the daemon wires `recordHubReview`); throws a message naming the cause and next step. */
+  reviewLedger?: (task: Task, input: HubReviewRecord) => LedgerOutcome;
   /** Current public coverage for a task's declared paths; absent when notices are disabled or no specs exist. */
   specNotice?: (task: Task) => SpecsCoverReport | undefined;
   /** Inspect spec metadata at a verified task head; undefined is authoritative quiet (no specs/stamps or review off). */

@@ -1957,6 +1957,12 @@ to attached peers. `[IMPORTANT]` can bypass batching where the peer supports
 it; `[STATUS]` may batch, and `[FYI]` is recorded without follow-on
 delivery. A delivery or answer is not a task completion receipt.
 
+### Hub reviews in the AREV ledger (#1874)
+
+A `hub_review` verdict bound to a task head is recorded in the AREV ledger under `$AGENTHUB_HOME/review/<project-id>/`, the ledger `arev gate` and `arev show` read for the checkout. The hub writes it through the AREV core (a packet for the head, then the record), so a manual `arev record` for a hub task is no longer needed. The record names the reviewing peer and its model family and the task owner as implementer. An `unmet` item with no structured finding becomes a blocking finding `compliance:unmet-<item>`, and a rejection with neither findings nor unmet items records `compliance:changes-requested`, so `arev gate` fails until each is resolved. A later hub disposition (fixed, false_positive, or a person's accepted) of a finding already recorded for that head is appended as an AREV resolution, never a rewrite. A task marked private, a private turn, a withheld verdict and a subject that touches a path the hub withholds write nothing: such a head has no record and `arev gate` will not pass it. `hub_task_show` says so for a private task; a subject with a withheld path is a skip with one notice, never queued for a retry. An approval at a head the hub rejected before settles that rejection's blocking findings that the approval no longer carries, so `arev gate` agrees with the board.
+
+A failed ledger write never undoes the verdict on the board. The hub prints one notice naming the cause, and the next verdict of that task writes the pending record first, once. `arev record` writes it by hand after a daemon restart.
+
 ## Telemetry: export and report
 
 The hub writes structured events to `.agenthub/state/events.jsonl` alongside
