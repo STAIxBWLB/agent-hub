@@ -66,8 +66,9 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
 - **Peers, not a pipeline.** Any agent can message the others. Messages are batched
   into digests, priorities decide what interrupts a turn, and delivery survives
   restarts.
-- **Optional decision routing.** Hub-owned routes can consult a loopback adec
-  policy in shadow mode while keeping the existing model choice unchanged.
+- **Optional decision routing.** Hub-owned decision routes can consult a loopback
+  adec policy. Shadow records the proposal while keeping the current model and
+  effort. A person can enable enforce to apply a validated model and effort.
   Stage routes use bounded numeric evidence and a deterministic fallback;
   whole-wire sizing conservatively counts UTF-8 JSON bytes, including Unicode.
   See the [stage contract](docs/design/model-routes.md) and

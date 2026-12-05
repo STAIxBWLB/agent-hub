@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { startFakeModelServer } from "./fakes/model-server.ts";
 
 const template = readFileSync(join(import.meta.dir, "../templates/routing.toml"), "utf8");
 const roots: string[] = [];
@@ -24,11 +25,14 @@ function project(roster: Record<string, boolean>, peers?: readonly string[]): { 
   return { dir, env };
 }
 
-async function routingRow(fixture: { dir: string; env: NodeJS.ProcessEnv }, name = "routing classes"): Promise<{ name: string; level: string; detail: string }> {
+async function doctorRows(fixture: { dir: string; env: NodeJS.ProcessEnv }): Promise<{ name: string; level: string; detail: string }[]> {
   const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "doctor", "--json"], { cwd: fixture.dir, env: fixture.env, stdout: "pipe", stderr: "pipe" });
   const [output] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-  return (JSON.parse(output) as { name: string; level: string; detail: string }[]).find(item => item.name === name)!;
+  return JSON.parse(output);
 }
+
+const routingRow = async (fixture: { dir: string; env: NodeJS.ProcessEnv }) =>
+  (await doctorRows(fixture)).find(item => item.name === "routing classes")!;
 
 test("routing classes warns for a rostered implementer that no class list names", async () => {
   try {
@@ -58,9 +62,15 @@ test("routing classes warns for a rostered implementer that no class list names"
   } finally { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); }
 }, 60_000);
 
-test("doctor names decision routes with enforce enabled", async () => {
+test("doctor names enforce routes and checks their candidate-only aliases", async () => {
+  const model = startFakeModelServer({ models: ["fast", "coding"] });
   try {
     const fixture = project({ codex: true }, ["codex"]);
+    fixture.env.AGENTHUB_OMNIROUTE_URL = model.url;
+    fixture.env.OMNIROUTE_API_KEY = "fixture";
+    writeFileSync(join(fixture.dir, ".agenthub", "config.local.json"), JSON.stringify({
+      mlx: { enabled: false }, omniroute: { urls: [model.url], access_hosts: [] },
+    }));
     const path = join(fixture.dir, ".agenthub", "routing.toml");
     writeFileSync(path, readFileSync(path, "utf8") + `
 [hub_routes."hub/decision"]
@@ -68,8 +78,22 @@ type = "decision"
 decision_backend = "adec"
 decision_mode = "enforce"
 policy_id = "test"
-candidates = [{ alias = "fast", efforts = ["low"] }]
+candidates = [{ alias = "candidate-only", efforts = ["low", "medium"] }]
+
+[hub_routes."hub/shadow"]
+type = "decision"
+decision_backend = "adec"
+decision_mode = "shadow"
+policy_id = "test"
+candidates = [{ alias = "shadow-only", efforts = ["low"] }]
 `);
-    expect(await routingRow(fixture, "adec route")).toMatchObject({ level: "ok", detail: '"hub/decision": enforce' });
-  } finally { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); }
+    const rows = await doctorRows(fixture);
+    expect(rows.find(row => row.name === "adec route")).toMatchObject({ level: "ok", detail: '"hub/decision": enforce' });
+    expect(rows.filter(row => row.name === "routing model").map(({ level, detail }) => [level, detail]))
+      .toEqual([["fail", "candidate-only is not served by the gateway"]]);
+    expect(rows.some(row => row.name === "routing models" && row.level === "ok")).toBe(false);
+  } finally {
+    model.stop();
+    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  }
 }, 20_000);

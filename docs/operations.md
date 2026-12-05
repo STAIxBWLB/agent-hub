@@ -5230,7 +5230,8 @@ keeping the existing model, effort and conversation. After reviewing
 `adec shadow gate`, a person can set `decision_mode = "enforce"` on a
 `type = "decision"` route in `.agenthub/routing.toml`. The machine-local
 overlay cannot set it. The hub never reads the gate or flips the setting.
-`ahub doctor` lists routes with enforce enabled.
+`ahub doctor` lists routes with enforce enabled and checks their candidate
+aliases against the gateway inventory.
 
 Enforce uses an eligible, non-abstaining alias and passes its
 `reasoning_effort` to the gateway. An abstention, timeout, failure or ineligible
@@ -5245,12 +5246,12 @@ effort is refused as `outside_options`, keeping the current pair in enforce mode
 cannot add a policy candidate. The service assembles its question and
 owns its hard rules, margin threshold, in-memory pins and fallback. A valid
 `fallbackApplied` pair is recorded as the service's proposed fallback even when
-`abstain` is true. Every proposal, failure and `no_candidate` keeps the hub
-heuristic unchanged. An HTTP 400 is a caller/configuration
-error; inspect the policy id and allowed pairs. Transport errors, timeout,
-malformed responses and an out-of-list pair also keep the hub heuristic, with a
-closed reason in the route event. A failed service is not asked again in the
-same user turn. Operational diagnostics contain a closed cause and repair step,
+`abstain` is true. Shadow keeps the heuristic model and effort for every
+result. Enforce uses the current pair on an abstention or failure, including
+`no_candidate`, timeout, a malformed response or an out-of-list pair.
+An HTTP 400 indicates a caller or configuration error. Inspect the policy
+ID and allowed pairs. Route events record a closed reason, and a failed
+service is not asked again in the same user turn. Operational diagnostics contain a closed cause and repair step,
 and are emitted once per state/configuration change; a successful reply resets
 the diagnostic so a later recurrence is visible. Per-call route records remain
 available for outcome correlation. The default total timeout is 8 seconds (configurable from 1 to
@@ -5260,9 +5261,9 @@ HTTP numeric loopback with `/v1/route`, without userinfo, query or fragment.
 
 Each eligible tool round carries the same opaque, route/session/user-turn-bound
 `turnId`. adec therefore reuses its pin while rechecking current hard rules.
-The hub does not send a proposal as `current`: no pair is applied in shadow,
-and the native/default effort is unknown. Explicit model selections bypass the
-service.
+The current pair comes from the heuristic and configured candidates. Shadow
+sends no reasoning effort to the gateway. Explicit model selections bypass
+the service.
 Changing a service, provider, model, version or policy threshold requires a new
 shadow period. The hub does not recalibrate a remote policy. The optional decider `version` is recorded when configured on the service;
 otherwise it stays unknown and is not inferred from the model id. Moving
@@ -5283,9 +5284,10 @@ can enforce on-prem candidates/decider rules. The ordinary gateway campus and
 execution-budget checks still apply. Current board/turn privacy and observer
 facts are checked again across admission, campus and service awaits. A changed
 or unavailable authority refuses the stale turn instead of turning into a
-service-error fallback; inspect current task policy and retry. A returned proposal is checked again before telemetry. The original gateway
-execution path and its privacy/budget checks are unchanged. Source text, tool arguments, credentials
-and server error prose never enter route events.
+service-error fallback. Inspect current task policy and retry. The hub checks
+authority again before telemetry and after gateway discovery for enforce.
+Model execution still uses the host's privacy and budget checks. Route events
+omit source text, tool arguments, credentials and server error prose.
 
 The optional stage classifier is described below. The manual offline triage
 evaluation runs separately. Fake-service tests cover routing behavior and
@@ -5359,8 +5361,8 @@ effort, margin, latency, reason, screened decider) and changes no tier, model,
 effort or conversation: shadow keeps the exact heuristic routing. Abstain or
 `no_candidate`, a transport failure or timeout, `decision_mode = off` and an
 off-campus decider for a PII or private turn each keep the heuristic tier and
-record a closed reason in that event. `enforce` stays refused at load with the
-same message as a decision route. One question is asked per user turn, reused
+record a closed reason in that event. Stage classifiers accept off and shadow.
+The enforce switch applies only to a `type = "decision"` route. One question is asked per user turn, reused
 through the tool loop, and it dies with the turn: a turn that ends while the
 question is outstanding applies no answer and is not failed by it. The question
 carries R1's closed stage evidence (numeric signals, dimensions and scores),
