@@ -822,7 +822,7 @@ export async function startDaemon(opts: DaemonOptions) {
   const handoffAccountOf = (peer: string): string => config.budget.cross_account_handoff === false ? baseAccount(accountOf(peer)) : accountOf(peer);
   // #1810 AC3: a daemon-owned instance that names an account starts with that account's home in its kind's own variable. The home is read here from the loaded config and goes only into the child's environment.
   const instanceAccountEnv = (peer: string): NodeJS.ProcessEnv | undefined => instanceAccountEnvOf(declarations[peer]?.account, config.accounts, definitionOf(peer)?.session.configDirEnv);
-  const accountMembers = (account: string) => [...new Set([...SUPPORTED_PEERS, ...Object.keys(declarations)])].filter(peer => accountOf(peer) === account);
+  const accountMembers = (account: string, keyOf = accountOf) => [...new Set([...SUPPORTED_PEERS, ...Object.keys(declarations)])].filter(peer => keyOf(peer) === account);
   let rosterChanging: string | undefined;
   let kimiSessionMode: StartMode | undefined;
   let kimiAdmissionId: string | undefined;
@@ -2586,9 +2586,9 @@ export async function startDaemon(opts: DaemonOptions) {
       if (manualPaused.has(id)) reasons.push(`${id}: manual pause; ahub resume ${id}`);
       if (budget.record(account)) reasons.push(`${id}: paused quota window; inspect ahub budget or ahub budget resume ${id}`);
       if (definition && (!definition.budget || definition.budget.quotaExempt)) continue;
-      // Source availability belongs to the shared account, including its offline base and reviewer variants.
-      // The soft token window uses the same definition capability that resets it on resume.
-      const hasSource = accountMembers(account).some(member => {
+      // Quota reader capability belongs to the kind, even if its offline base has no account label.
+      // Read the pause and headroom under the exact account, including its label.
+      const hasSource = accountMembers(baseAccount(account), peer => baseAccount(accountOf(peer))).some(member => {
         const policy = definitionOf(member)?.budget;
         return !!policy?.reader || !!policy?.resetSoftTokensOnResume && config.budget.kimi_tokens_5h > 0;
       });
