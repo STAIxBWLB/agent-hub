@@ -133,8 +133,8 @@ test("no module the daemon reaches for the shelf contains a worktree or branch r
   const code = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   const shelf = code(src("src/hub/worktree-shelf.ts"));
   for (const word of ['"remove"', '"prune"', '"-D"', '"-d"', '"--force"', '"-f"', "rmSync", "unlinkSync", "rmdirSync", "renameSync", ".kill("]) expect(shelf, word).not.toContain(word);
-  const daemon = src("src/hub/daemon.ts");
-  const start = daemon.indexOf('case "worktrees":'), end = daemon.indexOf("// #604 (agent-hub#1030)", start);
+  const daemon = src("src/hub/control/operations-messages.ts");
+  const start = daemon.indexOf("export function worktreesRefreshPrsMessage("), end = daemon.length;
   expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
   const block = code(daemon.slice(start, end));
   for (const word of ["spawn", "exec", "rmSync", "worktree remove", "branch -d", "hubGitSync", "readSdlcPr", "sdlcGh"]) expect(block, word).not.toContain(word);
