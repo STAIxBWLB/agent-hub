@@ -3,7 +3,7 @@ import { CLASSES, type TaskClass } from "./board.ts";
 
 // #1936: the hub's triage question for a loopback adec. The board class is always the hub model's own answer unless a
 // person set `[inference] triage_adec = "enforce"` in routing.toml; shadow only records adec's answer beside it.
-export type TriageAdecMode = "off" | "shadow" | "enforce";
+type TriageAdecMode = "off" | "shadow" | "enforce";
 const TRIAGE_QUESTION = "ahub.triage.v1";
 export const DEFAULT_TRIAGE_ENDPOINT = "http://127.0.0.1:8740/v1/systemone";
 const TIMEOUT_MS = 8000;

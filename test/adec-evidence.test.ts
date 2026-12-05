@@ -8,8 +8,9 @@ import { Tasks } from "../src/hub/tasks.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { checkOverlay, loadRouting, parseRouting, routingText } from "../src/hub/routing.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
-import { isTriageEndpoint, TriageAdec, type TriageAdecMode } from "../src/hub/adec-triage.ts";
+import { isTriageEndpoint, TriageAdec, } from "../src/hub/adec-triage.ts";
 
+type TriageAdecMode = "off" | "shadow" | "enforce";
 // #1936: adec evidence (current and ko on every decision row, outcome labels) and the triage enforce switch.
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
