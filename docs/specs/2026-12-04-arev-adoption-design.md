@@ -66,12 +66,12 @@ Plan of record: entelecheia/ai-workspace#78, phase **V4 hub adoption** ("agent-h
 
 The owner approved V4 on 2026-12-04. Agent-review 0.17.1 publishes
 `@staix/agent-review/core` with `CORE_CONTRACT = "1.0.0"` and
-`@staix/agent-review/fixtures/review-cases.json`. Pin 0.17.1 exactly and
+`@staix/agent-review/fixtures/review-cases.json`. The hub pins agent-review exactly (0.17.1 at approval, 0.17.3 now, STAIxBWLB/cli-output#48 lockstep) and
 assert the contract at startup or in a test. Agent-review 1.0.0 waits for
 this adoption to verify the contract.
 
-Agent-review 0.17.1 pins `@staix/mcp-stdio` 1.3.0. The hub's locked
-agent-mem 0.47.0 uses 1.2.1, so the dependency tree contains both versions.
+Agent-review 0.17.3 pins `@staix/mcp-stdio` 1.3.0 and `@staix/cli-output` 0.1.6. The hub's locked
+agent-mem 0.50.0 uses mcp-stdio 1.2.1 and the same cli-output 0.1.6, so the dependency tree contains both mcp-stdio versions and one cli-output.
 
 ## Delivery order
 

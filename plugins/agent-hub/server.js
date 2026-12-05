@@ -2185,9 +2185,9 @@ var init_package = __esm(() => {
       bun: ">=1.4.4"
     },
     dependencies: {
-      "@staix/agent-mem": ">=0.47.0 <1.0.0",
-      "@staix/agent-review": "0.17.1",
-      "@staix/cli-output": "0.1.5"
+      "@staix/agent-mem": ">=0.50.0 <1.0.0",
+      "@staix/agent-review": "0.17.3",
+      "@staix/cli-output": "0.1.6"
     },
     devDependencies: {
       "@modelcontextprotocol/sdk": "^1.27.1",
@@ -6131,252 +6131,8 @@ var init_public_prune_input_chain = __esm(() => {
   };
 });
 
-// node_modules/@staix/agent-mem/src/memory/sync-placement-active.ts
-var exports_sync_placement_active = {};
-__export(exports_sync_placement_active, {
-  assertPlacementViewAdvance: () => assertPlacementViewAdvance,
-  provePlacementShards: () => provePlacementShards,
-  readActivePlacementBinding: () => readActivePlacementBinding,
-  withPlacementFenceMemo: () => withPlacementFenceMemo
-});
-import { closeSync as closeSync4, constants as constants4, fstatSync as fstatSync4, lstatSync as lstatSync11, openSync as openSync4, readSync as readSync4 } from "fs";
-import { join as join13 } from "path";
-function fail7() {
-  throw new Error("sync placement activation metadata unavailable or changed; inspect the retained activation before continuing");
-}
-function owned2(s, directory = false) {
-  if (s.uid !== BigInt(process.getuid?.() ?? -1) || (s.mode & 0o077n) !== 0n || s.isSymbolicLink() || (directory ? !s.isDirectory() : !s.isFile() || s.nlink !== 1n))
-    fail7();
-}
-function assertPlacementViewAdvance(home, activation, profile, shards) {
-  const initial = activation.targetProfile;
-  const { pruneInputSetHash: _old, ...before } = initial, { pruneInputSetHash: _next, ...after } = profile;
-  if (canonicalJSON(before) !== canonicalJSON(after))
-    fail7();
-  const initialShards = { ...shards, selectorRevision: hashJSON(initial) };
-  if (hashJSON(initialShards) !== activation.targetShardsHash)
-    fail7();
-  assertLivePruneAdvance(home, initial, profile);
-}
-function assertLivePruneAdvance(home, initial, profile) {
-  if (initial.pruneInputSetHash === profile.pruneInputSetHash)
-    return;
-  if (fenceMemoDepth === 0) {
-    assertLivePruneAdvanceUncached(home, initial, profile);
-    return;
-  }
-  const key = JSON.stringify([home, initial.pruneInputSetHash, profile.pruneInputSetHash, profile.generation]), cached = pruneAdvanceMemo.get(key);
-  if (cached && pathStamps(cached.paths) === cached.stamps)
-    return;
-  pruneAdvanceMemo.delete(key);
-  const { paths } = collectBindingReads(() => assertLivePruneAdvanceUncached(home, initial, profile));
-  const stamps = pathStamps(paths);
-  if (stamps !== undefined)
-    assertLivePruneAdvanceUncached(home, initial, profile);
-  if (stamps !== undefined && pathStamps(paths) === stamps) {
-    if (pruneAdvanceMemo.size >= 32)
-      pruneAdvanceMemo.delete(pruneAdvanceMemo.keys().next().value);
-    pruneAdvanceMemo.set(key, { paths, stamps });
-  }
-}
-function withPlacementFenceMemo(work) {
-  fenceMemoDepth++;
-  try {
-    return work();
-  } finally {
-    fenceMemoDepth--;
-  }
-}
-function pathStamps(paths) {
-  const out = [];
-  try {
-    for (const path of paths) {
-      const s = lstatSync11(path, { bigint: true, throwIfNoEntry: false });
-      if (!s)
-        return;
-      out.push([s.dev, s.ino, s.mode, s.size, s.mtimeNs, s.ctimeNs].map(String).join(":"));
-    }
-  } catch {
-    return;
-  }
-  return JSON.stringify(out);
-}
-function assertLivePruneAdvanceUncached(home, initial, profile) {
-  const oldView = readPublicPruneViewForActivation(home, initial.pruneInputSetHash, profile.generation);
-  const nextView = readPublicPruneViewForActivation(home, profile.pruneInputSetHash, profile.generation);
-  if (!Object.keys(oldView.realms).every((key) => Object.hasOwn(nextView.realms, key)))
-    fail7();
-  for (const [key, hash] of Object.entries(nextView.realms)) {
-    const old = oldView.realms[key];
-    if (old === hash)
-      continue;
-    const dir = key === "user" ? userShardDir(home) : shardDir(home, key.slice(8));
-    const chain = readPublicPruneInputSetChain({ dir, receivingGeneration: profile.generation, inputSetHash: hash });
-    if (old !== undefined && !chain.commitments.includes(old))
-      fail7();
-  }
-}
-function provePlacementShards(value, profileInput) {
-  const cached = isMetadataSnapshot(value) ? shardProofs.get(value) : undefined;
-  if (cached && cached.input === profileInput)
-    return cached.proof;
-  const profile = validatePlacementProfile(profileInput);
-  const proof = { profile, shards: validatePlacementShards(value, profile) };
-  if (isMetadataSnapshot(value) && isMetadataSnapshot(profileInput)) {
-    shardProofs.set(value, { input: profileInput, proof: freezeMetadata(proof) });
-  }
-  return proof;
-}
-function readActivePlacementBinding(homeInput, profileInput, shardsInput) {
-  assertNoPendingPurge(homeInput);
-  const { profile, shards } = provePlacementShards(shardsInput, profileInput);
-  const home = realPath(homeInput), root = lstatSync11(home, { bigint: true });
-  owned2(root, true);
-  const stampKey = () => {
-    const dir = join13(home, "sync-placement", "epochs", profile.placementHead), stamps = [];
-    for (const [file, isDir] of [
-      [home, true],
-      [join13(home, "sync-placement"), true],
-      [join13(home, "sync-placement", "epochs"), true],
-      [dir, true],
-      [join13(dir, "epoch.json"), false],
-      [join13(dir, "activation.json"), false],
-      [join13(home, "sync-placement", "active.json"), false],
-      [join13(home, "profile.json"), false],
-      [join13(home, "shards.json"), false]
-    ]) {
-      const st = lstatSync11(file, { bigint: true, throwIfNoEntry: false });
-      if (!st)
-        return;
-      owned2(st, isDir);
-      reportBindingRead(file);
-      stamps.push([st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].map(String).join(":"));
-    }
-    return JSON.stringify([home, stamps]);
-  }, memoKey = stampKey();
-  const snapshot = isMetadataSnapshot(profileInput) && isMetadataSnapshot(shardsInput) ? { profileInput, shardsInput } : undefined;
-  const previous = snapshot && snapshotBindings.get(snapshot.shardsInput);
-  const valueKey = !snapshot && memoKey !== undefined ? canonicalJSON([memoKey, profile, shards]) : undefined;
-  const cached = previous && previous.key === memoKey && previous.profileInput === profileInput ? previous.value : valueKey !== undefined && valueBinding?.key === valueKey ? valueBinding.value : undefined;
-  if (cached) {
-    assertLivePruneAdvance(home, cached.activation.targetProfile, profile);
-    return { profile: { ...profile }, shards: snapshot ? structuredClone(shards) : shards, ...cached };
-  }
-  const checks = [() => {
-    const now = lstatSync11(home, { bigint: true });
-    owned2(now, true);
-    if (now.dev !== root.dev || now.ino !== root.ino)
-      fail7();
-  }];
-  const directory = (dir) => {
-    const s = lstatSync11(dir, { bigint: true, throwIfNoEntry: false });
-    if (!s)
-      return false;
-    owned2(s, true);
-    reportBindingRead(dir);
-    checks.push(() => {
-      const now = lstatSync11(dir, { bigint: true });
-      owned2(now, true);
-      if (s.dev !== now.dev || s.ino !== now.ino)
-        fail7();
-    });
-    return true;
-  };
-  const read = (file) => {
-    const before = lstatSync11(file, { bigint: true, throwIfNoEntry: false });
-    if (!before)
-      return;
-    reportBindingRead(file);
-    owned2(before);
-    if (before.size <= 0n || before.size > 262144n)
-      fail7();
-    const fd = openSync4(file, constants4.O_RDONLY | constants4.O_NOFOLLOW | constants4.O_NONBLOCK);
-    try {
-      const s = fstatSync4(fd, { bigint: true });
-      owned2(s);
-      if (!sameMetadataStamp(before, s))
-        fail7();
-      const bytes = Buffer.alloc(Number(s.size) + 1);
-      let at = 0;
-      while (at < bytes.length) {
-        const n = readSync4(fd, bytes, at, bytes.length - at, at);
-        if (!n)
-          break;
-        at += n;
-      }
-      if (at !== Number(s.size) || !sameMetadataStamp(s, fstatSync4(fd, { bigint: true })) || !sameMetadataStamp(s, lstatSync11(file, { bigint: true })))
-        fail7();
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, at)), value = JSON.parse(text);
-      if (canonicalJSON(value) + `
-` !== text)
-        fail7();
-      checks.push(() => {
-        const now = lstatSync11(file, { bigint: true });
-        owned2(now);
-        if (!sameMetadataStamp(s, now))
-          fail7();
-      });
-      return { value, text };
-    } finally {
-      closeSync4(fd);
-    }
-  };
-  if (!directory(join13(home, "sync-placement")) || !directory(join13(home, "sync-placement", "epochs")))
-    return;
-  const dir = join13(home, "sync-placement", "epochs", profile.placementHead);
-  if (!directory(dir))
-    return;
-  const epochFile = read(join13(dir, "epoch.json")), activationFile = read(join13(dir, "activation.json")), fenceFile = read(join13(home, "sync-placement", "active.json"));
-  if (!epochFile || !activationFile || !fenceFile)
-    return;
-  const epoch = validatePlacementEpoch(epochFile.value), activation = validatePlacementPlan(activationFile.value), fence = validatePlacementActiveFence(fenceFile.value);
-  const homeHash = homeIdentityHash(home, root, epoch.homeHash);
-  if (epoch.homeHash !== homeHash || epoch.generation !== profile.generation || placementEpochHash(epoch) !== profile.placementHead || activation.contextHash !== epoch.contextHash || activation.generation !== epoch.generation || activation.targetProfile.placementHead !== profile.placementHead || fence.epochHash !== profile.placementHead || fence.homeHash !== homeHash || fence.generation !== profile.generation)
-    fail7();
-  if (read(join13(home, "profile.json"))?.text !== canonicalJSON(profile) + `
-` || read(join13(home, "shards.json"))?.text !== canonicalJSON(shards) + `
-`)
-    fail7();
-  assertPlacementViewAdvance(home, activation, profile, shards);
-  for (const check of checks)
-    check();
-  if (memoKey !== undefined && stampKey() === memoKey) {
-    const value = { epoch: freezeMetadata(epoch), activation: freezeMetadata(activation) };
-    if (snapshot)
-      snapshotBindings.set(snapshot.shardsInput, { key: memoKey, profileInput: snapshot.profileInput, value });
-    else if (valueKey !== undefined)
-      valueBinding = { key: valueKey, value };
-  }
-  return { profile: { ...profile }, shards: snapshot ? structuredClone(shards) : shards, epoch, activation };
-}
-var pruneAdvanceMemo, fenceMemoDepth = 0, shardProofs, snapshotBindings, valueBinding;
-var init_sync_placement_active = __esm(() => {
-  init_purge_intent();
-  init_profile_marker_cache();
-  init_generation();
-  init_platform();
-  init_home_identity();
-  init_sync_placement_format();
-  init_sync_placement_plan();
-  init_sync_placement_journal_format();
-  init_public_prune_view();
-  init_public_prune_input_chain();
-  init_shard();
-  pruneAdvanceMemo = new Map;
-  shardProofs = new WeakMap;
-  snapshotBindings = new WeakMap;
-});
-
-// node_modules/@staix/agent-mem/src/memory/mutation.ts
-var mutations;
-var init_mutation = __esm(() => {
-  init_purge_intent();
-  init_platform();
-  mutations = new WeakMap;
-});
-
 // node_modules/@staix/agent-mem/src/memory/formats.ts
-import { closeSync as closeSync5, constants as constants5, fstatSync as fstatSync5, lstatSync as lstatSync12, openSync as openSync5, readFileSync as readFileSync6, readSync as readSync5 } from "fs";
+import { closeSync as closeSync4, constants as constants4, fstatSync as fstatSync4, lstatSync as lstatSync11, openSync as openSync4, readFileSync as readFileSync6, readSync as readSync4 } from "fs";
 var MAX_BYTES5, SEMVER, READER_VERSION, floorMemo;
 var init_formats = __esm(() => {
   init_purge_intent();
@@ -6392,2500 +6148,305 @@ var init_formats = __esm(() => {
   })();
   floorMemo = new Map;
 });
-// node_modules/@staix/agent-mem/src/memory/sync-placement-bound.ts
-var PLACEMENT_SOURCE_MAX_BYTES;
-var init_sync_placement_bound = __esm(() => {
-  init_sync_placement_journal_format();
-  PLACEMENT_SOURCE_MAX_BYTES = 64 * 1024 * 1024;
-});
 
-// node_modules/@staix/agent-mem/src/memory/sync-placement-publication-plan.ts
-var init_sync_placement_publication_plan = __esm(() => {
-  init_generation();
-  init_formats();
-  init_sync_placement_journal_format();
-  init_sync_placement_bound();
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-projection.ts
-class PlacementProjection {
-  #epochHash;
-  #epoch;
-  #sequence = 0;
-  #headHash;
-  #states = new Map;
-  #rowHashes = new Map;
-  #requests = new Map;
-  constructor(epoch) {
-    this.#epoch = validatePlacementEpoch(epoch);
-    this.#epochHash = placementEpochHash(this.#epoch);
-    this.#headHash = this.#epochHash;
-  }
-  clone() {
-    const out = new PlacementProjection(this.#epoch);
-    out.#sequence = this.#sequence;
-    out.#headHash = this.#headHash;
-    for (const [key, value] of this.#states)
-      out.#states.set(key, value);
-    for (const [key, value] of this.#rowHashes)
-      out.#rowHashes.set(key, value);
-    for (const [key, value] of this.#requests)
-      out.#requests.set(key, value);
-    return out;
-  }
-  digest() {
-    const sorted = (map) => [...map].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
-    return hashJSON([
-      "agent-mem.sync-placement-projection-digest/v1",
-      this.#epochHash,
-      this.#sequence,
-      this.#headHash,
-      sorted(this.#states),
-      sorted(this.#rowHashes),
-      sorted(this.#requests).map(([id, record]) => [id, record.seal])
-    ]);
-  }
-  get epochHash() {
-    return this.#epochHash;
-  }
-  get sequence() {
-    return this.#sequence;
-  }
-  get headHash() {
-    return this.#headHash;
-  }
-  request(requestId) {
-    const record = this.#requests.get(requestId);
-    return record ? validatePlacementRecord(record) : undefined;
-  }
-  get(key) {
-    const normalized = validatePlacementKey(key), priorHash = this.#rowHashes.get(identity(normalized));
-    if (priorHash !== undefined && priorHash !== normalized.rowHash)
-      throw new SyncPlacementJournalError("conflict");
-    const state = this.#states.get(placementKeyId(normalized));
-    return state ? copy(state) : undefined;
-  }
-  states() {
-    return [...this.#states].sort(([a], [b]) => a.localeCompare(b)).map(([, state]) => copy(state));
-  }
-  apply(value) {
-    const record = validatePlacementRecord(value);
-    if (record.epochHash !== this.#epochHash)
-      throw new SyncPlacementJournalError("corrupt");
-    if (this.#requests.has(record.requestId))
-      throw new SyncPlacementJournalError("conflict");
-    if (record.sequence !== this.#sequence + 1 || record.previousHash !== this.#headHash)
-      throw new SyncPlacementJournalError("corrupt");
-    const id = placementKeyId(record.key), rowIdentity = identity(record.key), oldHash = this.#rowHashes.get(rowIdentity);
-    if (oldHash !== undefined && oldHash !== record.key.rowHash)
-      throw new SyncPlacementJournalError("conflict");
-    const prior = this.#states.get(id), next = prior ? copy(prior) : {
-      key: record.key,
-      sourcePlacement: record.sourcePlacement,
-      held: false,
-      reasons: [],
-      exposure: "unknown",
-      attempts: []
-    };
-    next.sourcePlacement = record.sourcePlacement;
-    if (record.kind === "hold")
-      next.reasons = [...new Set([...next.reasons, record.reason])].sort();
-    else if (record.kind === "release")
-      next.reasons = [];
-    else {
-      const outcome = record.outcome, at = next.attempts.findIndex((attempt) => attempt.attemptHash === outcome.attemptHash), known = next.attempts[at];
-      if (known && (known.remoteHash !== outcome.remoteHash || known.refHash !== outcome.refHash))
-        throw new SyncPlacementJournalError("conflict");
-      if (record.kind === "publication-committed") {
-        if (known?.status === "committed" && (known.commit !== record.outcome.commit || known.proofHash !== record.outcome.proofHash))
-          throw new SyncPlacementJournalError("conflict");
-        const committed = { ...record.outcome, status: "committed" };
-        if (at < 0)
-          next.attempts.push(committed);
-        else
-          next.attempts[at] = committed;
-        next.exposure = "published";
-      } else if (known?.status !== "committed") {
-        const ambiguous = { ...record.outcome, status: "ambiguous" };
-        if (at < 0)
-          next.attempts.push(ambiguous);
-        else
-          next.attempts[at] = ambiguous;
-      }
-      next.attempts.sort((a, b) => a.attemptHash.localeCompare(b.attemptHash));
-    }
-    next.held = next.reasons.length > 0;
-    this.#states.set(id, next);
-    this.#rowHashes.set(rowIdentity, record.key.rowHash);
-    this.#requests.set(record.requestId, record);
-    this.#sequence = record.sequence;
-    this.#headHash = record.seal;
-  }
-}
-var copy = (value) => ({ ...value, key: validatePlacementKey(value.key), reasons: [...value.reasons], attempts: value.attempts.map((attempt) => ({ ...attempt })) }), identity = (key) => canonicalJSON([key.realm, key.id]);
-var init_sync_placement_projection = __esm(() => {
-  init_generation();
-  init_sync_placement_journal_format();
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-writers.ts
-function syncPlacementWriterId(root) {
-  return hashJSON(["agent-mem.sync-placement-writer/v1", root]);
-}
-var SYNC_PLACEMENT_WRITER_LIMITS, MAX_ROOTS, MAX_FILES, MAX_BYTES6, MAX_PACKAGE, MAX_PATH, MAX_NODES2;
-var init_sync_placement_writers = __esm(() => {
-  init_generation();
-  init_platform();
-  init_sync_placement_format();
-  SYNC_PLACEMENT_WRITER_LIMITS = { roots: 256, files: 4096, bytes: 64 * 1024 * 1024, "namespace-entries": 8192, depth: 64, path: 4096 };
-  MAX_ROOTS = SYNC_PLACEMENT_WRITER_LIMITS.roots;
-  MAX_FILES = SYNC_PLACEMENT_WRITER_LIMITS.files;
-  MAX_BYTES6 = SYNC_PLACEMENT_WRITER_LIMITS.bytes;
-  MAX_PACKAGE = 64 * 1024;
-  MAX_PATH = SYNC_PLACEMENT_WRITER_LIMITS.path;
-  MAX_NODES2 = SYNC_PLACEMENT_WRITER_LIMITS["namespace-entries"];
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-writer-revision-format.ts
-import { createHash as createHash3 } from "crypto";
-import { isAbsolute as isAbsolute4, resolve as resolve6 } from "path";
-import { types as types8 } from "util";
-function fail8(code = "invalid") {
-  throw new SharedWriterRevisionError(code);
-}
-function safe(run) {
-  try {
-    return run();
-  } catch (error) {
-    if (error && typeof error === "object" && !types8.isProxy(error) && error instanceof SharedWriterRevisionError) {
-      const code = Object.getOwnPropertyDescriptor(error, "code");
-      if (code && "value" in code && typeof code.value === "string" && Object.hasOwn(messages4, code.value))
-        fail8(code.value);
-    }
-    return fail8();
-  }
-}
-function object5(input, keys) {
-  if (!input || typeof input !== "object" || types8.isProxy(input) || Array.isArray(input) || ![Object.prototype, null].includes(Object.getPrototypeOf(input)) || Object.getOwnPropertySymbols(input).length)
-    fail8();
-  if (Object.getOwnPropertyNames(input).length !== keys.length)
-    fail8();
-  const out = Object.create(null);
-  for (const key of keys) {
-    const field = Object.getOwnPropertyDescriptor(input, key);
-    if (!field || !("value" in field) || !field.enumerable)
-      fail8();
-    out[key] = field.value;
-  }
-  return out;
-}
-function array(input, maximum) {
-  if (!input || typeof input !== "object" || types8.isProxy(input) || !Array.isArray(input) || Object.getPrototypeOf(input) !== Array.prototype || Object.getOwnPropertySymbols(input).length)
-    fail8();
-  const length = Object.getOwnPropertyDescriptor(input, "length")?.value;
-  if (!Number.isSafeInteger(length) || length < 1 || length > maximum)
-    fail8("bound");
-  if (Object.getOwnPropertyNames(input).length !== length + 1)
-    fail8();
-  const out = [];
-  for (let i = 0;i < length; i++) {
-    const field = Object.getOwnPropertyDescriptor(input, String(i));
-    if (!field || !("value" in field) || !field.enumerable)
-      fail8();
-    out.push(field.value);
-  }
-  return out;
-}
-function hex5(input, width = 64) {
-  if (typeof input !== "string" || input.length !== width || !/^[a-f0-9]+$/.test(input))
-    fail8();
-  return input;
-}
-function integer(input, minimum, maximum) {
-  if (typeof input !== "number" || !Number.isSafeInteger(input) || input < minimum || input > maximum)
-    fail8();
-  return input;
-}
-function sequence(input) {
-  if (typeof input === "number" && Number.isSafeInteger(input) && input > WRITER_REVISION_LIMIT)
-    fail8("cap");
-  return integer(input, 1, WRITER_REVISION_LIMIT);
-}
-function path(input) {
-  if (typeof input !== "string" || !isAbsolute4(input) || resolve6(input) !== input || input.includes("\x00"))
-    fail8();
-  if (Buffer.byteLength(input) > 4096)
-    fail8("bound");
-  return input;
-}
-function version(input) {
-  if (typeof input !== "string" || input.length > 64)
-    fail8();
-  const match = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.exec(input);
-  if (!match || match[0] !== input)
-    fail8();
-  const parts = match.slice(1).map(Number);
-  if (!parts.every(Number.isSafeInteger) || parts[0] === 0 && parts[1] < 22)
-    fail8();
-  return input;
-}
-function bounded3(value, maximum) {
-  if (Buffer.byteLength(canonicalJSON(value) + `
-`) > maximum)
-    fail8("bound");
-}
-function roots(input) {
-  const out = [], ids = new Set;
-  let previous = "";
-  for (const entry of array(input, 256)) {
-    const value = object5(entry, ["root", "writerId", "version", "pin"]), root = path(value.root), writerId = hex5(value.writerId);
-    if (root <= previous || ids.has(writerId) || writerId !== syncPlacementWriterId(root))
-      fail8();
-    out.push({ root, writerId, version: version(value.version), pin: hex5(value.pin) });
-    ids.add(writerId);
-    previous = root;
-  }
-  return out;
-}
-function writerRevisionFile(value) {
-  return `writer-revision-${String(sequence(value)).padStart(5, "0")}.json`;
-}
-function writerHistoryFileLimit(name) {
-  if (name === WRITER_COMMIT_LOG)
-    return WRITER_COMMIT_MAX_BYTES;
-  if (typeof name !== "string")
-    return;
-  const match = /^writer-revision-([0-9]{5})\.json$/.exec(name);
-  if (!match || match[0] !== name)
-    return;
-  const n = Number(match[1]);
-  return n >= 1 && n <= WRITER_REVISION_LIMIT ? WRITER_REVISION_MAX_BYTES : undefined;
-}
-function writerInventoryGenesis(epochHash, activationHash) {
-  return hashJSON(["agent-mem.sync-placement-writer-genesis/v1", hex5(epochHash), hex5(activationHash)]);
-}
-function revision(input, sealed, genesis) {
-  const v = object5(input, ["schema", "epochHash", "generation", "homeHash", "activationHash", "initialLocatorHash", "sequence", "previousHash", "journal", "roots", "requestId", ...sealed ? ["seal"] : []]);
-  if (v.schema !== WRITER_REVISION_SCHEMA)
-    fail8();
-  const journal = object5(v.journal, ["sequence", "headHash"]);
-  const body = {
-    schema: WRITER_REVISION_SCHEMA,
-    epochHash: hex5(v.epochHash),
-    generation: hex5(v.generation, 32),
-    homeHash: hex5(v.homeHash),
-    activationHash: hex5(v.activationHash),
-    initialLocatorHash: hex5(v.initialLocatorHash),
-    sequence: sequence(v.sequence),
-    previousHash: hex5(v.previousHash),
-    journal: { sequence: integer(journal.sequence, 0, 20000), headHash: hex5(journal.headHash) },
-    roots: roots(v.roots),
-    requestId: hex5(v.requestId)
-  };
-  if (body.sequence === 1 && body.previousHash !== (genesis ?? writerInventoryGenesis(body.epochHash, body.activationHash)))
-    fail8();
-  const value = { ...body, seal: hashJSON(body) };
-  if (sealed && hex5(v.seal) !== value.seal)
-    fail8();
-  bounded3(value, WRITER_REVISION_MAX_BYTES);
-  return value;
-}
-function validateWriterRevision(value, genesis) {
-  return safe(() => revision(value, true, genesis === undefined ? undefined : hex5(genesis)));
-}
-function commit(input, sealed) {
-  const v = object5(input, ["schema", "epochHash", "sequence", "previousHash", "revisionHash", ...sealed ? ["seal"] : []]);
-  if (v.schema !== WRITER_COMMIT_SCHEMA)
-    fail8();
-  const body = { schema: WRITER_COMMIT_SCHEMA, epochHash: hex5(v.epochHash), sequence: sequence(v.sequence), previousHash: hex5(v.previousHash), revisionHash: hex5(v.revisionHash) };
-  const value = { ...body, seal: hashJSON(body) };
-  if (sealed && hex5(v.seal) !== value.seal)
-    fail8();
-  bounded3(value, WRITER_COMMIT_MAX_BYTES);
-  return value;
-}
-function createWriterCommit(input, genesis) {
-  const rev = validateWriterRevision(input, genesis);
-  return safe(() => commit({ schema: WRITER_COMMIT_SCHEMA, epochHash: rev.epochHash, sequence: rev.sequence, previousHash: rev.previousHash, revisionHash: rev.seal }, false));
-}
-function validateWriterCommit(value) {
-  return safe(() => commit(value, true));
-}
-function intent(input, sealed, genesis) {
-  const v = object5(input, ["schema", "home", "revision", "commit", "previousLogBytes", "previousLogHash", ...sealed ? ["seal"] : []]);
-  if (v.schema !== WRITER_RENEWAL_INTENT_SCHEMA)
-    fail8();
-  const rev = validateWriterRevision(v.revision, genesis), ack = validateWriterCommit(v.commit), previousLogBytes = integer(v.previousLogBytes, 0, WRITER_COMMIT_MAX_BYTES), previousLogHash = hex5(v.previousLogHash);
-  if (ack.epochHash !== rev.epochHash || ack.sequence !== rev.sequence || ack.previousHash !== rev.previousHash || ack.revisionHash !== rev.seal)
-    fail8();
-  if (rev.sequence === 1 && (previousLogBytes !== 0 || previousLogHash !== createHash3("sha256").update("").digest("hex")))
-    fail8();
-  const body = { schema: WRITER_RENEWAL_INTENT_SCHEMA, home: path(v.home), revision: rev, commit: ack, previousLogBytes, previousLogHash };
-  const value = { ...body, seal: hashJSON(body) };
-  if (sealed && hex5(v.seal) !== value.seal)
-    fail8();
-  bounded3(value, WRITER_RENEWAL_INTENT_MAX_BYTES);
-  return value;
-}
-function validateWriterRenewalIntent(value, genesis) {
-  return safe(() => intent(value, true, genesis));
-}
-var WRITER_REVISION_MAX_BYTES, WRITER_COMMIT_MAX_BYTES, WRITER_RENEWAL_INTENT_MAX_BYTES, WRITER_REVISION_LIMIT = 64, WRITER_COMMIT_LOG = "writer-revisions.jsonl", WRITER_RENEWAL_INTENT_FILE = "sync-placement-writer-renewal.json", WRITER_REVISION_SCHEMA = "agent-mem.sync-placement-writer-revision/v1", WRITER_COMMIT_SCHEMA = "agent-mem.sync-placement-writer-commit/v1", WRITER_RENEWAL_INTENT_SCHEMA = "agent-mem.sync-placement-writer-renewal/v1", messages4, SharedWriterRevisionError;
-var init_sync_placement_writer_revision_format = __esm(() => {
-  init_generation();
-  init_sync_placement_writers();
-  init_sync_placement_format();
-  init_sync_placement_journal_format();
-  WRITER_REVISION_MAX_BYTES = 512 * 1024;
-  WRITER_COMMIT_MAX_BYTES = 64 * 1024;
-  WRITER_RENEWAL_INTENT_MAX_BYTES = 1024 * 1024;
-  messages4 = {
-    invalid: "Writer renewal metadata is invalid or unsupported; inspect the retained same-epoch inventory and rerun amem migrate --sync-placement --dry-run.",
-    bound: "Writer renewal metadata exceeds its supported bound; retain the existing inventory and request a separately reviewed archival/checkpoint before retrying.",
-    changed: "Writer renewal bindings changed; retain the existing inventory, inspect the same-epoch evidence and review a fresh dry-run before applying.",
-    pending: "Writer renewal is pending; preserve its exact intent and run amem migrate --sync-placement --resume.",
-    "checkpoint-pending": PLACEMENT_CHECKPOINT_PENDING_MESSAGE,
-    staging: "Writer renewal has orphan staging without a registered final intent; inspect it and run amem migrate --sync-placement --abandon, then amem migrate --sync-placement --dry-run before another apply.",
-    cap: "Writer revision capacity is exhausted (remaining 0); retain this epoch and request a separately reviewed archival/checkpoint before another renewal."
-  };
-  SharedWriterRevisionError = class SharedWriterRevisionError extends Error {
-    code;
-    remaining;
-    constructor(code) {
-      const safe = typeof code === "string" && Object.hasOwn(messages4, code) ? code : "invalid";
-      super(messages4[safe]);
-      this.code = code;
-      this.name = "SharedWriterRevisionError";
-      this.code = safe;
-      if (safe === "cap")
-        this.remaining = 0;
-    }
-  };
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-checkpoint-format.ts
-import { createHash as createHash4 } from "crypto";
-import { types as types9 } from "util";
-function fail9(code = "invalid") {
-  throw new SyncPlacementJournalError(code);
-}
-function object6(input, keys) {
-  if (!input || typeof input !== "object" || types9.isProxy(input) || Array.isArray(input) || ![Object.prototype, null].includes(Object.getPrototypeOf(input)) || Object.getOwnPropertySymbols(input).length)
-    fail9();
-  const names = Object.getOwnPropertyNames(input);
-  if (names.length !== keys.length)
-    fail9();
-  const out = Object.create(null);
-  for (const key of keys) {
-    const d = Object.getOwnPropertyDescriptor(input, key);
-    if (!d || !("value" in d) || !d.enumerable)
-      fail9();
-    out[key] = d.value;
-  }
-  return out;
-}
-function array2(input, maximum, minimum = 0) {
-  if (!input || typeof input !== "object" || types9.isProxy(input) || !Array.isArray(input) || Object.getPrototypeOf(input) !== Array.prototype || Object.getOwnPropertySymbols(input).length)
-    fail9();
-  const length = input.length;
-  if (length > maximum)
-    fail9("bound");
-  if (length < minimum)
-    fail9();
-  if (Object.getOwnPropertyNames(input).length !== length + 1)
-    fail9();
-  const out = [];
-  for (let i = 0;i < length; i++) {
-    const d = Object.getOwnPropertyDescriptor(input, String(i));
-    if (!d || !("value" in d) || !d.enumerable)
-      fail9();
-    out.push(d.value);
-  }
-  return out;
-}
-function checkpointMemberName(name) {
-  if (typeof name !== "string" || name.length > 128 || !/^[a-z0-9][a-z0-9.-]*$/.test(name) || name.includes(".."))
-    fail9();
-  return name;
-}
-function member2(input) {
-  const v = object6(input, ["name", "size", "sha256"]);
-  return { name: checkpointMemberName(v.name), size: integer2(v.size, 0, PLACEMENT_CHECKPOINT_MANIFEST_MAX_BYTES * 4), sha256: hex6(v.sha256) };
-}
-function members(input, maximum, minimum = 0) {
-  const out = array2(input, maximum, minimum).map(member2);
-  for (let i = 1;i < out.length; i++)
-    if (out[i - 1].name >= out[i].name)
-      fail9();
-  return out;
-}
-function sealed(body, v, maximum) {
-  const value = { ...body, seal: hashJSON(body) };
-  if (v && hex6(v.seal) !== value.seal)
-    fail9();
-  bounded4(value, maximum);
-  return value;
-}
-function checkpointWriterGenesis(epochHash, activationHash, manifestHash, previousHead) {
-  return hashJSON(["agent-mem.sync-placement-writer-window-genesis/v1", hex6(epochHash), hex6(activationHash), hex6(manifestHash), hex6(previousHead)]);
-}
-function checkpointCommitGenesis(epochHash) {
-  return hashJSON(["agent-mem.sync-placement-checkpoint-genesis/v1", hex6(epochHash)]);
-}
-function catalogPage(input) {
-  const v = object6(input, ["schema", "epochHash", "window", "page", "entries"]);
-  if (v.schema !== PLACEMENT_CHECKPOINT_CATALOG_SCHEMA)
-    fail9();
-  const window = integer2(v.window, 1, PLACEMENT_CHECKPOINT_LIMIT), entries = array2(v.entries, 4096).map((item) => {
-    const e = object6(item, ["attemptHash", "window", "members"]);
-    return { attemptHash: hex6(e.attemptHash), window: integer2(e.window, 0, window - 1), members: members(e.members, 4096, 1) };
-  });
-  for (let i = 1;i < entries.length; i++)
-    if (entries[i - 1].attemptHash >= entries[i].attemptHash)
-      fail9();
-  const page = { schema: PLACEMENT_CHECKPOINT_CATALOG_SCHEMA, epochHash: hex6(v.epochHash), window, page: integer2(v.page, 0, 4095), entries };
-  bounded4(page, PLACEMENT_CHECKPOINT_PAGE_MAX_BYTES);
-  return page;
-}
-function validateCheckpointCatalogPage(value) {
-  return catalogPage(value);
-}
-function validateCheckpointProjection(input) {
-  const v = object6(input, ["schema", "epochHash", "window", "journal", "projectionHash"]);
-  if (v.schema !== PLACEMENT_CHECKPOINT_PROJECTION_SCHEMA)
-    fail9();
-  const journal = object6(v.journal, ["sequence", "headHash"]);
-  const value = {
-    schema: PLACEMENT_CHECKPOINT_PROJECTION_SCHEMA,
-    epochHash: hex6(v.epochHash),
-    window: integer2(v.window, 1, PLACEMENT_CHECKPOINT_LIMIT),
-    journal: { sequence: integer2(journal.sequence, 0, 20000), headHash: hex6(journal.headHash) },
-    projectionHash: hex6(v.projectionHash)
-  };
-  bounded4(value, PLACEMENT_CHECKPOINT_PAGE_MAX_BYTES);
-  return value;
-}
-function manifest(input, isSealed) {
-  const v = object6(input, ["schema", "epochHash", "activationHash", "window", "previousManifestHash", "archived", "journal", "writer", "catalog", "projection", ...isSealed ? ["seal"] : []]);
-  if (v.schema !== PLACEMENT_CHECKPOINT_MANIFEST_SCHEMA)
-    fail9();
-  const window = integer2(v.window, 1, PLACEMENT_CHECKPOINT_LIMIT), archived = object6(v.archived, ["window", "members"]);
-  const journal = object6(v.journal, ["sequence", "headHash", "chunks"]), writer = object6(v.writer, ["sequence", "headHash"]);
-  const previous = v.previousManifestHash === null ? null : hex6(v.previousManifestHash);
-  if (window === 1 !== (previous === null))
-    fail9();
-  const body = {
-    schema: PLACEMENT_CHECKPOINT_MANIFEST_SCHEMA,
-    epochHash: hex6(v.epochHash),
-    activationHash: hex6(v.activationHash),
-    window,
-    previousManifestHash: previous,
-    archived: { window: integer2(archived.window, 0, window - 1), members: members(archived.members, 4096, 1) },
-    journal: { sequence: integer2(journal.sequence, 0, 20000), headHash: hex6(journal.headHash), chunks: integer2(journal.chunks, 0, 99999) },
-    writer: { sequence: integer2(writer.sequence, 0, 64 * (PLACEMENT_CHECKPOINT_LIMIT + 1)), headHash: hex6(writer.headHash) },
-    catalog: members(v.catalog, 4096),
-    projection: member2(v.projection)
-  };
-  if (body.archived.window !== window - 1 || body.projection.name !== PLACEMENT_CHECKPOINT_PROJECTION || body.catalog.some((page, index) => page.name !== checkpointCatalogName(index)))
-    fail9();
-  return sealed(body, isSealed ? v : undefined, PLACEMENT_CHECKPOINT_MANIFEST_MAX_BYTES);
-}
-function validateCheckpointManifest(value) {
-  return manifest(value, true);
-}
-function commit2(input, isSealed) {
-  const v = object6(input, ["schema", "epochHash", "window", "previousHash", "manifestHash", "writerRevisionHash", "writerCommitHash", ...isSealed ? ["seal"] : []]);
-  if (v.schema !== PLACEMENT_CHECKPOINT_COMMIT_SCHEMA)
-    fail9();
-  const body = {
-    schema: PLACEMENT_CHECKPOINT_COMMIT_SCHEMA,
-    epochHash: hex6(v.epochHash),
-    window: integer2(v.window, 1, PLACEMENT_CHECKPOINT_LIMIT),
-    previousHash: hex6(v.previousHash),
-    manifestHash: hex6(v.manifestHash),
-    writerRevisionHash: hex6(v.writerRevisionHash),
-    writerCommitHash: hex6(v.writerCommitHash)
-  };
-  return sealed(body, isSealed ? v : undefined, 1024);
-}
-function validateCheckpointCommit(value) {
-  return commit2(value, true);
-}
-function intent2(input, isSealed) {
-  const v = object6(input, ["schema", "epochHash", "window", "previousLogBytes", "previousLogHash", "manifest", "commit", "pages", "projection", "writerRevision", "writerCommit", ...isSealed ? ["seal"] : []]);
-  if (v.schema !== PLACEMENT_CHECKPOINT_INTENT_SCHEMA)
-    fail9();
-  const manifest = validateCheckpointManifest(v.manifest), genesis = checkpointWriterGenesis(manifest.epochHash, manifest.activationHash, manifest.seal, manifest.writer.headHash);
-  let writerRevision, writerCommit;
-  try {
-    writerRevision = validateWriterRevision(v.writerRevision, genesis);
-    writerCommit = validateWriterCommit(v.writerCommit);
-  } catch {
-    return fail9();
-  }
-  const body = {
-    schema: PLACEMENT_CHECKPOINT_INTENT_SCHEMA,
-    epochHash: hex6(v.epochHash),
-    window: integer2(v.window, 1, PLACEMENT_CHECKPOINT_LIMIT),
-    previousLogBytes: integer2(v.previousLogBytes, 0, PLACEMENT_CHECKPOINT_COMMITS_MAX_BYTES),
-    previousLogHash: hex6(v.previousLogHash),
-    manifest,
-    commit: validateCheckpointCommit(v.commit),
-    pages: array2(v.pages, 4096).map(catalogPage),
-    projection: validateCheckpointProjection(v.projection),
-    writerRevision,
-    writerCommit
-  };
-  const digestOf = (value) => {
-    const bytes = Buffer.from(canonicalJSON(value) + `
-`);
-    return { size: bytes.length, sha256: createHash4("sha256").update(bytes).digest("hex") };
-  };
-  const pageOk = (page, index) => {
-    const m = manifest.catalog[index], d = digestOf(page);
-    return !!m && m.size === d.size && m.sha256 === d.sha256;
-  };
-  const projection = digestOf(body.projection);
-  if (manifest.epochHash !== body.epochHash || manifest.window !== body.window || body.commit.epochHash !== body.epochHash || body.commit.window !== body.window || body.commit.manifestHash !== manifest.seal || body.pages.length !== manifest.catalog.length || !body.pages.every(pageOk) || manifest.projection.size !== projection.size || manifest.projection.sha256 !== projection.sha256 || body.projection.window !== body.window || body.projection.epochHash !== body.epochHash || writerRevision.sequence !== 1 || writerRevision.epochHash !== body.epochHash || writerRevision.activationHash !== manifest.activationHash || writerRevision.journal.sequence !== manifest.journal.sequence || writerRevision.journal.headHash !== manifest.journal.headHash || canonicalJSON(createWriterCommit(writerRevision, genesis)) !== canonicalJSON(writerCommit) || body.commit.writerRevisionHash !== writerRevision.seal || body.commit.writerCommitHash !== writerCommit.seal)
-    fail9();
-  return sealed(body, isSealed ? v : undefined, PLACEMENT_CHECKPOINT_INTENT_MAX_BYTES);
-}
-function validateCheckpointIntent(value) {
-  return intent2(value, true);
-}
-var PLACEMENT_CHECKPOINT_DIR = "sync-placement-checkpoints", PLACEMENT_CHECKPOINT_COMMITS = "commits.jsonl", PLACEMENT_CHECKPOINT_INTENT = "intent.json", PLACEMENT_CHECKPOINT_WINDOWS = "windows", PLACEMENT_CHECKPOINT_MANIFEST = "checkpoint-manifest.json", PLACEMENT_CHECKPOINT_PROJECTION = "checkpoint-projection.json", PLACEMENT_CHECKPOINT_LIMIT = 256, PLACEMENT_CHECKPOINT_PAGE_MAX_BYTES, PLACEMENT_CHECKPOINT_MANIFEST_MAX_BYTES, PLACEMENT_CHECKPOINT_COMMITS_MAX_BYTES, PLACEMENT_CHECKPOINT_INTENT_MAX_BYTES, PLACEMENT_CHECKPOINT_ARCHIVE_MAX_MEMBERS = 65536, PLACEMENT_CHECKPOINT_ARCHIVE_MAX_BYTES, PLACEMENT_CHECKPOINT_MANIFEST_SCHEMA = "agent-mem.sync-placement-checkpoint-manifest/v1", PLACEMENT_CHECKPOINT_CATALOG_SCHEMA = "agent-mem.sync-placement-checkpoint-catalog/v1", PLACEMENT_CHECKPOINT_PROJECTION_SCHEMA = "agent-mem.sync-placement-checkpoint-projection/v1", PLACEMENT_CHECKPOINT_COMMIT_SCHEMA = "agent-mem.sync-placement-checkpoint-commit/v1", PLACEMENT_CHECKPOINT_INTENT_SCHEMA = "agent-mem.sync-placement-checkpoint-intent/v1", hex6 = (input) => {
-  if (typeof input !== "string" || input.length !== 64 || !/^[a-f0-9]+$/.test(input))
-    fail9();
-  return input;
-}, integer2 = (input, minimum, maximum) => {
-  if (typeof input !== "number" || !Number.isSafeInteger(input) || input < minimum || input > maximum)
-    fail9();
-  return input;
-}, checkpointWindowName = (window) => String(integer2(window, 1, PLACEMENT_CHECKPOINT_LIMIT)).padStart(5, "0"), checkpointCatalogName = (page) => `checkpoint-catalog-${String(integer2(page, 0, 4095)).padStart(5, "0")}.json`, isCheckpointSealedName = (name) => name === PLACEMENT_CHECKPOINT_MANIFEST || name === PLACEMENT_CHECKPOINT_PROJECTION || /^checkpoint-catalog-\d{5}\.json$/.test(name), bounded4 = (value, maximum) => {
-  if (Buffer.byteLength(canonicalJSON(value) + `
-`) > maximum)
-    fail9("bound");
-};
-var init_sync_placement_checkpoint_format = __esm(() => {
-  init_generation();
-  init_sync_placement_journal_format();
-  init_sync_placement_writer_revision_format();
-  PLACEMENT_CHECKPOINT_PAGE_MAX_BYTES = 64 * 1024;
-  PLACEMENT_CHECKPOINT_MANIFEST_MAX_BYTES = 256 * 1024;
-  PLACEMENT_CHECKPOINT_COMMITS_MAX_BYTES = PLACEMENT_CHECKPOINT_LIMIT * 1024;
-  PLACEMENT_CHECKPOINT_INTENT_MAX_BYTES = 1024 * 1024;
-  PLACEMENT_CHECKPOINT_ARCHIVE_MAX_BYTES = 8 * 1024 ** 3;
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-checkpoint-storage.ts
-import { createHash as createHash5 } from "crypto";
-import { closeSync as closeSync6, constants as constants6, fstatSync as fstatSync6, lstatSync as lstatSync13, opendirSync, openSync as openSync6, readSync as readSync6 } from "fs";
-import { join as join14 } from "path";
-function fail10(code = "corrupt") {
-  throw new SyncPlacementJournalError(code);
-}
-function owned3(s, directory = false) {
-  const uid = process.getuid?.();
-  if (uid === undefined || s.uid !== BigInt(uid) || (s.mode & 0o077n) !== 0n || s.isSymbolicLink() || (directory ? !s.isDirectory() : !s.isFile() || s.nlink !== 1n))
-    fail10();
-}
-function state(file, directory = false) {
-  const s = lstatSync13(file, { bigint: true, throwIfNoEntry: false });
-  if (s)
-    owned3(s, directory);
-  return s;
-}
-function list3(dir, maximum) {
-  const reader = opendirSync(dir), out = [];
-  try {
-    for (;; ) {
-      const entry = reader.readSync();
-      if (!entry)
-        break;
-      if (out.length >= maximum)
-        fail10("bound");
-      out.push(entry.name);
-    }
-  } finally {
-    reader.closeSync();
-  }
-  return out.sort();
-}
-function read(file, maximum) {
-  const before = state(file);
-  if (!before)
-    return;
-  if (before.size > BigInt(maximum))
-    fail10("bound");
-  const fd = openSync6(file, constants6.O_RDONLY | constants6.O_NOFOLLOW | constants6.O_NONBLOCK);
-  try {
-    const opened = fstatSync6(fd, { bigint: true });
-    owned3(opened);
-    if (stamp(opened) !== stamp(before))
-      fail10("changed");
-    const bytes = Buffer.alloc(Number(opened.size) + 1);
-    let at = 0;
-    while (at < bytes.length) {
-      const n = readSync6(fd, bytes, at, bytes.length - at, at);
-      if (!n)
-        break;
-      at += n;
-    }
-    if (at !== Number(opened.size) || stamp(fstatSync6(fd, { bigint: true })) !== stamp(opened) || stamp(state(file) ?? before) !== stamp(opened))
-      fail10("changed");
-    return { bytes: bytes.subarray(0, at), stat: opened };
-  } finally {
-    closeSync6(fd);
-  }
-}
-function decode(bytes, validate) {
-  if (!bytes.length || bytes.at(-1) !== 10)
-    fail10("pending");
-  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  let value;
-  try {
-    value = validate(JSON.parse(text));
-  } catch {
-    return fail10();
-  }
-  if (canonicalJSON(value) + `
-` !== text)
-    fail10();
-  return value;
-}
-function sealedMember(dir, expected, maximum) {
-  const found = read(join14(dir, expected.name), maximum);
-  if (!found || found.bytes.length !== expected.size || sha(found.bytes) !== expected.sha256)
-    fail10();
-  return found.bytes;
-}
-function verifyArchive(archived) {
-  const stamps = [];
-  let members = 0, bytes = 0;
-  for (const window of archived) {
-    const names = list3(window.dir, 4097);
-    if (canonicalJSON(names) !== canonicalJSON(window.members.map((member) => member.name)))
-      fail10();
-    for (const member of window.members) {
-      const s = state(join14(window.dir, member.name));
-      if (!s || s.size !== BigInt(member.size))
-        fail10();
-      stamps.push([window.window, member.name, member.sha256, stamp(s)]);
-      members++;
-      bytes += member.size;
-    }
-  }
-  if (members > PLACEMENT_CHECKPOINT_ARCHIVE_MAX_MEMBERS || bytes > PLACEMENT_CHECKPOINT_ARCHIVE_MAX_BYTES)
-    fail10("bound");
-  const key = canonicalJSON(stamps);
-  if (archiveProof !== key) {
-    for (const window of archived)
-      for (const member of window.members)
-        sealedMember(window.dir, member, MEMBER_MAX_BYTES);
-    archiveProof = key;
-  }
-  return sha(Buffer.from(key));
-}
-function resolvePlacementWindow(homeInput, epochHash) {
-  if (typeof epochHash !== "string" || !hex7(epochHash))
-    fail10("invalid");
-  const home = realPath(homeInput);
-  const homeStat = state(home, true);
-  if (!homeStat)
-    fail10("changed");
-  const epochDir = join14(home, "sync-placement", "epochs", epochHash), root = join14(home, PLACEMENT_CHECKPOINT_DIR), checkpointDir = join14(root, epochHash);
-  const windowsDir = join14(checkpointDir, PLACEMENT_CHECKPOINT_WINDOWS), empty = sha(Buffer.alloc(0));
-  const base = {
-    home,
-    epochHash,
-    epochDir,
-    checkpointDir,
-    window: 0,
-    dir: epochDir,
-    parents: [home, join14(home, "sync-placement"), join14(home, "sync-placement", "epochs")],
-    archived: [],
-    manifests: [],
-    commits: [],
-    catalog: new Map,
-    pending: false,
-    logBytes: 0,
-    logHash: empty
-  };
-  const rootStat = state(root, true);
-  if (!rootStat)
-    return { ...base, token: placementWindowToken(home, epochHash) };
-  for (const name of list3(root, 4096))
-    if (!hex7(name))
-      fail10();
-  const dirStat = state(checkpointDir, true);
-  if (!dirStat)
-    return { ...base, token: placementWindowToken(home, epochHash) };
-  for (const name of list3(checkpointDir, 4))
-    if (![PLACEMENT_CHECKPOINT_COMMITS, PLACEMENT_CHECKPOINT_INTENT, PLACEMENT_CHECKPOINT_WINDOWS].includes(name))
-      fail10();
-  const intentFile = read(join14(checkpointDir, PLACEMENT_CHECKPOINT_INTENT), PLACEMENT_CHECKPOINT_INTENT_MAX_BYTES);
-  let intent;
-  if (intentFile && intentFile.bytes.length && intentFile.bytes.at(-1) === 10)
-    intent = decode(intentFile.bytes, validateCheckpointIntent);
-  if (intent && intent.epochHash !== epochHash)
-    fail10();
-  const logFile = read(join14(checkpointDir, PLACEMENT_CHECKPOINT_COMMITS), PLACEMENT_CHECKPOINT_COMMITS_MAX_BYTES), log = logFile?.bytes ?? Buffer.alloc(0);
-  const complete = log.lastIndexOf(10) + 1, torn = complete !== log.length;
-  if (torn && !intentFile)
-    fail10("pending");
-  if (logFile && !log.length && !intentFile)
-    fail10("pending");
-  const commits = [];
-  let head = checkpointCommitGenesis(epochHash), at = 0;
-  while (at < complete) {
-    const end = log.indexOf(10, at), commit = decode(log.subarray(at, end + 1), validateCheckpointCommit);
-    at = end + 1;
-    if (commits.length >= PLACEMENT_CHECKPOINT_LIMIT)
-      fail10("bound");
-    if (commit.epochHash !== epochHash || commit.window !== commits.length + 1 || commit.previousHash !== head)
-      fail10();
-    commits.push(commit);
-    head = commit.seal;
-  }
-  if (intent && (intent.window < commits.length || intent.window > commits.length + 1))
-    fail10();
-  const windows = state(windowsDir, true) ? list3(windowsDir, PLACEMENT_CHECKPOINT_LIMIT + 1) : [];
-  const expected = commits.map((commit) => checkpointWindowName(commit.window));
-  if (intent && intent.window === commits.length + 1 && windows.length === expected.length + 1)
-    expected.push(checkpointWindowName(intent.window));
-  if (canonicalJSON(windows) !== canonicalJSON(expected) || commits.length && !state(windowsDir, true))
-    fail10();
-  const manifests = [], archived = [], catalog = new Map;
-  let projection;
-  for (const commit of commits) {
-    const dir = join14(windowsDir, checkpointWindowName(commit.window));
-    state(dir, true) ?? fail10();
-    const bytes = read(join14(dir, PLACEMENT_CHECKPOINT_MANIFEST), PLACEMENT_CHECKPOINT_MANIFEST_MAX_BYTES)?.bytes ?? fail10();
-    const manifest = decode(bytes, validateCheckpointManifest), previous = manifests.at(-1);
-    if (manifest.seal !== commit.manifestHash || manifest.epochHash !== epochHash || manifest.window !== commit.window || manifest.previousManifestHash !== (previous?.seal ?? null))
-      fail10();
-    if (previous && (manifest.journal.sequence < previous.journal.sequence || manifest.writer.sequence < previous.writer.sequence))
-      fail10();
-    const frozen = { window: manifest.archived.window, dir: manifest.archived.window ? join14(windowsDir, checkpointWindowName(manifest.archived.window)) : epochDir, members: manifest.archived.members };
-    if (frozen.members.some((member) => member === undefined || member.name === "append-intent.json"))
-      fail10();
-    archived.push(frozen);
-    const publications = new Map;
-    for (const member of frozen.members) {
-      const match = /^publication-([a-f0-9]{64})-/.exec(member.name);
-      if (!match)
-        continue;
-      publications.set(match[1], [...publications.get(match[1]) ?? [], member]);
-    }
-    let cataloged = 0;
-    for (const [index, page] of manifest.catalog.entries()) {
-      const value = decode(sealedMember(dir, page, PLACEMENT_CHECKPOINT_PAGE_MAX_BYTES), validateCheckpointCatalogPage);
-      if (value.epochHash !== epochHash || value.window !== commit.window || value.page !== index)
-        fail10();
-      for (const entry of value.entries) {
-        const held = publications.get(entry.attemptHash);
-        if (entry.window !== frozen.window || !held || catalog.has(entry.attemptHash) || canonicalJSON(held) !== canonicalJSON(entry.members))
-          fail10();
-        catalog.set(entry.attemptHash, { attemptHash: entry.attemptHash, window: frozen.window, dir: frozen.dir, members: entry.members });
-        cataloged++;
-      }
-    }
-    if (cataloged !== publications.size)
-      fail10();
-    projection = decode(sealedMember(dir, manifest.projection, PLACEMENT_CHECKPOINT_PAGE_MAX_BYTES), validateCheckpointProjection);
-    if (projection.epochHash !== epochHash || projection.window !== commit.window || canonicalJSON(projection.journal) !== canonicalJSON({ sequence: manifest.journal.sequence, headHash: manifest.journal.headHash }))
-      fail10();
-    const genesis = checkpointWriterGenesis(epochHash, manifest.activationHash, manifest.seal, manifest.writer.headHash);
-    const revision = decode(read(join14(dir, writerRevisionFile(1)), WRITER_REVISION_MAX_BYTES)?.bytes ?? fail10(), (value) => validateWriterRevision(value, genesis));
-    const writerLog = read(join14(dir, WRITER_COMMIT_LOG), WRITER_COMMIT_MAX_BYTES)?.bytes ?? fail10(), first = writerLog.indexOf(10);
-    if (first < 0)
-      fail10();
-    const writerCommit = decode(writerLog.subarray(0, first + 1), validateWriterCommit);
-    if (revision.seal !== commit.writerRevisionHash || writerCommit.seal !== commit.writerCommitHash)
-      fail10();
-    manifests.push(manifest);
-  }
-  if (archived.length)
-    verifyArchive(archived);
-  const window = commits.length, dir = window ? join14(windowsDir, checkpointWindowName(window)) : epochDir;
-  const token = placementWindowToken(home, epochHash);
-  if (logFile && !token.includes(stamp(logFile.stat)) || intentFile && !token.includes(stamp(intentFile.stat)))
-    fail10("changed");
-  return {
-    home,
-    epochHash,
-    epochDir,
-    checkpointDir,
-    window,
-    dir,
-    archived,
-    manifests,
-    commits,
-    catalog,
-    ...projection ? { projection } : {},
-    parents: window ? [home, root, checkpointDir, windowsDir] : base.parents,
-    pending: !!intentFile || torn,
-    ...intent ? { intent } : {},
-    logBytes: log.length,
-    logHash: sha(log),
-    token
-  };
-}
-function placementWindowToken(home, epochHash) {
-  const root = join14(home, PLACEMENT_CHECKPOINT_DIR), dir = join14(root, epochHash), windows = join14(dir, PLACEMENT_CHECKPOINT_WINDOWS);
-  const rootStat = state(root, true);
-  if (!rootStat)
-    return canonicalJSON(["none"]);
-  const dirStat = state(dir, true);
-  if (!dirStat)
-    return canonicalJSON(["root", String(rootStat.dev), String(rootStat.ino)]);
-  const log = state(join14(dir, PLACEMENT_CHECKPOINT_COMMITS)), intent = state(join14(dir, PLACEMENT_CHECKPOINT_INTENT)), windowsStat = state(windows, true);
-  const rows = [String(rootStat.dev), String(rootStat.ino), stamp(dirStat), log ? stamp(log) : null, intent ? stamp(intent) : null];
-  if (windowsStat) {
-    rows.push(stamp(windowsStat));
-    for (const name of list3(windows, PLACEMENT_CHECKPOINT_LIMIT + 1)) {
-      const s = state(join14(windows, name), true);
-      if (!s)
-        fail10("changed");
-      rows.push([name, String(s.dev), String(s.ino)]);
-    }
-  }
-  return canonicalJSON(["checkpoint", rows]);
-}
-var MEMBER_MAX_BYTES, sha = (bytes) => createHash5("sha256").update(bytes).digest("hex"), stamp = (s) => [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].map(String).join(":"), hex7 = (value) => value.length === 64 && /^[a-f0-9]+$/.test(value), archiveProof;
-var init_sync_placement_checkpoint_storage = __esm(() => {
-  init_generation();
-  init_platform();
-  init_sync_placement_journal_format();
-  init_sync_placement_checkpoint_format();
-  init_sync_placement_writer_revision_format();
-  init_sync_placement_journal_format();
-  MEMBER_MAX_BYTES = 1024 * 1024;
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-writer-history.ts
-import { createHash as createHash6 } from "crypto";
-import { closeSync as closeSync7, constants as constants7, fstatSync as fstatSync7, fsyncSync, linkSync, lstatSync as lstatSync14, openSync as openSync7, opendirSync as opendirSync2, readSync as readSync7, unlinkSync, writeSync } from "fs";
-import { dirname as dirname5, join as join15 } from "path";
-import { types as types10 } from "util";
-function fail11(code = "invalid") {
-  throw new SharedWriterRevisionError(code);
-}
-function safe2(work) {
-  try {
-    return work();
-  } catch (error) {
-    if (error && typeof error === "object" && !types10.isProxy(error) && error instanceof SharedWriterRevisionError) {
-      const code = Object.getOwnPropertyDescriptor(error, "code");
-      if (code && "value" in code && ["invalid", "bound", "changed", "pending", "checkpoint-pending", "staging", "cap"].includes(code.value))
-        throw new SharedWriterRevisionError(code.value);
-    }
-    return fail11();
-  }
-}
-function owned4(s, dir = false, links = [1n]) {
-  if (s.isSymbolicLink() || s.uid !== BigInt(process.getuid?.() ?? -1) || (dir ? !s.isDirectory() || (s.mode & 0o077n) !== 0n : !s.isFile() || !links.includes(s.nlink) || (s.mode & 0o777n) !== 0o600n))
-    fail11();
-}
-function checkedDir(file) {
-  const s = lstatSync14(file, { bigint: true });
-  owned4(s, true);
-  return s;
-}
-function read2(file, max, checks = [], links = [1n]) {
-  const before = lstatSync14(file, { bigint: true, throwIfNoEntry: false });
-  if (!before) {
-    checks.push(() => {
-      if (lstatSync14(file, { throwIfNoEntry: false }))
-        fail11("changed");
-    });
-    return;
-  }
-  owned4(before, false, links);
-  if (before.size > BigInt(max))
-    fail11("bound");
-  const fd = openSync7(file, constants7.O_RDONLY | constants7.O_NOFOLLOW | constants7.O_NONBLOCK);
-  try {
-    const opened = fstatSync7(fd, { bigint: true });
-    owned4(opened, false, links);
-    if (stamp2(opened) !== stamp2(before))
-      fail11("changed");
-    const buffer = Buffer.alloc(Number(opened.size) + 1);
-    let at = 0;
-    while (at < buffer.length) {
-      const n = readSync7(fd, buffer, at, buffer.length - at, at);
-      if (!n)
-        break;
-      at += n;
-    }
-    if (at !== Number(opened.size) || stamp2(fstatSync7(fd, { bigint: true })) !== stamp2(opened) || stamp2(lstatSync14(file, { bigint: true })) !== stamp2(opened))
-      fail11("changed");
-    checks.push(() => {
-      const now = lstatSync14(file, { bigint: true });
-      owned4(now, false, links);
-      if (stamp2(now) !== stamp2(opened))
-        fail11("changed");
-    });
-    return { bytes: buffer.subarray(0, at), stat: opened };
-  } finally {
-    closeSync7(fd);
-  }
-}
-function decode2(bytes, validate) {
-  const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes), result = validate(JSON.parse(text));
-  if (!bytes.equals(encode(result)))
-    fail11();
-  return result;
-}
-function binding(value) {
-  if (!value || typeof value !== "object" || types10.isProxy(value) || Object.getOwnPropertySymbols(value).length)
-    fail11();
-  const descriptors = Object.getOwnPropertyDescriptors(value), keys = ["epochHash", "activationHash", "homeHash", "generation"];
-  if (Object.keys(descriptors).some((key) => ![...keys, "initialLocatorHash"].includes(key)))
-    fail11();
-  const result = {};
-  for (const key of keys) {
-    const d = descriptors[key];
-    if (!d || !("value" in d) || !d.enumerable || typeof d.value !== "string" || d.value.length !== (key === "generation" ? 32 : 64) || !/^[a-f0-9]+$/.test(d.value))
-      fail11();
-    result[key] = d.value;
-  }
-  const locator = descriptors.initialLocatorHash;
-  if (locator) {
-    if (!("value" in locator) || !locator.enumerable || typeof locator.value !== "string" || locator.value.length !== 64 || !/^[a-f0-9]+$/.test(locator.value))
-      fail11();
-    result.initialLocatorHash = locator.value;
-  }
-  return result;
-}
-function paths(homeInput, input) {
-  const home = realPath(homeInput), original = checkedDir(homeInput), root = checkedDir(home);
-  if (identity2(original) !== identity2(root) || !homeIdentityMatches(input.homeHash, home, root))
-    fail11("changed");
-  let window;
-  try {
-    window = resolvePlacementWindow(home, input.epochHash);
-  } catch (error) {
-    throw checkpointError(error);
-  }
-  if (window.pending)
-    throw new SharedWriterRevisionError("checkpoint-pending");
-  const dirs = [[home, root]];
-  for (const dir of [...window.parents.slice(1), window.dir])
-    dirs.push([dir, checkedDir(dir)]);
-  const manifest = window.manifests.at(-1);
-  const genesis = manifest ? checkpointWriterGenesis(input.epochHash, input.activationHash, manifest.seal, manifest.writer.headHash) : writerInventoryGenesis(input.epochHash, input.activationHash);
-  return { home, epoch: window.dir, intent: join15(home, WRITER_RENEWAL_INTENT_FILE), log: join15(window.dir, WRITER_COMMIT_LOG), dirs, window, genesis };
-}
-function checkpointError(error) {
-  const code = error && typeof error === "object" && !types10.isProxy(error) && error instanceof SyncPlacementJournalError ? Object.getOwnPropertyDescriptor(error, "code")?.value : undefined;
-  return new SharedWriterRevisionError(code === "pending" ? "checkpoint-pending" : code === "bound" ? "bound" : code === "changed" ? "changed" : "invalid");
-}
-function archivedWriters(p, b) {
-  const out = { commits: [], anchors: [] };
-  let genesis = writerInventoryGenesis(b.epochHash, b.activationHash), previous = 0;
-  for (const [index, window] of p.window.archived.entries()) {
-    const manifest = p.window.manifests[index], names = new Set(window.members.map((member) => member.name));
-    let head = genesis, local = 0;
-    if (names.has(WRITER_COMMIT_LOG)) {
-      const log = read2(join15(window.dir, WRITER_COMMIT_LOG), WRITER_COMMIT_MAX_BYTES)?.bytes ?? fail11();
-      if (!log.length || log.at(-1) !== 10)
-        fail11();
-      let at = 0;
-      while (at < log.length) {
-        const end = log.indexOf(10, at);
-        const commit = decode2(log.subarray(at, end + 1), validateWriterCommit);
-        at = end + 1;
-        if (++local > WRITER_REVISION_LIMIT || commit.epochHash !== b.epochHash || commit.sequence !== local || commit.previousHash !== head)
-          fail11();
-        const revision = decode2(read2(join15(window.dir, writerRevisionFile(local)), WRITER_REVISION_MAX_BYTES)?.bytes ?? fail11(), (value) => validateWriterRevision(value, genesis));
-        boundRevision(revision, b);
-        if (revision.previousHash !== head || canonicalJSON(createWriterCommit(revision, genesis)) !== canonicalJSON(commit))
-          fail11();
-        if (out.current && revision.initialLocatorHash !== out.current.initialLocatorHash)
-          fail11();
-        if (revision.journal.sequence < previous)
-          fail11();
-        previous = revision.journal.sequence;
-        out.anchors.push({ ...revision.journal });
-        out.commits.push(commit);
-        out.current = revision;
-        head = commit.seal;
-      }
-    }
-    for (const name of names)
-      if (name.startsWith("writer-") && name !== WRITER_COMMIT_LOG && !(/^writer-revision-(\d{5})\.json$/.test(name) && Number(name.slice(16, 21)) <= local))
-        fail11();
-    if (manifest.writer.headHash !== head || manifest.writer.sequence !== out.commits.length)
-      fail11();
-    genesis = checkpointWriterGenesis(b.epochHash, b.activationHash, manifest.seal, head);
-  }
-  return out;
-}
-function manifest2(p) {
-  const iterator = opendirSync2(p.epoch), names = [];
-  let count = 0;
-  try {
-    for (;; ) {
-      const entry = iterator.readSync();
-      if (!entry)
-        break;
-      if (++count > 255)
-        fail11("bound");
-      if (entry.name.startsWith("writer-")) {
-        if (entry.name !== WRITER_COMMIT_LOG && !/^writer-revision-\d{5}\.json$/.test(entry.name))
-          fail11();
-        names.push(entry.name);
-      }
-    }
-  } finally {
-    iterator.closeSync();
-  }
-  return names.sort();
-}
-function boundRevision(revision, b) {
-  if (revision.epochHash !== b.epochHash || revision.activationHash !== b.activationHash || revision.homeHash !== b.homeHash || revision.generation !== b.generation || b.initialLocatorHash !== undefined && revision.initialLocatorHash !== b.initialLocatorHash)
-    fail11();
-}
-function intentCodec(value) {
-  let genesis;
-  try {
-    const revision = value.revision;
-    if (revision?.sequence === 1 && typeof revision.previousHash === "string")
-      genesis = revision.previousHash;
-  } catch {
-    fail11();
-  }
-  return validateWriterRenewalIntent(value, genesis);
-}
-function writerRenewalIntentTempName(value) {
-  return WRITER_RENEWAL_INTENT_FILE + ".pending-" + sha2(encode(intentCodec(value)));
-}
-function isWriterRenewalIntentTempName(name) {
-  const match = new RegExp("^" + WRITER_RENEWAL_INTENT_FILE.replaceAll(".", "\\.") + "\\.pending-[a-f0-9]{64}$").exec(name);
-  return !!match && match[0] === name;
-}
-function intentTemps(p) {
-  const iterator = opendirSync2(p.home), out = [];
-  let count = 0, bytes = 0;
-  try {
-    for (;; ) {
-      const item = iterator.readSync();
-      if (!item)
-        break;
-      if (++count > 20000 || (bytes += Buffer.byteLength(item.name)) > 8 * 1024 * 1024)
-        fail11("bound");
-      if (item.name.startsWith(WRITER_RENEWAL_INTENT_FILE + ".pending-")) {
-        if (!isWriterRenewalIntentTempName(item.name))
-          fail11();
-        if (out.length >= 256)
-          fail11("bound");
-        out.push(item.name);
-      }
-    }
-  } finally {
-    iterator.closeSync();
-  }
-  return out.sort();
-}
-function readIntent(p, checks, expected, ignoreUnpublishedStaging = false) {
-  const names = intentTemps(p);
-  if (!ignoreUnpublishedStaging)
-    checks.push(() => {
-      if (canonicalJSON(intentTemps(p)) !== canonicalJSON(names))
-        fail11("changed");
-    });
-  const final = read2(p.intent, WRITER_RENEWAL_INTENT_MAX_BYTES, checks, [1n, 2n]);
-  if (!final && names.length) {
-    if (ignoreUnpublishedStaging)
-      return {};
-    fail11("staging");
-  }
-  if (names.length > 1)
-    fail11();
-  const temp = names[0] ? join15(p.home, names[0]) : undefined;
-  const staging = temp ? read2(temp, WRITER_RENEWAL_INTENT_MAX_BYTES, checks, [1n, 2n]) : undefined;
-  if (!final && !staging)
-    return {};
-  const file = final ?? staging;
-  let intent;
-  if (expected) {
-    const full = encode(expected);
-    if (file.bytes.length > full.length || !file.bytes.equals(full.subarray(0, file.bytes.length)))
-      fail11();
-    intent = expected;
-  } else {
-    try {
-      intent = decode2(file.bytes, intentCodec);
-    } catch {
-      fail11("pending");
-    }
-  }
-  const full = encode(intent), known = join15(p.home, writerRenewalIntentTempName(intent));
-  if (temp && temp !== known)
-    fail11();
-  if (final) {
-    if (!final.bytes.equals(full))
-      fail11();
-    if (staging) {
-      if (final.stat.nlink !== 2n || staging.stat.nlink !== 2n || stamp2(final.stat) !== stamp2(staging.stat) || !staging.bytes.equals(full))
-        fail11();
-    } else if (final.stat.nlink !== 1n)
-      fail11();
-  } else if (staging.stat.nlink !== 1n)
-    fail11();
-  return { file, intent, temp };
-}
-function snapshot2(home, b, allowPending, expected, ignoreUnpublishedStaging = false) {
-  const p = paths(home, b), checks = [], names = manifest2(p);
-  for (const [dir, stat] of p.dirs)
-    checks.push(() => {
-      if (identity2(checkedDir(dir)) !== identity2(stat))
-        fail11("changed");
-    });
-  checks.push(() => {
-    let token;
-    try {
-      token = placementWindowToken(p.home, b.epochHash);
-    } catch {
-      fail11("changed");
-    }
-    if (token !== p.window.token)
-      fail11("changed");
-  });
-  checks.push(() => {
-    if (canonicalJSON(manifest2(p)) !== canonicalJSON(names))
-      fail11("changed");
-  });
-  const intentRead = readIntent(p, checks, expected, ignoreUnpublishedStaging), intentFile = intentRead.file;
-  let pending = intentRead.intent;
-  if (pending) {
-    if (!allowPending)
-      fail11("pending");
-    if (pending.home !== p.home)
-      fail11();
-    boundRevision(pending.revision, b);
-  } else if (expected)
-    fail11("pending");
-  const logFile = read2(p.log, WRITER_COMMIT_MAX_BYTES, checks), log = logFile?.bytes ?? Buffer.alloc(0);
-  const commits = [], anchors = [];
-  let current;
-  const archived = archivedWriters(p, b);
-  current = archived.current;
-  let head = p.genesis, previous = archived.anchors.at(-1)?.sequence ?? 0, completeBytes = log.length;
-  const lastLF = log.lastIndexOf(10);
-  if (lastLF !== log.length - 1) {
-    if (!pending)
-      fail11("pending");
-    completeBytes = lastLF + 1;
-  }
-  let at = 0;
-  while (at < completeBytes) {
-    const end = log.indexOf(10, at);
-    if (end < at)
-      fail11();
-    const commit = decode2(log.subarray(at, end + 1), validateWriterCommit);
-    at = end + 1;
-    if (commits.length >= WRITER_REVISION_LIMIT)
-      fail11("bound");
-    if (commit.epochHash !== b.epochHash || commit.sequence !== commits.length + 1 || commit.previousHash !== head)
-      fail11();
-    const file = join15(p.epoch, writerRevisionFile(commit.sequence)), raw = read2(file, WRITER_REVISION_MAX_BYTES, checks);
-    if (!raw)
-      fail11();
-    const revision = decode2(raw.bytes, (value) => validateWriterRevision(value, p.genesis));
-    boundRevision(revision, b);
-    if (revision.sequence !== commit.sequence || revision.previousHash !== head || canonicalJSON(createWriterCommit(revision, p.genesis)) !== canonicalJSON(commit))
-      fail11();
-    if (current && revision.initialLocatorHash !== current.initialLocatorHash)
-      fail11();
-    const prior = anchors.at(-1) ?? archived.anchors.at(-1);
-    if (revision.journal.sequence < previous || revision.journal.sequence === previous && prior && revision.journal.headHash !== prior.headHash)
-      fail11();
-    anchors.push({ ...revision.journal });
-    previous = revision.journal.sequence;
-    commits.push(commit);
-    current = revision;
-    head = commit.seal;
-  }
-  if (p.window.window && !commits.length)
-    fail11();
-  const expectedNames = new Set(commits.map((commit) => writerRevisionFile(commit.sequence)));
-  if (logFile)
-    expectedNames.add(WRITER_COMMIT_LOG);
-  if (pending) {
-    const start = pending.previousLogBytes, next = pending.revision.sequence;
-    if (start > log.length || sha2(log.subarray(0, start)) !== pending.previousLogHash || start > 0 && log[start - 1] !== 10)
-      fail11();
-    const beforeCount = commits.filter((commit) => commit.sequence < next).length;
-    if (beforeCount !== next - 1 || commits.length < next - 1 || commits.length > next)
-      fail11();
-    const beforeHead = next === 1 ? p.genesis : commits[next - 2].seal;
-    if (pending.revision.previousHash !== beforeHead || start !== committedPrefixLength(log, next - 1))
-      fail11();
-    const tail = log.subarray(start), line = encode(pending.commit);
-    if (tail.length > line.length || !tail.equals(line.subarray(0, tail.length)))
-      fail11();
-    const candidateFile = join15(p.epoch, writerRevisionFile(next)), candidate = read2(candidateFile, WRITER_REVISION_MAX_BYTES, checks), full = encode(pending.revision);
-    if (candidate) {
-      if (candidate.bytes.length > full.length || !candidate.bytes.equals(full.subarray(0, candidate.bytes.length)))
-        fail11();
-      expectedNames.add(writerRevisionFile(next));
-    }
-    if (tail.length && (!candidate || !candidate.bytes.equals(full)))
-      fail11();
-    if (current && current.initialLocatorHash !== pending.revision.initialLocatorHash)
-      fail11();
-    if (next > 1) {
-      const anchor = anchors[next - 2];
-      if (pending.revision.journal.sequence < anchor.sequence || pending.revision.journal.sequence === anchor.sequence && pending.revision.journal.headHash !== anchor.headHash)
-        fail11();
-    }
-  } else if (completeBytes !== log.length || logFile && commits.length === 0)
-    fail11("pending");
-  if (canonicalJSON([...expectedNames].sort()) !== canonicalJSON(names))
-    fail11();
-  const assertCurrent = () => safe2(() => {
-    for (const check of checks)
-      check();
-  });
-  assertCurrent();
-  return { paths: p, log, intentBytes: intentFile?.bytes, result: {
-    current,
-    commits: [...archived.commits, ...commits],
-    anchors: [...archived.anchors, ...anchors],
-    sequence: commits.length,
-    headHash: head,
-    window: p.window.window,
-    genesis: p.genesis,
-    logBytes: log.length,
-    logHash: sha2(log),
-    pending,
-    appendStarted: !!pending && log.length > pending.previousLogBytes,
-    assertCurrent
-  } };
-}
-function committedPrefixLength(log, count) {
-  let at = 0;
-  for (let n = 0;n < count; n++) {
-    const lf = log.indexOf(10, at);
-    if (lf < 0)
-      fail11();
-    at = lf + 1;
-  }
-  return at;
-}
-function readWriterHistory(home, input, options = {}) {
-  return safe2(() => snapshot2(home, binding(input), options.allowPending === true).result);
-}
-var encode = (value) => Buffer.from(canonicalJSON(value) + `
-`), sha2 = (value) => createHash6("sha256").update(value).digest("hex"), stamp2 = (s) => [s.dev, s.ino, s.uid, s.mode, s.nlink, s.size, s.mtimeNs, s.ctimeNs].map(String).join(":"), identity2 = (s) => [s.dev, s.ino, s.uid, s.mode].map(String).join(":");
-var init_sync_placement_writer_history = __esm(() => {
-  init_generation();
-  init_home_identity();
-  init_platform();
-  init_sync_placement_checkpoint_storage();
-  init_sync_placement_checkpoint_format();
-  init_sync_placement_journal_format();
-  init_mutation();
-  init_sync_placement_writer_revision_format();
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-batch-intent.ts
-import { createHash as createHash7 } from "crypto";
-import { types as types11 } from "util";
-function validatePlacementBatchIntent(value, epochHash) {
-  const row = object7(value, ["schema", "epochHash", "attemptHash", "previousHash", "records", "chunks", "seal"]);
-  if (row.schema !== "agent-mem.sync-placement-append-intent/v2" || row.epochHash !== epochHash || !hex8(epochHash) || !hex8(row.attemptHash) || !hex8(row.previousHash) || !hex8(row.seal))
-    return fail12();
-  let recordBytes = 0;
-  const records = array3(row.records, PLACEMENT_JOURNAL_MAX_RECORDS).map((value) => {
-    const record = validatePlacementRecord(value);
-    recordBytes += bytesOf(record).length;
-    if (recordBytes > PLACEMENT_BATCH_INTENT_MAX_BYTES)
-      return fail12();
-    return record;
-  });
-  let head = row.previousHash, sequence = records[0].sequence - 1;
-  for (const record of records) {
-    if (record.epochHash !== epochHash || record.previousHash !== head || record.sequence !== ++sequence)
-      return fail12();
-    head = record.seal;
-  }
-  let first = 0, previousIndex = -1;
-  const chunks = array3(row.chunks, PLACEMENT_JOURNAL_MAX_OBJECTS).map((value) => {
-    const chunk = object7(value, ["name", "prefixBytes", "prefixHash", "first", "count", "suffixHash"]);
-    if (typeof chunk.name !== "string" || !/^records-\d{5}\.jsonl$/.test(chunk.name) || !Number.isSafeInteger(chunk.prefixBytes) || chunk.prefixBytes < 0 || !hex8(chunk.prefixHash) || !Number.isSafeInteger(chunk.first) || chunk.first !== first || !Number.isSafeInteger(chunk.count) || chunk.count < 1 || !hex8(chunk.suffixHash))
-      return fail12();
-    const index = Number(chunk.name.slice(8, 13)), count = chunk.count;
-    if (previousIndex >= 0 && index !== previousIndex + 1 || first + count > records.length || first > 0 && (chunk.prefixBytes !== 0 || chunk.prefixHash !== digest(Buffer.alloc(0))))
-      return fail12();
-    const suffix = Buffer.concat(records.slice(first, first + count).map(bytesOf));
-    if (chunk.prefixBytes + suffix.length > PLACEMENT_JOURNAL_CHUNK_MAX_BYTES || digest(suffix) !== chunk.suffixHash)
-      return fail12();
-    const result = { name: chunk.name, prefixBytes: chunk.prefixBytes, prefixHash: chunk.prefixHash, first, count, suffixHash: chunk.suffixHash };
-    first += count;
-    previousIndex = index;
-    return result;
-  });
-  if (first !== records.length)
-    return fail12();
-  const body = { schema: "agent-mem.sync-placement-append-intent/v2", epochHash, attemptHash: row.attemptHash, previousHash: row.previousHash, records, chunks };
-  if (hashJSON(body) !== row.seal || Buffer.byteLength(canonicalJSON({ ...body, seal: row.seal }) + `
-`) > PLACEMENT_BATCH_INTENT_MAX_BYTES)
-    return fail12();
-  return { ...body, seal: row.seal };
-}
-var PLACEMENT_BATCH_INTENT_MAX_BYTES, digest = (bytes) => createHash7("sha256").update(bytes).digest("hex"), bytesOf = (record) => Buffer.from(canonicalJSON(record) + `
-`), hex8 = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value), object7 = (value, keys) => {
-  if (!value || typeof value !== "object" || types11.isProxy(value) || Array.isArray(value))
-    throw new SyncPlacementJournalError("corrupt");
-  const descriptors = Object.getOwnPropertyDescriptors(value);
-  if (Object.keys(descriptors).sort().join(",") !== [...keys].sort().join(",") || Object.values(descriptors).some((descriptor) => !("value" in descriptor)))
-    throw new SyncPlacementJournalError("corrupt");
-  return Object.fromEntries(Object.entries(descriptors).map(([key, descriptor]) => [key, descriptor.value]));
-}, fail12 = () => {
-  throw new SyncPlacementJournalError("corrupt");
-}, array3 = (value, limit) => {
-  if (!Array.isArray(value) || types11.isProxy(value) || value.length < 1 || value.length > limit)
-    return fail12();
-  const descriptors = Object.getOwnPropertyDescriptors(value);
-  if (Object.keys(descriptors).length !== value.length + 1)
-    return fail12();
-  return Array.from({ length: value.length }, (_, index) => {
-    const descriptor = descriptors[String(index)];
-    if (!descriptor || !("value" in descriptor))
-      return fail12();
-    return descriptor.value;
-  });
-};
-var init_sync_placement_batch_intent = __esm(() => {
-  init_generation();
-  init_sync_placement_journal_format();
-  PLACEMENT_BATCH_INTENT_MAX_BYTES = 20 * 1024 * 1024;
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-journal-storage.ts
-import { types as types12 } from "util";
-import { createHash as createHash8 } from "crypto";
-import { closeSync as closeSync8, constants as constants8, fstatSync as fstatSync8, fsyncSync as fsyncSync2, lstatSync as lstatSync15, mkdirSync, openSync as openSync8, opendirSync as opendirSync3, readSync as readSync8, unlinkSync as unlinkSync2, writeSync as writeSync2 } from "fs";
-import { join as join16 } from "path";
-function fail13(code = "corrupt") {
-  throw new SyncPlacementJournalError(code);
-}
-function protectedIO(work) {
-  try {
-    return work();
-  } catch (error) {
-    dropTokenMemos();
-    if (knownError(error))
-      throw error;
-    return fail13();
-  }
-}
-function owned5(stat, directory = false) {
-  const uid = process.getuid?.();
-  if (uid === undefined || stat.uid !== BigInt(uid) || (stat.mode & 0o077n) !== 0n || stat.isSymbolicLink() || (directory ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1n))
-    fail13();
-}
-function state2(file, directory = false) {
-  const stat = lstatSync15(file, { bigint: true, throwIfNoEntry: false });
-  if (stat)
-    owned5(stat, directory);
-  return stat;
-}
-function paths2(home, epochHash) {
-  if (!hex9(epochHash))
-    return fail13("invalid");
-  const canonical = realPath(home);
-  owned5(lstatSync15(home, { bigint: true }), true);
-  const window = resolvePlacementWindow(canonical, epochHash), epochDir = join16(canonical, "sync-placement", "epochs", epochHash);
-  return { home: canonical, root: join16(canonical, "sync-placement"), epochs: join16(canonical, "sync-placement", "epochs"), dir: window.dir, hash: epochHash, epochDir, window };
-}
-function archivedChunks(p) {
-  return p.window.archived.flatMap((window) => window.members.filter((member) => /^records-\d{5}\.jsonl$/.test(member.name)).map((member) => ({ dir: window.dir, name: member.name, member })));
-}
-function names(dir, maximum) {
-  const reader = opendirSync3(dir), result = [];
-  try {
-    for (;; ) {
-      const entry = reader.readSync();
-      if (!entry)
-        break;
-      if (result.length >= maximum)
-        fail13("bound");
-      result.push(entry.name);
-    }
-  } finally {
-    reader.closeSync();
-  }
-  return result.sort();
-}
-function renewalIntentObjects(home) {
-  const token = [];
-  for (const name of names(home, 20000)) {
-    if (name !== WRITER_RENEWAL_INTENT_FILE && !isWriterRenewalIntentTempName(name))
-      continue;
-    const s = lstatSync15(join16(home, name), { bigint: true });
-    if (!s.isFile() || s.isSymbolicLink() || s.uid !== BigInt(process.getuid?.() ?? -1) || (s.mode & 0o777n) !== 0o600n || ![1n, 2n].includes(s.nlink))
-      fail13();
-    if (s.size > BigInt(WRITER_RENEWAL_INTENT_MAX_BYTES))
-      fail13("bound");
-    token.push([name, String(s.dev), String(s.ino), String(s.size), String(s.nlink), String(s.mtimeNs), String(s.ctimeNs)]);
-  }
-  return { count: token.length, token };
-}
-function inventory(p) {
-  const parents = [];
-  for (const dir of [p.home, p.root, p.epochs, p.epochDir, ...p.window.window ? [p.dir] : []]) {
-    const stat = state2(dir, true);
-    parents.push([dir, stat ? [String(stat.dev), String(stat.ino)] : null]);
-  }
-  if (state2(p.root, true))
-    for (const name of names(p.root, 2)) {
-      if (name === "epochs")
-        state2(p.epochs, true);
-      else if (name === "active.json") {
-        const stat = state2(join16(p.root, name));
-        if (stat.size > BigInt(PLACEMENT_JOURNAL_ROOT_MAX_BYTES))
-          fail13("bound");
-      } else
-        fail13();
-    }
-  const files = new Map, live = p.window.window > 0;
-  if (state2(p.dir, true))
-    for (const name of names(p.dir, PLACEMENT_JOURNAL_MAX_OBJECTS - 1)) {
-      const chunk = /^records-\d{5}\.jsonl$/.test(name);
-      const writerLimit = writerHistoryFileLimit(name), sealed = live && checkpointMember(name);
-      if (!chunk && !publicationName(name) && writerLimit === undefined && !sealed && ![...live ? [] : ["epoch.json", "activation.json"], "append-intent.json"].includes(name))
-        fail13();
-      const stat = state2(join16(p.dir, name));
-      if (stat.size > BigInt(writerLimit ?? (sealed ? PLACEMENT_CHECKPOINT_MANIFEST_MAX_BYTES : name === "append-intent.json" ? PLACEMENT_BATCH_INTENT_MAX_BYTES : chunk || /-chunk-\d{5}\.json$/.test(name) ? PLACEMENT_JOURNAL_CHUNK_MAX_BYTES : PLACEMENT_JOURNAL_ROOT_MAX_BYTES)))
-        fail13("bound");
-      files.set(name, stat);
-    }
-  const metadata = live ? ["epoch.json", "activation.json"].map((name) => {
-    const stat = state2(join16(p.epochDir, name));
-    return [name, stat ? stamp3(stat) : null];
-  }) : [];
-  const renewal = renewalIntentObjects(p.home);
-  if (files.size + 1 + renewal.count > PLACEMENT_JOURNAL_MAX_OBJECTS)
-    fail13("bound");
-  const fence = state2(join16(p.root, "active.json"));
-  return { files, renewalObjects: renewal.count, token: canonicalJSON({
-    parents,
-    renewal: renewal.token,
-    window: placementWindowToken(p.home, p.hash),
-    metadata,
-    files: [...files].map(([name, stat]) => [name, String(stat.dev), String(stat.ino), String(stat.size), String(stat.mtimeNs), String(stat.ctimeNs)]),
-    fence: fence ? [String(fence.dev), String(fence.ino), String(fence.size), String(fence.mtimeNs), String(fence.ctimeNs)] : null
-  }) };
-}
-function readOwned(file, maximum) {
-  const before = state2(file);
-  if (!before)
-    return;
-  if (before.size > BigInt(maximum))
-    fail13("bound");
-  const fd = openSync8(file, constants8.O_RDONLY | constants8.O_NOFOLLOW | constants8.O_NONBLOCK);
-  try {
-    const opened = fstatSync8(fd, { bigint: true });
-    owned5(opened);
-    if (!same3(before, opened))
-      fail13("changed");
-    const bytes = Buffer.alloc(Number(opened.size) + 1);
-    let count = 0;
-    while (count < bytes.length) {
-      const size = readSync8(fd, bytes, count, bytes.length - count, count);
-      if (!size)
-        break;
-      count += size;
-    }
-    const named = state2(file);
-    if (count !== Number(opened.size) || !named || !same3(opened, fstatSync8(fd, { bigint: true })) || !same3(opened, named))
-      fail13("changed");
-    return bytes.subarray(0, count);
-  } finally {
-    closeSync8(fd);
-  }
-}
-function decode3(bytes, validate) {
-  if (!bytes || !bytes.length || bytes.at(-1) !== 10)
-    return fail13("pending");
-  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), value = validate(JSON.parse(text));
-  if (canonicalJSON(value) + `
-` !== text)
-    return fail13();
-  return value;
-}
-function activation(epoch, epochHash, value) {
-  const plan = validatePlacementPlan(value);
-  if (plan.generation !== epoch.generation || plan.contextHash !== epoch.contextHash || plan.targetProfile.placementHead !== epochHash)
-    return fail13("conflict");
-  return plan;
-}
-function intent3(value, epochHash) {
-  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).sort().join() !== "chunk,epochHash,lineHash,prefixBytes,prefixHash,record,schema")
-    return fail13();
-  const input = value, record = validatePlacementRecord(input.record);
-  if (input.schema !== "agent-mem.sync-placement-append-intent/v1" || input.epochHash !== epochHash || record.epochHash !== epochHash || !/^records-\d{5}\.jsonl$/.test(input.chunk) || !Number.isSafeInteger(input.prefixBytes) || input.prefixBytes < 0 || !hex9(input.prefixHash) || !hex9(input.lineHash) || input.lineHash !== digest2(line(record)) || input.prefixBytes + line(record).length > PLACEMENT_JOURNAL_CHUNK_MAX_BYTES)
-    return fail13();
-  return { schema: input.schema, epochHash, record, chunk: input.chunk, prefixBytes: input.prefixBytes, prefixHash: input.prefixHash, lineHash: input.lineHash };
-}
-function replayArchive(p, epoch) {
-  const manifest = p.window.manifests.at(-1);
-  if (!manifest)
-    return;
-  const key = canonicalJSON([p.hash, manifest.seal, p.window.token]);
-  if (archiveReplay?.key === key)
-    return { records: [...archiveReplay.records], chunks: archiveReplay.chunks.map((chunk) => ({ ...chunk })), projection: archiveReplay.projection.clone() };
-  const projection = new PlacementProjection(epoch), records = [], chunks = [];
-  for (const [index, chunk] of archivedChunks(p).entries()) {
-    if (chunk.name !== `records-${String(index).padStart(5, "0")}.jsonl`)
-      fail13();
-    const bytes = readOwned(join16(chunk.dir, chunk.name), PLACEMENT_JOURNAL_CHUNK_MAX_BYTES);
-    if (!bytes?.length || bytes.length !== chunk.member.size || digest2(bytes) !== chunk.member.sha256)
-      fail13();
-    let start = 0;
-    while (start < bytes.length) {
-      const end = bytes.indexOf(10, start);
-      if (end < 0 || end === start)
-        fail13();
-      if (records.length >= PLACEMENT_JOURNAL_MAX_RECORDS)
-        fail13("bound");
-      const row = decode3(bytes.subarray(start, end + 1), validatePlacementRecord);
-      projection.apply(row);
-      records.push(freeze2(row));
-      start = end + 1;
-    }
-    chunks.push({ name: chunk.name, size: PLACEMENT_JOURNAL_CHUNK_MAX_BYTES, hash: chunk.member.sha256 });
-  }
-  const sealed = p.window.projection;
-  if (chunks.length !== manifest.journal.chunks || projection.sequence !== manifest.journal.sequence || projection.headHash !== manifest.journal.headHash || !sealed || sealed.projectionHash !== projection.digest())
-    fail13();
-  archiveReplay = { key, records: [...records], chunks: chunks.map((chunk) => ({ ...chunk })), projection: projection.clone() };
-  return { records, chunks, projection };
-}
-function epochMetadataStamp(p) {
-  const stat = state2(join16(p.epochDir, "epoch.json"));
-  if (!stat)
-    fail13("changed");
-  return stamp3(stat);
-}
-function snapshot3(p) {
-  if (p.window.pending)
-    fail13("checkpoint-pending");
-  const before = inventory(p);
-  if (journalSnapshot?.token === canonicalJSON([p.dir, before.token]))
-    return detachSnapshot(journalSnapshot.value);
-  placementStorageDecodes.snapshot++;
-  const epoch = decode3(readOwned(join16(p.epochDir, "epoch.json"), PLACEMENT_JOURNAL_ROOT_MAX_BYTES), validatePlacementEpoch);
-  if (placementEpochHash(epoch) !== p.hash)
-    return fail13("conflict");
-  const plan = decode3(readOwned(join16(p.epochDir, "activation.json"), PLACEMENT_JOURNAL_ROOT_MAX_BYTES), (value) => activation(epoch, p.hash, value));
-  if (p.window.manifests.some((manifest) => manifest.activationHash !== plan.seal))
-    fail13("conflict");
-  const pendingBytes = readOwned(join16(p.dir, "append-intent.json"), PLACEMENT_BATCH_INTENT_MAX_BYTES);
-  const intentPending = pendingBytes !== undefined && (!pendingBytes.length || pendingBytes.at(-1) !== 10);
-  let pending, batch;
-  if (pendingBytes && !intentPending) {
-    const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(pendingBytes));
-    if (parsed?.schema === "agent-mem.sync-placement-append-intent/v2") {
-      const key = canonicalJSON([p.hash, digest2(pendingBytes)]);
-      batch = batchIntentMemo?.key === key ? batchIntentMemo.value : freeze2(decode3(pendingBytes, (value) => validatePlacementBatchIntent(value, p.hash)));
-      batchIntentMemo = { key, value: batch };
-    } else {
-      if (pendingBytes.length > PLACEMENT_JOURNAL_ROOT_MAX_BYTES)
-        fail13("bound");
-      pending = decode3(pendingBytes, (value) => intent3(value, p.hash));
-    }
-  }
-  let projection = new PlacementProjection(epoch);
-  const records = [], chunks = [];
-  const archive = replayArchive(p, epoch), base = archive?.chunks.length ?? 0;
-  if (archive) {
-    projection = archive.projection;
-    records.push(...archive.records);
-    chunks.push(...archive.chunks);
-  }
-  const apply = (bytes) => {
-    let start = 0;
-    while (start < bytes.length) {
-      const end = bytes.indexOf(10, start);
-      if (end < 0 || end === start)
-        fail13();
-      if (records.length >= PLACEMENT_JOURNAL_MAX_RECORDS)
-        fail13("bound");
-      const row = decode3(bytes.subarray(start, end + 1), validatePlacementRecord);
-      projection.apply(row);
-      records.push(row);
-      start = end + 1;
-    }
-  };
-  const chunkNames = [...before.files.keys()].filter((name) => /^records-\d{5}\.jsonl$/.test(name));
-  const prefixKey = (count) => canonicalJSON([p.dir, epochMetadataStamp(p), archive ? p.window.token : null, chunkNames.slice(0, count).map((name) => [name, stamp3(before.files.get(name))])]);
-  const batchStart = batch ? Number(batch.chunks[0].name.slice(8, 13)) - base : Infinity;
-  const cached = journalPrefix && journalPrefix.count < chunkNames.length && journalPrefix.count <= batchStart && journalPrefix.key === prefixKey(journalPrefix.count) ? journalPrefix : undefined;
-  let batchPartial = false;
-  let prefix, tail;
-  if (cached) {
-    projection = cached.projection.clone();
-    records.length = 0;
-    records.push(...cached.records);
-    chunks.length = 0;
-    chunks.push(...cached.chunks);
-  }
-  for (const [index, name] of chunkNames.entries()) {
-    if (index < (cached?.count ?? 0))
-      continue;
-    if (!batch && index > 0 && index === chunkNames.length - 1)
-      prefix = { key: prefixKey(index), count: index, records: records.map(freeze2), chunks: [...chunks], projection: projection.clone() };
-    if (name !== `records-${String(base + index).padStart(5, "0")}.jsonl`)
-      fail13();
-    const bytes = readOwned(join16(p.dir, name), PLACEMENT_JOURNAL_CHUNK_MAX_BYTES);
-    const batchChunk = batch?.chunks.find((chunk) => chunk.name === name);
-    if (batchChunk) {
-      if (batchPartial || bytes.length < batchChunk.prefixBytes || digest2(bytes.subarray(0, batchChunk.prefixBytes)) !== batchChunk.prefixHash)
-        fail13();
-      if (batchChunk.prefixBytes) {
-        if (batchChunk.first !== 0)
-          fail13();
-        chunks.push({ name, size: batchChunk.prefixBytes, hash: batchChunk.prefixHash });
-        apply(bytes.subarray(0, batchChunk.prefixBytes));
-      }
-      const suffix = bytes.subarray(batchChunk.prefixBytes);
-      const expected = Buffer.concat(batch.records.slice(batchChunk.first, batchChunk.first + batchChunk.count).map(line));
-      if (suffix.length > expected.length || !expected.subarray(0, suffix.length).equals(suffix))
-        fail13();
-      if (suffix.length !== expected.length)
-        batchPartial = true;
-    } else if (batch && Number(name.slice(8, 13)) >= Number(batch.chunks[0].name.slice(8, 13)))
-      fail13();
-    else if (pending?.chunk === name) {
-      chunks.push({ name, size: bytes.length, hash: digest2(bytes) });
-      if (index !== chunkNames.length - 1 || bytes.length < pending.prefixBytes || digest2(bytes.subarray(0, pending.prefixBytes)) !== pending.prefixHash)
-        fail13();
-      apply(bytes.subarray(0, pending.prefixBytes));
-      if (projection.headHash !== pending.record.previousHash || projection.sequence + 1 !== pending.record.sequence)
-        fail13();
-      const suffix = bytes.subarray(pending.prefixBytes), expected = line(pending.record);
-      if (suffix.length > expected.length || !expected.subarray(0, suffix.length).equals(suffix))
-        fail13();
-      if (suffix.length === expected.length)
-        apply(suffix);
-    } else {
-      chunks.push({ name, size: bytes.length, hash: digest2(bytes) });
-      if (!bytes.length)
-        fail13();
-      const last = index === chunkNames.length - 1, known = last ? journalTail : undefined;
-      if (known && known.key === prefixKey(index) && known.name === name && bytes.length >= known.bytes.length && bytes.subarray(0, known.bytes.length).equals(known.bytes)) {
-        projection = known.projection.clone();
-        records.length = 0;
-        records.push(...known.records);
-        apply(bytes.subarray(known.bytes.length));
-      } else
-        apply(bytes);
-      if (last)
-        tail = { key: prefixKey(index), name, bytes: Buffer.from(bytes), records: records.map(freeze2), projection: projection.clone() };
-    }
-  }
-  if (pending) {
-    const found = chunkNames.includes(pending.chunk);
-    if (!found && (pending.chunk !== `records-${String(base + chunkNames.length).padStart(5, "0")}.jsonl` || pending.prefixBytes !== 0 || pending.prefixHash !== digest2(Buffer.alloc(0))))
-      fail13();
-    if (!found && (projection.headHash !== pending.record.previousHash || projection.sequence + 1 !== pending.record.sequence))
-      fail13();
-    if (pending.record.sequence > PLACEMENT_JOURNAL_MAX_RECORDS)
-      fail13("bound");
-  }
-  if (batch) {
-    const first = batch.chunks[0], firstIndex = Number(first.name.slice(8, 13));
-    const existingIndex = first.prefixBytes ? firstIndex : firstIndex - 1;
-    if (chunks.length !== existingIndex + 1 || projection.headHash !== batch.previousHash || projection.sequence + 1 !== batch.records[0].sequence || first.prefixBytes && !chunkNames.includes(first.name) || !first.prefixBytes && first.prefixHash !== digest2(Buffer.alloc(0)))
-      fail13();
-    let absent = false;
-    for (const descriptor of batch.chunks) {
-      if (!chunkNames.includes(descriptor.name))
-        absent = true;
-      else if (absent)
-        fail13();
-    }
-  }
-  let fencePending = false, activeFence;
-  const fenceBytes = readOwned(join16(p.root, "active.json"), PLACEMENT_JOURNAL_ROOT_MAX_BYTES);
-  if (fenceBytes !== undefined) {
-    if (!fenceBytes.length || fenceBytes.at(-1) !== 10)
-      fencePending = true;
-    else
-      activeFence = decode3(fenceBytes, validatePlacementActiveFence);
-  }
-  if ((records.length > 0 || pendingBytes !== undefined) && (!activeFence || fencePending || activeFence.epochHash !== p.hash || activeFence.homeHash !== epoch.homeHash || activeFence.generation !== epoch.generation))
-    fail13();
-  if (inventory(p).token !== before.token)
-    fail13("changed");
-  if (prefix)
-    journalPrefix = prefix;
-  if (tail)
-    journalTail = tail;
-  const result = { epoch, activation: plan, records, projection, headHash: projection.headHash, sequence: projection.sequence, objects: before.files.size + 1 + before.renewalObjects, pending: !!pending || !!batch || intentPending || fencePending, chunks, intentPending, fencePending, ...pending ? { pendingRecordSequence: pending.record.sequence, pendingRecord: validatePlacementRecord(pending.record) } : {}, ...pending ? { intent: pending } : {}, ...batch ? { batchIntent: batch, pendingBatch: { attemptHash: batch.attemptHash, count: batch.records.length }, pendingRecordSequence: batch.records[0].sequence, pendingRecord: validatePlacementRecord(batch.records[0]) } : {} };
-  journalSnapshot = { token: canonicalJSON([p.dir, before.token]), value: detachSnapshot(result) };
-  return result;
-}
-function placementWriterJournalToken(home, epochHash) {
-  return protectedIO(() => {
-    const p = paths2(home, epochHash), dir = state2(p.dir, true);
-    if (!dir)
-      fail13("changed");
-    const rows = [["window", p.window.window, placementWindowToken(p.home, p.hash)], ["directory", String(dir.dev), String(dir.ino), String(dir.mode), String(dir.uid)]];
-    for (const name of names(p.dir, PLACEMENT_JOURNAL_MAX_OBJECTS - 1))
-      if (name.startsWith("records-") || name === "append-intent.json") {
-        const s = state2(join16(p.dir, name));
-        if (!s)
-          fail13("changed");
-        rows.push([name, String(s.dev), String(s.ino), String(s.mode), String(s.uid), String(s.nlink), String(s.size), String(s.mtimeNs), String(s.ctimeNs)]);
-      }
-    return canonicalJSON(rows);
-  });
-}
-function readPlacementWriterJournalAnchors(home, epochHash) {
-  return protectedIO(() => {
-    const read = snapshot3(paths2(home, epochHash));
-    return { epoch: read.epoch, activation: read.activation, records: read.records, sequence: read.sequence, headHash: read.headHash };
-  });
-}
-function publicationName(name) {
-  const m = publicationPattern.exec(name);
-  return !!m && m[0] === name;
-}
-function dropTokenMemos() {
-  journalSnapshot = undefined;
-  reservedNamesMemo = undefined;
-  publicationMemo = undefined;
-}
-var inflight, hex9 = (value, width = 64) => typeof value === "string" && value.length === width && new RegExp(`^[a-f0-9]{${width}}$`).test(value), digest2 = (bytes) => createHash8("sha256").update(bytes).digest("hex"), line = (value) => Buffer.from(canonicalJSON(value) + `
-`), same3 = (a, b) => a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs, knownError = (error) => !!error && typeof error === "object" && !types12.isProxy(error) && error instanceof SyncPlacementJournalError, checkpointMember = (name) => isCheckpointSealedName(name), stamp3 = (stat) => [String(stat.dev), String(stat.ino), String(stat.size), String(stat.mtimeNs), String(stat.ctimeNs)].join(":"), freeze2 = (value) => {
-  if (value && typeof value === "object" && !Object.isFrozen(value)) {
-    for (const inner of Object.values(value))
-      freeze2(inner);
-    Object.freeze(value);
-  }
-  return value;
-}, journalPrefix, journalTail, journalSnapshot, batchIntentMemo, detachSnapshot = (value) => ({
-  ...value,
-  records: value.records.map(freeze2),
-  chunks: value.chunks.map((chunk) => ({ ...chunk })),
-  projection: value.projection.clone(),
-  epoch: structuredClone(value.epoch),
-  activation: structuredClone(value.activation),
-  ...value.intent ? { intent: structuredClone(value.intent) } : {},
-  ...value.batchIntent ? { batchIntent: freeze2(value.batchIntent) } : {},
-  ...value.pendingBatch ? { pendingBatch: { ...value.pendingBatch } } : {},
-  ...value.pendingRecord ? { pendingRecord: structuredClone(value.pendingRecord) } : {}
-}), archiveReplay, publicationPattern, publicationMemo, placementStorageDecodes, reservedNamesMemo, publicationDurability;
-var init_sync_placement_journal_storage = __esm(() => {
-  init_generation();
-  init_platform();
-  init_mutation();
-  init_sync_placement_plan();
-  init_sync_placement_format();
-  init_sync_placement_journal_format();
-  init_sync_placement_publication_plan();
-  init_sync_placement_projection();
-  init_sync_placement_writer_revision_format();
-  init_sync_placement_writer_history();
-  init_sync_placement_batch_intent();
-  init_formats();
-  init_sync_placement_checkpoint_storage();
-  init_sync_placement_checkpoint_format();
-  inflight = new WeakSet;
-  publicationPattern = /^publication-([a-f0-9]{64})-(?:root|chunk-\d{5}|artifact|intent|receipt)\.json$/;
-  placementStorageDecodes = { snapshot: 0, publication: 0 };
-  publicationDurability = new WeakMap;
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-realm-extension-format.ts
-import { types as types13 } from "util";
-function object8(value, keys) {
-  if (!value || typeof value !== "object" || Array.isArray(value) || types13.isProxy(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
-    return fail14();
-  const fields = Object.getOwnPropertyDescriptors(value);
-  if (Object.keys(fields).length !== keys.length || Object.getOwnPropertyNames(value).length !== keys.length)
-    return fail14();
-  const copy = Object.create(null);
-  for (const key of keys) {
-    const field = fields[key];
-    if (!field || !("value" in field) || !field.enumerable)
-      return fail14();
-    copy[key] = field.value;
-  }
-  return copy;
-}
-function hex10(value, width = 64) {
-  if (typeof value !== "string" || value.length !== width || !/^[a-f0-9]+$/.test(value))
-    return fail14();
-  return value;
-}
-function integer3(value, min, max) {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max)
-    return fail14();
-  return value;
-}
-function realmExtensionGenesis(epochHash, activationHash) {
-  return hashJSON(["agent-mem.sync-placement-realm-genesis/v1", hex10(epochHash), hex10(activationHash)]);
-}
-function checked(input, sealed) {
-  const row = object8(input, ["schema", "epochHash", "activationHash", "homeHash", "generation", "sequence", "previousHash", "realm", "sourceHash", "aliasesHash", "policyHash", "writerHash", "journal", ...sealed ? ["seal"] : []]);
-  const realm = object8(row.realm, ["scope", "keyHash", "bindingHash"]), journal = object8(row.journal, ["sequence", "headHash"]);
-  if (row.schema !== REALM_EXTENSION_SCHEMA || realm.scope !== "project")
-    return fail14();
-  const body = {
-    schema: REALM_EXTENSION_SCHEMA,
-    epochHash: hex10(row.epochHash),
-    activationHash: hex10(row.activationHash),
-    homeHash: hex10(row.homeHash),
-    generation: hex10(row.generation, 32),
-    sequence: integer3(row.sequence, 1, REALM_EXTENSION_LIMIT),
-    previousHash: hex10(row.previousHash),
-    realm: { scope: "project", keyHash: hex10(realm.keyHash), bindingHash: hex10(realm.bindingHash) },
-    sourceHash: hex10(row.sourceHash),
-    aliasesHash: hex10(row.aliasesHash),
-    policyHash: hex10(row.policyHash),
-    writerHash: hex10(row.writerHash),
-    journal: { sequence: integer3(journal.sequence, 0, 20000), headHash: hex10(journal.headHash) }
-  };
-  if (body.sequence === 1 && body.previousHash !== realmExtensionGenesis(body.epochHash, body.activationHash) || body.journal.sequence === 0 && body.journal.headHash !== body.epochHash)
-    return fail14();
-  const result = { ...body, seal: hashJSON(body) };
-  if (sealed && hex10(row.seal) !== result.seal || Buffer.byteLength(canonicalJSON(result) + `
-`) > REALM_RECORD_MAX_BYTES)
-    return fail14();
-  return result;
-}
-function validateRealmExtension(input) {
-  return checked(input, true);
-}
-var REALM_EXTENSION_SCHEMA = "agent-mem.sync-placement-realm-extension/v1", REALM_EXTENSION_LIMIT = 64, REALM_EXTENSION_LOG_MAX_BYTES, REALM_RECORD_MAX_BYTES = 4096, RealmExtensionFormatError, fail14 = () => {
-  throw new RealmExtensionFormatError;
-};
-var init_sync_placement_realm_extension_format = __esm(() => {
-  init_generation();
-  REALM_EXTENSION_LOG_MAX_BYTES = 64 * 1024;
-  RealmExtensionFormatError = class RealmExtensionFormatError extends Error {
-    constructor() {
-      super("sync placement realm extension metadata is invalid or exceeds its supported bounds; retain it for inspection");
-      this.name = "RealmExtensionFormatError";
-    }
-  };
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-realm-extension-storage.ts
-import { closeSync as closeSync9, constants as constants9, fstatSync as fstatSync9, lstatSync as lstatSync16, openSync as openSync9, readSync as readSync9 } from "fs";
-import { join as join17 } from "path";
-function owned6(stat, directory) {
-  if (stat.isSymbolicLink() || stat.uid !== BigInt(process.getuid?.() ?? -1) || (directory ? !stat.isDirectory() || (stat.mode & 0o077n) !== 0n : !stat.isFile() || stat.nlink !== 1n || (stat.mode & 0o777n) !== 0o600n))
-    fail15();
-}
-function readRealmExtensionHistory(homeInput, binding, options = {}) {
-  try {
-    return readHistory(homeInput, binding, options);
-  } catch {
-    return fail15();
-  }
-}
-function readHistory(homeInput, binding, options) {
-  const home = realPath(homeInput), original = lstatSync16(homeInput, { bigint: true }), root = lstatSync16(home, { bigint: true });
-  owned6(original, true);
-  owned6(root, true);
-  if (original.dev !== root.dev || original.ino !== root.ino || !homeIdentityMatches(binding.homeHash, home, root))
-    return fail15();
-  const file = join17(home, REALM_EXTENSION_LOG), before = lstatSync16(file, { bigint: true, throwIfNoEntry: false });
-  const checks = () => {
-    try {
-      const nowHome = lstatSync16(home, { bigint: true }), nowOriginal = lstatSync16(homeInput, { bigint: true });
-      owned6(nowHome, true);
-      owned6(nowOriginal, true);
-      if (nowHome.dev !== root.dev || nowHome.ino !== root.ino || nowOriginal.dev !== original.dev || nowOriginal.ino !== original.ino)
-        fail15();
-      const now = lstatSync16(file, { bigint: true, throwIfNoEntry: false });
-      if (!before) {
-        if (now)
-          fail15();
-        return;
-      }
-      if (!now)
-        return fail15();
-      owned6(now, false);
-      if (stamp4(now) !== stamp4(before))
-        fail15();
-    } catch {
-      fail15();
-    }
-  };
-  const genesis = realmExtensionGenesis(binding.epochHash, binding.activationHash);
-  if (!before)
-    return { records: [], headHash: genesis, torn: Buffer.alloc(0), logBytes: Buffer.alloc(0), assertCurrent: checks };
-  owned6(before, false);
-  if (before.size > BigInt(REALM_EXTENSION_LOG_MAX_BYTES))
-    return fail15();
-  if (before.size === 0n) {
-    if (!options.allowEmptyLog)
-      return fail15();
-    checks();
-    return { records: [], headHash: genesis, torn: Buffer.alloc(0), logBytes: Buffer.alloc(0), assertCurrent: checks };
-  }
-  const fd = openSync9(file, constants9.O_RDONLY | constants9.O_NOFOLLOW | constants9.O_NONBLOCK);
-  let bytes;
-  try {
-    const opened = fstatSync9(fd, { bigint: true });
-    owned6(opened, false);
-    if (stamp4(opened) !== stamp4(before))
-      return fail15();
-    const data = Buffer.alloc(Number(opened.size) + 1);
-    let at = 0;
-    while (at < data.length) {
-      const n = readSync9(fd, data, at, data.length - at, at);
-      if (!n)
-        break;
-      at += n;
-    }
-    if (at !== Number(opened.size) || stamp4(fstatSync9(fd, { bigint: true })) !== stamp4(opened))
-      return fail15();
-    bytes = data.subarray(0, at);
-  } finally {
-    closeSync9(fd);
-  }
-  checks();
-  const cut = bytes.lastIndexOf(10), torn = Buffer.from(bytes.subarray(cut + 1));
-  const complete = cut < 0 ? "" : new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, cut));
-  const lines = complete.length ? complete.split(`
-`) : [];
-  if (lines.length > REALM_EXTENSION_LIMIT)
-    return fail15();
-  const records = [], seen = new Set(binding.initialProjectHashes), prefixes = new Set(binding.initialProjectHashes.map((hash) => hash.slice(0, 16)));
-  if (prefixes.size !== binding.initialProjectHashes.length)
-    return fail15();
-  let head = genesis, journalSequence = 0, journalHead = binding.epochHash;
-  for (const [index, line] of lines.entries()) {
-    const record = validateRealmExtension(JSON.parse(line));
-    if (canonicalJSON(record) !== line || record.sequence !== index + 1 || record.previousHash !== head || record.epochHash !== binding.epochHash || record.activationHash !== binding.activationHash || record.homeHash !== binding.homeHash || record.generation !== binding.generation || seen.has(record.realm.keyHash) || prefixes.has(record.realm.keyHash.slice(0, 16)) || record.journal.sequence < journalSequence || record.journal.sequence === journalSequence && record.journal.headHash !== journalHead)
-      return fail15();
-    seen.add(record.realm.keyHash);
-    prefixes.add(record.realm.keyHash.slice(0, 16));
-    head = record.seal;
-    journalSequence = record.journal.sequence;
-    journalHead = record.journal.headHash;
-    Object.freeze(record.realm);
-    Object.freeze(record.journal);
-    records.push(Object.freeze(record));
-  }
-  const prefix = Buffer.from(bytes.subarray(0, cut + 1));
-  if (torn.length && !options.attributeTorn?.({ prefix, tail: torn, sequence: records.length + 1, headHash: head }))
-    return fail15();
-  checks();
-  return { records: Object.freeze(records), headHash: head, torn, logBytes: prefix, assertCurrent: checks };
-}
-var REALM_EXTENSION_LOG = "placement-realm-extensions.jsonl", fail15 = () => {
-  throw new RealmExtensionFormatError;
-}, stamp4 = (stat) => [stat.dev, stat.ino, stat.uid, stat.mode, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].map(String).join(":");
-var init_sync_placement_realm_extension_storage = __esm(() => {
-  init_generation();
-  init_home_identity();
-  init_platform();
-  init_sync_placement_realm_extension_format();
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-realm-pending.ts
-import { lstatSync as lstatSync17, opendirSync as opendirSync4 } from "fs";
-import { join as join18 } from "path";
-function pendingRealmInventory(home) {
-  const hashes = new Set;
-  let unknown = false, count = 0;
-  try {
-    const directory = opendirSync4(home);
-    try {
-      for (;; ) {
-        const entry = directory.readSync();
-        if (!entry)
-          break;
-        if (++count > 20000)
-          return { hashes: [], unknown: true };
-        if (!entry.name.startsWith(REALM_INTENT_PREFIX))
-          continue;
-        const match = /^placement-realm-intent-([a-f0-9]{64})\.json(?:\.pending-[a-f0-9]{64})?$/.exec(entry.name);
-        if (!match || match[0] !== entry.name) {
-          unknown = true;
-          continue;
-        }
-        hashes.add(match[1]);
-        if (hashes.size > 64)
-          return { hashes: [], unknown: true };
-        const stat = lstatSync17(join18(home, entry.name));
-        if (!stat.isFile() || stat.isSymbolicLink() || stat.uid !== process.getuid?.() || (stat.mode & 63) !== 0 || ![1, 2].includes(stat.nlink))
-          unknown = true;
-      }
-    } finally {
-      directory.closeSync();
-    }
-  } catch {
-    return { hashes: [], unknown: true };
-  }
-  return { hashes: [...hashes].sort(), unknown };
-}
-var REALM_INTENT_PREFIX = "placement-realm-intent-";
-var init_sync_placement_realm_pending = () => {};
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-realm-intent-format.ts
-import { createHash as createHash9 } from "crypto";
-import { isAbsolute as isAbsolute5, resolve as resolve7 } from "path";
-import { types as types14 } from "util";
-function object9(value, keys) {
-  if (!value || typeof value !== "object" || Array.isArray(value) || types14.isProxy(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
-    return fail16();
-  const fields = Object.getOwnPropertyDescriptors(value);
-  if (Object.keys(fields).length !== keys.length || Object.getOwnPropertyNames(value).length !== keys.length)
-    return fail16();
-  const copy = Object.create(null);
-  for (const key of keys) {
-    const field = fields[key];
-    if (!field || !("value" in field) || !field.enumerable)
-      return fail16();
-    copy[key] = field.value;
-  }
-  return copy;
-}
-function hex11(value, width = 64) {
-  if (typeof value !== "string" || value.length !== width || !/^[a-f0-9]+$/.test(value))
-    return fail16();
-  return value;
-}
-function integer4(value, min, max) {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max)
-    return fail16();
-  return value;
-}
-function checked2(input, sealed) {
-  const row = object9(input, [
-    "schema",
-    "home",
-    "project",
-    "keyHash",
-    "machine",
-    "epochHash",
-    "activationHash",
-    "homeHash",
-    "generation",
-    "sequence",
-    "previousHash",
-    "previousLogBytes",
-    "previousLogHash",
-    "mode",
-    "descriptorHash",
-    "sourceHash",
-    "aliasesHash",
-    "policyHash",
-    "writerHash",
-    "journal",
-    ...sealed ? ["seal"] : []
-  ]);
-  const journal = object9(row.journal, ["sequence", "headHash"]);
-  if (row.schema !== REALM_INTENT_SCHEMA || typeof row.home !== "string" || !isAbsolute5(row.home) || resolve7(row.home) !== row.home || row.home.includes("\x00") || Buffer.byteLength(row.home) > 4096 || typeof row.project !== "string" || !row.project.trim() || Buffer.byteLength(row.project) > 400 || /[\r\n\0]/.test(row.project) || row.mode !== "new" && row.mode !== "existing")
-    return fail16();
-  const body = {
-    schema: REALM_INTENT_SCHEMA,
-    home: row.home,
-    project: row.project,
-    keyHash: hex11(row.keyHash),
-    machine: hex11(row.machine, 16),
-    epochHash: hex11(row.epochHash),
-    activationHash: hex11(row.activationHash),
-    homeHash: hex11(row.homeHash),
-    generation: hex11(row.generation, 32),
-    sequence: integer4(row.sequence, 1, REALM_EXTENSION_LIMIT),
-    previousHash: hex11(row.previousHash),
-    previousLogBytes: integer4(row.previousLogBytes, 0, REALM_EXTENSION_LOG_MAX_BYTES),
-    previousLogHash: hex11(row.previousLogHash),
-    mode: row.mode,
-    descriptorHash: row.descriptorHash === null ? null : hex11(row.descriptorHash),
-    sourceHash: row.sourceHash === null ? null : hex11(row.sourceHash),
-    aliasesHash: hex11(row.aliasesHash),
-    policyHash: hex11(row.policyHash),
-    writerHash: hex11(row.writerHash),
-    journal: { sequence: integer4(journal.sequence, 0, 20000), headHash: hex11(journal.headHash) }
-  };
-  const empty = createHash9("sha256").update("").digest("hex");
-  if (createHash9("sha256").update(body.project).digest("hex") !== body.keyHash || body.sequence === 1 !== (body.previousLogBytes === 0) || body.previousLogBytes === 0 && body.previousLogHash !== empty || body.sequence === 1 && body.previousHash !== realmExtensionGenesis(body.epochHash, body.activationHash) || body.journal.sequence === 0 && body.journal.headHash !== body.epochHash || body.mode === "existing" && (!body.descriptorHash || !body.sourceHash) || body.mode === "new" && body.sourceHash !== null)
-    return fail16();
-  const result = { ...body, seal: hashJSON(body) };
-  if (sealed && hex11(row.seal) !== result.seal || Buffer.byteLength(canonicalJSON(result) + `
-`) > REALM_INTENT_MAX_BYTES)
-    return fail16();
-  return result;
-}
-function validateRealmIntent(input) {
-  return checked2(input, true);
-}
-var REALM_INTENT_SCHEMA = "agent-mem.sync-placement-realm-intent/v1", REALM_INTENT_MAX_BYTES, fail16 = () => {
-  throw new RealmExtensionFormatError;
-};
-var init_sync_placement_realm_intent_format = __esm(() => {
-  init_generation();
-  init_sync_placement_realm_extension_format();
-  REALM_INTENT_MAX_BYTES = 16 * 1024;
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-realm-intent-storage.ts
-import { closeSync as closeSync10, constants as constants10, fstatSync as fstatSync10, fsyncSync as fsyncSync3, lstatSync as lstatSync18, openSync as openSync10, opendirSync as opendirSync5, readSync as readSync10, renameSync, unlinkSync as unlinkSync3, writeFileSync } from "fs";
-import { join as join19 } from "path";
-function read3(home, keyHash) {
-  const file = realmIntentPath(home, keyHash), before = lstatSync18(file, { bigint: true, throwIfNoEntry: false });
-  if (!before)
-    return;
-  owned7(before);
-  if (before.size <= 0n || before.size > BigInt(REALM_INTENT_MAX_BYTES))
-    fail17();
-  const fd = openSync10(file, constants10.O_RDONLY | constants10.O_NOFOLLOW | constants10.O_NONBLOCK);
-  let bytes;
-  try {
-    const opened = fstatSync10(fd, { bigint: true });
-    owned7(opened);
-    if (stamp5(opened) !== stamp5(before))
-      fail17();
-    const data = Buffer.alloc(Number(opened.size) + 1);
-    let at = 0;
-    while (at < data.length) {
-      const count = readSync10(fd, data, at, data.length - at, at);
-      if (!count)
-        break;
-      at += count;
-    }
-    if (at !== Number(opened.size) || stamp5(fstatSync10(fd, { bigint: true })) !== stamp5(opened) || stamp5(lstatSync18(file, { bigint: true })) !== stamp5(opened))
-      fail17();
-    bytes = data.subarray(0, at);
-  } finally {
-    closeSync10(fd);
-  }
-  const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes), intent = validateRealmIntent(JSON.parse(text));
-  if (canonicalJSON(intent) + `
-` !== text || intent.keyHash !== keyHash)
-    fail17();
-  return { intent, text, stat: before };
-}
-function realmIntentEvidence(home, keyHash) {
-  try {
-    return read3(realPath(home), keyHash)?.intent ?? null;
-  } catch {
-    return null;
-  }
-}
-var fail17 = () => {
-  throw new RealmExtensionFormatError;
-}, stamp5 = (stat) => [stat.dev, stat.ino, stat.uid, stat.mode, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].map(String).join(":"), owned7 = (stat) => {
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || stat.uid !== BigInt(process.getuid?.() ?? -1) || (stat.mode & 0o777n) !== 0o600n)
-    fail17();
-}, realmIntentPath = (home, keyHash) => join19(home, `${REALM_INTENT_PREFIX}${keyHash}.json`);
-var init_sync_placement_realm_intent_storage = __esm(() => {
-  init_generation();
-  init_mutation();
-  init_platform();
-  init_sync_placement_realm_extension_format();
-  init_sync_placement_realm_intent_format();
-  init_sync_placement_realm_pending();
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-realm-proof.ts
-import { closeSync as closeSync11, constants as constants11, fstatSync as fstatSync11, fsyncSync as fsyncSync4, lstatSync as lstatSync19, openSync as openSync11, readSync as readSync11, renameSync as renameSync2, unlinkSync as unlinkSync4, writeSync as writeSync3 } from "fs";
-import { join as join20 } from "path";
-function owned8(stat) {
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || stat.uid !== BigInt(process.getuid?.() ?? -1) || (stat.mode & 0o777n) !== 0o600n)
-    fail18();
-}
-function checkIntentRecord(intent, record) {
-  if (record.epochHash !== intent.epochHash || record.activationHash !== intent.activationHash || record.homeHash !== intent.homeHash || record.generation !== intent.generation || record.sequence !== intent.sequence || record.previousHash !== intent.previousHash || record.realm.keyHash !== intent.keyHash || record.aliasesHash !== intent.aliasesHash || record.policyHash !== intent.policyHash || record.writerHash !== intent.writerHash || record.journal.sequence !== intent.journal.sequence || record.journal.headHash !== intent.journal.headHash || intent.sourceHash !== null && record.sourceHash !== intent.sourceHash)
-    fail18();
-}
-function bytesOf2(intent, record) {
-  checkIntentRecord(intent, record);
-  const body = { schema: SCHEMA, intent: intent.seal, record }, result = { ...body, seal: hashJSON(body) };
-  const text = canonicalJSON(result) + `
-`;
-  if (Buffer.byteLength(text) > LIMIT)
-    fail18();
-  return text;
-}
-function readProof(homeInput, raw) {
-  const home = realPath(homeInput), intent = validateRealmIntent(raw), file = pathOf(home, intent);
-  if (intent.home !== home)
-    fail18();
-  const before = lstatSync19(file, { bigint: true, throwIfNoEntry: false });
-  if (!before)
-    return;
-  owned8(before);
-  if (before.size <= 0n || before.size > BigInt(LIMIT))
-    fail18();
-  const fd = openSync11(file, constants11.O_RDONLY | constants11.O_NOFOLLOW | constants11.O_NONBLOCK);
-  let content;
-  try {
-    const opened = fstatSync11(fd, { bigint: true });
-    owned8(opened);
-    if (stamp6(opened) !== stamp6(before))
-      fail18();
-    const data = Buffer.alloc(Number(opened.size) + 1);
-    let offset = 0;
-    while (offset < data.length) {
-      const n = readSync11(fd, data, offset, data.length - offset, offset);
-      if (!n)
-        break;
-      offset += n;
-    }
-    if (offset !== Number(opened.size) || stamp6(fstatSync11(fd, { bigint: true })) !== stamp6(opened) || stamp6(lstatSync19(file, { bigint: true })) !== stamp6(opened))
-      fail18();
-    content = data.subarray(0, offset);
-  } finally {
-    closeSync11(fd);
-  }
-  const text = new TextDecoder("utf-8", { fatal: true }).decode(content), value = JSON.parse(text);
-  if (!value || Object.keys(value).sort().join(",") !== "intent,record,schema,seal" || value.schema !== SCHEMA || value.intent !== intent.seal)
-    return fail18();
-  const record = validateRealmExtension(value.record);
-  if (bytesOf2(intent, record) !== text)
-    fail18();
-  return { record, stat: before };
-}
-function readRealmProof(homeInput, raw) {
-  return readProof(homeInput, raw)?.record;
-}
-var SCHEMA = "agent-mem.sync-placement-realm-proof/v1", LIMIT = 8192, fail18 = () => {
-  throw new RealmExtensionFormatError;
-}, pathOf = (home, intent) => join20(home, `placement-realm-proof-${intent.seal}.json`), stamp6 = (stat) => [stat.dev, stat.ino, stat.uid, stat.mode, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].map(String).join(":");
-var init_sync_placement_realm_proof = __esm(() => {
-  init_generation();
-  init_mutation();
-  init_platform();
-  init_sync_placement_realm_extension_format();
-  init_sync_placement_realm_intent_format();
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-realm-torn.ts
-import { createHash as createHash10 } from "crypto";
-function verifyTornRealmAppend(bytes, frozenIntent, frozenRecord) {
-  const intent = validateRealmIntent(frozenIntent), record = validateRealmExtension(frozenRecord);
-  const fail = () => {
-    throw new RealmExtensionFormatError;
-  };
-  if (record.epochHash !== intent.epochHash || record.activationHash !== intent.activationHash || record.homeHash !== intent.homeHash || record.generation !== intent.generation || record.sequence !== intent.sequence || record.previousHash !== intent.previousHash || record.realm.keyHash !== intent.keyHash || record.aliasesHash !== intent.aliasesHash || record.policyHash !== intent.policyHash || record.writerHash !== intent.writerHash || record.journal.sequence !== intent.journal.sequence || record.journal.headHash !== intent.journal.headHash || intent.sourceHash !== null && record.sourceHash !== intent.sourceHash)
-    return fail();
-  const input = Buffer.from(bytes), offset = intent.previousLogBytes;
-  if (input.length <= offset || offset > input.length)
-    return fail();
-  const prefix = input.subarray(0, offset), tail = input.subarray(offset);
-  const line = Buffer.from(canonicalJSON(record) + `
-`);
-  if (createHash10("sha256").update(prefix).digest("hex") !== intent.previousLogHash || offset > 0 && prefix[offset - 1] !== 10 || tail.length >= line.length || !tail.equals(line.subarray(0, tail.length)))
-    return fail();
-  return Buffer.from(prefix);
-}
-var init_sync_placement_realm_torn = __esm(() => {
-  init_generation();
-  init_sync_placement_realm_extension_format();
-  init_sync_placement_realm_intent_format();
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-realm-attribution.ts
-function attributeTornRealmAppend(home, binding, evidence) {
-  try {
-    const root = realPath(home), pending = pendingRealmInventory(root);
-    if (pending.unknown)
-      return false;
-    return pending.hashes.some((keyHash) => {
-      try {
-        const intent = realmIntentEvidence(root, keyHash);
-        if (!intent)
-          return false;
-        if (intent.epochHash !== binding.epochHash || intent.activationHash !== binding.activationHash || intent.homeHash !== binding.homeHash || intent.generation !== binding.generation || intent.sequence !== evidence.sequence || intent.previousHash !== evidence.headHash)
-          return false;
-        const record = readRealmProof(root, intent);
-        if (!record)
-          return false;
-        return verifyTornRealmAppend(Buffer.concat([evidence.prefix, evidence.tail]), intent, record).equals(evidence.prefix);
-      } catch {
-        return false;
-      }
-    });
-  } catch {
-    return false;
-  }
-}
-var init_sync_placement_realm_attribution = __esm(() => {
-  init_platform();
-  init_sync_placement_realm_pending();
-  init_sync_placement_realm_intent_storage();
-  init_sync_placement_realm_proof();
-  init_sync_placement_realm_torn();
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-realm-effective.ts
-var exports_sync_placement_realm_effective = {};
-__export(exports_sync_placement_realm_effective, {
-  readEffectiveRealmInventory: () => readEffectiveRealmInventory,
-  readEffectiveRealmInventoryFor: () => readEffectiveRealmInventoryFor,
-  retainedAdmissionCoversEmptyLog: () => retainedAdmissionCoversEmptyLog
-});
-function retainedAdmissionCoversEmptyLog(home, epochHash, activationHash) {
-  const pending = pendingRealmInventory(home);
-  if (pending.unknown)
-    return false;
-  return pending.hashes.some((keyHash) => {
-    const intent = realmIntentEvidence(home, keyHash);
-    return !!intent && intent.epochHash === epochHash && intent.activationHash === activationHash;
-  });
-}
-function readEffectiveRealmInventory(home, active) {
-  return readEffectiveRealmInventoryFor(home, {
-    epochHash: active.profile.placementHead,
-    activationHash: active.activation.seal,
-    homeHash: active.epoch.homeHash,
-    generation: active.epoch.generation,
-    realms: active.activation.realms
-  });
-}
-function readEffectiveRealmInventoryFor(home, binding) {
-  try {
-    const { epochHash, activationHash, homeHash, generation, realms: activated } = binding;
-    const initialProjectHashes = activated.flatMap((realm) => realm.scope === "project" ? [realm.keyHash] : []);
-    const allowEmptyLog = retainedAdmissionCoversEmptyLog(home, epochHash, activationHash);
-    const extensions = readRealmExtensionHistory(home, {
-      epochHash,
-      activationHash,
-      homeHash,
-      generation,
-      initialProjectHashes
-    }, { allowEmptyLog, attributeTorn: (evidence) => attributeTornRealmAppend(home, {
-      epochHash,
-      activationHash,
-      homeHash,
-      generation,
-      initialProjectHashes
-    }, evidence) });
-    if (!extensions.records.length)
-      return { realms: activated, extensionHead: realmExtensionGenesis(epochHash, activationHash), assertCurrent: extensions.assertCurrent };
-    const token = placementWriterJournalToken(home, epochHash), journal = readPlacementWriterJournalAnchors(home, epochHash);
-    if (journal.epoch.homeHash !== homeHash || journal.activation.seal !== activationHash)
-      return fail19();
-    const writers = readWriterHistory(home, { epochHash, activationHash, homeHash, generation });
-    const writerHeads = [writerInventoryGenesis(epochHash, activationHash), ...writers.commits.map((commit) => commit.seal)];
-    let priorWriter = 0;
-    for (const record of extensions.records) {
-      const writerIndex = writerHeads.indexOf(record.writerHash);
-      if (writerIndex < priorWriter || writerIndex < 0 || record.journal.sequence > journal.sequence || (record.journal.sequence ? journal.records[record.journal.sequence - 1]?.seal : epochHash) !== record.journal.headHash)
-        return fail19();
-      if (writerIndex > 0 && writers.anchors[writerIndex - 1].sequence > record.journal.sequence)
-        return fail19();
-      priorWriter = writerIndex;
-    }
-    const realms = [...activated, ...extensions.records.map((record) => record.realm)];
-    if (realms.length > 256)
-      return fail19();
-    realms.sort((a, b) => a.scope === "user" ? b.scope === "user" ? 0 : -1 : b.scope === "user" ? 1 : a.keyHash.localeCompare(b.keyHash));
-    for (const realm of realms)
-      Object.freeze(realm);
-    Object.freeze(realms);
-    const snapshot = canonicalJSON(realms);
-    const assertCurrent = () => {
-      try {
-        extensions.assertCurrent();
-        writers.assertCurrent();
-        if (placementWriterJournalToken(home, epochHash) !== token || canonicalJSON(realms) !== snapshot)
-          fail19();
-      } catch {
-        fail19();
-      }
-    };
-    assertCurrent();
-    return { realms, extensionHead: extensions.headHash, assertCurrent };
-  } catch {
-    return fail19();
-  }
-}
-var fail19 = () => {
-  throw new RealmExtensionFormatError;
-};
-var init_sync_placement_realm_effective = __esm(() => {
-  init_generation();
-  init_sync_placement_journal_storage();
-  init_sync_placement_writer_history();
-  init_sync_placement_writer_revision_format();
-  init_sync_placement_realm_extension_storage();
-  init_sync_placement_realm_attribution();
-  init_sync_placement_realm_pending();
-  init_sync_placement_realm_intent_storage();
-  init_sync_placement_realm_extension_format();
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-guard.ts
-import { AsyncLocalStorage as AsyncLocalStorage4 } from "async_hooks";
-import { closeSync as closeSync12, constants as constants12, fstatSync as fstatSync12, lstatSync as lstatSync20, openSync as openSync12, readSync as readSync12 } from "fs";
-function readMarkerUncached(file) {
-  for (let attempt = 0;attempt < 6; attempt++) {
-    let fd;
-    try {
-      const before = lstatSync20(file, { bigint: true, throwIfNoEntry: false });
-      if (!before)
-        return;
-      if (!before.isFile() || before.isSymbolicLink() || before.size > BigInt(LOCAL_METADATA_MAX_BYTES))
-        throw new SyncPlacementRuntimeError(PLACEMENT_MARKER_REFUSAL);
-      fd = openSync12(file, constants12.O_RDONLY | constants12.O_NOFOLLOW | constants12.O_NONBLOCK);
-      const opened = fstatSync12(fd, { bigint: true });
-      if (!sameMetadataStamp(before, opened))
-        throw new MarkerChanged;
-      const bytes = Buffer.alloc(Number(opened.size) + 1);
-      let count = 0;
-      while (count < bytes.length) {
-        const read = readSync12(fd, bytes, count, bytes.length - count, count);
-        if (!read)
-          break;
-        count += read;
-      }
-      const after = fstatSync12(fd, { bigint: true }), named = lstatSync20(file, { bigint: true, throwIfNoEntry: false });
-      if (count !== Number(opened.size) || !sameMetadataStamp(opened, after) || !named || named.isSymbolicLink() || !sameMetadataStamp(opened, named))
-        throw new MarkerChanged;
-      return { stamp: named, value: JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, count))) };
-    } catch (error) {
-      if (error instanceof MarkerChanged && attempt < 5)
-        continue;
-      throw new SyncPlacementRuntimeError(PLACEMENT_MARKER_REFUSAL);
-    } finally {
-      if (fd !== undefined)
-        closeSync12(fd);
-    }
-  }
-  throw new SyncPlacementRuntimeError(PLACEMENT_MARKER_REFUSAL);
-}
-var placementActive, realmEffective, doctorContext, PLACEMENT_STAGE1_REFUSAL = "sync placement v3 requires matching durable activation metadata; keep the current compatible profile active until person-authorized activation is complete", PLACEMENT_MARKER_REFUSAL = "sync placement metadata is invalid or unsupported; person inspection and a compatible reader are required before continuing", SyncPlacementRuntimeError, MarkerChanged, readMarker;
-var init_sync_placement_guard = __esm(() => {
+// node_modules/@staix/agent-mem/src/memory/mutation.ts
+var mutations;
+var init_mutation = __esm(() => {
   init_purge_intent();
-  init_profile_marker_cache();
-  init_generation();
+  init_platform();
+  mutations = new WeakMap;
+});
+
+// node_modules/@staix/agent-mem/src/memory/capture-input.ts
+var TOOL_INPUT_OMIT;
+var init_capture_input = __esm(() => {
+  init_screen();
+  init_platform();
+  init_private_spans();
+  TOOL_INPUT_OMIT = new Set(["content", "old_string", "new_string", "edits"]);
+});
+// node_modules/@staix/agent-mem/src/memory/ops-contract.ts
+function current(op, fields, required, placement, targets, precedence, legacyOptional = []) {
+  const keys = [...Object.keys(base), ...required];
+  return Object.freeze({
+    status: "v1-equal",
+    implemented: true,
+    payloadVersion: "agent-hub.memory/v1",
+    required: keys,
+    payloadSchema: { version: 1, required: keys, fields: { ...base, op: { type: "string", values: [op] }, ...fields }, legacyOptional },
+    immutableTargets: targets,
+    placement,
+    precedence,
+    identity,
+    crashBoundary: crash,
+    fixtures: [`v1-${op}`]
+  });
+}
+function ordinaryOp(op, placement, targets, precedence, dated = false) {
+  const hasBy = !["forget", "confirm", "reject"].includes(op);
+  const by = dated ? utc : op === "supersede" ? id : op === "goal_state" ? { type: "string", values: ["open", "active", "blocked", "done", "dropped"] } : text3;
+  return current(op, { target: op === "settle" ? { ...text3, maxLength: 400 } : id, actor: text3, ...hasBy ? { by } : {} }, ["target", "actor", ...hasBy ? ["by"] : []], placement, targets, precedence, ["actor"]);
+}
+function blocked(op) {
+  return Object.freeze({
+    status: "truth-changing",
+    implemented: false,
+    payloadVersion: "unimplemented",
+    required: [],
+    payloadSchema: null,
+    immutableTargets: "not defined: no writer",
+    placement: "future generation only; never local or synced shared-v1 segments",
+    precedence: "not defined: person-run generation migration and contracts required first",
+    identity: "not defined: no payload is emitted",
+    crashBoundary: "refused before authoritative append",
+    fixtures: [`deny-${op}`]
+  });
+}
+var text3, id, utc, strings, base, identity = "sha256(canonical complete payload without id), first 32 hex; schema, at and machine participate; replay INSERT OR IGNORE", crash = "complete newline is authoritative; append precedes derived-index refresh; incomplete tail waits; refresh/rebuild recovers a complete append", v1, V1_OPS, OP_CONTRACTS, generationId, authoredHash, canonicalUtc, pruneRequired, PRUNE_GENERATION_CONTRACT, VAULT_LINK_GENERATION_CONTRACT, GENERATION_OP_CONTRACTS;
+var init_ops_contract = __esm(() => {
+  text3 = { type: "string" };
+  id = { type: "string", format: "id" };
+  utc = { type: "string", format: "utc" };
+  strings = { type: "string-array" };
+  base = {
+    schema: { type: "string", values: ["agent-hub.memory/v1"] },
+    op: text3,
+    id,
+    at: utc,
+    machine: { type: "string", maxLength: 64 }
+  };
+  v1 = {
+    note: current("note", {
+      project: { type: "string", maxLength: 400 },
+      scope: { type: "string", values: ["project", "shared"] },
+      tier: { type: "string", values: ["short", "long"] },
+      kind: { type: "string", values: ["decision", "finding", "contract", "fail", "preference"] },
+      peer: { type: "string", maxLength: 64 },
+      title: text3,
+      text: text3,
+      task: text3,
+      about: strings,
+      supersedes: id,
+      promotedFrom: id,
+      source: { type: "string", values: ["hub", "person", "claude-mem"] },
+      expires: utc
+    }, ["project", "scope", "tier", "kind", "peer", "text", "about", "source"], "short -> local; long -> synced", "optional supersedes and promotedFrom are full immutable entry ids; about nodes and task keys retain v1 identity", "newest at/id first; note supersedes joins supersede ops; promoted source hidden; expiry trusts wall clock (declared C05 rollback ceiling)", ["source"]),
+    forget: ordinaryOp("forget", "follows target authored segment: local when target.local, synced otherwise", "target entry id, promotion ancestry included", "forget wins independent of timestamp; never edits source rows"),
+    supersede: ordinaryOp("supersede", "follows old target authored segment: local when old.local, synced otherwise; replacement visibility never narrower", "target old id; by replacement id, never a mutable alias", "latest relation by at then replacement id; earliest cycle relation yields; gone replacement releases old entry"),
+    demote: ordinaryOp("demote", "synced for long targets; local for local short targets", "target entry id; by fixed expiry", "latest demotion at/id fixes short deadline; clock rollback retains C05 ceiling", true),
+    settle: ordinaryOp("settle", "local", "target immutable project#task@created key; by fixed expiry", "earliest settlement deadline wins; eligible held notes wait for promotion; clock rollback retains C05 ceiling", true),
+    goal: current("goal", {
+      project: { type: "string", maxLength: 400 },
+      scope: { type: "string", values: ["project", "shared"] },
+      title: { type: "string", maxLength: 400 },
+      milestones: strings,
+      dependsOn: strings,
+      actor: text3
+    }, ["project", "scope", "title", "milestones", "dependsOn", "actor"], "synced", "dependsOn goal ids; goal's full id is its immutable identity", "goals newest at first; initial state open; subsequent state/link/lease ops reduce separately", ["scope", "actor"]),
+    goal_state: ordinaryOp("goal_state", "synced", "target full goal id; by open|active|blocked|done|dropped", "latest valid state by at/id wins"),
+    goal_link: ordinaryOp("goal_link", "synced", "target full goal id; by immutable project#task@created key", "unique authored intent; links retain at/machine; identical payload replays once"),
+    lease: ordinaryOp("lease", "synced", "target full goal id; by fixed UTC expiry; machine is holder identity", "claims after last forced claim; latest per machine; earliest uninterrupted active claim then machine id wins; expired holder is metadata", true),
+    lease_force: ordinaryOp("lease_force", "synced", "target full goal id; by fixed UTC expiry", "latest forced claim at/id discards earlier claims, then ordinary lease ordering applies", true),
+    suggest: ordinaryOp("suggest", "synced", "target source entry id; by relation:destination id", "suggestions stay dashed, never confirmed graph evidence; suggestion full id is verdict target"),
+    confirm: ordinaryOp("confirm", "synced", "target immutable suggestion id", "latest confirm/reject by at/id wins; confirmation adds evidence relation only for valid endpoints"),
+    reject: ordinaryOp("reject", "synced", "target immutable suggestion id", "latest confirm/reject by at/id wins; rejection excludes suggested relation from evidence")
+  };
+  V1_OPS = Object.freeze(Object.keys(v1));
+  OP_CONTRACTS = Object.freeze({
+    ...v1,
+    prune: blocked("prune"),
+    correct: blocked("correct"),
+    lift: blocked("lift"),
+    consolidate: blocked("consolidate"),
+    group: blocked("group")
+  });
+  generationId = { type: "string", pattern: "^[a-f0-9]{32}$" };
+  authoredHash = { type: "string", pattern: "^[a-f0-9]{64}$" };
+  canonicalUtc = { type: "string", format: "canonical-utc" };
+  pruneRequired = ["schema", "op", "generation", "at", "machine", "actor", "placement", "cutoff", "targets", "id"];
+  PRUNE_GENERATION_CONTRACT = Object.freeze({
+    status: "truth-changing",
+    implemented: true,
+    generationOnly: true,
+    targetSemantics: "exact-entry-v1",
+    validator: "validatePruneRow",
+    validation: ["exact required keys at each nested level; no additional fields", "canonical UTC; cutoff <= at; each expiredAt <= cutoff", "1..32 targets, strictly sorted unique full ids; canonical row <=16384 UTF-8 bytes", "id equals first 32 hex of canonical complete payload hash excluding id", "generation and authored segment placement match the bound generation/input", "target/basis full authored hashes and explicit expires/by relationship verified separately by reducer; missing witnesses remain pending"],
+    payloadVersion: "agent-mem.prune/v1",
+    required: pruneRequired,
+    payloadSchema: { version: 1, required: pruneRequired, additionalProperties: false, maxUtf8Bytes: 16384, fields: {
+      schema: { type: "string", values: ["agent-mem.prune/v1"] },
+      op: { type: "string", values: ["prune"] },
+      generation: generationId,
+      at: canonicalUtc,
+      machine: { type: "string", pattern: "^[a-f0-9]{16}$" },
+      actor: { type: "string", values: ["person"] },
+      placement: { type: "string", values: ["local", "synced"] },
+      cutoff: canonicalUtc,
+      id: generationId,
+      targets: { type: "array", minItems: 1, maxItems: 32, sortedUniqueBy: "id", items: {
+        type: "object",
+        required: ["id", "rowHash", "expiredAt", "basis"],
+        additionalProperties: false,
+        fields: {
+          id: generationId,
+          rowHash: authoredHash,
+          expiredAt: canonicalUtc,
+          basis: { type: "object", required: ["kind", "id", "rowHash"], additionalProperties: false, fields: {
+            kind: { type: "string", values: ["note", "demote", "settle"] },
+            id: generationId,
+            rowHash: authoredHash
+          } }
+        }
+      } }
+    } },
+    immutableTargets: "only explicit full note id plus SHA-256 of complete canonical authored row including id; exact note.expires or demote/settle.by basis id/hash; no implicit TTL/backstop proof or ancestry traversal",
+    placement: "generation local by default; synced only for positively attested public target and basis already in verified cached legacy-main or generation public segments; no policy-free bypass",
+    precedence: "validated exact target is permanently gone, union/idempotent across prune rows; later clock/deadline changes do not revoke it; missing witnesses pending; different IDs and independent replacements survive; raw promotion metadata remains for v1 source hiding",
+    identity: "sha256(canonical complete prune payload excluding id), first 32 hex; generation/at/machine/placement/cutoff/ordered targets participate; rowHash is full SHA-256 of authored witness including id",
+    crashBoundary: "fsync exact local sealed plan, mutation fence, revalidate proofs/policy, append+fsync complete row then refresh; per-row atomicity; retry skips durable IDs; incomplete own tail completes only from identical persisted-plan prefix; mismatched tail refuses",
+    fixtures: ["test/generation-prune.test.ts#only explicit note expires or demote settle by values can prove expiry", "test/generation-prune.test.ts#exact-entry reducer waits for witnesses and cannot be reversed by clock or later deadlines", "test/generation-prune.test.ts#prune partitions private target or basis locally and public attestations bind only public rows", "test/generation-prune.test.ts#prune row shape hashes canonical time ordering placement and byte bounds are strict"]
+  });
+  VAULT_LINK_GENERATION_CONTRACT = Object.freeze({
+    status: "truth-changing",
+    implemented: true,
+    generationOnly: true,
+    targetSemantics: "exact-entry-v1",
+    validator: "validateVaultLinkRow",
+    validation: ["exact string-valued keys; no additional fields; canonical UTC and bounded metadata", "id is canonical complete payload hash excluding id", "bound generation and local authored machine segment must match", "projection requires exact full target id and authored row hash in the same project"],
+    payloadVersion: "agent-mem.vault-link/v1",
+    required: ["schema", "op", "generation", "id", "at", "machine", "actor", "placement", "target", "rowHash", "project", "path"],
+    payloadSchema: { version: 1, required: ["schema", "op", "generation", "id", "at", "machine", "actor", "placement", "target", "rowHash", "project", "path"], additionalProperties: false, maxUtf8Bytes: 4096, fields: {
+      schema: { type: "string", values: ["agent-mem.vault-link/v1"] },
+      op: { type: "string", values: ["vault_link"] },
+      generation: generationId,
+      id: generationId,
+      at: canonicalUtc,
+      machine: { type: "string", pattern: "^[a-f0-9]{16}$" },
+      actor: { type: "string", values: ["person"] },
+      placement: { type: "string", values: ["local"] },
+      target: generationId,
+      rowHash: authoredHash,
+      project: { type: "string" },
+      path: { type: "string" }
+    } },
+    immutableTargets: "full exact note id and SHA-256 of the complete canonical authored row; project must match; no aliases, promotion ancestry or replacements",
+    placement: "generation local segment only; vault paths are machine-local metadata and never sync; shard migration carries the row to its exact target owner",
+    precedence: "append-only links suppress only their witnessed exact entry from future candidates; independent replacement ids survive; malformed or missing witnesses cannot suppress",
+    identity: "sha256(canonical complete vault-link payload excluding id), first 32 hex; generation, target id, full witness hash and path participate",
+    crashBoundary: "mutation fence and exact id/hash recheck; refuse an incomplete prior tail; append+fsync then derived refresh; complete rows replay, incomplete tails require person inspection",
+    fixtures: ["test/vault.test.ts#vault links refuse shared-v1 and bind exact generation entries, survive rebuild, and never touch v1 logs", "test/vault.test.ts#vault link validation rejects changed payload hashes, foreign generation and public placement", "test/vault.test.ts#vault links retain their exact target through curated shard migration"]
+  });
+  GENERATION_OP_CONTRACTS = Object.freeze({ prune: PRUNE_GENERATION_CONTRACT, vault_link: VAULT_LINK_GENERATION_CONTRACT });
+});
+
+// node_modules/@staix/agent-mem/src/memory/bridge.ts
+var init_bridge = __esm(() => {
+  init_capture_input();
   init_platform();
   init_generation();
-  init_shard();
-  init_sync_placement_format();
-  init_profile_lock_diagnostic();
-  placementActive = lazyModule(() => (init_sync_placement_active(), __toCommonJS(exports_sync_placement_active)));
-  realmEffective = lazyModule(() => (init_sync_placement_realm_effective(), __toCommonJS(exports_sync_placement_realm_effective)));
-  doctorContext = new AsyncLocalStorage4;
-  SyncPlacementRuntimeError = class SyncPlacementRuntimeError extends Error {
-    code;
-    constructor(reason) {
-      super(reason);
-      this.name = "SyncPlacementRuntimeError";
-      this.code = reason === PLACEMENT_STAGE1_REFUSAL ? "sync_placement_not_enabled" : "sync_placement_unavailable";
-      rememberProfileLockError(this, reason);
-    }
-  };
-  MarkerChanged = class MarkerChanged extends Error {
-  };
-  readMarker = metadataReader(readMarkerUncached);
+  init_ops_contract();
+  init_store();
 });
+
+// node_modules/@staix/agent-mem/src/memory/prune.ts
+var init_prune = __esm(() => {
+  init_generation();
+  init_store();
+});
+
+// node_modules/@staix/agent-mem/src/memory/purge-remote-format.ts
+var REMOTE_PURGE_MAX_BYTES;
+var init_purge_remote_format = __esm(() => {
+  init_generation();
+  REMOTE_PURGE_MAX_BYTES = 256 * 1024;
+});
+
+// node_modules/@staix/agent-mem/src/memory/purge-remote-refusal.ts
+var tokenHelp = "run amem purge remote with a repository administration token, for example GH_TOKEN=$(gh auth token)", previewHelp = "reconcile the remote and run amem purge remote --out with a new plan file", messages4, rendered;
+var init_purge_remote_refusal = __esm(() => {
+  messages4 = {
+    "retired fence unverified": "Remote purge refused (earlier retired namespace fence unverified); keep the old refs fenced and use the manual move in docs/purge.md.",
+    "fence capacity": "Remote purge unreached (GitHub limit of 75 repository rulesets); keep retired fences and use the manual move in docs/purge.md.",
+    "qualified predecessor proof": "Remote purge refused (qualified predecessor binding could not be verified); reconcile the prior cut or use the manual move in docs/purge.md.",
+    "deletion descriptor": "Remote deletion refused (App descriptor or key could not be verified); check the private App setup in docs/purge.md and retry.",
+    "deletion credential": "Remote deletion refused (App identity, permissions or token scope could not be verified); check the private App installation in docs/purge.md and retry.",
+    "deletion revoke": "Remote deletion token revocation could not be confirmed; uninstall the deletion App, then follow remote read-back and teardown in docs/purge.md.",
+    "deletion proof": "Remote deletion refused (local receipt, binding or successor heads could not be verified); check the published heads and use the manual move in docs/purge.md if they changed.",
+    "deletion changed": "Remote deletion refused (approved fence or predecessor heads changed); reconcile the remote and run amem purge remote --delete --out with a new plan file.",
+    "deletion retry": "Remote deletion outcome needs read-back; rerun amem purge remote --delete --confirm --plan with the same saved plan.",
+    "deletion plan": "Remote deletion refused (saved plan invalid or unreadable); run amem purge remote --delete --out with a new plan file.",
+    "peer local hash differs": "Peer purge refused (local row hash differs); reconcile the row and run amem purge remote --peer --out with a fresh file.",
+    "peer unannounced dependent": "Peer purge refused (unannounced local dependent); purge it first with amem purge <full-entry-id>, then preview again.",
+    "peer plan changed": "Peer purge refused (local plan or announcement changed); run amem purge remote --peer --out with a new plan file.",
+    "peer proof unavailable": "Peer purge refused (announcement unverified); reconcile the recorded predecessor and run amem purge remote --peer --out with a fresh file.",
+    "rebind proof unavailable": "Successor rebind refused (verified binding unavailable or changed); run amem purge remote --rebind --out with a new plan file.",
+    "rebind proof differs": "Successor rebind refused (local cut or successor proof differs); reconcile the cut and run amem purge remote --rebind --out with a fresh file.",
+    "token absent": `Remote purge refused (token absent); ${tokenHelp}.`,
+    "private repository unverified": `Remote purge refused (private repository unverified); ${tokenHelp}.`,
+    "fence bypass evidence unavailable": `Remote purge refused (fence bypass evidence unavailable); ${tokenHelp}.`,
+    "fence mismatch": `Remote purge refused (fence mismatch); ${tokenHelp} and verify the active rulesets.`,
+    "coverage or policy unverified": `Remote purge refused (coverage or policy unverified); ${previewHelp}.`,
+    "approved inputs changed": `Remote purge refused (approved inputs changed); ${previewHelp}.`,
+    "ref changed": `Remote purge refused (ref changed); ${previewHelp}.`,
+    "read-back unavailable": "Remote purge refused (read-back unavailable); rerun amem purge remote --confirm --plan with the same saved plan.",
+    "unsupported history": "Remote purge unreached (unsupported remote history); use the manual move in docs/purge.md.",
+    "unsupported remote": "Remote purge unreached (unsupported remote); leave the predecessor refs in place and use the manual move in docs/purge.md.",
+    "predecessor unavailable": "Remote purge refused (verified predecessor evidence unavailable); use the manual remote move in docs/purge.md.",
+    "local proof unavailable": "Remote purge lacks verified local cut or retained predecessor evidence; use amem doctor and review the manual move in docs/purge.md."
+  };
+  rendered = new WeakMap;
+});
+
+// node_modules/@staix/agent-mem/src/memory/public-prune-witness.ts
+var init_public_prune_witness = __esm(() => {
+  init_generation();
+  init_prune();
+  init_shard_sync_format();
+});
+
+// node_modules/@staix/agent-mem/src/memory/shard-sync-format.ts
+var SHARD_PACK_MAX_BYTES;
+var init_shard_sync_format = __esm(() => {
+  init_sync_placement_format();
+  init_sync_placement_guard();
+  init_bridge();
+  init_generation();
+  init_prune();
+  init_shard();
+  init_public_prune_witness();
+  SHARD_PACK_MAX_BYTES = 1024 * 1024;
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-git.ts
+var typedArrayPrototype, getBuffer, getOffset, getLength, mapSize;
+var init_sync_placement_git = __esm(() => {
+  init_public_prune_input_chain();
+  init_shard_sync_format();
+  typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+  getBuffer = Object.getOwnPropertyDescriptor(typedArrayPrototype, "buffer").get;
+  getOffset = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteOffset").get;
+  getLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteLength").get;
+  mapSize = Object.getOwnPropertyDescriptor(Map.prototype, "size").get;
+});
+
+// node_modules/@staix/agent-mem/src/memory/purge-peer.ts
+var init_purge_peer = __esm(() => {
+  init_generation();
+  init_purge_remote_format();
+  init_sync_placement_git();
+});
+// node_modules/@staix/agent-mem/src/memory/reader-lease.ts
+var open;
+var init_reader_lease = __esm(() => {
+  init_purge_intent();
+  init_generation();
+  init_mutation();
+  init_platform();
+  init_public_prune_view();
+  init_profile_lock_diagnostic();
+  open = new Map;
+});
+
 // node_modules/@staix/agent-mem/src/memory/lifecycle-log.ts
 var MAX_LOG_BYTES;
 var init_lifecycle_log = __esm(() => {
@@ -8895,6 +6456,143 @@ var init_lifecycle_log = __esm(() => {
 // node_modules/@staix/agent-mem/src/memory/aliases.ts
 var init_aliases = __esm(() => {
   init_lifecycle_log();
+});
+
+// node_modules/@staix/agent-mem/src/memory/public-prune-inputs.ts
+var PUBLIC_PRUNE_GRAPH_MAX_BYTES, OBJECT_MAX, plans, batches;
+var init_public_prune_inputs = __esm(() => {
+  init_generation();
+  init_mutation();
+  init_platform();
+  init_store();
+  init_prune();
+  init_shard_sync_format();
+  init_public_prune_witness();
+  init_public_prune_input_chain();
+  init_public_prune_input_chain();
+  PUBLIC_PRUNE_GRAPH_MAX_BYTES = 80 * 1024 * 1024;
+  OBJECT_MAX = 1024 * 1024 + 64;
+  plans = new WeakMap;
+  batches = new WeakMap;
+});
+
+// node_modules/@staix/agent-mem/src/memory/public-prune-activation.ts
+var MAX;
+var init_public_prune_activation = __esm(() => {
+  init_generation();
+  init_shard();
+  init_mutation();
+  init_reader_lease();
+  init_aliases();
+  init_platform();
+  init_store();
+  init_curated_cache_state();
+  init_public_prune_inputs();
+  init_public_prune_view();
+  MAX = 1024 * 1024;
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-activation-storage.ts
+var MAX_BYTES6;
+var init_sync_placement_activation_storage = __esm(() => {
+  init_generation();
+  init_platform();
+  init_home_identity();
+  init_mutation();
+  init_sync_placement_format();
+  init_sync_placement_plan();
+  init_sync_placement_journal_format();
+  init_public_prune_activation();
+  MAX_BYTES6 = 1024 * 1024;
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-activation-proof.ts
+var owners, captures;
+var init_sync_placement_activation_proof = __esm(() => {
+  init_generation();
+  init_home_identity();
+  init_mutation();
+  init_platform();
+  init_sync_placement_activation_storage();
+  owners = new WeakMap;
+  captures = new WeakMap;
+});
+
+// node_modules/@staix/agent-mem/src/memory/purge-rebind.ts
+var MAX_BYTES7;
+var init_purge_rebind = __esm(() => {
+  init_purge_remote_format();
+  init_purge_remote_refusal();
+  init_generation();
+  init_purge_peer();
+  init_purge_intent();
+  init_sync_placement_activation_proof();
+  MAX_BYTES7 = 128 * 1024;
+});
+
+// node_modules/@staix/agent-mem/src/memory/home.ts
+var init_home = __esm(() => {
+  init_platform();
+  init_config();
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-screen.ts
+var SYNC_SCREEN_MAX_BYTES, GENERATED, deterministicScreens;
+var init_sync_screen = __esm(() => {
+  init_capture_input();
+  init_ops_contract();
+  init_store();
+  init_bridge();
+  init_config();
+  init_policy();
+  SYNC_SCREEN_MAX_BYTES = 8 * 1024 * 1024;
+  GENERATED = new Set(["id", "schema", "op", "at", "machine", "actor", "promotedFrom", "supersedes", "expires", "tier", "scope", "kind", "source", "session"]);
+  deterministicScreens = new WeakMap;
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-binding.ts
+var init_sync_binding = () => {};
+
+// node_modules/@staix/agent-mem/src/memory/sync.ts
+var liveGroups;
+var init_sync = __esm(() => {
+  init_purge_rebind();
+  init_purge_intent();
+  init_sync_placement_guard();
+  init_formats();
+  init_generation();
+  init_platform();
+  init_mutation();
+  init_generation_sync();
+  init_config();
+  init_home();
+  init_sync_screen();
+  init_sync_binding();
+  init_sync_binding();
+  liveGroups = new Set;
+});
+
+// node_modules/@staix/agent-mem/src/memory/generation-sync.ts
+var zero;
+var init_generation_sync = __esm(() => {
+  init_sync_placement_guard();
+  init_bridge();
+  init_generation();
+  init_mutation();
+  init_platform();
+  init_prune();
+  init_sync();
+  zero = "0".repeat(40);
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-activation-locks.ts
+var init_sync_placement_activation_locks = __esm(() => {
+  init_purge_intent();
+  init_generation();
+  init_mutation();
+  init_generation_sync();
+  init_reader_lease();
+  init_sync_placement_activation_proof();
 });
 
 // node_modules/@staix/agent-mem/src/memory/sqlite-wal.ts
@@ -8982,7 +6680,7 @@ __export(exports_search_fts, {
 });
 import { Database } from "bun:sqlite";
 import { chmodSync, existsSync as existsSync4 } from "fs";
-import { join as join21 } from "path";
+import { join as join13 } from "path";
 function searchFileName(generation) {
   return generation === undefined ? `search-s${SEARCH_SCHEMA}.db` : `search-${generation}-s${SEARCH_SCHEMA}.db`;
 }
@@ -9248,7 +6946,7 @@ class ScreenedSearchIndex {
 }
 function captureSearch(dir, q, limit, notBefore, options = {}) {
   const match = ftsTerms(q);
-  if (!match || !Number.isSafeInteger(limit) || limit < 1 || !fts5Available() || !existsSync4(join21(dir, "capture.db")))
+  if (!match || !Number.isSafeInteger(limit) || limit < 1 || !fts5Available() || !existsSync4(join13(dir, "capture.db")))
     return [];
   const weightEvents = options.weightEvents !== false, onePerSession = options.onePerSession ?? weightEvents;
   const eventWeight = captureEventWeightSql("r.event");
@@ -9256,7 +6954,7 @@ function captureSearch(dir, q, limit, notBefore, options = {}) {
   const selected = [], groups = new Set;
   let db;
   try {
-    db = new Database(join21(dir, "capture.db"), { readonly: true });
+    db = new Database(join13(dir, "capture.db"), { readonly: true });
     db.run("PRAGMA busy_timeout = 3000");
     if (!db.query("SELECT 1 FROM sqlite_master WHERE name = 'fts' AND type = 'table'").get())
       return [];
@@ -9339,447 +7037,111 @@ var init_search_fts = __esm(() => {
   SCREENED_SUBSTRING_SCORE = rankedScoreSql("-1.0");
 });
 
-// node_modules/@staix/agent-mem/src/memory/shard.ts
-import { createHash as createHash11, randomBytes } from "crypto";
-import { join as join22 } from "path";
-function shardKeyHash(key) {
-  return createHash11("sha256").update(key).digest("hex").slice(0, 16);
-}
-function shardDir(base, key) {
-  return join22(base, "projects", shardKeyHash(key));
-}
-function userShardDir(base) {
-  return join22(base, "user");
-}
-var placementActive2, realmEffective2, searchFts;
-var init_shard = __esm(() => {
-  init_sync_placement_guard();
-  init_public_prune_view();
+// node_modules/@staix/agent-mem/src/memory/purge-handle-helper.ts
+import { createHash as createHash3 } from "crypto";
+var INVALID_HELPER_FILE, HELPER = `#!/bin/sh
+set -eu
+PATH=/usr/bin:/bin
+export PATH
+exec 2>/dev/null
+if [ "$#" -lt 1 ] || [ "$#" -gt 64 ]; then
+  printf 'incomplete\\n'
+  exit 0
+fi
+for expected do
+  case "$expected" in
+    *:*) left=\${expected%%:*}; right=\${expected#*:} ;;
+    *) printf 'incomplete\\n'; exit 0 ;;
+  esac
+  case "$left" in
+    ''|*[!0-9]*) printf 'incomplete\\n'; exit 0 ;;
+  esac
+  case "$right" in
+    ''|*[!0-9]*|*:* ) printf 'incomplete\\n'; exit 0 ;;
+  esac
+done
+expected_ids="$*"
+uncertain=0
+processes=0
+descriptors=0
+for proc in /proc/[0-9]*; do
+  [ -d "$proc" ] || continue
+  processes=$((processes + 1))
+  if [ "$processes" -gt 16384 ]; then uncertain=1; break; fi
+  # A failed stat can be an fd closing. Retry one fresh directory snapshot.
+  for attempt in 1 2; do
+    [ -d "$proc" ] || break
+    if [ ! -r "$proc/fd" ] || [ ! -x "$proc/fd" ]; then
+      if [ -d "$proc" ]; then uncertain=1; fi
+      break
+    fi
+    set -- "$proc"/fd/*
+    if [ "$#" -eq 1 ] && [ "$1" = "$proc/fd/*" ]; then
+      entries=$(/usr/bin/ls -A -- "$proc/fd") || entries=unknown
+      [ -z "$entries" ] && break
+      [ -d "$proc" ] || break
+      if [ "$attempt" -eq 2 ]; then uncertain=1; fi
+      continue
+    fi
+    descriptors=$((descriptors + $#))
+    if [ "$descriptors" -gt 65536 ]; then
+      printf 'incomplete\\n'
+      exit 0
+    fi
+    complete=1
+    identities=$(/usr/bin/stat -L -c '%d:%i' -- "$@") || complete=0
+    count=0
+    IFS='
+'
+    for identity in $identities; do
+      count=$((count + 1))
+      case " $expected_ids " in
+        *" $identity "*) printf 'match\\n'; exit 0 ;;
+      esac
+    done
+    unset IFS
+    if [ "$complete" -eq 1 ] && [ "$count" -eq "$#" ]; then break; fi
+    [ -d "$proc" ] || break
+    if [ "$attempt" -eq 2 ]; then
+      # A live process with no complete batch still leaves an evidence gap.
+      uncertain=1
+    fi
+  done
+done
+if [ "$uncertain" -eq 1 ]; then
+  printf 'incomplete\\n'
+else
+  printf 'no-match\\n'
+fi
+`, HELPER_DIGEST;
+var init_purge_handle_helper = __esm(() => {
+  INVALID_HELPER_FILE = Symbol("invalid purge handle helper");
+  HELPER_DIGEST = createHash3("sha256").update(HELPER).digest("hex");
+});
+
+// node_modules/@staix/agent-mem/src/memory/purge-matcher.ts
+var init_purge_matcher = __esm(() => {
   init_generation();
-  init_aliases();
-  init_profile_lock_diagnostic();
-  init_aliases();
-  placementActive2 = lazyModule(() => (init_sync_placement_active(), __toCommonJS(exports_sync_placement_active)));
-  realmEffective2 = lazyModule(() => (init_sync_placement_realm_effective(), __toCommonJS(exports_sync_placement_realm_effective)));
-  searchFts = lazyModule(() => (init_search_fts(), __toCommonJS(exports_search_fts)));
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-format.ts
-import { types as types15 } from "util";
-function record(value, required, optional = []) {
-  if (!value || typeof value !== "object" || types15.isProxy(value) || Array.isArray(value))
-    return fail20();
-  const prototype = Object.getPrototypeOf(value);
-  if (prototype !== Object.prototype && prototype !== null || Object.getOwnPropertySymbols(value).length)
-    return fail20();
-  const keys = Object.getOwnPropertyNames(value), allowed = new Set([...required, ...optional]);
-  if (keys.length < required.length || keys.length > allowed.size || required.some((key) => !Object.hasOwn(value, key)))
-    return fail20();
-  const copy = Object.create(null);
-  for (const key of keys) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    if (!allowed.has(key) || !descriptor || !("value" in descriptor) || !descriptor.enumerable)
-      return fail20();
-    copy[key] = descriptor.value;
-  }
-  return copy;
-}
-function text3(value, maximum = METADATA_MAX) {
-  if (typeof value !== "string" || Buffer.byteLength(value) > maximum)
-    return fail20();
-  return value;
-}
-function integer5(value) {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
-    return fail20();
-  return value;
-}
-function bounded5(value, maximum = METADATA_MAX) {
-  if (Buffer.byteLength(canonicalJSON(value) + `
-`) > maximum)
-    return fail20();
-  return value;
-}
-function list4(value, maximum) {
-  if (types15.isProxy(value) || !Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype || Object.getOwnPropertySymbols(value).length)
-    return fail20();
-  const length = Object.getOwnPropertyDescriptor(value, "length")?.value;
-  if (!Number.isSafeInteger(length) || length < 0 || length > maximum || Object.getOwnPropertyNames(value).length !== length + 1)
-    return fail20();
-  const result = [];
-  for (let index = 0;index < length; index++) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
-    if (!descriptor || !("value" in descriptor) || !descriptor.enumerable)
-      return fail20();
-    result.push(descriptor.value);
-  }
-  return result;
-}
-function sourcePrefixes(value) {
-  const result = [], seen = new Set;
-  let bytes = 2;
-  for (const input of list4(value, SOURCES_MAX)) {
-    const row = record(input, ["source", "path", "offset", "hash", "tailBytes"], ["commit", "stamp"]);
-    if (typeof row.source !== "string" || !["legacy-local", "legacy-main", "generation"].includes(row.source))
-      return fail20();
-    const path = text3(row.path);
-    if (/^(log|local)\/[A-Za-z0-9][A-Za-z0-9._-]*\.jsonl$/.exec(path)?.[0] !== path || row.source === "legacy-main" && !path.startsWith("log/"))
-      return fail20();
-    if (!hex12(row.hash, 64) || (row.source === "legacy-main" ? !hex12(row.commit, 40) : has(row, "commit")))
-      return fail20();
-    const source = { source: row.source, path, offset: integer5(row.offset), hash: row.hash, tailBytes: integer5(row.tailBytes) };
-    if (has(row, "commit"))
-      source.commit = row.commit;
-    if (has(row, "stamp")) {
-      source.stamp = text3(row.stamp);
-      if (source.stamp.length > 1024)
-        return fail20();
-    }
-    const key = `${source.source}:${source.path}`;
-    if (seen.has(key))
-      return fail20();
-    seen.add(key);
-    bytes += Buffer.byteLength(canonicalJSON(source)) + 1;
-    if (bytes > METADATA_MAX)
-      return fail20();
-    result.push(source);
-  }
-  return result;
-}
-function shardFields(value, profile) {
-  if (value.phase !== "active" || value.generation !== profile.generation || !hex12(value.selectorRevision, 64))
-    return fail20();
-  const machine = record(value.machine, ["id", "label"]);
-  if (!hex12(machine.id, 16))
-    return fail20();
-  const result = {
-    generation: profile.generation,
-    phase: "active",
-    selectorRevision: value.selectorRevision,
-    sources: sourcePrefixes(value.sources),
-    machine: { id: machine.id, label: text3(machine.label) }
-  };
-  if (has(value, "sourceGeneration")) {
-    if (value.sourceGeneration !== profile.generation)
-      return fail20();
-    result.sourceGeneration = profile.generation;
-  }
-  if (has(value, "legacyCommit")) {
-    if (!hex12(value.legacyCommit, 40))
-      return fail20();
-    result.legacyCommit = value.legacyCommit;
-  }
-  if (has(value, "deadLeasesRemoved")) {
-    const audits = [];
-    let bytes = 2;
-    for (const input of list4(value.deadLeasesRemoved, 128)) {
-      const audit = record(input, ["lease", "at"]), lease = text3(audit.lease), at = text3(audit.at);
-      if (/^[1-9][0-9]*-[a-f0-9]{64}\.json$/.exec(lease)?.[0] !== lease || !Number.isFinite(Date.parse(at)) || new Date(at).toISOString() !== at)
-        return fail20();
-      const row = { lease, at };
-      bytes += Buffer.byteLength(canonicalJSON(row)) + 1;
-      if (bytes > METADATA_MAX)
-        return fail20();
-      audits.push(row);
-    }
-    result.deadLeasesRemoved = audits;
-  }
-  return result;
-}
-function checked3(work) {
-  try {
-    return work();
-  } catch {
-    return fail20();
-  }
-}
-function validatePlacementProfile(value) {
-  return checked3(() => {
-    const row = record(value, ["schema", "kind", "generation", "foreignPruneFormat", "pruneInputSetHash", "publicationFormat", "placementHead"]);
-    if (row.schema !== PLACEMENT_PROFILE_SCHEMA || row.kind !== "generation" || !hex12(row.generation, 32) || row.foreignPruneFormat !== FOREIGN_FORMAT || !hex12(row.pruneInputSetHash, 64) || row.publicationFormat !== PLACEMENT_FORMAT || !hex12(row.placementHead, 64))
-      return fail20();
-    return bounded5({
-      schema: PLACEMENT_PROFILE_SCHEMA,
-      kind: "generation",
-      generation: row.generation,
-      foreignPruneFormat: FOREIGN_FORMAT,
-      pruneInputSetHash: row.pruneInputSetHash,
-      publicationFormat: PLACEMENT_FORMAT,
-      placementHead: row.placementHead
-    });
-  });
-}
-function validatePlacementShards(value, profile) {
-  return checked3(() => {
-    const bound = validatePlacementProfile(profile), row = record(value, ["schema", "generation", "phase", "selectorRevision", "sources", "machine", "publicationFormat", "placementHead"], ["sourceGeneration", "legacyCommit", "deadLeasesRemoved"]);
-    if (row.schema !== PLACEMENT_SHARDS_SCHEMA || row.publicationFormat !== PLACEMENT_FORMAT || row.placementHead !== bound.placementHead || row.selectorRevision !== hashJSON(bound))
-      return fail20();
-    return bounded5({ ...shardFields(row, bound), schema: PLACEMENT_SHARDS_SCHEMA, publicationFormat: PLACEMENT_FORMAT, placementHead: bound.placementHead });
-  });
-}
-var PLACEMENT_FORMAT = "agent-mem.sync-placement/v1", PLACEMENT_PROFILE_SCHEMA = "agent-mem.profile/v3", PLACEMENT_SHARDS_SCHEMA = "agent-mem.shards/v3", FOREIGN_FORMAT = "agent-mem.public-prune-witness/v1", METADATA_MAX, WIRE_MAX, SOURCES_MAX = 20000, SyncPlacementFormatError, fail20 = () => {
-  throw new SyncPlacementFormatError;
-}, hex12 = (value, width) => typeof value === "string" && value.length === width && new RegExp(`^[a-f0-9]{${width}}$`).test(value), has = (value, key) => Object.hasOwn(value, key);
-var init_sync_placement_format = __esm(() => {
-  init_generation();
-  init_shard();
-  METADATA_MAX = 256 * 1024;
-  WIRE_MAX = 64 * 1024;
-  SyncPlacementFormatError = class SyncPlacementFormatError extends Error {
-    code = "sync_placement_format";
-    constructor() {
-      super("Sync placement metadata is invalid, unsupported or exceeds its bound. Inspect the saved activation plan and use compatible writers before retrying.");
-      this.name = "SyncPlacementFormatError";
-    }
-  };
-});
-
-// node_modules/@staix/agent-mem/src/memory/generation.ts
-import { createHash as createHash12, randomBytes as randomBytes2 } from "crypto";
-function canonicalJSON(value) {
-  if (Array.isArray(value))
-    return `[${value.map(canonicalJSON).join(",")}]`;
-  if (value && typeof value === "object")
-    return `{${Object.entries(value).filter(([, item]) => item !== undefined).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, item]) => `${JSON.stringify(key)}:${canonicalJSON(item)}`).join(",")}}`;
-  return JSON.stringify(value);
-}
-var LOCAL_METADATA_MAX_BYTES = 262144, hashJSON = (value) => createHash12("sha256").update(canonicalJSON(value)).digest("hex");
-var init_generation = __esm(() => {
-  init_sync_placement_format();
-  init_sync_placement_guard();
-  init_public_prune_view();
-  init_mutation();
   init_platform();
-  init_shard();
-  init_public_prune_input_chain();
-  init_profile_lock_diagnostic();
 });
 
-// node_modules/@staix/agent-mem/src/memory/curated-cache-state.ts
-var init_curated_cache_state = __esm(() => {
-  init_generation();
-  init_shard();
+// node_modules/@staix/agent-mem/src/memory/purge-handles.ts
+var incompleteScan;
+var init_purge_handles = __esm(() => {
+  init_purge_handle_helper();
+  init_purge_matcher();
+  incompleteScan = Symbol("incomplete Linux descriptor scan");
 });
-
-// node_modules/@staix/agent-mem/src/memory/capture-input.ts
-var TOOL_INPUT_OMIT;
-var init_capture_input = __esm(() => {
-  init_screen();
-  init_platform();
-  init_private_spans();
-  TOOL_INPUT_OMIT = new Set(["content", "old_string", "new_string", "edits"]);
-});
-
-// node_modules/@staix/agent-mem/src/memory/ops-contract.ts
-function current(op, fields, required, placement, targets, precedence, legacyOptional = []) {
-  const keys = [...Object.keys(base), ...required];
-  return Object.freeze({
-    status: "v1-equal",
-    implemented: true,
-    payloadVersion: "agent-hub.memory/v1",
-    required: keys,
-    payloadSchema: { version: 1, required: keys, fields: { ...base, op: { type: "string", values: [op] }, ...fields }, legacyOptional },
-    immutableTargets: targets,
-    placement,
-    precedence,
-    identity: identity3,
-    crashBoundary: crash,
-    fixtures: [`v1-${op}`]
-  });
-}
-function ordinaryOp(op, placement, targets, precedence, dated = false) {
-  const hasBy = !["forget", "confirm", "reject"].includes(op);
-  const by = dated ? utc : op === "supersede" ? id : op === "goal_state" ? { type: "string", values: ["open", "active", "blocked", "done", "dropped"] } : text4;
-  return current(op, { target: op === "settle" ? { ...text4, maxLength: 400 } : id, actor: text4, ...hasBy ? { by } : {} }, ["target", "actor", ...hasBy ? ["by"] : []], placement, targets, precedence, ["actor"]);
-}
-function blocked(op) {
-  return Object.freeze({
-    status: "truth-changing",
-    implemented: false,
-    payloadVersion: "unimplemented",
-    required: [],
-    payloadSchema: null,
-    immutableTargets: "not defined: no writer",
-    placement: "future generation only; never local or synced shared-v1 segments",
-    precedence: "not defined: person-run generation migration and contracts required first",
-    identity: "not defined: no payload is emitted",
-    crashBoundary: "refused before authoritative append",
-    fixtures: [`deny-${op}`]
-  });
-}
-var text4, id, utc, strings, base, identity3 = "sha256(canonical complete payload without id), first 32 hex; schema, at and machine participate; replay INSERT OR IGNORE", crash = "complete newline is authoritative; append precedes derived-index refresh; incomplete tail waits; refresh/rebuild recovers a complete append", v1, V1_OPS, OP_CONTRACTS, generationId, authoredHash, canonicalUtc, pruneRequired, PRUNE_GENERATION_CONTRACT, VAULT_LINK_GENERATION_CONTRACT, GENERATION_OP_CONTRACTS;
-var init_ops_contract = __esm(() => {
-  text4 = { type: "string" };
-  id = { type: "string", format: "id" };
-  utc = { type: "string", format: "utc" };
-  strings = { type: "string-array" };
-  base = {
-    schema: { type: "string", values: ["agent-hub.memory/v1"] },
-    op: text4,
-    id,
-    at: utc,
-    machine: { type: "string", maxLength: 64 }
-  };
-  v1 = {
-    note: current("note", {
-      project: { type: "string", maxLength: 400 },
-      scope: { type: "string", values: ["project", "shared"] },
-      tier: { type: "string", values: ["short", "long"] },
-      kind: { type: "string", values: ["decision", "finding", "contract", "fail", "preference"] },
-      peer: { type: "string", maxLength: 64 },
-      title: text4,
-      text: text4,
-      task: text4,
-      about: strings,
-      supersedes: id,
-      promotedFrom: id,
-      source: { type: "string", values: ["hub", "person", "claude-mem"] },
-      expires: utc
-    }, ["project", "scope", "tier", "kind", "peer", "text", "about", "source"], "short -> local; long -> synced", "optional supersedes and promotedFrom are full immutable entry ids; about nodes and task keys retain v1 identity", "newest at/id first; note supersedes joins supersede ops; promoted source hidden; expiry trusts wall clock (declared C05 rollback ceiling)", ["source"]),
-    forget: ordinaryOp("forget", "follows target authored segment: local when target.local, synced otherwise", "target entry id, promotion ancestry included", "forget wins independent of timestamp; never edits source rows"),
-    supersede: ordinaryOp("supersede", "follows old target authored segment: local when old.local, synced otherwise; replacement visibility never narrower", "target old id; by replacement id, never a mutable alias", "latest relation by at then replacement id; earliest cycle relation yields; gone replacement releases old entry"),
-    demote: ordinaryOp("demote", "synced for long targets; local for local short targets", "target entry id; by fixed expiry", "latest demotion at/id fixes short deadline; clock rollback retains C05 ceiling", true),
-    settle: ordinaryOp("settle", "local", "target immutable project#task@created key; by fixed expiry", "earliest settlement deadline wins; eligible held notes wait for promotion; clock rollback retains C05 ceiling", true),
-    goal: current("goal", {
-      project: { type: "string", maxLength: 400 },
-      scope: { type: "string", values: ["project", "shared"] },
-      title: { type: "string", maxLength: 400 },
-      milestones: strings,
-      dependsOn: strings,
-      actor: text4
-    }, ["project", "scope", "title", "milestones", "dependsOn", "actor"], "synced", "dependsOn goal ids; goal's full id is its immutable identity", "goals newest at first; initial state open; subsequent state/link/lease ops reduce separately", ["scope", "actor"]),
-    goal_state: ordinaryOp("goal_state", "synced", "target full goal id; by open|active|blocked|done|dropped", "latest valid state by at/id wins"),
-    goal_link: ordinaryOp("goal_link", "synced", "target full goal id; by immutable project#task@created key", "unique authored intent; links retain at/machine; identical payload replays once"),
-    lease: ordinaryOp("lease", "synced", "target full goal id; by fixed UTC expiry; machine is holder identity", "claims after last forced claim; latest per machine; earliest uninterrupted active claim then machine id wins; expired holder is metadata", true),
-    lease_force: ordinaryOp("lease_force", "synced", "target full goal id; by fixed UTC expiry", "latest forced claim at/id discards earlier claims, then ordinary lease ordering applies", true),
-    suggest: ordinaryOp("suggest", "synced", "target source entry id; by relation:destination id", "suggestions stay dashed, never confirmed graph evidence; suggestion full id is verdict target"),
-    confirm: ordinaryOp("confirm", "synced", "target immutable suggestion id", "latest confirm/reject by at/id wins; confirmation adds evidence relation only for valid endpoints"),
-    reject: ordinaryOp("reject", "synced", "target immutable suggestion id", "latest confirm/reject by at/id wins; rejection excludes suggested relation from evidence")
-  };
-  V1_OPS = Object.freeze(Object.keys(v1));
-  OP_CONTRACTS = Object.freeze({
-    ...v1,
-    prune: blocked("prune"),
-    correct: blocked("correct"),
-    lift: blocked("lift"),
-    consolidate: blocked("consolidate"),
-    group: blocked("group")
-  });
-  generationId = { type: "string", pattern: "^[a-f0-9]{32}$" };
-  authoredHash = { type: "string", pattern: "^[a-f0-9]{64}$" };
-  canonicalUtc = { type: "string", format: "canonical-utc" };
-  pruneRequired = ["schema", "op", "generation", "at", "machine", "actor", "placement", "cutoff", "targets", "id"];
-  PRUNE_GENERATION_CONTRACT = Object.freeze({
-    status: "truth-changing",
-    implemented: true,
-    generationOnly: true,
-    targetSemantics: "exact-entry-v1",
-    validator: "validatePruneRow",
-    validation: ["exact required keys at each nested level; no additional fields", "canonical UTC; cutoff <= at; each expiredAt <= cutoff", "1..32 targets, strictly sorted unique full ids; canonical row <=16384 UTF-8 bytes", "id equals first 32 hex of canonical complete payload hash excluding id", "generation and authored segment placement match the bound generation/input", "target/basis full authored hashes and explicit expires/by relationship verified separately by reducer; missing witnesses remain pending"],
-    payloadVersion: "agent-mem.prune/v1",
-    required: pruneRequired,
-    payloadSchema: { version: 1, required: pruneRequired, additionalProperties: false, maxUtf8Bytes: 16384, fields: {
-      schema: { type: "string", values: ["agent-mem.prune/v1"] },
-      op: { type: "string", values: ["prune"] },
-      generation: generationId,
-      at: canonicalUtc,
-      machine: { type: "string", pattern: "^[a-f0-9]{16}$" },
-      actor: { type: "string", values: ["person"] },
-      placement: { type: "string", values: ["local", "synced"] },
-      cutoff: canonicalUtc,
-      id: generationId,
-      targets: { type: "array", minItems: 1, maxItems: 32, sortedUniqueBy: "id", items: {
-        type: "object",
-        required: ["id", "rowHash", "expiredAt", "basis"],
-        additionalProperties: false,
-        fields: {
-          id: generationId,
-          rowHash: authoredHash,
-          expiredAt: canonicalUtc,
-          basis: { type: "object", required: ["kind", "id", "rowHash"], additionalProperties: false, fields: {
-            kind: { type: "string", values: ["note", "demote", "settle"] },
-            id: generationId,
-            rowHash: authoredHash
-          } }
-        }
-      } }
-    } },
-    immutableTargets: "only explicit full note id plus SHA-256 of complete canonical authored row including id; exact note.expires or demote/settle.by basis id/hash; no implicit TTL/backstop proof or ancestry traversal",
-    placement: "generation local by default; synced only for positively attested public target and basis already in verified cached legacy-main or generation public segments; no policy-free bypass",
-    precedence: "validated exact target is permanently gone, union/idempotent across prune rows; later clock/deadline changes do not revoke it; missing witnesses pending; different IDs and independent replacements survive; raw promotion metadata remains for v1 source hiding",
-    identity: "sha256(canonical complete prune payload excluding id), first 32 hex; generation/at/machine/placement/cutoff/ordered targets participate; rowHash is full SHA-256 of authored witness including id",
-    crashBoundary: "fsync exact local sealed plan, mutation fence, revalidate proofs/policy, append+fsync complete row then refresh; per-row atomicity; retry skips durable IDs; incomplete own tail completes only from identical persisted-plan prefix; mismatched tail refuses",
-    fixtures: ["test/generation-prune.test.ts#only explicit note expires or demote settle by values can prove expiry", "test/generation-prune.test.ts#exact-entry reducer waits for witnesses and cannot be reversed by clock or later deadlines", "test/generation-prune.test.ts#prune partitions private target or basis locally and public attestations bind only public rows", "test/generation-prune.test.ts#prune row shape hashes canonical time ordering placement and byte bounds are strict"]
-  });
-  VAULT_LINK_GENERATION_CONTRACT = Object.freeze({
-    status: "truth-changing",
-    implemented: true,
-    generationOnly: true,
-    targetSemantics: "exact-entry-v1",
-    validator: "validateVaultLinkRow",
-    validation: ["exact string-valued keys; no additional fields; canonical UTC and bounded metadata", "id is canonical complete payload hash excluding id", "bound generation and local authored machine segment must match", "projection requires exact full target id and authored row hash in the same project"],
-    payloadVersion: "agent-mem.vault-link/v1",
-    required: ["schema", "op", "generation", "id", "at", "machine", "actor", "placement", "target", "rowHash", "project", "path"],
-    payloadSchema: { version: 1, required: ["schema", "op", "generation", "id", "at", "machine", "actor", "placement", "target", "rowHash", "project", "path"], additionalProperties: false, maxUtf8Bytes: 4096, fields: {
-      schema: { type: "string", values: ["agent-mem.vault-link/v1"] },
-      op: { type: "string", values: ["vault_link"] },
-      generation: generationId,
-      id: generationId,
-      at: canonicalUtc,
-      machine: { type: "string", pattern: "^[a-f0-9]{16}$" },
-      actor: { type: "string", values: ["person"] },
-      placement: { type: "string", values: ["local"] },
-      target: generationId,
-      rowHash: authoredHash,
-      project: { type: "string" },
-      path: { type: "string" }
-    } },
-    immutableTargets: "full exact note id and SHA-256 of the complete canonical authored row; project must match; no aliases, promotion ancestry or replacements",
-    placement: "generation local segment only; vault paths are machine-local metadata and never sync; shard migration carries the row to its exact target owner",
-    precedence: "append-only links suppress only their witnessed exact entry from future candidates; independent replacement ids survive; malformed or missing witnesses cannot suppress",
-    identity: "sha256(canonical complete vault-link payload excluding id), first 32 hex; generation, target id, full witness hash and path participate",
-    crashBoundary: "mutation fence and exact id/hash recheck; refuse an incomplete prior tail; append+fsync then derived refresh; complete rows replay, incomplete tails require person inspection",
-    fixtures: ["test/vault.test.ts#vault links refuse shared-v1 and bind exact generation entries, survive rebuild, and never touch v1 logs", "test/vault.test.ts#vault link validation rejects changed payload hashes, foreign generation and public placement", "test/vault.test.ts#vault links retain their exact target through curated shard migration"]
-  });
-  GENERATION_OP_CONTRACTS = Object.freeze({ prune: PRUNE_GENERATION_CONTRACT, vault_link: VAULT_LINK_GENERATION_CONTRACT });
-});
-
-// node_modules/@staix/agent-mem/src/memory/bridge.ts
-var init_bridge = __esm(() => {
-  init_capture_input();
-  init_platform();
-  init_generation();
-  init_ops_contract();
-  init_store();
-});
-
-// node_modules/@staix/agent-mem/src/memory/shard-bridge.ts
-var init_shard_bridge = __esm(() => {
-  init_bridge();
-});
-
-// node_modules/@staix/agent-mem/src/memory/cli-attribution.ts
-import { AsyncLocalStorage as AsyncLocalStorage5 } from "async_hooks";
-var scope;
-var init_cli_attribution = __esm(() => {
-  scope = new AsyncLocalStorage5;
-});
-
-// node_modules/@staix/agent-mem/src/memory/home.ts
-var init_home = __esm(() => {
-  init_platform();
-  init_config();
-});
-
-// node_modules/@staix/agent-mem/src/memory/machine.ts
-var init_machine = () => {};
-
 // node_modules/@staix/agent-mem/src/memory/lifecycle.ts
 var init_lifecycle = __esm(() => {
   init_aliases();
   init_lifecycle_log();
   init_shard();
 });
+
+// node_modules/@staix/agent-mem/src/memory/machine.ts
+var init_machine = () => {};
+
 // node_modules/@staix/agent-mem/src/memory/capture.ts
 var SPOOL_MAX_BYTES;
 var init_capture = __esm(() => {
@@ -9800,48 +7162,83 @@ var init_capture = __esm(() => {
   SPOOL_MAX_BYTES = 256 * 1024;
 });
 
-// node_modules/@staix/agent-mem/src/memory/prune.ts
-var init_prune = __esm(() => {
-  init_generation();
+// node_modules/@staix/agent-mem/src/memory/candidate-pending.ts
+var CANDIDATE_AGE_MS, CANDIDATE_SHOWN_GRACE_MS, CANDIDATE_DUE_MS;
+var init_candidate_pending = __esm(() => {
+  CANDIDATE_AGE_MS = 30 * 86400000;
+  CANDIDATE_SHOWN_GRACE_MS = 7 * 86400000;
+  CANDIDATE_DUE_MS = 7 * 86400000;
+});
+
+// node_modules/@staix/agent-mem/src/memory/cli-attribution.ts
+import { AsyncLocalStorage as AsyncLocalStorage4 } from "async_hooks";
+var scope;
+var init_cli_attribution = __esm(() => {
+  scope = new AsyncLocalStorage4;
+});
+
+// node_modules/@staix/agent-mem/src/memory/note-add.ts
+var init_note_add = __esm(() => {
   init_store();
+  init_cli_attribution();
 });
 
-// node_modules/@staix/agent-mem/src/memory/public-prune-witness.ts
-var init_public_prune_witness = __esm(() => {
-  init_generation();
-  init_prune();
-  init_shard_sync_format();
+// node_modules/@staix/agent-mem/src/memory/candidate-origin.ts
+var init_candidate_origin = __esm(() => {
+  init_screen();
 });
 
-// node_modules/@staix/agent-mem/src/memory/shard-sync-format.ts
-var SHARD_PACK_MAX_BYTES;
-var init_shard_sync_format = __esm(() => {
-  init_sync_placement_format();
-  init_sync_placement_guard();
-  init_bridge();
+// node_modules/@staix/agent-mem/src/memory/topic.ts
+var TOPIC_FORM = "[a-z0-9][a-z0-9/-]{0,63}", TOPIC;
+var init_topic = __esm(() => {
+  TOPIC = new RegExp(`^${TOPIC_FORM}$`);
+});
+
+// node_modules/@staix/agent-mem/src/memory/candidates.ts
+var CANDIDATE_RETENTION, COUNTER_RETENTION;
+var init_candidates = __esm(() => {
+  init_purge_intent();
+  init_formats();
+  init_sqlite_wal();
+  init_candidate_pending();
+  init_note_add();
+  init_cli_attribution();
+  init_home();
+  init_platform();
+  init_private_spans();
+  init_candidate_origin();
+  init_topic();
+  CANDIDATE_RETENTION = { count: 500, ageMs: 30 * 86400000 };
+  COUNTER_RETENTION = { count: 1e4, ageMs: 90 * 86400000 };
+});
+
+// node_modules/@staix/agent-mem/src/memory/purge-sidecars.ts
+var init_purge_sidecars = __esm(() => {
+  init_capture();
+  init_candidates();
   init_generation();
-  init_prune();
+  init_purge_matcher();
   init_shard();
-  init_public_prune_witness();
-  SHARD_PACK_MAX_BYTES = 1024 * 1024;
 });
 
-// node_modules/@staix/agent-mem/src/memory/public-prune-inputs.ts
-var PUBLIC_PRUNE_GRAPH_MAX_BYTES, OBJECT_MAX, plans, batches;
-var init_public_prune_inputs = __esm(() => {
-  init_generation();
+// node_modules/@staix/agent-mem/src/memory/migrate.ts
+var init_migrate = __esm(() => {
+  init_bridge();
   init_mutation();
   init_platform();
-  init_store();
-  init_prune();
-  init_shard_sync_format();
-  init_public_prune_witness();
-  init_public_prune_input_chain();
-  init_public_prune_input_chain();
-  PUBLIC_PRUNE_GRAPH_MAX_BYTES = 80 * 1024 * 1024;
-  OBJECT_MAX = 1024 * 1024 + 64;
-  plans = new WeakMap;
-  batches = new WeakMap;
+  init_generation();
+  init_curated_cache_state();
+});
+
+// node_modules/@staix/agent-mem/src/memory/purge-replay.ts
+var init_purge_replay = __esm(() => {
+  init_bridge();
+  init_generation();
+});
+
+// node_modules/@staix/agent-mem/src/memory/shard-bridge.ts
+var init_shard_bridge = __esm(() => {
+  init_bridge();
 });
 
 // node_modules/@staix/agent-mem/src/memory/inspection-bound.ts
@@ -9871,25 +7268,3466 @@ var init_generation_index = __esm(() => {
   init_inspection_stream();
 });
 
-// node_modules/@staix/agent-mem/src/memory/migrate.ts
-var init_migrate = __esm(() => {
-  init_bridge();
-  init_mutation();
-  init_platform();
-  init_generation();
-  init_curated_cache_state();
+// node_modules/@staix/agent-mem/src/memory/sync-placement-bound.ts
+var PLACEMENT_SOURCE_MAX_BYTES;
+var init_sync_placement_bound = __esm(() => {
+  init_sync_placement_journal_format();
+  PLACEMENT_SOURCE_MAX_BYTES = 64 * 1024 * 1024;
 });
 
-// node_modules/@staix/agent-mem/src/memory/reader-lease.ts
-var open;
-var init_reader_lease = __esm(() => {
+// node_modules/@staix/agent-mem/src/memory/sync-placement-publication-plan.ts
+var init_sync_placement_publication_plan = __esm(() => {
+  init_generation();
+  init_formats();
+  init_sync_placement_journal_format();
+  init_sync_placement_bound();
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-projection.ts
+class PlacementProjection {
+  #epochHash;
+  #epoch;
+  #sequence = 0;
+  #headHash;
+  #states = new Map;
+  #rowHashes = new Map;
+  #requests = new Map;
+  constructor(epoch) {
+    this.#epoch = validatePlacementEpoch(epoch);
+    this.#epochHash = placementEpochHash(this.#epoch);
+    this.#headHash = this.#epochHash;
+  }
+  clone() {
+    const out = new PlacementProjection(this.#epoch);
+    out.#sequence = this.#sequence;
+    out.#headHash = this.#headHash;
+    for (const [key, value] of this.#states)
+      out.#states.set(key, value);
+    for (const [key, value] of this.#rowHashes)
+      out.#rowHashes.set(key, value);
+    for (const [key, value] of this.#requests)
+      out.#requests.set(key, value);
+    return out;
+  }
+  digest() {
+    const sorted = (map) => [...map].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+    return hashJSON([
+      "agent-mem.sync-placement-projection-digest/v1",
+      this.#epochHash,
+      this.#sequence,
+      this.#headHash,
+      sorted(this.#states),
+      sorted(this.#rowHashes),
+      sorted(this.#requests).map(([id, record]) => [id, record.seal])
+    ]);
+  }
+  get epochHash() {
+    return this.#epochHash;
+  }
+  get sequence() {
+    return this.#sequence;
+  }
+  get headHash() {
+    return this.#headHash;
+  }
+  request(requestId) {
+    const record = this.#requests.get(requestId);
+    return record ? validatePlacementRecord(record) : undefined;
+  }
+  get(key) {
+    const normalized = validatePlacementKey(key), priorHash = this.#rowHashes.get(identity2(normalized));
+    if (priorHash !== undefined && priorHash !== normalized.rowHash)
+      throw new SyncPlacementJournalError("conflict");
+    const state = this.#states.get(placementKeyId(normalized));
+    return state ? copy(state) : undefined;
+  }
+  states() {
+    return [...this.#states].sort(([a], [b]) => a.localeCompare(b)).map(([, state]) => copy(state));
+  }
+  apply(value) {
+    const record = validatePlacementRecord(value);
+    if (record.epochHash !== this.#epochHash)
+      throw new SyncPlacementJournalError("corrupt");
+    if (this.#requests.has(record.requestId))
+      throw new SyncPlacementJournalError("conflict");
+    if (record.sequence !== this.#sequence + 1 || record.previousHash !== this.#headHash)
+      throw new SyncPlacementJournalError("corrupt");
+    const id = placementKeyId(record.key), rowIdentity = identity2(record.key), oldHash = this.#rowHashes.get(rowIdentity);
+    if (oldHash !== undefined && oldHash !== record.key.rowHash)
+      throw new SyncPlacementJournalError("conflict");
+    const prior = this.#states.get(id), next = prior ? copy(prior) : {
+      key: record.key,
+      sourcePlacement: record.sourcePlacement,
+      held: false,
+      reasons: [],
+      exposure: "unknown",
+      attempts: []
+    };
+    next.sourcePlacement = record.sourcePlacement;
+    if (record.kind === "hold")
+      next.reasons = [...new Set([...next.reasons, record.reason])].sort();
+    else if (record.kind === "release")
+      next.reasons = [];
+    else {
+      const outcome = record.outcome, at = next.attempts.findIndex((attempt) => attempt.attemptHash === outcome.attemptHash), known = next.attempts[at];
+      if (known && (known.remoteHash !== outcome.remoteHash || known.refHash !== outcome.refHash))
+        throw new SyncPlacementJournalError("conflict");
+      if (record.kind === "publication-committed") {
+        if (known?.status === "committed" && (known.commit !== record.outcome.commit || known.proofHash !== record.outcome.proofHash))
+          throw new SyncPlacementJournalError("conflict");
+        const committed = { ...record.outcome, status: "committed" };
+        if (at < 0)
+          next.attempts.push(committed);
+        else
+          next.attempts[at] = committed;
+        next.exposure = "published";
+      } else if (known?.status !== "committed") {
+        const ambiguous = { ...record.outcome, status: "ambiguous" };
+        if (at < 0)
+          next.attempts.push(ambiguous);
+        else
+          next.attempts[at] = ambiguous;
+      }
+      next.attempts.sort((a, b) => a.attemptHash.localeCompare(b.attemptHash));
+    }
+    next.held = next.reasons.length > 0;
+    this.#states.set(id, next);
+    this.#rowHashes.set(rowIdentity, record.key.rowHash);
+    this.#requests.set(record.requestId, record);
+    this.#sequence = record.sequence;
+    this.#headHash = record.seal;
+  }
+}
+var copy = (value) => ({ ...value, key: validatePlacementKey(value.key), reasons: [...value.reasons], attempts: value.attempts.map((attempt) => ({ ...attempt })) }), identity2 = (key) => canonicalJSON([key.realm, key.id]);
+var init_sync_placement_projection = __esm(() => {
+  init_generation();
+  init_sync_placement_journal_format();
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-writers.ts
+function syncPlacementWriterId(root) {
+  return hashJSON(["agent-mem.sync-placement-writer/v1", root]);
+}
+var SYNC_PLACEMENT_WRITER_LIMITS, MAX_ROOTS, MAX_FILES, MAX_BYTES8, MAX_PACKAGE, MAX_PATH, MAX_NODES2;
+var init_sync_placement_writers = __esm(() => {
+  init_generation();
+  init_platform();
+  init_sync_placement_format();
+  SYNC_PLACEMENT_WRITER_LIMITS = { roots: 256, files: 4096, bytes: 64 * 1024 * 1024, "namespace-entries": 8192, depth: 64, path: 4096 };
+  MAX_ROOTS = SYNC_PLACEMENT_WRITER_LIMITS.roots;
+  MAX_FILES = SYNC_PLACEMENT_WRITER_LIMITS.files;
+  MAX_BYTES8 = SYNC_PLACEMENT_WRITER_LIMITS.bytes;
+  MAX_PACKAGE = 64 * 1024;
+  MAX_PATH = SYNC_PLACEMENT_WRITER_LIMITS.path;
+  MAX_NODES2 = SYNC_PLACEMENT_WRITER_LIMITS["namespace-entries"];
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-writer-revision-format.ts
+import { createHash as createHash4 } from "crypto";
+import { isAbsolute as isAbsolute4, resolve as resolve6 } from "path";
+import { types as types8 } from "util";
+function fail7(code = "invalid") {
+  throw new SharedWriterRevisionError(code);
+}
+function safe(run) {
+  try {
+    return run();
+  } catch (error) {
+    if (error && typeof error === "object" && !types8.isProxy(error) && error instanceof SharedWriterRevisionError) {
+      const code = Object.getOwnPropertyDescriptor(error, "code");
+      if (code && "value" in code && typeof code.value === "string" && Object.hasOwn(messages5, code.value))
+        fail7(code.value);
+    }
+    return fail7();
+  }
+}
+function object5(input, keys) {
+  if (!input || typeof input !== "object" || types8.isProxy(input) || Array.isArray(input) || ![Object.prototype, null].includes(Object.getPrototypeOf(input)) || Object.getOwnPropertySymbols(input).length)
+    fail7();
+  if (Object.getOwnPropertyNames(input).length !== keys.length)
+    fail7();
+  const out = Object.create(null);
+  for (const key of keys) {
+    const field = Object.getOwnPropertyDescriptor(input, key);
+    if (!field || !("value" in field) || !field.enumerable)
+      fail7();
+    out[key] = field.value;
+  }
+  return out;
+}
+function array(input, maximum) {
+  if (!input || typeof input !== "object" || types8.isProxy(input) || !Array.isArray(input) || Object.getPrototypeOf(input) !== Array.prototype || Object.getOwnPropertySymbols(input).length)
+    fail7();
+  const length = Object.getOwnPropertyDescriptor(input, "length")?.value;
+  if (!Number.isSafeInteger(length) || length < 1 || length > maximum)
+    fail7("bound");
+  if (Object.getOwnPropertyNames(input).length !== length + 1)
+    fail7();
+  const out = [];
+  for (let i = 0;i < length; i++) {
+    const field = Object.getOwnPropertyDescriptor(input, String(i));
+    if (!field || !("value" in field) || !field.enumerable)
+      fail7();
+    out.push(field.value);
+  }
+  return out;
+}
+function hex5(input, width = 64) {
+  if (typeof input !== "string" || input.length !== width || !/^[a-f0-9]+$/.test(input))
+    fail7();
+  return input;
+}
+function integer(input, minimum, maximum) {
+  if (typeof input !== "number" || !Number.isSafeInteger(input) || input < minimum || input > maximum)
+    fail7();
+  return input;
+}
+function sequence(input) {
+  if (typeof input === "number" && Number.isSafeInteger(input) && input > WRITER_REVISION_LIMIT)
+    fail7("cap");
+  return integer(input, 1, WRITER_REVISION_LIMIT);
+}
+function path(input) {
+  if (typeof input !== "string" || !isAbsolute4(input) || resolve6(input) !== input || input.includes("\x00"))
+    fail7();
+  if (Buffer.byteLength(input) > 4096)
+    fail7("bound");
+  return input;
+}
+function version(input) {
+  if (typeof input !== "string" || input.length > 64)
+    fail7();
+  const match = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.exec(input);
+  if (!match || match[0] !== input)
+    fail7();
+  const parts = match.slice(1).map(Number);
+  if (!parts.every(Number.isSafeInteger) || parts[0] === 0 && parts[1] < 22)
+    fail7();
+  return input;
+}
+function bounded3(value, maximum) {
+  if (Buffer.byteLength(canonicalJSON(value) + `
+`) > maximum)
+    fail7("bound");
+}
+function roots(input) {
+  const out = [], ids = new Set;
+  let previous = "";
+  for (const entry of array(input, 256)) {
+    const value = object5(entry, ["root", "writerId", "version", "pin"]), root = path(value.root), writerId = hex5(value.writerId);
+    if (root <= previous || ids.has(writerId) || writerId !== syncPlacementWriterId(root))
+      fail7();
+    out.push({ root, writerId, version: version(value.version), pin: hex5(value.pin) });
+    ids.add(writerId);
+    previous = root;
+  }
+  return out;
+}
+function writerRevisionFile(value) {
+  return `writer-revision-${String(sequence(value)).padStart(5, "0")}.json`;
+}
+function writerHistoryFileLimit(name) {
+  if (name === WRITER_COMMIT_LOG)
+    return WRITER_COMMIT_MAX_BYTES;
+  if (typeof name !== "string")
+    return;
+  const match = /^writer-revision-([0-9]{5})\.json$/.exec(name);
+  if (!match || match[0] !== name)
+    return;
+  const n = Number(match[1]);
+  return n >= 1 && n <= WRITER_REVISION_LIMIT ? WRITER_REVISION_MAX_BYTES : undefined;
+}
+function writerInventoryGenesis(epochHash, activationHash) {
+  return hashJSON(["agent-mem.sync-placement-writer-genesis/v1", hex5(epochHash), hex5(activationHash)]);
+}
+function revision(input, sealed, genesis) {
+  const v = object5(input, ["schema", "epochHash", "generation", "homeHash", "activationHash", "initialLocatorHash", "sequence", "previousHash", "journal", "roots", "requestId", ...sealed ? ["seal"] : []]);
+  if (v.schema !== WRITER_REVISION_SCHEMA)
+    fail7();
+  const journal = object5(v.journal, ["sequence", "headHash"]);
+  const body = {
+    schema: WRITER_REVISION_SCHEMA,
+    epochHash: hex5(v.epochHash),
+    generation: hex5(v.generation, 32),
+    homeHash: hex5(v.homeHash),
+    activationHash: hex5(v.activationHash),
+    initialLocatorHash: hex5(v.initialLocatorHash),
+    sequence: sequence(v.sequence),
+    previousHash: hex5(v.previousHash),
+    journal: { sequence: integer(journal.sequence, 0, 20000), headHash: hex5(journal.headHash) },
+    roots: roots(v.roots),
+    requestId: hex5(v.requestId)
+  };
+  if (body.sequence === 1 && body.previousHash !== (genesis ?? writerInventoryGenesis(body.epochHash, body.activationHash)))
+    fail7();
+  const value = { ...body, seal: hashJSON(body) };
+  if (sealed && hex5(v.seal) !== value.seal)
+    fail7();
+  bounded3(value, WRITER_REVISION_MAX_BYTES);
+  return value;
+}
+function validateWriterRevision(value, genesis) {
+  return safe(() => revision(value, true, genesis === undefined ? undefined : hex5(genesis)));
+}
+function commit(input, sealed) {
+  const v = object5(input, ["schema", "epochHash", "sequence", "previousHash", "revisionHash", ...sealed ? ["seal"] : []]);
+  if (v.schema !== WRITER_COMMIT_SCHEMA)
+    fail7();
+  const body = { schema: WRITER_COMMIT_SCHEMA, epochHash: hex5(v.epochHash), sequence: sequence(v.sequence), previousHash: hex5(v.previousHash), revisionHash: hex5(v.revisionHash) };
+  const value = { ...body, seal: hashJSON(body) };
+  if (sealed && hex5(v.seal) !== value.seal)
+    fail7();
+  bounded3(value, WRITER_COMMIT_MAX_BYTES);
+  return value;
+}
+function createWriterCommit(input, genesis) {
+  const rev = validateWriterRevision(input, genesis);
+  return safe(() => commit({ schema: WRITER_COMMIT_SCHEMA, epochHash: rev.epochHash, sequence: rev.sequence, previousHash: rev.previousHash, revisionHash: rev.seal }, false));
+}
+function validateWriterCommit(value) {
+  return safe(() => commit(value, true));
+}
+function intent(input, sealed, genesis) {
+  const v = object5(input, ["schema", "home", "revision", "commit", "previousLogBytes", "previousLogHash", ...sealed ? ["seal"] : []]);
+  if (v.schema !== WRITER_RENEWAL_INTENT_SCHEMA)
+    fail7();
+  const rev = validateWriterRevision(v.revision, genesis), ack = validateWriterCommit(v.commit), previousLogBytes = integer(v.previousLogBytes, 0, WRITER_COMMIT_MAX_BYTES), previousLogHash = hex5(v.previousLogHash);
+  if (ack.epochHash !== rev.epochHash || ack.sequence !== rev.sequence || ack.previousHash !== rev.previousHash || ack.revisionHash !== rev.seal)
+    fail7();
+  if (rev.sequence === 1 && (previousLogBytes !== 0 || previousLogHash !== createHash4("sha256").update("").digest("hex")))
+    fail7();
+  const body = { schema: WRITER_RENEWAL_INTENT_SCHEMA, home: path(v.home), revision: rev, commit: ack, previousLogBytes, previousLogHash };
+  const value = { ...body, seal: hashJSON(body) };
+  if (sealed && hex5(v.seal) !== value.seal)
+    fail7();
+  bounded3(value, WRITER_RENEWAL_INTENT_MAX_BYTES);
+  return value;
+}
+function validateWriterRenewalIntent(value, genesis) {
+  return safe(() => intent(value, true, genesis));
+}
+var WRITER_REVISION_MAX_BYTES, WRITER_COMMIT_MAX_BYTES, WRITER_RENEWAL_INTENT_MAX_BYTES, WRITER_REVISION_LIMIT = 64, WRITER_COMMIT_LOG = "writer-revisions.jsonl", WRITER_RENEWAL_INTENT_FILE = "sync-placement-writer-renewal.json", WRITER_REVISION_SCHEMA = "agent-mem.sync-placement-writer-revision/v1", WRITER_COMMIT_SCHEMA = "agent-mem.sync-placement-writer-commit/v1", WRITER_RENEWAL_INTENT_SCHEMA = "agent-mem.sync-placement-writer-renewal/v1", messages5, SharedWriterRevisionError;
+var init_sync_placement_writer_revision_format = __esm(() => {
+  init_generation();
+  init_sync_placement_writers();
+  init_sync_placement_format();
+  init_sync_placement_journal_format();
+  WRITER_REVISION_MAX_BYTES = 512 * 1024;
+  WRITER_COMMIT_MAX_BYTES = 64 * 1024;
+  WRITER_RENEWAL_INTENT_MAX_BYTES = 1024 * 1024;
+  messages5 = {
+    invalid: "Writer renewal metadata is invalid or unsupported; inspect the retained same-epoch inventory and rerun amem migrate --sync-placement --dry-run.",
+    bound: "Writer renewal metadata exceeds its supported bound; retain the existing inventory and request a separately reviewed archival/checkpoint before retrying.",
+    changed: "Writer renewal bindings changed; retain the existing inventory, inspect the same-epoch evidence and review a fresh dry-run before applying.",
+    pending: "Writer renewal is pending; preserve its exact intent and run amem migrate --sync-placement --resume.",
+    "checkpoint-pending": PLACEMENT_CHECKPOINT_PENDING_MESSAGE,
+    staging: "Writer renewal has orphan staging without a registered final intent; inspect it and run amem migrate --sync-placement --abandon, then amem migrate --sync-placement --dry-run before another apply.",
+    cap: "Writer revision capacity is exhausted (remaining 0); retain this epoch and request a separately reviewed archival/checkpoint before another renewal."
+  };
+  SharedWriterRevisionError = class SharedWriterRevisionError extends Error {
+    code;
+    remaining;
+    constructor(code) {
+      const safe = typeof code === "string" && Object.hasOwn(messages5, code) ? code : "invalid";
+      super(messages5[safe]);
+      this.code = code;
+      this.name = "SharedWriterRevisionError";
+      this.code = safe;
+      if (safe === "cap")
+        this.remaining = 0;
+    }
+  };
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-checkpoint-format.ts
+import { createHash as createHash5 } from "crypto";
+import { types as types9 } from "util";
+function fail8(code = "invalid") {
+  throw new SyncPlacementJournalError(code);
+}
+function object6(input, keys) {
+  if (!input || typeof input !== "object" || types9.isProxy(input) || Array.isArray(input) || ![Object.prototype, null].includes(Object.getPrototypeOf(input)) || Object.getOwnPropertySymbols(input).length)
+    fail8();
+  const names = Object.getOwnPropertyNames(input);
+  if (names.length !== keys.length)
+    fail8();
+  const out = Object.create(null);
+  for (const key of keys) {
+    const d = Object.getOwnPropertyDescriptor(input, key);
+    if (!d || !("value" in d) || !d.enumerable)
+      fail8();
+    out[key] = d.value;
+  }
+  return out;
+}
+function array2(input, maximum, minimum = 0) {
+  if (!input || typeof input !== "object" || types9.isProxy(input) || !Array.isArray(input) || Object.getPrototypeOf(input) !== Array.prototype || Object.getOwnPropertySymbols(input).length)
+    fail8();
+  const length = input.length;
+  if (length > maximum)
+    fail8("bound");
+  if (length < minimum)
+    fail8();
+  if (Object.getOwnPropertyNames(input).length !== length + 1)
+    fail8();
+  const out = [];
+  for (let i = 0;i < length; i++) {
+    const d = Object.getOwnPropertyDescriptor(input, String(i));
+    if (!d || !("value" in d) || !d.enumerable)
+      fail8();
+    out.push(d.value);
+  }
+  return out;
+}
+function checkpointMemberName(name) {
+  if (typeof name !== "string" || name.length > 128 || !/^[a-z0-9][a-z0-9.-]*$/.test(name) || name.includes(".."))
+    fail8();
+  return name;
+}
+function member2(input) {
+  const v = object6(input, ["name", "size", "sha256"]);
+  return { name: checkpointMemberName(v.name), size: integer2(v.size, 0, PLACEMENT_CHECKPOINT_MANIFEST_MAX_BYTES * 4), sha256: hex6(v.sha256) };
+}
+function members(input, maximum, minimum = 0) {
+  const out = array2(input, maximum, minimum).map(member2);
+  for (let i = 1;i < out.length; i++)
+    if (out[i - 1].name >= out[i].name)
+      fail8();
+  return out;
+}
+function sealed(body, v, maximum) {
+  const value = { ...body, seal: hashJSON(body) };
+  if (v && hex6(v.seal) !== value.seal)
+    fail8();
+  bounded4(value, maximum);
+  return value;
+}
+function checkpointWriterGenesis(epochHash, activationHash, manifestHash, previousHead) {
+  return hashJSON(["agent-mem.sync-placement-writer-window-genesis/v1", hex6(epochHash), hex6(activationHash), hex6(manifestHash), hex6(previousHead)]);
+}
+function checkpointCommitGenesis(epochHash) {
+  return hashJSON(["agent-mem.sync-placement-checkpoint-genesis/v1", hex6(epochHash)]);
+}
+function catalogPage(input) {
+  const v = object6(input, ["schema", "epochHash", "window", "page", "entries"]);
+  if (v.schema !== PLACEMENT_CHECKPOINT_CATALOG_SCHEMA)
+    fail8();
+  const window = integer2(v.window, 1, PLACEMENT_CHECKPOINT_LIMIT), entries = array2(v.entries, 4096).map((item) => {
+    const e = object6(item, ["attemptHash", "window", "members"]);
+    return { attemptHash: hex6(e.attemptHash), window: integer2(e.window, 0, window - 1), members: members(e.members, 4096, 1) };
+  });
+  for (let i = 1;i < entries.length; i++)
+    if (entries[i - 1].attemptHash >= entries[i].attemptHash)
+      fail8();
+  const page = { schema: PLACEMENT_CHECKPOINT_CATALOG_SCHEMA, epochHash: hex6(v.epochHash), window, page: integer2(v.page, 0, 4095), entries };
+  bounded4(page, PLACEMENT_CHECKPOINT_PAGE_MAX_BYTES);
+  return page;
+}
+function validateCheckpointCatalogPage(value) {
+  return catalogPage(value);
+}
+function validateCheckpointProjection(input) {
+  const v = object6(input, ["schema", "epochHash", "window", "journal", "projectionHash"]);
+  if (v.schema !== PLACEMENT_CHECKPOINT_PROJECTION_SCHEMA)
+    fail8();
+  const journal = object6(v.journal, ["sequence", "headHash"]);
+  const value = {
+    schema: PLACEMENT_CHECKPOINT_PROJECTION_SCHEMA,
+    epochHash: hex6(v.epochHash),
+    window: integer2(v.window, 1, PLACEMENT_CHECKPOINT_LIMIT),
+    journal: { sequence: integer2(journal.sequence, 0, 20000), headHash: hex6(journal.headHash) },
+    projectionHash: hex6(v.projectionHash)
+  };
+  bounded4(value, PLACEMENT_CHECKPOINT_PAGE_MAX_BYTES);
+  return value;
+}
+function manifest(input, isSealed) {
+  const v = object6(input, ["schema", "epochHash", "activationHash", "window", "previousManifestHash", "archived", "journal", "writer", "catalog", "projection", ...isSealed ? ["seal"] : []]);
+  if (v.schema !== PLACEMENT_CHECKPOINT_MANIFEST_SCHEMA)
+    fail8();
+  const window = integer2(v.window, 1, PLACEMENT_CHECKPOINT_LIMIT), archived = object6(v.archived, ["window", "members"]);
+  const journal = object6(v.journal, ["sequence", "headHash", "chunks"]), writer = object6(v.writer, ["sequence", "headHash"]);
+  const previous = v.previousManifestHash === null ? null : hex6(v.previousManifestHash);
+  if (window === 1 !== (previous === null))
+    fail8();
+  const body = {
+    schema: PLACEMENT_CHECKPOINT_MANIFEST_SCHEMA,
+    epochHash: hex6(v.epochHash),
+    activationHash: hex6(v.activationHash),
+    window,
+    previousManifestHash: previous,
+    archived: { window: integer2(archived.window, 0, window - 1), members: members(archived.members, 4096, 1) },
+    journal: { sequence: integer2(journal.sequence, 0, 20000), headHash: hex6(journal.headHash), chunks: integer2(journal.chunks, 0, 99999) },
+    writer: { sequence: integer2(writer.sequence, 0, 64 * (PLACEMENT_CHECKPOINT_LIMIT + 1)), headHash: hex6(writer.headHash) },
+    catalog: members(v.catalog, 4096),
+    projection: member2(v.projection)
+  };
+  if (body.archived.window !== window - 1 || body.projection.name !== PLACEMENT_CHECKPOINT_PROJECTION || body.catalog.some((page, index) => page.name !== checkpointCatalogName(index)))
+    fail8();
+  return sealed(body, isSealed ? v : undefined, PLACEMENT_CHECKPOINT_MANIFEST_MAX_BYTES);
+}
+function validateCheckpointManifest(value) {
+  return manifest(value, true);
+}
+function commit2(input, isSealed) {
+  const v = object6(input, ["schema", "epochHash", "window", "previousHash", "manifestHash", "writerRevisionHash", "writerCommitHash", ...isSealed ? ["seal"] : []]);
+  if (v.schema !== PLACEMENT_CHECKPOINT_COMMIT_SCHEMA)
+    fail8();
+  const body = {
+    schema: PLACEMENT_CHECKPOINT_COMMIT_SCHEMA,
+    epochHash: hex6(v.epochHash),
+    window: integer2(v.window, 1, PLACEMENT_CHECKPOINT_LIMIT),
+    previousHash: hex6(v.previousHash),
+    manifestHash: hex6(v.manifestHash),
+    writerRevisionHash: hex6(v.writerRevisionHash),
+    writerCommitHash: hex6(v.writerCommitHash)
+  };
+  return sealed(body, isSealed ? v : undefined, 1024);
+}
+function validateCheckpointCommit(value) {
+  return commit2(value, true);
+}
+function intent2(input, isSealed) {
+  const v = object6(input, ["schema", "epochHash", "window", "previousLogBytes", "previousLogHash", "manifest", "commit", "pages", "projection", "writerRevision", "writerCommit", ...isSealed ? ["seal"] : []]);
+  if (v.schema !== PLACEMENT_CHECKPOINT_INTENT_SCHEMA)
+    fail8();
+  const manifest = validateCheckpointManifest(v.manifest), genesis = checkpointWriterGenesis(manifest.epochHash, manifest.activationHash, manifest.seal, manifest.writer.headHash);
+  let writerRevision, writerCommit;
+  try {
+    writerRevision = validateWriterRevision(v.writerRevision, genesis);
+    writerCommit = validateWriterCommit(v.writerCommit);
+  } catch {
+    return fail8();
+  }
+  const body = {
+    schema: PLACEMENT_CHECKPOINT_INTENT_SCHEMA,
+    epochHash: hex6(v.epochHash),
+    window: integer2(v.window, 1, PLACEMENT_CHECKPOINT_LIMIT),
+    previousLogBytes: integer2(v.previousLogBytes, 0, PLACEMENT_CHECKPOINT_COMMITS_MAX_BYTES),
+    previousLogHash: hex6(v.previousLogHash),
+    manifest,
+    commit: validateCheckpointCommit(v.commit),
+    pages: array2(v.pages, 4096).map(catalogPage),
+    projection: validateCheckpointProjection(v.projection),
+    writerRevision,
+    writerCommit
+  };
+  const digestOf = (value) => {
+    const bytes = Buffer.from(canonicalJSON(value) + `
+`);
+    return { size: bytes.length, sha256: createHash5("sha256").update(bytes).digest("hex") };
+  };
+  const pageOk = (page, index) => {
+    const m = manifest.catalog[index], d = digestOf(page);
+    return !!m && m.size === d.size && m.sha256 === d.sha256;
+  };
+  const projection = digestOf(body.projection);
+  if (manifest.epochHash !== body.epochHash || manifest.window !== body.window || body.commit.epochHash !== body.epochHash || body.commit.window !== body.window || body.commit.manifestHash !== manifest.seal || body.pages.length !== manifest.catalog.length || !body.pages.every(pageOk) || manifest.projection.size !== projection.size || manifest.projection.sha256 !== projection.sha256 || body.projection.window !== body.window || body.projection.epochHash !== body.epochHash || writerRevision.sequence !== 1 || writerRevision.epochHash !== body.epochHash || writerRevision.activationHash !== manifest.activationHash || writerRevision.journal.sequence !== manifest.journal.sequence || writerRevision.journal.headHash !== manifest.journal.headHash || canonicalJSON(createWriterCommit(writerRevision, genesis)) !== canonicalJSON(writerCommit) || body.commit.writerRevisionHash !== writerRevision.seal || body.commit.writerCommitHash !== writerCommit.seal)
+    fail8();
+  return sealed(body, isSealed ? v : undefined, PLACEMENT_CHECKPOINT_INTENT_MAX_BYTES);
+}
+function validateCheckpointIntent(value) {
+  return intent2(value, true);
+}
+var PLACEMENT_CHECKPOINT_DIR = "sync-placement-checkpoints", PLACEMENT_CHECKPOINT_COMMITS = "commits.jsonl", PLACEMENT_CHECKPOINT_INTENT = "intent.json", PLACEMENT_CHECKPOINT_WINDOWS = "windows", PLACEMENT_CHECKPOINT_MANIFEST = "checkpoint-manifest.json", PLACEMENT_CHECKPOINT_PROJECTION = "checkpoint-projection.json", PLACEMENT_CHECKPOINT_LIMIT = 256, PLACEMENT_CHECKPOINT_PAGE_MAX_BYTES, PLACEMENT_CHECKPOINT_MANIFEST_MAX_BYTES, PLACEMENT_CHECKPOINT_COMMITS_MAX_BYTES, PLACEMENT_CHECKPOINT_INTENT_MAX_BYTES, PLACEMENT_CHECKPOINT_ARCHIVE_MAX_MEMBERS = 65536, PLACEMENT_CHECKPOINT_ARCHIVE_MAX_BYTES, PLACEMENT_CHECKPOINT_MANIFEST_SCHEMA = "agent-mem.sync-placement-checkpoint-manifest/v1", PLACEMENT_CHECKPOINT_CATALOG_SCHEMA = "agent-mem.sync-placement-checkpoint-catalog/v1", PLACEMENT_CHECKPOINT_PROJECTION_SCHEMA = "agent-mem.sync-placement-checkpoint-projection/v1", PLACEMENT_CHECKPOINT_COMMIT_SCHEMA = "agent-mem.sync-placement-checkpoint-commit/v1", PLACEMENT_CHECKPOINT_INTENT_SCHEMA = "agent-mem.sync-placement-checkpoint-intent/v1", hex6 = (input) => {
+  if (typeof input !== "string" || input.length !== 64 || !/^[a-f0-9]+$/.test(input))
+    fail8();
+  return input;
+}, integer2 = (input, minimum, maximum) => {
+  if (typeof input !== "number" || !Number.isSafeInteger(input) || input < minimum || input > maximum)
+    fail8();
+  return input;
+}, checkpointWindowName = (window) => String(integer2(window, 1, PLACEMENT_CHECKPOINT_LIMIT)).padStart(5, "0"), checkpointCatalogName = (page) => `checkpoint-catalog-${String(integer2(page, 0, 4095)).padStart(5, "0")}.json`, isCheckpointSealedName = (name) => name === PLACEMENT_CHECKPOINT_MANIFEST || name === PLACEMENT_CHECKPOINT_PROJECTION || /^checkpoint-catalog-\d{5}\.json$/.test(name), bounded4 = (value, maximum) => {
+  if (Buffer.byteLength(canonicalJSON(value) + `
+`) > maximum)
+    fail8("bound");
+};
+var init_sync_placement_checkpoint_format = __esm(() => {
+  init_generation();
+  init_sync_placement_journal_format();
+  init_sync_placement_writer_revision_format();
+  PLACEMENT_CHECKPOINT_PAGE_MAX_BYTES = 64 * 1024;
+  PLACEMENT_CHECKPOINT_MANIFEST_MAX_BYTES = 256 * 1024;
+  PLACEMENT_CHECKPOINT_COMMITS_MAX_BYTES = PLACEMENT_CHECKPOINT_LIMIT * 1024;
+  PLACEMENT_CHECKPOINT_INTENT_MAX_BYTES = 1024 * 1024;
+  PLACEMENT_CHECKPOINT_ARCHIVE_MAX_BYTES = 8 * 1024 ** 3;
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-checkpoint-storage.ts
+import { createHash as createHash6 } from "crypto";
+import { closeSync as closeSync5, constants as constants5, fstatSync as fstatSync5, lstatSync as lstatSync12, opendirSync, openSync as openSync5, readSync as readSync5 } from "fs";
+import { join as join14 } from "path";
+function fail9(code = "corrupt") {
+  throw new SyncPlacementJournalError(code);
+}
+function owned2(s, directory = false) {
+  const uid = process.getuid?.();
+  if (uid === undefined || s.uid !== BigInt(uid) || (s.mode & 0o077n) !== 0n || s.isSymbolicLink() || (directory ? !s.isDirectory() : !s.isFile() || s.nlink !== 1n))
+    fail9();
+}
+function state(file, directory = false) {
+  const s = lstatSync12(file, { bigint: true, throwIfNoEntry: false });
+  if (s)
+    owned2(s, directory);
+  return s;
+}
+function list3(dir, maximum) {
+  const reader = opendirSync(dir), out = [];
+  try {
+    for (;; ) {
+      const entry = reader.readSync();
+      if (!entry)
+        break;
+      if (out.length >= maximum)
+        fail9("bound");
+      out.push(entry.name);
+    }
+  } finally {
+    reader.closeSync();
+  }
+  return out.sort();
+}
+function read(file, maximum) {
+  const before = state(file);
+  if (!before)
+    return;
+  if (before.size > BigInt(maximum))
+    fail9("bound");
+  const fd = openSync5(file, constants5.O_RDONLY | constants5.O_NOFOLLOW | constants5.O_NONBLOCK);
+  try {
+    const opened = fstatSync5(fd, { bigint: true });
+    owned2(opened);
+    if (stamp(opened) !== stamp(before))
+      fail9("changed");
+    const bytes = Buffer.alloc(Number(opened.size) + 1);
+    let at = 0;
+    while (at < bytes.length) {
+      const n = readSync5(fd, bytes, at, bytes.length - at, at);
+      if (!n)
+        break;
+      at += n;
+    }
+    if (at !== Number(opened.size) || stamp(fstatSync5(fd, { bigint: true })) !== stamp(opened) || stamp(state(file) ?? before) !== stamp(opened))
+      fail9("changed");
+    return { bytes: bytes.subarray(0, at), stat: opened };
+  } finally {
+    closeSync5(fd);
+  }
+}
+function decode(bytes, validate) {
+  if (!bytes.length || bytes.at(-1) !== 10)
+    fail9("pending");
+  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  let value;
+  try {
+    value = validate(JSON.parse(text));
+  } catch {
+    return fail9();
+  }
+  if (canonicalJSON(value) + `
+` !== text)
+    fail9();
+  return value;
+}
+function sealedMember(dir, expected, maximum) {
+  const found = read(join14(dir, expected.name), maximum);
+  if (!found || found.bytes.length !== expected.size || sha(found.bytes) !== expected.sha256)
+    fail9();
+  return found.bytes;
+}
+function verifyArchive(archived) {
+  const stamps = [];
+  let members = 0, bytes = 0;
+  for (const window of archived) {
+    const names = list3(window.dir, 4097);
+    if (canonicalJSON(names) !== canonicalJSON(window.members.map((member) => member.name)))
+      fail9();
+    for (const member of window.members) {
+      const s = state(join14(window.dir, member.name));
+      if (!s || s.size !== BigInt(member.size))
+        fail9();
+      stamps.push([window.window, member.name, member.sha256, stamp(s)]);
+      members++;
+      bytes += member.size;
+    }
+  }
+  if (members > PLACEMENT_CHECKPOINT_ARCHIVE_MAX_MEMBERS || bytes > PLACEMENT_CHECKPOINT_ARCHIVE_MAX_BYTES)
+    fail9("bound");
+  const key = canonicalJSON(stamps);
+  if (archiveProof !== key) {
+    for (const window of archived)
+      for (const member of window.members)
+        sealedMember(window.dir, member, MEMBER_MAX_BYTES);
+    archiveProof = key;
+  }
+  return sha(Buffer.from(key));
+}
+function resolvePlacementWindow(homeInput, epochHash) {
+  if (typeof epochHash !== "string" || !hex7(epochHash))
+    fail9("invalid");
+  const home = realPath(homeInput);
+  const homeStat = state(home, true);
+  if (!homeStat)
+    fail9("changed");
+  const epochDir = join14(home, "sync-placement", "epochs", epochHash), root = join14(home, PLACEMENT_CHECKPOINT_DIR), checkpointDir = join14(root, epochHash);
+  const windowsDir = join14(checkpointDir, PLACEMENT_CHECKPOINT_WINDOWS), empty = sha(Buffer.alloc(0));
+  const base = {
+    home,
+    epochHash,
+    epochDir,
+    checkpointDir,
+    window: 0,
+    dir: epochDir,
+    parents: [home, join14(home, "sync-placement"), join14(home, "sync-placement", "epochs")],
+    archived: [],
+    manifests: [],
+    commits: [],
+    catalog: new Map,
+    pending: false,
+    logBytes: 0,
+    logHash: empty
+  };
+  const rootStat = state(root, true);
+  if (!rootStat)
+    return { ...base, token: placementWindowToken(home, epochHash) };
+  for (const name of list3(root, 4096))
+    if (!hex7(name))
+      fail9();
+  const dirStat = state(checkpointDir, true);
+  if (!dirStat)
+    return { ...base, token: placementWindowToken(home, epochHash) };
+  for (const name of list3(checkpointDir, 4))
+    if (![PLACEMENT_CHECKPOINT_COMMITS, PLACEMENT_CHECKPOINT_INTENT, PLACEMENT_CHECKPOINT_WINDOWS].includes(name))
+      fail9();
+  const intentFile = read(join14(checkpointDir, PLACEMENT_CHECKPOINT_INTENT), PLACEMENT_CHECKPOINT_INTENT_MAX_BYTES);
+  let intent;
+  if (intentFile && intentFile.bytes.length && intentFile.bytes.at(-1) === 10)
+    intent = decode(intentFile.bytes, validateCheckpointIntent);
+  if (intent && intent.epochHash !== epochHash)
+    fail9();
+  const logFile = read(join14(checkpointDir, PLACEMENT_CHECKPOINT_COMMITS), PLACEMENT_CHECKPOINT_COMMITS_MAX_BYTES), log = logFile?.bytes ?? Buffer.alloc(0);
+  const complete = log.lastIndexOf(10) + 1, torn = complete !== log.length;
+  if (torn && !intentFile)
+    fail9("pending");
+  if (logFile && !log.length && !intentFile)
+    fail9("pending");
+  const commits = [];
+  let head = checkpointCommitGenesis(epochHash), at = 0;
+  while (at < complete) {
+    const end = log.indexOf(10, at), commit = decode(log.subarray(at, end + 1), validateCheckpointCommit);
+    at = end + 1;
+    if (commits.length >= PLACEMENT_CHECKPOINT_LIMIT)
+      fail9("bound");
+    if (commit.epochHash !== epochHash || commit.window !== commits.length + 1 || commit.previousHash !== head)
+      fail9();
+    commits.push(commit);
+    head = commit.seal;
+  }
+  if (intent && (intent.window < commits.length || intent.window > commits.length + 1))
+    fail9();
+  const windows = state(windowsDir, true) ? list3(windowsDir, PLACEMENT_CHECKPOINT_LIMIT + 1) : [];
+  const expected = commits.map((commit) => checkpointWindowName(commit.window));
+  if (intent && intent.window === commits.length + 1 && windows.length === expected.length + 1)
+    expected.push(checkpointWindowName(intent.window));
+  if (canonicalJSON(windows) !== canonicalJSON(expected) || commits.length && !state(windowsDir, true))
+    fail9();
+  const manifests = [], archived = [], catalog = new Map;
+  let projection;
+  for (const commit of commits) {
+    const dir = join14(windowsDir, checkpointWindowName(commit.window));
+    state(dir, true) ?? fail9();
+    const bytes = read(join14(dir, PLACEMENT_CHECKPOINT_MANIFEST), PLACEMENT_CHECKPOINT_MANIFEST_MAX_BYTES)?.bytes ?? fail9();
+    const manifest = decode(bytes, validateCheckpointManifest), previous = manifests.at(-1);
+    if (manifest.seal !== commit.manifestHash || manifest.epochHash !== epochHash || manifest.window !== commit.window || manifest.previousManifestHash !== (previous?.seal ?? null))
+      fail9();
+    if (previous && (manifest.journal.sequence < previous.journal.sequence || manifest.writer.sequence < previous.writer.sequence))
+      fail9();
+    const frozen = { window: manifest.archived.window, dir: manifest.archived.window ? join14(windowsDir, checkpointWindowName(manifest.archived.window)) : epochDir, members: manifest.archived.members };
+    if (frozen.members.some((member) => member === undefined || member.name === "append-intent.json"))
+      fail9();
+    archived.push(frozen);
+    const publications = new Map;
+    for (const member of frozen.members) {
+      const match = /^publication-([a-f0-9]{64})-/.exec(member.name);
+      if (!match)
+        continue;
+      publications.set(match[1], [...publications.get(match[1]) ?? [], member]);
+    }
+    let cataloged = 0;
+    for (const [index, page] of manifest.catalog.entries()) {
+      const value = decode(sealedMember(dir, page, PLACEMENT_CHECKPOINT_PAGE_MAX_BYTES), validateCheckpointCatalogPage);
+      if (value.epochHash !== epochHash || value.window !== commit.window || value.page !== index)
+        fail9();
+      for (const entry of value.entries) {
+        const held = publications.get(entry.attemptHash);
+        if (entry.window !== frozen.window || !held || catalog.has(entry.attemptHash) || canonicalJSON(held) !== canonicalJSON(entry.members))
+          fail9();
+        catalog.set(entry.attemptHash, { attemptHash: entry.attemptHash, window: frozen.window, dir: frozen.dir, members: entry.members });
+        cataloged++;
+      }
+    }
+    if (cataloged !== publications.size)
+      fail9();
+    projection = decode(sealedMember(dir, manifest.projection, PLACEMENT_CHECKPOINT_PAGE_MAX_BYTES), validateCheckpointProjection);
+    if (projection.epochHash !== epochHash || projection.window !== commit.window || canonicalJSON(projection.journal) !== canonicalJSON({ sequence: manifest.journal.sequence, headHash: manifest.journal.headHash }))
+      fail9();
+    const genesis = checkpointWriterGenesis(epochHash, manifest.activationHash, manifest.seal, manifest.writer.headHash);
+    const revision = decode(read(join14(dir, writerRevisionFile(1)), WRITER_REVISION_MAX_BYTES)?.bytes ?? fail9(), (value) => validateWriterRevision(value, genesis));
+    const writerLog = read(join14(dir, WRITER_COMMIT_LOG), WRITER_COMMIT_MAX_BYTES)?.bytes ?? fail9(), first = writerLog.indexOf(10);
+    if (first < 0)
+      fail9();
+    const writerCommit = decode(writerLog.subarray(0, first + 1), validateWriterCommit);
+    if (revision.seal !== commit.writerRevisionHash || writerCommit.seal !== commit.writerCommitHash)
+      fail9();
+    manifests.push(manifest);
+  }
+  if (archived.length)
+    verifyArchive(archived);
+  const window = commits.length, dir = window ? join14(windowsDir, checkpointWindowName(window)) : epochDir;
+  const token = placementWindowToken(home, epochHash);
+  if (logFile && !token.includes(stamp(logFile.stat)) || intentFile && !token.includes(stamp(intentFile.stat)))
+    fail9("changed");
+  return {
+    home,
+    epochHash,
+    epochDir,
+    checkpointDir,
+    window,
+    dir,
+    archived,
+    manifests,
+    commits,
+    catalog,
+    ...projection ? { projection } : {},
+    parents: window ? [home, root, checkpointDir, windowsDir] : base.parents,
+    pending: !!intentFile || torn,
+    ...intent ? { intent } : {},
+    logBytes: log.length,
+    logHash: sha(log),
+    token
+  };
+}
+function placementWindowToken(home, epochHash) {
+  const root = join14(home, PLACEMENT_CHECKPOINT_DIR), dir = join14(root, epochHash), windows = join14(dir, PLACEMENT_CHECKPOINT_WINDOWS);
+  const rootStat = state(root, true);
+  if (!rootStat)
+    return canonicalJSON(["none"]);
+  const dirStat = state(dir, true);
+  if (!dirStat)
+    return canonicalJSON(["root", String(rootStat.dev), String(rootStat.ino)]);
+  const log = state(join14(dir, PLACEMENT_CHECKPOINT_COMMITS)), intent = state(join14(dir, PLACEMENT_CHECKPOINT_INTENT)), windowsStat = state(windows, true);
+  const rows = [String(rootStat.dev), String(rootStat.ino), stamp(dirStat), log ? stamp(log) : null, intent ? stamp(intent) : null];
+  if (windowsStat) {
+    rows.push(stamp(windowsStat));
+    for (const name of list3(windows, PLACEMENT_CHECKPOINT_LIMIT + 1)) {
+      const s = state(join14(windows, name), true);
+      if (!s)
+        fail9("changed");
+      rows.push([name, String(s.dev), String(s.ino)]);
+    }
+  }
+  return canonicalJSON(["checkpoint", rows]);
+}
+var MEMBER_MAX_BYTES, sha = (bytes) => createHash6("sha256").update(bytes).digest("hex"), stamp = (s) => [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].map(String).join(":"), hex7 = (value) => value.length === 64 && /^[a-f0-9]+$/.test(value), archiveProof;
+var init_sync_placement_checkpoint_storage = __esm(() => {
+  init_generation();
+  init_platform();
+  init_sync_placement_journal_format();
+  init_sync_placement_checkpoint_format();
+  init_sync_placement_writer_revision_format();
+  init_sync_placement_journal_format();
+  MEMBER_MAX_BYTES = 1024 * 1024;
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-writer-history.ts
+import { createHash as createHash7 } from "crypto";
+import { closeSync as closeSync6, constants as constants6, fstatSync as fstatSync6, fsyncSync, linkSync, lstatSync as lstatSync13, openSync as openSync6, opendirSync as opendirSync2, readSync as readSync6, unlinkSync, writeSync } from "fs";
+import { dirname as dirname5, join as join15 } from "path";
+import { types as types10 } from "util";
+function fail10(code = "invalid") {
+  throw new SharedWriterRevisionError(code);
+}
+function safe2(work) {
+  try {
+    return work();
+  } catch (error) {
+    if (error && typeof error === "object" && !types10.isProxy(error) && error instanceof SharedWriterRevisionError) {
+      const code = Object.getOwnPropertyDescriptor(error, "code");
+      if (code && "value" in code && ["invalid", "bound", "changed", "pending", "checkpoint-pending", "staging", "cap"].includes(code.value))
+        throw new SharedWriterRevisionError(code.value);
+    }
+    return fail10();
+  }
+}
+function owned3(s, dir = false, links = [1n]) {
+  if (s.isSymbolicLink() || s.uid !== BigInt(process.getuid?.() ?? -1) || (dir ? !s.isDirectory() || (s.mode & 0o077n) !== 0n : !s.isFile() || !links.includes(s.nlink) || (s.mode & 0o777n) !== 0o600n))
+    fail10();
+}
+function checkedDir(file) {
+  const s = lstatSync13(file, { bigint: true });
+  owned3(s, true);
+  return s;
+}
+function read2(file, max, checks = [], links = [1n]) {
+  const before = lstatSync13(file, { bigint: true, throwIfNoEntry: false });
+  if (!before) {
+    checks.push(() => {
+      if (lstatSync13(file, { throwIfNoEntry: false }))
+        fail10("changed");
+    });
+    return;
+  }
+  owned3(before, false, links);
+  if (before.size > BigInt(max))
+    fail10("bound");
+  const fd = openSync6(file, constants6.O_RDONLY | constants6.O_NOFOLLOW | constants6.O_NONBLOCK);
+  try {
+    const opened = fstatSync6(fd, { bigint: true });
+    owned3(opened, false, links);
+    if (stamp2(opened) !== stamp2(before))
+      fail10("changed");
+    const buffer = Buffer.alloc(Number(opened.size) + 1);
+    let at = 0;
+    while (at < buffer.length) {
+      const n = readSync6(fd, buffer, at, buffer.length - at, at);
+      if (!n)
+        break;
+      at += n;
+    }
+    if (at !== Number(opened.size) || stamp2(fstatSync6(fd, { bigint: true })) !== stamp2(opened) || stamp2(lstatSync13(file, { bigint: true })) !== stamp2(opened))
+      fail10("changed");
+    checks.push(() => {
+      const now = lstatSync13(file, { bigint: true });
+      owned3(now, false, links);
+      if (stamp2(now) !== stamp2(opened))
+        fail10("changed");
+    });
+    return { bytes: buffer.subarray(0, at), stat: opened };
+  } finally {
+    closeSync6(fd);
+  }
+}
+function decode2(bytes, validate) {
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes), result = validate(JSON.parse(text));
+  if (!bytes.equals(encode(result)))
+    fail10();
+  return result;
+}
+function binding(value) {
+  if (!value || typeof value !== "object" || types10.isProxy(value) || Object.getOwnPropertySymbols(value).length)
+    fail10();
+  const descriptors = Object.getOwnPropertyDescriptors(value), keys = ["epochHash", "activationHash", "homeHash", "generation"];
+  if (Object.keys(descriptors).some((key) => ![...keys, "initialLocatorHash"].includes(key)))
+    fail10();
+  const result = {};
+  for (const key of keys) {
+    const d = descriptors[key];
+    if (!d || !("value" in d) || !d.enumerable || typeof d.value !== "string" || d.value.length !== (key === "generation" ? 32 : 64) || !/^[a-f0-9]+$/.test(d.value))
+      fail10();
+    result[key] = d.value;
+  }
+  const locator = descriptors.initialLocatorHash;
+  if (locator) {
+    if (!("value" in locator) || !locator.enumerable || typeof locator.value !== "string" || locator.value.length !== 64 || !/^[a-f0-9]+$/.test(locator.value))
+      fail10();
+    result.initialLocatorHash = locator.value;
+  }
+  return result;
+}
+function paths(homeInput, input) {
+  const home = realPath(homeInput), original = checkedDir(homeInput), root = checkedDir(home);
+  if (identity3(original) !== identity3(root) || !homeIdentityMatches(input.homeHash, home, root))
+    fail10("changed");
+  let window;
+  try {
+    window = resolvePlacementWindow(home, input.epochHash);
+  } catch (error) {
+    throw checkpointError(error);
+  }
+  if (window.pending)
+    throw new SharedWriterRevisionError("checkpoint-pending");
+  const dirs = [[home, root]];
+  for (const dir of [...window.parents.slice(1), window.dir])
+    dirs.push([dir, checkedDir(dir)]);
+  const manifest = window.manifests.at(-1);
+  const genesis = manifest ? checkpointWriterGenesis(input.epochHash, input.activationHash, manifest.seal, manifest.writer.headHash) : writerInventoryGenesis(input.epochHash, input.activationHash);
+  return { home, epoch: window.dir, intent: join15(home, WRITER_RENEWAL_INTENT_FILE), log: join15(window.dir, WRITER_COMMIT_LOG), dirs, window, genesis };
+}
+function checkpointError(error) {
+  const code = error && typeof error === "object" && !types10.isProxy(error) && error instanceof SyncPlacementJournalError ? Object.getOwnPropertyDescriptor(error, "code")?.value : undefined;
+  return new SharedWriterRevisionError(code === "pending" ? "checkpoint-pending" : code === "bound" ? "bound" : code === "changed" ? "changed" : "invalid");
+}
+function archivedWriters(p, b) {
+  const out = { commits: [], anchors: [] };
+  let genesis = writerInventoryGenesis(b.epochHash, b.activationHash), previous = 0;
+  for (const [index, window] of p.window.archived.entries()) {
+    const manifest = p.window.manifests[index], names = new Set(window.members.map((member) => member.name));
+    let head = genesis, local = 0;
+    if (names.has(WRITER_COMMIT_LOG)) {
+      const log = read2(join15(window.dir, WRITER_COMMIT_LOG), WRITER_COMMIT_MAX_BYTES)?.bytes ?? fail10();
+      if (!log.length || log.at(-1) !== 10)
+        fail10();
+      let at = 0;
+      while (at < log.length) {
+        const end = log.indexOf(10, at);
+        const commit = decode2(log.subarray(at, end + 1), validateWriterCommit);
+        at = end + 1;
+        if (++local > WRITER_REVISION_LIMIT || commit.epochHash !== b.epochHash || commit.sequence !== local || commit.previousHash !== head)
+          fail10();
+        const revision = decode2(read2(join15(window.dir, writerRevisionFile(local)), WRITER_REVISION_MAX_BYTES)?.bytes ?? fail10(), (value) => validateWriterRevision(value, genesis));
+        boundRevision(revision, b);
+        if (revision.previousHash !== head || canonicalJSON(createWriterCommit(revision, genesis)) !== canonicalJSON(commit))
+          fail10();
+        if (out.current && revision.initialLocatorHash !== out.current.initialLocatorHash)
+          fail10();
+        if (revision.journal.sequence < previous)
+          fail10();
+        previous = revision.journal.sequence;
+        out.anchors.push({ ...revision.journal });
+        out.commits.push(commit);
+        out.current = revision;
+        head = commit.seal;
+      }
+    }
+    for (const name of names)
+      if (name.startsWith("writer-") && name !== WRITER_COMMIT_LOG && !(/^writer-revision-(\d{5})\.json$/.test(name) && Number(name.slice(16, 21)) <= local))
+        fail10();
+    if (manifest.writer.headHash !== head || manifest.writer.sequence !== out.commits.length)
+      fail10();
+    genesis = checkpointWriterGenesis(b.epochHash, b.activationHash, manifest.seal, head);
+  }
+  return out;
+}
+function manifest2(p) {
+  const iterator = opendirSync2(p.epoch), names = [];
+  let count = 0;
+  try {
+    for (;; ) {
+      const entry = iterator.readSync();
+      if (!entry)
+        break;
+      if (++count > 255)
+        fail10("bound");
+      if (entry.name.startsWith("writer-")) {
+        if (entry.name !== WRITER_COMMIT_LOG && !/^writer-revision-\d{5}\.json$/.test(entry.name))
+          fail10();
+        names.push(entry.name);
+      }
+    }
+  } finally {
+    iterator.closeSync();
+  }
+  return names.sort();
+}
+function boundRevision(revision, b) {
+  if (revision.epochHash !== b.epochHash || revision.activationHash !== b.activationHash || revision.homeHash !== b.homeHash || revision.generation !== b.generation || b.initialLocatorHash !== undefined && revision.initialLocatorHash !== b.initialLocatorHash)
+    fail10();
+}
+function intentCodec(value) {
+  let genesis;
+  try {
+    const revision = value.revision;
+    if (revision?.sequence === 1 && typeof revision.previousHash === "string")
+      genesis = revision.previousHash;
+  } catch {
+    fail10();
+  }
+  return validateWriterRenewalIntent(value, genesis);
+}
+function writerRenewalIntentTempName(value) {
+  return WRITER_RENEWAL_INTENT_FILE + ".pending-" + sha2(encode(intentCodec(value)));
+}
+function isWriterRenewalIntentTempName(name) {
+  const match = new RegExp("^" + WRITER_RENEWAL_INTENT_FILE.replaceAll(".", "\\.") + "\\.pending-[a-f0-9]{64}$").exec(name);
+  return !!match && match[0] === name;
+}
+function intentTemps(p) {
+  const iterator = opendirSync2(p.home), out = [];
+  let count = 0, bytes = 0;
+  try {
+    for (;; ) {
+      const item = iterator.readSync();
+      if (!item)
+        break;
+      if (++count > 20000 || (bytes += Buffer.byteLength(item.name)) > 8 * 1024 * 1024)
+        fail10("bound");
+      if (item.name.startsWith(WRITER_RENEWAL_INTENT_FILE + ".pending-")) {
+        if (!isWriterRenewalIntentTempName(item.name))
+          fail10();
+        if (out.length >= 256)
+          fail10("bound");
+        out.push(item.name);
+      }
+    }
+  } finally {
+    iterator.closeSync();
+  }
+  return out.sort();
+}
+function readIntent(p, checks, expected, ignoreUnpublishedStaging = false) {
+  const names = intentTemps(p);
+  if (!ignoreUnpublishedStaging)
+    checks.push(() => {
+      if (canonicalJSON(intentTemps(p)) !== canonicalJSON(names))
+        fail10("changed");
+    });
+  const final = read2(p.intent, WRITER_RENEWAL_INTENT_MAX_BYTES, checks, [1n, 2n]);
+  if (!final && names.length) {
+    if (ignoreUnpublishedStaging)
+      return {};
+    fail10("staging");
+  }
+  if (names.length > 1)
+    fail10();
+  const temp = names[0] ? join15(p.home, names[0]) : undefined;
+  const staging = temp ? read2(temp, WRITER_RENEWAL_INTENT_MAX_BYTES, checks, [1n, 2n]) : undefined;
+  if (!final && !staging)
+    return {};
+  const file = final ?? staging;
+  let intent;
+  if (expected) {
+    const full = encode(expected);
+    if (file.bytes.length > full.length || !file.bytes.equals(full.subarray(0, file.bytes.length)))
+      fail10();
+    intent = expected;
+  } else {
+    try {
+      intent = decode2(file.bytes, intentCodec);
+    } catch {
+      fail10("pending");
+    }
+  }
+  const full = encode(intent), known = join15(p.home, writerRenewalIntentTempName(intent));
+  if (temp && temp !== known)
+    fail10();
+  if (final) {
+    if (!final.bytes.equals(full))
+      fail10();
+    if (staging) {
+      if (final.stat.nlink !== 2n || staging.stat.nlink !== 2n || stamp2(final.stat) !== stamp2(staging.stat) || !staging.bytes.equals(full))
+        fail10();
+    } else if (final.stat.nlink !== 1n)
+      fail10();
+  } else if (staging.stat.nlink !== 1n)
+    fail10();
+  return { file, intent, temp };
+}
+function snapshot2(home, b, allowPending, expected, ignoreUnpublishedStaging = false) {
+  const p = paths(home, b), checks = [], names = manifest2(p);
+  for (const [dir, stat] of p.dirs)
+    checks.push(() => {
+      if (identity3(checkedDir(dir)) !== identity3(stat))
+        fail10("changed");
+    });
+  checks.push(() => {
+    let token;
+    try {
+      token = placementWindowToken(p.home, b.epochHash);
+    } catch {
+      fail10("changed");
+    }
+    if (token !== p.window.token)
+      fail10("changed");
+  });
+  checks.push(() => {
+    if (canonicalJSON(manifest2(p)) !== canonicalJSON(names))
+      fail10("changed");
+  });
+  const intentRead = readIntent(p, checks, expected, ignoreUnpublishedStaging), intentFile = intentRead.file;
+  let pending = intentRead.intent;
+  if (pending) {
+    if (!allowPending)
+      fail10("pending");
+    if (pending.home !== p.home)
+      fail10();
+    boundRevision(pending.revision, b);
+  } else if (expected)
+    fail10("pending");
+  const logFile = read2(p.log, WRITER_COMMIT_MAX_BYTES, checks), log = logFile?.bytes ?? Buffer.alloc(0);
+  const commits = [], anchors = [];
+  let current;
+  const archived = archivedWriters(p, b);
+  current = archived.current;
+  let head = p.genesis, previous = archived.anchors.at(-1)?.sequence ?? 0, completeBytes = log.length;
+  const lastLF = log.lastIndexOf(10);
+  if (lastLF !== log.length - 1) {
+    if (!pending)
+      fail10("pending");
+    completeBytes = lastLF + 1;
+  }
+  let at = 0;
+  while (at < completeBytes) {
+    const end = log.indexOf(10, at);
+    if (end < at)
+      fail10();
+    const commit = decode2(log.subarray(at, end + 1), validateWriterCommit);
+    at = end + 1;
+    if (commits.length >= WRITER_REVISION_LIMIT)
+      fail10("bound");
+    if (commit.epochHash !== b.epochHash || commit.sequence !== commits.length + 1 || commit.previousHash !== head)
+      fail10();
+    const file = join15(p.epoch, writerRevisionFile(commit.sequence)), raw = read2(file, WRITER_REVISION_MAX_BYTES, checks);
+    if (!raw)
+      fail10();
+    const revision = decode2(raw.bytes, (value) => validateWriterRevision(value, p.genesis));
+    boundRevision(revision, b);
+    if (revision.sequence !== commit.sequence || revision.previousHash !== head || canonicalJSON(createWriterCommit(revision, p.genesis)) !== canonicalJSON(commit))
+      fail10();
+    if (current && revision.initialLocatorHash !== current.initialLocatorHash)
+      fail10();
+    const prior = anchors.at(-1) ?? archived.anchors.at(-1);
+    if (revision.journal.sequence < previous || revision.journal.sequence === previous && prior && revision.journal.headHash !== prior.headHash)
+      fail10();
+    anchors.push({ ...revision.journal });
+    previous = revision.journal.sequence;
+    commits.push(commit);
+    current = revision;
+    head = commit.seal;
+  }
+  if (p.window.window && !commits.length)
+    fail10();
+  const expectedNames = new Set(commits.map((commit) => writerRevisionFile(commit.sequence)));
+  if (logFile)
+    expectedNames.add(WRITER_COMMIT_LOG);
+  if (pending) {
+    const start = pending.previousLogBytes, next = pending.revision.sequence;
+    if (start > log.length || sha2(log.subarray(0, start)) !== pending.previousLogHash || start > 0 && log[start - 1] !== 10)
+      fail10();
+    const beforeCount = commits.filter((commit) => commit.sequence < next).length;
+    if (beforeCount !== next - 1 || commits.length < next - 1 || commits.length > next)
+      fail10();
+    const beforeHead = next === 1 ? p.genesis : commits[next - 2].seal;
+    if (pending.revision.previousHash !== beforeHead || start !== committedPrefixLength(log, next - 1))
+      fail10();
+    const tail = log.subarray(start), line = encode(pending.commit);
+    if (tail.length > line.length || !tail.equals(line.subarray(0, tail.length)))
+      fail10();
+    const candidateFile = join15(p.epoch, writerRevisionFile(next)), candidate = read2(candidateFile, WRITER_REVISION_MAX_BYTES, checks), full = encode(pending.revision);
+    if (candidate) {
+      if (candidate.bytes.length > full.length || !candidate.bytes.equals(full.subarray(0, candidate.bytes.length)))
+        fail10();
+      expectedNames.add(writerRevisionFile(next));
+    }
+    if (tail.length && (!candidate || !candidate.bytes.equals(full)))
+      fail10();
+    if (current && current.initialLocatorHash !== pending.revision.initialLocatorHash)
+      fail10();
+    if (next > 1) {
+      const anchor = anchors[next - 2];
+      if (pending.revision.journal.sequence < anchor.sequence || pending.revision.journal.sequence === anchor.sequence && pending.revision.journal.headHash !== anchor.headHash)
+        fail10();
+    }
+  } else if (completeBytes !== log.length || logFile && commits.length === 0)
+    fail10("pending");
+  if (canonicalJSON([...expectedNames].sort()) !== canonicalJSON(names))
+    fail10();
+  const assertCurrent = () => safe2(() => {
+    for (const check of checks)
+      check();
+  });
+  assertCurrent();
+  return { paths: p, log, intentBytes: intentFile?.bytes, result: {
+    current,
+    commits: [...archived.commits, ...commits],
+    anchors: [...archived.anchors, ...anchors],
+    sequence: commits.length,
+    headHash: head,
+    window: p.window.window,
+    genesis: p.genesis,
+    logBytes: log.length,
+    logHash: sha2(log),
+    pending,
+    appendStarted: !!pending && log.length > pending.previousLogBytes,
+    assertCurrent
+  } };
+}
+function committedPrefixLength(log, count) {
+  let at = 0;
+  for (let n = 0;n < count; n++) {
+    const lf = log.indexOf(10, at);
+    if (lf < 0)
+      fail10();
+    at = lf + 1;
+  }
+  return at;
+}
+function readWriterHistory(home, input, options = {}) {
+  return safe2(() => snapshot2(home, binding(input), options.allowPending === true).result);
+}
+var encode = (value) => Buffer.from(canonicalJSON(value) + `
+`), sha2 = (value) => createHash7("sha256").update(value).digest("hex"), stamp2 = (s) => [s.dev, s.ino, s.uid, s.mode, s.nlink, s.size, s.mtimeNs, s.ctimeNs].map(String).join(":"), identity3 = (s) => [s.dev, s.ino, s.uid, s.mode].map(String).join(":");
+var init_sync_placement_writer_history = __esm(() => {
+  init_generation();
+  init_home_identity();
+  init_platform();
+  init_sync_placement_checkpoint_storage();
+  init_sync_placement_checkpoint_format();
+  init_sync_placement_journal_format();
+  init_mutation();
+  init_sync_placement_writer_revision_format();
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-batch-intent.ts
+import { createHash as createHash8 } from "crypto";
+import { types as types11 } from "util";
+function validatePlacementBatchIntent(value, epochHash) {
+  const row = object7(value, ["schema", "epochHash", "attemptHash", "previousHash", "records", "chunks", "seal"]);
+  if (row.schema !== "agent-mem.sync-placement-append-intent/v2" || row.epochHash !== epochHash || !hex8(epochHash) || !hex8(row.attemptHash) || !hex8(row.previousHash) || !hex8(row.seal))
+    return fail11();
+  let recordBytes = 0;
+  const records = array3(row.records, PLACEMENT_JOURNAL_MAX_RECORDS).map((value) => {
+    const record = validatePlacementRecord(value);
+    recordBytes += bytesOf(record).length;
+    if (recordBytes > PLACEMENT_BATCH_INTENT_MAX_BYTES)
+      return fail11();
+    return record;
+  });
+  let head = row.previousHash, sequence = records[0].sequence - 1;
+  for (const record of records) {
+    if (record.epochHash !== epochHash || record.previousHash !== head || record.sequence !== ++sequence)
+      return fail11();
+    head = record.seal;
+  }
+  let first = 0, previousIndex = -1;
+  const chunks = array3(row.chunks, PLACEMENT_JOURNAL_MAX_OBJECTS).map((value) => {
+    const chunk = object7(value, ["name", "prefixBytes", "prefixHash", "first", "count", "suffixHash"]);
+    if (typeof chunk.name !== "string" || !/^records-\d{5}\.jsonl$/.test(chunk.name) || !Number.isSafeInteger(chunk.prefixBytes) || chunk.prefixBytes < 0 || !hex8(chunk.prefixHash) || !Number.isSafeInteger(chunk.first) || chunk.first !== first || !Number.isSafeInteger(chunk.count) || chunk.count < 1 || !hex8(chunk.suffixHash))
+      return fail11();
+    const index = Number(chunk.name.slice(8, 13)), count = chunk.count;
+    if (previousIndex >= 0 && index !== previousIndex + 1 || first + count > records.length || first > 0 && (chunk.prefixBytes !== 0 || chunk.prefixHash !== digest(Buffer.alloc(0))))
+      return fail11();
+    const suffix = Buffer.concat(records.slice(first, first + count).map(bytesOf));
+    if (chunk.prefixBytes + suffix.length > PLACEMENT_JOURNAL_CHUNK_MAX_BYTES || digest(suffix) !== chunk.suffixHash)
+      return fail11();
+    const result = { name: chunk.name, prefixBytes: chunk.prefixBytes, prefixHash: chunk.prefixHash, first, count, suffixHash: chunk.suffixHash };
+    first += count;
+    previousIndex = index;
+    return result;
+  });
+  if (first !== records.length)
+    return fail11();
+  const body = { schema: "agent-mem.sync-placement-append-intent/v2", epochHash, attemptHash: row.attemptHash, previousHash: row.previousHash, records, chunks };
+  if (hashJSON(body) !== row.seal || Buffer.byteLength(canonicalJSON({ ...body, seal: row.seal }) + `
+`) > PLACEMENT_BATCH_INTENT_MAX_BYTES)
+    return fail11();
+  return { ...body, seal: row.seal };
+}
+var PLACEMENT_BATCH_INTENT_MAX_BYTES, digest = (bytes) => createHash8("sha256").update(bytes).digest("hex"), bytesOf = (record) => Buffer.from(canonicalJSON(record) + `
+`), hex8 = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value), object7 = (value, keys) => {
+  if (!value || typeof value !== "object" || types11.isProxy(value) || Array.isArray(value))
+    throw new SyncPlacementJournalError("corrupt");
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  if (Object.keys(descriptors).sort().join(",") !== [...keys].sort().join(",") || Object.values(descriptors).some((descriptor) => !("value" in descriptor)))
+    throw new SyncPlacementJournalError("corrupt");
+  return Object.fromEntries(Object.entries(descriptors).map(([key, descriptor]) => [key, descriptor.value]));
+}, fail11 = () => {
+  throw new SyncPlacementJournalError("corrupt");
+}, array3 = (value, limit) => {
+  if (!Array.isArray(value) || types11.isProxy(value) || value.length < 1 || value.length > limit)
+    return fail11();
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  if (Object.keys(descriptors).length !== value.length + 1)
+    return fail11();
+  return Array.from({ length: value.length }, (_, index) => {
+    const descriptor = descriptors[String(index)];
+    if (!descriptor || !("value" in descriptor))
+      return fail11();
+    return descriptor.value;
+  });
+};
+var init_sync_placement_batch_intent = __esm(() => {
+  init_generation();
+  init_sync_placement_journal_format();
+  PLACEMENT_BATCH_INTENT_MAX_BYTES = 20 * 1024 * 1024;
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-journal-storage.ts
+import { types as types12 } from "util";
+import { createHash as createHash9 } from "crypto";
+import { closeSync as closeSync7, constants as constants7, fstatSync as fstatSync7, fsyncSync as fsyncSync2, lstatSync as lstatSync14, mkdirSync, openSync as openSync7, opendirSync as opendirSync3, readSync as readSync7, unlinkSync as unlinkSync2, writeSync as writeSync2 } from "fs";
+import { join as join16 } from "path";
+function fail12(code = "corrupt") {
+  throw new SyncPlacementJournalError(code);
+}
+function protectedIO(work) {
+  try {
+    return work();
+  } catch (error) {
+    dropTokenMemos();
+    if (knownError(error))
+      throw error;
+    return fail12();
+  }
+}
+function owned4(stat, directory = false) {
+  const uid = process.getuid?.();
+  if (uid === undefined || stat.uid !== BigInt(uid) || (stat.mode & 0o077n) !== 0n || stat.isSymbolicLink() || (directory ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1n))
+    fail12();
+}
+function state2(file, directory = false) {
+  const stat = lstatSync14(file, { bigint: true, throwIfNoEntry: false });
+  if (stat)
+    owned4(stat, directory);
+  return stat;
+}
+function paths2(home, epochHash) {
+  if (!hex9(epochHash))
+    return fail12("invalid");
+  const canonical = realPath(home);
+  owned4(lstatSync14(home, { bigint: true }), true);
+  const window = resolvePlacementWindow(canonical, epochHash), epochDir = join16(canonical, "sync-placement", "epochs", epochHash);
+  return { home: canonical, root: join16(canonical, "sync-placement"), epochs: join16(canonical, "sync-placement", "epochs"), dir: window.dir, hash: epochHash, epochDir, window };
+}
+function archivedChunks(p) {
+  return p.window.archived.flatMap((window) => window.members.filter((member) => /^records-\d{5}\.jsonl$/.test(member.name)).map((member) => ({ dir: window.dir, name: member.name, member })));
+}
+function names(dir, maximum) {
+  const reader = opendirSync3(dir), result = [];
+  try {
+    for (;; ) {
+      const entry = reader.readSync();
+      if (!entry)
+        break;
+      if (result.length >= maximum)
+        fail12("bound");
+      result.push(entry.name);
+    }
+  } finally {
+    reader.closeSync();
+  }
+  return result.sort();
+}
+function renewalIntentObjects(home) {
+  const token = [];
+  for (const name of names(home, 20000)) {
+    if (name !== WRITER_RENEWAL_INTENT_FILE && !isWriterRenewalIntentTempName(name))
+      continue;
+    const s = lstatSync14(join16(home, name), { bigint: true });
+    if (!s.isFile() || s.isSymbolicLink() || s.uid !== BigInt(process.getuid?.() ?? -1) || (s.mode & 0o777n) !== 0o600n || ![1n, 2n].includes(s.nlink))
+      fail12();
+    if (s.size > BigInt(WRITER_RENEWAL_INTENT_MAX_BYTES))
+      fail12("bound");
+    token.push([name, String(s.dev), String(s.ino), String(s.size), String(s.nlink), String(s.mtimeNs), String(s.ctimeNs)]);
+  }
+  return { count: token.length, token };
+}
+function inventory(p) {
+  const parents = [];
+  for (const dir of [p.home, p.root, p.epochs, p.epochDir, ...p.window.window ? [p.dir] : []]) {
+    const stat = state2(dir, true);
+    parents.push([dir, stat ? [String(stat.dev), String(stat.ino)] : null]);
+  }
+  if (state2(p.root, true))
+    for (const name of names(p.root, 2)) {
+      if (name === "epochs")
+        state2(p.epochs, true);
+      else if (name === "active.json") {
+        const stat = state2(join16(p.root, name));
+        if (stat.size > BigInt(PLACEMENT_JOURNAL_ROOT_MAX_BYTES))
+          fail12("bound");
+      } else
+        fail12();
+    }
+  const files = new Map, live = p.window.window > 0;
+  if (state2(p.dir, true))
+    for (const name of names(p.dir, PLACEMENT_JOURNAL_MAX_OBJECTS - 1)) {
+      const chunk = /^records-\d{5}\.jsonl$/.test(name);
+      const writerLimit = writerHistoryFileLimit(name), sealed = live && checkpointMember(name);
+      if (!chunk && !publicationName(name) && writerLimit === undefined && !sealed && ![...live ? [] : ["epoch.json", "activation.json"], "append-intent.json"].includes(name))
+        fail12();
+      const stat = state2(join16(p.dir, name));
+      if (stat.size > BigInt(writerLimit ?? (sealed ? PLACEMENT_CHECKPOINT_MANIFEST_MAX_BYTES : name === "append-intent.json" ? PLACEMENT_BATCH_INTENT_MAX_BYTES : chunk || /-chunk-\d{5}\.json$/.test(name) ? PLACEMENT_JOURNAL_CHUNK_MAX_BYTES : PLACEMENT_JOURNAL_ROOT_MAX_BYTES)))
+        fail12("bound");
+      files.set(name, stat);
+    }
+  const metadata = live ? ["epoch.json", "activation.json"].map((name) => {
+    const stat = state2(join16(p.epochDir, name));
+    return [name, stat ? stamp3(stat) : null];
+  }) : [];
+  const renewal = renewalIntentObjects(p.home);
+  if (files.size + 1 + renewal.count > PLACEMENT_JOURNAL_MAX_OBJECTS)
+    fail12("bound");
+  const fence = state2(join16(p.root, "active.json"));
+  return { files, renewalObjects: renewal.count, token: canonicalJSON({
+    parents,
+    renewal: renewal.token,
+    window: placementWindowToken(p.home, p.hash),
+    metadata,
+    files: [...files].map(([name, stat]) => [name, String(stat.dev), String(stat.ino), String(stat.size), String(stat.mtimeNs), String(stat.ctimeNs)]),
+    fence: fence ? [String(fence.dev), String(fence.ino), String(fence.size), String(fence.mtimeNs), String(fence.ctimeNs)] : null
+  }) };
+}
+function readOwned(file, maximum) {
+  const before = state2(file);
+  if (!before)
+    return;
+  if (before.size > BigInt(maximum))
+    fail12("bound");
+  const fd = openSync7(file, constants7.O_RDONLY | constants7.O_NOFOLLOW | constants7.O_NONBLOCK);
+  try {
+    const opened = fstatSync7(fd, { bigint: true });
+    owned4(opened);
+    if (!same3(before, opened))
+      fail12("changed");
+    const bytes = Buffer.alloc(Number(opened.size) + 1);
+    let count = 0;
+    while (count < bytes.length) {
+      const size = readSync7(fd, bytes, count, bytes.length - count, count);
+      if (!size)
+        break;
+      count += size;
+    }
+    const named = state2(file);
+    if (count !== Number(opened.size) || !named || !same3(opened, fstatSync7(fd, { bigint: true })) || !same3(opened, named))
+      fail12("changed");
+    return bytes.subarray(0, count);
+  } finally {
+    closeSync7(fd);
+  }
+}
+function decode3(bytes, validate) {
+  if (!bytes || !bytes.length || bytes.at(-1) !== 10)
+    return fail12("pending");
+  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), value = validate(JSON.parse(text));
+  if (canonicalJSON(value) + `
+` !== text)
+    return fail12();
+  return value;
+}
+function activation(epoch, epochHash, value) {
+  const plan = validatePlacementPlan(value);
+  if (plan.generation !== epoch.generation || plan.contextHash !== epoch.contextHash || plan.targetProfile.placementHead !== epochHash)
+    return fail12("conflict");
+  return plan;
+}
+function intent3(value, epochHash) {
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).sort().join() !== "chunk,epochHash,lineHash,prefixBytes,prefixHash,record,schema")
+    return fail12();
+  const input = value, record = validatePlacementRecord(input.record);
+  if (input.schema !== "agent-mem.sync-placement-append-intent/v1" || input.epochHash !== epochHash || record.epochHash !== epochHash || !/^records-\d{5}\.jsonl$/.test(input.chunk) || !Number.isSafeInteger(input.prefixBytes) || input.prefixBytes < 0 || !hex9(input.prefixHash) || !hex9(input.lineHash) || input.lineHash !== digest2(line(record)) || input.prefixBytes + line(record).length > PLACEMENT_JOURNAL_CHUNK_MAX_BYTES)
+    return fail12();
+  return { schema: input.schema, epochHash, record, chunk: input.chunk, prefixBytes: input.prefixBytes, prefixHash: input.prefixHash, lineHash: input.lineHash };
+}
+function replayArchive(p, epoch) {
+  const manifest = p.window.manifests.at(-1);
+  if (!manifest)
+    return;
+  const key = canonicalJSON([p.hash, manifest.seal, p.window.token]);
+  if (archiveReplay?.key === key)
+    return { records: [...archiveReplay.records], chunks: archiveReplay.chunks.map((chunk) => ({ ...chunk })), projection: archiveReplay.projection.clone() };
+  const projection = new PlacementProjection(epoch), records = [], chunks = [];
+  for (const [index, chunk] of archivedChunks(p).entries()) {
+    if (chunk.name !== `records-${String(index).padStart(5, "0")}.jsonl`)
+      fail12();
+    const bytes = readOwned(join16(chunk.dir, chunk.name), PLACEMENT_JOURNAL_CHUNK_MAX_BYTES);
+    if (!bytes?.length || bytes.length !== chunk.member.size || digest2(bytes) !== chunk.member.sha256)
+      fail12();
+    let start = 0;
+    while (start < bytes.length) {
+      const end = bytes.indexOf(10, start);
+      if (end < 0 || end === start)
+        fail12();
+      if (records.length >= PLACEMENT_JOURNAL_MAX_RECORDS)
+        fail12("bound");
+      const row = decode3(bytes.subarray(start, end + 1), validatePlacementRecord);
+      projection.apply(row);
+      records.push(freeze2(row));
+      start = end + 1;
+    }
+    chunks.push({ name: chunk.name, size: PLACEMENT_JOURNAL_CHUNK_MAX_BYTES, hash: chunk.member.sha256 });
+  }
+  const sealed = p.window.projection;
+  if (chunks.length !== manifest.journal.chunks || projection.sequence !== manifest.journal.sequence || projection.headHash !== manifest.journal.headHash || !sealed || sealed.projectionHash !== projection.digest())
+    fail12();
+  archiveReplay = { key, records: [...records], chunks: chunks.map((chunk) => ({ ...chunk })), projection: projection.clone() };
+  return { records, chunks, projection };
+}
+function epochMetadataStamp(p) {
+  const stat = state2(join16(p.epochDir, "epoch.json"));
+  if (!stat)
+    fail12("changed");
+  return stamp3(stat);
+}
+function snapshot3(p) {
+  if (p.window.pending)
+    fail12("checkpoint-pending");
+  const before = inventory(p);
+  if (journalSnapshot?.token === canonicalJSON([p.dir, before.token]))
+    return detachSnapshot(journalSnapshot.value);
+  placementStorageDecodes.snapshot++;
+  const epoch = decode3(readOwned(join16(p.epochDir, "epoch.json"), PLACEMENT_JOURNAL_ROOT_MAX_BYTES), validatePlacementEpoch);
+  if (placementEpochHash(epoch) !== p.hash)
+    return fail12("conflict");
+  const plan = decode3(readOwned(join16(p.epochDir, "activation.json"), PLACEMENT_JOURNAL_ROOT_MAX_BYTES), (value) => activation(epoch, p.hash, value));
+  if (p.window.manifests.some((manifest) => manifest.activationHash !== plan.seal))
+    fail12("conflict");
+  const pendingBytes = readOwned(join16(p.dir, "append-intent.json"), PLACEMENT_BATCH_INTENT_MAX_BYTES);
+  const intentPending = pendingBytes !== undefined && (!pendingBytes.length || pendingBytes.at(-1) !== 10);
+  let pending, batch;
+  if (pendingBytes && !intentPending) {
+    const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(pendingBytes));
+    if (parsed?.schema === "agent-mem.sync-placement-append-intent/v2") {
+      const key = canonicalJSON([p.hash, digest2(pendingBytes)]);
+      batch = batchIntentMemo?.key === key ? batchIntentMemo.value : freeze2(decode3(pendingBytes, (value) => validatePlacementBatchIntent(value, p.hash)));
+      batchIntentMemo = { key, value: batch };
+    } else {
+      if (pendingBytes.length > PLACEMENT_JOURNAL_ROOT_MAX_BYTES)
+        fail12("bound");
+      pending = decode3(pendingBytes, (value) => intent3(value, p.hash));
+    }
+  }
+  let projection = new PlacementProjection(epoch);
+  const records = [], chunks = [];
+  const archive = replayArchive(p, epoch), base = archive?.chunks.length ?? 0;
+  if (archive) {
+    projection = archive.projection;
+    records.push(...archive.records);
+    chunks.push(...archive.chunks);
+  }
+  const apply = (bytes) => {
+    let start = 0;
+    while (start < bytes.length) {
+      const end = bytes.indexOf(10, start);
+      if (end < 0 || end === start)
+        fail12();
+      if (records.length >= PLACEMENT_JOURNAL_MAX_RECORDS)
+        fail12("bound");
+      const row = decode3(bytes.subarray(start, end + 1), validatePlacementRecord);
+      projection.apply(row);
+      records.push(row);
+      start = end + 1;
+    }
+  };
+  const chunkNames = [...before.files.keys()].filter((name) => /^records-\d{5}\.jsonl$/.test(name));
+  const prefixKey = (count) => canonicalJSON([p.dir, epochMetadataStamp(p), archive ? p.window.token : null, chunkNames.slice(0, count).map((name) => [name, stamp3(before.files.get(name))])]);
+  const batchStart = batch ? Number(batch.chunks[0].name.slice(8, 13)) - base : Infinity;
+  const cached = journalPrefix && journalPrefix.count < chunkNames.length && journalPrefix.count <= batchStart && journalPrefix.key === prefixKey(journalPrefix.count) ? journalPrefix : undefined;
+  let batchPartial = false;
+  let prefix, tail;
+  if (cached) {
+    projection = cached.projection.clone();
+    records.length = 0;
+    records.push(...cached.records);
+    chunks.length = 0;
+    chunks.push(...cached.chunks);
+  }
+  for (const [index, name] of chunkNames.entries()) {
+    if (index < (cached?.count ?? 0))
+      continue;
+    if (!batch && index > 0 && index === chunkNames.length - 1)
+      prefix = { key: prefixKey(index), count: index, records: records.map(freeze2), chunks: [...chunks], projection: projection.clone() };
+    if (name !== `records-${String(base + index).padStart(5, "0")}.jsonl`)
+      fail12();
+    const bytes = readOwned(join16(p.dir, name), PLACEMENT_JOURNAL_CHUNK_MAX_BYTES);
+    const batchChunk = batch?.chunks.find((chunk) => chunk.name === name);
+    if (batchChunk) {
+      if (batchPartial || bytes.length < batchChunk.prefixBytes || digest2(bytes.subarray(0, batchChunk.prefixBytes)) !== batchChunk.prefixHash)
+        fail12();
+      if (batchChunk.prefixBytes) {
+        if (batchChunk.first !== 0)
+          fail12();
+        chunks.push({ name, size: batchChunk.prefixBytes, hash: batchChunk.prefixHash });
+        apply(bytes.subarray(0, batchChunk.prefixBytes));
+      }
+      const suffix = bytes.subarray(batchChunk.prefixBytes);
+      const expected = Buffer.concat(batch.records.slice(batchChunk.first, batchChunk.first + batchChunk.count).map(line));
+      if (suffix.length > expected.length || !expected.subarray(0, suffix.length).equals(suffix))
+        fail12();
+      if (suffix.length !== expected.length)
+        batchPartial = true;
+    } else if (batch && Number(name.slice(8, 13)) >= Number(batch.chunks[0].name.slice(8, 13)))
+      fail12();
+    else if (pending?.chunk === name) {
+      chunks.push({ name, size: bytes.length, hash: digest2(bytes) });
+      if (index !== chunkNames.length - 1 || bytes.length < pending.prefixBytes || digest2(bytes.subarray(0, pending.prefixBytes)) !== pending.prefixHash)
+        fail12();
+      apply(bytes.subarray(0, pending.prefixBytes));
+      if (projection.headHash !== pending.record.previousHash || projection.sequence + 1 !== pending.record.sequence)
+        fail12();
+      const suffix = bytes.subarray(pending.prefixBytes), expected = line(pending.record);
+      if (suffix.length > expected.length || !expected.subarray(0, suffix.length).equals(suffix))
+        fail12();
+      if (suffix.length === expected.length)
+        apply(suffix);
+    } else {
+      chunks.push({ name, size: bytes.length, hash: digest2(bytes) });
+      if (!bytes.length)
+        fail12();
+      const last = index === chunkNames.length - 1, known = last ? journalTail : undefined;
+      if (known && known.key === prefixKey(index) && known.name === name && bytes.length >= known.bytes.length && bytes.subarray(0, known.bytes.length).equals(known.bytes)) {
+        projection = known.projection.clone();
+        records.length = 0;
+        records.push(...known.records);
+        apply(bytes.subarray(known.bytes.length));
+      } else
+        apply(bytes);
+      if (last)
+        tail = { key: prefixKey(index), name, bytes: Buffer.from(bytes), records: records.map(freeze2), projection: projection.clone() };
+    }
+  }
+  if (pending) {
+    const found = chunkNames.includes(pending.chunk);
+    if (!found && (pending.chunk !== `records-${String(base + chunkNames.length).padStart(5, "0")}.jsonl` || pending.prefixBytes !== 0 || pending.prefixHash !== digest2(Buffer.alloc(0))))
+      fail12();
+    if (!found && (projection.headHash !== pending.record.previousHash || projection.sequence + 1 !== pending.record.sequence))
+      fail12();
+    if (pending.record.sequence > PLACEMENT_JOURNAL_MAX_RECORDS)
+      fail12("bound");
+  }
+  if (batch) {
+    const first = batch.chunks[0], firstIndex = Number(first.name.slice(8, 13));
+    const existingIndex = first.prefixBytes ? firstIndex : firstIndex - 1;
+    if (chunks.length !== existingIndex + 1 || projection.headHash !== batch.previousHash || projection.sequence + 1 !== batch.records[0].sequence || first.prefixBytes && !chunkNames.includes(first.name) || !first.prefixBytes && first.prefixHash !== digest2(Buffer.alloc(0)))
+      fail12();
+    let absent = false;
+    for (const descriptor of batch.chunks) {
+      if (!chunkNames.includes(descriptor.name))
+        absent = true;
+      else if (absent)
+        fail12();
+    }
+  }
+  let fencePending = false, activeFence;
+  const fenceBytes = readOwned(join16(p.root, "active.json"), PLACEMENT_JOURNAL_ROOT_MAX_BYTES);
+  if (fenceBytes !== undefined) {
+    if (!fenceBytes.length || fenceBytes.at(-1) !== 10)
+      fencePending = true;
+    else
+      activeFence = decode3(fenceBytes, validatePlacementActiveFence);
+  }
+  if ((records.length > 0 || pendingBytes !== undefined) && (!activeFence || fencePending || activeFence.epochHash !== p.hash || activeFence.homeHash !== epoch.homeHash || activeFence.generation !== epoch.generation))
+    fail12();
+  if (inventory(p).token !== before.token)
+    fail12("changed");
+  if (prefix)
+    journalPrefix = prefix;
+  if (tail)
+    journalTail = tail;
+  const result = { epoch, activation: plan, records, projection, headHash: projection.headHash, sequence: projection.sequence, objects: before.files.size + 1 + before.renewalObjects, pending: !!pending || !!batch || intentPending || fencePending, chunks, intentPending, fencePending, ...pending ? { pendingRecordSequence: pending.record.sequence, pendingRecord: validatePlacementRecord(pending.record) } : {}, ...pending ? { intent: pending } : {}, ...batch ? { batchIntent: batch, pendingBatch: { attemptHash: batch.attemptHash, count: batch.records.length }, pendingRecordSequence: batch.records[0].sequence, pendingRecord: validatePlacementRecord(batch.records[0]) } : {} };
+  journalSnapshot = { token: canonicalJSON([p.dir, before.token]), value: detachSnapshot(result) };
+  return result;
+}
+function placementWriterJournalToken(home, epochHash) {
+  return protectedIO(() => {
+    const p = paths2(home, epochHash), dir = state2(p.dir, true);
+    if (!dir)
+      fail12("changed");
+    const rows = [["window", p.window.window, placementWindowToken(p.home, p.hash)], ["directory", String(dir.dev), String(dir.ino), String(dir.mode), String(dir.uid)]];
+    for (const name of names(p.dir, PLACEMENT_JOURNAL_MAX_OBJECTS - 1))
+      if (name.startsWith("records-") || name === "append-intent.json") {
+        const s = state2(join16(p.dir, name));
+        if (!s)
+          fail12("changed");
+        rows.push([name, String(s.dev), String(s.ino), String(s.mode), String(s.uid), String(s.nlink), String(s.size), String(s.mtimeNs), String(s.ctimeNs)]);
+      }
+    return canonicalJSON(rows);
+  });
+}
+function readPlacementWriterJournalAnchors(home, epochHash) {
+  return protectedIO(() => {
+    const read = snapshot3(paths2(home, epochHash));
+    return { epoch: read.epoch, activation: read.activation, records: read.records, sequence: read.sequence, headHash: read.headHash };
+  });
+}
+function publicationName(name) {
+  const m = publicationPattern.exec(name);
+  return !!m && m[0] === name;
+}
+function dropTokenMemos() {
+  journalSnapshot = undefined;
+  reservedNamesMemo = undefined;
+  publicationMemo = undefined;
+}
+var inflight, hex9 = (value, width = 64) => typeof value === "string" && value.length === width && new RegExp(`^[a-f0-9]{${width}}$`).test(value), digest2 = (bytes) => createHash9("sha256").update(bytes).digest("hex"), line = (value) => Buffer.from(canonicalJSON(value) + `
+`), same3 = (a, b) => a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs, knownError = (error) => !!error && typeof error === "object" && !types12.isProxy(error) && error instanceof SyncPlacementJournalError, checkpointMember = (name) => isCheckpointSealedName(name), stamp3 = (stat) => [String(stat.dev), String(stat.ino), String(stat.size), String(stat.mtimeNs), String(stat.ctimeNs)].join(":"), freeze2 = (value) => {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    for (const inner of Object.values(value))
+      freeze2(inner);
+    Object.freeze(value);
+  }
+  return value;
+}, journalPrefix, journalTail, journalSnapshot, batchIntentMemo, detachSnapshot = (value) => ({
+  ...value,
+  records: value.records.map(freeze2),
+  chunks: value.chunks.map((chunk) => ({ ...chunk })),
+  projection: value.projection.clone(),
+  epoch: structuredClone(value.epoch),
+  activation: structuredClone(value.activation),
+  ...value.intent ? { intent: structuredClone(value.intent) } : {},
+  ...value.batchIntent ? { batchIntent: freeze2(value.batchIntent) } : {},
+  ...value.pendingBatch ? { pendingBatch: { ...value.pendingBatch } } : {},
+  ...value.pendingRecord ? { pendingRecord: structuredClone(value.pendingRecord) } : {}
+}), archiveReplay, publicationPattern, publicationMemo, placementStorageDecodes, reservedNamesMemo, publicationDurability;
+var init_sync_placement_journal_storage = __esm(() => {
+  init_generation();
+  init_platform();
+  init_mutation();
+  init_sync_placement_plan();
+  init_sync_placement_format();
+  init_sync_placement_journal_format();
+  init_sync_placement_publication_plan();
+  init_sync_placement_projection();
+  init_sync_placement_writer_revision_format();
+  init_sync_placement_writer_history();
+  init_sync_placement_batch_intent();
+  init_formats();
+  init_sync_placement_checkpoint_storage();
+  init_sync_placement_checkpoint_format();
+  inflight = new WeakSet;
+  publicationPattern = /^publication-([a-f0-9]{64})-(?:root|chunk-\d{5}|artifact|intent|receipt)\.json$/;
+  placementStorageDecodes = { snapshot: 0, publication: 0 };
+  publicationDurability = new WeakMap;
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-writer-roots.ts
+var MAX_BYTES9;
+var init_sync_placement_writer_roots = __esm(() => {
+  init_generation();
+  init_policy();
+  init_platform();
+  init_mutation();
+  init_sync_placement_guard();
+  init_sync_placement_active();
+  init_sync_placement_journal_storage();
+  init_public_prune_activation();
+  init_sync_placement_writers();
+  init_sync_placement_format();
+  MAX_BYTES9 = 256 * 1024;
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-prerequisites.ts
+var init_sync_placement_prerequisites = __esm(() => {
+  init_platform();
+  init_generation();
+  init_formats();
+  init_sync_placement_guard();
+  init_sync_placement_active();
+  init_sync_placement_format();
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-effective-writers.ts
+var init_sync_placement_effective_writers = __esm(() => {
+  init_generation();
+  init_sync_placement_guard();
+  init_sync_placement_active();
+  init_sync_placement_journal_storage();
+  init_sync_placement_writer_history();
+  init_sync_placement_writer_revision_format();
+  init_sync_placement_writer_roots();
+  init_sync_placement_prerequisites();
+  init_sync_placement_checkpoint_storage();
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-capture.ts
+var init_sync_placement_capture = __esm(() => {
+  init_sync_placement_journal_format();
+  init_generation();
+  init_sync_placement_format();
+  init_sync_placement_plan();
+  init_public_prune_view();
+  init_platform();
+  init_config();
+  init_policy();
+  init_bridge();
+  init_shard_bridge();
+  init_generation_index();
+  init_prune();
+  init_shard();
+  init_sync_placement_journal_format();
+  init_sync_placement_activation_storage();
+  init_home_identity();
+  init_sync_placement_guard();
+  init_sync_placement_activation_proof();
+  init_sync_placement_effective_writers();
+  init_sync_placement_writer_revision_format();
+  init_inspection_bound();
+  init_sync_placement_bound();
+});
+
+// node_modules/@staix/agent-mem/src/memory/purge-plan.ts
+var PURGE_PLAN_MAX_BYTES;
+var init_purge_plan = __esm(() => {
+  init_purge_handles();
+  init_purge_remote_refusal();
+  init_purge_matcher();
+  init_purge_replay();
+  init_sync_placement_format();
+  init_generation();
+  init_purge_matcher();
+  init_sync_placement_capture();
+  init_sync_placement_checkpoint_storage();
+  init_sync_placement_effective_writers();
+  init_sync_placement_journal_storage();
+  PURGE_PLAN_MAX_BYTES = 256 * 1024;
+});
+
+// node_modules/@staix/agent-mem/src/setup-toml.ts
+var SETUP_CONFIG_BYTES, temporal;
+var init_setup_toml = __esm(() => {
+  SETUP_CONFIG_BYTES = 8 * 1024 * 1024;
+  temporal = new Set(["[object Temporal.Instant]", "[object Temporal.PlainDate]", "[object Temporal.PlainTime]", "[object Temporal.PlainDateTime]"]);
+});
+
+// node_modules/@staix/agent-mem/src/setup-json.ts
+import { isDeepStrictEqual } from "util";
+function createJsonMcpCodec(options) {
+  const { canonicalKey, label } = options, keys = new Set([canonicalKey, ...options.aliases ?? []]);
+  const fail = () => {
+    throw Error(`setup ${label} MCP configuration unavailable or ambiguous; no configuration changed`);
+  };
+  const whitespace = (text, start) => {
+    let at = start;
+    while (at < text.length && /[ \t\r\n]/.test(text[at]))
+      at++;
+    return at;
+  };
+  function stringEnd(text, start) {
+    let at = start + 1;
+    while (at < text.length) {
+      if (text[at] === "\\")
+        at += 2;
+      else if (text[at++] === '"')
+        return at;
+    }
+    return fail();
+  }
+  function valueEnd(text, start) {
+    if (text[start] === '"')
+      return stringEnd(text, start);
+    if (text[start] === "{" || text[start] === "[") {
+      let depth = 0, at = start;
+      while (at < text.length) {
+        const char = text[at];
+        if (char === '"') {
+          at = stringEnd(text, at);
+          continue;
+        }
+        if (char === "{" || char === "[")
+          depth++;
+        else if ((char === "}" || char === "]") && --depth === 0)
+          return at + 1;
+        at++;
+      }
+      return fail();
+    }
+    let at = start;
+    while (at < text.length && !/[ \t\r\n,}\]]/.test(text[at]))
+      at++;
+    return at;
+  }
+  function objectSpan(text, start) {
+    if (text[start] !== "{")
+      return fail();
+    const members = [];
+    let at = whitespace(text, start + 1);
+    while (text[at] !== "}") {
+      const keyStart = at, keyEnd = stringEnd(text, at), key = JSON.parse(text.slice(keyStart, keyEnd));
+      if (typeof key !== "string")
+        return fail();
+      const valueStart = whitespace(text, whitespace(text, keyEnd) + 1), end = valueEnd(text, valueStart), next = whitespace(text, end);
+      const comma = text[next] === "," ? next : undefined;
+      members.push({ key, keyStart, keyEnd, valueStart, valueEnd: end, ...comma === undefined ? {} : { comma } });
+      at = comma === undefined ? next : whitespace(text, comma + 1);
+    }
+    return { close: at, members };
+  }
+  function uniqueOwnedKeys(text, member) {
+    const objects = [];
+    let at = member.valueStart;
+    while (at < member.valueEnd) {
+      const char = text[at];
+      if (char === '"') {
+        const end = stringEnd(text, at), current = objects.at(-1);
+        if (text[whitespace(text, end)] === ":" && current) {
+          const key = JSON.parse(text.slice(at, end));
+          if (current.has(key))
+            return fail();
+          current.add(key);
+        }
+        at = end;
+      } else {
+        if (char === "{")
+          objects.push(new Set);
+        else if (char === "[")
+          objects.push(null);
+        else if (char === "}" || char === "]")
+          objects.pop();
+        at++;
+      }
+    }
+  }
+  function document(image) {
+    let text = "{}";
+    if (image.bytes !== null) {
+      if (image.bytes.length > Math.ceil(SETUP_CONFIG_BYTES / 3) * 4)
+        return fail();
+      const bytes = Buffer.from(image.bytes, "base64");
+      if (bytes.toString("base64") !== image.bytes || bytes.length > SETUP_CONFIG_BYTES)
+        return fail();
+      try {
+        text = decode4.decode(bytes);
+      } catch {
+        return fail();
+      }
+    }
+    let value;
+    try {
+      value = JSON.parse(text);
+    } catch {
+      return fail();
+    }
+    if (!value || typeof value !== "object" || Array.isArray(value))
+      return fail();
+    const root = objectSpan(text, whitespace(text, 0));
+    const containers = root.members.filter((member) => keys.has(member.key));
+    if (containers.length > 1)
+      return fail();
+    const container = containers[0];
+    if (!container)
+      return { text, root };
+    const servers = objectSpan(text, container.valueStart), owned = servers.members.filter((member) => member.key === "amem");
+    if (owned.length > 1)
+      return fail();
+    if (owned[0])
+      uniqueOwnedKeys(text, owned[0]);
+    return { text, root, container, servers, ...owned[0] ? { owned: owned[0] } : {} };
+  }
+  const entry = (doc) => doc.owned ? JSON.parse(doc.text.slice(doc.owned.valueStart, doc.owned.valueEnd)) : undefined;
+  function readMcp(image) {
+    return entry(document(image));
+  }
+  function insert(object, text) {
+    const last = object.members.at(-1);
+    const at = last?.valueEnd ?? object.close;
+    return { start: at, end: at, text: `${last ? "," : ""}${text}` };
+  }
+  function remove(object, member) {
+    if (member.comma !== undefined)
+      return { start: member.keyStart, end: member.comma + 1, text: "" };
+    const previous = object.members[object.members.indexOf(member) - 1];
+    return { start: previous?.comma ?? member.keyStart, end: member.valueEnd, text: "" };
+  }
+  function publish(image, doc, edits) {
+    let text = doc.text;
+    for (const edit of edits.sort((a, b) => b.start - a.start))
+      text = text.slice(0, edit.start) + edit.text + text.slice(edit.end);
+    if (text === doc.text)
+      return image;
+    if (Buffer.byteLength(text) > SETUP_CONFIG_BYTES)
+      return fail();
+    const result = { bytes: Buffer.from(text).toString("base64"), mode: image.mode };
+    document(result);
+    return result;
+  }
+  function put(image, value, options = {}) {
+    const doc = document(image), edits = [], key = options.key ?? canonicalKey;
+    if (!doc.container) {
+      if (value === undefined && !options.keepEmpty)
+        return image;
+      const body = value === undefined ? options.emptyContainer ?? "{}" : `{"amem":${options.rawValue ?? JSON.stringify(value)}}`;
+      edits.push(insert(doc.root, `${JSON.stringify(key)}:${body}`));
+    } else if (value === undefined && !options.keepEmpty && doc.servers.members.every((member) => member.key === "amem")) {
+      edits.push(remove(doc.root, doc.container));
+    } else {
+      if (doc.container.key !== key)
+        edits.push({ start: doc.container.keyStart, end: doc.container.keyEnd, text: JSON.stringify(key) });
+      if (value === undefined && doc.owned)
+        edits.push(remove(doc.servers, doc.owned));
+      else if (value !== undefined && !isDeepStrictEqual(entry(doc), value)) {
+        const rendered = options.rawValue ?? JSON.stringify(value);
+        if (rendered === undefined)
+          return fail();
+        edits.push(doc.owned ? { start: doc.owned.valueStart, end: doc.owned.valueEnd, text: rendered } : insert(doc.servers, `"amem":${rendered}`));
+      }
+    }
+    return publish(image, doc, edits);
+  }
+  function putMcp(image, value) {
+    return put(image, value);
+  }
+  function restoreMcp(before, after, current) {
+    const original = document(before), installed = document(after), live = document(current);
+    if (same4(current, after))
+      return before;
+    if (same4(current, before))
+      return current;
+    const previous = entry(original), expected = entry(installed), present = entry(live);
+    const previousRestored = isDeepStrictEqual(present, previous);
+    const pendingLayout = !!original.container && !!installed.container && original.container.key !== installed.container.key && live.container?.key === installed.container.key;
+    if (previousRestored && !pendingLayout)
+      return current;
+    if (!previousRestored && !isDeepStrictEqual(present, expected))
+      throw Error(`setup-owned ${label} MCP entry changed; refusing to overwrite it`);
+    const restored = put(current, previous, {
+      key: original.container?.key ?? canonicalKey,
+      keepEmpty: !!original.container && !original.servers.members.length,
+      ...original.owned ? { rawValue: original.text.slice(original.owned.valueStart, original.owned.valueEnd) } : {},
+      ...original.container && !original.servers.members.length ? { emptyContainer: original.text.slice(original.container.valueStart, original.container.valueEnd) } : {}
+    });
+    return before.bytes === null && !document(restored).root.members.length ? { bytes: null, mode: current.mode } : restored;
+  }
+  return { read: readMcp, put: putMcp, restore: restoreMcp };
+}
+var decode4, same4 = (a, b) => a.bytes === b.bytes && a.mode === b.mode;
+var init_setup_json = __esm(() => {
+  init_setup_toml();
+  decode4 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+});
+
+// node_modules/@staix/agent-mem/src/setup-jcode.ts
+var codec;
+var init_setup_jcode = __esm(() => {
+  init_setup_json();
+  init_setup_toml();
+  codec = createJsonMcpCodec({ canonicalKey: "servers", aliases: ["mcpServers"], label: "Jcode" });
+});
+
+// node_modules/@staix/agent-mem/src/setup-agy.ts
+var codec2;
+var init_setup_agy = __esm(() => {
+  init_setup_json();
+  codec2 = createJsonMcpCodec({ canonicalKey: "mcpServers", label: "Antigravity strict JSON" });
+});
+
+// node_modules/@staix/agent-mem/src/setup-opencode.ts
+var codec3;
+var init_setup_opencode = __esm(() => {
+  init_setup_json();
+  codec3 = createJsonMcpCodec({ canonicalKey: "mcp", label: "OpenCode strict JSON" });
+});
+
+// node_modules/@staix/agent-mem/src/setup-owned.ts
+var qwenHookControls;
+var init_setup_owned = __esm(() => {
+  init_setup_toml();
+  init_setup_jcode();
+  init_setup_agy();
+  init_setup_opencode();
+  qwenHookControls = new Set(["enabled", "disabled", "notifications"]);
+});
+
+// node_modules/@staix/agent-mem/src/memory/formats-raise.ts
+var PACKAGE_BYTES;
+var init_formats_raise = __esm(() => {
+  init_formats();
+  init_mutation();
+  init_platform();
+  PACKAGE_BYTES = 64 * 1024;
+});
+
+// node_modules/@staix/agent-mem/src/setup-gemini.ts
+var init_setup_gemini = () => {};
+
+// node_modules/@staix/agent-mem/src/setup-paths.ts
+var init_setup_paths = __esm(() => {
+  init_platform();
+  init_setup_gemini();
+});
+
+// node_modules/@staix/agent-mem/src/setup-suite-wiring.ts
+var init_setup_suite_wiring = __esm(() => {
+  init_platform();
+});
+
+// node_modules/@staix/agent-mem/src/setup-suite-writer-root.ts
+var init_setup_suite_writer_root = __esm(() => {
+  init_formats_raise();
+  init_platform();
+  init_setup_jcode();
+  init_setup_owned();
+  init_setup_paths();
+  init_setup_suite_wiring();
+  init_setup_toml();
+});
+
+// node_modules/@staix/agent-mem/src/setup-writer-roots.ts
+var SETUP_TARGETS, MAX2, JOURNAL_MAX;
+var init_setup_writer_roots = __esm(() => {
+  init_platform();
+  init_setup_owned();
+  init_setup_suite_writer_root();
+  init_setup_toml();
+  SETUP_TARGETS = ["claude", "codex", "kimi", "pi", "qwen", "jcode", "opencode", "gemini", "agy"];
+  MAX2 = SETUP_CONFIG_BYTES;
+  JOURNAL_MAX = 12 * MAX2;
+});
+
+// node_modules/@staix/agent-mem/src/memory/purge-generation.ts
+var exports_purge_generation = {};
+__export(exports_purge_generation, {
+  assertPurgeRecovery: () => assertPurgeRecovery
+});
+import { closeSync as closeSync8, constants as constants8, fstatSync as fstatSync8, fsyncSync as fsyncSync3, lstatSync as lstatSync15, mkdirSync as mkdirSync2, openSync as openSync8, readSync as readSync8, readdirSync as readdirSync2, renameSync, rmSync, unlinkSync as unlinkSync3, writeFileSync } from "fs";
+import { dirname as dirname6, join as join17, relative } from "path";
+import { types as types13 } from "util";
+function record(value, keys) {
+  if (!value || typeof value !== "object" || types13.isProxy(value) || Array.isArray(value))
+    return unavailable3();
+  const fields = Object.getOwnPropertyDescriptors(value);
+  if (Reflect.ownKeys(fields).length !== keys.length || !keys.every((key) => fields[key]?.enumerable && ("value" in fields[key])))
+    return unavailable3();
+  return Object.fromEntries(keys.map((key) => [key, fields[key].value]));
+}
+function hex10(value, pattern) {
+  return typeof value === "string" && pattern.test(value) ? value : unavailable3();
+}
+function preparation(value) {
+  const input = record(value, ["source", "successor", "planSeal", "replaySeal"]);
+  const source = record(input.source, ["generation", "epoch", "binding", "writerRevision", "journal"]);
+  const successor = record(input.successor, ["generation", "nonce"]);
+  const state = {
+    source: {
+      generation: hex10(source.generation, ID2),
+      epoch: hex10(source.epoch, HASH),
+      binding: hex10(source.binding, HASH),
+      writerRevision: hex10(source.writerRevision, HASH),
+      journal: hex10(source.journal, HASH)
+    },
+    successor: { generation: hex10(successor.generation, ID2), nonce: hex10(successor.nonce, HASH) },
+    planSeal: hex10(input.planSeal, HASH),
+    replaySeal: hex10(input.replaySeal, HASH)
+  };
+  if (state.source.generation === state.successor.generation)
+    return unavailable3();
+  return state;
+}
+function readPrivatePurgeText(file, limit) {
+  let fd;
+  try {
+    fd = openSync8(file, constants8.O_RDONLY | constants8.O_NOFOLLOW | constants8.O_NONBLOCK);
+  } catch {
+    return unavailable3();
+  }
+  try {
+    const stat = fstatSync8(fd, { bigint: true });
+    if (!stat.isFile() || stat.nlink !== 1n || stat.uid !== BigInt(process.getuid?.() ?? -1) || (stat.mode & 0o777n) !== 0o600n || stat.size > BigInt(limit))
+      return unavailable3();
+    const bytes = Buffer.alloc(Number(stat.size) + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const count = readSync8(fd, bytes, length, bytes.length - length, length);
+      if (count === 0)
+        break;
+      length += count;
+    }
+    const after = fstatSync8(fd, { bigint: true }), named = lstatSync15(file, { bigint: true });
+    if (length !== Number(stat.size) || [after, named].some((value) => value.dev !== stat.dev || value.ino !== stat.ino || value.size !== stat.size || value.ctimeNs !== stat.ctimeNs))
+      return unavailable3();
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length));
+  } catch {
+    return unavailable3();
+  } finally {
+    closeSync8(fd);
+  }
+}
+function readPurgeState(home) {
+  if (!purgePending(home))
+    return;
+  try {
+    const text = readPrivatePurgeText(join17(home, PURGE_INTENT_FILE), LIMIT);
+    const input = record(JSON.parse(text), ["schema", "phase", "source", "successor", "planSeal", "replaySeal", "seal"]);
+    const body = {
+      schema: SCHEMA,
+      phase: "prepared",
+      ...preparation({ source: input.source, successor: input.successor, planSeal: input.planSeal, replaySeal: input.replaySeal })
+    };
+    if (input.schema !== SCHEMA || input.phase !== body.phase || input.seal !== hashJSON(body))
+      return unavailable3();
+    const state = { ...body, seal: input.seal };
+    if (text !== canonicalJSON(state) + `
+`)
+      return unavailable3();
+    return state;
+  } catch {
+    return unavailable3();
+  }
+}
+function assertPurgeRecovery(capability, home) {
+  const authority = recovery.get(capability);
+  if (!authority || authority.home !== realPath(home) || readPurgeState(home)?.seal !== authority.seal)
+    throw new Error(PURGE_PENDING);
+}
+var SCHEMA = "agent-mem.purge-intent/v1", LIMIT = 4096, ID2, HASH, unavailable3 = () => {
+  throw new Error("Local purge intent is unavailable or invalid; keep the home closed and use amem doctor to check the barrier.");
+}, recovery;
+var init_purge_generation = __esm(() => {
+  init_formats();
+  init_generation();
+  init_platform();
+  init_sync_placement_activation_locks();
+  init_purge_remote_refusal();
   init_purge_intent();
+  init_search_fts();
+  init_purge_handles();
+  init_purge_sidecars();
+  init_purge_matcher();
+  init_migrate();
+  init_store();
+  init_shard();
+  init_public_prune_view();
+  init_purge_plan();
+  init_reader_lease();
+  init_sync_placement_active();
+  init_sync_placement_format();
+  init_sync_placement_capture();
+  init_curated_cache_state();
+  init_sync_placement_journal_format();
+  init_sync_placement_journal_storage();
+  init_sync_placement_projection();
+  init_sync_placement_plan();
+  init_sync_placement_writer_roots();
+  init_setup_writer_roots();
+  init_sync_placement_writers();
+  init_mutation();
+  init_sync_placement_activation_proof();
+  ID2 = /^[a-f0-9]{32}$/;
+  HASH = /^[a-f0-9]{64}$/;
+  recovery = new WeakMap;
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-active.ts
+var exports_sync_placement_active = {};
+__export(exports_sync_placement_active, {
+  assertPlacementViewAdvance: () => assertPlacementViewAdvance,
+  provePlacementShards: () => provePlacementShards,
+  readActivePlacementBinding: () => readActivePlacementBinding,
+  withPlacementFenceMemo: () => withPlacementFenceMemo
+});
+import { closeSync as closeSync9, constants as constants9, fstatSync as fstatSync9, lstatSync as lstatSync16, openSync as openSync9, readSync as readSync9 } from "fs";
+import { join as join18 } from "path";
+function fail13() {
+  throw new Error("sync placement activation metadata unavailable or changed; inspect the retained activation before continuing");
+}
+function owned5(s, directory = false) {
+  if (s.uid !== BigInt(process.getuid?.() ?? -1) || (s.mode & 0o077n) !== 0n || s.isSymbolicLink() || (directory ? !s.isDirectory() : !s.isFile() || s.nlink !== 1n))
+    fail13();
+}
+function assertPlacementViewAdvance(home, activation, profile, shards) {
+  const initial = activation.targetProfile;
+  const { pruneInputSetHash: _old, ...before } = initial, { pruneInputSetHash: _next, ...after } = profile;
+  if (canonicalJSON(before) !== canonicalJSON(after))
+    fail13();
+  const initialShards = { ...shards, selectorRevision: hashJSON(initial) };
+  if (hashJSON(initialShards) !== activation.targetShardsHash)
+    fail13();
+  assertLivePruneAdvance(home, initial, profile);
+}
+function assertLivePruneAdvance(home, initial, profile) {
+  if (initial.pruneInputSetHash === profile.pruneInputSetHash)
+    return;
+  if (fenceMemoDepth === 0) {
+    assertLivePruneAdvanceUncached(home, initial, profile);
+    return;
+  }
+  const key = JSON.stringify([home, initial.pruneInputSetHash, profile.pruneInputSetHash, profile.generation]), cached = pruneAdvanceMemo.get(key);
+  if (cached && pathStamps(cached.paths) === cached.stamps)
+    return;
+  pruneAdvanceMemo.delete(key);
+  const { paths } = collectBindingReads(() => assertLivePruneAdvanceUncached(home, initial, profile));
+  const stamps = pathStamps(paths);
+  if (stamps !== undefined)
+    assertLivePruneAdvanceUncached(home, initial, profile);
+  if (stamps !== undefined && pathStamps(paths) === stamps) {
+    if (pruneAdvanceMemo.size >= 32)
+      pruneAdvanceMemo.delete(pruneAdvanceMemo.keys().next().value);
+    pruneAdvanceMemo.set(key, { paths, stamps });
+  }
+}
+function withPlacementFenceMemo(work) {
+  fenceMemoDepth++;
+  try {
+    return work();
+  } finally {
+    fenceMemoDepth--;
+  }
+}
+function pathStamps(paths) {
+  const out = [];
+  try {
+    for (const path of paths) {
+      const s = lstatSync16(path, { bigint: true, throwIfNoEntry: false });
+      if (!s)
+        return;
+      out.push([s.dev, s.ino, s.mode, s.size, s.mtimeNs, s.ctimeNs].map(String).join(":"));
+    }
+  } catch {
+    return;
+  }
+  return JSON.stringify(out);
+}
+function assertLivePruneAdvanceUncached(home, initial, profile) {
+  const oldView = readPublicPruneViewForActivation(home, initial.pruneInputSetHash, profile.generation);
+  const nextView = readPublicPruneViewForActivation(home, profile.pruneInputSetHash, profile.generation);
+  if (!Object.keys(oldView.realms).every((key) => Object.hasOwn(nextView.realms, key)))
+    fail13();
+  for (const [key, hash] of Object.entries(nextView.realms)) {
+    const old = oldView.realms[key];
+    if (old === hash)
+      continue;
+    const dir = key === "user" ? userShardDir(home) : shardDir(home, key.slice(8));
+    const chain = readPublicPruneInputSetChain({ dir, receivingGeneration: profile.generation, inputSetHash: hash });
+    if (old !== undefined && !chain.commitments.includes(old))
+      fail13();
+  }
+}
+function provePlacementShards(value, profileInput) {
+  const cached = isMetadataSnapshot(value) ? shardProofs.get(value) : undefined;
+  if (cached && cached.input === profileInput)
+    return cached.proof;
+  const profile = validatePlacementProfile(profileInput);
+  const proof = { profile, shards: validatePlacementShards(value, profile) };
+  if (isMetadataSnapshot(value) && isMetadataSnapshot(profileInput)) {
+    shardProofs.set(value, { input: profileInput, proof: freezeMetadata(proof) });
+  }
+  return proof;
+}
+function readActivePlacementBinding(homeInput, profileInput, shardsInput, recovery) {
+  if (recovery === undefined)
+    assertNoPendingPurge(homeInput);
+  else
+    (init_purge_generation(), __toCommonJS(exports_purge_generation)).assertPurgeRecovery(recovery, homeInput);
+  const { profile, shards } = provePlacementShards(shardsInput, profileInput);
+  const home = realPath(homeInput), root = lstatSync16(home, { bigint: true });
+  owned5(root, true);
+  const stampKey = () => {
+    const dir = join18(home, "sync-placement", "epochs", profile.placementHead), stamps = [];
+    for (const [file, isDir] of [
+      [home, true],
+      [join18(home, "sync-placement"), true],
+      [join18(home, "sync-placement", "epochs"), true],
+      [dir, true],
+      [join18(dir, "epoch.json"), false],
+      [join18(dir, "activation.json"), false],
+      [join18(home, "sync-placement", "active.json"), false],
+      [join18(home, "profile.json"), false],
+      [join18(home, "shards.json"), false]
+    ]) {
+      const st = lstatSync16(file, { bigint: true, throwIfNoEntry: false });
+      if (!st)
+        return;
+      owned5(st, isDir);
+      reportBindingRead(file);
+      stamps.push([st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].map(String).join(":"));
+    }
+    return JSON.stringify([home, stamps]);
+  }, memoKey = stampKey();
+  const snapshot = isMetadataSnapshot(profileInput) && isMetadataSnapshot(shardsInput) ? { profileInput, shardsInput } : undefined;
+  const previous = snapshot && snapshotBindings.get(snapshot.shardsInput);
+  const valueKey = !snapshot && memoKey !== undefined ? canonicalJSON([memoKey, profile, shards]) : undefined;
+  const cached = previous && previous.key === memoKey && previous.profileInput === profileInput ? previous.value : valueKey !== undefined && valueBinding?.key === valueKey ? valueBinding.value : undefined;
+  if (cached) {
+    assertLivePruneAdvance(home, cached.activation.targetProfile, profile);
+    return { profile: { ...profile }, shards: snapshot ? structuredClone(shards) : shards, ...cached };
+  }
+  const checks = [() => {
+    const now = lstatSync16(home, { bigint: true });
+    owned5(now, true);
+    if (now.dev !== root.dev || now.ino !== root.ino)
+      fail13();
+  }];
+  const directory = (dir) => {
+    const s = lstatSync16(dir, { bigint: true, throwIfNoEntry: false });
+    if (!s)
+      return false;
+    owned5(s, true);
+    reportBindingRead(dir);
+    checks.push(() => {
+      const now = lstatSync16(dir, { bigint: true });
+      owned5(now, true);
+      if (s.dev !== now.dev || s.ino !== now.ino)
+        fail13();
+    });
+    return true;
+  };
+  const read = (file) => {
+    const before = lstatSync16(file, { bigint: true, throwIfNoEntry: false });
+    if (!before)
+      return;
+    reportBindingRead(file);
+    owned5(before);
+    if (before.size <= 0n || before.size > 262144n)
+      fail13();
+    const fd = openSync9(file, constants9.O_RDONLY | constants9.O_NOFOLLOW | constants9.O_NONBLOCK);
+    try {
+      const s = fstatSync9(fd, { bigint: true });
+      owned5(s);
+      if (!sameMetadataStamp(before, s))
+        fail13();
+      const bytes = Buffer.alloc(Number(s.size) + 1);
+      let at = 0;
+      while (at < bytes.length) {
+        const n = readSync9(fd, bytes, at, bytes.length - at, at);
+        if (!n)
+          break;
+        at += n;
+      }
+      if (at !== Number(s.size) || !sameMetadataStamp(s, fstatSync9(fd, { bigint: true })) || !sameMetadataStamp(s, lstatSync16(file, { bigint: true })))
+        fail13();
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, at)), value = JSON.parse(text);
+      if (canonicalJSON(value) + `
+` !== text)
+        fail13();
+      checks.push(() => {
+        const now = lstatSync16(file, { bigint: true });
+        owned5(now);
+        if (!sameMetadataStamp(s, now))
+          fail13();
+      });
+      return { value, text };
+    } finally {
+      closeSync9(fd);
+    }
+  };
+  if (!directory(join18(home, "sync-placement")) || !directory(join18(home, "sync-placement", "epochs")))
+    return;
+  const dir = join18(home, "sync-placement", "epochs", profile.placementHead);
+  if (!directory(dir))
+    return;
+  const epochFile = read(join18(dir, "epoch.json")), activationFile = read(join18(dir, "activation.json")), fenceFile = read(join18(home, "sync-placement", "active.json"));
+  if (!epochFile || !activationFile || !fenceFile)
+    return;
+  const epoch = validatePlacementEpoch(epochFile.value), activation = validatePlacementPlan(activationFile.value), fence = validatePlacementActiveFence(fenceFile.value);
+  const homeHash = homeIdentityHash(home, root, epoch.homeHash);
+  if (epoch.homeHash !== homeHash || epoch.generation !== profile.generation || placementEpochHash(epoch) !== profile.placementHead || activation.contextHash !== epoch.contextHash || activation.generation !== epoch.generation || activation.targetProfile.placementHead !== profile.placementHead || fence.epochHash !== profile.placementHead || fence.homeHash !== homeHash || fence.generation !== profile.generation)
+    fail13();
+  if (read(join18(home, "profile.json"))?.text !== canonicalJSON(profile) + `
+` || read(join18(home, "shards.json"))?.text !== canonicalJSON(shards) + `
+`)
+    fail13();
+  assertPlacementViewAdvance(home, activation, profile, shards);
+  for (const check of checks)
+    check();
+  if (memoKey !== undefined && stampKey() === memoKey) {
+    const value = { epoch: freezeMetadata(epoch), activation: freezeMetadata(activation) };
+    if (snapshot)
+      snapshotBindings.set(snapshot.shardsInput, { key: memoKey, profileInput: snapshot.profileInput, value });
+    else if (valueKey !== undefined)
+      valueBinding = { key: valueKey, value };
+  }
+  return { profile: { ...profile }, shards: snapshot ? structuredClone(shards) : shards, epoch, activation };
+}
+var pruneAdvanceMemo, fenceMemoDepth = 0, shardProofs, snapshotBindings, valueBinding;
+var init_sync_placement_active = __esm(() => {
+  init_purge_intent();
+  init_profile_marker_cache();
+  init_generation();
+  init_platform();
+  init_home_identity();
+  init_sync_placement_format();
+  init_sync_placement_plan();
+  init_sync_placement_journal_format();
+  init_public_prune_view();
+  init_public_prune_input_chain();
+  init_shard();
+  pruneAdvanceMemo = new Map;
+  shardProofs = new WeakMap;
+  snapshotBindings = new WeakMap;
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-realm-extension-format.ts
+import { types as types14 } from "util";
+function object8(value, keys) {
+  if (!value || typeof value !== "object" || Array.isArray(value) || types14.isProxy(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
+    return fail14();
+  const fields = Object.getOwnPropertyDescriptors(value);
+  if (Object.keys(fields).length !== keys.length || Object.getOwnPropertyNames(value).length !== keys.length)
+    return fail14();
+  const copy = Object.create(null);
+  for (const key of keys) {
+    const field = fields[key];
+    if (!field || !("value" in field) || !field.enumerable)
+      return fail14();
+    copy[key] = field.value;
+  }
+  return copy;
+}
+function hex11(value, width = 64) {
+  if (typeof value !== "string" || value.length !== width || !/^[a-f0-9]+$/.test(value))
+    return fail14();
+  return value;
+}
+function integer3(value, min, max) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max)
+    return fail14();
+  return value;
+}
+function realmExtensionGenesis(epochHash, activationHash) {
+  return hashJSON(["agent-mem.sync-placement-realm-genesis/v1", hex11(epochHash), hex11(activationHash)]);
+}
+function checked(input, sealed) {
+  const row = object8(input, ["schema", "epochHash", "activationHash", "homeHash", "generation", "sequence", "previousHash", "realm", "sourceHash", "aliasesHash", "policyHash", "writerHash", "journal", ...sealed ? ["seal"] : []]);
+  const realm = object8(row.realm, ["scope", "keyHash", "bindingHash"]), journal = object8(row.journal, ["sequence", "headHash"]);
+  if (row.schema !== REALM_EXTENSION_SCHEMA || realm.scope !== "project")
+    return fail14();
+  const body = {
+    schema: REALM_EXTENSION_SCHEMA,
+    epochHash: hex11(row.epochHash),
+    activationHash: hex11(row.activationHash),
+    homeHash: hex11(row.homeHash),
+    generation: hex11(row.generation, 32),
+    sequence: integer3(row.sequence, 1, REALM_EXTENSION_LIMIT),
+    previousHash: hex11(row.previousHash),
+    realm: { scope: "project", keyHash: hex11(realm.keyHash), bindingHash: hex11(realm.bindingHash) },
+    sourceHash: hex11(row.sourceHash),
+    aliasesHash: hex11(row.aliasesHash),
+    policyHash: hex11(row.policyHash),
+    writerHash: hex11(row.writerHash),
+    journal: { sequence: integer3(journal.sequence, 0, 20000), headHash: hex11(journal.headHash) }
+  };
+  if (body.sequence === 1 && body.previousHash !== realmExtensionGenesis(body.epochHash, body.activationHash) || body.journal.sequence === 0 && body.journal.headHash !== body.epochHash)
+    return fail14();
+  const result = { ...body, seal: hashJSON(body) };
+  if (sealed && hex11(row.seal) !== result.seal || Buffer.byteLength(canonicalJSON(result) + `
+`) > REALM_RECORD_MAX_BYTES)
+    return fail14();
+  return result;
+}
+function validateRealmExtension(input) {
+  return checked(input, true);
+}
+var REALM_EXTENSION_SCHEMA = "agent-mem.sync-placement-realm-extension/v1", REALM_EXTENSION_LIMIT = 64, REALM_EXTENSION_LOG_MAX_BYTES, REALM_RECORD_MAX_BYTES = 4096, RealmExtensionFormatError, fail14 = () => {
+  throw new RealmExtensionFormatError;
+};
+var init_sync_placement_realm_extension_format = __esm(() => {
+  init_generation();
+  REALM_EXTENSION_LOG_MAX_BYTES = 64 * 1024;
+  RealmExtensionFormatError = class RealmExtensionFormatError extends Error {
+    constructor() {
+      super("sync placement realm extension metadata is invalid or exceeds its supported bounds; retain it for inspection");
+      this.name = "RealmExtensionFormatError";
+    }
+  };
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-realm-extension-storage.ts
+import { closeSync as closeSync10, constants as constants10, fstatSync as fstatSync10, lstatSync as lstatSync17, openSync as openSync10, readSync as readSync10 } from "fs";
+import { join as join19 } from "path";
+function owned6(stat, directory) {
+  if (stat.isSymbolicLink() || stat.uid !== BigInt(process.getuid?.() ?? -1) || (directory ? !stat.isDirectory() || (stat.mode & 0o077n) !== 0n : !stat.isFile() || stat.nlink !== 1n || (stat.mode & 0o777n) !== 0o600n))
+    fail15();
+}
+function readRealmExtensionHistory(homeInput, binding, options = {}) {
+  try {
+    return readHistory(homeInput, binding, options);
+  } catch {
+    return fail15();
+  }
+}
+function readHistory(homeInput, binding, options) {
+  const home = realPath(homeInput), original = lstatSync17(homeInput, { bigint: true }), root = lstatSync17(home, { bigint: true });
+  owned6(original, true);
+  owned6(root, true);
+  if (original.dev !== root.dev || original.ino !== root.ino || !homeIdentityMatches(binding.homeHash, home, root))
+    return fail15();
+  const file = join19(home, REALM_EXTENSION_LOG), before = lstatSync17(file, { bigint: true, throwIfNoEntry: false });
+  const checks = () => {
+    try {
+      const nowHome = lstatSync17(home, { bigint: true }), nowOriginal = lstatSync17(homeInput, { bigint: true });
+      owned6(nowHome, true);
+      owned6(nowOriginal, true);
+      if (nowHome.dev !== root.dev || nowHome.ino !== root.ino || nowOriginal.dev !== original.dev || nowOriginal.ino !== original.ino)
+        fail15();
+      const now = lstatSync17(file, { bigint: true, throwIfNoEntry: false });
+      if (!before) {
+        if (now)
+          fail15();
+        return;
+      }
+      if (!now)
+        return fail15();
+      owned6(now, false);
+      if (stamp4(now) !== stamp4(before))
+        fail15();
+    } catch {
+      fail15();
+    }
+  };
+  const genesis = realmExtensionGenesis(binding.epochHash, binding.activationHash);
+  if (!before)
+    return { records: [], headHash: genesis, torn: Buffer.alloc(0), logBytes: Buffer.alloc(0), assertCurrent: checks };
+  owned6(before, false);
+  if (before.size > BigInt(REALM_EXTENSION_LOG_MAX_BYTES))
+    return fail15();
+  if (before.size === 0n) {
+    if (!options.allowEmptyLog)
+      return fail15();
+    checks();
+    return { records: [], headHash: genesis, torn: Buffer.alloc(0), logBytes: Buffer.alloc(0), assertCurrent: checks };
+  }
+  const fd = openSync10(file, constants10.O_RDONLY | constants10.O_NOFOLLOW | constants10.O_NONBLOCK);
+  let bytes;
+  try {
+    const opened = fstatSync10(fd, { bigint: true });
+    owned6(opened, false);
+    if (stamp4(opened) !== stamp4(before))
+      return fail15();
+    const data = Buffer.alloc(Number(opened.size) + 1);
+    let at = 0;
+    while (at < data.length) {
+      const n = readSync10(fd, data, at, data.length - at, at);
+      if (!n)
+        break;
+      at += n;
+    }
+    if (at !== Number(opened.size) || stamp4(fstatSync10(fd, { bigint: true })) !== stamp4(opened))
+      return fail15();
+    bytes = data.subarray(0, at);
+  } finally {
+    closeSync10(fd);
+  }
+  checks();
+  const cut = bytes.lastIndexOf(10), torn = Buffer.from(bytes.subarray(cut + 1));
+  const complete = cut < 0 ? "" : new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, cut));
+  const lines = complete.length ? complete.split(`
+`) : [];
+  if (lines.length > REALM_EXTENSION_LIMIT)
+    return fail15();
+  const records = [], seen = new Set(binding.initialProjectHashes), prefixes = new Set(binding.initialProjectHashes.map((hash) => hash.slice(0, 16)));
+  if (prefixes.size !== binding.initialProjectHashes.length)
+    return fail15();
+  let head = genesis, journalSequence = 0, journalHead = binding.epochHash;
+  for (const [index, line] of lines.entries()) {
+    const record = validateRealmExtension(JSON.parse(line));
+    if (canonicalJSON(record) !== line || record.sequence !== index + 1 || record.previousHash !== head || record.epochHash !== binding.epochHash || record.activationHash !== binding.activationHash || record.homeHash !== binding.homeHash || record.generation !== binding.generation || seen.has(record.realm.keyHash) || prefixes.has(record.realm.keyHash.slice(0, 16)) || record.journal.sequence < journalSequence || record.journal.sequence === journalSequence && record.journal.headHash !== journalHead)
+      return fail15();
+    seen.add(record.realm.keyHash);
+    prefixes.add(record.realm.keyHash.slice(0, 16));
+    head = record.seal;
+    journalSequence = record.journal.sequence;
+    journalHead = record.journal.headHash;
+    Object.freeze(record.realm);
+    Object.freeze(record.journal);
+    records.push(Object.freeze(record));
+  }
+  const prefix = Buffer.from(bytes.subarray(0, cut + 1));
+  if (torn.length && !options.attributeTorn?.({ prefix, tail: torn, sequence: records.length + 1, headHash: head }))
+    return fail15();
+  checks();
+  return { records: Object.freeze(records), headHash: head, torn, logBytes: prefix, assertCurrent: checks };
+}
+var REALM_EXTENSION_LOG = "placement-realm-extensions.jsonl", fail15 = () => {
+  throw new RealmExtensionFormatError;
+}, stamp4 = (stat) => [stat.dev, stat.ino, stat.uid, stat.mode, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].map(String).join(":");
+var init_sync_placement_realm_extension_storage = __esm(() => {
+  init_generation();
+  init_home_identity();
+  init_platform();
+  init_sync_placement_realm_extension_format();
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-realm-pending.ts
+import { lstatSync as lstatSync18, opendirSync as opendirSync4 } from "fs";
+import { join as join20 } from "path";
+function pendingRealmInventory(home) {
+  const hashes = new Set;
+  let unknown = false, count = 0;
+  try {
+    const directory = opendirSync4(home);
+    try {
+      for (;; ) {
+        const entry = directory.readSync();
+        if (!entry)
+          break;
+        if (++count > 20000)
+          return { hashes: [], unknown: true };
+        if (!entry.name.startsWith(REALM_INTENT_PREFIX))
+          continue;
+        const match = /^placement-realm-intent-([a-f0-9]{64})\.json(?:\.pending-[a-f0-9]{64})?$/.exec(entry.name);
+        if (!match || match[0] !== entry.name) {
+          unknown = true;
+          continue;
+        }
+        hashes.add(match[1]);
+        if (hashes.size > 64)
+          return { hashes: [], unknown: true };
+        const stat = lstatSync18(join20(home, entry.name));
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.uid !== process.getuid?.() || (stat.mode & 63) !== 0 || ![1, 2].includes(stat.nlink))
+          unknown = true;
+      }
+    } finally {
+      directory.closeSync();
+    }
+  } catch {
+    return { hashes: [], unknown: true };
+  }
+  return { hashes: [...hashes].sort(), unknown };
+}
+var REALM_INTENT_PREFIX = "placement-realm-intent-";
+var init_sync_placement_realm_pending = () => {};
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-realm-intent-format.ts
+import { createHash as createHash10 } from "crypto";
+import { isAbsolute as isAbsolute5, resolve as resolve7 } from "path";
+import { types as types15 } from "util";
+function object9(value, keys) {
+  if (!value || typeof value !== "object" || Array.isArray(value) || types15.isProxy(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
+    return fail16();
+  const fields = Object.getOwnPropertyDescriptors(value);
+  if (Object.keys(fields).length !== keys.length || Object.getOwnPropertyNames(value).length !== keys.length)
+    return fail16();
+  const copy = Object.create(null);
+  for (const key of keys) {
+    const field = fields[key];
+    if (!field || !("value" in field) || !field.enumerable)
+      return fail16();
+    copy[key] = field.value;
+  }
+  return copy;
+}
+function hex12(value, width = 64) {
+  if (typeof value !== "string" || value.length !== width || !/^[a-f0-9]+$/.test(value))
+    return fail16();
+  return value;
+}
+function integer4(value, min, max) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max)
+    return fail16();
+  return value;
+}
+function checked2(input, sealed) {
+  const row = object9(input, [
+    "schema",
+    "home",
+    "project",
+    "keyHash",
+    "machine",
+    "epochHash",
+    "activationHash",
+    "homeHash",
+    "generation",
+    "sequence",
+    "previousHash",
+    "previousLogBytes",
+    "previousLogHash",
+    "mode",
+    "descriptorHash",
+    "sourceHash",
+    "aliasesHash",
+    "policyHash",
+    "writerHash",
+    "journal",
+    ...sealed ? ["seal"] : []
+  ]);
+  const journal = object9(row.journal, ["sequence", "headHash"]);
+  if (row.schema !== REALM_INTENT_SCHEMA || typeof row.home !== "string" || !isAbsolute5(row.home) || resolve7(row.home) !== row.home || row.home.includes("\x00") || Buffer.byteLength(row.home) > 4096 || typeof row.project !== "string" || !row.project.trim() || Buffer.byteLength(row.project) > 400 || /[\r\n\0]/.test(row.project) || row.mode !== "new" && row.mode !== "existing")
+    return fail16();
+  const body = {
+    schema: REALM_INTENT_SCHEMA,
+    home: row.home,
+    project: row.project,
+    keyHash: hex12(row.keyHash),
+    machine: hex12(row.machine, 16),
+    epochHash: hex12(row.epochHash),
+    activationHash: hex12(row.activationHash),
+    homeHash: hex12(row.homeHash),
+    generation: hex12(row.generation, 32),
+    sequence: integer4(row.sequence, 1, REALM_EXTENSION_LIMIT),
+    previousHash: hex12(row.previousHash),
+    previousLogBytes: integer4(row.previousLogBytes, 0, REALM_EXTENSION_LOG_MAX_BYTES),
+    previousLogHash: hex12(row.previousLogHash),
+    mode: row.mode,
+    descriptorHash: row.descriptorHash === null ? null : hex12(row.descriptorHash),
+    sourceHash: row.sourceHash === null ? null : hex12(row.sourceHash),
+    aliasesHash: hex12(row.aliasesHash),
+    policyHash: hex12(row.policyHash),
+    writerHash: hex12(row.writerHash),
+    journal: { sequence: integer4(journal.sequence, 0, 20000), headHash: hex12(journal.headHash) }
+  };
+  const empty = createHash10("sha256").update("").digest("hex");
+  if (createHash10("sha256").update(body.project).digest("hex") !== body.keyHash || body.sequence === 1 !== (body.previousLogBytes === 0) || body.previousLogBytes === 0 && body.previousLogHash !== empty || body.sequence === 1 && body.previousHash !== realmExtensionGenesis(body.epochHash, body.activationHash) || body.journal.sequence === 0 && body.journal.headHash !== body.epochHash || body.mode === "existing" && (!body.descriptorHash || !body.sourceHash) || body.mode === "new" && body.sourceHash !== null)
+    return fail16();
+  const result = { ...body, seal: hashJSON(body) };
+  if (sealed && hex12(row.seal) !== result.seal || Buffer.byteLength(canonicalJSON(result) + `
+`) > REALM_INTENT_MAX_BYTES)
+    return fail16();
+  return result;
+}
+function validateRealmIntent(input) {
+  return checked2(input, true);
+}
+var REALM_INTENT_SCHEMA = "agent-mem.sync-placement-realm-intent/v1", REALM_INTENT_MAX_BYTES, fail16 = () => {
+  throw new RealmExtensionFormatError;
+};
+var init_sync_placement_realm_intent_format = __esm(() => {
+  init_generation();
+  init_sync_placement_realm_extension_format();
+  REALM_INTENT_MAX_BYTES = 16 * 1024;
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-realm-intent-storage.ts
+import { closeSync as closeSync11, constants as constants11, fstatSync as fstatSync11, fsyncSync as fsyncSync4, lstatSync as lstatSync19, openSync as openSync11, opendirSync as opendirSync5, readSync as readSync11, renameSync as renameSync2, unlinkSync as unlinkSync4, writeFileSync as writeFileSync2 } from "fs";
+import { join as join21 } from "path";
+function read3(home, keyHash) {
+  const file = realmIntentPath(home, keyHash), before = lstatSync19(file, { bigint: true, throwIfNoEntry: false });
+  if (!before)
+    return;
+  owned7(before);
+  if (before.size <= 0n || before.size > BigInt(REALM_INTENT_MAX_BYTES))
+    fail17();
+  const fd = openSync11(file, constants11.O_RDONLY | constants11.O_NOFOLLOW | constants11.O_NONBLOCK);
+  let bytes;
+  try {
+    const opened = fstatSync11(fd, { bigint: true });
+    owned7(opened);
+    if (stamp5(opened) !== stamp5(before))
+      fail17();
+    const data = Buffer.alloc(Number(opened.size) + 1);
+    let at = 0;
+    while (at < data.length) {
+      const count = readSync11(fd, data, at, data.length - at, at);
+      if (!count)
+        break;
+      at += count;
+    }
+    if (at !== Number(opened.size) || stamp5(fstatSync11(fd, { bigint: true })) !== stamp5(opened) || stamp5(lstatSync19(file, { bigint: true })) !== stamp5(opened))
+      fail17();
+    bytes = data.subarray(0, at);
+  } finally {
+    closeSync11(fd);
+  }
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes), intent = validateRealmIntent(JSON.parse(text));
+  if (canonicalJSON(intent) + `
+` !== text || intent.keyHash !== keyHash)
+    fail17();
+  return { intent, text, stat: before };
+}
+function realmIntentEvidence(home, keyHash) {
+  try {
+    return read3(realPath(home), keyHash)?.intent ?? null;
+  } catch {
+    return null;
+  }
+}
+var fail17 = () => {
+  throw new RealmExtensionFormatError;
+}, stamp5 = (stat) => [stat.dev, stat.ino, stat.uid, stat.mode, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].map(String).join(":"), owned7 = (stat) => {
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || stat.uid !== BigInt(process.getuid?.() ?? -1) || (stat.mode & 0o777n) !== 0o600n)
+    fail17();
+}, realmIntentPath = (home, keyHash) => join21(home, `${REALM_INTENT_PREFIX}${keyHash}.json`);
+var init_sync_placement_realm_intent_storage = __esm(() => {
   init_generation();
   init_mutation();
   init_platform();
-  init_public_prune_view();
+  init_sync_placement_realm_extension_format();
+  init_sync_placement_realm_intent_format();
+  init_sync_placement_realm_pending();
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-realm-proof.ts
+import { closeSync as closeSync12, constants as constants12, fstatSync as fstatSync12, fsyncSync as fsyncSync5, lstatSync as lstatSync20, openSync as openSync12, readSync as readSync12, renameSync as renameSync3, unlinkSync as unlinkSync5, writeSync as writeSync3 } from "fs";
+import { join as join22 } from "path";
+function owned8(stat) {
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || stat.uid !== BigInt(process.getuid?.() ?? -1) || (stat.mode & 0o777n) !== 0o600n)
+    fail18();
+}
+function checkIntentRecord(intent, record) {
+  if (record.epochHash !== intent.epochHash || record.activationHash !== intent.activationHash || record.homeHash !== intent.homeHash || record.generation !== intent.generation || record.sequence !== intent.sequence || record.previousHash !== intent.previousHash || record.realm.keyHash !== intent.keyHash || record.aliasesHash !== intent.aliasesHash || record.policyHash !== intent.policyHash || record.writerHash !== intent.writerHash || record.journal.sequence !== intent.journal.sequence || record.journal.headHash !== intent.journal.headHash || intent.sourceHash !== null && record.sourceHash !== intent.sourceHash)
+    fail18();
+}
+function bytesOf2(intent, record) {
+  checkIntentRecord(intent, record);
+  const body = { schema: SCHEMA2, intent: intent.seal, record }, result = { ...body, seal: hashJSON(body) };
+  const text = canonicalJSON(result) + `
+`;
+  if (Buffer.byteLength(text) > LIMIT2)
+    fail18();
+  return text;
+}
+function readProof(homeInput, raw) {
+  const home = realPath(homeInput), intent = validateRealmIntent(raw), file = pathOf(home, intent);
+  if (intent.home !== home)
+    fail18();
+  const before = lstatSync20(file, { bigint: true, throwIfNoEntry: false });
+  if (!before)
+    return;
+  owned8(before);
+  if (before.size <= 0n || before.size > BigInt(LIMIT2))
+    fail18();
+  const fd = openSync12(file, constants12.O_RDONLY | constants12.O_NOFOLLOW | constants12.O_NONBLOCK);
+  let content;
+  try {
+    const opened = fstatSync12(fd, { bigint: true });
+    owned8(opened);
+    if (stamp6(opened) !== stamp6(before))
+      fail18();
+    const data = Buffer.alloc(Number(opened.size) + 1);
+    let offset = 0;
+    while (offset < data.length) {
+      const n = readSync12(fd, data, offset, data.length - offset, offset);
+      if (!n)
+        break;
+      offset += n;
+    }
+    if (offset !== Number(opened.size) || stamp6(fstatSync12(fd, { bigint: true })) !== stamp6(opened) || stamp6(lstatSync20(file, { bigint: true })) !== stamp6(opened))
+      fail18();
+    content = data.subarray(0, offset);
+  } finally {
+    closeSync12(fd);
+  }
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(content), value = JSON.parse(text);
+  if (!value || Object.keys(value).sort().join(",") !== "intent,record,schema,seal" || value.schema !== SCHEMA2 || value.intent !== intent.seal)
+    return fail18();
+  const record = validateRealmExtension(value.record);
+  if (bytesOf2(intent, record) !== text)
+    fail18();
+  return { record, stat: before };
+}
+function readRealmProof(homeInput, raw) {
+  return readProof(homeInput, raw)?.record;
+}
+var SCHEMA2 = "agent-mem.sync-placement-realm-proof/v1", LIMIT2 = 8192, fail18 = () => {
+  throw new RealmExtensionFormatError;
+}, pathOf = (home, intent) => join22(home, `placement-realm-proof-${intent.seal}.json`), stamp6 = (stat) => [stat.dev, stat.ino, stat.uid, stat.mode, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].map(String).join(":");
+var init_sync_placement_realm_proof = __esm(() => {
+  init_generation();
+  init_mutation();
+  init_platform();
+  init_sync_placement_realm_extension_format();
+  init_sync_placement_realm_intent_format();
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-realm-torn.ts
+import { createHash as createHash11 } from "crypto";
+function verifyTornRealmAppend(bytes, frozenIntent, frozenRecord) {
+  const intent = validateRealmIntent(frozenIntent), record = validateRealmExtension(frozenRecord);
+  const fail = () => {
+    throw new RealmExtensionFormatError;
+  };
+  if (record.epochHash !== intent.epochHash || record.activationHash !== intent.activationHash || record.homeHash !== intent.homeHash || record.generation !== intent.generation || record.sequence !== intent.sequence || record.previousHash !== intent.previousHash || record.realm.keyHash !== intent.keyHash || record.aliasesHash !== intent.aliasesHash || record.policyHash !== intent.policyHash || record.writerHash !== intent.writerHash || record.journal.sequence !== intent.journal.sequence || record.journal.headHash !== intent.journal.headHash || intent.sourceHash !== null && record.sourceHash !== intent.sourceHash)
+    return fail();
+  const input = Buffer.from(bytes), offset = intent.previousLogBytes;
+  if (input.length <= offset || offset > input.length)
+    return fail();
+  const prefix = input.subarray(0, offset), tail = input.subarray(offset);
+  const line = Buffer.from(canonicalJSON(record) + `
+`);
+  if (createHash11("sha256").update(prefix).digest("hex") !== intent.previousLogHash || offset > 0 && prefix[offset - 1] !== 10 || tail.length >= line.length || !tail.equals(line.subarray(0, tail.length)))
+    return fail();
+  return Buffer.from(prefix);
+}
+var init_sync_placement_realm_torn = __esm(() => {
+  init_generation();
+  init_sync_placement_realm_extension_format();
+  init_sync_placement_realm_intent_format();
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-realm-attribution.ts
+function attributeTornRealmAppend(home, binding, evidence) {
+  try {
+    const root = realPath(home), pending = pendingRealmInventory(root);
+    if (pending.unknown)
+      return false;
+    return pending.hashes.some((keyHash) => {
+      try {
+        const intent = realmIntentEvidence(root, keyHash);
+        if (!intent)
+          return false;
+        if (intent.epochHash !== binding.epochHash || intent.activationHash !== binding.activationHash || intent.homeHash !== binding.homeHash || intent.generation !== binding.generation || intent.sequence !== evidence.sequence || intent.previousHash !== evidence.headHash)
+          return false;
+        const record = readRealmProof(root, intent);
+        if (!record)
+          return false;
+        return verifyTornRealmAppend(Buffer.concat([evidence.prefix, evidence.tail]), intent, record).equals(evidence.prefix);
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+var init_sync_placement_realm_attribution = __esm(() => {
+  init_platform();
+  init_sync_placement_realm_pending();
+  init_sync_placement_realm_intent_storage();
+  init_sync_placement_realm_proof();
+  init_sync_placement_realm_torn();
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-realm-effective.ts
+var exports_sync_placement_realm_effective = {};
+__export(exports_sync_placement_realm_effective, {
+  readEffectiveRealmInventory: () => readEffectiveRealmInventory,
+  readEffectiveRealmInventoryFor: () => readEffectiveRealmInventoryFor,
+  retainedAdmissionCoversEmptyLog: () => retainedAdmissionCoversEmptyLog
+});
+function retainedAdmissionCoversEmptyLog(home, epochHash, activationHash) {
+  const pending = pendingRealmInventory(home);
+  if (pending.unknown)
+    return false;
+  return pending.hashes.some((keyHash) => {
+    const intent = realmIntentEvidence(home, keyHash);
+    return !!intent && intent.epochHash === epochHash && intent.activationHash === activationHash;
+  });
+}
+function readEffectiveRealmInventory(home, active) {
+  return readEffectiveRealmInventoryFor(home, {
+    epochHash: active.profile.placementHead,
+    activationHash: active.activation.seal,
+    homeHash: active.epoch.homeHash,
+    generation: active.epoch.generation,
+    realms: active.activation.realms
+  });
+}
+function readEffectiveRealmInventoryFor(home, binding) {
+  try {
+    const { epochHash, activationHash, homeHash, generation, realms: activated } = binding;
+    const initialProjectHashes = activated.flatMap((realm) => realm.scope === "project" ? [realm.keyHash] : []);
+    const allowEmptyLog = retainedAdmissionCoversEmptyLog(home, epochHash, activationHash);
+    const extensions = readRealmExtensionHistory(home, {
+      epochHash,
+      activationHash,
+      homeHash,
+      generation,
+      initialProjectHashes
+    }, { allowEmptyLog, attributeTorn: (evidence) => attributeTornRealmAppend(home, {
+      epochHash,
+      activationHash,
+      homeHash,
+      generation,
+      initialProjectHashes
+    }, evidence) });
+    if (!extensions.records.length)
+      return { realms: activated, extensionHead: realmExtensionGenesis(epochHash, activationHash), assertCurrent: extensions.assertCurrent };
+    const token = placementWriterJournalToken(home, epochHash), journal = readPlacementWriterJournalAnchors(home, epochHash);
+    if (journal.epoch.homeHash !== homeHash || journal.activation.seal !== activationHash)
+      return fail19();
+    const writers = readWriterHistory(home, { epochHash, activationHash, homeHash, generation });
+    const writerHeads = [writerInventoryGenesis(epochHash, activationHash), ...writers.commits.map((commit) => commit.seal)];
+    let priorWriter = 0;
+    for (const record of extensions.records) {
+      const writerIndex = writerHeads.indexOf(record.writerHash);
+      if (writerIndex < priorWriter || writerIndex < 0 || record.journal.sequence > journal.sequence || (record.journal.sequence ? journal.records[record.journal.sequence - 1]?.seal : epochHash) !== record.journal.headHash)
+        return fail19();
+      if (writerIndex > 0 && writers.anchors[writerIndex - 1].sequence > record.journal.sequence)
+        return fail19();
+      priorWriter = writerIndex;
+    }
+    const realms = [...activated, ...extensions.records.map((record) => record.realm)];
+    if (realms.length > 256)
+      return fail19();
+    realms.sort((a, b) => a.scope === "user" ? b.scope === "user" ? 0 : -1 : b.scope === "user" ? 1 : a.keyHash.localeCompare(b.keyHash));
+    for (const realm of realms)
+      Object.freeze(realm);
+    Object.freeze(realms);
+    const snapshot = canonicalJSON(realms);
+    const assertCurrent = () => {
+      try {
+        extensions.assertCurrent();
+        writers.assertCurrent();
+        if (placementWriterJournalToken(home, epochHash) !== token || canonicalJSON(realms) !== snapshot)
+          fail19();
+      } catch {
+        fail19();
+      }
+    };
+    assertCurrent();
+    return { realms, extensionHead: extensions.headHash, assertCurrent };
+  } catch {
+    return fail19();
+  }
+}
+var fail19 = () => {
+  throw new RealmExtensionFormatError;
+};
+var init_sync_placement_realm_effective = __esm(() => {
+  init_generation();
+  init_sync_placement_journal_storage();
+  init_sync_placement_writer_history();
+  init_sync_placement_writer_revision_format();
+  init_sync_placement_realm_extension_storage();
+  init_sync_placement_realm_attribution();
+  init_sync_placement_realm_pending();
+  init_sync_placement_realm_intent_storage();
+  init_sync_placement_realm_extension_format();
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-guard.ts
+import { AsyncLocalStorage as AsyncLocalStorage5 } from "async_hooks";
+import { closeSync as closeSync13, constants as constants13, fstatSync as fstatSync13, lstatSync as lstatSync21, openSync as openSync13, readSync as readSync13 } from "fs";
+function readMarkerUncached(file) {
+  for (let attempt = 0;attempt < 6; attempt++) {
+    let fd;
+    try {
+      const before = lstatSync21(file, { bigint: true, throwIfNoEntry: false });
+      if (!before)
+        return;
+      if (!before.isFile() || before.isSymbolicLink() || before.size > BigInt(LOCAL_METADATA_MAX_BYTES))
+        throw new SyncPlacementRuntimeError(PLACEMENT_MARKER_REFUSAL);
+      fd = openSync13(file, constants13.O_RDONLY | constants13.O_NOFOLLOW | constants13.O_NONBLOCK);
+      const opened = fstatSync13(fd, { bigint: true });
+      if (!sameMetadataStamp(before, opened))
+        throw new MarkerChanged;
+      const bytes = Buffer.alloc(Number(opened.size) + 1);
+      let count = 0;
+      while (count < bytes.length) {
+        const read = readSync13(fd, bytes, count, bytes.length - count, count);
+        if (!read)
+          break;
+        count += read;
+      }
+      const after = fstatSync13(fd, { bigint: true }), named = lstatSync21(file, { bigint: true, throwIfNoEntry: false });
+      if (count !== Number(opened.size) || !sameMetadataStamp(opened, after) || !named || named.isSymbolicLink() || !sameMetadataStamp(opened, named))
+        throw new MarkerChanged;
+      return { stamp: named, value: JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, count))) };
+    } catch (error) {
+      if (error instanceof MarkerChanged && attempt < 5)
+        continue;
+      throw new SyncPlacementRuntimeError(PLACEMENT_MARKER_REFUSAL);
+    } finally {
+      if (fd !== undefined)
+        closeSync13(fd);
+    }
+  }
+  throw new SyncPlacementRuntimeError(PLACEMENT_MARKER_REFUSAL);
+}
+var placementActive, realmEffective, doctorContext, PLACEMENT_STAGE1_REFUSAL = "sync placement v3 requires matching durable activation metadata; keep the current compatible profile active until person-authorized activation is complete", PLACEMENT_MARKER_REFUSAL = "sync placement metadata is invalid or unsupported; person inspection and a compatible reader are required before continuing", SyncPlacementRuntimeError, MarkerChanged, readMarker;
+var init_sync_placement_guard = __esm(() => {
+  init_purge_intent();
+  init_profile_marker_cache();
+  init_generation();
+  init_platform();
+  init_generation();
+  init_shard();
+  init_sync_placement_format();
   init_profile_lock_diagnostic();
-  open = new Map;
+  placementActive = lazyModule(() => (init_sync_placement_active(), __toCommonJS(exports_sync_placement_active)));
+  realmEffective = lazyModule(() => (init_sync_placement_realm_effective(), __toCommonJS(exports_sync_placement_realm_effective)));
+  doctorContext = new AsyncLocalStorage5;
+  SyncPlacementRuntimeError = class SyncPlacementRuntimeError extends Error {
+    code;
+    constructor(reason) {
+      super(reason);
+      this.name = "SyncPlacementRuntimeError";
+      this.code = reason === PLACEMENT_STAGE1_REFUSAL ? "sync_placement_not_enabled" : "sync_placement_unavailable";
+      rememberProfileLockError(this, reason);
+    }
+  };
+  MarkerChanged = class MarkerChanged extends Error {
+  };
+  readMarker = metadataReader(readMarkerUncached);
+});
+
+// node_modules/@staix/agent-mem/src/memory/shard.ts
+import { createHash as createHash12, randomBytes } from "crypto";
+import { join as join23 } from "path";
+function shardKeyHash(key) {
+  return createHash12("sha256").update(key).digest("hex").slice(0, 16);
+}
+function shardDir(base, key) {
+  return join23(base, "projects", shardKeyHash(key));
+}
+function userShardDir(base) {
+  return join23(base, "user");
+}
+var placementActive2, realmEffective2, searchFts;
+var init_shard = __esm(() => {
+  init_sync_placement_guard();
+  init_public_prune_view();
+  init_generation();
+  init_aliases();
+  init_profile_lock_diagnostic();
+  init_aliases();
+  placementActive2 = lazyModule(() => (init_sync_placement_active(), __toCommonJS(exports_sync_placement_active)));
+  realmEffective2 = lazyModule(() => (init_sync_placement_realm_effective(), __toCommonJS(exports_sync_placement_realm_effective)));
+  searchFts = lazyModule(() => (init_search_fts(), __toCommonJS(exports_search_fts)));
+});
+
+// node_modules/@staix/agent-mem/src/memory/sync-placement-format.ts
+import { types as types16 } from "util";
+function record2(value, required, optional = []) {
+  if (!value || typeof value !== "object" || types16.isProxy(value) || Array.isArray(value))
+    return fail20();
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null || Object.getOwnPropertySymbols(value).length)
+    return fail20();
+  const keys = Object.getOwnPropertyNames(value), allowed = new Set([...required, ...optional]);
+  if (keys.length < required.length || keys.length > allowed.size || required.some((key) => !Object.hasOwn(value, key)))
+    return fail20();
+  const copy = Object.create(null);
+  for (const key of keys) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!allowed.has(key) || !descriptor || !("value" in descriptor) || !descriptor.enumerable)
+      return fail20();
+    copy[key] = descriptor.value;
+  }
+  return copy;
+}
+function text4(value, maximum = METADATA_MAX) {
+  if (typeof value !== "string" || Buffer.byteLength(value) > maximum)
+    return fail20();
+  return value;
+}
+function integer5(value) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
+    return fail20();
+  return value;
+}
+function bounded5(value, maximum = METADATA_MAX) {
+  if (Buffer.byteLength(canonicalJSON(value) + `
+`) > maximum)
+    return fail20();
+  return value;
+}
+function list4(value, maximum) {
+  if (types16.isProxy(value) || !Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype || Object.getOwnPropertySymbols(value).length)
+    return fail20();
+  const length = Object.getOwnPropertyDescriptor(value, "length")?.value;
+  if (!Number.isSafeInteger(length) || length < 0 || length > maximum || Object.getOwnPropertyNames(value).length !== length + 1)
+    return fail20();
+  const result = [];
+  for (let index = 0;index < length; index++) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+    if (!descriptor || !("value" in descriptor) || !descriptor.enumerable)
+      return fail20();
+    result.push(descriptor.value);
+  }
+  return result;
+}
+function sourcePrefixes(value) {
+  const result = [], seen = new Set;
+  let bytes = 2;
+  for (const input of list4(value, SOURCES_MAX)) {
+    const row = record2(input, ["source", "path", "offset", "hash", "tailBytes"], ["commit", "stamp"]);
+    if (typeof row.source !== "string" || !["legacy-local", "legacy-main", "generation"].includes(row.source))
+      return fail20();
+    const path = text4(row.path);
+    if (/^(log|local)\/[A-Za-z0-9][A-Za-z0-9._-]*\.jsonl$/.exec(path)?.[0] !== path || row.source === "legacy-main" && !path.startsWith("log/"))
+      return fail20();
+    if (!hex13(row.hash, 64) || (row.source === "legacy-main" ? !hex13(row.commit, 40) : has(row, "commit")))
+      return fail20();
+    const source = { source: row.source, path, offset: integer5(row.offset), hash: row.hash, tailBytes: integer5(row.tailBytes) };
+    if (has(row, "commit"))
+      source.commit = row.commit;
+    if (has(row, "stamp")) {
+      source.stamp = text4(row.stamp);
+      if (source.stamp.length > 1024)
+        return fail20();
+    }
+    const key = `${source.source}:${source.path}`;
+    if (seen.has(key))
+      return fail20();
+    seen.add(key);
+    bytes += Buffer.byteLength(canonicalJSON(source)) + 1;
+    if (bytes > METADATA_MAX)
+      return fail20();
+    result.push(source);
+  }
+  return result;
+}
+function shardFields(value, profile) {
+  if (value.phase !== "active" || value.generation !== profile.generation || !hex13(value.selectorRevision, 64))
+    return fail20();
+  const machine = record2(value.machine, ["id", "label"]);
+  if (!hex13(machine.id, 16))
+    return fail20();
+  const result = {
+    generation: profile.generation,
+    phase: "active",
+    selectorRevision: value.selectorRevision,
+    sources: sourcePrefixes(value.sources),
+    machine: { id: machine.id, label: text4(machine.label) }
+  };
+  if (has(value, "sourceGeneration")) {
+    if (value.sourceGeneration !== profile.generation)
+      return fail20();
+    result.sourceGeneration = profile.generation;
+  }
+  if (has(value, "legacyCommit")) {
+    if (!hex13(value.legacyCommit, 40))
+      return fail20();
+    result.legacyCommit = value.legacyCommit;
+  }
+  if (has(value, "deadLeasesRemoved")) {
+    const audits = [];
+    let bytes = 2;
+    for (const input of list4(value.deadLeasesRemoved, 128)) {
+      const audit = record2(input, ["lease", "at"]), lease = text4(audit.lease), at = text4(audit.at);
+      if (/^[1-9][0-9]*-[a-f0-9]{64}\.json$/.exec(lease)?.[0] !== lease || !Number.isFinite(Date.parse(at)) || new Date(at).toISOString() !== at)
+        return fail20();
+      const row = { lease, at };
+      bytes += Buffer.byteLength(canonicalJSON(row)) + 1;
+      if (bytes > METADATA_MAX)
+        return fail20();
+      audits.push(row);
+    }
+    result.deadLeasesRemoved = audits;
+  }
+  return result;
+}
+function checked3(work) {
+  try {
+    return work();
+  } catch {
+    return fail20();
+  }
+}
+function validatePlacementProfile(value) {
+  return checked3(() => {
+    const row = record2(value, ["schema", "kind", "generation", "foreignPruneFormat", "pruneInputSetHash", "publicationFormat", "placementHead"]);
+    if (row.schema !== PLACEMENT_PROFILE_SCHEMA || row.kind !== "generation" || !hex13(row.generation, 32) || row.foreignPruneFormat !== FOREIGN_FORMAT || !hex13(row.pruneInputSetHash, 64) || row.publicationFormat !== PLACEMENT_FORMAT || !hex13(row.placementHead, 64))
+      return fail20();
+    return bounded5({
+      schema: PLACEMENT_PROFILE_SCHEMA,
+      kind: "generation",
+      generation: row.generation,
+      foreignPruneFormat: FOREIGN_FORMAT,
+      pruneInputSetHash: row.pruneInputSetHash,
+      publicationFormat: PLACEMENT_FORMAT,
+      placementHead: row.placementHead
+    });
+  });
+}
+function validatePlacementShards(value, profile) {
+  return checked3(() => {
+    const bound = validatePlacementProfile(profile), row = record2(value, ["schema", "generation", "phase", "selectorRevision", "sources", "machine", "publicationFormat", "placementHead"], ["sourceGeneration", "legacyCommit", "deadLeasesRemoved"]);
+    if (row.schema !== PLACEMENT_SHARDS_SCHEMA || row.publicationFormat !== PLACEMENT_FORMAT || row.placementHead !== bound.placementHead || row.selectorRevision !== hashJSON(bound))
+      return fail20();
+    return bounded5({ ...shardFields(row, bound), schema: PLACEMENT_SHARDS_SCHEMA, publicationFormat: PLACEMENT_FORMAT, placementHead: bound.placementHead });
+  });
+}
+var PLACEMENT_FORMAT = "agent-mem.sync-placement/v1", PLACEMENT_PROFILE_SCHEMA = "agent-mem.profile/v3", PLACEMENT_SHARDS_SCHEMA = "agent-mem.shards/v3", FOREIGN_FORMAT = "agent-mem.public-prune-witness/v1", METADATA_MAX, WIRE_MAX, SOURCES_MAX = 20000, SyncPlacementFormatError, fail20 = () => {
+  throw new SyncPlacementFormatError;
+}, hex13 = (value, width) => typeof value === "string" && value.length === width && new RegExp(`^[a-f0-9]{${width}}$`).test(value), has = (value, key) => Object.hasOwn(value, key);
+var init_sync_placement_format = __esm(() => {
+  init_generation();
+  init_shard();
+  METADATA_MAX = 256 * 1024;
+  WIRE_MAX = 64 * 1024;
+  SyncPlacementFormatError = class SyncPlacementFormatError extends Error {
+    code = "sync_placement_format";
+    constructor() {
+      super("Sync placement metadata is invalid, unsupported or exceeds its bound. Inspect the saved activation plan and use compatible writers before retrying.");
+      this.name = "SyncPlacementFormatError";
+    }
+  };
+});
+
+// node_modules/@staix/agent-mem/src/memory/generation.ts
+import { createHash as createHash13, randomBytes as randomBytes2 } from "crypto";
+function canonicalJSON(value) {
+  if (Array.isArray(value))
+    return `[${value.map(canonicalJSON).join(",")}]`;
+  if (value && typeof value === "object")
+    return `{${Object.entries(value).filter(([, item]) => item !== undefined).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, item]) => `${JSON.stringify(key)}:${canonicalJSON(item)}`).join(",")}}`;
+  return JSON.stringify(value);
+}
+var LOCAL_METADATA_MAX_BYTES = 262144, hashJSON = (value) => createHash13("sha256").update(canonicalJSON(value)).digest("hex");
+var init_generation = __esm(() => {
+  init_sync_placement_format();
+  init_sync_placement_guard();
+  init_public_prune_view();
+  init_mutation();
+  init_platform();
+  init_shard();
+  init_public_prune_input_chain();
+  init_profile_lock_diagnostic();
+});
+
+// node_modules/@staix/agent-mem/src/memory/curated-cache-state.ts
+var init_curated_cache_state = __esm(() => {
+  init_generation();
+  init_shard();
 });
 
 // node_modules/@staix/agent-mem/src/hook-resources.ts
@@ -9905,7 +10743,7 @@ var init_metrics = __esm(() => {
   PHASE_BYTES = 6 * 1024;
 });
 // node_modules/@staix/agent-mem/src/memory/store.ts
-var DEFAULT_TTL_MS, UNSETTLED_MS, DEFAULT_LEASE_MS, MIGRATION_BOOTSTRAP, curatedDepth, curatedPending, curatedRecovery;
+var DEFAULT_TTL_MS, UNSETTLED_MS, DEFAULT_LEASE_MS, MIGRATION_BOOTSTRAP, rebuildSearchForBootstrap, curatedDepth, curatedPending, curatedRecovery;
 var init_store = __esm(() => {
   init_purge_intent();
   init_recap_scratch();
@@ -9941,6 +10779,7 @@ var init_store = __esm(() => {
   UNSETTLED_MS = 180 * 24 * 3600000;
   DEFAULT_LEASE_MS = 4 * 3600000;
   MIGRATION_BOOTSTRAP = Symbol("migration index bootstrap");
+  rebuildSearchForBootstrap = new WeakSet;
   curatedDepth = new Map;
   curatedPending = new Map;
   curatedRecovery = new Map;
@@ -10017,6 +10856,30 @@ var init_curated_read = __esm(() => {
   init_shard();
 });
 
+// node_modules/@staix/agent-mem/src/memory/read-curated-entries.ts
+var FRESHNESS_HASH_BYTES, READ_CURATED_COPY_MAX_BYTES, READ_CURATED_COPY_CALL_MAX_BYTES, PROJECT_EXPORT_MAX_BODY_BYTES, unprovableExport, boundedExport, staleExport;
+var init_read_curated_entries = __esm(() => {
+  init_platform();
+  init_formats();
+  init_aliases();
+  init_lifecycle_log();
+  init_bridge();
+  init_shard_bridge();
+  init_public_prune_view();
+  init_lifecycle();
+  init_purge_intent();
+  init_generation();
+  init_shard();
+  init_store();
+  FRESHNESS_HASH_BYTES = 16 * 1024 * 1024;
+  READ_CURATED_COPY_MAX_BYTES = 128 * 1024 * 1024;
+  READ_CURATED_COPY_CALL_MAX_BYTES = 256 * 1024 * 1024;
+  PROJECT_EXPORT_MAX_BODY_BYTES = 16 * 1024 * 1024;
+  unprovableExport = Symbol("unprovable project export");
+  boundedExport = Symbol("project export bound exceeded");
+  staleExport = Symbol("stale project export");
+});
+
 // node_modules/@staix/agent-mem/src/brief-work.ts
 var WORK_BRIEF_BYTES;
 var init_brief_work = __esm(() => {
@@ -10048,6 +10911,8 @@ var init_project_export = __esm(() => {
   init_catalog();
   init_curated_read();
   init_lifecycle();
+  init_generation();
+  init_read_curated_entries();
   init_platform();
   init_policy();
   init_screen();
@@ -10067,49 +10932,6 @@ var init_project_import = __esm(() => {
   PROJECT_IMPORT_MAX_LINE_BYTES = 64 * 1024;
   PROJECT_IMPORT_FUTURE_SKEW_MS = 5 * 60 * 1000;
   NOTE_KEYS = new Set(["schema", "id", "at", "machine", "op", "project", "scope", "tier", "kind", "peer", "title", "text", "task", "about", "supersedes", "promotedFrom", "source", "expires", "session"]);
-});
-
-// node_modules/@staix/agent-mem/src/memory/candidate-pending.ts
-var CANDIDATE_AGE_MS, CANDIDATE_SHOWN_GRACE_MS, CANDIDATE_DUE_MS;
-var init_candidate_pending = __esm(() => {
-  CANDIDATE_AGE_MS = 30 * 86400000;
-  CANDIDATE_SHOWN_GRACE_MS = 7 * 86400000;
-  CANDIDATE_DUE_MS = 7 * 86400000;
-});
-
-// node_modules/@staix/agent-mem/src/memory/note-add.ts
-var init_note_add = __esm(() => {
-  init_store();
-  init_cli_attribution();
-});
-
-// node_modules/@staix/agent-mem/src/memory/candidate-origin.ts
-var init_candidate_origin = __esm(() => {
-  init_screen();
-});
-
-// node_modules/@staix/agent-mem/src/memory/topic.ts
-var TOPIC_FORM = "[a-z0-9][a-z0-9/-]{0,63}", TOPIC;
-var init_topic = __esm(() => {
-  TOPIC = new RegExp(`^${TOPIC_FORM}$`);
-});
-
-// node_modules/@staix/agent-mem/src/memory/candidates.ts
-var CANDIDATE_RETENTION, COUNTER_RETENTION;
-var init_candidates = __esm(() => {
-  init_purge_intent();
-  init_formats();
-  init_sqlite_wal();
-  init_candidate_pending();
-  init_note_add();
-  init_cli_attribution();
-  init_home();
-  init_platform();
-  init_private_spans();
-  init_candidate_origin();
-  init_topic();
-  CANDIDATE_RETENTION = { count: 500, ageMs: 30 * 86400000 };
-  COUNTER_RETENTION = { count: 1e4, ageMs: 90 * 86400000 };
 });
 
 // node_modules/@staix/agent-mem/src/memory/external-import.ts
@@ -10140,54 +10962,6 @@ var init_cross_project = __esm(() => {
   init_curated_read();
   init_lifecycle();
   init_vault();
-});
-
-// node_modules/@staix/agent-mem/src/memory/generation-sync.ts
-var zero;
-var init_generation_sync = __esm(() => {
-  init_sync_placement_guard();
-  init_bridge();
-  init_generation();
-  init_mutation();
-  init_platform();
-  init_prune();
-  init_sync();
-  zero = "0".repeat(40);
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-screen.ts
-var SYNC_SCREEN_MAX_BYTES, GENERATED, deterministicScreens;
-var init_sync_screen = __esm(() => {
-  init_capture_input();
-  init_ops_contract();
-  init_store();
-  init_bridge();
-  init_config();
-  init_policy();
-  SYNC_SCREEN_MAX_BYTES = 8 * 1024 * 1024;
-  GENERATED = new Set(["id", "schema", "op", "at", "machine", "actor", "promotedFrom", "supersedes", "expires", "tier", "scope", "kind", "source", "session"]);
-  deterministicScreens = new WeakMap;
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-binding.ts
-var init_sync_binding = () => {};
-
-// node_modules/@staix/agent-mem/src/memory/sync.ts
-var liveGroups;
-var init_sync = __esm(() => {
-  init_purge_intent();
-  init_sync_placement_guard();
-  init_formats();
-  init_generation();
-  init_platform();
-  init_mutation();
-  init_generation_sync();
-  init_config();
-  init_home();
-  init_sync_screen();
-  init_sync_binding();
-  init_sync_binding();
-  liveGroups = new Set;
 });
 
 // node_modules/@staix/agent-mem/src/memory/import.ts
@@ -10450,9 +11224,9 @@ var init_record_variant_log = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/record-instruction.ts
-var MAX_BYTES7;
+var MAX_BYTES10;
 var init_record_instruction = __esm(() => {
-  MAX_BYTES7 = 64 * 1024;
+  MAX_BYTES10 = 64 * 1024;
 });
 
 // node_modules/@staix/agent-mem/src/hook-git.ts
@@ -10484,7 +11258,7 @@ var init_amem_read_tools = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/hook-spool.ts
-var RECORD_BYTES, MAX_BYTES8, HOOK_REPLAY_MAX_BYTES, CAPACITY_BYTES, RETIRE_AFTER_MS;
+var RECORD_BYTES, MAX_BYTES11, HOOK_REPLAY_MAX_BYTES, CAPACITY_BYTES, RETIRE_AFTER_MS;
 var init_hook_spool = __esm(() => {
   init_formats();
   init_hook_record();
@@ -10500,7 +11274,7 @@ var init_hook_spool = __esm(() => {
   init_hook_contract();
   init_amem_read_tools();
   RECORD_BYTES = HOOK_INPUT_BYTES + 8192;
-  MAX_BYTES8 = 2 * 1024 * 1024;
+  MAX_BYTES11 = 2 * 1024 * 1024;
   HOOK_REPLAY_MAX_BYTES = 256 * 1024;
   CAPACITY_BYTES = 256 * 1024;
   RETIRE_AFTER_MS = 7 * 24 * 3600000;
@@ -10592,7 +11366,7 @@ var init_ingest_records = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/ingest.ts
-var MAX_BYTES9, DEFAULT_BYTES, MAX_CURSOR_BYTES, utf8, MAX_RECORD;
+var MAX_BYTES12, DEFAULT_BYTES, MAX_CURSOR_BYTES, utf8, MAX_RECORD;
 var init_ingest = __esm(() => {
   init_capture();
   init_home();
@@ -10606,7 +11380,7 @@ var init_ingest = __esm(() => {
   init_ingest_records();
   init_project2();
   init_shard();
-  MAX_BYTES9 = 16 * 1024 * 1024;
+  MAX_BYTES12 = 16 * 1024 * 1024;
   DEFAULT_BYTES = 4 * 1024 * 1024;
   MAX_CURSOR_BYTES = 128 * 1024;
   utf8 = new TextDecoder("utf-8", { fatal: true });
@@ -10722,113 +11496,6 @@ var init_sync_policy_inspection = __esm(() => {
   init_sync_screen();
 });
 
-// node_modules/@staix/agent-mem/src/memory/public-prune-activation.ts
-var MAX;
-var init_public_prune_activation = __esm(() => {
-  init_generation();
-  init_shard();
-  init_mutation();
-  init_reader_lease();
-  init_aliases();
-  init_platform();
-  init_store();
-  init_curated_cache_state();
-  init_public_prune_inputs();
-  init_public_prune_view();
-  MAX = 1024 * 1024;
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-activation-storage.ts
-var MAX_BYTES10;
-var init_sync_placement_activation_storage = __esm(() => {
-  init_generation();
-  init_platform();
-  init_home_identity();
-  init_mutation();
-  init_sync_placement_format();
-  init_sync_placement_plan();
-  init_sync_placement_journal_format();
-  init_public_prune_activation();
-  MAX_BYTES10 = 1024 * 1024;
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-activation-proof.ts
-var owners, captures;
-var init_sync_placement_activation_proof = __esm(() => {
-  init_generation();
-  init_home_identity();
-  init_mutation();
-  init_platform();
-  init_sync_placement_activation_storage();
-  owners = new WeakMap;
-  captures = new WeakMap;
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-writer-roots.ts
-var MAX_BYTES11;
-var init_sync_placement_writer_roots = __esm(() => {
-  init_generation();
-  init_policy();
-  init_platform();
-  init_mutation();
-  init_sync_placement_guard();
-  init_sync_placement_active();
-  init_sync_placement_journal_storage();
-  init_public_prune_activation();
-  init_sync_placement_writers();
-  init_sync_placement_format();
-  MAX_BYTES11 = 256 * 1024;
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-prerequisites.ts
-var init_sync_placement_prerequisites = __esm(() => {
-  init_platform();
-  init_generation();
-  init_formats();
-  init_sync_placement_guard();
-  init_sync_placement_active();
-  init_sync_placement_format();
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-effective-writers.ts
-var init_sync_placement_effective_writers = __esm(() => {
-  init_generation();
-  init_sync_placement_guard();
-  init_sync_placement_active();
-  init_sync_placement_journal_storage();
-  init_sync_placement_writer_history();
-  init_sync_placement_writer_revision_format();
-  init_sync_placement_writer_roots();
-  init_sync_placement_prerequisites();
-  init_sync_placement_checkpoint_storage();
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-capture.ts
-var init_sync_placement_capture = __esm(() => {
-  init_sync_placement_journal_format();
-  init_generation();
-  init_sync_placement_format();
-  init_sync_placement_plan();
-  init_public_prune_view();
-  init_platform();
-  init_config();
-  init_policy();
-  init_bridge();
-  init_shard_bridge();
-  init_generation_index();
-  init_prune();
-  init_shard();
-  init_sync_placement_journal_format();
-  init_sync_placement_activation_storage();
-  init_home_identity();
-  init_sync_placement_guard();
-  init_sync_placement_activation_proof();
-  init_sync_placement_effective_writers();
-  init_sync_placement_writer_revision_format();
-  init_inspection_bound();
-  init_sync_placement_bound();
-});
-
 // node_modules/@staix/agent-mem/src/memory/sync-placement-dependencies.ts
 var init_sync_placement_dependencies = __esm(() => {
   init_bridge();
@@ -10838,18 +11505,6 @@ var init_sync_placement_dependencies = __esm(() => {
   init_store();
   init_sync_placement_journal_format();
   init_sync_placement_bound();
-});
-
-// node_modules/@staix/agent-mem/src/memory/sync-placement-git.ts
-var typedArrayPrototype, getBuffer, getOffset, getLength, mapSize;
-var init_sync_placement_git = __esm(() => {
-  init_public_prune_input_chain();
-  init_shard_sync_format();
-  typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
-  getBuffer = Object.getOwnPropertyDescriptor(typedArrayPrototype, "buffer").get;
-  getOffset = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteOffset").get;
-  getLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteLength").get;
-  mapSize = Object.getOwnPropertyDescriptor(Map.prototype, "size").get;
 });
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-materialize.ts
@@ -10922,6 +11577,7 @@ var init_sync_placement_inspection_pending = __esm(() => {
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-inspection.ts
 var init_sync_placement_inspection = __esm(() => {
+  init_purge_rebind();
   init_bridge();
   init_generation();
   init_formats();
@@ -10963,15 +11619,6 @@ var init_sync_placement_journal = __esm(() => {
   init_sync_placement_writer_revision_format();
 });
 
-// node_modules/@staix/agent-mem/src/setup-gemini.ts
-var init_setup_gemini = () => {};
-
-// node_modules/@staix/agent-mem/src/setup-paths.ts
-var init_setup_paths = __esm(() => {
-  init_platform();
-  init_setup_gemini();
-});
-
 // node_modules/@staix/agent-mem/src/skills-install.ts
 import { fileURLToPath as fileURLToPath2 } from "url";
 var maxBytes, defaultRoot;
@@ -10983,274 +11630,9 @@ var init_skills_install = __esm(() => {
   defaultRoot = fileURLToPath2(new URL("..", import.meta.url));
 });
 
-// node_modules/@staix/agent-mem/src/setup-toml.ts
-var SETUP_CONFIG_BYTES, temporal;
-var init_setup_toml = __esm(() => {
-  SETUP_CONFIG_BYTES = 8 * 1024 * 1024;
-  temporal = new Set(["[object Temporal.Instant]", "[object Temporal.PlainDate]", "[object Temporal.PlainTime]", "[object Temporal.PlainDateTime]"]);
-});
-
-// node_modules/@staix/agent-mem/src/setup-json.ts
-import { isDeepStrictEqual } from "util";
-function createJsonMcpCodec(options) {
-  const { canonicalKey, label } = options, keys = new Set([canonicalKey, ...options.aliases ?? []]);
-  const fail = () => {
-    throw Error(`setup ${label} MCP configuration unavailable or ambiguous; no configuration changed`);
-  };
-  const whitespace = (text, start) => {
-    let at = start;
-    while (at < text.length && /[ \t\r\n]/.test(text[at]))
-      at++;
-    return at;
-  };
-  function stringEnd(text, start) {
-    let at = start + 1;
-    while (at < text.length) {
-      if (text[at] === "\\")
-        at += 2;
-      else if (text[at++] === '"')
-        return at;
-    }
-    return fail();
-  }
-  function valueEnd(text, start) {
-    if (text[start] === '"')
-      return stringEnd(text, start);
-    if (text[start] === "{" || text[start] === "[") {
-      let depth = 0, at = start;
-      while (at < text.length) {
-        const char = text[at];
-        if (char === '"') {
-          at = stringEnd(text, at);
-          continue;
-        }
-        if (char === "{" || char === "[")
-          depth++;
-        else if ((char === "}" || char === "]") && --depth === 0)
-          return at + 1;
-        at++;
-      }
-      return fail();
-    }
-    let at = start;
-    while (at < text.length && !/[ \t\r\n,}\]]/.test(text[at]))
-      at++;
-    return at;
-  }
-  function objectSpan(text, start) {
-    if (text[start] !== "{")
-      return fail();
-    const members = [];
-    let at = whitespace(text, start + 1);
-    while (text[at] !== "}") {
-      const keyStart = at, keyEnd = stringEnd(text, at), key = JSON.parse(text.slice(keyStart, keyEnd));
-      if (typeof key !== "string")
-        return fail();
-      const valueStart = whitespace(text, whitespace(text, keyEnd) + 1), end = valueEnd(text, valueStart), next = whitespace(text, end);
-      const comma = text[next] === "," ? next : undefined;
-      members.push({ key, keyStart, keyEnd, valueStart, valueEnd: end, ...comma === undefined ? {} : { comma } });
-      at = comma === undefined ? next : whitespace(text, comma + 1);
-    }
-    return { close: at, members };
-  }
-  function uniqueOwnedKeys(text, member) {
-    const objects = [];
-    let at = member.valueStart;
-    while (at < member.valueEnd) {
-      const char = text[at];
-      if (char === '"') {
-        const end = stringEnd(text, at), current = objects.at(-1);
-        if (text[whitespace(text, end)] === ":" && current) {
-          const key = JSON.parse(text.slice(at, end));
-          if (current.has(key))
-            return fail();
-          current.add(key);
-        }
-        at = end;
-      } else {
-        if (char === "{")
-          objects.push(new Set);
-        else if (char === "[")
-          objects.push(null);
-        else if (char === "}" || char === "]")
-          objects.pop();
-        at++;
-      }
-    }
-  }
-  function document(image) {
-    let text = "{}";
-    if (image.bytes !== null) {
-      if (image.bytes.length > Math.ceil(SETUP_CONFIG_BYTES / 3) * 4)
-        return fail();
-      const bytes = Buffer.from(image.bytes, "base64");
-      if (bytes.toString("base64") !== image.bytes || bytes.length > SETUP_CONFIG_BYTES)
-        return fail();
-      try {
-        text = decode4.decode(bytes);
-      } catch {
-        return fail();
-      }
-    }
-    let value;
-    try {
-      value = JSON.parse(text);
-    } catch {
-      return fail();
-    }
-    if (!value || typeof value !== "object" || Array.isArray(value))
-      return fail();
-    const root = objectSpan(text, whitespace(text, 0));
-    const containers = root.members.filter((member) => keys.has(member.key));
-    if (containers.length > 1)
-      return fail();
-    const container = containers[0];
-    if (!container)
-      return { text, root };
-    const servers = objectSpan(text, container.valueStart), owned = servers.members.filter((member) => member.key === "amem");
-    if (owned.length > 1)
-      return fail();
-    if (owned[0])
-      uniqueOwnedKeys(text, owned[0]);
-    return { text, root, container, servers, ...owned[0] ? { owned: owned[0] } : {} };
-  }
-  const entry = (doc) => doc.owned ? JSON.parse(doc.text.slice(doc.owned.valueStart, doc.owned.valueEnd)) : undefined;
-  function readMcp(image) {
-    return entry(document(image));
-  }
-  function insert(object, text) {
-    const last = object.members.at(-1);
-    const at = last?.valueEnd ?? object.close;
-    return { start: at, end: at, text: `${last ? "," : ""}${text}` };
-  }
-  function remove(object, member) {
-    if (member.comma !== undefined)
-      return { start: member.keyStart, end: member.comma + 1, text: "" };
-    const previous = object.members[object.members.indexOf(member) - 1];
-    return { start: previous?.comma ?? member.keyStart, end: member.valueEnd, text: "" };
-  }
-  function publish(image, doc, edits) {
-    let text = doc.text;
-    for (const edit of edits.sort((a, b) => b.start - a.start))
-      text = text.slice(0, edit.start) + edit.text + text.slice(edit.end);
-    if (text === doc.text)
-      return image;
-    if (Buffer.byteLength(text) > SETUP_CONFIG_BYTES)
-      return fail();
-    const result = { bytes: Buffer.from(text).toString("base64"), mode: image.mode };
-    document(result);
-    return result;
-  }
-  function put(image, value, options = {}) {
-    const doc = document(image), edits = [], key = options.key ?? canonicalKey;
-    if (!doc.container) {
-      if (value === undefined && !options.keepEmpty)
-        return image;
-      const body = value === undefined ? options.emptyContainer ?? "{}" : `{"amem":${options.rawValue ?? JSON.stringify(value)}}`;
-      edits.push(insert(doc.root, `${JSON.stringify(key)}:${body}`));
-    } else if (value === undefined && !options.keepEmpty && doc.servers.members.every((member) => member.key === "amem")) {
-      edits.push(remove(doc.root, doc.container));
-    } else {
-      if (doc.container.key !== key)
-        edits.push({ start: doc.container.keyStart, end: doc.container.keyEnd, text: JSON.stringify(key) });
-      if (value === undefined && doc.owned)
-        edits.push(remove(doc.servers, doc.owned));
-      else if (value !== undefined && !isDeepStrictEqual(entry(doc), value)) {
-        const rendered = options.rawValue ?? JSON.stringify(value);
-        if (rendered === undefined)
-          return fail();
-        edits.push(doc.owned ? { start: doc.owned.valueStart, end: doc.owned.valueEnd, text: rendered } : insert(doc.servers, `"amem":${rendered}`));
-      }
-    }
-    return publish(image, doc, edits);
-  }
-  function putMcp(image, value) {
-    return put(image, value);
-  }
-  function restoreMcp(before, after, current) {
-    const original = document(before), installed = document(after), live = document(current);
-    if (same4(current, after))
-      return before;
-    if (same4(current, before))
-      return current;
-    const previous = entry(original), expected = entry(installed), present = entry(live);
-    const previousRestored = isDeepStrictEqual(present, previous);
-    const pendingLayout = !!original.container && !!installed.container && original.container.key !== installed.container.key && live.container?.key === installed.container.key;
-    if (previousRestored && !pendingLayout)
-      return current;
-    if (!previousRestored && !isDeepStrictEqual(present, expected))
-      throw Error(`setup-owned ${label} MCP entry changed; refusing to overwrite it`);
-    const restored = put(current, previous, {
-      key: original.container?.key ?? canonicalKey,
-      keepEmpty: !!original.container && !original.servers.members.length,
-      ...original.owned ? { rawValue: original.text.slice(original.owned.valueStart, original.owned.valueEnd) } : {},
-      ...original.container && !original.servers.members.length ? { emptyContainer: original.text.slice(original.container.valueStart, original.container.valueEnd) } : {}
-    });
-    return before.bytes === null && !document(restored).root.members.length ? { bytes: null, mode: current.mode } : restored;
-  }
-  return { read: readMcp, put: putMcp, restore: restoreMcp };
-}
-var decode4, same4 = (a, b) => a.bytes === b.bytes && a.mode === b.mode;
-var init_setup_json = __esm(() => {
-  init_setup_toml();
-  decode4 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-});
-
-// node_modules/@staix/agent-mem/src/setup-jcode.ts
-var codec;
-var init_setup_jcode = __esm(() => {
-  init_setup_json();
-  init_setup_toml();
-  codec = createJsonMcpCodec({ canonicalKey: "servers", aliases: ["mcpServers"], label: "Jcode" });
-});
-
-// node_modules/@staix/agent-mem/src/setup-agy.ts
-var codec2;
-var init_setup_agy = __esm(() => {
-  init_setup_json();
-  codec2 = createJsonMcpCodec({ canonicalKey: "mcpServers", label: "Antigravity strict JSON" });
-});
-
-// node_modules/@staix/agent-mem/src/setup-opencode.ts
-var codec3;
-var init_setup_opencode = __esm(() => {
-  init_setup_json();
-  codec3 = createJsonMcpCodec({ canonicalKey: "mcp", label: "OpenCode strict JSON" });
-});
-
-// node_modules/@staix/agent-mem/src/setup-owned.ts
-var qwenHookControls;
-var init_setup_owned = __esm(() => {
-  init_setup_toml();
-  init_setup_jcode();
-  init_setup_agy();
-  init_setup_opencode();
-  qwenHookControls = new Set(["enabled", "disabled", "notifications"]);
-});
-
-// node_modules/@staix/agent-mem/src/setup-writer-roots.ts
-var SETUP_TARGETS, MAX2, JOURNAL_MAX;
-var init_setup_writer_roots = __esm(() => {
-  init_platform();
-  init_setup_owned();
-  init_setup_toml();
-  SETUP_TARGETS = ["claude", "codex", "kimi", "pi", "qwen", "jcode", "opencode", "gemini", "agy"];
-  MAX2 = SETUP_CONFIG_BYTES;
-  JOURNAL_MAX = 12 * MAX2;
-});
-
 // node_modules/@staix/agent-mem/src/setup-console.ts
 var init_setup_console = __esm(() => {
   init_mutation();
-});
-
-// node_modules/@staix/agent-mem/src/memory/formats-raise.ts
-var PACKAGE_BYTES;
-var init_formats_raise = __esm(() => {
-  init_formats();
-  init_mutation();
-  init_platform();
-  PACKAGE_BYTES = 64 * 1024;
 });
 
 // node_modules/@staix/agent-mem/src/setup-drift.ts
@@ -11260,6 +11642,7 @@ var init_setup_drift = __esm(() => {
   init_setup_toml();
   init_setup_owned();
   init_setup_paths();
+  init_setup_suite_wiring();
   init_setup_jcode();
   init_hook_contract();
   init_platform();
@@ -11309,28 +11692,15 @@ var init_sync_placement_writer_context = __esm(() => {
   init_sync_placement_refusal_category();
 });
 
-// node_modules/@staix/agent-mem/src/memory/read-curated-entries.ts
-var FRESHNESS_HASH_BYTES, READ_CURATED_COPY_MAX_BYTES, READ_CURATED_COPY_CALL_MAX_BYTES;
-var init_read_curated_entries = __esm(() => {
-  init_platform();
-  init_formats();
-  init_lifecycle();
-  init_purge_intent();
-  init_generation();
-  init_shard();
-  init_store();
-  FRESHNESS_HASH_BYTES = 16 * 1024 * 1024;
-  READ_CURATED_COPY_MAX_BYTES = 128 * 1024 * 1024;
-  READ_CURATED_COPY_CALL_MAX_BYTES = 256 * 1024 * 1024;
-});
-
 // node_modules/@staix/agent-mem/src/index.ts
 var init_src2 = __esm(() => {
   init_platform();
+  init_store();
   init_cli_attribution();
   init_search_fts();
   init_capacity_text();
   init_gc_text();
+  init_project_export();
   init_platform();
   init_candidates();
   init_migrate_text();
@@ -11350,7 +11720,6 @@ var init_src2 = __esm(() => {
   init_record_instruction();
   init_skills_install();
   init_read_curated_entries();
-  init_store();
   init_capture();
   init_shard();
   init_catalog();
@@ -11358,7 +11727,6 @@ var init_src2 = __esm(() => {
   init_lifecycle();
   init_usage();
   init_gc();
-  init_project_export();
   init_project_import();
   init_external_import();
   init_cross_project();
@@ -12250,7 +12618,7 @@ var init_hub_tools = __esm(() => {
 });
 
 // src/hub/native-permission-request.ts
-import { types as types16 } from "util";
+import { types as types17 } from "util";
 function acceptsNativePermissionRequest(value) {
   const args = value;
   if (typeof args?.tool_name !== "string" || !/^[A-Za-z][A-Za-z0-9_.:/-]{0,127}$/.test(args.tool_name) || !args.input || typeof args.input !== "object" || Array.isArray(args.input) || typeof args.tool_use_id !== "string" || !args.tool_use_id.length || args.tool_use_id.length > 256)
@@ -12281,7 +12649,7 @@ function buildNativePermissionProbe(request) {
         charge(value === null ? 4 : typeof value === "boolean" ? value ? 4 : 5 : String(value).length);
         return value;
       }
-      if (!value || typeof value !== "object" || types16.isProxy(value) || ancestors.has(value))
+      if (!value || typeof value !== "object" || types17.isProxy(value) || ancestors.has(value))
         throw new Error;
       const array = Array.isArray(value), prototype = Object.getPrototypeOf(value);
       if (array ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null)
@@ -17881,7 +18249,7 @@ function intersection(left, right) {
     right
   });
 }
-function record2(keyType, valueType, params) {
+function record3(keyType, valueType, params) {
   if (!valueType || !valueType._zod) {
     return new ZodRecord({
       type: "record",
@@ -18906,7 +19274,7 @@ var init_types = __esm(() => {
   });
   FormElicitationCapabilitySchema = intersection(object12({
     applyDefaults: boolean2().optional()
-  }), record2(string3(), unknown()));
+  }), record3(string3(), unknown()));
   ElicitationCapabilitySchema = preprocess((value) => {
     if (value && typeof value === "object" && !Array.isArray(value)) {
       if (Object.keys(value).length === 0) {
@@ -18917,7 +19285,7 @@ var init_types = __esm(() => {
   }, intersection(object12({
     form: FormElicitationCapabilitySchema.optional(),
     url: AssertObjectSchema.optional()
-  }), record2(string3(), unknown()).optional()));
+  }), record3(string3(), unknown()).optional()));
   ClientTasksCapabilitySchema = looseObject({
     list: AssertObjectSchema.optional(),
     cancel: AssertObjectSchema.optional(),
@@ -18940,7 +19308,7 @@ var init_types = __esm(() => {
     }).optional()
   });
   ClientCapabilitiesSchema = object12({
-    experimental: record2(string3(), AssertObjectSchema).optional(),
+    experimental: record3(string3(), AssertObjectSchema).optional(),
     sampling: object12({
       context: AssertObjectSchema.optional(),
       tools: AssertObjectSchema.optional()
@@ -18950,7 +19318,7 @@ var init_types = __esm(() => {
       listChanged: boolean2().optional()
     }).optional(),
     tasks: ClientTasksCapabilitySchema.optional(),
-    extensions: record2(string3(), AssertObjectSchema).optional()
+    extensions: record3(string3(), AssertObjectSchema).optional()
   });
   InitializeRequestParamsSchema = BaseRequestParamsSchema.extend({
     protocolVersion: string3(),
@@ -18962,7 +19330,7 @@ var init_types = __esm(() => {
     params: InitializeRequestParamsSchema
   });
   ServerCapabilitiesSchema = object12({
-    experimental: record2(string3(), AssertObjectSchema).optional(),
+    experimental: record3(string3(), AssertObjectSchema).optional(),
     logging: AssertObjectSchema.optional(),
     completions: AssertObjectSchema.optional(),
     prompts: object12({
@@ -18976,7 +19344,7 @@ var init_types = __esm(() => {
       listChanged: boolean2().optional()
     }).optional(),
     tasks: ServerTasksCapabilitySchema.optional(),
-    extensions: record2(string3(), AssertObjectSchema).optional()
+    extensions: record3(string3(), AssertObjectSchema).optional()
   });
   InitializeResultSchema = ResultSchema.extend({
     protocolVersion: string3(),
@@ -19063,7 +19431,7 @@ var init_types = __esm(() => {
   ResourceContentsSchema = object12({
     uri: string3(),
     mimeType: optional(string3()),
-    _meta: record2(string3(), unknown()).optional()
+    _meta: record3(string3(), unknown()).optional()
   });
   TextResourceContentsSchema = ResourceContentsSchema.extend({
     text: string3()
@@ -19168,7 +19536,7 @@ var init_types = __esm(() => {
   });
   GetPromptRequestParamsSchema = BaseRequestParamsSchema.extend({
     name: string3(),
-    arguments: record2(string3(), string3()).optional()
+    arguments: record3(string3(), string3()).optional()
   });
   GetPromptRequestSchema = RequestSchema.extend({
     method: literal("prompts/get"),
@@ -19178,34 +19546,34 @@ var init_types = __esm(() => {
     type: literal("text"),
     text: string3(),
     annotations: AnnotationsSchema.optional(),
-    _meta: record2(string3(), unknown()).optional()
+    _meta: record3(string3(), unknown()).optional()
   });
   ImageContentSchema = object12({
     type: literal("image"),
     data: Base64Schema,
     mimeType: string3(),
     annotations: AnnotationsSchema.optional(),
-    _meta: record2(string3(), unknown()).optional()
+    _meta: record3(string3(), unknown()).optional()
   });
   AudioContentSchema = object12({
     type: literal("audio"),
     data: Base64Schema,
     mimeType: string3(),
     annotations: AnnotationsSchema.optional(),
-    _meta: record2(string3(), unknown()).optional()
+    _meta: record3(string3(), unknown()).optional()
   });
   ToolUseContentSchema = object12({
     type: literal("tool_use"),
     name: string3(),
     id: string3(),
-    input: record2(string3(), unknown()),
-    _meta: record2(string3(), unknown()).optional()
+    input: record3(string3(), unknown()),
+    _meta: record3(string3(), unknown()).optional()
   });
   EmbeddedResourceSchema = object12({
     type: literal("resource"),
     resource: union([TextResourceContentsSchema, BlobResourceContentsSchema]),
     annotations: AnnotationsSchema.optional(),
-    _meta: record2(string3(), unknown()).optional()
+    _meta: record3(string3(), unknown()).optional()
   });
   ResourceLinkSchema = ResourceSchema.extend({
     type: literal("resource_link")
@@ -19245,17 +19613,17 @@ var init_types = __esm(() => {
     description: string3().optional(),
     inputSchema: object12({
       type: literal("object"),
-      properties: record2(string3(), AssertObjectSchema).optional(),
+      properties: record3(string3(), AssertObjectSchema).optional(),
       required: array4(string3()).optional()
     }).catchall(unknown()),
     outputSchema: object12({
       type: literal("object"),
-      properties: record2(string3(), AssertObjectSchema).optional(),
+      properties: record3(string3(), AssertObjectSchema).optional(),
       required: array4(string3()).optional()
     }).catchall(unknown()).optional(),
     annotations: ToolAnnotationsSchema.optional(),
     execution: ToolExecutionSchema.optional(),
-    _meta: record2(string3(), unknown()).optional()
+    _meta: record3(string3(), unknown()).optional()
   });
   ListToolsRequestSchema = PaginatedRequestSchema.extend({
     method: literal("tools/list")
@@ -19265,7 +19633,7 @@ var init_types = __esm(() => {
   });
   CallToolResultSchema = ResultSchema.extend({
     content: array4(ContentBlockSchema).default([]),
-    structuredContent: record2(string3(), unknown()).optional(),
+    structuredContent: record3(string3(), unknown()).optional(),
     isError: boolean2().optional()
   });
   CompatibilityCallToolResultSchema = CallToolResultSchema.or(ResultSchema.extend({
@@ -19273,7 +19641,7 @@ var init_types = __esm(() => {
   }));
   CallToolRequestParamsSchema = TaskAugmentedRequestParamsSchema.extend({
     name: string3(),
-    arguments: record2(string3(), unknown()).optional()
+    arguments: record3(string3(), unknown()).optional()
   });
   CallToolRequestSchema = RequestSchema.extend({
     method: literal("tools/call"),
@@ -19322,7 +19690,7 @@ var init_types = __esm(() => {
     content: array4(ContentBlockSchema).default([]),
     structuredContent: object12({}).loose().optional(),
     isError: boolean2().optional(),
-    _meta: record2(string3(), unknown()).optional()
+    _meta: record3(string3(), unknown()).optional()
   });
   SamplingContentSchema = discriminatedUnion("type", [TextContentSchema, ImageContentSchema, AudioContentSchema]);
   SamplingMessageContentBlockSchema = discriminatedUnion("type", [
@@ -19335,7 +19703,7 @@ var init_types = __esm(() => {
   SamplingMessageSchema = object12({
     role: RoleSchema,
     content: union([SamplingMessageContentBlockSchema, array4(SamplingMessageContentBlockSchema)]),
-    _meta: record2(string3(), unknown()).optional()
+    _meta: record3(string3(), unknown()).optional()
   });
   CreateMessageRequestParamsSchema = TaskAugmentedRequestParamsSchema.extend({
     messages: array4(SamplingMessageSchema),
@@ -19448,7 +19816,7 @@ var init_types = __esm(() => {
     message: string3(),
     requestedSchema: object12({
       type: literal("object"),
-      properties: record2(string3(), PrimitiveSchemaDefinitionSchema),
+      properties: record3(string3(), PrimitiveSchemaDefinitionSchema),
       required: array4(string3()).optional()
     })
   });
@@ -19472,7 +19840,7 @@ var init_types = __esm(() => {
   });
   ElicitResultSchema = ResultSchema.extend({
     action: _enum(["accept", "decline", "cancel"]),
-    content: preprocess((val) => val === null ? undefined : val, record2(string3(), union([string3(), number2(), boolean2(), array4(string3())])).optional())
+    content: preprocess((val) => val === null ? undefined : val, record3(string3(), union([string3(), number2(), boolean2(), array4(string3())])).optional())
   });
   ResourceTemplateReferenceSchema = object12({
     type: literal("ref/resource"),
@@ -19489,7 +19857,7 @@ var init_types = __esm(() => {
       value: string3()
     }),
     context: object12({
-      arguments: record2(string3(), string3()).optional()
+      arguments: record3(string3(), string3()).optional()
     }).optional()
   });
   CompleteRequestSchema = RequestSchema.extend({
@@ -19506,7 +19874,7 @@ var init_types = __esm(() => {
   RootSchema = object12({
     uri: string3().startsWith("file://"),
     name: string3().optional(),
-    _meta: record2(string3(), unknown()).optional()
+    _meta: record3(string3(), unknown()).optional()
   });
   ListRootsRequestSchema = RequestSchema.extend({
     method: literal("roots/list"),
@@ -28261,12 +28629,12 @@ var init_claude_channel_evidence = __esm(() => {
 
 // src/adapters/claude-channel.ts
 import { readFileSync as readFileSync7 } from "fs";
-import { isAbsolute as isAbsolute6, join as join23 } from "path";
+import { isAbsolute as isAbsolute6, join as join24 } from "path";
 import { homedir } from "os";
 function roles2() {
   const read = (name) => {
     try {
-      return JSON.parse(readFileSync7(join23(projectRoot2, ".agenthub", name), "utf8")).roles ?? {};
+      return JSON.parse(readFileSync7(join24(projectRoot2, ".agenthub", name), "utf8")).roles ?? {};
     } catch {
       return {};
     }
@@ -28285,7 +28653,7 @@ function sessionProfile() {
     for (const name of ["config.json", "config.local.json"]) {
       let data;
       try {
-        data = JSON.parse(readFileSync7(join23(projectRoot2, ".agenthub", name), "utf8"));
+        data = JSON.parse(readFileSync7(join24(projectRoot2, ".agenthub", name), "utf8"));
       } catch (error) {
         if (error.code === "ENOENT")
           continue;
@@ -28311,7 +28679,7 @@ function sessionRoles() {
     const read = (name) => {
       let raw;
       try {
-        raw = JSON.parse(readFileSync7(join23(projectRoot2, ".agenthub", name), "utf8")).catalog_roles;
+        raw = JSON.parse(readFileSync7(join24(projectRoot2, ".agenthub", name), "utf8")).catalog_roles;
       } catch {
         return {};
       }
@@ -28329,14 +28697,14 @@ function sessionRoles() {
 }
 function sessionSupported() {
   try {
-    return (JSON.parse(readFileSync7(join23(stateDir, "status.json"), "utf8")).features ?? []).includes("session_identity");
+    return (JSON.parse(readFileSync7(join24(stateDir, "status.json"), "utf8")).features ?? []).includes("session_identity");
   } catch {
     return false;
   }
 }
 function peerHeld() {
   try {
-    const status = JSON.parse(readFileSync7(join23(stateDir, "status.json"), "utf8"));
+    const status = JSON.parse(readFileSync7(join24(stateDir, "status.json"), "utf8"));
     const peer = status.peers?.[peerId];
     if (channel && peer?.toolsOnly && !peer.claiming)
       return false;
@@ -28550,7 +28918,7 @@ var init_claude_channel = __esm(async () => {
   unidentified = toolsMode && !process.env.AGENTHUB_PEER_ID;
   peerId = process.env.AGENTHUB_PEER_ID ?? (toolsMode ? "" : "claude");
   deliveryOnly = process.env.AGENTHUB_DELIVERY_ONLY === "true";
-  claudeHome = process.env.CLAUDE_CONFIG_DIR && isAbsolute6(process.env.CLAUDE_CONFIG_DIR) ? process.env.CLAUDE_CONFIG_DIR : join23(homedir(), ".claude");
+  claudeHome = process.env.CLAUDE_CONFIG_DIR && isAbsolute6(process.env.CLAUDE_CONFIG_DIR) ? process.env.CLAUDE_CONFIG_DIR : join24(homedir(), ".claude");
   channelEvidence = !toolsMode ? currentClaudeChannelEvidence() : "unknown";
   channel = !toolsMode && channelEvidence === "development-channel-launch";
   profile2 = sessionProfile();
@@ -28616,17 +28984,17 @@ var init_claude_channel = __esm(async () => {
 // src/adapters/claude-relay.ts
 init_channel_project_base();
 init_claude_connection_policy();
-import { lstatSync as lstatSync21, readFileSync as readFileSync8 } from "fs";
+import { lstatSync as lstatSync22, readFileSync as readFileSync8 } from "fs";
 import { createConnection } from "net";
 import { homedir as homedir2 } from "os";
-import { dirname as dirname6, isAbsolute as isAbsolute7, join as join24, sep as sep4 } from "path";
+import { dirname as dirname7, isAbsolute as isAbsolute7, join as join25, sep as sep4 } from "path";
 var LINE_LIMIT = 1024 * 1024;
 var REPLY_LIMIT = 8 * LINE_LIMIT;
 var CONNECT_TIMEOUT_MS = 3000;
 var MAX_PENDING = 128;
 function readDescriptor(project) {
   try {
-    const row = JSON.parse(readFileSync8(join24(project.stateDir, "status.json"), "utf8"));
+    const row = JSON.parse(readFileSync8(join25(project.stateDir, "status.json"), "utf8"));
     if (typeof row.cwd !== "string" || typeof row.projectId !== "string" || typeof row.instanceId !== "string")
       return;
     return row;
@@ -28638,7 +29006,7 @@ function endpointPath(status) {
   if (status.mcpServing !== true || typeof status.mcpSocket !== "string" || !isAbsolute7(status.mcpSocket) || !/^[a-zA-Z0-9_-]+$/.test(status.projectId) || !status.mcpSocket.endsWith(`${sep4}run${sep4}${status.projectId}${sep4}mcp.sock`))
     return;
   try {
-    const file = lstatSync21(status.mcpSocket), parent = lstatSync21(dirname6(status.mcpSocket)), uid = process.getuid?.();
+    const file = lstatSync22(status.mcpSocket), parent = lstatSync22(dirname7(status.mcpSocket)), uid = process.getuid?.();
     if (!file.isSocket() || !parent.isDirectory() || (file.mode & 511) !== 384 || (parent.mode & 511) !== 448)
       return;
     if (uid !== undefined && (file.uid !== uid || parent.uid !== uid))
@@ -28685,7 +29053,7 @@ async function relay(project, initial, peer) {
   const tools = process.env.AGENTHUB_MODE === "tools";
   const configuredHome = process.env.CLAUDE_CONFIG_DIR;
   const cwd = process.cwd(), channelRequested = process.env.AGENTHUB_CHANNEL === "1";
-  const home = configuredHome && isAbsolute7(configuredHome) ? configuredHome : join24(homedir2(), ".claude");
+  const home = configuredHome && isAbsolute7(configuredHome) ? configuredHome : join25(homedir2(), ".claude");
   const nativeSession = process.env.CLAUDE_CODE_SESSION_ID, launchId = process.env.AGENTHUB_LAUNCH_ID;
   const readyId = `ahub-relay-${crypto.randomUUID()}`;
   let socket, ready = false, initialized = false, ownsStdio = false, stopped = false;
@@ -28853,7 +29221,7 @@ async function relay(project, initial, peer) {
     if (!status || !path)
       return;
     try {
-      const token = readFileSync8(join24(project.stateDir, "control-token"), "utf8").trim();
+      const token = readFileSync8(join25(project.stateDir, "control-token"), "utf8").trim();
       return token ? connect(status, path, token) : undefined;
     } catch {
       return;
