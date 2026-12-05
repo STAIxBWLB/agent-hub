@@ -7844,6 +7844,8 @@ A launch from an Orca pane records `ORCA_PANE_KEY`, `ORCA_TAB_ID` and `ORCA_WORK
 
 When a delivery to a peer whose launch record holds an Orca pane key has stayed queued for two minutes, the daemon asks Orca for that pane's state: one `orca agent list --json --worktree id:<worktree id>` read, killed after five seconds, at most once a minute per peer, taking the one row whose `paneKey` equals the record's. A state of `blocked` or `waiting` raises one Attention item at level act, "<peer> waits for you in Orca: orca terminal switch --terminal <handle>"; it clears when the state changes or the delivery is accepted. A peer without a recorded pane is never read, and an error, a timeout, a missing row or any other state raises nothing. The hub reads only and never answers the prompt. `orcaPaneEveryMs` (daemon option, default 30 s) is the check cadence, not the read rate. Receipt: `docs/verification/2026-12-01-1811-orca-agent-list.md`.
 
+Orca companions can read optional `accountLabel` and `orcaPaneKey` on peer rows in a person's `ahub status --json`. The pane key comes from the current live launcher record. `ahub launch-line <kind> --json` returns a terminal command and a project environment overlay for `claude` or `codex` on a running hub. The query starts nothing. See [companion CLI v2](contracts/companion-cli-v2.json).
+
 ## Herdr companion (moved, #1199)
 
 The Herdr companion moved to [STAIxBWLB/ahub-herdr](https://github.com/STAIxBWLB/ahub-herdr) (#1387). Its code, tests and receipts live there; nothing of it remains in this repository. It is a mod folder the person copies into Herdr, not an ahub dependency. It stays off here, and its native receipts are person-run and not run.

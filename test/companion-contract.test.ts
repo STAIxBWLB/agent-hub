@@ -11,6 +11,7 @@ import { hubGitSync } from "../src/hub/git.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { Registry } from "../src/hub/registry.ts";
 import { shellQuote } from "../src/cli/shell-quote.ts";
+import { processSignature } from "../src/pi/process-signature.ts";
 import { needs } from "../src/ui/needs.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -76,7 +77,7 @@ function conform(rules: Record<string, Rule>, doc: unknown): string[] {
   return bad;
 }
 
-async function fixture() {
+async function fixture(companion = false) {
   const root = mkdtempSync(join(tmpdir(), "ahub-companion-contract-")), cwd = join(root, "repo"), home = join(root, "hub");
   mkdirSync(cwd); cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const vars = { HOME: join(root, "person"), AGENTHUB_HOME: home, CLAUDE_CONFIG_DIR: join(root, "claude"), AMEM_HOME: join(root, "memory") };
@@ -86,7 +87,11 @@ async function fixture() {
   expect(hubGitSync(["init", "-q"], { cwd, encoding: "utf8", timeout: 1000 }).status).toBe(0);
   writeFileSync(join(cwd, ".agenthub/config.json"), JSON.stringify({ batch_ms: 0, memory: { enabled: false }, research: { enabled: false }, pi: { auto_start: false } }));
   // A declared channel instance nobody attached: the detached peer row.
-  writeFileSync(join(cwd, ".agenthub/config.local.json"), JSON.stringify({ instances: { "claude-2": { kind: "claude", roles: ["reviewer"] } } }));
+  if (companion) mkdirSync(vars.CLAUDE_CONFIG_DIR, { recursive: true });
+  writeFileSync(join(cwd, ".agenthub/config.local.json"), JSON.stringify({
+    instances: { "claude-2": { kind: "claude", roles: ["reviewer"], ...(companion ? { account: "lab" } : {}) } },
+    ...(companion ? { accounts: { lab: { kind: "claude", home: vars.CLAUDE_CONFIG_DIR } } } : {}),
+  }));
   const registry = new Registry(join(home, "registry.db")), project = registry.register(cwd); cleanups.push(() => registry.close());
   const daemon = await startDaemon({ cwd: project.root, stateDir: project.stateDir, projectId: project.id, instanceId: "context-instance", controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false, config: loadConfig(cwd) });
   let stopped = false; const stop = async () => { if (!stopped) { stopped = true; await daemon.stop(); } }; cleanups.push(stop);
@@ -114,14 +119,15 @@ async function fixture() {
   const gone = new Busy("paused-away"); daemon.bus.add(gone); await gone.start(); await gone.stop();
   const paused = await person.request({ t: "pause", peer: "paused-away" }); expect(paused.ok, JSON.stringify(paused)).toBe(true);
   await until(() => daemon.bus.queueSummary("held").needsReview === 1, "held delivery");
-  return { home, project, person, stop };
+  return { root, home, project, person, stop };
 }
 
-async function cli(home: string, cwd: string, args: string[]) {
+async function cli(home: string, cwd: string, args: string[], preload?: string) {
   const env = { ...process.env };
   for (const key of Object.keys(env)) if (key.startsWith("AGENTHUB_") || ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT", "CODEX_THREAD_ID", "QWEN_CODE", "QWEN_CODE_SESSION_ID", "KIMI_CODE"].includes(key)) delete env[key];
   env.AGENTHUB_HOME = home;
-  const child = Bun.spawn([process.execPath, join(ROOT, "src/cli/main.ts"), ...args], { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const entry = preload ? ["--preload", preload, join(ROOT, "src/cli/main.js")] : [join(ROOT, "src/cli/main.ts")];
+  const child = Bun.spawn([process.execPath, ...entry, ...args], { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   return { code, stdout, stderr };
 }
@@ -233,3 +239,75 @@ test("ahub runtime, scripts, plugins and package never name a companion reposito
   expect(existsSync(marketplace)).toBe(true);
   expect(JSON.parse(readFileSync(marketplace, "utf8")).plugins.map((p: { name: string }) => p.name)).toEqual(["agent-hub"]);
 });
+
+const companionV2 = JSON.parse(readFileSync(join(ROOT, "docs/contracts/companion-cli-v2.json"), "utf8")) as {
+  version: number;
+  status: Record<string, Rule>;
+  launchLine: { kinds: string[]; startsProcess: boolean; response: Record<string, Rule> };
+};
+
+test("companion status v2 carries the named account and live local Orca pane without home or stale pane data", async () => {
+  const f = await fixture(true);
+  const launcherSignature = processSignature(process.pid);
+  expect(launcherSignature).toBeTruthy();
+  const launch = {
+    peer: "claude", projectRoot: f.project.root, stateDir: f.project.stateDir, instanceId: "context-instance",
+    launcherPid: process.pid, launcherSignature, launchId: "fixture-launch", handle: "fixture-handle",
+    incarnationId: "fixture-incarnation", worktreeId: "fixture-worktree", paneKey: "tab:leaf", env: {},
+  };
+  const record = join(f.project.stateDir, "terminal-recovery.json");
+  writeFileSync(record, JSON.stringify([launch]));
+  const out = await cli(f.home, f.project.root, ["status", "--json"]);
+  expect(out.code, out.stderr).toBe(0);
+  const status = JSON.parse(out.stdout);
+  expect(companionV2.version).toBe(2);
+  expect(conform(contract.status, status)).toEqual([]);
+  expect(conform(companionV2.status, status)).toEqual([]);
+  expect(status.peers["claude-2"]).toHaveProperty("accountLabel", "lab");
+  expect(status.peers.claude).toHaveProperty("orcaPaneKey", "tab:leaf");
+  expect(status.peers.local).not.toHaveProperty("accountLabel");
+  expect(status.peers.local).not.toHaveProperty("orcaPaneKey");
+  expect(JSON.stringify(status.peers)).not.toContain(join(f.root, "claude"));
+  writeFileSync(record, JSON.stringify([{ ...launch, instanceId: "previous-instance" }]));
+  const stale = await cli(f.home, f.project.root, ["status", "--json"]);
+  expect(stale.code, stale.stderr).toBe(0);
+  expect(JSON.parse(stale.stdout).peers.claude).not.toHaveProperty("orcaPaneKey");
+}, 60_000);
+
+test("companion launch-line v2 returns a bound command and environment with every child-process entry blocked", async () => {
+  const f = await fixture();
+  const marker = join(f.root, "child-attempt"), preload = join(f.root, "no-child.ts");
+  writeFileSync(preload, `import { appendFileSync } from "node:fs";
+import * as childProcess from "node:child_process";
+import { mock } from "bun:test";
+function deny() {
+  appendFileSync(${JSON.stringify(marker)}, new Error("child attempted").stack + "\\n");
+  throw new Error("companion launch-line must start no child process");
+}
+const ports = { ...childProcess, spawn: deny, spawnSync: deny, exec: deny, execSync: deny, execFile: deny, execFileSync: deny, fork: deny };
+mock.module("node:child_process", () => ports);
+mock.module("child_process", () => ports);
+Reflect.set(Bun, "spawn", deny);
+Reflect.set(Bun, "spawnSync", deny);
+Reflect.set(process, "execve", deny);
+`);
+  expect(companionV2.launchLine.startsProcess).toBe(false);
+  for (const kind of companionV2.launchLine.kinds) {
+    const out = await cli(f.home, f.project.root, ["launch-line", kind, "--json"], preload);
+    expect(out.code, out.stderr).toBe(0);
+    const response = JSON.parse(out.stdout);
+    expect(conform(companionV2.launchLine.response, response)).toEqual([]);
+    expect(response).toEqual({ command: `ahub --project ${shellQuote(f.project.root)} ${kind}`, env: {
+      AGENTHUB_PROJECT_DIR: f.project.root, AGENTHUB_STATE_DIR: f.project.stateDir,
+    } });
+  }
+  const unknown = await cli(f.home, f.project.root, ["launch-line", "local", "--json"], preload);
+  expect(unknown.code).toBe(1);
+  expect(unknown.stdout).toBe("");
+  expect(unknown.stderr).toContain("no companion launch for this kind");
+  await f.stop();
+  const stopped = await cli(f.home, f.project.root, ["launch-line", "claude", "--json"], preload);
+  expect(stopped.code).toBe(1);
+  expect(stopped.stdout).toBe("");
+  expect(existsSync(marker), existsSync(marker) ? readFileSync(marker, "utf8") : "").toBe(false);
+}, 60_000);

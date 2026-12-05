@@ -10775,6 +10775,10 @@ export async function startDaemon(opts: DaemonOptions) {
       case "status": {
         const sendStatus = () => {
           const current = status(c.role === "console", false, true, c.role === "console" || (c.role === "tools" || c.role === "peer") && c.peer === conductorPeer(config.roles), c.role === "console");
+          if (c.role === "console" && msg.companion === true) for (const [id, row] of Object.entries(current.peers)) {
+            const label = peerAccountLabel(id);
+            if (label !== undefined) Object.assign(row, { accountLabel: label });
+          }
           // #1798 T3, display only: whether this tools connection runs under the launch the peer's current channel socket attached with. It labels a startup
           // notice and decides nothing: not admission, routing, delivery or permissions. Anyone holding the control token can send any launch id, so it is
           // a hint, never evidence. Per request, never cached or stored; the launch id itself is never returned, logged or recorded. Absent for every

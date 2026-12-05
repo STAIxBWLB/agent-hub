@@ -114,7 +114,8 @@ if (argv[0] === "upgrade") {
 const [, ...rest] = argv;
 let selected: { root: string; stateDir: string };
 try {
-  if (selector) {
+  if (argv[0] === "launch-line") selected = (await import("./launch-line-project.ts")).launchLineProject(selector);
+  else if (selector) {
     const projects = registeredProjects();
     {
       const known = projects.find((p) => p.id === selector);
