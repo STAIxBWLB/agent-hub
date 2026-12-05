@@ -358,7 +358,7 @@ test("every COMPAT entry names a receipt that exists and has a watcher source, s
   }
   // The receipt to repeat is the newest one for each of the three #843 AC5 CLIs.
   expect(COMPAT.jcode.receipt).toBe("docs/verification/2026-11-22-jcode-1.0.3.md");
-  expect(COMPAT.agy.receipt).toBe("docs/verification/2026-12-02-agy-1.5.21.md");
+  expect(COMPAT.agy.receipt).toBe("docs/verification/2026-12-05-agy-1.5.24.md");
   expect(COMPAT.pi.receipt).toBe("docs/verification/2026-11-26-compat-pi-1.6.1.md");
 });
 
