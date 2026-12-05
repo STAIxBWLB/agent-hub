@@ -45,7 +45,7 @@ const actual = new Set(pack.files.map((file) => file.path));
 for (const path of [
   ...expected,
   'src/cli/main.js', 'src/cli/main.ts', 'src/cli/statusline-tee.ts',
-  '.claude-plugin/marketplace.json', 'plugins/agent-hub/server.js',
+  '.claude-plugin/marketplace.json', 'plugins/agent-hub/server.js', 'plugins/agent-hub/relay-launcher.js',
   'plugins/agent-hub/.claude-plugin/plugin.json', 'plugins/agent-hub/.mcp.json',
   'templates/AGENTS.block.md',
   'templates/roles/NOTICE.md', 'plugins/agent-hub/ROLE-NOTICE.md',
