@@ -53,7 +53,20 @@ async function launchWithCallbackFault(project: Project, options: Partial<Daemon
     if (wrapped || !arg.websocket) return serve(arg);
     wrapped = true;
     const websocket = arg.websocket as WebSocketHandler<{ authed?: boolean }>;
-    const fetch = arg.fetch!;
+    const fetch = arg.fetch!, message = websocket.message;
+    // Keep the handler object identity: the daemon's in-process MCP link calls this same object.
+    websocket.message = (socket: ServerWebSocket<{ authed?: boolean }>, value) => {
+      const request = String(value);
+      const fault = mode === "control-ws" ? '"host-receipt-fault"' : mode === "mcp" ? '"t":"status"' : undefined;
+      if (!fault || !socket.data.authed || !request.includes(fault)) return message(socket, value);
+      const faulty = new Proxy(socket, {
+        get(_target, key) {
+          if (key === "data") throw new Error(`host receipt ${mode} fault in A`);
+          return Reflect.get(socket, key, socket);
+        },
+      });
+      return message(faulty, value);
+    };
     return serve({ ...arg,
       fetch(req, server) {
         if (mode === "fetch" && new URL(req.url).pathname === "/host-receipt-fault") {
@@ -61,20 +74,14 @@ async function launchWithCallbackFault(project: Project, options: Partial<Daemon
         }
         return fetch.call(server, req, server);
       },
-      websocket: { ...websocket, message(socket: ServerWebSocket<{ authed?: boolean }>, value) {
-        if (mode === "control-ws" && socket.data.authed && String(value).includes('"host-receipt-fault"')) {
-          throw new Error("host receipt control-ws fault in A");
-        }
-        websocket.message(socket, value);
-      } },
     } as Parameters<typeof Bun.serve>[0]);
   }) as typeof Bun.serve;
   try { return await launchDaemon(project, options); }
   finally { Bun.serve = serve; }
 }
 
-const launch: Launch = async (project, { hostId }) => {
-  const options = { context: hostedProjectContext(project, process.env), hostId };
+const launch: Launch = async (project, { hostId, runControlWebSocket }) => {
+  const options = { context: hostedProjectContext(project, process.env), hostId, runControlWebSocket };
   if (project.id === "A" && (mode === "delay" || mode === "chunked")) {
     await Bun.$`git -C ${project.root} init -q`.quiet();
     await Bun.$`git -C ${project.root} remote add origin https://github.com/fixture/repo.git`.quiet();
@@ -84,8 +91,8 @@ const launch: Launch = async (project, { hostId }) => {
       instances: { [peer]: { kind: "claude", start_mode: "headless", roles: ["implementer"], worktree: ".worktrees/worker" } },
     } }), release() {} };
   }
-  const daemon = project.id === "A" && (mode === "fetch" || mode === "control-ws")
-    ? await launchWithCallbackFault(project, options) : await launchDaemon(project, options);
+  const daemon = project.id === "A" && (mode === "fetch" || mode === "control-ws" || mode === "mcp")
+    ? await launchWithCallbackFault(project, mode === "mcp" ? { ...options, mcpServe: true, mcpHome: process.env.AGENTHUB_HOME } : options) : await launchDaemon(project, options);
   return { daemon, release() {} };
 };
 
@@ -113,8 +120,9 @@ if (mode === "standalone") {
     for (const project of projects.slice(1)) await host.add(project);
     await publish("ready.json", { pid: process.pid, hostId: host.id, version: VERSION, bun: Bun.version });
   }
-  if (mode === "fetch" || mode === "control-ws") {
+  if (mode === "fetch" || mode === "control-ws" || mode === "mcp") {
     await waitForGo(host);
+    if (mode !== "fetch") while (host.has("A")) await Bun.sleep(5);
     await publish("outcome.json", { running: host.ids.slice().sort(), logs });
   }
   await host.done;
