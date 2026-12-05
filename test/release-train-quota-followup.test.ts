@@ -5,20 +5,25 @@ import { join } from "node:path";
 import { startDaemon, DEFAULT_CONFIG } from "../src/hub/daemon.ts";
 import { Board } from "../src/hub/board.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
+import { untilThrowLoopSleepIntervalAsyncP1 as until } from "./helpers/until.ts";
 
 async function rig(softLimit: number, run: (r: {
   daemon: Awaited<ReturnType<typeof startDaemon>>; person: ControlClient; board: Board; id: number;
   cut: () => Promise<any>;
-}) => Promise<void>) {
+}) => Promise<void>, declaredClaude = false) {
   const root = mkdtempSync(join(tmpdir(), "ahub-train-quota-")), stateDir = join(root, "state");
   let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined, person: ControlClient | undefined, board: Board | undefined;
   try {
     mkdirSync(join(root, ".agenthub")); writeFileSync(join(root, ".agenthub/sdlc.toml"), 'mode = "advise"\n');
+    const lab = join(root, "claude-lab");
+    if (declaredClaude) mkdirSync(lab);
     daemon = await startDaemon({ cwd: root, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
       releaseHostAdmission: async () => ({ admitted: true, current: () => true, close: async () => {} }),
       config: { ...DEFAULT_CONFIG, batch_ms: 0, budget: { ...DEFAULT_CONFIG.budget, kimi_tokens_5h: softLimit },
-        instances: { "claude-review": { kind: "claude", roles: ["reviewer"], start_mode: "headless" } },
-        roster: { claude: true, "claude-review": true, codex: true, kimi: true, qwen: true, jcode: true, pi: true, local: false },
+        ...(declaredClaude ? { accounts: { lab: { kind: "claude", home: lab } } } : {}),
+        instances: { "claude-review": { kind: "claude", roles: ["reviewer"], start_mode: "headless" },
+          ...(declaredClaude ? { "claude-2": { kind: "claude" as const, roles: ["reviewer" as const] } } : {}) },
+        roster: { claude: true, "claude-review": true, ...(declaredClaude ? { "claude-2": true } : {}), codex: true, kimi: true, qwen: true, jcode: true, pi: true, local: false },
         memory: { ...DEFAULT_CONFIG.memory, enabled: false, native: false }, snapshots: { enabled: false, keep: 1 },
         inference: { ...DEFAULT_CONFIG.inference, enabled: false }, mlx: { ...DEFAULT_CONFIG.mlx, enabled: false } } });
     person = await ControlClient.connect(stateDir, { role: "console" });
@@ -91,4 +96,25 @@ test("a headless reviewer retains its shared account quota source when the base 
     expect(await person.request({ t: "budget", set: { peer: "claude-review", used: 0.1, resetsInMs: 60_000 } })).toMatchObject({ ok: true });
     expect(await cut()).toMatchObject({ ok: true });
   });
+});
+
+test("#1941 release quota uses the default account's headroom and pause beside a declared Claude account", async () => {
+  await rig(0, async ({ daemon, person, cut }) => {
+    // The base session keeps its named account even while offline. The unaccounted channel is the only release participant.
+    const namedBase = { ...idle("claude"), state: "offline" as const, accountLabel: "lab" };
+    daemon.bus.add(namedBase);
+    daemon.bus.add(idle("claude-2"));
+    const set = (used: number) => person.request({ t: "budget", set: { peer: "claude-2", used, resetsInMs: 60_000 } });
+    expect(await cut()).toMatchObject({ ok: false, error: expect.stringContaining("claude-2: quota window unknown") });
+
+    expect(await set(0.99)).toMatchObject({ ok: true });
+    await until(async () => !!(await person.request({ t: "budget" })).budget["claude:default"]?.paused, "default account pause");
+    const paused = await cut();
+    expect(paused).toMatchObject({ ok: false, error: expect.stringContaining("claude-2: paused quota window") });
+    expect(String(paused.error)).not.toContain("claude-2: no quota source");
+
+    expect(await person.request({ t: "budget", resume: "claude-2" })).toMatchObject({ ok: true });
+    expect(await set(0.1)).toMatchObject({ ok: true });
+    expect(await cut()).toMatchObject({ ok: true });
+  }, true);
 });

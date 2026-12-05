@@ -808,8 +808,8 @@ export async function startDaemon(opts: DaemonOptions) {
   };
   // #514b: undo resolves the managed checklist key, which is not a settings row, and every other key through the project-scoped lookup above (declared instances, the adapter catalog, a stale roster key).
   const undoableDef = (key: unknown): SettingDef | string => key === AUTONOMY_UNDO.key ? AUTONOMY_UNDO : key === LEARN_CHECKLIST.key ? LEARN_CHECKLIST : settingDef(key);
-  // #1810: the budget key of a peer is its account, plus `:<label>` when its session runs under a declared account. An undeclared home keeps the bare key (today's), a key built here
-  // resolves to itself (the budget requires an idempotent resolver), and no peer id contains a colon.
+  // #1810/#1941: declared kinds use `<kind>:<label>` or `<kind>:default`; other kinds keep the bare key.
+  // An account key resolves to itself, and no peer id contains a colon.
   // Any peer that carries an `accountLabel` (the channel peer does) reports it; this is a read of a display label, not a host branch on the peer class.
   // A session's label comes from its home; a daemon-owned instance's from its declared `account` (#1810 AC3), so both budget under `<kind>:<label>`.
   const peerAccountLabel = (peer: string): string | undefined => (bus.peers.get(peer) as { accountLabel?: string } | undefined)?.accountLabel ?? declarations[peer]?.account;
@@ -2579,7 +2579,7 @@ export async function startDaemon(opts: DaemonOptions) {
     const headroom = budget.headroom(), rows = [...bus.peers].filter(([, peer]) => peer.state !== "offline");
     const reasons: string[] = [], notes: string[] = [];
     for (const [id] of rows) {
-      const definition = definitionOf(id), account = definition?.budget?.account ?? id;
+      const definition = definitionOf(id), account = accountOf(id);
       if (manualPaused.has(id)) reasons.push(`${id}: manual pause; ahub resume ${id}`);
       if (budget.record(account)) reasons.push(`${id}: paused quota window; inspect ahub budget or ahub budget resume ${id}`);
       if (definition && (!definition.budget || definition.budget.quotaExempt)) continue;
