@@ -3428,8 +3428,8 @@
     {
       "id": "reviewer-declared-kind-modulo",
       "file": "src/hub/reviewer-pool.ts",
-      "search": "const start = ((seed % declaredKinds.length) + declaredKinds.length) % declaredKinds.length;",
-      "replacement": "const start = ((seed % kinds.length) + kinds.length) % kinds.length;",
+      "search": "chooseHost(key, \"\", new Set<string>(), declaredKinds)",
+      "replacement": "chooseHost(key, \"\", new Set<string>(), kinds)",
       "testFile": "test/reviewer-pool.test.ts",
       "testName": "declared rotation gives two actual kinds three selections each across seeds zero through five"
     },
