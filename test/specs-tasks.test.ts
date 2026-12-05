@@ -18,7 +18,7 @@ afterEach(() => { for (const dispose of cleanup.splice(0).reverse()) dispose(); 
 const HEAD = "a".repeat(40);
 const baseReport = (head = HEAD) => ({ head, complete: true, errors: 0, unchanged: [{ id: "bus", path: "docs/design/bus.md", title: "Bus" }], changed: [] });
 
-function fixture(review: "report" | "require" | "off" = "report", options: { complete?: boolean; hasHead?: boolean; piiTask?: boolean; enabled?: boolean; noConfig?: boolean; noInspector?: boolean; privateTurn?: (peer: string) => boolean; specsRead?: TasksDeps["specsRead"]; specNotice?: TasksDeps["specNotice"]; inspectSpecs?: TasksDeps["inspectSpecs"]; reviewBrief?: TasksDeps["reviewBrief"]; check?: TasksDeps["check"]; runCheck?: TasksDeps["runCheck"] } = {}) {
+function fixture(review: "report" | "require" | "off" = "report", options: { complete?: boolean; hasHead?: boolean; piiTask?: boolean; enabled?: boolean; noConfig?: boolean; noInspector?: boolean; privateTurn?: (peer: string) => boolean; specsRead?: TasksDeps["specsRead"]; specNotice?: TasksDeps["specNotice"]; inspectSpecs?: TasksDeps["inspectSpecs"]; reviewBrief?: TasksDeps["reviewBrief"]; check?: TasksDeps["check"]; runCheck?: TasksDeps["runCheck"]; roles?: TasksDeps["roles"]; piiScreen?: TasksDeps["piiScreen"] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ahub-specs-tasks-"));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   const board = new Board(join(dir, "hub.db"));
@@ -28,7 +28,8 @@ function fixture(review: "report" | "require" | "off" = "report", options: { com
   let inspected: { head: string; changed: readonly unknown[] | undefined; acks: readonly { id: string; reason: string }[] }[] = [];
   const report = { ...baseReport(), ...(options.complete === false ? { complete: false, reason: "verified changed-file inventory unavailable" } : {}) };
   const tasks = new Tasks({ board, bus, cwd: dir, project: "fixture", routing: () => loadRouting(dir), notify: () => {},
-    piiScreen: async () => ({ label: "clear", ms: 0 }),
+    roles: options.roles,
+    piiScreen: options.piiScreen ?? (async () => ({ label: "clear", ms: 0 })),
     ...(options.noConfig ? {} : { specsConfig: () => config }),
     ...(options.privateTurn ? { privateTurn: options.privateTurn } : {}),
     ...(options.specNotice ? { specNotice: options.specNotice } : {}),
@@ -374,4 +375,71 @@ test("#1555 a done spec report binds the submitted head rather than an earlier p
   expect(entry.specReport?.head).toBe(submitted);
   expect(entry.requestHead).toBe(submitted);
   expect(f.inspected().at(-1)?.head).toBe(submitted);
+});
+
+test("late acknowledgement updates only the filed spec report and appends ids-only history", async () => {
+  const f = fixture("report", { roles: { claude: ["conductor"] } });
+  const { id } = f.task();
+  const done = await f.tasks.done("codex", id, "updated the bus", { commit: HEAD });
+  const reason = "Public bus behavior is unchanged.";
+  const acks = [{ id: "bus", reason }];
+  expect(done.state).toBe("in_review");
+  const acknowledged = await f.tasks.specAck("claude", id, HEAD, acks);
+  expect(acknowledged).toEqual({ ...done, updated: acknowledged.updated, history: acknowledged.history });
+  expect(acknowledged.history.slice(0, -2)).toEqual(done.history.slice(0, -1));
+  const filing = done.history.at(-1)!;
+  expect(acknowledged.history.at(-2)).toEqual({ ...filing, specReport: { ...filing.specReport!,
+    unchanged: [{ ...baseReport().unchanged[0]!, reason }] } });
+  expect(acknowledged.history.at(-1)).toEqual({ by: "claude", at: expect.any(Number), event: "spec acknowledged", note: "bus" });
+  expect(f.tasks.publicView(acknowledged).specReport).toMatchObject({ head: HEAD, unchanged: acks });
+
+  const approved = f.board.update(id, USER, "approved", { state: "approved" }, undefined, { reviewedHead: HEAD });
+  expect(f.tasks.publicView(approved).approval).toMatchObject({ head: HEAD, current: true });
+});
+
+test("late acknowledgement at an approved merged head keeps approval current and clears only its own drift item", async () => {
+  const pending = { id: "routing", path: "docs/design/routing.md", title: "Routing" };
+  const f = fixture("report", { inspectSpecs: async () => ({ ...baseReport(), unchanged: [...baseReport().unchanged, pending] }) });
+  const { id } = f.task();
+  await f.tasks.done("codex", id, "updated the bus", { commit: HEAD });
+  const at = Date.now();
+  const approved = f.board.update(id, USER, "approved", { state: "approved", sdlc: { stage: "merge",
+    mergeReadback: { repo: "fixture/project", pr: id, head: HEAD, at, state: "merged", cost: { mergedAt: at, ciRuns: 1, ciReruns: 0, reviews: 1 } },
+  } }, undefined, { reviewedHead: HEAD });
+  const milestone = f.board.newMilestone({ title: "Specs", outcome: "Keep drift visible" }, USER);
+  f.board.linkMilestone(milestone.id, "task", String(id), USER, milestone.revision);
+  const rule5 = async () => (await f.tasks.roadmapCheck(USER)).findings.filter(row => row.rule === 5).flatMap(row => row.items);
+  expect(await rule5()).toEqual([ `task:${id}`, "spec:bus", `task:${id}`, "spec:routing" ]);
+  const acknowledged = await f.tasks.specAck("codex", id, HEAD, [{ id: "bus", reason: "Public bus behavior is unchanged." }]);
+  expect(f.tasks.publicView(acknowledged).approval).toEqual(f.tasks.publicView(approved).approval);
+  expect(f.tasks.publicView(acknowledged).approval).toMatchObject({ head: HEAD, current: true });
+  expect(acknowledged.sdlc).toEqual(approved.sdlc);
+  expect(await rule5()).toEqual([ `task:${id}`, "spec:routing" ]);
+});
+
+test("late acknowledgement refuses stale heads, unauthorized callers and unscreened reasons without a write", async () => {
+  let privateTurn = false;
+  const f = fixture("report", { privateTurn: () => privateTurn, piiScreen: async () => ({ label: "pii", ms: 0 }) });
+  const { id } = f.task();
+  const done = await f.tasks.done("codex", id, "updated the bus", { commit: HEAD });
+  const acks = [{ id: "bus", reason: "Public bus behavior is unchanged." }];
+  await expect(f.tasks.specAck("kim", id, HEAD, acks)).rejects.toThrow(/task owner or configured conductor.*hub_spec_ack/);
+  await expect(f.tasks.specAck("codex", id, "b".repeat(40), acks)).rejects.toThrow(/head does not match.*hub_task_show/);
+  await expect(f.tasks.specAck("codex", id, HEAD, [{ id: "other", reason: acks[0]!.reason }])).rejects.toThrow(/not unchanged.*hub_task_show/);
+  privateTurn = true;
+  await expect(f.tasks.specAck("codex", id, HEAD, acks)).rejects.toThrow(/private work.*public tasks/);
+  privateTurn = false;
+  f.config.review = "off";
+  await expect(f.tasks.specAck("codex", id, HEAD, acks)).rejects.toThrow(/disabled.*enable/);
+  f.config.review = "report";
+  await expect(f.tasks.specAck("codex", id, HEAD, [{ id: "bus", reason: "-----BEGIN PRIVATE KEY-----" }])).rejects.toThrow(/private or sensitive.*public reason/);
+  f.tasks.screenOn = () => true;
+  await expect(f.tasks.specAck("codex", id, HEAD, acks)).rejects.toThrow(/withheld.*public/);
+  expect(f.board.get(id)).toEqual(done);
+  f.tasks.screenOn = () => false;
+  await f.tasks.specAck("codex", id, HEAD, acks);
+  await expect(f.tasks.specAck("codex", id, HEAD, acks)).rejects.toThrow(/already acknowledged.*hub_task_show/);
+  const pii = f.board.update(id, USER, "screened", { signals: ["pii_path"] });
+  await expect(f.tasks.specAck("codex", id, HEAD, acks)).rejects.toThrow(/private work.*public tasks/);
+  expect(f.board.get(id)).toEqual(pii);
 });

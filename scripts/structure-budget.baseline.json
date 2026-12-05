@@ -101,8 +101,8 @@
       "bytes": 89284
     },
     "src/hub/board.ts": {
-      "lines": 3529,
-      "bytes": 318716
+      "lines": 3505,
+      "bytes": 316176
     },
     "src/hub/bus.ts": {
       "lines": 2279,
@@ -130,7 +130,7 @@
     },
     "src/hub/hub-tools.ts": {
       "lines": 519,
-      "bytes": 89469
+      "bytes": 89368
     },
     "src/hub/routing.ts": {
       "lines": 870,
@@ -150,7 +150,7 @@
     },
     "src/hub/tasks.ts": {
       "lines": 7983,
-      "bytes": 675628
+      "bytes": 675566
     },
     "src/pet/characters.ts": {
       "lines": 1438,
