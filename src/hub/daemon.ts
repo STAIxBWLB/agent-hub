@@ -1,3 +1,4 @@
+import { hostedControlWebSocket, type HostLaunchOptions } from "./host.ts";
 import { dispatchControlMessage } from "./control/dispatch.ts";
 import { PeerActivityTracker } from "./peer-activity.ts";
 import { TriageAdec } from "./adec-triage.ts";
@@ -353,6 +354,8 @@ export interface DaemonOptions {
   context?: DaemonProjectContext;
   /** #1779 T3a: set by a host process; reported in `status.json` and the status reply. */
   hostId?: string;
+  /** Host-only containment at the Bun control WebSocket boundary. */
+  runControlWebSocket?: HostLaunchOptions["runControlWebSocket"];
   /** Host-only fixture override; production reads the active memory home's and execution repository's public Record policy. */
   effectiveRecordPolicy?: (cwd: string) => { enabled: boolean; version: string } | undefined;
   /** Host-only test trigger; production schedules its own unreferenced settlement interval. */
@@ -1037,7 +1040,7 @@ export async function startDaemon(opts: DaemonOptions) {
       if (new URL(req.url).pathname === "/healthz") return new Response("ok");
       return srv.upgrade(req, { data: { authed: false } }) ? undefined : new Response("agent-hub control");
     },
-    websocket: controlWebsocket = {
+    websocket: controlWebsocket = hostedControlWebSocket({
       message(sock, data) {
         let parsed: any;
         try {
@@ -1077,7 +1080,7 @@ export async function startDaemon(opts: DaemonOptions) {
           writeStatus();
         }
       },
-    },
+    }, opts.runControlWebSocket),
   }), opts.controlPort === 0 ? [opts.codexAppPort, opts.codexProxyPort] : []);
   // Written once this run owns the port, before any connection can attach a peer: a daemon that fails to bind (another
   // is running) never marks a run boundary in the live one's events.

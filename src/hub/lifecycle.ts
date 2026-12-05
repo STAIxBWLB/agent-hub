@@ -1,3 +1,4 @@
+import type { HostLaunchOptions } from "./host.ts";
 import { waitForStartupReadiness, type StartupOwner } from "./startup-readiness.ts";
 import { rotateTextLogAtStart } from "./log-rotation.ts";
 import { resolveProjectRuntime, recordProjectRuntime, confirmProjectRuntime, readProjectRuntimeForCaller, projectRuntimeRefusal, type ProjectRuntimeSelection } from "./project-runtime.ts";
@@ -182,7 +183,7 @@ export async function runProjectDaemon(project: Project, unattended = false): Pr
  * #1779 T3a: the daemon half of `runProjectDaemon`, for a host process that owns the signals and the forced exit.
  * ponytail: it mirrors `runProjectDaemon`'s claim, runtime check and port loop so the default one-process path stays byte-identical; fold the two once shared mode is the default (T5).
  */
-export async function launchHostedProject(project: Project, opts: { unattended: boolean; hostId: string; env: NodeJS.ProcessEnv }): Promise<{ daemon: Awaited<ReturnType<typeof import("./daemon.ts").startDaemon>>; release(): void }> {
+export async function launchHostedProject(project: Project, opts: HostLaunchOptions & { env: NodeJS.ProcessEnv }): Promise<{ daemon: Awaited<ReturnType<typeof import("./daemon.ts").startDaemon>>; release(): void }> {
   assertLifecycleAvailable(project.root);
   assertHubDbCompatible(join(project.stateDir, "hub.db"));
   const registry = new Registry();
@@ -210,7 +211,7 @@ export async function launchHostedProject(project: Project, opts: { unattended: 
     for (let attempt = 0; attempt < 100; attempt++) {
       if (await available(base)) {
         try {
-          daemon = await startDaemon({ cwd: project.root, stateDir: project.stateDir, projectId: project.id, instanceId, mcpHome: hubHome(), mcpServe: true, context, hostId: opts.hostId,
+          daemon = await startDaemon({ cwd: project.root, stateDir: project.stateDir, projectId: project.id, instanceId, mcpHome: hubHome(), mcpServe: true, context, hostId: opts.hostId, runControlWebSocket: opts.runControlWebSocket,
             controlPort: base + CONTROL, codexAppPort: base + CODEX_APP, codexProxyPort: base + CODEX_PROXY,
             unattended: opts.unattended, agentDrift: true,
             terminal: (template) => terminalOpener({ template, cwd: project.root, stateDir: project.stateDir }) });
