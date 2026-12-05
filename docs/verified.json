@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "documents": {
     "README.md": {
-      "verifiedAgainst": "f0089eebafb8f0acc6d671c85ae17986eff7ce9a",
+      "verifiedAgainst": "7607ee5811c1bcdab86b12577475c92a3df6cfa9",
       "paths": [
         "package.json",
         "src/",
@@ -11,14 +11,14 @@
       ]
     },
     "docs/security.md": {
-      "verifiedAgainst": "f0089eebafb8f0acc6d671c85ae17986eff7ce9a",
+      "verifiedAgainst": "7607ee5811c1bcdab86b12577475c92a3df6cfa9",
       "paths": [
         "src/",
         "templates/"
       ]
     },
     "docs/operations.md": {
-      "verifiedAgainst": "f0089eebafb8f0acc6d671c85ae17986eff7ce9a",
+      "verifiedAgainst": "7607ee5811c1bcdab86b12577475c92a3df6cfa9",
       "paths": [
         "package.json",
         "src/",
@@ -35,7 +35,7 @@
       ]
     },
     "docs/quickstart.md": {
-      "verifiedAgainst": "f0089eebafb8f0acc6d671c85ae17986eff7ce9a",
+      "verifiedAgainst": "7607ee5811c1bcdab86b12577475c92a3df6cfa9",
       "paths": [
         "package.json",
         "src/",
@@ -162,7 +162,7 @@
       ]
     },
     "docs/dogfood.md": {
-      "verifiedAgainst": "f0089eebafb8f0acc6d671c85ae17986eff7ce9a",
+      "verifiedAgainst": "7607ee5811c1bcdab86b12577475c92a3df6cfa9",
       "paths": [
         "src/hub/dogfood.ts",
         "src/hub/dogfood-read.ts",
@@ -200,7 +200,7 @@
       ]
     },
     "docs/memory.md": {
-      "verifiedAgainst": "f0089eebafb8f0acc6d671c85ae17986eff7ce9a",
+      "verifiedAgainst": "7607ee5811c1bcdab86b12577475c92a3df6cfa9",
       "paths": [
         "package.json",
         "src/memory/",
@@ -300,7 +300,7 @@
       ]
     },
     "docs/agent-notes/adapters.md": {
-      "verifiedAgainst": "f0089eebafb8f0acc6d671c85ae17986eff7ce9a",
+      "verifiedAgainst": "7607ee5811c1bcdab86b12577475c92a3df6cfa9",
       "paths": [
         "src/adapters/",
         "src/pi/",
@@ -352,7 +352,7 @@
       ]
     },
     "docs/agent-notes/budget.md": {
-      "verifiedAgainst": "f0089eebafb8f0acc6d671c85ae17986eff7ce9a",
+      "verifiedAgainst": "7607ee5811c1bcdab86b12577475c92a3df6cfa9",
       "paths": [
         "src/hub/budget.ts",
         "src/cli/statusline-tee.ts",
@@ -379,7 +379,7 @@
       ]
     },
     "docs/agent-notes/bus.md": {
-      "verifiedAgainst": "f0089eebafb8f0acc6d671c85ae17986eff7ce9a",
+      "verifiedAgainst": "7607ee5811c1bcdab86b12577475c92a3df6cfa9",
       "paths": [
         "src/hub/bus.ts",
         "src/hub/envelope.ts",
@@ -394,7 +394,7 @@
       ]
     },
     "docs/agent-notes/daemon.md": {
-      "verifiedAgainst": "f0089eebafb8f0acc6d671c85ae17986eff7ce9a",
+      "verifiedAgainst": "7607ee5811c1bcdab86b12577475c92a3df6cfa9",
       "paths": [
         "src/hub/daemon.ts",
         "src/hub/config.ts",
@@ -522,7 +522,7 @@
       ]
     },
     "docs/agent-notes/tasks.md": {
-      "verifiedAgainst": "f0089eebafb8f0acc6d671c85ae17986eff7ce9a",
+      "verifiedAgainst": "7607ee5811c1bcdab86b12577475c92a3df6cfa9",
       "paths": [
         "src/hub/tasks.ts",
         "src/hub/board.ts",
@@ -585,7 +585,7 @@
       ]
     },
     "docs/agent-notes/tests.md": {
-      "verifiedAgainst": "f0089eebafb8f0acc6d671c85ae17986eff7ce9a",
+      "verifiedAgainst": "7607ee5811c1bcdab86b12577475c92a3df6cfa9",
       "paths": [
         "test/",
         "scripts/check.sh",
@@ -614,7 +614,7 @@
       ]
     },
     "docs/agent-notes/README.md": {
-      "verifiedAgainst": "f0089eebafb8f0acc6d671c85ae17986eff7ce9a",
+      "verifiedAgainst": "7607ee5811c1bcdab86b12577475c92a3df6cfa9",
       "paths": [
         "src/cli/console-state.ts",
         "src/cli/report-layout.ts",
@@ -624,7 +624,7 @@
       ]
     },
     "src/cli/help.ts": {
-      "verifiedAgainst": "f0089eebafb8f0acc6d671c85ae17986eff7ce9a",
+      "verifiedAgainst": "7607ee5811c1bcdab86b12577475c92a3df6cfa9",
       "paths": [
         "src/cli/main.ts",
         "src/cli/command-table.ts",
@@ -646,7 +646,7 @@
       ]
     },
     "docs/agent-notes/security-review.md": {
-      "verifiedAgainst": "f0089eebafb8f0acc6d671c85ae17986eff7ce9a",
+      "verifiedAgainst": "7607ee5811c1bcdab86b12577475c92a3df6cfa9",
       "paths": [
         "src/hub/envelope.ts",
         "src/hub/conductor.ts",
