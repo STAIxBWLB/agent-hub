@@ -18,6 +18,8 @@ paths:
   - src/hub/tasks-handoff.ts
   - src/hub/tasks-release.ts
   - src/hub/tasks-specs.ts
+  - src/hub/spec-report-history.ts
+  - src/hub/spec-ack-tool.ts
   - src/hub/tasks-study.ts
   - src/hub/tasks-survey.ts
   - src/hub/tasks-types.ts
@@ -177,11 +179,15 @@ A task may carry one `reason` for why a planner split or handed it off, from the
 
 Completion binds the submitted full head and any verified deliverable records. It may run a configured check before requesting review. A review records a verdict against that evidence; it does not itself merge a PR. An approval records what the checkout the reviewer read held for the files its review brief lists, as that checkout's head plus the reviewed paths that differ from the reviewed commit or are untracked, with which checkout it was: the reviewing session's own when the hub knows it, and otherwise the project checkout, said as such. A known checkout that cannot be read records no evidence rather than a clean one, so the stored verdict never claims a checkout nobody read, and a later count can tell a reviewer that read other bytes from a hub that looked at the root ([#1646](https://github.com/STAIxBWLB/agent-hub/issues/1646)). An unmerged approved task can receive a new owner submission, superseding the earlier review binding rather than treating old approval as authority for changed code ([#1047](https://github.com/STAIxBWLB/agent-hub/issues/1047)). A re-file cannot silently inherit an old head after the linked PR moves, and an approval with no supplied head refuses known-stale evidence. Refusals name the recorded and supplied or read heads and direct the owner to re-file `hub_task_done` with the new full SHA in `refs.commit`; summary text is not head evidence. This prevents stale approval from being presented as review of changed code ([#1121](https://github.com/STAIxBWLB/agent-hub/issues/1121)).
 
+The review brief takes its file list, exclusions (AREV's reason names: generated, binary, too large; denied is withheld) and per-file rule groups from the AREV packet of the same head and merge base (`@staix/agent-review/core`, #1874), and `coverageGap` is the core's. The hub keeps what only it knows: the spec report, plan conformance, code symbols, the checklist, the hub-verified CI line, the old name of a moved file, and the hub privacy policy, which withholds a path before it is named. A private or `[pii]` task builds no packet: it keeps the hub-local classification (and its own "lockfile" and "generated (linguist-generated)" labels) and writes nothing under the review home.
+
 With the lifecycle enabled, a reviewer may reopen a finding last marked
 `false_positive` or person-`accepted` with a screened `reopen_reason` in the
 new verdict. Advise reports missing reasons and saves the verdict. Enforce
 requires a reason before a verdict can save. A reasoned reopening after
 person acceptance produces a person notice (#1657).
+
+A verdict bound to a head is recorded in the AREV ledger (`src/hub/review-ledger.ts`, through the core's `recordReview` and `resolveFinding`): reviewer and model family, implementer, findings as filed, coverage (a unit the verdict did not account for is recorded as skipped), `compliance:unmet-<slug>` blocking findings for unmet items and `compliance:changes-requested` for a rejection with neither. A later disposition of a recorded finding is an AREV resolution. A private task, a private turn, a withheld verdict and a subject with a withheld path write nothing. `hub_task_show` says `arev gate` will not pass the head for a private task, and a subject with a withheld path is a skip with one notice, never retried. An approval at a head the hub rejected before resolves that rejection's blocking findings the approval no longer carries. A failed write leaves the verdict on the board, prints one notice with the cause and is retried, once, by the task's next verdict.
 
 A verdict also enforces the review minimum the change's risk tier owes, beside the security-pass gate and before any board write. The tier is the one recorded at filing, for that one head and no other: a `high` change owes a reviewer plus a verifier card, a `test`-class card on the same repository and branch whose `refs.commit` is the filed head and whose approved owner is a peer other than the implementer, matched by repository and head when the filing recorded no branch, so the card is identified from fields the board already holds and no card shape, column or verifier field is added. In `enforce` an approving verdict without it is refused with the card to propose, `advise` records the same line and allows the approval, and a plan whose own `review` scope asks for fewer reviewers than the floor is reported at plan review and refused at the merge gate, where a tier exists. A card for an older head does not count and a tier recorded for another head is never read, so a moved head makes no tier claim, and a project with no `[risk]` table keeps today's verdicts, plan reviews and merge gates ([#1645](https://github.com/STAIxBWLB/agent-hub/issues/1645)).
 
@@ -452,7 +458,7 @@ Lifecycle policy can be off, advisory or enforced; this is separate from always-
 
 Enabled lifecycle plans may retain a full base commit, excluded literal paths, stop conditions and ordered steps with verification text. Exclusions override broader includes in PR conformance, including the merge queue. Accept drift compares the base with the local remote-tracking default tip resolved through `refs/remotes/origin/HEAD`, without requiring a task head. Done drift compares the base with the unique merge-base of the recorded task head and that default tip, excluding own commits. Require the base to be an ancestor of the selected endpoint, recheck the default tip, and keep missing, shallow, ambiguous, reversed, foreign or incomplete evidence unknown. Use bounded hardened local-only Git and privacy-screened names; never fetch, use checkout HEAD or guess a default branch. Drift is advisory in every lifecycle mode, independent of the existing PR conformance approval gate. Verification text grants no execution authority. Off exposes no new plan schema or drift readback ([#1403](https://github.com/STAIxBWLB/agent-hub/issues/1403)).
 
-When the specs policy is enabled, covering design specs participate in proposal/accept notices and completion/review reports. Report mode informs; require mode needs an updated spec or a recorded acknowledgement for each applicable unchanged spec. Commitless and verified no-change work remains quiet, and private evidence is withheld rather than exposed to satisfy a report. These modes preserve owner choice while making design drift visible ([#1064](https://github.com/STAIxBWLB/agent-hub/issues/1064)).
+When the specs policy is enabled, covering design specs participate in proposal/accept notices and completion/review reports. Report mode informs; require mode needs an updated spec or a recorded acknowledgement for each applicable unchanged spec. Commitless and verified no-change work remains quiet, and private evidence is withheld rather than exposed to satisfy a report. These modes preserve owner choice while making design drift visible ([#1064](https://github.com/STAIxBWLB/agent-hub/issues/1064)). The owner or configured conductor can add missing acknowledgements with `hub_spec_ack` at the filed head of an in-review or approved task, including after merge. It uses the same public-reason screening as completion, appends an ids-only history entry and preserves the current review and approval bindings.
 
 ## Worktree shelf (#1057)
 
@@ -546,6 +552,10 @@ The sole review and approval exception is this repository's proven draft macOS
 deferral: [SDLC readbacks](../sdlc.md#readbacks-and-presentation) specifies the
 exact-head job-step proof and the review blockers deferred until merge. It never
 counts as a full-gate success or relaxes guarded merge or identical-tree reuse.
+
+## Reviewer selection (#1874)
+
+Reviewer pool rotation comes from AREV's `chooseHost`. Use the PR number, or the task id when no PR is filed. The scheduler maps each declared reviewer instance to its configured adapter kind for rotation, then applies continuity, availability, quota and same-family policy to the instances. A configured kind with no declaration has no slot. A declared but blocked kind retains its slot, and an implementer-family reviewer is eligible only as a last resort when the family policy permits it.
 
 ## Reviewer quota waits (#1446)
 

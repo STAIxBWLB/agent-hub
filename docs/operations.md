@@ -1957,6 +1957,12 @@ to attached peers. `[IMPORTANT]` can bypass batching where the peer supports
 it; `[STATUS]` may batch, and `[FYI]` is recorded without follow-on
 delivery. A delivery or answer is not a task completion receipt.
 
+### Hub reviews in the AREV ledger (#1874)
+
+A `hub_review` verdict bound to a task head is recorded in the AREV ledger under `$AGENTHUB_HOME/review/<project-id>/`, the ledger `arev gate` and `arev show` read for the checkout. The hub writes it through the AREV core (a packet for the head, then the record), so a manual `arev record` for a hub task is no longer needed. The record names the reviewing peer and its model family and the task owner as implementer. An `unmet` item with no structured finding becomes a blocking finding `compliance:unmet-<item>`, and a rejection with neither findings nor unmet items records `compliance:changes-requested`, so `arev gate` fails until each is resolved. A later hub disposition (fixed, false_positive, or a person's accepted) of a finding already recorded for that head is appended as an AREV resolution, never a rewrite. A task marked private, a private turn, a withheld verdict and a subject that touches a path the hub withholds write nothing: such a head has no record and `arev gate` will not pass it. `hub_task_show` says so for a private task; a subject with a withheld path is a skip with one notice, never queued for a retry. An approval at a head the hub rejected before settles that rejection's blocking findings that the approval no longer carries, so `arev gate` agrees with the board.
+
+A failed ledger write never undoes the verdict on the board. The hub prints one notice naming the cause, and the next verdict of that task writes the pending record first, once. `arev record` writes it by hand after a daemon restart.
+
 ## Telemetry: export and report
 
 The hub writes structured events to `.agenthub/state/events.jsonl` alongside
@@ -7846,6 +7852,8 @@ A launch from an Orca pane records `ORCA_PANE_KEY`, `ORCA_TAB_ID` and `ORCA_WORK
 ### Blocked Orca pane (#1811)
 
 When a delivery to a peer whose launch record holds an Orca pane key has stayed queued for two minutes, the daemon asks Orca for that pane's state: one `orca agent list --json --worktree id:<worktree id>` read, killed after five seconds, at most once a minute per peer, taking the one row whose `paneKey` equals the record's. A state of `blocked` or `waiting` raises one Attention item at level act, "<peer> waits for you in Orca: orca terminal switch --terminal <handle>"; it clears when the state changes or the delivery is accepted. A peer without a recorded pane is never read, and an error, a timeout, a missing row or any other state raises nothing. The hub reads only and never answers the prompt. `orcaPaneEveryMs` (daemon option, default 30 s) is the check cadence, not the read rate. Receipt: `docs/verification/2026-12-01-1811-orca-agent-list.md`.
+
+Orca companions can read optional `accountLabel` and `orcaPaneKey` on peer rows in a person's `ahub status --json`. The pane key comes from the current live launcher record. `ahub launch-line <kind> --json` returns a terminal command and a project environment overlay for `claude` or `codex` on a running hub. The query starts nothing. See [companion CLI v2](contracts/companion-cli-v2.json).
 
 ## Herdr companion (moved, #1199)
 

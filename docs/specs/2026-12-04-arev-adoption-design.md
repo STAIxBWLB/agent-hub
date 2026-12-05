@@ -43,8 +43,8 @@ Plan of record: entelecheia/ai-workspace#78, phase **V4 hub adoption** ("agent-h
 - [ ] A `[pii]` task review writes nothing under the arev ledger, packet or copy paths (test asserts the directory is unchanged).
 - [ ] A `hub_review` with `unmet` items and no findings makes `arev gate` fail until each `compliance:unmet-*` finding is resolved.
 - [ ] Reviewer choice for a fixture pool matches `chooseHost` for the same candidates, and the record names the chosen peer and family.
-- [ ] `arev` is an accepted execution producer and round-trips through `parseExecutionReference`.
-- [ ] `docs/addons/open-code-review.md` says retired; stored `tooling` events with `open-code-review` still parse.
+- [x] `arev` is an accepted execution producer and round-trips through `parseExecutionReference`.
+- [x] `docs/addons/open-code-review.md` says retired; stored `tooling` events with `open-code-review` still parse.
 - [ ] Tests use a temporary `AGENTHUB_HOME` and touch no network.
 
 ## Out of scope
@@ -77,8 +77,8 @@ agent-mem 0.47.0 uses 1.2.1, so the dependency tree contains both versions.
 
 1. Hub task 1313 promotes this specification.
 2. Hub task 1314 pins the core, checks the contract, adopts findings, anchors and the shared fixture, and updates the runtime dependency convention in `AGENTS.md`. Recovery captures the AREV core source and manifest with its reviewed siblings, and pruning recognizes that captured layout.
-3. Hub task 1315 adopts packet data in review briefs.
-4. Hub task 1316 adopts reviewer ordering, adds execution references and retires the OCR note.
-5. Hub task 1317 integrates recording and resolution with the AREV ledger and tests gate parity.
+3. Hub task 1348 adopts packet data in review briefs (done in PR #1934; it replaced hub task 1315).
+4. Hub task 1346 adopts `chooseHost` for declared-kind rotation, adds the `arev` execution producer and retires the OCR note. Hub instance admission and reviewer continuity remain local policy. Step 4 can run alongside step 3 after step 2.
+5. Hub task 1349 integrates recording and resolution with the AREV ledger and tests gate parity (done; it replaced hub tasks 1317, 1318 and 1347: `src/hub/review-ledger.ts`, `test/review-ledger.test.ts`).
 
-Each implementation starts after the preceding prerequisite has landed on the target branch. Each PR requires an AREV review and gate at its full head. Implementation PRs that change `review-findings.ts` or `review-brief.ts` also update `docs/design/task-board.md`.
+Each implementation starts after its prerequisites have landed on the target branch. Each PR requires an AREV review and gate at its full head. Implementation PRs that change `review-findings.ts` or `review-brief.ts` also update `docs/design/task-board.md`.

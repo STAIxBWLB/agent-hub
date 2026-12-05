@@ -5,7 +5,7 @@ Snapshot recorded 2026-11-25 for #1654 T1.
 Generated from the built-in dispatch table, adapter entries and HELP. Width is measured in terminal cells on color-off help at 80 columns.
 Overview summaries are recorded verbatim for the T2 grammar pass. Help-only entries include global forms.
 
-Overview width: 79 cells. Dispatch entries: 94. Help command words: 96.
+Overview width: 79 cells. Dispatch entries: 95. Help command words: 97.
 
 | Command | Dispatch | Help width | Overview summary (cells) | Example | Flags | Observed help deviations |
 | --- | --- | ---: | --- | --- | --- | --- |
@@ -46,6 +46,7 @@ Overview width: 79 cells. Dispatch entries: 94. Help command words: 96.
 | jcode | adapter | 80 | Agents / start optional Jcode, in its TUI or headless (44) | Yes | --mode --model --provider-profile --session-id --print-command --as | Repeated forms |
 | kill | commands/kill.ts | 25 | Daemon and runtime / stop this project's hub (23) | Yes | - | Repeated forms |
 | kimi | adapter | 77 | Agents / start Kimi in its own TUI, or headless over ACP (47) | Yes | --print-command --mode --model --as | Repeated forms |
+| launch-line | commands/launch-line.ts | 79 | Daemon and runtime / person: print a Claude or Codex terminal join command... (56) | Yes | --json | Repeated forms |
 | learn | commands/learn.ts | 79 | Tasks and review / review recurring-criterion candidates (37) | Yes | --all --accepted --json --color | Repeated forms |
 | lineage | commands/lineage.ts | 78 | History and reports / execution metadata and evidence strengths (41) | Yes | --task --attempt --root --task-scope --task-created --cursor --nodes --edges --bytes --json --revision --ref --from | Repeated forms, Bracket wraps |
 | local | adapter | 73 | Agents / start the hub-native worker on self-hosted models (49) | Yes | --route --model --as | Repeated forms |
@@ -134,6 +135,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | pet | fail (4), console.log (2), renderPet (1), process.stdout.write (1) |
 | roles | fail (1), console.log (1), printOutput (1), renderRoles (1) |
 | status | console.log (3), printOutput (1), renderStatus (1), renderStatusDefault (1), renderPet (1) |
+| launch-line | fail (5), console.log (1) |
 | logs | console.log (3), fail (1) |
 | export | fail (1), console.log (2) |
 | bench | console.log (7), formatBenchReport (2), formatRuns (2), fail (5), formatCompare (1), process.stdout.write (1) |

@@ -8,6 +8,9 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 - Release N-1 for 0.53.x is published 0.52.0, which declares agent-mem `>=0.47.0 <1.0.0`; its fixture lock pins the 0.47.0 that the 0.52.0 release resolved (with cli-output 0.1.5 and mcp-stdio 1.2.1), with control protocol 17 (descriptor floor 16). Wire and protocol, `hub.db` format, settings and MCP tools are unchanged and compatible both ways: this release adds no setting a 0.52.0 hub refuses. The 0.53.0 plugin relays MCP over the project socket only when the daemon advertises it is serving one, so with a 0.52.0 daemon it keeps the stdio bridge; `ahub upgrade --recreate` is not in the 0.52.0 CLI. No capability or format ceiling is raised. The N-1 fixture and matrix pin that package; the separate protocol-16 fixture stays at 0.25.0.
 - Dependencies: adds the first-party AREV core `@staix/agent-review` 0.17.1, pinned exactly; upgrade, restart and recovery retain it beside agent-mem and cli-output (Refs #1874).
+- A head-bound `hub_review` verdict and its later finding dispositions are now recorded in the AREV ledger, so `arev gate` answers for a hub-reviewed head without a manual `arev record`. Unmet items become `compliance:unmet-<item>` blocking findings, and a private task writes nothing (Refs #1874).
+- The review brief now takes its file list, exclusions and rule groups from the AREV packet of the same head and merge base, so it matches `arev packet`. Exclusion reasons are AREV's own names (generated, binary, too large), and a private task still builds no packet (Refs #1874).
+- Task owners and configured conductors can add a missed design-spec acknowledgement at the filed head without restarting review (Refs #1928).
 - Antigravity `agy` 1.5.24 is verified: the CLI, hooks, permission, tmux helper and actual-launcher legs pass on a scratch copy with the repository producers (Refs #843).
 - Claude Code 2.1.337 is verified for the headless implementer: the 44 model-free native transport and host-wrapper cases pass and match the 2.1.334 control (Refs #888).
 - The design spec instructions written by `ahub init` now tell agents to acknowledge unchanged covering specs with `spec_ack` (Refs #1830).
@@ -18,6 +21,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - The bundled plugin relays MCP over the project socket on a serving daemon and falls back to the existing bridge on older daemons (Refs #1780).
 - Roadmap mirror sync reads only bound or recovered milestone members plus batched GraphQL desired issues, and live issue states resolve up to 1,000 linked issues in batched GraphQL reads (Refs #1850).
 - The MCP endpoint checks a Claude relay's parent launch before enabling channel pushes and falls back to inbox polling when evidence is missing. Production relay wiring follows in T4 (Refs #1780).
+- Companion CLI v2 adds peer account labels and Orca pane keys to person-console status JSON and a read-only Claude/Codex launch line (Refs #1811).
 
 ## 0.52.0
 
