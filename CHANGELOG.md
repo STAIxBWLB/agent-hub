@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - A local `needs_review` delivery row without an invocation now holds only itself: later queued work is delivered, the next delivery carries one bounded body-free held hint, and the conductor notice names the `ahub queue resolve` command the conductor may run and repeats once after the new `bus.hold_notice_ms` (default 30 minutes). Invocation rows, orphaned `dispatching`/`accepted` rows, storage errors and pause still hold the peer (Refs #1946).
+- Dependencies: `@staix/cli-output` is pinned exactly to 0.1.6, the `@staix/agent-mem` floor is raised to 0.50.0 and `@staix/agent-review` to exactly 0.17.3, which pin the same cli-output, so recovery accepts them (STAIxBWLB/cli-output#48). No TypeScript behavior change (cli-output 0.1.6 fixes Rust-crate Indic and Lam-Alef widths).
 - A `type = "decision"` route, plan_execute and advisor/escalation choice now send the pair the heuristic picked as `constraints.current` on every adec request, so shadow rows carry what adec is compared with. `decision_mode = "enforce"` stays refused (#554's remaining half is a follow-up) (Refs #1936).
 - `[inference] triage_adec` in `routing.toml` (default `off`) asks a loopback adec the `ahub.triage.v1` question beside the hub's own triage, with `current`, a `ko` tag and `pii`, and posts the settled class as the outcome label on approval; `enforce`, set only by a person, lets a non-abstaining answer name the class and falls open otherwise (#1936, refs #554).
 

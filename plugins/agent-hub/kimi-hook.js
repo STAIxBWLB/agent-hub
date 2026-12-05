@@ -1041,9 +1041,9 @@ var init_package = __esm(() => {
       bun: ">=1.4.4"
     },
     dependencies: {
-      "@staix/agent-mem": ">=0.47.0 <1.0.0",
-      "@staix/agent-review": "0.17.1",
-      "@staix/cli-output": "0.1.5"
+      "@staix/agent-mem": ">=0.50.0 <1.0.0",
+      "@staix/agent-review": "0.17.3",
+      "@staix/cli-output": "0.1.6"
     },
     devDependencies: {
       "@modelcontextprotocol/sdk": "^1.27.1",
