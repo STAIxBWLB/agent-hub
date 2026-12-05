@@ -1,7 +1,7 @@
 name: closing-refs
 
 # #1938: the closing-reference rule (AGENTS.md, "Closing keywords") runs from the shared @staix/repo-tools workflow, pinned by full commit
-# SHA (tag v0.1.0), with read-only permissions. The check name stays `closing-refs`, which branch protection requires.
+# SHA (tag v0.1.3), with read-only permissions. The check is named `closing-refs / closing-refs`; it is not a required check (branch protection requires check (ubuntu-latest), check (macos-latest) and seeded guards).
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize]
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   closing-refs:
-    uses: STAIxBWLB/repo-tools/.github/workflows/closing-refs.yml@82424e6db25023884254f7dd2325189b8e6b931f # v0.1.0
+    uses: STAIxBWLB/repo-tools/.github/workflows/closing-refs.yml@29b687288ffd78e0139cc13cf0a2fd488a137a3e # v0.1.3
     permissions:
       contents: read
       pull-requests: read
