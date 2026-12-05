@@ -110,8 +110,10 @@ test("#1941 release quota uses the default account's headroom and pause beside a
     expect(await set(0.99)).toMatchObject({ ok: true });
     await until(async () => !!(await person.request({ t: "budget" })).budget["claude:default"]?.paused, "default account pause");
     const paused = await cut();
-    expect(paused).toMatchObject({ ok: false, error: expect.stringContaining("claude-2: paused quota window") });
-    expect(String(paused.error)).not.toContain("claude-2: no quota source");
+    const pausedError = String(paused.error);
+    expect(paused.ok).toBe(false);
+    expect(pausedError).toContain("claude-2: paused quota window");
+    expect(pausedError).not.toContain("claude-2: no quota source");
 
     expect(await person.request({ t: "budget", resume: "claude-2" })).toMatchObject({ ok: true });
     expect(await set(0.1)).toMatchObject({ ok: true });

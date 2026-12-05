@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { Budget, DEFAULT_BUDGET } from "../src/hub/budget.ts";
-import { accountKeyFor } from "../src/hub/accounts.ts";
+import { accountKeyFor, homeTag } from "../src/hub/accounts.ts";
+import { ControlClient } from "../src/hub/control-client.ts";
+import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
+import { untilThrowLoopSleepIntervalAsyncP1 as until } from "./helpers/until.ts";
 
 // #1941 (option A): once a kind has a declared account, its undeclared default account budgets as `<kind>:default`, never as the bare kind that is also the base peer's id.
 const declaredKinds = new Set(["claude"]);
@@ -54,4 +57,44 @@ test("#1941 AC1 the reproduction budgets: two accounts, no throw, and a pause ro
     expect((raw.query("SELECT peer FROM budget_pauses").all() as { peer: string }[]).map(row => row.peer)).toEqual(["claude:default"]);
     raw.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#1941 a shared Claude usage file pauses the default account beside a named base session", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ahub-default-quota-"));
+  const stateDir = join(root, "state"), lab = join(root, "lab"), otherHome = join(root, "other");
+  const clients: ControlClient[] = [];
+  let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined;
+  try {
+    mkdirSync(lab); mkdirSync(otherHome);
+    daemon = await startDaemon({ cwd: root, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+      claudeUsagePollMs: 20, config: { ...DEFAULT_CONFIG, accounts: { lab: { kind: "claude", home: lab } },
+        memory: { ...DEFAULT_CONFIG.memory, enabled: false, native: false }, snapshots: { enabled: false, keep: 1 },
+        inference: { ...DEFAULT_CONFIG.inference, enabled: false }, mlx: { ...DEFAULT_CONFIG.mlx, enabled: false },
+        pi: { ...DEFAULT_CONFIG.pi, enabled: false, auto_start: false } } });
+    clients.push(await ControlClient.connect(stateDir, { role: "peer", peer: "claude", home: lab, projectRoot: root }));
+    const person = await ControlClient.connect(stateDir, { role: "console" });
+    clients.push(person);
+    const writeUsage = (name: string, home: string, used: number) => writeFileSync(join(stateDir, name), JSON.stringify({
+      home: homeTag(home), at: Date.now(),
+      rate_limits: { five_hour: { used_percentage: used, resets_at: Date.now() + 60_000 } },
+    }));
+    writeUsage(`claude-usage.${homeTag(lab)}.json`, lab, 10);
+    await until(async () => (await person.request({ t: "budget" })).budget["claude:lab"]?.windows[0]?.used === 0.1, "the named account reading");
+
+    // Publish the shared tee's undeclared-home sample after the base peer has attached under lab.
+    writeUsage("claude-usage.json", otherHome, 99);
+    await until(async () => {
+      const { budget } = await person.request({ t: "budget" });
+      return !!(budget["claude:default"]?.paused ?? budget["claude:lab"]?.paused);
+    }, "a Claude account to pause after the tee poll");
+    const { budget } = await person.request({ t: "budget" });
+    expect(budget["claude:default"]?.paused).toBeDefined();
+    expect(budget["claude:default"]?.windows[0]?.used).toBe(0.99);
+    expect(budget["claude:lab"]?.paused).toBeUndefined();
+    expect(budget["claude:lab"]?.windows[0]?.used).toBe(0.1);
+  } finally {
+    for (const client of clients) client.close();
+    await daemon?.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

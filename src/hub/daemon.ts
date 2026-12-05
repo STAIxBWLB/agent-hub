@@ -4728,7 +4728,7 @@ export async function startDaemon(opts: DaemonOptions) {
         // The file's own timestamp, not "now": a file left behind by yesterday's session is a stale reading, not a fresh one.
         for (const adapter of ADAPTERS.filter(adapter => adapter.transport === "claude-channel")) {
           const windows = readNativeQuota(adapter, usage.rate_limits);
-          if (windows) budget.report(adapter.kind, windows, false, Number(usage.at) || mtime, undefined,
+          if (windows) budget.report(accountKeyFor(adapter.kind, adapter.budget?.account, undefined, DEFAULT_ACCOUNT_LABEL, defaultAccountNamed), windows, false, Number(usage.at) || mtime, undefined,
             { forecastSession: { sessionId: usage.sessionId, launchId: usage.launchId } });
         }
       } catch {
