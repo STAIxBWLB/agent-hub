@@ -7423,7 +7423,7 @@ export class Tasks {
     this.ledgerPending.delete(task.id);
     const failed: HubReviewRecord[] = [];
     for (const item of queue) {
-      this.releaseNotice(`task #${task.id}: review saved but the AREV record for ${item.head.slice(0, 12)} was not written (the next verdict of this task retries it; arev record writes it by hand)`, () => {
+      this.releaseNotice(`task #${task.id}: review saved but the AREV record for ${item.head} was not written (the next verdict of this task retries it; arev record writes it by hand)`, () => {
         try { hook(task, item); } catch (error) { failed.push(item); throw error; }
       });
     }
