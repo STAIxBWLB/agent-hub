@@ -1131,9 +1131,9 @@
     },
     {
       "id": "claude-readonly-glob-grant",
-      "file": "src/hub/daemon.ts",
-      "search": "projectFileTool(msg.tool, msg.input, writeRoot ?? opts.cwd, config.protect_instruction_files, config.data?.readonly)",
-      "replacement": "projectFileTool(msg.tool, msg.input, writeRoot ?? opts.cwd, config.protect_instruction_files)",
+      "file": "src/hub/control/native-messages.ts",
+      "search": "projectFileTool(msg.tool, msg.input, writeRoot ?? scope.opts.cwd, scope.config.protect_instruction_files, scope.config.data?.readonly)",
+      "replacement": "projectFileTool(msg.tool, msg.input, writeRoot ?? scope.opts.cwd, scope.config.protect_instruction_files)",
       "testFile": "test/permission-modes.test.ts",
       "testName": "Claude scoped permission replies withhold glob-readonly writes without leaking policy paths (#259)"
     },
@@ -3475,8 +3475,8 @@
     },
     {
       "id": "claude-planner-mutation-ceiling",
-      "file": "src/hub/daemon.ts",
-      "search": "const plannerOnly = !!declarations[peer] && definitionOf(peer)?.transport === \"claude-channel\" && isPlannerOnly(config.roles[peer] ?? []);",
+      "file": "src/hub/control/native-messages.ts",
+      "search": "const plannerOnly = !!scope.declarations[peer] && scope.definitionOf(peer)?.transport === \"claude-channel\" && isPlannerOnly(scope.config.roles[peer] ?? []);",
       "replacement": "const plannerOnly = false;",
       "testFile": "test/role-stage-daemon-345.test.ts",
       "testName": "#525-6 authenticated Claude planner facts withhold mutation grants in every mode while builtin behavior remains unchanged"
@@ -4131,7 +4131,7 @@
     },
     {
       "id": "claude-failure-probe-host-budget",
-      "file": "src/hub/daemon.ts",
+      "file": "src/hub/control/recovery-messages.ts",
       "search": "if (!entry || ++entry.probeCount > NATIVE_PERMISSION_PROBE_MAX_PER_LAUNCH) return void reply({ ok: false, error: \"permission diagnostic unavailable\" });",
       "replacement": "if (!entry) return void reply({ ok: false, error: \"permission diagnostic unavailable\" });",
       "testFile": "test/claude-failure-stage-daemon.test.ts",
@@ -4339,7 +4339,7 @@
     },
     {
       "id": "conductor-recovery-snapshot-model",
-      "file": "src/hub/daemon.ts",
+      "file": "src/hub/control/recovery-messages.ts",
       "search": "...(typeof launch.model === \"string\" ? { model: launch.model } : {}), ...(typeof launch.route",
       "replacement": "...(typeof msg.model === \"string\" ? { model: msg.model } : {}), ...(typeof launch.route",
       "testFile": "test/conductor-recovery.test.ts",
@@ -4347,9 +4347,9 @@
     },
     {
       "id": "conductor-recovery-replacement",
-      "file": "src/hub/daemon.ts",
-      "search": "              if (instanceId !== raw.sourceInstanceId && (restored?.operationId !== raw.operationId || restored.sourceInstanceId !== raw.sourceInstanceId || recoveryTargetDigest(raw.kind, resolve(import.meta.dir, \"../..\")) !== raw.targetDigest)) throw new RecoveryAuthorityError();",
-      "replacement": "              // mutant: replacement is trusted by project identity alone.",
+      "file": "src/hub/control/recovery-messages.ts",
+      "search": "        if (scope.instanceId !== raw.sourceInstanceId && (scope.restored?.operationId !== raw.operationId || scope.restored.sourceInstanceId !== raw.sourceInstanceId || recoveryTargetDigest(raw.kind, resolve(import.meta.dir, \"../../..\")) !== raw.targetDigest)) throw new RecoveryAuthorityError();",
+      "replacement": "        // mutant: replacement is trusted by project identity alone.",
       "testFile": "test/conductor-recovery.test.ts",
       "testName": "a source-issued grant cannot prepare an unrelated replacement daemon"
     },
@@ -4371,7 +4371,7 @@
     },
     {
       "id": "conductor-recovery-all-projects",
-      "file": "src/hub/daemon.ts",
+      "file": "src/hub/control/recovery-messages.ts",
       "search": "if (affected.length !== plan.projects.length || affected.some(project => !plan.projects.some(row => row.project.id === project.id && row.project.root === project.root && row.project.stateDir === project.stateDir))) throw new RecoveryAuthorityError();",
       "replacement": "if (false) throw new RecoveryAuthorityError();",
       "testFile": "test/conductor-recovery.test.ts",
@@ -4395,7 +4395,7 @@
     },
     {
       "id": "conductor-recovery-target-features",
-      "file": "src/hub/daemon.ts",
+      "file": "src/hub/control/recovery-messages.ts",
       "search": "recoveryMessage = { ...msg, targetFeatures: readRecoveryTargetFeatures(raw.targetRoot) };",
       "replacement": "recoveryMessage = msg;",
       "testFile": "test/conductor-recovery.test.ts",
@@ -4403,33 +4403,33 @@
     },
     {
       "id": "conductor-recovery-coordinator",
-      "file": "src/hub/daemon.ts",
-      "search": "if (!sourcePackageDigest || plan.sourceDigest !== sourcePackageDigest && (plan.kind !== \"upgrade\" || plan.sourceDigest !== raw.targetDigest)) throw new RecoveryAuthorityError();",
+      "file": "src/hub/control/recovery-messages.ts",
+      "search": "if (!ds.sourcePackageDigest || plan.sourceDigest !== ds.sourcePackageDigest && (plan.kind !== \"upgrade\" || plan.sourceDigest !== raw.targetDigest)) throw new RecoveryAuthorityError();",
       "replacement": "if (false) throw new RecoveryAuthorityError();",
       "testFile": "test/conductor-recovery.test.ts",
       "testName": "source issuance refuses an unbound coordinator or invalid target version before creating a grant"
     },
     {
       "id": "conductor-recovery-retained-intent",
-      "file": "src/hub/daemon.ts",
-      "search": "if (board.hasConductorManualState() && (!Array.isArray(msg.targetFeatures) || !msg.targetFeatures.includes(\"conductor_recovery\"))) return \"target lacks conductor_recovery; open conductor manual-assignment intent cannot be preserved\";",
+      "file": "src/hub/control/recovery-operation.ts",
+      "search": "if (scope.board.hasConductorManualState() && (!Array.isArray(msg.targetFeatures) || !msg.targetFeatures.includes(\"conductor_recovery\"))) return \"target lacks conductor_recovery; open conductor manual-assignment intent cannot be preserved\";",
       "replacement": "if (false) return \"target lacks conductor_recovery; open conductor manual-assignment intent cannot be preserved\";",
       "testFile": "test/conductor-recovery.test.ts",
       "testName": "person recovery also preserves open conductor manual intent across target versions"
     },
     {
       "id": "conductor-recovery-accepted-config",
-      "file": "src/hub/daemon.ts",
-      "search": "    assertRecoverySourceInputs(acceptedSources.trustLayers, inputs);\n    // Compare accepted declarations; config.roles also contains the settled planner projection.\n    assertRecoveryConfiguration({ ...config, roles: policyRoles }, candidate);\n    assertRecoveryRouting(activeRouting(), inputs.routing);",
-      "replacement": "    void inputs;\n    assertRecoveryRouting(activeRouting(), inputs.routing);",
+      "file": "src/hub/control/recovery-messages.ts",
+      "search": "  assertRecoverySourceInputs(scope.acceptedSources.trustLayers, inputs);\n  // Compare accepted declarations; config.roles also contains the settled planner projection.\n  assertRecoveryConfiguration({ ...scope.config, roles: scope.policyRoles }, candidate);\n  assertRecoveryRouting(scope.activeRouting(), inputs.routing);",
+      "replacement": "  void inputs;\n  assertRecoveryRouting(scope.activeRouting(), inputs.routing);",
       "testFile": "test/conductor-recovery-config.test.ts",
       "testName": "pending protected instructions config cannot mint or use source recovery authority"
     },
     {
       "id": "conductor-recovery-accepted-routing",
-      "file": "src/hub/daemon.ts",
-      "search": "    assertRecoverySourceInputs(acceptedSources.trustLayers, inputs);\n    // Compare accepted declarations; config.roles also contains the settled planner projection.\n    assertRecoveryConfiguration({ ...config, roles: policyRoles }, candidate);\n    assertRecoveryRouting(activeRouting(), inputs.routing);",
-      "replacement": "    assertRecoveryConfiguration({ ...config, roles: policyRoles }, candidate);",
+      "file": "src/hub/control/recovery-messages.ts",
+      "search": "  assertRecoverySourceInputs(scope.acceptedSources.trustLayers, inputs);\n  // Compare accepted declarations; config.roles also contains the settled planner projection.\n  assertRecoveryConfiguration({ ...scope.config, roles: scope.policyRoles }, candidate);\n  assertRecoveryRouting(scope.activeRouting(), inputs.routing);",
+      "replacement": "  assertRecoveryConfiguration({ ...scope.config, roles: scope.policyRoles }, candidate);",
       "testFile": "test/conductor-recovery-config.test.ts",
       "testName": "pending routing cannot replace the source's accepted runtime routing under an existing grant"
     },
@@ -4443,15 +4443,15 @@
     },
     {
       "id": "conductor-recovery-reconnect-unmanaged",
-      "file": "src/hub/daemon.ts",
-      "search": "                reconnect.set(id, row.observation);",
-      "replacement": "                throw new RecoveryAuthorityError();",
+      "file": "src/hub/control/recovery-messages.ts",
+      "search": "          reconnect.set(id, row.observation);",
+      "replacement": "          throw new RecoveryAuthorityError();",
       "testFile": "test/conductor-recovery-reconnect.test.ts",
       "testName": "a real unmanaged reconnect-only plan retains source observation and issues authority without restoration identity"
     },
     {
       "id": "conductor-recovery-reconnect-no-restoration",
-      "file": "src/hub/daemon.ts",
+      "file": "src/hub/control/recovery-messages.ts",
       "search": "Object.keys(row).some(key => ![\"id\", \"state\", \"observation\", \"controlProtocol\"].includes(key))",
       "replacement": "false",
       "testFile": "test/conductor-recovery-reconnect.test.ts",
@@ -4459,17 +4459,17 @@
     },
     {
       "id": "runner-release-stored-integrity",
-      "file": "src/hub/daemon.ts",
-      "search": "const researchRunners = board.runnerReceiptIntegrity();",
-      "replacement": "const storedRunners = board.runnerReceiptIntegrity(); const researchRunners = { count: storedRunners.count, digest: digest({ receipts: storedRunners.digest, runners: config.research.runners ?? null }) };",
+      "file": "src/hub/control/recovery-operation.ts",
+      "search": "const researchRunners = scope.board.runnerReceiptIntegrity();",
+      "replacement": "const storedRunners = scope.board.runnerReceiptIntegrity(); const researchRunners = { count: storedRunners.count, digest: scope.digest({ receipts: storedRunners.digest, runners: scope.config.research.runners ?? null }) };",
       "testFile": "test/research-runner-recovery.test.ts",
       "testName": "stored receipt runner integrity survives a two-daemon recovery with a pending raw revocation"
     },
     {
       "id": "runner-release-config-only-absence",
-      "file": "src/hub/daemon.ts",
+      "file": "src/hub/control/recovery-operation.ts",
       "search": "...(researchRunners.count ? { researchRunners } : {})",
-      "replacement": "...(researchRunners.count || config.research.runners !== undefined ? { researchRunners } : {})",
+      "replacement": "...(researchRunners.count || scope.config.research.runners !== undefined ? { researchRunners } : {})",
       "testFile": "test/research-runner-recovery.test.ts",
       "testName": "a two-daemon recovery releases a legacy runner-free integrity snapshot despite a raw runner key"
     },

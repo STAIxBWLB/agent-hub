@@ -98,24 +98,24 @@
   {
     "predicate": "isLocalPeer",
     "function": "src/hub/daemon.ts:startDaemon.onMessage",
-    "count": 2,
+    "count": 1,
     "reason": "Instructed title writes admit only the hub-owned local worker, whose synchronous title mutation can be fenced; native Pi writes remain closed."
   },
   {
     "predicate": "isLocalPeer",
-    "function": "src/hub/daemon.ts:startDaemon.onMessage.guarded",
+    "function": "src/hub/control/native-messages.ts:instructionExecuteMessage.guarded",
     "count": 1,
     "reason": "Recheck that the screened title target remains the same hub-owned local worker before every instructed effect."
   },
   {
     "predicate": "isWsPeer",
     "function": "src/hub/daemon.ts:startDaemon.onMessage",
-    "count": 7,
+    "count": 5,
     "reason": "Intentional authenticated channel hello/receipts/inbox, native-facts socket ownership and Kimi admission. Channel permission/native-turn proof uses host ClaudeLaunchProof.owner. Conductor recovery additionally verifies an actual daemon-owned WsPeer before treating its socket generation and unmanaged-launch evidence as reconnect-only proof (#900)."
   },
   {
     "predicate": "isWsPeer",
-    "function": "src/hub/daemon.ts:startDaemon.onMessage.normalize",
+    "function": "src/hub/control/recovery-messages.ts:recoveryAuthorityMessage.normalize",
     "count": 1,
     "reason": "Conductor recovery compares attachment only for already host-verified reconnect-only channel rows. Read it from the actual WsPeer socket, never an ordinary adapter's activity state or caller-supplied observation (#900)."
   },
@@ -127,7 +127,7 @@
   },
   {
     "predicate": "isWsPeer",
-    "function": "src/hub/daemon.ts:startDaemon.recoveryView",
+    "function": "src/hub/control/recovery-operation.ts:recoveryView",
     "count": 1,
     "reason": "The source recovery DTO separates observed channel kind, live socket attachment and session fingerprint from restoration metadata. Only an actual daemon-owned WsPeer may provide that host-channel observation (#900)."
   },
@@ -232,5 +232,23 @@
     "function": "src/hub/daemon.ts:startDaemon.stopPeer",
     "count": 1,
     "reason": "The hub never signals a person's Qwen TUI: a stop of that owner is refused with the instruction to end it in its own terminal, before the generic owned-process stop would run. No generic port marks an owner as person-held (#286 Part 3)."
+  },
+  {
+    "predicate": "isLocalPeer",
+    "function": "src/hub/control/native-messages.ts:instructionExecuteMessage",
+    "count": 1,
+    "reason": "Instructed title writes admit only the hub-owned local worker, whose synchronous title mutation can be fenced; native Pi writes remain closed."
+  },
+  {
+    "predicate": "isWsPeer",
+    "function": "src/hub/control/native-messages.ts:nativeFactsMessage",
+    "count": 1,
+    "reason": "Intentional authenticated channel hello/receipts/inbox, native-facts socket ownership and Kimi admission. Channel permission/native-turn proof uses host ClaudeLaunchProof.owner. Conductor recovery additionally verifies an actual daemon-owned WsPeer before treating its socket generation and unmanaged-launch evidence as reconnect-only proof (#900)."
+  },
+  {
+    "predicate": "isWsPeer",
+    "function": "src/hub/control/recovery-messages.ts:recoveryAuthorityMessage",
+    "count": 1,
+    "reason": "Intentional authenticated channel hello/receipts/inbox, native-facts socket ownership and Kimi admission. Channel permission/native-turn proof uses host ClaudeLaunchProof.owner. Conductor recovery additionally verifies an actual daemon-owned WsPeer before treating its socket generation and unmanaged-launch evidence as reconnect-only proof (#900)."
   }
 ]

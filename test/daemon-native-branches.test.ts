@@ -5,7 +5,7 @@ import { callSites, enclosingFunction, parseSource } from "../scripts/lib/ts-ast
 
 interface NativeBranch { predicate: string; function: string; count: number }
 interface RatchetRow extends NativeBranch { reason: string }
-const SOURCE_FILES = ["src/hub/daemon.ts", "src/hub/claude-launch-proof.ts"] as const;
+const SOURCE_FILES = ["src/hub/daemon.ts", "src/hub/claude-launch-proof.ts", "src/hub/control/native-messages.ts", "src/hub/control/recovery-operation.ts", "src/hub/control/recovery-messages.ts"] as const;
 
 /** Source text only. The daemon, launch proof and adapter implementations are never imported or executed. */
 function nativeBranchCounts(inputs: Readonly<Record<string, string>>): NativeBranch[] {
