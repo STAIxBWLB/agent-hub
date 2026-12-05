@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { checkStructureBudget, updateStructureBaseline, type StructureRules } from "./structure-budget.ts";
 import { parseStructureBaseline, scanStructureRevision } from "./structure-scan.ts";
 import type { CodeFactResult, CodeSymbol } from "./code-facts.ts";
+import { buildPacket, coverageGap as coreCoverageGap } from "@staix/agent-review/core";
 import { sanitize } from "./envelope.ts";
 import { childEnv } from "./child-process.ts";
 import { hubGitSync } from "./git.ts";
@@ -94,7 +95,15 @@ export function changedPathGroups(cwd: string, head: string, base = "HEAD", attr
   return groups;
 }
 
-export function buildReviewBrief(cwd: string, head: unknown, policy: BriefPolicy): ReviewBrief | { unavailable: string } {
+/**
+ * #1874 V4: the file list, exclusions and rule groups come from the AREV packet core for the same head and merge base, so a
+ * hub brief and `arev packet` cannot disagree. The hub keeps its own inventory for what only it knows: the privacy policy
+ * (a path it withholds is never named), the old name of a move, the plain name-list cross-check and the rule texts it screens.
+ * A private task builds no packet: it keeps the hub-local classification below and nothing is read or written by AREV for it.
+ * ponytail: the packet builds every file patch in memory (one git call per reviewable file, 8 MiB total), which the local
+ * classification did not; a core export that lists the files without patches is the upgrade if brief latency shows it.
+ */
+export function buildReviewBrief(cwd: string, head: unknown, policy: BriefPolicy, options: { private?: boolean } = {}): ReviewBrief | { unavailable: string } {
   if (typeof head !== "string" || !HEX.test(head)) return { unavailable: "the task names no commit" };
   const full = git(cwd, ["rev-parse", "--verify", "-q", `${head}^{commit}`]);
   if (full.status !== 0 || typeof full.stdout !== "string") return { unavailable: `commit ${head} is not in this checkout` };
@@ -111,24 +120,11 @@ export function buildReviewBrief(cwd: string, head: unknown, policy: BriefPolicy
   if (!groups.length) return { unavailable: `commit ${head} has no changes against ${from}` };
   const shown = groups.filter(g => !g.paths.some(path => policy.privatePath(path) || !policy.nameable(path)));
   if (shown.length > MAX_FILES) return { unavailable: `${shown.length} changed files, over the brief's ${MAX_FILES}` };
-  const withheld = groups.length - shown.length;
-  const counts = numstat(cwd, commit, from, mergeBase);
-  // Attributes and rules come from the merge base: a change cannot lift its own review obligations (a head that marks
-  // everything generated, or edits REVIEW.md, is still reviewed under the rules it is merging into).
-  // Both sides of a move: renaming a reviewed file to a generated or unscoped name must not shed its obligations.
-  const attrs = attributes(cwd, mergeBase, [...new Set(shown.flatMap(g => g.paths))]);
-  if (!counts || !attrs) return { unavailable: `the file details of ${head} could not be read` };
-  const reviewable: BriefFile[] = [], excluded: BriefExcluded[] = [];
-  for (const g of shown) {
-    const path = g.paths.at(-1)!, count = counts.get(path);
-    const sides = { status: g.status[0]!, ...(g.paths.length === 2 ? { oldPath: g.paths[0]! } : {}) };
-    // Excluded only when every side is: a move keeps the source's obligation.
-    const sideReason = (p: string) => attrs.get(p)?.generated ? "generated (linguist-generated)" : LOCKFILES.has(p.split("/").at(-1)!) ? "lockfile" : undefined;
-    const reasons = g.paths.map(sideReason);
-    const reason = count?.binary ? "binary" : reasons.every(Boolean) ? reasons.at(-1) : undefined;
-    if (reason) { excluded.push({ path, ...sides, reason }); continue; }
-    reviewable.push({ path, ...sides, ...(count && !count.binary ? { insertions: count.insertions, deletions: count.deletions } : {}) });
-  }
+  let withheld = groups.length - shown.length;
+  const classified = options.private ? classifyLocally(cwd, commit, from, mergeBase, shown, head) : classifyWithPacket(cwd, commit, from, mergeBase, shown, head);
+  if ("unavailable" in classified) return classified;
+  const { reviewable, excluded, scopedRules } = classified;
+  withheld += classified.withheld;
   const ruleText = new Map<string, string>(), rulesMissing = new Map<string, string>();
   const readRule = (source: string): boolean => {
     if (ruleText.has(source)) return true;
@@ -148,11 +144,12 @@ export function buildReviewBrief(cwd: string, head: unknown, policy: BriefPolicy
   const byKey = new Map<string, { sources: string[]; paths: string[] }>();
   for (const file of reviewable) {
     // The rules of every side apply, so a move out of a scoped directory keeps its rule file.
-    const scoped = [...new Set([file.oldPath, file.path].flatMap(p => { const r = p ? attrs.get(p)?.rules : undefined; return r ? [r] : []; }))];
+    const scoped = scopedRules(file);
     const sources = [...(root ? ["REVIEW.md"] : []), ...scoped.filter(readRule)];
     const key = sources.join("\0");
     (byKey.get(key) ?? byKey.set(key, { sources, paths: [] }).get(key)!).paths.push(file.path);
   }
+  for (const m of classified.missing) if (!policy.privatePath(m.source) && policy.nameable(m.source) && !ruleText.has(m.source) && !rulesMissing.has(m.source)) rulesMissing.set(m.source, m.reason);
   // Cross-check with the plain name list (no rename detection), as OCR's list is checked against the PR's.
   const plain = git(cwd, [...attrFrom(mergeBase), "diff", "--relative", "--no-renames", "--name-only", "-z", `${from}...${commit}`, "--"]);
   if (plain.status !== 0 || typeof plain.stdout !== "string") return { unavailable: `the name list of ${head} could not be read` };
@@ -160,6 +157,61 @@ export function buildReviewBrief(cwd: string, head: unknown, policy: BriefPolicy
   const unlisted = plain.stdout.split("\0").filter(path => path && !listed.has(path) && !hidden.has(path));
   const structure = reviewStructure(cwd, mergeBase, commit, policy);
   return { ...(structure?.length ? { structure } : {}), head: commit, base: from, mergeBase, reviewable, excluded, withheld, rules: [...ruleText].map(([source, text]) => ({ source, text })), rulesMissing: [...rulesMissing].map(([source, reason]) => ({ source, reason })), ruleGroups: [...byKey.values()], unlisted };
+}
+
+interface Classified { reviewable: BriefFile[]; excluded: BriefExcluded[]; withheld: number; scopedRules: (file: BriefFile) => string[]; missing: { source: string; reason: string }[] }
+type Shown = { status: string; paths: string[] }[];
+const GENERATED_REASON = (paths: string[]) => paths.every(p => LOCKFILES.has(p.split("/").at(-1)!)) ? "lockfile" : "generated (linguist-generated)";
+
+/** Hub-local classification, kept for a private task: no AREV packet is built for it. */
+function classifyLocally(cwd: string, commit: string, from: string, mergeBase: string, shown: Shown, head: unknown): Classified | { unavailable: string } {
+  const counts = numstat(cwd, commit, from, mergeBase);
+  // Attributes and rules come from the merge base: a change cannot lift its own review obligations (a head that marks
+  // everything generated, or edits REVIEW.md, is still reviewed under the rules it is merging into).
+  // Both sides of a move: renaming a reviewed file to a generated or unscoped name must not shed its obligations.
+  const attrs = attributes(cwd, mergeBase, [...new Set(shown.flatMap(g => g.paths))]);
+  if (!counts || !attrs) return { unavailable: `the file details of ${head} could not be read` };
+  const reviewable: BriefFile[] = [], excluded: BriefExcluded[] = [];
+  for (const g of shown) {
+    const path = g.paths.at(-1)!, count = counts.get(path);
+    const sides = { status: g.status[0]!, ...(g.paths.length === 2 ? { oldPath: g.paths[0]! } : {}) };
+    // Excluded only when every side is: a move keeps the source's obligation.
+    const sideReason = (p: string) => attrs.get(p)?.generated ? "generated (linguist-generated)" : LOCKFILES.has(p.split("/").at(-1)!) ? "lockfile" : undefined;
+    const reasons = g.paths.map(sideReason);
+    const reason = count?.binary ? "binary" : reasons.every(Boolean) ? reasons.at(-1) : undefined;
+    if (reason) { excluded.push({ path, ...sides, reason }); continue; }
+    reviewable.push({ path, ...sides, ...(count && !count.binary ? { insertions: count.insertions, deletions: count.deletions } : {}) });
+  }
+  // The rules of every side apply, so a move out of a scoped directory keeps its rule file.
+  const scopedRules = (file: BriefFile) => [...new Set([file.oldPath, file.path].flatMap(p => { const r = p ? attrs.get(p)?.rules : undefined; return r ? [r] : []; }))];
+  return { reviewable, excluded, withheld: 0, scopedRules, missing: [] };
+}
+
+/** The AREV packet of the same head and merge base decides which files are reviewable, which are excluded and why, and which rules apply to each. */
+function classifyWithPacket(cwd: string, commit: string, from: string, mergeBase: string, shown: Shown, head: unknown): Classified | { unavailable: string } {
+  let bundle: ReturnType<typeof buildPacket>;
+  try { bundle = buildPacket(cwd, { kind: "range", base: from, head: commit }); }
+  catch (error) { return { unavailable: `the review packet of ${head} could not be built: ${sanitize(error instanceof Error ? error.message : "unknown error").slice(0, 200)}` }; }
+  const packet = bundle.packet;
+  if (packet.subject.head !== commit || packet.subject.mergeBase !== mergeBase) return { unavailable: `the review packet of ${head} names another head or merge base` };
+  const units = new Map(packet.units.map(unit => [unit.path, unit])), omitted = new Map(packet.excluded.map(item => [item.path, item.reason]));
+  const reviewable: BriefFile[] = [], excluded: BriefExcluded[] = [];
+  let withheld = 0;
+  for (const g of shown) {
+    const path = g.paths.at(-1)!, unit = units.get(path), reason = omitted.get(path);
+    const sides = { status: g.status[0]!, ...(g.paths.length === 2 ? { oldPath: g.paths[0]! } : {}) };
+    if (unit) { reviewable.push({ path, ...sides, insertions: unit.insertions, deletions: unit.deletions }); continue; }
+    // The core's own deny list withholds a path the hub policy did not: counted, never named.
+    if (reason === "denied") { withheld++; continue; }
+    if (!reason) return { unavailable: `the review packet of ${head} does not account for every changed file` };
+    excluded.push({ path, ...sides, reason: reason === "generated" ? GENERATED_REASON(g.paths) : reason });
+  }
+  // AGENTS.md is the reviewer's instructions in the core, not a hub review rule; REVIEW.md is read by the hub itself.
+  const scoped = packet.rules.filter(rule => rule.name !== "REVIEW.md" && rule.name !== "AGENTS.md");
+  const scopedRules = (file: BriefFile) => scoped.filter(rule => rule.appliesTo.includes(file.path)).map(rule => rule.name);
+  const reasonOf = (reason: string) => reason.startsWith("not found as a file") ? "not found at the merge base" : /^over the limit of (\d+) rule files/.test(reason) ? reason.replace(/^over the limit of (\d+) rule files.*/, "over the brief's $1 rule files") : reason;
+  const missing = bundle.rulesMissing.filter(item => item.source !== "REVIEW.md" && item.source !== "AGENTS.md").map(item => ({ source: item.source, reason: reasonOf(item.reason) }));
+  return { reviewable, excluded, withheld, scopedRules, missing };
 }
 
 function reviewStructure(cwd: string, base: string, head: string, policy: BriefPolicy): string[] | undefined {
@@ -280,12 +332,7 @@ export function renderReviewBrief(brief: ReviewBrief): string {
   ].join("\n");
 }
 
-/** The reviewable paths a verdict's coverage does not account for: reviewed, or skipped with a reason. */
+/** The reviewable paths a verdict's coverage does not account for: reviewed, or skipped with a reason. The packet core defines the rule; the brief supplies its files. */
 export function coverageGap(brief: ReviewBrief, coverage: unknown): string[] {
-  const c = coverage && typeof coverage === "object" && !Array.isArray(coverage) ? coverage as { reviewed?: unknown; skipped?: unknown } : {};
-  const accounted = new Set<string>([
-    ...(Array.isArray(c.reviewed) ? c.reviewed.filter((p): p is string => typeof p === "string") : []),
-    ...(Array.isArray(c.skipped) ? c.skipped.flatMap(s => s && typeof s === "object" && typeof (s as { path?: unknown }).path === "string" && typeof (s as { reason?: unknown }).reason === "string" && (s as { reason: string }).reason.trim() ? [(s as { path: string }).path] : []) : []),
-  ]);
-  return brief.reviewable.map(f => f.path).filter(path => !accounted.has(path));
+  return coreCoverageGap({ units: brief.reviewable.map(file => ({ path: file.path, status: file.status, insertions: file.insertions ?? 0, deletions: file.deletions ?? 0 })) }, coverage);
 }
