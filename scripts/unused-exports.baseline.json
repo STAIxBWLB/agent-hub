@@ -399,7 +399,6 @@
   "src/hub/ci-watch.ts#CiWatchersOptions",
   "src/hub/claude-failure-stage.ts#ClaudeFailureEvidence",
   "src/hub/claude-failure-stage.ts#ClaudeFailureStage",
-  "src/hub/claude-launch-proof.ts#ClaudeLaunchProof",
   "src/hub/claude-launch-proof.ts#ClaudeLaunchRecordProof",
   "src/hub/claude-shell-wrapper.ts#ShellGrant",
   "src/hub/code-facts.ts#CodeLocation",
