@@ -4,20 +4,20 @@
   "workspaces": {
     "": {
       "dependencies": {
-        "@staix/agent-hub": "0.51.0",
+        "@staix/agent-hub": "0.52.0",
       },
     },
   },
   "overrides": {
-    "@staix/agent-mem": "0.43.0",
+    "@staix/agent-mem": "0.47.0",
   },
   "packages": {
-    "@staix/agent-hub": ["@staix/agent-hub@0.51.0", "", { "dependencies": { "@staix/agent-mem": ">=0.42.0 <1.0.0", "@staix/cli-output": "0.1.4" }, "bin": { "ahub": "src/cli/main.js", "agent-hub": "src/cli/main.js" } }, "sha512-ROTkAeisMSH8FgPBa7S1B6lB4k1JQ4zGwQ8hBDcPUPGhbJUIlD2TiwH10apWuF4Nh3UihIVEEH6uhw8lU+/XTw=="],
+    "@staix/agent-hub": ["@staix/agent-hub@0.52.0", "", { "dependencies": { "@staix/agent-mem": ">=0.47.0 <1.0.0", "@staix/cli-output": "0.1.5" }, "bin": { "ahub": "src/cli/main.js", "agent-hub": "src/cli/main.js" } }, "sha512-qKAjustQhijqhVpSr1lQQ9SIsnkwkdmj/YtGP5C8jawJy/Q/4oxI1B968heaEeUNOLoxqFvTkqUqXD3FD6Er7A=="],
 
-    "@staix/agent-mem": ["@staix/agent-mem@0.43.0", "", { "dependencies": { "@staix/cli-output": "0.1.4", "@staix/mcp-stdio": "0.5.0" }, "bin": { "amem": "bin/amem.js" } }, "sha512-hlAN1qgSZ+OYklVVAhQEzOxKUe4NLyipwWBc+E9aO9IMNLT4CSil918uZrexZz+cxCCKlv5lfNQzDcWwn29A8w=="],
+    "@staix/agent-mem": ["@staix/agent-mem@0.47.0", "", { "dependencies": { "@staix/cli-output": "0.1.5", "@staix/mcp-stdio": "1.2.1" }, "bin": { "amem": "bin/amem.js" } }, "sha512-HXRRcljFjtg3PX/qrre2yfpPbQkvDY1ehNCPu7vot5jv1txMpHjCwR46WP4BWjLGlTQcVfFhDg37qwaRoj7uwA=="],
 
-    "@staix/cli-output": ["@staix/cli-output@0.1.4", "", {}, "sha512-2Ko8ReyjGwYHJMwuBnql5Zbhn6pWQLdw01rJjCT/jn1N0OTU8dTTwhhhF+tHjeOWhm0aJhOXEL8Qm74E0LGR5g=="],
+    "@staix/cli-output": ["@staix/cli-output@0.1.5", "", {}, "sha512-RaOZI1X3YAa1tQ8MBO5MANJ58vSqQhtoHlExSm9eyW+2IZuNFEPekaynwsr2l6nOq9MzqDwA7EtCiYbF9p8wYg=="],
 
-    "@staix/mcp-stdio": ["@staix/mcp-stdio@0.5.0", "", {}, "sha512-xw1+S3FvJbwnSYCog975j/dnitbIyXRF43BeyOQC4pLcBlwpH+FyU1gV1KigCsD1KHZsOEF1erp3t6VUDDoHIA=="],
+    "@staix/mcp-stdio": ["@staix/mcp-stdio@1.2.1", "", {}, "sha512-KVoo8CGsrH8jd+izTw3Kg5hp0Q+toOo1kRNymx+/yz4OYsYE36GDKiD0t5UGaDjybzBQJoAc/vN46grFzF000Q=="],
   }
 }
