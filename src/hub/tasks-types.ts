@@ -1,4 +1,5 @@
 // The type and interface declarations of the task flow (#1830 S4e-1): moved unchanged out of tasks.ts, which re-exports every name it exported before.
+import type { TriageAdec } from "./adec-triage.ts";
 import type { RoadmapConfig } from "./roadmap.ts";
 import type { GuidanceProbeStore } from "./guidance-probe-store.ts";
 import type { ProbeStoredState, ProbeSlot, GuidanceProbeFakePorts, ProbeWorkerFramePreparer } from "./guidance-probes.ts";
@@ -252,7 +253,9 @@ export interface TasksDeps {
   /** Roles from `.agenthub/config.json` (issue #92): peers with the reviewer role join the reviewer candidates. */
   roles?: Record<string, string[]>;
   /** Optional: name a class for a task proposed without one. `onCampus` says whether the model call stays on campus. */
-  triage?: { classify: (title: string, detail: string) => Promise<TaskClass | undefined>; onCampus: () => Promise<boolean> };
+  triage?: { classify: (title: string, detail: string) => Promise<TaskClass | undefined>; onCampus: () => Promise<boolean>;
+    /** #1936: adec's triage question and the outcome label; absent or `off` changes nothing. */
+    adec?: Pick<TriageAdec, "mode" | "ask" | "settled"> };
   /** #334: natural-language intake. `split` is the hub model's one call, `partsSchema` the profile's `hub_backlog_split` parts schema, `sourceKnown` the source registry. */
   intake?: { split: (system: string, user: string, opts: { campusOnly: boolean }) => Promise<string | undefined>; partsSchema: () => unknown; sourceKnown: (id: string) => boolean };
   /** The PII screen (issue #198): a closed verdict from a model on this machine or on campus, `unknown` on any failure. */
