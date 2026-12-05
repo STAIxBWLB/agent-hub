@@ -1,5 +1,5 @@
 // #1830 S2a: the startDaemon-scope names the control handlers read. Every field is a getter over the daemon's own binding (see `daemonScope` in daemon.ts); nothing is copied.
-// A name is read-only here: no moved code assigns to one. Add a setter in daemon.ts and drop `readonly` only for a name a handler must write.
+// Fields are read-only unless a moved handler assigns to the binding. Add a setter in daemon.ts and drop `readonly` only for a name a handler must write.
 import type { createProjectAdapterCatalog } from "../../adapters/registry.ts";
 import type { NativeItem } from "../../memory/brief.ts";
 import type { MemoryClient } from "../../memory/client.ts";
@@ -13,9 +13,10 @@ import type { Bus } from "../bus.ts";
 import type { CapabilityManifest } from "../capabilities.ts";
 import type { ContainerRunner, RunReceipt, RunnerState } from "../check-runner.ts";
 import type { Conductor, ConductorHolds } from "../conductor.ts";
+import type { createConfigEditor } from "../config-edit-host.ts";
 import type { HubConfig } from "../config.ts";
 import type { DeliverablePorts } from "../deliverable-files.ts";
-import type { Envelope, PeerId } from "../envelope.ts";
+import type { Envelope, PeerId, PeerState } from "../envelope.ts";
 import type { HubEvent, RoleIdentity } from "../events.ts";
 import type { Facts } from "../facts.ts";
 import type { InstancesConfig } from "../instances.ts";
@@ -27,6 +28,7 @@ import type { ProgressObserver } from "../progress.ts";
 import type { QuestionDesk } from "../question-desk.ts";
 import type { Routing } from "../routing.ts";
 import type { ScheduleEntry, ScheduleStore } from "../schedules.ts";
+import type { ReleaseAuthorizations } from "../sdlc-release-authorization.ts";
 import type { SdlcConfig } from "../sdlc.ts";
 import type { SettingAuthority, SettingDef } from "../settings.ts";
 import type { HeadMoveCursor, Turns } from "../snapshots.ts";
@@ -47,6 +49,10 @@ import type { SupervisionReceipt } from "../supervision-proposals.ts";
 export type TitleResult = { ok: true } | { ok: false; reason: "already_named" | "private" | "invalid"; error: string; mayHaveApplied?: true };
 export type VisualFilePolicy = { pii: string[]; deny: string[] };
 
+export type ModelGrant = { source: "cli" | "dashboard"; scope: object | string; current: () => boolean; expiresAt?: number };
+export type ReceiptSurface = "terminal" | "console" | "dashboard" | "acon";
+export type RoadmapDrift = { at: number; findings: { rule: number; milestone: number | null; items: string[]; cause: string; remedy: string }[]; unknown: number[]; truncated?: true };
+
 export interface DaemonScope {
   readonly activeRouting: () => Routing;
   readonly admit: (env: Envelope, parent?: string) => string | undefined;
@@ -65,6 +71,7 @@ export interface DaemonScope {
   readonly conductor: Conductor;
   readonly conductorHolds: ConductorHolds;
   readonly config: HubConfig;
+  readonly configEditor: ReturnType<typeof createConfigEditor> | undefined;
   readonly configRevision: number;
   readonly configWriteCheck: (scratch: string, authority: SettingAuthority, scope?: string) => HubConfig;
   readonly connectionGeneration: (id: string) => string | undefined;
@@ -86,8 +93,10 @@ export interface DaemonScope {
   readonly handoffFailures: Map<string, { cause: string; at: number; }>;
   readonly handoffLog: (target: string, cause: string, line: string) => void;
   readonly handoffStateByKey: (target: { id: string; stateDir: string; root: string; }, projectRoot: string, key: string | undefined) => Promise<{ task: number; state: string; pr?: number; head?: string; seq?: number; } | undefined>;
+  readonly holdPeer: (action: "pause" | "resume", id: string) => Promise<{ ok: boolean; error?: string; state?: PeerState }>;
   readonly holderReasons: (view: Record<string, unknown>) => { reviewerReason?: string | undefined; ownerReason?: string | undefined; plannerReason?: string | undefined; };
   readonly holdsPii: (peer: PeerId) => boolean;
+  readonly hubStart: (peer: unknown, by: string, person?: boolean) => Promise<Record<string, unknown>>;
   readonly instanceId: string;
   readonly invocationRequestSignal: AsyncLocalStorage<{ signal: AbortSignal; current: () => boolean; }>;
   readonly invokeCapability: (by: PeerId, a: Record<string, any>, piiTurn: boolean, requireInvoke: () => void, room?: RoomInvocationIngress & { request: RoomReadInvocationRequest; }) => Promise<string>;
@@ -96,6 +105,8 @@ export interface DaemonScope {
   readonly manifestOf: (id: PeerId) => Promise<CapabilityManifest | undefined>;
   readonly manualPaused: Set<string>;
   readonly manualSchedulePasses: Set<Promise<void>>;
+  readonly markAllResultsSeen: (surface: ReceiptSurface) => { ok: true; marked: number } | { ok: false; error: string };
+  readonly markResultSeen: (id: unknown, surface: ReceiptSurface) => { ok: true; id: string } | { ok: false; error: string };
   readonly may: (peer: PeerId, cap: "propose" | "assign" | "remember" | "memory_correct" | "memory_read" | "important" | "spec_read" | "check_run" | "invoke") => boolean;
   readonly membershipAllowed: (peer: string) => boolean;
   readonly memory: MemoryClient;
@@ -103,6 +114,8 @@ export interface DaemonScope {
   readonly memoryProject: string;
   readonly memoryRepo: string;
   readonly memoryStore: MemoryStore | undefined;
+  readonly modelCommandSafe: (input: Record<string, unknown>, grant: ModelGrant) => Record<string, unknown>;
+  readonly modelFailure: (error: string) => { ok: false; error: string };
   readonly notify: (line: string) => void;
   readonly omni: OmniRoute;
   readonly onCampus: () => Promise<boolean>;
@@ -110,7 +123,9 @@ export interface DaemonScope {
   readonly opts: DaemonOptions;
   readonly orphanSweep: Promise<void>;
   readonly peerArg: (v: unknown, name: string) => PeerId | undefined;
+  readonly peerIdPattern: RegExp;
   readonly permissionMode: (peer: string) => PermissionMode;
+  readonly permissions: Map<string, { push: string; peer: string; tool?: string; createdAt: number; expiresAt: number; done: (optionId: string | undefined, surface?: Exclude<ReceiptSurface, "acon">, reason?: "expired" | "cancelled") => boolean }>;
   readonly progress: ProgressObserver;
   readonly projectId: string;
   readonly proposalView: (proposal: SupervisionProposal) => { receipt?: SupervisionReceipt | undefined; decided?: number | undefined; actor?: string | undefined; id: string; task: number; rule: "repeated_failure" | "deliverable_invalidated_check" | "declared_overlap_without_integration" | "unverified_shell_write" | "cascading_edit_after_failed_check"; version: number; revision: string; trigger: string; refs: string[]; limits: { records: number; truncated: boolean; }; action: "escalate" | "recheck" | "request_integration"; reason: "repeated_failure" | "unverified_shell_write" | "cascading_edit_after_failed_check" | "stale_check" | "unintegrated_overlap"; state: "expired" | "accepted" | "pending" | "dismissed"; created: number; };
@@ -123,6 +138,7 @@ export interface DaemonScope {
   readonly recordOwners: WeakMap<PeerAdapter, { cwd: string; session(): string | undefined; }>;
   readonly recoveryActive: () => boolean;
   readonly refreshRunner: () => Promise<void>;
+  readonly releaseAuthorizations: ReleaseAuthorizations;
   readonly reloadConfig: (authority: SettingAuthority, scope?: string, confirm?: unknown) => Promise<Record<string, unknown>>;
   readonly resolveExecutionCwd: (peer: string, currentDeclarations: InstancesConfig | undefined, currentRoles: readonly string[], catalog: ReturnType<typeof createProjectAdapterCatalog>) => string;
   readonly reviewCountedTokens: (ids: readonly number[]) => number;
@@ -131,6 +147,7 @@ export interface DaemonScope {
   readonly reviewObserverInput: (peer: PeerId) => boolean;
   readonly reviewOnlyPeer: (peer: string) => boolean;
   readonly reviewSpend: (card: Task) => ReviewSpend;
+  roadmapDrift: RoadmapDrift | undefined;
   readonly runnerState: RunnerState;
   readonly scheduleEntries: () => ScheduleEntry[];
   readonly scheduleNow: () => number;
@@ -139,7 +156,10 @@ export interface DaemonScope {
   readonly screenSourceText: (text: string, meta: SourceMeta) => Promise<boolean>;
   readonly setSessionTitle: (peer: PeerId, value: unknown, onlyIfUnnamed: boolean, privateTurn?: boolean, instructionCurrent?: () => boolean) => Promise<TitleResult>;
   readonly settingDef: (key: unknown) => SettingDef | string;
+  readonly settingsPreview: (key: unknown, raw: unknown) => Record<string, unknown>;
   readonly settingsSet: (key: unknown, raw: unknown, authority: SettingAuthority, confirm?: unknown, now?: unknown, rawReason?: unknown, managed?: SettingDef) => Promise<Record<string, unknown>>;
+  readonly settingsUndo: (authority: SettingAuthority, confirm?: unknown, now?: unknown, rawReason?: unknown, expectedKey?: unknown, expectedDigest?: unknown) => Promise<Record<string, unknown>>;
+  readonly settingsUndoPreview: () => Record<string, unknown>;
   readonly settleCheck: (peer: PeerId) => void;
   readonly sourceReadCurrent: (by: PeerId, inProcess: boolean, piiTurn: boolean) => () => boolean;
   readonly sourceRegistry: SourceRegistry;
@@ -151,9 +171,11 @@ export interface DaemonScope {
   readonly supervisionMode: () => "off" | "shadow" | "advisory";
   readonly supervisionProposals: SupervisionProposals;
   readonly taskMemoryResult: (task: import("../../memory/brief.ts").BriefTask, cacheOnly?: boolean) => Promise<{ head?: string | undefined; items: ({ id: string; line: string; kind: "decision" | "finding" | "contract" | "fail" | "preference"; about: string[]; } | NativeItem)[]; state: "unknown" | "known"; }>;
+  readonly taskOp: (by: PeerId, op: string, a: Record<string, any>, inProcess?: boolean, piiTurn?: boolean, toolSocket?: Sock) => Promise<string>;
   readonly tasks: Tasks;
   readonly turnLog: Turns | undefined;
   readonly turns: Map<string, { capture?: boolean; id: string; start: number; tokens: number; tree?: string; head?: string | null; commit?: string | null; branches?: string; writeScope?: boolean; reflog?: HeadMoveCursor; snapshotMs?: number; private?: boolean; deliveryTask?: number; attribution: TaskAttribution; preparedRoles: RoleIdentity[] | null; writeTasks: { id: number; acceptance: number; }[]; taskEffect?: boolean; effectsPending?: number; }>;
+  readonly unmarkLastResult: () => { ok: true; unread: string } | { ok: false; error: string };
   readonly visualFilePolicy: () => VisualFilePolicy;
   readonly visualOperational: (cause: "stopping" | "recovery" | "authority" | "role" | "membership" | "observer" | "storage" | "concurrency" | "screen" | "policy") => PreEffectToolRefusal;
   readonly visualPathPublic: (path: string, policy: VisualFilePolicy) => boolean;
@@ -165,4 +187,5 @@ export interface DaemonScope {
   readonly visualTaskPublic: (task?: number, captured?: VisualFilePolicy) => boolean;
   readonly visualUnavailable: () => PreEffectToolRefusal;
   readonly visualView: (record: VisualRecord) => { from: string; kind: "beforeAfter" | "mermaid" | "comparison" | "table"; title: string; payload: VisualPayload; created: number; task?: number | undefined; id: string; };
+  readonly worktreeShelf: (request: { t: unknown; path?: unknown; value?: unknown }) => Promise<Record<string, unknown>>;
 }

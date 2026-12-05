@@ -138,7 +138,7 @@ import { resultDetail, type ResultDetail } from "./completion-detail.ts";
 import { CompletionStore } from "./completions-store.ts";
 import { QuestionDesk } from "./question-desk.ts";
 import type { ScannedFile } from "./schedules.ts";
-import { roadmapConfig, type MilestoneLinkKind, type MilestoneState } from "./roadmap.ts";
+import { roadmapConfig } from "./roadmap.ts";
 import { ALL_MACHINE_LOCAL, configRefusal, configRepositoryPresent, configTracked } from "./config-trust.ts";
 import { parseExactInstruction, exactForm, instructedExecution, INSTRUCTION_CHILD_TIMEOUT_MS, type ExactForm, type InstructedExecution } from "./instructed-exact.ts";
 import { intentForm, intentRefusal, literalInstructionIds } from "./instructed-intent.ts";
@@ -298,7 +298,8 @@ import { createMemorySyncPolicy, inspectDeclinedMemoryRows } from "./memory-sync
 
 import { CONFIG_FILES, DEFAULT_CONFIG as declarationDefaults, loadConfig as loadDeclarationConfig, loadConductorPolicy, mlxLaunchProblem, type HubConfig } from "./config.ts";
 import { taskOpBody as runTaskOpBody } from "./control/hub-tools.ts";
-import type { DaemonScope, TitleResult, VisualFilePolicy } from "./control/scope.ts";
+import { uiAction as runUiAction } from "./control/ui-actions.ts";
+import type { DaemonScope, ModelGrant, ReceiptSurface, RoadmapDrift, TitleResult, VisualFilePolicy } from "./control/scope.ts";
 
 export { loadConductorPolicy, type ConfigLayer, type HubConfig } from "./config.ts";
 export const DEFAULT_CONFIG: HubConfig = { ...declarationDefaults, roles: DEFAULT_ROLES };
@@ -5582,6 +5583,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get conductor() { return conductor; },
     get conductorHolds() { return conductorHolds; },
     get config() { return config; },
+    get configEditor() { return configEditor; },
     get configRevision() { return configRevision; },
     get configWriteCheck() { return configWriteCheck; },
     get connectionGeneration() { return connectionGeneration; },
@@ -5603,8 +5605,10 @@ export async function startDaemon(opts: DaemonOptions) {
     get handoffFailures() { return handoffFailures; },
     get handoffLog() { return handoffLog; },
     get handoffStateByKey() { return handoffStateByKey; },
+    get holdPeer() { return holdPeer; },
     get holderReasons() { return holderReasons; },
     get holdsPii() { return holdsPii; },
+    get hubStart() { return hubStart; },
     get instanceId() { return instanceId; },
     get invocationRequestSignal() { return invocationRequestSignal; },
     get invokeCapability() { return invokeCapability; },
@@ -5613,6 +5617,8 @@ export async function startDaemon(opts: DaemonOptions) {
     get manifestOf() { return manifestOf; },
     get manualPaused() { return manualPaused; },
     get manualSchedulePasses() { return manualSchedulePasses; },
+    get markAllResultsSeen() { return markAllResultsSeen; },
+    get markResultSeen() { return markResultSeen; },
     get may() { return may; },
     get membershipAllowed() { return membershipAllowed; },
     get memory() { return memory; },
@@ -5620,6 +5626,8 @@ export async function startDaemon(opts: DaemonOptions) {
     get memoryProject() { return memoryProject; },
     get memoryRepo() { return memoryRepo; },
     get memoryStore() { return memoryStore; },
+    get modelCommandSafe() { return modelCommandSafe; },
+    get modelFailure() { return modelFailure; },
     get notify() { return notify; },
     get omni() { return omni; },
     get onCampus() { return onCampus; },
@@ -5627,7 +5635,9 @@ export async function startDaemon(opts: DaemonOptions) {
     get opts() { return opts; },
     get orphanSweep() { return orphanSweep; },
     get peerArg() { return peerArg; },
+    get peerIdPattern() { return PEER_ID; },
     get permissionMode() { return permissionMode; },
+    get permissions() { return permissions; },
     get progress() { return progress; },
     get projectId() { return projectId; },
     get proposalView() { return proposalView; },
@@ -5640,6 +5650,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get recordOwners() { return recordOwners; },
     get recoveryActive() { return recoveryActive; },
     get refreshRunner() { return refreshRunner; },
+    get releaseAuthorizations() { return releaseAuthorizations; },
     get reloadConfig() { return reloadConfig; },
     get resolveExecutionCwd() { return resolveExecutionCwd; },
     get reviewCountedTokens() { return reviewCountedTokens; },
@@ -5648,6 +5659,8 @@ export async function startDaemon(opts: DaemonOptions) {
     get reviewObserverInput() { return reviewObserverInput; },
     get reviewOnlyPeer() { return reviewOnlyPeer; },
     get reviewSpend() { return reviewSpend; },
+    get roadmapDrift() { return roadmapDrift; },
+    set roadmapDrift(value) { roadmapDrift = value; },
     get runnerState() { return runnerState; },
     get scheduleEntries() { return scheduleEntries; },
     get scheduleNow() { return scheduleNow; },
@@ -5656,7 +5669,10 @@ export async function startDaemon(opts: DaemonOptions) {
     get screenSourceText() { return screenSourceText; },
     get setSessionTitle() { return setSessionTitle; },
     get settingDef() { return settingDef; },
+    get settingsPreview() { return settingsPreview; },
     get settingsSet() { return settingsSet; },
+    get settingsUndo() { return settingsUndo; },
+    get settingsUndoPreview() { return settingsUndoPreview; },
     get settleCheck() { return settleCheck; },
     get sourceReadCurrent() { return sourceReadCurrent; },
     get sourceRegistry() { return sourceRegistry; },
@@ -5668,9 +5684,11 @@ export async function startDaemon(opts: DaemonOptions) {
     get supervisionMode() { return supervisionMode; },
     get supervisionProposals() { return supervisionProposals; },
     get taskMemoryResult() { return taskMemoryResult; },
+    get taskOp() { return taskOp; },
     get tasks() { return tasks; },
     get turnLog() { return turnLog; },
     get turns() { return turns; },
+    get unmarkLastResult() { return unmarkLastResult; },
     get visualFilePolicy() { return visualFilePolicy; },
     get visualOperational() { return visualOperational; },
     get visualPathPublic() { return visualPathPublic; },
@@ -5682,6 +5700,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get visualUnavailable() { return visualUnavailable; },
     get visualView() { return visualView; },
     get visuals() { return visuals; },
+    get worktreeShelf() { return worktreeShelf; },
   };
   async function taskOpBody(by: PeerId, op: string, a: Record<string, any>, inProcess = false, piiTurn = false, toolSocket?: Sock): Promise<string> {
     return runTaskOpBody(daemonScope, by, op, a, inProcess, piiTurn, toolSocket);
@@ -6057,7 +6076,6 @@ export async function startDaemon(opts: DaemonOptions) {
    * `uiAction`. A receipt is only ever the person's: the callers check the role or the session before they get here. Each write is held during recovery or shutdown, names its
    * refusal, and emits `completion_seen` (id and surface, no text) for exactly the rows it changed.
    */
-  type ReceiptSurface = "terminal" | "console" | "dashboard" | "acon";
   const receiptSurface = (value: unknown): ReceiptSurface => (["terminal", "console", "dashboard", "acon"] as const).find(known => known === value) ?? "console";
   const receiptHeld = () => recoveryActive() || stopping;
   const markResultSeen = (id: unknown, surface: ReceiptSurface): { ok: true; id: string } | { ok: false; error: string } => {
@@ -6501,7 +6519,6 @@ export async function startDaemon(opts: DaemonOptions) {
     }
     return modelSelection(peer);
   };
-  type ModelGrant = { source: "cli" | "dashboard"; scope: object | string; current: () => boolean; expiresAt?: number };
   type ModelPreview = { peer: string; action: "set" | "clear"; model?: string; expiresAt: number; scope: object | string; source: "cli" | "dashboard";
     revision: string; runtime: string; config: number; owner: PeerAdapter | undefined; generation: string | undefined; afterTurn: string | undefined };
   const modelPreviews = new Map<string, ModelPreview>();
@@ -7594,10 +7611,6 @@ export async function startDaemon(opts: DaemonOptions) {
   // itself that really started such a peer opens that view through the same provider, with fixed words and no caller text.
   // The headless start has already succeeded: a missing or failing provider never fails it, it only reports the command.
   const watchOpening = new Map<string, number>();
-  const watchSentence = (watch: unknown): string => {
-    const w = watch as { command?: string; opened?: string } | undefined;
-    return w?.command ? (w.opened ? ` A watch pane is open (${w.command}).` : ` Watch it with ${w.command}.`) : "";
-  };
   async function openWatchPane(peer: string, result: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (result.ok !== true || result.already || declarations[peer] || !definitionOf(peer)?.capabilities?.watch) return result;
     const command = `ahub watch ${peer}`;
@@ -9218,34 +9231,7 @@ export async function startDaemon(opts: DaemonOptions) {
   // #1483 R5: the dashboard's roadmap view. The last drift check is kept in memory only, so a card can show a count
   // without reading GitHub on the page's 1 s poll; `roadmap_check` is the one bounded read that fills it, and its
   // absence reads as "not checked", never as zero findings.
-  let roadmapDrift: { at: number; findings: { rule: number; milestone: number | null; items: string[]; cause: string; remedy: string }[]; unknown: number[]; truncated?: true } | undefined;
-  /** A dashboard roadmap refusal is the only text the page may echo: a `PreEffectToolRefusal` sentence is canned and
-   * carries refs or an id, never task text. Anything else is reported without its message (the terminal has it). */
-  function roadmapRefusal(error: unknown): string {
-    return error instanceof PreEffectToolRefusal ? error.message : "roadmap action failed; see ahub ui in the terminal";
-  }
-  /** The revision the page rendered, checked before any write: a stale page is refused with its cause named. */
-  function roadmapFresh(rawId: unknown, rawRevision: unknown): number {
-    if (typeof rawId !== "number" || !Number.isSafeInteger(rawId) || rawId < 1) throw new PreEffectToolRefusal("roadmap milestone id is missing; reload the dashboard");
-    if (typeof rawRevision !== "number" || !Number.isSafeInteger(rawRevision) || rawRevision < 0) throw new PreEffectToolRefusal("roadmap revision is missing; reload the dashboard");
-    let current: number;
-    try { current = tasks.milestoneShow(USER, rawId).revision; } catch { throw new PreEffectToolRefusal("roadmap milestone is gone; reload the dashboard"); }
-    if (current !== rawRevision) throw new PreEffectToolRefusal("roadmap changed since this page loaded; reload the dashboard before editing");
-    return rawId;
-  }
-  /** One move renumbers its lane, so a card's `order` is its position and a drag and a Move button agree. */
-  async function roadmapMove(id: number, horizon: string | undefined, order: number) {
-    const view = tasks.milestoneShow(USER, id), fields: Record<string, unknown> = { order };
-    if (horizon === "now" || horizon === "next" || horizon === "later") if (horizon !== view.horizon) fields.horizon = horizon;
-    if (Object.keys(fields).length) await tasks.milestoneEdit(USER, id, view.revision, fields);
-    const lane = (fields.horizon === undefined ? view.horizon : fields.horizon) as string;
-    const others = tasks.milestoneList(USER).filter(row => row.id !== id && row.horizon === lane).sort((left, right) => left.order - right.order || left.id - right.id).map(row => row.id);
-    const at = Math.min(Math.max(order, 0), others.length);
-    // ponytail: one write per card, so a failure partway leaves gaps in this lane's `order`; the next move renumbers it
-    // from scratch, and a board transaction is the upgrade if a gap ever has to survive without one.
-    for (const [index, cardId] of [...others.slice(0, at), id, ...others.slice(at)].entries())
-      if (tasks.milestoneShow(USER, cardId).order !== index) tasks.milestoneOrder(USER, cardId, index);
-  }
+  let roadmapDrift: RoadmapDrift | undefined;
   /** The dashboard's roadmap payload: the same public projection `ahub roadmap show` renders, plus who may act. */
   // #1514: the Overview figures are reused until the board, the UTC day or the open stalls change, so a quiet board costs nothing per poll.
   let overviewMemo: { key: string; view: ReturnType<typeof overviewModel> } | undefined;
@@ -10220,203 +10206,7 @@ export async function startDaemon(opts: DaemonOptions) {
   });
 
   async function uiAction(a: Record<string, unknown>, session?: DashboardSession): Promise<unknown> {
-    const bad = { ok: false, error: "invalid or unavailable dashboard action" };
-    // #269: a session opened by `ahub ui --settings` may raise authority while its window lasts; any other may not.
-    const authority: SettingAuthority = session?.settings ? "settings" : "ordinary";
-    const text = (key: string, max: number) => typeof a[key] === "string" && (a[key] as string).length <= max;
-    const peer = () => text("peer", 32) && PEER_ID.test(a.peer as string);
-    const taskId = () => typeof a.id === "number" && Number.isSafeInteger(a.id) && a.id > 0;
-    if (a.action === "sdlc_queue" || a.action === "sdlc_release") {
-      const liveIssues = a.liveIssues ?? [];
-      if (typeof a.repo !== "string" || !Array.isArray(liveIssues) || liveIssues.length > 32) return bad;
-      const report = a.action === "sdlc_queue" ? await tasks.deliveryQueue(a.repo) : releaseAuthorizations.report(await tasks.releaseReadiness(a.repo, liveIssues));
-      return { ok: true, report };
-    }
-    switch (a.action) {
-      // #1483 R5: the dashboard's roadmap writes. Each one carries the revision the page rendered (checked by
-      // `roadmapFresh`), so a stale page is refused with its cause named instead of overwriting a newer edit.
-      case "roadmap_new":
-      case "roadmap_edit":
-      case "roadmap_link":
-      case "roadmap_unlink":
-      case "roadmap_move":
-      case "roadmap_state":
-      case "roadmap_accept":
-      case "roadmap_reject":
-      case "roadmap_check":
-      case "roadmap_unplaced":
-      case "roadmap_triage":
-        try {
-          switch (a.action) {
-            case "roadmap_new":
-              if (stopping || recoveryActive()) return { ok: false, error: "recovery or shutdown is holding roadmap changes" };
-              return { ok: true, milestone: await tasks.milestoneNew(USER, { title: a.title, outcome: a.outcome, ...(a.horizon === undefined ? {} : { horizon: a.horizon }), ...(a.target === undefined ? {} : { target: a.target }) }) };
-            case "roadmap_edit": {
-              if (stopping || recoveryActive()) return { ok: false, error: "recovery or shutdown is holding roadmap changes" };
-              const id = roadmapFresh(a.id, a.revision);
-              if (!a.fields || typeof a.fields !== "object" || Array.isArray(a.fields)) return bad;
-              return { ok: true, milestone: await tasks.milestoneEdit(USER, id, tasks.milestoneShow(USER, id).revision, a.fields) };
-            }
-            case "roadmap_link":
-            case "roadmap_unlink": {
-              if (stopping || recoveryActive()) return { ok: false, error: "recovery or shutdown is holding roadmap changes" };
-              const id = roadmapFresh(a.id, a.revision);
-              if (typeof a.kind !== "string" || typeof a.ref !== "string") return bad;
-              const kind = a.kind as MilestoneLinkKind;
-              return { ok: true, milestone: a.action === "roadmap_link" ? tasks.milestoneLink(USER, id, kind, a.ref) : tasks.milestoneUnlink(USER, id, kind, a.ref) };
-            }
-            case "roadmap_move": {
-              if (stopping || recoveryActive()) return { ok: false, error: "recovery or shutdown is holding roadmap changes" };
-              const id = roadmapFresh(a.id, a.revision);
-              if (typeof a.order !== "number" || !Number.isSafeInteger(a.order) || a.order < 0) return bad;
-              await roadmapMove(id, typeof a.horizon === "string" ? a.horizon : undefined, a.order);
-              return { ok: true, milestones: tasks.milestoneList(USER) };
-            }
-            case "roadmap_state": {
-              if (stopping || recoveryActive()) return { ok: false, error: "recovery or shutdown is holding roadmap changes" };
-              const id = roadmapFresh(a.id, a.revision);
-              if (typeof a.state !== "string") return bad;
-              return { ok: true, milestone: tasks.milestoneState(USER, id, a.state as MilestoneState) };
-            }
-            case "roadmap_accept":
-            case "roadmap_reject": {
-              if (stopping || recoveryActive()) return { ok: false, error: "recovery or shutdown is holding roadmap changes" };
-              if (a.suggestion === undefined) return bad;
-              return a.action === "roadmap_accept" ? { ok: true, milestone: await tasks.roadmapAccept(USER, a.suggestion) } : { ok: true, rejected: await tasks.roadmapReject(USER, a.suggestion) };
-            }
-            case "roadmap_check":
-              roadmapDrift = { at: Date.now(), ...(await tasks.roadmapCheck(USER)) };
-              return { ok: true, drift: roadmapDrift };
-            case "roadmap_triage":
-              return { ok: true, suggestions: (await tasks.roadmapTriage(USER)).suggestions };
-            default:
-              return { ok: true, unplaced: await tasks.roadmapUnplaced(USER) };
-          }
-        } catch (error) { return { ok: false, error: roadmapRefusal(error) }; }
-      case "intake": {
-        if (session?.liveTest) return { ok: false, error: "live-test dashboard cannot write person-attributed content; use peer tools" };
-        if (stopping || recoveryActive()) return { ok: false, error: "recovery or shutdown is holding mutations" };
-        // Reuse the CLI task dispatch, including in-flight recovery accounting and publicView projections.
-        return { ok: true, ...JSON.parse(await taskOp(USER, "intake", { text: a.text, sources: a.sources })) };
-      }
-      case "pause":
-      case "resume":
-        return peer() ? holdPeer(a.action, a.peer as string) : bad;
-      case "permit": {
-        if (!text("id", 64) || !text("option", 128)) return bad;
-        const pending = permissions.get(a.id as string);
-        if (!pending) return { ok: false, error: "permission expired or already answered" };
-        const req = JSON.parse(pending.push);
-        const option = req.options.find((o: { optionId: string }) => o.optionId === a.option);
-        if (!option || (definitionOf(req.peer)?.trust.hubSandboxed === true && option.kind !== "reject_once")) return bad;
-        return pending.done(option.optionId, "dashboard") ? { ok: true } : { ok: false, error: "permission expired or already answered" };
-      }
-      case "supervision": {
-        // #1221 T2 AC5: an advisory inbox row decides one proposal as the person, through the same fence the hub tool
-        // uses (`decide`); the console supplies the verb and the id, never an actor, a task or an action.
-        if (typeof a.id !== "string" || (a.verb !== "accept" && a.verb !== "dismiss")) return bad;
-        if (stopping || recoveryActive()) return { ok: false, error: "recovery or shutdown is holding supervision decisions" };
-        const decision = await supervisionProposals.decide(USER, a.id, a.verb);
-        return decision.ok
-          ? { ok: true, proposal: proposalView(decision.proposal), ...(decision.receipt ? { receipt: decision.receipt } : {}) }
-          : { ok: false, error: decision.error };
-      }
-      case "send": {
-        if (!text("body", 8000)) return bad;
-        if (a.to !== undefined && (!Array.isArray(a.to) || a.to.length > 32 || a.to.some((id) => typeof id !== "string" || !PEER_ID.test(id) || !bus.knownPeers().includes(id) && membershipAllowed(id)))) return bad;
-        const { body, priority } = parseMarker(a.body as string, "important");
-        if (!body) return bad;
-        const targets = Array.isArray(a.to) ? a.to as string[] : [];
-        const off = targets.filter(id => !membershipAllowed(id));
-        if (off.length && off.length === targets.length) return { ok: false, error: `off roster: ${off.join(", ")}` };
-        bus.publish(newEnvelope(USER, body, { priority, ...(targets.length ? { to: targets } : {}) }));
-        return { ok: true, ...(off.length ? { text: `retained off roster for ${off.join(", ")}` } : {}) };
-      }
-      case "propose": {
-        if (!text("title", 300) || (a.detail !== undefined && !text("detail", 8000)) || (a.class !== undefined && !text("class", 32)) || (a.owner !== undefined && !(typeof a.owner === "string" && PEER_ID.test(a.owner))) || (a.backlog !== undefined && typeof a.backlog !== "boolean")) return bad;
-        const result = await taskOp(USER, "hub_task_propose", { title: a.title, detail: a.detail, class: a.class, owner: a.owner, ...(a.backlog === true ? { backlog: true } : {}) });
-        return { ok: true, text: result };
-      }
-      case "backlog_split":
-        if (!taskId()) return bad;
-        await taskOp(USER, "hub_backlog_split", { id: a.id, revision: a.revision, parts: a.parts, reason: a.reason });
-        return { ok: true, text: "Parts staged; the original task retains integration and acceptance." };
-      case "planner_pull":
-        if (!taskId()) return bad;
-        await taskOp(USER, "hub_backlog_pull", { id: a.id, revision: a.revision, reason: a.reason });
-        return { ok: true, text: "WIP slot reserved; task pulled into To Do." };
-      case "planning":
-      case "planning_undo": {
-        if (!taskId()) return bad;
-        await taskOp(USER, a.action === "planning" ? "hub_backlog_plan" : "hub_backlog_undo", { id: a.id, revision: a.revision, fields: a.fields, reason: a.reason });
-        return { ok: true, text: "Task planning updated." };
-      }
-      case "release_new":
-        await taskOp(USER, "release_new", { name: a.name, goal: a.goal, order: a.order });
-        return { ok: true, text: "Release created." };
-      case "release_change":
-        await taskOp(USER, "release_change", { id: a.id, name: a.name, revision: a.revision, fields: a.fields });
-        return { ok: true, text: "Release updated." };
-      case "backlog_pull":
-      case "backlog_return":
-        return taskId() ? { ok: true, text: await taskOp(USER, a.action, { id: a.id }) } : bad;
-      case "assign":
-        return taskId() && peer() && (a.role === undefined || a.role === "owner" || a.role === "reviewer") ? { ok: true, text: await taskOp(USER, "task_assign", { id: a.id, peer: a.peer, role: a.role }) } : bad;
-      case "start_peer": {
-        // #269: the hub's own start of a peer from the closed list, in the mode a person set. No argument reaches a command.
-        if (!peer()) return bad;
-        const result = await hubStart(a.peer, "the dashboard", session?.liveTest !== true);
-        if (result.ok === true) return { ok: true, text: result.already ? `${a.peer} is already attached.` : result.opened ? `Opened a terminal running ${result.command}; ${a.peer} attaches when its TUI is ready.` : `${a.peer} started (headless).${watchSentence(result.watch)}` };
-        // A refusal the hub worded itself carries the command to run by hand; an adapter's own failure text stays in the log.
-        if (typeof result.command === "string" || typeof a.peer === "string" && !membershipAllowed(a.peer)) return { ok: false, error: sanitize(String(result.error)) };
-        log(`dashboard start ${a.peer} failed: ${String(result.error)}`);
-        return { ok: false, error: `${a.peer} did not start; inspect ahub status and hub.log` };
-      }
-      case "setting":
-        return settingsSet(a.key, a.value, authority, a.confirm, a.now, a.reason);
-      case "model_preview":
-      case "model_confirm": {
-        const current = () => session?.settings === true && session.liveTest !== true && typeof session.authorityId === "string"
-          && typeof session.settingsUntil === "number" && session.settingsUntil > Date.now();
-        if (!current()) return modelFailure("model changes require a current person settings session; reopen ahub ui --settings and preview again");
-        return modelCommandSafe(a.action === "model_preview" ? { op: "preview", action: a.modelAction, peer: a.peer, model: a.model } : { op: "confirm", token: a.token },
-          { source: "dashboard", scope: session!.authorityId!, expiresAt: session!.settingsUntil, current });
-      }
-      case "setting_undo":
-        return settingsUndo(authority, a.confirm, a.now, a.reason, a.key, a.undoDigest);
-      case "setting_preview":
-        return a.undo === true ? settingsUndoPreview() : settingsPreview(a.key, a.value);
-      case "setting_reload":
-        return reloadConfig(authority);
-      case "worktree_override_set":
-      case "worktree_override_clear":
-      case "worktrees_refresh_prs": {
-        // The person's console and the dashboard session the manager forwards for it; a live-test dashboard never reaches this (ui.ts allowlist), and is refused here too.
-        if (session?.liveTest) return { ok: false, error: "live-test dashboard cannot change the worktree shelf" };
-        const out = await worktreeShelf({ t: a.action, path: a.path, value: a.value });
-        if (out.ok !== true) return { ok: false, error: String(out.error ?? "the worktree shelf could not be read") };
-        const r = out.refreshed as { read: number; failed: number; skipped: number } | undefined;
-        return { ok: true, text: r ? `Read ${r.read} PR state${r.read === 1 ? "" : "s"}${r.failed ? `, ${r.failed} unreadable` : ""}${r.skipped ? `, ${r.skipped} left for the next refresh` : ""}.` : a.action === "worktree_override_set" ? "Worktree moved." : "Worktree override cleared." };
-      }
-      // #1054 T6: a person's receipt from the dashboard session. The manager forwards these only from the server-side acon provider's `receipt` port (after it checked the console's
-      // person meta) or from the page of `ahub ui` itself, which is the person's own browser session; a live-test dashboard is refused here as in `ui.ts`. The writes are the same three
-      // the console control messages make, so a receipt means the same on every surface; the surface is `dashboard`, and `acon` only through the control message the port sends.
-      case "result_seen":
-      case "results_read_all":
-      case "results_unread_last": {
-        if (session?.liveTest) return { ok: false, error: "live-test dashboard cannot write a receipt for the person" };
-        const done = a.action === "result_seen" ? markResultSeen(a.id, "dashboard") : a.action === "results_read_all" ? markAllResultsSeen("dashboard") : unmarkLastResult();
-        if (!done.ok) return { ok: false, error: done.error };
-        return { ok: true, text: a.action === "result_seen" ? "Marked read." : a.action === "results_read_all" ? `Marked ${(done as { marked: number }).marked} read.` : "Marked unread again." };
-      }
-      case "config_edit_preview":
-        return configEditor!.preview(a.edit, authority);
-      case "config_edit_apply":
-        // A dashboard session is never given the typed confirmation of an executable key: that is the console's, and refused here by the editor.
-        return configEditor!.apply(a.edit, authority, undefined, a.reason);
-      default:
-        return bad;
-    }
+    return runUiAction(daemonScope, a, session);
   }
 
   const recoverySessionDigest = (id: string | undefined) => id === undefined ? undefined : createHash("sha256").update(id).digest("hex");
