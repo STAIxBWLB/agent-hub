@@ -1,4 +1,5 @@
 import { PeerActivityTracker } from "./peer-activity.ts";
+import { TriageAdec } from "./adec-triage.ts";
 import { codexActivityServers } from "../adapters/definitions/native-activity.ts";
 import { QuotaEventFilter } from "./quota-events.ts";
 import { piFailureText } from "./pi-failure.ts";
@@ -2866,6 +2867,7 @@ export async function startDaemon(opts: DaemonOptions) {
           () => boundedSafe(`${title}\n${detail}`)) : classify();
       },
       onCampus: () => controlWriteTelemetry ? controlWriteTelemetry.observe("external", controlWritePrivacyGuard(true, true), () => onCampus()) : onCampus(),
+      adec: new TriageAdec({ mode: () => currentRouting(opts.cwd, log).inference.triage_adec, endpoint: () => currentRouting(opts.cwd, log).inference.triage_adec_endpoint, log }),
     },
     // #334: the hub model's split, validated against the same `hub_backlog_split` parts schema a planner's call is, and the source registry for `--source`.
     intake: { split: (system, user, opts) => {

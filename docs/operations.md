@@ -5289,6 +5289,34 @@ below. Offline fake-service tests establish protocol and shadow
 behavior; no routing gain, native service/model run or production rollout is
 claimed.
 
+#### Triage shadow and enforce switch (#1936)
+
+`routing.toml` takes an optional `[inference]` table, read from that file only
+(`routing.local.toml` cannot set it):
+
+```toml
+[inference]
+triage_adec = "off"            # "off" (default), "shadow" or "enforce"
+triage_adec_endpoint = "http://127.0.0.1:8740/v1/systemone"
+```
+
+With `shadow`, a proposal that names no class also asks a loopback adec the
+`ahub.triage.v1` question after the hub's own model answered. The request carries
+the seven classes as criteria, the hub's answer as `current`, the closed tag `ko`
+when the title or detail holds Hangul, and `pii: true` for a PII task. The board
+class stays the hub model's answer. A PII task asks adec only where the hub model
+was reachable (on campus); off campus neither is asked. When the task is approved,
+its class is posted to `/v1/shadow/label` with the decision id and the class only.
+A down, slow, abstaining or malformed adec changes nothing and never fails or
+blocks a task. The decision id is kept in memory, so a restart before approval
+drops that label.
+
+With `enforce`, a non-abstaining adec class replaces the hub model's; an
+abstention, timeout or failure keeps the hub model's class. The hub never flips
+the switch and never reads `adec shadow gate` to do so: that is the person's
+decision once the gate passes. Per-route `decision_mode = "enforce"` stays
+refused (#554); applying adec's pair and `reasoning_effort` is a separate step.
+
 #### Optional stage classifier band (#554)
 
 An optional `stage` route can ask the same loopback service one classification

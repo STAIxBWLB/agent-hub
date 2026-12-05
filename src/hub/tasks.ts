@@ -2651,6 +2651,7 @@ export class Tasks {
     let cls = baseGiven;
     let triaged = false;
     let fenced = false; // a PII task off campus: triage is not asked
+    let adecClass = false;
     if (!cls && this.d.triage) {
       // Signals first: a PII task's text may only go to a model that is reached without leaving the campus network.
       const pii = this.isPii({ signals });
@@ -2659,6 +2660,14 @@ export class Tasks {
       if (reached) cls = await this.d.triage.classify(text.title, text.detail).catch(() => undefined);
       else fenced = true;
       requestCheck();
+      // #1936: adec is asked only where the hub's own model was reachable (a PII task off campus asks neither). It never
+      // fails the proposal: shadow records its answer, and only a person's enforce switch lets a non-abstaining answer replace the class.
+      const adec = reached ? this.d.triage.adec : undefined;
+      if (adec && adec.mode !== "off") {
+        const answer = await adec.ask({ title: text.title, detail: text.detail, current: cls, pii }).catch(() => ({} as { cls?: TaskClass }));
+        requestCheck();
+        if (adec.mode === "enforce" && answer.cls) { cls = answer.cls; adecClass = true; }
+      }
       triaged = !!cls;
     }
     // A claim is work the caller will do itself: without a class and a model to name one, it is implementation (#6).
@@ -2682,7 +2691,7 @@ export class Tasks {
     if (screening) task = this.screenedTask(task, screened);
     task = this.linkOnWrite(task); // #723
     if (goal) this.linkNative(task, goal, by);
-    if (triaged) task = this.d.board.update(task.id, "hub", "triaged", {}, `class ${cls} named by the hub's model`);
+    if (triaged) task = this.d.board.update(task.id, "hub", "triaged", {}, adecClass ? `class ${cls} named by adec (inference.triage_adec = enforce)` : `class ${cls} named by the hub's model`);
     if (defaulted) task = this.d.board.update(task.id, "hub", "class defaulted", {}, "class implement for a claim without one");
     if (backlog) {
       this.incomingBacklog.add(task.id);
@@ -7335,6 +7344,8 @@ export class Tasks {
       notifyAcceptedReopens();
       this.recordConsideredAfter(next, parsed.filter(finding => finding.disposition === "false_positive"), "review", findingHead ?? reviewedHead);
       this.recordInLedger(next, by, "approved", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn);
+      // #1936: the settled class is the outcome label of adec's triage decision; a down adec never blocks the approval.
+      void this.d.triage?.adec?.settled(next.title, next.detail, next.class).catch(() => {});
       this.writePlannerNotices(next, capacity, next.state === "approved");
       if (next.owner) {
         this.d.board.recordOutcome(next.owner, next.class, true);
