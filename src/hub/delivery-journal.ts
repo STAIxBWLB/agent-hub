@@ -55,6 +55,8 @@ export interface JournalDelivery {
   out: Envelope[];
   reason?: string;
   failureCause?: DeliveryFailureCause;
+  /** #1946: a host-owned mark (only the ACP adapter's own unrequested stop sets it): this needs_review row holds only itself. Never derived from reason text. */
+  holdsSelf?: true;
   attempt?: number;
   previousId?: string;
 }
@@ -320,6 +322,7 @@ function validateDelivery(value: unknown, name = "delivery"): JournalDelivery {
   );
   if (d.reason !== undefined) text(d.reason, `${name}.reason`, 1_000_000);
   const failureCause = checkedFailureCause(d.failureCause);
+  if (d.holdsSelf !== undefined && d.holdsSelf !== true) fail(`${name}.holdsSelf is invalid`);
   if (d.attempt !== undefined) integer(d.attempt, `${name}.attempt`, 0, 100);
   if (d.previousId !== undefined) text(d.previousId, `${name}.previousId`, 256);
   return {
@@ -333,6 +336,7 @@ function validateDelivery(value: unknown, name = "delivery"): JournalDelivery {
     out,
     ...(d.reason === undefined ? {} : { reason: d.reason as string }),
     ...(failureCause === undefined ? {} : { failureCause }),
+    ...(d.holdsSelf === true ? { holdsSelf: true as const } : {}),
     ...(d.attempt === undefined ? {} : { attempt: d.attempt as number }),
     ...(d.previousId === undefined
       ? {}
@@ -497,6 +501,7 @@ export class DeliveryJournal {
     );
     const deliveryColumns = this.db.query("PRAGMA table_info(deliveries)").all() as { name: string }[];
     if (!deliveryColumns.some(column => column.name === "failure_cause")) this.db.run("ALTER TABLE deliveries ADD COLUMN failure_cause TEXT");
+    if (!deliveryColumns.some(column => column.name === "holds_self")) this.db.run("ALTER TABLE deliveries ADD COLUMN holds_self INTEGER");
     this.db.run("CREATE TABLE IF NOT EXISTS review_input_sessions (project_id TEXT NOT NULL, peer TEXT NOT NULL, session_hash TEXT NOT NULL, input_hash TEXT, PRIMARY KEY(project_id,peer,session_hash))");
     this.db.run("CREATE TABLE IF NOT EXISTS review_input_incomplete_peers (project_id TEXT NOT NULL, peer TEXT NOT NULL, PRIMARY KEY(project_id,peer))");
     this.db.run("CREATE TABLE IF NOT EXISTS review_input_incomplete_sessions (project_id TEXT NOT NULL, peer TEXT NOT NULL, session_hash TEXT NOT NULL, PRIMARY KEY(project_id,peer,session_hash))");
@@ -1249,7 +1254,7 @@ export class DeliveryJournal {
       for (const d of deliveries)
         this.db
           .query(
-            "INSERT INTO deliveries (id, project_id, peer, state, revision, created_at, updated_at, originals, out_json, reason, attempt, previous_id, failure_cause) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO deliveries (id, project_id, peer, state, revision, created_at, updated_at, originals, out_json, reason, attempt, previous_id, failure_cause, holds_self) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
           )
           .run(
             d.id,
@@ -1265,6 +1270,7 @@ export class DeliveryJournal {
             d.attempt ?? null,
             d.previousId ?? null,
             checkedFailureCause(d.failureCause) ?? null,
+            d.holdsSelf === true ? 1 : null,
           );
       this.refreshReviewInputCoverage(true);
       this.harden();
@@ -1316,7 +1322,7 @@ export class DeliveryJournal {
         this.writeQueueMetadata(bus, revision, trackQueuePressure);
         this.db
           .query(
-            "INSERT INTO deliveries (id, project_id, peer, state, revision, created_at, updated_at, originals, out_json, reason, attempt, previous_id, failure_cause) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO deliveries (id, project_id, peer, state, revision, created_at, updated_at, originals, out_json, reason, attempt, previous_id, failure_cause, holds_self) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
           )
           .run(
             delivery.id,
@@ -1332,6 +1338,7 @@ export class DeliveryJournal {
             delivery.attempt ?? null,
             delivery.previousId ?? null,
             checkedFailureCause(delivery.failureCause) ?? null,
+            delivery.holdsSelf === true ? 1 : null,
           );
         this.harden();
         return { ...delivery, revision, updatedAt: now };
@@ -1354,7 +1361,7 @@ export class DeliveryJournal {
       const updatedAt = input.updatedAt ?? Date.now();
       this.db
         .query(
-          "INSERT INTO deliveries (id, project_id, peer, state, revision, created_at, updated_at, originals, out_json, reason, attempt, previous_id, failure_cause) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO deliveries (id, project_id, peer, state, revision, created_at, updated_at, originals, out_json, reason, attempt, previous_id, failure_cause, holds_self) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .run(
           input.id,
@@ -1370,6 +1377,7 @@ export class DeliveryJournal {
           input.attempt ?? null,
           input.previousId ?? null,
           checkedFailureCause(input.failureCause) ?? null,
+          input.holdsSelf === true ? 1 : null,
         );
       this.pruneTerminal(input.state, input.id);
       return { ...input, revision, updatedAt };
@@ -1442,6 +1450,7 @@ export class DeliveryJournal {
     reason?: string,
     expectedRevision?: number,
     failureCause?: DeliveryFailureCause,
+    holdsSelf?: boolean,
   ): JournalDelivery {
     this.ensureOpen();
     if (!STATES.has(state)) throw new Error("invalid delivery state");
@@ -1456,9 +1465,9 @@ export class DeliveryJournal {
       const revision = this.bump();
       this.db
         .query(
-          "UPDATE deliveries SET state = ?, revision = ?, updated_at = ?, reason = ?, failure_cause = ? WHERE id = ? AND project_id = ?",
+          "UPDATE deliveries SET state = ?, revision = ?, updated_at = ?, reason = ?, failure_cause = ?, holds_self = ? WHERE id = ? AND project_id = ?",
         )
-        .run(state, revision, Date.now(), reason ?? null, failureCause ?? old.failureCause ?? null, id, this.projectId);
+        .run(state, revision, Date.now(), reason ?? null, failureCause ?? old.failureCause ?? null, holdsSelf === undefined ? (old.holdsSelf ? 1 : null) : holdsSelf ? 1 : null, id, this.projectId);
       this.refreshReviewInputCoverage(true);
       this.pruneTerminal(state, id);
       return this.get(id)!;
@@ -1859,7 +1868,7 @@ export class DeliveryJournal {
       for (const row of snapshot.deliveries)
         this.db
           .query(
-            "INSERT INTO deliveries (id, project_id, peer, state, revision, created_at, updated_at, originals, out_json, reason, attempt, previous_id, failure_cause) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO deliveries (id, project_id, peer, state, revision, created_at, updated_at, originals, out_json, reason, attempt, previous_id, failure_cause, holds_self) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
           )
           .run(
             row.id,
@@ -1875,6 +1884,7 @@ export class DeliveryJournal {
             row.attempt ?? null,
             row.previousId ?? null,
             checkedFailureCause(row.failureCause) ?? null,
+            row.holdsSelf === true ? 1 : null,
           );
       for (const raw of reviewInputProvenance.holds) {
         const hold = reviewInputHold(raw, "snapshot review input");
@@ -1917,6 +1927,7 @@ function parseDelivery(row: Record<string, unknown>): JournalDelivery {
     out: JSON.parse(String(row.out_json)),
     ...(row.reason == null ? {} : { reason: String(row.reason) }),
     ...(row.failure_cause == null ? {} : { failureCause: row.failure_cause }),
+    ...(row.holds_self === 1 ? { holdsSelf: true } : {}),
     ...(row.attempt == null ? {} : { attempt: Number(row.attempt) }),
     ...(row.previous_id == null ? {} : { previousId: String(row.previous_id) }),
   });

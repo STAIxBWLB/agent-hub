@@ -6,6 +6,7 @@ import { Bus } from "../src/hub/bus.ts";
 import { DeliveryJournal } from "../src/hub/delivery-journal.ts";
 import { newEnvelope, USER, type Envelope } from "../src/hub/envelope.ts";
 import { BasePeer } from "../src/hub/peers.ts";
+import { AcpPeer } from "../src/adapters/acp.ts";
 import { REVIEWER_FALLBACK_UNCONFIRMED } from "../src/adapters/reviewer-print.ts";
 import { ACP_STOPPED_BEFORE_SETTLEMENT } from "../src/hub/delivery-hints.ts";
 import { SupervisionFeed, holdNoticeDelivery, type SupervisionNotice } from "../src/hub/supervision.ts";
@@ -18,10 +19,10 @@ class HoldPeer extends BasePeer {
   async stop() { this.setState("offline"); }
 }
 const settle = () => new Promise(resolve => setTimeout(resolve, 30));
-async function rig(original: Envelope, reason = ACP_STOPPED_BEFORE_SETTLEMENT) {
+async function rig(original: Envelope, reason = ACP_STOPPED_BEFORE_SETTLEMENT, holdsSelf = true) {
   const dir = mkdtempSync(join(tmpdir(), "ahub-hold-1946-"));
   const journal = new DeliveryJournal({ file: join(dir, "hub.db"), projectRoot: dir, projectId: "hold", instanceId: "t" });
-  const held = journal.createDelivery({ id: "held", peer: "kimi", state: "needs_review", createdAt: original.ts, originals: [original], out: [], reason });
+  const held = journal.createDelivery({ id: "held", peer: "kimi", state: "needs_review", createdAt: original.ts, originals: [original], out: [], reason, ...(holdsSelf ? { holdsSelf: true as const } : {}) });
   const bus = new Bus({ batchMs: 0, journal }), peer = new HoldPeer("kimi"); bus.add(peer); await peer.start();
   return { bus, peer, journal, held, done: () => { bus.closeJournal(); rmSync(dir, { recursive: true, force: true }); } };
 }
@@ -47,8 +48,8 @@ test("AC2 a local row carrying an invocation still holds the peer", async () => 
 });
 
 test("AC2b a plain local row with another reason (turn aborted, accepted-settle timeout) still holds the peer", async () => {
-  for (const reason of ["turn aborted", "accepted delivery settlement timed out", "adapter failure"]) {
-    const r = await rig(newEnvelope(USER, "plain", { to: ["kimi"] }), reason);
+  for (const reason of ["turn aborted", "accepted delivery settlement timed out", "adapter failure", ACP_STOPPED_BEFORE_SETTLEMENT]) { // the exact ACP text without the host mark is just text
+    const r = await rig(newEnvelope(USER, "plain", { to: ["kimi"] }), reason, false);
     try {
       r.bus.publish(newEnvelope(USER, "later work", { to: ["kimi"] })); await settle();
       expect(r.peer.got).toEqual([]);
@@ -92,7 +93,7 @@ test("AC3 a delivery receipt that ends needs_review lets later work through and 
     const first = newEnvelope(USER, "SECRET ORIGINAL BODY", { to: ["kimi"] });
     bus.publish(first); await settle();
     const row = journal.list("kimi")[0]!;
-    bus.deliveryReceipt("kimi", { id: row.id, state: "needs_review", reason: ACP_STOPPED_BEFORE_SETTLEMENT }); await settle();
+    bus.deliveryReceipt("kimi", { id: row.id, state: "needs_review", reason: ACP_STOPPED_BEFORE_SETTLEMENT, holdsSelf: true }); await settle();
     expect(journal.get(row.id)?.state).toBe("needs_review");
     const later = newEnvelope(USER, "later work", { to: ["kimi"] });
     bus.publish(later); await settle();
@@ -105,7 +106,7 @@ test("AC3 a delivery receipt that ends needs_review lets later work through and 
 });
 
 test("#804 exception: an unconfirmed reviewer-fallback row keeps the peer-wide hold, an ACP-stopped row does not", async () => {
-  const fallback = await rig(newEnvelope(USER, "review request", { to: ["kimi"], kind: "review" }), `${REVIEWER_FALLBACK_UNCONFIRMED}no verdict recorded for task #1`);
+  const fallback = await rig(newEnvelope(USER, "review request", { to: ["kimi"], kind: "review" }), `${REVIEWER_FALLBACK_UNCONFIRMED}no verdict recorded for task #1`, false);
   try {
     fallback.bus.publish(newEnvelope(USER, "next request", { to: ["kimi"] })); await settle();
     expect(fallback.peer.got).toEqual([]);
@@ -124,7 +125,7 @@ test("AC3 a plain needs_review row restored from the journal gets the held hint 
   const dir = mkdtempSync(join(tmpdir(), "ahub-hold-1946-restored-"));
   const options = { file: join(dir, "hub.db"), projectRoot: dir, projectId: "hold", instanceId: "r" };
   const first = new DeliveryJournal(options);
-  const row = first.createDelivery({ id: "old-held", peer: "kimi", state: "needs_review", createdAt: Date.now() - 60_000, originals: [newEnvelope(USER, "SECRET OLD BODY", { to: ["kimi"] })], out: [], reason: ACP_STOPPED_BEFORE_SETTLEMENT });
+  const row = first.createDelivery({ id: "old-held", peer: "kimi", state: "needs_review", createdAt: Date.now() - 60_000, originals: [newEnvelope(USER, "SECRET OLD BODY", { to: ["kimi"] })], out: [], reason: ACP_STOPPED_BEFORE_SETTLEMENT, holdsSelf: true });
   first.close();
   const bus = new Bus({ batchMs: 0, journal: new DeliveryJournal(options) }), peer = new HoldPeer("kimi"); bus.add(peer); await peer.start();
   try {
@@ -142,7 +143,7 @@ test("AC3 a controlled restore() also names a self-held row on the first deliver
   const options = { file: join(dir, "hub.db"), projectRoot: dir, projectId: "hold", instanceId: "c" };
   const journal = new DeliveryJournal(options);
   const bus = new Bus({ batchMs: 0, journal });
-  const row = journal.createDelivery({ id: "ctl-held", peer: "kimi", state: "needs_review", createdAt: Date.now() - 60_000, originals: [newEnvelope(USER, "SECRET CTL BODY", { to: ["kimi"] })], out: [], reason: ACP_STOPPED_BEFORE_SETTLEMENT });
+  const row = journal.createDelivery({ id: "ctl-held", peer: "kimi", state: "needs_review", createdAt: Date.now() - 60_000, originals: [newEnvelope(USER, "SECRET CTL BODY", { to: ["kimi"] })], out: [], reason: ACP_STOPPED_BEFORE_SETTLEMENT, holdsSelf: true });
   bus.restore(bus.snapshot(false));
   const peer = new HoldPeer("kimi"); bus.add(peer); await peer.start();
   try {
@@ -156,5 +157,45 @@ test("AC3 a controlled restore() also names a self-held row on the first deliver
     expect(hints.match(/Held hub deliveries:/g)).toHaveLength(1);
     expect(hints.split(row.id).length - 1).toBe(1);
     expect(JSON.stringify(peer.got)).not.toContain("SECRET CTL BODY");
+  } finally { bus.closeJournal(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a receipt that only carries the ACP stop text keeps the peer-wide hold: a channel receipt or an ACP prompt error cannot lift the fence", async () => {
+  for (const failureCause of [undefined, "push error", "adapter refused"] as const) {
+    const dir = mkdtempSync(join(tmpdir(), "ahub-hold-1946-spoof-"));
+    const journal = new DeliveryJournal({ file: join(dir, "hub.db"), projectRoot: dir, projectId: "hold", instanceId: "s" });
+    const bus = new Bus({ batchMs: 0, journal }), peer = new HoldPeer("kimi"); bus.add(peer); await peer.start();
+    try {
+      bus.publish(newEnvelope(USER, "first", { to: ["kimi"] })); await settle();
+      const row = journal.list("kimi")[0]!;
+      bus.deliveryReceipt("kimi", { id: row.id, state: "needs_review", reason: ACP_STOPPED_BEFORE_SETTLEMENT, ...(failureCause ? { failureCause } : {}) }); await settle();
+      expect(journal.get(row.id)?.holdsSelf).toBeUndefined();
+      const later = newEnvelope(USER, "later work", { to: ["kimi"] });
+      bus.publish(later); await settle();
+      expect(peer.got.map(e => e.id)).not.toContain(later.id);
+      expect(bus.queueSummary("kimi").heldBy).toBe(row.id);
+    } finally { bus.closeJournal(); rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
+test("a real AcpPeer.stop() mid-turn leaves a row that holds only itself, and the mark survives a journal reopen", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-hold-1946-acp-"));
+  const options = { file: join(dir, "hub.db"), projectRoot: dir, projectId: "hold", instanceId: "a" };
+  const journal = new DeliveryJournal(options);
+  const bus = new Bus({ batchMs: 0, journal }), acp = new AcpPeer("kimi", { cmd: ["bun", join(import.meta.dir, "fakes/acp-server.ts")], cwd: process.cwd(), env: { FAKE_ACP_DELAY_MS: "5000" } });
+  bus.add(acp); await acp.start();
+  try {
+    bus.publish(newEnvelope(USER, "slow work", { to: ["kimi"] }));
+    for (let i = 0; i < 100 && acp.state !== "busy"; i++) await new Promise(resolve => setTimeout(resolve, 20));
+    expect(acp.state).toBe("busy");
+    await acp.stop();
+    const row = journal.list("kimi").find(r => r.state === "needs_review")!;
+    expect(row).toBeDefined();
+    expect(row.reason).toBe(ACP_STOPPED_BEFORE_SETTLEMENT);
+    expect(row.holdsSelf).toBe(true);
+    expect(bus.queueSummary("kimi").heldBy).toBeUndefined();
+    const reopened = new DeliveryJournal(options);
+    expect(reopened.get(row.id)?.holdsSelf).toBe(true);
+    reopened.close();
   } finally { bus.closeJournal(); rmSync(dir, { recursive: true, force: true }); }
 });

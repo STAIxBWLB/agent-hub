@@ -66,7 +66,7 @@ import { readbackAcceptField } from "./spec-readback.ts";
 import { isDenied } from "../local/deny.ts";
 import { hostShellPath } from "./host-executable.ts";
 import { supersededDeliveryReason, deliveryTaskContext } from "./delivery-superseded.ts";
-import { ACP_STOPPED_BEFORE_SETTLEMENT, renderHeldHint } from "./delivery-hints.ts";
+import { renderHeldHint } from "./delivery-hints.ts";
 import { MemoryTelemetry } from "./memory-candidates.ts";
 import { MemoryObservations } from "./memory-observations.ts";
 import { createStalenessProbe } from "./memory-staleness.ts";
@@ -4651,7 +4651,7 @@ export async function startDaemon(opts: DaemonOptions) {
       if (agentDrift.length && !stopping && !recoveryActive()) try { offerAgentDrift(); } catch { /* the next tick tries again */ }
       for (const pending of checkpointWaits.values()) if (!pending.valid()) pending.done(undefined);
       for (const [id, request] of permissions) if (request.expiresAt > Date.now()) supervision.approvalWaiting({ id, peer: request.peer, tool: request.tool ?? "unknown", createdAt: request.createdAt });
-      for (const row of bus.queueList(undefined, true)) if (row.state === "needs_review" && row.reason !== ACCEPTED_SETTLE_TIMEOUT_REASON) supervision.needsReview(row.peer, row.id, () => holdCommand(row.peer, row.id), selfHold(row.reason, row.originals.some(isInvocationKind)));
+      for (const row of bus.queueList(undefined, true)) if (row.state === "needs_review" && row.reason !== ACCEPTED_SETTLE_TIMEOUT_REASON) supervision.needsReview(row.peer, row.id, () => holdCommand(row.peer, row.id), selfHold(row.holdsSelf === true, row.originals.some(isInvocationKind)));
       feedBudgetPauses();
       supervision.checkRound();
       try {
@@ -6838,7 +6838,7 @@ export async function startDaemon(opts: DaemonOptions) {
     return bus.queueList(peer, true).filter(row => row.state === "needs_review").map(row => ({
       id: row.id, senders: [...new Set(row.originals.map(env => sanitize(env.from)))],
       kinds: [...new Set(row.originals.map(env => env.kind))], createdAt: row.createdAt,
-      reason: row.reason, revision: row.revision,
+      reason: row.reason, revision: row.revision, holdsSelf: row.holdsSelf === true,
       context: deliveryTaskContext(row.originals, board, peer),
     }));
   }
@@ -6868,7 +6868,7 @@ export async function startDaemon(opts: DaemonOptions) {
   }
   // #1946: bus.hold_notice_ms, the one repeat of an unresolved hold notice.
   const holdNoticeMs = (): number => config.bus?.hold_notice_ms ?? 1_800_000;
-  const selfHold = (reason: string | undefined, invocation: boolean) => reason === ACP_STOPPED_BEFORE_SETTLEMENT && !invocation ? { afterMs: holdNoticeMs() } : undefined;
+  const selfHold = (holdsSelf: boolean | undefined, invocation: boolean) => holdsSelf === true && !invocation ? { afterMs: holdNoticeMs() } : undefined;
   const noticedHolds = new Set<string>();
   let reportingQueues = false;
   let queuePressureStatusQueued = false;
@@ -6883,7 +6883,7 @@ export async function startDaemon(opts: DaemonOptions) {
       for (const peer of bus.knownPeers()) {
         const rows = heldRows(peer);
         if (!rows.some(row => !noticedHolds.has(row.id))) continue;
-        for (const row of rows) { noticedHolds.add(row.id); if (row.reason !== ACCEPTED_SETTLE_TIMEOUT_REASON) supervision.needsReview(peer, row.id, () => holdCommand(peer, row.id), selfHold(row.reason, row.kinds.some(kind => isInvocationKind({ kind })))); }
+        for (const row of rows) { noticedHolds.add(row.id); if (row.reason !== ACCEPTED_SETTLE_TIMEOUT_REASON) supervision.needsReview(peer, row.id, () => holdCommand(peer, row.id), selfHold(row.holdsSelf, row.kinds.some(kind => isInvocationKind({ kind })))); }
         notify(`${peer} queue ${queueHold(peer)}`);
       }
       writeStatus();

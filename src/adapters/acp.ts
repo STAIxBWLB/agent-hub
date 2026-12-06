@@ -647,7 +647,7 @@ export class AcpPeer extends BasePeer {
     // invalidates its generation, while stopping still prevents a drain.
     if (legacy?.turn === this.turn) this.onFailed?.(legacy.envs);
     if (reason !== undefined) this.turn++; // a requested stop cannot escalate or complete the cancelled turn
-    if (this.activeDeliveryId) this.delivery({ id: this.activeDeliveryId, state: "needs_review", reason: reason ?? ACP_STOPPED_BEFORE_SETTLEMENT, failureCause: "turn aborted" });
+    if (this.activeDeliveryId) this.delivery({ id: this.activeDeliveryId, state: "needs_review", reason: reason ?? ACP_STOPPED_BEFORE_SETTLEMENT, failureCause: "turn aborted", ...(reason === undefined ? { holdsSelf: true as const } : {}) }); // #1946: only this host path marks a row self-held; a requested stop keeps its peer-wide hold
     this.settleSteers("needs_review", reason ?? ACP_STOPPED_BEFORE_SETTLEMENT);
     this.activeDeliveryId = undefined;
     const proc = this.proc;

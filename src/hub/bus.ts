@@ -11,7 +11,7 @@ import { MAX_DEFERRED_HUB, RecoveryDeferredHubError, validateDeferredHub } from 
 import { parseRemotePeerId } from "../rooms/application.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
 import { stripRecordLines } from "../memory/records.ts";
-import { ACP_STOPPED_BEFORE_SETTLEMENT, renderHeldHint } from "./delivery-hints.ts";
+import { renderHeldHint } from "./delivery-hints.ts";
 
 export type { DeliveryReceipt } from "./peers.ts";
 
@@ -167,12 +167,14 @@ export const NOTES_KEPT = 10;
 export const ROOM_PROOF_UNAVAILABLE_REASON = "room delivery proof unavailable; inspect ahub queue show";
 export const ROOM_EPOCH_ROTATED_REASON = "room epoch rotated; inspect ahub queue show";
 
-/**
- * #1946: a needs_review row holds the peer wide, as before, except a local row left by an ACP session stop (`ACP_STOPPED_BEFORE_SETTLEMENT`), which holds only itself.
- * Invocation rows, an accepted-settle timeout, an aborted turn, an adapter failure and an unconfirmed reviewer fallback (#804) keep the peer-wide hold. A remote row never held the peer.
- */
 const HELD_HINT_HEADER = /^(?:Held|Unconfirmed) hub deliveries: \d+/;
-const holdsPeerWide = (peer: PeerId, originals: readonly Envelope[], reason: string | undefined): boolean => originals.some(isInvocationKind) || !remoteId(peer) && reason !== ACP_STOPPED_BEFORE_SETTLEMENT;
+/**
+ * #1946: a needs_review row holds the peer wide, as before, except a local row the ACP adapter's own unrequested stop marked `holdsSelf`, which holds only itself.
+ * The signal is a host-owned, persisted mark, never the reason text: a channel receipt, an ACP prompt error or a failed turn can all write any reason, but only `AcpPeer.stop()` sets the mark and the
+ * control receipt path builds its receipt without one. Invocation rows, an accepted-settle timeout, an aborted turn, an adapter failure, a requested stop and an unconfirmed reviewer fallback (#804)
+ * keep the peer-wide hold. A remote row never held the peer.
+ */
+const holdsPeerWide = (peer: PeerId, originals: readonly Envelope[], holdsSelf: boolean | undefined): boolean => originals.some(isInvocationKind) || !remoteId(peer) && holdsSelf !== true;
 
 export class Bus {
   readonly peers = new Map<PeerId, PeerAdapter>();
@@ -300,8 +302,8 @@ export class Bus {
       for (const id of state.manualPaused) { this.manualPaused.add(id); this.paused.add(id); }
       for (const row of this.journal.list()) {
         for (const env of row.originals) if (env.kind === "invocation") this.invocationDeliveries.set(env.id, row.id);
-        if (row.state === "dispatching" || row.state === "accepted" || row.state === "needs_review" && holdsPeerWide(row.peer, row.originals, row.reason)) this.recoveryHeldPeers.add(row.peer); // #1946: a plain uncertainty row holds only itself, for a local peer as for a room peer
-        if (row.state === "needs_review" && !remoteId(row.peer) && !holdsPeerWide(row.peer, row.originals, row.reason)) this.restoredPlainHolds.add(row.peer);
+        if (row.state === "dispatching" || row.state === "accepted" || row.state === "needs_review" && holdsPeerWide(row.peer, row.originals, row.holdsSelf)) this.recoveryHeldPeers.add(row.peer); // #1946: a plain uncertainty row holds only itself, for a local peer as for a room peer
+        if (row.state === "needs_review" && !remoteId(row.peer) && !holdsPeerWide(row.peer, row.originals, row.holdsSelf)) this.restoredPlainHolds.add(row.peer);
       }
     }
   }
@@ -659,7 +661,7 @@ export class Bus {
     }
     this.loadSnapshot(snapshot);
     if (this.journal) for (const row of this.journal.list()) for (const env of row.originals) if (env.kind === "invocation") this.invocationDeliveries.set(env.id, row.id);
-    if (this.journal) for (const row of this.journal.list()) if (row.state === "needs_review" && !remoteId(row.peer) && !holdsPeerWide(row.peer, row.originals, row.reason)) this.restoredPlainHolds.add(row.peer); // #1946: a controlled recovery names a self-held row too
+    if (this.journal) for (const row of this.journal.list()) if (row.state === "needs_review" && !remoteId(row.peer) && !holdsPeerWide(row.peer, row.originals, row.holdsSelf)) this.restoredPlainHolds.add(row.peer); // #1946: a controlled recovery names a self-held row too
     this.persist();
   }
 
@@ -939,7 +941,7 @@ export class Bus {
     const queued = this.queues.get(peer) ?? [];
     const review = rows.filter((r) => r.state === "needs_review");
     const needsReview = review.length;
-    const blocked = rows.find((r) => (r.state === "needs_review" && holdsPeerWide(peer, r.originals, r.reason)) || (["dispatching", "accepted"].includes(r.state) && !this.activeDeliveries.has(r.id)));
+    const blocked = rows.find((r) => (r.state === "needs_review" && holdsPeerWide(peer, r.originals, r.holdsSelf)) || (["dispatching", "accepted"].includes(r.state) && !this.activeDeliveries.has(r.id)));
     const liveAccepted = rows.filter((r) => r.state === "accepted" && this.activeDeliveries.get(r.id) === peer).map((r) => r.id);
     const hold = { ...(blocked ? { heldBy: blocked.id } : {}), ...(liveAccepted.length ? { liveAccepted } : {}) };
     const oldest = queued.reduce<number | undefined>((a, r) => a === undefined ? r.ts : Math.min(a, r.ts), undefined);
@@ -990,7 +992,7 @@ export class Bus {
         if (!cause && state === "failed") cause = this.stateOf(peer) === "offline" ? "peer offline" : "adapter refused";
         if (!cause) cause = "turn aborted";
       }
-      this.journal.transition(id, state, receipt.reason, undefined, cause);
+      this.journal.transition(id, state, receipt.reason, undefined, cause, state === "needs_review" ? receipt.holdsSelf === true : false);
     }
     if (!remoteId(peer) && before?.state === "dispatching" && (state === "accepted" || state === "completed")) {
       this.memoryDelivery(peer, id, before.out, "delivered", before.originals);
@@ -1007,14 +1009,14 @@ export class Bus {
     for (const env of before?.originals ?? []) if (isInvocationKind(env) && (receipt.state === "completed" || receipt.state === "needs_review")) {
       try { this.onInvocationReceipt?.(env.id, receipt.state); } catch { /* a ledger observer cannot undo a durable transport receipt */ }
     }
-    if (state === "needs_review" && holdsPeerWide(peer, before?.originals ?? [], receipt.reason)) {
+    if (state === "needs_review" && holdsPeerWide(peer, before?.originals ?? [], receipt.holdsSelf)) {
       this.recoveryHeldPeers.add(peer);
       for (const env of before?.originals ?? []) if (env.kind === "invocation") {
         try { this.onInvocationUncertain?.(env.id); } catch { /* uncertainty hold remains durable */ }
       }
     }
-    if (state === "needs_review" && !remoteId(peer) && !holdsPeerWide(peer, before?.originals ?? [], receipt.reason)) this.prefaceHeld(peer);
-    if (state === "completed" || state === "failed" || state === "needs_review" && (remoteId(peer) || !holdsPeerWide(peer, before?.originals ?? [], receipt.reason))) { this.refreshRecoveryHold(peer); void this.drain(peer); }
+    if (state === "needs_review" && !remoteId(peer) && !holdsPeerWide(peer, before?.originals ?? [], receipt.holdsSelf)) this.prefaceHeld(peer);
+    if (state === "completed" || state === "failed" || state === "needs_review" && (remoteId(peer) || !holdsPeerWide(peer, before?.originals ?? [], receipt.holdsSelf))) { this.refreshRecoveryHold(peer); void this.drain(peer); }
     this.onQueues?.();
   }
 
@@ -1038,7 +1040,7 @@ export class Bus {
   private refreshRecoveryHold(peer: PeerId): void {
     if (!this.journal) return;
     // Live accepted notifications are awaiting explicit correlation, not crash recovery.
-    const blocked = this.journal.list(peer).some((r) => (r.state === "needs_review" && holdsPeerWide(peer, r.originals, r.reason)) || (["dispatching", "accepted"].includes(r.state) && this.activeDeliveries.get(r.id) !== peer));
+    const blocked = this.journal.list(peer).some((r) => (r.state === "needs_review" && holdsPeerWide(peer, r.originals, r.holdsSelf)) || (["dispatching", "accepted"].includes(r.state) && this.activeDeliveries.get(r.id) !== peer));
     if (blocked) this.recoveryHeldPeers.add(peer); else this.recoveryHeldPeers.delete(peer);
   }
 
