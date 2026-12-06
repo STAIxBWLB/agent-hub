@@ -1,6 +1,6 @@
 import { accessSync, constants, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { CLAUDE_LAUNCH_POLICY, CODEX_LAUNCH_POLICY } from "../adapters/definitions/native-launch-policy.ts";
+import { definitionOf } from "../adapters/registry.ts";
 import { shellQuote } from "./shell-quote.ts";
 
 /** The oldest daemon whose `status` a launch line may rest on: companion CLI contract v2 shipped in 0.53.0 (#1963). */
@@ -31,7 +31,7 @@ export function parseLaunchLineArgs(args: readonly string[]): LaunchLineRequest 
 
 /** A launch whose options cannot be kept is refused, never shortened. */
 function refuseLaunchArgs(kind: string, launchArgs: readonly string[]): string | undefined {
-  const owned = kind === "codex" ? CODEX_LAUNCH_POLICY.ownedFlags : kind === "claude" ? CLAUDE_LAUNCH_POLICY.ownedFlags : [];
+  const owned = definitionOf(kind)?.start.ownedFlags ?? [];
   for (const arg of launchArgs) {
     if (/[\x00-\x1f\x7f-\x9f]/.test(arg)) return "launch options cannot be kept: an argument contains a control character";
     const nativeOwned = owned.find(flag => arg === flag || arg.startsWith(`${flag}=`));
