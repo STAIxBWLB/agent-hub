@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { SUPPORTED_PEERS } from "../src/adapters/registry.ts";
 import {
   SKILL_HOSTS, SKILL_MARKER, applySkillPlan, applySkillUndo, hostSkillDir, installHubSkills,
-  skillHostStates, skillInstallPlan, skillStateRow, skillUndoPlan,
+  skillHostStates, skillInstallPlan, skillRepairs, skillStateRow, skillUndoPlan,
 } from "../src/cli/skills-install.ts";
 import { VERSION } from "../src/version.ts";
 
@@ -355,4 +355,47 @@ test("the doctor row fails for a missing tree and warns for a tree the hub does 
   const foreign = skillStateRow(skillHostStates(f, expected));
   expect(foreign.ok).toBeUndefined();
   expect(foreign.detail).toContain("pi foreign");
+});
+
+function stagePackage(f: ReturnType<typeof fixture>, version: string, name = "@staix/agent-hub"): string {
+  const pkg = join(f.root, `pkg-${version}`);
+  mkdirSync(pkg, { recursive: true });
+  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name, version }));
+  for (const skill of expected) writeTree(join(pkg, "plugins", "agent-hub", "skills"), skill, `# ${skill}\n`);
+  return join(pkg, "plugins", "agent-hub", "skills");
+}
+
+function linkSkills(f: ReturnType<typeof fixture>, host: string, skills: string): void {
+  mkdirSync(skillsDir(f, host), { recursive: true });
+  for (const skill of expected) symlinkSync(join(skills, skill), skillDir(f, host, skill));
+}
+
+test("suite links into a package at the running version grade suite and the row is ok", () => {
+  const f = fixture(["qwen"]);
+  linkSkills(f, "qwen", stagePackage(f, VERSION));
+  const state = skillHostStates(f, expected).find(item => item.host === "qwen")!;
+  expect(state.state).toBe("suite");
+  const row = skillStateRow(skillHostStates(f, expected));
+  expect(row.ok).toBe(true);
+  expect(row.detail).toBe("qwen suite");
+});
+
+test("suite links into a package at another version fail the row with the suite repair", () => {
+  const f = fixture(["qwen"]);
+  linkSkills(f, "qwen", stagePackage(f, "0.0.1"));
+  const row = skillStateRow(skillHostStates(f, expected));
+  expect(row.ok).toBe(false);
+  expect(skillRepairs(skillHostStates(f, expected))).toEqual({ suite: true, setup: false });
+});
+
+test("links outside an agent-hub package stay linked, and setup leaves suite links untouched", () => {
+  const f = fixture(["qwen", "pi"]);
+  const suite = stagePackage(f, VERSION);
+  linkSkills(f, "qwen", suite);
+  linkSkills(f, "pi", stagePackage(f, VERSION, "other-package"));
+  const states = skillHostStates(f, expected);
+  expect(states.find(item => item.host === "pi")!.state).toBe("linked");
+  expect(skillStateRow(states).ok).toBeUndefined();
+  applySkillPlan(f.source, skillInstallPlan(f.source, f));
+  expect(lstatSync(skillDir(f, "qwen", "ahub")).isSymbolicLink()).toBe(true);
 });

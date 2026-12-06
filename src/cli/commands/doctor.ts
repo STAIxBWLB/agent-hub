@@ -26,7 +26,7 @@ import { Registry } from "../../hub/registry.ts";
 import { OmniRoute } from "../../omniroute/client.ts";
 import { planInit, sharedConfigRow } from "../init.ts";
 import { HUB_SKILL_NAMES, hubSkillsPresent, parseList, pluginState, type InstalledPlugin } from "../setup.ts";
-import { skillHostStates, skillStateRow } from "../skills-install.ts";
+import { skillHostStates, skillRepairs, skillStateRow } from "../skills-install.ts";
 import { jcodeHomeSkillStates, jcodeSkillHomes } from "../../adapters/definitions/native-cli-jcode-home-init.ts";
 import { VERSION } from "../../version.ts";
 import { runtimeVersionWarnings } from "../runtime-version-warning.ts";
@@ -149,13 +149,16 @@ export async function run(context: CommandContext) {
       row(plugin.state === "current", DOCTOR_PLUGIN_PROBE.name, plugin.state === "missing" ? "missing: run ahub setup" : plugin.state === "current" ? `agent-hub@agent-hub ${plugin.version}` : `agent-hub@agent-hub is stale (${plugin.why}): run ahub setup`);
       // #1622: one row for the hub's own skills, in the Claude plugin and on every other installed host; a tree the hub will not touch is a warning.
       const skillsPresent = hubSkillsPresent(plugins);
-      const hostSkills = skillStateRow(skillHostStates({ home: homedir(), env: process.env }, HUB_SKILL_NAMES));
+      const hostStates = skillHostStates({ home: homedir(), env: process.env }, HUB_SKILL_NAMES);
+      const hostSkills = skillStateRow(hostStates);
+      const repairs = skillRepairs(hostStates);
       const claudeSkills = skillsPresent ? "Claude plugin skills present" : `missing from Claude user plugin; repair: cd ${shellQuote(cwd)} && ${plugin.state === "missing" ? "ahub setup" : "claude plugin uninstall agent-hub@agent-hub --scope user && ahub setup"}`;
-      const hostRepair = hostSkills.ok === false ? `; repair: cd ${shellQuote(cwd)} && ahub setup` : "";
+      const hostRepair = hostSkills.ok === false
+        ? `${repairs.setup || !repairs.suite ? `; repair: cd ${shellQuote(cwd)} && ahub setup` : ""}${repairs.suite ? "; suite-linked skills repair: asuite sync --tools ahub --apply" : ""}` : "";
       // #1627 AC1b: the hub-owned jcode homes carry the skills too; a missing or stale tree there is the same repair.
       const ownedHomes = jcodeHomeSkillStates(jcodeSkillHomes(loadConfig(cwd), process.env), HUB_SKILL_NAMES);
       const ownedBad = ownedHomes.filter(state => state.state === "missing" || state.state === "stale" || state.state === "failed");
-      const ownedText = ownedHomes.length ? `; hub-owned jcode ${ownedHomes.map(state => `${state.home} ${state.state}`).join(", ")}${ownedBad.length ? `; repair: cd ${shellQuote(cwd)} && ahub setup` : ""}` : "";
+      const ownedText = ownedHomes.length ? `; hub-owned jcode ${ownedHomes.map(state => `${state.home} ${state.state}`).join(", ")}${ownedBad.length ? `; repair: ${ownedBad.some(state => !state.suiteStale) ? `cd ${shellQuote(cwd)} && ahub setup` : "asuite sync --tools ahub --apply"}` : ""}` : "";
       row(skillsPresent ? (ownedBad.length ? false : hostSkills.ok) : false, "hub skills", `${claudeSkills}; ${hostSkills.detail}${hostRepair}${ownedText}`);
       let profileRegistry: Registry | undefined;
       try {
