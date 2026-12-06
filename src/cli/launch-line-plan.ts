@@ -1,11 +1,12 @@
 import { accessSync, constants, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { CLAUDE_LAUNCH_POLICY, CODEX_LAUNCH_POLICY } from "../adapters/definitions/native-launch-policy.ts";
 import { shellQuote } from "./shell-quote.ts";
 
 /** The oldest daemon whose `status` a launch line may rest on: companion CLI contract v2 shipped in 0.53.0 (#1963). */
 export const LAUNCH_LINE_MIN_DAEMON = "0.53.0";
 
-/** ahub's own control flags: a companion's launch may not carry them through to `ahub <kind>` (#1963). */
+/** ahub's own control flags: a companion's launch may not carry them through to `ahub <kind>` (#1963). The native flags the hub owns come from each adapter's launch policy, the list `nativeLaunchArguments` rejects with. */
 const HUB_OWNED = new Set(["--as", "--project", "--live-test", "--print-command", "--dry-run"]);
 
 interface LaunchLineRequest { kind: string; exec?: string; launchArgs: string[] }
@@ -24,14 +25,17 @@ export function parseLaunchLineArgs(args: readonly string[]): LaunchLineRequest 
     exec = tail[++index];
     if (!exec) return { refusal: USAGE };
   }
-  const refused = refuseLaunchArgs(launchArgs);
+  const refused = refuseLaunchArgs(kind, launchArgs);
   return refused ? { refusal: refused } : { kind, ...(exec !== undefined ? { exec } : {}), launchArgs };
 }
 
 /** A launch whose options cannot be kept is refused, never shortened. */
-function refuseLaunchArgs(launchArgs: readonly string[]): string | undefined {
+function refuseLaunchArgs(kind: string, launchArgs: readonly string[]): string | undefined {
+  const owned = kind === "codex" ? CODEX_LAUNCH_POLICY.ownedFlags : kind === "claude" ? CLAUDE_LAUNCH_POLICY.ownedFlags : [];
   for (const arg of launchArgs) {
-    if (/[\0\r\n]/.test(arg)) return "launch options cannot be kept: an argument contains a control character";
+    if (/[\x00-\x1f\x7f]/.test(arg)) return "launch options cannot be kept: an argument contains a control character";
+    const nativeOwned = owned.find(flag => arg === flag || arg.startsWith(`${flag}=`));
+    if (nativeOwned) return `launch options cannot be kept: ${nativeOwned} is owned by ahub; remove it from the launch`;
     const name = arg.startsWith("--") ? arg.split("=", 1)[0]! : arg;
     if (HUB_OWNED.has(name)) return `launch options cannot be kept: ${name} is owned by ahub; remove it from the launch`;
   }
@@ -53,17 +57,17 @@ export function resolveLaunchExecutable(exec: string | undefined, self: { runtim
   return target;
 }
 
-const core = (version: string): [number, number, number] | undefined => {
-  const match = /^([0-9]+)\.([0-9]+)\.([0-9]+)(?:[-+].*)?$/.exec(version);
-  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : undefined;
+const core = (version: string): { parts: [number, number, number]; pre: boolean } | undefined => {
+  const match = /^([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.exec(version);
+  return match ? { parts: [Number(match[1]), Number(match[2]), Number(match[3])], pre: match[4] !== undefined } : undefined;
 };
 
-/** The daemon reports its version in `status`; an unreadable or older one never yields a join line. */
+/** The daemon reports its version in `status`; an unreadable or older one never yields a join line. A prerelease sorts below its release, so 0.53.0-rc.1 does not meet 0.53.0; build metadata is ignored. */
 export function daemonMeetsContract(daemonVersion: unknown, minimum: string = LAUNCH_LINE_MIN_DAEMON): boolean {
   const have = typeof daemonVersion === "string" ? core(daemonVersion) : undefined, need = core(minimum);
   if (!have || !need) return false;
-  for (let index = 0; index < 3; index++) if (have[index]! !== need[index]!) return have[index]! > need[index]!;
-  return true;
+  for (let index = 0; index < 3; index++) if (have.parts[index]! !== need.parts[index]!) return have.parts[index]! > need.parts[index]!;
+  return !have.pre || need.pre; // ponytail: a prerelease floor compares equal to any prerelease of itself; the floor is a plain release, so the case never arises. Upgrade: compare prerelease identifiers per semver if a prerelease floor is ever set.
 }
 
 const plain = (value: string): string => /^[A-Za-z0-9_@%+=:,./-]+$/.test(value) ? value : shellQuote(value);

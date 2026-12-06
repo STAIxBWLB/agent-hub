@@ -273,7 +273,7 @@
       "stdout": "empty for every refusal",
       "reasons": [
         "launch options cannot be kept: an argument contains a control character",
-        "launch options cannot be kept: <flag> is owned by ahub; remove it from the launch (--as, --project, --live-test, --print-command, --dry-run)",
+        "launch options cannot be kept: <flag> is owned by ahub; remove it from the launch (--as, --project, --live-test, --print-command, --dry-run, and the flags the claude or codex launcher owns, such as --dangerously-skip-permissions or --remote)",
         "--exec must be an absolute path or self",
         "--exec <path> is not a file",
         "--exec <path> is not runnable",
