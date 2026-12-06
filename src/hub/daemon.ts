@@ -3705,6 +3705,11 @@ export async function startDaemon(opts: DaemonOptions) {
       bus.publish(ask);
     });
   };
+  // #1972 AC4: only a hub-owned headless session may rotate. A Claude channel session and any Codex, Pi or other peer in its terminal form has a person attached, so it gets the one notice line.
+  const rotationPersonAttached = (peer: string): boolean => {
+    const owner = bus.peers.get(peer);
+    return definitionOf(peer)?.transport === "claude-channel" || (owner && "form" in owner ? owner.form : startModeOf(config.peers, peer, declarations, adapterCatalog)) !== "headless";
+  };
   const rotation = new RotationPolicy(() => parseRotate(config.budget.rotate));
   const contexts = new ContextWindows(config.context, (peer, reading) => {
     if (!["idle", "busy"].includes(bus.stateOf(peer)) || recoveryActive() || stopping) return false;
@@ -3716,7 +3721,7 @@ export async function startDaemon(opts: DaemonOptions) {
     // #1972 H3: shadow only. Enforce is not wired until agent-mem's handoff brief (agent-mem#796) is published, so it never changes a session here.
     if (parseRotate(config.budget.rotate).mode === "off") return;
     const d = rotation.evaluate(peer, { tokens: reading.tokens, calls: null, idleMs: null, session: reading.sessionId, turnEnded: bus.stateOf(peer) === "idle",
-      toolCallOpen: (bus.queueSummary(peer).liveAccepted?.length ?? 0) > 0, pendingDeliveries: bus.queued(peer), personAttached: definitionOf(peer)?.transport === "claude-channel", checkpointRefused: false });
+      toolCallOpen: (bus.queueSummary(peer).liveAccepted?.length ?? 0) > 0, pendingDeliveries: bus.queued(peer), personAttached: rotationPersonAttached(peer), checkpointRefused: !contextSession(peer) || !!turns.get(peer)?.private || contextPii(peer) });
     if (d.action === "shadow") log(`rotation (shadow): ${peer} would rotate: ${d.reason}`);
     else if (d.action === "notice") log(`rotation: ${peer}: ${d.reason}`);
     else if (d.action === "rotate") log(`rotation (enforce): ${peer} crossed (${d.reason}); enforce is not wired until agent-mem#796 is published, nothing changed`);

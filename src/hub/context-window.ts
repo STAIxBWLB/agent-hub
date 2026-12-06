@@ -39,8 +39,9 @@ export class ContextWindows {
     const previous = this.readings.get(peer);
     if (previous?.sessionId === reading.sessionId && positive(previous.measuredAt) && previous.measuredAt <= this.now() && positive(reading.measuredAt) && reading.measuredAt <= this.now() && previous.measuredAt > reading.measuredAt) return;
     this.readings.set(peer, reading);
-    if (!positive(reading.measuredAt) || reading.measuredAt > this.now() || reading.used === null || !nonnegative(reading.used) || reading.used > 1 || this.now() - reading.measuredAt > this.cfg.stale_min * 60_000 || !this.cfg.gate) return;
-    this.observe?.(peer, reading);
+    if (!positive(reading.measuredAt) || reading.measuredAt > this.now() || reading.used === null || !nonnegative(reading.used) || reading.used > 1 || this.now() - reading.measuredAt > this.cfg.stale_min * 60_000) return;
+    this.observe?.(peer, reading); // #1972: rotation reads every fresh current-session reading, independent of `context.gate`
+    if (!this.cfg.gate) return;
     const state = this.high.get(peer);
     const crossed = state?.sessionId === reading.sessionId && state.crossed;
     const over = reading.used >= this.cfg.gate;

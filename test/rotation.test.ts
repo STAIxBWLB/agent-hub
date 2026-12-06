@@ -57,3 +57,13 @@ test("a refused checkpoint (private turn or PII) means no rotation", () => {
   expect(policy("enforce").evaluate("p", input({ checkpointRefused: true }))).toEqual({ action: "refused", reason: "checkpoint_refused" });
   expect(policy("shadow").evaluate("p", input({ checkpointRefused: true })).action).toBe("refused");
 });
+
+test("shadow observation does not depend on context.gate: ContextWindows reports every fresh current-session reading", async () => {
+  const { ContextWindows } = await import("../src/hub/context-window.ts");
+  const seen: number[] = [];
+  const windows = new ContextWindows({ gate: 0, stale_min: 30 }, () => true, () => 1_000_000, (_peer, reading) => { seen.push(reading.tokens ?? -1); });
+  const reading = (tokens: number, sessionId = "s1") => ({ source: "codex_token_usage" as const, sessionId, measuredAt: 1_000_000, tokens, window: 400_000, used: 0.5 });
+  windows.report("codex", reading(250_000), "s1");
+  windows.report("codex", reading(260_000, "other"), "s1"); // another session: ignored
+  expect(seen).toEqual([250_000]);
+});
