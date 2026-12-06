@@ -1,4 +1,5 @@
-import type { Budget, BudgetHooks, Moved, PauseRecord, QuotaRow } from "./budget.ts";
+import type { Budget, BudgetHooks, Moved, PauseRecord } from "./budget.ts";
+import type { QuotaRow } from "./pace.ts";
 
 export type BudgetAccountMembers = (account: string) => readonly string[];
 type Headroom = Record<string, QuotaRow>;

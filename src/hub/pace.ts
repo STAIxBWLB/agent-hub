@@ -1,5 +1,8 @@
 // #1971 H2: pace-aware assignment. Pure arithmetic over one gating() reading, so routing stays a pure function and the numbers can be tested without a daemon.
 
+/** One routing quota row: the binding window's headroom and reset, and the pace of the gating readings. */
+export interface QuotaRow { headroom: number; resetsAt?: number; pace?: number; exhaustsInMs?: number }
+
 /** The window fields pace needs; a `UsageWindow` satisfies it. */
 interface PaceWindow {
   id: string;
