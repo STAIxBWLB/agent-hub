@@ -2,7 +2,7 @@
 
 Date 2026-12-06 KST. Refs #888, hub task 1368. The committed `runCompatReceipt` harness (`scripts/compat-receipt.ts`, the codex-review entry of `scripts/compat-receipts/manifest.json`) ran on macOS arm64 (27.2.1) with Bun 1.4.4 at hub commit `156286c7009c4226fc9bcffc5ed0ceb790301832`. It ran once for the 0.174.0 candidate and once for the verified 0.169.0 control, serially, each in a private empty-environment workspace with separate `HOME`, `AGENTHUB_HOME`, `CODEX_HOME`, `AMEM_HOME`, XDG directories and `TMPDIR`.
 
-The candidate passed all 17 runnable preparation legs. The control passed 16 applicable legs, and `version-negative` is not applicable to an already verified version. **0.174.0 remains unverified for `codex-review`: the model-backed leg was not run (see the [tool-call receipt](2026-12-06-codex-0174-reviewer-tool-call.md)).** `verified` is unchanged.
+The candidate passed all 17 runnable preparation legs. The control passed 16 applicable legs, and `version-negative` is not applicable to an already verified version. **0.174.0 remains unverified for `codex-review`: the model-backed leg ran once and produced no verdict (no `hub_review` call; see the [tool-call receipt](2026-12-06-codex-0174-reviewer-tool-call.md)).** `verified` is unchanged.
 
 ## Artifact
 
