@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { ensureEpoch, epochPath, segmentsOf } from "../src/hub/log-rotation.ts";
+import { ensureEpoch, segmentsOf } from "../src/hub/log-rotation.ts";
 import { ExportAccessError, ExportInputError, ExportRetryError, exportEvents, exportProjectId } from "../src/hub/events-export.ts";
 
 type ExportRow = ReturnType<typeof exportEvents>["rows"][number];
@@ -202,6 +202,7 @@ test("#1959 review: the incremental export refuses the global --project selector
   expect(readdirSync(home)).toEqual([]); // no registry was opened or created
 });
 
+const epochPath = (file: string): string => join(file, "..", "events.epoch");
 const append = (file: string, text: string) => { ensureEpoch(file); appendFileSync(file, text); };
 
 test("AC6 a replaced log yields replaced whatever its length, a rotation yields rotated or nothing, never a silent skip", () => {

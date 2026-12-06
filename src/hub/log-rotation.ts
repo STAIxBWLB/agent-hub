@@ -136,7 +136,7 @@ export function lastEventTime(path: string): number | undefined {
  * #1959: the identity of the event stream. `events.epoch` (next to the log) holds a random 128-bit id that the first append to an empty stream (no live file and no rotated segment) creates atomically
  * and that rotation keeps, so a cursor can tell a replaced log from a rotated one without inspecting bytes. The export only reads it. A log written before the sidecar existed reads as `legacy`.
  */
-export const epochPath = (file: string): string => join(dirname(file), `${basename(file).replace(/\.jsonl$/, "")}.epoch`);
+const epochPath = (file: string): string => join(dirname(file), `${basename(file).replace(/\.jsonl$/, "")}.epoch`);
 const EPOCH_PATTERN = /^[0-9a-f]{32}$/;
 /** Writer side: start a new epoch when the stream is empty again (first run, operator reset, deleted log). Throws on a filesystem error; the caller keeps its append going. */
 export function ensureEpoch(file: string): void {
