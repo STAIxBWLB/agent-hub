@@ -1026,7 +1026,9 @@ export class Bus {
   private prefaceHeld(peer: PeerId): void {
     try {
       const adapter = this.peers.get(peer) as { deliveryOnly?: boolean } | undefined;
-      const hint = renderHeldHint(this.heldDeliveryHints(peer), Date.now(), !adapter || !("deliveryOnly" in adapter) || adapter.deliveryOnly === false);
+      const rows = this.heldDeliveryHints(peer);
+      if (rows === undefined) return; // rows cannot be read (storage outage): keep any pending hint rather than erase it
+      const hint = renderHeldHint(rows, Date.now(), !adapter || !("deliveryOnly" in adapter) || adapter.deliveryOnly === false);
       // A reattach or a resolution before the next delivery replaces the pending hint instead of merging a second one (its age text differs each time), and drops it when no row is held any more.
       const pending = this.prefaces.get(peer);
       if (pending) {

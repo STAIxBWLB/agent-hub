@@ -90,6 +90,9 @@ test("#1941 a shared Claude usage file pauses the default account beside a named
     }, "a Claude account to pause after the tee poll");
     const { budget } = await person.request({ t: "budget" });
     expect(budget["claude:default"]?.paused).toBeDefined();
+    expect(budget["claude:default"]?.windows[0]?.used).toBe(0.99);
+    expect(budget["claude:lab"]?.paused).toBeUndefined();
+    expect(budget["claude:lab"]?.windows[0]?.used).toBe(0.1);
     expect(budget["claude:default"]?.renewable).toBe(true); // the default account keeps its renewal guidance
     expect(budget["claude:lab"]?.renewable).toBe(true);
     // `ahub budget renew` takes a peer id, so a row names a member peer of its own account; with no member (claude:default here) no command is invented
