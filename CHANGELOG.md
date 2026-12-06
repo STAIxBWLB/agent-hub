@@ -4,7 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
-- `ahub doctor` grades hub skills that agent-suite links into the active `@staix/agent-hub` package as `suite` (healthy at the running version) instead of a link warning; links into another version fail the row and name `asuite sync --tools ahub --apply`, marker copies keep `ahub setup`. `ahub setup` still leaves links untouched (Closes #1998).
+- `ahub doctor` grades hub skills that agent-suite links into the active `@staix/agent-hub` package as `suite` (healthy at the running version) instead of a link warning; links under `<suite home>/pkgs/ahub/` into another version fail the row and name `asuite sync --tools ahub --apply` (through the suite `current` alias, the row instead says the running ahub differs from the suite-installed one: put the asuite user bin first on PATH and restart the hub), marker copies keep `ahub setup`. `ahub setup` still leaves links untouched (Closes #1998).
 - The plugin staleness check in `ahub setup` also compares `relay-launcher.js` and `.mcp.json` at the same version, and the host logs later control WebSocket errors once per project instead of silencing them (Refs #1951, #1950).
 
 ## 0.55.0

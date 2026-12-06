@@ -25,7 +25,7 @@ function fixture(hosts: readonly string[] = SKILL_HOSTS) {
   const source = join(root, "source");
   writeTree(source, "ahub-status", "# status\n");
   writeTree(source, "ahub", "# person control\n");
-  const env: NodeJS.ProcessEnv = {};
+  const env: NodeJS.ProcessEnv = { AGENT_SUITE_HOME: join(root, "suite") };
   for (const host of hosts) mkdirSync(dirname(hostSkillDir(host as never, home, env)), { recursive: true });
   return { root, home, env, source };
 }
@@ -358,8 +358,8 @@ test("the doctor row fails for a missing tree and warns for a tree the hub does 
 });
 
 let stageCount = 0;
-function stagePackage(f: ReturnType<typeof fixture>, version: string, name = "@staix/agent-hub"): string {
-  const pkg = join(f.root, `pkg-${stageCount++}-${version}`);
+function stagePackage(f: ReturnType<typeof fixture>, version: string, name = "@staix/agent-hub", base = join(f.root, "suite", "pkgs", "ahub")): string {
+  const pkg = join(base, `pkg-${stageCount++}-${version}`);
   mkdirSync(pkg, { recursive: true });
   writeFileSync(join(pkg, "package.json"), JSON.stringify({ name, version }));
   for (const skill of expected) writeTree(join(pkg, "plugins", "agent-hub", "skills"), skill, `# ${skill}\n`);
@@ -430,7 +430,7 @@ test("a stale link through the suite current alias asks for PATH, not sync; a ve
   const f = fixture(["qwen", "pi"]);
   const skills = stagePackage(f, "0.0.1");
   const pkg = dirname(dirname(dirname(skills)));
-  const alias = join(f.root, "current");
+  const alias = join(f.root, "suite", "pkgs", "ahub", "current");
   symlinkSync(pkg, alias);
   mkdirSync(skillsDir(f, "qwen"), { recursive: true });
   for (const skill of expected) symlinkSync(join(alias, "plugins", "agent-hub", "skills", skill), skillDir(f, "qwen", skill));
@@ -450,4 +450,14 @@ test("a package.json that is not a small regular file leaves the link as linked"
   mkdirSync(manifest);
   linkSkills(f, "qwen", skills);
   expect(skillHostStates(f, expected).find(item => item.host === "qwen")!.state).toBe("linked");
+});
+
+test("agent-hub packages outside the suite home, and unrelated current directories, stay linked", () => {
+  const f = fixture(["qwen", "pi"]);
+  linkSkills(f, "qwen", stagePackage(f, VERSION, "@staix/agent-hub", join(f.root, "elsewhere")));
+  expect(skillHostStates(f, expected).find(item => item.host === "qwen")!.state).toBe("linked");
+  linkSkills(f, "pi", stagePackage(f, "0.0.1", "@staix/agent-hub", join(f.root, "other", "current")));
+  const pi = skillHostStates(f, expected).find(item => item.host === "pi")!;
+  expect(pi.state).toBe("linked");
+  expect(pi.suiteStale).toBeUndefined();
 });

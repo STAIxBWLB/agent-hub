@@ -10,7 +10,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readlinkSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { hostSkillDir, SKILL_HOSTS, type SkillHost } from "../adapters/definitions/native-cli-skills.ts";
 import { realPath } from "../hub/project.ts";
 import { VERSION } from "../version.ts";
@@ -303,12 +303,22 @@ export function applySkillUndo(plan: SkillEntry[]): SkillEntry[] {
 }
 
 /**
- * A suite-managed skill is a link into `<pkg>/plugins/agent-hub/skills/<name>` of an `@staix/agent-hub` package (#1998).
+ * A suite-managed skill is a link into `<suite home>/pkgs/ahub/<version>/.../plugins/agent-hub/skills/<name>` of an `@staix/agent-hub` package (#1998).
  * Returns that package's version, or undefined for any other link.
  */
-function suiteLinkVersion(dir: string): string | undefined {
+/** The suite home as agent-suite resolves it, from the environment only: AGENT_SUITE_HOME, else AGENTHUB_HOME/suite, else ~/.agenthub/suite. */
+function suiteHome(paths: SkillPaths): string {
+  const env = paths.env ?? process.env;
+  const own = env.AGENT_SUITE_HOME?.trim(), hub = env.AGENTHUB_HOME?.trim();
+  return own || (hub ? join(hub, "suite") : join(paths.home ?? homedir(), ".agenthub", "suite"));
+}
+
+function suiteLinkVersion(dir: string, home: string): string | undefined {
   try {
     const target = realPath(dir);
+    let root = join(home, "pkgs", "ahub");
+    try { root = realPath(root); } catch { /* an absent suite home owns nothing */ }
+    if (!target.startsWith(root + sep)) return undefined;
     if (!lstatSync(target).isDirectory() || basename(target) !== basename(dir)) return undefined;
     const skills = dirname(target), plugin = dirname(skills);
     if (basename(skills) !== "skills" || basename(plugin) !== "agent-hub" || basename(dirname(plugin)) !== "plugins") return undefined;
@@ -320,16 +330,16 @@ function suiteLinkVersion(dir: string): string | undefined {
   } catch { return undefined; }
 }
 
-function skillState(dir: string): { state: SkillState; detail: string; suiteStale?: boolean; suitePath?: string } {
+function skillState(dir: string, home: string): { state: SkillState; detail: string; suiteStale?: boolean; suitePath?: string } {
   const stat = lstat(dir);
   if (!stat) return { state: "missing", detail: "not installed" };
   if (stat.isSymbolicLink()) {
-    const version = suiteLinkVersion(dir);
+    const version = suiteLinkVersion(dir, home);
     if (version === undefined) return { state: "linked", detail: "the skill directory is a link" };
     if (version === VERSION) return { state: "suite", detail: VERSION };
-    // A link through the suite's `current` alias follows the suite-installed ahub: sync cannot change what runs.
+    // A link through `<suite home>/pkgs/ahub/current` follows the suite-installed ahub: sync cannot change what runs.
     let viaCurrent = false;
-    try { viaCurrent = readlinkSync(dir).split(/[\\/]/).includes("current"); } catch { /* not readable: treat as a placement link */ }
+    try { viaCurrent = resolve(dirname(dir), readlinkSync(dir)).startsWith(join(home, "pkgs", "ahub", "current") + sep); } catch { /* not readable: treat as a placement link */ }
     return { state: "stale", detail: `suite link ${version} -> ${VERSION}`, suiteStale: true, ...(viaCurrent ? { suitePath: version } : {}) };
   }
   if (!stat.isDirectory()) return { state: "foreign", detail: "not a directory" };
@@ -357,7 +367,7 @@ export function skillHostStates(paths: SkillPaths, expected: readonly string[]):
     if (!stat) return { host, dir: found.dir, state: "missing", detail: "not installed" };
     if (stat.isSymbolicLink()) return { host, dir: found.dir, state: "linked", detail: "the skills directory is a link" };
     if (!stat.isDirectory()) return { host, dir: found.dir, state: "foreign", detail: "not a directory" };
-    const problems = [...expected].map(name => ({ name, ...skillState(join(found.dir, name)) })).filter(item => item.state !== "installed");
+    const problems = [...expected].map(name => ({ name, ...skillState(join(found.dir, name), suiteHome(paths)) })).filter(item => item.state !== "installed");
     const state = STATE_ORDER.find(candidate => problems.some(problem => problem.state === candidate)) ?? "installed";
     const suiteStale = problems.some(problem => problem.suiteStale);
     const suitePath = problems.find(problem => problem.suitePath)?.suitePath;
