@@ -80,7 +80,7 @@ export function validateAutonomyPreset(value: unknown, matrix: ConfirmationMatri
   for (const field of ["issue", "about"] as const) if (typeof value[field] !== "string" || !value[field]) problems.push(`${field} must be non-empty text`);
   if (!object(value.hub)) problems.push("hub must be an object");
   else {
-    for (const key of ["tasks.auto_pull", "task_sweep.enabled", "task_sweep.auto_reassign"]) if (value.hub[key] !== true) problems.push(`hub.${key} must be true`);
+    for (const key of ["tasks.auto_pull", "tasks.auto_pull_unreserved", "task_sweep.enabled", "task_sweep.auto_reassign"]) if (value.hub[key] !== true) problems.push(`hub.${key} must be true`);
     for (const [key, raw] of Object.entries(value.hub)) {
       const definition = settingDef(key);
       if (typeof definition === "string" || definition.store !== "config") { problems.push(`hub.${key}: not a config setting`); continue; }

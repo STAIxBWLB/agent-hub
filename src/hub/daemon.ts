@@ -2897,6 +2897,7 @@ export async function startDaemon(opts: DaemonOptions) {
     submodules: () => factsRepo ? submodulePaths(factsRepo) : [], // #798 D1: read from .gitmodules, no git call
     ciWatch: opts.ciWatch,
     autoPull: () => config.tasks.auto_pull === true,
+    autoPullUnreserved: () => config.tasks.auto_pull_unreserved === true,
     queueBackpressure: queuePolicy,
     cancellationHeld: () => stopping || recoveryActive(),
     offerRead: (peer, envelopeId) => journal.offerRead(peer, envelopeId),

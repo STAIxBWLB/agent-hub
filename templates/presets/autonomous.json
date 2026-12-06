@@ -4,6 +4,7 @@
   "about": "Person-selected project permission/start and task-flow defaults. Permission and start defaults apply at the next peer start. The floor key action_policy.floor (#999 T3) makes ordinary branch pushes and own-repository pull requests run without a prompt where the hub sees the call first; every other floor class keeps asking. Structural guards require current evidence.",
   "hub": {
     "tasks.auto_pull": true,
+    "tasks.auto_pull_unreserved": true,
     "task_sweep.enabled": true,
     "task_sweep.auto_reassign": true,
     "action_policy.floor": true

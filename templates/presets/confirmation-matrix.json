@@ -66,6 +66,15 @@
       "setBy": "the person (risk raises)",
       "doc": "docs/operations.md, Settings from the dashboard and the terminal"
     },
+    "tasks.auto_pull_unreserved": {
+      "kind": "setting",
+      "setting": "tasks.auto_pull_unreserved",
+      "where": ".agenthub/config.local.json (machine-local, a committed value is ignored)",
+      "applies": "live",
+      "default": "false",
+      "setBy": "the person (risk raises)",
+      "doc": "docs/operations.md, Settings from the dashboard and the terminal"
+    },
     "task_sweep.enabled": {
       "kind": "setting",
       "setting": "task_sweep.enabled",
@@ -886,8 +895,8 @@
       "environments": ["terminal", "orca", "headless"],
       "form": "any",
       "point": "task-flow",
-      "asks": "No person prompt. With tasks.auto_pull off, a freed slot waits until a planner assigns or pulls a card. On, the hub pulls the top explicitly reserved ready card, never an unreserved or PII one.",
-      "controlledBy": ["tasks.auto_pull"],
+      "asks": "No person prompt. With tasks.auto_pull off, a freed slot waits until a planner assigns or pulls a card. On, the hub pulls the top explicitly reserved ready card. The separate unreserved setting admits ready unreserved cards. Private cards are excluded.",
+      "controlledBy": ["tasks.auto_pull", "tasks.auto_pull_unreserved"],
       "hubSeesBeforeRun": "not-applicable",
       "askedBy": "none",
       "evidence": [

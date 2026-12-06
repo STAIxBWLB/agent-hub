@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Opt-in unreserved backlog pull offers ready work to eligible peers, and automatic sweep reassignment can move an unaccepted offer from a detached owner while flagging accepted work for the conductor and console (Refs #1993).
+
 ## 0.55.0
 
 - Release N-1 for 0.55.x is published 0.54.0, which declares agent-mem `>=0.50.0 <1.0.0`; its fixture lock pins the 0.50.0 that the 0.54.0 release resolved (with agent-review 0.17.3, cli-output 0.1.6 and mcp-stdio 1.2.1), with control protocol 17 (descriptor floor 16). Wire and protocol, `hub.db` format, memory store formats, MCP tools, CLI commands and flags, and the AREV record schema are unchanged and compatible both ways; a 0.54.0 hub reads the same review ledger but ignores the AREV round signal and escalates on `tasks.escalate_after` alone. Settings have a ceiling: a room with an `access` block in `.agenthub/config.local.json` is refused by a 0.54.0 hub (`room: invalid_config`). CLI output has a ceiling: room status can show the cause `access_denied`, which 0.54.0 never reports, so a rollback drops it with the Access transport. The N-1 fixture and matrix pin that package; the separate protocol-16 fixture stays at 0.25.0.

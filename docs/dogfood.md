@@ -10,6 +10,7 @@ agent-hub is developed with agent-hub. This page lists every feature, whether it
 
 | Feature | State here | Measured by |
 | --- | --- | --- |
+| Unreserved backlog and detached-owner sweep (#1993) | Fixture coverage. Opt-in backlog setting available after release. | Count unreserved pulls by cause, detached offer moves and accepted-owner offline notices. |
 | SDLC upkeep: `ahub sdlc status` default, `check`, `sync` and its opt-in roadmap and close actions (#1856 T1 to T4) | source, fixture and real-daemon coverage; runs on this repository after release and restart, with `--write-roadmap` and `--close-settled-issues` only for the person or the conductor with `roadmap.github_write` | count stale receipts per `ahub sdlc check` (head-binding and issue-binding warnings) before and after a `sync --apply`, and open issues whose tasks are all approved and merged after a `--close-settled-issues` run; the target is zero of both |
 | Structure budgets: `ahub structure check`, `baseline --write`, plan and review notices (#1829) | configured in `.agenthub/sdlc.toml` (`src` and `scripts`, 800 lines, 64 KiB, `grow = "warn"`); on after release and restart | baseline entries and summed excess lines per release |
 | Claude bridge mismatch retry (#1807 T2) | Scratch MCP and loopback fixture only. The installed bridge needs an upgrade before it can retry mismatches. | Count same-session reattachments and the time between attempts after 4426. Tool calls during the gap report the mismatch. |

@@ -23,6 +23,9 @@ interface BacklogHost {
   explicitQueueAssignment: Tasks["explicitQueueAssignment"];
   fillPick: Tasks["fillPick"];
   fillSlot: Tasks["fillSlot"];
+  autoBacklogOwner: Tasks["autoBacklogOwner"];
+  queueBacklogReady: Tasks["queueBacklogReady"];
+  readyOrder: Tasks["readyOrder"];
   hasPersonReservation: Tasks["hasPersonReservation"];
   health: Tasks["health"];
   readonly isPii: Tasks["isPii"];
@@ -82,7 +85,7 @@ export class BacklogDomain {
     if (this.autoPullAttached.has(peer) || this.d.autoPull?.() !== true) return;
     this.autoPullAttached.add(peer);
     // #1626 B: a ready unowned task also starts a pull, so a reservation is not needed.
-    if (this.host.topReservedReady(peer, undefined, true) || this.host.fillPick(peer)) this.host.queueAutoPulls(new Set([peer]), "peer available");
+    if (this.host.topReservedReady(peer, undefined, true) || this.unreservedPick(peer) || this.host.fillPick(peer)) this.host.queueAutoPulls(new Set([peer]), "peer available");
   }
 
   /** Write-driven wake-ups (#785): one unsettled ids-only task notice per planner, never a polling pull. */
@@ -105,6 +108,7 @@ export class BacklogDomain {
         if (card.deps?.includes(task.id) && !this.host.waitsFor(card).length && !plannedStartPending(card, now)) {
           for (const planner of this.host.taskPlanner(card)) add(planner, undefined, card.id);
           if (card.reserved) readied.add(card.reserved);
+          else this.host.queueBacklogReady(card);
         }
       }
       // #1801: a dependent that already has an owner is ready too; the planner sees it beside the reserved ready ones.
@@ -150,18 +154,45 @@ export class BacklogDomain {
     return this.d.autoPull?.() === true && !this.d.sweepHeld?.() && !this.d.bus.isRecoveryHeld && !this.d.bus.storageError;
   }
 
-  async autoPull(peer: PeerId, cause: string): Promise<void> {
+  private unreservedEnabled(): boolean {
+    return this.autoPullAdmitted() && this.d.autoPullUnreserved?.() === true;
+  }
+
+  unreservedOwner(card: Task, peer?: PeerId): PeerId | undefined {
+    if (!this.unreservedEnabled() || card.state !== "backlog" || card.owner || card.reserved || !card.planner
+      || !this.d.bus.isRostered(card.planner) || !this.host.taskPlanner(card).includes(card.planner) || this.host.isPii(card)
+      || card.pinned || card.needsPerson || card.draft || !taskCanPlan(card) || this.host.waitsFor(card).length
+      || plannedStartPending(card, this.d.now?.() ?? Date.now())) return;
+    if (card.release != null && !["planning", "active"].includes(this.d.board.release(card.release)?.state ?? "")) return;
+    return this.host.autoBacklogOwner(card, peer);
+  }
+
+  unreservedPick(peer: PeerId): Task | undefined {
+    if (!this.unreservedEnabled()) return;
+    return this.d.board.list("backlog").sort(this.host.readyOrder).find(card => this.unreservedOwner(card, peer) === peer);
+  }
+
+  async pullNewlyReady(id: number): Promise<void> {
+    const card = this.d.board.get(id);
+    const peer = card && this.unreservedOwner(card);
+    if (peer && card) await this.autoPull(peer, "backlog ready", card);
+  }
+
+  async autoPull(peer: PeerId, cause: string, newlyReady?: Task): Promise<void> {
     if (!this.autoPullAdmitted()) return;
-    const card = this.host.topReservedReady(peer, undefined, true);
+    const card = newlyReady ?? this.host.topReservedReady(peer, undefined, true) ?? this.unreservedPick(peer);
     if (!card) { await this.host.fillSlot(peer, cause); return; }
+    const unreserved = !card.reserved;
     // The planner of record is the card's own: its bound planner, else the first current holder, and it must be rostered. A private card never gets here (topReservedReady skips it).
     const planner = this.host.taskPlanner(card)[0];
     if (!planner || !this.d.bus.isRostered(planner)) return;
-    const reason = `auto_pull: ${cause} for ${peer}; hub acted for planner ${planner}`;
+    const reason = `auto_pull: ${cause} for ${peer}${unreserved ? " (unreserved)" : ""}; hub acted for planner ${planner}`;
     try {
-      await this.pullPlanned(HUB, { id: card.id, revision: card.planningRevision ?? 0, reason }, { onBehalfOf: planner, guard: () => {
+      await this.pullPlanned(HUB, { id: card.id, revision: card.planningRevision ?? 0, reason }, { onBehalfOf: planner, ...(unreserved ? { candidate: peer } : {}), guard: () => {
         if (!this.autoPullAdmitted()) throw new PreEffectToolRefusal("auto pull is no longer admitted: tasks.auto_pull was turned off or a recovery, shutdown or storage hold began");
         const current = this.d.board.get(card.id);
+        // refusal:by-design world-action: the card or available-peer inputs changed while the pull was waiting
+        if (unreserved && (!current || this.unreservedOwner(current, peer) !== peer || current.planner !== planner)) throw new PreEffectToolRefusal("unreserved backlog admission changed");
         if (current && plannedStartPending(current, this.d.now?.() ?? Date.now())) throw new PreEffectToolRefusal("auto pull is waiting for the planned start");
       } });
     } catch (e) {
@@ -179,7 +210,7 @@ export class BacklogDomain {
     return routing ? `${known}; ${routing}` : known;
   }
 
-  async pullPlanned(by: PeerId, input: { id: number; revision: number; reason: string }, opts: { onBehalfOf?: PeerId; guard?: () => void } = {}): Promise<Task> {
+  async pullPlanned(by: PeerId, input: { id: number; revision: number; reason: string }, opts: { onBehalfOf?: PeerId; guard?: () => void; candidate?: PeerId } = {}): Promise<Task> {
     // #455: one authority check, made before the screen and again after it (a person may move the planner meanwhile).
     // #785 P1c: `by` is the actor the history records; the hub's opt-in auto pull names the planner it acts for, and that planner's authority is what is checked.
     if (opts.onBehalfOf !== undefined && by !== HUB) throw new PreEffectToolRefusal("only the hub pulls on a planner's behalf");
@@ -218,7 +249,8 @@ export class BacklogDomain {
       }
       if (task.reserved && this.host.excluded(task).includes(task.reserved)) throw new PreEffectToolRefusal(this.host.plannerRefusal(task));
       const assignment = this.host.plannerAssignment(task, !!task.reserved, this.d.routing(), queueAssignment ? "owner" : undefined);
-      if (!assignment.owner) {
+      if (opts.candidate && this.unreservedOwner(task, opts.candidate) === opts.candidate) return { task, owner: opts.candidate };
+      if (!assignment.owner || opts.candidate) {
         // #1430: an unreserved card names what routing refused instead of dropping it, and every pull refusal names the route out.
         const personReserved = this.host.hasPersonReservation(task);
         const nextStep = personReserved ? "ask the person to change the reservation" : "reserve a peer with hub_backlog_plan fields.reserved, then pull again";
@@ -233,7 +265,7 @@ export class BacklogDomain {
     const initial = validate(), withheld = await this.host.withholds("note", input.reason, initial.task);
     authorized();
     const current = validate();
-    if (current.task.reserved) {
+    if (current.task.reserved || opts.candidate) {
       return this.host.assignOwner(current.task, by, { candidates: [current.owner], namedOwner: current.owner, planner: true, refuseNamed: "pre", ...(queueAssignment ? { queueOverride: "owner" as const, current: queueAssignment.current } : {}),
         plannerPull: { revision: input.revision, note: input.reason.trim(), withheld, guard: () => {
           authorized();
@@ -244,7 +276,7 @@ export class BacklogDomain {
     }
     opts.guard?.();
     this.host.studyDispatchCheck(current.task, current.owner);
-    const pulled = this.host.savePlannedPull(current.task.id, by, current.owner, input.revision, input.reason.trim(), withheld, this.host.plannerBinding(current.task, current.assignment, true));
+    const pulled = this.host.savePlannedPull(current.task.id, by, current.owner, input.revision, input.reason.trim(), withheld, this.host.plannerBinding(current.task, current.assignment!, true));
     this.host.planningRecorded({ by, task: pulled.id, fields: ["pull", "reserved"], revision: pulled.planningRevision! });
     return pulled;
   }
@@ -448,6 +480,7 @@ export class BacklogDomain {
     this.host.planningRecorded({ by, task: task.id, fields: Object.keys(patch), revision: updated.planningRevision! });
     if (updated.state === "backlog" && updated.reserved && ["reserved", "pinned", "deps", "plannedStart", "release", "needsPerson"].some(key => Object.hasOwn(patch, key)) && this.d.autoPull?.() === true)
       this.host.queueAutoPulls(new Set([updated.reserved]), "backlog planned");
+    else this.host.queueBacklogReady(updated);
     return updated; // persistence/readback failures must never claim no effect
   }
 
