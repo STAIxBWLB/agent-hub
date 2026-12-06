@@ -42,8 +42,11 @@ import type { SdlcCheckReport } from "../../hub/sdlc-check.ts";
 import type { CommandContext } from "../command-context.ts";
 
 /** The repair clause of the hub skills row: one command per owner that has something to repair. */
-function repairText(repairs: { suite: boolean; setup: boolean }, cwd: string): string {
-  return `${repairs.setup || !repairs.suite ? `; repair: cd ${shellQuote(cwd)} && ahub setup` : ""}${repairs.suite ? "; suite-linked skills repair: asuite sync --tools ahub --apply" : ""}`;
+function repairText(repairs: { suite: boolean; setup: boolean; path?: string }, cwd: string): string {
+  const setup = repairs.setup || (!repairs.suite && !repairs.path) ? `; repair: cd ${shellQuote(cwd)} && ahub setup` : "";
+  const suite = repairs.suite ? "; suite-linked skills repair: asuite sync --tools ahub --apply" : "";
+  const path = repairs.path ? `; running ahub ${VERSION} differs from the suite-installed ${repairs.path}: put the asuite user bin first on PATH and restart the hub` : "";
+  return `${setup}${suite}${path}`;
 }
 
 export async function run(context: CommandContext) {

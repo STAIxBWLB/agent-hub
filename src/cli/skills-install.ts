@@ -8,7 +8,7 @@
  * host directory are never read, written or reported.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readlinkSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { hostSkillDir, SKILL_HOSTS, type SkillHost } from "../adapters/definitions/native-cli-skills.ts";
@@ -56,6 +56,10 @@ export interface SkillHostState {
   detail: string;
   /** Some skill is a suite link into a package at another version: agent-suite, not `ahub setup`, repairs it. */
   suiteStale?: boolean;
+  /** The suite-installed version when a stale suite link goes through the suite's `current` alias (the running ahub is not the suite's). */
+  suitePath?: string;
+  /** Some stale suite link points at a versioned directory, not the alias: `asuite sync` repairs it. */
+  suiteSync?: boolean;
   /** Some skill needs `ahub setup` (missing, stale marker copy or failed); unset on a host-level state, which always does. */
   setupBad?: boolean;
 }
@@ -308,19 +312,25 @@ function suiteLinkVersion(dir: string): string | undefined {
     if (!lstatSync(target).isDirectory() || basename(target) !== basename(dir)) return undefined;
     const skills = dirname(target), plugin = dirname(skills);
     if (basename(skills) !== "skills" || basename(plugin) !== "agent-hub" || basename(dirname(plugin)) !== "plugins") return undefined;
-    const pkg = JSON.parse(readFileSync(join(dirname(dirname(dirname(dirname(target)))), "package.json"), "utf8")) as { name?: unknown; version?: unknown };
+    const manifest = join(dirname(dirname(dirname(dirname(target)))), "package.json");
+    const info = lstatSync(manifest);
+    if (!info.isFile() || info.size > 64 * 1024) return undefined;
+    const pkg = JSON.parse(readFileSync(manifest, "utf8")) as { name?: unknown; version?: unknown };
     return pkg.name === "@staix/agent-hub" && typeof pkg.version === "string" ? pkg.version : undefined;
   } catch { return undefined; }
 }
 
-function skillState(dir: string): { state: SkillState; detail: string; suiteStale?: boolean } {
+function skillState(dir: string): { state: SkillState; detail: string; suiteStale?: boolean; suitePath?: string } {
   const stat = lstat(dir);
   if (!stat) return { state: "missing", detail: "not installed" };
   if (stat.isSymbolicLink()) {
     const version = suiteLinkVersion(dir);
     if (version === undefined) return { state: "linked", detail: "the skill directory is a link" };
-    return version === VERSION ? { state: "suite", detail: VERSION }
-      : { state: "stale", detail: `suite link ${version} -> ${VERSION}`, suiteStale: true };
+    if (version === VERSION) return { state: "suite", detail: VERSION };
+    // A link through the suite's `current` alias follows the suite-installed ahub: sync cannot change what runs.
+    let viaCurrent = false;
+    try { viaCurrent = readlinkSync(dir).split(/[\\/]/).includes("current"); } catch { /* not readable: treat as a placement link */ }
+    return { state: "stale", detail: `suite link ${version} -> ${VERSION}`, suiteStale: true, ...(viaCurrent ? { suitePath: version } : {}) };
   }
   if (!stat.isDirectory()) return { state: "foreign", detail: "not a directory" };
   const marker = readMarker(dir);
@@ -350,11 +360,13 @@ export function skillHostStates(paths: SkillPaths, expected: readonly string[]):
     const problems = [...expected].map(name => ({ name, ...skillState(join(found.dir, name)) })).filter(item => item.state !== "installed");
     const state = STATE_ORDER.find(candidate => problems.some(problem => problem.state === candidate)) ?? "installed";
     const suiteStale = problems.some(problem => problem.suiteStale);
+    const suitePath = problems.find(problem => problem.suitePath)?.suitePath;
+    const suiteSync = problems.some(problem => problem.suiteStale && !problem.suitePath);
     const setupBad = problems.some(problem => !problem.suiteStale && (problem.state === "missing" || problem.state === "stale" || problem.state === "failed"));
     return {
-      host, dir: found.dir, state,
+      host, dir: found.dir, state: suiteStale && (state === "linked" || state === "foreign" || state === "modified") ? "stale" : state,
       detail: problems.length ? problems.map(problem => `${problem.name} ${problem.state}`).join(", ") : `${expected.length} installed`,
-      ...(suiteStale ? { suiteStale } : {}), setupBad,
+      ...(suiteStale ? { suiteStale } : {}), ...(suitePath ? { suitePath } : {}), ...(suiteSync ? { suiteSync } : {}), setupBad,
     };
   });
 }
@@ -371,10 +383,14 @@ export function skillStateRow(states: SkillHostState[]): { ok: boolean | undefin
   };
 }
 
-/** Which owners' commands repair a failing doctor row: suite links by `asuite`, marker copies by `ahub setup`; both can apply. */
-export function skillRepairs(states: SkillHostState[]): { suite: boolean; setup: boolean } {
+/**
+ * Which owners' commands repair a failing doctor row: stale suite links by `asuite sync`, marker copies by `ahub setup`,
+ * and a running hub that differs from the suite-installed one by `path` (its version): sync cannot change what runs.
+ */
+export function skillRepairs(states: SkillHostState[]): { suite: boolean; setup: boolean; path?: string } {
   const bad = states.filter(state => state.state === "missing" || state.state === "stale" || state.state === "failed" || state.suiteStale);
-  return { suite: bad.some(state => state.suiteStale), setup: bad.some(state => state.setupBad ?? true) };
+  const path = bad.find(state => state.suitePath)?.suitePath;
+  return { suite: bad.some(state => state.suiteSync), setup: bad.some(state => state.setupBad ?? true), ...(path ? { path } : {}) };
 }
 
 export interface SkillInstallOptions extends SkillPaths {
