@@ -3914,7 +3914,7 @@ export async function startDaemon(opts: DaemonOptions) {
       const at = earlyBudgetWarning(window.projection, window.resetsAt, now);
       return at === undefined ? [] : [{ window: window.id, at }];
     });
-    const def = definitionOf(peer);
+    const def = definitionOf(peer) ?? definitionOf(baseAccount(peer)); // #1952: an account key (`claude:default`, `claude:lab`) is not a peer id
     return { ...row, windows, ...(warnings.length ? { warnings } : {}),
       ...(def?.budget && !def.budget.quotaExempt ? { renewable: true } : {}) };
   }

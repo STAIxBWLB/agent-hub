@@ -225,3 +225,27 @@ test("an unrequested AcpPeer.stop() marks the main row and an accepted steer, an
     expect(bus.queueSummary("kimi").heldBy).toBeUndefined();
   } finally { bus.closeJournal(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("a held row resolved before the next delivery is gone from the pending held hint", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-hold-1946-resolved-"));
+  const journal = new DeliveryJournal({ file: join(dir, "hub.db"), projectRoot: dir, projectId: "hold", instanceId: "h" });
+  const bus = new Bus({ batchMs: 0, journal }), peer = new HoldPeer("kimi"); bus.add(peer); await peer.start();
+  try {
+    bus.publish(newEnvelope(USER, "SECRET ORIGINAL BODY", { to: ["kimi"] })); await settle();
+    const row = journal.list("kimi")[0]!;
+    bus.deliveryReceipt("kimi", { id: row.id, state: "needs_review", reason: ACP_STOPPED_BEFORE_SETTLEMENT, holdsSelf: true }); await settle();
+    bus.resolveDelivery(row.id, journal.get(row.id)!.revision, "discard", "operator settled it"); await settle();
+    const before = peer.got.length;
+    const later = newEnvelope(USER, "later work", { to: ["kimi"] });
+    bus.publish(later); await settle();
+    const delivered = peer.got.slice(before);
+    expect(delivered.map(e => e.id)).toContain(later.id);
+    expect(JSON.stringify(delivered)).not.toContain(row.id);
+  } finally { bus.closeJournal(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("holdNoticeDelivery reads the delivery id after a peer id that contains a colon (delivery ids are UUIDs, never colons)", () => {
+  expect(holdNoticeDelivery("x:hold:claude:work:row-1")).toBe("row-1");
+  expect(holdNoticeDelivery("x:hold:claude:work:row-1:repeat")).toBe("row-1");
+  expect(holdNoticeDelivery("x:hold:kimi:a-b:c")).toBe("c");
+});
