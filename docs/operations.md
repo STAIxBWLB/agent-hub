@@ -8167,5 +8167,11 @@ A symlinked host config home (`~/.codex` -> a data directory, say) is the host's
 skills directory or a link inside a tree is reported as linked and left alone.
 
 `ahub doctor` has one `hub skills` row covering the Claude plugin's own copy and each installed host's state:
-`installed`, `stale`, `missing`, `modified`, `foreign` or `linked`. A stale or missing tree makes the row fail and
+`installed`, `suite`, `stale`, `missing`, `modified`, `foreign` or `linked`. A stale or missing tree makes the row fail and
 names the repair command; a tree the hub will not touch is a warning, never a failure.
+
+In a suite-managed install agent-suite owns the skills on the other hosts: each skill is a link into
+`plugins/agent-hub/skills/<name>` of the active `@staix/agent-hub` package, with no marker. Such a link into a package at
+the running version grades `suite` and is healthy; into another version it is stale, fails the row and names
+`asuite sync --tools ahub --apply` (marker copies keep `ahub setup`; both are named when both apply). A link that does not
+resolve to an agent-hub package stays `linked`, a warning. `ahub setup` never touches these links.

@@ -306,8 +306,8 @@ function suiteLinkVersion(dir: string): string | undefined {
   try {
     const target = realPath(dir);
     if (!lstatSync(target).isDirectory() || basename(target) !== basename(dir)) return undefined;
-    const parts = dirname(target).split(/[\\/]/);
-    if (parts.slice(-3).join("/") !== "plugins/agent-hub/skills") return undefined;
+    const skills = dirname(target), plugin = dirname(skills);
+    if (basename(skills) !== "skills" || basename(plugin) !== "agent-hub" || basename(dirname(plugin)) !== "plugins") return undefined;
     const pkg = JSON.parse(readFileSync(join(dirname(dirname(dirname(dirname(target)))), "package.json"), "utf8")) as { name?: unknown; version?: unknown };
     return pkg.name === "@staix/agent-hub" && typeof pkg.version === "string" ? pkg.version : undefined;
   } catch { return undefined; }
