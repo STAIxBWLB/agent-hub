@@ -7,6 +7,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - The plugin staleness check in `ahub setup` also compares `relay-launcher.js` and `.mcp.json` at the same version, and the host logs later control WebSocket errors once per project instead of silencing them (Refs #1951, #1950).
 - The console reports the global CLI version when `ahub` on PATH uses the agent-suite launcher (Refs #1989).
 - Strict config reload now accepts the routing.toml `[inference]` settings when changing the roster or reloading config (Refs #1988).
+- The compat publisher retries a supersede whose close was refused without posting the note twice and names the branch a settled hand-changed bot PR leaves behind instead of a bare collision; its publisher health line says when the pull request list bound was reached and which id and version a blocking PR holds back (Refs #1966).
 
 ## 0.55.0
 
