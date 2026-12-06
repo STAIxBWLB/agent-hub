@@ -103,7 +103,9 @@ export function changedPathGroups(cwd: string, head: string, base = "HEAD", attr
  * ponytail: the packet builds every file patch in memory (one git call per reviewable file, 8 MiB total), which the local
  * classification did not; a core export that lists the files without patches is the upgrade if brief latency shows it.
  */
-export function buildReviewBrief(cwd: string, head: unknown, policy: BriefPolicy, options: { private?: boolean } = {}): ReviewBrief | { unavailable: string } {
+interface BriefOptions { private?: boolean; pr?: number; buildPacket?: typeof buildPacket }
+
+export function buildReviewBrief(cwd: string, head: unknown, policy: BriefPolicy, options: BriefOptions = {}): ReviewBrief | { unavailable: string } {
   if (typeof head !== "string" || !HEX.test(head)) return { unavailable: "the task names no commit" };
   const full = git(cwd, ["rev-parse", "--verify", "-q", `${head}^{commit}`]);
   if (full.status !== 0 || typeof full.stdout !== "string") return { unavailable: `commit ${head} is not in this checkout` };
@@ -121,7 +123,7 @@ export function buildReviewBrief(cwd: string, head: unknown, policy: BriefPolicy
   const shown = groups.filter(g => !g.paths.some(path => policy.privatePath(path) || !policy.nameable(path)));
   if (shown.length > MAX_FILES) return { unavailable: `${shown.length} changed files, over the brief's ${MAX_FILES}` };
   let withheld = groups.length - shown.length;
-  const classified = options.private ? classifyLocally(cwd, commit, from, mergeBase, shown, head) : classifyWithPacket(cwd, commit, from, mergeBase, shown, head, policy);
+  const classified = options.private ? classifyLocally(cwd, commit, from, mergeBase, shown, head) : classifyWithPacket(cwd, commit, from, mergeBase, shown, head, policy, options);
   if ("unavailable" in classified) return classified;
   const { reviewable, excluded, scopedRules } = classified;
   withheld += classified.withheld;
@@ -187,9 +189,9 @@ function classifyLocally(cwd: string, commit: string, from: string, mergeBase: s
 }
 
 /** The AREV packet of the same head and merge base decides which files are reviewable, which are excluded and why (its reason names, verbatim), and which rules apply to each. */
-function classifyWithPacket(cwd: string, commit: string, from: string, mergeBase: string, shown: Shown, head: unknown, policy: BriefPolicy): Classified | { unavailable: string } {
+function classifyWithPacket(cwd: string, commit: string, from: string, mergeBase: string, shown: Shown, head: unknown, policy: BriefPolicy, options: BriefOptions): Classified | { unavailable: string } {
   let bundle: ReturnType<typeof buildPacket>;
-  try { bundle = buildPacket(cwd, { kind: "range", base: from, head: commit }); }
+  try { bundle = (options.buildPacket ?? buildPacket)(cwd, { kind: "range", base: from, head: commit, ...(options.pr === undefined ? {} : { pr: options.pr }) }); }
   catch (error) {
     // AREV's own refusal (over its file or patch limit, an unreadable subject) is the cause a reviewer needs; it is screened first.
     const cause = sanitize(error instanceof Error ? error.message : "unknown error").slice(0, CAUSE_CHARS);

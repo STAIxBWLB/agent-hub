@@ -110,7 +110,7 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget)
     }
     const sameFamily = input.implementerFamily !== undefined && input.implementerFamily === input.family;
     const report = {
-      v: 1, packet: { id: packet.id, subject: { head: packet.subject.head } },
+      v: 1, packet: { id: packet.id, subject: { head: packet.subject.head, ...(packet.subject.pr === undefined ? {} : { pr: packet.subject.pr }) } },
       reviewer: { id: input.reviewer, modelFamily: input.family, started: "self", sameFamilyFallback: sameFamily, ...(input.implementer ? { implementer: input.implementer } : {}) },
       coverage: coverageOf(packet, input.coverage), findings, verdict: input.verdict, call: { ok: true },
     };
