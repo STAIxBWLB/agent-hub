@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { hubHome } from "../hub/project.ts";
+import { readPiPin } from "../pi/pin.ts";
 
 /**
  * #691: the one version policy for native agent CLIs. Every version gate asks `assessVersion`; no other file holds a
@@ -137,13 +138,18 @@ if (referenceOnlyBad.length) throw new Error(`COMPAT referenceOnly needs gate ob
 export const KIMI_SETTER_VERSION = "2.5.2";
 /** The Claude versions whose transcript record shape the instruction receipt was probed on. */
 export const INSTRUCTION_PROBED_VERSIONS: readonly string[] = Object.freeze(["2.1.328", "2.1.329"]);
-type CommandConfig = { codex_bin: string; jcode_cmd: string[]; qwen_cmd: string[]; pi?: { cmd: string[] } };
+export function piCommand(explicit?: readonly string[]): string[] {
+  if (explicit?.length) return [...explicit];
+  const pin = readPiPin(COMPAT.pi.verified);
+  return pin ? [pin.command] : ["pi"];
+}
+type CommandConfig = { codex_bin: string; jcode_cmd: string[]; qwen_cmd: string[]; pi?: { cmd?: string[] } };
 /** The configured executables the native gates use; the rest probe their PATH default. */
 export function configuredCommands(config: CommandConfig): Partial<Record<CompatId, readonly string[]>> {
   const out: Partial<Record<CompatId, readonly string[]>> = {};
   for (const [id, policy] of Object.entries(COMPAT) as [CompatId, CompatPolicy][]) {
     if (!policy.config) continue;
-    const value = policy.config === "pi.cmd" ? config.pi?.cmd : config[policy.config];
+    const value = policy.config === "pi.cmd" ? config.pi && piCommand(config.pi.cmd) : config[policy.config];
     if (value !== undefined) out[id] = typeof value === "string" ? [value] : value;
   }
   return out;
@@ -156,6 +162,10 @@ export type CompatVerdict =
 
 const parts = (v: string) => /^(\d+)\.(\d+)\.(\d+)$/.exec(v)?.slice(1).map(Number);
 const compare = (a: number[], b: number[]) => a[0]! - b[0]! || a[1]! - b[1]! || a[2]! - b[2]!;
+/** Receipt publication appends entries, including receipts for older versions. */
+export function newestVerifiedPiVersion(): string {
+  return COMPAT.pi.verified.reduce((newest, version) => compare(parts(version)!, parts(newest)!) > 0 ? version : newest);
+}
 function inLine(version: string, line?: { min: string; below: string }): boolean {
   const v = parts(version);
   return !!line && !!v && compare(v, parts(line.min)!) >= 0 && compare(v, parts(line.below)!) < 0;

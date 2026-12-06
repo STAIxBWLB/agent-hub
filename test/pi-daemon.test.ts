@@ -54,7 +54,8 @@ function startupExitPi(code = 0): string {
 }
 
 function requireFakePiCommand(config: typeof DEFAULT_CONFIG): void {
-  if (config.pi.enabled && (config.pi.cmd[0] !== process.execPath || !config.pi.cmd[1] || config.pi.cmd[1].startsWith("-"))) {
+  const [tool, script] = config.pi.cmd ?? [];
+  if (config.pi.enabled && (tool !== process.execPath || !script || script.startsWith("-"))) {
     throw new Error("enabled Pi daemon fixtures must use a versioned fake script command");
   }
 }

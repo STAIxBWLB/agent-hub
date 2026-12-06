@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { assessVersion, COMPAT, describe, isCompatId, readTrust, trustFile, writeTrust, type CompatId, type CompatVerdict } from "../adapters/compat.ts";
+import { assessVersion, COMPAT, describe, isCompatId, newestVerifiedPiVersion, readTrust, trustFile, writeTrust, type CompatId, type CompatVerdict } from "../adapters/compat.ts";
 import { childEnv } from "../hub/child-process.ts";
 import { withoutOrcaEnv } from "../hub/orca-env.ts";
 import { Report, asciiMarkers, resolveColor, streamEnv } from "./console-state.ts";
 import { outputWidth } from "./output.ts";
 import { renderAgents } from "./agents-output.ts";
+import { readPiPin } from "../pi/pin.ts";
 
 /** #691: what `ahub agents` and `ahub doctor` show for each gated native CLI. */
 export interface AgentVersionRow { id: CompatId; executable?: string; verdict: CompatVerdict; policy: string }
@@ -24,15 +25,26 @@ function probeRow(id: CompatId, executable: string | undefined, stdout: string |
   return { id, executable, verdict: assessVersion(id, stdout === undefined ? undefined : COMPAT[id].parse(stdout), trusted), policy: describe(id) };
 }
 
+function syncVersion(id: CompatId, commands: Partial<Record<CompatId, readonly string[]>>, trusted: ReturnType<typeof readTrust>, env = process.env): AgentVersionRow {
+  const target = probeTarget(id, commands);
+  if (!target) return probeRow(id, undefined, undefined, trusted);
+  const result = spawnSync(target.executable, target.args, { encoding: "utf8", timeout: 10_000, maxBuffer: 64 * 1024, env: withoutOrcaEnv(childEnv({ ...env, ...PROBE_ENV })) });
+  return probeRow(id, target.executable, result.status === 0 ? result.stdout ?? "" : undefined, trusted);
+}
+
 /** `commands` carries the configured argv (including pi.cmd); the probe words follow it. */
 export function agentVersions(commands: Partial<Record<CompatId, readonly string[]>> = {}): AgentVersionRow[] {
   const trusted = readTrust();
-  return (Object.keys(COMPAT) as CompatId[]).map(id => {
-    const target = probeTarget(id, commands);
-    if (!target) return probeRow(id, undefined, undefined, trusted);
-    const result = spawnSync(target.executable, target.args, { encoding: "utf8", timeout: 10_000, maxBuffer: 64 * 1024, env: withoutOrcaEnv(childEnv({ ...process.env, ...PROBE_ENV })) });
-    return probeRow(id, target.executable, result.status === 0 ? result.stdout ?? "" : undefined, trusted);
-  });
+  return (Object.keys(COMPAT) as CompatId[]).map(id => syncVersion(id, commands, trusted));
+}
+
+export function piInstallReport(probePath = true): { detail: string; command?: string } {
+  const { HOME, PATH } = process.env;
+  const person = probePath ? syncVersion("pi", {}, [], { HOME, PATH }).verdict.version : undefined;
+  const pinned = readPiPin(COMPAT.pi.verified)?.version;
+  const latest = newestVerifiedPiVersion();
+  return { detail: `PATH Pi ${person ?? "unknown"}, hub-pinned Pi ${pinned ?? "none"}, newest verified ${latest}`,
+    ...(pinned !== latest ? { command: `ahub agents install pi ${latest}` } : {}) };
 }
 
 const PROBE_OUTPUT_CAP = 64 * 1024;
@@ -106,7 +118,7 @@ export function runAgents(args: string[], commands: Partial<Record<CompatId, rea
     print(receipt);
     return;
   }
-  if (sub !== undefined) fail("usage: ahub agents [--json] | ahub agents --latest [--json] | ahub agents trust <id> <version> [--revoke] | ahub agents presets [--json] | ahub agents add <preset> [--as <kind>] [--pull]");
+  if (sub !== undefined) fail("usage: ahub agents [--json] | ahub agents --latest [--json] | ahub agents install pi [<version>] | ahub agents trust <id> <version> [--revoke] | ahub agents presets [--json] | ahub agents add <preset> [--as <kind>] [--pull]");
   const rows = agentVersions(commands);
   if (args.includes("--json")) return console.log(JSON.stringify(rows.map(row => ({ id: row.id, executable: row.executable ?? null, ...row.verdict, policy: row.policy })), null, 2));
   print(new Report(columns, ascii).append(renderAgents(rows, columns, ascii)));

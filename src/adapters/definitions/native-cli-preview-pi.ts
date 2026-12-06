@@ -1,3 +1,4 @@
+import { piCommand } from "../compat.ts";
 import { join, resolve } from "node:path";
 import type { Launch } from "../../cli/launch.ts";
 import { REDACTED, UNRESOLVED, nativeCommand, previewState, finishPreview, type NativePreviewContext } from "./native-cli-preview-common.ts";
@@ -20,7 +21,7 @@ export function previewPi(ctx: NativePreviewContext) {
   if (args.includes("--replace-session")) unresolved.push({ field: "session replacement", reason: "requires a person, a validated managed file and an offline settled owner at runtime; preview changes nothing" });
   const models = relayModelIds({ enableHubAuto: true, mlx: config.mlx.enabled === false ? undefined : config.mlx, mlxAlias: "mlx/fast", allowedDGXmodels: { "dgx/coding": config.pi.dgx_coding, "dgx/fast": config.pi.dgx_fast } });
   const pi = buildPiLaunch({
-    stateDir, cmd: nativeCommand(config.pi.cmd, ["pi"]), mode: mode as "headless" | "tui", backend: backend as "auto" | "dgx" | "mlx",
+    stateDir, cmd: nativeCommand(piCommand(config.pi.cmd), ["pi"]), mode: mode as "headless" | "tui", backend: backend as "auto" | "dgx" | "mlx",
     ...(value("--model") ? { model: REDACTED } : {}),
     ...(value("--session-id") ? { sessionId: REDACTED } : {}),
     ...(value("--session-file") ? { sessionFile: REDACTED } : {}),

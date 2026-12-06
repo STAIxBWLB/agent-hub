@@ -258,7 +258,7 @@ export class PiPeer extends BasePeer {
   private tuiWaiters: Array<{ resolve: (command: Record<string, unknown> | undefined) => void; timer: ReturnType<typeof setTimeout> }> = [];
 
   /** The fixed production factory supplies preflight separately, preserving transport option identity. */
-  constructor(id: PeerId, private readonly opts: PiOptions, private readonly preflight?: () => Promise<void>) { super(id, opts.watchdogMs); this.baselineRequestedModel = opts.model ?? ""; }
+  constructor(id: PeerId, private readonly opts: PiOptions, private readonly preflight?: () => Promise<string[]>) { super(id, opts.watchdogMs); this.baselineRequestedModel = opts.model ?? ""; }
   get tuiLaunch(): PiTuiLaunch | undefined { return this._tuiLaunch; }
   get pendingResume(): { sessionId?: string; sessionFile?: string } {
     if (this.canReuseVerifiedEmptyResume()) return { sessionId: this.verifiedEmptyResume!.sessionId };
@@ -512,7 +512,7 @@ export class PiPeer extends BasePeer {
   }
 
   private async startImpl(): Promise<void> {
-    if (this.preflight) await this.preflight();
+    const cmd = this.preflight ? await this.preflight() : this.opts.cmd;
     this.terminalOwnerObservation = undefined;
     this.stopping = false;
     this.observedTitle = undefined; this.titleRevision = -1; this.nativeTitleEpoch = undefined; this.onDoing?.("reset");
@@ -578,7 +578,7 @@ export class PiPeer extends BasePeer {
     const extension = resolve(join(import.meta.dir, "../pi/extension.ts"));
     const inherited: NodeJS.ProcessEnv = {};
     for (const key of ["PATH", "HOME", "USER", "SHELL", "TMPDIR", "TERM", "TERM_PROGRAM", "LANG", "LC_ALL", "LC_CTYPE", "NO_COLOR", "CODEX_HOME"]) if (process.env[key]) inherited[key] = process.env[key];
-    this._tuiLaunch = buildPiLaunch({ ...this.opts, instance: this.id }, inherited, extension, bridge.port!, token);
+    this._tuiLaunch = buildPiLaunch({ ...this.opts, cmd, instance: this.id }, inherited, extension, bridge.port!, token);
     const { cmd: bin, args, env } = this._tuiLaunch;
     if (this.opts.mode === "tui") { return; }
     // Its own process group, stopped as a whole (#115, as Codex's in #113).
