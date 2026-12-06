@@ -9,20 +9,29 @@ const amemVersion: string = JSON.parse(readFileSync(new URL("../package.json", i
 
 async function doctor(
   served: string[],
-  inventoryFails = false,
+  inventoryFails: boolean | "access redirect" | "late HTML" = false,
   retired = false,
   invalidRouting: boolean | { file?: "routing.toml" | "routing.local.toml"; content?: string } = false,
 ) {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-doctor-alias-")));
   let inventories = 0;
-  const gateway = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch() {
-    if (inventoryFails && ++inventories > 1) return new Response("unavailable", { status: 503 });
+  let redirectsFollowed = 0;
+  const gateway = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
+    if (new URL(request.url).pathname === "/login") {
+      redirectsFollowed++;
+      return new Response("<title>fixture login body</title>", { headers: { "content-type": "text/html" } });
+    }
+    if (inventoryFails === "access redirect") return Response.redirect(new URL("/login", request.url).href, 302);
+    inventories++;
+    if (inventoryFails === "late HTML" && inventories > 1) return new Response("<title>fixture login body</title>", { headers: { "content-type": "text/html" } });
+    if (inventoryFails === true && inventories > 1) return new Response("unavailable", { status: 503 });
     return Response.json({ data: served.map(id => ({ id })) });
   } });
   try {
+    expect(Bun.spawnSync(["git", "init", "-q"], { cwd: root }).exitCode).toBe(0);
     mkdirSync(join(root, ".agenthub")); mkdirSync(join(root, "bin"));
     writeFileSync(join(root, ".agenthub/config.json"), "{}");
-    writeFileSync(join(root, ".agenthub/config.local.json"), JSON.stringify({ memory: { enabled: false }, mlx: { enabled: false }, omniroute: { urls: [`http://127.0.0.1:${gateway.port}/v1`], access_hosts: [] } }));
+    writeFileSync(join(root, ".agenthub/config.local.json"), JSON.stringify({ memory: { enabled: false }, mlx: { enabled: false }, omniroute: { urls: [`http://127.0.0.1:${gateway.port}/v1`], access_hosts: inventoryFails === "access redirect" ? ["127.0.0.1"] : [] } }));
     writeFileSync(join(root, ".agenthub/routing.toml"), '[local]\nfixed_model="base"\n[classes.implement]\npeers=["local"]\nfixed_model="class-only"\n[classes.test]\npeers=["local"]\nfixed_model="base"\n[hub_routes."hub/default"]\ntype="stage"\n[hub_routes."hub/custom"]\ntype="escalation"\nefficient="efficient"\ncapable="capable"\njudge="judge"\n');
     for (const name of ["bun", "claude", "codex", "kimi", "jcode", "qwen", "agy", "pi", "dot"]) writeFileSync(join(root, "bin", name), '#!/bin/sh\ncase "$1" in --version) echo "fixture 1.0";; plugin) echo "[]";; esac\n', { mode: 0o755 });
     if (retired) appendFileSync(join(root, ".agenthub/routing.toml"), '[targets.old]\nid="coding"\n[routes."sy/old"]\ntype="passthrough"\ntarget="old"\n');
@@ -43,6 +52,7 @@ async function doctor(
     // #1484: a check command exits 1 exactly when a row failed (warnings and unknowns change nothing), --json included; stderr stays empty either way
     expect(code, stderr).toBe(rows.some(row => row.level === "fail") ? 1 : 0);
     expect(stderr).toBe("");
+    expect(redirectsFollowed).toBe(0);
     return rows;
   } finally { gateway.stop(true); rmSync(root, { recursive: true, force: true }); }
 }
@@ -126,4 +136,28 @@ test("#563 malformed routing.local.toml names routing.local.toml and parse error
 
   const valid = await doctor(aliases);
   expect(valid.some(row => row.name === "routing")).toBe(false);
+});
+
+test("#1995 doctor reports an Access login redirect in both model rows", async () => {
+  const rows = await doctor(aliases, "access redirect");
+  expect(rows).toContainEqual(expect.objectContaining({ name: "omniroute", level: "fail" }));
+  expect(rows).toContainEqual(expect.objectContaining({ name: "routing models", level: "unknown" }));
+  for (const name of ["omniroute", "routing models"]) {
+    const detail = rows.find(row => row.name === name)?.detail ?? "";
+    expect(detail).toContain("login redirect");
+    expect(detail).toContain("omniroute.cf_client_id_file");
+    expect(detail).toContain("omniroute.cf_client_secret_file");
+    expect(detail).toContain(".agenthub/config.local.json");
+    expect(detail).not.toContain("fixture login body");
+  }
+});
+
+test("#1995 both model rows report a non-JSON response after a successful probe", async () => {
+  const rows = await doctor(aliases, "late HTML");
+  for (const name of ["omniroute", "routing models"]) {
+    const detail = rows.find(row => row.name === name)?.detail ?? "";
+    expect(detail).toContain("non-JSON response");
+    expect(detail).toContain("serves an OpenAI-compatible /models endpoint");
+    expect(detail).not.toContain("fixture login body");
+  }
 });
