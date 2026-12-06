@@ -3,9 +3,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assign, loadRouting } from "../src/hub/routing.ts";
-import { PI_SAME_CAUSE_WINDOW_MS, PiRestartLedger, piExitReason, piRestartableReason } from "../src/hub/pi-exit-policy.ts";
-import { PiRouteProbe, ROUTE_UNAVAILABLE, type RouteVerdict } from "../src/hub/pi-route-probe.ts";
+import { PiRestartLedger, piExitReason, piRestartableReason } from "../src/hub/pi-exit-policy.ts";
+import { PiRouteProbe } from "../src/hub/pi-route-probe.ts";
 import { piMaxStepsWarning } from "../src/cli/pi-steps-warning.ts";
+
+const WINDOW = 10 * 60_000, ROUTE_UNAVAILABLE = "route_unavailable";
 
 test("AC1 an owner killed by a signal or ended by ctx.shutdown() gets a distinct cause, and the same cause restarts once per ten minutes", () => {
   const base = { cause: "process_exit" as const, code: null, signal: null, modelProvider: undefined };
@@ -18,10 +20,10 @@ test("AC1 an owner killed by a signal or ended by ctx.shutdown() gets a distinct
   const ledger = new PiRestartLedger();
   expect(ledger.allow("pi", "signal:SIGKILL", 0)).toBe(true);
   ledger.record("pi", "signal:SIGKILL", 0);
-  expect(ledger.allow("pi", "signal:SIGKILL", PI_SAME_CAUSE_WINDOW_MS - 1)).toBe(false);
+  expect(ledger.allow("pi", "signal:SIGKILL", WINDOW - 1)).toBe(false);
   expect(ledger.allow("pi", "session_shutdown", 1)).toBe(true); // another cause restarts
   expect(ledger.allow("other", "signal:SIGKILL", 1)).toBe(true); // another peer restarts
-  expect(ledger.allow("pi", "signal:SIGKILL", PI_SAME_CAUSE_WINDOW_MS)).toBe(true);
+  expect(ledger.allow("pi", "signal:SIGKILL", WINDOW)).toBe(true);
 });
 
 test("AC3 doctor warns on pi.max_steps below the default, naming the file and key, and stays silent otherwise", () => {
@@ -40,7 +42,7 @@ test("AC3 doctor warns on pi.max_steps below the default, naming the file and ke
 });
 
 test("AC4 a failing route keeps implement work from Pi with reason route_unavailable, cached for 60 s, and a success clears it", async () => {
-  let calls = 0, verdict: RouteVerdict = "fail", clock = 1_000_000;
+  let calls = 0, verdict: "ok" | "fail" | "skip" = "fail", clock = 1_000_000;
   const probe = new PiRouteProbe(async () => { calls++; return verdict; });
   expect(probe.failing(clock)).toBeUndefined(); // the first read starts the refresh; nothing is known yet
   await probe.settled();

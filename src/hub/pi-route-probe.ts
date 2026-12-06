@@ -1,7 +1,7 @@
 /** #1967 T4: one cheap request on the route Pi will use, cached, so implement work is not offered to a Pi whose gateway route is dead. */
-export type RouteVerdict = "ok" | "fail" | "skip";
-export const PI_ROUTE_PROBE_TTL_MS = 60_000;
-export const ROUTE_UNAVAILABLE = "route_unavailable";
+type RouteVerdict = "ok" | "fail" | "skip";
+const PI_ROUTE_PROBE_TTL_MS = 60_000;
+const ROUTE_UNAVAILABLE = "route_unavailable";
 
 export class PiRouteProbe {
   private verdict: RouteVerdict = "skip";

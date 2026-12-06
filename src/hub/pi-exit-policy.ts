@@ -11,7 +11,7 @@ export function piExitReason(exit: Pick<PiExit, "cause" | "code" | "signal" | "m
 /** A killed or self-shutdown owner has no clean exit code to explain it; the owner may restart once (#1967). A plain exit code keeps the earlier inspect-first rule. */
 export const piRestartableReason = (reason: string): boolean => reason.startsWith("signal:") || reason === "session_shutdown" || reason.startsWith("model_select:");
 
-export const PI_SAME_CAUSE_WINDOW_MS = 10 * 60_000;
+const PI_SAME_CAUSE_WINDOW_MS = 10 * 60_000;
 
 /** Per peer: an owner restarts once after an unexpected exit, and not again while the same cause repeats inside the window. */
 export class PiRestartLedger {
