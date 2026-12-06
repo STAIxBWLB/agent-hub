@@ -137,7 +137,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | status | console.log (3), printOutput (1), renderStatus (1), renderStatusDefault (1), renderPet (1) |
 | launch-line | fail (8), console.log (1) |
 | logs | console.log (3), fail (1) |
-| export | fail (7), console.log (4) |
+| export | fail (7), console.log (4), console.error (1) |
 | bench | console.log (7), formatBenchReport (2), formatRuns (2), fail (5), formatCompare (1), process.stdout.write (1) |
 | memory | fail (3), console.log (2), formatMemoryProfileCheck (1) |
 | goal | fail (2), console.log (1) |
