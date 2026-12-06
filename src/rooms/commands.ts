@@ -118,7 +118,7 @@ export class RoomCommands {
     let link = this.links.get(name);
     if (!link) {
       const store = this.store;
-      const created: RoomLink = new RoomLink({ store, name, application: this.options.chat?.application, refreshMs: this.options.refreshMs, now: this.options.clock,
+      const created: RoomLink = new RoomLink({ store, name, access: () => this.policy.access(name), application: this.options.chat?.application, refreshMs: this.options.refreshMs, now: this.options.clock,
         onPresence: value => this.options.chat?.presence(store, name, created, value),
         onState: state => { this.options.chat?.linkState(store, name, created, state); this.changedAvailability(); }, presence: () => {
         const allowed = new Set(this.policy.get(name));
