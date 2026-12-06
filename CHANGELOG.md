@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- `budget.rotate` adds opt-in rotation policy for hub-owned headless sessions at a context threshold (modes off, shadow, enforce; default off). Shadow logs each would-be rotation once per crossing and never changes a session; it waits for a safe point, never rotates a person-attached session and honors checkpoint refusals. Enforce is not wired yet (#1972).
 - Periodic memory sync honors the memory home's opt-in placement checkpoint when the journal object size bound is reached (Refs #1979).
 
 ## 0.54.0
