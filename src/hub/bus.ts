@@ -171,6 +171,7 @@ export const ROOM_EPOCH_ROTATED_REASON = "room epoch rotated; inspect ahub queue
  * #1946: a needs_review row holds the peer wide, as before, except a local row left by an ACP session stop (`ACP_STOPPED_BEFORE_SETTLEMENT`), which holds only itself.
  * Invocation rows, an accepted-settle timeout, an aborted turn, an adapter failure and an unconfirmed reviewer fallback (#804) keep the peer-wide hold. A remote row never held the peer.
  */
+const HELD_HINT_HEADER = /^(?:Held|Unconfirmed) hub deliveries: \d+/;
 const holdsPeerWide = (peer: PeerId, originals: readonly Envelope[], reason: string | undefined): boolean => originals.some(isInvocationKind) || !remoteId(peer) && reason !== ACP_STOPPED_BEFORE_SETTLEMENT;
 
 export class Bus {
@@ -658,6 +659,7 @@ export class Bus {
     }
     this.loadSnapshot(snapshot);
     if (this.journal) for (const row of this.journal.list()) for (const env of row.originals) if (env.kind === "invocation") this.invocationDeliveries.set(env.id, row.id);
+    if (this.journal) for (const row of this.journal.list()) if (row.state === "needs_review" && !remoteId(row.peer) && !holdsPeerWide(row.peer, row.originals, row.reason)) this.restoredPlainHolds.add(row.peer); // #1946: a controlled recovery names a self-held row too
     this.persist();
   }
 
@@ -1021,7 +1023,15 @@ export class Bus {
     try {
       const adapter = this.peers.get(peer) as { deliveryOnly?: boolean } | undefined;
       const hint = renderHeldHint(this.heldDeliveryHints(peer), Date.now(), !adapter || !("deliveryOnly" in adapter) || adapter.deliveryOnly === false);
-      if (hint) this.preface(peer, hint);
+      if (hint) {
+        // A reattach before the next delivery replaces the pending hint instead of merging a second one (its age text differs each time).
+        const pending = this.prefaces.get(peer);
+        if (pending) {
+          const kept = pending.body.split("\n\n").filter(block => !HELD_HINT_HEADER.test(block)).join("\n\n");
+          if (kept !== pending.body) { if (kept) this.prefaces.set(peer, { ...pending, body: kept }); else this.prefaces.delete(peer); }
+        }
+        this.preface(peer, hint);
+      }
     } catch { /* a missing hint is not a delivery failure */ }
   }
 

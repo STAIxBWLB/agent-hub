@@ -136,3 +136,25 @@ test("AC3 a plain needs_review row restored from the journal gets the held hint 
     expect(JSON.stringify(peer.got)).not.toContain("SECRET OLD BODY");
   } finally { bus.closeJournal(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("AC3 a controlled restore() also names a self-held row on the first delivery, and a second preface leaves exactly one hint", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-hold-1946-controlled-"));
+  const options = { file: join(dir, "hub.db"), projectRoot: dir, projectId: "hold", instanceId: "c" };
+  const journal = new DeliveryJournal(options);
+  const bus = new Bus({ batchMs: 0, journal });
+  const row = journal.createDelivery({ id: "ctl-held", peer: "kimi", state: "needs_review", createdAt: Date.now() - 60_000, originals: [newEnvelope(USER, "SECRET CTL BODY", { to: ["kimi"] })], out: [], reason: ACP_STOPPED_BEFORE_SETTLEMENT });
+  bus.restore(bus.snapshot(false));
+  const peer = new HoldPeer("kimi"); bus.add(peer); await peer.start();
+  try {
+    (bus as unknown as { prefaceHeld(peer: string): void }).prefaceHeld("kimi"); // a reattach before the next delivery
+    (bus as unknown as { prefaceHeld(peer: string): void }).prefaceHeld("kimi");
+    const later = newEnvelope(USER, "later work", { to: ["kimi"] });
+    bus.publish(later); await settle();
+    expect(peer.got.map(e => e.id)).toContain(later.id);
+    const hints = peer.got.filter(e => e.kind === "presence").map(e => e.body).join("\n\n");
+    expect(hints).toContain(row.id);
+    expect(hints.match(/Held hub deliveries:/g)).toHaveLength(1);
+    expect(hints.split(row.id).length - 1).toBe(1);
+    expect(JSON.stringify(peer.got)).not.toContain("SECRET CTL BODY");
+  } finally { bus.closeJournal(); rmSync(dir, { recursive: true, force: true }); }
+});
