@@ -3,6 +3,7 @@ import { DecisionRouteController } from "../src/models/route/decision.ts";
 import { RouteLabelTracker } from "../src/models/route/labels.ts";
 import { HubRouteRuntime, type RouteEvent, type RouteHost } from "../src/models/route/runtime.ts";
 import { parseHubRoutes, type HubRoute } from "../src/models/route/config.ts";
+import { parseOverlay } from "../src/hub/routing.ts";
 import type { ChatMessage } from "../src/omniroute/client.ts";
 
 const close: (() => void)[] = [];
@@ -14,7 +15,9 @@ function service(answer?: (body: any) => unknown) {
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
     expect(new URL(req.url).pathname).toBe("/v1/route"); expect(req.method).toBe("POST");
     const body = await req.json(); requests.push(body);
-    return Response.json(answer?.(body) ?? { id: "0123456789abcdef0123456789abcdef", policyId: "ahub.test", alias: "coding", effort: "high", margin: 0.4, abstain: false, reason: "ok", fallbackApplied: false, pinned: false, rules: [], decider: { provider: "local", model: "fixed-decider-v1", latencyMs: 12 } });
+    const result = await answer?.(body);
+    if (result instanceof Response) return result;
+    return Response.json(result ?? { id: "0123456789abcdef0123456789abcdef", policyId: "ahub.test", alias: "coding", effort: "high", margin: 0.4, abstain: false, reason: "ok", fallbackApplied: false, pinned: false, rules: [], decider: { provider: "local", model: "fixed-decider-v1", latencyMs: 12 } });
   } });
   close.push(() => server.stop(true));
   const config: HubRoute = { type: "decision", decision_backend: "adec", policy_id: "ahub.test", adec_endpoint: `http://127.0.0.1:${server.port}/v1/route`, candidates, decision_mode: "shadow" };
@@ -23,7 +26,7 @@ function service(answer?: (body: any) => unknown) {
 function host(extra: Partial<RouteHost> = {}) {
   const calls: { model: string; messages: ChatMessage[]; effort?: string }[] = [], events: RouteEvent[] = [];
   const runtime = new HubRouteRuntime({ onCampus: async () => true, publicDecisionText: () => true,
-    execute: async (model, sent) => { calls.push({ model, messages: sent }); return { message: { role: "assistant", content: "fixed answer" } }; },
+    execute: async (model, sent, _judge, _signal, _maxTokens, choice) => { choice?.assertCurrent(); calls.push({ model, messages: sent, ...(choice ? { effort: choice.effort } : {}) }); return { message: { role: "assistant", content: "fixed answer" } }; },
     onRoute: event => events.push(event), ...extra });
   return { runtime, calls, events };
 }
@@ -33,9 +36,10 @@ test("decision configuration defaults off and refuses unsafe or incomplete servi
   const s = service();
   const parse = (patch: Record<string, unknown>) => parseHubRoutes({ "hub/decision": { ...s.config, decision_mode: undefined, ...patch } });
   expect(parse({})["hub/decision"]?.decision_mode).toBe("off");
-  expect(() => parse({ decision_mode: "enforce" })).toThrow("decision_mode enforce is not available yet; use shadow; tracked in #554");
+  expect(parse({ decision_mode: "enforce" })["hub/decision"]?.decision_mode).toBe("enforce");
+  expect(() => parseOverlay('[hub_routes."hub/decision"]\ndecision_mode = "enforce"')).toThrow("routing.local.toml: hub_routes is not a setting this file holds; edit routing.toml");
   for (const patch of [
-    { decision_backend: "systemone" }, { decision_mode: "yes" }, { policy_id: "../private" },
+    { decision_backend: "systemone" }, { decision_mode: "yes" }, { decision_mode: ["enforce"] }, { policy_id: "../private" },
     { adec_endpoint: "https://example.com/v1/route" }, { adec_endpoint: "http://user:secret@127.0.0.1:8740/v1/route" },
     { decision_timeout_ms: 0 }, { decision_timeout_ms: Infinity }, { candidates: [] },
     { candidates: [{ alias: "fast", efforts: ["low", "low"] }] },
@@ -119,6 +123,25 @@ test("client failures keep the same heuristic and are not retried inside that us
     expect(JSON.stringify(h.events)).not.toContain("SERVER_SECRET_CANARY");
     h.runtime.endTurn("failure", "completed"); h.runtime.beginTurn({ turn: "retry-after-new-user-turn", pii: false });
     await h.runtime.call("hub/test", config, messages, "scope", false, signal()); expect(count).toBe(2);
+  }
+});
+
+test("enforce keeps constraints.current on abstention, timeout, HTTP failure, or a pair outside the options", async () => {
+  const pick = { id: "0123456789abcdef0123456789abcdef", policyId: "ahub.test", alias: "coding", effort: "high",
+    margin: 0.4, abstain: false, reason: "ok", fallbackApplied: false, pinned: false, rules: [], decider: null };
+  for (const [reason, answer] of [
+    ["low_margin", () => ({ ...pick, abstain: true, reason: "low_margin", fallbackApplied: true })],
+    ["timeout", async () => { await Bun.sleep(150); return pick; }],
+    ["http", () => new Response(null, { status: 503 })],
+    ["outside_options", () => ({ ...pick, effort: "low" })],
+  ] as const) {
+    const s = service(answer), h = host();
+    h.runtime.beginTurn({ turn: `enforce-${reason}`, pii: false });
+    await h.runtime.call("hub/test", { ...s.config, decision_mode: "enforce",
+      ...(reason === "timeout" ? { decision_timeout_ms: 40 } : {}) }, messages, "scope", false, signal());
+    expect(h.calls).toEqual([{ model: "fast", effort: "low", messages }]);
+    expect(h.events[0]).toMatchObject({ decisionMode: "enforce", decisionReason: reason, tier: "fast" });
+    if (reason !== "timeout") expect(s.requests[0].constraints.current).toEqual({ alias: "fast", effort: "low" });
   }
 });
 

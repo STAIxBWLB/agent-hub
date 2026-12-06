@@ -1428,10 +1428,14 @@ expanded); the EFFECTIVE MODEL that `ahub status` shows from a `served` or
 
 ## Optional adec decision route (#554)
 
-A `decision` route with `decision_backend = "adec"` is off unless configured and
-supports `shadow` only (`enforce` is refused at config load); the proposed pair
-never replaces the heuristic model, effort or conversation. The endpoint must be
-numeric HTTP loopback with path `/v1/route`, no userinfo, query or fragment; no
+A `decision` route with `decision_backend = "adec"` defaults to off. Shadow
+records the proposal while preserving the model, effort and conversation.
+Only the person can enable enforce in `.agenthub/routing.toml`. The
+machine-local overlay cannot set it. With a valid non-abstaining response,
+enforce sends the selected alias and `reasoning_effort` to the gateway.
+Abstention, timeout, failure or an ineligible pair uses `constraints.current`.
+Gateway credentials stay inside OmniRoute, and campus and PII admission
+apply to the gateway call. The endpoint must be numeric HTTP loopback with path `/v1/route`, no userinfo, query or fragment; no
 redirects, ambient proxies, credentials or browser headers are used, and the hub
 never starts the service or reads its credentials. Evidence is a bounded 8 KiB
 projection (a capped latest-user fragment, recent assistant and tool tails,
@@ -1445,7 +1449,7 @@ refuses the stale turn, and route events keep closed metadata only, never
 evidence, credentials or service error prose.
 
 A `stage` route with `classifier = "decision"` (#1373) uses the same endpoint
-rules and modes and asks only when its own score lies within `ambiguous_band`
+rules, accepts off and shadow, and asks only when its own score lies within `ambiguous_band`
 (default 0.05, at most 0.5) of its threshold, once per user turn. The question
 carries the route's closed numeric stage evidence (signals, dimensions and
 scores) and the two configured tiers, never the conversation projection; a PII

@@ -44,6 +44,8 @@ export interface ChatOptions {
   /** Refuse a changed/off-campus gateway immediately before transport. */
   onCampusOnly?: boolean;
   signal?: AbortSignal;
+  /** Host-screened route effort, checked again after gateway discovery. */
+  decisionChoice?: { effort: string; assertCurrent(): void };
 }
 type ChatRequest = { model: string; messages: ChatMessage[]; tools?: unknown[]; max_tokens?: number; temperature?: number; reasoning_effort?: string };
 
@@ -160,6 +162,10 @@ export class OmniRoute {
     const base = await this.base();
     if (!base) throw new Error("no model gateway is configured or reachable (omniroute.urls in .agenthub/config.json; see ahub doctor)");
     if (opts.onCampusOnly && this.isAccessHost(base)) throw new Error("PII model calls require the confirmed campus gateway");
+    if (opts.decisionChoice) {
+      opts.decisionChoice.assertCurrent();
+      body = { ...body, reasoning_effort: opts.decisionChoice.effort };
+    }
     return this.chatAt(base, body, opts);
   }
 

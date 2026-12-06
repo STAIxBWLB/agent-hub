@@ -20,12 +20,16 @@ The `contextLimit` value `20000` and `minMargin` value `0.05` are example
 settings, not measured or calibrated defaults. ADEc's `minMargin` is independent
 of the hub's `ambiguous_band`.
 
-Both policies are for model/effort selection only. They do not authorize or
-apply a selection. The host keeps its existing route, phase transition, review
-and escalation rules, and executes its existing fallback in `shadow` mode.
-Decision mode remains off unless a person explicitly configures `shadow`.
-`enforce` is refused. The hub does not access the ADEc home; the person owns
-local policy placement and service configuration.
+Decision mode defaults to off. The stage and plan/execute examples here use
+shadow when enabled. Stage, phase and judge routes support shadow observation
+only, so the host keeps its model, effort, phase transitions and review or
+escalation rules.
+
+On a separate `type = "decision"` route, a person can enable
+`decision_mode = "enforce"` in `.agenthub/routing.toml`. The hub applies a
+validated, non-abstaining pair and sends its `reasoning_effort` to the gateway.
+An abstention, timeout, failure or ineligible pair uses `constraints.current`.
+The person owns local ADEc policy placement and service configuration.
 
 No provider, alias, effort, latency gain, live model behavior, or production
 readiness is established by these examples. The manual model-routing receipt
