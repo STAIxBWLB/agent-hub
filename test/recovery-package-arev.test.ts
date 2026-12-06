@@ -15,7 +15,7 @@ test("a recovery capture imports the AREV core without its CLI dependencies", ()
     expect(preserveRuntimePackage(source, destination, digest).digest).toBe(digest);
     const review = join(destination, "node_modules", "@staix", "agent-review");
     expect(readdirSync(review).sort()).toEqual(["package.json", "src"]);
-    expect(JSON.parse(readFileSync(join(review, "package.json"), "utf8")).version).toBe("0.20.0");
+    expect(JSON.parse(readFileSync(join(review, "package.json"), "utf8")).version).toBe("0.20.1");
     const probe = join(destination, "probe.ts");
     writeFileSync(probe, 'import { CORE_CONTRACT } from "@staix/agent-review/core"; console.log(CORE_CONTRACT);');
     const result = spawnSync(process.execPath, [probe], { cwd: destination, env: { PATH: process.env.PATH }, encoding: "utf8", timeout: 10_000 });
