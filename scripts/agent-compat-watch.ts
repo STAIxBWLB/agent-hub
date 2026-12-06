@@ -5,6 +5,7 @@
 // verdict). Model-free, no install, no account.
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { assessVersion, COMPAT, describe, isCompatId, type CompatId, type CompatPolicy } from "../src/adapters/compat.ts";
+import { piInstallReport } from "../src/cli/agents.ts";
 import { MAX_COMPAT_IDS } from "./compat-publish.ts";
 
 export type WatchSource = { kind: "npm"; pkg: string } | { kind: "github"; repo: string } | { kind: "none" };
@@ -167,11 +168,14 @@ export async function runWatchCli(args: string[], fetchImpl: FetchLike = fetch):
     const repo = process.env.GITHUB_REPOSITORY, health = repo && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ? await publisherHealth(repo, fetchImpl, process.env.GITHUB_TOKEN) : undefined;
     const verdict = await watch(fetchImpl, new Date(), health);
     const manifest = JSON.parse(readFileSync(new URL("./compat-receipts/manifest.json", import.meta.url), "utf8"));
-    const matrix = harnessMatrix(verdict.ahead, manifest), result = { schemaVersion: 1, ...verdict, matrix };
-    if (options["--report"]) writeFileSync(options["--report"], `${verdict.report}\n`);
+    // A hosted watch has no person's PATH Pi to check. Keep the credential-bearing step data-only.
+    const pi = piInstallReport(!options["--github-output"]);
+    const report = [verdict.report, `Pi install: ${pi.detail}`, pi.command].filter(Boolean).join("\n\n");
+    const matrix = harnessMatrix(verdict.ahead, manifest), result = { schemaVersion: 1, ...verdict, report, matrix };
+    if (options["--report"]) writeFileSync(options["--report"], `${report}\n`);
     if (options["--output"]) writeFileSync(options["--output"], `${JSON.stringify(result)}\n`);
     if (options["--github-output"]) appendFileSync(options["--github-output"], `ahead=${verdict.code === 3}\nahead_json=${JSON.stringify(verdict.ahead)}\nverified_json=${JSON.stringify(verdict.verified)}\nmatrix=${JSON.stringify(matrix)}\nhas_runners=${matrix.include.length > 0}\n`);
-    console.log(json ? JSON.stringify(result) : verdict.report);
+    console.log(json ? JSON.stringify(result) : report);
     return options["--github-output"] ? 0 : verdict.code;
   } catch {
     console.error("agent-compat: watcher input or output unavailable; next: inspect arguments, trusted manifest and runner filesystem before retrying.");

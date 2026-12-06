@@ -1,6 +1,6 @@
 import { runtimePruneHealth } from "../../hub/runtime-prune-health.ts";
 import { kimiSourceRow } from "../../hub/budget-notes.ts";
-import { agentVersions } from "../agents.ts";
+import { agentVersions, piInstallReport } from "../agents.ts";
 import { assessVersion, COMPAT, configuredCommands } from "../../adapters/compat.ts";
 import { readInstanceRoleConfig, readInstanceConfigLayers } from "../../hub/instance-config.ts";
 import { rosterAllows } from "../../hub/roster.ts";
@@ -206,6 +206,9 @@ export async function run(context: CommandContext) {
       for (const agent of agentVersions(configuredCommands(config))) {
         if (agent.executable && !(agent.verdict.ok && agent.verdict.state === "verified")) row(agent.verdict.ok ? undefined : false, `${agent.id} version`, agent.verdict.ok ? agent.verdict.note ?? agent.verdict.state : agent.verdict.reason);
       }
+      const piInstall = piInstallReport();
+      row(true, "Pi install", piInstall.detail);
+      if (piInstall.command) row(undefined, "Pi install command", piInstall.command);
       // #1808 T4: when Orca is installed, a read-only shape check of the answers the upgrade recovery reads (names and types, never a value); it never refuses anything.
       const orca = Bun.which(orcaExecutable());
       if (orca) { const found = orcaDoctorRow(await readOrcaProbe(orcaProbeRunner(orca))); row(found.ok, found.name, found.detail); }

@@ -1213,7 +1213,7 @@ async function main(): Promise<number> {
     if (!QWEN_SURFACE_ATTESTATION) throw new Error('expected Qwen surface attestation unavailable');
     verifySurfaceSource(qwenPackage, QWEN_SURFACE_ATTESTATION);
     const qwenCommand = [realPath(Bun.which('node') ?? (() => { throw new Error('node is unavailable'); })()), '--expose-gc', join(qwenPackage, 'cli.js')];
-    const piCommand: string[] = config.pi.cmd;
+    const piCommand: string[] = config.pi.cmd ?? ['pi'];
     const peerBus = realPath(join(import.meta.dir, 'peer-bus-mcp.py'));
     const python = realPath(Bun.which('python3') ?? (() => { throw new Error('python3 is unavailable'); })());
     if ((await cmd(['git', '-C', upstreamRoot, 'rev-parse', 'HEAD'])).trim() !== m.upstream.commit) throw new Error('pinned CooperBench checkout differs from the manifest');
