@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Periodic memory sync honors the memory home's opt-in placement checkpoint when the journal object size bound is reached (Refs #1979).
+
 ## 0.54.0
 
 - Release N-1 for 0.54.x is published 0.53.0, which declares agent-mem `>=0.47.0 <1.0.0`; its fixture lock pins the 0.47.0 that the 0.53.0 release resolved (with agent-review 0.17.1, cli-output 0.1.5 and mcp-stdio 1.2.1), with control protocol 17 (descriptor floor 16). Wire and protocol, `hub.db` format, memory store formats (agent-mem 0.48.0 to 0.50.0 raise no format floor) and MCP tools are unchanged and compatible both ways. Settings have a ceiling: a project that sets `bus.hold_notice_ms` in `.agenthub/` or `decision_mode = "enforce"` on a hub route is refused by a 0.53.0 hub, and a 0.53.0 hub ignores `[inference] triage_adec` in `routing.toml`. The `ahub launch-line` options and `ahub agents install pi` are not in the 0.53.0 CLI. The N-1 fixture and matrix pin that package; the separate protocol-16 fixture stays at 0.25.0.

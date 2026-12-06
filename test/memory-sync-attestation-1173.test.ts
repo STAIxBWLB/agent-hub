@@ -54,6 +54,19 @@ test("the daemon passes a placementAttestation to every syncMemory pass, bound t
   expect(seen[0]).not.toBe(seen[1]); // one wrapper per pass: no cached proof crosses passes
 });
 
+test("periodic memory sync offers the opt-in placement checkpoint with writer attestation (#1979)", async () => {
+  const f = fixture();
+  const seen: Array<Parameters<typeof syncMemory>[1]> = [];
+  const h = await hub(f, async (_store, options) => {
+    seen.push(options);
+    return { ok: true, pushed: false, entries: 0 };
+  });
+  await h.syncNow();
+  expect(seen).toHaveLength(1);
+  expect(seen[0]?.placementCheckpoint).toBe(true);
+  expect(typeof seen[0]?.placementAttestation).toBe("function");
+});
+
 test("a refused writer attestation names its category, cause and next step, once per episode, with no path or message (#1173)", async () => {
   const f = fixture();
   const canary = f.memoryDir;

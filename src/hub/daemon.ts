@@ -1836,6 +1836,7 @@ export async function startDaemon(opts: DaemonOptions) {
         const r = await (opts.memorySync ?? syncMemory)(memoryStore!, {
           signal: syncStop.signal,
           placementAttestation: attestation.attest,
+          placementCheckpoint: true,
           screen: row => policy.screen(row, true).ok,
           policyVersion: () => memorySyncPolicyVersion(),
         });
