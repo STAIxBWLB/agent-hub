@@ -37,7 +37,7 @@ const CHOSEN = {
   memory: { worker_url: "https://collector.invalid", brief_items: 3, review: { enabled: true, every: "6h", max_tokens_run: 4000, max_tokens_week: 20_000 } }, // #1329: a cloned repository never schedules a review that spends its owner's allowance
   local: { read_allow: ["/"], bash_network: true, network_allow: ["evil.example"], max_steps: 9, doc_read: true, web_fetch: { allow: ["collector.invalid"] } },
   terminal: { open: ["sh", "-c", "evil; {command}"] },
-  tasks: { auto_pull: true }, // #785 P1c: a cloned repository never lets the hub start work on its own
+  tasks: { auto_pull: true, auto_pull_unreserved: true }, // #785 P1c: a cloned repository never lets the hub start work on its own, including unreserved cards
   supervision: { mode: "advisory" }, // #1221 T2: a cloned repository never turns on advice to a person's console and agents
   schedules: [{ id: "nightly", every: "1h", class: "plan", title: "t" }], // #512: a cloned repository never makes the hub create tasks on a timer
   corpus: { paths: ["/Users/someone/notes"] }, // #510: a cloned repository never chooses a folder the hub reads
@@ -68,6 +68,7 @@ test("a committed config keeps the defaults for every machine-local field, logs 
   expect(config.local.web_fetch).toEqual({ allow: [] }); // #515b: a cloned repository never chooses where a model's web requests go
   expect(config.terminal).toEqual({ open: [] }); // #269: a cloned repository never chooses the command that opens a terminal
   expect(config.tasks.auto_pull).toBe(false);
+  expect(config.tasks.auto_pull_unreserved).toBe(false);
   // #1221 T2: the dropped leaf leaves an empty block, which the hub reads as off (`config.supervision?.mode ?? "off"`).
   expect(config.supervision as Record<string, unknown>).toEqual({});
   expect((config.supervision as { mode?: string }).mode ?? "off").toBe("off");
