@@ -31,10 +31,11 @@ The trailer is `{type: "trailer", schema, exported, scanned, skipped, nextCursor
 
 - `rotated`: rotation dropped segments the cursor had not read; `from` is the cursor and `to` the oldest kept byte. Reading resumes at `to`.
 - `cursor-ahead`: the cursor lies past the end of the log, which was replaced or reset. The page re-reads from the oldest byte, so rows may repeat; use `seq` to drop the ones already stored.
-- `replaced`: the cursor carries a short fingerprint of the bytes just before its offset, and the log's bytes there differ: the file is a different log, not the stream the cursor was read from (a rename rotation keeps every offset and never triggers it). The page re-reads from the oldest byte; use `seq` to drop the rows already stored.
-- `unstable`: segments kept disappearing between listing and opening them for three tries (a rotation, or a missing file); the trailer is still printed, with no rows and the cursor unchanged.
+- `replaced`: the cursor carries the identity of the file holding its last byte (device, inode and the stream offset it starts at, hashed) and a short fingerprint of the bytes just before its offset; either differing means a different log, not the stream the cursor was read from (a rename rotation keeps both and never triggers it). The page re-reads from the oldest byte; use `seq` to drop the rows already stored.
+- `unstable`: the segment layout kept changing during three reads (a rotation, or a missing file); the trailer is printed with no rows and the cursor you passed, unchanged (the start of the log when you passed none), so the next call reads the same span again.
+
+A log that cannot be read (permissions, I/O) is an error and prints no trailer; only a missing log reads as empty. The export opens no project registry, so `--project` is refused with it: run it from the project directory. The `projectId` drops a remote's credentials, query, fragment, a trailing `.git` and trailing slashes, so one origin has one id.
 - `unparsed`: a line could not be parsed (a crash cut it short). `unparsed` counts the lines.
-- `unstable`: the log kept rotating during three reads; call again.
 
 Recovery step: record the gap (project, `from`, `to`, time), keep the rows of the page, and continue from `nextCursor`. A gap is a report, never a retry loop: the lost bytes are gone from the machine.
 

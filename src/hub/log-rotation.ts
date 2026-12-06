@@ -19,22 +19,24 @@ export const HUB_LOG_SEGMENTS_KEPT = 2;
 export interface Segment { path: string; start: number; size: number; live: boolean }
 
 /** Every segment of `file`, oldest first, the live file last when it exists. */
-export function segmentsOf(file: string): Segment[] {
+export function segmentsOf(file: string, strict = false): Segment[] {
   const dir = dirname(file), prefix = `${basename(file)}.`;
+  // `strict` (#1959): only a missing file or directory reads as an empty log; an unreadable one (EACCES and the like) throws instead of looking complete.
+  const missing = (error: unknown): boolean => !strict || (error as NodeJS.ErrnoException).code === "ENOENT";
   let names: string[];
-  try { names = readdirSync(dir); } catch { names = []; }
+  try { names = readdirSync(dir); } catch (error) { if (!missing(error)) throw error; names = []; }
   const rotated: Segment[] = [];
   for (const name of names) {
     if (!name.startsWith(prefix)) continue;
     const digits = /^(0|[1-9][0-9]{0,15})$/.exec(name.slice(prefix.length));
     if (!digits) continue;
     const path = join(dir, name);
-    try { const stat = statSync(path); if (stat.isFile()) rotated.push({ path, start: Number(digits[1]), size: stat.size, live: false }); } catch { /* removed while listing */ }
+    try { const stat = statSync(path); if (stat.isFile()) rotated.push({ path, start: Number(digits[1]), size: stat.size, live: false }); } catch (error) { if (!missing(error)) throw error; /* removed while listing */ }
   }
   rotated.sort((a, b) => a.start - b.start);
   const last = rotated[rotated.length - 1];
   const start = last ? last.start + last.size : 0;
-  try { const stat = statSync(file); if (stat.isFile()) rotated.push({ path: file, start, size: stat.size, live: true }); } catch { /* no live file yet */ }
+  try { const stat = statSync(file); if (stat.isFile()) rotated.push({ path: file, start, size: stat.size, live: true }); } catch (error) { if (!missing(error)) throw error; /* no live file yet */ }
   return rotated;
 }
 

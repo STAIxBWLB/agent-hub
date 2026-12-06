@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { ExportInputError, exportEvents } from "../src/hub/events-export.ts";
+import { segmentsOf } from "../src/hub/log-rotation.ts";
+import { ExportAccessError, ExportInputError, exportEvents, exportProjectId } from "../src/hub/events-export.ts";
 
 type ExportRow = ReturnType<typeof exportEvents>["rows"][number];
 // A cursor is opaque to a consumer; the test builds and reads one only to place a position in the stream.
@@ -166,8 +167,8 @@ test("#1959 review: a replaced log is reported, a rotation that keeps the stream
   expect(oneRow).toBeGreaterThan(0);
   const { exportProjectId } = await import("../src/hub/events-export.ts");
   expect(exportProjectId("github.com/example/repo")).toBe("github.com/example/repo");
-  expect(exportProjectId("https://user:secret@example.com/a/b.git?token=abc#frag")).toBe("https://example.com/a/b.git");
-  expect(exportProjectId("git@host.example:team/repo.git?x=1")).toBe("git@host.example:team/repo.git");
+  expect(exportProjectId("https://user:secret@example.com/a/b.git?token=abc#frag")).toBe("https://example.com/a/b");
+  expect(exportProjectId("git@host.example:team/repo.git?x=1")).toBe("git@host.example:team/repo");
   expect(exportProjectId("has space/and\nnewline")).toMatch(/^sha256:[0-9a-f]{32}$/);
 });
 
@@ -184,4 +185,68 @@ test("#1959 review: the incremental export is refused under live-test delegation
   const { liveTestRefusal } = await import("../src/cli/identity.ts");
   for (const args of [["--format", "jsonl", "--read-only"], ["--read-only"], ["--cursor", "c2.x"], ["--limit", "5"]]) expect(liveTestRefusal("export", args), args.join(" ")).toBe(true);
   expect(liveTestRefusal("export", ["--since", "7d"])).toBe(false);
+});
+
+test("#1959 review: a replacement log that shares the bytes before the cursor is still another log (file identity), and a rotation is not", () => {
+  const dir = scratch(), file = join(dir, "events.jsonl");
+  writeFileSync(file, [1, 2, 3].map(turn).join(""));
+  const read = exportEvents({ file, projectId: PROJECT, limit: 2 });
+  // the same last bytes before the cursor (row 2), different earlier history, a different file: renaming the old one away first keeps its inode busy, so the new file cannot reuse it
+  const keep = join(dir, "kept"), other = join(dir, "other");
+  writeFileSync(other, [9, 2, 3].map(turn).join(""));
+  renameSync(file, keep); renameSync(other, file);
+  const replaced = exportEvents({ file, projectId: PROJECT, cursor: read.trailer.nextCursor });
+  expect(replaced.trailer.gap?.reasons).toContain("replaced");
+  expect(replaced.trailer.incomplete).toBe(true);
+  // the same file renamed into a segment (a rotation) keeps its identity
+  rmSync(file); renameSync(keep, file);
+  const again = exportEvents({ file, projectId: PROJECT, cursor: read.trailer.nextCursor });
+  expect(again.trailer.incomplete).toBe(false);
+  renameSync(file, `${file}.0`); writeFileSync(file, "");
+  expect(exportEvents({ file, projectId: PROJECT, cursor: read.trailer.nextCursor }).trailer.incomplete).toBe(false);
+});
+
+test("#1959 review: a log that keeps rotating under the read returns no rows and does not move the cursor", () => {
+  const dir = scratch(), file = join(dir, "events.jsonl");
+  writeFileSync(file, [1, 2, 3].map(turn).join(""));
+  const first = exportEvents({ file, projectId: PROJECT, limit: 1 });
+  let rotations = 0;
+  const churn = () => { const live = segmentsOf(file).find(segment => segment.live)!; renameSync(file, `${file}.${live.start}`); writeFileSync(file, turn(++rotations)); };
+  const result = exportEvents({ file, projectId: PROJECT, cursor: first.trailer.nextCursor, afterList: churn });
+  expect(result.rows).toEqual([]);
+  expect(result.trailer.nextCursor).toBe(first.trailer.nextCursor);
+  expect(result.trailer).toMatchObject({ incomplete: true, exported: 0 });
+  expect(result.trailer.gap?.reasons).toContain("unstable");
+  const fresh = exportEvents({ file: join(scratch(), "events.jsonl"), projectId: PROJECT });
+  expect(fresh.trailer).toMatchObject({ incomplete: false, exported: 0 }); // a missing log is empty and complete
+});
+
+test("#1959 review: an unreadable log is an error, never an empty complete page", () => {
+  if (process.getuid?.() === 0) return; // root reads through a 000 directory
+  const dir = scratch(), state = join(dir, "state"), file = join(state, "events.jsonl");
+  mkdirSync(state); writeFileSync(file, turn(1));
+  chmodSync(state, 0o000);
+  try { expect(() => exportEvents({ file, projectId: PROJECT })).toThrow(ExportAccessError); }
+  finally { chmodSync(state, 0o700); }
+  expect(exportEvents({ file, projectId: PROJECT }).rows).toHaveLength(1);
+});
+
+test("#1959 review: route aliases and decider models keep their namespace, and one origin has one project id", () => {
+  const dir = scratch(), file = join(dir, "events.jsonl");
+  writeFileSync(file, line({ type: "route", peer: "claude", turn: "t1", task: 3, chosenAlias: "dgx/coding", margin: 0.4, fallbackApplied: false, decider: { provider: "campus", model: "vendor/model+tuned", version: "1" } }));
+  const [row] = exportEvents({ file, projectId: PROJECT }).rows;
+  expect(row).toMatchObject({ chosenAlias: "dgx/coding", decider: { provider: "campus", model: "vendor/model+tuned" } });
+  expect(exportProjectId("example.com/a/b.git?x=1#f")).toBe("example.com/a/b");
+  expect(exportProjectId("example.com/a/b.git")).toBe(exportProjectId("example.com/a/b"));
+  expect(exportProjectId("example.com/a/b/")).toBe("example.com/a/b");
+});
+
+test("#1959 review: the incremental export refuses the global --project selector, which would open the project registry", () => {
+  const dir = scratch(), home = join(dir, "hub-home");
+  mkdirSync(home);
+  const main = resolve(import.meta.dir, "../src/cli/main.js");
+  const result = Bun.spawnSync([process.execPath, main, "--project", dir, "export", "--format", "jsonl", "--read-only"], { cwd: dir, env: { PATH: process.env.PATH ?? "", HOME: dir, AGENTHUB_HOME: home, TERM: "dumb" } });
+  expect(result.exitCode).not.toBe(0);
+  expect(result.stderr.toString() + result.stdout.toString()).toContain("current project only");
+  expect(readdirSync(home)).toEqual([]); // no registry was opened or created
 });

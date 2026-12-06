@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { closeSync, openSync, readSync } from "node:fs";
+import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { scanEventLines, type StampedEvent } from "./events.ts";
 import { safeModelLabel } from "../omniroute/usage.ts";
 import { segmentsOf, streamEnd, type Segment } from "./log-rotation.ts";
@@ -46,15 +46,16 @@ interface ExportTrailer { type: "trailer"; schema: typeof EXPORT_SCHEMA; exporte
 const CURSOR_PREFIX = "c2.";
 const TAIL_BYTES = 32;
 /** The cursor is the stream offset plus a short fingerprint of the bytes just before it, so a log that was replaced (not rotated) is told apart from the stream the cursor was read from. */
-const encodeCursor = (offset: number, tail?: string): string => CURSOR_PREFIX + Buffer.from(JSON.stringify({ o: offset, ...(tail ? { t: tail } : {}) }), "utf8").toString("base64url");
+const encodeCursor = (offset: number, tail?: string, identity?: string): string => CURSOR_PREFIX + Buffer.from(JSON.stringify({ o: offset, ...(tail ? { t: tail } : {}), ...(identity ? { i: identity } : {}) }), "utf8").toString("base64url");
 /** undefined for anything that is not a cursor this version wrote; the caller refuses it. */
-function decodeCursor(text: string): { offset: number; tail?: string } | undefined {
+function decodeCursor(text: string): { offset: number; tail?: string; identity?: string } | undefined {
   if (!text.startsWith(CURSOR_PREFIX) || text.length > 128) return undefined;
   try {
-    const value = JSON.parse(Buffer.from(text.slice(CURSOR_PREFIX.length), "base64url").toString("utf8")) as { o?: unknown; t?: unknown };
+    const value = JSON.parse(Buffer.from(text.slice(CURSOR_PREFIX.length), "base64url").toString("utf8")) as { o?: unknown; t?: unknown; i?: unknown };
     if (typeof value.o !== "number" || !Number.isSafeInteger(value.o) || value.o < 0) return undefined;
     if (value.t !== undefined && (typeof value.t !== "string" || !/^[0-9a-f]{16}$/.test(value.t))) return undefined;
-    return { offset: value.o, ...(typeof value.t === "string" ? { tail: value.t } : {}) };
+    if (value.i !== undefined && (typeof value.i !== "string" || !/^[0-9a-f]{16}$/.test(value.i))) return undefined;
+    return { offset: value.o, ...(typeof value.t === "string" ? { tail: value.t } : {}), ...(typeof value.i === "string" ? { identity: value.i } : {}) };
   } catch { return undefined; }
 }
 /** The fingerprint of the TAIL_BYTES before `offset`, or undefined when those bytes are not (or no longer) in the stream: nothing is then claimed about them. */
@@ -76,9 +77,21 @@ function tailOf(segments: readonly Segment[], offset: number): string | undefine
   return filled === TAIL_BYTES ? createHash("sha256").update(out).digest("hex").slice(0, 16) : undefined;
 }
 
+/**
+ * The identity of the file holding the byte just before `offset`: its device, inode and the stream offset it starts at, hashed. A rotation renames that file (same inode, same start); a log that was deleted and
+ * written again is another file, so a cursor from the old one never silently skips the new one's bytes. Undefined when the offset is 0 or no listed segment holds it.
+ */
+function identityOf(segments: readonly Segment[], offset: number): string | undefined {
+  const segment = segments.find(s => s.start < offset && offset <= s.start + s.size);
+  if (!segment) return undefined;
+  const stat = statSync(segment.path);
+  return createHash("sha256").update(`${stat.dev}:${stat.ino}:${segment.start}`).digest("hex").slice(0, 16);
+}
+
 /** The project id every row carries: a remote URL's credentials, query and fragment are dropped, and anything outside a short identifier grammar becomes a digest of the raw key. */
 export function exportProjectId(key: string): string {
-  const stripped = key.replace(/[?#].*$/s, "").replace(/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/@]*@/, "$1");
+  // The query and fragment go first, then the `.git` suffix and trailing slashes memoryProjectKey only removes at the very end, so one origin has one id however it is spelled.
+  const stripped = key.replace(/[?#].*$/s, "").replace(/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/@]*@/, "$1").replace(/\/+$/, "").replace(/\.git$/i, "").replace(/\/+$/, "");
   return /^[A-Za-z0-9][A-Za-z0-9._:/@~+-]{0,199}$/.test(stripped) && !/\/\/[^/]*@/.test(stripped) ? stripped : `sha256:${createHash("sha256").update(key).digest("hex").slice(0, 32)}`;
 }
 
@@ -109,21 +122,24 @@ function exportRow(e: StampedEvent, seq: number, projectId: string): ExportRow |
   const model = safeModelLabel(raw.servedModel) ?? safeModelLabel(raw.model); if (model) usage.model = model;
   if (Object.keys(usage).length) row.usage = usage;
   if (e.type === "route") {
-    if (raw.chosenAlias === null) row.chosenAlias = null; else { const alias = closedName(raw.chosenAlias); if (alias) row.chosenAlias = alias; }
+    if (raw.chosenAlias === null) row.chosenAlias = null; else { const alias = safeModelLabel(raw.chosenAlias); if (alias) row.chosenAlias = alias; }
     const margin = num(raw.margin); if (margin !== undefined) row.margin = margin;
     if (typeof raw.fallbackApplied === "boolean") row.fallbackApplied = raw.fallbackApplied;
     const decider = raw.decider as { provider?: unknown; model?: unknown; version?: unknown } | null | undefined;
     if (decider === null) row.decider = null;
-    else if (decider && closedName(decider.provider) && closedName(decider.model)) row.decider = { provider: closedName(decider.provider)!, model: closedName(decider.model)!, ...(closedName(decider.version) ? { version: closedName(decider.version)! } : {}) };
+    else if (decider && closedName(decider.provider) && safeModelLabel(decider.model)) row.decider = { provider: closedName(decider.provider)!, model: safeModelLabel(decider.model)!, ...(closedName(decider.version) ? { version: closedName(decider.version)! } : {}) };
     const shadow = id(raw.decision); if (shadow) row.adecShadowId = shadow;
   }
   if (e.type === "route_outcome") { const shadow = id(raw.decision); if (shadow) row.adecShadowId = shadow; }
   return row;
 }
 
-interface ExportInput { file: string; projectId: string; cursor?: string; limit?: number }
+/** `afterList` is a test seam called after each listing of the log's segments, so a test can rotate the log between listing and reading. */
+interface ExportInput { file: string; projectId: string; cursor?: string; limit?: number; afterList?: (attempt: number) => void }
 interface ExportResult { rows: ExportRow[]; trailer: ExportTrailer }
 export class ExportInputError extends Error {}
+/** The log cannot be read (not merely absent): the command fails instead of printing a trailer that reads complete. */
+export class ExportAccessError extends Error {}
 
 /** One bounded read of the stream from `from`: whole lines only, at most `limit` emitted rows. */
 function readWindow(file: string, from: number, limit: number, projectId: string): { rows: ExportRow[]; position: number; scanned: number; skipped: number; unparsed: { from: number; to: number; count: number } | undefined } {
@@ -162,7 +178,10 @@ export function exportEvents(input: ExportInput): ExportResult {
   const parsed = input.cursor === undefined ? undefined : decodeCursor(input.cursor), cursor = parsed?.offset;
   if (input.cursor !== undefined && parsed === undefined) throw new ExportInputError("--cursor is not a cursor from this export; pass the nextCursor of the previous trailer unchanged");
   for (let attempt = 0; ; attempt++) {
-    const before = segmentsOf(input.file);
+    // Only a missing log reads as empty: an unreadable one (permissions, I/O) is an error, never a page that looks complete.
+    let before: Segment[];
+    try { before = segmentsOf(input.file, true); } catch (error) { throw new ExportAccessError(`the events log is not readable (${(error as NodeJS.ErrnoException).code ?? "error"})`); }
+    input.afterList?.(attempt);
     const oldest = before[0]?.start ?? 0, end = streamEnd(before);
     const reasons: ExportGap["reasons"] = [];
     let from = cursor ?? oldest, gapFrom = Infinity, gapTo = 0;
@@ -170,25 +189,34 @@ export function exportEvents(input: ExportInput): ExportResult {
     else if (cursor !== undefined && cursor > end) { reasons.push("cursor-ahead"); gapFrom = Math.min(gapFrom, oldest); gapTo = Math.max(gapTo, cursor); from = oldest; }
     else if (cursor !== undefined && !before.length && cursor > 0) { reasons.push("cursor-ahead"); gapFrom = 0; gapTo = cursor; from = 0; }
     // A rotation can remove a segment between listing and opening it: read again, and after three tries say so instead of exiting without a trailer.
-    let read: ReturnType<typeof readWindow>, tail: string | undefined, vanished = false;
+    let read: ReturnType<typeof readWindow>, tail: string | undefined, identity: string | undefined, vanished = false;
     try {
-      if (parsed?.tail && cursor !== undefined && !reasons.length && cursor <= end && tailOf(before, cursor) !== undefined && tailOf(before, cursor) !== parsed.tail) { reasons.push("replaced"); gapFrom = Math.min(gapFrom, cursor); gapTo = Math.max(gapTo, end); from = oldest; }
+      if (cursor !== undefined && !reasons.length && cursor <= end && (parsed?.tail || parsed?.identity)) {
+        // The same bytes before the cursor are not enough (two logs can share a suffix), and neither is the same file alone (an inode can be reused): either differing means another log.
+        const nowIdentity = identityOf(before, cursor), nowTail = tailOf(before, cursor);
+        if (parsed.identity !== undefined && nowIdentity !== undefined && nowIdentity !== parsed.identity || parsed.tail !== undefined && nowTail !== undefined && nowTail !== parsed.tail) { reasons.push("replaced"); gapFrom = Math.min(gapFrom, cursor); gapTo = Math.max(gapTo, end); from = oldest; }
+      }
       read = readWindow(input.file, from, limit, input.projectId);
-      tail = tailOf(segmentsOf(input.file), read.position);
+      const listed = segmentsOf(input.file);
+      tail = tailOf(listed, read.position); identity = identityOf(listed, read.position);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       if (attempt < 3) continue;
-      vanished = true; read = { rows: [], position: from, scanned: 0, skipped: 0, unparsed: undefined }; tail = undefined;
+      vanished = true; read = { rows: [], position: from, scanned: 0, skipped: 0, unparsed: undefined }; tail = undefined; identity = undefined;
     }
     const after = segmentsOf(input.file);
     const stable = !vanished && after.length === before.length && after.every((segment, i) => segment.path === before[i]!.path && segment.start === before[i]!.start);
     if (!stable && attempt < 3) continue; // a rotation moved a file while it was read: read again
+    if (!stable) {
+      // The log kept rotating under three reads: no row is returned and the cursor stays where the caller had it, so the next call reads this span again instead of skipping it.
+      const gap: ExportGap = { from: cursor ?? oldest, to: Math.max(streamEnd(after), end), reasons: [...reasons, "unstable"] };
+      return { rows: [], trailer: { type: "trailer", schema: EXPORT_SCHEMA, exported: 0, scanned: 0, skipped: 0, nextCursor: input.cursor ?? encodeCursor(oldest), incomplete: true, gap } };
+    }
     let unparsed = 0;
     if (read.unparsed) { reasons.push("unparsed"); gapFrom = Math.min(gapFrom, read.unparsed.from); gapTo = Math.max(gapTo, read.unparsed.to); unparsed = read.unparsed.count; }
-    if (!stable) { reasons.push("unstable"); gapFrom = Math.min(gapFrom, read.position); gapTo = Math.max(gapTo, streamEnd(after)); } // the log kept rotating under three reads: say so, never claim a complete page
     const incomplete = reasons.length > 0;
     const gap: ExportGap | undefined = reasons.length ? { from: gapFrom, to: gapTo, reasons, ...(unparsed ? { unparsed } : {}) } : undefined;
-    const trailer: ExportTrailer = { type: "trailer", schema: EXPORT_SCHEMA, exported: read.rows.length, scanned: read.scanned, skipped: read.skipped, nextCursor: encodeCursor(read.position, tail), incomplete, ...(gap ? { gap } : {}) };
+    const trailer: ExportTrailer = { type: "trailer", schema: EXPORT_SCHEMA, exported: read.rows.length, scanned: read.scanned, skipped: read.skipped, nextCursor: encodeCursor(read.position, tail, identity), incomplete, ...(gap ? { gap } : {}) };
     return { rows: read.rows, trailer };
   }
 }

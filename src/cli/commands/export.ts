@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { memoryProjectKey } from "@staix/agent-mem";
 import { readEvents } from "../../hub/events.ts";
-import { exportEvents, exportProjectId, ExportInputError } from "../../hub/events-export.ts";
+import { exportEvents, exportProjectId, ExportAccessError, ExportInputError } from "../../hub/events-export.ts";
 import type { CommandContext } from "../command-context.ts";
 
 const USAGE = "usage: ahub export [--since 7d|24h|<iso>] | ahub export --format jsonl --read-only [--cursor <nextCursor>] [--limit 1..10000]";
@@ -26,7 +26,7 @@ export async function run(context: CommandContext) {
         const result = exportEvents({ file: join(stateDir, "events.jsonl"), projectId: exportProjectId(memoryProjectKey(cwd)), ...(given["--cursor"] === undefined ? {} : { cursor: given["--cursor"] }), ...(limit === undefined ? {} : { limit }) });
         for (const exported of result.rows) console.log(JSON.stringify(exported));
         console.log(JSON.stringify(result.trailer));
-      } catch (error) { if (error instanceof ExportInputError) fail(`ahub export: ${error.message}`); throw error; }
+      } catch (error) { if (error instanceof ExportInputError || error instanceof ExportAccessError) fail(`ahub export: ${error.message}`); throw error; }
       return;
     }
     if(identity.role==="tools") {

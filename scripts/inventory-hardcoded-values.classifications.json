@@ -1900,6 +1900,7 @@
   "src/hub/events-export.ts:exportEvents:inline:limit < 1=1#0": "contract",
   "src/hub/events-export.ts:exportProjectId:inline:createHash(sha256).update(key).digest(hex).slice=32#0": "contract",
   "src/hub/events-export.ts:id:inline:max=128#0": "safety floor",
+  "src/hub/events-export.ts:identityOf:inline:createHash(sha256).update(${stat.dev}:${stat.ino}:${segment.start}).digest(hex).slice=16#0": "contract",
   "src/hub/events-export.ts:tailOf:inline:createHash(sha256).update(out).digest(hex).slice=16#0": "contract",
   "src/hub/events-export.ts:window:inline:4 << 20=20#0": "operational",
   "src/hub/events-export.ts:window:inline:4 << 20=4#0": "operational",
