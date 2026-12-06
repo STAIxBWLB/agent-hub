@@ -585,7 +585,7 @@
       ]
     },
     "docs/agent-notes/tests.md": {
-      "verifiedAgainst": "5f825037e0e902d58a061162fef749288c810c6c",
+      "verifiedAgainst": "3b22aa749a081320691f2bfc3760e12812240977",
       "paths": [
         "test/",
         "scripts/check.sh",
