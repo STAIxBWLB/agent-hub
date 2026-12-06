@@ -220,3 +220,26 @@ test("#1995 an unauthenticated /models 401 keeps the missing-key diagnostic", as
   await expect(client.models()).rejects.toThrow(diagnostic);
   expect(chats).toBe(0);
 });
+
+for (const status of [401, 403]) test(`#1995 Access HTTP ${status} with a token pair points to the token settings`, async () => {
+  const gateway = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
+    if (req.headers.get("cf-access-client-id") !== "fixture-id" || req.headers.get("cf-access-client-secret") !== "fixture-secret") {
+      return new Response(null, { status: 500 });
+    }
+    return new Response("fixture denial body", { status });
+  } });
+  cleanup.push(() => gateway.stop(true));
+  process.env.OMNIROUTE_API_KEY = "fixture-key";
+  const client = new OmniRoute({
+    urls: [`http://127.0.0.1:${gateway.port}/v1`],
+    access_hosts: ["127.0.0.1"],
+    cf_client_id_file: secretFile("fixture-id"),
+    cf_client_secret_file: secretFile("fixture-secret"),
+  });
+  expect(await client.base()).toBeUndefined();
+  const detail = client.probeFailure()?.message ?? "";
+  expect(detail).toContain(`HTTP ${status}; Access service token may have been rejected`);
+  expect(detail).toContain("recheck omniroute.cf_client_id_file and omniroute.cf_client_secret_file in .agenthub/config.local.json");
+  expect(detail).not.toContain("fixture denial body");
+  expect(detail).not.toContain("fixture-secret");
+});

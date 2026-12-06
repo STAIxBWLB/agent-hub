@@ -112,6 +112,7 @@ export class OmniRoute {
     const accessHost = this.isAccessHost(url);
     const missingAccessToken = accessHost && !access["CF-Access-Client-Id"];
     const hint = missingAccessToken ? ACCESS_TOKEN_HINT : MODEL_ENDPOINT_HINT;
+    const rejectedAccessToken = `Access service token may have been rejected; recheck ${ACCESS_TOKEN_FILES}`;
     let response: Response;
     try {
       response = await fetch(`${url}/models`, {
@@ -124,16 +125,17 @@ export class OmniRoute {
     }
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
+      const accessDenied = accessHost && (response.status === 401 || response.status === 403);
+      const nextStep = accessHost && !missingAccessToken ? rejectedAccessToken : hint;
       if (!key && response.status === 401) {
-        throw new GatewayInventoryError(missingAccessToken ? `${API_KEY_HINT}; ${ACCESS_TOKEN_HINT}` : API_KEY_HINT, true);
+        throw new GatewayInventoryError(accessHost ? `${API_KEY_HINT}; ${nextStep}` : API_KEY_HINT, true);
       }
       const redirected = response.status >= 300 && response.status < 400;
       if (redirected) {
         const detail = accessHost ? "gateway answered with a login redirect" : "gateway model inventory returned a redirect";
-        const nextStep = accessHost && !missingAccessToken ? `Access service token may have been rejected; recheck ${ACCESS_TOKEN_FILES}` : hint;
         throw new GatewayInventoryError(`${detail}; ${nextStep}`);
       }
-      throw new GatewayInventoryError(`model inventory failed: HTTP ${response.status}; ${hint}`);
+      throw new GatewayInventoryError(`model inventory failed: HTTP ${response.status}; ${accessDenied ? nextStep : hint}`);
     }
     let body: unknown;
     try { body = await response.json(); }
