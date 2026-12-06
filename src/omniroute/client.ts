@@ -1,15 +1,11 @@
-import { readFileSync } from "node:fs";
+import { accessServiceHeaders, readSecretFile, type AccessServiceTokenConfig } from "./access.ts";
 import { normalizeUsage, safeModelLabel, type NormalizedUsage } from "./usage.ts";
 
-export interface OmniRouteConfig {
+export interface OmniRouteConfig extends AccessServiceTokenConfig {
   /** Candidate base URLs ending in /v1, in order of preference. `AGENTHUB_OMNIROUTE_URL` replaces the list. */
   urls: string[];
   /** Used when `OMNIROUTE_API_KEY` is not set. */
   api_key_file?: string;
-  /** Hosts behind Cloudflare Access: only these get the two Access headers. */
-  access_hosts: string[];
-  cf_client_id_file?: string;
-  cf_client_secret_file?: string;
 }
 /** No gateway by default: `omniroute.urls` in `.agenthub/config.json` (or AGENTHUB_OMNIROUTE_URL) names yours. */
 export const DEFAULT_OMNIROUTE: OmniRouteConfig = { urls: [], access_hosts: [] };
@@ -49,14 +45,6 @@ export interface ChatOptions {
 }
 type ChatRequest = { model: string; messages: ChatMessage[]; tools?: unknown[]; max_tokens?: number; temperature?: number; reasoning_effort?: string };
 
-const readSecret = (file?: string) => {
-  try {
-    return file ? readFileSync(file, "utf8").trim() : "";
-  } catch {
-    return "";
-  }
-};
-
 /** L3 client. Secrets are read here and go nowhere but request headers: never into logs, errors or return values. */
 export class OmniRoute {
   private live: string | undefined;
@@ -67,7 +55,7 @@ export class OmniRoute {
   ) {}
 
   apiKey(): string {
-    return process.env.OMNIROUTE_API_KEY?.trim() || readSecret(this.cfg.api_key_file);
+    return process.env.OMNIROUTE_API_KEY?.trim() || readSecretFile(this.cfg.api_key_file);
   }
 
   /** Is this URL behind Cloudflare Access, i.e. reached by leaving the campus network? */
@@ -96,10 +84,7 @@ export class OmniRoute {
 
   /** Cloudflare Access headers, only for hosts that sit behind Access. */
   accessHeaders(url: string): Record<string, string> {
-    if (!this.cfg.access_hosts.includes(new URL(url).hostname)) return {};
-    const id = readSecret(this.cfg.cf_client_id_file);
-    const secret = readSecret(this.cfg.cf_client_secret_file);
-    return id && secret ? { "CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret } : {};
+    return accessServiceHeaders(this.cfg, new URL(url));
   }
 
   /**

@@ -7435,6 +7435,31 @@ Start a self-hosted broker as described above, then create a room with
 be on a public broker's `--owner` allowlist. `room list` prints that fingerprint.
 No room joins or exposure are loaded from committed configuration.
 
+For a broker behind Cloudflare Access (#1961), put the room's Access policy in
+the local `.agenthub/config.local.json`.
+
+```json
+{
+  "rooms": {
+    "team": {
+      "access": {
+        "access_hosts": ["broker.example"],
+        "cf_client_id_file": "/path/to/service-token-id",
+        "cf_client_secret_file": "/path/to/service-token-secret"
+      }
+    }
+  }
+}
+```
+
+Use exact broker hostnames and absolute paths to the two private files. The
+client reads the files on each upgrade attempt and sends a complete pair only
+to an allowed host over `wss://`. The client refuses redirects. If the edge
+responds with 401 or 403 before upgrade, or redirects the configured Access
+endpoint, room status shows `access_denied`. Configure the host and files
+locally, then check that the Access policy admits the service token. The
+broker's signed roster and membership challenge still apply.
+
 Exchange these artifacts privately out of band:
 
 1. Owner: `ahub room invite team`, send the invitation token to the joining person.
