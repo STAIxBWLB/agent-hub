@@ -13,6 +13,8 @@ test("AC1 an owner killed by a signal or ended by ctx.shutdown() gets a distinct
   expect(piExitReason({ ...base, cause: "session_shutdown" })).toBe("session_shutdown");
   expect(piExitReason({ ...base, cause: "session_shutdown", modelProvider: "openai" })).toBe("model_select:openai");
   expect(piExitReason({ ...base, code: 0 })).toBe("code:0");
+  expect(piExitReason({ ...base, cause: "session_shutdown", code: 1 })).toBe("code:1"); // a shutdown that carries an exit code is not masked
+  expect(piRestartableReason("code:1")).toBe(false);
   expect(["signal:SIGKILL", "session_shutdown", "model_select:openai"].every(piRestartableReason)).toBe(true);
   expect(piRestartableReason("code:0")).toBe(false); // a plain exit keeps the inspect-first rule
   const ledger = new PiRestartLedger();

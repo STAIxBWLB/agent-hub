@@ -3,7 +3,8 @@ import type { PiExit } from "../adapters/pi.ts";
 /** #1967 T1: one label per unexpected Pi exit, so the log and the restart rule name the same cause. Never carries task text. */
 export function piExitReason(exit: Pick<PiExit, "cause" | "code" | "signal" | "modelProvider">): string {
   if (exit.signal) return `signal:${exit.signal}`;
-  if (exit.cause === "session_shutdown") return exit.modelProvider ? `model_select:${exit.modelProvider}` : "session_shutdown";
+  if (exit.cause === "session_shutdown" && exit.modelProvider) return `model_select:${exit.modelProvider}`;
+  if (exit.cause === "session_shutdown" && exit.code === null) return "session_shutdown";
   if (exit.code !== null) return `code:${exit.code}`;
   return exit.cause;
 }
