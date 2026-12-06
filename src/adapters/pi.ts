@@ -596,7 +596,15 @@ export class PiPeer extends BasePeer {
     proc.on("exit", (code, signal) => {
       const exit = { ...(this.shutdownExit ?? this.exitMetadata("process_exit")), code, signal };
       this.fail(new Error(`pi exited with ${signal ? `signal ${signal}` : `code ${code}`}`));
-      this.reportExit(exit);
+      // #1967: stderr the process wrote just before it died can still be in the pipe; report once it is drained, or after a short bound.
+      let reported = false;
+      const report = () => {
+        if (reported) return; reported = true;
+        const tail = this.stderrTail.trim();
+        this.reportExit(tail ? { ...exit, stderrTail: tail } : exit);
+      };
+      if (proc.stderr.destroyed || proc.stderr.readableEnded) report();
+      else { proc.stderr.once("close", report); setTimeout(report, 250).unref?.(); }
     });
     const titleRevisionBefore = this.titleRevision, titleEpochBefore = this.titleEpoch;
     const state = await this.waitRpc("get_state", 15_000);

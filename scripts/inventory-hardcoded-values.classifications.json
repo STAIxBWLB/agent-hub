@@ -680,6 +680,7 @@
   "src/adapters/local-worker.ts:elide:inline:(m.content?.length ?? 0) > 200=200#0": "operational",
   "src/adapters/local-worker.ts:max_tokens:inline:maxTokens ?? 2048=2048#0": "operational",
   "src/adapters/pi.ts:<anonymous>:inline:Bun.sleep=50#0": "operational",
+  "src/adapters/pi.ts:<anonymous>:inline:setTimeout=250#0": "operational",
   "src/adapters/pi.ts:<anonymous>:inline:this.opts.stopGraceMs ?? 5_000=5_000#0": "test seam",
   "src/adapters/pi.ts:<anonymous>:inline:this.opts.stopGraceMs ?? 5_000=5_000#1": "test seam",
   "src/adapters/pi.ts:TERMINAL_OWNER_MAX_AGE_MS:constant:TERMINAL_OWNER_MAX_AGE_MS=1000#0": "operational",

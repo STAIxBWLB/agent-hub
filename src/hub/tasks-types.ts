@@ -246,6 +246,8 @@ export interface TasksDeps {
   cancellationHeld?: () => boolean;
   stallNotice?: (stall: TaskStall) => void;
   failing?: () => Record<PeerId, string>;
+  /** #1967 T4: peers whose model route is down or not yet probed; routing refuses them as `route_unavailable`. */
+  routeUnavailable?: () => Record<PeerId, string>;
   /** Peers whose queue a needs_review delivery holds, with the hold detail (issue #90); routing explains the hold, never rejects. */
   held?: () => Record<PeerId, string>;
   /** Closed host facts only; approval text and quota reasons never enter the grooming projection. */

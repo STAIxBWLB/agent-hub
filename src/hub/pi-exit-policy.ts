@@ -15,10 +15,12 @@ const PI_SAME_CAUSE_WINDOW_MS = 10 * 60_000;
 
 /** Per peer: an owner restarts once after an unexpected exit, and not again while the same cause repeats inside the window. */
 export class PiRestartLedger {
-  private readonly last = new Map<string, { reason: string; at: number }>();
+  // Keyed by peer and cause, so a different cause never erases the window of an earlier one.
+  private readonly last = new Map<string, number>();
+  private key(peer: string, reason: string): string { return JSON.stringify([peer, reason]); }
   allow(peer: string, reason: string, now: number): boolean {
-    const previous = this.last.get(peer);
-    return !(previous && previous.reason === reason && now - previous.at < PI_SAME_CAUSE_WINDOW_MS);
+    const previous = this.last.get(this.key(peer, reason));
+    return !(previous !== undefined && now - previous < PI_SAME_CAUSE_WINDOW_MS);
   }
-  record(peer: string, reason: string, now: number): void { this.last.set(peer, { reason, at: now }); }
+  record(peer: string, reason: string, now: number): void { this.last.set(this.key(peer, reason), now); }
 }
