@@ -827,8 +827,9 @@ Pi starts in its TUI by default; `ahub pi --headless`, or the start mode
 setting (`ahub settings set peers.pi.start_mode headless`), asks for the
 background peer instead. The project uses its existing OmniRoute connection for DGX;
 `pi.dgx_coding` and `pi.dgx_fast` select the gateway's configured model IDs.
-Every Pi start (headless, TUI, console or auto start) first runs the configured
-`pi.cmd` with `--version` (#847). Verified Pi versions are
+Every Pi start (headless, TUI, console or auto start) first runs the selected
+Pi executable (an explicit `pi.cmd`, else the hub-owned pin, else `pi` on PATH)
+with `--version` (#847). Verified Pi versions are
 [1.4.0](verification/2026-10-26-pi-140-compat.md),
 [1.5.0](verification/2026-11-03-pi-150-compat.md),
 [1.5.2](verification/2026-11-14-pi-152-compat.md),
@@ -850,10 +851,12 @@ When `pi.cmd` is omitted, the hub starts the selected install. An explicit
 doctor and CLI watch report the Pi version on PATH, the hub pin and the newest
 verified version. `ahub agents --json` reports the executable the hub selects.
 
-`pi.max_steps` defaults to `100` managed tool-step attempts per native turn
-(#1447 T3); this repository's tracked setting and the init template also use
+`pi.max_steps` defaults to `100` managed tool-step attempts per logical turn,
+from its first start to its settle, so a native retry does not reset the count
+(#1447 T3, #1967); this repository's tracked setting and the init template also use
 `100`. Existing projects with explicit `pi.max_steps: 30` keep `30` until the
-person edits that setting. Failed managed
+person edits that setting; `ahub doctor` warns, naming the file and key, when a
+project file sets it below the default. Failed managed
 calls count and the first rejected attempt is reported as `101/100`. The local
 worker's `local.max_steps` default and repository setting remain `30`. This is a
 source/config change; it does not restart a running Pi or change its active turn.
@@ -4406,14 +4409,23 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.53.0 | 2026-12-05 |
+| 17 | v0.26.0 | 2026-11-01 | v0.54.0 | 2026-12-06 |
 
-Through 2026-12-05, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
+Through 2026-12-06, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.51.x, N-1 is 0.50.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.54.x, N-1 is 0.53.0,
+the latest published patch of 0.53.x (declared `@staix/agent-mem` `>=0.47.0 <1.0.0`,
+0.47.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
+patch on 0.54.x keeps that release baseline. For 0.53.x, N-1 is 0.52.0,
+the latest published patch of 0.52.x (declared `@staix/agent-mem` `>=0.47.0 <1.0.0`,
+0.47.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
+patch on 0.53.x keeps that release baseline. For 0.52.x, N-1 is 0.51.0,
+the latest published patch of 0.51.x (declared `@staix/agent-mem` `>=0.42.0 <1.0.0`,
+0.43.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
+patch on 0.52.x keeps that release baseline. For 0.51.x, N-1 is 0.50.0,
 the latest published patch of 0.50.x (declared `@staix/agent-mem` `>=0.42.0 <1.0.0`,
 0.43.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
 patch on 0.51.x keeps that release baseline. For 0.50.x, N-1 is 0.49.1,
@@ -5937,6 +5949,19 @@ invalid session history has no fresh fallback; inspect it before running
 terminal exits, a requested stop (`ahub stop pi`), requested shutdown and
 recovery operations suppress this restart. Crash recovery's #66
 recorded-session/fresh-start choices are unchanged.
+
+A managed headless Pi owner killed by a signal or ending itself with
+`ctx.shutdown()`, including a `model_select` of a non-local provider, is
+restarted once under `pi.auto_start` even when a turn or tool was active
+(#1967). This lifts only the turn/tool-active fence: a native terminal owner is
+still not restarted, the restart still needs a verified recorded session and
+the one-restart-in-60-seconds limit still applies. The same cause
+(`signal:<name>`, `session_shutdown` or `model_select:<provider>`) within 10
+minutes is not restarted again; the console notice says so and gives `ahub pi`.
+The exit record also carries that reason label, the last native event, a
+bounded stderr tail and the provider a `model_select` named. The hub adds no
+task text, but the stderr tail is Pi's native output, cut to 300 characters and
+not filtered, so check it before sharing a log.
 
 ### Explicit Pi history replacement
 
