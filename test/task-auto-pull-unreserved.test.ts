@@ -11,7 +11,7 @@ import { DEFAULT_TASK_SWEEP } from "../src/hub/task-sweep.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { untilReturnDeadlineMsSleep5P1 as until } from "./helpers/until.ts";
 
-class Peer extends BasePeer {
+class BacklogTestPeer extends BasePeer {
   readonly received: Envelope[] = [];
   async start() { this.setState("idle"); }
   async stop() { this.setState("offline"); }
@@ -36,7 +36,7 @@ async function fixture(unreserved = true, autoPull = true) {
     },
     sweep: { ...DEFAULT_TASK_SWEEP, enabled: true, auto_reassign: true, unaccepted_min: 1, idle_min: 1, ladder_min: 1 },
   });
-  const codex = new Peer("codex"), kimi = new Peer("kimi"), claude = new Peer("claude");
+  const codex = new BacklogTestPeer("codex"), kimi = new BacklogTestPeer("kimi"), claude = new BacklogTestPeer("claude");
   for (const peer of [codex, kimi, claude]) bus.add(peer);
   await claude.start();
   const card = (input: Partial<Parameters<Board["propose"]>[1]> = {}) =>
