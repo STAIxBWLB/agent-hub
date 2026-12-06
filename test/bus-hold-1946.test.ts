@@ -199,3 +199,29 @@ test("a real AcpPeer.stop() mid-turn leaves a row that holds only itself, and th
     reopened.close();
   } finally { bus.closeJournal(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+class SteerAcp extends AcpPeer {
+  adopt(env: Envelope, deliveryId: string) { this.adoptIntoTurn(this.currentTurn(), [env], deliveryId); }
+}
+
+test("an unrequested AcpPeer.stop() marks the main row and an accepted steer, and later work is not held", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-hold-1946-steer-"));
+  const journal = new DeliveryJournal({ file: join(dir, "hub.db"), projectRoot: dir, projectId: "hold", instanceId: "t" });
+  const bus = new Bus({ batchMs: 0, journal }), acp = new SteerAcp("kimi", { cmd: ["bun", join(import.meta.dir, "fakes/acp-server.ts")], cwd: process.cwd(), env: { FAKE_ACP_DELAY_MS: "5000" } });
+  bus.add(acp); await acp.start();
+  try {
+    bus.publish(newEnvelope(USER, "slow work", { to: ["kimi"] }));
+    for (let i = 0; i < 100 && acp.state !== "busy"; i++) await new Promise(resolve => setTimeout(resolve, 20));
+    expect(acp.state).toBe("busy");
+    const steer = newEnvelope(USER, "steer me", { to: ["kimi"] });
+    const steerRow = journal.createDelivery({ id: "steer-row", peer: "kimi", state: "dispatching", createdAt: Date.now(), originals: [steer], out: [] });
+    (bus as unknown as { activeDeliveries: Map<string, string> }).activeDeliveries.set(steerRow.id, "kimi");
+    acp.adopt(steer, steerRow.id);
+    expect(journal.get(steerRow.id)?.state).toBe("accepted");
+    await acp.stop();
+    const rows = journal.list("kimi").filter(r => r.state === "needs_review");
+    expect(rows).toHaveLength(2);
+    expect(rows.every(r => r.holdsSelf === true)).toBe(true);
+    expect(bus.queueSummary("kimi").heldBy).toBeUndefined();
+  } finally { bus.closeJournal(); rmSync(dir, { recursive: true, force: true }); }
+});
