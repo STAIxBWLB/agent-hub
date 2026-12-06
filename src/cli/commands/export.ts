@@ -1,3 +1,4 @@
+import { warnLine } from "../warn-line.ts";
 import { join } from "node:path";
 import { memoryProjectKey } from "@staix/agent-mem";
 import { readEvents } from "../../hub/events.ts";
@@ -27,7 +28,7 @@ export async function run(context: CommandContext) {
         for (const exported of result.rows) console.log(JSON.stringify(exported));
         console.log(JSON.stringify(result.trailer));
       } catch (error) {
-        if (error instanceof ExportRetryError) { console.error(`ahub export: ${error.message}`); process.exit(75); }
+        if (error instanceof ExportRetryError) { warnLine(`ahub export: ${error.message}`); process.exit(75); }
         if (error instanceof ExportInputError || error instanceof ExportAccessError) fail(`ahub export: ${error.message}`);
         throw error;
       }
