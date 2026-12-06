@@ -26,6 +26,8 @@ test("AC1 options after -- are kept in order, hub-owned flags and control charac
   expect(parseLaunchLineArgs(["claude", "--json", "--exec"])).toHaveProperty("refusal");
   expect(parseLaunchLineArgs(["claude", "--json", "stray"])).toHaveProperty("refusal");
   expect(buildLaunchLineCommand("/p q", "claude", ["ahub"], ["--model", "o p", ""])).toBe("ahub --project '/p q' claude --model 'o p' ''");
+  // zsh expands a word that starts with = to a command path, so such a value is quoted; = inside a word stays plain
+  expect(buildLaunchLineCommand("/p", "claude", ["ahub"], ["=foo", "--effort=high", "a=b"])).toBe("ahub --project '/p' claude '=foo' --effort=high a=b");
 });
 
 test("AC2 a daemon below the contract floor, or one with no readable version, is refused", () => {
@@ -53,6 +55,6 @@ test("a launch carrying a flag the adapter owns is refused from the adapter poli
   for (const flag of codex) { expect(text(parseLaunchLineArgs(["codex", "--json", "--", flag]))).toContain(flag); expect(text(parseLaunchLineArgs(["codex", "--json", "--", `${flag}=x`]))).toContain(flag); }
   expect(parseLaunchLineArgs(["codex", "--json", "--", "--dangerously-skip-permissions"])).toHaveProperty("launchArgs"); // not codex's flag
   expect(parseLaunchLineArgs(["claude", "--json", "--", "--unattended", "--model", "opus"])).toHaveProperty("launchArgs"); // a hub switch is consumed by the launcher and stays allowed
-  for (const code of [0, 7, 9, 27, 31, 127]) expect(text(parseLaunchLineArgs(["claude", "--json", "--", `a${String.fromCharCode(code)}b`]))).toContain("control character");
+  for (const code of [0, 7, 9, 27, 31, 127, 0x80, 0x85, 0x9f]) expect(text(parseLaunchLineArgs(["claude", "--json", "--", `a${String.fromCharCode(code)}b`]))).toContain("control character");
   expect(parseLaunchLineArgs(["claude", "--json", "--", "a b\u00e9"])).toHaveProperty("launchArgs");
 });

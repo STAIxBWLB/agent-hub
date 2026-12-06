@@ -33,7 +33,7 @@ export function parseLaunchLineArgs(args: readonly string[]): LaunchLineRequest 
 function refuseLaunchArgs(kind: string, launchArgs: readonly string[]): string | undefined {
   const owned = kind === "codex" ? CODEX_LAUNCH_POLICY.ownedFlags : kind === "claude" ? CLAUDE_LAUNCH_POLICY.ownedFlags : [];
   for (const arg of launchArgs) {
-    if (/[\x00-\x1f\x7f]/.test(arg)) return "launch options cannot be kept: an argument contains a control character";
+    if (/[\x00-\x1f\x7f-\x9f]/.test(arg)) return "launch options cannot be kept: an argument contains a control character";
     const nativeOwned = owned.find(flag => arg === flag || arg.startsWith(`${flag}=`));
     if (nativeOwned) return `launch options cannot be kept: ${nativeOwned} is owned by ahub; remove it from the launch`;
     const name = arg.startsWith("--") ? arg.split("=", 1)[0]! : arg;
@@ -70,7 +70,8 @@ export function daemonMeetsContract(daemonVersion: unknown, minimum: string = LA
   return !have.pre || need.pre; // ponytail: a prerelease floor compares equal to any prerelease of itself; the floor is a plain release, so the case never arises. Upgrade: compare prerelease identifiers per semver if a prerelease floor is ever set.
 }
 
-const plain = (value: string): string => /^[A-Za-z0-9_@%+=:,./-]+$/.test(value) ? value : shellQuote(value);
+// A word that starts with `=` is quoted: zsh expands `=word` to a command's path.
+const plain = (value: string): string => /^[A-Za-z0-9_@%+:,./-][A-Za-z0-9_@%+=:,./-]*$/.test(value) ? value : shellQuote(value);
 
 /** The command a terminal runs. Throws rather than ever returning a blank one. */
 export function buildLaunchLineCommand(project: string, kind: string, executable: readonly string[], launchArgs: readonly string[]): string {
