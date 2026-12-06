@@ -827,8 +827,9 @@ Pi starts in its TUI by default; `ahub pi --headless`, or the start mode
 setting (`ahub settings set peers.pi.start_mode headless`), asks for the
 background peer instead. The project uses its existing OmniRoute connection for DGX;
 `pi.dgx_coding` and `pi.dgx_fast` select the gateway's configured model IDs.
-Every Pi start (headless, TUI, console or auto start) first runs the configured
-`pi.cmd` with `--version` (#847). Verified Pi versions are
+Every Pi start (headless, TUI, console or auto start) first runs the selected
+Pi executable (an explicit `pi.cmd`, else the hub-owned pin, else `pi` on PATH)
+with `--version` (#847). Verified Pi versions are
 [1.4.0](verification/2026-10-26-pi-140-compat.md),
 [1.5.0](verification/2026-11-03-pi-150-compat.md),
 [1.5.2](verification/2026-11-14-pi-152-compat.md),
@@ -850,10 +851,12 @@ When `pi.cmd` is omitted, the hub starts the selected install. An explicit
 doctor and CLI watch report the Pi version on PATH, the hub pin and the newest
 verified version. `ahub agents --json` reports the executable the hub selects.
 
-`pi.max_steps` defaults to `100` managed tool-step attempts per native turn
-(#1447 T3); this repository's tracked setting and the init template also use
+`pi.max_steps` defaults to `100` managed tool-step attempts per logical turn,
+from its first start to its settle, so a native retry does not reset the count
+(#1447 T3, #1967); this repository's tracked setting and the init template also use
 `100`. Existing projects with explicit `pi.max_steps: 30` keep `30` until the
-person edits that setting. Failed managed
+person edits that setting; `ahub doctor` warns, naming the file and key, when a
+project file sets it below the default. Failed managed
 calls count and the first rejected attempt is reported as `101/100`. The local
 worker's `local.max_steps` default and repository setting remain `30`. This is a
 source/config change; it does not restart a running Pi or change its active turn.
@@ -5946,6 +5949,14 @@ invalid session history has no fresh fallback; inspect it before running
 terminal exits, a requested stop (`ahub stop pi`), requested shutdown and
 recovery operations suppress this restart. Crash recovery's #66
 recorded-session/fresh-start choices are unchanged.
+
+A Pi owner killed by a signal or ending itself with `ctx.shutdown()`, including
+a `model_select` of a non-local provider, is restarted once under
+`pi.auto_start` even when a turn or tool was active (#1967). The same cause
+(`signal:<name>`, `session_shutdown` or `model_select:<provider>`) within 10
+minutes is not restarted again; the console notice says so and gives `ahub pi`.
+The exit record also carries that reason label, the last native event, a
+bounded stderr tail and the provider a `model_select` named, never task text.
 
 ### Explicit Pi history replacement
 
