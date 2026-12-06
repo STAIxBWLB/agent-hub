@@ -307,12 +307,15 @@ test("#1966 AC1: a merged bot PR whose head was changed by hand is reported and 
   } finally { f.cleanup(); }
 });
 
-test("#1966 AC2: an open bot PR with a foreign head refuses for its own id and version only", async () => {
+test("#1966 AC2: an open bot PR with a foreign head is reported and skipped for its own id and version only, with no writes", async () => {
   const f = fixture(); try {
     await runCompatPublisher(f.prepare().input, f.api);
-    (f.api.pulls[0] as any).head.sha = BASE;
-    f.api.calls = []; await expect(runCompatPublisher(f.prepare().input, f.api)).rejects.toThrow("manual-head"); expect(f.api.writes).toHaveLength(0);
+    const blocked = f.api.pulls[0] as any; blocked.head.sha = BASE;
+    f.api.calls = []; const refused = await runCompatPublisher(f.prepare().input, f.api);
+    expect(refused.blocked).toEqual([{ number: blocked.number, id: "pi", version: "99.0.0", refusal: "manual-head" }]);
+    expect(refused.pullRequests).toEqual([]); expect(f.api.writes).toHaveLength(0);
     const other = await runCompatPublisher(f.prepare("99.0.1").input, f.api);
+    expect(other.blocked).toBeUndefined();
     expect(other.pullRequests.map(row => row.version)).toEqual(["99.0.1"]);
   } finally { f.cleanup(); }
 });

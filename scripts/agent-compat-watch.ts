@@ -54,15 +54,26 @@ export async function latestVersion(source: WatchSource, fetchImpl: FetchLike = 
 /** #1966: what the daily report says about the publisher itself, so a refusal that blocks it for days is visible in the report, not only in a red job. */
 export interface PublisherHealth { lastPublish?: string; blocking: { number: number; branch: string }[]; unknown?: true }
 const BOT_HEAD = /<!-- agent-compat-publisher:v1 \{.*?"head":"([a-f0-9]{40})"/;
-// ponytail: reads the newest 100 pull requests, which holds every bot compat PR the publisher has ever opened; upgrade: page on until a bot PR older than the newest merged one.
+const HEALTH_PAGES = 25;
+// ponytail: the newest pull request is found within 25 pages (2,500 pull requests, newest first) and the open ones within 25 pages; past that the report says unknown. Upgrade: filter by head branch prefix once GitHub offers it on the list route.
+async function pullPages(repo: string, state: "open" | "all", fetchImpl: FetchLike, headers: Record<string, string>, stop: (rows: any[]) => boolean): Promise<any[] | undefined> {
+  const all: any[] = [];
+  for (let page = 1; page <= HEALTH_PAGES; page++) {
+    const rows = await (await fetchImpl(`https://api.github.com/repos/${repo}/pulls?state=${state}&sort=created&direction=desc&per_page=100&page=${page}`, { signal: AbortSignal.timeout(15_000), headers })).json();
+    if (!Array.isArray(rows)) return undefined;
+    all.push(...rows);
+    if (rows.length < 100 || stop(all)) return all;
+  }
+  return state === "open" ? undefined : all;
+}
+const isBotCompat = (row: any): boolean => row?.user?.login === "github-actions[bot]" && typeof row?.head?.ref === "string" && row.head.ref.startsWith("compat/");
 export async function publisherHealth(repo: string, fetchImpl: FetchLike = fetch, token?: string): Promise<PublisherHealth> {
   try {
     const headers = { accept: "application/vnd.github+json", ...(token ? { authorization: `Bearer ${token}` } : {}) };
-    const rows = await (await fetchImpl(`https://api.github.com/repos/${repo}/pulls?state=all&sort=created&direction=desc&per_page=100`, { signal: AbortSignal.timeout(15_000), headers })).json();
-    if (!Array.isArray(rows)) return { blocking: [], unknown: true };
-    const bot = rows.filter((row: any) => row?.user?.login === "github-actions[bot]" && typeof row?.head?.ref === "string" && row.head.ref.startsWith("compat/"));
-    const dates = bot.map((row: any) => String(row.created_at ?? "").slice(0, 10)).filter(date => /^\d{4}-\d{2}-\d{2}$/.test(date)).sort();
-    const blocking = bot.filter((row: any) => row.state === "open" && BOT_HEAD.exec(String(row.body ?? ""))?.[1] !== row.head.sha).map((row: any) => ({ number: Number(row.number), branch: String(row.head.ref) }));
+    const open = await pullPages(repo, "open", fetchImpl, headers, () => false), recent = await pullPages(repo, "all", fetchImpl, headers, rows => rows.some(isBotCompat));
+    if (!open || !recent) return { blocking: [], unknown: true };
+    const dates = recent.filter(isBotCompat).map((row: any) => String(row.created_at ?? "").slice(0, 10)).filter(date => /^\d{4}-\d{2}-\d{2}$/.test(date)).sort();
+    const blocking = open.filter(isBotCompat).filter((row: any) => BOT_HEAD.exec(String(row.body ?? ""))?.[1] !== row.head.sha).map((row: any) => ({ number: Number(row.number), branch: String(row.head.ref) }));
     return { ...(dates.length ? { lastPublish: dates.at(-1)! } : {}), blocking };
   } catch { return { blocking: [], unknown: true }; }
 }
