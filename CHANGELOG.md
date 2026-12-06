@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- `ahub export --format jsonl --read-only [--cursor C] [--limit N]` is a versioned (`agent-hub.events-export/v1`), read-only, incremental export of `events.jsonl`: content-free rows keyed by a byte-offset `seq` and the stable `projectId`, then one trailer with `exported`, `nextCursor` and `incomplete` with the gap bounds when rotation, an unparsable row or a replaced log cost rows. It writes nothing and needs no daemon (Refs #1959).
 - The Claude plugin uses the native agent-suite MCP relay when it advertises relay contract v1, and falls back to its bundled Bun relay otherwise (Refs #1942).
 - In shared-host mode, an uncaught control callback error on WebSocket or MCP stops only its project. Other projects keep serving (Refs #1779).
 - Dependencies: `@staix/cli-output` is pinned exactly to 0.1.6, the `@staix/agent-mem` floor is raised to 0.50.0 and `@staix/agent-review` to exactly 0.17.3, which pin the same cli-output, so recovery accepts them (STAIxBWLB/cli-output#48). No TypeScript behavior change (cli-output 0.1.6 fixes Rust-crate Indic and Lam-Alef widths).
