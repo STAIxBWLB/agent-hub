@@ -17,6 +17,8 @@ const models = (() => {
 let pollStarted = false;
 let pollStopped = false;
 let toolSteps = 0;
+// #1967 T2: steps are counted from the logical turn's first agent_start to its agent_settled; a native retry's agent_start inside it does not reset them.
+let logicalTurnOpen = false;
 let lastActivity = 0;
 let usageSeq = 0;
 let shellSeq = 0;
@@ -221,8 +223,8 @@ export default function(pi: ExtensionAPI): void {
     catch { /* title observation must not disrupt the native session */ }
   });
   // Native retries/continuations emit more starts before the one logical agent_settled.
-  pi.on("agent_start", async () => { toolSteps = 0; forcedFailure = ""; turnGeneration++; activePromptId = pendingPromptId ?? activePromptId; pendingPromptId = undefined; await post("/event", { type: "agent_start", sessionId, ...(typeof pi.getSessionName === "function" ? { sessionName: pi.getSessionName() ?? "", titleEpoch, titleRevision } : {}), generation: turnGeneration, ...(activePromptId ? { promptId: activePromptId } : {}) }); });
-  pi.on("model_select", async (_event: any, ctx: any) => { runtimeCtx = ctx; if (ctx.model?.provider && ctx.model.provider !== "agent-hub-local") ctx.shutdown?.(); else try { await post("/event", { type: "pi_model", sessionId, model: ctx.model ? { id: ctx.model.id } : undefined }); } catch { /* optional telemetry */ } });
+  pi.on("agent_start", async () => { if (!logicalTurnOpen || forcedFailure) toolSteps = 0; logicalTurnOpen = true; forcedFailure = ""; turnGeneration++; activePromptId = pendingPromptId ?? activePromptId; pendingPromptId = undefined; await post("/event", { type: "agent_start", sessionId, ...(typeof pi.getSessionName === "function" ? { sessionName: pi.getSessionName() ?? "", titleEpoch, titleRevision } : {}), generation: turnGeneration, ...(activePromptId ? { promptId: activePromptId } : {}) }); });
+  pi.on("model_select", async (_event: any, ctx: any) => { runtimeCtx = ctx; if (ctx.model?.provider && ctx.model.provider !== "agent-hub-local") { try { await post("/event", { type: "model_select_foreign", sessionId, provider: String(ctx.model.provider).slice(0, 64) }); } catch { /* the shutdown below stays authoritative */ } ctx.shutdown?.(); } else try { await post("/event", { type: "pi_model", sessionId, model: ctx.model ? { id: ctx.model.id } : undefined }); } catch { /* optional telemetry */ } });
   pi.on("before_agent_start", async (event: any, ctx: any) => {
     if (ctx.model?.provider && ctx.model.provider !== "agent-hub-local") { ctx.abort?.(); return { systemPrompt: event.systemPrompt }; }
     return undefined;
@@ -236,6 +238,7 @@ export default function(pi: ExtensionAPI): void {
     return undefined;
   });
   pi.on("agent_settled", async (_event: any, ctx: any) => {
+    logicalTurnOpen = false;
     let release!: () => void;
     const current = new Promise<void>(resolve => { release = resolve; });
     settlement = current;

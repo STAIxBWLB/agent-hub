@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- A Pi owner that is killed by a signal or ends itself with `ctx.shutdown()` now logs a distinct exit cause (signal, stderr tail, last native event, the provider a `model_select` named) and restarts once under `pi.auto_start`; the same cause within ten minutes does not restart again. The Pi step ceiling counts from a logical turn's start to `agent_settled`, so a native retry no longer resets it, and `ahub doctor` warns when a project file sets `pi.max_steps` below the default, naming the file and key. The pre-offer route probe moved to spec #1973 (Refs #1967).
 - Codex 0.174.0 skill listing is verified through `codex-capabilities` on macOS arm64 (Refs #888).
 - The compat publisher no longer stops on a merged or closed bot PR whose head was changed by hand: it reports it once and skips it, and an open bot PR with a foreign head is reported (number, id, version) and skipped for its own id and version while every other action still runs. The daily watch report adds a publisher health line with the last bot compat PR and any blocking PR (Refs #1966).
 - Pi 1.8.0 is verified for model-free extension loading, RPC session identity and managed tool receipts on macOS arm64 (Refs #888).
