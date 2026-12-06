@@ -74,7 +74,8 @@
     },
     "codex-capabilities": {
       "verified": [
-        "0.166.0"
+        "0.166.0",
+        "0.174.0"
       ],
       "gate": "contract"
     },

@@ -81,6 +81,15 @@ for (const kind of ["kimi", "qwen", "codex"] as const) {
   });
 }
 
+test("Codex 0.174.0 lists enabled skills without trust, with nearby versions still refused", () => {
+  const answer = { data: [{ skills: [{ name: "imagegen", description: "Image tool", enabled: true },
+    { name: "disabled", description: "Disabled tool", enabled: false }] }] };
+  expect(codexSkillsManifest("0.174.0", answer, 1).capabilities.map(row => row.name)).toEqual(["imagegen"]);
+  for (const version of ["0.173.0", "0.174.1", "0.174.0-rc.1"]) {
+    expect(codexSkillsManifest(version, answer, 1).capabilities).toEqual([]);
+  }
+});
+
 test("a trust change is read on every call: a revoke and a later trust work on a running peer without a restart", async () => {
   const peer = await acpRig("kimi", UNTESTED.kimi);
   expect((await peer.capabilityManifest()).capabilities).toHaveLength(0);
