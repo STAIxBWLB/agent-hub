@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { DEFAULT_ROTATE, parseRotate, RotationPolicy, type RotationInput } from "../src/hub/rotation.ts";
+import { parseRotate, RotationPolicy } from "../src/hub/rotation.ts";
+
+type RotationInput = Parameters<RotationPolicy["evaluate"]>[1];
+const DEFAULT_ROTATE = parseRotate(undefined);
 
 const input = (over: Partial<RotationInput> = {}): RotationInput => ({ tokens: 250_000, calls: 10, idleMs: 0, session: "s1", turnEnded: true, toolCallOpen: false, pendingDeliveries: 0, personAttached: false, checkpointRefused: false, ...over });
 const policy = (mode: "off" | "shadow" | "enforce") => new RotationPolicy(() => ({ ...DEFAULT_ROTATE, mode }));

@@ -1,8 +1,8 @@
 /** Opt-in rotation of hub-owned headless sessions at a context threshold (#1972, usage governor H3). Policy and shadow mode only. */
-export type RotateMode = "off" | "shadow" | "enforce";
+type RotateMode = "off" | "shadow" | "enforce";
 export interface RotateConfig { mode: RotateMode; at_tokens: number; after_calls: number; after_idle_min: number }
 /** Off by default; the person has not decided automatic rotation as a default. */
-export const DEFAULT_ROTATE: RotateConfig = { mode: "off", at_tokens: 200_000, after_calls: 300, after_idle_min: 60 };
+const DEFAULT_ROTATE: RotateConfig = { mode: "off", at_tokens: 200_000, after_calls: 300, after_idle_min: 60 };
 
 /** `budget.rotate` is a nested block, so a project file replaces it whole; fill each missing key from the default. */
 export function parseRotate(raw: unknown): RotateConfig {
@@ -12,7 +12,7 @@ export function parseRotate(raw: unknown): RotateConfig {
   return { mode, at_tokens: n(r.at_tokens, DEFAULT_ROTATE.at_tokens), after_calls: n(r.after_calls, DEFAULT_ROTATE.after_calls), after_idle_min: n(r.after_idle_min, DEFAULT_ROTATE.after_idle_min) };
 }
 
-export interface RotationInput {
+interface RotationInput {
   /** Active-context tokens from a fresh current-session reading, or null when unknown. */
   tokens: number | null;
   /** Calls in the current session, or null when the host does not count them. */
@@ -29,7 +29,7 @@ export interface RotationInput {
   /** The checkpoint flow refuses private-turn and PII work, and a refused checkpoint means no rotation. */
   checkpointRefused: boolean;
 }
-export type RotationDecision =
+type RotationDecision =
   | { action: "none"; reason: "off" | "below" | "unknown" | "already_logged" }
   | { action: "wait"; reason: "turn_open" | "tool_call_open" | "delivery_pending" }
   | { action: "notice"; reason: string }
