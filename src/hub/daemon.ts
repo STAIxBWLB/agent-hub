@@ -1,4 +1,5 @@
 import { hostedControlWebSocket, type HostLaunchOptions } from "./host.ts";
+import { PiRouteProbe } from "./pi-route-probe.ts";
 import { PiRestartLedger, piExitReason, piRestartableReason } from "./pi-exit-policy.ts";
 import { dispatchControlMessage } from "./control/dispatch.ts";
 import { PeerActivityTracker } from "./peer-activity.ts";
@@ -1948,6 +1949,13 @@ export async function startDaemon(opts: DaemonOptions) {
   };
   const piCallsInFlight = () => [...piReceiptLedgers.values()].reduce((n, ledger) => n + ledger.inFlight, 0);
   /** PII needs a positively confirmed campus gateway; unknown never counts as on campus. */
+  // #1967 T4: Pi's gateway route is probed with one task-free request (cached 60 s) before routing offers it work; the key stays inside OmniRoute.
+  const piRouteProbe = new PiRouteProbe(async () => {
+    if (!config.pi.enabled || config.pi.backend === "mlx") return "skip";
+    try { await omni.chat({ model: config.pi.dgx_coding, messages: [{ role: "user", content: "agent-hub route probe: reply OK" }], max_tokens: 1 }, { signal: AbortSignal.timeout(8_000) }); return "ok"; }
+    catch (error) { return /no model gateway|no OmniRoute API key/.test(error instanceof Error ? error.message : "") ? "skip" : "fail"; }
+  });
+  const piRouteFailing = (): Record<string, string> => { const reason = bus.peers.has("pi") ? piRouteProbe.failing(Date.now()) : undefined; return reason ? { pi: reason } : {}; };
   const onCampus = (): Promise<boolean> => omni.onCampus();
   inference = new Inference(config.inference, { omni, fixedModel: () => activeRouting().local.fixed_model, log });
 
@@ -2925,7 +2933,7 @@ export async function startDaemon(opts: DaemonOptions) {
     recordCohort: (c) => event({ type: "cohort", ...c }),
     // The trace holds peer names and numbers only (never task text): it is the inputs a later check of the prediction needs.
     recordSplit: (task, p, where) => event({ type: "split", task, where, verdict: p.verdict, ...(p.single ? { single: p.single, splitS: p.splitS, singleS: p.singleS } : {}), ...(p.verdict === "unknown" ? { reason: p.trace.at(-1)!.replace(/^ {2}unknown: /, "").slice(0, 200) } : {}), trace: p.trace.slice(1).map((l) => l.trim()).slice(0, 10) }),
-    failing: () => ({ ...bus.failingPeers(), ...Object.fromEntries(reviewerUnavailable) }),
+    failing: () => ({ ...bus.failingPeers(), ...Object.fromEntries(reviewerUnavailable), ...piRouteFailing() }),
     held: () => Object.fromEntries(bus.knownPeers().flatMap((peer) => { const hold = queueHold(peer); return hold ? [[peer, hold]] : []; })),
   });
   startupTimings.mark("task_board");
