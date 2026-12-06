@@ -202,7 +202,7 @@ import { corpusEvidence } from "./corpus-evidence.ts";
 import { Briefs, preferRecordItems, type NativeItem, type BriefTask } from "../memory/brief.ts";
 import { Board, isClosedTaskState, taskProposalAt, taskHasStarted, CLASSES, type Task, type TaskClass } from "./board.ts";
 import { UsageRollup } from "./usage-rollup.ts";
-import { Budget, readNativeQuota } from "./budget.ts";
+import { Budget, readNativeQuota, type QuotaRow } from "./budget.ts";
 import { earlyBudgetWarning, projectExhaustion, windowLeft, WINDOW_MINS, type ExhaustionProjection } from "./budget-projection.ts";
 import { remoteEnvelope, HUB } from "./envelope.ts";
 import { applyTurnAttribution, turnAttribution } from "./turn-attribution.ts";
@@ -2887,7 +2887,7 @@ export async function startDaemon(opts: DaemonOptions) {
         () => boundedSafe(text)) : screen();
     },
     recordScreen: (record) => event({ type: "pii_screen", ...record }),
-    quota: (): ReturnType<Budget["headroom"]> => projectBudgetHeadroom(budget.headroom(), accountMembers), // budget is built below; this runs at assignment time
+    quota: (): Record<string, QuotaRow> => { const paces = budget.pace(); return projectBudgetHeadroom(Object.fromEntries(Object.entries(budget.headroom()).map(([peer, row]) => [peer, { ...row, ...paces[peer] }])), accountMembers); }, // budget is built below; this runs at assignment time
     get review() { return config.review; },
     reviewBudget: () => {
       return { paused: Object.fromEntries(SUPPORTED_PEERS.flatMap(peer => { const paused = budget.reviewerPause(peer); return paused ? [[peer, paused]] : []; })), manualPaused: [...manualPaused] };

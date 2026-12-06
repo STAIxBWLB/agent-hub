@@ -1,7 +1,7 @@
-import type { Budget, BudgetHooks, Moved, PauseRecord } from "./budget.ts";
+import type { Budget, BudgetHooks, Moved, PauseRecord, QuotaRow } from "./budget.ts";
 
 export type BudgetAccountMembers = (account: string) => readonly string[];
-type Headroom = ReturnType<Budget["headroom"]>;
+type Headroom = Record<string, QuotaRow>;
 
 /** Membership comes only from the host's startup-bound registry/declarations, never from model text. */
 function memberIds(account: string, members: BudgetAccountMembers): string[] {

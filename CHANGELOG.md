@@ -7,6 +7,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - Codex 0.174.0 is verified for the app-server handshake (watched, never a gate) from the hosted model-free receipt; `codex-review` 0.174.0 stays unverified until a model-backed review produces a verdict (Refs #888).
 
 - Periodic memory sync honors the memory home's opt-in placement checkpoint when the journal object size bound is reached (Refs #1979).
+- Assignment prefers, among peers of one kind, the account whose quota window is burning slowest (used over elapsed share of the window, from the hub's own gating readings), and deprioritizes one that would run out inside the class's typical task. Pace never crosses kinds, an unknown reading leaves the order unchanged, and the assignment note records the pace and the reason (Refs #1971).
 
 ## 0.54.0
 

@@ -1,4 +1,5 @@
 import { quotaAccountUsage, type QuotaAccountUsage, type QuotaAccountReading } from "./quota-account.ts";
+import { accountPace } from "./pace.ts";
 import type { AdapterDefinition } from "../adapters/registry-types.ts";
 import type { Database } from "./db-schema.ts";
 import { openHubDatabase } from "./db-schema.ts";
@@ -9,6 +10,8 @@ import { quotaUsageGainAtLeast } from "./budget-projection.ts";
 import { windowKind, type WindowKind } from "./window-kind.ts";
 export { windowKind, type WindowKind };
 
+/** One routing quota row: the binding window's headroom and reset, and (#1971) the pace of the gating readings. */
+export interface QuotaRow { headroom: number; resetsAt?: number; pace?: number; exhaustsInMs?: number }
 export interface UsageWindow {
   id: "5h" | "week" | "tokens";
   /** 0..1 */
@@ -734,6 +737,17 @@ export class Budget {
       const binding = fresh.filter((r) => r.used === used);
       const resetsAt = binding.some((r) => r.resetsAt === undefined) ? undefined : Math.max(...binding.map((r) => r.resetsAt!));
       return [[peer, { headroom: 1 - used, ...(resetsAt !== undefined ? { resetsAt } : {}) }]];
+    }));
+  }
+
+  /**
+   * #1971: per peer, the pace of its gating readings (used over the elapsed share of the window) and the time until it runs out at that burn. Only gating readings count, so a stale, reset or count-only
+   * reading adds nothing; a peer with no usable pace is absent from the row's fields, never zero.
+   */
+  pace(): Record<PeerId, { pace?: number; exhaustsInMs?: number }> {
+    return Object.fromEntries([...this.readings.keys()].flatMap(peer => {
+      const row = accountPace(this.gating(peer), this.now());
+      return row.pace === undefined && row.exhaustsInMs === undefined ? [] : [[peer, row]];
     }));
   }
 
