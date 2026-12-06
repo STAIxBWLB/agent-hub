@@ -18,7 +18,7 @@ Or use the matching GitHub release:
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.53.0
+bun add -g github:STAIxBWLB/agent-hub#v0.54.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -58,6 +58,12 @@ A project whose hub is stopped is upgraded without starting it: `ahub upgrade
 --to <version>` in it only retargets its runtime selection, and `ahub upgrade
 --all-stopped --to <version>` does that for every stopped project at once
 (`--dry-run` lists each one first).
+
+## Upgrading to 0.54.0
+
+Nothing changes until you use something new, with two exceptions that apply on upgrade. A Pi peer that dies from a signal or shuts itself down now restarts once under `pi.auto_start`, and its step ceiling counts a whole logical turn, so a native retry no longer resets it. `ahub doctor` warns when a project file sets `pi.max_steps` below the default. A project without an explicit `pi.cmd` can pin a verified Pi with `ahub agents install pi`, and then uses that hub-owned install. Optional settings are added (`bus.hold_notice_ms`, `decision_mode = "enforce"` on an adec route, `[inference] triage_adec` in `routing.toml`); a 0.53.0 hub refuses the first two, so set them only once every hub on the project runs 0.54.0. Release N-1 for 0.54.x is 0.53.0.
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.54.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
 ## Upgrading to 0.53.0
 

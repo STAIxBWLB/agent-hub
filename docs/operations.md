@@ -4406,14 +4406,23 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.53.0 | 2026-12-05 |
+| 17 | v0.26.0 | 2026-11-01 | v0.54.0 | 2026-12-06 |
 
-Through 2026-12-05, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
+Through 2026-12-06, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.51.x, N-1 is 0.50.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.54.x, N-1 is 0.53.0,
+the latest published patch of 0.53.x (declared `@staix/agent-mem` `>=0.47.0 <1.0.0`,
+0.47.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
+patch on 0.54.x keeps that release baseline. For 0.53.x, N-1 is 0.52.0,
+the latest published patch of 0.52.x (declared `@staix/agent-mem` `>=0.47.0 <1.0.0`,
+0.47.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
+patch on 0.53.x keeps that release baseline. For 0.52.x, N-1 is 0.51.0,
+the latest published patch of 0.51.x (declared `@staix/agent-mem` `>=0.42.0 <1.0.0`,
+0.43.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
+patch on 0.52.x keeps that release baseline. For 0.51.x, N-1 is 0.50.0,
 the latest published patch of 0.50.x (declared `@staix/agent-mem` `>=0.42.0 <1.0.0`,
 0.43.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
 patch on 0.51.x keeps that release baseline. For 0.50.x, N-1 is 0.49.1,

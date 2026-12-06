@@ -4,6 +4,9 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+## 0.54.0
+
+- Release N-1 for 0.54.x is published 0.53.0, which declares agent-mem `>=0.47.0 <1.0.0`; its fixture lock pins the 0.47.0 that the 0.53.0 release resolved (with agent-review 0.17.1, cli-output 0.1.5 and mcp-stdio 1.2.1), with control protocol 17 (descriptor floor 16). Wire and protocol, `hub.db` format, memory store formats (agent-mem 0.48.0 to 0.50.0 raise no format floor) and MCP tools are unchanged and compatible both ways. Settings have a ceiling: a project that sets `bus.hold_notice_ms` in `.agenthub/` or `decision_mode = "enforce"` on a hub route is refused by a 0.53.0 hub, and a 0.53.0 hub ignores `[inference] triage_adec` in `routing.toml`. The `ahub launch-line` options and `ahub agents install pi` are not in the 0.53.0 CLI. The N-1 fixture and matrix pin that package; the separate protocol-16 fixture stays at 0.25.0.
 - `ahub launch-line <kind> --json` takes `[--exec <absolute-path|self>] [-- <launch arguments>]`: it keeps the launch's options or refuses with a fixed reason, prints a runnable executable on request, refuses a daemon older than 0.53.0 with nothing on stdout, and never prints a blank command. Companion CLI contract v3 records it (Refs #1963).
 - A Pi owner that is killed by a signal or ends itself with `ctx.shutdown()` now logs a distinct exit cause (signal, stderr tail, last native event, the provider a `model_select` named) and restarts once under `pi.auto_start`; the same cause within ten minutes does not restart again. The Pi step ceiling counts from a logical turn's start to `agent_settled`, so a native retry no longer resets it, and `ahub doctor` warns when a project file sets `pi.max_steps` below the default, naming the file and key. The pre-offer route probe moved to spec #1973 (Refs #1967).
 - Codex 0.174.0 skill listing is verified through `codex-capabilities` on macOS arm64 (Refs #888).
