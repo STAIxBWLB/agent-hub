@@ -19,6 +19,7 @@ export const NOT_A_CLI_VERSION: Readonly<Record<string, string>> = {
   "src/hub/sdlc.ts:RETIRED_WORKFLOW_FROM:0.13.0": "an agent-hub release number that retires a workflow",
   "src/hub/board.ts:Board.appendRunnerReceipt:0.26.0": "the agent-hub release recorded with a database schema step",
   "src/cli/kimi-plugin.ts:manifest.version:1.0.0": "the version of the plugin manifest the hub writes, not the Kimi CLI",
+  "src/cli/launch-line-plan.ts:LAUNCH_LINE_MIN_DAEMON:0.53.0": "the oldest agent-hub daemon a launch line may rest on (companion CLI contract v2), not an agent CLI",
 };
 
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
