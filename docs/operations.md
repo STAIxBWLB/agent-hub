@@ -295,7 +295,9 @@ and QUOTA, whether or not MODE is present.
 
 Agent-hub versions (#1385). A line above the Peers table names the running
 daemon's version, this console's, the global `ahub` on PATH (read from its
-`package.json`, never run) and the installed Claude plugin (one bounded
+`package.json` or from the active agent-suite install receipt when PATH
+points to the suite launcher, without running `ahub`) and the installed
+Claude plugin (one bounded
 `claude plugin list --json` read when the console starts). One older than the
 daemon reads `(older)` in the attention tone, by the comparison `ahub doctor`
 prints; a value that cannot be read is `unknown` and is never flagged. AHUB is
