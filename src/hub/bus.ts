@@ -932,7 +932,7 @@ export class Bus {
     }
     if (explicitAcceptedDisposition) this.activeDeliveries.delete(id);
     // #1946: a pending held hint was built before this resolution; rebuild it from the rows still held so it never names the settled one.
-    if (record.state === "needs_review" && !remoteId(record.peer) && this.prefaces.get(record.peer)?.body.split("\n\n").some(block => HELD_HINT_HEADER.test(block))) this.prefaceHeld(record.peer);
+    if (record.state === "needs_review" && !remoteId(record.peer) && this.prefaces.get(record.peer)?.body.split("\n\n").some(block => HELD_HINT_HEADER.test(block))) { this.prefaceHeld(record.peer); this.persist(); } // persisted, or a restart reloads the stale hint from the snapshot
     this.refreshRecoveryHold(record.peer);
     this.onQueues?.();
     void this.drain(record.peer);

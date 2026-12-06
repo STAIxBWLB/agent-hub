@@ -249,3 +249,21 @@ test("holdNoticeDelivery reads the delivery id after a peer id that contains a c
   expect(holdNoticeDelivery("x:hold:claude:work:row-1:repeat")).toBe("row-1");
   expect(holdNoticeDelivery("x:hold:kimi:a-b:c")).toBe("c");
 });
+
+test("a resolved held row stays out of the held hint after a hub restart", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-hold-1946-restart-"));
+  const options = { file: join(dir, "hub.db"), projectRoot: dir, projectId: "hold", instanceId: "h" };
+  let bus = new Bus({ batchMs: 0, journal: new DeliveryJournal(options) }), peer = new HoldPeer("kimi"); bus.add(peer); await peer.start();
+  try {
+    bus.publish(newEnvelope(USER, "SECRET ORIGINAL BODY", { to: ["kimi"] })); await settle();
+    const row = bus.queueList("kimi", true)[0]!;
+    bus.deliveryReceipt("kimi", { id: row.id, state: "needs_review", reason: ACP_STOPPED_BEFORE_SETTLEMENT, holdsSelf: true }); await settle();
+    bus.resolveDelivery(row.id, bus.queueList("kimi", true).find(r => r.id === row.id)!.revision, "discard", "operator settled it");
+    bus.closeJournal();
+    bus = new Bus({ batchMs: 0, journal: new DeliveryJournal(options) }); peer = new HoldPeer("kimi"); bus.add(peer); await peer.start();
+    const later = newEnvelope(USER, "later work", { to: ["kimi"] });
+    bus.publish(later); await settle();
+    expect(peer.got.map(e => e.id)).toContain(later.id);
+    expect(JSON.stringify(peer.got)).not.toContain(row.id);
+  } finally { bus.closeJournal(); rmSync(dir, { recursive: true, force: true }); }
+});

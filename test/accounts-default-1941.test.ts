@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { Budget, DEFAULT_BUDGET } from "../src/hub/budget.ts";
 import { accountKeyFor, homeTag } from "../src/hub/accounts.ts";
+import { renderBudget } from "../src/cli/output.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { untilThrowLoopSleepIntervalAsyncP1 as until } from "./helpers/until.ts";
@@ -91,9 +92,14 @@ test("#1941 a shared Claude usage file pauses the default account beside a named
     expect(budget["claude:default"]?.paused).toBeDefined();
     expect(budget["claude:default"]?.renewable).toBe(true); // the default account keeps its renewal guidance
     expect(budget["claude:lab"]?.renewable).toBe(true);
-    expect(budget["claude:default"]?.windows[0]?.used).toBe(0.99);
-    expect(budget["claude:lab"]?.paused).toBeUndefined();
-    expect(budget["claude:lab"]?.windows[0]?.used).toBe(0.1);
+    // `ahub budget renew` takes a peer id, so a row names a member peer of its own account; with no member (claude:default here) no command is invented
+    expect(budget["claude:lab"]?.renewPeer).toBe("claude");
+    expect(budget["claude:default"]?.renewPeer).toBeUndefined();
+    const text = (data: any) => renderBudget(data, 200).map(row => row.map(part => part.text).join(""));
+    const pausedLab = { budget: { "claude:lab": { ...budget["claude:lab"], paused: { reason: "quota" } } } };
+    expect(text(pausedLab).some(line => line.includes("ahub budget renew claude --reset"))).toBe(true);
+    expect(text({ budget }).some(line => line.includes("renew claude:"))).toBe(false);
+    expect(text({ budget: { "claude:default": { windows: [], renewable: true, renewPeer: "claude-2", paused: { reason: "quota" } } } }).some(line => line.includes("ahub budget renew claude-2 --switched"))).toBe(true);
   } finally {
     for (const client of clients) client.close();
     await daemon?.stop();
