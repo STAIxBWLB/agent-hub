@@ -1013,6 +1013,7 @@
   "src/cli/skills-install.ts:MAX_FILES:constant:MAX_FILES=256#0": "safety floor",
   "src/cli/skills-install.ts:MAX_FILE_BYTES:constant:MAX_FILE_BYTES=1024 * 1024#0": "safety floor",
   "src/cli/skills-install.ts:MAX_TREE_BYTES:constant:MAX_TREE_BYTES=8 * 1024 * 1024#0": "safety floor",
+  "src/cli/skills-install.ts:suiteLinkVersion:inline:info.size > 64 * 1024=64 * 1024#0": "safety floor",
   "src/cli/smoke-pty-bridge.ts:<anonymous>:inline:setTimeout=250#0": "operational",
   "src/cli/smoke-pty-bridge.ts:PARENT_HARD_EXIT_MS:constant:PARENT_HARD_EXIT_MS=3000#0": "operational",
   "src/cli/smoke-pty-bridge.ts:PARENT_POLL_MS:constant:PARENT_POLL_MS=250#0": "operational",

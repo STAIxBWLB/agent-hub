@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, realpathSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { SUPPORTED_PEERS } from "../src/adapters/registry.ts";
 import {
   SKILL_HOSTS, SKILL_MARKER, applySkillPlan, applySkillUndo, hostSkillDir, installHubSkills,
-  skillHostStates, skillInstallPlan, skillStateRow, skillUndoPlan,
+  skillHostStates, skillInstallPlan, skillRepairs, skillStateRow, skillUndoPlan,
 } from "../src/cli/skills-install.ts";
 import { VERSION } from "../src/version.ts";
 
@@ -25,7 +25,7 @@ function fixture(hosts: readonly string[] = SKILL_HOSTS) {
   const source = join(root, "source");
   writeTree(source, "ahub-status", "# status\n");
   writeTree(source, "ahub", "# person control\n");
-  const env: NodeJS.ProcessEnv = {};
+  const env: NodeJS.ProcessEnv = { AGENT_SUITE_HOME: join(root, "suite") };
   for (const host of hosts) mkdirSync(dirname(hostSkillDir(host as never, home, env)), { recursive: true });
   return { root, home, env, source };
 }
@@ -355,4 +355,135 @@ test("the doctor row fails for a missing tree and warns for a tree the hub does 
   const foreign = skillStateRow(skillHostStates(f, expected));
   expect(foreign.ok).toBeUndefined();
   expect(foreign.detail).toContain("pi foreign");
+});
+
+let stageCount = 0;
+function stagePackage(f: ReturnType<typeof fixture>, version: string, name = "@staix/agent-hub", base = join(f.root, "suite", "pkgs", "ahub")): string {
+  const pkg = join(base, `pkg-${stageCount++}-${version}`);
+  mkdirSync(pkg, { recursive: true });
+  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name, version }));
+  for (const skill of expected) writeTree(join(pkg, "plugins", "agent-hub", "skills"), skill, `# ${skill}\n`);
+  return join(pkg, "plugins", "agent-hub", "skills");
+}
+
+function linkSkills(f: ReturnType<typeof fixture>, host: string, skills: string): void {
+  mkdirSync(skillsDir(f, host), { recursive: true });
+  for (const skill of expected) symlinkSync(join(skills, skill), skillDir(f, host, skill));
+}
+
+test("suite links into a package at the running version grade suite and the row is ok", () => {
+  const f = fixture(["qwen"]);
+  linkSkills(f, "qwen", stagePackage(f, VERSION));
+  const state = skillHostStates(f, expected).find(item => item.host === "qwen")!;
+  expect(state.state).toBe("suite");
+  const row = skillStateRow(skillHostStates(f, expected));
+  expect(row.ok).toBe(true);
+  expect(row.detail).toBe("qwen suite");
+});
+
+test("suite links into a package at another version fail the row with the suite repair", () => {
+  const f = fixture(["qwen"]);
+  linkSkills(f, "qwen", stagePackage(f, "0.0.1"));
+  const row = skillStateRow(skillHostStates(f, expected));
+  expect(row.ok).toBe(false);
+  expect(skillRepairs(skillHostStates(f, expected))).toEqual({ suite: true, setup: false });
+});
+
+test("links outside an agent-hub package stay linked, and setup leaves suite links untouched", () => {
+  const f = fixture(["qwen", "pi"]);
+  const suite = stagePackage(f, VERSION);
+  linkSkills(f, "qwen", suite);
+  linkSkills(f, "pi", stagePackage(f, VERSION, "other-package"));
+  const states = skillHostStates(f, expected);
+  expect(states.find(item => item.host === "qwen")!.state).toBe("suite");
+  expect(states.find(item => item.host === "pi")!.state).toBe("linked");
+  expect(skillStateRow(states).ok).toBeUndefined();
+  applySkillPlan(f.source, skillInstallPlan(f.source, f));
+  expect(lstatSync(skillDir(f, "qwen", "ahub")).isSymbolicLink()).toBe(true);
+});
+
+test("a stale suite link is not masked by a linked skill, and mixed owners need both repairs", () => {
+  const f = fixture(["qwen", "pi"]);
+  const skills = stagePackage(f, "0.0.1");
+  mkdirSync(skillsDir(f, "qwen"), { recursive: true });
+  symlinkSync(join(skills, "ahub"), skillDir(f, "qwen", "ahub"));
+  symlinkSync(join(f.root, "elsewhere"), skillDir(f, "qwen", "ahub-status"));
+  mkdirSync(join(f.root, "elsewhere"));
+  const states = skillHostStates(f, expected);
+  const qwen = states.filter(item => item.host === "qwen");
+  expect(skillStateRow(qwen).ok).toBe(false);
+  expect(skillRepairs(qwen)).toEqual({ suite: true, setup: false });
+  // pi has a config home and no skills: marker-copy repair too
+  expect(skillRepairs(states)).toEqual({ suite: true, setup: true });
+});
+
+test("a link to another skill of the package is not a suite link", () => {
+  const f = fixture(["qwen"]);
+  const skills = stagePackage(f, VERSION);
+  mkdirSync(skillsDir(f, "qwen"), { recursive: true });
+  symlinkSync(join(skills, "ahub-status"), skillDir(f, "qwen", "ahub"));
+  symlinkSync(join(skills, "ahub-status"), skillDir(f, "qwen", "ahub-status"));
+  expect(skillHostStates(f, expected).find(item => item.host === "qwen")!.state).toBe("linked");
+});
+
+test("a stale link through the suite current alias asks for PATH, not sync; a versioned link keeps sync", () => {
+  const f = fixture(["qwen", "pi"]);
+  const skills = stagePackage(f, "0.0.1");
+  const pkg = dirname(dirname(dirname(skills)));
+  const alias = join(f.root, "suite", "pkgs", "ahub", "current");
+  symlinkSync(pkg, alias);
+  mkdirSync(skillsDir(f, "qwen"), { recursive: true });
+  for (const skill of expected) symlinkSync(join(alias, "plugins", "agent-hub", "skills", skill), skillDir(f, "qwen", skill));
+  const qwen = skillHostStates(f, expected).filter(item => item.host === "qwen");
+  expect(skillStateRow(qwen).ok).toBe(false);
+  expect(skillRepairs(qwen)).toEqual({ suite: false, setup: false, path: "0.0.1" });
+  linkSkills(f, "pi", skills);
+  const pi = skillHostStates(f, expected).filter(item => item.host === "pi");
+  expect(skillRepairs(pi)).toEqual({ suite: true, setup: false });
+});
+
+test("a package.json that is not a small regular file leaves the link as linked", () => {
+  const f = fixture(["qwen"]);
+  const skills = stagePackage(f, VERSION);
+  const manifest = join(dirname(dirname(dirname(skills))), "package.json");
+  rmSync(manifest);
+  mkdirSync(manifest);
+  linkSkills(f, "qwen", skills);
+  expect(skillHostStates(f, expected).find(item => item.host === "qwen")!.state).toBe("linked");
+});
+
+test("agent-hub packages outside the suite home, and unrelated current directories, stay linked", () => {
+  const f = fixture(["qwen", "pi"]);
+  linkSkills(f, "qwen", stagePackage(f, VERSION, "@staix/agent-hub", join(f.root, "elsewhere")));
+  expect(skillHostStates(f, expected).find(item => item.host === "qwen")!.state).toBe("linked");
+  linkSkills(f, "pi", stagePackage(f, "0.0.1", "@staix/agent-hub", join(f.root, "other", "current")));
+  const pi = skillHostStates(f, expected).find(item => item.host === "pi")!;
+  expect(pi.state).toBe("linked");
+  expect(pi.suiteStale).toBeUndefined();
+});
+
+test("a suite home reached through a symlink still anchors suite links and the current alias", () => {
+  const f = fixture(["qwen"]);
+  const spelled = join(f.root, "spelled-suite");
+  symlinkSync(join(f.root, "suite"), spelled);
+  f.env.AGENT_SUITE_HOME = spelled;
+  const skills = stagePackage(f, "0.0.1");
+  const alias = join(f.root, "suite", "pkgs", "ahub", "current");
+  symlinkSync(dirname(dirname(dirname(skills))), alias);
+  const physical = join(realpathSync(f.root), "suite", "pkgs", "ahub", "current");
+  mkdirSync(skillsDir(f, "qwen"), { recursive: true });
+  // asuite writes links through the physical store's alias; the environment spells the home through a symlink
+  for (const skill of expected) symlinkSync(join(physical, "plugins", "agent-hub", "skills", skill), skillDir(f, "qwen", skill));
+  const qwen = skillHostStates(f, expected).filter(item => item.host === "qwen");
+  expect(qwen[0]!.state).toBe("stale");
+  expect(skillRepairs(qwen)).toEqual({ suite: false, setup: false, path: "0.0.1" });
+});
+
+test("a pkgs/ahub directory that is a symlink out of the suite home does not anchor suite links", () => {
+  const f = fixture(["qwen"]);
+  const skills = stagePackage(f, VERSION, "@staix/agent-hub", join(f.root, "external"));
+  mkdirSync(join(f.root, "suite", "pkgs"), { recursive: true });
+  symlinkSync(join(f.root, "external"), join(f.root, "suite", "pkgs", "ahub"));
+  linkSkills(f, "qwen", skills);
+  expect(skillHostStates(f, expected).find(item => item.host === "qwen")!.state).toBe("linked");
 });
