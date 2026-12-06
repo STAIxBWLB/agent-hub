@@ -68,7 +68,7 @@ import { readMergeQueue, type DeliveryTask, type MergeQueue } from "./sdlc-queue
 import { INLINE_MERGE_READBACK_DEADLINE_MS, MERGE_READBACK_DEADLINE_MS, adoptMergeGates, guardedMerge, mergeModeFor, mergeView, readAdoptMergeEvidence, requiredChecksFor, type MergeView } from "./sdlc-merge.ts";
 import { mirrorVerdict as mirrorToGitHub, type MirrorVerdict } from "./sdlc-mirror.ts";
 import { CODE_SCOPE_LINE, evidenceOnlyNotice, type ReviewScope } from "./review-scope.ts";
-import type { HubReviewRecord } from "./review-ledger.ts";
+import type { HubReviewRecord, HubRounds } from "./review-ledger.ts";
 import { DEFAULT_MAX_NITS, parseReviewFindings, findingsForHead, findingHead as resolveFindingHead, findingTally, findingFollowUps, positionalFindingId, type ReviewFinding, type ReviewFindingSet } from "./review-findings.ts";
 import type { ReleaseReportPolicy } from "./sdlc-release.ts";
 import { loadRoleCatalog, taskRole, taskRoleText, type RoleCatalog } from "./roles.ts";
@@ -3259,6 +3259,7 @@ export class Tasks {
 
   /** `override`: a person's explicit assign, which past refusals do not block and which drops an agent's reservation (#207). */
   private async assignOwner(task: Task, by: PeerId, opts: { current?: () => void; conductorManual?: true; queueOverride?: "owner"; candidates?: PeerId[]; namedOwner?: PeerId; event?: string; note?: string; reason?: TaskMoveReason; clearOnFail?: boolean; exclude?: PeerId[]; context?: string; contextWithheld?: boolean; claim?: boolean; override?: boolean; roster?: boolean; planner?: boolean; expectedFlowRevision?: number; refuseNamed?: "pre" | "plain"; plannerPull?: { revision: number; note: string; withheld: boolean; guard: () => void } } = {}): Promise<Task> {
+    if (by === USER) this.roundsHeld.delete(task.id); // the person acted (#1983)
     opts.current?.();
     if (by === HUB && !task.owner && ["backlog", "proposed"].includes(task.state) && plannedStartPending(task, this.d.now?.() ?? Date.now())) throw new PreEffectToolRefusal("planned start is in the future");
     if (task.state === "backlog" && !opts.plannerPull) throw new PreEffectToolRefusal(`task #${task.id}: pull backlog work before assigning it`);
@@ -7359,6 +7360,7 @@ export class Tasks {
     if (verdict === "approved") {
       const capacity = this.capacityBefore(task);
       this.heldReviews.delete(task.id);
+      this.roundsHeld.delete(task.id);
       const next = this.d.board.update(task.id, by, "approved", { state: "approved", rejections: 0, ...(reviewedHead && task.sdlc ? { sdlc: { ...task.sdlc, reviewedHead, stage: lifecycleStage(this.d.sdlc?.config() ?? sdlcConfig(undefined), "merge") } } : {}) }, note, flag);
       this.watchCi(next);
       notifyAcceptedReopens();
@@ -7395,7 +7397,7 @@ export class Tasks {
     this.watchCi(rejected);
     notifyAcceptedReopens();
     this.recordConsideredAfter(rejected, parsed.filter(finding => finding.disposition === "false_positive"), "review", findingHead ?? reviewedHead);
-    this.recordInLedger(rejected, by, "changes_requested", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn);
+    const rounds = this.recordInLedger(rejected, by, "changes_requested", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn);
     void this.mirrorVerdict(rejected, by, "changes_requested", reviewedHead ?? rejected.sdlc?.reviewedHead, note, withheld || observerExcluded);
     if (!evidenceOnly) this.releaseNotice(`task #${rejected.id}: review saved but recurring-finding proposal unavailable`, () => this.proposeRecurringFindings(rejected, by, parsed, withheld));
     if (!evidenceOnly) this.releaseNotice(`task #${rejected.id}: review saved but recurring-criterion proposal unavailable`, () => { this.proposeCriterionCandidates(rejected, by, withheld); this.proposeRemovalCandidates(by, withheld); });
@@ -7412,6 +7414,15 @@ export class Tasks {
       this.releaseNotice(`task ${this.publicTitle(rejected)}: could not tell its owner the approval was withdrawn`, () =>
         this.tell(rejected, `Task #${rejected.id}: ${by} withdrew approval and requests changes. Review the findings, then call hub_task_done with the updated head.`, pii));
       return result(rejected);
+    }
+    // #1983: arev's stop signal (stop_after changes_requested heads, the last two each naming a new blocking id) replaces moving the task to another peer:
+    // the person decides a redesign, a narrower spec or a split. Until the person acts, `tasks.escalate_after` does not move this task.
+    if (!evidenceOnly && rounds?.stop) { this.roundsHeld.add(rejected.id); this.askPersonForRounds(rejected, rounds); }
+    if (!evidenceOnly && this.roundsHeld.has(rejected.id)) {
+      const held = this.d.board.update(rejected.id, HUB, "reopened", { state: "in_progress" });
+      this.releaseNotice(`task ${this.publicTitle(held)}: could not tell ${held.owner ?? "its owner"} changes were requested`, () =>
+        this.tell(held, `Task #${held.id}: ${by} requests changes.${note ? ` ${this.screen(held, note, "review note", held.owner, withheld)}` : ""} The review rounds have stopped converging, so the person was asked to choose a redesign, a narrower spec or a split. Do not keep patching: fix only what the person decides, then call hub_task_done.`, pii, "owner", observerExcluded));
+      return result(held);
     }
     if (!evidenceOnly && rejected.rejections >= (this.d.escalateAfter?.() ?? ESCALATE_AFTER)) {
       let moved: Task;
@@ -7446,9 +7457,10 @@ export class Tasks {
    * happens here: a failed write is one console notice naming the cause and the next step, never a throw. A PII task, a private turn and a
    * withheld verdict write nothing, so such a head has no record and `arev gate` will not pass it.
    */
-  private recordInLedger(task: Task, by: PeerId, verdict: "approved" | "changes_requested", head: string | undefined, findings: ReviewFinding[], unmet: string[], coverage: unknown, withheld: boolean): void {
+  private recordInLedger(task: Task, by: PeerId, verdict: "approved" | "changes_requested", head: string | undefined, findings: ReviewFinding[], unmet: string[], coverage: unknown, withheld: boolean): HubRounds | undefined {
     const hook = this.d.reviewLedger;
-    if (!hook || withheld || this.isPii(task) || this.d.privateTurn?.(by) || !/^[a-f0-9]{40}$/.test(head ?? "")) return;
+    if (!hook || withheld || this.isPii(task) || this.d.privateTurn?.(by) || !/^[a-f0-9]{40}$/.test(head ?? "")) return undefined;
+    let rounds: HubRounds | undefined;
     const family: string = by === USER ? "human" : (this.d.adapterCatalog?.familyOf ?? familyOf)(by, this.d.instances?.()) ?? by;
     const implementerFamily = task.owner ? (this.d.adapterCatalog?.familyOf ?? familyOf)(task.owner, this.d.instances?.()) : undefined;
     const input: HubReviewRecord = { task: task.id, head: head!, ...(task.sdlc?.pr !== undefined ? { pr: task.sdlc.pr } : {}), reviewer: by, family,
@@ -7460,12 +7472,28 @@ export class Tasks {
       this.releaseNotice(`task #${task.id}: review saved but the AREV record for ${item.head} was not written (the next verdict of this task retries it; arev record writes it by hand)`, () => {
         try {
           const outcome = hook(task, item);
+          if (outcome.kind === "recorded" && outcome.rounds && item === input) rounds = outcome.rounds;
           // A skip is not a failure: it can never be recorded, so it is not queued; the reader is told once why.
           if (outcome.kind === "skipped") this.releaseNotice(`task #${task.id}: no AREV record for ${item.head}: ${outcome.why}`);
         } catch (error) { failed.push(item); throw error; }
       });
     }
     if (failed.length) this.ledgerPending.set(task.id, failed);
+    return rounds;
+  }
+
+  /** Tasks whose review rounds stopped converging (#1983): `escalate_after` leaves them alone until the person acts. In memory, so a restart lets escalate_after fire once more. ponytail: persist it if restarts matter. */
+  private readonly roundsHeld = new Set<number>();
+
+  /** The person's decision request: reason rounds, counts and paths only, never finding text. The conductor is told too when one is configured. */
+  private askPersonForRounds(task: Task, rounds: HubRounds): void {
+    const paths = rounds.paths.length ? rounds.paths.map(path => JSON.stringify(path)).join(", ") : "(none recorded)";
+    const text = `Task #${task.id} needs your decision (reason: rounds): ${rounds.changesRequested} reviewed heads asked for changes and the last two each named a new blocking finding. Round ${rounds.round}, ${rounds.blockingIds} blocking finding ids. Paths: ${paths}. Choose a redesign, a narrower spec or a split; the hub will not move this task to another peer until you act.`;
+    this.releaseNotice(text);
+    const conductors = Object.entries(this.d.roles ?? {}).filter(([peer, roles]) => !isRemotePeerId(peer) && Array.isArray(roles) && roles.includes("conductor")).map(([actor]) => actor);
+    if (conductors.length) this.releaseNotice(`task #${task.id}: could not tell the conductor the review rounds stopped`, () => {
+      this.d.bus.publish(newEnvelope(HUB, sanitize(text), { to: conductors, kind: "task", refs: { task: String(task.id) } }));
+    });
   }
 
   /**
@@ -7485,6 +7513,7 @@ export class Tasks {
   async escalate(by: PeerId, id: unknown, why = "by hand", reason: TaskMoveReason | undefined = by === HUB ? undefined : "manual", preEffect = false): Promise<Task> {
     requireLocalTaskPeer(by);
     let task = this.need(id, true, preEffect);
+    if (by === USER) this.roundsHeld.delete(task.id); // the person acted (#1983)
     const list = this.d.routing().classes[task.class]?.escalate_to ?? [];
     if (task.state === "changes_requested") task = this.d.board.update(task.id, HUB, "reopened", { state: "in_progress" });
     const from = task.owner;

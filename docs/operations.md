@@ -1765,7 +1765,13 @@ A task reaching `approved` is a board transition. It is not proof that an
 external side effect happened unless the task's refs and a live readback show
 that effect. After `tasks.escalate_after` consecutive `changes_requested` verdicts
 (default 3, `.agenthub/config.json`), the hub moves the task to the next attached
-peer in the class's `escalate_to`.
+peer in the class's `escalate_to`. When the task's PR has a recorded AREV round signal
+that says stop (`stop_after` in `REVIEW.md`, default five `changes_requested` heads, and
+the last two heads each naming a new blocking id), the hub does not move it: it asks the
+person (reason `rounds`, round count, blocking id count and paths only) to choose a
+redesign, a narrower spec or a split, and `tasks.escalate_after` leaves the task alone
+until the person reassigns, escalates or approves it (held in memory, so a hub restart
+lets it fire once more).
 
 A review request carries a checklist: map the changed signatures and call sites
 to the task's plan (without one, to its detail, which the request then
