@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - A person can enable `decision_mode = "enforce"` on an adec decision route to apply its model and reasoning effort. Unusable decisions keep the current pair (Refs #554, #1936).
+- Declared accounts: once a kind has a declared account, an unaccounted peer of that kind budgets as `<kind>:default` instead of the bare kind, so a declared base session and an unaccounted peer (for example `instances.claude-2`) no longer collide and `ahub status --json` works again; pauses stored under the bare id move there at start (Refs #1941).
 - The Claude plugin uses the native agent-suite MCP relay when it advertises relay contract v1, and falls back to its bundled Bun relay otherwise (Refs #1942).
 - In shared-host mode, an uncaught control callback error on WebSocket or MCP stops only its project. Other projects keep serving (Refs #1779).
 - Dependencies: `@staix/cli-output` is pinned exactly to 0.1.6, the `@staix/agent-mem` floor is raised to 0.50.0 and `@staix/agent-review` to exactly 0.17.3, which pin the same cli-output, so recovery accepts them (STAIxBWLB/cli-output#48). No TypeScript behavior change (cli-output 0.1.6 fixes Rust-crate Indic and Lam-Alef widths).
