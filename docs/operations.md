@@ -838,6 +838,18 @@ Every Pi start (headless, TUI, console or auto start) first runs the configured
 A different or unreadable version is refused before Pi starts unless the
 person trusts that exact version with `ahub agents trust pi <version>`.
 
+A person can run `ahub agents install pi` to pin the newest verified version in
+the hub home, or `ahub agents install pi <version>` for a specific verified
+version. The command checks the exact registry artifact's integrity before any
+install or pin update. It records an existing matching version without
+reinstalling it. Each version stays under `<hub home>/agents/pi/<version>/`, so
+an already running Pi keeps its executable.
+
+When `pi.cmd` is omitted, the hub starts the selected install. An explicit
+`pi.cmd` takes precedence. The command writes no project configuration. The
+doctor and CLI watch report the Pi version on PATH, the hub pin and the newest
+verified version. `ahub agents --json` reports the executable the hub selects.
+
 `pi.max_steps` defaults to `100` managed tool-step attempts per native turn
 (#1447 T3); this repository's tracked setting and the init template also use
 `100`. Existing projects with explicit `pi.max_steps: 30` keep `30` until the

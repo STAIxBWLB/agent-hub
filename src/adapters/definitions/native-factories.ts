@@ -1,3 +1,4 @@
+import { piCommand } from "../compat.ts";
 import { ACP_ACTIVITY } from "./native-activity.ts";
 import type { CreateContext, DaemonEngine, DaemonPorts } from "../registry-types.ts";
 import type { PeerAdapter } from "../../hub/peers.ts";
@@ -38,9 +39,11 @@ export function createPi(ctx: CreateContext): PeerAdapter {
   const { PiPeer, PiVersionRefusal, piVersionAsync } = require("../pi.ts") as typeof import("../pi.ts");
   const options = ctx.daemon.pi;
   return new PiPeer(ctx.instance, options, async () => {
-    const verdict = await piVersionAsync(options.cmd ?? ["pi"], options.cwd);
+    const command = piCommand(options.cmd);
+    const verdict = await piVersionAsync(command, options.cwd);
     if (!verdict.ok) throw new PiVersionRefusal(verdict);
     if (verdict.note) options.log?.(verdict.note);
+    return command;
   });
 }
 

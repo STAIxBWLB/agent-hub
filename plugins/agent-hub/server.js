@@ -655,6 +655,11 @@ var init_configured_pull = __esm(() => {
   declarations = new WeakMap;
 });
 
+// src/pi/pin.ts
+var init_pin = __esm(() => {
+  init_project();
+});
+
 // src/adapters/compat.ts
 function referenceOnlyProblems(table) {
   return Object.entries(table).filter(([, policy]) => policy.referenceOnly === true && policy.gate !== "observe").map(([id]) => id);
@@ -670,6 +675,7 @@ function describe(id) {
 var plain = (text) => text.length <= 64 && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(text) ? text : undefined, COMPAT, referenceOnlyBad, INSTRUCTION_PROBED_VERSIONS, parts = (v) => /^(\d+)\.(\d+)\.(\d+)$/.exec(v)?.slice(1).map(Number), MAX_BYTES;
 var init_compat = __esm(() => {
   init_project();
+  init_pin();
   COMPAT = {
     pi: {
       label: "Pi",
