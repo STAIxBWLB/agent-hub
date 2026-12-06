@@ -1,4 +1,5 @@
-import { appendFileSync, closeSync, copyFileSync, existsSync, fstatSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, truncateSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { appendFileSync, closeSync, copyFileSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 /**
@@ -19,22 +20,24 @@ export const HUB_LOG_SEGMENTS_KEPT = 2;
 export interface Segment { path: string; start: number; size: number; live: boolean }
 
 /** Every segment of `file`, oldest first, the live file last when it exists. */
-export function segmentsOf(file: string): Segment[] {
+export function segmentsOf(file: string, strict = false): Segment[] {
   const dir = dirname(file), prefix = `${basename(file)}.`;
+  // `strict` (#1959): only a missing file or directory reads as an empty log; an unreadable one (EACCES and the like) throws instead of looking complete.
+  const missing = (error: unknown): boolean => !strict || (error as NodeJS.ErrnoException).code === "ENOENT";
   let names: string[];
-  try { names = readdirSync(dir); } catch { names = []; }
+  try { names = readdirSync(dir); } catch (error) { if (!missing(error)) throw error; names = []; }
   const rotated: Segment[] = [];
   for (const name of names) {
     if (!name.startsWith(prefix)) continue;
     const digits = /^(0|[1-9][0-9]{0,15})$/.exec(name.slice(prefix.length));
     if (!digits) continue;
     const path = join(dir, name);
-    try { const stat = statSync(path); if (stat.isFile()) rotated.push({ path, start: Number(digits[1]), size: stat.size, live: false }); } catch { /* removed while listing */ }
+    try { const stat = statSync(path); if (stat.isFile()) rotated.push({ path, start: Number(digits[1]), size: stat.size, live: false }); } catch (error) { if (!missing(error)) throw error; /* removed while listing */ }
   }
   rotated.sort((a, b) => a.start - b.start);
   const last = rotated[rotated.length - 1];
   const start = last ? last.start + last.size : 0;
-  try { const stat = statSync(file); if (stat.isFile()) rotated.push({ path: file, start, size: stat.size, live: true }); } catch { /* no live file yet */ }
+  try { const stat = statSync(file); if (stat.isFile()) rotated.push({ path: file, start, size: stat.size, live: true }); } catch (error) { if (!missing(error)) throw error; /* no live file yet */ }
   return rotated;
 }
 
@@ -127,4 +130,25 @@ export function lastEventTime(path: string): number | undefined {
     return undefined;
   } catch { return undefined; }
   finally { if (fd !== undefined) closeSync(fd); }
+}
+
+/**
+ * #1959: the identity of the event stream. `events.epoch` (next to the log) holds a random 128-bit id that the first append to an empty stream (no live file and no rotated segment) creates atomically
+ * and that rotation keeps, so a cursor can tell a replaced log from a rotated one without inspecting bytes. The export only reads it. A log written before the sidecar existed reads as `legacy`.
+ */
+const epochPath = (file: string): string => join(dirname(file), `${basename(file).replace(/\.jsonl$/, "")}.epoch`);
+const EPOCH_PATTERN = /^[0-9a-f]{32}$/;
+/** Writer side: start a new epoch when the stream is empty again (first run, operator reset, deleted log). Throws on a filesystem error; the caller keeps its append going. */
+export function ensureEpoch(file: string): void {
+  try { const stat = statSync(file); if (stat.isFile() && stat.size > 0) return; } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  if (segmentsOf(file).some(segment => !segment.live)) return; // rotated away, not empty
+  const path = epochPath(file), temp = `${path}.${process.pid}.tmp`;
+  writeFileSync(temp, `${randomBytes(16).toString("hex")}\n`, { mode: 0o600 });
+  renameSync(temp, path);
+}
+/** Reader side: the stream's epoch, or `legacy` when no sidecar exists yet. Any error other than a missing file throws, so an unreadable sidecar never reads as `legacy`. */
+export function readEpoch(file: string): string {
+  let text: string;
+  try { text = readFileSync(epochPath(file), "utf8").trim(); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return "legacy"; throw error; }
+  return EPOCH_PATTERN.test(text) ? text : "legacy";
 }

@@ -1,6 +1,6 @@
 import { appendFileSync, closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import type { TaskAttribution } from "./attribution.ts";
-import { segmentsOf, streamEnd } from "./log-rotation.ts";
+import { ensureEpoch, segmentsOf, streamEnd } from "./log-rotation.ts";
 import type { PeerId } from "./envelope.ts";
 import type { DecisionTrace } from "../models/route/decision.ts";
 import type { StageSwitchTrace as SwitchTrace } from "../models/route/stage-fallback.ts";
@@ -161,6 +161,7 @@ export function eventLog(file: string, onFailure?: (e: HubEvent) => void): (e: H
       // After a crash the first line goes on a line of its own, so only the cut event is lost.
       const lead = first && cutShort(file) ? "\n" : "";
       first = false;
+      try { ensureEpoch(file); } catch { /* the epoch is identity metadata; a failure to write it never loses the event */ }
       appendFileSync(file, `${lead}${JSON.stringify({ v: EVENTS_SCHEMA, at: new Date().toISOString(), ...e })}\n`);
       return true;
     } catch {

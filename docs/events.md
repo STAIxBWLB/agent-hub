@@ -6,6 +6,40 @@ file is for tools (`ahub export`, `ahub report`, research measurements). The
 version is bumped only when a field changes meaning or goes away; new fields and
 new event types do not bump it.
 
+## Incremental export (#1959)
+
+`ahub export --format jsonl --read-only [--cursor C] [--limit N]` is the versioned, resumable read of this log for a collector (the first consumer is agent-server's `asrv push --ahub`). It writes nothing under the hub home or the project state, takes no lock, runs no migration and needs no daemon. It is a person-side command: an agent session is refused, and the conductor keeps the bounded `ahub export` projection. `--limit` is 1 to 10000 rows (default 1000). Without a cursor it starts at the oldest kept byte.
+
+It prints rows of schema `agent-hub.events-export/v1`, then exactly one trailer row. The schema id changes only when a field changes meaning or goes away; new optional fields do not bump it.
+
+| Row field | Meaning |
+| --- | --- |
+| `schema`, `projectId` | the schema id; the project key of agent-mem (`memoryProjectKey`) in one canonical form (scheme and host lower-cased, credentials, query, fragment, `.git` and trailing slashes removed); a canonical form outside a short identifier grammar (an IPv6 host) becomes `sha256:` and a digest of the canonical form, the same on every machine for a repository with an `origin` remote. Without a remote it is the directory name and a short hash, which differs between machines |
+| `epoch` | the id of the log stream (see below); `legacy` for a log written before the sidecar existed. A consumer's dedupe key is `(epoch, seq)`, never `seq` alone |
+| `seq` | the byte offset of the row's line in the one stream the rotated segments and the live file make (see Rotation): unique, increasing, stable across rotation |
+| `at`, `kind` | the event time and its type: `task`, `turn_start`, `turn_end`, `route`, `route_outcome`, `usage` or `tokens` |
+| `peer`, `taskId`, `turnId` | ids, when the event carries them |
+| `event`, `state`, `class` | `task` rows only, closed names |
+| `usage` | token counts (`tokens`, `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens`, `totalTokens`, `reasoningTokens`) and the model id |
+| `pii`, `private` | the flags as logged, never dropped |
+| `chosenAlias`, `margin`, `fallbackApplied`, `decider`, `adecShadowId` | `route` rows (and `adecShadowId` on `route_outcome`) |
+
+Rows are built from an allowlist, so a message body, a title or a path is never copied, whatever else an event holds. Other event types stay in the log and are counted in `skipped`. Spec and skill read ids (`skillsRead`, `specsRead`) join the row when #1732 records them.
+
+The trailer is `{type: "trailer", schema, exported, scanned, skipped, nextCursor, incomplete, gap?}`. `exported` is the number of rows printed before it, and `scanned = exported + skipped` plus any unparsable lines. `nextCursor` is opaque: store it and pass it back unchanged, never parse it. It stops before a line with no newline yet, so a half-written row is read whole next time. A page that reaches `--limit` has more behind it; stop when a page has no rows.
+
+`incomplete: true` always comes with `gap: {from, to, reasons, unparsed?}`, the byte bounds of what the consumer may have missed (the same units as `seq`):
+
+- `rotated`: the cursor's offset is below the oldest kept byte; rotation dropped segments it had not read. `from` is the cursor and `to` the oldest kept byte. Reading resumes at `to`.
+- `replaced`: the cursor's epoch differs from the log's, or its offset lies past the end of the log, so the log was deleted, reset or rewritten. The page re-reads from the oldest byte of the new stream. `from` is the old offset and `to` the new oldest byte; the rows carry the new `epoch`, so deduplicate on `(epoch, seq)` and every distinct row is kept. A log written before the sidecar existed reads as epoch `legacy`: `legacy` to a real epoch is a continuation, not a replacement, and a replacement of a `legacy` log cannot be detected.
+- `unparsed`: a line could not be parsed (a crash cut it short), or an ingested kind lacks its `at`. `unparsed` counts the lines.
+
+The log epoch is `events.epoch`, a sidecar next to `events.jsonl` that holds a random 128-bit id. The daemon's writer creates it atomically (temp file, rename) on the first append to an empty stream (no live file and no rotated segment), keeps it across rotation and replaces it when the stream starts empty again; the export only reads it. The cursor is `{epoch, offset}` and nothing else: no fingerprint, inode or suffix test.
+
+A log that cannot be read (permissions, I/O) fails the command with a recovery message and prints no page and no trailer; only a missing log reads as empty. A log that keeps rotating through three reads fails the same way with exit code 75 (retry later). The export opens no project registry, so `--project` is refused with it: run it from the project directory.
+
+Recovery step: record the gap (project, `from`, `to`, time), keep the rows of the page (store them under `(epoch, seq)`), and continue from `nextCursor`. A gap is a report, never a retry loop: the lost bytes are gone from the machine.
+
 ## Rotation (#1546)
 
 `events.jsonl` rotates by size: when the live file reaches 64 MiB the daemon renames it to `events.jsonl.<start>`, where `<start>` is the byte offset, in the one stream the segments and the live file make together, of the segment's first byte. Three rotated segments are kept. The oldest is dropped only when no open task could need it: it is kept while its last event is at or after the creation of the oldest open task, so the log may grow past three segments until that task closes, and `hub.log` says when it kept one. Readers (`ahub export`, `ahub report`, `ahub research backfill`, `ahub usage`, the startup seeds, `dogfood`) read the segments oldest first and then the live file, so they see the lines an unrotated file would have held; a byte offset is a position in that stream and survives a rotation. Dropped segments are gone: an offset below the oldest kept byte starts at the oldest kept segment, and a task whose first event was dropped is read from what the log still holds. `hub.log` rotates the same way at 16 MiB with two segments kept, by copy and truncate while the daemon runs (its stderr also appends to the file) and by rename at the next start.

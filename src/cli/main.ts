@@ -112,6 +112,8 @@ if (argv[0] === "upgrade") {
   }
 }
 const [, ...rest] = argv;
+// #1959: the incremental export opens no project registry (it is sqlite WAL, so even a read can write), which is what its read-only claim rests on; it reads the current project only.
+if (selector !== undefined && argv[0] === "export" && rest.some(arg => ["--read-only", "--cursor", "--limit", "--format"].includes(arg))) fail("ahub export --read-only reads the current project only: run it from the project directory (it takes no project selector)");
 let selected: { root: string; stateDir: string };
 try {
   if (argv[0] === "launch-line") selected = (await import("./launch-line-project.ts")).launchLineProject(selector);

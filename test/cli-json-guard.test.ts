@@ -17,6 +17,8 @@ const DATA_FORMAT: Record<Key, string> = {
   "commands/sdlc.ts :: run :: console.log(JSON.stringify(reply, null, 2)) #2": "sdlc export: a data format by purpose (#814)",
   "commands/export.ts :: run :: console.log(JSON.stringify(row)) #1": "export through the conductor: JSON lines, a data format by purpose (#814)",
   "commands/export.ts :: run :: console.log(JSON.stringify(e)) #1": "export: JSON lines, a data format by purpose (#814)",
+  "commands/export.ts :: run :: console.log(JSON.stringify(exported)) #1": "incremental export rows: JSON lines of schema agent-hub.events-export/v1, a data format by purpose (#1959)",
+  "commands/export.ts :: run :: console.log(JSON.stringify(result.trailer)) #1": "incremental export trailer: the last JSON line of the same schema, a data format by purpose (#1959)",
   "commands/bench.ts :: run :: console.log(JSON.stringify(record)) #1": "bench export: JSON lines, a data format by purpose (#814)",
   "commands/check-path.ts :: run :: console.log(JSON.stringify({ systemMessage: text.split(\"\\n\")[0], hookSpecificOutput: { hoo #1": "check-path --hook: the PreToolUse reply Claude Code parses; a hook payload, like the facts hook (#814)",
 };

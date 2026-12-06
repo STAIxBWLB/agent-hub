@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- `ahub export --format jsonl --read-only [--cursor C] [--limit N]` is a versioned (`agent-hub.events-export/v1`), read-only, incremental export of `events.jsonl`: content-free rows keyed by `(epoch, seq)` and one canonical `projectId`, then one trailer with `exported`, `nextCursor` (`{epoch, offset}`) and `incomplete` with the gap bounds when rotation, an unparsable row or a replaced log cost rows. The daemon's writer keeps a `events.epoch` sidecar for the log identity; the export only reads it, writes nothing and needs no daemon. An unreadable or never-stable log fails with a recovery message (exit 75 for retry) (Refs #1959).
 - Periodic memory sync honors the memory home's opt-in placement checkpoint when the journal object size bound is reached (Refs #1979).
 
 ## 0.54.0

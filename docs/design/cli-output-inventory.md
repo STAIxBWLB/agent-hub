@@ -33,7 +33,7 @@ Overview width: 79 cells. Dispatch entries: 95. Help command words: 97.
 | deliverables | commands/deliverables.ts | 80 | Tasks and review / what each task delivered and a reviewer approved (48) | Yes | --task --approved --check --json --color | Repeated forms |
 | doctor | commands/doctor.ts | 80 | Daemon and runtime / check tools, daemon, plugin, models and memory (46) | Yes | --json --full --ascii --color --stale-anchors --orphans --kill | Repeated forms |
 | down | commands/down.ts | 73 | Daemon and runtime / stop this project's hub (same as kill) (38) | Yes | - | Repeated forms |
-| export | commands/export.ts | 75 | History and reports / events as JSON lines (20) | Yes | --since | Repeated forms |
+| export | commands/export.ts | 80 | History and reports / events as JSON lines (20) | Yes | --since --format --read-only --cursor --limit | Repeated forms |
 | facts | commands/facts.ts | 79 | Hooks / Claude hook for turn-free facts (31) | No | --hook | Internal, Repeated forms |
 | goal | commands/goal.ts | 80 | History and reports / long-term tasks and who holds them (34) | Yes | --all --json --milestone --depends --shared --force | Repeated forms |
 | guidance | commands/guidance.ts | 80 | History and reports / guidance declarations and the probe lifecycle (45) | Yes | --file --json --id --revision --variant --task --task-created --cursor | Repeated forms |
@@ -137,7 +137,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | status | console.log (3), printOutput (1), renderStatus (1), renderStatusDefault (1), renderPet (1) |
 | launch-line | fail (8), console.log (1) |
 | logs | console.log (3), fail (1) |
-| export | fail (1), console.log (2) |
+| export | fail (7), console.log (4) |
 | bench | console.log (7), formatBenchReport (2), formatRuns (2), fail (5), formatCompare (1), process.stdout.write (1) |
 | memory | fail (3), console.log (2), formatMemoryProfileCheck (1) |
 | goal | fail (2), console.log (1) |
