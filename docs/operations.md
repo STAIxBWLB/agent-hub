@@ -828,9 +828,14 @@ setting (`ahub settings set peers.pi.start_mode headless`), asks for the
 background peer instead. The project uses its existing OmniRoute connection for DGX;
 `pi.dgx_coding` and `pi.dgx_fast` select the gateway's configured model IDs.
 Every Pi start (headless, TUI, console or auto start) first runs the configured
-`pi.cmd` with `--version` (#847). Pi 1.4.0, 1.5.0, 1.5.2, 1.6.0 and 1.6.1 are verified
-([1.4.0 model-free receipt](verification/2026-10-26-pi-140-compat.md), [1.5.0](verification/2026-11-03-pi-150-compat.md), [1.5.2](verification/2026-11-14-pi-152-compat.md), [1.6.0](verification/2026-11-25-pi-160-compat.md), [1.6.1](verification/2026-11-26-compat-pi-1.6.1.md)); another
-version, or one that cannot be read, is refused before Pi starts, unless the
+`pi.cmd` with `--version` (#847). Verified Pi versions are
+[1.4.0](verification/2026-10-26-pi-140-compat.md),
+[1.5.0](verification/2026-11-03-pi-150-compat.md),
+[1.5.2](verification/2026-11-14-pi-152-compat.md),
+[1.6.0](verification/2026-11-25-pi-160-compat.md),
+[1.6.1](verification/2026-11-26-compat-pi-1.6.1.md) and
+[1.8.0](verification/2026-12-06-compat-pi-1.8.0.md).
+A different or unreadable version is refused before Pi starts unless the
 person trusts that exact version with `ahub agents trust pi <version>`.
 
 `pi.max_steps` defaults to `100` managed tool-step attempts per native turn
