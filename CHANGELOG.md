@@ -5,6 +5,11 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - Opt-in unreserved backlog pull offers ready work to eligible peers, and automatic sweep reassignment can move an unaccepted offer from a detached owner while flagging accepted work for the conductor and console (Refs #1993).
+- `ahub doctor` grades hub skills that agent-suite links into the active `@staix/agent-hub` package as `suite` (healthy at the running version) instead of a link warning; links under `<suite home>/pkgs/ahub/` into another version fail the row and name `asuite sync --tools ahub --apply` (through the suite `current` alias, the row instead says the running ahub differs from the suite-installed one: put the asuite user bin first on PATH and restart the hub), marker copies keep `ahub setup`. `ahub setup` still leaves links untouched (Closes #1998).
+- The plugin staleness check in `ahub setup` also compares `relay-launcher.js` and `.mcp.json` at the same version, and the host logs later control WebSocket errors once per project instead of silencing them (Refs #1951, #1950).
+- Gateway discovery skips login redirects and invalid model lists. `ahub doctor` reports the inventory failure and names the machine-local Access token settings when needed (Refs #1995).
+- The console reports the global CLI version when `ahub` on PATH uses the agent-suite launcher (Refs #1989).
+- Strict config reload now accepts the routing.toml `[inference]` settings when changing the roster or reloading config (Refs #1988).
 
 ## 0.55.0
 

@@ -45,9 +45,21 @@ export interface ChatOptions {
 }
 type ChatRequest = { model: string; messages: ChatMessage[]; tools?: unknown[]; max_tokens?: number; temperature?: number; reasoning_effort?: string };
 
+export class GatewayInventoryError extends Error {
+  override readonly name = "GatewayInventoryError";
+
+  constructor(message: string, readonly missingKey = false) { super(message); }
+}
+
+const ACCESS_TOKEN_FILES = "omniroute.cf_client_id_file and omniroute.cf_client_secret_file in .agenthub/config.local.json";
+const ACCESS_TOKEN_HINT = `Access service token missing or unreadable: set ${ACCESS_TOKEN_FILES}`;
+const MODEL_ENDPOINT_HINT = "check that the configured gateway base serves an OpenAI-compatible /models endpoint";
+const API_KEY_HINT = "no OmniRoute API key (set OMNIROUTE_API_KEY or omniroute.api_key_file)";
+
 /** L3 client. Secrets are read here and go nowhere but request headers: never into logs, errors or return values. */
 export class OmniRoute {
   private live: string | undefined;
+  private inventoryProbeFailure: GatewayInventoryError | undefined;
 
   constructor(
     private readonly cfg: OmniRouteConfig = DEFAULT_OMNIROUTE,
@@ -87,31 +99,79 @@ export class OmniRoute {
     return accessServiceHeaders(this.cfg, new URL(url));
   }
 
+  accessTokenHint(url: string): string | undefined {
+    return this.isAccessHost(url) && !this.accessHeaders(url)["CF-Access-Client-Id"] ? ACCESS_TOKEN_HINT : undefined;
+  }
+
+  probeFailure(): GatewayInventoryError | undefined {
+    return this.inventoryProbeFailure;
+  }
+
+  private async readInventory(url: string, key: string): Promise<unknown[]> {
+    const access = this.accessHeaders(url);
+    const accessHost = this.isAccessHost(url);
+    const missingAccessToken = accessHost && !access["CF-Access-Client-Id"];
+    const hint = missingAccessToken ? ACCESS_TOKEN_HINT : MODEL_ENDPOINT_HINT;
+    const rejectedAccessToken = `Access service token may have been rejected; recheck ${ACCESS_TOKEN_FILES}`;
+    let response: Response;
+    try {
+      response = await fetch(`${url}/models`, {
+        headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), ...access },
+        redirect: "manual",
+        signal: AbortSignal.timeout(4000),
+      });
+    } catch {
+      throw new GatewayInventoryError(`gateway model inventory request failed (unreachable or timed out); check the gateway connection; ${hint}`);
+    }
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      const authDenied = response.status === 401 || response.status === 403;
+      const nextStep = accessHost && !missingAccessToken ? rejectedAccessToken : hint;
+      if (!key && response.status === 401) {
+        throw new GatewayInventoryError(accessHost ? `${API_KEY_HINT}; ${nextStep}` : API_KEY_HINT, true);
+      }
+      const redirected = response.status >= 300 && response.status < 400;
+      if (redirected) {
+        const detail = accessHost ? "gateway answered with a login redirect" : "gateway model inventory returned a redirect";
+        throw new GatewayInventoryError(`${detail}; ${nextStep}`);
+      }
+      let failureHint = hint;
+      if (authDenied) {
+        if (accessHost) failureHint = nextStep;
+        else if (key) failureHint = "recheck the OmniRoute API key in OMNIROUTE_API_KEY or omniroute.api_key_file";
+      }
+      throw new GatewayInventoryError(`model inventory failed: HTTP ${response.status}; ${failureHint}`);
+    }
+    let body: unknown;
+    try { body = await response.json(); }
+    catch { throw new GatewayInventoryError(`gateway model inventory returned a non-JSON response; ${hint}`); }
+    if (!body || typeof body !== "object" || !("data" in body) || !Array.isArray(body.data)) throw new GatewayInventoryError(`model inventory returned no model list; ${hint}`);
+    return body.data;
+  }
+
   /**
-   * The most preferred candidate that answers `GET <base>/models` with 2xx within 4 s (401 counts only when no key is
-   * configured). Health paths differ per gateway (OmniRoute 3.8.50 has /healthz and /api/health, no /health); the
-   * models route is what every OpenAI-compatible server has. Candidates are probed at the same time and picked in
-   * list order: probing one after the other let a stalled first request over an idle VPN tunnel hand the choice to
-   * the off-campus URL (seen live), and a 403 from Cloudflare Access must not pass for healthy.
-   * Cached until a call fails at the network level.
+   * Pick the first configured candidate that serves a JSON model list. Probe concurrently so a slow
+   * campus candidate still has a chance to win in preference order. Cache until a chat transport fails.
    */
   async base(): Promise<string | undefined> {
     if (this.live) return this.live;
     const candidates = (process.env.AGENTHUB_OMNIROUTE_URL ? [process.env.AGENTHUB_OMNIROUTE_URL] : this.cfg.urls).map((u) => u.replace(/\/$/, ""));
     const key = this.apiKey();
-    const round = () =>
-      Promise.all(
-        candidates.map((url) =>
-          fetch(`${url}/models`, { headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), ...this.accessHeaders(url) }, signal: AbortSignal.timeout(4000) }).then(
-            (r) => r.ok || (!key && r.status === 401),
-            () => false,
-          ),
-        ),
-      );
+    const round = () => Promise.all(candidates.map(async url => {
+      try {
+        await this.readInventory(url, key);
+        return { url };
+      } catch (error) {
+        return { error: error instanceof GatewayInventoryError ? error : undefined, access: this.isAccessHost(url) };
+      }
+    }));
     let results = await round();
     // The first request over an idle VPN tunnel can stall past the timeout and work a second later (seen live, twice).
-    if (candidates.length && !results.includes(true)) results = await round();
-    const url = candidates[results.indexOf(true)];
+    if (candidates.length && !results.some(result => result.url)) results = await round();
+    const url = results.find(result => result.url)?.url;
+    this.inventoryProbeFailure = url ? undefined
+      : results.find(result => result.error?.missingKey)?.error
+        ?? results.find(result => result.access && result.error)?.error ?? results.find(result => result.error)?.error;
     if (url) {
       this.log(`omniroute: using ${new URL(url).host}`);
       return (this.live = url);
@@ -123,14 +183,11 @@ export class OmniRoute {
   /** Authenticated model inventory; upstream response bodies never enter diagnostics. */
   async models(): Promise<string[]> {
     const base = await this.base();
-    if (!base) throw new Error("no model gateway is configured or reachable (see ahub doctor)");
+    if (!base) throw this.probeFailure() ?? new GatewayInventoryError("no model gateway is configured or reachable (see ahub doctor)");
     const key = this.apiKey();
-    if (!key) throw new Error("no OmniRoute API key (see ahub doctor)");
-    const response = await fetch(`${base}/models`, { headers: { authorization: `Bearer ${key}`, ...this.accessHeaders(base) }, signal: AbortSignal.timeout(4000) });
-    if (!response.ok) throw new Error(`model inventory failed: HTTP ${response.status}`);
-    const body = await response.json() as { data?: { id?: unknown }[] };
-    if (!Array.isArray(body.data)) throw new Error("model inventory returned no model list");
-    return body.data.flatMap((m) => typeof m?.id === "string" ? [m.id] : []);
+    if (!key) throw new GatewayInventoryError(API_KEY_HINT, true);
+    const data = await this.readInventory(base, key);
+    return data.flatMap((m) => m && typeof m === "object" && "id" in m && typeof m.id === "string" ? [m.id] : []);
   }
 
   /** A listed model can still lack provider credentials: prove it accepts a minimal call before attaching. */
@@ -145,7 +202,11 @@ export class OmniRoute {
 
   async chat(body: ChatRequest, opts: ChatOptions = {}): Promise<ChatResult> {
     const base = await this.base();
-    if (!base) throw new Error("no model gateway is configured or reachable (omniroute.urls in .agenthub/config.json; see ahub doctor)");
+    if (!base) {
+      const failure = this.probeFailure();
+      if (failure?.missingKey) throw failure;
+      throw new Error("no model gateway is configured or reachable (omniroute.urls in .agenthub/config.json; see ahub doctor)");
+    }
     if (opts.onCampusOnly && this.isAccessHost(base)) throw new Error("PII model calls require the confirmed campus gateway");
     if (opts.decisionChoice) {
       opts.decisionChoice.assertCurrent();
@@ -167,7 +228,7 @@ export class OmniRoute {
   private async chatAt(base: string, body: ChatRequest, opts: ChatOptions, pinned = false): Promise<ChatResult> {
     const headers: Record<string, string> = { "content-type": "application/json" };
     const key = this.apiKey();
-    if (!key) throw new Error("no OmniRoute API key (set OMNIROUTE_API_KEY or omniroute.api_key_file)");
+    if (!key) throw new Error(API_KEY_HINT);
     Object.assign(headers, { authorization: `Bearer ${key}` }, this.accessHeaders(base));
     let res: Response;
     try {

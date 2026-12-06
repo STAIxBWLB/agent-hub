@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ControlClient, PROTOCOL } from "../src/hub/control-client.ts";
@@ -7,7 +7,7 @@ import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { realPath } from "../src/hub/project.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { VERSION, displayVersion } from "../src/version.ts";
-import { consoleVersions, peerHubVersion } from "../src/cli/console-versions.ts";
+import { consoleVersions, globalCliVersion, peerHubVersion } from "../src/cli/console-versions.ts";
 import { initialConsoleState, renderConsoleLines } from "../src/cli/console-state.ts";
 import { untilExpectAsyncTries400Sleep5P1 as until } from "./helpers/until.ts";
 
@@ -117,4 +117,40 @@ test("the console marks what is older than the daemon and the peers that load an
   const withUnknown = renderConsoleLines(s, 160, 30, Date.now()).map(line => line.map(cell => cell.text).join("")).join("\n");
   expect(withUnknown).toContain("1 peer on another version: claude");
   expect(withUnknown).toMatch(/kimi +idle +attached +unreported/);
+});
+
+test("#1989 the console reads the active agent-suite version without running its launcher", () => {
+  const home = mkdtempSync(join(tmpdir(), "ahub-suite-version-"));
+  cleanup.push(() => rmSync(home, { recursive: true, force: true }));
+  const pathBin = join(home, ".local", "bin");
+  const suite = join(home, ".agenthub", "suite");
+  const suiteBin = join(suite, "bin");
+  const slot = join(suite, "pkgs", "ahub");
+  const versionDir = join(slot, "0.54.0");
+  mkdirSync(pathBin, { recursive: true });
+  mkdirSync(suiteBin, { recursive: true });
+  mkdirSync(versionDir, { recursive: true });
+  writeFileSync(join(suiteBin, ".asuite-launcher"), "fake native launcher", { mode: 0o755 });
+  symlinkSync(".asuite-launcher", join(suiteBin, "ahub"));
+  const entry = join(pathBin, "ahub");
+  symlinkSync(join(suiteBin, "ahub"), entry);
+  symlinkSync("0.54.0", join(slot, "current"));
+
+  const env = { HOME: home, PATH: pathBin };
+  const receipt = join(versionDir, ".suite.json");
+  expect(globalCliVersion(env)).toBeUndefined();
+  writeFileSync(receipt, JSON.stringify({
+    source: "@staix/agent-hub",
+    version: "0.54.0",
+    binaries: { ahub: "node_modules/.bin/ahub" },
+  }));
+  const global = globalCliVersion(env);
+  expect(global).toBe("0.54.0");
+  expect(consoleVersions("0.55.0", "0.55.0", global, undefined).older).toEqual(["global"]);
+
+  writeFileSync(receipt, "{broken");
+  expect(globalCliVersion(env)).toBeUndefined();
+  rmSync(entry);
+  writeFileSync(entry, "unrelated native executable", { mode: 0o755 });
+  expect(globalCliVersion(env)).toBeUndefined();
 });

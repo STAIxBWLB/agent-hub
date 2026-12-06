@@ -1,6 +1,6 @@
 import { lstatSync, readlinkSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { realPath } from "../hub/project.ts";
 
 export interface InstallPathOptions {
@@ -57,6 +57,19 @@ export function stableBunRuntime(options: { runtime?: string; pathRuntime?: stri
 export function globalCliRoot(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const invocation = Bun.which("ahub", { PATH: env.PATH ?? "" });
   return invocation ? pathPackageRoot(invocation) : undefined;
+}
+
+/** Locate the active receipt beside the suite launcher used by the PATH entry. */
+export function suiteCliReceiptPath(env: NodeJS.ProcessEnv): string | undefined {
+  const invocation = Bun.which("ahub", { PATH: env.PATH ?? "" });
+  if (!invocation) return;
+  try {
+    const launcher = realPath(invocation);
+    const bin = dirname(launcher);
+    if (basename(launcher) !== ".asuite-launcher" || basename(bin) !== "bin") return;
+    if (!lstatSync(launcher).isFile() || !samePath(join(bin, "ahub"), launcher)) return;
+    return join(dirname(bin), "pkgs", "ahub", "current", ".suite.json");
+  } catch { return; }
 }
 
 /** Advice only; a staged daemon upgrade does not update the person's global CLI installation. */

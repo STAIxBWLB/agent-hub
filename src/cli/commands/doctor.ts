@@ -23,10 +23,10 @@ import { loadConfig } from "../../hub/config.ts";
 import { piMaxStepsWarning } from "../pi-steps-warning.ts";
 import { pullRegistrationChecks } from "../../adapters/presets.ts";
 import { Registry } from "../../hub/registry.ts";
-import { OmniRoute } from "../../omniroute/client.ts";
+import { GatewayInventoryError, OmniRoute } from "../../omniroute/client.ts";
 import { planInit, sharedConfigRow } from "../init.ts";
 import { HUB_SKILL_NAMES, hubSkillsPresent, parseList, pluginState, type InstalledPlugin } from "../setup.ts";
-import { skillHostStates, skillStateRow } from "../skills-install.ts";
+import { skillHostStates, skillRepairs, skillStateRow } from "../skills-install.ts";
 import { jcodeHomeSkillStates, jcodeSkillHomes } from "../../adapters/definitions/native-cli-jcode-home-init.ts";
 import { VERSION } from "../../version.ts";
 import { runtimeVersionWarnings } from "../runtime-version-warning.ts";
@@ -40,6 +40,14 @@ import { renderDoctor, renderOrphanCleanup, type DoctorCheck } from "../output.t
 import { readSdlcFile, sdlcDoctorRow } from "../sdlc-doctor.ts";
 import type { SdlcCheckReport } from "../../hub/sdlc-check.ts";
 import type { CommandContext } from "../command-context.ts";
+
+/** The repair clause of the hub skills row: one command per owner that has something to repair. */
+function repairText(repairs: { suite: boolean; setup: boolean; path?: string }, cwd: string): string {
+  const setup = repairs.setup || (!repairs.suite && !repairs.path) ? `; repair: cd ${shellQuote(cwd)} && ahub setup` : "";
+  const suite = repairs.suite ? "; suite-linked skills repair: run `asuite sync --tools ahub --apply`; if asuite refuses the link (no placement receipt), the link was not placed by asuite: remove it and rerun the sync" : "";
+  const path = repairs.path ? `; running ahub ${VERSION} differs from the suite-installed ${repairs.path}: put the asuite user bin first on PATH and restart the hub` : "";
+  return repairs.path ? `${path}${setup ? `${setup} (run it with the ahub you just put first on PATH)` : ""}${suite}` : `${setup}${suite}`;
+}
 
 export async function run(context: CommandContext) {
     const { args, cliDir, connect, cwd, doctorSetsExit, healthy, identity, inspectDoctorRouting, orphanDoctor, outputOptions, printOutput, readMemorySetup, stateDir } = context;
@@ -149,13 +157,15 @@ export async function run(context: CommandContext) {
       row(plugin.state === "current", DOCTOR_PLUGIN_PROBE.name, plugin.state === "missing" ? "missing: run ahub setup" : plugin.state === "current" ? `agent-hub@agent-hub ${plugin.version}` : `agent-hub@agent-hub is stale (${plugin.why}): run ahub setup`);
       // #1622: one row for the hub's own skills, in the Claude plugin and on every other installed host; a tree the hub will not touch is a warning.
       const skillsPresent = hubSkillsPresent(plugins);
-      const hostSkills = skillStateRow(skillHostStates({ home: homedir(), env: process.env }, HUB_SKILL_NAMES));
+      const hostStates = skillHostStates({ home: homedir(), env: process.env }, HUB_SKILL_NAMES);
+      const hostSkills = skillStateRow(hostStates);
+      const repairs = skillRepairs(hostStates);
       const claudeSkills = skillsPresent ? "Claude plugin skills present" : `missing from Claude user plugin; repair: cd ${shellQuote(cwd)} && ${plugin.state === "missing" ? "ahub setup" : "claude plugin uninstall agent-hub@agent-hub --scope user && ahub setup"}`;
-      const hostRepair = hostSkills.ok === false ? `; repair: cd ${shellQuote(cwd)} && ahub setup` : "";
+      const hostRepair = hostSkills.ok === false ? repairText(repairs, cwd) : "";
       // #1627 AC1b: the hub-owned jcode homes carry the skills too; a missing or stale tree there is the same repair.
       const ownedHomes = jcodeHomeSkillStates(jcodeSkillHomes(loadConfig(cwd), process.env), HUB_SKILL_NAMES);
-      const ownedBad = ownedHomes.filter(state => state.state === "missing" || state.state === "stale" || state.state === "failed");
-      const ownedText = ownedHomes.length ? `; hub-owned jcode ${ownedHomes.map(state => `${state.home} ${state.state}`).join(", ")}${ownedBad.length ? `; repair: cd ${shellQuote(cwd)} && ahub setup` : ""}` : "";
+      const ownedBad = ownedHomes.filter(state => state.state === "missing" || state.state === "stale" || state.state === "failed" || state.suiteStale);
+      const ownedText = ownedHomes.length ? `; hub-owned jcode ${ownedHomes.map(state => `${state.home} ${state.state}`).join(", ")}${ownedBad.length ? repairText(skillRepairs(ownedBad), cwd) : ""}` : "";
       row(skillsPresent ? (ownedBad.length ? false : hostSkills.ok) : false, "hub skills", `${claudeSkills}; ${hostSkills.detail}${hostRepair}${ownedText}`);
       let profileRegistry: Registry | undefined;
       try {
@@ -220,23 +230,33 @@ export async function run(context: CommandContext) {
       for (const pull of pullRegistrationChecks(config.adapters, homedir())) row(pull.state === "present" ? true : pull.state === "missing" ? false : undefined, `${pull.kind} bridge registration`, pull.state === "present" ? "the hub's bridge is registered" : pull.state === "missing" ? `not registered in ${pull.preset}'s settings; run this yourself: ${pull.command}` : "the settings file could not be read");
       const omni = new OmniRoute(config.omniroute);
       const gateway = await omni.base();
-      row(gateway ? true : config.omniroute.urls.length || process.env.AGENTHUB_OMNIROUTE_URL ? false : undefined, "omniroute", gateway ? `${new URL(gateway).host} healthy` : config.omniroute.urls.length || process.env.AGENTHUB_OMNIROUTE_URL ? "no candidate reachable (VPN off?); ahub local cannot run" : "not configured: set omniroute.urls in .agenthub/config.local.json (any OpenAI-compatible gateway); ahub local cannot run");
-      row(!!omni.apiKey(), "omniroute key", omni.apiKey() ? "present" : "missing: set OMNIROUTE_API_KEY or omniroute.api_key_file in .agenthub/config.local.json");
+      const configuredGateway = !!(config.omniroute.urls.length || process.env.AGENTHUB_OMNIROUTE_URL);
+      const keyPresent = !!omni.apiKey();
+      let inventoryFailure = omni.probeFailure()?.message;
+      let inventory: string[] | undefined;
+      if (gateway && routing && keyPresent) {
+        try { inventory = await omni.models(); }
+        catch (error) { inventoryFailure = error instanceof GatewayInventoryError ? error.message : "could not read the gateway model inventory"; }
+      }
+      const accessHint = gateway ? omni.accessTokenHint(gateway) : undefined;
+      const gatewayDetail = inventoryFailure ?? (gateway ? `${new URL(gateway).host} healthy${accessHint ? `; ${accessHint}` : ""}`
+        : configuredGateway ? "no candidate reachable (VPN off?); ahub local cannot run"
+        : "not configured: set omniroute.urls in .agenthub/config.local.json (any OpenAI-compatible gateway); ahub local cannot run");
+      row(configuredGateway ? !!gateway && !inventoryFailure : undefined, "omniroute", gatewayDetail);
+      row(keyPresent, "omniroute key", keyPresent ? "present" : "missing: set OMNIROUTE_API_KEY or omniroute.api_key_file in .agenthub/config.local.json");
       if (!routing) {
         row(undefined, "routing models", "routing could not be read");
-      } else if (gateway && omni.apiKey()) {
-        try {
-          const routeAliases = Object.values(routing.hub_routes ?? {}).flatMap(route => [
-            route.efficient ?? "fast", route.capable ?? "coding", ...(route.judge ? [route.judge] : []),
-            ...(route.type === "decision" && route.decision_mode === "enforce" ? route.candidates?.map(candidate => candidate.alias) ?? [] : []),
-          ]);
-          const aliases = new Set([routing.local.fixed_model, ...Object.values(routing.classes).flatMap(policy => policy.fixed_model ? [policy.fixed_model] : []), ...routeAliases]);
-          const served = new Set(await omni.models());
-          const missing = [...aliases].filter(alias => !served.has(alias)).sort();
-          for (const alias of missing) row(false, "routing model", `${alias} is not served by the gateway`);
-          if (!missing.length) row(true, "routing models", `all ${aliases.size} routing aliases are served`);
-        } catch { row(undefined, "routing models", "could not read the gateway model inventory"); }
-      } else row(undefined, "routing models", "gateway model inventory unavailable");
+      } else if (inventory) {
+        const routeAliases = Object.values(routing.hub_routes ?? {}).flatMap(route => [
+          route.efficient ?? "fast", route.capable ?? "coding", ...(route.judge ? [route.judge] : []),
+          ...(route.type === "decision" && route.decision_mode === "enforce" ? route.candidates?.map(candidate => candidate.alias) ?? [] : []),
+        ]);
+        const aliases = new Set([routing.local.fixed_model, ...Object.values(routing.classes).flatMap(policy => policy.fixed_model ? [policy.fixed_model] : []), ...routeAliases]);
+        const served = new Set(inventory);
+        const missing = [...aliases].filter(alias => !served.has(alias)).sort();
+        for (const alias of missing) row(false, "routing model", `${alias} is not served by the gateway`);
+        if (!missing.length) row(true, "routing models", `all ${aliases.size} routing aliases are served`);
+      } else row(undefined, "routing models", inventoryFailure ?? accessHint ?? "gateway model inventory unavailable");
       const mlxConfig = config.mlx;
       if (mlxConfig.enabled === false) row(true, "pi mlx", "disabled (mlx.enabled=false; local endpoint not probed)");
       else {

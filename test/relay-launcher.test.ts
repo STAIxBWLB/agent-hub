@@ -35,6 +35,7 @@ IFS= read -r line || exit 13
 printf '%s|%s|%s\\n' "$$" "$FIXTURE_MARKER" "$line"
 `, { mode: 0o700 });
 
+      if (scenario !== "missing" && scenario !== "timeout") Bun.spawnSync([join(bin, "asuite")], { env: { PATH: bin, FIXTURE_LOG: "/dev/null" } }); // warm the fresh executable outside the 500 ms probe
       const child = Bun.spawn([process.execPath, ...args.map(arg => arg.replace("${CLAUDE_PLUGIN_ROOT}", plugin))], {
         cwd: root,
         env: { PATH: bin, HOME: root, AGENTHUB_HOME: join(root, "hub"), AMEM_HOME: join(root, "amem"),

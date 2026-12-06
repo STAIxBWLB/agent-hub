@@ -390,8 +390,10 @@ observations remain in `docs/smoke.md`.
 
 L3, OmniRoute (amended in M3): candidates from `omniroute.urls` (for the owner: the internal
 URL over VPN, then a public URL behind Cloudflare Access; the tool ships with none)
-are probed at the same time with `GET <base>/models`; the most preferred one that answers 2xx
-within 4 s wins (a Cloudflare Access 403 is not healthy);
+are probed at the same time with `GET <base>/models`. The most preferred candidate that serves
+a 2xx JSON object with a `data` array within 4 s wins. The probe refuses redirects and never
+follows them. A keyless HTTP 401 keeps the missing API key diagnostic, and does not qualify
+the candidate as healthy.
 OmniRoute 3.8.50 has `/healthz` and `/api/health` but no `/health` (verified). Key from
 `OMNIROUTE_API_KEY` or `omniroute.api_key_file`; the two Cloudflare Access headers, read from
 files, go only to hosts in `omniroute.access_hosts`. `omniroute tokens create` issues CLI

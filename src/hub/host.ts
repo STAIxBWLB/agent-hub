@@ -75,6 +75,7 @@ export class Host {
     this.pending.add(project.id); // reserve the id across the await
     let launched: Launched;
     let controlFailure: { error: unknown } | undefined;
+    let laterLogged = false; // one line per project for throws after the first
     const stopForControlFailure = (error: unknown) => {
       const running = this.projects.get(project.id);
       if (running && running.launched === launched) {
@@ -84,7 +85,10 @@ export class Host {
     const runControlWebSocket = (callback: () => void) => this.within(project.id, () => {
       try { callback(); }
       catch (error) {
-        if (controlFailure) return;
+        if (controlFailure) {
+          if (!laterLogged) { laterLogged = true; this.log(`project ${project.id}: later control WebSocket error after the first: ${error instanceof Error ? error.message : String(error)}`); }
+          return;
+        }
         // Bun may lose the async context when a WebSocket throw escapes into the process hook.
         controlFailure = { error };
         stopForControlFailure(error);
