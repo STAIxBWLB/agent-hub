@@ -18,7 +18,7 @@ Or use the matching GitHub release:
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.54.0
+bun add -g github:STAIxBWLB/agent-hub#v0.55.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -58,6 +58,12 @@ A project whose hub is stopped is upgraded without starting it: `ahub upgrade
 --to <version>` in it only retargets its runtime selection, and `ahub upgrade
 --all-stopped --to <version>` does that for every stopped project at once
 (`--dry-run` lists each one first).
+
+## Upgrading to 0.55.0
+
+Nothing changes until you use something new, with one exception that applies on upgrade: hub review escalation now follows the AREV round signal. When a linked PR reaches `stop_after` `changes_requested` heads (default 5, `[review] stop_after` in `REVIEW.md`) and the last two each named a new blocking finding, the task stays with its owner and the person decides, instead of moving to the next peer on `tasks.escalate_after`. The AREV core is pinned to `@staix/agent-review` 0.20.1 (`CORE_CONTRACT` 1.1.x); the record schema and ledger do not change. A room can carry a Cloudflare Access service token in `.agenthub/config.local.json` (`rooms.<name>.access`); a 0.54.0 hub refuses that block, so add it only once every hub on the project runs 0.55.0. Release N-1 for 0.55.x is 0.54.0; unlike 0.53.0, a fresh registry stage of 0.54.0 resolves one cli-output 0.1.6 for the hub, agent-mem and agent-review, so it does not hit the memory runtime mismatch (see `docs/operations.md`, release N-1).
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.55.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
 ## Upgrading to 0.54.0
 
