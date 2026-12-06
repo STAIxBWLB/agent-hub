@@ -35,7 +35,6 @@ export interface PiExit {
   lastToolName?: string;
   /** #1967: the tail of the owner's stderr, the last native event type it reported and the provider a model_select named, each bounded and free of task text. */
   stderrTail?: string;
-  lastEvent?: string;
   modelProvider?: string;
 }
 export interface PiToolContext { userBash: boolean; isCurrent: () => boolean; onApproval: (provenance: ApprovalProvenance) => void; }
@@ -1143,14 +1142,13 @@ export class PiPeer extends BasePeer {
       turnActive: this.agentRunning || this.activeEnvs.length > 0, toolActive: this.activeTools > 0,
       ...(this.lastToolName ? { lastToolName: this.lastToolName } : {}),
       ...(this.stderrTail.trim() ? { stderrTail: this.stderrTail.trim() } : {}),
-      ...(this.lastNativeEvent ? { lastEvent: this.lastNativeEvent } : {}),
       ...(this.foreignProvider ? { modelProvider: this.foreignProvider } : {}) };
   }
 
   private reportExit(exit: PiExit): void {
     if (this.exitReported) return;
     this.exitReported = true;
-    const line = `[${this.id}] Pi exit: cause=${exit.cause} code=${exit.code ?? "unknown"} signal=${exit.signal ?? "unknown"} expected=${exit.expected} started=${exit.started} turnActive=${exit.turnActive} toolActive=${exit.toolActive} lastTool=${exit.lastToolName ?? "none"} reason=${piExitReason(exit)} lastEvent=${exit.lastEvent ?? "none"}${exit.modelProvider ? ` provider=${exit.modelProvider}` : ""}${exit.stderrTail ? ` stderr=${JSON.stringify(exit.stderrTail.slice(-200))}` : ""}`;
+    const line = `[${this.id}] Pi exit: cause=${exit.cause} code=${exit.code ?? "unknown"} signal=${exit.signal ?? "unknown"} expected=${exit.expected} started=${exit.started} turnActive=${exit.turnActive} toolActive=${exit.toolActive} lastTool=${exit.lastToolName ?? "none"} reason=${piExitReason(exit)} lastEvent=${this.lastNativeEvent ?? "none"}${exit.modelProvider ? ` provider=${exit.modelProvider}` : ""}${exit.stderrTail ? ` stderr=${JSON.stringify(exit.stderrTail.slice(-200))}` : ""}`;
     try { this.opts.log?.(line); } catch { /* reporting must not prevent owner settlement */ }
     try { this.opts.onExit?.(exit); } catch { /* the owner is already offline */ }
   }

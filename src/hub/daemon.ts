@@ -1961,10 +1961,14 @@ export async function startDaemon(opts: DaemonOptions) {
   const piRouteProbe = new PiRouteProbe(async () => {
     const model = config.pi.enabled ? piProbeModel() : undefined;
     if (!model) return "skip";
-    try { await omni.chat({ model, messages: [{ role: "user", content: "agent-hub route probe: reply OK" }], max_tokens: 1 }, { signal: AbortSignal.timeout(8_000) }); return "ok"; }
+    try { await omni.checkModel(model); return "ok"; } // the gateway's own availability check: the model is listed and answers a one-token call
     catch { return omni.gatewayConfigured() ? "fail" : "skip"; } // an absent gateway is not a Pi fault; a configured one that does not answer is
   }, undefined, () => { if (!stopping) void tasks.reofferRouteHeld().then(() => tasks.sweep(Date.now())).catch(() => {}); });
-  const piRouteFailing = (): Record<string, string> => { const reason = bus.peers.has("pi") ? piRouteProbe.failing(Date.now()) : undefined; return reason ? { pi: reason } : {}; };
+  const piRouteFailing = (): Record<string, string> => {
+    const owners = [...bus.peers.keys()].filter(id => definitionOf(id)?.start.daemonPort === "pi-rpc");
+    const reason = owners.length ? piRouteProbe.failing(Date.now()) : undefined;
+    return reason ? Object.fromEntries(owners.map(id => [id, reason])) : {};
+  };
   const onCampus = (): Promise<boolean> => omni.onCampus();
   inference = new Inference(config.inference, { omni, fixedModel: () => activeRouting().local.fixed_model, log });
 
