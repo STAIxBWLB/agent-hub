@@ -19,7 +19,7 @@ class FakeGithub implements GithubAPI {
   calls: { method: string; route: string; body: unknown }[] = [];
   blobs = new Map<string, Buffer>(); trees = new Map<string, Map<string, Leaf>>(); commits = new Map<string, { tree: string; parents: string[] }>(); refs = new Map<string, string>();
   pulls: Pull[] = []; issues: { number: number; title: string; body: string; state: string }[] = []; comments: { number: number; body: string }[] = [];
-  next = 100; dispatchFails = false; closeFails = false; pullPage?: (page: number) => unknown[]; beforeWrite?: () => void;
+  next = 100; dispatchFails = false; closeFails = false; closeThenFails = false; pullPage?: (page: number) => unknown[]; beforeWrite?: () => void;
   token(): string { return createHash("sha1").update(String(this.next++)).digest("hex"); }
   store(value: string | Buffer): string { const bytes = Buffer.from(value); const sha = gitHash(bytes); this.blobs.set(sha, bytes); return sha; }
   addCommit(sha: string, files: Record<string, string>, parents: string[] = []): void {
@@ -64,7 +64,9 @@ class FakeGithub implements GithubAPI {
       }
       if (method === "PATCH" && /^\/pulls\/\d+$/.test(url)) {
         if (body.state === "closed" && this.closeFails) throw new GithubApiError(422);
-        const pull = this.pulls.find(p => p.number === Number(url.split("/")[2]))!; Object.assign(pull, body); return structuredClone(pull);
+        const pull = this.pulls.find(p => p.number === Number(url.split("/")[2]))!; Object.assign(pull, body);
+        if (body.state === "closed" && this.closeThenFails) throw new GithubApiError(502); // the write landed, the reply did not
+        return structuredClone(pull);
       }
       if (method === "POST" && url === "/actions/workflows/check.yml/dispatches") { if (this.dispatchFails) throw new GithubApiError(403); return; }
       if (method === "POST" && /^\/issues\/\d+\/comments$/.test(url)) { this.comments.push({ number: Number(url.split("/")[2]), body: String(body.body) }); return {}; }
@@ -348,5 +350,16 @@ test("#1968 advisory 2: a branch left by a settled hand-changed bot PR is refuse
     expect(failure?.message ?? "").toContain("stale-bot-branch"); expect(failure?.message ?? "").toContain("compat/pi-99.0.0");
     expect(failure?.message ?? "").toContain(`closed bot PR #${settled.number}`); expect(failure?.message ?? "").toContain("delete the branch");
     expect(f.api.writes).toHaveLength(0);
+  } finally { f.cleanup(); }
+});
+
+test("#1968 advisory 1: a supersede close whose reply failed after the write is re-read and continued, not reported as still open", async () => {
+  const f = fixture(); try {
+    await runCompatPublisher(f.prepare("98.0.0").input, f.api);
+    const old = f.api.pulls[0]!;
+    f.api.closeThenFails = true;
+    await runCompatPublisher(f.prepare().input, f.api);
+    expect(old.state).toBe("closed");
+    expect(f.api.comments.filter(row => row.number === old.number)).toHaveLength(1);
   } finally { f.cleanup(); }
 });

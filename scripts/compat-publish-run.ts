@@ -362,7 +362,11 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     const noted = (await inventory(api, `${base}/issues/${action.number}/comments`, ISSUE_PAGES)).some(value => object(value).body === note);
     if (!noted) await api.request("POST", `${base}/issues/${action.number}/comments`, { body: note });
     try { await api.request("PATCH", `${base}/pulls/${action.number}`, { state: "closed" }); }
-    catch (error) { fail("supersede-close-refused", `PR #${action.number} carries the supersede note and is still open (${error instanceof GithubApiError ? `status ${error.status}` : "transport"}); rerun the publisher to close it`); }
+    catch (error) {
+      // A failed call may still have closed it (a bad body after a 2xx): re-read, continue when closed, refuse only while it is open.
+      const again = await api.request("GET", `${base}/pulls/${action.number}`).then(value => object(value), () => undefined);
+      if (again?.state === "closed") continue;
+      fail("supersede-close-refused", `PR #${action.number} carries the supersede note and is still open (${error instanceof GithubApiError ? `status ${error.status}` : "transport"}); rerun the publisher to close it`); }
   }
   const changes = new Map<string, string | undefined>(verified.map(id => [id, undefined]));
   for (const action of plan.actions) if (action.kind === "update-drift") changes.set(action.id, driftBlock(action));

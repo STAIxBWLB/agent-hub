@@ -69,12 +69,11 @@ test("#1966 AC3: the watch report shows the last bot compat PR and any open bot 
   const { publisherHealth, renderPublisherHealth, watch } = await import("../scripts/agent-compat-watch.ts");
   const head = "a".repeat(40), marker = (sha: string) => `<!-- agent-compat-publisher:v1 {"id":"pi","version":"1.6.1","head":"${sha}"} -->`;
   const row = (number: number, state: string, sha: string, body: string, created: string, login = "github-actions[bot]", id = "pi", version = "1.6.1") =>
-    ({ number, state, created_at: created, title: `chore(compat): verify ${id} ${version}`, user: { login }, head: { ref: `compat/${id}-${version}`, sha, repo: { full_name: "o/r" } }, base: { ref: "main" }, body });
+    ({ number, state, created_at: created, title: `chore(compat): verify ${id} ${version}`, user: { login, type: login === "github-actions[bot]" ? "Bot" : "User" }, head: { ref: `compat/${id}-${version}`, sha, repo: { full_name: "o/r" } }, base: { ref: "main" }, body });
   const people = (from: number, n: number) => Array.from({ length: n }, (_, i) => row(from - i, "closed", head, "", "2026-12-02T00:00:00Z", "a-person", `other-${from - i}`));
   // #1968 advisory 4: only the bot compat PR class the publisher itself refuses counts. A fork head, another title and a person's branch are not blocking.
   const fork = { ...row(6, "open", "b".repeat(40), marker(head), "2026-12-01T00:00:00Z"), head: { ref: "compat/pi-1.6.1", sha: "b".repeat(40), repo: { full_name: "someone/fork" } } };
-  const retitled = { ...row(7, "open", "b".repeat(40), marker(head), "2026-12-01T00:00:00Z"), title: "chore(compat): verify pi 9.9.9" };
-  const openRows = [row(5, "open", "b".repeat(40), marker(head), "2026-12-01T00:00:00Z"), row(3, "open", head, marker(head), "2026-11-20T00:00:00Z", "a-person"), fork, retitled];
+  const openRows = [row(5, "open", "b".repeat(40), marker(head), "2026-12-01T00:00:00Z"), row(3, "open", head, marker(head), "2026-11-20T00:00:00Z", "a-person"), fork];
   // The newest bot compat PR sits behind a full page of other authors' PRs: one page of 100 would never see it.
   const allPages = [people(900, 100), [row(4, "closed", head, marker(head), "2026-11-28T10:00:00Z"), ...people(800, 3)]];
   const urls: string[] = [];
@@ -113,4 +112,20 @@ test("#1968 advisory 3: a publisher-health read past its page bound is unknown, 
   // Just inside the bound — a short 25th page — is a complete read, not unknown.
   const complete = async (url: string) => { const page = Number(/[?&]page=(\d+)/.exec(url)![1]); return { json: async () => (page < 25 ? pages(100) : pages(7)) }; };
   expect(await publisherHealth("o/r", complete)).toEqual({ blocking: [] });
+});
+
+test("#1968 advisory 4: a same-repo bot compat PR with a changed title or base stops the publisher for every id and is reported as such", async () => {
+  const { publisherHealth, renderPublisherHealth } = await import("../scripts/agent-compat-watch.ts");
+  const head = "a".repeat(40), marker = `<!-- agent-compat-publisher:v1 {"id":"pi","version":"1.6.1","head":"${head}"} -->`;
+  const bot = (over: Record<string, unknown>) => ({ number: 8, state: "open", created_at: "2026-12-01T00:00:00Z", title: "chore(compat): verify pi 1.6.1", user: { login: "github-actions[bot]", type: "Bot" },
+    head: { ref: "compat/pi-1.6.1", sha: head, repo: { full_name: "o/r" } }, base: { ref: "main" }, body: marker, ...over });
+  const read = (open: unknown[]) => publisherHealth("o/r", async (url: string) => ({ json: async () => url.includes("state=open") ? open : [bot({ state: "closed" })] }));
+  for (const over of [{ title: "chore(compat): verify pi 9.9.9" }, { base: { ref: "release" } }]) {
+    const health = await read([bot(over)]);
+    expect(health.blocking).toEqual([{ number: 8, branch: "compat/pi-1.6.1", id: "pi", version: "1.6.1", wide: true }]);
+    const line = renderPublisherHealth(health).join("\n");
+    expect(line).toContain("every id and version by #8"); expect(line).toContain("bot-provenance"); expect(line).not.toContain("still publish");
+  }
+  // A person's PR and a fork head are neither class, and an intact bot PR blocks nothing.
+  expect((await read([bot({ user: { login: "a-person", type: "User" }, title: "other" }), bot({ head: { ref: "compat/pi-1.6.1", sha: head, repo: { full_name: "x/fork" } }, title: "other" }), bot({})])).blocking).toEqual([]);
 });

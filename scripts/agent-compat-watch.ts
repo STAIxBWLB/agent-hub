@@ -53,7 +53,7 @@ export async function latestVersion(source: WatchSource, fetchImpl: FetchLike = 
 }
 
 /** #1966: what the daily report says about the publisher itself, so a refusal that blocks it for days is visible in the report, not only in a red job. */
-export interface PublisherHealth { lastPublish?: string; blocking: { number: number; branch: string; id: string; version: string }[]; unknown?: true }
+export interface PublisherHealth { lastPublish?: string; blocking: { number: number; branch: string; id: string; version: string; wide?: true }[]; unknown?: true }
 const BOT_HEAD = /<!-- agent-compat-publisher:v1 \{.*?"head":"([a-f0-9]{40})"/;
 // #1968 advisory 4: the publisher names a bot branch `compat/<id>-<version>` and titles its PR from the same pair, so the
 // report can say which version a blocked PR holds back instead of implying the whole publisher is stopped.
@@ -78,10 +78,14 @@ const isBotCompat = (row: any): boolean => row?.user?.login === "github-actions[
 /** #1968 advisory 4: the publisher blocks only a bot compat PR it owns — same repository, the exact title its branch names, based on main, and a v1 marker whose head no longer matches. A fork head, a person's branch or another title is not that class. */
 function blockedOwner(repo: string, row: any): PublisherHealth["blocking"][number] | undefined {
   const branch = String(row?.head?.ref ?? ""), match = COMPAT_BRANCH.exec(branch);
-  if (!match || !isBotCompat(row) || row.head?.repo?.full_name !== repo || row.title !== `chore(compat): verify ${match[1]} ${match[2]}` || row?.base?.ref !== "main") return;
-  if (BOT_HEAD.exec(String(row.body ?? ""))?.[1] === row.head.sha) return;
+  if (!match || !isBotCompat(row) || row.user?.type !== "Bot" || row.head?.repo?.full_name !== repo) return;
   const number = Number(row.number);
-  return Number.isSafeInteger(number) && number > 0 ? { number, branch, id: match[1]!, version: match[2]! } : undefined;
+  if (!Number.isSafeInteger(number) || number <= 0) return;
+  // botPull fails the whole run with bot-provenance for a same-repo bot compat PR whose title or base is not the publisher's own, before it looks at the head: that stops every id and version.
+  // ponytail: only open rows are read here; a settled one with a changed title stops the publisher too and shows only as the red job. Upgrade: read the publisher's own pull inventory.
+  if (row.title !== `chore(compat): verify ${match[1]} ${match[2]}` || row?.base?.ref !== "main") return { number, branch, id: match[1]!, version: match[2]!, wide: true };
+  if (BOT_HEAD.exec(String(row.body ?? ""))?.[1] === row.head.sha) return;
+  return { number, branch, id: match[1]!, version: match[2]! };
 }
 export async function publisherHealth(repo: string, fetchImpl: FetchLike = fetch, token?: string): Promise<PublisherHealth> {
   try {
@@ -95,8 +99,13 @@ export async function publisherHealth(repo: string, fetchImpl: FetchLike = fetch
 }
 export function renderPublisherHealth(health: PublisherHealth): string[] {
   if (health.unknown) return ["", "Publisher health: unknown (the pull request list could not be read, or the newest bot compat PR is past the 2,500-PR list bound)."];
-  const blocked = health.blocking.map(row => `${row.id} ${row.version} by #${row.number} (${row.branch})`).join(", ");
-  return ["", `Publisher health: last bot compat PR ${health.lastPublish ?? "never"}; ${health.blocking.length ? `publish refused for ${blocked}, an open bot PR whose head was changed by hand; other ids and versions still publish` : "no blocking PR"}.`];
+  const wide = health.blocking.filter(row => row.wide), own = health.blocking.filter(row => !row.wide);
+  const named = own.map(row => `${row.id} ${row.version} by #${row.number} (${row.branch})`).join(", ");
+  const parts = [
+    ...(wide.length ? [`publish refused for every id and version by ${wide.map(row => `#${row.number} (${row.branch})`).join(", ")}, an open bot PR whose title or base differs from the publisher's own (bot-provenance)`] : []),
+    ...(own.length ? [`publish refused for ${named}, an open bot PR whose head was changed by hand${wide.length ? "" : "; other ids and versions still publish"}`] : []),
+  ];
+  return ["", `Publisher health: last bot compat PR ${health.lastPublish ?? "never"}; ${parts.length ? parts.join("; ") : "no blocking PR"}.`];
 }
 
 export interface AheadCandidate { id: CompatId; version: string }
