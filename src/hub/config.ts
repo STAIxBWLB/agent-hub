@@ -80,7 +80,7 @@ export interface HubConfig {
   batch_ms: number;
   queue_cap: number;
   /** #489 H3: accepted delivery policy, read at the next delivery operation without rewriting queued work. */
-  bus?: { max_attempts?: number; digest_max?: number; pull_budget_bytes?: number; notes_kept?: number; terminal_history_limit?: number; accepted_settle_ms?: number };
+  bus?: { max_attempts?: number; digest_max?: number; pull_budget_bytes?: number; notes_kept?: number; terminal_history_limit?: number; accepted_settle_ms?: number; hold_notice_ms?: number };
   /** #489 H5: accepted timing captured only when a new native adapter is constructed. */
   adapter_timing?: AdapterTimingConfig["adapter_timing"];
   /** #489 H6: relay policy is captured from restart-bound accepted configuration. */

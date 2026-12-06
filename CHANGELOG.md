@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - Pi 1.8.0 is verified for model-free extension loading, RPC session identity and managed tool receipts on macOS arm64 (Refs #888).
+- A local `needs_review` row left by the ACP adapter's own unrequested session stop (a host-set, journaled mark; reason text never decides it) now holds only itself: later queued work is delivered, the next delivery carries one bounded body-free held hint, and the conductor notice names the `ahub queue resolve` command the conductor may run and repeats once after the new `bus.hold_notice_ms` (default 30 minutes). Every other local `needs_review` row, including invocation rows, an accepted-settle timeout, an aborted turn and an unconfirmed reviewer fallback, still holds the peer (Refs #1946).
 - A person can enable `decision_mode = "enforce"` on an adec decision route to apply its model and reasoning effort. Unusable decisions keep the current pair (Refs #554, #1936).
 - Declared accounts: once a kind has a declared account, an unaccounted peer of that kind budgets as `<kind>:default` instead of the bare kind, so a declared base session and an unaccounted peer (for example `instances.claude-2`) no longer collide and `ahub status --json` works again; pauses stored under the bare id move there at start (Refs #1941).
 - The Claude plugin uses the native agent-suite MCP relay when it advertises relay contract v1, and falls back to its bundled Bun relay otherwise (Refs #1942).
