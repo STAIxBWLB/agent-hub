@@ -81,10 +81,10 @@ export const COMPAT = {
     receipt: "docs/verification/2026-12-06-compat-codex-capabilities-0.174.0.md" },
   // #1808 T3: surfaces the hub only WATCHES. An `observe` entry never refuses and no launch, start or restore path reads it; the daily watch, `ahub agents` and `ahub doctor` report it.
   // Receipt: docs/verification/2026-10-30-445-capability-probes.md (C0 `initialize` of Codex 0.166.0 and Kimi 2.3.2). The legs run a handshake without a model and were tested only with fake executables.
-  "codex-appserver": { label: "Codex app-server handshake", verified: ["0.166.0"], gate: "observe", probe: ["codex", "--version"], config: "codex_bin",
+  "codex-appserver": { label: "Codex app-server handshake", verified: ["0.166.0", "0.174.0"], gate: "observe", probe: ["codex", "--version"], config: "codex_bin",
     parse: out => plain(out.trim().replace(/^codex-cli /, "")),
-    trustNote: "Only the app-server initialize answer of 0.166.0 was probed (no account). This entry is watched, never a gate: another version is reported and nothing is refused.",
-    receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md" },
+    trustNote: "Only the app-server initialize answer of 0.166.0 and 0.174.0 was probed (no account; 0.174.0 on a hosted disposable runner). This entry is watched, never a gate: another version is reported and nothing is refused.",
+    receipt: "docs/verification/2026-12-06-codex-appserver-0.174.0.md" },
   "kimi-acp": { label: "Kimi ACP handshake", verified: ["2.3.2"], gate: "observe", probe: ["kimi", "--version"],
     parse: out => plain(out.trim()),
     trustNote: "Only the ACP initialize and session/new answers of 2.3.2 were probed (fixture model, no account). This entry is watched, never a gate: another version is reported and nothing is refused.",

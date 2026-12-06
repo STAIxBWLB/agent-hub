@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Codex 0.174.0 is verified for the app-server handshake (watched, never a gate) from the hosted model-free receipt; `codex-review` 0.174.0 stays unverified until a model-backed review produces a verdict (Refs #888).
+
 - Periodic memory sync honors the memory home's opt-in placement checkpoint when the journal object size bound is reached (Refs #1979).
 
 ## 0.54.0
