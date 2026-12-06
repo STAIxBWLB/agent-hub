@@ -22,11 +22,12 @@ test("retargeting to N-1 writes a runtime record its published reader accepts", 
     expect(JSON.parse(readFileSync(stateFile, "utf8")).sessionContract).toEqual(SESSION_CONTRACT);
 
     const previousRoot = realPath(join(import.meta.dir, "fixtures/release-n-1/node_modules/@staix/agent-hub"));
-    const { version } = JSON.parse(readFileSync(join(previousRoot, "package.json"), "utf8"));
+    const { version, sessionContract: previousContract } = JSON.parse(readFileSync(join(previousRoot, "package.json"), "utf8"));
     const previous = stageCurrentRuntime(previousRoot, version, home, registry);
     recordProjectRuntime(project, { ...previous, kind: "restart" }, null, registry);
     expect(Object.keys(JSON.parse(readFileSync(stateFile, "utf8"))).sort()).toEqual(
-      ["digest", "instanceId", "kind", "projectId", "projectRoot", "root", "schema", "stateDir", "version"],
+      // N-1 carries sessionContract only when its published package declares one (0.53.0 and later).
+      ["digest", "instanceId", "kind", "projectId", "projectRoot", "root", "schema", ...(previousContract ? ["sessionContract"] : []), "stateDir", "version"],
     );
     const reader = join(previous.root, "src/hub/project-runtime-state.ts");
     const probe = Bun.spawnSync([process.execPath, "-e",
