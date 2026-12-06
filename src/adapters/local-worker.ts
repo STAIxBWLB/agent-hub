@@ -247,7 +247,7 @@ export class LocalPeer extends BasePeer {
   ) {
     super(id, opts.watchdogMs);
     this.routes = new HubRouteRuntime({
-      execute: async (model, messages, judge, signal, maxTokens) => {
+      execute: async (model, messages, judge, signal, maxTokens, decisionChoice) => {
         if (signal.aborted) throw new Error("turn cancelled before model request");
         const envs = this.routeEnvs, pii = this.routePii, generation = this.turn, task = this.routeTask;
         await this.requireBudget(envs, "model_calls");
@@ -255,7 +255,7 @@ export class LocalPeer extends BasePeer {
         if (signal.aborted) throw new Error("turn cancelled before model request");
         const tools = judge ? undefined : [...this.toolSchemas(), ...(this.opts.taskTool ? [...profileTaskTools(this.opts.profile, this.opts.sdlcStages, this.opts.sdlcCriteria, this.opts.sdlcAudit, this.opts.sdlcSurvey, this.opts.taskWait).filter(tool => tool.name !== "hub_delivery_retry"), ...CONDUCTOR_TOOLS].concat(SESSION_TITLE_TOOL).map(asFunction) : [])];
         this.releaseObserverInput(this.currentObserverInputContext, envs);
-        const result = await this.opts.omni.chat({ model, messages, ...(tools ? { tools } : {}), ...(judge ? { max_tokens: maxTokens ?? 2048 } : {}) }, { signal, ...(pii ? { onCampusOnly: true } : {}) });
+        const result = await this.opts.omni.chat({ model, messages, ...(tools ? { tools } : {}), ...(judge ? { max_tokens: maxTokens ?? 2048 } : {}) }, { signal, ...(pii ? { onCampusOnly: true } : {}), decisionChoice });
         this.recordUsage(result, model, task);
         if (generation !== this.turn) throw new Error("route belongs to an ended turn");
         this.lastServedBy = `hub ${model} (provider ${result.provider ?? "?"})`;
@@ -265,7 +265,7 @@ export class LocalPeer extends BasePeer {
       decisionContext: () => this.decisionContext(),
       publicDecisionText: text => this.opts.routeEvidencePublic?.(text) === true,
       admitDecision: () => this.requireBudget(this.routeEnvs, "model_calls"),
-      onDecisionIssue: reason => this.opts.log?.(`decision route observation ${reason}; using the original heuristic; check adec serve and routing.toml policy settings, then retry`),
+      onDecisionIssue: reason => this.opts.log?.(`decision route ${reason}; using the current route; check adec serve and routing.toml`),
       staySwitch: () => this.opts.staySwitch?.(),
       onRoute: event => this.opts.onRoute?.(event),
       onAdvisor: event => this.opts.onAdvisor?.(event),
