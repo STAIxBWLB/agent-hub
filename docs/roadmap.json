@@ -5,7 +5,7 @@
       "id": 1,
       "title": "P1: small unblocked work",
       "outcome": "Startup reconcile bounded, task detail never cut silently, compat CI opens its own verification PRs, every command meets CLI output standard v1, the top CI flake is gone, and a moved repository keeps its registration",
-      "state": "active",
+      "state": "done",
       "horizon": "now",
       "order": 1,
       "target": null,
@@ -37,31 +37,112 @@
         },
         {
           "ref": "staixbwlb/agent-hub#1669",
-          "state": "open"
+          "state": "closed"
         }
       ],
       "specs": [
         {
           "id": "cli-output",
-          "state": "fresh"
+          "state": "stale"
         }
       ],
       "progress": {
         "tasks": {
-          "approved": 36,
+          "approved": 37,
           "total": 40
         },
         "issues": {
-          "closed": 6,
+          "closed": 7,
           "total": 7,
           "unknown": 0
         },
         "specs": {
-          "fresh": 1,
-          "stale": 0,
+          "fresh": 0,
+          "stale": 1,
           "unverified": 0,
           "unknown": 0,
           "total": 1
+        },
+        "releases": {
+          "shipped": 0,
+          "total": 0,
+          "unknown": 0
+        }
+      },
+      "withheld": 0
+    },
+    {
+      "id": 8,
+      "title": "Process model, consolidation and account continuity",
+      "outcome": "Slim CLI and wrapper entries, one shared host daemon per runtime root, hub-served MCP relay, codebase decomposition under a shrink-only structure budget, session-preserving upgrades, and multi-account, Orca and preset continuity",
+      "state": "active",
+      "horizon": "now",
+      "order": 2,
+      "target": null,
+      "parent": null,
+      "issues": [
+        {
+          "ref": "staixbwlb/agent-hub#1778",
+          "state": "closed"
+        },
+        {
+          "ref": "staixbwlb/agent-hub#1779",
+          "state": "open"
+        },
+        {
+          "ref": "staixbwlb/agent-hub#1780",
+          "state": "closed"
+        },
+        {
+          "ref": "staixbwlb/agent-hub#1807",
+          "state": "open"
+        },
+        {
+          "ref": "staixbwlb/agent-hub#1809",
+          "state": "closed"
+        },
+        {
+          "ref": "staixbwlb/agent-hub#1810",
+          "state": "closed"
+        },
+        {
+          "ref": "staixbwlb/agent-hub#1811",
+          "state": "closed"
+        },
+        {
+          "ref": "staixbwlb/agent-hub#1819",
+          "state": "closed"
+        },
+        {
+          "ref": "staixbwlb/agent-hub#1829",
+          "state": "open"
+        },
+        {
+          "ref": "staixbwlb/agent-hub#1830",
+          "state": "open"
+        },
+        {
+          "ref": "staixbwlb/agent-hub#1856",
+          "state": "closed"
+        }
+      ],
+      "specs": [],
+      "progress": {
+        "tasks": {
+          "approved": 77,
+          "total": 108
+        },
+        "issues": {
+          "closed": 7,
+          "total": 11,
+          "unknown": 0
+        },
+        "specs": {
+          "fresh": 0,
+          "stale": 0,
+          "unverified": 0,
+          "unknown": 0,
+          "total": 0
         },
         "releases": {
           "shipped": 0,
@@ -113,7 +194,7 @@
       "specs": [
         {
           "id": "adapters",
-          "state": "fresh"
+          "state": "stale"
         },
         {
           "id": "agent-hub",
@@ -121,19 +202,19 @@
         },
         {
           "id": "agent-hub-architecture",
-          "state": "fresh"
+          "state": "stale"
         },
         {
           "id": "bus",
-          "state": "fresh"
+          "state": "stale"
         },
         {
           "id": "execution-reference",
-          "state": "fresh"
+          "state": "stale"
         },
         {
           "id": "guidance-experiments",
-          "state": "fresh"
+          "state": "stale"
         },
         {
           "id": "guidance-probes",
@@ -141,7 +222,7 @@
         },
         {
           "id": "model-routes",
-          "state": "fresh"
+          "state": "stale"
         },
         {
           "id": "roadmap",
@@ -153,13 +234,13 @@
         },
         {
           "id": "task-board",
-          "state": "fresh"
+          "state": "stale"
         }
       ],
       "progress": {
         "tasks": {
-          "approved": 39,
-          "total": 49
+          "approved": 46,
+          "total": 55
         },
         "issues": {
           "closed": 1,
@@ -167,8 +248,8 @@
           "unknown": 0
         },
         "specs": {
-          "fresh": 8,
-          "stale": 3,
+          "fresh": 1,
+          "stale": 10,
           "unverified": 0,
           "unknown": 0,
           "total": 11
@@ -184,7 +265,7 @@
     {
       "id": 2,
       "title": "Review integrity",
-      "outcome": "A verdict is bound to the tree it read, carried findings get an owner answer on re-file, review depth follows a risk tier, and a spec issue is stated back by a fresh reader before acceptance",
+      "outcome": "A verdict is bound to the tree it read, carried findings get an owner answer on re-file, review depth follows a risk tier, a spec issue is stated back by a fresh reader before acceptance, and a hub verdict is the arev record for its head, with the review core imported from arev rather than copied (#1874)",
       "state": "planned",
       "horizon": "next",
       "order": 2,
@@ -206,17 +287,37 @@
         {
           "ref": "staixbwlb/agent-hub#1658",
           "state": "open"
+        },
+        {
+          "ref": "staixbwlb/agent-hub#1823",
+          "state": "open"
+        },
+        {
+          "ref": "staixbwlb/agent-hub#1844",
+          "state": "open"
+        },
+        {
+          "ref": "staixbwlb/agent-hub#1850",
+          "state": "open"
+        },
+        {
+          "ref": "staixbwlb/agent-hub#1856",
+          "state": "closed"
+        },
+        {
+          "ref": "staixbwlb/agent-hub#1874",
+          "state": "closed"
         }
       ],
       "specs": [],
       "progress": {
         "tasks": {
-          "approved": 7,
-          "total": 8
+          "approved": 16,
+          "total": 22
         },
         "issues": {
-          "closed": 0,
-          "total": 4,
+          "closed": 2,
+          "total": 9,
           "unknown": 0
         },
         "specs": {
@@ -255,17 +356,21 @@
         {
           "ref": "staixbwlb/agent-hub#1649",
           "state": "closed"
+        },
+        {
+          "ref": "staixbwlb/agent-hub#1724",
+          "state": "open"
         }
       ],
       "specs": [],
       "progress": {
         "tasks": {
-          "approved": 5,
-          "total": 5
+          "approved": 11,
+          "total": 12
         },
         "issues": {
           "closed": 2,
-          "total": 3,
+          "total": 4,
           "unknown": 0
         },
         "specs": {
@@ -387,6 +492,14 @@
           "state": "closed"
         },
         {
+          "ref": "staixbwlb/agent-hub#1734",
+          "state": "open"
+        },
+        {
+          "ref": "staixbwlb/agent-hub#1803",
+          "state": "open"
+        },
+        {
           "ref": "staixbwlb/agent-hub#516",
           "state": "open"
         },
@@ -403,7 +516,7 @@
         },
         "issues": {
           "closed": 2,
-          "total": 14,
+          "total": 16,
           "unknown": 0
         },
         "specs": {
@@ -456,6 +569,14 @@
           "state": "open"
         },
         {
+          "ref": "staixbwlb/agent-hub#1732",
+          "state": "open"
+        },
+        {
+          "ref": "staixbwlb/agent-hub#1733",
+          "state": "open"
+        },
+        {
           "ref": "staixbwlb/agent-hub#266",
           "state": "open"
         },
@@ -500,7 +621,7 @@
         },
         "issues": {
           "closed": 0,
-          "total": 15,
+          "total": 17,
           "unknown": 0
         },
         "specs": {
