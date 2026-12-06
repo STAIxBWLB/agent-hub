@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - The plugin staleness check in `ahub setup` also compares `relay-launcher.js` and `.mcp.json` at the same version, and the host logs later control WebSocket errors once per project instead of silencing them (Refs #1951, #1950).
+- Gateway discovery skips login redirects and invalid model lists. `ahub doctor` reports the inventory failure and names the machine-local Access token settings when needed (Refs #1995).
 
 ## 0.55.0
 
