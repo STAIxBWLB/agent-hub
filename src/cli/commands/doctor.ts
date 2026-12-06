@@ -41,6 +41,11 @@ import { readSdlcFile, sdlcDoctorRow } from "../sdlc-doctor.ts";
 import type { SdlcCheckReport } from "../../hub/sdlc-check.ts";
 import type { CommandContext } from "../command-context.ts";
 
+/** The repair clause of the hub skills row: one command per owner that has something to repair. */
+function repairText(repairs: { suite: boolean; setup: boolean }, cwd: string): string {
+  return `${repairs.setup || !repairs.suite ? `; repair: cd ${shellQuote(cwd)} && ahub setup` : ""}${repairs.suite ? "; suite-linked skills repair: asuite sync --tools ahub --apply" : ""}`;
+}
+
 export async function run(context: CommandContext) {
     const { args, cliDir, connect, cwd, doctorSetsExit, healthy, identity, inspectDoctorRouting, orphanDoctor, outputOptions, printOutput, readMemorySetup, stateDir } = context;
     const fail: CommandContext["fail"] = context.fail;
@@ -153,12 +158,11 @@ export async function run(context: CommandContext) {
       const hostSkills = skillStateRow(hostStates);
       const repairs = skillRepairs(hostStates);
       const claudeSkills = skillsPresent ? "Claude plugin skills present" : `missing from Claude user plugin; repair: cd ${shellQuote(cwd)} && ${plugin.state === "missing" ? "ahub setup" : "claude plugin uninstall agent-hub@agent-hub --scope user && ahub setup"}`;
-      const hostRepair = hostSkills.ok === false
-        ? `${repairs.setup || !repairs.suite ? `; repair: cd ${shellQuote(cwd)} && ahub setup` : ""}${repairs.suite ? "; suite-linked skills repair: asuite sync --tools ahub --apply" : ""}` : "";
+      const hostRepair = hostSkills.ok === false ? repairText(repairs, cwd) : "";
       // #1627 AC1b: the hub-owned jcode homes carry the skills too; a missing or stale tree there is the same repair.
       const ownedHomes = jcodeHomeSkillStates(jcodeSkillHomes(loadConfig(cwd), process.env), HUB_SKILL_NAMES);
-      const ownedBad = ownedHomes.filter(state => state.state === "missing" || state.state === "stale" || state.state === "failed");
-      const ownedText = ownedHomes.length ? `; hub-owned jcode ${ownedHomes.map(state => `${state.home} ${state.state}`).join(", ")}${ownedBad.length ? `; repair: ${ownedBad.some(state => !state.suiteStale) ? `cd ${shellQuote(cwd)} && ahub setup` : "asuite sync --tools ahub --apply"}` : ""}` : "";
+      const ownedBad = ownedHomes.filter(state => state.state === "missing" || state.state === "stale" || state.state === "failed" || state.suiteStale);
+      const ownedText = ownedHomes.length ? `; hub-owned jcode ${ownedHomes.map(state => `${state.home} ${state.state}`).join(", ")}${ownedBad.length ? repairText(skillRepairs(ownedBad), cwd) : ""}` : "";
       row(skillsPresent ? (ownedBad.length ? false : hostSkills.ok) : false, "hub skills", `${claudeSkills}; ${hostSkills.detail}${hostRepair}${ownedText}`);
       let profileRegistry: Registry | undefined;
       try {

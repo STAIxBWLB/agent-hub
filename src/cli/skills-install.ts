@@ -8,9 +8,9 @@
  * host directory are never read, written or reported.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { hostSkillDir, SKILL_HOSTS, type SkillHost } from "../adapters/definitions/native-cli-skills.ts";
 import { realPath } from "../hub/project.ts";
 import { VERSION } from "../version.ts";
@@ -56,6 +56,8 @@ export interface SkillHostState {
   detail: string;
   /** Some skill is a suite link into a package at another version: agent-suite, not `ahub setup`, repairs it. */
   suiteStale?: boolean;
+  /** Some skill needs `ahub setup` (missing, stale marker copy or failed); unset on a host-level state, which always does. */
+  setupBad?: boolean;
 }
 
 export interface SkillPaths {
@@ -302,10 +304,11 @@ export function applySkillUndo(plan: SkillEntry[]): SkillEntry[] {
  */
 function suiteLinkVersion(dir: string): string | undefined {
   try {
-    const target = realpathSync(dir);
-    const skills = dirname(target);
-    if (!skills.endsWith(join("plugins", "agent-hub", "skills"))) return undefined;
-    const pkg = JSON.parse(readFileSync(join(dirname(dirname(dirname(skills))), "package.json"), "utf8")) as { name?: unknown; version?: unknown };
+    const target = realPath(dir);
+    if (!lstatSync(target).isDirectory() || basename(target) !== basename(dir)) return undefined;
+    const parts = dirname(target).split(/[\\/]/);
+    if (parts.slice(-3).join("/") !== "plugins/agent-hub/skills") return undefined;
+    const pkg = JSON.parse(readFileSync(join(dirname(dirname(dirname(dirname(target)))), "package.json"), "utf8")) as { name?: unknown; version?: unknown };
     return pkg.name === "@staix/agent-hub" && typeof pkg.version === "string" ? pkg.version : undefined;
   } catch { return undefined; }
 }
@@ -347,10 +350,11 @@ export function skillHostStates(paths: SkillPaths, expected: readonly string[]):
     const problems = [...expected].map(name => ({ name, ...skillState(join(found.dir, name)) })).filter(item => item.state !== "installed");
     const state = STATE_ORDER.find(candidate => problems.some(problem => problem.state === candidate)) ?? "installed";
     const suiteStale = problems.some(problem => problem.suiteStale);
+    const setupBad = problems.some(problem => !problem.suiteStale && (problem.state === "missing" || problem.state === "stale" || problem.state === "failed"));
     return {
       host, dir: found.dir, state,
       detail: problems.length ? problems.map(problem => `${problem.name} ${problem.state}`).join(", ") : `${expected.length} installed`,
-      ...(suiteStale ? { suiteStale } : {}),
+      ...(suiteStale ? { suiteStale } : {}), setupBad,
     };
   });
 }
@@ -359,7 +363,7 @@ export function skillHostStates(paths: SkillPaths, expected: readonly string[]):
 export function skillStateRow(states: SkillHostState[]): { ok: boolean | undefined; detail: string } {
   const selected = states.filter(state => state.state !== "absent");
   if (!selected.length) return { ok: true, detail: "no other agent host installed on this machine" };
-  const needsSetup = selected.some(state => state.state === "missing" || state.state === "stale" || state.state === "failed");
+  const needsSetup = selected.some(state => state.state === "missing" || state.state === "stale" || state.state === "failed" || state.suiteStale);
   const warning = selected.some(state => state.state === "modified" || state.state === "foreign" || state.state === "linked");
   return {
     ok: needsSetup ? false : warning ? undefined : true,
@@ -367,10 +371,10 @@ export function skillStateRow(states: SkillHostState[]): { ok: boolean | undefin
   };
 }
 
-/** Which owner's command repairs a failing doctor row: suite links by `asuite`, marker copies by `ahub setup`. */
+/** Which owners' commands repair a failing doctor row: suite links by `asuite`, marker copies by `ahub setup`; both can apply. */
 export function skillRepairs(states: SkillHostState[]): { suite: boolean; setup: boolean } {
-  const bad = states.filter(state => state.state === "missing" || state.state === "stale" || state.state === "failed");
-  return { suite: bad.some(state => state.suiteStale), setup: bad.some(state => !state.suiteStale) };
+  const bad = states.filter(state => state.state === "missing" || state.state === "stale" || state.state === "failed" || state.suiteStale);
+  return { suite: bad.some(state => state.suiteStale), setup: bad.some(state => state.setupBad ?? true) };
 }
 
 export interface SkillInstallOptions extends SkillPaths {

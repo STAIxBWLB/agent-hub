@@ -399,3 +399,27 @@ test("links outside an agent-hub package stay linked, and setup leaves suite lin
   applySkillPlan(f.source, skillInstallPlan(f.source, f));
   expect(lstatSync(skillDir(f, "qwen", "ahub")).isSymbolicLink()).toBe(true);
 });
+
+test("a stale suite link is not masked by a linked skill, and mixed owners need both repairs", () => {
+  const f = fixture(["qwen", "pi"]);
+  const skills = stagePackage(f, "0.0.1");
+  mkdirSync(skillsDir(f, "qwen"), { recursive: true });
+  symlinkSync(join(skills, "ahub"), skillDir(f, "qwen", "ahub"));
+  symlinkSync(join(f.root, "elsewhere"), skillDir(f, "qwen", "ahub-status"));
+  mkdirSync(join(f.root, "elsewhere"));
+  const states = skillHostStates(f, expected);
+  const qwen = states.filter(item => item.host === "qwen");
+  expect(skillStateRow(qwen).ok).toBe(false);
+  expect(skillRepairs(qwen)).toEqual({ suite: true, setup: false });
+  // pi has a config home and no skills: marker-copy repair too
+  expect(skillRepairs(states)).toEqual({ suite: true, setup: true });
+});
+
+test("a link to another skill of the package is not a suite link", () => {
+  const f = fixture(["qwen"]);
+  const skills = stagePackage(f, VERSION);
+  mkdirSync(skillsDir(f, "qwen"), { recursive: true });
+  symlinkSync(join(skills, "ahub-status"), skillDir(f, "qwen", "ahub"));
+  symlinkSync(join(skills, "ahub-status"), skillDir(f, "qwen", "ahub-status"));
+  expect(skillHostStates(f, expected).find(item => item.host === "qwen")!.state).toBe("linked");
+});
