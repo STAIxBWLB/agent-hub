@@ -152,12 +152,12 @@ async function ref(api: GithubAPI, base: string, branch: string): Promise<string
   const value = await optional(api, `${base}/git/ref/heads/${branch}`); return value === undefined ? undefined : sha(object(object(value).object).sha);
 }
 const BEGIN = "<!-- agent-compat-publisher:start -->", END = "<!-- agent-compat-publisher:end -->", META = "<!-- agent-compat-publisher:v1 ";
-interface Ownership { id: string; version: string; sourceBaseSha: string; head: string; tree: string; receiptPath: string; receiptSha256: string }
+export interface Ownership { id: string; version: string; sourceBaseSha: string; head: string; tree: string; receiptPath: string; receiptSha256: string }
 function title(id: string, version: string): string { return `chore(compat): verify ${id} ${version}`; }
-function managed(owner: Ownership): string {
+export function managed(owner: Ownership): string {
   return `${BEGIN}\nRefs #888 and #1248.\n\nModel-free compatibility receipt for ${owner.id} ${owner.version}.\nReceipt: \`${owner.receiptPath}\`.\nSource base: \`${owner.sourceBaseSha}\`.\nHead: \`${owner.head}\`.\n\nReview and exact-head checks are required; this PR is never auto-merged.\n\n${META}${JSON.stringify(owner)} -->\n${END}`;
 }
-function ownership(body: string, id: string, version: string): { owner: Ownership; prefix: string; suffix: string } {
+export function ownership(body: string, id: string, version: string): { owner: Ownership; prefix: string; suffix: string } {
   if (body.split(BEGIN).length !== 2 || body.split(END).length !== 2 || body.split(META).length !== 2) return fail("bot-marker");
   const start = body.indexOf(BEGIN), end = body.indexOf(END) + END.length, marker = body.indexOf(META), finish = body.indexOf(" -->", marker);
   let value: unknown; try { value = JSON.parse(body.slice(marker + META.length, finish)); } catch { return fail("bot-marker"); }
@@ -366,7 +366,10 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
       // A failed call may still have closed it (a bad body after a 2xx): re-read, continue when closed, refuse only while it is open.
       const again = await api.request("GET", `${base}/pulls/${action.number}`).then(value => object(value), () => undefined);
       if (again?.state === "closed") continue;
-      fail("supersede-close-refused", `PR #${action.number} carries the supersede note and is still open (${error instanceof GithubApiError ? `status ${error.status}` : "transport"}); rerun the publisher to close it`); }
+      const why = error instanceof GithubApiError ? `status ${error.status}` : "transport";
+      fail("supersede-close-refused", again === undefined
+        ? `PR #${action.number} carries the supersede note; close unconfirmed: state could not be re-read (${why}); rerun the publisher to close it`
+        : `PR #${action.number} carries the supersede note and is still open (${why}); rerun the publisher to close it`); }
   }
   const changes = new Map<string, string | undefined>(verified.map(id => [id, undefined]));
   for (const action of plan.actions) if (action.kind === "update-drift") changes.set(action.id, driftBlock(action));

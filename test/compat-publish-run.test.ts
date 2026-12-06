@@ -363,3 +363,19 @@ test("#1968 advisory 1: a supersede close whose reply failed after the write is 
     expect(f.api.comments.filter(row => row.number === old.number)).toHaveLength(1);
   } finally { f.cleanup(); }
 });
+
+test("#1968 advisory 1: a supersede close whose confirming re-read also fails says the close is unconfirmed, not still open", async () => {
+  const f = fixture(); try {
+    await runCompatPublisher(f.prepare("98.0.0").input, f.api);
+    const old = f.api.pulls[0]!;
+    f.api.closeFails = true; const request = f.api.request.bind(f.api);
+    let patched = false;
+    f.api.request = async (method, route, body) => {
+      if (method === "PATCH" && route.endsWith(`/pulls/${old.number}`)) patched = true;
+      if (method === "GET" && route.endsWith(`/pulls/${old.number}`) && patched) throw new GithubApiError(502);
+      return request(method, route, body);
+    };
+    const failure = await runCompatPublisher(f.prepare().input, f.api).then(() => undefined, (error: Error) => error);
+    expect(failure?.message ?? "").toContain("close unconfirmed: state could not be re-read"); expect(failure?.message ?? "").not.toContain("still open");
+  } finally { f.cleanup(); }
+});
