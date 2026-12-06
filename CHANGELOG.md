@@ -9,6 +9,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - Gateway discovery skips login redirects and invalid model lists. `ahub doctor` reports the inventory failure and names the machine-local Access token settings when needed (Refs #1995).
 - The console reports the global CLI version when `ahub` on PATH uses the agent-suite launcher (Refs #1989).
 - Strict config reload now accepts the routing.toml `[inference]` settings when changing the roster or reloading config (Refs #1988).
+- A held-delivery hint waiting for a peer's next delivery is rebuilt when its row is resolved, hold-notice keys parse a peer id that contains a colon, and `ahub budget` prints a runnable renewal command for a `<kind>:default` or `<kind>:<label>` account row through a member peer of that account (none is invented when the account has no member peer) (Refs #1946, #1941).
 
 ## 0.55.0
 

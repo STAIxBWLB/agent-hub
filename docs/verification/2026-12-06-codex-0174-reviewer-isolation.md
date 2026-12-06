@@ -11,7 +11,7 @@ The candidate passed all 17 runnable preparation legs. The control passed 16 app
 | 0.169.0 control | `sha512-KhzYlkKPxoNssR8CEm45IjqnFWn7UtlF4CiD3tOJPea51xBs7MaHy0UQG9GSbCqk6Lrjn5QdJDV0QD1/FgWlGw==` |
 | 0.174.0 candidate | `sha512-lPOTUPn9688OtXstkfYbllzTrvOjdQQO5n6Z9k6+H6R4G8Yn6ZIJULBlDoDCEmZkQkRhJB0eohT2i7PjjYjxTQ==` |
 
-The harness records the registry integrity of the root package, not the native binary SHA-256 that the 0.173.0 receipt recorded. The unmodified version gate refused 0.174.0 before the producer recorded any trust, and the harness never writes trust.
+The harness records the registry integrity of the root package, not the native binary SHA-256 that the 0.173.0 receipt recorded. The unmodified version gate refused 0.174.0 before the producer recorded any trust, and the harness never writes trust. Binding added 2026-12-07: the registry's `@openai/codex@0.174.0-darwin-arm64` package (`dist.integrity` `sha512-ie0JZzv1LN9jfbD8qNHYFSFNKdcaupfzHyxlXEyIpmyImAOq3Hf5Gj0FvQybgPIj7whAbypDM7Ym8ykf2AVANA==`) ships `vendor/aarch64-apple-darwin/bin/codex` whose SHA-256 is `5a636cfee64f3f39399a37ba9808fdeb737c6d90c5534dfa90deab7b8b9126c7`, the binary hash of the live tool-call receipt.
 
 ## Legs
 

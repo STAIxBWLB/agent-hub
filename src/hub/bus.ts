@@ -931,6 +931,8 @@ export class Bus {
       throw error;
     }
     if (explicitAcceptedDisposition) this.activeDeliveries.delete(id);
+    // #1946: a pending held hint was built before this resolution; rebuild it from the rows still held so it never names the settled one.
+    if (record.state === "needs_review" && !remoteId(record.peer) && this.prefaces.get(record.peer)?.body.split("\n\n").some(block => HELD_HINT_HEADER.test(block))) { this.prefaceHeld(record.peer); this.persist(); } // persisted, or a restart reloads the stale hint from the snapshot
     this.refreshRecoveryHold(record.peer);
     this.onQueues?.();
     void this.drain(record.peer);
@@ -1024,16 +1026,16 @@ export class Bus {
   private prefaceHeld(peer: PeerId): void {
     try {
       const adapter = this.peers.get(peer) as { deliveryOnly?: boolean } | undefined;
-      const hint = renderHeldHint(this.heldDeliveryHints(peer), Date.now(), !adapter || !("deliveryOnly" in adapter) || adapter.deliveryOnly === false);
-      if (hint) {
-        // A reattach before the next delivery replaces the pending hint instead of merging a second one (its age text differs each time).
-        const pending = this.prefaces.get(peer);
-        if (pending) {
-          const kept = pending.body.split("\n\n").filter(block => !HELD_HINT_HEADER.test(block)).join("\n\n");
-          if (kept !== pending.body) { if (kept) this.prefaces.set(peer, { ...pending, body: kept }); else this.prefaces.delete(peer); }
-        }
-        this.preface(peer, hint);
+      const rows = this.heldDeliveryHints(peer);
+      if (rows === undefined) return; // rows cannot be read (storage outage): keep any pending hint rather than erase it
+      const hint = renderHeldHint(rows, Date.now(), !adapter || !("deliveryOnly" in adapter) || adapter.deliveryOnly === false);
+      // A reattach or a resolution before the next delivery replaces the pending hint instead of merging a second one (its age text differs each time), and drops it when no row is held any more.
+      const pending = this.prefaces.get(peer);
+      if (pending) {
+        const kept = pending.body.split("\n\n").filter(block => !HELD_HINT_HEADER.test(block)).join("\n\n");
+        if (kept !== pending.body) { if (kept) this.prefaces.set(peer, { ...pending, body: kept }); else this.prefaces.delete(peer); }
       }
+      if (hint) this.preface(peer, hint);
     } catch { /* a missing hint is not a delivery failure */ }
   }
 
