@@ -19,6 +19,7 @@ import { QuestionWaitDetached } from "../hub/question-detach.ts";
 import type { StartForm } from "./registry-types.ts";
 import { stateModelId } from "./pi-state-model.ts";
 import type { ModelObservation } from "../hub/events.ts";
+import { piExitReason } from "../hub/pi-exit-policy.ts";
 
 export interface PiModelDescriptor { id: string; name?: string; contextWindow?: number; maxTokens?: number; reasoning?: boolean; }
 export interface PiToolSchema { name: string; description?: string; parameters: Record<string, unknown>; }
@@ -32,6 +33,9 @@ export interface PiExit {
   turnActive: boolean;
   toolActive: boolean;
   lastToolName?: string;
+  /** #1967: the tail of the owner's stderr, the last native event type it reported and the provider a model_select named, each bounded and free of task text. */
+  stderrTail?: string;
+  modelProvider?: string;
 }
 export interface PiToolContext { userBash: boolean; isCurrent: () => boolean; onApproval: (provenance: ApprovalProvenance) => void; }
 export interface PiToolResult { text: string; exitCode: number | null; }
@@ -581,7 +585,7 @@ export class PiPeer extends BasePeer {
     this.proc = spawn(bin, args, { cwd: this.opts.cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
     trackGroup(this.proc);
     this.proc.stdout.on("data", (chunk) => this.onOutput(String(chunk)));
-    this.proc.stderr.on("data", (chunk) => this.opts.log?.(`[${this.id}] ${String(chunk).trimEnd()}`));
+    this.proc.stderr.on("data", (chunk) => { this.noteStderr(String(chunk)); this.opts.log?.(`[${this.id}] ${String(chunk).trimEnd()}`); });
     const proc = this.proc;
     proc.on("error", (error) => {
       const exit = this.exitMetadata("spawn_error");
@@ -591,7 +595,15 @@ export class PiPeer extends BasePeer {
     proc.on("exit", (code, signal) => {
       const exit = { ...(this.shutdownExit ?? this.exitMetadata("process_exit")), code, signal };
       this.fail(new Error(`pi exited with ${signal ? `signal ${signal}` : `code ${code}`}`));
-      this.reportExit(exit);
+      // #1967: stderr the process wrote just before it died can still be in the pipe; report once it is drained, or after a short bound.
+      let reported = false;
+      const report = () => {
+        if (reported) return; reported = true;
+        const tail = this.stderrTail.trim();
+        this.reportExit(tail ? { ...exit, stderrTail: tail } : exit);
+      };
+      if (proc.stderr.destroyed || proc.stderr.readableEnded) report();
+      else { proc.stderr.once("close", report); setTimeout(report, 250).unref?.(); }
     });
     const titleRevisionBefore = this.titleRevision, titleEpochBefore = this.titleEpoch;
     const state = await this.waitRpc("get_state", 15_000);
@@ -922,6 +934,9 @@ export class PiPeer extends BasePeer {
   }
 
   private handleBridgeEvent(event: any): void {
+    // #1967 T1: the exit line names the last native event and the provider a model_select asked for; neither carries task text.
+    if (typeof event?.type === "string" && /^[a-z_]{1,48}$/.test(event.type)) this.lastNativeEvent = event.type;
+    if (event?.type === "model_select_foreign" && typeof event.provider === "string" && /^[A-Za-z0-9_.:/-]{1,64}$/.test(event.provider)) this.foreignProvider = event.provider;
     if (this.fencedPrompt && this.opts.mode === "tui" && !this.rosterUnownedRun && ["agent_start", "agent_end", "agent_settled"].includes(event.type)
       && typeof event.promptId === "string" && event.promptId !== this.hubPromptId) return;
     if (this.fencedPrompt && this.opts.mode === "tui" && (this.activeEnvs.length > 0 || this.pendingPromptId || this.hubPromptId) && !this.rosterDetached && !this.rosterUnownedRun && !this.stopping && ["agent_start", "agent_end", "agent_settled"].includes(event.type)) {
@@ -1120,16 +1135,20 @@ export class PiPeer extends BasePeer {
     try { return await Promise.race([this.sendRpc({ type: command }), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`Pi ${command} timed out`)), timeout); })]); }
     finally { clearTimeout(timer); }
   }
+  private stderrTail = ""; private lastNativeEvent: string | undefined; private foreignProvider: string | undefined;
+  private noteStderr(chunk: string): void { this.stderrTail = `${this.stderrTail}${chunk}`.replace(/\s+/g, " ").slice(-300); }
   private exitMetadata(cause: PiExit["cause"]): PiExit {
     return { cause, code: null, signal: null, expected: this.stopping, started: this.started,
       turnActive: this.agentRunning || this.activeEnvs.length > 0, toolActive: this.activeTools > 0,
-      ...(this.lastToolName ? { lastToolName: this.lastToolName } : {}) };
+      ...(this.lastToolName ? { lastToolName: this.lastToolName } : {}),
+      ...(this.stderrTail.trim() ? { stderrTail: this.stderrTail.trim() } : {}),
+      ...(this.foreignProvider ? { modelProvider: this.foreignProvider } : {}) };
   }
 
   private reportExit(exit: PiExit): void {
     if (this.exitReported) return;
     this.exitReported = true;
-    const line = `[${this.id}] Pi exit: cause=${exit.cause} code=${exit.code ?? "unknown"} signal=${exit.signal ?? "unknown"} expected=${exit.expected} started=${exit.started} turnActive=${exit.turnActive} toolActive=${exit.toolActive} lastTool=${exit.lastToolName ?? "none"}`;
+    const line = `[${this.id}] Pi exit: cause=${exit.cause} code=${exit.code ?? "unknown"} signal=${exit.signal ?? "unknown"} expected=${exit.expected} started=${exit.started} turnActive=${exit.turnActive} toolActive=${exit.toolActive} lastTool=${exit.lastToolName ?? "none"} reason=${piExitReason(exit)} lastEvent=${this.lastNativeEvent ?? "none"}${exit.modelProvider ? ` provider=${exit.modelProvider}` : ""}${exit.stderrTail ? ` stderr=${JSON.stringify(exit.stderrTail.slice(-200))}` : ""}`;
     try { this.opts.log?.(line); } catch { /* reporting must not prevent owner settlement */ }
     try { this.opts.onExit?.(exit); } catch { /* the owner is already offline */ }
   }

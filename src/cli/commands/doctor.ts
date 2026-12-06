@@ -20,6 +20,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { readControl } from "../../hub/control-client.ts";
 import { loadConfig } from "../../hub/config.ts";
+import { piMaxStepsWarning } from "../pi-steps-warning.ts";
 import { pullRegistrationChecks } from "../../adapters/presets.ts";
 import { Registry } from "../../hub/registry.ts";
 import { OmniRoute } from "../../omniroute/client.ts";
@@ -115,6 +116,9 @@ export async function run(context: CommandContext) {
         // An advisory row, so it warns rather than failing: only a row the person must repair is a fail.
         checks.push({ name: "routing classes", section: "Config", level: result.ok === undefined ? "warn" : result.ok ? "ok" : "fail", detail: result.detail });
       } catch (error) { row(undefined, "routing classes", `could not be checked: ${error instanceof Error ? error.message : "unknown error"}`); }
+      // #1967 T3: a warning, never a failure, like the rows above.
+      const stepsWarning = piMaxStepsWarning(cwd);
+      if (stepsWarning) row(undefined, "pi max_steps", stepsWarning);
       for (const bin of DOCTOR_TOOL_PROBES) {
         const v = version(bin);
         row(!!v, bin, v ?? "not found on PATH");
