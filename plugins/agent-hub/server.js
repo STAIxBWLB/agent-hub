@@ -1461,6 +1461,7 @@ var init_config_trust = __esm(() => {
     "local.doc_read",
     "local.web_fetch",
     "terminal.open",
+    "tasks.auto_pull_unreserved",
     "tasks.auto_pull",
     "supervision.mode",
     "folder_triggers",
