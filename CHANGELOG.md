@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - `ahub export --format jsonl --read-only [--cursor C] [--limit N]` is a versioned (`agent-hub.events-export/v1`), read-only, incremental export of `events.jsonl`: content-free rows keyed by `(epoch, seq)` and one canonical `projectId`, then one trailer with `exported`, `nextCursor` (`{epoch, offset}`) and `incomplete` with the gap bounds when rotation, an unparsable row or a replaced log cost rows. The daemon's writer keeps a `events.epoch` sidecar for the log identity; the export only reads it, writes nothing and needs no daemon. An unreadable or never-stable log fails with a recovery message (exit 75 for retry) (Refs #1959).
+- Periodic memory sync honors the memory home's opt-in placement checkpoint when the journal object size bound is reached (Refs #1979).
 
 ## 0.54.0
 
@@ -32,6 +33,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - The review brief now takes its file list, exclusions and rule groups from the AREV packet of the same head and merge base, so it matches `arev packet`. Exclusion reasons are AREV's own names (generated, binary, too large), and a private task still builds no packet (Refs #1874).
 - Task owners and configured conductors can add a missed design-spec acknowledgement at the filed head without restarting review (Refs #1928).
 - Antigravity `agy` 1.5.24 is verified: the CLI, hooks, permission, tmux helper and actual-launcher legs pass on a scratch copy with the repository producers (Refs #843).
+- Antigravity `agy` 1.5.25 is verified: the CLI, hooks, permission, tmux helper and actual-launcher legs pass on a scratch copy with the repository producers; other 1.5.x versions stay refused (Refs #843).
 - Claude Code 2.1.337 is verified for the headless implementer: the 44 model-free native transport and host-wrapper cases pass and match the 2.1.334 control (Refs #888).
 - The design spec instructions written by `ahub init` now tell agents to acknowledge unchanged covering specs with `spec_ack` (Refs #1830).
 - Review anchors use the shared AREV validator and refuse paths such as `" .env"` when the trimmed path is denied (Refs #1874).
