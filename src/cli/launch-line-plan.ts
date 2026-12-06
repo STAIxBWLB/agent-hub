@@ -8,7 +8,7 @@ export const LAUNCH_LINE_MIN_DAEMON = "0.53.0";
 /** ahub's own control flags: a companion's launch may not carry them through to `ahub <kind>` (#1963). */
 const HUB_OWNED = new Set(["--as", "--project", "--live-test", "--print-command", "--dry-run"]);
 
-export interface LaunchLineRequest { kind: string; exec?: string; launchArgs: string[] }
+interface LaunchLineRequest { kind: string; exec?: string; launchArgs: string[] }
 
 const USAGE = "usage: ahub launch-line <kind> --json [--exec <absolute-path|self>] [-- <launch arguments>]";
 
@@ -29,7 +29,7 @@ export function parseLaunchLineArgs(args: readonly string[]): LaunchLineRequest 
 }
 
 /** A launch whose options cannot be kept is refused, never shortened. */
-export function refuseLaunchArgs(launchArgs: readonly string[]): string | undefined {
+function refuseLaunchArgs(launchArgs: readonly string[]): string | undefined {
   for (const arg of launchArgs) {
     if (/[\0\r\n]/.test(arg)) return "launch options cannot be kept: an argument contains a control character";
     const name = arg.startsWith("--") ? arg.split("=", 1)[0]! : arg;
