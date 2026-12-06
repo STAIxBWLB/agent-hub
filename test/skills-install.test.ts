@@ -478,3 +478,12 @@ test("a suite home reached through a symlink still anchors suite links and the c
   expect(qwen[0]!.state).toBe("stale");
   expect(skillRepairs(qwen)).toEqual({ suite: false, setup: false, path: "0.0.1" });
 });
+
+test("a pkgs/ahub directory that is a symlink out of the suite home does not anchor suite links", () => {
+  const f = fixture(["qwen"]);
+  const skills = stagePackage(f, VERSION, "@staix/agent-hub", join(f.root, "external"));
+  mkdirSync(join(f.root, "suite", "pkgs"), { recursive: true });
+  symlinkSync(join(f.root, "external"), join(f.root, "suite", "pkgs", "ahub"));
+  linkSkills(f, "qwen", skills);
+  expect(skillHostStates(f, expected).find(item => item.host === "qwen")!.state).toBe("linked");
+});

@@ -321,9 +321,7 @@ function suiteHomes(home: string): string[] {
 function suiteLinkVersion(dir: string, home: string): string | undefined {
   try {
     const target = realPath(dir);
-    let root = join(home, "pkgs", "ahub");
-    try { root = realPath(root); } catch { /* an absent suite home owns nothing */ }
-    if (!suiteHomes(home).some(base => target.startsWith(join(base, "pkgs", "ahub") + sep)) && !target.startsWith(root + sep)) return undefined;
+    if (!suiteHomes(home).some(base => target.startsWith(join(base, "pkgs", "ahub") + sep))) return undefined;
     if (!lstatSync(target).isDirectory() || basename(target) !== basename(dir)) return undefined;
     const skills = dirname(target), plugin = dirname(skills);
     if (basename(skills) !== "skills" || basename(plugin) !== "agent-hub" || basename(dirname(plugin)) !== "plugins") return undefined;
