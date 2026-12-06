@@ -272,6 +272,15 @@ test("ahub setup: one step at a time from the JSON listings; paths compared exac
   writeFileSync(join(root, "cache/server.js"), "bundle v1");
   expect(pluginState(plugin(VERSION), root)).toMatchObject({ state: "stale" });
   expect(step(plugin(VERSION), here)).toBe("uninstall agent-hub@agent-hub --scope user");
+  // same version, different relay launcher or MCP entry
+  writeFileSync(join(root, "cache/server.js"), "bundle v2");
+  for (const file of ["relay-launcher.js", ".mcp.json"]) {
+    writeFileSync(join(root, "plugins/agent-hub", file), "new");
+    expect(pluginState(plugin(VERSION), root)).toMatchObject({ state: "current" });
+    writeFileSync(join(root, "cache", file), "old");
+    expect(pluginState(plugin(VERSION), root)).toMatchObject({ state: "stale" });
+    writeFileSync(join(root, "cache", file), "new");
+  }
   expect(step([{ id: "agent-hub@agent-hub", scope: "user", version: "9.9.9" }], here)).toBe("uninstall agent-hub@agent-hub --scope user");
 });
 
