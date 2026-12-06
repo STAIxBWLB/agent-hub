@@ -82,3 +82,16 @@ test("AC3 Budget.pace carries pace from gating readings only, and a count-only r
     expect(budget.pace()["codex-a"]).toBeUndefined(); // a stale reading says nothing
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("pace only reorders peers at one preference rank: [codex-a, kimi, codex-b] with a lower pace on codex-b keeps codex-a first", () => {
+  const a = choose(idle, { pacing: { "codex-a": { pace: 1.5 }, "codex-b": { pace: 0.2 } } }, ["codex-a", "kimi", "codex-b"]);
+  expect(a.owner).toBe("codex-a");
+  // adjacent same-rank peers are still reordered by pace
+  expect(choose(idle, { pacing: { "codex-a": { pace: 1.5 }, "codex-b": { pace: 0.2 } } }, ["codex-a", "codex-b", "kimi"]).owner).toBe("codex-b");
+});
+
+test("AC3 the assignment carries pace and reason when the configured first sibling already has the lowest pace", () => {
+  const a = choose(idle, { pacing: { "codex-a": { pace: 0.4 }, "codex-b": { pace: 1.3 } } });
+  expect(a.owner).toBe("codex-a");
+  expect(a.pace).toEqual({ pace: 0.4, reason: "lowest of 2 same-kind peers" });
+});

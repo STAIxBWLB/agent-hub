@@ -147,7 +147,7 @@ export interface InstanceRoutingOptions {
   ownerIsolation?: Readonly<Record<string, boolean>>;
 }
 const hasInstances = (opts: InstanceRoutingOptions): boolean => !!opts.instances && Object.keys(opts.instances).length > 0;
-function siblingOrder(states: Readonly<Record<string, PeerState>>, opts: InstanceRoutingOptions, group: readonly string[]): (a: string, b: string) => number {
+function siblingOrder(states: Readonly<Record<string, PeerState>>, opts: InstanceRoutingOptions, group: readonly string[], usePace = true): (a: string, b: string) => number {
   const count = (map: Record<string, number> | undefined, id: string) => {
     const value = peerEntry(map, id);
     return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
@@ -155,7 +155,7 @@ function siblingOrder(states: Readonly<Record<string, PeerState>>, opts: Instanc
   // #1971: among siblings of one kind (the same preference rank): idle first, then a peer not about to run out inside a typical task, then workload, then the lowest pace. An unknown pace is neutral: it compares equal to everything, so today's order holds.
   const early = (id: string) => Number(peerEntry(opts.pacing, id)?.early === true);
   // Pace orders the group only when every member has one: an unknown reading is never preferred, so one unknown leaves today's order alone (and keeps the comparator transitive).
-  const known = group.length > 1 && group.every(id => peerEntry(opts.pacing, id)?.pace !== undefined);
+  const known = usePace && group.length > 1 && group.every(id => peerEntry(opts.pacing, id)?.pace !== undefined);
   const pace = (a: string, b: string) => known ? peerEntry(opts.pacing, a)!.pace! - peerEntry(opts.pacing, b)!.pace! : 0;
   return (a, b) => Number(states[a] !== "idle") - Number(states[b] !== "idle") || early(a) - early(b) || count(opts.wip, a) - count(opts.wip, b) || count(opts.load, a) - count(opts.load, b) || pace(a, b);
 }
@@ -178,8 +178,18 @@ function orderSiblingSlots(peers: PeerId[], states: Readonly<Record<string, Peer
     if (kind) { const slots = groups.get(kind) ?? []; slots.push(index); groups.set(kind, slots); }
   }
   for (const slots of groups.values()) {
-    const members = slots.map(index => peers[index]!), sorted = [...members].sort(siblingOrder(states, opts, members));
+    const members = slots.map(index => peers[index]!), sorted = [...members].sort(siblingOrder(states, opts, members, false));
     slots.forEach((index, position) => { out[index] = sorted[position]!; });
+    // #1971: pace reorders only peers at one preference rank, that is a run of adjacent slots; a slot of another kind between them is a different rank and pace never moves a peer across it.
+    for (let start = 0; start < slots.length;) {
+      let end = start + 1;
+      while (end < slots.length && slots[end] === slots[end - 1]! + 1) end++;
+      if (end - start > 1) {
+        const run = slots.slice(start, end), runMembers = run.map(index => out[index]!), runSorted = [...runMembers].sort(siblingOrder(states, opts, runMembers));
+        run.forEach((index, position) => { out[index] = runSorted[position]!; });
+      }
+      start = end;
+    }
   }
   return out;
 }
