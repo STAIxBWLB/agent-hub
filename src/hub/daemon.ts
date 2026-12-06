@@ -1,5 +1,4 @@
 import { hostedControlWebSocket, type HostLaunchOptions } from "./host.ts";
-import { PiRouteProbe } from "./pi-route-probe.ts";
 import { PiRestartLedger, piExitReason, piRestartableReason } from "./pi-exit-policy.ts";
 import { dispatchControlMessage } from "./control/dispatch.ts";
 import { PeerActivityTracker } from "./peer-activity.ts";
@@ -1949,26 +1948,6 @@ export async function startDaemon(opts: DaemonOptions) {
   };
   const piCallsInFlight = () => [...piReceiptLedgers.values()].reduce((n, ledger) => n + ledger.inFlight, 0);
   /** PII needs a positively confirmed campus gateway; unknown never counts as on campus. */
-  // #1967 T4: Pi's gateway route is probed with one task-free request (cached 60 s) before routing offers it work; the key stays inside OmniRoute.
-  // The route is the one the running Pi owner delivers on: its started backend and model override first, then the configured backend.
-  let piLaunchRoute: { backend: string; model?: string } | undefined;
-  const piProbeModel = (): string | undefined => {
-    const backend = piLaunchRoute?.backend ?? config.pi.backend, model = piLaunchRoute?.model;
-    if (backend === "mlx" || model?.startsWith("mlx/")) return undefined; // a local route has no gateway to probe
-    if (backend === "auto" && !model) return undefined; // the route is chosen per task (class policy, then hub/auto with its own fallback), so no single route gates Pi
-    return model === "dgx/fast" ? config.pi.dgx_fast : config.pi.dgx_coding;
-  };
-  const piRouteProbe = new PiRouteProbe(async () => {
-    const model = config.pi.enabled ? piProbeModel() : undefined;
-    if (!model) return "skip";
-    try { await omni.checkModel(model); return "ok"; } // the gateway's own availability check: the model is listed and answers a one-token call
-    catch { return omni.gatewayConfigured() ? "fail" : "skip"; } // an absent gateway is not a Pi fault; a configured one that does not answer is
-  }, undefined, () => { if (!stopping) void tasks.reofferRouteHeld().then(() => tasks.sweep(Date.now())).catch(() => {}); });
-  const piRouteFailing = (): Record<string, string> => {
-    const owners = [...bus.peers.keys()].filter(id => definitionOf(id)?.start.daemonPort === "pi-rpc");
-    const reason = owners.length ? piRouteProbe.failing(Date.now()) : undefined;
-    return reason ? Object.fromEntries(owners.map(id => [id, reason])) : {};
-  };
   const onCampus = (): Promise<boolean> => omni.onCampus();
   inference = new Inference(config.inference, { omni, fixedModel: () => activeRouting().local.fixed_model, log });
 
@@ -2947,7 +2926,6 @@ export async function startDaemon(opts: DaemonOptions) {
     // The trace holds peer names and numbers only (never task text): it is the inputs a later check of the prediction needs.
     recordSplit: (task, p, where) => event({ type: "split", task, where, verdict: p.verdict, ...(p.single ? { single: p.single, splitS: p.splitS, singleS: p.singleS } : {}), ...(p.verdict === "unknown" ? { reason: p.trace.at(-1)!.replace(/^ {2}unknown: /, "").slice(0, 200) } : {}), trace: p.trace.slice(1).map((l) => l.trim()).slice(0, 10) }),
     failing: () => ({ ...bus.failingPeers(), ...Object.fromEntries(reviewerUnavailable) }),
-    routeUnavailable: piRouteFailing,
     held: () => Object.fromEntries(bus.knownPeers().flatMap((peer) => { const hold = queueHold(peer); return hold ? [[peer, hold]] : []; })),
   });
   startupTimings.mark("task_board");
@@ -8243,8 +8221,6 @@ export async function startDaemon(opts: DaemonOptions) {
       if (!onRoster(peer)) return { ok: false, error: config.roster.pi === undefined ? "Pi is disabled; set pi.enabled in .agenthub/config.json" : "pi is off roster" };
       const mode = args.mode ?? "headless";
       const backend = args.backend ?? config.pi.backend;
-      if (piLaunchRoute?.backend !== backend || piLaunchRoute.model !== args.model) piRouteProbe.reset();
-      piLaunchRoute = { backend, ...(args.model ? { model: args.model } : {}) };
       if (!["headless", "tui"].includes(mode) || !["auto", "dgx", "mlx"].includes(backend)) return { ok: false, error: "invalid Pi mode/backend" };
       const problem = mlxLaunchProblem(config, { backend, model: args.model });
       if (problem) return { ok: false, error: problem };

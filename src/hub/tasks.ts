@@ -1702,11 +1702,10 @@ export class Tasks {
   /** Peer health and roles the daemon feeds routing (issues #89, #90, #92): failing peers are skipped, held queues explained. */
   private health(ownerIsolation?: Readonly<Record<string, boolean>>) {
     const failing = this.d.failing?.();
-    const routeUnavailable = this.d.routeUnavailable?.();
     const held = this.d.held?.();
     const workload = this.instanceRouting(ownerIsolation);
     const peers = workload.instances ? [...new Set([...(this.d.adapterCatalog?.definitions ?? ADAPTERS).map(adapter => adapter.kind), ...Object.keys(workload.instances), ...this.d.bus.peers.keys()])] : (this.d.adapterCatalog?.definitions ?? ADAPTERS).map(adapter => adapter.kind);
-    return { ...workload, ...this.contextRouting(), ...this.queueRouting([...new Set([...peers, ...this.d.bus.peers.keys()])]), reviewPool: { pool: this.d.review?.pool ?? DEFAULT_REVIEW_POOL, rerotate: this.d.review?.rerotate, required: this.d.review?.pool !== undefined, ...(this.d.review?.same_family === "never" ? { sameFamily: "never" as const } : {}) }, ...(this.d.capabilities ? { capabilities: this.d.capabilities(), repository: this.d.repository } : {}), pullOnly: [...this.d.bus.peers.values()].filter(peer => (this.d.adapterCatalog?.definitionOf ?? definitionOf)(peer.id, workload.instances)?.attach?.pullOnlyForms?.length && peer.pullOnly).map(peer => peer.id), offRoster: peers.filter(peer => !this.d.bus.isRostered(peer)), ...(failing ? { failing } : {}), ...(routeUnavailable && Object.keys(routeUnavailable).length ? { routeUnavailable } : {}), ...(held ? { held } : {}), ...(this.d.roles ? { roles: this.d.roles } : {}) };
+    return { ...workload, ...this.contextRouting(), ...this.queueRouting([...new Set([...peers, ...this.d.bus.peers.keys()])]), reviewPool: { pool: this.d.review?.pool ?? DEFAULT_REVIEW_POOL, rerotate: this.d.review?.rerotate, required: this.d.review?.pool !== undefined, ...(this.d.review?.same_family === "never" ? { sameFamily: "never" as const } : {}) }, ...(this.d.capabilities ? { capabilities: this.d.capabilities(), repository: this.d.repository } : {}), pullOnly: [...this.d.bus.peers.values()].filter(peer => (this.d.adapterCatalog?.definitionOf ?? definitionOf)(peer.id, workload.instances)?.attach?.pullOnlyForms?.length && peer.pullOnly).map(peer => peer.id), offRoster: peers.filter(peer => !this.d.bus.isRostered(peer)), ...(failing ? { failing } : {}), ...(held ? { held } : {}), ...(this.d.roles ? { roles: this.d.roles } : {}) };
   }
 
   private reviewHead(task: Task): string | undefined { return task.refs.commit ?? task.sdlc?.head ?? task.sdlc?.localHead; }
@@ -1882,7 +1881,7 @@ export class Tasks {
     if (!other) return undefined;
     const peers: [PeerId, PeerId] = [candidate, other.owner!];
     const states = this.states();
-    const failing = { ...(this.d.failing?.() ?? {}), ...(this.d.routeUnavailable?.() ?? {}) };
+    const failing = this.d.failing?.() ?? {};
     // Other open work, and the overlapping task itself once its owner has started it: either way that owner would not
     // start from orientation plus two whole units.
     const open = this.d.board.list().filter((t) => OPEN.includes(t.state) && t.id !== task.id && (t.id !== other.id || t.state !== "proposed"));
@@ -4019,18 +4018,6 @@ export class Tasks {
       for (const t of this.d.board.list("proposed").filter(t => !t.owner && t.reserved === peer && this.isHeld(t) && !this.waitsFor(t).length).sort(this.readyOrder)) await this.offerReady(t, "owner slot freed");
     } catch (e) {
       this.releaseNotice(`task ${peer}: could not offer held ready work: ${e instanceof Error ? e.message : String(e)}`);
-    }
-  }
-
-  /** #1967 T4: a route verdict changed. Unowned tasks held as route_unavailable are assigned again now; the idle sweep is off by default and only reassigns at escalation step 3. */
-  async reofferRouteHeld(): Promise<void> {
-    for (const stall of this.d.board.stalls()) {
-      if (stall.cause.code !== "route_unavailable" && !stall.cause.refusals?.some(row => row.code === "route_unavailable")) continue;
-      const t = this.d.board.get(stall.task);
-      if (!t || t.state !== "proposed" || t.owner || this.personUnassigned(t) || this.offered.has(t.id) || this.waitsFor(t).length) continue;
-      if (!assign(t, this.states(), this.d.routing(), { exclude: this.excluded(t), ...this.weights(t.class, t) }).owner) continue;
-      this.d.board.clearStall(t.id);
-      await this.offerReady(t, "model route available");
     }
   }
 

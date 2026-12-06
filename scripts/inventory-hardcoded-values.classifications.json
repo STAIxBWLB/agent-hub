@@ -2384,7 +2384,6 @@
   "src/hub/permission-payload.ts:title:inline:full.slice=600#0": "safety floor",
   "src/hub/pi-exit-policy.ts:PI_SAME_CAUSE_WINDOW_MS:constant:PI_SAME_CAUSE_WINDOW_MS=10 * 60000#0": "operational",
   "src/hub/pi-failure.ts:PI_FAILURE_TEXT_LIMIT:constant:PI_FAILURE_TEXT_LIMIT=300#0": "safety floor",
-  "src/hub/pi-route-probe.ts:PI_ROUTE_PROBE_TTL_MS:constant:PI_ROUTE_PROBE_TTL_MS=60000#0": "operational",
   "src/hub/plan-conformance.ts:completePlanInventory:inline:evidence.paths.length > 1000=1000#0": "safety floor",
   "src/hub/plan-conformance.ts:encode:inline:depth > 64=64#0": "safety floor",
   "src/hub/plan-conformance.ts:head:inline:0.repeat=40#0": "contract",

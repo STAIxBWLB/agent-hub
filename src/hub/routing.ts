@@ -325,7 +325,7 @@ export function detectSignals(task: Pick<Task, "title" | "detail" | "refs">, rou
 /** A peer's entry in a peer-indexed map: own keys only, so a peer named `constructor` is never an inherited Object member. */
 export const peerEntry = <T>(map: Readonly<Record<string, T>> | undefined, peer: string): T | undefined => (map && Object.hasOwn(map, peer) ? map[peer] : undefined);
 
-export type RoutingRefusalCode = QueueBackpressureCode | "context-headroom" | "instance" | "family" | "tests" | "spec" | "network" | "worktree" | "roster" | "pull-only" | "not-attached" | "excluded" | "owner-admission" | "offline" | "paused" | "failing" | "route_unavailable" | "pii" | "policy";
+export type RoutingRefusalCode = QueueBackpressureCode | "context-headroom" | "instance" | "family" | "tests" | "spec" | "network" | "worktree" | "roster" | "pull-only" | "not-attached" | "excluded" | "owner-admission" | "offline" | "paused" | "failing" | "pii" | "policy";
 export interface RoutingRefusal { peer: PeerId; role: "owner" | "reviewer"; code: RoutingRefusalCode; reason: string }
 export interface Assignment {
   reviewSelection?: ReviewerPoolSelection;
@@ -488,8 +488,6 @@ export function assign(
     /** Review record per implementer, then per reviewer, for this class (issue #35); followed only when `adaptive`. */
     reviews?: Record<PeerId, Record<PeerId, { score: number; n: number }>>;
     adaptive?: { min: number };
-    /** #1967 T4: peers whose model route did not answer a probe, with the detail: skipped as `route_unavailable` until it does. */
-    routeUnavailable?: Record<PeerId, string>;
     /** Peers whose recent deliveries all failed, with the reason (issue #89): skipped until a delivery succeeds. */
     failing?: Record<PeerId, string>;
     /** Peers whose queue a needs_review delivery holds, with the hold detail (issue #90): eligible, but the hold is explained. */
@@ -559,8 +557,6 @@ export function assign(
     }
     if (states[peer] === "offline") return deny("offline", "offline");
     if (states[peer] === "paused" && routing.constraints.budget_paused === "skip_peer") return deny("paused", "paused");
-    const routeDown = role === "owner" ? peerEntry(opts.routeUnavailable, peer) : undefined;
-    if (routeDown) return deny("route_unavailable", `route_unavailable: ${routeDown}`);
     const failing = peerEntry(opts.failing, peer);
     if (failing) return deny("failing", `failing: ${failing}`);
     if (pii && (opts.adapterCatalog?.definitionOf ?? definitionOf)(peer, opts.instances)?.trust.onPrem !== true) return deny("pii", "pii: on-prem peers only");
