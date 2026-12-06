@@ -4,7 +4,7 @@ import { DOCTOR_PLUGIN_PROBE } from "../adapters/definitions/native-cli-doctor.t
 import { childEnv } from "../hub/child-process.ts";
 import { withoutOrcaEnv } from "../hub/orca-env.ts";
 import { displayVersion } from "../version.ts";
-import { globalCliRoot } from "./install-paths.ts";
+import { globalCliRoot, suiteCliReceiptPath } from "./install-paths.ts";
 import { runtimeVersionWarnings } from "./runtime-version-warning.ts";
 import { parseList, pluginState, type InstalledPlugin } from "./setup.ts";
 
@@ -25,20 +25,31 @@ const PLUGIN_PROBE_MS = 10_000;
 // Contract: a Claude plugin listing is a few KiB; more is not one.
 const PLUGIN_PROBE_BYTES = 256 * 1024;
 
-/** The version in the `package.json` of the `ahub` on PATH, read without running it. Unknown when no `ahub` resolves to a package root or its manifest is unreadable. */
-export function globalCliVersion(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  const root = globalCliRoot(env);
-  if (!root) return;
+function readVersionManifest(path: string): { name?: unknown; source?: unknown; version?: unknown; binaries?: { ahub?: unknown } } | undefined {
   let fd: number | undefined;
   try {
-    fd = openSync(join(root, "package.json"), constants.O_RDONLY | constants.O_NOFOLLOW);
-    const size = fstatSync(fd).size;
-    if (size > MANIFEST_BYTES) return;
-    const buffer = Buffer.alloc(size);
-    readSync(fd, buffer, 0, size, 0);
-    const manifest = JSON.parse(buffer.toString("utf8")) as { name?: unknown; version?: unknown };
-    return manifest.name === "@staix/agent-hub" ? displayVersion(manifest.version) : undefined;
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > MANIFEST_BYTES) return;
+    const buffer = Buffer.alloc(stat.size);
+    if (readSync(fd, buffer, 0, buffer.length, 0) !== buffer.length) return;
+    return JSON.parse(buffer.toString("utf8"));
   } catch { return; } finally { if (fd !== undefined) closeSync(fd); }
+}
+
+/** Read the installed version of the PATH entry without running it. */
+export function globalCliVersion(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const root = globalCliRoot(env);
+  if (root) {
+    const manifest = readVersionManifest(join(root, "package.json"));
+    return manifest?.name === "@staix/agent-hub" ? displayVersion(manifest.version) : undefined;
+  }
+  const receiptPath = suiteCliReceiptPath(env);
+  if (!receiptPath) return;
+  const receipt = readVersionManifest(receiptPath);
+  if (receipt?.source === "@staix/agent-hub" && receipt.binaries?.ahub === "node_modules/.bin/ahub") {
+    return displayVersion(receipt.version);
+  }
 }
 
 /** The installed Claude plugin's version from the `claude plugin list --json` listing `ahub doctor` reads, once, bounded. A missing `claude`, a failure or an unreadable list is unknown. */
