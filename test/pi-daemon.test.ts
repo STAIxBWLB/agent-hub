@@ -1752,3 +1752,26 @@ test("Pi check commits its managed worktree and runs the exact recorded head (#1
   try { expect(db.query("SELECT state,result FROM pi_tool_receipts WHERE call_id='managed-busy'").get()).toEqual({ state: "pending", result: null }); }
   finally { db.close(); }
 });
+
+test("#1967 AC1: a Pi owner killed by a signal logs a distinct cause and restarts once; the same cause again within ten minutes does not", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-auto-signal-")), trigger = join(dir, "exit-now");
+  const config = { ...DEFAULT_CONFIG, peers: HEADLESS_PI, pi: { ...DEFAULT_CONFIG.pi, enabled: true, auto_start: true,
+    cmd: [process.execPath, join(import.meta.dir, "fakes/pi-rpc.ts"), "--exit-trigger", trigger, "--exit-consume-trigger", "--exit-signal", "SIGKILL"] } };
+  const { stateDir, daemon, console_ } = await hub(config);
+  const notices: string[] = [];
+  console_.onPush = (m) => { if (m.t === "notice") notices.push(String(m.line)); }; console_.send({ t: "tail" });
+  for (let i = 0; i < 200 && daemon.bus.stateOf("pi") !== "idle"; i++) await Bun.sleep(5);
+  expect(daemon.bus.stateOf("pi")).toBe("idle");
+  const original = daemon.bus.peers.get("pi") as PiPeer;
+  writeFileSync(trigger, "exit");
+  for (let i = 0; i < 300 && (daemon.bus.peers.get("pi") === original || daemon.bus.stateOf("pi") !== "idle"); i++) await Bun.sleep(5);
+  expect(daemon.bus.peers.get("pi")).not.toBe(original);
+  expect(daemon.bus.stateOf("pi")).toBe("idle");
+  writeFileSync(trigger, "exit again");
+  for (let i = 0; i < 300 && !notices.some((line) => line.includes("same cause signal:SIGKILL repeated within 10 minutes")); i++) await Bun.sleep(5);
+  expect(notices.some((line) => line.includes("same cause signal:SIGKILL repeated within 10 minutes"))).toBe(true);
+  expect(daemon.bus.stateOf("pi")).toBe("offline");
+  const exits = readFileSync(join(stateDir, "hub.log"), "utf8").split("\n").filter((line) => line.includes("Pi exit:"));
+  expect(exits).toHaveLength(2);
+  expect(exits.every((line) => line.includes("reason=signal:SIGKILL") && line.includes("signal=SIGKILL") && line.includes("lastEvent="))).toBe(true);
+});

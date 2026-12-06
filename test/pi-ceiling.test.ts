@@ -346,3 +346,26 @@ test("#179 shared-budget admission precedes the ceiling counter and a new produc
     expect(posts.some(p => p.type === "agent_end" && p.generation === 2 && p.budgetCallsAtPost === 6 && p.failed === false && p.text === "new turn succeeded")).toBe(true);
   } finally { server.stop(true); }
 }, 30_000);
+
+test("#1967 AC2: a native retry inside one logical turn does not reset the step count, and the next logical turn starts again at zero", async () => {
+  const posts: any[] = [];
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+    const path = new URL(req.url).pathname;
+    if (req.method === "GET" && path === "/commands") return Response.json({ command: null });
+    const body = await req.json() as any;
+    if (path === "/budget") return Response.json({ decisions: [] });
+    if (path === "/tool") return Response.json({ text: "ok", failed: false });
+    posts.push(body); return Response.json({ ok: true });
+  } });
+  try {
+    const proc = Bun.spawn(["bun", join(import.meta.dir, "fakes/pi-ceiling-driver.ts"), join(import.meta.dir, "../src/pi/extension.ts"), "0", "retry"], {
+      stdout: "pipe", stderr: "pipe",
+      env: { ...process.env, AGENTHUB_PI_BRIDGE_URL: `http://127.0.0.1:${server.port}`, AGENTHUB_PI_BRIDGE_TOKEN: "test-token", AGENTHUB_PI_MAX_STEPS: "3",
+        AGENTHUB_PI_TOOLS: JSON.stringify([{ name: "read", description: "read", parameters: { type: "object", properties: { path: { type: "string" } } } }]) },
+    });
+    const [results] = await Promise.all([new Response(proc.stdout).text().then(text => text.trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as any)), new Response(proc.stderr).text()]);
+    expect(await proc.exited).toBe(0);
+    expect(results.map(row => row.isError)).toEqual([false, false, false, true, false]);
+    expect(posts.filter(p => p.type === "ceiling").map(p => [p.count, p.limit])).toEqual([[4, 3]]);
+  } finally { server.stop(true); }
+}, 30_000);

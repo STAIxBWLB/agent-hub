@@ -1,4 +1,5 @@
 import { hostedControlWebSocket, type HostLaunchOptions } from "./host.ts";
+import { PiRestartLedger, piExitReason, piRestartableReason } from "./pi-exit-policy.ts";
 import { dispatchControlMessage } from "./control/dispatch.ts";
 import { PeerActivityTracker } from "./peer-activity.ts";
 import { TriageAdec } from "./adec-triage.ts";
@@ -7524,6 +7525,7 @@ export async function startDaemon(opts: DaemonOptions) {
   const starting = new Map<string, Promise<Record<string, unknown>>>();
   let piAutoRestartAt = -Infinity;
   let piAutoRestartPending = false;
+  const piRestartLedger = new PiRestartLedger(); // #1967 T1
   const replacingPi = new Set<PiPeer>();
   const piReplacementAuthority = Symbol("console Pi replacement");
   /** pi.auto_start at hub start (#269): in Pi's start mode, and said out loud when it could not be done. */
@@ -8388,21 +8390,25 @@ export async function startDaemon(opts: DaemonOptions) {
         },
         onExit: (exit) => {
           const cause = exit.signal ? `signal ${exit.signal}` : exit.code !== null ? `code ${exit.code}` : exit.cause;
+          // #1967 T1: a killed or self-shut-down owner restarts once; the same cause inside ten minutes does not restart again.
+          const reason = piExitReason(exit), restartable = piRestartableReason(reason);
           let action = "start it with ahub pi";
           if (stopping) action = "hub is stopping; requested stop, no automatic restart";
           else if (requestedPeerStops.has(peer)) action = "requested stop; no automatic restart, start it again with ahub pi";
           else if (replacingPi.has(pi)) action = "stopped for a new Pi owner; inspect ahub status for the replacement";
           else if (exit.expected) action = "owner teardown; inspect its session, then ahub pi";
           else if (bus.peers.get(peer) !== pi) action = "superseded owner; no automatic restart";
-          else if (recoveryActive()) action = "recovery holds automatic restart; inspect ahub status";
+          else if (restartable ? !!recoveryOperationId && recoveryPhase !== "released" : recoveryActive()) action = "recovery holds automatic restart; inspect ahub status";
           else if (!exit.started || starting.has(peer)) action = "startup failed; inspect its session, then ahub pi";
-          else if (exit.turnActive || exit.toolActive) action = "turn/tool effects may be partial; inspect its session, then ahub pi";
+          else if (!restartable && (exit.turnActive || exit.toolActive)) action = "turn/tool effects may be partial; inspect its session, then ahub pi";
           else if (declarations[peer] || !piAutoStart()) action = "pi.auto_start is off; start it with ahub pi";
           else if (mode !== "headless") action = "native terminal ended; start it with ahub pi";
+          else if (restartable && !piRestartLedger.allow(peer, reason, Date.now())) action = `pi.auto_start restart limit (the same cause ${reason} repeated within 10 minutes); start it with ahub pi`;
           else if (piAutoRestartPending || Date.now() - piAutoRestartAt < 60_000) action = "pi.auto_start restart limit (one in 60 s); start it with ahub pi";
           else {
             piAutoRestartPending = true;
             piAutoRestartAt = Date.now();
+            if (restartable) piRestartLedger.record(peer, reason, Date.now());
             action = "pi.auto_start will try its recorded session once";
             void (async () => {
               await piReceipts?.drain();
