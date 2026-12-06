@@ -2,15 +2,16 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
+import { PostEffectFailure, PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
 import { PiToolReceipts } from "../src/pi/tool-receipts.ts";
 
-// #2002 S1: hub task 1380 committed Pi's worktree inside hub_task_done and then answered "tool outcome is uncertain" twice, with no line in
-// the hub log naming the cause. The hub's own post-commit failures (Tasks.worktreeHandoff, src/hub/tasks.ts) are plain Errors, not
-// PreEffectToolRefusal, so the ledger's catch replaced every one of them with one fixed string. The receipt must still never repeat an effect,
-// but the class and the message now travel beside the refusal and are logged once.
+// #2002 S1, hardened by #1409 finding 2: hub task 1380 committed Pi's worktree inside hub_task_done and then answered "tool outcome
+// uncertain" twice with no line in the hub log naming the cause, because the ledger's catch replaced every non-PreEffectToolRefusal error with
+// one fixed string. The receipt still never repeats an effect, and now it shows the class and, only for a failure the hub worded itself, its
+// screened message; any other error's message is withheld, because a failed managed git push carries stderr that can hold a credential.
 
 const REFUSAL = "error: tool outcome is uncertain; stop and reconcile it, do not repeat the effect";
+const WITHHELD = "message withheld (a subprocess or storage failure, whose output may carry a credential)";
 const UNDONE = "hub_task_done for task #1380: managed branch was pushed; PR outcome is unavailable; inspect GitHub before retrying hub_task_done";
 
 function fixture() {
@@ -18,14 +19,14 @@ function fixture() {
   return { dir, file: join(dir, "hub.db") };
 }
 
-test("#2002 S1 a post-effect failure keeps its class and message and is logged once, and its receipt still never repeats", async () => {
+test("#2002 S1 a hub-worded post-effect failure keeps its class and message and is logged once, and its receipt still never repeats", async () => {
   const f = fixture(), lines: string[] = [];
   let ledger = new PiToolReceipts(f.file, { warn: line => lines.push(line) });
   let effects = 0;
   try {
-    const uncertain = await ledger.execute("session-1", "call-1", "hub_task_done", { id: 1380 }, async () => { effects++; throw new Error(UNDONE); });
+    const uncertain = await ledger.execute("session-1", "call-1", "hub_task_done", { id: 1380 }, async () => { effects++; throw new PostEffectFailure(UNDONE); });
     expect(effects).toBe(1);
-    expect(uncertain).toBe(`${REFUSAL} (Error: ${UNDONE})`); // the fixed refusal leads, so the text can never read as a settled outcome
+    expect(uncertain).toBe(`${REFUSAL} (PostEffectFailure: ${UNDONE})`); // the fixed refusal leads, so the text can never read as settled
     expect(lines).toEqual([`pi tool hub_task_done stayed unsettled: ${uncertain}`]);
     // The same call id is the same effect: it stays refused without running again, and the row keeps no error text (#254), so the repeat
     // reads the plain refusal while the cause stays in the answer above and in the log.
@@ -36,7 +37,6 @@ test("#2002 S1 a post-effect failure keeps its class and message and is logged o
     expect(ledger.unsettled).toBe(true);
     expect(lines).toHaveLength(1); // one line per failed call, never one per retry
     await ledger.close();
-    // A restart keeps the refusal; the effect still never replays.
     ledger = new PiToolReceipts(f.file, { warn: line => lines.push(line) });
     expect(await ledger.execute("session-1", "call-1", "hub_task_done", { id: 1380 }, async () => { effects++; return "ok"; })).toStartWith("error: previous tool outcome is uncertain");
     expect(effects).toBe(1);
@@ -45,28 +45,34 @@ test("#2002 S1 a post-effect failure keeps its class and message and is logged o
   } finally { await ledger.close(); rmSync(f.dir, { recursive: true, force: true }); }
 });
 
-test("#2002 S1 the cause is one bounded screened line: credentials and URL userinfo never reach the log or a receipt", async () => {
+test("#1409 finding 2 an unmarked error's message is withheld from both the receipt and the log", async () => {
   const f = fixture(), lines: string[] = [];
   const ledger = new PiToolReceipts(f.file, { warn: line => lines.push(line) });
   try {
-    const leaky = await ledger.execute("s", "c", "bash", { command: "git push" }, async () => {
-      const error = new Error(`push failed for https://x-access-token:ghp_abcdefghijklmnop@github.com/o/r.git with Authorization: Bearer abcdefghijkl and token=supersecretvalue\n\tat frame`);
-      error.name = "HubGitError";
-      throw error;
+    // A failed managed git push throws with stderr in the message; a plain Error must never carry it to Pi or hub.log.
+    const stderr = `error: failed to push some refs to 'https://x-access-token:ghp_abcdefghijklmnop@github.com/o/r.git' Authorization: Basic dXNlcjpwYXNzd29yZA== {"password": "s3cretValue"}`;
+    const withheld = await ledger.execute("s", "c", "hub_task_done", {}, async () => { const error = new Error(stderr); error.name = "HubGitError"; throw error; });
+    expect(withheld).toBe(`${REFUSAL} (HubGitError: ${WITHHELD})`);
+    expect(withheld).not.toContain("ghp_");
+    expect(withheld).not.toContain("s3cretValue");
+    expect(withheld).not.toContain("dXNlcjpwYXNzd29yZA");
+    expect(lines.at(-1)).toBe(`pi tool hub_task_done stayed unsettled: ${withheld}`);
+    // A hub-worded failure is shown, and its text is still screened: a quoted JSON value, a Basic header and URL userinfo are all redacted.
+    const marked = await ledger.execute("s", "c2", "hub_task_done", {}, async () => {
+      throw new PostEffectFailure(`push refused for https://token:ghp_abcdefghijklmnop@github.com/o/r.git: Authorization: Basic dXNlcjpwYXNzd29yZA== {"password": "s3cretValue"}\n\tat frame`);
     });
-    expect(leaky).toStartWith(`${REFUSAL} (HubGitError: `); // the class, never the generic "Error"
-    for (const secret of ["ghp_abcdefghijklmnop", "supersecretvalue", "abcdefghijkl", "x-access-token"]) expect(leaky).not.toContain(secret);
-    expect(leaky).toContain("redacted");
-    expect(leaky).not.toContain("\n"); // one line: control characters are folded, so a log line stays one line
-    expect(lines.at(-1)).toStartWith("pi tool bash stayed unsettled: ");
-    expect(lines.at(-1)).not.toContain("ghp_abcdefghijklmnop");
+    expect(marked).toStartWith(`${REFUSAL} (PostEffectFailure: push refused for https://redacted@github.com/o/r.git`);
+    for (const secret of ["ghp_abcdefghijklmnop", "dXNlcjpwYXNzd29yZA", "s3cretValue", "x-access-token"]) expect(marked).not.toContain(secret);
+    expect(marked).not.toContain("\n"); // one line: control characters are folded, so a log line stays one line
+    expect(lines.at(-1)).toStartWith("pi tool hub_task_done stayed unsettled: ");
+    for (const secret of ["ghp_abcdefghijklmnop", "dXNlcjpwYXNzd29yZA", "s3cretValue"]) expect(lines.at(-1)).not.toContain(secret);
     // A runaway message is bounded, and a throw with no message or an unusable name still labels itself.
-    const long = await ledger.execute("s", "c2", "bash", {}, async () => { throw new Error("x".repeat(5_000)); });
+    const long = await ledger.execute("s", "c3", "hub_task_done", {}, async () => { throw new PostEffectFailure("x".repeat(5_000)); });
     expect(long.length).toBeLessThan(400);
-    expect(await ledger.execute("s", "c3", "bash", {}, async () => { throw {}; })).toBe(`${REFUSAL} (Object)`);
-    expect(await ledger.execute("s", "c4", "bash", {}, async () => { throw Object.assign(new Error(""), { name: "bad name with spaces" }); })).toBe(`${REFUSAL} (Error)`);
+    expect(await ledger.execute("s", "c4", "hub_task_done", {}, async () => { throw {}; })).toBe(`${REFUSAL} (Object: ${WITHHELD})`);
+    expect(await ledger.execute("s", "c5", "hub_task_done", {}, async () => { throw Object.assign(new Error(""), { name: "bad name with spaces" }); })).toBe(`${REFUSAL} (Error: ${WITHHELD})`);
     // An unusable tool name never reaches the log line unshaped.
-    await ledger.execute("s", "c5", "bad tool name\nwith newline", {}, async () => { throw new Error("x"); });
+    await ledger.execute("s", "c6", "bad tool name\nwith newline", {}, async () => { throw new PostEffectFailure("x"); });
     expect(lines.at(-1)).toStartWith("pi tool tool stayed unsettled: ");
   } finally { await ledger.close(); rmSync(f.dir, { recursive: true, force: true }); }
 });
@@ -90,8 +96,8 @@ test("#2002 S1 a throwing log sink never changes a receipt", async () => {
   const ledger = new PiToolReceipts(f.file, { warn: () => { throw new Error("the log is gone"); } });
   let effects = 0;
   try {
-    const uncertain = await ledger.execute("s", "c", "hub_task_done", { id: 1 }, async () => { effects++; throw new Error("lost reply after the board write"); });
-    expect(uncertain).toBe(`${REFUSAL} (Error: lost reply after the board write)`);
+    const uncertain = await ledger.execute("s", "c", "hub_task_done", { id: 1 }, async () => { effects++; throw new PostEffectFailure("lost reply after the board write"); });
+    expect(uncertain).toBe(`${REFUSAL} (PostEffectFailure: lost reply after the board write)`);
     expect(effects).toBe(1);
     expect(ledger.unsettled).toBe(true);
   } finally { await ledger.close(); rmSync(f.dir, { recursive: true, force: true }); }

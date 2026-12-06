@@ -2,7 +2,8 @@ import { chmodSync } from "node:fs";
 import type { Database } from "../hub/db-schema.ts";
 import { openHubDatabase } from "../hub/db-schema.ts";
 import { createHash } from "node:crypto";
-import { PreEffectToolRefusal } from "../hub/tool-refusal.ts";
+import { PostEffectFailure, PreEffectToolRefusal } from "../hub/tool-refusal.ts";
+import { screenDiagnosticText } from "../hub/redact.ts";
 
 export const PI_TOOL_RESULT_CAP = 100_000;
 /** #1555 AC6: what a settled receipt of a closed session keeps. A replay inside that session never needs more than the outcome and, for a shell, its exit code. */
@@ -41,28 +42,18 @@ const PI_UNSETTLED = "error: tool outcome is uncertain; stop and reconcile it, d
 /** Where a Pi ledger writes its one-line cause; the daemon passes the hub log, a test passes a collector, and the default keeps silence. */
 interface PiReceiptLog { warn(line: string): void }
 const DETAIL_CAP = 240, TOOL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
-/** Credentials and URL userinfo never reach the hub log or a receipt, whatever an error message carries. */
-function screenReceiptText(message: string): string {
-  return message
-    .replace(/[\u0000-\u001f\u007f]+/gu, " ")
-    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/giu, "$1redacted@")
-    .replace(/\b(?:gh[pousr]_|github_pat_|sk-|xox[abprs]-)[A-Za-z0-9_-]{8,}/gu, "redacted")
-    .replace(/\b(?:bearer)\s+[A-Za-z0-9._~+/=-]{8,}/giu, "bearer redacted")
-    .replace(/("?(?:token|api[_-]?key|password|secret|authorization)"?\s*[:=]\s*)[^\s"']+/giu, "$1redacted")
-    .replace(/\s+/gu, " ")
-    .trim()
-    .slice(0, DETAIL_CAP);
-}
 /**
- * The class and the screened message of a failure that kept its effect, as one bounded line. It is a label, not a classification: nothing
- * decides a receipt's state from it (docs/agent-notes/adapters.md), and an error with no message keeps its class alone.
+ * The class and, for a failure the hub worded itself, its screened message, as one bounded line. It is a label, not a classification:
+ * nothing decides a receipt's state from it (docs/agent-notes/adapters.md). #1409: any other error's message is withheld — a subprocess or
+ * storage failure can carry stderr, and a failed managed git push puts the remote URL and its credential there.
  */
 function receiptFailureDetail(error: unknown): string {
   const source = error as { name?: unknown; message?: unknown; constructor?: { name?: unknown } } | null | undefined;
   // A subclass names itself through its class; `error.name` is what a plain Error from the hub sets, so either identifies the throw site.
   const named = (value: unknown): string | undefined => typeof value === "string" && /^[A-Za-z][A-Za-z0-9]{0,40}$/u.test(value) && value !== "Error" ? value : undefined;
   const kind = named(source?.name) ?? named(source?.constructor?.name) ?? "Error";
-  const message = typeof source?.message === "string" ? screenReceiptText(source.message) : "";
+  if (!(error instanceof PostEffectFailure)) return `${kind}: message withheld (a subprocess or storage failure, whose output may carry a credential)`;
+  const message = screenDiagnosticText(error.message, DETAIL_CAP);
   return message ? `${kind}: ${message}` : kind;
 }
 

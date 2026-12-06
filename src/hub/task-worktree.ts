@@ -8,6 +8,7 @@ import type { PeerId } from "./envelope.ts";
 import { hubGitArgv, hubGitEnv, hubGitSync } from "./git.ts";
 import { grantablePath } from "./permission-mode.ts";
 import { realPath } from "./project.ts";
+import { screenDiagnosticText } from "./redact.ts";
 import type { DependencyPreparation } from "../pi/task-dependencies.ts";
 
 /**
@@ -37,7 +38,11 @@ export interface TaskWorktreeEntry {
 }
 export type TaskWorktreeAvailability = { ok: true } | { ok: false; reason: string; next: string };
 export type TaskWorktreeResult = { ok: true; path: string; branch: string; base: string; created: boolean } | { ok: false; reason: string };
-export type TaskWorktreeCommit = { ok: true; commit: string; branch: string; pushed: boolean; note?: string } | { ok: false; reason: string; commit?: string; uncertain?: true };
+/**
+ * #1409: `pushed` says whether THIS call pushed; `published` names the commit origin is known to have, including a commit an earlier call
+ * pushed. PR reconciliation reads `published`, so a check that published the head first never makes the following done skip the PR step.
+ */
+export type TaskWorktreeCommit = { ok: true; commit: string; branch: string; pushed: boolean; published?: string; note?: string } | { ok: false; reason: string; commit?: string; uncertain?: true };
 export interface TaskWorktreeRemoval { removed: boolean; branchDeleted: boolean; kept?: string }
 
 export interface TaskWorktreePort {
@@ -76,6 +81,8 @@ export interface TaskWorktreeOptions {
   now?: () => number;
   /** Test seam: runs after the staged change was validated and before the hub commits it, where a sandboxed peer could race the worktree's own index. */
   beforeCommit?: () => void;
+  /** #1409: where a git failure's own output goes. It never enters a refusal or a done message, because stderr can carry a remote URL with a credential. */
+  log?: (line: string) => void;
 }
 
 interface Run { status: number | null; stdout: string; stderr: string }
@@ -172,6 +179,10 @@ export class TaskWorktrees implements TaskWorktreePort {
     return result;
   }
   private key = (peer: PeerId, task: number) => `${peer}-${task}`;
+  /** A subprocess's own words go to hub.log only, screened and bounded (#1409); a refusal names the step and where its output went. */
+  private subprocessOutput(step: string, stderr: string): void {
+    try { this.o.log?.(`task worktree ${step}: ${screenDiagnosticText(stderr, 400) || "no output"}`); } catch { /* the log is never the reason a commit fails */ }
+  }
 
   /**
    * Whether the REPOSITORY's own configuration lets the hub run git on it (F-worktree-config-scope). The guard is against configuration a repository or a peer can plant:
@@ -254,7 +265,7 @@ export class TaskWorktrees implements TaskWorktreePort {
     const added = this.git(["worktree", "add", "--quiet", "-b", branch, path, base]);
     // The tree and branch are the hub's own, a moment old, with nothing a peer wrote: `--force` here only clears a half-made one.
     const undo = () => { this.git(["worktree", "remove", "--force", path]); this.git(["branch", "-D", branch]); this.git(["worktree", "prune"]); };
-    if (added.status !== 0) { undo(); return fail(`git worktree add failed: ${shown(added.stderr)}`); }
+    if (added.status !== 0) { this.subprocessOutput("worktree add", added.stderr); undo(); return fail("git worktree add failed; its output is in hub.log"); }
     const head = this.git(["rev-parse", "HEAD"], path).stdout.trim(), symbolic = this.git(["symbolic-ref", "-q", "HEAD"], path).stdout.trim();
     if (head !== base || symbolic !== `refs/heads/${branch}` || this.tip(branch) !== base) { undo(); return fail("the new worktree did not come up on the expected base; nothing was kept"); }
     try { this.mutate(current => { current[this.key(peer, task)] = { peer, task, path, branch, base }; }); } catch { undo(); return fail("the worktree record could not be written; nothing was kept"); }
@@ -298,7 +309,7 @@ export class TaskWorktrees implements TaskWorktreePort {
     try {
       if (this.git(["read-tree", expectedTip], path, GIT_TIMEOUT_MS, own).status !== 0) return fail("the hub's private index could not be built from the recorded commit");
       const added = await this.gitAsync(["add", "-A", "--", "."], path, GIT_TIMEOUT_MS, own);
-      if (added.status !== 0) return fail(`staging the worktree failed: ${shown(added.stderr)}`);
+      if (added.status !== 0) { this.subprocessOutput("staging", added.stderr); return fail("staging the worktree failed; its output is in hub.log"); }
       const written = this.git(["write-tree"], path, GIT_TIMEOUT_MS, own), tree = written.stdout.trim();
       if (written.status !== 0 || !SHA.test(tree)) return fail("the staged tree could not be written");
       const raw = this.git(["diff-tree", "-r", "--raw", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", expectedTip, tree], path);
@@ -310,7 +321,11 @@ export class TaskWorktrees implements TaskWorktreePort {
       if (!changed.length && entry.head) {
         // #2002 S1: a retry after a later step failed (the push, or a step after it) must complete, not fail again. Origin already has this
         // exact commit, so nothing is pushed and no PR is recreated; the note says so on the board instead of another silent attempt.
-        if (entry.pushed === entry.head) return { ok: true, commit: entry.head, branch, pushed: false, note: `${shown(entry.head, 12)} on ${branch} was already pushed for this task and the branch has not moved since, so hub_task_done completed without pushing or opening a pull request again` };
+        if (entry.pushed === entry.head) {
+          // #1409: the tip check above ran before this call's awaited git work, so a branch moved meanwhile must not be reported as the hub's head.
+          if (this.tip(branch) !== entry.head) return fail(`${branch} moved after the hub read it: it no longer points at the hub's commit ${shown(entry.head, 12)}, so the hub will not report that head. Decline the task so the hub clears it`, entry.head);
+          return { ok: true, commit: entry.head, branch, pushed: false, published: entry.head, note: `${shown(entry.head, 12)} on ${branch} was already pushed for this task and the branch has not moved since, so hub_task_done completed without pushing again` };
+        }
         return this.push(path, branch, entry.head, peer, task, current);
       }
       if (!changed.length) return fail(`no changes under ${path}: edit files there, then call hub_task_done again`);
@@ -325,7 +340,7 @@ export class TaskWorktrees implements TaskWorktreePort {
       const title = shown(input.title, 200) || `task ${task}`;
       uncertain = true; // Git may have written an object or moved the branch even if a later step fails.
       const made = this.git(["-c", `user.name=${peer}`, "-c", `user.email=${peer}@agent-hub.invalid`, "-c", "commit.gpgSign=false", "commit-tree", tree, "-p", expectedTip, "-m", title, "-m", `Task #${task} by ${peer}. Committed by the hub for a sandboxed peer.`], path), commit = made.stdout.trim();
-      if (made.status !== 0 || !SHA.test(commit)) return fail(`git commit-tree failed: ${shown(made.stderr)}`);
+      if (made.status !== 0 || !SHA.test(commit)) { this.subprocessOutput("commit-tree", made.stderr); return fail("git commit-tree failed; its output is in hub.log"); }
       if (this.git(["update-ref", `refs/heads/${branch}`, commit, expectedTip], path).status !== 0) return fail(`${branch} moved while the hub was committing; nothing was kept. Decline the task so the hub clears it`);
       if (this.tip(branch) !== commit || this.git(["rev-parse", `${commit}^{tree}`], path).stdout.trim() !== tree) return fail("the commit did not land on the task branch as expected; the hub will not push it");
       // The worktree's own index (peer-writable) is brought in line with the new HEAD, and refreshed (read-tree leaves no stat data, so diff-index would call every file modified), so `git status`
@@ -348,11 +363,11 @@ export class TaskWorktrees implements TaskWorktreePort {
     if (verdict === undefined) return { ok: true, commit, branch, pushed: false, note: "the project has no GitHub origin the hub trusts, so the branch was committed but not pushed" };
     if (verdict !== true) return fail(`committed ${commit.slice(0, 12)} on ${branch} but origin is not this project's repository, so nothing was pushed; ask the person to check the origin URL, then call hub_task_done again`, commit);
     const pushed = await this.gitAsync(["-c", "push.followTags=false", "-c", "remote.origin.mirror=false", "-c", "push.recurseSubmodules=no", "-c", "push.gpgSign=false", "push", "--no-verify", "origin", `refs/heads/${branch}:refs/heads/${branch}`], path, PUSH_TIMEOUT_MS);
-    if (pushed.status !== 0) return fail(`committed ${commit.slice(0, 12)} on ${branch} but the push failed (${shown(pushed.stderr, 120) || "no output"}); the commit is kept, call hub_task_done again to retry the push`, commit);
+    if (pushed.status !== 0) { this.subprocessOutput("push", pushed.stderr); return fail(`committed ${commit.slice(0, 12)} on ${branch} but the push failed (its output is in hub.log); the commit is kept, call hub_task_done again to retry the push`, commit); }
     // #2002 S1: origin holds this exact commit now. Recording it is what lets a retry complete when a later step of hub_task_done failed,
     // instead of pushing again and running the pull-request step a second time; a failure here costs only that marker.
     try { this.mutate(records => { const key = this.key(peer, task), row = records[key]; if (row && row.head === commit) records[key] = { ...row, pushed: commit }; }); } catch { /* the push stands; only the retry marker is missing */ }
-    return { ok: true, commit, branch, pushed: true };
+    return { ok: true, commit, branch, pushed: true, published: commit };
   }
 
   /**
