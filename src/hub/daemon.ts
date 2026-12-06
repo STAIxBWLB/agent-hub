@@ -1955,14 +1955,15 @@ export async function startDaemon(opts: DaemonOptions) {
   const piProbeModel = (): string | undefined => {
     const backend = piLaunchRoute?.backend ?? config.pi.backend, model = piLaunchRoute?.model;
     if (backend === "mlx" || model?.startsWith("mlx/")) return undefined; // a local route has no gateway to probe
+    if (backend === "auto" && !model) return undefined; // the route is chosen per task (class policy, then hub/auto with its own fallback), so no single route gates Pi
     return model === "dgx/fast" ? config.pi.dgx_fast : config.pi.dgx_coding;
   };
   const piRouteProbe = new PiRouteProbe(async () => {
     const model = config.pi.enabled ? piProbeModel() : undefined;
     if (!model) return "skip";
     try { await omni.chat({ model, messages: [{ role: "user", content: "agent-hub route probe: reply OK" }], max_tokens: 1 }, { signal: AbortSignal.timeout(8_000) }); return "ok"; }
-    catch (error) { return /no model gateway|no OmniRoute API key/.test(error instanceof Error ? error.message : "") ? "skip" : "fail"; }
-  }, undefined, () => { if (!stopping) void tasks.sweep(Date.now()).catch(() => {}); });
+    catch { return omni.gatewayConfigured() ? "fail" : "skip"; } // an absent gateway is not a Pi fault; a configured one that does not answer is
+  }, undefined, () => { if (!stopping) void tasks.reofferRouteHeld().then(() => tasks.sweep(Date.now())).catch(() => {}); });
   const piRouteFailing = (): Record<string, string> => { const reason = bus.peers.has("pi") ? piRouteProbe.failing(Date.now()) : undefined; return reason ? { pi: reason } : {}; };
   const onCampus = (): Promise<boolean> => omni.onCampus();
   inference = new Inference(config.inference, { omni, fixedModel: () => activeRouting().local.fixed_model, log });
@@ -8238,6 +8239,7 @@ export async function startDaemon(opts: DaemonOptions) {
       if (!onRoster(peer)) return { ok: false, error: config.roster.pi === undefined ? "Pi is disabled; set pi.enabled in .agenthub/config.json" : "pi is off roster" };
       const mode = args.mode ?? "headless";
       const backend = args.backend ?? config.pi.backend;
+      if (piLaunchRoute?.backend !== backend || piLaunchRoute.model !== args.model) piRouteProbe.reset();
       piLaunchRoute = { backend, ...(args.model ? { model: args.model } : {}) };
       if (!["headless", "tui"].includes(mode) || !["auto", "dgx", "mlx"].includes(backend)) return { ok: false, error: "invalid Pi mode/backend" };
       const problem = mlxLaunchProblem(config, { backend, model: args.model });

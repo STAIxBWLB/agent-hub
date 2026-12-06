@@ -66,6 +66,11 @@ export class OmniRoute {
     private readonly log: (line: string) => void = () => {},
   ) {}
 
+  /** True when a gateway URL and an API key are configured, so an unanswered request is an outage and not an absent gateway. */
+  gatewayConfigured(): boolean {
+    return (process.env.AGENTHUB_OMNIROUTE_URL ? 1 : this.cfg.urls.length) > 0 && this.apiKey() !== "";
+  }
+
   apiKey(): string {
     return process.env.OMNIROUTE_API_KEY?.trim() || readSecret(this.cfg.api_key_file);
   }

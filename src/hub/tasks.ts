@@ -4022,6 +4022,18 @@ export class Tasks {
     }
   }
 
+  /** #1967 T4: a route verdict changed. Unowned tasks held as route_unavailable are assigned again now; the idle sweep is off by default and only reassigns at escalation step 3. */
+  async reofferRouteHeld(): Promise<void> {
+    for (const stall of this.d.board.stalls()) {
+      if (stall.cause.code !== "route_unavailable" && !stall.cause.refusals?.some(row => row.code === "route_unavailable")) continue;
+      const t = this.d.board.get(stall.task);
+      if (!t || t.state !== "proposed" || t.owner || this.personUnassigned(t) || this.offered.has(t.id) || this.waitsFor(t).length) continue;
+      if (!assign(t, this.states(), this.d.routing(), { exclude: this.excluded(t), ...this.weights(t.class, t) }).owner) continue;
+      this.d.board.clearStall(t.id);
+      await this.offerReady(t, "model route available");
+    }
+  }
+
   async releaseReady(): Promise<void> {
     const now = this.d.now?.() ?? Date.now();
     const haveQueueOrigins = this.queuePressureKnown !== false && this.d.board.queuePressureStallPage(0, 1).afterTask > 0;

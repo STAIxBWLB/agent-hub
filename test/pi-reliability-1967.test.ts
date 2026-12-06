@@ -75,3 +75,14 @@ test("AC4 a failing or not-yet-probed route keeps implement work from Pi as a st
   throwing.failing(0); await throwing.settled();
   expect(throwing.failing(1)).toBe("probe failed");
 });
+
+test("AC4 a route change drops the cached verdict and the answer of a probe still in flight", async () => {
+  let release!: () => void, calls = 0;
+  const probe = new PiRouteProbe(() => { calls++; return new Promise(resolve => { release = () => resolve("ok"); }); });
+  expect(probe.failing(0)).toBe("probe pending");
+  probe.reset(); // the launch route changed while the first probe was in flight
+  release();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(probe.failing(1)).toBe("probe pending"); // the old route's answer was not kept, and a fresh probe started
+  expect(calls).toBe(2);
+});

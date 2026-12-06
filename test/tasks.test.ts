@@ -1467,6 +1467,26 @@ test("failing peers are skipped by assignment, and a held owner queue is named i
   expect(explained).toContain("hold: codex's queue is held: needs_review delivery d7");
 });
 
+// #1967 T4: a task whose only eligible owner had no route verdict is offered again once the route answers, with the idle sweep off.
+test("reofferRouteHeld assigns a task held as route_unavailable once the route is available", async () => {
+  const base = await setup(["local", "claude"]);
+  let down: Record<string, string> = { local: "probe pending" };
+  const tasks = new Tasks({
+    board: base.board, bus: base.bus, routing: () => loadRouting(base.dir), cwd: base.dir, project: "agent-hub",
+    notify: (l) => base.notices.push(l),
+    routeUnavailable: () => down,
+  });
+  const t = await tasks.propose("claude", { title: "wait for the route", class: "implement" });
+  expect(t.owner).toBeNull();
+  expect(base.board.stall(t.id)?.cause.refusals).toContainEqual({ peer: "local", code: "route_unavailable" });
+  await tasks.reofferRouteHeld();
+  expect(base.board.get(t.id)!.owner).toBeNull(); // still down: nothing moves
+  down = {};
+  await tasks.reofferRouteHeld();
+  expect(base.board.get(t.id)!.owner).toBe("local");
+  expect(base.board.stall(t.id)).toBeUndefined();
+});
+
 // issue #106: the completed-change notice is about the recipient's open task; it is dropped at delivery once that is closed.
 async function staleRig(wipLimit?: number) {
   const dir = mkdtempSync(join(tmpdir(), "agenthub-tasks-"));
