@@ -6,7 +6,7 @@ import { ExportInputError, exportEvents } from "../src/hub/events-export.ts";
 
 type ExportRow = ReturnType<typeof exportEvents>["rows"][number];
 // A cursor is opaque to a consumer; the test builds and reads one only to place a position in the stream.
-const encodeCursor = (offset: number): string => `c1.${Buffer.from(JSON.stringify({ o: offset }), "utf8").toString("base64url")}`;
+const encodeCursor = (offset: number): string => `c2.${Buffer.from(JSON.stringify({ o: offset }), "utf8").toString("base64url")}`;
 const decodeCursor = (cursor: string): number => (JSON.parse(Buffer.from(cursor.slice(3), "base64url").toString("utf8")) as { o: number }).o;
 
 // #1959: the versioned, read-only, incremental events export.
@@ -143,4 +143,45 @@ test("AC3 the CLI writes nothing under the project state or the hub home and nee
   expect(JSON.parse(second.stdout.toString().trim().split("\n").at(-1)!)).toMatchObject({ exported: 1 });
   expect(run("--cursor", "bogus").exitCode).not.toBe(0);
   expect([...snapshot(state), ...snapshot(home)]).toEqual(before);
+});
+
+test("#1959 review: a replaced log is reported, a rotation that keeps the stream is not, and the project id carries no remote query, fragment or credentials", async () => {
+  const dir = scratch(), file = join(dir, "events.jsonl");
+  writeFileSync(file, [1, 2, 3].map(turn).join(""));
+  const read = exportEvents({ file, projectId: PROJECT, limit: 2 });
+  expect(read.trailer.incomplete).toBe(false);
+  // normal rename rotation keeps every stream offset: the cursor still verifies
+  const oneRow = turn(1).length;
+  renameSync(file, `${file}.0`); appendFileSync(`${file}.0`, ""); 
+  writeFileSync(file, "");
+  const rotated = exportEvents({ file, projectId: PROJECT, cursor: read.trailer.nextCursor });
+  expect(rotated.trailer.incomplete).toBe(false);
+  expect(rotated.rows.map(r => r.turnId)).toEqual(["t3"]);
+  // a different log of the same size is not the stream the cursor came from
+  rmSync(`${file}.0`); rmSync(file);
+  writeFileSync(file, [7, 8, 9].map(n => turn(n).replace("claude", "codex ")).join(""));
+  const replaced = exportEvents({ file, projectId: PROJECT, cursor: read.trailer.nextCursor });
+  expect(replaced.trailer.incomplete).toBe(true);
+  expect(replaced.trailer.gap?.reasons).toContain("replaced");
+  expect(oneRow).toBeGreaterThan(0);
+  const { exportProjectId } = await import("../src/hub/events-export.ts");
+  expect(exportProjectId("github.com/example/repo")).toBe("github.com/example/repo");
+  expect(exportProjectId("https://user:secret@example.com/a/b.git?token=abc#frag")).toBe("https://example.com/a/b.git");
+  expect(exportProjectId("git@host.example:team/repo.git?x=1")).toBe("git@host.example:team/repo.git");
+  expect(exportProjectId("has space/and\nnewline")).toMatch(/^sha256:[0-9a-f]{32}$/);
+});
+
+test("#1959 review: a namespaced model id keeps its slash and a blank line counts in the trailer accounting", () => {
+  const dir = scratch(), file = join(dir, "events.jsonl");
+  writeFileSync(file, `${line({ type: "usage", peer: "pi", servedModel: "dgx/coding", inputTokens: 3 })}\n${turn(1)}`);
+  const page = exportEvents({ file, projectId: PROJECT });
+  expect(page.rows[0]?.usage?.model).toBe("dgx/coding");
+  expect(page.trailer.scanned).toBe(page.trailer.exported + page.trailer.skipped);
+  expect(page.trailer.skipped).toBe(1);
+});
+
+test("#1959 review: the incremental export is refused under live-test delegation before any identity substitution", async () => {
+  const { liveTestRefusal } = await import("../src/cli/identity.ts");
+  for (const args of [["--format", "jsonl", "--read-only"], ["--read-only"], ["--cursor", "c2.x"], ["--limit", "5"]]) expect(liveTestRefusal("export", args), args.join(" ")).toBe(true);
+  expect(liveTestRefusal("export", ["--since", "7d"])).toBe(false);
 });

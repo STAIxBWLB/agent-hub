@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
+import { closeSync, openSync, readSync } from "node:fs";
 import { scanEventLines, type StampedEvent } from "./events.ts";
-import { segmentsOf, streamEnd } from "./log-rotation.ts";
+import { safeModelLabel } from "../omniroute/usage.ts";
+import { segmentsOf, streamEnd, type Segment } from "./log-rotation.ts";
 
 /**
  * #1959: the versioned, read-only, incremental export of `events.jsonl`.
@@ -37,18 +40,46 @@ interface ExportRow {
   decider?: { provider: string; model: string; version?: string } | null;
   adecShadowId?: string;
 }
-interface ExportGap { from: number; to: number; reasons: ("rotated" | "unparsed" | "cursor-ahead" | "unstable")[]; unparsed?: number }
+interface ExportGap { from: number; to: number; reasons: ("rotated" | "unparsed" | "cursor-ahead" | "replaced" | "unstable")[]; unparsed?: number }
 interface ExportTrailer { type: "trailer"; schema: typeof EXPORT_SCHEMA; exported: number; scanned: number; skipped: number; nextCursor: string; incomplete: boolean; gap?: ExportGap }
 
-const CURSOR_PREFIX = "c1.";
-const encodeCursor = (offset: number): string => CURSOR_PREFIX + Buffer.from(JSON.stringify({ o: offset }), "utf8").toString("base64url");
+const CURSOR_PREFIX = "c2.";
+const TAIL_BYTES = 32;
+/** The cursor is the stream offset plus a short fingerprint of the bytes just before it, so a log that was replaced (not rotated) is told apart from the stream the cursor was read from. */
+const encodeCursor = (offset: number, tail?: string): string => CURSOR_PREFIX + Buffer.from(JSON.stringify({ o: offset, ...(tail ? { t: tail } : {}) }), "utf8").toString("base64url");
 /** undefined for anything that is not a cursor this version wrote; the caller refuses it. */
-function decodeCursor(text: string): number | undefined {
-  if (!text.startsWith(CURSOR_PREFIX) || text.length > 64) return undefined;
+function decodeCursor(text: string): { offset: number; tail?: string } | undefined {
+  if (!text.startsWith(CURSOR_PREFIX) || text.length > 128) return undefined;
   try {
-    const value = JSON.parse(Buffer.from(text.slice(CURSOR_PREFIX.length), "base64url").toString("utf8")) as { o?: unknown };
-    return typeof value.o === "number" && Number.isSafeInteger(value.o) && value.o >= 0 ? value.o : undefined;
+    const value = JSON.parse(Buffer.from(text.slice(CURSOR_PREFIX.length), "base64url").toString("utf8")) as { o?: unknown; t?: unknown };
+    if (typeof value.o !== "number" || !Number.isSafeInteger(value.o) || value.o < 0) return undefined;
+    if (value.t !== undefined && (typeof value.t !== "string" || !/^[0-9a-f]{16}$/.test(value.t))) return undefined;
+    return { offset: value.o, ...(typeof value.t === "string" ? { tail: value.t } : {}) };
   } catch { return undefined; }
+}
+/** The fingerprint of the TAIL_BYTES before `offset`, or undefined when those bytes are not (or no longer) in the stream: nothing is then claimed about them. */
+function tailOf(segments: readonly Segment[], offset: number): string | undefined {
+  const from = offset - TAIL_BYTES;
+  if (from < (segments[0]?.start ?? 0) || offset > streamEnd(segments)) return undefined;
+  const out = Buffer.alloc(TAIL_BYTES);
+  let filled = 0;
+  for (const segment of segments) {
+    if (segment.start + segment.size <= from || segment.start >= offset) continue;
+    const fd = openSync(segment.path, "r");
+    try {
+      const start = Math.max(from, segment.start), want = Math.min(offset, segment.start + segment.size) - start;
+      const n = readSync(fd, out, start - from, want, start - segment.start);
+      if (n !== want) return undefined;
+      filled += n;
+    } finally { closeSync(fd); }
+  }
+  return filled === TAIL_BYTES ? createHash("sha256").update(out).digest("hex").slice(0, 16) : undefined;
+}
+
+/** The project id every row carries: a remote URL's credentials, query and fragment are dropped, and anything outside a short identifier grammar becomes a digest of the raw key. */
+export function exportProjectId(key: string): string {
+  const stripped = key.replace(/[?#].*$/s, "").replace(/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/@]*@/, "$1");
+  return /^[A-Za-z0-9][A-Za-z0-9._:/@~+-]{0,199}$/.test(stripped) && !/\/\/[^/]*@/.test(stripped) ? stripped : `sha256:${createHash("sha256").update(key).digest("hex").slice(0, 32)}`;
 }
 
 const num = (value: unknown): number | undefined => typeof value === "number" && Number.isFinite(value) ? value : undefined;
@@ -75,7 +106,7 @@ function exportRow(e: StampedEvent, seq: number, projectId: string): ExportRow |
   const usage: ExportUsage = {};
   for (const key of ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "totalTokens", "reasoningTokens"] as const) { const n = num(raw[key]); if (n !== undefined) usage[key] = n; }
   const tokens = e.type === "turn_end" ? num(raw.tokens) : e.type === "tokens" ? num(raw.n) : undefined; if (tokens !== undefined) usage.tokens = tokens;
-  const model = closedName(raw.servedModel) ?? closedName(raw.model); if (model) usage.model = model;
+  const model = safeModelLabel(raw.servedModel) ?? safeModelLabel(raw.model); if (model) usage.model = model;
   if (Object.keys(usage).length) row.usage = usage;
   if (e.type === "route") {
     if (raw.chosenAlias === null) row.chosenAlias = null; else { const alias = closedName(raw.chosenAlias); if (alias) row.chosenAlias = alias; }
@@ -106,7 +137,7 @@ function readWindow(file: string, from: number, limit: number, projectId: string
     const next = scanEventLines(file, position, (line, offset) => {
       if (stopAt !== undefined) return;
       if (rows.length >= limit) { stopAt = offset; return; }
-      if (!line.trim()) { scanned++; return; }
+      if (!line.trim()) { scanned++; skipped++; return; }
       scanned++;
       let event: StampedEvent | undefined;
       try { const parsed = JSON.parse(line) as unknown; event = parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof (parsed as { type?: unknown }).type === "string" ? parsed as StampedEvent : undefined; } catch { event = undefined; }
@@ -128,8 +159,8 @@ function readWindow(file: string, from: number, limit: number, projectId: string
 export function exportEvents(input: ExportInput): ExportResult {
   const limit = input.limit ?? EXPORT_DEFAULT_LIMIT;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > EXPORT_MAX_LIMIT) throw new ExportInputError(`--limit takes 1 to ${EXPORT_MAX_LIMIT}`);
-  const cursor = input.cursor === undefined ? undefined : decodeCursor(input.cursor);
-  if (input.cursor !== undefined && cursor === undefined) throw new ExportInputError("--cursor is not a cursor from this export; pass the nextCursor of the previous trailer unchanged");
+  const parsed = input.cursor === undefined ? undefined : decodeCursor(input.cursor), cursor = parsed?.offset;
+  if (input.cursor !== undefined && parsed === undefined) throw new ExportInputError("--cursor is not a cursor from this export; pass the nextCursor of the previous trailer unchanged");
   for (let attempt = 0; ; attempt++) {
     const before = segmentsOf(input.file);
     const oldest = before[0]?.start ?? 0, end = streamEnd(before);
@@ -138,16 +169,26 @@ export function exportEvents(input: ExportInput): ExportResult {
     if (cursor !== undefined && before.length && cursor < oldest) { reasons.push("rotated"); gapFrom = Math.min(gapFrom, cursor); gapTo = Math.max(gapTo, oldest); from = oldest; }
     else if (cursor !== undefined && cursor > end) { reasons.push("cursor-ahead"); gapFrom = Math.min(gapFrom, oldest); gapTo = Math.max(gapTo, cursor); from = oldest; }
     else if (cursor !== undefined && !before.length && cursor > 0) { reasons.push("cursor-ahead"); gapFrom = 0; gapTo = cursor; from = 0; }
-    const read = readWindow(input.file, from, limit, input.projectId);
+    // A rotation can remove a segment between listing and opening it: read again, and after three tries say so instead of exiting without a trailer.
+    let read: ReturnType<typeof readWindow>, tail: string | undefined, vanished = false;
+    try {
+      if (parsed?.tail && cursor !== undefined && !reasons.length && cursor <= end && tailOf(before, cursor) !== undefined && tailOf(before, cursor) !== parsed.tail) { reasons.push("replaced"); gapFrom = Math.min(gapFrom, cursor); gapTo = Math.max(gapTo, end); from = oldest; }
+      read = readWindow(input.file, from, limit, input.projectId);
+      tail = tailOf(segmentsOf(input.file), read.position);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      if (attempt < 3) continue;
+      vanished = true; read = { rows: [], position: from, scanned: 0, skipped: 0, unparsed: undefined }; tail = undefined;
+    }
     const after = segmentsOf(input.file);
-    const stable = after.length === before.length && after.every((segment, i) => segment.path === before[i]!.path && segment.start === before[i]!.start);
+    const stable = !vanished && after.length === before.length && after.every((segment, i) => segment.path === before[i]!.path && segment.start === before[i]!.start);
     if (!stable && attempt < 3) continue; // a rotation moved a file while it was read: read again
     let unparsed = 0;
     if (read.unparsed) { reasons.push("unparsed"); gapFrom = Math.min(gapFrom, read.unparsed.from); gapTo = Math.max(gapTo, read.unparsed.to); unparsed = read.unparsed.count; }
     if (!stable) { reasons.push("unstable"); gapFrom = Math.min(gapFrom, read.position); gapTo = Math.max(gapTo, streamEnd(after)); } // the log kept rotating under three reads: say so, never claim a complete page
     const incomplete = reasons.length > 0;
     const gap: ExportGap | undefined = reasons.length ? { from: gapFrom, to: gapTo, reasons, ...(unparsed ? { unparsed } : {}) } : undefined;
-    const trailer: ExportTrailer = { type: "trailer", schema: EXPORT_SCHEMA, exported: read.rows.length, scanned: read.scanned, skipped: read.skipped, nextCursor: encodeCursor(read.position), incomplete, ...(gap ? { gap } : {}) };
+    const trailer: ExportTrailer = { type: "trailer", schema: EXPORT_SCHEMA, exported: read.rows.length, scanned: read.scanned, skipped: read.skipped, nextCursor: encodeCursor(read.position, tail), incomplete, ...(gap ? { gap } : {}) };
     return { rows: read.rows, trailer };
   }
 }

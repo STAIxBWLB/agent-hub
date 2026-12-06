@@ -14,7 +14,7 @@ It prints rows of schema `agent-hub.events-export/v1`, then exactly one trailer 
 
 | Row field | Meaning |
 | --- | --- |
-| `schema`, `projectId` | the schema id; the project key of agent-mem (`memoryProjectKey`), the same on every machine for a repository with an `origin` remote. Without a remote it is the directory name and a short hash, which differs between machines |
+| `schema`, `projectId` | the schema id; the project key of agent-mem (`memoryProjectKey`) with any remote credentials, query and fragment removed (a key outside a short identifier grammar becomes `sha256:` and a digest), the same on every machine for a repository with an `origin` remote. Without a remote it is the directory name and a short hash, which differs between machines |
 | `seq` | the byte offset of the row's line in the one stream the rotated segments and the live file make (see Rotation): unique, increasing, stable across rotation |
 | `at`, `kind` | the event time and its type: `task`, `turn_start`, `turn_end`, `route`, `route_outcome`, `usage` or `tokens` |
 | `peer`, `taskId`, `turnId` | ids, when the event carries them |
@@ -31,6 +31,8 @@ The trailer is `{type: "trailer", schema, exported, scanned, skipped, nextCursor
 
 - `rotated`: rotation dropped segments the cursor had not read; `from` is the cursor and `to` the oldest kept byte. Reading resumes at `to`.
 - `cursor-ahead`: the cursor lies past the end of the log, which was replaced or reset. The page re-reads from the oldest byte, so rows may repeat; use `seq` to drop the ones already stored.
+- `replaced`: the cursor carries a short fingerprint of the bytes just before its offset, and the log's bytes there differ: the file is a different log, not the stream the cursor was read from (a rename rotation keeps every offset and never triggers it). The page re-reads from the oldest byte; use `seq` to drop the rows already stored.
+- `unstable`: segments kept disappearing between listing and opening them for three tries (a rotation, or a missing file); the trailer is still printed, with no rows and the cursor unchanged.
 - `unparsed`: a line could not be parsed (a crash cut it short). `unparsed` counts the lines.
 - `unstable`: the log kept rotating during three reads; call again.
 

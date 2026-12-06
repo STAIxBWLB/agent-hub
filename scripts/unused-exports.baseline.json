@@ -643,7 +643,6 @@
   "src/hub/log-rotation.ts#HUB_LOG_SEGMENT_BYTES",
   "src/hub/log-rotation.ts#RotateOptions",
   "src/hub/log-rotation.ts#RotateResult",
-  "src/hub/log-rotation.ts#Segment",
   "src/hub/log-rotation.ts#rotateSegments",
   "src/hub/manager.ts#ProjectRecord",
   "src/hub/manager.ts#ProjectRoadmapSummary",
