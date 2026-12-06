@@ -1,5 +1,7 @@
 import { KINDS, sanitize, type Kind } from "./envelope.ts";
 
+/** #1946: the reason an ACP session stop leaves on a row (src/adapters/acp.ts). It is the one needs_review reason that holds only its own row; the producer and the bus both use this constant. */
+export const ACP_STOPPED_BEFORE_SETTLEMENT = "ACP session stopped before settlement";
 export const HELD_DELIVERY_PAGE = 32;
 export const MAX_HELD_HINT_ROWS = 32;
 export const DELIVERY_RETRY_WARNING = sanitize("Hub redelivery warning: An earlier attempt of this delivery is uncertain; check for its effects before acting.");
