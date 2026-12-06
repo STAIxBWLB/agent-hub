@@ -5950,9 +5950,12 @@ terminal exits, a requested stop (`ahub stop pi`), requested shutdown and
 recovery operations suppress this restart. Crash recovery's #66
 recorded-session/fresh-start choices are unchanged.
 
-A Pi owner killed by a signal or ending itself with `ctx.shutdown()`, including
-a `model_select` of a non-local provider, is restarted once under
-`pi.auto_start` even when a turn or tool was active (#1967). The same cause
+A managed headless Pi owner killed by a signal or ending itself with
+`ctx.shutdown()`, including a `model_select` of a non-local provider, is
+restarted once under `pi.auto_start` even when a turn or tool was active
+(#1967). This lifts only the turn/tool-active fence: a native terminal owner is
+still not restarted, the restart still needs a verified recorded session and
+the one-restart-in-60-seconds limit still applies. The same cause
 (`signal:<name>`, `session_shutdown` or `model_select:<provider>`) within 10
 minutes is not restarted again; the console notice says so and gives `ahub pi`.
 The exit record also carries that reason label, the last native event, a
