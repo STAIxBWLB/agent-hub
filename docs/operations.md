@@ -4425,7 +4425,12 @@ Release N-1 is counted in minor versions, separately from this protocol window
 (#1164, family contract entelecheia/ai-workspace#70). For 0.54.x, N-1 is 0.53.0,
 the latest published patch of 0.53.x (declared `@staix/agent-mem` `>=0.47.0 <1.0.0`,
 0.47.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
-patch on 0.54.x keeps that release baseline. For 0.53.x, N-1 is 0.52.0,
+patch on 0.54.x keeps that release baseline. That baseline is the frozen fixture (agent-mem 0.47.0) and
+the retained runtimes; a fresh rollback is different. Staging 0.53.0 from the registry asks only for the
+hub version, so it resolves the newest agent-mem the range allows (0.52.0 on 2026-12-06, pinned to cli-output
+0.1.6 while the 0.53.0 hub pins 0.1.5), and `verifyPackage` refuses that stage with a memory runtime
+dependency mismatch (reproduced in a scratch directory, never in a hub home). Roll back to a retained 0.53.0
+runtime, not a fresh stage. For 0.53.x, N-1 is 0.52.0,
 the latest published patch of 0.52.x (declared `@staix/agent-mem` `>=0.47.0 <1.0.0`,
 0.47.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
 patch on 0.53.x keeps that release baseline. For 0.52.x, N-1 is 0.51.0,
@@ -5966,8 +5971,9 @@ the one-restart-in-60-seconds limit still applies. The same cause
 minutes is not restarted again; the console notice says so and gives `ahub pi`.
 The exit record also carries that reason label, the last native event, a
 bounded stderr tail and the provider a `model_select` named. The hub adds no
-task text, but the stderr tail is Pi's native output, cut to 300 characters and
-not filtered, so check it before sharing a log.
+task text, but the stderr tail is Pi's native output, not filtered, so check it before
+sharing a log. The adapter retains up to 300 characters of it, and the exit log line carries only
+the last 200 of those.
 
 ### Explicit Pi history replacement
 
