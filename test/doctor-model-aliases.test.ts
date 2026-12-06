@@ -157,6 +157,7 @@ test("#1995 both model rows report a non-JSON response after a successful probe"
   for (const name of ["omniroute", "routing models"]) {
     const detail = rows.find(row => row.name === name)?.detail ?? "";
     expect(detail).toContain("non-JSON response");
+    expect(detail).toContain("serves an OpenAI-compatible /models endpoint");
     expect(detail).not.toContain("fixture login body");
   }
 });

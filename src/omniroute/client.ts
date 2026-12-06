@@ -47,9 +47,14 @@ type ChatRequest = { model: string; messages: ChatMessage[]; tools?: unknown[]; 
 
 export class GatewayInventoryError extends Error {
   override readonly name = "GatewayInventoryError";
+
+  constructor(message: string, readonly missingKey = false) { super(message); }
 }
 
-const ACCESS_TOKEN_HINT = "Access service token missing or unreadable: set omniroute.cf_client_id_file and omniroute.cf_client_secret_file in .agenthub/config.local.json";
+const ACCESS_TOKEN_FILES = "omniroute.cf_client_id_file and omniroute.cf_client_secret_file in .agenthub/config.local.json";
+const ACCESS_TOKEN_HINT = `Access service token missing or unreadable: set ${ACCESS_TOKEN_FILES}`;
+const MODEL_ENDPOINT_HINT = "check that the configured gateway base serves an OpenAI-compatible /models endpoint";
+const API_KEY_HINT = "no OmniRoute API key (set OMNIROUTE_API_KEY or omniroute.api_key_file)";
 
 /** L3 client. Secrets are read here and go nowhere but request headers: never into logs, errors or return values. */
 export class OmniRoute {
@@ -105,7 +110,8 @@ export class OmniRoute {
   private async readInventory(url: string, key: string): Promise<unknown[]> {
     const access = this.accessHeaders(url);
     const accessHost = this.isAccessHost(url);
-    const hint = accessHost && !access["CF-Access-Client-Id"] ? `; ${ACCESS_TOKEN_HINT}` : "";
+    const missingAccessToken = accessHost && !access["CF-Access-Client-Id"];
+    const hint = missingAccessToken ? ACCESS_TOKEN_HINT : MODEL_ENDPOINT_HINT;
     let response: Response;
     try {
       response = await fetch(`${url}/models`, {
@@ -114,22 +120,25 @@ export class OmniRoute {
         signal: AbortSignal.timeout(4000),
       });
     } catch {
-      throw new GatewayInventoryError(`gateway model inventory request failed (unreachable or timed out)${hint}`);
+      throw new GatewayInventoryError(`gateway model inventory request failed (unreachable or timed out); check the gateway connection; ${hint}`);
     }
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
+      if (!key && response.status === 401) {
+        throw new GatewayInventoryError(missingAccessToken ? `${API_KEY_HINT}; ${ACCESS_TOKEN_HINT}` : API_KEY_HINT, true);
+      }
       const redirected = response.status >= 300 && response.status < 400;
       if (redirected) {
-        const rejected = accessHost && !hint ? "; Access service token may have been rejected" : "";
         const detail = accessHost ? "gateway answered with a login redirect" : "gateway model inventory returned a redirect";
-        throw new GatewayInventoryError(`${detail}${rejected}${hint}`);
+        const nextStep = accessHost && !missingAccessToken ? `Access service token may have been rejected; recheck ${ACCESS_TOKEN_FILES}` : hint;
+        throw new GatewayInventoryError(`${detail}; ${nextStep}`);
       }
-      throw new GatewayInventoryError(`model inventory failed: HTTP ${response.status}${hint}`);
+      throw new GatewayInventoryError(`model inventory failed: HTTP ${response.status}; ${hint}`);
     }
     let body: unknown;
     try { body = await response.json(); }
-    catch { throw new GatewayInventoryError(`gateway model inventory returned a non-JSON response${hint}`); }
-    if (!body || typeof body !== "object" || !("data" in body) || !Array.isArray(body.data)) throw new GatewayInventoryError(`model inventory returned no model list${hint}`);
+    catch { throw new GatewayInventoryError(`gateway model inventory returned a non-JSON response; ${hint}`); }
+    if (!body || typeof body !== "object" || !("data" in body) || !Array.isArray(body.data)) throw new GatewayInventoryError(`model inventory returned no model list; ${hint}`);
     return body.data;
   }
 
@@ -154,7 +163,8 @@ export class OmniRoute {
     if (candidates.length && !results.some(result => result.url)) results = await round();
     const url = results.find(result => result.url)?.url;
     this.inventoryProbeFailure = url ? undefined
-      : results.find(result => result.access && result.error)?.error ?? results.find(result => result.error)?.error;
+      : results.find(result => result.error?.missingKey)?.error
+        ?? results.find(result => result.access && result.error)?.error ?? results.find(result => result.error)?.error;
     if (url) {
       this.log(`omniroute: using ${new URL(url).host}`);
       return (this.live = url);
@@ -168,7 +178,7 @@ export class OmniRoute {
     const base = await this.base();
     if (!base) throw this.probeFailure() ?? new GatewayInventoryError("no model gateway is configured or reachable (see ahub doctor)");
     const key = this.apiKey();
-    if (!key) throw new GatewayInventoryError("no OmniRoute API key (see ahub doctor)");
+    if (!key) throw new GatewayInventoryError(API_KEY_HINT, true);
     const data = await this.readInventory(base, key);
     return data.flatMap((m) => m && typeof m === "object" && "id" in m && typeof m.id === "string" ? [m.id] : []);
   }
@@ -185,7 +195,11 @@ export class OmniRoute {
 
   async chat(body: ChatRequest, opts: ChatOptions = {}): Promise<ChatResult> {
     const base = await this.base();
-    if (!base) throw new Error("no model gateway is configured or reachable (omniroute.urls in .agenthub/config.json; see ahub doctor)");
+    if (!base) {
+      const failure = this.probeFailure();
+      if (failure?.missingKey) throw failure;
+      throw new Error("no model gateway is configured or reachable (omniroute.urls in .agenthub/config.json; see ahub doctor)");
+    }
     if (opts.onCampusOnly && this.isAccessHost(base)) throw new Error("PII model calls require the confirmed campus gateway");
     if (opts.decisionChoice) {
       opts.decisionChoice.assertCurrent();
@@ -207,7 +221,7 @@ export class OmniRoute {
   private async chatAt(base: string, body: ChatRequest, opts: ChatOptions, pinned = false): Promise<ChatResult> {
     const headers: Record<string, string> = { "content-type": "application/json" };
     const key = this.apiKey();
-    if (!key) throw new Error("no OmniRoute API key (set OMNIROUTE_API_KEY or omniroute.api_key_file)");
+    if (!key) throw new Error(API_KEY_HINT);
     Object.assign(headers, { authorization: `Bearer ${key}` }, this.accessHeaders(base));
     let res: Response;
     try {

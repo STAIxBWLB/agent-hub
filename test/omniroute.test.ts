@@ -201,3 +201,22 @@ test("#1995 login redirects and non-JSON probe responses cannot select a gateway
   await expect(access.models()).rejects.toThrow("gateway answered with a login redirect");
   expect(followed).toBe(0);
 });
+
+test("#1995 an unauthenticated /models 401 keeps the missing-key diagnostic", async () => {
+  delete process.env.OMNIROUTE_API_KEY;
+  let chats = 0;
+  const gateway = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
+    if (new URL(req.url).pathname === "/v1/models") {
+      return new Response("fixture auth body", { status: 401 });
+    }
+    chats++;
+    return new Response(null, { status: 500 });
+  } });
+  cleanup.push(() => gateway.stop(true));
+  const client = new OmniRoute({ urls: [`http://127.0.0.1:${gateway.port}/v1`], access_hosts: [] });
+  expect(await client.base()).toBeUndefined();
+  const diagnostic = "no OmniRoute API key (set OMNIROUTE_API_KEY or omniroute.api_key_file)";
+  await expect(client.chat({ model: "m", messages: [] })).rejects.toThrow(diagnostic);
+  await expect(client.models()).rejects.toThrow(diagnostic);
+  expect(chats).toBe(0);
+});
