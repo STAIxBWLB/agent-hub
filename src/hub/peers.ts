@@ -13,6 +13,8 @@ export interface DeliveryReceipt {
   reason?: string;
   /** Public-safe transport cause only, never native error text. */
   failureCause?: DeliveryFailureCause;
+  /** #1946: only the in-process ACP adapter's own unrequested stop sets this; the control receipt path never copies it from a caller. */
+  holdsSelf?: true;
   /** A provider refused before acceptance for quota; requeue without spending poison retries while paused. */
   quota?: true;
 }
