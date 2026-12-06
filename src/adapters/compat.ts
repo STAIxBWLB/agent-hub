@@ -64,8 +64,8 @@ export const COMPAT = {
     parse: out => plain(out.trim()),
     trustNote: "Only 2.5.2 has a live receipt for turn.prompt/turn.ended/prompt completion rows, background task inventory and launcher-bound plugin hooks. Another version keeps completion receipts disabled.",
     receipt: "docs/verification/2026-11-08-kimi-tui-completion-1282.md" },
-  // #1808 T2: the native capability listings (src/adapters/native-capabilities.ts). Probed on one exact version each by docs/verification/2026-10-30-445-capability-probes.md (C0); the shape record is docs/verification/2026-11-30-capability-listing-shape-1808.md.
-  // No `line` yet: the shape of each listing is shown to hold only for the probed version (Codex's schema comparison to 0.169.0 does not cover these listings), so another version lists nothing unless the person trusts it.
+  // #1808 T2: C0 (docs/verification/2026-10-30-445-capability-probes.md) verified one exact listing version per CLI.
+  // Codex 0.174.0 adds a hosted live skills/list receipt. Listing admission remains exact-version, with no line.
   "kimi-capabilities": { label: "Kimi capability listing", verified: ["2.3.2"], gate: "contract", probe: ["kimi", "--version"],
     parse: out => plain(out.trim()),
     trustNote: "Only the available_commands_update shape of 2.3.2 was probed (fixture model, no account). Another version lists nothing unless you trust it. An untested listing of this version may miss or misclassify entries. A capability you shared earlier can be invoked again without a new share if its digest still matches, because the digest covers neither the CLI version nor the skill content.",
