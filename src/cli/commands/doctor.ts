@@ -107,7 +107,11 @@ export async function run(context: CommandContext) {
           .filter(peer => roster(peer) && ((config.roles[peer] ?? []).includes("implementer") || [...(definitionOf(peer, scope.instances)?.roles ?? [])].includes("implementer")))
           .sort();
         const file = join(cwd, ".agenthub", "routing.toml");
-        const result = classListRow(implementers, loadRouting(cwd), file, existsSync(file));
+        const routing = loadRouting(cwd);
+        const result = classListRow(implementers, routing, file, existsSync(file));
+        for (const [id, route] of Object.entries(routing.hub_routes ?? {})) {
+          if (route.decision_mode === "enforce") row(true, "adec route", `${JSON.stringify(id)}: enforce`);
+        }
         // An advisory row, so it warns rather than failing: only a row the person must repair is a fail.
         checks.push({ name: "routing classes", section: "Config", level: result.ok === undefined ? "warn" : result.ok ? "ok" : "fail", detail: result.detail });
       } catch (error) { row(undefined, "routing classes", `could not be checked: ${error instanceof Error ? error.message : "unknown error"}`); }
@@ -215,8 +219,11 @@ export async function run(context: CommandContext) {
         row(undefined, "routing models", "routing could not be read");
       } else if (gateway && omni.apiKey()) {
         try {
-          const aliases = new Set([routing.local.fixed_model, ...Object.values(routing.classes).flatMap(policy => policy.fixed_model ? [policy.fixed_model] : []),
-            ...Object.values(routing.hub_routes ?? {}).flatMap(route => [route.efficient ?? "fast", route.capable ?? "coding", ...(route.judge ? [route.judge] : [])])]);
+          const routeAliases = Object.values(routing.hub_routes ?? {}).flatMap(route => [
+            route.efficient ?? "fast", route.capable ?? "coding", ...(route.judge ? [route.judge] : []),
+            ...(route.type === "decision" && route.decision_mode === "enforce" ? route.candidates?.map(candidate => candidate.alias) ?? [] : []),
+          ]);
+          const aliases = new Set([routing.local.fixed_model, ...Object.values(routing.classes).flatMap(policy => policy.fixed_model ? [policy.fixed_model] : []), ...routeAliases]);
           const served = new Set(await omni.models());
           const missing = [...aliases].filter(alias => !served.has(alias)).sort();
           for (const alias of missing) row(false, "routing model", `${alias} is not served by the gateway`);
