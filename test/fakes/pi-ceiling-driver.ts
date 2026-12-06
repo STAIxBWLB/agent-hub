@@ -37,6 +37,14 @@ if (process.argv[4] === "reset-budget") {
   for (const id of ["t2-c1", "t2-c2"]) await execute(id);
   await handlers.get("agent_end")?.({ messages: [{ role: "assistant", stopReason: "stop", content: [{ type: "text", text: "new turn succeeded" }] }] });
   await execute("t2-cap");
+} else if (process.argv[4] === "retry") {
+  // #1967 T2: a native retry opens another agent_start inside one logical turn; the step count carries across it until agent_settled.
+  for (const id of ["r1", "r2"]) await execute(id);
+  await handlers.get("agent_start")?.();
+  for (const id of ["r3", "r4"]) await execute(id);
+  await handlers.get("agent_settled")?.({}, ctx);
+  await handlers.get("agent_start")?.();
+  await execute("n1");
 } else {
   const n = Number(process.argv[3] ?? 0);
   for (let i = 1; i <= n; i++) await execute(`c${i}`);
