@@ -301,3 +301,30 @@ Reflect.set(process, "execve", deny);
   expect(stopped.stdout).toBe("");
   expect(existsSync(marker), existsSync(marker) ? readFileSync(marker, "utf8") : "").toBe(false);
 }, 60_000);
+
+const companionV3 = JSON.parse(readFileSync(join(ROOT, "docs/contracts/companion-cli-v3.json"), "utf8")) as {
+  version: number; since: string;
+  launchLine: { minDaemon: string; input: Record<string, unknown>; refusals: { exit: number; reasons: string[] }; response: Record<string, Rule> };
+};
+
+test("companion launch-line v3 keeps the launch's options, prints a runnable executable and refuses what it cannot keep", async () => {
+  expect(companionV3.version).toBe(3);
+  expect(Object.keys(companionV3.launchLine.input)).toEqual(["--exec", "--"]);
+  const f = await fixture();
+  const kept = await cli(f.home, f.project.root, ["launch-line", "claude", "--json", "--", "--model", "opus", "--effort=high", "it's a b"]);
+  expect(kept.code, kept.stderr).toBe(0);
+  const response = JSON.parse(kept.stdout);
+  expect(conform(companionV3.launchLine.response, response)).toEqual([]);
+  expect(response.command).toBe(`ahub --project ${shellQuote(f.project.root)} claude --model opus --effort=high ${shellQuote("it's a b")}`);
+  const self = await cli(f.home, f.project.root, ["launch-line", "codex", "--json", "--exec", "self", "--", "resume"]);
+  expect(self.code, self.stderr).toBe(0);
+  const line = JSON.parse(self.stdout).command as string;
+  expect(line.startsWith(`${shellQuote(process.execPath)} ${shellQuote(join(ROOT, "src/cli/main.js"))} --project `) || line.startsWith(`${process.execPath} ${join(ROOT, "src/cli/main.js")} --project `)).toBe(true);
+  expect(line.endsWith(" codex resume")).toBe(true);
+  for (const bad of [["--", "--project", "/x"], ["--", "--as", "claude-2"], ["--", "a\nb"], ["--exec", "ahub"], ["--exec", "/nonexistent/ahub"], ["--exec", f.project.root]]) {
+    const out = await cli(f.home, f.project.root, ["launch-line", "claude", "--json", ...bad]);
+    expect(out.code, bad.join(" ")).toBe(1);
+    expect(out.stdout).toBe("");
+  }
+  await f.stop();
+}, 60_000);

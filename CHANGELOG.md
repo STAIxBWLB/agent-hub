@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- `ahub launch-line <kind> --json` takes `[--exec <absolute-path|self>] [-- <launch arguments>]`: it keeps the launch's options or refuses with a fixed reason, prints a runnable executable on request, refuses a daemon older than 0.53.0 with nothing on stdout, and never prints a blank command. Companion CLI contract v3 records it (Refs #1963).
 - A person can enable `decision_mode = "enforce"` on an adec decision route to apply its model and reasoning effort. Unusable decisions keep the current pair (Refs #554, #1936).
 - Declared accounts: once a kind has a declared account, an unaccounted peer of that kind budgets as `<kind>:default` instead of the bare kind, so a declared base session and an unaccounted peer (for example `instances.claude-2`) no longer collide and `ahub status --json` works again; pauses stored under the bare id move there at start (Refs #1941).
 - The Claude plugin uses the native agent-suite MCP relay when it advertises relay contract v1, and falls back to its bundled Bun relay otherwise (Refs #1942).
