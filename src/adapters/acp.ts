@@ -12,6 +12,7 @@ export { QwenIdentityError } from "./definitions/qwen-native.ts";
 import { BasePeer } from "../hub/peers.ts";
 import type { DeliveryFailureCause } from "../hub/delivery-failure.ts";
 import { peerChildEnv, stopOwnedProcess, trackGroup } from "../hub/child-process.ts";
+import { ACP_STOPPED_BEFORE_SETTLEMENT } from "../hub/delivery-hints.ts";
 import { AcpOwnedGroup } from "./acp-owned-group.ts";
 import type { StartForm, ModelOverrideSelection } from "./registry-types.ts";
 import { assessVersion, readTrust } from "./compat.ts";
@@ -646,8 +647,8 @@ export class AcpPeer extends BasePeer {
     // invalidates its generation, while stopping still prevents a drain.
     if (legacy?.turn === this.turn) this.onFailed?.(legacy.envs);
     if (reason !== undefined) this.turn++; // a requested stop cannot escalate or complete the cancelled turn
-    if (this.activeDeliveryId) this.delivery({ id: this.activeDeliveryId, state: "needs_review", reason: reason ?? "ACP session stopped before settlement", failureCause: "turn aborted" });
-    this.settleSteers("needs_review", reason ?? "ACP session stopped before settlement");
+    if (this.activeDeliveryId) this.delivery({ id: this.activeDeliveryId, state: "needs_review", reason: reason ?? ACP_STOPPED_BEFORE_SETTLEMENT, failureCause: "turn aborted", ...(reason === undefined ? { holdsSelf: true as const } : {}) }); // #1946: only this host path marks a row self-held; a requested stop keeps its peer-wide hold
+    this.settleSteers("needs_review", reason ?? ACP_STOPPED_BEFORE_SETTLEMENT, undefined, reason === undefined); // #1946: an accepted steer is part of the same unrequested stop
     this.activeDeliveryId = undefined;
     const proc = this.proc;
     if (!proc) { this.setState("offline"); return; }
@@ -872,9 +873,9 @@ export class AcpPeer extends BasePeer {
     if (deliveryId) { this.steerIds.push(deliveryId); this.delivery({ id: deliveryId, state: "accepted" }); }
   }
 
-  private settleSteers(state: "completed" | "needs_review", reason?: string, failureCause?: DeliveryFailureCause): void {
+  private settleSteers(state: "completed" | "needs_review", reason?: string, failureCause?: DeliveryFailureCause, holdsSelf = false): void {
     const ids = this.steerIds; this.steerIds = [];
-    for (const id of ids) this.delivery({ id, state, ...(state === "needs_review" ? { reason: reason ?? "steered turn did not complete normally", ...(failureCause ? { failureCause } : {}) } : {}) });
+    for (const id of ids) this.delivery({ id, state, ...(state === "needs_review" ? { reason: reason ?? "steered turn did not complete normally", ...(failureCause ? { failureCause } : {}), ...(holdsSelf ? { holdsSelf: true as const } : {}) } : {}) });
   }
 
   private acceptDelivery(): void {
