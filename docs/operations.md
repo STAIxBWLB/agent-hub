@@ -4415,17 +4415,30 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.54.0 | 2026-12-06 |
+| 17 | v0.26.0 | 2026-11-01 | v0.55.0 | 2026-12-07 |
 
-Through 2026-12-06, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
+Through 2026-12-07, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.54.x, N-1 is 0.53.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.55.x, N-1 is 0.54.0,
+the latest published patch of 0.54.x (declared `@staix/agent-mem` `>=0.50.0 <1.0.0`,
+0.50.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
+patch on 0.55.x keeps that release baseline. A fresh registry stage of 0.54.0 resolved agent-mem
+0.53.0, agent-review 0.17.3 and a single cli-output 0.1.6 on 2026-12-06 (scratch directory, never a hub home),
+so the 0.53.0 cli-output version mismatch below did not appear in it then (dependency
+inspection only; the stage was not run through the rollback package verifier). That is an observation of one
+resolution, not a property of the release: a fresh stage pins only the hub and resolves agent-mem
+within its declared range at install time, while the N-1 fixture lock stays frozen. For 0.54.x, N-1 is 0.53.0,
 the latest published patch of 0.53.x (declared `@staix/agent-mem` `>=0.47.0 <1.0.0`,
 0.47.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
-patch on 0.54.x keeps that release baseline. For 0.53.x, N-1 is 0.52.0,
+patch on 0.54.x keeps that release baseline. That baseline is the frozen fixture (agent-mem 0.47.0) and
+the retained runtimes; a fresh rollback is different. Staging 0.53.0 from the registry asks only for the
+hub version, so it resolves the newest agent-mem the range allows (0.52.0 on 2026-12-06, pinned to cli-output
+0.1.6 while the 0.53.0 hub pins 0.1.5), and `verifyPackage` refuses that stage with a memory runtime
+dependency mismatch (reproduced in a scratch directory, never in a hub home). Roll back to a retained 0.53.0
+runtime, not a fresh stage. For 0.53.x, N-1 is 0.52.0,
 the latest published patch of 0.52.x (declared `@staix/agent-mem` `>=0.47.0 <1.0.0`,
 0.47.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
 patch on 0.53.x keeps that release baseline. For 0.52.x, N-1 is 0.51.0,
@@ -5966,8 +5979,9 @@ the one-restart-in-60-seconds limit still applies. The same cause
 minutes is not restarted again; the console notice says so and gives `ahub pi`.
 The exit record also carries that reason label, the last native event, a
 bounded stderr tail and the provider a `model_select` named. The hub adds no
-task text, but the stderr tail is Pi's native output, cut to 300 characters and
-not filtered, so check it before sharing a log.
+task text, but the stderr tail is Pi's native output, not filtered, so check it before
+sharing a log. The adapter retains up to 300 characters of it, and the exit log line carries only
+the last 200 of those.
 
 ### Explicit Pi history replacement
 
