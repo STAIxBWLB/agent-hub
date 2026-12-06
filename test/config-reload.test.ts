@@ -18,6 +18,21 @@ for (const [name, routing] of [
   expect(candidate["config.json"]).toBe('{"research":{"enabled":true}}');
 });
 
+test("#1988 strict routing accepts inference settings", () => {
+  const endpoint = "http://127.0.0.1:8090/v1/systemone";
+  const routing = base + `[inference]\ntriage_adec = "shadow"\ntriage_adec_endpoint = "${endpoint}"\n`;
+  expect(parseConfigSources(texts(routing)).routing.inference).toEqual({
+    triage_adec: "shadow",
+    triage_adec_endpoint: endpoint,
+  });
+});
+
+test("#1988 strict routing rejects unknown inference keys and invalid triage modes", () => {
+  const inference = base + "[inference]\n";
+  expect(() => parseConfigSources(texts(inference + "typo = true\n"))).toThrow("routing.inference.typo");
+  expect(() => parseConfigSources(texts(inference + 'triage_adec = "invalid"\n'))).toThrow("routing.inference.triage_adec");
+});
+
 test("#553 strict routing ignores retired table fields and preserves explicit startup fallback", () => {
   const routing = base + '[targets.custom]\nid = "provider/model"\ncustom_option = 1\n[targets.custom.extension]\nflag = true\n[routes.custom]\ntype = "custom_retired_route_type"\ncustom_option = "kept"\n';
   const accepted = parseConfigSources(texts(routing));
