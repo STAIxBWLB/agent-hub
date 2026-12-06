@@ -77,8 +77,8 @@ behavior, configuration grammar or generic decision-evidence v1 payload.
 | Whether a turn may execute, use a tool, cross a privacy boundary or spend budget | Current host admission | A route score or service proposal grants no authority |
 
 The active `decision` configuration supports `decision_backend = "adec"` and
-`decision_mode = "off" | "shadow"`, default off. `enforce` remains a load-time
-refusal naming the #554 follow-up.
+`decision_mode = "off" | "shadow" | "enforce"`, default off. The person sets
+`enforce` in `.agenthub/routing.toml`.
 
 Evidence for the shadow gate (#1936): every adec route request carries
 `constraints.current`, the pair the heuristic picked for that call (the picked
@@ -89,9 +89,12 @@ on `/v1/systemone`, which the triage question `ahub.triage.v1` uses
 (`inference.triage_adec`, off by default, set only by a person in routing.toml;
 shadow records adec's class or `abstain` beside the hub's own in the task
 history, enforce uses a non-abstaining answer and falls open otherwise).
-`decision_mode = "enforce"` on a hub route stays refused until #554's gateway
-effort application lands; the hub never flips a switch itself. Shadow preserves the exact fallback model,
-effort and forwarded conversation. This is separate from `stay_switch`, whose
+With `decision_mode = "enforce"`, a `decision` route executes the eligible
+alias and sends its `reasoning_effort` to the gateway. An abstention, timeout,
+failure or ineligible pair uses the same pair sent as `constraints.current`.
+The hub never flips this switch or reads `adec shadow gate` to make that
+decision. Shadow preserves the exact fallback model, effort and forwarded
+conversation. This is separate from `stay_switch`, whose
 existing off/shadow/enforce behavior remains supported. R1 adds no service-call
 path, classifier option, gateway effort application, service launch or credential
 reader. #554 S2 adds the opt-in stage classifier option and its ambiguity band
@@ -533,8 +536,8 @@ route with a valid optional service binding asks the phase-model question; an
 `advisor` or `escalation` route with a valid binding asks the judge-model question.
 An ordinary route without that binding keeps its host policy. No `judge_choice`
 block or other TOML key is introduced. Service fields that are present must form
-a valid binding rather than being silently ignored. Every supported choice path
-defaults off, accepts shadow and refuses enforce at load with the #554 follow-up.
+a valid binding rather than being silently ignored. Phase and judge model choices default off and accept shadow.
+The enforce switch applies to the separate `decision` route.
 
 One common service validator checks the existing backend/mode, bounded policy
 identifier, numeric-loopback `/v1/route` endpoint, timeout and alias/effort options.

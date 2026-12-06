@@ -14,7 +14,7 @@ import { startFakeModelServer, toolCall } from "./fakes/model-server.ts";
 const clean: (() => unknown)[] = [];
 const originalKey = process.env.OMNIROUTE_API_KEY;
 afterEach(async () => { for (const close of clean.splice(0).reverse()) await close(); if (originalKey === undefined) delete process.env.OMNIROUTE_API_KEY; else process.env.OMNIROUTE_API_KEY = originalKey; });
-async function fixture(mode: "off" | "shadow", extra: Partial<LocalOptions> = {}) {
+async function fixture(mode: NonNullable<HubRoute["decision_mode"]>, extra: Partial<LocalOptions> = {}) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-adec-local-")); clean.push(() => rmSync(cwd, { recursive: true, force: true }));
   writeFileSync(join(cwd, "a.txt"), "ordinary fixture output");
   const model = startFakeModelServer({ key: "fake-adec-gateway-key", script: body => body.messages.some(message => message.role === "tool") ? { content: "done" } : { tool_calls: [toolCall("read", { path: "a.txt" })] } });
@@ -25,7 +25,7 @@ async function fixture(mode: "off" | "shadow", extra: Partial<LocalOptions> = {}
     const body: any = await req.json(); requests.push(body); const pinned = pins.has(body.turnId); pins.add(body.turnId);
     return Response.json({ id: "0123456789abcdef0123456789abcdef", policyId: "ahub.local", alias: "coding", effort: "high", margin: 0.8, abstain: false, reason: pinned ? "pinned" : "ok", fallbackApplied: false, pinned, rules: [], decider: null });
   } }); clean.push(() => server.stop(true));
-  const config: HubRoute = { type: "decision", decision_backend: "adec", decision_mode: mode, policy_id: "ahub.local", adec_endpoint: `http://127.0.0.1:${server.port}/v1/route`, candidates: [{ alias: "coding", efforts: ["high"] }] };
+  const config: HubRoute = { type: "decision", decision_backend: "adec", decision_mode: mode, policy_id: "ahub.local", adec_endpoint: `http://127.0.0.1:${server.port}/v1/route`, candidates: [...(mode === "enforce" ? [{ alias: "fast", efforts: ["low"] }] : []), { alias: "coding", efforts: ["high"] }] };
   const answers: string[] = [], units: string[] = [], diagnostics: string[] = [];
   const peer = new LocalPeer("local", { cwd, omni, fixedModel: "fixed", route: "hub/test", hubRoutes: () => ({ "hub/test": config }), routeEvidencePublic: () => true,
     tools: { deny: [], permit: async () => true }, log: line => diagnostics.push(line), admitBudget: async (_envs, unit) => { units.push(unit); return []; }, ...extra });
@@ -51,6 +51,16 @@ test("local off/shadow preserve normal model and effort while the service sees o
       expect(f.units.filter(unit => unit === "model_calls")).toHaveLength(4); // two decision admissions and two actual gateway calls
     }
   }
+});
+
+test("local enforce sends the validated pair to the gateway through the tool loop", async () => {
+  const f = await fixture("enforce");
+  await f.run();
+  expect(f.answers).toEqual(["done"]);
+  expect(f.model.requests.map(row => [row.body.model, row.body.reasoning_effort])).toEqual([["coding", "high"], ["coding", "high"]]);
+  expect(f.requests).toHaveLength(2);
+  expect(f.requests[0].turnId).toBe(f.requests[1].turnId);
+  for (const request of f.requests) expect(request.constraints.current).toEqual({ alias: "fast", effort: "low" });
 });
 
 test("a person model override bypasses the decision service and does not inherit its effort", async () => {
@@ -84,7 +94,7 @@ test("the production worker's evidence screen can omit all public fragments with
 });
 
 
-test("a real daemon wires current public-view policy into decision evidence and writes metadata-only route events", async () => {
+for (const mode of ["shadow", "enforce"] as const) test(`a real daemon wires public-view policy into ${mode} and writes metadata-only route events`, async () => {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-adec-daemon-")), stateDir = join(cwd, "state");
   clean.push(() => rmSync(cwd, { recursive: true, force: true })); mkdirSync(join(cwd, ".agenthub"));
   const model = startFakeModelServer({ key: "fake-adec-gateway-key", models: ["fast", "coding"], script: () => ({ content: "done" }) }); clean.push(model.stop);
@@ -99,7 +109,7 @@ test("a real daemon wires current public-view policy into decision evidence and 
 [hub_routes."hub/decision"]
 type = "decision"
 decision_backend = "adec"
-decision_mode = "shadow"
+decision_mode = "${mode}"
 policy_id = "ahub.local"
 adec_endpoint = "http://127.0.0.1:${service.port}/v1/route"
 candidates = [{alias="coding", efforts=["high"]}]
@@ -122,8 +132,10 @@ candidates = [{alias="coding", efforts=["high"]}]
   await done; await client.request({ t: "status" });
   const routeEvents = readEvents(join(stateDir, "events.jsonl")).filter(event => event.type === "route");
   expect(requests).toHaveLength(1); expect(requests[0].evidence).not.toContain("DECISION_PATH_CANARY");
-  expect(routeEvents).toHaveLength(1); expect(routeEvents[0]!.source).toBe("decision"); expect(routeEvents[0]!.decisionMode).toBe("shadow");
-  expect(routeEvents[0]!.tier).toBe("fast"); expect(routeEvents[0]!.chosenAlias).toBe("coding");
+  expect(routeEvents).toHaveLength(1); expect(routeEvents[0]!.source).toBe("decision"); expect(routeEvents[0]!.decisionMode).toBe(mode);
+  expect(routeEvents[0]!.tier).toBe(mode === "enforce" ? "coding" : "fast");
+  expect(routeEvents[0]!.chosenAlias).toBe("coding");
   expect(JSON.stringify(routeEvents)).not.toContain("DECISION_PATH_CANARY");
-  expect(model.requests[0]!.body.model).toBe("fast"); expect(model.requests[0]!.body.reasoning_effort).toBeUndefined();
+  expect(model.requests[0]!.body.model).toBe(mode === "enforce" ? "coding" : "fast");
+  expect(model.requests[0]!.body.reasoning_effort).toBe(mode === "enforce" ? "high" : undefined);
 }, 20_000);

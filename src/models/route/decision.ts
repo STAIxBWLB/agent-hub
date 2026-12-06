@@ -19,7 +19,7 @@ export interface DecisionHost {
   onDecisionIssue?: (reason: AdecFailure | AdecReason) => void;
 }
 export interface DecisionTrace {
-  decisionMode: "off" | "shadow";
+  decisionMode: NonNullable<HubRoute["decision_mode"]>;
   chosenAlias: string | null; chosenEffort: string | null; margin?: number; decisionLatencyMs?: number;
   decisionReason?: string; fallbackApplied?: boolean;
   decider?: { provider: string; model: string; version?: string; latencyMs: number } | null;
@@ -48,7 +48,7 @@ export interface HostChoiceContext {
 }
 interface Options { pairs: AdecPair[]; candidates: string[]; current?: AdecPair }
 interface Privacy { pii: boolean; private: boolean; excluded: boolean }
-export interface DecisionSelection { trace?: DecisionTrace; check?(): void }
+export interface DecisionSelection { trace?: DecisionTrace; apply?: AdecPair; check?(): void }
 type Selection = DecisionSelection;
 type Attempt = { result: AdecResult; privacy: Privacy } | { skipped: string };
 type PreparedRequest = { privacy: Privacy; input: AdecRouteRequest; options: Options; timeoutMs: number } | { skipped: string };
@@ -81,11 +81,13 @@ export class DecisionRouteController {
     if (config.type !== "decision" || (config.decision_mode ?? "off") === "off") { this.issues.delete(context.route); return {}; }
     if (context.signal.aborted || context.turn?.closed) throw ended();
     const privacy = this.privacy(context.pii);
+    const options = this.decisionOptions(config, context.heuristic);
     const checked = (selection: Selection): Selection => {
       this.fence(context, privacy);
-      return { ...selection, check: () => { this.fence(context, privacy); selection.check?.(); } };
+      const apply = config.decision_mode === "enforce" ? selection.apply ?? options.current : undefined;
+      return { ...selection, ...(apply ? { apply } : {}), check: () => { this.fence(context, privacy); selection.check?.(); } };
     };
-    try { return checked(await this.select(config, context, "decision", this.decisionOptions(config, context.heuristic))); }
+    try { return checked(await this.select(config, context, "decision", options)); }
     catch (error) {
       if (context.signal.aborted || context.turn?.closed) throw ended();
       this.fence(context, privacy); // a rejected await is still an authority boundary
@@ -268,7 +270,9 @@ export class DecisionRouteController {
     if (d.decider === null) decider = null;
     else if (this.host.publicDecisionText?.(JSON.stringify(d.decider)) === true) decider = { provider: d.decider.provider, model: d.decider.model, latencyMs: d.decider.latencyMs, ...(d.decider.version === undefined ? {} : { version: d.decider.version }) };
     this.fence(context, attempt.privacy);
-    return { check: () => this.publicationFence(context, attempt.privacy),
+    const apply = config.type === "decision" && config.decision_mode === "enforce" && !d.abstain && d.alias !== null && d.effort !== null
+      ? { alias: d.alias, effort: d.effort } : undefined;
+    return { ...(apply ? { apply } : {}), check: () => this.publicationFence(context, attempt.privacy),
       trace: { decisionMode: config.decision_mode ?? "off", chosenAlias: d.alias, chosenEffort: d.effort, margin: d.margin,
         decisionLatencyMs: Math.max(0, performance.now() - began), decisionReason: d.reason, fallbackApplied: d.fallbackApplied,
         ...(decider === undefined ? {} : { decider }) } };

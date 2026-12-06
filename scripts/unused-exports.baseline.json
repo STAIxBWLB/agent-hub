@@ -1299,7 +1299,6 @@
   "src/models/route/stage-fallback.ts#StageSwitchReason",
   "src/models/route/stage-fallback.ts#StageSwitchResult",
   "src/models/route/stage-input.ts#StageSizingUnavailableError",
-  "src/omniroute/client.ts#ChatOptions",
   "src/pet/characters.ts#Character",
   "src/pet/config.ts#PetPalette",
   "src/pet/pixels.ts#petPixels",

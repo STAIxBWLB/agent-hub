@@ -203,11 +203,14 @@ Long-term hub writes and core promotion callbacks use the configured standalone 
 The adec backend (#554) is default-off and shadow-first. A shadow pick changes
 neither the heuristic model/effort nor the forwarded conversation. The service
 owns question assembly, hard rules, thresholds, pins and policy fallback; the hub
-owns allowed-pair validation, its default-off shadow switch, current turn and
-budget/campus admission, and original gateway execution. `enforce` is refused at configuration load and
-no pick is applied in this delivery. The bounded evidence
-builder runs only after admission and uses the host public-view screen; it never
-sends tool arguments, system instructions or full history. Sensitive turns are
+owns allowed-pair validation, current turn and budget/campus admission, and
+gateway execution. A person can enable `decision_mode = "enforce"` for a
+`decision` route in `.agenthub/routing.toml`. The hub applies the validated
+non-abstaining alias and sends its `reasoning_effort` to the gateway. On
+abstention, timeout, failure or a pair outside the candidates, it uses
+`constraints.current`. The bounded evidence builder runs only after admission
+and uses the host public-view screen. It never sends tool arguments, system
+instructions or full history. Sensitive turns are
 campus-gated before evidence and carry dimensions only plus privacy flags.
 Review-observer and remote inputs do not reach this optional observer. Route
 records retain closed metadata, not evidence or service error prose. Direct
