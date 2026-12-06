@@ -4427,7 +4427,9 @@ the latest published patch of 0.54.x (declared `@staix/agent-mem` `>=0.50.0 <1.0
 0.50.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
 patch on 0.55.x keeps that release baseline. A fresh registry stage of 0.54.0 resolved agent-mem
 0.53.0, agent-review 0.17.3 and a single cli-output 0.1.6 on 2026-12-06 (scratch directory, never a hub home),
-so the 0.53.0 cli-output mismatch below does not apply to it. For 0.54.x, N-1 is 0.53.0,
+so the 0.53.0 cli-output mismatch below did not apply to it then. That is an observation of one
+resolution, not a property of the release: a fresh stage pins only the hub and resolves agent-mem
+within its declared range at install time, while the N-1 fixture lock stays frozen. For 0.54.x, N-1 is 0.53.0,
 the latest published patch of 0.53.x (declared `@staix/agent-mem` `>=0.47.0 <1.0.0`,
 0.47.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
 patch on 0.54.x keeps that release baseline. That baseline is the frozen fixture (agent-mem 0.47.0) and
