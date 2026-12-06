@@ -1,13 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { segmentsOf } from "../src/hub/log-rotation.ts";
-import { ExportAccessError, ExportInputError, exportEvents, exportProjectId } from "../src/hub/events-export.ts";
+import { ensureEpoch, epochPath, segmentsOf } from "../src/hub/log-rotation.ts";
+import { ExportAccessError, ExportInputError, ExportRetryError, exportEvents, exportProjectId } from "../src/hub/events-export.ts";
 
 type ExportRow = ReturnType<typeof exportEvents>["rows"][number];
 // A cursor is opaque to a consumer; the test builds and reads one only to place a position in the stream.
-const encodeCursor = (offset: number): string => `c2.${Buffer.from(JSON.stringify({ o: offset }), "utf8").toString("base64url")}`;
+const encodeCursor = (offset: number, epoch = "legacy"): string => `c3.${Buffer.from(JSON.stringify({ e: epoch, o: offset }), "utf8").toString("base64url")}`;
 const decodeCursor = (cursor: string): number => (JSON.parse(Buffer.from(cursor.slice(3), "base64url").toString("utf8")) as { o: number }).o;
 
 // #1959: the versioned, read-only, incremental events export.
@@ -71,7 +71,7 @@ test("a cursor past the end of the log, an unparsable row and a cut line are nev
   expect(page.rows.map(r => r.turnId)).toEqual(["t1", "t2"]);
   expect(page.trailer).toMatchObject({ incomplete: true, exported: 2, gap: { reasons: ["unparsed"], unparsed: 1 } });
   const ahead = exportEvents({ file, projectId: PROJECT, cursor: encodeCursor(10_000_000) });
-  expect(ahead.trailer).toMatchObject({ incomplete: true, gap: { from: 0, to: 10_000_000, reasons: ["cursor-ahead", "unparsed"] } });
+  expect(ahead.trailer).toMatchObject({ incomplete: true, gap: { reasons: ["replaced", "unparsed"] } });
   expect(ahead.rows).toHaveLength(2); // re-read from the oldest byte, flagged
   // an unterminated tail is not a row yet: the cursor stops before it and the next call sees it whole
   appendFileSync(file, '{"v":1,"at":"2026-12-06T00:00:00.000Z","type":"turn_end","peer":"claude","turn":"t3"');
@@ -83,7 +83,7 @@ test("a cursor past the end of the log, an unparsable row and a cut line are nev
 
 test("a cursor that is not ours, and a bad limit, are refused before any read", () => {
   const dir = scratch(), file = join(dir, "events.jsonl"); writeFileSync(file, turn(1));
-  for (const cursor of ["12", "c1.", "c1.@@@", `c1.${Buffer.from('{"o":-1}').toString("base64url")}`, "x".repeat(200)]) expect(() => exportEvents({ file, projectId: PROJECT, cursor })).toThrow(ExportInputError);
+  for (const cursor of ["12", "c2.", "c3.@@@", `c3.${Buffer.from('{"e":"legacy","o":-1}').toString("base64url")}`, `c3.${Buffer.from('{"o":1}').toString("base64url")}`, `c3.${Buffer.from('{"e":"nope","o":1}').toString("base64url")}`, "x".repeat(200)]) expect(() => exportEvents({ file, projectId: PROJECT, cursor })).toThrow(ExportInputError);
   for (const limit of [0, -1, 10_001, 1.5]) expect(() => exportEvents({ file, projectId: PROJECT, limit })).toThrow(ExportInputError);
   expect(exportEvents({ file: join(dir, "missing.jsonl"), projectId: PROJECT }).trailer).toMatchObject({ exported: 0, incomplete: false });
 });
@@ -146,32 +146,6 @@ test("AC3 the CLI writes nothing under the project state or the hub home and nee
   expect([...snapshot(state), ...snapshot(home)]).toEqual(before);
 });
 
-test("#1959 review: a replaced log is reported, a rotation that keeps the stream is not, and the project id carries no remote query, fragment or credentials", async () => {
-  const dir = scratch(), file = join(dir, "events.jsonl");
-  writeFileSync(file, [1, 2, 3].map(turn).join(""));
-  const read = exportEvents({ file, projectId: PROJECT, limit: 2 });
-  expect(read.trailer.incomplete).toBe(false);
-  // normal rename rotation keeps every stream offset: the cursor still verifies
-  const oneRow = turn(1).length;
-  renameSync(file, `${file}.0`); appendFileSync(`${file}.0`, ""); 
-  writeFileSync(file, "");
-  const rotated = exportEvents({ file, projectId: PROJECT, cursor: read.trailer.nextCursor });
-  expect(rotated.trailer.incomplete).toBe(false);
-  expect(rotated.rows.map(r => r.turnId)).toEqual(["t3"]);
-  // a different log of the same size is not the stream the cursor came from
-  rmSync(`${file}.0`); rmSync(file);
-  writeFileSync(file, [7, 8, 9].map(n => turn(n).replace("claude", "codex ")).join(""));
-  const replaced = exportEvents({ file, projectId: PROJECT, cursor: read.trailer.nextCursor });
-  expect(replaced.trailer.incomplete).toBe(true);
-  expect(replaced.trailer.gap?.reasons).toContain("replaced");
-  expect(oneRow).toBeGreaterThan(0);
-  const { exportProjectId } = await import("../src/hub/events-export.ts");
-  expect(exportProjectId("github.com/example/repo")).toBe("github.com/example/repo");
-  expect(exportProjectId("https://user:secret@example.com/a/b.git?token=abc#frag")).toBe("https://example.com/a/b");
-  expect(exportProjectId("git@host.example:team/repo.git?x=1")).toBe("git@host.example:team/repo");
-  expect(exportProjectId("has space/and\nnewline")).toMatch(/^sha256:[0-9a-f]{32}$/);
-});
-
 test("#1959 review: a namespaced model id keeps its slash and a blank line counts in the trailer accounting", () => {
   const dir = scratch(), file = join(dir, "events.jsonl");
   writeFileSync(file, `${line({ type: "usage", peer: "pi", servedModel: "dgx/coding", inputTokens: 3 })}\n${turn(1)}`);
@@ -187,36 +161,13 @@ test("#1959 review: the incremental export is refused under live-test delegation
   expect(liveTestRefusal("export", ["--since", "7d"])).toBe(false);
 });
 
-test("#1959 review: a replacement log that shares the bytes before the cursor is still another log (file identity), and a rotation is not", () => {
-  const dir = scratch(), file = join(dir, "events.jsonl");
-  writeFileSync(file, [1, 2, 3].map(turn).join(""));
-  const read = exportEvents({ file, projectId: PROJECT, limit: 2 });
-  // the same last bytes before the cursor (row 2), different earlier history, a different file: renaming the old one away first keeps its inode busy, so the new file cannot reuse it
-  const keep = join(dir, "kept"), other = join(dir, "other");
-  writeFileSync(other, [9, 2, 3].map(turn).join(""));
-  renameSync(file, keep); renameSync(other, file);
-  const replaced = exportEvents({ file, projectId: PROJECT, cursor: read.trailer.nextCursor });
-  expect(replaced.trailer.gap?.reasons).toContain("replaced");
-  expect(replaced.trailer.incomplete).toBe(true);
-  // the same file renamed into a segment (a rotation) keeps its identity
-  rmSync(file); renameSync(keep, file);
-  const again = exportEvents({ file, projectId: PROJECT, cursor: read.trailer.nextCursor });
-  expect(again.trailer.incomplete).toBe(false);
-  renameSync(file, `${file}.0`); writeFileSync(file, "");
-  expect(exportEvents({ file, projectId: PROJECT, cursor: read.trailer.nextCursor }).trailer.incomplete).toBe(false);
-});
-
-test("#1959 review: a log that keeps rotating under the read returns no rows and does not move the cursor", () => {
+test("AC8 a log that keeps rotating under the read fails with a retry error and prints no page or trailer", () => {
   const dir = scratch(), file = join(dir, "events.jsonl");
   writeFileSync(file, [1, 2, 3].map(turn).join(""));
   const first = exportEvents({ file, projectId: PROJECT, limit: 1 });
   let rotations = 0;
   const churn = () => { const live = segmentsOf(file).find(segment => segment.live)!; renameSync(file, `${file}.${live.start}`); writeFileSync(file, turn(++rotations)); };
-  const result = exportEvents({ file, projectId: PROJECT, cursor: first.trailer.nextCursor, afterList: churn });
-  expect(result.rows).toEqual([]);
-  expect(result.trailer.nextCursor).toBe(first.trailer.nextCursor);
-  expect(result.trailer).toMatchObject({ incomplete: true, exported: 0 });
-  expect(result.trailer.gap?.reasons).toContain("unstable");
+  expect(() => exportEvents({ file, projectId: PROJECT, cursor: first.trailer.nextCursor, afterList: churn })).toThrow(ExportRetryError);
   const fresh = exportEvents({ file: join(scratch(), "events.jsonl"), projectId: PROJECT });
   expect(fresh.trailer).toMatchObject({ incomplete: false, exported: 0 }); // a missing log is empty and complete
 });
@@ -249,4 +200,107 @@ test("#1959 review: the incremental export refuses the global --project selector
   expect(result.exitCode).not.toBe(0);
   expect(result.stderr.toString() + result.stdout.toString()).toContain("current project only");
   expect(readdirSync(home)).toEqual([]); // no registry was opened or created
+});
+
+const append = (file: string, text: string) => { ensureEpoch(file); appendFileSync(file, text); };
+
+test("AC6 a replaced log yields replaced whatever its length, a rotation yields rotated or nothing, never a silent skip", () => {
+  const dir = scratch(), file = join(dir, "events.jsonl");
+  append(file, [1, 2, 3].map(turn).join(""));
+  const read = exportEvents({ file, projectId: PROJECT, limit: 2 });
+  const epoch = JSON.parse(Buffer.from(read.trailer.nextCursor.slice(3), "base64url").toString("utf8")).e as string;
+  expect(epoch).toMatch(/^[0-9a-f]{32}$/);
+  // a rename rotation keeps the epoch and every offset
+  renameSync(file, `${file}.0`); writeFileSync(file, "");
+  const rotated = exportEvents({ file, projectId: PROJECT, cursor: read.trailer.nextCursor });
+  expect(rotated.trailer.incomplete).toBe(false);
+  expect(rotated.rows.map(r => r.turnId)).toEqual(["t3"]);
+  // the log is deleted and rewritten longer: a new epoch, so the same offsets are another stream
+  rmSync(`${file}.0`); rmSync(file);
+  append(file, [1, 2, 3, 4, 5].map(turn).join(""));
+  const replaced = exportEvents({ file, projectId: PROJECT, cursor: read.trailer.nextCursor });
+  expect(replaced.trailer).toMatchObject({ incomplete: true, gap: { reasons: ["replaced"] } });
+  expect(replaced.rows.map(r => r.turnId)).toEqual(["t1", "t2", "t3", "t4", "t5"]);
+  expect(replaced.rows[0]?.epoch).not.toBe(epoch);
+  // same length is still replaced
+  const same = exportEvents({ file, projectId: PROJECT, limit: 2 });
+  rmSync(file); append(file, [1, 2, 3, 4, 5].map(turn).join(""));
+  expect(exportEvents({ file, projectId: PROJECT, cursor: same.trailer.nextCursor }).trailer.gap?.reasons).toEqual(["replaced"]);
+  // an offset below the oldest kept segment is rotated
+  const dir2 = scratch(), file2 = join(dir2, "events.jsonl");
+  append(file2, [1, 2].map(turn).join(""));
+  const start = exportEvents({ file: file2, projectId: PROJECT, limit: 1 });
+  const oneRow = turn(1).length;
+  rmSync(file2); writeFileSync(`${file2}.${oneRow * 2}`, [3, 4].map(turn).join("")); writeFileSync(file2, turn(5));
+  const gap = exportEvents({ file: file2, projectId: PROJECT, cursor: start.trailer.nextCursor, limit: 100 });
+  expect(gap.trailer.gap?.reasons).toEqual(["rotated"]); expect(gap.rows.map(r => r.turnId)).toEqual(["t3", "t4", "t5"]);
+});
+
+test("the epoch survives rotation, restarts only on an empty stream, and a legacy log continues into a real epoch", () => {
+  const dir = scratch(), file = join(dir, "events.jsonl");
+  const epochOf = () => readFileSync(epochPath(file), "utf8").trim();
+  append(file, turn(1)); const first = epochOf();
+  append(file, turn(2)); expect(epochOf()).toBe(first);
+  renameSync(file, `${file}.0`); ensureEpoch(file); // rotated away: the stream is not empty
+  expect(epochOf()).toBe(first);
+  rmSync(`${file}.0`); ensureEpoch(file);
+  expect(epochOf()).not.toBe(first); // deleted log: a new stream
+  // legacy: no sidecar until the writer runs
+  const dir2 = scratch(), legacy = join(dir2, "events.jsonl");
+  writeFileSync(legacy, [1, 2, 3].map(turn).join(""));
+  const old = exportEvents({ file: legacy, projectId: PROJECT, limit: 2 });
+  expect(old.rows[0]?.epoch).toBe("legacy");
+  appendFileSync(legacy, turn(4)); ensureEpoch(legacy); // the log is not empty, so no sidecar is created and the epoch stays legacy
+  expect(exportEvents({ file: legacy, projectId: PROJECT, cursor: old.trailer.nextCursor }).trailer.incomplete).toBe(false);
+  writeFileSync(epochPath(legacy), `${"a".repeat(32)}\n`);
+  const next = exportEvents({ file: legacy, projectId: PROJECT, cursor: old.trailer.nextCursor });
+  expect(next.trailer.incomplete).toBe(false); // legacy to a real epoch is a continuation
+  expect(next.rows.map(r => r.turnId)).toEqual(["t3", "t4"]);
+  expect(next.rows[0]?.epoch).toBe("a".repeat(32));
+});
+
+test("AC7 after a replacement, (epoch, seq) keeps every distinct row while seq alone would drop some", () => {
+  const dir = scratch(), file = join(dir, "events.jsonl");
+  append(file, [1, 2, 3].map(turn).join(""));
+  const before = exportEvents({ file, projectId: PROJECT });
+  rmSync(file); append(file, [4, 5, 6].map(turn).join(""));
+  const after = exportEvents({ file, projectId: PROJECT, cursor: before.trailer.nextCursor });
+  const stored = new Set<string>(), bySeq = new Set<number>();
+  let kept = 0, keptBySeq = 0;
+  for (const row of [...before.rows, ...after.rows]) {
+    if (!stored.has(`${row.epoch}:${row.seq}`)) { stored.add(`${row.epoch}:${row.seq}`); kept++; }
+    if (!bySeq.has(row.seq)) { bySeq.add(row.seq); keptBySeq++; }
+  }
+  expect(kept).toBe(6); expect(keptBySeq).toBe(3);
+});
+
+test("a known event type without at counts as unparsed and sets incomplete", () => {
+  const dir = scratch(), file = join(dir, "events.jsonl");
+  writeFileSync(file, turn(1) + `${JSON.stringify({ v: 1, type: "turn_end", peer: "claude", turn: "t2" })}\n` + line({ type: "state", peer: "x", state: "idle" }));
+  const page = exportEvents({ file, projectId: PROJECT });
+  expect(page.rows.map(r => r.turnId)).toEqual(["t1"]);
+  expect(page.trailer).toMatchObject({ incomplete: true, gap: { reasons: ["unparsed"], unparsed: 1 }, skipped: 1 });
+});
+
+test("AC9 every spelling of one origin yields one projectId, IPv6 included, and none keeps credentials or a query", () => {
+  const spellings = ["https://[2001:DB8::1]:8443/Team/Repo.git", "HTTPS://user:pw@[2001:db8::1]:8443/Team/Repo.git?token=a#f", "https://[2001:db8::1]:8443/Team/Repo/", "https://[2001:db8::1]:8443/Team/Repo.git/?x=1"];
+  const ids = spellings.map(exportProjectId);
+  expect(new Set(ids).size).toBe(1);
+  expect(ids[0]).toMatch(/^sha256:[0-9a-f]{32}$/);
+  const hosts = ["https://GitHub.com/Team/Repo.git", "https://u:p@github.com/Team/Repo?x=1", "https://github.com/Team/Repo/"];
+  expect(new Set(hosts.map(exportProjectId)).size).toBe(1);
+  expect(exportProjectId(hosts[0]!)).toBe("https://github.com/Team/Repo");
+  expect(exportProjectId("github.com/example/repo")).toBe("github.com/example/repo");
+  expect(exportProjectId("has space/and\nnewline")).toMatch(/^sha256:[0-9a-f]{32}$/);
+});
+
+test("the daemon's event writer creates the epoch sidecar on the first append and keeps it", async () => {
+  const { eventLog } = await import("../src/hub/events.ts");
+  const dir = scratch(), file = join(dir, "events.jsonl");
+  const append = eventLog(file);
+  expect(append({ type: "state", peer: "x", state: "idle" } as never)).toBe(true);
+  const first = readFileSync(epochPath(file), "utf8").trim();
+  expect(first).toMatch(/^[0-9a-f]{32}$/);
+  append({ type: "state", peer: "x", state: "busy" } as never);
+  expect(readFileSync(epochPath(file), "utf8").trim()).toBe(first);
 });

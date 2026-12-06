@@ -186,7 +186,9 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   console or a dashboard settings session, token usage and quota
   history (`ahub usage` and the dashboard's Usage view), the dashboard's Overview of
   throughput, board pulse and peer health, `ahub projects move` for a repository
-  you moved, and `ahub upgrade`, which carries running sessions across versions.
+  you moved, `ahub export --format jsonl --read-only` (a versioned, resumable,
+  content-free read of the event log for a collector, with an explicit log epoch so a
+  replaced log is never skipped silently, [events](docs/events.md)), and `ahub upgrade`, which carries running sessions across versions.
 
 ## Upgrading
 

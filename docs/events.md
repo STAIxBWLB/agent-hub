@@ -14,7 +14,8 @@ It prints rows of schema `agent-hub.events-export/v1`, then exactly one trailer 
 
 | Row field | Meaning |
 | --- | --- |
-| `schema`, `projectId` | the schema id; the project key of agent-mem (`memoryProjectKey`) with any remote credentials, query and fragment removed (a key outside a short identifier grammar becomes `sha256:` and a digest), the same on every machine for a repository with an `origin` remote. Without a remote it is the directory name and a short hash, which differs between machines |
+| `schema`, `projectId` | the schema id; the project key of agent-mem (`memoryProjectKey`) in one canonical form (scheme and host lower-cased, credentials, query, fragment, `.git` and trailing slashes removed); a canonical form outside a short identifier grammar (an IPv6 host) becomes `sha256:` and a digest of the canonical form, the same on every machine for a repository with an `origin` remote. Without a remote it is the directory name and a short hash, which differs between machines |
+| `epoch` | the id of the log stream (see below); `legacy` for a log written before the sidecar existed. A consumer's dedupe key is `(epoch, seq)`, never `seq` alone |
 | `seq` | the byte offset of the row's line in the one stream the rotated segments and the live file make (see Rotation): unique, increasing, stable across rotation |
 | `at`, `kind` | the event time and its type: `task`, `turn_start`, `turn_end`, `route`, `route_outcome`, `usage` or `tokens` |
 | `peer`, `taskId`, `turnId` | ids, when the event carries them |
@@ -29,15 +30,15 @@ The trailer is `{type: "trailer", schema, exported, scanned, skipped, nextCursor
 
 `incomplete: true` always comes with `gap: {from, to, reasons, unparsed?}`, the byte bounds of what the consumer may have missed (the same units as `seq`):
 
-- `rotated`: rotation dropped segments the cursor had not read; `from` is the cursor and `to` the oldest kept byte. Reading resumes at `to`.
-- `cursor-ahead`: the cursor lies past the end of the log, which was replaced or reset. The page re-reads from the oldest byte, so rows may repeat; use `seq` to drop the ones already stored.
-- `replaced`: the cursor carries the identity of the file holding its last byte (device, inode and the stream offset it starts at, hashed) and a short fingerprint of the bytes just before its offset; either differing means a different log, not the stream the cursor was read from (a rename rotation keeps both and never triggers it). The page re-reads from the oldest byte; use `seq` to drop the rows already stored.
-- `unstable`: the segment layout kept changing during three reads (a rotation, or a missing file); the trailer is printed with no rows and the cursor you passed, unchanged (the start of the log when you passed none), so the next call reads the same span again.
+- `rotated`: the cursor's offset is below the oldest kept byte; rotation dropped segments it had not read. `from` is the cursor and `to` the oldest kept byte. Reading resumes at `to`.
+- `replaced`: the cursor's epoch differs from the log's, or its offset lies past the end of the log, so the log was deleted, reset or rewritten. The page re-reads from the oldest byte of the new stream. `from` is the old offset and `to` the new oldest byte; the rows carry the new `epoch`, so deduplicate on `(epoch, seq)` and every distinct row is kept. A log written before the sidecar existed reads as epoch `legacy`: `legacy` to a real epoch is a continuation, not a replacement, and a replacement of a `legacy` log cannot be detected.
+- `unparsed`: a line could not be parsed (a crash cut it short), or an ingested kind lacks its `at`. `unparsed` counts the lines.
 
-A log that cannot be read (permissions, I/O) is an error and prints no trailer; only a missing log reads as empty. The export opens no project registry, so `--project` is refused with it: run it from the project directory. The `projectId` drops a remote's credentials, query, fragment, a trailing `.git` and trailing slashes, so one origin has one id.
-- `unparsed`: a line could not be parsed (a crash cut it short). `unparsed` counts the lines.
+The log epoch is `events.epoch`, a sidecar next to `events.jsonl` that holds a random 128-bit id. The daemon's writer creates it atomically (temp file, rename) on the first append to an empty stream (no live file and no rotated segment), keeps it across rotation and replaces it when the stream starts empty again; the export only reads it. The cursor is `{epoch, offset}` and nothing else: no fingerprint, inode or suffix test.
 
-Recovery step: record the gap (project, `from`, `to`, time), keep the rows of the page, and continue from `nextCursor`. A gap is a report, never a retry loop: the lost bytes are gone from the machine.
+A log that cannot be read (permissions, I/O) fails the command with a recovery message and prints no page and no trailer; only a missing log reads as empty. A log that keeps rotating through three reads fails the same way with exit code 75 (retry later). The export opens no project registry, so `--project` is refused with it: run it from the project directory.
+
+Recovery step: record the gap (project, `from`, `to`, time), keep the rows of the page (store them under `(epoch, seq)`), and continue from `nextCursor`. A gap is a report, never a retry loop: the lost bytes are gone from the machine.
 
 ## Rotation (#1546)
 
