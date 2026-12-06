@@ -292,3 +292,27 @@ test("today's confirmed verified IDs clear yesterday's stale blocks while drifti
     }
   } finally { f.cleanup(); }
 });
+
+test("#1966 AC1: a merged bot PR whose head was changed by hand is reported and skipped, and a harness-passing version still gets its PR", async () => {
+  const f = fixture(); try {
+    await runCompatPublisher(f.prepare().input, f.api);
+    const old = f.api.pulls[0] as any; old.state = "closed"; old.merged_at = "2026-11-28T00:00:00Z"; old.head.sha = BASE;
+    const next = f.prepare("99.0.1"), dry = await runCompatPublisher({ ...next.input, dryRun: true }, f.api);
+    expect(dry.skipped).toEqual([{ number: old.number, id: "pi", version: "99.0.0", state: "merged" }]);
+    expect(dry.actions.some(action => action.kind === "create-pr" && action.version === "99.0.1")).toBe(true);
+    f.api.calls = []; const live = await runCompatPublisher(next.input, f.api);
+    expect(live.pullRequests.map(row => row.version)).toEqual(["99.0.1"]);
+    old.state = "closed"; old.merged_at = null;
+    expect((await runCompatPublisher({ ...f.prepare("99.0.2").input, dryRun: true }, f.api)).skipped?.map(row => row.state)).toEqual(["closed"]);
+  } finally { f.cleanup(); }
+});
+
+test("#1966 AC2: an open bot PR with a foreign head refuses for its own id and version only", async () => {
+  const f = fixture(); try {
+    await runCompatPublisher(f.prepare().input, f.api);
+    (f.api.pulls[0] as any).head.sha = BASE;
+    f.api.calls = []; await expect(runCompatPublisher(f.prepare().input, f.api)).rejects.toThrow("manual-head"); expect(f.api.writes).toHaveLength(0);
+    const other = await runCompatPublisher(f.prepare("99.0.1").input, f.api);
+    expect(other.pullRequests.map(row => row.version)).toEqual(["99.0.1"]);
+  } finally { f.cleanup(); }
+});

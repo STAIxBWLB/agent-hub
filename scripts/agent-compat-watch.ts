@@ -35,7 +35,7 @@ export const SOURCES: Record<CompatId, WatchSource> & Record<string, WatchSource
 const sourceLabel = (source: WatchSource): string =>
   source.kind === "npm" ? `npm ${source.pkg}` : source.kind === "github" ? `GitHub releases ${source.repo}` : "no public source";
 
-export type FetchLike = (url: string, init?: { signal?: AbortSignal }) => Promise<{ json: () => Promise<unknown> }>;
+export type FetchLike = (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<{ json: () => Promise<unknown> }>;
 
 /** The latest published version a source offers, or undefined when it cannot be read (an unreadable source is unknown, never a crash). */
 export async function latestVersion(source: WatchSource, fetchImpl: FetchLike = fetch): Promise<string | undefined> {
@@ -49,6 +49,26 @@ export async function latestVersion(source: WatchSource, fetchImpl: FetchLike = 
     const version = typeof raw === "string" ? raw.replace(/^v/, "") : undefined;
     return version && version.length <= 64 && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version) ? version : undefined;
   } catch { return undefined; }
+}
+
+/** #1966: what the daily report says about the publisher itself, so a refusal that blocks it for days is visible in the report, not only in a red job. */
+export interface PublisherHealth { lastPublish?: string; blocking: { number: number; branch: string }[]; unknown?: true }
+const BOT_HEAD = /<!-- agent-compat-publisher:v1 \{.*?"head":"([a-f0-9]{40})"/;
+// ponytail: reads the newest 100 pull requests, which holds every bot compat PR the publisher has ever opened; upgrade: page on until a bot PR older than the newest merged one.
+export async function publisherHealth(repo: string, fetchImpl: FetchLike = fetch, token?: string): Promise<PublisherHealth> {
+  try {
+    const headers = { accept: "application/vnd.github+json", ...(token ? { authorization: `Bearer ${token}` } : {}) };
+    const rows = await (await fetchImpl(`https://api.github.com/repos/${repo}/pulls?state=all&sort=created&direction=desc&per_page=100`, { signal: AbortSignal.timeout(15_000), headers })).json();
+    if (!Array.isArray(rows)) return { blocking: [], unknown: true };
+    const bot = rows.filter((row: any) => row?.user?.login === "github-actions[bot]" && typeof row?.head?.ref === "string" && row.head.ref.startsWith("compat/"));
+    const dates = bot.map((row: any) => String(row.created_at ?? "").slice(0, 10)).filter(date => /^\d{4}-\d{2}-\d{2}$/.test(date)).sort();
+    const blocking = bot.filter((row: any) => row.state === "open" && BOT_HEAD.exec(String(row.body ?? ""))?.[1] !== row.head.sha).map((row: any) => ({ number: Number(row.number), branch: String(row.head.ref) }));
+    return { ...(dates.length ? { lastPublish: dates.at(-1)! } : {}), blocking };
+  } catch { return { blocking: [], unknown: true }; }
+}
+export function renderPublisherHealth(health: PublisherHealth): string[] {
+  if (health.unknown) return ["", "Publisher health: unknown (the pull request list could not be read)."];
+  return ["", `Publisher health: last bot compat PR ${health.lastPublish ?? "never"}; ${health.blocking.length ? `blocked by ${health.blocking.map(row => `#${row.number} (${row.branch}), an open bot PR whose head was changed by hand`).join(", ")}` : "no blocking PR"}.`];
 }
 
 export interface AheadCandidate { id: CompatId; version: string }
@@ -107,9 +127,9 @@ export async function watchRows(fetchImpl: FetchLike = fetch): Promise<{ drift: 
  * informational notices remain); exit 3 when any public source is ahead or unknown, with the drift header the step
  * script keys on. Notices are always printed but never move the exit code on their own.
  */
-export async function watch(fetchImpl: FetchLike = fetch, now = new Date()): Promise<WatchVerdict> {
+export async function watch(fetchImpl: FetchLike = fetch, now = new Date(), health?: PublisherHealth): Promise<WatchVerdict> {
   const { drift, notices, ahead, verified } = await watchRows(fetchImpl);
-  const footer = ["", `Checked ${now.toISOString().slice(0, 10)} by .github/workflows/agent-compat.yml.`];
+  const footer = [...(health ? renderPublisherHealth(health) : []), "", `Checked ${now.toISOString().slice(0, 10)} by .github/workflows/agent-compat.yml.`];
   if (!drift.length) {
     // All public sources verified: exit 0 even when an informational notice (agy) remains, so the workflow closes the drift issue.
     const report = ["Every watched agent CLI's latest published version is verified.", ...(notices.length ? ["", "Informational:", ...notices] : []), ...footer];
@@ -133,7 +153,8 @@ export async function runWatchCli(args: string[], fetchImpl: FetchLike = fetch):
       if (!["--report", "--output", "--github-output"].includes(arg) || options[arg] !== undefined || !args[index + 1]) throw Error("arguments");
       options[arg] = args[++index]!;
     }
-    const verdict = await watch(fetchImpl);
+    const repo = process.env.GITHUB_REPOSITORY, health = repo && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ? await publisherHealth(repo, fetchImpl, process.env.GITHUB_TOKEN) : undefined;
+    const verdict = await watch(fetchImpl, new Date(), health);
     const manifest = JSON.parse(readFileSync(new URL("./compat-receipts/manifest.json", import.meta.url), "utf8"));
     const matrix = harnessMatrix(verdict.ahead, manifest), result = { schemaVersion: 1, ...verdict, matrix };
     if (options["--report"]) writeFileSync(options["--report"], `${verdict.report}\n`);

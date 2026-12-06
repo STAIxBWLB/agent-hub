@@ -9,7 +9,7 @@ import type { PreparedCompatArtifact, PreparedBundleDescriptor } from "./compat-
 
 export interface GithubAPI { request(method: "GET" | "POST" | "PATCH", route: string, body?: unknown): Promise<unknown> }
 export interface CompatPublisherInput { preparedDir: string; repository: string; sourceBaseSha: string; dryRun: boolean; validateOnly?: boolean }
-export interface CompatPublisherResult { dryRun: boolean; sourceBaseSha: string; actions: CompatPublishPlan["actions"]; pullRequests: { number: number; head: string; id: string; version: string }[] }
+export interface CompatPublisherResult { dryRun: boolean; sourceBaseSha: string; actions: CompatPublishPlan["actions"]; pullRequests: { number: number; head: string; id: string; version: string }[]; skipped?: { number: number; id: string; version: string; state: "merged" | "closed" }[] }
 export class GithubApiError extends Error { readonly status: number; constructor(status: number) { super("GitHub request failed; inspect the workflow request status"); this.status = status; } }
 export class CompatPublisherError extends Error { readonly causeClass: string; constructor(causeClass: string) { super(`compat publisher refused (${causeClass}); inspect the trusted preparation and bot branch before retrying`); this.causeClass = causeClass; } }
 const fail = (cause: string): never => { throw new CompatPublisherError(cause); };
@@ -159,7 +159,9 @@ function ownership(body: string, id: string, version: string): { owner: Ownershi
   return { owner, prefix: body.slice(0, start), suffix: body.slice(end) };
 }
 interface BotPull extends CompatPullRequest { owner: Ownership; prefix: string; suffix: string }
-function botPull(value: unknown, repo: string, manifest: Record<string, PublishManifestEntry>): BotPull | undefined {
+/** Bot PRs the publisher leaves alone: a merged or closed one whose head was changed by hand is only reported (#1966), an open one with a foreign head blocks its own branch. */
+interface BotPullNotes { skipped: { number: number; id: string; version: string; state: "merged" | "closed" }[]; blocked: Set<string> }
+function botPull(value: unknown, repo: string, manifest: Record<string, PublishManifestEntry>, notes?: BotPullNotes): BotPull | undefined {
   const row = object(value), head = object(row.head), user = object(row.user), branch = string(head.ref, 200);
   if (!branch.startsWith("compat/")) return;
   const id = Object.keys(manifest).sort((a, b) => b.length - a.length).find(key => branch.startsWith(`compat/${key}-`));
@@ -168,8 +170,13 @@ function botPull(value: unknown, repo: string, manifest: Record<string, PublishM
   if (user.login !== BOT || user.type !== "Bot" || object(head.repo).full_name !== repo) return;
   if (row.title !== title(id, version) || object(row.base).ref !== "main" || !Number.isSafeInteger(row.number) || Number(row.number) <= 0) fail("bot-provenance");
   const marker = ownership(string(row.body ?? ""), id, version);
-  if (head.sha !== marker.owner.head) fail("manual-head");
   const state = row.merged_at ? "merged" : row.state === "open" ? "open" : row.state === "closed" ? "closed" : fail("pull-state");
+  if (head.sha !== marker.owner.head) {
+    // #1966: only an open PR whose head is foreign blocks, and only the id and version it carries. A settled one is history.
+    if (!notes) return fail("manual-head");
+    if (state === "open") notes.blocked.add(branch); else notes.skipped.push({ number: row.number as number, id, version, state });
+    return;
+  }
   return { id, version, number: row.number as number, branch, state, ...marker };
 }
 async function verifyOwned(api: GithubAPI, base: string, pull: BotPull): Promise<void> {
@@ -259,7 +266,7 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   const manifestValue = object(parse(await blob(api, base, main, "scripts/compat-receipts/manifest.json")));
   const manifest = object(manifestValue.entries) as unknown as Record<string, PublishManifestEntry>;
   // ponytail: reads every PR (100 pages, 10,000 PRs) on each publish and fails closed past it; upgrade: list only bot-authored compat branches (head prefix or a search query) instead of all PRs.
-  const rows = await inventory(api, `${base}/pulls?state=all`, PULL_PAGES), pulls = rows.map(row => botPull(row, input.repository, manifest)).filter((p): p is BotPull => !!p);
+  const rows = await inventory(api, `${base}/pulls?state=all`, PULL_PAGES), notes: BotPullNotes = { skipped: [], blocked: new Set() }, pulls = rows.map(row => botPull(row, input.repository, manifest, notes)).filter((p): p is BotPull => !!p);
   const args = { manifest, candidates: data.index.watch.candidates, artifacts: data.index.rejectedBatch ? [{}] : data.index.artifacts, dryRun: input.dryRun };
   const baseline = planCompatPublish({ ...args, existingPullRequests: [] }), plan = planCompatPublish({ ...args, existingPullRequests: pulls });
   const verified = confirmedVerified(object(data.index.watch).verified, Object.keys(manifest), data.index.watch.candidates.map(row => row.id));
@@ -278,6 +285,7 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   const work: { action: Extract<CompatPublishAction, { kind: "create-pr" | "update-pr" }>; bundle: Bundle; pull?: BotPull }[] = [];
   for (const action of plan.actions) {
     if (action.kind !== "create-pr" && action.kind !== "update-pr") continue;
+    if (notes.blocked.has(action.branch)) fail("manual-head");
     const rawCollisions = rows.filter(value => { const row = object(value); return row.state === "open" && object(row.head).ref === action.branch; });
     const pull = pulls.find(p => p.state === "open" && p.branch === action.branch), currentRef = await ref(api, base, action.branch);
     if (rawCollisions.length > 1 || rawCollisions.length && !pull || currentRef && !pull || action.kind === "update-pr" && pull?.number !== action.number) fail("branch-collision");
@@ -289,6 +297,7 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   }
   const beforeIssue = await issue(api, base); if (beforeIssue) receiptBlocks(beforeIssue.body);
   const result: CompatPublisherResult = { dryRun: input.dryRun, sourceBaseSha: input.sourceBaseSha, actions: plan.actions, pullRequests: [] };
+  if (notes.skipped.length) { result.skipped = notes.skipped; for (const row of notes.skipped) console.error(`compat publisher: skipped ${row.state} bot PR #${row.number} (${row.id} ${row.version}): its head was changed by hand`); }
   if (input.dryRun || input.validateOnly) return result;
   for (const { action, bundle, pull } of work) {
     await assertBase(); if (await ref(api, base, action.branch) !== pull?.owner.head) fail("branch-moved");
