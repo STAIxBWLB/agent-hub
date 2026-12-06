@@ -6,7 +6,6 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 - Codex 0.174.0 is verified for the app-server handshake (watched, never a gate) from the hosted model-free receipt; `codex-review` 0.174.0 stays unverified until a model-backed review produces a verdict (Refs #888).
 - The hub pins `@staix/agent-review` 0.20.1, so a review brief for a PR with an earlier record carries Previous rounds, and a task whose AREV round signal says stop (`stop_after`, default five `changes_requested` heads and the last two each naming a new blocking id) is not moved to another peer: the person is asked to choose a redesign, a narrower spec or a split, and `tasks.escalate_after` leaves it alone until they act (Refs #1983).
-
 - Hub reviews on linked PRs appear in `arev show --pr N`. Hub review briefs also pass the linked PR when building the AREV packet (Refs #1983).
 - Periodic memory sync honors the memory home's opt-in placement checkpoint when the journal object size bound is reached (Refs #1979).
 - Room clients can connect to a broker behind Cloudflare Access using a locally configured service token. Room status distinguishes edge denial from a broker refusal (Refs #1961).
