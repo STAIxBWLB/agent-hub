@@ -1,9 +1,13 @@
 {
   "scripts/agent-compat-step.sh:shell:inline:head=1#0": "contract",
+  "scripts/agent-compat-watch.ts:<anonymous>:inline:String(row.created_at ?? ).slice=10#0": "contract",
+  "scripts/agent-compat-watch.ts:HEALTH_PAGES:constant:HEALTH_PAGES=25#0": "operational",
   "scripts/agent-compat-watch.ts:harnessMatrix:inline:ahead.length > 8=8#0": "contract",
   "scripts/agent-compat-watch.ts:harnessMatrix:inline:row.version.length > 64=64#0": "safety floor",
   "scripts/agent-compat-watch.ts:latestVersion:inline:version.length <= 64=64#0": "safety floor",
+  "scripts/agent-compat-watch.ts:pullPages:inline:rows.length < 100=100#0": "contract",
   "scripts/agent-compat-watch.ts:signal:inline:AbortSignal.timeout=15_000#0": "operational",
+  "scripts/agent-compat-watch.ts:signal:inline:AbortSignal.timeout=15_000#1": "operational",
   "scripts/amem/baseline.ts:<anonymous>:inline:new Date(DAY_START + i * DAY_MS).toISOString().slice=10#0": "contract",
   "scripts/amem/baseline.ts:DAY_MS:constant:DAY_MS=86400000#0": "contract",
   "scripts/amem/baseline.ts:days:inline:days=14#0": "contract",
