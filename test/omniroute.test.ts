@@ -243,3 +243,17 @@ for (const status of [401, 403]) test(`#1995 Access HTTP ${status} with a token 
   expect(detail).not.toContain("fixture denial body");
   expect(detail).not.toContain("fixture-secret");
 });
+
+for (const status of [401, 403]) test(`#1995 gateway HTTP ${status} with an API key points to the key settings`, async () => {
+  const gateway = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
+    if (req.headers.get("authorization") !== "Bearer fixture-key") return new Response(null, { status: 500 });
+    return new Response("fixture denial body", { status });
+  } });
+  cleanup.push(() => gateway.stop(true));
+  process.env.OMNIROUTE_API_KEY = "fixture-key";
+  const client = new OmniRoute({ urls: [`http://127.0.0.1:${gateway.port}/v1`], access_hosts: [] });
+  expect(await client.base()).toBeUndefined();
+  expect(client.probeFailure()?.message).toBe(
+    `model inventory failed: HTTP ${status}; recheck the OmniRoute API key in OMNIROUTE_API_KEY or omniroute.api_key_file`,
+  );
+});

@@ -125,7 +125,7 @@ export class OmniRoute {
     }
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
-      const accessDenied = accessHost && (response.status === 401 || response.status === 403);
+      const authDenied = response.status === 401 || response.status === 403;
       const nextStep = accessHost && !missingAccessToken ? rejectedAccessToken : hint;
       if (!key && response.status === 401) {
         throw new GatewayInventoryError(accessHost ? `${API_KEY_HINT}; ${nextStep}` : API_KEY_HINT, true);
@@ -135,7 +135,12 @@ export class OmniRoute {
         const detail = accessHost ? "gateway answered with a login redirect" : "gateway model inventory returned a redirect";
         throw new GatewayInventoryError(`${detail}; ${nextStep}`);
       }
-      throw new GatewayInventoryError(`model inventory failed: HTTP ${response.status}; ${accessDenied ? nextStep : hint}`);
+      let failureHint = hint;
+      if (authDenied) {
+        if (accessHost) failureHint = nextStep;
+        else if (key) failureHint = "recheck the OmniRoute API key in OMNIROUTE_API_KEY or omniroute.api_key_file";
+      }
+      throw new GatewayInventoryError(`model inventory failed: HTTP ${response.status}; ${failureHint}`);
     }
     let body: unknown;
     try { body = await response.json(); }
