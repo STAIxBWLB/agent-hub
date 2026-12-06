@@ -5959,7 +5959,9 @@ the one-restart-in-60-seconds limit still applies. The same cause
 (`signal:<name>`, `session_shutdown` or `model_select:<provider>`) within 10
 minutes is not restarted again; the console notice says so and gives `ahub pi`.
 The exit record also carries that reason label, the last native event, a
-bounded stderr tail and the provider a `model_select` named, never task text.
+bounded stderr tail and the provider a `model_select` named. The hub adds no
+task text, but the stderr tail is Pi's native output, cut to 300 characters and
+not filtered, so check it before sharing a log.
 
 ### Explicit Pi history replacement
 
