@@ -8174,7 +8174,7 @@ In a suite-managed install agent-suite owns the skills on the other hosts: each 
 `plugins/agent-hub/skills/<name>` of an `@staix/agent-hub` package under `<suite home>/pkgs/ahub/` (`AGENT_SUITE_HOME`,
 else `AGENTHUB_HOME/suite`, else `~/.agenthub/suite`), with no marker. Such a link into a package at the running version
 grades `suite` and is healthy; into another version it is stale, fails the row and names `asuite sync --tools ahub --apply`
-(marker copies keep `ahub setup`; both are named when both apply). When the link goes through
+(if asuite refuses a link for lack of a placement receipt, remove that link and rerun the sync; marker copies keep `ahub setup`; both are named when both apply). When the link goes through
 `<suite home>/pkgs/ahub/current` and its version differs from the running hub, sync cannot help: the running ahub is not
 the suite-installed one, so the row names that cause and says to put the asuite user bin first on PATH and restart the
 hub. A link that does not resolve under the suite home stays `linked`, a warning. `ahub setup` never touches these links.

@@ -313,12 +313,17 @@ function suiteHome(paths: SkillPaths): string {
   return own || (hub ? join(hub, "suite") : join(paths.home ?? homedir(), ".agenthub", "suite"));
 }
 
+/** The suite home spelled as in the environment and, when it resolves, by its real path. */
+function suiteHomes(home: string): string[] {
+  try { const real = realPath(home); return real === home ? [home] : [home, real]; } catch { return [home]; }
+}
+
 function suiteLinkVersion(dir: string, home: string): string | undefined {
   try {
     const target = realPath(dir);
     let root = join(home, "pkgs", "ahub");
     try { root = realPath(root); } catch { /* an absent suite home owns nothing */ }
-    if (!target.startsWith(root + sep)) return undefined;
+    if (!suiteHomes(home).some(base => target.startsWith(join(base, "pkgs", "ahub") + sep)) && !target.startsWith(root + sep)) return undefined;
     if (!lstatSync(target).isDirectory() || basename(target) !== basename(dir)) return undefined;
     const skills = dirname(target), plugin = dirname(skills);
     if (basename(skills) !== "skills" || basename(plugin) !== "agent-hub" || basename(dirname(plugin)) !== "plugins") return undefined;
@@ -339,7 +344,7 @@ function skillState(dir: string, home: string): { state: SkillState; detail: str
     if (version === VERSION) return { state: "suite", detail: VERSION };
     // A link through `<suite home>/pkgs/ahub/current` follows the suite-installed ahub: sync cannot change what runs.
     let viaCurrent = false;
-    try { viaCurrent = resolve(dirname(dir), readlinkSync(dir)).startsWith(join(home, "pkgs", "ahub", "current") + sep); } catch { /* not readable: treat as a placement link */ }
+    try { { const link = resolve(dirname(dir), readlinkSync(dir)); viaCurrent = suiteHomes(home).some(base => link.startsWith(join(base, "pkgs", "ahub", "current") + sep)); } } catch { /* not readable: treat as a placement link */ }
     return { state: "stale", detail: `suite link ${version} -> ${VERSION}`, suiteStale: true, ...(viaCurrent ? { suitePath: version } : {}) };
   }
   if (!stat.isDirectory()) return { state: "foreign", detail: "not a directory" };

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, realpathSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { SUPPORTED_PEERS } from "../src/adapters/registry.ts";
@@ -460,4 +460,21 @@ test("agent-hub packages outside the suite home, and unrelated current directori
   const pi = skillHostStates(f, expected).find(item => item.host === "pi")!;
   expect(pi.state).toBe("linked");
   expect(pi.suiteStale).toBeUndefined();
+});
+
+test("a suite home reached through a symlink still anchors suite links and the current alias", () => {
+  const f = fixture(["qwen"]);
+  const spelled = join(f.root, "spelled-suite");
+  symlinkSync(join(f.root, "suite"), spelled);
+  f.env.AGENT_SUITE_HOME = spelled;
+  const skills = stagePackage(f, "0.0.1");
+  const alias = join(f.root, "suite", "pkgs", "ahub", "current");
+  symlinkSync(dirname(dirname(dirname(skills))), alias);
+  const physical = join(realpathSync(f.root), "suite", "pkgs", "ahub", "current");
+  mkdirSync(skillsDir(f, "qwen"), { recursive: true });
+  // asuite writes links through the physical store's alias; the environment spells the home through a symlink
+  for (const skill of expected) symlinkSync(join(physical, "plugins", "agent-hub", "skills", skill), skillDir(f, "qwen", skill));
+  const qwen = skillHostStates(f, expected).filter(item => item.host === "qwen");
+  expect(qwen[0]!.state).toBe("stale");
+  expect(skillRepairs(qwen)).toEqual({ suite: false, setup: false, path: "0.0.1" });
 });
