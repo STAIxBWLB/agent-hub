@@ -8242,7 +8242,7 @@ export async function startDaemon(opts: DaemonOptions) {
       if (!declarations[peer]) globalModelRelay(modelRelay);
       const nativeRoot = nativeStateDir(peer);
       mkdirSync(nativeRoot, { recursive: true });
-      const piReceipts = piReceiptLedgers.get(peer) ?? new PiToolReceipts(join(nativeRoot, "hub.db"));
+      const piReceipts = piReceiptLedgers.get(peer) ?? new PiToolReceipts(join(nativeRoot, "hub.db"), { warn: line => log(line) });
       piReceiptLedgers.set(peer, piReceipts);
       taskWorktree.registerDependencyPreparation(peer, async (cwd, current, base) => {
         const parent = join(hubHome(), "state", "dependency-preparation");

@@ -33,6 +33,39 @@ export function packPiShellResult(text: string, exitCode: number | null): string
   return pack(text.slice(0, low) + suffix);
 }
 
+/**
+ * #2002 S1: the one refusal a post-effect failure returns. Its wording is fixed, so a caller cannot read the saved text as a settled outcome;
+ * the cause travels beside it (see `receiptFailureDetail`) and never changes what the receipt state is.
+ */
+const PI_UNSETTLED = "error: tool outcome is uncertain; stop and reconcile it, do not repeat the effect";
+/** Where a Pi ledger writes its one-line cause; the daemon passes the hub log, a test passes a collector, and the default keeps silence. */
+interface PiReceiptLog { warn(line: string): void }
+const DETAIL_CAP = 240, TOOL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
+/** Credentials and URL userinfo never reach the hub log or a receipt, whatever an error message carries. */
+function screenReceiptText(message: string): string {
+  return message
+    .replace(/[\u0000-\u001f\u007f]+/gu, " ")
+    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/giu, "$1redacted@")
+    .replace(/\b(?:gh[pousr]_|github_pat_|sk-|xox[abprs]-)[A-Za-z0-9_-]{8,}/gu, "redacted")
+    .replace(/\b(?:bearer)\s+[A-Za-z0-9._~+/=-]{8,}/giu, "bearer redacted")
+    .replace(/("?(?:token|api[_-]?key|password|secret|authorization)"?\s*[:=]\s*)[^\s"']+/giu, "$1redacted")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .slice(0, DETAIL_CAP);
+}
+/**
+ * The class and the screened message of a failure that kept its effect, as one bounded line. It is a label, not a classification: nothing
+ * decides a receipt's state from it (docs/agent-notes/adapters.md), and an error with no message keeps its class alone.
+ */
+function receiptFailureDetail(error: unknown): string {
+  const source = error as { name?: unknown; message?: unknown; constructor?: { name?: unknown } } | null | undefined;
+  // A subclass names itself through its class; `error.name` is what a plain Error from the hub sets, so either identifies the throw site.
+  const named = (value: unknown): string | undefined => typeof value === "string" && /^[A-Za-z][A-Za-z0-9]{0,40}$/u.test(value) && value !== "Error" ? value : undefined;
+  const kind = named(source?.name) ?? named(source?.constructor?.name) ?? "Error";
+  const message = typeof source?.message === "string" ? screenReceiptText(source.message) : "";
+  return message ? `${kind}: ${message}` : kind;
+}
+
 /** Private, session-scoped dedupe. An interrupted effect is never automatically repeated. */
 export class PiToolReceipts {
   private readonly db: Database;
@@ -40,7 +73,7 @@ export class PiToolReceipts {
   private closed = false;
   private readonly pending = new Map<string, Promise<string>>();
   private currentSession: string | undefined;
-  constructor(file: string) {
+  constructor(file: string, private readonly log: PiReceiptLog = { warn: () => {} }) {
     this.db = openHubDatabase(file, { create: true });
     chmodSync(file, 0o600);
     this.db.run(`CREATE TABLE IF NOT EXISTS pi_tool_receipts (
@@ -72,8 +105,15 @@ export class PiToolReceipts {
     const work = Promise.resolve().then(run).then(settle, (error: unknown) => {
       if (error instanceof PreEffectToolRefusal) return settle(`error: ${error.message}`);
       throw error;
-    }).catch(() => "error: tool outcome is uncertain; stop and reconcile it, do not repeat the effect")
-      .finally(() => this.pending.delete(key));
+    }).catch((error: unknown) => {
+      // #2002 S1: an effect may have landed, so the row stays pending and is never replayed by itself. The class and the screened message
+      // are returned beside the fixed refusal and logged once, or the hub's own cause (a post-commit failure in the done path) is lost.
+      const detail = receiptFailureDetail(error), text = `${PI_UNSETTLED} (${detail})`;
+      try { this.log.warn(`pi tool ${TOOL_NAME.test(name) ? name : "tool"} stayed unsettled: ${text}`); } catch { /* a log failure never decides a receipt */ }
+      // The row keeps no error text (#254): a pending receipt is never settled from a message or the board, so the cause lives in this
+      // answer and in the hub log, which is what makes it findable after the fact.
+      return text;
+    }).finally(() => this.pending.delete(key));
     this.pending.set(key, work);
     return work;
   }

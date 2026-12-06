@@ -8,6 +8,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - The plugin staleness check in `ahub setup` also compares `relay-launcher.js` and `.mcp.json` at the same version, and the host logs later control WebSocket errors once per project instead of silencing them (Refs #1951, #1950).
 - The console reports the global CLI version when `ahub` on PATH uses the agent-suite launcher (Refs #1989).
 - Strict config reload now accepts the routing.toml `[inference]` settings when changing the roster or reloading config (Refs #1988).
+- A Pi tool call that keeps its effect no longer hides the cause: the receipt and the hub log carry the error's class and one screened line beside `tool outcome is uncertain`, and re-filing `hub_task_done` completes when the task branch still sits at the commit the hub already pushed, instead of pushing and asking for a pull request again (Refs #2002).
 
 ## 0.55.0
 
