@@ -8,13 +8,14 @@ export async function run({ args, caller, cwd, stateDir, connect, fail, outputOp
   const split = args.indexOf("--"), head = split < 0 ? args : args.slice(0, split);
   const options = outputOptions(head);
   const request = parseLaunchLineArgs(args);
-  if (!options.json || "refusal" in request) return fail("refusal" in request ? request.refusal : "usage: ahub launch-line <kind> --json [--exec <absolute-path|self>] [-- <launch arguments>]");
+  if ("refusal" in request) return fail(`${request.refusal}; see ahub help launch-line`);
+  if (!options.json) return fail("usage: ahub launch-line <kind> --json [--exec <absolute-path|self>] [-- <launch arguments>]");
   const { kind } = request;
   if (caller.role !== "console") return fail("launch-line is person-only; run ahub launch-line <kind> --json from your terminal");
   const definition = kind && builtinDeclarationOf(kind);
   if (!kind || !definition || !definition.session.launchRecord || !["claude-channel", "codex-appserver"].includes(definition.transport)) return fail("no companion launch for this kind; use ahub launch-line claude --json or ahub launch-line codex --json");
   const executable = resolveLaunchExecutable(request.exec, { runtime: process.execPath, entry: join(import.meta.dir, "..", "main.js") });
-  if ("refusal" in executable) return fail(executable.refusal);
+  if ("refusal" in executable) return fail(`${executable.refusal}; see ahub help launch-line`);
   const hub = await connect();
   try {
     const { status } = await hub.request({ t: "status" });
