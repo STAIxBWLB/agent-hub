@@ -811,17 +811,18 @@ export async function startDaemon(opts: DaemonOptions) {
   };
   // #514b: undo resolves the managed checklist key, which is not a settings row, and every other key through the project-scoped lookup above (declared instances, the adapter catalog, a stale roster key).
   const undoableDef = (key: unknown): SettingDef | string => key === AUTONOMY_UNDO.key ? AUTONOMY_UNDO : key === LEARN_CHECKLIST.key ? LEARN_CHECKLIST : settingDef(key);
-  // #1810: the budget key of a peer is its account, plus `:<label>` when its session runs under a declared account. An undeclared home keeps the bare key (today's), a key built here
-  // resolves to itself (the budget requires an idempotent resolver), and no peer id contains a colon.
+  // #1810/#1941: declared kinds use `<kind>:<label>` or `<kind>:default`; other kinds keep the bare key.
+  // An account key resolves to itself, and no peer id contains a colon.
   // Any peer that carries an `accountLabel` (the channel peer does) reports it; this is a read of a display label, not a host branch on the peer class.
   // A session's label comes from its home; a daemon-owned instance's from its declared `account` (#1810 AC3), so both budget under `<kind>:<label>`.
   const peerAccountLabel = (peer: string): string | undefined => (bus.peers.get(peer) as { accountLabel?: string } | undefined)?.accountLabel ?? declarations[peer]?.account;
-  const accountOf = (peer: string): string => accountKeyFor(peer, definitionOf(peer)?.budget?.account, declarations[peer]?.kind, peerAccountLabel(peer));
+  const defaultAccountNamed = (account: string): boolean => Object.values(config.accounts ?? {}).some(declared => declared.kind === account); // #1941
+  const accountOf = (peer: string): string => accountKeyFor(peer, definitionOf(peer)?.budget?.account, declarations[peer]?.kind, peerAccountLabel(peer), defaultAccountNamed);
   // The account a handoff compares: the budget key, or just its kind when `budget.cross_account_handoff` is off (two labels of one kind are then siblings).
   const handoffAccountOf = (peer: string): string => config.budget.cross_account_handoff === false ? baseAccount(accountOf(peer)) : accountOf(peer);
   // #1810 AC3: a daemon-owned instance that names an account starts with that account's home in its kind's own variable. The home is read here from the loaded config and goes only into the child's environment.
   const instanceAccountEnv = (peer: string): NodeJS.ProcessEnv | undefined => instanceAccountEnvOf(declarations[peer]?.account, config.accounts, definitionOf(peer)?.session.configDirEnv);
-  const accountMembers = (account: string) => [...new Set([...SUPPORTED_PEERS, ...Object.keys(declarations)])].filter(peer => accountOf(peer) === account);
+  const accountMembers = (account: string, keyOf = accountOf) => [...new Set([...SUPPORTED_PEERS, ...Object.keys(declarations)])].filter(peer => keyOf(peer) === account);
   let rosterChanging: string | undefined;
   let kimiSessionMode: StartMode | undefined;
   let kimiAdmissionId: string | undefined;
@@ -2581,13 +2582,13 @@ export async function startDaemon(opts: DaemonOptions) {
     const headroom = budget.headroom(), rows = [...bus.peers].filter(([, peer]) => peer.state !== "offline");
     const reasons: string[] = [], notes: string[] = [];
     for (const [id] of rows) {
-      const definition = definitionOf(id), account = definition?.budget?.account ?? id;
+      const definition = definitionOf(id), account = accountOf(id);
       if (manualPaused.has(id)) reasons.push(`${id}: manual pause; ahub resume ${id}`);
       if (budget.record(account)) reasons.push(`${id}: paused quota window; inspect ahub budget or ahub budget resume ${id}`);
       if (definition && (!definition.budget || definition.budget.quotaExempt)) continue;
-      // Source availability belongs to the shared account, including its offline base and reviewer variants.
-      // The soft token window uses the same definition capability that resets it on resume.
-      const hasSource = accountMembers(account).some(member => {
+      // Quota reader capability belongs to the kind, even if its offline base has no account label.
+      // Read the pause and headroom under the exact account, including its label.
+      const hasSource = accountMembers(baseAccount(account), peer => baseAccount(accountOf(peer))).some(member => {
         const policy = definitionOf(member)?.budget;
         return !!policy?.reader || !!policy?.resetSoftTokensOnResume && config.budget.kimi_tokens_5h > 0;
       });
@@ -4727,7 +4728,7 @@ export async function startDaemon(opts: DaemonOptions) {
         // The file's own timestamp, not "now": a file left behind by yesterday's session is a stale reading, not a fresh one.
         for (const adapter of ADAPTERS.filter(adapter => adapter.transport === "claude-channel")) {
           const windows = readNativeQuota(adapter, usage.rate_limits);
-          if (windows) budget.report(adapter.kind, windows, false, Number(usage.at) || mtime, undefined,
+          if (windows) budget.report(accountKeyFor(adapter.kind, adapter.budget?.account, undefined, DEFAULT_ACCOUNT_LABEL, defaultAccountNamed), windows, false, Number(usage.at) || mtime, undefined,
             { forecastSession: { sessionId: usage.sessionId, launchId: usage.launchId } });
         }
       } catch {
