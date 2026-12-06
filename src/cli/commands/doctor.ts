@@ -46,7 +46,7 @@ function repairText(repairs: { suite: boolean; setup: boolean; path?: string }, 
   const setup = repairs.setup || (!repairs.suite && !repairs.path) ? `; repair: cd ${shellQuote(cwd)} && ahub setup` : "";
   const suite = repairs.suite ? "; suite-linked skills repair: run `asuite sync --tools ahub --apply`; if asuite refuses the link (no placement receipt), the link was not placed by asuite: remove it and rerun the sync" : "";
   const path = repairs.path ? `; running ahub ${VERSION} differs from the suite-installed ${repairs.path}: put the asuite user bin first on PATH and restart the hub` : "";
-  return `${setup}${suite}${path}`;
+  return repairs.path ? `${path}${setup ? `${setup} (run it with the ahub you just put first on PATH)` : ""}${suite}` : `${setup}${suite}`;
 }
 
 export async function run(context: CommandContext) {
