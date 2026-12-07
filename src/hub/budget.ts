@@ -738,8 +738,8 @@ export class Budget {
     }));
   }
 
-  /** #1971: per peer, the pace of its gating readings and the time until they run out at that burn; a peer with no usable pace is absent, never zero. */
-  pace(): Record<PeerId, { pace?: number; exhaustsInMs?: number }> {
+  /** #1971: per peer, the pace of its gating readings; a peer with no usable pace is absent, never zero. */
+  pace(): Record<PeerId, { pace?: number }> {
     return Object.fromEntries([...this.readings.keys()].flatMap(peer => { const row = accountPace(this.gating(peer), this.now()); return Object.keys(row).length ? [[peer, row]] : []; }));
   }
 
