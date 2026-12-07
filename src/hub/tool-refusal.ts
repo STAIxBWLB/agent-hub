@@ -39,6 +39,8 @@ export const POST_EFFECT_CAUSE_TEXT: Record<PostEffectCause, string> = {
   "check-runner-refused": "the check runner refused the check; the commit is recorded, retry hub_check_start",
 };
 
+const RECEIPT_DETAIL_CAP = 512;
+
 /** The error message stays fixed so ordinary error handlers cannot expose caller receipt detail. */
 export class PostEffectFailure extends Error {
   readonly cause: PostEffectCause;
@@ -46,7 +48,12 @@ export class PostEffectFailure extends Error {
 
   static completionRefused(refusal: PreEffectToolRefusal): PostEffectFailure {
     const failure = new PostEffectFailure("completion-refused");
-    failure.#receiptDetail = sanitize(refusal.message).slice(0, 512).toWellFormed();
+    const text = sanitize(refusal.message).toWellFormed();
+    const marker = " [...truncated...] ";
+    const available = RECEIPT_DETAIL_CAP - marker.length;
+    const prefixLength = Math.floor(available / 2);
+    failure.#receiptDetail = text.length <= RECEIPT_DETAIL_CAP ? text
+      : (text.slice(0, prefixLength) + marker + text.slice(-(available - prefixLength))).toWellFormed();
     return failure;
   }
 
