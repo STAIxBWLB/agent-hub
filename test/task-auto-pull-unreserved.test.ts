@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
-import { HUB, USER, type Envelope } from "../src/hub/envelope.ts";
+import { HUB, USER, newEnvelope, type Envelope } from "../src/hub/envelope.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { DEFAULT_TASK_SWEEP } from "../src/hub/task-sweep.ts";
@@ -116,7 +116,7 @@ test("the offline sweep moves only the unaccepted offer", async () => {
   expect(f.board.get(accepted.id)).toMatchObject({ owner: "codex", state: "in_progress" });
   expect(f.notices.filter(line => line.includes("accepted owner codex is offline"))).toHaveLength(1);
   expect(await until(() => f.claude.received.some(envelope => envelope.body.includes("accepted owner codex is offline")))).toBe(true);
-  f.clock.now += 305_000;
+  f.clock.now = f.board.get(accepted.id)!.history.findLast(entry => entry.sweep?.kind === "idle-owner")!.sweep!.at;
   await f.codex.start();
   await f.codex.stop();
   expect((await f.tasks.sweep(f.clock.now + 59_999)).filter(item => item.task === accepted.id)).toEqual([]);
@@ -193,4 +193,27 @@ test("a capacity decline queues one pull when the peer next reports idle", async
   await idle;
   await f.settled();
   expect(f.board.get(ready.id)?.owner).toBe("codex");
+});
+
+test("a swept offer is withdrawn before the detached former owner reconnects", async () => {
+  const f = await fixture(false);
+  await f.codex.start();
+  await f.kimi.start();
+  f.codex.busy();
+  const offered = await f.tasks.propose(USER, { title: "pending offer", class: "implement", owner: "codex" });
+  const original = f.board.get(offered.id)?.offer?.envelopeId;
+  expect(original).toBeDefined();
+  expect(f.bus.pendingEnvelopes("codex").map(envelope => envelope.id)).toContain(original);
+
+  f.clock.now = Date.now();
+  await f.codex.stop();
+  for (const elapsed of [61_000, 122_000, 183_000]) await f.tasks.sweep(f.clock.now + elapsed);
+  expect(f.board.get(offered.id)?.owner).toBe("kimi");
+  expect(f.bus.pendingEnvelopes("codex").map(envelope => envelope.id)).not.toContain(original);
+
+  const ping = newEnvelope(HUB, "connection check", { to: ["codex"] });
+  f.bus.publish(ping);
+  await f.codex.start();
+  expect(await until(() => f.codex.received.some(envelope => envelope.id === ping.id))).toBe(true);
+  expect(f.codex.received.map(envelope => envelope.id)).not.toContain(original);
 });
