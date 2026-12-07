@@ -4953,6 +4953,7 @@ var init_host = __esm(() => {
 });
 
 // node_modules/@staix/agent-review/src/core.ts
+var CORE_CONTRACT = "1.3.0";
 var init_core = __esm(() => {
   init_findings();
   init_anchor();
@@ -4966,9 +4967,34 @@ var init_core = __esm(() => {
   init_review_md();
 });
 
+// src/hub/arev-range.ts
+function arevContractOk(contract) {
+  const match = /^(\d+)\.(\d+)\.\d+$/.exec(typeof contract === "string" ? contract : "");
+  return match !== null && Number(match[1]) === AREV_CONTRACT_RANGE.major && Number(match[2]) >= AREV_CONTRACT_RANGE.minMinor;
+}
+function assertArevContract(contract) {
+  if (arevContractOk(contract))
+    return;
+  throw new Error(`the loaded @staix/agent-review declares CORE_CONTRACT ${JSON.stringify(contract)}, which this hub does not support (needs ${AREV_CONTRACT_RANGE.major}.${AREV_CONTRACT_RANGE.minMinor}.x or a later 1.x minor); install an agent-review release in ${AREV_RANGE} or upgrade agent-hub`);
+}
+var AREV_RANGE, AREV_CONTRACT_RANGE;
+var init_arev_range = __esm(() => {
+  init_package();
+  AREV_RANGE = package_default.dependencies["@staix/agent-review"];
+  AREV_CONTRACT_RANGE = { major: 1, minMinor: 3 };
+});
+
+// src/hub/arev-core.ts
+var init_arev_core = __esm(() => {
+  init_core();
+  init_arev_range();
+  init_core();
+  assertArevContract(CORE_CONTRACT);
+});
+
 // src/hub/review-findings.ts
 var init_review_findings = __esm(() => {
-  init_core();
+  init_arev_core();
 });
 
 // src/hub/sdlc-metrics.ts
@@ -5400,7 +5426,7 @@ var init_research_evidence = __esm(() => {
 
 // src/hub/review-anchor.ts
 var init_review_anchor = __esm(() => {
-  init_core();
+  init_arev_core();
 });
 
 // src/hub/review-comments.ts
