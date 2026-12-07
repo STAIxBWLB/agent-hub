@@ -795,6 +795,7 @@ export class Tasks {
       get publicMetadataText() { return host.publicMetadataText; },
       get publicTitle() { return host.publicTitle; },
       publicView: (...args) => this.publicView(...args),
+      enqueueAutoPull: run => this.enqueueAutoPull(run),
       queueAutoPulls: (...args) => this.queueAutoPulls(...args),
       releaseNotice: (...args) => this.releaseNotice(...args),
       requestCheck: (...args) => this.requestCheck(...args),
@@ -888,6 +889,7 @@ export class Tasks {
     });
     d.board.trackPlanRevisions = () => (d.sdlc?.config().mode ?? "off") !== "off";
     this.repositories = new TaskRepositories(d.cwd, d.repository);
+    d.board.onTaskCommitted = (task, previous) => this.backlog.observeReadiness(task, previous);
     d.board.proposalPlanner = task => this.proposalPlanner(task);
     for (const task of d.board.list()) this.warmRepository(task);
     if (d.coordination) {
@@ -2211,15 +2213,17 @@ export class Tasks {
   /** Queued or running auto pulls, so a recovery commit waits for them the way it waits for `checksPending` (#785 P1c): one that is mid-admission would otherwise write after the commit's digest. */
   autoPullsPending = (): number => this.autoPullsOpen;
   private queueAutoPulls(released: ReadonlySet<PeerId>, cause = "capacity released"): void {
-    for (const peer of released) {
-      this.autoPullsOpen++;
-      this.autoPulls = this.autoPulls.then(() => this.backlog.autoPull(peer, cause)).catch(() => { /* autoPull reports its own refusals */ }).finally(() => { this.autoPullsOpen--; });
-    }
+    for (const peer of released) this.enqueueAutoPull(() => this.backlog.autoPull(peer, cause));
   }
 
-  private autoBacklogOwner(task: Task, peer: PeerId): PeerId | undefined {
+  private enqueueAutoPull(run: () => Promise<void>): void {
+    this.autoPullsOpen++;
+    this.autoPulls = this.autoPulls.then(run).catch(() => { /* autoPull reports its own refusals */ }).finally(() => { this.autoPullsOpen--; });
+  }
+
+  private autoBacklogOwner(task: Task, peer?: PeerId): PeerId | undefined {
     const states = this.states();
-    const unavailable = Object.keys(states).filter(id => states[id] !== "idle" || id !== peer);
+    const unavailable = Object.keys(states).filter(id => states[id] !== "idle" || (peer !== undefined && id !== peer));
     return assign({ ...task, state: "proposed" }, states, this.d.routing(), {
       exclude: this.excluded(task), excludeOwners: [...unavailable, ...this.hubOfferFull(task), ...this.studyExcludedOwners(task)],
       waitsFor: this.waitsFor(task), ...this.weights(task.class, task),

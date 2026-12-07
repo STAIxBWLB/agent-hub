@@ -2028,8 +2028,8 @@
     {
       "id": "split-after-commit-observation",
       "file": "src/hub/board.ts",
-      "search": "if (this.pendingChanges) { this.pendingChanges.push({ task, entry }); return; }",
-      "replacement": "if (false) { this.pendingChanges!.push({ task, entry }); return; }",
+      "search": "if (this.pendingChanges) { this.pendingChanges.push({ task, entry, previous }); return; }",
+      "replacement": "if (false) { this.pendingChanges!.push({ task, entry, previous }); return; }",
       "testFile": "test/planner-split.test.ts",
       "testName": "backlog split commits a child DAG and undo provenance without partial callbacks (#263)"
     },

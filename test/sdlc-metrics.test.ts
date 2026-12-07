@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { BacklogReadyPeer, expectReadyPull } from "./helpers/backlog-ready.ts";
 import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
@@ -136,13 +137,13 @@ test("[bands] validates every field and refuses the unknown with its path (AC8)"
 const close: (() => void)[] = [];
 afterEach(() => { for (const fn of close.splice(0)) fn(); });
 const DEFAULT_RIG_BANDS = { rework_rounds: { window: 10, min_samples: 8, min_delta: 0 } };
-function rig(bands: object | null = DEFAULT_RIG_BANDS) {
+function rig(bands: object | null = DEFAULT_RIG_BANDS, unreserved?: boolean) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-metrics-")), board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0 });
   const roles = { claude: ["planner", "reviewer"], codex: ["implementer"] };
   const notices: string[] = [];
-  const deps: TasksDeps = { cwd, board, bus, roles, project: "fixture", repository: "o/r", routing: () => loadRouting(cwd), notify: line => notices.push(line), sdlc: { config: () => sdlcConfig({ mode: "advise", ...(bands ? { bands } : {}) }), gh: async () => ({ code: 1, stdout: "" }) } };
+  const deps: TasksDeps = { cwd, board, bus, roles, autoPull: () => unreserved !== undefined, autoPullUnreserved: () => unreserved === true, project: "fixture", repository: "o/r", routing: () => loadRouting(cwd), notify: line => notices.push(line), sdlc: { config: () => sdlcConfig({ mode: "advise", ...(bands ? { bands } : {}) }), gh: async () => ({ code: 1, stdout: "" }) } };
   close.push(() => { bus.closeJournal(); board.close(); rmSync(cwd, { recursive: true, force: true }); });
-  return { board, tasks: new Tasks(deps), notices };
+  return { board, bus, tasks: new Tasks(deps), notices };
 }
 /** A finished task with `rework` changes_requested rounds, written through the board like the flow does. */
 function finished(board: Board, rework: number) {
@@ -512,3 +513,15 @@ test("#1555 the live metrics projection retains isolated run heads", () => {
   board.update(t.id, "claude", "approved", { state: "approved" });
   expect(tasks.sdlcMetrics("claude").metrics.first_pass_check).toMatchObject({ n: 1, unknown: 0, rate: 1 });
 });
+
+for (const enabled of [false, true]) {
+  test(`#1993 control-band follow-up readiness, auto_pull_unreserved=${enabled}`, async () => {
+    const f = rig(undefined, enabled), peer = new BacklogReadyPeer("claude");
+    f.bus.add(peer);
+    await peer.start();
+    for (const rework of [1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 9]) finished(f.board, rework);
+    const created = f.tasks.proposeFromBands();
+    expect(created).toHaveLength(1);
+    await expectReadyPull(f, created[0]!, enabled);
+  });
+}
