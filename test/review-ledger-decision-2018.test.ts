@@ -6,8 +6,8 @@ import { ledgerPath } from "@staix/agent-review/core";
 import { recordHubReview, type HubReviewRecord } from "../src/hub/review-ledger.ts";
 import { reviewScratch } from "./helpers/review-fixture.ts";
 
-// #2018: a person's `arev decide` restarts the hub's round count. The hub reads `rounds.stop` from the pinned AREV core, so a core that
-// ignores `decision` events keeps holding a task the person already decided to continue: at 0.20.1 this test reports round 4 with stop true.
+// #2018: a person's `arev decide` restarts the ledger round count the hub reads from the pinned AREV core's `rounds`. A core that ignores
+// `decision` events keeps counting the earlier heads: at 0.20.1 this test reports round 4 with stop true. It asserts only the ledger round count.
 const cleanups: (() => void)[] = [];
 const savedHome = process.env.AGENTHUB_HOME;
 afterEach(() => { for (const f of cleanups.splice(0).reverse()) f(); if (savedHome === undefined) delete process.env.AGENTHUB_HOME; else process.env.AGENTHUB_HOME = savedHome; });
@@ -49,7 +49,7 @@ const record = (dir: string, head: string, ids: string[]): HubReviewRecord => ({
 const decide = (dir: string, as: "continue" | "redesign" | "narrow" | "split") =>
   appendFileSync(ledgerPath(dir), JSON.stringify({ v: 1, type: "decision", at: new Date().toISOString(), pr: 9, as, rationale: "the person chose to go on" }) + "\n");
 
-test("#2018 a person's decision after a stop restarts the hub round count, so the next rejection does not hold the task again", () => {
+test("#2018 a person's decision after a stop restarts the ledger round count", () => {
   const { dir, heads } = repoWithHeads(3, 4);
   const target = { cwd: dir, base: "origin/main", privatePath: () => false };
   const first = recordHubReview(record(dir, heads[0]!, ["bugs:one"]), target);
@@ -60,8 +60,7 @@ test("#2018 a person's decision after a stop restarts the hub round count, so th
   expect(third).toMatchObject({ kind: "recorded", rounds: { round: 3, changesRequested: 3, stop: true } });
 
   decide(dir, "continue");
-  // After the decision the same three heads no longer count, so this fourth rejection is round 1 again and does not stop: the task stays with
-  // its owner instead of being held and asking the person a second time.
+  // After the decision the same three heads no longer count, so this fourth rejection is round 1 again and the ledger signal does not stop.
   const fourth = recordHubReview(record(dir, heads[3]!, ["bugs:four"]), target);
   expect(fourth).toMatchObject({ kind: "recorded", rounds: { round: 1, changesRequested: 1, stop: false } });
 });
