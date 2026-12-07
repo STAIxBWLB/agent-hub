@@ -5,6 +5,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - `hub_review` refuses a code-task verdict (approved or changes_requested) whose coverage accounts for none of the review brief's reviewable paths in advise and enforce, with the message enforce already gave and before any effect; partial coverage in advise records the gap in the note for a verdict that is not a ledger-bound approval, and an unavailable brief writes no AREV record with empty coverage (Refs #2020).
+- When managed work has already been committed, Pi now receives the hub's reason for refusing completion so it can correct the request and re-file. The hub log keeps only the cause code (Refs #2017).
+
 - When the agent-suite MCP shim would be replaced, `ahub doctor` points to `amem doctor` for memory capture checks (Refs #1996).
 - A re-filed `hub_task_done` completes when the task branch still ends at the commit the hub recorded, the state a push or
   PR step that failed after the hub's commit leaves behind: the hub pushes the validated commit by SHA, reads exactly

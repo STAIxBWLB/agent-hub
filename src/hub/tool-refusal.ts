@@ -1,3 +1,5 @@
+import { sanitize } from "./envelope.ts";
+
 /** A hub guard proved this request was refused before any task or board effect (screen telemetry is allowed). Never wrap arbitrary failures in this type. */
 export class PreEffectToolRefusal extends Error {
   constructor(message: string) {
@@ -7,8 +9,7 @@ export class PreEffectToolRefusal extends Error {
 }
 
 /**
- * #2002 S1a: a throw that runs after its effect may already exist names itself with one of these codes and nothing else. A receipt or a
- * log line renders only POST_EFFECT_CAUSE_TEXT[cause], so no free text from an error, a caller or a subprocess reaches either sink.
+ * #2002 S1a: a throw that runs after its effect may already exist carries one of these codes. The optional completion refusal detail is private to the calling receipt.
  * One code per site (file:line on main a8f004b47): commit-push-failed (tasks.ts:5873), authority-changed (tasks.ts:5876, 5913, 5915),
  * origin-changed (tasks.ts:5883, 5889), pr-identity-unavailable (tasks.ts:5885-5887), completion-refused (tasks.ts:6146),
  * check-commit-failed (tasks.ts:5911), check-unavailable (task-ops.ts:171), check-runner-busy and check-runner-refused
@@ -38,12 +39,26 @@ export const POST_EFFECT_CAUSE_TEXT: Record<PostEffectCause, string> = {
   "check-runner-refused": "the check runner refused the check; the commit is recorded, retry hub_check_start",
 };
 
-/**
- * A failure whose effect may already have happened. It carries a code only, and its message comes from the table in the constructor, so a
- * receipt that never reads `message` can still say what happened, and nothing caller- or subprocess-derived can ride along.
- */
+const RECEIPT_DETAIL_CAP = 512;
+
+/** The error message stays fixed so ordinary error handlers cannot expose caller receipt detail. */
 export class PostEffectFailure extends Error {
   readonly cause: PostEffectCause;
+  #receiptDetail?: string;
+
+  static completionRefused(refusal: PreEffectToolRefusal): PostEffectFailure {
+    const failure = new PostEffectFailure("completion-refused");
+    const text = sanitize(refusal.message).toWellFormed();
+    const marker = " [...truncated...] ";
+    const available = RECEIPT_DETAIL_CAP - marker.length;
+    const prefixLength = Math.floor(available / 2);
+    failure.#receiptDetail = text.length <= RECEIPT_DETAIL_CAP ? text
+      : (text.slice(0, prefixLength) + marker + text.slice(-(available - prefixLength))).toWellFormed();
+    return failure;
+  }
+
+  get receiptDetail(): string | undefined { return this.#receiptDetail; }
+
   constructor(cause: PostEffectCause) {
     super(POST_EFFECT_CAUSE_TEXT[cause]);
     this.name = "PostEffectFailure";

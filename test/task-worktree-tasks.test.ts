@@ -24,7 +24,7 @@ class Peer extends BasePeer {
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); });
 
-async function rig(options: { pushed?: boolean; gh?: SdlcGh; mode?: "off" | "advise"; turnFree?: boolean } = {}) {
+async function rig(options: { pushed?: boolean; gh?: SdlcGh; mode?: "off" | "advise"; turnFree?: boolean; inspectSpecs?: ConstructorParameters<typeof Tasks>[0]["inspectSpecs"] } = {}) {
   const base = mkdtempSync(join(tmpdir(), "ahub-task-worktree-tasks-")); cleanup.push(() => rmSync(base, { recursive: true, force: true })); // registered before anything can throw
   const dir = realPath(base), cwd = join(dir, "project"), state = join(dir, "state");
   mkdirSync(cwd); mkdirSync(state); mkdirSync(join(cwd, ".agenthub"), { recursive: true });
@@ -45,7 +45,7 @@ async function rig(options: { pushed?: boolean; gh?: SdlcGh; mode?: "off" | "adv
     applies: worktrees.applies, available: () => worktrees.available(), create: worktrees.create.bind(worktrees), describe: worktrees.describe.bind(worktrees), remove: worktrees.remove.bind(worktrees),
     commitAndPush: async (input: Parameters<TaskWorktrees["commitAndPush"]>[0]) => { const result = await worktrees.commitAndPush(input); return result.ok ? { ...result, pushed: true } : result; },
   } : worktrees;
-  const tasks = new Tasks({ cwd, board, bus, project: "fixture", roles: { claude: ["planner"] }, routing: () => loadRouting(cwd), notify: line => notices.push(line), wipLimit: () => 5,
+  const tasks = new Tasks({ cwd, board, bus, inspectSpecs: options.inspectSpecs, project: "fixture", roles: { claude: ["planner"] }, routing: () => loadRouting(cwd), notify: line => notices.push(line), wipLimit: () => 5,
     ...(options.pushed ? { repository: "example/repo" } : {}), sdlc: { config: () => sdlcConfig({ mode: options.mode ?? "off" }), ...(options.gh ? { gh: options.gh } : {}) }, taskWorktree: port,
     ...(options.turnFree ? { turnFree: () => true, capable: () => true, idle: () => false, treeHash: () => "same", integrationFacts: () => ({ id: "facts", text: "facts" }), factsCurrent: () => true } : {}),
     capabilities: () => ({ pi: { tests: true, spec: true, network: true, worktree: true }, codex: { tests: true, spec: true, network: true, worktree: true } }) });
@@ -345,4 +345,37 @@ test("a rejected runner in the managed PR lookup reaches neither sink through th
   expect(receipt).not.toContain(token);
   expect(lines[0]).toBe("pi tool hub_task_done stayed unsettled: withheld");
   expect(lines[0]).not.toContain(token);
+});
+
+test("a managed done receipt names the refused spec_ack and the corrected re-file reuses the commit", async () => {
+  const f = await rig({ inspectSpecs: async (_task, head) => ({ head, complete: true, errors: 0,
+    unchanged: [{ id: "worktree", title: "Worktree", path: "docs/design/worktree.md" }], changed: [] }) });
+  const task = f.offer("pi");
+  f.board.update(task.id, "user", "reviewer changed", { reviewer: "codex" });
+  f.tasks.accept("pi", task.id);
+  const branch = `task/${task.id}-pi`;
+  const base = f.git("rev-parse", branch);
+  writeFileSync(join(f.cwd, ".worktrees", `pi-${task.id}`, "a.txt"), "edited\n");
+  const lines: string[] = [];
+  const receipts = new PiToolReceipts(join(f.state, "receipts.db"), { warn: line => lines.push(line) });
+  receipts.setRegistered(name => name === "hub_task_done");
+  const file = (call: string, id: string) => {
+    const spec_ack = [{ id, reason: "No design change" }];
+    return receipts.execute("session", call, "hub_task_done", { task: task.id, spec_ack }, async () => {
+      const refs = await f.tasks.worktreeHandoff("pi", task.id, { paths: ["a.txt"] });
+      return (await f.tasks.done("pi", task.id, "finished", refs, undefined, spec_ack)).state;
+    });
+  };
+  try {
+    const refused = await file("first", "task-board");
+    expect(refused).toContain("the worktree was committed before completion was refused");
+    expect(refused).toContain("spec_ack task-board does not name a covering spec that is unchanged at this head");
+    expect(lines).toEqual(["pi tool hub_task_done stayed unsettled: completion-refused"]);
+    expect(f.board.get(task.id)?.state).toBe("in_progress");
+    const head = f.git("rev-parse", branch);
+    expect(await file("second", "worktree")).toBe("in_review");
+    expect(f.board.get(task.id)?.refs.commit).toBe(head);
+    expect(f.git("rev-parse", branch)).toBe(head);
+    expect(f.git("rev-list", "--count", `${base}..${branch}`)).toBe("1");
+  } finally { await receipts.close(); }
 });

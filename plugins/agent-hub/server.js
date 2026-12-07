@@ -2573,7 +2573,9 @@ var init_control_client = __esm(() => {
 });
 
 // src/hub/tool-refusal.ts
-var init_tool_refusal = () => {};
+var init_tool_refusal = __esm(() => {
+  init_envelope();
+});
 
 // src/hub/conductor-peer.ts
 var init_conductor_peer = __esm(() => {
