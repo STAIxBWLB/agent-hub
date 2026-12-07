@@ -774,7 +774,6 @@ export class Tasks {
       fillPick: (...args) => this.fillPick(...args),
       fillSlot: (...args) => this.fillSlot(...args),
       autoBacklogOwner: (...args) => this.autoBacklogOwner(...args),
-      queueBacklogReady: (...args) => this.queueBacklogReady(...args),
       readyOrder: this.readyOrder,
       hasPersonReservation: (...args) => this.hasPersonReservation(...args),
       health: (...args) => this.health(...args),
@@ -1429,7 +1428,6 @@ export class Tasks {
       if (this.isPii({ signals }) || !this.candidateTextAllowed(`${card.title}\n${card.detail}`)) continue;
       const proposal = this.d.board.propose(HUB, { ...draft, class: "plan", backlog: true, signals });
       this.incomingBacklog.add(proposal.id); keys.add(key); created.push(proposal.id);
-      this.queueBacklogReady(proposal);
     }
     for (const id of created) this.releaseNotice(`task #${id}: checklist removal candidate proposed in the backlog`);
   }
@@ -1461,7 +1459,6 @@ export class Tasks {
       if (this.isPii({ signals }) || !this.candidateTextAllowed(`${card.title}\n${draft.detail}`)) continue;
       const proposal = this.d.board.propose(HUB, { ...draft, class: "plan", backlog: true, signals });
       this.incomingBacklog.add(proposal.id); keys.add(criterionKey(group)); created.push(proposal.id);
-      this.queueBacklogReady(proposal);
     }
     for (const id of created) this.releaseNotice(`task #${id}: recurring unmet criterion candidate proposed in the backlog`);
   }
@@ -1494,7 +1491,6 @@ export class Tasks {
       if (this.isPii({ signals }) || !this.candidateTextAllowed(`${title}\n${detail}`)) continue;
       const proposal = this.d.board.propose(HUB, { ...draft, class: "plan", backlog: true, signals });
       this.incomingBacklog.add(proposal.id); keys.add(key); created.push(proposal.id);
-      this.queueBacklogReady(proposal);
     }
     for (const id of created) this.releaseNotice(`task #${id}: recurring review finding amendment proposed in the backlog`);
   }
@@ -1526,7 +1522,6 @@ export class Tasks {
       if (this.isPii({ signals }) || !this.candidateTextAllowed(`${title}\n${detail}`)) continue;
       const proposal = this.d.board.propose(HUB, { ...draft, class: kind === "validation" ? "triage" : "plan", backlog: true, signals });
       this.incomingBacklog.add(proposal.id); keys.add(key); created.push(proposal.id);
-      this.queueBacklogReady(proposal);
     }
     for (const id of created) this.releaseNotice(`task #${id}: finding follow-up proposed in the backlog`);
   }
@@ -2214,22 +2209,15 @@ export class Tasks {
   /** Queued or running auto pulls, so a recovery commit waits for them the way it waits for `checksPending` (#785 P1c): one that is mid-admission would otherwise write after the commit's digest. */
   autoPullsPending = (): number => this.autoPullsOpen;
   private queueAutoPulls(released: ReadonlySet<PeerId>, cause = "capacity released"): void {
-    for (const peer of released) this.enqueueAutoPull(() => this.backlog.autoPull(peer, cause));
+    for (const peer of released) {
+      this.autoPullsOpen++;
+      this.autoPulls = this.autoPulls.then(() => this.backlog.autoPull(peer, cause)).catch(() => { /* autoPull reports its own refusals */ }).finally(() => { this.autoPullsOpen--; });
+    }
   }
 
-  private queueBacklogReady(card: Task): void {
-    if (this.d.autoPull?.() !== true || this.d.autoPullUnreserved?.() !== true || card.state !== "backlog" || card.reserved) return;
-    this.enqueueAutoPull(() => this.backlog.pullNewlyReady(card.id));
-  }
-
-  private enqueueAutoPull(run: () => Promise<void>): void {
-    this.autoPullsOpen++;
-    this.autoPulls = this.autoPulls.then(run).catch(() => { /* autoPull reports its own refusals */ }).finally(() => { this.autoPullsOpen--; });
-  }
-
-  private autoBacklogOwner(task: Task, peer?: PeerId): PeerId | undefined {
+  private autoBacklogOwner(task: Task, peer: PeerId): PeerId | undefined {
     const states = this.states();
-    const unavailable = Object.keys(states).filter(id => states[id] !== "idle" || (peer !== undefined && id !== peer));
+    const unavailable = Object.keys(states).filter(id => states[id] !== "idle" || id !== peer);
     return assign({ ...task, state: "proposed" }, states, this.d.routing(), {
       exclude: this.excluded(task), excludeOwners: [...unavailable, ...this.hubOfferFull(task), ...this.studyExcludedOwners(task)],
       waitsFor: this.waitsFor(task), ...this.weights(task.class, task),
@@ -2530,7 +2518,6 @@ export class Tasks {
     for (const [index, child] of result.children.entries()) {
       this.incomingBacklog.add(child.id);
       if (screening) { this.recordScreen(child.id, "task", verdicts[index], inherited[index]); if (verdicts[index]?.label === "unknown") this.releaseNotice(`task #${child.id}: the PII screen gave no verdict (${verdicts[index]!.miss}); it is handled as a PII task`); }
-      this.queueBacklogReady(child);
     }
     this.planningRecorded({ by, task: id, fields: ["split", "deps"], revision: result.parent.planningRevision! });
     return result;
@@ -2608,7 +2595,7 @@ export class Tasks {
     let approved: Task[];
     try { approved = this.d.board.approveDrafts(family.map(task => task.id), by, by === USER ? "intake approved by the person" : `intake approved by the conductor ${by}`); }
     catch (error) { throw new PreEffectToolRefusal((error as Error).message); }
-    for (const task of approved) { this.incomingBacklog.add(task.id); this.queueBacklogReady(task); }
+    for (const task of approved) this.incomingBacklog.add(task.id);
     this.releaseNotice(`intake draft #${id} approved: ${approved.length} backlog card${approved.length === 1 ? "" : "s"}`);
     return approved;
   }
@@ -2771,7 +2758,6 @@ export class Tasks {
     if (defaulted) task = this.d.board.update(task.id, "hub", "class defaulted", {}, "class implement for a claim without one");
     if (backlog) {
       this.incomingBacklog.add(task.id);
-      this.queueBacklogReady(task);
       this.releaseNotice(`task ${this.publicTitle(task)} backlogged by ${by} [${profileTaskLabel(task)}]`);
       return task;
     }
@@ -3358,7 +3344,7 @@ export class Tasks {
     const plannedMove = opts.planner || this.plannerPullRecord(task)?.pull === true && (by === HUB || opts.roster) && (opts.reason !== "manual" || opts.roster);
     // #1626 A: an owner choice the hub makes on its own never offers a peer that must refuse it. A person's or conductor's explicit assignment, a claim and a roster move stay as they were.
     const hubOffer = !opts.roster && !opts.override && !opts.claim && !opts.namedOwner && !opts.conductorManual && !opts.queueOverride && !opts.plannerPull && this.plannerPullRecord(task)?.pull !== true && opts.reason !== "budget" && opts.reason !== "offline" && (by === HUB || !opts.candidates); // a pause or offline relay moves work that already has an owner, so it is not an offer
-    const plannerFull = plannedMove ? this.plannerFull(task) : hubOffer ? this.hubOfferFull(task) : [];
+    const plannerFull = hubOffer || opts.withdrawPreviousOffer ? this.hubOfferFull(task) : plannedMove ? this.plannerFull(task) : [];
     const a = assign(opts.plannerPull ? { ...task, state: "proposed" } : task, this.states(), this.d.routing(), { exclude: [...(opts.override ? [] : this.excluded(task)), ...(opts.exclude ?? []), ...(opts.event === "escalated" && task.owner ? [task.owner] : [])], excludeOwners: [...plannerFull, ...this.studyExcludedOwners(task)], ...(opts.candidates ? { candidates: opts.candidates } : {}), waitsFor: waits, ...this.weights(task.class, task), ...(opts.namedOwner ? { namedOwner: opts.namedOwner } : {}), // A self-claim hands over no envelope; reviewer admission remains automatic.
       contextOverride: !!(opts.queueOverride || opts.claim),
       ...(opts.queueOverride || opts.claim ? { queueOverride: opts.queueOverride ?? "owner" as const } : {}) });
@@ -4449,7 +4435,6 @@ export class Tasks {
       if (this.isPii({ signals }) || !this.candidateTextAllowed(`${title}\n${detail}`)) continue;
       const proposal = this.d.board.propose(HUB, { ...draft, class: diagnose ? "triage" : "plan", backlog: true, signals });
       this.incomingBacklog.add(proposal.id); seen.add(full); open.add(band.metric); created.push(proposal.id);
-      this.queueBacklogReady(proposal);
     }
     for (const id of created) this.releaseNotice(`task #${id}: SDLC control band breach proposed in the backlog`);
     return created;

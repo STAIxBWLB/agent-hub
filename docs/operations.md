@@ -3937,9 +3937,8 @@ the other machine-local policies it is ignored there with a log line.
 
 `tasks.auto_pull_unreserved` (default off, machine-local and live) also requires
 `tasks.auto_pull`. When no reserved card is ready for a peer, the hub checks
-unreserved Backlog in ready order before To Do. New or newly ready unreserved
-cards are considered immediately through routing across attached peers with a
-free slot. The hub acts for the recorded planner and adds `(unreserved)` after
+unreserved Backlog in ready order before To Do. The hub checks on attachment, idle and capacity release. Immediate pickup
+when an unreserved card becomes ready is deferred to hub task 1435. The hub acts for the recorded planner and adds `(unreserved)` after
 the peer in the pull reason. Draft, pinned, person-run, private, planner-less,
 blocked, future-start and frozen-release cards stay in Backlog.
 

@@ -37,7 +37,7 @@ async function fixture(unreserved = true, autoPull = true, plannerRostered = tru
       return { ...routing, classes: { ...routing.classes, implement: { ...routing.classes.implement, peers: ["codex", "kimi"] } } };
     },
     sdlc: {
-      config: () => sdlcConfig({ mode: "advise", bands: { rework_rounds: { window: 10, min_samples: 8, min_delta: 0 } } }),
+      config: () => sdlcConfig({ mode: "advise" }),
       gh: async () => ({ code: 1, stdout: "" }),
     },
     sweep: { ...DEFAULT_TASK_SWEEP, enabled: true, auto_reassign: true, unaccepted_min: 1, idle_min: 1, ladder_min: 1 },
@@ -81,28 +81,6 @@ test("unreserved pickup skips protected and unready cards", async () => {
   for (const excluded of exclusions) expect(f.board.get(excluded.id)?.state).toBe("backlog");
 });
 
-test("a new ready card is offered once and a recovery hold delays pickup", async () => {
-  const f = await fixture();
-  await f.codex.start();
-  f.bus.setRecoveryHold(true);
-  const waiting = await f.tasks.propose(USER, { class: "implement", title: "held", backlog: true });
-  await f.settled();
-  expect(f.board.get(waiting.id)?.state).toBe("backlog");
-  f.bus.setRecoveryHold(false);
-  await f.codex.stop();
-  await f.codex.start();
-  await f.settled();
-  expect(f.board.get(waiting.id)?.owner).toBe("codex");
-  await f.kimi.start();
-  const ready = await f.tasks.propose(USER, { class: "implement", title: "ready", backlog: true });
-  await f.settled();
-  const saved = f.board.get(ready.id);
-  expect(saved?.owner).toBe("kimi");
-  expect(saved?.history.filter(row => row.event === "backlog pulled")).toMatchObject([
-    { note: "auto_pull: backlog ready for kimi (unreserved); hub acted for planner claude" },
-  ]);
-});
-
 test("the offline sweep moves only the unaccepted offer", async () => {
   const f = await fixture(false);
   await f.codex.start();
@@ -140,31 +118,6 @@ test("simultaneous availability triggers pull a ready backlog card only once", a
   const saved = f.board.get(waiting.id);
   expect(["codex", "kimi"]).toContain(saved?.owner ?? "");
   expect(saved?.history.filter(row => row.event === "backlog pulled")).toHaveLength(1);
-});
-
-test("a ready reservation takes the last slot before newly ready unreserved work", async () => {
-  const f = await fixture();
-  await f.codex.start();
-  await f.settled();
-  const reserved = f.card({ reserved: "codex" });
-  const unreserved = await f.tasks.propose(USER, { title: "new unreserved work", class: "implement", backlog: true });
-  await f.settled();
-  expect(f.board.get(reserved.id)?.owner).toBe("codex");
-  expect(f.board.get(unreserved.id)).toMatchObject({ state: "backlog", owner: null });
-});
-
-test("backlog split immediately offers only the ready child", async () => {
-  const f = await fixture();
-  await f.codex.start();
-  await f.settled();
-  const parent = f.card();
-  const { children: [ready, waiting] } = await f.tasks.splitBacklog("claude", {
-    id: parent.id, revision: 0, reason: "sequence the work",
-    parts: [{ title: "ready part" }, { title: "dependent part", afterParts: [0] }],
-  });
-  await f.settled();
-  expect(f.board.get(ready!.id)?.owner).toBe("codex");
-  expect(f.board.get(waiting!.id)).toMatchObject({ state: "backlog", owner: null });
 });
 
 
@@ -238,25 +191,6 @@ test("ready backlog auto-pull respects a person's manual unassignment", async ()
   expect(f.board.get(offered.id)).toMatchObject({ state: "backlog", owner: null });
 });
 
-test("a generated control-band card is immediately offered to the idle planner", async () => {
-  const f = await fixture();
-  for (const rounds of [1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 9]) {
-    const task = f.board.propose(USER, { title: "prior work", class: "implement" });
-    f.board.update(task.id, "codex", "accepted", { state: "in_progress", owner: "codex" });
-    for (let round = 0; round < rounds; round++) {
-      f.board.update(task.id, "codex", "done", { state: "in_review" });
-      f.board.update(task.id, "claude", "changes_requested", { state: "changes_requested" });
-      f.board.update(task.id, "codex", "accepted", { state: "in_progress" });
-    }
-    f.board.update(task.id, "codex", "done", { state: "in_review" });
-    f.board.update(task.id, "claude", "approved", { state: "approved" });
-  }
-  const created = f.tasks.proposeFromBands();
-  expect(created).toHaveLength(1);
-  await f.settled();
-  expect(f.board.get(created[0]!)).toMatchObject({ class: "plan", state: "proposed", owner: "claude" });
-});
-
 
 test("offline sweep skips an offer reassigned while delivering an earlier offer", async () => {
   const f = await fixture(false);
@@ -275,4 +209,28 @@ test("offline sweep skips an offer reassigned while delivering an earlier offer"
   const moved = f.board.update(later.id, USER, "reassigned", { owner: "claude" });
   expect((await pending).some(row => row.task === later.id)).toBe(false);
   expect(f.board.get(later.id)).toEqual(moved);
+});
+
+test("offline sweep rechecks capacity backoff after awaiting plan admission", async () => {
+  const f = await fixture(false, false);
+  await f.codex.start();
+  await f.kimi.start();
+  const card = f.card();
+  const pulled = f.board.pullAssigned(card.id, HUB, "codex", 0, "planner pull", false, null, "offer", {}, card.history.length);
+  f.board.update(pulled.id, USER, "plan reviewed", { sdlc: { stage: "build",
+    planReview: { planner: "claude", planningRevision: pulled.planningRevision!, recordedAt: Date.now() } } });
+  f.clock.now = Date.now();
+  await f.codex.stop();
+  for (const elapsed of [61_000, 122_000]) await f.tasks.sweep(f.clock.now + elapsed);
+
+  const pending = f.tasks.sweep(f.clock.now + 183_000);
+  expect(f.notices.some(line => line.includes("Owner reassignment suggestion: kimi"))).toBe(true);
+  const other = f.card();
+  f.board.pullAssigned(other.id, HUB, "kimi", 0, "another pull", false, null, "offer", {}, other.history.length);
+  f.kimi.busy();
+  await f.tasks.decline("kimi", other.id, "at capacity", true);
+  await pending;
+  expect(f.board.get(other.id)?.state).toBe("backlog");
+  expect(f.board.get(card.id)?.owner).toBe("codex");
+  expect(f.board.get(card.id)?.history.some(entry => entry.event === "reassigned")).toBe(false);
 });

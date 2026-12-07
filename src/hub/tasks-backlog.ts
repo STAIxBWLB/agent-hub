@@ -24,7 +24,6 @@ interface BacklogHost {
   fillPick: Tasks["fillPick"];
   fillSlot: Tasks["fillSlot"];
   autoBacklogOwner: Tasks["autoBacklogOwner"];
-  queueBacklogReady: Tasks["queueBacklogReady"];
   readyOrder: Tasks["readyOrder"];
   hasPersonReservation: Tasks["hasPersonReservation"];
   health: Tasks["health"];
@@ -109,7 +108,6 @@ export class BacklogDomain {
         if (card.deps?.includes(task.id) && !this.host.waitsFor(card).length && !plannedStartPending(card, now)) {
           for (const planner of this.host.taskPlanner(card)) add(planner, undefined, card.id);
           if (card.reserved) readied.add(card.reserved);
-          else this.host.queueBacklogReady(card);
         }
       }
       // #1801: a dependent that already has an owner is ready too; the planner sees it beside the reserved ready ones.
@@ -163,7 +161,7 @@ export class BacklogDomain {
     return this.host.taskPlanner(card).find(planner => this.d.bus.isRostered(planner));
   }
 
-  unreservedOwner(card: Task, peer?: PeerId): PeerId | undefined {
+  unreservedOwner(card: Task, peer: PeerId): PeerId | undefined {
     if (!this.unreservedEnabled() || card.state !== "backlog" || card.owner || card.reserved || !this.autoPullPlanner(card)
       || this.host.isPii(card) || this.host.personUnassigned(card)
       || card.pinned || card.needsPerson || card.draft || !taskCanPlan(card) || this.host.waitsFor(card).length
@@ -177,15 +175,9 @@ export class BacklogDomain {
     return this.d.board.list("backlog").sort(this.host.readyOrder).find(card => this.unreservedOwner(card, peer) === peer);
   }
 
-  async pullNewlyReady(id: number): Promise<void> {
-    const card = this.d.board.get(id);
-    const peer = card && this.unreservedOwner(card);
-    if (peer && card) await this.autoPull(peer, "backlog ready", card);
-  }
-
-  async autoPull(peer: PeerId, cause: string, newlyReady?: Task): Promise<void> {
+  async autoPull(peer: PeerId, cause: string): Promise<void> {
     if (!this.autoPullAdmitted()) return;
-    const card = this.host.topReservedReady(peer, undefined, true) ?? newlyReady ?? this.unreservedPick(peer);
+    const card = this.host.topReservedReady(peer, undefined, true) ?? this.unreservedPick(peer);
     if (!card) { await this.host.fillSlot(peer, cause); return; }
     const unreserved = !card.reserved;
     // The planner of record is the card's own: its bound planner, else the first current holder, and it must be rostered. A private card never gets here (topReservedReady skips it).
@@ -485,7 +477,6 @@ export class BacklogDomain {
     this.host.planningRecorded({ by, task: task.id, fields: Object.keys(patch), revision: updated.planningRevision! });
     if (updated.state === "backlog" && updated.reserved && ["reserved", "pinned", "deps", "plannedStart", "release", "needsPerson"].some(key => Object.hasOwn(patch, key)) && this.d.autoPull?.() === true)
       this.host.queueAutoPulls(new Set([updated.reserved]), "backlog planned");
-    else this.host.queueBacklogReady(updated);
     return updated; // persistence/readback failures must never claim no effect
   }
 
