@@ -7462,8 +7462,8 @@ export class Tasks {
   async applyArevVerdict(input: ArevVerdict): Promise<Task> {
     const task = this.need(input.task, false, true);
     if (this.isPii(task)) throw new PreEffectToolRefusal("a [pii] task takes a person verdict through hub_review");
-    if (task.state !== "in_review") throw new PreEffectToolRefusal(`task #${task.id} is ${task.state}, not in_review`);
-    if (this.reviewHead(task) !== input.head) throw new PreEffectToolRefusal(`task #${task.id}'s head moved from ${input.head}; the AREV record is for the old head`);
+    if (task.state !== "in_review") throw new PreEffectToolRefusal(`task #${task.id} is ${task.state}, not in_review; read it with hub_task_show before any verdict`);
+    if (this.reviewHead(task) !== input.head) throw new PreEffectToolRefusal(`task #${task.id}'s head moved from ${input.head}; the AREV record is for the old head, so the hub reviews the new head on its next pass (hub_task_show ${task.id} shows the head)`);
     if (task.reviewer !== AREV_REVIEWER) {
       this.d.board.update(task.id, HUB, "reviewer changed", { reviewer: AREV_REVIEWER }, `AREV owns the review of ${input.head}`, undefined, task.history.length);
     }
