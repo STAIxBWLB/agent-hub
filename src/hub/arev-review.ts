@@ -30,9 +30,10 @@ export interface ArevVerdict {
   rounds?: HubRounds;
 }
 
-export interface ArevJob { cwd: string; argv: string[]; env: NodeJS.ProcessEnv; timeoutMs: number }
-export interface ArevJobResult { code: number | null; stderr: string }
+interface ArevJob { cwd: string; argv: string[]; env: NodeJS.ProcessEnv; timeoutMs: number }
+interface ArevJobResult { code: number | null; stderr: string }
 
+// used-by: test/arev-review-2004.test.ts
 export interface ArevReviewDeps {
   /** The in_review tasks the retry pass looks at. */
   tasks: () => Task[];
