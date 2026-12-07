@@ -333,7 +333,7 @@ export function renderReviewBrief(brief: ReviewBrief): string {
     ...(brief.rulesMissing.length ? ["Configured rules not loaded (read them in the repository):", ...brief.rulesMissing.map(m => `- ${m.source}: ${m.reason}`)] : []),
     ...(brief.structure?.length ? ["Structure changes:", ...brief.structure] : []),
     ...brief.rules.map(r => `--- ${r.source} ---\n${r.text.trimEnd()}`),
-    `Coverage: an approval recorded in the AREV ledger must account for every reviewable path above. Pass hub_review coverage {reviewed: [paths], skipped: [{path, reason}]}.`,
+    `Coverage: pass hub_review coverage {reviewed: [paths], skipped: [{path, reason}]} naming every reviewable path above. This is required for an approval recorded in the AREV ledger.`,
   ].join("\n");
 }
 

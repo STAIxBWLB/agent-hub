@@ -239,7 +239,7 @@ test("#2013 AC1: advise refuses a ledger-bound coverage gap before effects", asy
   await expect(verdict).rejects.toThrow("coverage: 1 reviewable path(s) of the review brief are not accounted for: src/c.ts");
   expect(board.get(task.id)).toEqual(before);
   expect(() => readFileSync(ledgerPath(dir))).toThrow();
-  expect(tasks.briefText(task)).toContain("an approval recorded in the AREV ledger must account for every reviewable path");
+  expect(tasks.briefText(task)).toContain("This is required for an approval recorded in the AREV ledger.");
 });
 
 test("#2013 AC2: complete advise coverage records an approval that passes the gate", async () => {
