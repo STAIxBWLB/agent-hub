@@ -252,6 +252,7 @@ export class ArevReviewer {
       if (!task.owner) { this.tell(task, head, "no-owner", `Task #${id} stays in_review: it has no owner, and arev run needs the implementer id. Next step: set an owner, or have a person or the conductor give the verdict through hub_review.`); return; }
       const seen = await (this.d.headOf ?? defaultHeadOf)(root, pr, this.abort.signal);
       if (this.stopped || !(task = this.current(id, head))) return; // the head check awaited: the state or head may have moved
+      if (task.sdlc?.pr !== pr || this.d.root(task) !== root) return; // the PR link or checkout moved during the check: the next pass reviews the current one
       if (seen !== head) { this.tell(task, head, "head", `Task #${id} stays in_review: arev run reviews ${pr === undefined ? "the checkout's HEAD" : `the head of PR #${pr}`}, which is ${seen ? seen.slice(0, 12) : "unreadable"}, not the filed head ${head.slice(0, 12)}, so no paid run starts. Next step: ${pr === undefined ? "check out the filed head and re-file hub_task_done" : `push the filed head to PR #${pr} (or re-file hub_task_done at the PR's current head)`}, or give the verdict through hub_review.`); return; }
       const out = mkdtempSync(join(this.d.outRoot(), `arev-${id}-`));
       let result: ArevJobResult;
@@ -287,7 +288,7 @@ export class ArevReviewer {
     try { await this.d.apply(verdictOf(task, head, read)); }
     catch (error) {
       // An approval that needs a security pass cannot come from a record: a person (or the conductor) gives it through hub_review with security_pass.
-      if (/security pass required/i.test(oneLine(error))) { this.tell(task, head, "security", `Task #${id} stays in_review: the AREV record ${read.id.slice(0, 8)} for ${head} cannot approve it because this PR touches security-sensitive paths (${oneLine(error)}). Next step: a person or the conductor gives the verdict through hub_review with security_pass {covered, not_covered}.`, true); return; }
+      if (/security pass required/i.test(error instanceof Error ? error.message : String(error))) { this.tell(task, head, "security", `Task #${id} stays in_review: the AREV record ${read.id.slice(0, 8)} for ${head} cannot approve it because this PR touches security-sensitive paths (${oneLine(error)}). Next step: a person or the conductor gives the verdict through hub_review with security_pass {covered, not_covered}.`, true); return; }
       this.tell(task, head, "apply", `Task #${id} stays in_review: the AREV record ${read.id.slice(0, 8)} for ${head} could not be applied (${oneLine(error)}). The hub retries on its next pass; hub_review is the override.`); }
   }
 }

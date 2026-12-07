@@ -389,3 +389,24 @@ test("a no-PR task whose newest record at the head is another implementer's runs
   reviewer.request(board.get(1)!); await settle();
   expect(runs()).toHaveLength(2); // the blocked record of another implementer was not applied: the owner's own run followed
 });
+
+test("the security route matches the whole refusal, not its first 200 characters", async () => {
+  const long = `task #1: SDLC approve blocked: ${"plan departure from the accepted plan; ".repeat(12)}security pass required: this PR changes 2 security-sensitive paths; record hub_review security_pass`;
+  const { board, reviewer, settle, notices } = await rig({ apply: async () => { throw new Error(long); } });
+  reviewer.request(board.get(1)!); await settle();
+  expect(notices.join("\n")).toMatch(/hub_review with security_pass/);
+});
+
+test("a PR link that changes during the async head check is not reviewed at the old PR", async () => {
+  let release!: (sha: string) => void;
+  const pending = new Promise<string>(resolve => { release = resolve; });
+  const jobs: { argv: string[] }[] = [];
+  const { board, reviewer, settle } = await rig({ headOf: () => pending, run: async job => { jobs.push(job); return { code: 0, stderr: "" }; } });
+  board.update(1, HUB, "linked", { sdlc: { pr: 7 } as never });
+  reviewer.request(board.get(1)!);
+  await Bun.sleep(30);
+  board.update(1, HUB, "relinked", { sdlc: { pr: 8 } as never });
+  release(board.get(1)!.refs.commit!);
+  await settle();
+  expect(jobs).toHaveLength(0);
+});
