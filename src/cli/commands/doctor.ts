@@ -11,6 +11,7 @@ import { catalogAssignments, loadRoleCatalog, selectedRoles } from "../../hub/ro
 import { verifiedJcodeCommand } from "../../adapters/jcode.ts";
 import { jcodeExtraMcpServers, splitJcodeMcpServers } from "../jcode-mcp.ts";
 import { rolesRow } from "../role-doctor.ts";
+import { isSuiteMemoryMcp } from "../doctor-memory-mcp.ts";
 import { classListRow, loadRouting } from "../../hub/routing.ts";
 import { spawnSync } from "node:child_process";
 import { orcaDoctorRow, orcaProbeRunner, readOrcaProbe } from "../orca-probe.ts";
@@ -269,7 +270,7 @@ export async function run(context: CommandContext) {
       // #1008: memory capture is agent-mem's own setup state, read as structured data (`amem setup <tool> --json`, a preview that writes nothing), never dotfiles text. The caller's
       // identity is NOT scrubbed: agent-mem screens a plan for an agent, and a refusal reads as unknown here instead of being laundered into a person's answer.
       for (const tool of DOCTOR_MEMORY_CAPTURE_PEERS) {
-        const found = nativeMemoryCaptureRow(tool, readMemorySetup(tool));
+        const found = nativeMemoryCaptureRow(tool, readMemorySetup(tool), () => isSuiteMemoryMcp(tool));
         row(found.ok, `memory capture: ${tool}`, found.detail);
       }
     } finally {
