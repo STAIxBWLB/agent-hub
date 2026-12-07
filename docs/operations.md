@@ -1459,9 +1459,11 @@ routing, a reservation, `ahub task assign` and `hub_task_accept` all refuse it b
   changed (docs/security.md, "Hub-made task worktree"). The hub pushes the commit it validated by SHA, never a ref
   name, and reads exactly `refs/heads/<branch>` first: a re-filed `hub_task_done` whose branch tip is still the
   commit the hub recorded completes, pushing nothing when the remote already has it, so a push or PR step that
-  failed after the hub's own commit is finished by the next call rather than repeated (#2002). A failed git step
-  leaves one log line with the step, its exit status and a fixed category; git's own output never reaches a
-  refusal or `hub.log`.
+  failed after the hub's own commit is finished by the next call rather than repeated (#2002). A branch that moved is
+  accepted only when `git patch-id --stable` gives the recorded commit and the new tip the same patch, each against its
+  own parent — the rebase that resolved a conflict outside the change — and the new tip is recorded then; any other move
+  is refused with that comparison named, and the hub never force-pushes. A failed git step leaves one log line with the
+  step, its exit status and a fixed category; git's own output never reaches a refusal or `hub.log`.
 
 A peer whose capability the hub cannot tell is never refused on this ground. Work that declares no need is routed as
 before, with one exception (#1129): write-class work (`implement`, `bulk_edit`) is treated as needing a worktree

@@ -162,6 +162,8 @@ const OPEN: Task["state"][] = ["proposed", "in_progress", "changes_requested"];
 const QUEUE_PRESSURE_CODES: readonly QueueBackpressureCode[] = ["queue-count", "queue-age", "queue-age-unknown"];
 const isQueuePressureCode = (code: string): code is QueueBackpressureCode => (QUEUE_PRESSURE_CODES as readonly string[]).includes(code);
 const QUEUE_RECHECK_PAGE = 32;
+/** #2002 S5: the append-only note file at the project root; a collision on it alone is not worth a notice. */
+const CHANGELOG_ONLY = /^CHANGELOG\.md$/;
 /** Board events that leave a task where its completion check found it; any other event means it moved on meanwhile. */
 const QUIET_EVENTS = new Set(["answer", "reviewer changed", "idle sweep", "memory reference started"]);
 QUIET_EVENTS.add("ready held"); // #655: the hub's note that a ready task waits for its reserved owner's WIP slot.
@@ -3097,6 +3099,9 @@ export class Tasks {
       if (mine.repositoryKey !== theirs.repositoryKey) return [];
       const paths = task.profile && t.profile && (task.plan?.sections?.length && t.plan?.sections?.length) ? [] : mine.paths.filter((p) => theirs.paths.some((q) => samePlace(p, q)));
       const symbols = mine.symbols.filter((x) => theirs.symbols.some((y) => symbolsOverlap(x, y)));
+      // #2002 S5: the append-only changelog is not a collision. When it is the only shared path, no notice is sent to either owner; a shared
+      // source path, or any shared symbol, still is.
+      if (!symbols.length && paths.length && paths.every((path) => CHANGELOG_ONLY.test(path))) return [];
       return paths.length || symbols.length ? [{ task: t, paths, symbols }] : [];
     });
   }

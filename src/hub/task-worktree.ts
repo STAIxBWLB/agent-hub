@@ -140,18 +140,21 @@ export class TaskWorktrees implements TaskWorktreePort {
     const run = hubGitSync(["-C", cwd, "-c", "gc.auto=0", "-c", "maintenance.auto=false", ...args], { encoding: "utf8", timeout, maxBuffer: 8 * 1024 * 1024, env: { ...hubGitEnv(childEnv(), { repositoryIsolation: true }), ...extra } });
     return { status: run.error ? null : run.status, stdout: String(run.stdout ?? ""), stderr: String(run.stderr ?? "") };
   }
-  private gitAsync(args: string[], cwd: string, timeoutMs: number, extra: Record<string, string> = {}): Promise<Run> {
+  private gitAsync(args: string[], cwd: string, timeoutMs: number, extra: Record<string, string> = {}, input?: string): Promise<Run> {
     return new Promise(resolve => {
       const argv = hubGitArgv(["-C", cwd, "-c", "gc.auto=0", "-c", "maintenance.auto=false", ...args]);
-      const child = spawn(argv[0]!, argv.slice(1), { env: { ...hubGitEnv(childEnv(), { repositoryIsolation: true }), ...extra }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+      // `input`, when given, is written to the command's stdin: `git patch-id` reads a patch there and nowhere else (#2002 S2).
+      const child = spawn(argv[0]!, argv.slice(1), { env: { ...hubGitEnv(childEnv(), { repositoryIsolation: true }), ...extra }, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], detached: true });
+      const out = child.stdout!, err = child.stderr!;
       let stdout = "", stderr = "", done = false;
       const finish = (status: number | null) => { if (done) return; done = true; clearTimeout(timer); resolve({ status, stdout, stderr }); };
       const timer = setTimeout(() => { try { process.kill(-child.pid!, "SIGKILL"); } catch { child.kill("SIGKILL"); } finish(null); }, timeoutMs);
-      child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
-      child.stdout.on("data", chunk => { if (stdout.length < 8 * 1024 * 1024) stdout += chunk; });
-      child.stderr.on("data", chunk => { if (stderr.length < 64 * 1024) stderr += chunk; });
+      out.setEncoding("utf8"); err.setEncoding("utf8");
+      out.on("data", chunk => { if (stdout.length < 8 * 1024 * 1024) stdout += chunk; });
+      err.on("data", chunk => { if (stderr.length < 64 * 1024) stderr += chunk; });
       child.once("error", () => finish(null));
       child.once("close", code => finish(code));
+      if (input !== undefined && child.stdin) { child.stdin.on("error", () => { /* the command may close stdin early; the exit status is the answer */ }); child.stdin.end(input); }
     });
   }
 
@@ -238,6 +241,26 @@ export class TaskWorktrees implements TaskWorktreePort {
     return out.status === 0 && SHA.test(out.stdout.trim()) ? out.stdout.trim() : undefined;
   }
 
+  /**
+   * #2002 S2: the stable id of one commit's own change, `git patch-id --stable` over the diff against its parent. Two commits with the same id
+   * carry the same patch on whatever base they sit on, which is what a rebase that resolved a conflict elsewhere leaves behind. Undefined when
+   * either step fails or the commit has no parent, so a caller refuses rather than accepting a move it could not compare.
+   */
+  private async patchId(sha: string): Promise<string | undefined> {
+    const parent = this.git(["rev-parse", "--verify", "--quiet", `${sha}^`]).stdout.trim();
+    if (!SHA.test(parent)) return undefined;
+    const diff = this.git(["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--binary", parent, sha], this.root);
+    if (diff.status !== 0) return undefined;
+    const run = await this.gitAsync(["patch-id", "--stable"], this.root, GIT_TIMEOUT_MS, {}, diff.stdout);
+    const id = run.status === 0 ? (run.stdout.trim().split(/\s+/)[0] ?? "") : "";
+    return SHA.test(id) ? id : undefined;
+  }
+
+  private async samePatch(recorded: string, moved: string): Promise<boolean> {
+    const [was, now] = await Promise.all([this.patchId(recorded), this.patchId(moved)]);
+    return was !== undefined && now !== undefined && was === now;
+  }
+
   /** One log line per failed step: the step, the exit status and a fixed category. Never the command's stderr, never a peer's text. */
   private logged(step: string, run: Run): void {
     try { this.o.log?.(`task worktree ${step}: exit ${run.status ?? "none"}, ${gitFailureCategory(run.stderr)}`); } catch { /* a log sink that throws must not change the outcome */ }
@@ -318,15 +341,24 @@ export class TaskWorktrees implements TaskWorktreePort {
     if (!mine || mine.some(f => f === "prunable" || f.startsWith("prunable "))) return fail("the worktree is no longer registered with git; the hub will not commit it. Decline the task so the hub clears it");
     if (mine.find(f => f.startsWith("branch "))?.slice(7) !== `refs/heads/${branch}`) return fail(`the worktree is no longer on ${branch} (HEAD was changed); the hub will not commit it. Decline the task so the hub clears it`);
     if (this.git(["symbolic-ref", "-q", "HEAD"], path).stdout.trim() !== `refs/heads/${branch}`) return fail(`HEAD of the worktree is not ${branch}; the hub will not commit it. Decline the task so the hub clears it`);
-    const tip = this.tip(branch);
-    if (tip !== expectedTip) return fail(`${branch} is at ${tip?.slice(0, 12) ?? "nothing"}, not at the commit the hub recorded (${expectedTip.slice(0, 12)}); the peer must not move the branch. The hub will not commit or push it. Decline the task so the hub clears it`);
+    let tip = this.tip(branch), expected = expectedTip;
+    if (tip !== expectedTip) {
+      // #2002 S2: a moved branch is accepted when its patch is unchanged, which is what a rebase that resolved a conflict outside the change leaves
+      // behind. The hub compares `git patch-id --stable` of the recorded commit's range with the new tip's, each against its own parent, so the same
+      // change on a different base matches and any other move is still refused with the check named.
+      const same = entry.head !== undefined && tip !== undefined && await this.samePatch(entry.head, tip);
+      if (!same) return fail(`${branch} is at ${tip?.slice(0, 12) ?? "nothing"}, not at the commit the hub recorded (${expectedTip.slice(0, 12)}), and the git patch-id comparison of the two commits' ranges does not match; the peer must not move the branch with a different patch. The hub will not commit or push it. Decline the task so the hub clears it`);
+      try { this.mutate(current => { current[this.key(peer, task)] = { ...(current[this.key(peer, task)] ?? entry), head: tip! }; }); }
+      catch { return fail("the branch moved with the same patch, but the hub could not record the new tip; call hub_task_done again"); }
+      expected = tip!;
+    }
     const problem = this.configProblem(path);
     if (problem) return fail(problem);
     // 2. The peer can write the worktree's own index (#864), so the hub never reads it: it builds a PRIVATE index in its state dir (outside every sandbox root) from the recorded tip,
     // adds the working tree to that, hashes it with write-tree, and validates and commits that exact tree. Swapping the worktree's index after the check cannot change what is committed.
     const index = join(dirname(this.o.stateFile), `task-index-${randomUUID()}`), own = { GIT_INDEX_FILE: index };
     try {
-      if (this.git(["read-tree", expectedTip], path, GIT_TIMEOUT_MS, own).status !== 0) return fail("the hub's private index could not be built from the recorded commit");
+      if (this.git(["read-tree", expected], path, GIT_TIMEOUT_MS, own).status !== 0) return fail("the hub's private index could not be built from the recorded commit");
       const added = await this.gitAsync(["add", "-A", "--", "."], path, GIT_TIMEOUT_MS, own);
       if (added.status !== 0) {
         this.logged("stage", added);
@@ -335,13 +367,13 @@ export class TaskWorktrees implements TaskWorktreePort {
       }
       const written = this.git(["write-tree"], path, GIT_TIMEOUT_MS, own), tree = written.stdout.trim();
       if (written.status !== 0 || !SHA.test(tree)) return fail("the staged tree could not be written");
-      const raw = this.git(["diff-tree", "-r", "--raw", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", expectedTip, tree], path);
+      const raw = this.git(["diff-tree", "-r", "--raw", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", expected, tree], path);
       if (raw.status !== 0) return fail("the staged change could not be listed");
       const parts = raw.stdout.split("\0").filter(Boolean), changed: { mode: string; path: string }[] = [];
       for (let i = 0; i + 1 < parts.length; i += 2) { const meta = /^:(\d{6}) (\d{6}) /.exec(parts[i]!); if (!meta) return fail("the staged change has an unreadable entry"); changed.push({ mode: meta[2]!, path: parts[i + 1]! }); }
       if (!current()) return fail("task authority changed before the worktree commit");
       // Nothing new since the hub's own commit: this is a retry after a failed push, so push the commit it already made.
-      if (!changed.length && entry.head) return this.push(path, branch, entry.head, peer, current);
+      if (!changed.length && entry.head) return this.push(path, branch, expected, peer, current);
       if (!changed.length) return fail(`no changes under ${path}: edit files there, then call hub_task_done again`);
       if (changed.length > MAX_PATHS) return fail(`${changed.length} paths changed, more than the ${MAX_PATHS} the hub commits for a sandboxed peer; split the work into smaller tasks`);
       // 3. The same path policy a person's grant uses: the denylist, the agent and hub write names, and (when the policy is on) the instruction files.
@@ -353,12 +385,12 @@ export class TaskWorktrees implements TaskWorktreePort {
       // 4. The commit object is made from the validated tree by the hub (no hook, no signing, no index read), and the branch moves to it only if it still sits at the recorded tip.
       const title = shown(input.title, 200) || `task ${task}`;
       uncertain = true; // Git may have written an object or moved the branch even if a later step fails.
-      const made = this.git(["-c", `user.name=${peer}`, "-c", `user.email=${peer}@agent-hub.invalid`, "-c", "commit.gpgSign=false", "commit-tree", tree, "-p", expectedTip, "-m", title, "-m", `Task #${task} by ${peer}. Committed by the hub for a sandboxed peer.`], path), commit = made.stdout.trim();
+      const made = this.git(["-c", `user.name=${peer}`, "-c", `user.email=${peer}@agent-hub.invalid`, "-c", "commit.gpgSign=false", "commit-tree", tree, "-p", expected, "-m", title, "-m", `Task #${task} by ${peer}. Committed by the hub for a sandboxed peer.`], path), commit = made.stdout.trim();
       if (made.status !== 0 || !SHA.test(commit)) {
         this.logged("commit", made);
         return fail(`the hub could not make the commit (git commit-tree exited ${made.status ?? "none"}); nothing was committed. Call hub_task_done again; if it repeats, decline the task and ask the person to read hub.log`);
       }
-      if (this.git(["update-ref", `refs/heads/${branch}`, commit, expectedTip], path).status !== 0) return fail(`${branch} moved while the hub was committing; nothing was kept. Decline the task so the hub clears it`);
+      if (this.git(["update-ref", `refs/heads/${branch}`, commit, expected], path).status !== 0) return fail(`${branch} moved while the hub was committing; nothing was kept. Decline the task so the hub clears it`);
       if (this.tip(branch) !== commit || this.git(["rev-parse", `${commit}^{tree}`], path).stdout.trim() !== tree) return fail("the commit did not land on the task branch as expected; the hub will not push it");
       // The worktree's own index (peer-writable) is brought in line with the new HEAD, and refreshed (read-tree leaves no stat data, so diff-index would call every file modified), so `git status`
       // there is clean and `remove` can tell finished work from uncommitted work. Nothing is ever committed from it.
