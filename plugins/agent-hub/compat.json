@@ -62,7 +62,8 @@
     },
     "kimi-capabilities": {
       "verified": [
-        "2.3.2"
+        "2.3.2",
+        "2.9.0"
       ],
       "gate": "contract"
     },

@@ -726,12 +726,12 @@ var init_compat = __esm(() => {
     },
     "kimi-capabilities": {
       label: "Kimi capability listing",
-      verified: ["2.3.2"],
+      verified: ["2.3.2", "2.9.0"],
       gate: "contract",
       probe: ["kimi", "--version"],
       parse: (out) => plain(out.trim()),
-      trustNote: "Only the available_commands_update shape of 2.3.2 was probed (fixture model, no account). Another version lists nothing unless you trust it. An untested listing of this version may miss or misclassify entries. A capability you shared earlier can be invoked again without a new share if its digest still matches, because the digest covers neither the CLI version nor the skill content.",
-      receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md"
+      trustNote: "The available_commands_update shape was verified on 2.3.2 and 2.9.0 (fixture model, no account). Another version lists nothing unless you trust it. An untested listing of this version may miss or misclassify entries. A capability you shared earlier can be invoked again without a new share if its digest still matches, because the digest covers neither the CLI version nor the skill content.",
+      receipt: "docs/verification/2026-12-08-kimi-290-compat.md"
     },
     "qwen-capabilities": {
       label: "Qwen capability listing",
