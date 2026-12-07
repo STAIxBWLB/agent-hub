@@ -7202,7 +7202,7 @@ export class Tasks {
     try { parsed = parsed.map(item => item.anchor && anchorPrivacy.get(item.anchor.path) ? { ...item, anchor: privateReviewAnchor(item.anchor) } : item); }
     catch { throw new PreEffectToolRefusal("private finding path needs an existing lineRange or structural selector; remove quoted selectors and retry"); }
     const observerExcluded = evidenceObserverExcluded || reviewObserverTurn || parsed.some(item => item.anchor !== undefined);
-    // #852 AC3 (amended): a code-scope reviewer's changes_requested is always recorded, never refused. Without an open structured finding it is
+    // #852 AC3 (amended): a code-scope reviewer's changes_requested is recorded after the applicable coverage gate passes. Without an open structured finding it is
     // evidence-only: it does not count toward rejections or escalation, the task returns to its owner as usual, and the conductor gets one ids-only
     // notice. The rule is structural (a finding with disposition open), never a reading of the unmet text.
     const codeScope = by !== USER && this.d.reviewScope?.(by) === "code";
@@ -7244,8 +7244,11 @@ export class Tasks {
       findingGuard(initial);
     }
     // A Tasks without a brief provider (library use; the daemon always has one) has no coverage gate.
-    if (verdict === "approved" && by !== USER && mode !== "off" && this.d.reviewBrief) {
-      const t = valid(), enforce = mode === "enforce";
+    // #2020: a changes_requested verdict takes the same brief to refuse a verdict that accounts for none of it; only an approval takes the other coverage gates.
+    let coverageUnknown = false;
+    if ((verdict === "approved" || verdict === "changes_requested") && by !== USER && mode !== "off" && this.d.reviewBrief) {
+      const approving = verdict === "approved";
+      const t = valid(), enforce = mode === "enforce" && approving;
       // Code work (a commit, branch or PR) needs a brief; work with none of them is exempt and has nothing to account for.
       const code = !this.isPii(t) && !!(t.refs.commit || t.refs.branch || t.sdlc?.pr);
       // The commit under review: the task's, else the head the verdict names, else the lifecycle receipt's.
@@ -7257,17 +7260,20 @@ export class Tasks {
         // An unknown inventory is never an empty one.
         if (enforce) throw new PreEffectToolRefusal(`coverage: the review brief is unavailable (${brief.unavailable}); an approval needs a complete brief of the task's commit`);
         note = `${note ?? ""}\nCoverage unknown: the review brief is unavailable (${brief.unavailable})`.trim();
+        coverageUnknown = true; // #2020: no AREV record is written with coverage the hub could not check
       } else if (brief) {
         // One head: the brief's, the task's commit, and the head the verdict names or inherits from an earlier review (with a
         // PR, the lifecycle gate binds that head to the PR's).
         const effective = typeof head === "string" ? head : t.sdlc?.reviewedHead;
         if (effective !== undefined && effective !== brief.head && enforce) throw new PreEffectToolRefusal(`coverage: the verdict ${typeof head === "string" ? "names" : "inherits"} head ${effective}, but the review brief is for ${brief.head} (the commit under review)`);
+        // The commit and the lifecycle receipt are pinned for a rejection too: the coverage it records is checked against them.
         covered = { commit: t.refs.commit, receipt: JSON.stringify(t.sdlc ?? null) };
-        checkout = this.checkoutEvidence(brief, by);
+        if (approving) checkout = this.checkoutEvidence(brief, by);
         const gap = coverageGap(brief, coverage);
         if (gap.length) {
-          if (enforce) refuseCoverageGap(gap);
-          if (!brief.ledgerSkipsPrivatePaths) ledgerCoverageGap = gap;
+          // #2020: in every lifecycle mode a verdict that accounts for none of the brief's paths is refused before any effect.
+          if (enforce || gap.length === brief.reviewable.length) refuseCoverageGap(gap);
+          if (approving && !brief.ledgerSkipsPrivatePaths) ledgerCoverageGap = gap;
           note = `${note ?? ""}\nCoverage gap (${gap.length}): ${list(gap)}`.trim();
         }
       }
@@ -7382,7 +7388,7 @@ export class Tasks {
       this.watchCi(next);
       notifyAcceptedReopens();
       this.recordConsideredAfter(next, parsed.filter(finding => finding.disposition === "false_positive"), "review", findingHead ?? reviewedHead);
-      this.recordInLedger(next, by, "approved", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn);
+      this.recordInLedger(next, by, "approved", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn, coverageUnknown);
       // #1936: the settled class is the outcome label of adec's triage decision; a down adec never blocks the approval.
       // Under enforce the class adec itself named is not an outcome: it would label its own answer.
       const adecNamedClass = this.adecNamed.get(next.id);
@@ -7414,7 +7420,7 @@ export class Tasks {
     this.watchCi(rejected);
     notifyAcceptedReopens();
     this.recordConsideredAfter(rejected, parsed.filter(finding => finding.disposition === "false_positive"), "review", findingHead ?? reviewedHead);
-    const rounds = this.recordInLedger(rejected, by, "changes_requested", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn);
+    const rounds = this.recordInLedger(rejected, by, "changes_requested", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn, coverageUnknown);
     void this.mirrorVerdict(rejected, by, "changes_requested", reviewedHead ?? rejected.sdlc?.reviewedHead, note, withheld || observerExcluded);
     if (!evidenceOnly) this.releaseNotice(`task #${rejected.id}: review saved but recurring-finding proposal unavailable`, () => this.proposeRecurringFindings(rejected, by, parsed, withheld));
     if (!evidenceOnly) this.releaseNotice(`task #${rejected.id}: review saved but recurring-criterion proposal unavailable`, () => { this.proposeCriterionCandidates(rejected, by, withheld); this.proposeRemovalCandidates(by, withheld); });
@@ -7478,7 +7484,7 @@ export class Tasks {
    * happens here: a failed write is one console notice naming the cause and the next step, never a throw. A PII task, a private turn and a
    * withheld verdict write nothing, so such a head has no record and `arev gate` will not pass it.
    */
-  private recordInLedger(task: Task, by: PeerId, verdict: "approved" | "changes_requested", head: string | undefined, findings: ReviewFinding[], unmet: string[], coverage: unknown, withheld: boolean): HubRounds | undefined {
+  private recordInLedger(task: Task, by: PeerId, verdict: "approved" | "changes_requested", head: string | undefined, findings: ReviewFinding[], unmet: string[], coverage: unknown, withheld: boolean, coverageUnknown: boolean): HubRounds | undefined {
     const hook = this.d.reviewLedger;
     if (!hook || !this.canRecordInLedger(task, by, head, withheld)) return undefined;
     let rounds: HubRounds | undefined;
@@ -7486,7 +7492,8 @@ export class Tasks {
     const implementerFamily = task.owner ? (this.d.adapterCatalog?.familyOf ?? familyOf)(task.owner, this.d.instances?.()) : undefined;
     const input: HubReviewRecord = { task: task.id, head, ...(task.sdlc?.pr !== undefined ? { pr: task.sdlc.pr } : {}), reviewer: by, family,
       ...(task.owner ? { implementer: task.owner } : {}), ...(implementerFamily ? { implementerFamily } : {}), verdict, findings, unmet, coverage, person: by === USER };
-    const queue = [...(this.ledgerPending.get(task.id) ?? []), input];
+    const queue = this.ledgerPending.get(task.id) ?? [];
+    if (!coverageUnknown) queue.push(input);
     this.ledgerPending.delete(task.id);
     const failed: HubReviewRecord[] = [];
     for (const item of queue) {
