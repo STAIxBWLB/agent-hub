@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildReviewBrief } from "../src/hub/review-brief.ts";
 import { Board } from "../src/hub/board.ts";
@@ -50,8 +51,9 @@ test("advise: partial coverage records as before, with the gap in the note and a
 
 test("advise: partial coverage on a changes_requested verdict records too", async () => {
   const { tasks, t, records } = await rig("advise");
-  await tasks.review("claude", t.id, "changes_requested", "fix it", ["fix a"], undefined, { reviewed: ["src/a.ts"] });
+  const done = await tasks.review("claude", t.id, "changes_requested", "fix it", ["fix a"], undefined, { reviewed: ["src/a.ts"] });
   expect(records).toHaveLength(1);
+  expect(done.history.findLast(h => h.event === "changes_requested")!.note ?? "").toContain("Coverage gap (");
 });
 
 test("advise: an unavailable brief keeps today's note and writes no ledger record with empty coverage", async () => {
@@ -59,4 +61,20 @@ test("advise: an unavailable brief keeps today's note and writes no ledger recor
   const done = await tasks.review("claude", t.id, "approved", "ok");
   expect(done.history.findLast(h => h.event === "approved")!.note).toContain("Coverage unknown: the review brief is unavailable");
   expect(records).toHaveLength(0);
+});
+
+test("a rejection pins the task's commit and lifecycle receipt: a receipt that moves during the privacy screen refuses the verdict", async () => {
+  const { dir, head } = reviewBriefFixture(scratch, "brief");
+  mkdirSync(join(dir, ".agenthub"), { recursive: true });
+  writeFileSync(join(dir, ".agenthub", "routing.toml"), readFileSync(join(import.meta.dir, "../templates/routing.toml"), "utf8").replace('pii_screen = "off"', 'pii_screen = "local"'));
+  const board = new Board(join(scratch("ahub-none-pin-"), "hub.db")); cleanup.push(() => board.close());
+  const bus = new Bus({ batchMs: 0 });
+  for (const id of ["codex", "claude"]) { const p = new Idle(id, 60_000); bus.add(p); await p.start(); }
+  let t!: ReturnType<typeof inReview>;
+  const tasks = new Tasks({ board, bus, cwd: dir, project: "fixture", routing: () => loadRouting(dir), notify: () => {}, sdlc: { config: () => sdlcConfig({ mode: "advise" }) },
+    reviewBrief: task => buildReviewBrief(dir, task.refs.commit, policy),
+    // the privacy screen runs after the coverage check: the receipt changes while the verdict waits on it
+    piiScreen: async () => { board.update(t.id, "claude", "receipt moved", { sdlc: { ...(board.get(t.id)!.sdlc ?? {}), reviewedHead: "c".repeat(40) } as never }); return { label: "clear" as const, ms: 0 }; } });
+  t = inReview(board, head);
+  await expect(tasks.review("claude", t.id, "changes_requested", "Ask Alice Kim about the fix", ["fix a"], undefined, { reviewed: ["src/a.ts"] })).rejects.toThrow(/commit or lifecycle receipt changed during the verdict/);
 });

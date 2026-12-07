@@ -7266,18 +7266,15 @@ export class Tasks {
         // PR, the lifecycle gate binds that head to the PR's).
         const effective = typeof head === "string" ? head : t.sdlc?.reviewedHead;
         if (effective !== undefined && effective !== brief.head && enforce) throw new PreEffectToolRefusal(`coverage: the verdict ${typeof head === "string" ? "names" : "inherits"} head ${effective}, but the review brief is for ${brief.head} (the commit under review)`);
-        if (approving) {
-          covered = { commit: t.refs.commit, receipt: JSON.stringify(t.sdlc ?? null) };
-          checkout = this.checkoutEvidence(brief, by);
-        }
+        // The commit and the lifecycle receipt are pinned for a rejection too: the coverage it records is checked against them.
+        covered = { commit: t.refs.commit, receipt: JSON.stringify(t.sdlc ?? null) };
+        if (approving) checkout = this.checkoutEvidence(brief, by);
         const gap = coverageGap(brief, coverage);
         if (gap.length) {
           // #2020: in every lifecycle mode a verdict that accounts for none of the brief's paths is refused before any effect.
           if (enforce || gap.length === brief.reviewable.length) refuseCoverageGap(gap);
-          if (approving) {
-            if (!brief.ledgerSkipsPrivatePaths) ledgerCoverageGap = gap;
-            note = `${note ?? ""}\nCoverage gap (${gap.length}): ${list(gap)}`.trim();
-          }
+          if (approving && !brief.ledgerSkipsPrivatePaths) ledgerCoverageGap = gap;
+          note = `${note ?? ""}\nCoverage gap (${gap.length}): ${list(gap)}`.trim();
         }
       }
     }
