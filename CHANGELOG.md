@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- When managed work has already been committed, Pi now receives the hub's reason for refusing completion so it can correct the request and re-file. The hub log keeps only the cause code (Refs #2017).
+
 - When the agent-suite MCP shim would be replaced, `ahub doctor` points to `amem doctor` for memory capture checks (Refs #1996).
 - A re-filed `hub_task_done` completes when the task branch still ends at the commit the hub recorded, the state a push or
   PR step that failed after the hub's commit leaves behind: the hub pushes the validated commit by SHA, reads exactly
