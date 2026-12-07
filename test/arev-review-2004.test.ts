@@ -53,7 +53,7 @@ recordReview(cwd, {
 } catch (error) { console.error(String(error && error.message || error)); process.exit(1); }
 `;
 
-async function rig(opts: { verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"] } = {}) {
+async function rig(opts: { verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"] } = {}) {
   const scratch = reviewScratch(cleanups);
   process.env.AGENTHUB_HOME = scratch("ahub-arev-home-");
   const dir = scratch("ahub-arev-repo-");
@@ -86,7 +86,7 @@ async function rig(opts: { verdict?: "approved" | "changes_requested"; fail?: bo
     tasks: () => board.list("in_review"), get: id => board.get(id), root: () => dir, isPrivate: task => tasks.isPii(task),
     apply: verdict => tasks.applyArevVerdict(verdict), notice: (task, text) => tasks.tellArev(task, text), log: () => {},
     executable: () => opts.executable === false ? undefined : arev, outRoot: () => scratch("ahub-arev-out-"),
-    slot: opts.slot ?? (async () => () => {}), ...(opts.run ? { run: opts.run } : {}),
+    slot: opts.slot ?? (async () => () => {}), ...(opts.run ? { run: opts.run } : {}), ...(opts.headOf ? { headOf: opts.headOf } : {}),
   });
   cleanups.push(() => { void reviewer.stop(); });
   const settle = async () => { for (let i = 0; i < 400 && reviewer.pending(); i++) await Bun.sleep(25); expect(reviewer.pending()).toBe(0); };
@@ -194,7 +194,7 @@ test("the heavy-job slot is shared: a held slot blocks a run and a released one 
 
 test("a task with a PR is reviewed by number: arev run --pr N --implementer <owner>, in the owner's checkout, outside the worktree", async () => {
   const jobs: { cwd: string; argv: string[] }[] = [];
-  const { board, reviewer, settle, dir } = await rig({ run: async job => { jobs.push(job); return { code: 0, stderr: "" }; } });
+  const { board, reviewer, settle, dir } = await rig({ headOf: () => board.get(1)!.refs.commit, run: async job => { jobs.push(job); return { code: 0, stderr: "" }; } });
   board.update(1, HUB, "linked", { sdlc: { pr: 7 } as never });
   reviewer.request(board.get(1)!); await settle();
   expect(jobs).toHaveLength(1);
@@ -219,4 +219,33 @@ test("after changes_requested the owner re-files a new head and AREV reviews tha
   expect(runs()).toHaveLength(2);
   expect(board.get(1)).toMatchObject({ state: "approved", reviewer: "arev" });
   expect(notices.filter(line => /unavailable|could not/.test(line))).toEqual([]);
+});
+
+test("a run is bound to the filed head: a checkout or PR at another head starts nothing and says what to do", async () => {
+  const jobs: unknown[] = [];
+  const { board, reviewer, settle, notices } = await rig({ headOf: () => "b".repeat(40), run: async job => { jobs.push(job); return { code: 0, stderr: "" }; } });
+  reviewer.request(board.get(1)!); await settle();
+  expect(jobs).toHaveLength(0);
+  expect(board.get(1)!.state).toBe("in_review");
+  expect(notices.join("\n")).toMatch(/not the filed head.*Next step/);
+});
+
+test("arev exiting 0 without a record for the head says so", async () => {
+  const { board, reviewer, settle, notices } = await rig({ run: async () => ({ code: 0, stderr: "" }) });
+  reviewer.request(board.get(1)!); await settle();
+  expect(board.get(1)!.state).toBe("in_review");
+  expect(notices.join("\n")).toMatch(/wrote no record/);
+});
+
+test("stopping the reviewer kills the child's process group and releases the heavy slot", async () => {
+  let released = false, seen: AbortSignal | undefined;
+  const { board, reviewer } = await rig({
+    slot: async () => () => { released = true; },
+    run: job => new Promise(resolve => { seen = job.signal; job.signal?.addEventListener("abort", () => resolve({ code: null, stderr: "" }), { once: true }); }),
+  });
+  reviewer.request(board.get(1)!);
+  for (let i = 0; i < 100 && !seen; i++) await Bun.sleep(10);
+  await reviewer.stop();
+  expect(seen?.aborted).toBe(true);
+  expect(released).toBe(true);
 });

@@ -6855,7 +6855,7 @@ export async function startDaemon(opts: DaemonOptions) {
     const filed = board.onChange;
     board.onChange = (task, entry) => {
       try { filed?.(task, entry); }
-      finally { if (entry.event === "done" && task.state === "in_review") { try { arevReviewer.request(task); } catch { /* never throw after a board write */ } } }
+      finally { if (entry.event === "done" && task.state === "in_review") { try { queueMicrotask(() => { try { arevReviewer.request(task); } catch { /* never throws */ } }); } catch { /* never throw after a board write */ } } }
     };
     arevReviewer.pass();
   }

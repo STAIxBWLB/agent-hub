@@ -2,7 +2,7 @@
 // hub-owned job under the repository heavy-job slot, and applies the record that lands in the AREV ledger to the task the way a
 // `hub_review` would. This module owns the job (eligibility, dedupe, slot, child process, notices); `Tasks.applyArevVerdict` owns the
 // verdict. It never writes the ledger itself: only `arev run` does, through the AREV core.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -30,7 +30,7 @@ export interface ArevVerdict {
   rounds?: HubRounds;
 }
 
-interface ArevJob { cwd: string; argv: string[]; env: NodeJS.ProcessEnv; timeoutMs: number }
+interface ArevJob { cwd: string; argv: string[]; env: NodeJS.ProcessEnv; timeoutMs: number; signal?: AbortSignal }
 interface ArevJobResult { code: number | null; stderr: string }
 
 // used-by: test/arev-review-2004.test.ts
@@ -56,6 +56,17 @@ export interface ArevReviewDeps {
   /** The repository heavy-job slot. */
   slot?: (root: string, signal: AbortSignal) => Promise<() => void>;
   timeoutMs?: number;
+  /** The head `arev run` would review in `root` for this task: the PR head on GitHub when `pr` is given, else the checkout's HEAD. Undefined when it cannot be read. */
+  headOf?: (root: string, pr: number | undefined) => string | undefined;
+}
+
+function defaultHeadOf(root: string, pr: number | undefined): string | undefined {
+  if (pr !== undefined) {
+    const out = spawnSync("gh", ["pr", "view", String(pr), "--json", "headRefOid", "-q", ".headRefOid"], { cwd: root, encoding: "utf8", timeout: 20_000 });
+    return out.status === 0 ? String(out.stdout ?? "").trim() || undefined : undefined;
+  }
+  const out = hubGitSync(["rev-parse", "HEAD"], { cwd: root, encoding: "utf8", timeout: 5000, maxBuffer: 4096 });
+  return out.status === 0 ? String(out.stdout ?? "").trim() || undefined : undefined;
 }
 
 const FULL = /^[a-f0-9]{40}$/;
@@ -117,13 +128,17 @@ export async function acquireHeavySlot(root: string, signal: AbortSignal, waitMs
 
 function runChild(job: ArevJob): Promise<ArevJobResult> {
   return new Promise(resolve => {
-    const child = spawn(job.argv[0]!, job.argv.slice(1), { cwd: job.cwd, env: job.env, stdio: ["ignore", "ignore", "pipe"] });
+    // detached: the child leads its own process group, so stop and the timeout end the reviewer host it starts too.
+    const child = spawn(job.argv[0]!, job.argv.slice(1), { cwd: job.cwd, env: job.env, stdio: ["ignore", "ignore", "pipe"], detached: true });
     let stderr = "";
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", chunk => { if (stderr.length < 8192) stderr += chunk; });
-    const timer = setTimeout(() => { try { child.kill("SIGTERM"); } catch { /* gone */ } }, job.timeoutMs);
-    child.on("error", error => { clearTimeout(timer); resolve({ code: null, stderr: oneLine(error) }); });
-    child.on("close", code => { clearTimeout(timer); resolve({ code, stderr }); });
+    const killGroup = () => { try { if (child.pid) process.kill(-child.pid, "SIGKILL"); } catch { try { child.kill("SIGKILL"); } catch { /* gone */ } } };
+    const timer = setTimeout(killGroup, job.timeoutMs);
+    const onAbort = () => killGroup();
+    if (job.signal?.aborted) onAbort(); else job.signal?.addEventListener("abort", onAbort, { once: true });
+    child.on("error", error => { clearTimeout(timer); job.signal?.removeEventListener("abort", onAbort); resolve({ code: null, stderr: oneLine(error) }); });
+    child.on("close", code => { clearTimeout(timer); job.signal?.removeEventListener("abort", onAbort); resolve({ code, stderr }); });
   });
 }
 
@@ -179,7 +194,9 @@ export class ArevReviewer {
     if (!read) {
       const exe = this.d.executable();
       if (!exe) { this.tell(task, head, "no-arev", `Task #${id} stays in_review: the arev executable is not installed or not on the hub's PATH, so AREV cannot review ${head}. The hub retries on its next pass; hub_review stays available to a person or the conductor.`); return; }
-      if (!task.owner) { this.tell(task, head, "no-owner", `Task #${id} stays in_review: it has no owner, and arev run needs the implementer id.`); return; }
+      if (!task.owner) { this.tell(task, head, "no-owner", `Task #${id} stays in_review: it has no owner, and arev run needs the implementer id. Next step: set an owner, or have a person or the conductor give the verdict through hub_review.`); return; }
+      const seen = (this.d.headOf ?? defaultHeadOf)(root, pr);
+      if (seen !== head) { this.tell(task, head, "head", `Task #${id} stays in_review: arev run reviews ${pr === undefined ? "the checkout's HEAD" : `the head of PR #${pr}`}, which is ${seen ? seen.slice(0, 12) : "unreadable"}, not the filed head ${head.slice(0, 12)}, so no paid run starts. Next step: push or check out the filed head and re-file hub_task_done, or give the verdict through hub_review.`); return; }
       const out = mkdtempSync(join(this.d.outRoot(), `arev-${id}-`));
       let release: (() => void) | undefined;
       try {
@@ -187,13 +204,13 @@ export class ArevReviewer {
         catch (error) { this.tell(task, head, "slot", `Task #${id} stays in_review: AREV cannot start (${oneLine(error)}). The hub retries on its next pass.`); return; }
         if (!(task = this.current(id, head))) return; // the head or state moved while the job waited for the slot
         const argv = [exe, "run", ...(pr === undefined ? [] : ["--pr", String(pr)]), "--implementer", task.owner!, "--out", join(out, "run")];
-        const result = await (this.d.run ?? runChild)({ cwd: root, argv, env: process.env, timeoutMs: this.d.timeoutMs ?? 35 * 60_000 });
+        const result = await (this.d.run ?? runChild)({ cwd: root, argv, env: process.env, timeoutMs: this.d.timeoutMs ?? 35 * 60_000, signal: this.abort.signal });
         if (result.code !== 0) this.d.log(`task #${id}: arev run exited ${result.code ?? "without a code"} (${oneLine(result.stderr)})`);
         if (result.code !== 0) this.tell(task, head, "run", `Task #${id} stays in_review: arev run for ${head} did not finish (${oneLine(result.stderr) || "no reason given"}). The hub retries on its next pass; no peer review is started.`);
       } finally { release?.(); try { rmSync(out, { recursive: true, force: true }); } catch { /* scratch only */ } }
       try { read = readArevRecord(root, head, pr); }
       catch (error) { if (!(error instanceof Refusal)) throw error; this.tell(task, head, "gate", `Task #${id} stays in_review: the AREV gate cannot answer for ${head} (${oneLine(error.message)}).`); return; }
-      if (!read) return;
+      if (!read) { this.tell(task, head, "no-record", `Task #${id} stays in_review: arev run finished but wrote no record for ${head}. The hub retries on its next pass; hub_review is the override.`); return; }
     }
     if (!(task = this.current(id, head))) return;
     try { await this.d.apply(verdictOf(task, head, read)); }

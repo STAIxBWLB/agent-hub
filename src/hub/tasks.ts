@@ -7464,6 +7464,7 @@ export class Tasks {
     if (this.isPii(task)) throw new PreEffectToolRefusal("a [pii] task takes a person verdict through hub_review");
     if (task.state !== "in_review") throw new PreEffectToolRefusal(`task #${task.id} is ${task.state}, not in_review; read it with hub_task_show before any verdict`);
     if (this.reviewHead(task) !== input.head) throw new PreEffectToolRefusal(`task #${task.id}'s head moved from ${input.head}; the AREV record is for the old head, so the hub reviews the new head on its next pass (hub_task_show ${task.id} shows the head)`);
+    const previous = task.reviewer;
     if (task.reviewer !== AREV_REVIEWER) {
       this.d.board.update(task.id, HUB, "reviewer changed", { reviewer: AREV_REVIEWER }, `AREV owns the review of ${input.head}`, undefined, task.history.length);
     }
@@ -7472,6 +7473,13 @@ export class Tasks {
     if (input.rounds) this.arevRounds.set(task.id, input.rounds);
     try {
       return await this.review(AREV_REVIEWER, task.id, input.verdict, note, input.verdict === "approved" ? undefined : input.blockingIds, input.head, input.coverage);
+    } catch (error) {
+      // A refused verdict leaves the task as it was: the reviewer is only AREV once its verdict landed.
+      const now = this.d.board.get(task.id);
+      if (now && now.state === "in_review" && previous && previous !== AREV_REVIEWER && now.reviewer === AREV_REVIEWER) {
+        try { this.d.board.update(task.id, HUB, "reviewer changed", { reviewer: previous }, `AREV verdict for ${input.head} was refused`, undefined, now.history.length); } catch { /* the next pass retries */ }
+      }
+      throw error;
     } finally { this.arevRounds.delete(task.id); }
   }
 
