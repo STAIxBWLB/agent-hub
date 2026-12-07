@@ -1,14 +1,16 @@
 import { expect, test } from "bun:test";
-import { parseRotate, RotationPolicy } from "../src/hub/rotation.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { parseRotate, personAttached, RotationPolicy, type AttachmentFacts } from "../src/hub/rotation.ts";
 
 type RotationInput = Parameters<RotationPolicy["evaluate"]>[1];
 const DEFAULT_ROTATE = parseRotate(undefined);
 
-const input = (over: Partial<RotationInput> = {}): RotationInput => ({ tokens: 250_000, calls: 10, idleMs: 0, session: "s1", turnEnded: true, toolCallOpen: false, pendingDeliveries: 0, personAttached: false, checkpointRefused: false, ...over });
+const input = (over: Partial<RotationInput> = {}): RotationInput => ({ tokens: 250_000, session: "s1", turnEnded: true, toolCallOpen: false, pendingDeliveries: 0, personAttached: false, checkpointRefused: false, ...over });
 const policy = (mode: "off" | "shadow" | "enforce") => new RotationPolicy(() => ({ ...DEFAULT_ROTATE, mode }));
 
 test("rotation is off by default with the specified thresholds", () => {
-  expect(DEFAULT_ROTATE).toEqual({ mode: "off", at_tokens: 200_000, after_calls: 300, after_idle_min: 60 });
+  expect(DEFAULT_ROTATE).toEqual({ mode: "off", at_tokens: 200_000 });
   expect(parseRotate(undefined)).toEqual(DEFAULT_ROTATE);
   expect(parseRotate({ mode: "shadow" })).toEqual({ ...DEFAULT_ROTATE, mode: "shadow" });
   expect(parseRotate({ mode: "bogus", at_tokens: -1 })).toEqual(DEFAULT_ROTATE);
@@ -24,11 +26,10 @@ test("AC1: shadow logs each crossing once and a fresh crossing again", () => {
   expect(p.evaluate("p", input({ tokens: null })).reason).toBe("unknown");
 });
 
-test("calls alone cross; idle counts only with context above at_tokens", () => {
+test("only at_tokens triggers: the call-count and idle inputs are gone from the config and the policy", () => {
+  expect(Object.keys(parseRotate({ mode: "shadow", after_calls: 1, after_idle_min: 1 }))).toEqual(["mode", "at_tokens"]);
   const p = policy("shadow");
-  expect(p.evaluate("p", input({ tokens: 1000, calls: 300 })).action).toBe("shadow");
-  const q = policy("shadow");
-  expect(q.evaluate("q", input({ tokens: 1000, calls: 1, idleMs: 999 * 60_000 })).reason).toBe("below");
+  expect(p.evaluate("p", input({ tokens: 1000 })).reason).toBe("below");
 });
 
 test("AC3: never rotates with a turn, tool call or delivery open, and rotates once they clear", () => {
@@ -66,4 +67,24 @@ test("shadow observation does not depend on context.gate: ContextWindows reports
   windows.report("codex", reading(250_000), "s1");
   windows.report("codex", reading(260_000, "other"), "s1"); // another session: ignored
   expect(seen).toEqual([250_000]);
+});
+
+const headless: AttachmentFacts = { owned: true, claudeChannel: false, controlWs: false, ownerAttachment: false, standbySessions: 0, jcodeUnowned: false, headless: true, frontendProxy: "none" };
+
+test("a hub-owned headless session is rotatable; a Codex peer configured headless with a live TUI on its frontend proxy is a person's", () => {
+  expect(personAttached(headless)).toBe(false);
+  expect(personAttached({ ...headless, frontendProxy: "detached" })).toBe(false);
+  expect(personAttached({ ...headless, frontendProxy: "attached" })).toBe(true);
+  expect(personAttached({ ...headless, frontendProxy: "unknown" })).toBe(true);
+  for (const over of [{ owned: false }, { claudeChannel: true }, { controlWs: true }, { ownerAttachment: true }, { standbySessions: 1 }, { jcodeUnowned: true }, { headless: false }]) expect(personAttached({ ...headless, ...over })).toBe(true);
+});
+
+test("shadow mode asks the checkpoint request's own eligibility check (a probe), not a copy of its conditions", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/hub/daemon.ts"), "utf8");
+  const start = source.indexOf("const apply = (checkpointRefused: boolean)");
+  const hook = source.slice(start, start + 2200);
+  expect(hook).toContain('requestCheckpoint(peer, "context", true)');
+  expect(hook).not.toContain("contextSession(peer)");
+  expect(hook).not.toContain("contextPii(peer)");
+  expect(source.slice(source.indexOf("const requestCheckpoint ="), source.indexOf("const requestCheckpoint =") + 2600)).toContain('if (probe) return Promise.resolve("eligible")');
 });
