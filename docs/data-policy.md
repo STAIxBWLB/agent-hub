@@ -8,6 +8,7 @@
 
 - Declared refs, plan paths and section file anchors matching pii.paths receive a hard private signal before triage, board writes, notices or memory. The task remains local-only even if ordinary pattern-based PII routing is off.
 - Directory scopes containing a protected path are private too. Automatic facts omit configured private files even without an open private task. Public titles/views stay stubs, private envelopes stay private, and automatic notes skip memory. Newly accepted plans cannot silently add a private path to an ordinary task. Existing pattern screening and unknown verdict handling remain in force.
+- The hub's AREV run on submission (#2004 part 1) follows the private signal: a task whose declared paths are private starts no `arev run` and writes no packet or record. It does not inspect the diff itself, so a head that changes a private path outside the task's declared refs is sent to AREV's reviewer host like any other; a `hub_review` verdict on such a head skips the ledger record.
 - This governs declared task paths and the managed flow. It does not contain a same-user external shell or another native peer reading arbitrary files outside its declared task.
 
 # Read-only managed tools

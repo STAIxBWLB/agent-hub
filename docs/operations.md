@@ -4434,14 +4434,21 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.55.0 | 2026-12-07 |
+| 17 | v0.26.0 | 2026-11-01 | v0.56.0 | 2026-12-08 |
 
-Through 2026-12-07, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
+Through 2026-12-08, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.55.x, N-1 is 0.54.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.56.x, N-1 is 0.55.0,
+the latest published patch of 0.55.x (declared `@staix/agent-mem` `>=0.50.0 <1.0.0`,
+0.50.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
+patch on 0.56.x keeps that release baseline. 0.55.0 pins agent-review 0.20.1 and 0.56.0 pins 0.22.0;
+both read the same review ledger, and on 2026-12-08 both read a copy of this repository's ledger
+(scratch directory, never a hub home) with the same 1529 events and the same gate result at three
+merged heads. 0.55.0 refuses the 0.56.0 settings `budget.rotate` and `tasks.auto_pull_unreserved`
+as unknown keys, so remove them before rolling back. For 0.55.x, N-1 is 0.54.0,
 the latest published patch of 0.54.x (declared `@staix/agent-mem` `>=0.50.0 <1.0.0`,
 0.50.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
 patch on 0.55.x keeps that release baseline. A fresh registry stage of 0.54.0 resolved agent-mem
