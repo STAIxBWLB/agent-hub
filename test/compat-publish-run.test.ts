@@ -18,8 +18,8 @@ type Pull = { number: number; title: string; body: string; state: string; merged
 class FakeGithub implements GithubAPI {
   calls: { method: string; route: string; body: unknown }[] = [];
   blobs = new Map<string, Buffer>(); trees = new Map<string, Map<string, Leaf>>(); commits = new Map<string, { tree: string; parents: string[] }>(); refs = new Map<string, string>();
-  pulls: Pull[] = []; issues: { number: number; title: string; body: string; state: string }[] = [];
-  next = 100; dispatchFails = false; pullPage?: (page: number) => unknown[]; beforeWrite?: () => void;
+  pulls: Pull[] = []; issues: { number: number; title: string; body: string; state: string }[] = []; comments: { number: number; body: string }[] = [];
+  next = 100; dispatchFails = false; closeFails = false; closeThenFails = false; pullPage?: (page: number) => unknown[]; beforeWrite?: () => void;
   token(): string { return createHash("sha1").update(String(this.next++)).digest("hex"); }
   store(value: string | Buffer): string { const bytes = Buffer.from(value); const sha = gitHash(bytes); this.blobs.set(sha, bytes); return sha; }
   addCommit(sha: string, files: Record<string, string>, parents: string[] = []): void {
@@ -42,6 +42,7 @@ class FakeGithub implements GithubAPI {
       if (url.startsWith("/pulls?")) return this.pulls.map(p => structuredClone(p));
       if (url.startsWith("/issues?")) return this.issues.filter(i => i.state === "open").map(i => structuredClone(i));
       if (/^\/pulls\/\d+$/.test(url)) { const row = this.pulls.find(p => p.number === Number(url.split("/")[2])); if (!row) throw new GithubApiError(404); return structuredClone(row); }
+      if (/^\/issues\/\d+\/comments\?/.test(url)) return this.comments.filter(row => row.number === Number(url.split("/")[2]));
       if (/^\/issues\/\d+$/.test(url)) { const row = this.issues.find(p => p.number === Number(url.split("/")[2])); if (!row) throw new GithubApiError(404); return structuredClone(row); }
     } else {
       if (method === "POST" && url === "/git/blobs") return { sha: this.store(Buffer.from(body.content, "base64")) };
@@ -61,9 +62,14 @@ class FakeGithub implements GithubAPI {
         const pull: Pull = { number: this.next++, title: body.title, body: body.body, state: "open", merged_at: null, user: { login: "github-actions[bot]", type: "Bot" }, head: { ref: body.head, sha: this.refs.get(body.head)!, repo: { full_name: REPO } }, base: { ref: body.base } };
         this.pulls.push(pull); return structuredClone(pull);
       }
-      if (method === "PATCH" && /^\/pulls\/\d+$/.test(url)) { const pull = this.pulls.find(p => p.number === Number(url.split("/")[2]))!; Object.assign(pull, body); return structuredClone(pull); }
+      if (method === "PATCH" && /^\/pulls\/\d+$/.test(url)) {
+        if (body.state === "closed" && this.closeFails) throw new GithubApiError(422);
+        const pull = this.pulls.find(p => p.number === Number(url.split("/")[2]))!; Object.assign(pull, body);
+        if (body.state === "closed" && this.closeThenFails) throw new GithubApiError(502); // the write landed, the reply did not
+        return structuredClone(pull);
+      }
       if (method === "POST" && url === "/actions/workflows/check.yml/dispatches") { if (this.dispatchFails) throw new GithubApiError(403); return; }
-      if (method === "POST" && /^\/issues\/\d+\/comments$/.test(url)) return {};
+      if (method === "POST" && /^\/issues\/\d+\/comments$/.test(url)) { this.comments.push({ number: Number(url.split("/")[2]), body: String(body.body) }); return {}; }
       if (method === "PATCH" && /^\/issues\/\d+$/.test(url)) { const row = this.issues.find(p => p.number === Number(url.split("/")[2]))!; Object.assign(row, body); return structuredClone(row); }
       if (method === "POST" && url === "/issues") { const issue = { number: this.next++, title: body.title, body: body.body, state: "open" }; this.issues.push(issue); return structuredClone(issue); }
     }
@@ -317,5 +323,59 @@ test("#1966 AC2: an open bot PR with a foreign head is reported and skipped for 
     const other = await runCompatPublisher(f.prepare("99.0.1").input, f.api);
     expect(other.blocked).toBeUndefined();
     expect(other.pullRequests.map(row => row.version)).toEqual(["99.0.1"]);
+  } finally { f.cleanup(); }
+});
+
+test("#1968 advisory 1: a supersede close refused after its note is retried without a second note", async () => {
+  const f = fixture(); try {
+    await runCompatPublisher(f.prepare("98.0.0").input, f.api);
+    const old = f.api.pulls[0]!, notes = () => f.api.comments.filter(row => row.number === old.number);
+    f.api.closeFails = true; f.api.calls = [];
+    const failure = await runCompatPublisher(f.prepare().input, f.api).then(() => undefined, (error: Error) => error);
+    expect(failure?.message ?? "").toContain("supersede-close-refused"); expect(failure?.message ?? "").toContain("rerun the publisher");
+    expect(notes()).toHaveLength(1); expect(old.state).toBe("open");
+    f.api.closeFails = false; f.api.calls = [];
+    await runCompatPublisher(f.prepare().input, f.api);
+    expect(old.state).toBe("closed"); expect(notes()).toHaveLength(1);
+    expect(f.api.writes.filter(row => row.route === `/issues/${old.number}/comments`)).toHaveLength(0);
+  } finally { f.cleanup(); }
+});
+
+test("#1968 advisory 2: a branch left by a settled hand-changed bot PR is refused by name before any write", async () => {
+  const f = fixture(); try {
+    await runCompatPublisher(f.prepare().input, f.api);
+    const settled = f.api.pulls[0]!; settled.state = "closed"; settled.head.sha = BASE;
+    f.api.calls = [];
+    const failure = await runCompatPublisher(f.prepare().input, f.api).then(() => undefined, (error: Error) => error);
+    expect(failure?.message ?? "").toContain("stale-bot-branch"); expect(failure?.message ?? "").toContain("compat/pi-99.0.0");
+    expect(failure?.message ?? "").toContain(`closed bot PR #${settled.number}`); expect(failure?.message ?? "").toContain("delete the branch");
+    expect(f.api.writes).toHaveLength(0);
+  } finally { f.cleanup(); }
+});
+
+test("#1968 advisory 1: a supersede close whose reply failed after the write is re-read and continued, not reported as still open", async () => {
+  const f = fixture(); try {
+    await runCompatPublisher(f.prepare("98.0.0").input, f.api);
+    const old = f.api.pulls[0]!;
+    f.api.closeThenFails = true;
+    await runCompatPublisher(f.prepare().input, f.api);
+    expect(old.state).toBe("closed");
+    expect(f.api.comments.filter(row => row.number === old.number)).toHaveLength(1);
+  } finally { f.cleanup(); }
+});
+
+test("#1968 advisory 1: a supersede close whose confirming re-read also fails says the close is unconfirmed, not still open", async () => {
+  const f = fixture(); try {
+    await runCompatPublisher(f.prepare("98.0.0").input, f.api);
+    const old = f.api.pulls[0]!;
+    f.api.closeFails = true; const request = f.api.request.bind(f.api);
+    let patched = false;
+    f.api.request = async (method, route, body) => {
+      if (method === "PATCH" && route.endsWith(`/pulls/${old.number}`)) patched = true;
+      if (method === "GET" && route.endsWith(`/pulls/${old.number}`) && patched) throw new GithubApiError(502);
+      return request(method, route, body);
+    };
+    const failure = await runCompatPublisher(f.prepare().input, f.api).then(() => undefined, (error: Error) => error);
+    expect(failure?.message ?? "").toContain("close unconfirmed: state could not be re-read"); expect(failure?.message ?? "").not.toContain("still open");
   } finally { f.cleanup(); }
 });
