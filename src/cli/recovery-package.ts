@@ -173,7 +173,9 @@ function reviewRuntime(root: string, memory: RuntimePackage | undefined, output:
   const refuse = (cause: string): never => {
     throw new Error(`AREV recovery dependency: ${cause}; reinstall the reviewed agent-hub package with its runtime dependencies, then retry`);
   };
-  if (typeof pin !== "string" || !isArevFloorRange(pin)) return refuse("@staix/agent-review must use the declared floor range >=X.Y.Z <1.0.0 with X.Y.Z at or above 0.22.0");
+  // A package released before #2024 declares an exact pin: it still verifies as it did (exact version, no contract check).
+  const legacyExact = typeof pin === "string" && /^\d+\.\d+\.\d+$/.test(pin);
+  if (typeof pin !== "string" || !legacyExact && !isArevFloorRange(pin)) return refuse("@staix/agent-review must use the declared floor range >=X.Y.Z <1.0.0 with X.Y.Z at or above 0.22.0");
   if (!memory || !output) return refuse("agent-mem and cli-output are required siblings");
   const scope = dirname(memory.source), modules = dirname(scope), source = join(scope, "agent-review");
   if (basename(scope) !== "@staix" || basename(modules) !== "node_modules" || dirname(output) !== scope)
@@ -185,11 +187,11 @@ function reviewRuntime(root: string, memory: RuntimePackage | undefined, output:
       || !lstatSync(manifest).isFile() || !lstatSync(entry).isFile()) throw new Error("invalid AREV runtime layout");
     installed = JSON.parse(readFileSync(manifest, "utf8"));
   } catch { return refuse("agent-review has no readable, regular sibling manifest or core entry"); }
-  if (installed?.name !== name || !arevVersionInRange(installed.version, pin) || installed.exports?.["./core"] !== "./src/core.ts")
+  if (installed?.name !== name || (legacyExact ? installed.version !== pin : !arevVersionInRange(installed.version, pin)) || installed.exports?.["./core"] !== "./src/core.ts")
     return refuse("the agent-review manifest name, version or core entry does not match the reviewed package");
   // The contract is read from the package's own core entry, never imported: the preserved package must not run at capture time.
   const contract = /export const CORE_CONTRACT = "([^"]*)"/.exec(readFileSync(entry, "utf8"))?.[1];
-  if (!arevContractOk(contract)) return refuse(`the agent-review core contract ${JSON.stringify(contract)} is unsupported (needs 1.3.x or a later 1.x minor)`);
+  if (!legacyExact && !arevContractOk(contract)) return refuse(`the agent-review core contract ${JSON.stringify(contract)} is unsupported (needs 1.3.x or a later 1.x minor)`);
   const required = installed.dependencies;
   if (!required || typeof required !== "object" || Array.isArray(required)
     || Object.keys(required).some(key => !["@staix/agent-mem", "@staix/cli-output", "@staix/mcp-stdio"].includes(key))
