@@ -51,7 +51,7 @@ export class PiToolReceipts {
   private closed = false;
   private readonly pending = new Map<string, Promise<string>>();
   private currentSession: string | undefined;
-  constructor(file: string, private readonly log: PiReceiptLog = { warn: () => {} }) {
+  constructor(file: string, private readonly log: PiReceiptLog = { warn: () => {} }, private readonly registered: (name: string) => boolean = () => false) {
     this.db = openHubDatabase(file, { create: true });
     chmodSync(file, 0o600);
     this.db.run(`CREATE TABLE IF NOT EXISTS pi_tool_receipts (
@@ -87,9 +87,10 @@ export class PiToolReceipts {
       // #2002 S1a: the receipt and the log never read the error's message. A coded post-effect failure shows its fixed wording and logs
       // its code; anything else is withheld, because a wrapped runner rejection or a storage failure can carry a credential in its text.
       const failure = receiptFailureDetail(error);
-      // #2002 S1a: the tool label is fixed as well. A Pi request carries a tool name even when that tool is not registered, so the ledger
-      // names the code it knows instead of echoing a caller-chosen string; the exit report already carries the registered lastToolName.
-      try { this.log.warn(failure.cause ? `pi tool unknown stayed unsettled: ${failure.cause}` : "pi tool unknown stayed unsettled: withheld"); } catch { /* the log is never why a receipt fails */ }
+      // #2002 S1a: the log names the tool only when the hub-owned registry knows that name, and "unknown" otherwise. A Pi request carries a
+      // tool name even when no such tool was registered, so the request's own string is never echoed into a log line.
+      const tool = this.registered(name) ? name : "unknown";
+      try { this.log.warn(failure.cause ? `pi tool ${tool} stayed unsettled: ${failure.cause}` : `pi tool ${tool} stayed unsettled: withheld`); } catch { /* the log is never why a receipt fails */ }
       return `${PI_UNSETTLED} (${failure.label}: ${failure.text})`;
     }).finally(() => this.pending.delete(key));
     this.pending.set(key, work);

@@ -12,6 +12,7 @@ import { Tasks } from "../src/hub/tasks.ts";
 import { TaskWorktrees } from "../src/hub/task-worktree.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { PostEffectFailure, PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
+import { PiToolReceipts } from "../src/pi/tool-receipts.ts";
 import type { Envelope } from "../src/hub/envelope.ts";
 
 // #1115: Tasks.accept makes the hub-sandboxed owner's worktree before any write, a refusal leaves no ref, decline and cancel clear it, and hub_task_done carries the hub's commit.
@@ -324,4 +325,23 @@ test("last managed silent cohort member records its pushed PR after integration"
     expect(done.history.slice(-2).map(row => row.event)).toEqual(["integrated", "done"]);
     expect(done.sdlc?.pr).toBe(32);
   } finally { Date.now = now; }
+});
+
+test("a rejected runner in the managed PR lookup reaches neither sink through the done wrapper", async () => {
+  // #2002 S1a: the rejection travels through Tasks.worktreeHandoff's catch, then through the Pi receipt and its log port.
+  const token = "ghp_wrapper2002token";
+  const gh: SdlcGh = async () => { throw new Error(`gh exited 1 for ${token}`); };
+  const f = await rig({ pushed: true, gh }); const row = f.offer("pi"); f.tasks.accept("pi", row.id);
+  writeFileSync(join(f.cwd, ".worktrees", `pi-${row.id}`, "a.txt"), "edited\n");
+  let failure: unknown;
+  try { await f.tasks.worktreeHandoff("pi", row.id, undefined); } catch (error) { failure = error; }
+  expect(failure).toBeInstanceOf(Error); expect(failure).not.toBeInstanceOf(PostEffectFailure);
+  const dir = mkdtempSync(join(tmpdir(), "ahub-2002-sinks-")); cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const lines: string[] = [];
+  const receipts = new PiToolReceipts(join(dir, "hub.db"), { warn: line => lines.push(line) }, name => name === "hub_task_done");
+  const receipt = await receipts.execute("session-1", "call-1", "hub_task_done", { task: row.id }, () => Promise.reject(failure));
+  expect(receipt).toContain("(withheld: ");
+  expect(receipt).not.toContain(token);
+  expect(lines[0]).toBe("pi tool hub_task_done stayed unsettled: withheld");
+  expect(lines[0]).not.toContain(token);
 });

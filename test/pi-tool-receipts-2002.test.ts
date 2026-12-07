@@ -20,7 +20,8 @@ function rig(): { receipts: PiToolReceipts; lines: string[]; call: (error: unkno
   const dir = mkdtempSync(join(tmpdir(), "pi-receipts-2002-"));
   dirs.push(dir);
   const lines: string[] = [];
-  const receipts = new PiToolReceipts(join(dir, "hub.db"), { warn: line => lines.push(line) });
+  // The registry the hub passes in knows this one tool; anything else must log as "unknown".
+  const receipts = new PiToolReceipts(join(dir, "hub.db"), { warn: line => lines.push(line) }, name => name === "hub_task_done");
   let n = 0;
   const call = (error: unknown, name = "hub_task_done") => receipts.execute("session-1", `call-${++n}`, name, { task: 1411 }, () => Promise.reject(error));
   return { receipts, lines, call };
@@ -34,7 +35,7 @@ describe("a coded post-effect failure", () => {
       expect(receipt).toContain("error: tool outcome is uncertain; stop and reconcile it, do not repeat the effect");
       expect(receipt).toContain(`(PostEffectFailure: ${POST_EFFECT_CAUSE_TEXT[code]})`);
       expect(receipt).not.toContain("withheld");
-      expect(lines.at(-1)).toBe(`pi tool unknown stayed unsettled: ${code}`);
+      expect(lines.at(-1)).toBe(`pi tool hub_task_done stayed unsettled: ${code}`);
     }
     expect(lines).toHaveLength(CODES.length);
     expect(CODES.length).toBeGreaterThan(4);
@@ -47,7 +48,7 @@ describe("a coded post-effect failure", () => {
     (drifted as { message: string }).message += ` [delivery held; hub delivery ids d1,d2; hint for ${TOKEN}]`;
     expect(await hinted.call(drifted)).toBe(bearing);
     expect(hinted.lines).toEqual(plain.lines);
-    expect(hinted.lines[0]).toBe("pi tool unknown stayed unsettled: check-runner-busy");
+    expect(hinted.lines[0]).toBe("pi tool hub_task_done stayed unsettled: check-runner-busy");
   });
 
   test("an authority change during the awaited PR lookup keeps its code", async () => {
@@ -59,7 +60,7 @@ describe("a coded post-effect failure", () => {
     expect((failure as PostEffectFailure).cause).toBe("authority-changed");
     const receipt = await call(failure);
     expect(receipt).toContain(POST_EFFECT_CAUSE_TEXT["authority-changed"]);
-    expect(lines[0]).toBe("pi tool unknown stayed unsettled: authority-changed");
+    expect(lines[0]).toBe("pi tool hub_task_done stayed unsettled: authority-changed");
   });
 });
 
@@ -73,7 +74,7 @@ describe("anything else", () => {
     expect(receipt).toContain("(withheld: ");
     expect(receipt).not.toContain(TOKEN);
     expect(receipt).not.toContain("authentication");
-    expect(lines[0]).toBe("pi tool unknown stayed unsettled: withheld");
+    expect(lines[0]).toBe("pi tool hub_task_done stayed unsettled: withheld");
     expect(lines[0]).not.toContain(TOKEN);
   });
 
@@ -83,7 +84,7 @@ describe("anything else", () => {
     expect(failure).not.toBeInstanceOf(PostEffectFailure);
     const receipt = await call(failure);
     expect(receipt).toContain("(withheld: ");
-    expect(lines[0]).toBe("pi tool unknown stayed unsettled: withheld");
+    expect(lines[0]).toBe("pi tool hub_task_done stayed unsettled: withheld");
   });
 
   test("a plain Error carrying a token-like string reaches neither sink", async () => {
@@ -92,7 +93,7 @@ describe("anything else", () => {
     expect(receipt).not.toContain(TOKEN);
     expect(receipt).not.toContain("Authorization");
     expect(lines.join("\n")).not.toContain(TOKEN);
-    expect(lines[0]).toBe("pi tool unknown stayed unsettled: withheld");
+    expect(lines[0]).toBe("pi tool hub_task_done stayed unsettled: withheld");
   });
 
   test("an error name its thrower chose reaches neither sink", async () => {
@@ -103,13 +104,13 @@ describe("anything else", () => {
     expect(receipt).not.toContain(TOKEN);
     expect(receipt).toContain("(withheld: ");
     expect(lines.join("\n")).not.toContain("SneakyToken");
-    expect(lines[0]).toBe("pi tool unknown stayed unsettled: withheld");
+    expect(lines[0]).toBe("pi tool hub_task_done stayed unsettled: withheld");
   });
 
   test("a tool name the request chose is never logged", async () => {
     const { lines, call } = rig();
     const receipt = await call(new PostEffectFailure("completion-refused"), "evil_tool_name");
-    expect(lines[0]).toBe("pi tool unknown stayed unsettled: completion-refused");
+    expect(lines[0]).toBe("pi tool unknown stayed unsettled: completion-refused"); // not in the registry
     expect(receipt).not.toContain("evil_tool_name");
   });
 });
