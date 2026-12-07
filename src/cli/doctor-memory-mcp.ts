@@ -1,9 +1,16 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { DOCTOR_MEMORY_MCP_LAYOUT } from "../adapters/registry.ts";
+import { realPath } from "../hub/project.ts";
 
 const MAX_CONFIG_BYTES = 256 * 1024;
+
+// Canonicalize the parent, retaining the filename so the open still refuses a symlink at the final component.
+function canonicalConfigPath(file: string): string | undefined {
+  if (!isAbsolute(file)) return;
+  try { return join(realPath(dirname(file)), basename(file)); } catch { return; }
+}
 
 export function isSuiteMemoryMcp(tool: keyof typeof DOCTOR_MEMORY_MCP_LAYOUT, previewFile?: string, env: NodeJS.ProcessEnv = process.env): boolean {
   const layout = DOCTOR_MEMORY_MCP_LAYOUT[tool];
@@ -11,8 +18,10 @@ export function isSuiteMemoryMcp(tool: keyof typeof DOCTOR_MEMORY_MCP_LAYOUT, pr
   const profileHome = env[layout.homeEnv]?.trim();
   const profile = profileHome ? resolve(profileHome, layout.file) : personal;
   // Follow the preview's selected file for Orca redirects, confined to the host's two known config paths.
-  const file = previewFile ?? profile;
-  if (file !== profile && file !== personal) return false;
+  const requested = canonicalConfigPath(previewFile ?? profile);
+  if (!requested) return false;
+  const file = [profile, personal].find(path => canonicalConfigPath(path) === requested);
+  if (!file) return false;
   let fd: number | undefined;
   try {
     fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);

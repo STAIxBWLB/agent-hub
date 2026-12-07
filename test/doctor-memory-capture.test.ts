@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nativeDoctorCheck, nativeMemoryCaptureRow, DOCTOR_MEMORY_CAPTURE_PEERS, type MemorySetupReading } from "../src/adapters/registry.ts";
@@ -77,7 +77,7 @@ afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: 
 
 async function doctor(
   amem: string | ((root: string) => string) | undefined,
-  configs?: { codex: string; kimi: string; personalCodex?: string },
+  configs?: { codex: string; kimi: string; personalCodex?: string; symlinkHome?: boolean },
 ) {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-doctor-capture-")));
   roots.push(root);
@@ -98,7 +98,9 @@ async function doctor(
   // `dot` records every call: the doctor must never ask it about memory again (#1008).
   writeFileSync(join(root, "bin", "dot"), `#!/bin/sh\necho "dot $*" >> '${calls}'\necho "✓ codex ready"\necho "✓ kimi ready"\n`, { mode: 0o755 });
   if (amem !== undefined) writeFileSync(join(root, "bin", "amem"), typeof amem === "function" ? amem(root) : amem, { mode: 0o755 });
-  const env: NodeJS.ProcessEnv = { ...process.env, HOME: join(root, "home"), CLAUDE_CONFIG_DIR: join(root, "claude"), CODEX_HOME: join(root, "codex"), KIMI_CODE_HOME: join(root, "kimi"), AGENTHUB_HOME: join(root, "ahub"), AMEM_HOME: join(root, "mem"), PATH: `${join(root, "bin")}:/usr/bin:/bin`, AGENTHUB_OMNIROUTE_URL: "http://127.0.0.1:9/v1" };
+  const home = join(root, configs?.symlinkHome ? "home-link" : "home");
+  if (configs?.symlinkHome) symlinkSync(join(root, "home"), home);
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: join(root, "claude"), CODEX_HOME: join(root, "codex"), KIMI_CODE_HOME: join(root, "kimi"), AGENTHUB_HOME: join(root, "ahub"), AMEM_HOME: join(root, "mem"), PATH: `${join(root, "bin")}:/usr/bin:/bin`, AGENTHUB_OMNIROUTE_URL: "http://127.0.0.1:9/v1" };
   for (const marker of ["AGENTHUB_PEER_ID", "AGENTHUB_CHANNEL", "AGENTHUB_DELIVERY_ONLY", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "AGENTHUB_PROJECT_DIR", "AGENTHUB_STATE_DIR", "AGENTHUB_INSTANCE_ID", "AGENTHUB_LAUNCH_ID"]) delete env[marker];
   const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "doctor", "--json"], { cwd: root, env, stdout: "pipe", stderr: "pipe" });
   const [, stdout] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]).then(([code, out, err]) => [code, out, err] as const);
@@ -157,16 +159,28 @@ test("doctor steers suite-managed replacement advice to amem doctor and keeps di
   }
 }, 20_000);
 
-test("doctor checks the personal Codex registration selected by an Orca-redirected preview", async () => {
+for (const symlinkHome of [false, true]) test(`doctor follows an Orca-redirected preview with symlink HOME=${symlinkHome}`, async () => {
   const result = await doctor(root => fakeAmem({
     codex: plan("codex", { mcpChange: "replace", files: [join(root, "home/.codex/config.toml"), join(root, "home/.codex/hooks.json")] }),
     kimi: plan("kimi"),
   }), {
     codex: '[mcp_servers.amem]\ncommand = "bun"\nargs = ["amem.js", "mcp"]\n',
+    symlinkHome,
     personalCodex: '[mcp_servers.amem]\ncommand = "asuite"\nargs = ["mcp-shim", "amem"]\n',
     kimi: "{}",
   });
   expect(result.rows[0]).toMatchObject({
     name: "memory capture: codex", level: "warn", detail: "agent-suite manages MCP; run `amem doctor` to check capture setup",
   });
+}, 20_000);
+
+test("doctor reports suite-managed hook readiness from the structured preview", async () => {
+  const { rows } = await doctor(fakeAmem({
+    codex: plan("codex", { mcpChange: "unchanged", suiteManaged: { hooksCurrent: true } }),
+    kimi: plan("kimi", { mcpChange: "unchanged", suiteManaged: { hooksCurrent: false } }),
+  }));
+  expect(rows).toMatchObject([
+    { name: "memory capture: codex", level: "ok", detail: "agent-suite manages MCP; capture hooks current" },
+    { name: "memory capture: kimi", level: "warn", detail: "agent-suite manages MCP; run `amem doctor` to check capture setup" },
+  ]);
 }, 20_000);

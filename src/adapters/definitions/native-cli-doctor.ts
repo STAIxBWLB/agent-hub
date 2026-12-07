@@ -20,7 +20,7 @@ export type MemorySetupReading = { kind: "read"; plan: unknown } | { kind: "unav
 
 /**
  * One memory-capture doctor row from agent-mem's structured setup plan: `applied` (the hub's receipt matches and the MCP entry and hooks are as setup would write them), `pending`
- * (setup would add or replace something, so `amem setup <tool> --apply` is the fix), or `client missing` (the native CLI is not installed). A reading that cannot be trusted as the shape
+ * (setup would add or replace something), suite-managed, or `client missing` (the native CLI is not installed). A reading that cannot be trusted as the shape
  * agent-mem documents is unknown, never ready: the row says it could not be read instead of guessing. Pure: the plan is data, never text, and nothing here runs a process.
  * Codex also needs the person's native `/hooks` review before a newly registered hook runs, which agent-mem's setup does not grant, so an applied Codex row says so.
  */
@@ -33,11 +33,19 @@ export function nativeMemoryCaptureRow(tool: string, reading: MemorySetupReading
   if (!action || typeof action !== "object" || action.target !== tool || typeof action.available !== "boolean" || !["add", "replace", "restore", "unchanged"].includes(String(action.mcpChange)))
     return unknown("`amem setup " + tool + " --json` did not return the setup plan it documents");
   if (action.available === false) return { ok: false, detail: `client missing: the ${tool} CLI is not installed, so there is nothing to set up` };
-  // ponytail: replace live shim detection with the structured setup field once agent-mem#818 ships in the supported range.
+  const suiteAdvice = "agent-suite manages MCP; run `amem doctor` to check capture setup";
+  const managed = action.suiteManaged;
+  if (managed && typeof managed === "object") {
+    if ("hooksCurrent" in managed && managed.hooksCurrent === true) {
+      return { ok: true, detail: "agent-suite manages MCP; capture hooks current" };
+    }
+    return { ok: false, detail: suiteAdvice };
+  }
+  // ponytail: keep the live shim check while the supported range includes previews before agent-mem#818.
   if (action.mcpChange === "replace") {
     const previewFile = Array.isArray(action.files) ? action.files[0] : undefined;
     if (suiteManaged?.(typeof previewFile === "string" ? previewFile : undefined)) {
-      return { ok: false, detail: "agent-suite manages MCP; run `amem doctor` to check capture setup" };
+      return { ok: false, detail: suiteAdvice };
     }
   }
   const setup = `amem setup ${tool} --apply`;
