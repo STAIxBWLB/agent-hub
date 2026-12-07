@@ -85,9 +85,8 @@ const sameCoverage = (a: Coverage, b: Coverage): boolean => {
 };
 
 function toRecordFinding(task: number, item: ReviewFinding, input: HubReviewRecord, target: HubLedgerTarget): RecordFinding {
-  // A person's accepted finding on an approval is recorded `fixed` (agent-review 0.22.0 refuses an approval with an open blocking finding) and
-  // then resolved `accepted`, which the replay reads last; on a rejection it is recorded open, as before.
-  const open = item.disposition === "accepted" ? (input.person && input.verdict === "approved" ? "fixed" : "open") : item.disposition;
+  // An accepted finding is recorded open (a report cannot carry `accepted`); a person resolves it `accepted` after the record is written.
+  const open = item.disposition === "accepted" ? "open" : item.disposition;
   const path = item.path && !target.privatePath(item.path) ? item.path : undefined;
   return {
     id: item.id, term: item.pass, severity: item.severity === "important" ? "blocking" : "advisory",
@@ -146,13 +145,14 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget)
 
     const accepted = input.findings.filter(f => f.disposition === "accepted");
     const findings = [...input.findings.map(f => toRecordFinding(input.task, f, input, target)), ...unmet];
-    // #2024: an approval that still names an unmet item is recorded as changes_requested (the core refuses an approval with an open blocking
-    // finding, and every unmet item blocks `arev gate` until it is settled); the board keeps the verdict the reviewer gave.
-    const recordVerdict = input.verdict === "approved" && unmet.length > 0 ? "changes_requested" : input.verdict;
     if (input.verdict === "changes_requested" && !findings.some(f => f.severity === "blocking" && f.disposition === "open")) {
       // A rejection that names no open blocking finding would pass `arev gate`; the verdict itself is the finding.
       findings.push({ id: REJECTED_ID, term: "compliance", severity: "blocking", disposition: "open", origin: "introduced", text: "The reviewer requested changes without a structured finding." });
     }
+    // #2024: agent-review 0.22.0 refuses an approval that carries an open blocking finding, and `arev gate` fails on one. The ledger verdict is
+    // approved only when no mapped finding (structured, unmet or the rejection fallback) is open and blocking; otherwise it is changes_requested.
+    // The board keeps the verdict the reviewer gave.
+    const recordVerdict = input.verdict === "approved" && findings.some(f => f.severity === "blocking" && f.disposition === "open") ? "changes_requested" : input.verdict;
     const sameFamily = input.implementerFamily !== undefined && input.implementerFamily === input.family;
     const report = {
       v: 1, packet: { id: packet.id, subject: { head: packet.subject.head, ...(packet.subject.pr === undefined ? {} : { pr: packet.subject.pr }) } },

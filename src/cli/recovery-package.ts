@@ -190,7 +190,7 @@ function reviewRuntime(root: string, memory: RuntimePackage | undefined, output:
   if (installed?.name !== name || (legacyExact ? installed.version !== pin : !arevVersionInRange(installed.version, pin)) || installed.exports?.["./core"] !== "./src/core.ts")
     return refuse("the agent-review manifest name, version or core entry does not match the reviewed package");
   // The contract is read from the package's own core entry, never imported: the preserved package must not run at capture time.
-  const contract = /export\s+const\s+CORE_CONTRACT\s*(?::\s*string\s*)?=\s*["'`]([^"'`]*)["'`]/.exec(readFileSync(entry, "utf8"))?.[1];
+  const contract = /export\s+const\s+CORE_CONTRACT\s*(?::\s*string\s*)?=\s*["'`]([^"'`]*)["'`]/.exec(readFileSync(entry, "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ""))?.[1];
   if (!legacyExact && !arevContractOk(contract)) return refuse(`the agent-review core contract ${JSON.stringify(contract)} is unsupported (needs 1.3.x or a later 1.x minor)`);
   const required = installed.dependencies;
   if (!required || typeof required !== "object" || Array.isArray(required)

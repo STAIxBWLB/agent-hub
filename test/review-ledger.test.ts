@@ -443,6 +443,9 @@ test("#2024: a person's approval that accepts a new important finding writes to 
   const { dir, head, units } = fixture();
   const out = recordHubReview(input(head, units, { person: true, findings: [finding("bugs:accepted-risk", { disposition: "accepted", rationale: "accepted risk" })] }), target(dir));
   expect(out.kind).toBe("recorded");
+  const written = readLedger(dir).findLast(e => e.type === "record");
+  expect(written?.type === "record" && written.record.verdict).toBe("changes_requested");
+  expect(written?.type === "record" && written.record.findings.find(f => f.id === "bugs:accepted-risk")?.disposition).toBe("open");
   const resolve = readLedger(dir).findLast(e => e.type === "resolve" && e.finding === "bugs:accepted-risk");
   expect(resolve?.type === "resolve" && resolve.as).toBe("accepted");
   expect(gateReport(dir, { head }).ok).toBe(true);
@@ -453,4 +456,11 @@ test("#2024: every hub import of the AREV core goes through the contract-checked
   const offenders = [...new Bun.Glob("**/*.ts").scanSync(root)].filter(f => f !== "hub/arev-core.ts")
     .filter(f => /from "@staix\/agent-review\/core"/.test(readFileSync(join(root, f), "utf8")));
   expect(offenders).toEqual([]);
+});
+
+test("#2024: an approval with an open important structured finding and no unmet item records and fails the gate", () => {
+  const { dir, head, units } = fixture();
+  const out = recordHubReview(input(head, units, { findings: [finding("bugs:still-open")] }), target(dir));
+  expect(out.kind).toBe("recorded");
+  expect(gateReport(dir, { head }).ok).toBe(false);
 });
