@@ -5702,8 +5702,11 @@ PII notices contain only the public task stub, never its text, refs or plan.
 
 Busy, paused, offline or native-active peers, queued/in-flight deliveries and
 queue holds, unresolved dependencies, completion checks, recovery/shutdown and
-silent turn-free cohorts suppress the sweep. An offline owner remains governed
-by the existing `tasks.release_after_min` policy. Human reviews produce console
+silent turn-free cohorts generally suppress the sweep. With
+`task_sweep.auto_reassign` enabled, an unaccepted offer whose owner stays offline
+through the sweep window can be reassigned at step 3. Accepted work stays with
+its offline owner and sends a notice to the conductor and console. The existing
+`tasks.release_after_min` policy remains in effect. Human reviews produce console
 notices. The sweep does not change route-explain output.
 
 For Claude, `ahub claude` installs the existing PreToolUse/PostToolUse/Stop

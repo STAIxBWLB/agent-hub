@@ -180,7 +180,7 @@ export class BacklogDomain {
 
   async autoPull(peer: PeerId, cause: string, newlyReady?: Task): Promise<void> {
     if (!this.autoPullAdmitted()) return;
-    const card = newlyReady ?? this.host.topReservedReady(peer, undefined, true) ?? this.unreservedPick(peer);
+    const card = this.host.topReservedReady(peer, undefined, true) ?? newlyReady ?? this.unreservedPick(peer);
     if (!card) { await this.host.fillSlot(peer, cause); return; }
     const unreserved = !card.reserved;
     // The planner of record is the card's own: its bound planner, else the first current holder, and it must be rostered. A private card never gets here (topReservedReady skips it).

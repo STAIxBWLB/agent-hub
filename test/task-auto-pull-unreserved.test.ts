@@ -128,3 +128,28 @@ test("simultaneous availability triggers pull a ready backlog card only once", a
   expect(["codex", "kimi"]).toContain(saved?.owner ?? "");
   expect(saved?.history.filter(row => row.event === "backlog pulled")).toHaveLength(1);
 });
+
+test("a ready reservation takes the last slot before newly ready unreserved work", async () => {
+  const f = await fixture();
+  await f.codex.start();
+  await f.settled();
+  const reserved = f.card({ reserved: "codex" });
+  const unreserved = await f.tasks.propose(USER, { title: "new unreserved work", class: "implement", backlog: true });
+  await f.settled();
+  expect(f.board.get(reserved.id)?.owner).toBe("codex");
+  expect(f.board.get(unreserved.id)).toMatchObject({ state: "backlog", owner: null });
+});
+
+test("backlog split immediately offers only the ready child", async () => {
+  const f = await fixture();
+  await f.codex.start();
+  await f.settled();
+  const parent = f.card();
+  const { children: [ready, waiting] } = await f.tasks.splitBacklog("claude", {
+    id: parent.id, revision: 0, reason: "sequence the work",
+    parts: [{ title: "ready part" }, { title: "dependent part", afterParts: [0] }],
+  });
+  await f.settled();
+  expect(f.board.get(ready!.id)?.owner).toBe("codex");
+  expect(f.board.get(waiting!.id)).toMatchObject({ state: "backlog", owner: null });
+});
