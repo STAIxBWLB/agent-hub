@@ -1,5 +1,6 @@
-/** Outbound room transport. The local bus and application delivery boundary belong to X4. */
-import { BROKER_CODEC_FEATURES_OPT_IN, createBrokerAuth, decodeBrokerChallenge, encodeBrokerControl } from "../broker/protocol.ts";
+import type { AccessServiceTokenConfig } from "../omniroute/access.ts";
+import { openRoomSocket } from "./upgrade.ts";
+import { createBrokerAuth, decodeBrokerChallenge, encodeBrokerControl } from "../broker/protocol.ts";
 import { assertRoomCryptoReady, encodeBase64url, sha256, RoomCryptoError } from "./crypto.ts";
 import { brokerUrl, canonicalBytes, decodeFrame, decodeRoster, openFrame, roomMembers, sealFrame, verifyPublicRoster, RoomWireError, type FrameWire, type FrameOpenResult, type VerifiedPublicRoster } from "./wire.ts";
 import type { RoomRefusalReason, RoomState, RoomStore } from "./store.ts";
@@ -14,6 +15,7 @@ export interface RoomPresencePeer { id: string; state: RoomPresenceState }
 export interface RoomLinkOptions {
   store: RoomStore;
   name: string;
+  access?: () => AccessServiceTokenConfig | undefined;
   presence?: () => readonly { id: string; state: string }[];
   onPresence?: (value: { member: string; peers: readonly RoomPresencePeer[]; restored?: true; observedAt?: number | null }) => void;
   onState?: (state: RoomLinkState) => void;
@@ -41,7 +43,7 @@ export class RoomApplicationDeferredError extends Error {
   constructor(readonly code: "capacity" | "journal_unavailable" | "admission_limit") { super(`Room application deferred: ${code}`); this.name = "RoomApplicationDeferredError"; }
 }
 export class RoomLinkError extends Error {
-  constructor(readonly code: "unavailable" | "invalid_wire" | "state_changed" | "untrusted" | "limit") {
+  constructor(readonly code: "unavailable" | "invalid_wire" | "state_changed" | "untrusted" | "limit" | "access_denied") {
     super(`Room link: ${code}`); this.name = "RoomLinkError";
   }
 }
@@ -438,11 +440,9 @@ export class RoomLink {
       if (url.pathname !== "/" || url.search) fail("untrusted");
     } catch { this.setState("offline", "untrusted"); return; }
     url.pathname = `/v1/rooms/${row.current.room}`;
-    let ws: WebSocket;
-    // Preserve the released ephemeral header exactly; old brokers ignore the additional codec token.
-    try { ws = new WebSocket(url.href, { headers: { "x-agent-hub-ephemeral": "1", "x-agent-hub-codecs": BROKER_CODEC_FEATURES_OPT_IN } }); } catch { this.retry(); return; }
-    ws.binaryType = "arraybuffer";
-    const generation = ++this.generation;
+    let upgrade: ReturnType<typeof openRoomSocket>;
+    try { upgrade = openRoomSocket(url, this.options.access?.()); } catch { this.retry(); return; }
+    const { ws } = upgrade, generation = ++this.generation;
     const session: Session = { ws, generation, room: row.current.room, broker: row.broker, phase: "challenge", pendingPresenceReplies: new Set(), presenceAsked: false, outbound: [], outboundBytes: 0, frameSent: false, retryAttempt: 0, queue: [], queuedBytes: 0, processing: false, initialRoster: true, requestPresenceReply: true,
       handshake: setTimeout(() => this.retry(session), LIMITS.handshakeMs) };
     session.handshake.unref?.();
@@ -450,7 +450,7 @@ export class RoomLink {
     this.setState("connecting", "connecting");
     ws.addEventListener("message", event => this.receive(session, event.data));
     ws.addEventListener("close", () => this.retry(session));
-    ws.addEventListener("error", () => this.retry(session));
+    ws.addEventListener("error", event => this.retry(session, upgrade.accessDenied(event) ? new RoomLinkError("access_denied") : undefined));
   }
   private send(session: Session, bytes: Uint8Array): void {
     this.current(session, undefined, this.stopping);

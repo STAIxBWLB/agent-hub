@@ -84,9 +84,11 @@ export function pluginState(plugins: InstalledPlugin[], packageRoot: string): Pl
   if (!mine) return { state: "missing", ...(notices.length ? { notices } : {}) };
   const version = mine.version ?? "unknown";
   if (version !== VERSION) return { state: "stale", version, why: `version ${version}, this hub is ${VERSION}`, ...(notices.length ? { notices } : {}) };
-  const shipped = read(join(packageRoot, "plugins", "agent-hub", "server.js"));
-  const cached = mine.installPath ? read(join(mine.installPath, "server.js")) : undefined;
-  if (shipped !== undefined && cached !== undefined && shipped !== cached) return { state: "stale", version, why: "same version, but the cached bundle differs from the one this hub ships", ...(notices.length ? { notices } : {}) };
+  for (const [file, what] of [["server.js", "bundle"], ["relay-launcher.js", "relay launcher"], [".mcp.json", "MCP entry"]] as const) {
+    const shipped = read(join(packageRoot, "plugins", "agent-hub", file));
+    const cached = mine.installPath ? read(join(mine.installPath, file)) : undefined;
+    if (shipped !== undefined && cached !== undefined && shipped !== cached) return { state: "stale", version, why: `same version, but the cached ${what} differs from the one this hub ships`, ...(notices.length ? { notices } : {}) };
+  }
   return { state: "current", version, ...(notices.length ? { notices } : {}) };
 }
 

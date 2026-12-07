@@ -1,6 +1,7 @@
 /** Person-owned exposure only; committed/shared config cannot enroll or expose a hub. */
 import { closeSync, constants, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
+import type { AccessServiceTokenConfig } from "../omniroute/access.ts";
 import { configRefusal } from "../hub/config-trust.ts";
 
 const ID = /^[a-z][a-z0-9-]{0,31}$/;
@@ -11,6 +12,15 @@ export function roomName(value: unknown): string {
 export function exposedPeers(value: unknown): string[] {
   if (!Array.isArray(value) || value.length > 64 || value.some(x => typeof x !== "string" || !ID.test(x) || ["hub", "digest"].includes(x))) throw new Error("room: invalid_exposure");
   return [...new Set(value as string[])].sort();
+}
+function checkAccess(value: unknown): void {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("room: invalid_config");
+  const config = value as Partial<AccessServiceTokenConfig>;
+  if (Object.keys(value).some(key => !["access_hosts", "cf_client_id_file", "cf_client_secret_file"].includes(key))
+    || !Array.isArray(config.access_hosts) || config.access_hosts.some(host => typeof host !== "string" || !host)
+    || [config.cf_client_id_file, config.cf_client_secret_file].some(file => file !== undefined && (typeof file !== "string" || !isAbsolute(file)))) {
+    throw new Error("room: invalid_config");
+  }
 }
 export class RoomPolicy {
   constructor(private readonly cwd: string) {}
@@ -32,8 +42,10 @@ export class RoomPolicy {
           continue;
         }
         roomName(name);
-        if (!row || typeof row !== "object" || Array.isArray(row) || Object.keys(row).some(key => key !== "expose")) throw new Error("room: invalid_config");
-        exposedPeers((row as {expose?: unknown}).expose ?? []);
+        if (!row || typeof row !== "object" || Array.isArray(row) || Object.keys(row).some(key => key !== "expose" && key !== "access")) throw new Error("room: invalid_config");
+        const settings = row as { expose?: unknown; access?: unknown };
+        exposedPeers(settings.expose ?? []);
+        if (settings.access !== undefined) checkAccess(settings.access);
       }
     }
     return config;
@@ -46,13 +58,17 @@ export class RoomPolicy {
     try { return exposedPeers(this.read().rooms?.[name]?.expose ?? []); }
     catch { return []; } // Loss of trust revokes exposure, never widens it.
   }
+  access(name: string): AccessServiceTokenConfig | undefined {
+    try { return this.read().rooms?.[roomName(name)]?.access; }
+    catch { return undefined; }
+  }
   timing(): { ackTimeoutMs: number; ttlMs: number } {
     const rooms = this.read().rooms ?? {};
     return { ackTimeoutMs: (rooms.ack_timeout_s ?? 600) * 1000, ttlMs: (rooms.queue_ttl_h ?? 24) * 3_600_000 };
   }
   private prepare(name: string, peers: string[]): { config: Record<string, any>; bytes: string } {
     roomName(name); const expose = exposedPeers(peers), config = this.read();
-    const rooms = { ...config.rooms, [name]: { expose } };
+    const rooms = { ...config.rooms, [name]: { ...config.rooms?.[name], expose } };
     if (Object.keys(rooms).filter(key => key !== "ack_timeout_s" && key !== "queue_ttl_h").length > 64) throw new Error("room: config_full");
     const bytes = JSON.stringify({ ...config, rooms }, null, 2) + "\n";
     if (Buffer.byteLength(bytes) > 1_048_576) throw new Error("room: config_full");

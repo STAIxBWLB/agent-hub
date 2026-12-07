@@ -2,8 +2,8 @@
 // the way it does for any other. Only the AREV core writes the ledger (`recordReview`, `resolveFinding`, `appendPacketEvent`);
 // this module builds the report from what the hub already validated and never touches the ledger files itself.
 import {
-  appendPacketEvent, buildPacket, packetSettings, readLedger, recordReview, resolveFinding, Refusal,
-  type PacketBundle, type RecordFinding, type ReviewFinding,
+  appendPacketEvent, buildPacket, packetSettings, readLedger, recordReview, resolveFinding, roundSignal, Refusal,
+  type PacketBundle, type RecordFinding, type ReviewFinding, type RoundSignal,
 } from "@staix/agent-review/core";
 
 export interface HubReviewRecord {
@@ -34,7 +34,9 @@ interface HubLedgerTarget {
   privatePath(path: string): boolean;
 }
 
-export type LedgerOutcome = { kind: "recorded"; id: string } | { kind: "resolved"; count: number } | { kind: "unchanged" } | { kind: "skipped"; why: string };
+/** #1983: arev's round signal for the PR after this record (`stop_after` read from the merge base REVIEW.md); absent without a PR. */
+export type HubRounds = Pick<RoundSignal, "round" | "changesRequested" | "stop" | "blockingIds" | "paths">;
+export type LedgerOutcome = { kind: "recorded"; id: string; rounds?: HubRounds } | { kind: "resolved"; count: number } | { kind: "unchanged" } | { kind: "skipped"; why: string };
 
 const SLUG_MAX = 60;
 const unmetSlug = (item: string): string => item.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, SLUG_MAX).replace(/-+$/g, "") || "item";
@@ -110,16 +112,18 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget)
     }
     const sameFamily = input.implementerFamily !== undefined && input.implementerFamily === input.family;
     const report = {
-      v: 1, packet: { id: packet.id, subject: { head: packet.subject.head } },
+      v: 1, packet: { id: packet.id, subject: { head: packet.subject.head, ...(packet.subject.pr === undefined ? {} : { pr: packet.subject.pr }) } },
       reviewer: { id: input.reviewer, modelFamily: input.family, started: "self", sameFamilyFallback: sameFamily, ...(input.implementer ? { implementer: input.implementer } : {}) },
       coverage: coverageOf(packet, input.coverage), findings, verdict: input.verdict, call: { ok: true },
     };
     // A retry is idempotent: a record at this packet that carries every finding takes the resolve branch above, so it never doubles.
-    if (!events.some(e => e.type === "packet" && e.packet.id === packet.id)) appendPacketEvent(cwd, bundle, packetSettings(cwd, bundle));
+    const settings = packetSettings(cwd, bundle);
+    if (!events.some(e => e.type === "packet" && e.packet.id === packet.id)) appendPacketEvent(cwd, bundle, settings);
     const done = recordReview(cwd, report, { label: `hub task ${input.task}`, ...(input.implementer ? { implementer: input.implementer } : {}) });
     // `accepted` is a person's decision and a report cannot carry it: the finding is recorded open, then resolved.
     if (input.person) for (const f of accepted) resolveFinding(cwd, f.id, { as: "accepted", person: true, head: input.head, ...(input.pr === undefined ? {} : { pr: input.pr }), ...(f.rationale ? { rationale: f.rationale } : { rationale: `accepted by the person in hub task ${input.task}` }) });
-    return { kind: "recorded", id: done.id };
+    const signal = input.pr === undefined ? undefined : roundSignal(readLedger(cwd), input.pr, settings.stopAfter);
+    return { kind: "recorded", id: done.id, ...(signal ? { rounds: { round: signal.round, changesRequested: signal.changesRequested, stop: signal.stop, blockingIds: signal.blockingIds, paths: signal.paths } } : {}) };
   } catch (error) {
     if (error instanceof Refusal) throw new Error(`the AREV ledger refused the record (${error.message}); next: ${error.next}`);
     throw error;

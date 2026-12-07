@@ -18,7 +18,7 @@ Or use the matching GitHub release:
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.54.0
+bun add -g github:STAIxBWLB/agent-hub#v0.55.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -59,9 +59,15 @@ A project whose hub is stopped is upgraded without starting it: `ahub upgrade
 --all-stopped --to <version>` does that for every stopped project at once
 (`--dry-run` lists each one first).
 
+## Upgrading to 0.55.0
+
+Nothing changes until you use something new, with two exceptions that apply on upgrade. First, hub review escalation now follows the AREV round signal. When a linked PR reaches `stop_after` `changes_requested` heads (default 5, `[review] stop_after` in `REVIEW.md`) and the last two each named a new blocking finding, the task stays with its owner and the person decides, instead of moving to the next peer on `tasks.escalate_after`. The hold is kept in memory: a hub restart clears it, and `tasks.escalate_after` can then move the task once more. Second, a memory home that already set `syncPlacement.checkpointOnBound: true` in `amem.config.json` now gets a placement checkpoint from the hub's periodic sync when the journal object size bound is reached (off by default). The AREV core is pinned to `@staix/agent-review` 0.20.1 (`CORE_CONTRACT` 1.1.x); the record schema and ledger do not change. A room can carry a Cloudflare Access service token in `.agenthub/config.local.json` (`rooms.<name>.access`); a 0.54.0 hub refuses that block, so add it only once every hub on the project runs 0.55.0. Release N-1 for 0.55.x is 0.54.0; unlike 0.53.0, a fresh registry stage of 0.54.0 resolved one cli-output 0.1.6 for the hub, agent-mem and agent-review on 2026-12-06. That was a dependency inspection only: the stage was not run through the rollback package verifier, which also checks package identity and layout. A fresh stage resolves agent-mem inside its declared range at install time, so a later agent-mem release can change that; the N-1 fixture lock stays frozen (see `docs/operations.md`, release N-1).
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.55.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
+
 ## Upgrading to 0.54.0
 
-Nothing changes until you use something new, with two exceptions that apply on upgrade. A managed headless Pi peer that dies from a signal or shuts itself down now restarts once under `pi.auto_start` from its verified recorded session, even mid-turn, and its step ceiling counts a whole logical turn, so a native retry no longer resets it. `ahub doctor` warns when a project file sets `pi.max_steps` below the default. A project without an explicit `pi.cmd` can pin a verified Pi with `ahub agents install pi`, and then uses that hub-owned install. Optional settings are added (`bus.hold_notice_ms`, `decision_mode = "enforce"` on an adec route, `[inference] triage_adec` in `routing.toml`); a 0.53.0 hub refuses the first two, so set them only once every hub on the project runs 0.54.0. The memory library's declared range rises to `>=0.50.0 <1.0.0` (agent-mem 0.50.0 with cli-output 0.1.6); store and sync formats do not change. Release N-1 for 0.54.x is 0.53.0.
+Nothing changes until you use something new, with three exceptions that apply on upgrade. A managed headless Pi peer that dies from a signal or shuts itself down now restarts once under `pi.auto_start` from its verified recorded session, even mid-turn, and its step ceiling counts a whole logical turn, so a native retry no longer resets it. `ahub doctor` warns when a project file sets `pi.max_steps` below the default. The third: once a kind declares an account, a peer of that kind with no account of its own budgets as `<kind>:default` instead of the bare kind, and its stored pauses move there at start (#1941); `ahub budget` and `ahub status --json` show the new key. A project without an explicit `pi.cmd` can pin a verified Pi with `ahub agents install pi`, and then uses that hub-owned install. Optional settings are added (`bus.hold_notice_ms`, `decision_mode = "enforce"` on an adec route, `[inference] triage_adec` in `routing.toml`); a 0.53.0 hub refuses the first two, so set them only once every hub on the project runs 0.54.0. The memory library's declared range rises to `>=0.50.0 <1.0.0` (agent-mem 0.50.0 with cli-output 0.1.6); store and sync formats do not change. Release N-1 for 0.54.x is 0.53.0; a rollback to it uses a retained runtime, because a fresh registry stage of 0.53.0 can resolve a newer agent-mem than its cli-output pin allows and is refused (see `docs/operations.md`, release N-1).
 
 `ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.54.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 

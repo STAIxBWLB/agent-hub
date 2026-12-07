@@ -37,6 +37,27 @@ test("the brief's files and exclusions equal the AREV packet's units and exclude
   expect(brief.ruleGroups.every(group => group.sources[0] === "REVIEW.md")).toBe(true);
 });
 
+test("a PR-linked brief builds its AREV packet with that PR (#1983)", () => {
+  const { dir, head } = fixture();
+  const home = scratch("ahub-brief-home-");
+  const saved = process.env.AGENTHUB_HOME;
+  process.env.AGENTHUB_HOME = home;
+  try {
+    const subjects: Array<ReturnType<typeof buildPacket>["packet"]["subject"]> = [];
+    const capture: typeof buildPacket = (cwd, request) => {
+      const bundle = buildPacket(cwd, request);
+      subjects.push(bundle.packet.subject);
+      return bundle;
+    };
+    expect(buildReviewBrief(dir, head, policy, { pr: 42, buildPacket: capture })).toMatchObject({ head });
+    expect(buildReviewBrief(dir, head, policy, { buildPacket: capture })).toMatchObject({ head });
+    expect(buildReviewBrief(dir, head, policy, { pr: 42, private: true, buildPacket: capture })).toMatchObject({ head });
+    expect(subjects.map(subject => subject.pr)).toEqual([42, undefined]);
+  } finally {
+    if (saved === undefined) delete process.env.AGENTHUB_HOME; else process.env.AGENTHUB_HOME = saved;
+  }
+});
+
 test("a private task builds no packet and the review home stays unchanged", () => {
   const { dir, head } = fixture();
   const home = scratch("ahub-brief-home-");

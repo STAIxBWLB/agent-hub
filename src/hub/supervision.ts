@@ -45,7 +45,7 @@ export interface SupervisionDeps {
 
 /** Deterministic milestone producer. The Bus alone owns batching, retry and native turns. */
 /** #1946: the delivery id a hold notice key names, for the first notice and its one `:repeat`; undefined for any other key. */
-export const holdNoticeDelivery = (key: string): string | undefined => key.match(/:hold:[^:]+:([^:]+?)(?::repeat)?$/)?.[1];
+export const holdNoticeDelivery = (key: string): string | undefined => key.match(/:hold:.+?:([^:]+?)(?::repeat)?$/)?.[1];
 
 export class SupervisionFeed {
   private readonly approvals = new Set<string>();
