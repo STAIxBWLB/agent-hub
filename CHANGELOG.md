@@ -5,14 +5,17 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - Opt-in unreserved backlog pull offers ready work to eligible peers, and automatic sweep reassignment can move an unaccepted offer from a detached owner while flagging accepted work for the conductor and console (Refs #1993).
+- When the agent-suite MCP shim would be replaced, `ahub doctor` points to `amem doctor` for memory capture checks (Refs #1996).
 - When gateway discovery returns HTTP 401 without a key, hub inference, the model relay, and pinned campus calls name the API key settings (Refs #1995).
 - `ahub doctor` grades hub skills that agent-suite links into the active `@staix/agent-hub` package as `suite` (healthy at the running version) instead of a link warning; links under `<suite home>/pkgs/ahub/` into another version fail the row and name `asuite sync --tools ahub --apply` (through the suite `current` alias, the row instead says the running ahub differs from the suite-installed one: put the asuite user bin first on PATH and restart the hub), marker copies keep `ahub setup`. `ahub setup` still leaves links untouched (Closes #1998).
+- A Pi tool call that fails after its effect may have happened now answers with the `PostEffectFailure` label and that cause's fixed wording instead of any error text, while `hub.log` records the cause code beside the tool name the current launch registered; neither sink reads an error message or an error name, and neither echoes a tool name a request chose (Refs #2002).
 - The plugin staleness check in `ahub setup` also compares `relay-launcher.js` and `.mcp.json` at the same version, and the host logs later control WebSocket errors once per project instead of silencing them (Refs #1951, #1950).
 - Gateway discovery skips login redirects and invalid model lists. `ahub doctor` reports the inventory failure and names the machine-local Access token settings when needed (Refs #1995).
 - The console reports the global CLI version when `ahub` on PATH uses the agent-suite launcher (Refs #1989).
 - Strict config reload now accepts the routing.toml `[inference]` settings when changing the roster or reloading config (Refs #1988).
 - A held-delivery hint waiting for a peer's next delivery is rebuilt when its row is resolved, hold-notice keys parse a peer id that contains a colon, and `ahub budget` prints a runnable renewal command for a `<kind>:default` or `<kind>:<label>` account row through a member peer of that account (none is invented when the account has no member peer) (Refs #1946, #1941).
 - The compat publisher retries a supersede whose close was refused without posting the note twice and names the branch a settled hand-changed bot PR leaves behind instead of a bare collision; its publisher health line says when the pull request list bound was reached which id and version a blocking PR holds back, and a bot PR with a changed title, base or marker body (checked with the publisher's own parser) as stopping every id; a supersede close whose reply failed is re-read before it is called still open (Refs #1966).
+- `ahub queue resolve` commits the resolution and the held hint it invalidates in one transaction, so a storage failure between them can no longer leave a settled delivery still named by the hint (Refs #1994).
 
 ## 0.55.0
 

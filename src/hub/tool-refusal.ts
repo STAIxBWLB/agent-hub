@@ -5,3 +5,48 @@ export class PreEffectToolRefusal extends Error {
     this.name = "PreEffectToolRefusal";
   }
 }
+
+/**
+ * #2002 S1a: a throw that runs after its effect may already exist names itself with one of these codes and nothing else. A receipt or a
+ * log line renders only POST_EFFECT_CAUSE_TEXT[cause], so no free text from an error, a caller or a subprocess reaches either sink.
+ * One code per site (file:line on main a8f004b47): commit-push-failed (tasks.ts:5873), authority-changed (tasks.ts:5876, 5913, 5915),
+ * origin-changed (tasks.ts:5883, 5889), pr-identity-unavailable (tasks.ts:5885-5887), completion-refused (tasks.ts:6146),
+ * check-commit-failed (tasks.ts:5911), check-unavailable (task-ops.ts:171), check-runner-busy and check-runner-refused
+ * (task-ops.ts:180, by its own busy branch).
+ */
+export type PostEffectCause =
+  | "commit-push-failed"
+  | "authority-changed"
+  | "origin-changed"
+  | "pr-identity-unavailable"
+  | "completion-refused"
+  | "check-commit-failed"
+  | "check-unavailable"
+  | "check-runner-busy"
+  | "check-runner-refused";
+
+/** The one wording a receipt or a log line may show for a cause. Fixed text, never interpolated. */
+export const POST_EFFECT_CAUSE_TEXT: Record<PostEffectCause, string> = {
+  "commit-push-failed": "the hub could not confirm its commit or push; verify the branch head and the remote before relying on the commit",
+  "authority-changed": "task authority changed after the commit; read the task before retrying",
+  "origin-changed": "the project origin changed after the push; check the origin before retrying",
+  "pr-identity-unavailable": "the pull request identity is unavailable after the push; inspect the task before retrying",
+  "completion-refused": "the worktree was committed before completion was refused; check hub_task_show and the task pull request before re-filing",
+  "check-commit-failed": "the hub could not confirm the managed check worktree commit or push; check the worktree branch and the remote before retrying",
+  "check-unavailable": "the check runner or the task authority changed after the commit; read the task before retrying",
+  "check-runner-busy": "the check runner is busy; the commit is recorded, retry hub_check_start",
+  "check-runner-refused": "the check runner refused the check; the commit is recorded, retry hub_check_start",
+};
+
+/**
+ * A failure whose effect may already have happened. It carries a code only, and its message comes from the table in the constructor, so a
+ * receipt that never reads `message` can still say what happened, and nothing caller- or subprocess-derived can ride along.
+ */
+export class PostEffectFailure extends Error {
+  readonly cause: PostEffectCause;
+  constructor(cause: PostEffectCause) {
+    super(POST_EFFECT_CAUSE_TEXT[cause]);
+    this.name = "PostEffectFailure";
+    this.cause = cause;
+  }
+}
