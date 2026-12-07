@@ -5952,6 +5952,20 @@ post-effect or storage failure remains pending: inspect it before repeating an
 action. Old pending receipts carry no proof of a past refusal and stay pending
 across startup. Conductor assignment and escalation entry checks explicitly opt
 into refusal typing; internal escalation after a saved review remains generic.
+A hub call that throws after its effect may already exist throws
+`PostEffectFailure`, which carries a closed cause code rather than a sentence.
+A Pi receipt renders `outcome uncertain` plus that code's fixed wording from
+one table, and `hub.log` gets one line with the code and the tool name only
+when the hub's own tool registry knows that name (`unknown` otherwise); neither
+sink reads an error message or an error name, and neither echoes a tool name a
+request chose, so a subprocess output, a wrapped runner rejection or a
+held-delivery hint appended to the message cannot reach them.
+Everything else renders and logs as `withheld`. The codes are `commit-push-failed`,
+`authority-changed`, `origin-changed`, `pr-identity-unavailable`,
+`completion-refused`, `check-commit-failed`, `check-unavailable`,
+`check-runner-busy` and `check-runner-refused`. A catch that wraps an error
+rethrows an existing `PostEffectFailure` unchanged and wraps anything else as
+a plain `Error`, as before.
 
 Pi exit records show code or signal, turn/tool activity, whether teardown was
 expected, startup status, and the last tool's name without arguments. An
