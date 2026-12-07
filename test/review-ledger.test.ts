@@ -389,3 +389,15 @@ test("#2015 review: framed coverage paths still match the packet units", () => {
   recordHubReview(input(head, units, { coverage: { reviewed: units.map(u => ` ${u} `) } }), target(dir));
   expect(gateReport(dir, { head }).open.join("\n")).not.toContain("coverage:");
 });
+
+test("#2015 review: equal coverage plus a new finding, a failed resolve is finished by the retry", () => {
+  const { dir, head, units } = fixture();
+  recordHubReview(input(head, units, { verdict: "changes_requested", findings: [finding("bugs:x")] }), target(dir));
+  const approval = input(head, units, { findings: [finding("bugs:later-nit", { severity: "nit" })] });
+  const failing = () => { throw new Error("injected ledger write failure"); };
+  expect(() => recordHubReview(approval, { ...target(dir), resolve: failing })).toThrow("injected ledger write failure");
+  expect(gateReport(dir, { head }).ok).toBe(false);
+  expect(recordHubReview(approval, target(dir))).toEqual({ kind: "resolved", count: 1 });
+  expect(gateReport(dir, { head }).ok).toBe(true);
+  expect(recordHubReview(approval, target(dir))).toEqual({ kind: "unchanged" });
+});
