@@ -46,14 +46,14 @@ const blocked = process.env.FAKE_AREV_VERDICT === "changes_requested";
 recordReview(cwd, {
   v: 1, packet: { id: bundle.packet.id, subject: { head } },
   reviewer: { id: "kimi", modelFamily: "kimi", model: "k2-test", started: "self", sameFamilyFallback: false, implementer: args[args.indexOf("--implementer") + 1] },
-  coverage: { reviewed: units, skipped: [] },
+  coverage: process.env.FAKE_AREV_SKIP ? { reviewed: [], skipped: units.map(path => ({ path, reason: "not read" })) } : { reviewed: units, skipped: [] },
   findings: blocked ? [{ id: "bugs:off-by-one", term: "bugs", severity: "blocking", path: "src/a.ts", text: "SECRET FINDING TEXT", disposition: "open", origin: "introduced" }] : [],
   verdict: blocked ? "changes_requested" : "approved", call: { ok: true },
 }, { label: "arev run", implementer: args[args.indexOf("--implementer") + 1] });
 } catch (error) { console.error(String(error && error.message || error)); process.exit(1); }
 `;
 
-async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>[0]["reviewAuthority"]; verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"] } = {}) {
+async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>[0]["reviewAuthority"]; verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"]; skip?: boolean; apply?: ArevReviewDeps["apply"] } = {}) {
   const scratch = reviewScratch(cleanups);
   process.env.AGENTHUB_HOME = scratch("ahub-arev-home-");
   const dir = scratch("ahub-arev-repo-");
@@ -74,6 +74,7 @@ async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>
   process.env.FAKE_AREV_LOG = log;
   if (opts.verdict) process.env.FAKE_AREV_VERDICT = opts.verdict;
   if (opts.fail) process.env.FAKE_AREV_FAIL = "1";
+  if (opts.skip) process.env.FAKE_AREV_SKIP = "1"; else delete process.env.FAKE_AREV_SKIP;
   const bus = new Bus({ batchMs: 0 });
   for (const id of ["claude", "codex", "local"]) { const p = new FakePeer(id); bus.add(p); await p.start(); }
   const board = new Board(join(scratch("ahub-arev-db-"), "hub.db")); boards.push(board);
@@ -84,7 +85,7 @@ async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>
   await tasks.done("local", 1, "v1", { commit: head, branch: "work" } as never);
   const reviewer = new ArevReviewer({
     tasks: () => board.list("in_review"), get: id => board.get(id), root: () => dir, isPrivate: task => tasks.isPii(task),
-    apply: verdict => tasks.applyArevVerdict(verdict), notice: (task, text, notifyOwner) => tasks.tellArev(task, text, notifyOwner), log: () => {},
+    apply: opts.apply ?? (verdict => tasks.applyArevVerdict(verdict)), notice: (task, text, notifyOwner) => tasks.tellArev(task, text, notifyOwner), log: () => {},
     executable: () => opts.executable === false ? undefined : arev, outRoot: () => scratch("ahub-arev-out-"),
     slot: opts.slot ?? (async () => () => {}), ...(opts.run ? { run: opts.run } : {}), ...(opts.headOf ? { headOf: opts.headOf } : {}),
   });
@@ -289,4 +290,64 @@ test("stopping the reviewer kills the child's process group and releases the hea
   await reviewer.stop();
   expect(seen?.aborted).toBe(true);
   expect(released).toBe(true);
+});
+
+// #2004 follow-up (hub task 1434): AREV runner advisories from PR #2007 round 6.
+test("a gate that is open without a blocking finding carries its reason into the changes_requested note", async () => {
+  const { board, reviewer, settle } = await rig({ skip: true });
+  reviewer.request(board.get(1)!); await settle();
+  const entry = board.get(1)!.history.findLast(row => row.event === "changes_requested");
+  expect(entry?.note).toContain("The AREV gate is open:");
+  expect(entry?.note).toContain("coverage:src/a.ts was skipped");
+});
+
+test("the head check never blocks the event loop: an async headOf is awaited and the run starts after it resolves", async () => {
+  let release!: (sha: string) => void;
+  const pending = new Promise<string>(resolve => { release = resolve; });
+  const jobs: unknown[] = [];
+  const { board, reviewer, settle } = await rig({ headOf: () => pending, run: async job => { jobs.push(job); return { code: 0, stderr: "" }; } });
+  reviewer.request(board.get(1)!);
+  await Bun.sleep(50);
+  expect(reviewer.pending()).toBe(1);
+  expect(jobs).toHaveLength(0);
+  release(board.get(1)!.refs.commit!);
+  await settle();
+  expect(jobs).toHaveLength(1);
+});
+
+test("stopping the daemon while a job waits for the slot sends no stays-in_review notice", async () => {
+  const { board, reviewer, notices } = await rig({ slot: (_root, signal) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("stopped")))) });
+  reviewer.request(board.get(1)!);
+  await Bun.sleep(50);
+  const before = notices.length;
+  await reviewer.stop();
+  expect(notices.slice(before)).toEqual([]);
+  expect(notices.join("\n")).not.toMatch(/AREV cannot start/);
+});
+
+test("an approval blocked by the security pass is a person's verdict: one notice names hub_review with security_pass and tells the owner", async () => {
+  const { board, reviewer, settle, notices } = await rig({ apply: async () => { throw new Error("security pass required: this PR changes 2 security-sensitive paths; record hub_review security_pass"); } });
+  reviewer.request(board.get(1)!); await settle();
+  reviewer.pass(); await settle();
+  const lines = notices.filter(line => /security-sensitive/.test(line));
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toMatch(/hub_review with security_pass/);
+  expect(board.get(1)!.state).toBe("in_review");
+});
+
+test("the head notice for a PR names the PR as the next step, not a checkout", async () => {
+  const { board, reviewer, settle, notices } = await rig({ headOf: () => "b".repeat(40) });
+  board.update(1, HUB, "linked", { sdlc: { pr: 7 } as never });
+  reviewer.request(board.get(1)!); await settle();
+  expect(notices.join("\n")).toMatch(/push the filed head to PR #7/);
+  expect(notices.join("\n")).not.toMatch(/check out the filed head/);
+});
+
+test("a task without a PR is bound to its own record: a record of another implementer at the same head is not applied", async () => {
+  const { board, reviewer, settle, runs } = await rig({ headOf: () => board.get(1)!.refs.commit, apply: async () => board.get(1)! });
+  reviewer.request(board.get(1)!); await settle();
+  expect(runs()).toHaveLength(1);
+  board.update(1, HUB, "owner changed", { owner: "codex" } as never);
+  reviewer.request(board.get(1)!); await settle();
+  expect(runs()).toHaveLength(2);
 });

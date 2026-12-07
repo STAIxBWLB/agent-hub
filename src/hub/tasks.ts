@@ -7490,7 +7490,7 @@ export class Tasks {
     if (task.state !== "in_review") throw new PreEffectToolRefusal(`task #${task.id} is ${task.state}, not in_review; read it with hub_task_show before any verdict`);
     if (this.reviewHead(task) !== input.head) throw new PreEffectToolRefusal(`task #${task.id}'s head moved from ${input.head}; the AREV record is for the old head, so the hub reviews the new head on its next pass (hub_task_show ${task.id} shows the head)`);
     const reviewer = `${input.host}${input.model === "unknown" ? "" : ` ${input.model}`}`;
-    const note = `Reviewed by arev on ${reviewer} (record ${input.record.slice(0, 8)}).`;
+    const note = `Reviewed by arev on ${reviewer} (record ${input.record.slice(0, 8)}).${input.gateOpen?.length ? ` The AREV gate is open: ${input.gateOpen.join("; ")}.` : ""}`;
     if (input.rounds) this.arevRounds.set(task.id, input.rounds);
     try {
       return await this.review(AREV_REVIEWER, task.id, input.verdict, note, input.verdict === "approved" ? undefined : input.blockingIds, input.head, input.coverage, undefined, undefined, HOST_AREV_VERDICT);
