@@ -10,6 +10,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - The console reports the global CLI version when `ahub` on PATH uses the agent-suite launcher (Refs #1989).
 - Strict config reload now accepts the routing.toml `[inference]` settings when changing the roster or reloading config (Refs #1988).
 - A held-delivery hint waiting for a peer's next delivery is rebuilt when its row is resolved, hold-notice keys parse a peer id that contains a colon, and `ahub budget` prints a runnable renewal command for a `<kind>:default` or `<kind>:<label>` account row through a member peer of that account (none is invented when the account has no member peer) (Refs #1946, #1941).
+- The compat publisher retries a supersede whose close was refused without posting the note twice and names the branch a settled hand-changed bot PR leaves behind instead of a bare collision; its publisher health line says when the pull request list bound was reached which id and version a blocking PR holds back, and a bot PR with a changed title, base or marker body (checked with the publisher's own parser) as stopping every id; a supersede close whose reply failed is re-read before it is called still open (Refs #1966).
 
 ## 0.55.0
 

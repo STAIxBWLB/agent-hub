@@ -7,6 +7,7 @@ import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { assessVersion, COMPAT, describe, isCompatId, type CompatId, type CompatPolicy } from "../src/adapters/compat.ts";
 import { piInstallReport } from "../src/cli/agents.ts";
 import { MAX_COMPAT_IDS } from "./compat-publish.ts";
+import { ownership } from "./compat-publish-run.ts";
 
 export type WatchSource = { kind: "npm"; pkg: string } | { kind: "github"; repo: string } | { kind: "none" };
 
@@ -53,10 +54,14 @@ export async function latestVersion(source: WatchSource, fetchImpl: FetchLike = 
 }
 
 /** #1966: what the daily report says about the publisher itself, so a refusal that blocks it for days is visible in the report, not only in a red job. */
-export interface PublisherHealth { lastPublish?: string; blocking: { number: number; branch: string }[]; unknown?: true }
-const BOT_HEAD = /<!-- agent-compat-publisher:v1 \{.*?"head":"([a-f0-9]{40})"/;
+export interface PublisherHealth { lastPublish?: string; blocking: { number: number; branch: string; id: string; version: string; wide?: "bot-provenance" | "bot-marker" }[]; unknown?: true }
+// #1968 advisory 4: the publisher names a bot branch `compat/<id>-<version>` and titles its PR from the same pair, so the
+// report can say which version a blocked PR holds back instead of implying the whole publisher is stopped.
+const COMPAT_BRANCH = /^compat\/([a-z][a-z0-9-]{0,63})-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/;
 const HEALTH_PAGES = 25;
-// ponytail: the newest pull request is found within 25 pages (2,500 pull requests, newest first) and the open ones within 25 pages; past that the report says unknown. Upgrade: filter by head branch prefix once GitHub offers it on the list route.
+// ponytail: the newest bot compat PR and the open list are found within 25 pages (2,500 pull requests, newest first).
+// Past that the report says unknown, never a partial read (#1968 advisory 3). Upgrade: filter by head branch prefix once
+// GitHub offers it on the list route.
 async function pullPages(repo: string, state: "open" | "all", fetchImpl: FetchLike, headers: Record<string, string>, stop: (rows: any[]) => boolean): Promise<any[] | undefined> {
   const all: any[] = [];
   for (let page = 1; page <= HEALTH_PAGES; page++) {
@@ -65,22 +70,46 @@ async function pullPages(repo: string, state: "open" | "all", fetchImpl: FetchLi
     all.push(...rows);
     if (rows.length < 100 || stop(all)) return all;
   }
-  return state === "open" ? undefined : all;
+  // #1968 advisory 3: a full page at the bound means the newest bot compat PR, or an open one, may sit past it, so the
+  // read is unknown; returning what was collected dated the last publish wrong and hid open PRs.
+  return undefined;
 }
 const isBotCompat = (row: any): boolean => row?.user?.login === "github-actions[bot]" && typeof row?.head?.ref === "string" && row.head.ref.startsWith("compat/");
+/** #1968 advisory 4: the publisher blocks only a bot compat PR it owns — same repository, the exact title its branch names, based on main, and a v1 marker whose head no longer matches. A fork head, a person's branch or another title is not that class. */
+function blockedOwner(repo: string, row: any): PublisherHealth["blocking"][number] | undefined {
+  const branch = String(row?.head?.ref ?? ""), match = COMPAT_BRANCH.exec(branch);
+  if (!match || !isBotCompat(row) || row.user?.type !== "Bot" || row.head?.repo?.full_name !== repo) return;
+  const number = Number(row.number);
+  if (!Number.isSafeInteger(number) || number <= 0) return;
+  // botPull fails the whole run with bot-provenance for a same-repo bot compat PR whose title or base is not the publisher's own, before it looks at the head: that stops every id and version.
+  // ponytail: only open rows are read here; a settled one with a changed title stops the publisher too and shows only as the red job. Upgrade: read the publisher's own pull inventory.
+  if (row.title !== `chore(compat): verify ${match[1]} ${match[2]}` || row?.base?.ref !== "main") return { number, branch, id: match[1]!, version: match[2]!, wide: "bot-provenance" };
+  // The publisher's own parser decides: a body that fails ownership() throws bot-marker before planning and stops every candidate.
+  let head: string;
+  try { head = ownership(String(row.body ?? ""), match[1]!, match[2]!).owner.head; } catch { return { number, branch, id: match[1]!, version: match[2]!, wide: "bot-marker" }; }
+  if (head === row.head.sha) return;
+  return { number, branch, id: match[1]!, version: match[2]! };
+}
 export async function publisherHealth(repo: string, fetchImpl: FetchLike = fetch, token?: string): Promise<PublisherHealth> {
   try {
     const headers = { accept: "application/vnd.github+json", ...(token ? { authorization: `Bearer ${token}` } : {}) };
     const open = await pullPages(repo, "open", fetchImpl, headers, () => false), recent = await pullPages(repo, "all", fetchImpl, headers, rows => rows.some(isBotCompat));
     if (!open || !recent) return { blocking: [], unknown: true };
     const dates = recent.filter(isBotCompat).map((row: any) => String(row.created_at ?? "").slice(0, 10)).filter(date => /^\d{4}-\d{2}-\d{2}$/.test(date)).sort();
-    const blocking = open.filter(isBotCompat).filter((row: any) => BOT_HEAD.exec(String(row.body ?? ""))?.[1] !== row.head.sha).map((row: any) => ({ number: Number(row.number), branch: String(row.head.ref) }));
+    const blocking = open.map((row: any) => blockedOwner(repo, row)).filter((row): row is PublisherHealth["blocking"][number] => !!row);
     return { ...(dates.length ? { lastPublish: dates.at(-1)! } : {}), blocking };
   } catch { return { blocking: [], unknown: true }; }
 }
 export function renderPublisherHealth(health: PublisherHealth): string[] {
-  if (health.unknown) return ["", "Publisher health: unknown (the pull request list could not be read)."];
-  return ["", `Publisher health: last bot compat PR ${health.lastPublish ?? "never"}; ${health.blocking.length ? `blocked by ${health.blocking.map(row => `#${row.number} (${row.branch}), an open bot PR whose head was changed by hand`).join(", ")}` : "no blocking PR"}.`];
+  if (health.unknown) return ["", "Publisher health: unknown (the pull request list could not be read, or the newest bot compat PR is past the 2,500-PR list bound)."];
+  const wide = health.blocking.filter(row => row.wide), own = health.blocking.filter(row => !row.wide);
+  const named = own.map(row => `${row.id} ${row.version} by #${row.number} (${row.branch})`).join(", ");
+  const parts = [
+    ...(wide.some(row => row.wide === "bot-provenance") ? [`publish refused for every id and version by ${wide.filter(row => row.wide === "bot-provenance").map(row => `#${row.number} (${row.branch})`).join(", ")}, an open bot PR whose title or base differs from the publisher's own (bot-provenance)`] : []),
+    ...(wide.some(row => row.wide === "bot-marker") ? [`publish refused for every id and version by ${wide.filter(row => row.wide === "bot-marker").map(row => `#${row.number} (${row.branch})`).join(", ")}, an open bot PR whose body no longer holds the publisher's own marker (bot-marker)`] : []),
+    ...(own.length ? [`publish refused for ${named}, an open bot PR whose head was changed by hand${wide.length ? "" : "; other ids and versions still publish"}`] : []),
+  ];
+  return ["", `Publisher health: last bot compat PR ${health.lastPublish ?? "never"}; ${parts.length ? parts.join("; ") : "no blocking PR"}.`];
 }
 
 export interface AheadCandidate { id: CompatId; version: string }
