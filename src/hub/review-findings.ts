@@ -12,4 +12,4 @@ export {
   type ReviewFinding,
   type ReviewFindingSet,
   type ReviewFindingTally,
-} from "./arev-core.ts";
+} from "@staix/agent-review/core";

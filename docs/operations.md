@@ -7378,7 +7378,7 @@ stops the next effect and leaves the operation for the person.
 
 An upgrade digest includes the exact staged `@staix/agent-mem` and, when declared,
 `@staix/cli-output` and `@staix/agent-review` packages from their hoisted install
-(the AREV core must be on its declared floor range (a legacy exact pin still verifies) in the same `node_modules/@staix` directory,
+(the AREV core must be an exact pin in the same `node_modules/@staix` directory,
 with a regular manifest and core entry, depending only on the reviewed agent-mem
 and cli-output siblings); a restart
 digest includes their verified source dependencies. Legacy packages without the output dependency

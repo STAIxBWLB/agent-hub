@@ -114,13 +114,6 @@ function realPath(path) {
     throw error ?? new Error(`Cannot resolve existing path: ${path}`);
   return r.stdout.slice(0, -1);
 }
-function isDenied(path, extra = []) {
-  const norm = path.split(sep).join("/");
-  if (DENY_SEGMENTS.some((s) => hasSegment(norm, s)))
-    return true;
-  const name = basename(norm);
-  return DENY_NAMES.some((re) => (denyNamePatterns.get(re) ?? new RegExp(re)).test(name)) || extra.some((e) => e && norm.includes(e));
-}
 function memoryGitEnv(env = process.env, options = {}) {
   const result = { ...env, GIT_TERMINAL_PROMPT: "0" };
   if (options.readOnlyDiagnostic) {
@@ -150,10 +143,9 @@ var require2, processes, childProcess = () => processes ??= require2("node:child
     const parent = dirname(absolute);
     return parent === absolute ? absolute : join2(canonical(parent), basename(absolute));
   }
-}, DENY_SEGMENTS, DENY_NAMES, denyNamePatterns, hasSegment = (rel, seg) => `/${rel}/`.includes(`/${seg}/`), SAFE_CONFIG, CREDENTIAL_KEYS, memoryGitArgv = (args, opts = {}) => ["git", "--no-pager", ...SAFE_CONFIG.filter((c) => !opts.credentials || !CREDENTIAL_KEYS.has(c)).flatMap((c) => ["-c", c]), ...args], gitTimeoutContext;
+}, DENY_NAMES, denyNamePatterns, SAFE_CONFIG, CREDENTIAL_KEYS, memoryGitArgv = (args, opts = {}) => ["git", "--no-pager", ...SAFE_CONFIG.filter((c) => !opts.credentials || !CREDENTIAL_KEYS.has(c)).flatMap((c) => ["-c", c]), ...args], gitTimeoutContext;
 var init_platform = __esm(() => {
   require2 = createRequire(import.meta.url);
-  DENY_SEGMENTS = [".maru/secrets", ".agenthub/state", ".agenthub/archive"];
   DENY_NAMES = ["^\\.env", "\\.pem$", "\\.key$", "^id_rsa", "^id_ed25519", "^credentials(\\.|$)", "^auth\\.json$", "^\\.netrc$", "^\\.npmrc$", "^\\.pypirc$"];
   denyNamePatterns = new Map(DENY_NAMES.map((source) => [source, new RegExp(source)]));
   SAFE_CONFIG = ["core.fsmonitor=false", "core.hooksPath=/dev/null", "diff.external=", "core.pager=cat", "credential.helper=", "core.askpass="];
@@ -1050,7 +1042,7 @@ var init_package = __esm(() => {
     },
     dependencies: {
       "@staix/agent-mem": ">=0.50.0 <1.0.0",
-      "@staix/agent-review": ">=0.22.0 <1.0.0",
+      "@staix/agent-review": "0.22.0",
       "@staix/cli-output": "0.1.6"
     },
     devDependencies: {

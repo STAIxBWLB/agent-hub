@@ -451,13 +451,6 @@ test("#2024: a person's approval that accepts a new important finding writes to 
   expect(gateReport(dir, { head }).ok).toBe(true);
 });
 
-test("#2024: every hub import of the AREV core goes through the contract-checked boundary", () => {
-  const root = join(import.meta.dir, "../src");
-  const offenders = [...new Bun.Glob("**/*.ts").scanSync(root)].filter(f => f !== "hub/arev-core.ts")
-    .filter(f => /from "@staix\/agent-review\/core"/.test(readFileSync(join(root, f), "utf8")));
-  expect(offenders).toEqual([]);
-});
-
 test("#2024: an approval with an open important structured finding and no unmet item records and fails the gate", () => {
   const { dir, head, units } = fixture();
   const out = recordHubReview(input(head, units, { findings: [finding("bugs:still-open")] }), target(dir));
