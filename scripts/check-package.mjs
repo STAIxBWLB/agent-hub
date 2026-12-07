@@ -11,7 +11,9 @@ const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.
 assert.equal(manifest.name, '@staix/agent-hub');
 assert.deepEqual(Object.keys(manifest.dependencies ?? {}).sort(), ['@staix/agent-mem', '@staix/agent-review', '@staix/cli-output'], 'Only the reviewed first-party packages may be runtime dependencies');
 assert.match(manifest.dependencies['@staix/cli-output'], /^[0-9]+\.[0-9]+\.[0-9]+$/, 'The CLI output standard package must be pinned to an exact version');
-assert.match(manifest.dependencies['@staix/agent-review'], /^[0-9]+\.[0-9]+\.[0-9]+$/, 'The AREV core package must be pinned to an exact version');
+// #2024: the AREV core is declared on a floor range >=0.X.Y <1.0.0 (floor at or above 0.22.0); its CORE_CONTRACT, not its version, decides compatibility.
+const arevCore = manifest.dependencies['@staix/agent-review'];
+assert(/^>=0\.([0-9]+)\.[0-9]+ <1\.0\.0$/.test(arevCore) && Number(/^>=0\.([0-9]+)/.exec(arevCore)[1]) >= 22, `The AREV core must declare a range of the form >=0.22.0 <1.0.0 (floor at or above 0.22.0), not ${JSON.stringify(arevCore)}`);
 const memoryCore = manifest.dependencies?.['@staix/agent-mem'];
 assert(isAgentMemFloorRange(memoryCore), `The memory core must declare a range of the form >=0.33.0 <1.0.0 (floor at or above 0.33.0, ceiling the next major), not ${JSON.stringify(memoryCore)}: a new minor ships without a hub release once its host API checks out, and a new major needs a reviewed raise`);
 assert.notEqual(manifest.private, true);
