@@ -4,13 +4,10 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
-<<<<<<< HEAD
 - The hub runs AREV on a task filed for review: one `arev run` per head under the repository heavy-job slot, with the ledger record applied as the verdict (approved when `arev gate` passes, else changes_requested naming the open blocking finding ids, reviewer `arev` with the record's host and model). An unavailable AREV leaves the task `in_review` with one notice and retries; a `[pii]` task starts no run (Refs #2004, part 1).
 
 ||||||| 96ed8ac26
-=======
 - When gateway discovery returns HTTP 401 without a key, hub inference, the model relay, and pinned campus calls name the API key settings (Refs #1995).
->>>>>>> origin/main
 - `ahub doctor` grades hub skills that agent-suite links into the active `@staix/agent-hub` package as `suite` (healthy at the running version) instead of a link warning; links under `<suite home>/pkgs/ahub/` into another version fail the row and name `asuite sync --tools ahub --apply` (through the suite `current` alias, the row instead says the running ahub differs from the suite-installed one: put the asuite user bin first on PATH and restart the hub), marker copies keep `ahub setup`. `ahub setup` still leaves links untouched (Closes #1998).
 - The plugin staleness check in `ahub setup` also compares `relay-launcher.js` and `.mcp.json` at the same version, and the host logs later control WebSocket errors once per project instead of silencing them (Refs #1951, #1950).
 - Gateway discovery skips login redirects and invalid model lists. `ahub doctor` reports the inventory failure and names the machine-local Access token settings when needed (Refs #1995).
