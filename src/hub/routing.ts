@@ -130,6 +130,8 @@ export interface InstanceRoutingOptions {
   instances?: Readonly<Record<string, { kind: string }>>;
   wip?: Record<string, number>;
   load?: Record<string, number>;
+  /** #1971: per peer's account, the pace of its gating readings (used over elapsed fraction of the window). Absent or unknown means no pace. */
+  pacing?: Readonly<Record<string, { pace?: number }>>;
   /** Separate from WIP and sibling load: bounded pending delivery metadata for new automatic offers. */
   queues?: Readonly<Record<string, QueuePressure>>;
   queueBackpressure?: QueueBackpressurePolicy;
@@ -145,11 +147,11 @@ export interface InstanceRoutingOptions {
   ownerIsolation?: Readonly<Record<string, boolean>>;
 }
 const hasInstances = (opts: InstanceRoutingOptions): boolean => !!opts.instances && Object.keys(opts.instances).length > 0;
+const count = (map: Record<string, number> | undefined, id: string) => {
+  const value = peerEntry(map, id);
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+};
 function siblingOrder(states: Readonly<Record<string, PeerState>>, opts: InstanceRoutingOptions): (a: string, b: string) => number {
-  const count = (map: Record<string, number> | undefined, id: string) => {
-    const value = peerEntry(map, id);
-    return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
-  };
   return (a, b) => Number(states[a] !== "idle") - Number(states[b] !== "idle") || count(opts.wip, a) - count(opts.wip, b) || count(opts.load, a) - count(opts.load, b);
 }
 /** A class kind expands once; an explicitly declared instance remains an exact id. */
@@ -344,6 +346,8 @@ export interface Assignment {
   route?: string;
   fixedModel?: string;
   piBackend?: "dgx" | "mlx";
+  /** #1971: set only when pace decided the owner: the paces of the tied same-kind peers and why. Numbers and peer ids only. */
+  pace?: { paces: Record<string, number>; reason: string };
   /** Why the task's reserved owner (issue #207) was passed over; absent when it was honored or there is none. */
   unreserved?: string;
   trace: string[];
@@ -622,6 +626,36 @@ export function assign(
     return role === "reviewer" ? byRecord(ranked, owner) : ranked;
   };
 
+  /** The peer a ranked list yields: local/Pi stays ahead of an idle cloud peer, else the first idle one, else the first. */
+  const firstOf = (ranked: PeerId[], role: "owner" | "reviewer"): PeerId | undefined => {
+    // Demotion applies to local and Pi too: a demoted one loses its place ahead of the cloud peers.
+    const localTier = ranked.filter((p) => (opts.adapterCatalog?.definitionOf ?? definitionOf)(p, opts.instances)?.routing?.preferredTier === true && !(role === "owner" && peerEntry(opts.demoted, p)));
+    if (localTier.length) return localTier.find((p) => states[p] === "idle") ?? localTier[0];
+    return ranked.find((p) => states[p] === "idle") ?? ranked[0];
+  };
+  /**
+   * #1971: pace only breaks ties. It runs on the order rank() and the sibling workload sort produced, and reorders only a run of adjacent
+   * peers that share one kind, demotion state, idleness, workload, sibling load and quota drain, and that all have a known pace. It never moves
+   * a peer across a preference rank or ahead of a demoted one, and one unknown pace leaves the run as it was.
+   */
+  const paceTies = (ranked: PeerId[]): { order: PeerId[]; groups: PeerId[][] } => {
+    const kindOfPeer = (id: PeerId) => (opts.adapterCatalog?.kindOf ?? kindOf)(id, opts.instances);
+    // The index of the configured class entry a peer came from, taken before filtering: a peer of another entry between two siblings that was filtered out still separates them.
+    const entryOf = new Map<PeerId, number>();
+    (policy?.peers ?? []).forEach((entry, index) => { for (const id of expandClassPeers([entry], states, opts)) if (!entryOf.has(id)) entryOf.set(id, index); });
+    const tie = (p: PeerId) => JSON.stringify([entryOf.get(p) ?? -1, kindOfPeer(p), !!peerEntry(opts.demoted, p), states[p] === "idle", count(opts.wip, p), count(opts.load, p), drain(p) ?? null]);
+    const order: PeerId[] = [], groups: PeerId[][] = [];
+    for (let start = 0; start < ranked.length;) {
+      let end = start + 1;
+      while (end < ranked.length && tie(ranked[end]!) === tie(ranked[start]!)) end++;
+      const run = ranked.slice(start, end), paces = run.map(p => peerEntry(opts.pacing, p)?.pace);
+      if (run.length > 1 && kindOfPeer(run[0]!) !== undefined && paces.every(v => v !== undefined)) { order.push(...[...run].sort((a, b) => peerEntry(opts.pacing, a)!.pace! - peerEntry(opts.pacing, b)!.pace!)); groups.push(run); }
+      else order.push(...run);
+      start = end;
+    }
+    return { order, groups };
+  };
+  let paceNote: Assignment["pace"];
   const pick = (list: PeerId[], role: "owner" | "reviewer", not?: PeerId, sortSiblings = false): PeerId | undefined => {
     const ok: PeerId[] = [];
     for (const peer of list) {
@@ -629,11 +663,18 @@ export function assign(
       trace.push(`  ${role} candidate ${peer}: ${why ? `skipped, ${why}` : states[peer]}`);
       if (!why) ok.push(peer);
     }
-    const ranked = sortSiblings ? orderSiblingSlots(rank(ok, role, not), states, opts) : rank(ok, role, not);
-    // Demotion applies to local and Pi too: a demoted one loses its place ahead of the cloud peers.
-    const localTier = ranked.filter((p) => (opts.adapterCatalog?.definitionOf ?? definitionOf)(p, opts.instances)?.routing?.preferredTier === true && !(role === "owner" && peerEntry(opts.demoted, p)));
-    if (localTier.length) return localTier.find((p) => states[p] === "idle") ?? localTier[0]; // local/Pi stays ahead of an idle cloud peer
-    return ranked.find((p) => states[p] === "idle") ?? ranked[0];
+    let ranked = sortSiblings ? orderSiblingSlots(rank(ok, role, not), states, opts) : rank(ok, role, not);
+    // The reviewer walk never reaches here with sortSiblings, so pace never picks a reviewer.
+    if (sortSiblings && role === "owner" && opts.pacing) {
+      const tied = paceTies(ranked), before = firstOf(ranked, role), after = firstOf(tied.order, role);
+      if (after !== before) {
+        const group = tied.groups.find(g => g.includes(after!))!;
+        paceNote = { paces: Object.fromEntries(group.map(p => [p, Math.round(peerEntry(opts.pacing, p)!.pace! * 100) / 100])), reason: `lowest pace of ${group.length} tied same-kind peers` };
+        trace.push(`  pace: ${after} decided between ${group.join(", ")}; ${paceNote.reason}`);
+      }
+      ranked = tied.order;
+    }
+    return firstOf(ranked, role);
   };
 
   // Safety/state refusals still permit the existing reservation fallback. Queue pressure holds a host-proven person reservation instead.
@@ -782,7 +823,7 @@ export function assign(
   const piBackend = policy?.pi_backend;
   if (owner && (opts.adapterCatalog?.definitionOf ?? definitionOf)(owner, opts.instances)?.routing?.trace === "route") trace.push(`route: ${route ?? "(none)"}, fixed_model ${fixedModel}`);
   if (owner && (opts.adapterCatalog?.definitionOf ?? definitionOf)(owner, opts.instances)?.routing?.trace === "backend") trace.push(`${(opts.adapterCatalog?.definitionOf ?? definitionOf)(owner, opts.instances)!.routing!.backendLabel} decision: backend ${piBackend ?? "dgx"}${task.signals.includes("long_context") ? `, context limit ${piBackend === "mlx" ? routing.pi.mlx_max_context_tokens : routing.pi.dgx_max_context_tokens}` : ""}`);
-  return { ...(reviewSelection ? { reviewSelection } : {}), ...(reviewBlocked ? { reviewBlocked: true as const } : {}), ...(sameFamilyFallback ? { sameFamilyFallback: true as const } : {}), ...(plannerFallback ? { plannerFallback: true as const } : {}), ...(owner ? { owner } : {}), ...(planner ? { planner } : {}), ...(plannerReason ? { plannerReason } : {}), ...(pii ? { reviewer: "user" } : reviewer ? { reviewer } : {}), ...(route ? { route } : {}), fixedModel, ...(piBackend ? { piBackend } : {}), ...(unreserved ? { unreserved } : {}), ...(refusals.size ? { refusals: [...refusals.values()] } : {}), trace };
+  return { ...(paceNote ? { pace: paceNote } : {}), ...(reviewSelection ? { reviewSelection } : {}), ...(reviewBlocked ? { reviewBlocked: true as const } : {}), ...(sameFamilyFallback ? { sameFamilyFallback: true as const } : {}), ...(plannerFallback ? { plannerFallback: true as const } : {}), ...(owner ? { owner } : {}), ...(planner ? { planner } : {}), ...(plannerReason ? { plannerReason } : {}), ...(pii ? { reviewer: "user" } : reviewer ? { reviewer } : {}), ...(route ? { route } : {}), fixedModel, ...(piBackend ? { piBackend } : {}), ...(unreserved ? { unreserved } : {}), ...(refusals.size ? { refusals: [...refusals.values()] } : {}), trace };
 }
 
 /**
