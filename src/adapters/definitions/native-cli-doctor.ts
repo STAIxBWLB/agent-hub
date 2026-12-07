@@ -8,6 +8,10 @@ const nativeTools = [
 ] as const;
 export const DOCTOR_TOOL_PROBES: readonly string[] = Object.freeze(["bun", ...nativeTools.filter(tool => tool.initial).map(tool => tool.id)]);
 export const DOCTOR_MEMORY_CAPTURE_PEERS = Object.freeze(["codex", "kimi"] as const);
+export const DOCTOR_MEMORY_MCP_LAYOUT = {
+  codex: { homeEnv: "CODEX_HOME", homeDir: ".codex", file: "config.toml", format: "toml", servers: "mcp_servers" },
+  kimi: { homeEnv: "KIMI_CODE_HOME", homeDir: ".kimi-code", file: "mcp.json", format: "json", servers: "mcpServers" },
+} as const;
 /**
  * What one read of agent-mem's own setup state gave (`amem setup <tool> --json`, a preview that writes nothing): the parsed plan, or why there is none. Agent-mem owns the state;
  * the host shim check can qualify repair advice without changing that reading (#1996).
