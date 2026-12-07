@@ -1,0 +1,292 @@
+import { afterEach, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { Board } from "../src/hub/board.ts";
+import { Bus } from "../src/hub/bus.ts";
+import { HUB } from "../src/hub/envelope.ts";
+import { BasePeer } from "../src/hub/peers.ts";
+import { loadRouting } from "../src/hub/routing.ts";
+import { Tasks } from "../src/hub/tasks.ts";
+import { ArevReviewer, acquireHeavySlot, type ArevReviewDeps } from "../src/hub/arev-review.ts";
+import { reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
+
+// #2004 part 1 (AC1, AC2, AC5, AC7): the hub runs `arev run` once per head and applies the ledger record. Offline: a fake arev executable, a
+// temporary AGENTHUB_HOME and a scratch repository. The fake writes its record through the AREV core, as the real runner does.
+class FakePeer extends BasePeer {
+  async deliver() {}
+  async start() { this.setState("idle"); }
+  async stop() {}
+}
+const cleanups: (() => void)[] = [];
+const boards: Board[] = [];
+const savedHome = process.env.AGENTHUB_HOME;
+afterEach(() => {
+  for (const board of boards.splice(0)) board.close();
+  for (const f of cleanups.splice(0).reverse()) f();
+  if (savedHome === undefined) delete process.env.AGENTHUB_HOME; else process.env.AGENTHUB_HOME = savedHome;
+  delete process.env.FAKE_AREV_VERDICT; delete process.env.FAKE_AREV_FAIL;
+});
+
+const FAKE = (core: string) => `#!${process.execPath}
+import { appendFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { appendPacketEvent, buildPacket, packetSettings, recordReview } from "${core}";
+const [, , command, ...args] = process.argv;
+appendFileSync(process.env.FAKE_AREV_LOG, [command, ...args].join(" ") + "\\n");
+if (process.env.FAKE_AREV_FAIL) { console.error("No selected reviewer executable is available"); process.exit(2); }
+try {
+const cwd = process.cwd();
+const head = execFileSync("git", ["-C", cwd, "rev-parse", "HEAD"]).toString().trim();
+const bundle = buildPacket(cwd, { kind: "range", base: "origin/main", head });
+const settings = packetSettings(cwd, bundle);
+appendPacketEvent(cwd, bundle, settings);
+const units = bundle.packet.units.map(u => u.path);
+const blocked = process.env.FAKE_AREV_VERDICT === "changes_requested";
+recordReview(cwd, {
+  v: 1, packet: { id: bundle.packet.id, subject: { head } },
+  reviewer: { id: "kimi", modelFamily: "kimi", model: "k2-test", started: "self", sameFamilyFallback: false, implementer: args[args.indexOf("--implementer") + 1] },
+  coverage: { reviewed: units, skipped: [] },
+  findings: blocked ? [{ id: "bugs:off-by-one", term: "bugs", severity: "blocking", path: "src/a.ts", text: "SECRET FINDING TEXT", disposition: "open", origin: "introduced" }] : [],
+  verdict: blocked ? "changes_requested" : "approved", call: { ok: true },
+}, { label: "arev run", implementer: args[args.indexOf("--implementer") + 1] });
+} catch (error) { console.error(String(error && error.message || error)); process.exit(1); }
+`;
+
+async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>[0]["reviewAuthority"]; verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"] } = {}) {
+  const scratch = reviewScratch(cleanups);
+  process.env.AGENTHUB_HOME = scratch("ahub-arev-home-");
+  const dir = scratch("ahub-arev-repo-");
+  const git = reviewGit(dir, "throw");
+  git("init", "-q", "-b", "main");
+  mkdirSync(join(dir, "src"));
+  writeFileSync(join(dir, "REVIEW.md"), "# Review\n");
+  writeFileSync(join(dir, "src/a.ts"), "export const a = 0;\n");
+  git("add", "."); git("commit", "-qm", "base");
+  git("update-ref", "refs/remotes/origin/main", "main");
+  git("checkout", "-qb", "work");
+  writeFileSync(join(dir, "src/a.ts"), "export const a = 1;\n");
+  git("add", "."); git("commit", "-qm", "work");
+  const head = git("rev-parse", "HEAD");
+  const bin = scratch("ahub-arev-bin-"), log = join(bin, "arev.log"), arev = join(bin, "arev");
+  writeFileSync(arev, FAKE(resolve(import.meta.dir, "../node_modules/@staix/agent-review/src/core.ts")));
+  chmodSync(arev, 0o755);
+  process.env.FAKE_AREV_LOG = log;
+  if (opts.verdict) process.env.FAKE_AREV_VERDICT = opts.verdict;
+  if (opts.fail) process.env.FAKE_AREV_FAIL = "1";
+  const bus = new Bus({ batchMs: 0 });
+  for (const id of ["claude", "codex", "local"]) { const p = new FakePeer(id); bus.add(p); await p.start(); }
+  const board = new Board(join(scratch("ahub-arev-db-"), "hub.db")); boards.push(board);
+  const notices: string[] = [];
+  const tasks = new Tasks({ board, bus, reviewAuthority: opts.reviewAuthority, routing: () => loadRouting(dir), cwd: dir, project: "agent-hub", notify: line => notices.push(line) });
+  await tasks.propose("claude", { title: "fix the parser", class: "implement", refs: {} });
+  tasks.accept("local", 1);
+  await tasks.done("local", 1, "v1", { commit: head, branch: "work" } as never);
+  const reviewer = new ArevReviewer({
+    tasks: () => board.list("in_review"), get: id => board.get(id), root: () => dir, isPrivate: task => tasks.isPii(task),
+    apply: verdict => tasks.applyArevVerdict(verdict), notice: (task, text, notifyOwner) => tasks.tellArev(task, text, notifyOwner), log: () => {},
+    executable: () => opts.executable === false ? undefined : arev, outRoot: () => scratch("ahub-arev-out-"),
+    slot: opts.slot ?? (async () => () => {}), ...(opts.run ? { run: opts.run } : {}), ...(opts.headOf ? { headOf: opts.headOf } : {}),
+  });
+  cleanups.push(() => { void reviewer.stop(); });
+  const settle = async () => { for (let i = 0; i < 400 && reviewer.pending(); i++) await Bun.sleep(25); expect(reviewer.pending()).toBe(0); };
+  const runs = () => existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean) : [];
+  return { tasks, board, reviewer, settle, runs, notices, dir, head, home: process.env.AGENTHUB_HOME! };
+}
+
+test("a refused AREV verdict preserves the peer's bound review request", async () => {
+  let boundPeerReview: () => boolean = () => false;
+  const { tasks, board, head } = await rig({
+    reviewAuthority: by => () => by === "arev" ? "AREV verdict refused"
+      : boundPeerReview() ? undefined : "peer review request changed",
+  });
+  const before = board.get(1)!;
+  const binding = { head, flowRevision: before.history.findLastIndex(entry => entry.event === "done") + 1 };
+  boundPeerReview = () => tasks.reviewBindingCurrent("claude", 1, binding);
+  expect(boundPeerReview()).toBe(true);
+  await expect(tasks.applyArevVerdict({ task: 1, head, verdict: "approved", blockingIds: [],
+    coverage: { reviewed: [], skipped: [] }, host: "kimi", model: "test", record: "record-id" })).rejects.toThrow("AREV verdict refused");
+  expect(board.get(1)!.history).toEqual(before.history);
+  expect(boundPeerReview()).toBe(true);
+  expect(await tasks.review("claude", 1, "approved", "peer verdict", undefined, head)).toMatchObject({ state: "approved", reviewer: "claude" });
+});
+
+test("AC1 filing a head starts exactly one arev run, and the same head again starts none", async () => {
+  const { board, reviewer, settle, runs, head } = await rig({ verdict: "approved" });
+  expect(board.get(1)).toMatchObject({ state: "in_review", reviewer: "claude" });
+  reviewer.request(board.get(1)!); reviewer.request(board.get(1)!); // a second done at the same head while the run is in flight
+  await settle();
+  expect(runs()).toHaveLength(1);
+  expect(runs()[0]).toContain("run --implementer local --out ");
+  // the record is applied: the head is no longer in review, so a later request starts nothing either
+  expect(board.get(1)!.state).toBe("approved");
+  reviewer.request(board.get(1)!); reviewer.pass();
+  await settle();
+  expect(runs()).toHaveLength(1);
+  expect(head).toMatch(/^[a-f0-9]{40}$/);
+});
+
+test("AC2 an approved record approves the task with reviewer arev, naming the host and model the record holds", async () => {
+  const { board, reviewer, settle } = await rig({ verdict: "approved" });
+  reviewer.request(board.get(1)!);
+  await settle();
+  const task = board.get(1)!;
+  expect(task).toMatchObject({ state: "approved", reviewer: "arev" });
+  const approved = task.history.findLast(entry => entry.event === "approved")!;
+  expect(approved.by).toBe("arev");
+  expect(approved.note).toContain("Reviewed by arev on kimi k2-test");
+});
+
+test("AC2 a record with an open blocking finding returns the task naming the finding id, never its text", async () => {
+  const { board, reviewer, settle, notices } = await rig({ verdict: "changes_requested" });
+  reviewer.request(board.get(1)!);
+  await settle();
+  const task = board.get(1)!;
+  expect(task.state).toBe("in_progress");
+  expect(task.reviewer).toBe("arev");
+  const rejected = task.history.findLast(entry => entry.event === "changes_requested")!;
+  expect(rejected.by).toBe("arev");
+  expect(rejected.note).toContain("bugs:off-by-one");
+  expect(JSON.stringify([task.history, notices])).not.toContain("SECRET FINDING TEXT");
+});
+
+for (const outcome of ["nonzero exit", "zero exit without record", "ledger refusal"] as const) {
+  test(`paid retries stop after two attempts: ${outcome}`, async () => {
+    let attempts = 0;
+    const { board, reviewer, settle, notices, home } = await rig({ run: async job => {
+      attempts++;
+      if (outcome === "ledger refusal") process.env.AGENTHUB_HOME = job.cwd;
+      return { code: outcome === "nonzero exit" ? 1 : 0, stderr: "reviewer failed" };
+    } });
+    for (let i = 0; i < 4; i++) {
+      process.env.AGENTHUB_HOME = home;
+      reviewer.pass(); await settle();
+      if (outcome === "ledger refusal") {
+        // A still-unreadable ledger on the next pass cannot authorize another run.
+        const before = attempts;
+        reviewer.pass(); await settle();
+        expect(attempts).toBe(before);
+      }
+    }
+    expect(attempts).toBe(2);
+    expect(notices.filter(line => line.includes("stopped after two failed attempts") && line.includes("hub_review"))).toHaveLength(1);
+    expect(board.get(1)?.state).toBe("in_review");
+  });
+}
+
+test("an unavailable run leaves the task in_review with one notice, retries on the next pass, and never asks a peer", async () => {
+  const { board, reviewer, settle, runs, notices } = await rig({ fail: true });
+  reviewer.request(board.get(1)!);
+  await settle();
+  expect(board.get(1)).toMatchObject({ state: "in_review", reviewer: "claude" });
+  expect(notices.filter(line => line.includes("arev run for"))).toHaveLength(1);
+  expect(notices.join("\n")).toContain("no peer review is started");
+  reviewer.pass(); await settle();
+  expect(runs()).toHaveLength(2); // retried
+  expect(notices.filter(line => line.includes("arev run for"))).toHaveLength(1); // not told again
+  // the host comes back: the next pass records and applies
+  delete process.env.FAKE_AREV_FAIL; process.env.FAKE_AREV_VERDICT = "approved";
+  reviewer.pass(); await settle();
+  expect(board.get(1)).toMatchObject({ state: "approved", reviewer: "arev" });
+});
+
+test("a record already in the ledger is applied without a second run", async () => {
+  const { board, reviewer, settle, runs, tasks } = await rig({ verdict: "approved" });
+  // the first apply fails (the task is held), so its record stays in the ledger
+  const real = tasks.applyArevVerdict.bind(tasks); let refuse = true;
+  (tasks as unknown as { applyArevVerdict: typeof real }).applyArevVerdict = async verdict => { if (refuse) throw new Error("held for the test"); return real(verdict); };
+  reviewer.request(board.get(1)!); await settle();
+  expect(runs()).toHaveLength(1); expect(board.get(1)!.state).toBe("in_review");
+  refuse = false; reviewer.pass(); await settle();
+  expect(runs()).toHaveLength(1);
+  expect(board.get(1)!.state).toBe("approved");
+});
+
+test("a missing arev executable is a notice, not a peer fallback", async () => {
+  const { board, reviewer, settle, runs, notices } = await rig({ executable: false });
+  reviewer.request(board.get(1)!); await settle();
+  expect(runs()).toHaveLength(0);
+  expect(board.get(1)).toMatchObject({ state: "in_review", reviewer: "claude" });
+  expect(notices.join("\n")).toContain("arev executable is not installed");
+});
+
+test("AC5 a [pii] task starts no run and writes nothing under the ledger paths", async () => {
+  const { board, reviewer, settle, runs, notices, home, tasks } = await rig({ verdict: "approved" });
+  board.update(1, HUB, "marked", { signals: ["pii"] });
+  expect(tasks.isPii(board.get(1)!)).toBe(true);
+  reviewer.request(board.get(1)!); reviewer.pass(); await settle();
+  expect(runs()).toHaveLength(0);
+  expect(readdirSync(home)).toEqual([]);
+  expect(notices.join("\n")).not.toContain("arev");
+  await expect(tasks.applyArevVerdict({ task: 1, head: board.get(1)!.refs.commit!, verdict: "approved", blockingIds: [], coverage: { reviewed: [], skipped: [] }, host: "kimi", model: "x", record: "r".repeat(8) })).rejects.toThrow(/\[pii\]/);
+});
+
+test("the heavy-job slot is shared: a held slot blocks a run and a released one is taken", async () => {
+  const scratch = reviewScratch(cleanups);
+  const dir = scratch("ahub-arev-slot-");
+  reviewGit(dir, "throw")("init", "-q", "-b", "main");
+  const controller = new AbortController();
+  const release = await acquireHeavySlot(dir, controller.signal, 100);
+  await expect(acquireHeavySlot(dir, controller.signal, 50)).rejects.toThrow(/heavy-job slot is held; if its holder is gone, delete .*ahub-heavy\.lock/);
+  release();
+  const again = await acquireHeavySlot(dir, controller.signal, 100);
+  again();
+});
+
+test("a task with a PR is reviewed by number: arev run --pr N --implementer <owner>, in the owner's checkout, outside the worktree", async () => {
+  const jobs: { cwd: string; argv: string[] }[] = [];
+  const { board, reviewer, settle, dir } = await rig({ headOf: () => board.get(1)!.refs.commit, run: async job => { jobs.push(job); return { code: 0, stderr: "" }; } });
+  board.update(1, HUB, "linked", { sdlc: { pr: 7 } as never });
+  reviewer.request(board.get(1)!); await settle();
+  expect(jobs).toHaveLength(1);
+  expect(jobs[0]!.cwd).toBe(dir);
+  expect(jobs[0]!.argv.slice(1, 6)).toEqual(["run", "--pr", "7", "--implementer", "local"]);
+  const out = jobs[0]!.argv[jobs[0]!.argv.indexOf("--out") + 1]!;
+  expect(out.startsWith(dir)).toBe(false);
+});
+
+test("after changes_requested the owner re-files a new head and AREV reviews that head too", async () => {
+  const { board, reviewer, settle, runs, tasks, dir, notices } = await rig({ verdict: "changes_requested" });
+  reviewer.request(board.get(1)!); await settle();
+  expect(board.get(1)!.state).toBe("in_progress");
+  const git = reviewGit(dir, "throw");
+  writeFileSync(join(dir, "src/a.ts"), "export const a = 2;\n");
+  git("add", "."); git("commit", "-qm", "fix");
+  const next = git("rev-parse", "HEAD");
+  process.env.FAKE_AREV_VERDICT = "approved";
+  await tasks.done("local", 1, "v2", { commit: next, branch: "work" } as never);
+  expect(board.get(1)).toMatchObject({ state: "in_review" });
+  reviewer.request(board.get(1)!); await settle();
+  expect(runs()).toHaveLength(2);
+  expect(board.get(1)).toMatchObject({ state: "approved", reviewer: "arev" });
+  expect(notices.filter(line => /unavailable|could not/.test(line))).toEqual([]);
+});
+
+test("a run is bound to the filed head: a checkout or PR at another head starts nothing and says what to do", async () => {
+  const jobs: unknown[] = [];
+  const { board, reviewer, settle, notices } = await rig({ headOf: () => "b".repeat(40), run: async job => { jobs.push(job); return { code: 0, stderr: "" }; } });
+  reviewer.request(board.get(1)!); await settle();
+  expect(jobs).toHaveLength(0);
+  expect(board.get(1)!.state).toBe("in_review");
+  expect(notices.join("\n")).toMatch(/not the filed head.*Next step/);
+});
+
+test("arev exiting 0 without a record for the head says so", async () => {
+  const { board, reviewer, settle, notices } = await rig({ run: async () => ({ code: 0, stderr: "" }) });
+  reviewer.request(board.get(1)!); await settle();
+  expect(board.get(1)!.state).toBe("in_review");
+  expect(notices.join("\n")).toMatch(/wrote no record/);
+});
+
+test("stopping the reviewer kills the child's process group and releases the heavy slot", async () => {
+  let released = false, seen: AbortSignal | undefined;
+  const { board, reviewer } = await rig({
+    slot: async () => () => { released = true; },
+    run: job => new Promise(resolve => { seen = job.signal; job.signal?.addEventListener("abort", () => resolve({ code: null, stderr: "" }), { once: true }); }),
+  });
+  reviewer.request(board.get(1)!);
+  for (let i = 0; i < 100 && !seen; i++) await Bun.sleep(10);
+  await reviewer.stop();
+  expect(seen?.aborted).toBe(true);
+  expect(released).toBe(true);
+});

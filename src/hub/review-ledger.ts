@@ -85,6 +85,7 @@ const sameCoverage = (a: Coverage, b: Coverage): boolean => {
 };
 
 function toRecordFinding(task: number, item: ReviewFinding, input: HubReviewRecord, target: HubLedgerTarget): RecordFinding {
+  // An accepted finding is recorded open (a report cannot carry `accepted`); a person resolves it `accepted` after the record is written.
   const open = item.disposition === "accepted" ? "open" : item.disposition;
   const path = item.path && !target.privatePath(item.path) ? item.path : undefined;
   return {
@@ -148,11 +149,15 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget)
       // A rejection that names no open blocking finding would pass `arev gate`; the verdict itself is the finding.
       findings.push({ id: REJECTED_ID, term: "compliance", severity: "blocking", disposition: "open", origin: "introduced", text: "The reviewer requested changes without a structured finding." });
     }
+    // #2024: agent-review 0.22.0 refuses an approval that carries an open blocking finding, and `arev gate` fails on one. The ledger verdict is
+    // approved only when no mapped finding (structured, unmet or the rejection fallback) is open and blocking; otherwise it is changes_requested.
+    // The board keeps the verdict the reviewer gave.
+    const recordVerdict = input.verdict === "approved" && findings.some(f => f.severity === "blocking" && f.disposition === "open") ? "changes_requested" : input.verdict;
     const sameFamily = input.implementerFamily !== undefined && input.implementerFamily === input.family;
     const report = {
       v: 1, packet: { id: packet.id, subject: { head: packet.subject.head, ...(packet.subject.pr === undefined ? {} : { pr: packet.subject.pr }) } },
       reviewer: { id: input.reviewer, modelFamily: input.family, started: "self", sameFamilyFallback: sameFamily, ...(input.implementer ? { implementer: input.implementer } : {}) },
-      coverage: coverageOf(packet, input.coverage), findings, verdict: input.verdict, call: { ok: true },
+      coverage: coverageOf(packet, input.coverage), findings, verdict: recordVerdict, call: { ok: true },
     };
     // A retry is idempotent: a record at this packet that carries every finding takes the resolve branch above, so it never doubles.
     const settings = packetSettings(cwd, bundle);
