@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- When the agent-suite MCP shim would be replaced, `ahub doctor` points to `amem doctor` for memory capture checks (Refs #1996).
 - When gateway discovery returns HTTP 401 without a key, hub inference, the model relay, and pinned campus calls name the API key settings (Refs #1995).
 - `ahub doctor` grades hub skills that agent-suite links into the active `@staix/agent-hub` package as `suite` (healthy at the running version) instead of a link warning; links under `<suite home>/pkgs/ahub/` into another version fail the row and name `asuite sync --tools ahub --apply` (through the suite `current` alias, the row instead says the running ahub differs from the suite-installed one: put the asuite user bin first on PATH and restart the hub), marker copies keep `ahub setup`. `ahub setup` still leaves links untouched (Closes #1998).
 - A Pi tool call that fails after its effect may have happened now answers with the `PostEffectFailure` label and that cause's fixed wording instead of any error text, while `hub.log` records the cause code beside the tool name the current launch registered; neither sink reads an error message or an error name, and neither echoes a tool name a request chose (Refs #2002).
