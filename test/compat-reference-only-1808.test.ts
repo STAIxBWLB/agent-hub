@@ -33,7 +33,7 @@ test("assessVersion says observed at the reference and at any other version, nev
 test("describe prints the reference as not verified, and a normal entry still prints verified", () => {
   expect(describe(ID)).toBe("reference 2.1.332 (not verified)");
   expect(describe(ID)).not.toContain("verified 2.1.332");
-  expect(describe("kimi-capabilities")).toBe("verified 2.3.2");
+  expect(describe("kimi-capabilities")).toBe("verified 2.3.2, 2.9.0");
 });
 
 function fetchServing(version: string): typeof fetch {
@@ -60,7 +60,7 @@ test("the publisher never adds a version to a reference-only entry and leaves a 
   const receipt = "docs/verification/2026-11-07-candidate-9.8.7.md";
   expect(() => patchCompatSource(source, ID, "9.8.7", receipt)).toThrow("compat publish file input invalid");
   expect(patchCompatSource(source, ID, "2.1.332", receipt)).toContain(receipt); // the reference itself is no addition
-  expect(readCompatVerified(patchCompatSource(source, "kimi-capabilities", "9.8.7", receipt), "kimi-capabilities")).toEqual(["2.3.2", "9.8.7"]);
+  expect(readCompatVerified(patchCompatSource(source, "kimi-capabilities", "9.8.7", receipt), "kimi-capabilities")).toEqual(["2.3.2", "2.9.0", "9.8.7"]);
 });
 
 // The real commands, with a fake claude at the reference version: nothing prints the reference as verified.

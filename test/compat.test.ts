@@ -450,6 +450,15 @@ test("Qwen ACP 0.26.8 and 0.27.0 retain their independent receipts and historica
 });
 
 
+test("the Kimi 2.9.0 receipt admits the exact capability listing", () => {
+  expect(assessVersion("kimi-capabilities", "2.9.0", [])).toEqual({ ok: true, state: "verified", version: "2.9.0" });
+  for (const nearby of ["2.8.9", "2.9.0-rc.1", "2.9.1"]) {
+    expect(assessVersion("kimi-capabilities", nearby, []).ok).toBe(false);
+  }
+  expect(assessVersion("kimi-review", "2.9.0", []).ok).toBe(false);
+  expect(assessVersion("kimi-tui", "2.9.0", []).ok).toBe(false);
+});
+
 test("Kimi reviewer 2.5.1, 2.7.2 and 2.8.1 are exact-receipt verified without trusting nearby versions (#888)", () => {
   expect(assessVersion("kimi-review", "2.5.1", [])).toEqual({ ok: true, state: "verified", version: "2.5.1" });
   expect(assessVersion("kimi-review", "2.7.2", [])).toEqual({ ok: true, state: "verified", version: "2.7.2" });
