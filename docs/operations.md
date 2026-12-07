@@ -683,7 +683,7 @@ and so is every help entry the gate has no class for yet;
 
 | Command | Class | Why |
 | --- | --- | --- |
-| `ahub doctor [--json] [--full] [--color=...]` | Allowed | a read-only check of tools, daemon, plugin, gateway, models and memory; the `memory capture: codex` and `memory capture: kimi` rows come from agent-mem's setup state (`amem setup <tool> --json` on PATH, a preview that writes nothing), as set up, `amem setup <tool> --apply` needed, client missing, or unknown when `amem` is missing, refuses or prints no setup plan (#1008) |
+| `ahub doctor [--json] [--full] [--color=...]` | Allowed | a read-only check of tools, daemon, plugin, gateway, models and memory; the `memory capture: codex` and `memory capture: kimi` rows come from agent-mem's setup state (`amem setup <tool> --json` on PATH, a preview that writes nothing), as set up, setup pending, client missing, or unknown when the preview is unavailable (#1008). For agent-suite, the row passes when capture hooks are current and otherwise points to `amem doctor`. A legacy replacement preview also triggers a bounded read of the selected host MCP file to detect the suite shim before suggesting `amem setup <tool> --apply` (#1996) |
 | `ahub doctor --stale-anchors [--json]` | Allowed | a bounded read-only report of memory symbol anchors at current HEAD |
 | `ahub queue list [--peer <id>] [--json] [--full] [--color=...]` | Allowed | public queue metadata only; inspect your own public held bodies through `hub_inbox`; `ahub queue show` and operator resolution remain person/conductor operations |
 | `ahub roster [list] [--json] [--color=...]` | Allowed | public roster status; add/remove retain conductor admission |
@@ -5952,6 +5952,20 @@ post-effect or storage failure remains pending: inspect it before repeating an
 action. Old pending receipts carry no proof of a past refusal and stay pending
 across startup. Conductor assignment and escalation entry checks explicitly opt
 into refusal typing; internal escalation after a saved review remains generic.
+A hub call that throws after its effect may already exist throws
+`PostEffectFailure`, which carries a closed cause code rather than a sentence.
+A Pi receipt renders `outcome uncertain` plus that code's fixed wording from
+one table, and `hub.log` gets one line with the code and the tool name only
+when the hub's own tool registry knows that name (`unknown` otherwise); neither
+sink reads an error message or an error name, and neither echoes a tool name a
+request chose, so a subprocess output, a wrapped runner rejection or a
+held-delivery hint appended to the message cannot reach them.
+Everything else renders and logs as `withheld`. The codes are `commit-push-failed`,
+`authority-changed`, `origin-changed`, `pr-identity-unavailable`,
+`completion-refused`, `check-commit-failed`, `check-unavailable`,
+`check-runner-busy` and `check-runner-refused`. A catch that wraps an error
+rethrows an existing `PostEffectFailure` unchanged and wraps anything else as
+a plain `Error`, as before.
 
 Pi exit records show code or signal, turn/tool activity, whether teardown was
 expected, startup status, and the last tool's name without arguments. An

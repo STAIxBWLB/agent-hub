@@ -2,7 +2,18 @@ import { chmodSync } from "node:fs";
 import type { Database } from "../hub/db-schema.ts";
 import { openHubDatabase } from "../hub/db-schema.ts";
 import { createHash } from "node:crypto";
-import { PreEffectToolRefusal } from "../hub/tool-refusal.ts";
+import { POST_EFFECT_CAUSE_TEXT, PostEffectFailure, PreEffectToolRefusal, type PostEffectCause } from "../hub/tool-refusal.ts";
+
+/** #2002 S1a: the one string a Pi tool call nothing can settle ends with. It never repeats an effect and never quotes an error. */
+const PI_UNSETTLED = "error: tool outcome is uncertain; stop and reconcile it, do not repeat the effect";
+/** Where the hub logs one line about an unsettled Pi tool call: the tool name and, for a coded failure, its code. */
+interface PiReceiptLog { warn(line: string): void }
+
+function receiptFailureDetail(error: unknown): { label: string; text: string; cause?: PostEffectCause } {
+  // #2002 S1a: both labels are fixed text. An error name is a writable property its thrower chooses, so neither sink renders it.
+  if (error instanceof PostEffectFailure && Object.hasOwn(POST_EFFECT_CAUSE_TEXT, error.cause)) return { label: "PostEffectFailure", text: POST_EFFECT_CAUSE_TEXT[error.cause], cause: error.cause };
+  return { label: "withheld", text: "its detail is not shown, because it can carry a subprocess output or a credential" };
+}
 
 export const PI_TOOL_RESULT_CAP = 100_000;
 /** #1555 AC6: what a settled receipt of a closed session keeps. A replay inside that session never needs more than the outcome and, for a shell, its exit code. */
@@ -40,13 +51,20 @@ export class PiToolReceipts {
   private closed = false;
   private readonly pending = new Map<string, Promise<string>>();
   private currentSession: string | undefined;
-  constructor(file: string) {
+  private registered: (name: string) => boolean = () => false;
+  constructor(file: string, private readonly log: PiReceiptLog = { warn: () => {} }) {
     this.db = openHubDatabase(file, { create: true });
     chmodSync(file, 0o600);
     this.db.run(`CREATE TABLE IF NOT EXISTS pi_tool_receipts (
       session TEXT NOT NULL, call_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
       state TEXT NOT NULL, result TEXT, PRIMARY KEY(session, call_id))`);
   }
+
+  /**
+   * #2002 S1a: a shared ledger outlives a re-launch, so the roster check is refreshed by every launch instead of being captured once.
+   * The ledger itself keeps the dedupe rows; only the label lookup follows the current launch's registered tools.
+   */
+  setRegistered(check: (name: string) => boolean): void { this.registered = check; }
 
   async execute(session: string, callId: string, name: string, args: unknown, run: () => Promise<string>): Promise<string> {
     if (this.closing) return "error: Pi tool ledger is shutting down; no new operation was executed";
@@ -59,7 +77,7 @@ export class PiToolReceipts {
       if (row.fingerprint !== fingerprint) return "error: Pi tool call ID was reused with different arguments";
       if (row.state === "done") return row.result ?? "";
       const active = this.pending.get(key);
-      return active ?? "error: previous tool outcome is uncertain; stop and reconcile it, do not repeat the effect";
+      return active ?? PI_UNSETTLED.replace("tool outcome", "previous tool outcome");
     }
     const claim = this.db.query("INSERT OR IGNORE INTO pi_tool_receipts(session,call_id,fingerprint,state) VALUES(?,?,?,'pending')").run(session, callId, fingerprint);
     if (!claim.changes) return this.execute(session, callId, name, args, run);
@@ -72,8 +90,16 @@ export class PiToolReceipts {
     const work = Promise.resolve().then(run).then(settle, (error: unknown) => {
       if (error instanceof PreEffectToolRefusal) return settle(`error: ${error.message}`);
       throw error;
-    }).catch(() => "error: tool outcome is uncertain; stop and reconcile it, do not repeat the effect")
-      .finally(() => this.pending.delete(key));
+    }).catch((error: unknown) => {
+      // #2002 S1a: the receipt and the log never read the error's message. A coded post-effect failure shows its fixed wording and logs
+      // its code; anything else is withheld, because a wrapped runner rejection or a storage failure can carry a credential in its text.
+      const failure = receiptFailureDetail(error);
+      // #2002 S1a: the log names the tool only when the hub-owned registry knows that name, and "unknown" otherwise. A Pi request carries a
+      // tool name even when no such tool was registered, so the request's own string is never echoed into a log line.
+      const tool = this.registered(name) ? name : "unknown";
+      try { this.log.warn(failure.cause ? `pi tool ${tool} stayed unsettled: ${failure.cause}` : `pi tool ${tool} stayed unsettled: withheld`); } catch { /* the log is never why a receipt fails */ }
+      return `${PI_UNSETTLED} (${failure.label}: ${failure.text})`;
+    }).finally(() => this.pending.delete(key));
     this.pending.set(key, work);
     return work;
   }

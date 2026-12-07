@@ -110,7 +110,7 @@ import { Cohorts, MAX_REQUESTS, type Cohort, type Completion } from "./cohorts.t
 import { realPath } from "./project.ts";
 import { TaskRepositories, githubOriginRepository } from "./task-repository.ts";
 import { mainCheckoutWarning } from "./main-checkout.ts";
-import { PreEffectToolRefusal } from "./tool-refusal.ts";
+import { PostEffectFailure, PreEffectToolRefusal } from "./tool-refusal.ts";
 import type { TaskWorktreePort } from "./task-worktree.ts";
 import { coverageGap, renderReviewBrief, renderSpecTaskReport, type BriefFile, type ReviewBrief } from "./review-brief.ts";
 import type { ReviewCheckoutEvidence } from "./review-checkout.ts";
@@ -5871,25 +5871,27 @@ export class Tasks {
     const result = await port.commitAndPush({ peer: by, task: task.id, title: task.title, current });
     if (!result.ok) {
       const message = `hub_task_done for task #${task.id}: ${result.reason}`;
-      if (result.uncertain) throw new Error(message);
+      if (result.uncertain) throw new PostEffectFailure("commit-push-failed");
       throw new PreEffectToolRefusal(message);
     }
-    const stillCurrent = () => { if (!current()) throw new Error("managed handoff authority changed after the commit; inspect the task and GitHub before retrying"); };
+    const stillCurrent = () => { if (!current()) throw new PostEffectFailure("authority-changed"); };
     stillCurrent();
     if (result.note) this.doneNotes.set(task.id, result.note);
     let repo: string | undefined, pr: number | undefined;
     if (result.pushed && !task.sdlc?.pr) {
       repo = githubOriginRepository(this.d.cwd);
       const named = task.sdlc?.repo ?? task.refs.repo;
-      if (!repo || named && named.toLowerCase() !== repo || this.d.repository && this.d.repository.toLowerCase() !== repo) throw new Error("managed branch was pushed but the project GitHub origin is unavailable or changed; inspect the origin and retry hub_task_done");
+      if (!repo || named && named.toLowerCase() !== repo || this.d.repository && this.d.repository.toLowerCase() !== repo) throw new PostEffectFailure("origin-changed");
       let issue: { repo: string; issue: number } | undefined;
-      try { issue = this.planIssueIdentity(task); } catch { throw new Error("managed branch was pushed but its issue identity is ambiguous; inspect the task before retrying hub_task_done"); }
-      if (issue && issue.repo.toLowerCase() !== repo) throw new Error("managed branch was pushed but the spec issue belongs to another repository; inspect the task before retrying hub_task_done");
-      if (!this.publicMetadataText(JSON.stringify({ repo, branch: result.branch, ...(issue ? { issue: issue.issue } : {}) }))) throw new Error("managed branch was pushed but PR identity is not public; inspect the task before retrying hub_task_done");
+      try { issue = this.planIssueIdentity(task); } catch { throw new PostEffectFailure("pr-identity-unavailable"); }
+      if (issue && issue.repo.toLowerCase() !== repo) throw new PostEffectFailure("pr-identity-unavailable");
+      if (!this.publicMetadataText(JSON.stringify({ repo, branch: result.branch, ...(issue ? { issue: issue.issue } : {}) }))) throw new PostEffectFailure("pr-identity-unavailable");
       const verifiedRepo = repo;
-      const authority = () => { stillCurrent(); if (githubOriginRepository(this.d.cwd) !== verifiedRepo) throw new Error("managed origin changed after the push; inspect GitHub before retrying"); };
+      const authority = () => { stillCurrent(); if (githubOriginRepository(this.d.cwd) !== verifiedRepo) throw new PostEffectFailure("origin-changed"); };
       try { pr = await managedTaskPullRequest({ repo, branch: result.branch, commit: result.commit, task: task.id, ...(this.publicMetadataText(task.title) ? { title: task.title } : {}), ...(issue ? { issue: issue.issue } : {}), current: authority }, this.d.sdlc?.gh ?? sdlcGh); }
-      catch (error) { throw new Error(`managed branch was pushed; ${error instanceof Error && this.publicMetadataText(error.message) ? error.message : "PR outcome is unavailable; inspect GitHub before retrying hub_task_done"}`); }
+      // #2002 S1a: a coded failure from the authority callback keeps its code through this catch; anything else stays main's plain
+      // Error, whose text neither the receipt nor the log renders, because a subprocess output can ride in it.
+      catch (error) { if (error instanceof PostEffectFailure) throw error; throw new Error(`managed branch was pushed; ${error instanceof Error && this.publicMetadataText(error.message) ? error.message : "PR outcome is unavailable; inspect GitHub before retrying hub_task_done"}`); }
       authority();
     }
     const handed: ManagedHandoffRefs<typeof MANAGED_HANDOFF> = { ...cleanRefs(refs), commit: result.commit, branch: result.branch };
@@ -5908,12 +5910,12 @@ export class Tasks {
     // A commit or push can have landed even when the request loses authority during an await.
     if (!result.ok) {
       const reason = `managed worktree check: ${result.reason.replaceAll("hub_task_done", "hub_check_start")}`;
-      if (result.uncertain) throw new Error(reason);
+      if (result.uncertain) throw new PostEffectFailure("check-commit-failed");
       throw new PreEffectToolRefusal(reason);
     }
-    if (!current()) throw new Error("check unavailable: task authority changed after the worktree commit; read hub_task_show before retrying");
+    if (!current()) throw new PostEffectFailure("authority-changed");
     const fresh = this.d.board.get(id);
-    if (!fresh || fresh.history.length !== task.history.length) throw new Error("check unavailable: task changed after the worktree commit; read hub_task_show before retrying");
+    if (!fresh || fresh.history.length !== task.history.length) throw new PostEffectFailure("authority-changed");
     if (fresh.refs.commit === result.commit && fresh.refs.branch === result.branch) return fresh;
     return this.d.board.update(id, HUB, "check worktree committed", { refs: { commit: result.commit, branch: result.branch } }, undefined, {}, fresh.history.length);
   }
@@ -6144,7 +6146,7 @@ export class Tasks {
   async done(by: PeerId, id: unknown, summary?: string, refs?: TaskRefs, deliverables?: unknown, specAck?: unknown, resolved?: unknown): Promise<Task> {
     try { return await this.doneWithHandoff(by, id, summary, refs, deliverables, specAck, resolved); }
     catch (error) {
-      if ((refs as ManagedHandoffRefs<typeof MANAGED_HANDOFF> | undefined)?.[MANAGED_HANDOFF] && error instanceof PreEffectToolRefusal) throw new Error(`managed worktree was committed before completion was refused: ${error.message}; inspect the task and GitHub before retrying hub_task_done`);
+      if ((refs as ManagedHandoffRefs<typeof MANAGED_HANDOFF> | undefined)?.[MANAGED_HANDOFF] && error instanceof PreEffectToolRefusal) throw new PostEffectFailure("completion-refused");
       throw error;
     }
   }
