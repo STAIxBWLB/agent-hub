@@ -8247,8 +8247,10 @@ export async function startDaemon(opts: DaemonOptions) {
       mkdirSync(nativeRoot, { recursive: true });
       // #2002 S1a: the ledger logs a tool name only when the hub registry registered it, so the roster is built once and shared.
       const piTools = [...TOOL_SCHEMAS.map((t) => t.function), ...sessionTitleTools([...profileTaskTools(resolvedProfile, lifecycleConfig.stages, lifecycleConfig.mode !== "off", lifecycleConfig.mode !== "off" && lifecycleConfig.security !== undefined, lifecycleConfig.mode !== "off", taskSweepConfig(config.task_sweep).enabled), ...CONDUCTOR_TOOLS], adapter?.title === "hub").map((t) => ({ name: t.name, description: t.description, parameters: t.inputSchema }))];
-      const piReceipts = piReceiptLedgers.get(peer) ?? new PiToolReceipts(join(nativeRoot, "hub.db"), { warn: line => log(line) }, name => piTools.some(tool => tool.name === name));
+      const piReceipts = piReceiptLedgers.get(peer) ?? new PiToolReceipts(join(nativeRoot, "hub.db"), { warn: line => log(line) });
       piReceiptLedgers.set(peer, piReceipts);
+      // #2002 S1a: the ledger is shared across re-launches, so each launch re-points its roster check at the tools it just registered.
+      piReceipts.setRegistered(name => piTools.some(tool => tool.name === name));
       taskWorktree.registerDependencyPreparation(peer, async (cwd, current, base) => {
         const parent = join(hubHome(), "state", "dependency-preparation");
         try {

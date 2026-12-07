@@ -51,13 +51,20 @@ export class PiToolReceipts {
   private closed = false;
   private readonly pending = new Map<string, Promise<string>>();
   private currentSession: string | undefined;
-  constructor(file: string, private readonly log: PiReceiptLog = { warn: () => {} }, private readonly registered: (name: string) => boolean = () => false) {
+  private registered: (name: string) => boolean = () => false;
+  constructor(file: string, private readonly log: PiReceiptLog = { warn: () => {} }) {
     this.db = openHubDatabase(file, { create: true });
     chmodSync(file, 0o600);
     this.db.run(`CREATE TABLE IF NOT EXISTS pi_tool_receipts (
       session TEXT NOT NULL, call_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
       state TEXT NOT NULL, result TEXT, PRIMARY KEY(session, call_id))`);
   }
+
+  /**
+   * #2002 S1a: a shared ledger outlives a re-launch, so the roster check is refreshed by every launch instead of being captured once.
+   * The ledger itself keeps the dedupe rows; only the label lookup follows the current launch's registered tools.
+   */
+  setRegistered(check: (name: string) => boolean): void { this.registered = check; }
 
   async execute(session: string, callId: string, name: string, args: unknown, run: () => Promise<string>): Promise<string> {
     if (this.closing) return "error: Pi tool ledger is shutting down; no new operation was executed";

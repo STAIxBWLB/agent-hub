@@ -338,7 +338,8 @@ test("a rejected runner in the managed PR lookup reaches neither sink through th
   expect(failure).toBeInstanceOf(Error); expect(failure).not.toBeInstanceOf(PostEffectFailure);
   const dir = mkdtempSync(join(tmpdir(), "ahub-2002-sinks-")); cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   const lines: string[] = [];
-  const receipts = new PiToolReceipts(join(dir, "hub.db"), { warn: line => lines.push(line) }, name => name === "hub_task_done");
+  const receipts = new PiToolReceipts(join(dir, "hub.db"), { warn: line => lines.push(line) });
+  receipts.setRegistered((name: string) => name === "hub_task_done");
   const receipt = await receipts.execute("session-1", "call-1", "hub_task_done", { task: row.id }, () => Promise.reject(failure));
   expect(receipt).toContain("(withheld: ");
   expect(receipt).not.toContain(token);

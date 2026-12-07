@@ -20,8 +20,9 @@ function rig(): { receipts: PiToolReceipts; lines: string[]; call: (error: unkno
   const dir = mkdtempSync(join(tmpdir(), "pi-receipts-2002-"));
   dirs.push(dir);
   const lines: string[] = [];
-  // The registry the hub passes in knows this one tool; anything else must log as "unknown".
-  const receipts = new PiToolReceipts(join(dir, "hub.db"), { warn: line => lines.push(line) }, name => name === "hub_task_done");
+  const receipts = new PiToolReceipts(join(dir, "hub.db"), { warn: line => lines.push(line) });
+  // The hub re-points this on every launch; here the registry knows one tool, so anything else must log as "unknown".
+  receipts.setRegistered(name => name === "hub_task_done");
   let n = 0;
   const call = (error: unknown, name = "hub_task_done") => receipts.execute("session-1", `call-${++n}`, name, { task: 1411 }, () => Promise.reject(error));
   return { receipts, lines, call };
@@ -105,6 +106,24 @@ describe("anything else", () => {
     expect(receipt).toContain("(withheld: ");
     expect(lines.join("\n")).not.toContain("SneakyToken");
     expect(lines[0]).toBe("pi tool hub_task_done stayed unsettled: withheld");
+  });
+
+  test("a re-launched peer's roster replaces the cached check on the shared ledger", async () => {
+    // The ledger survives a Pi re-launch; only the roster moves (for example hub_task_wait appears after task_sweep is enabled).
+    const dir = mkdtempSync(join(tmpdir(), "pi-receipts-2002-relaunch-")); dirs.push(dir);
+    const lines: string[] = [];
+    const receipts = new PiToolReceipts(join(dir, "hub.db"), { warn: line => lines.push(line) });
+    let n = 0;
+    const call = (name: string) => receipts.execute("session-1", `call-${++n}`, name, {}, () => Promise.reject(new PostEffectFailure("authority-changed")));
+    receipts.setRegistered(name => name === "hub_task_done");
+    await call("hub_task_wait");
+    expect(lines.at(-1)).toBe("pi tool unknown stayed unsettled: authority-changed");
+    receipts.setRegistered(name => name === "hub_task_done" || name === "hub_task_wait");
+    await call("hub_task_wait");
+    expect(lines.at(-1)).toBe("pi tool hub_task_wait stayed unsettled: authority-changed");
+    receipts.setRegistered(name => name === "hub_task_done");
+    await call("hub_task_wait");
+    expect(lines.at(-1)).toBe("pi tool unknown stayed unsettled: authority-changed");
   });
 
   test("a tool name the request chose is never logged", async () => {
