@@ -4,7 +4,7 @@ import { agentVersions, piInstallReport } from "../agents.ts";
 import { assessVersion, COMPAT, configuredCommands } from "../../adapters/compat.ts";
 import { readInstanceRoleConfig, readInstanceConfigLayers } from "../../hub/instance-config.ts";
 import { rosterAllows } from "../../hub/roster.ts";
-import { definitionOf, DOCTOR_TOOL_PROBES, DOCTOR_MEMORY_CAPTURE_PEERS, DOCTOR_PLUGIN_PROBE, nativeDoctorCheck, nativeMemoryCaptureRow, nativeDoctorRecoveryIdentity, nativeDoctorOptionalProbes } from "../../adapters/registry.ts";
+import { definitionOf, DOCTOR_TOOL_PROBES, DOCTOR_MEMORY_CAPTURE_PEERS, DOCTOR_PLUGIN_PROBE, nativeDoctorCheck, nativeMemoryCaptureRow, nativeMemoryReplacementPreview, nativeDoctorRecoveryIdentity, nativeDoctorOptionalProbes } from "../../adapters/registry.ts";
 import { autonomyHomeStatus } from "../autonomy-homes.ts";
 import { shellQuote } from "../shell-quote.ts";
 import { catalogAssignments, loadRoleCatalog, selectedRoles } from "../../hub/roles.ts";
@@ -270,7 +270,10 @@ export async function run(context: CommandContext) {
       // #1008: memory capture uses agent-mem's structured read-only preview. Legacy replacement previews can trigger a bounded read of the selected MCP file (#1996).
       // Preserve caller identity: agent-mem screens the plan for an agent, and doctor reports a refusal as unknown.
       for (const tool of DOCTOR_MEMORY_CAPTURE_PEERS) {
-        const found = nativeMemoryCaptureRow(tool, readMemorySetup(tool), previewFile => isSuiteMemoryMcp(tool, previewFile));
+        const reading = readMemorySetup(tool);
+        const preview = nativeMemoryReplacementPreview(tool, reading);
+        const suiteShim = preview ? isSuiteMemoryMcp(tool, preview.file) : undefined;
+        const found = nativeMemoryCaptureRow(tool, reading, suiteShim);
         row(found.ok, `memory capture: ${tool}`, found.detail);
       }
     } finally {

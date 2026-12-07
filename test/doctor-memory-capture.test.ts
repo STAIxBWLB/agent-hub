@@ -77,16 +77,17 @@ afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: 
 
 async function doctor(
   amem: string | ((root: string) => string) | undefined,
-  configs?: { codex: string; kimi: string; personalCodex?: string; symlinkHome?: boolean },
+  configs?: { codex: string; kimi: string; personalCodex?: string; symlinkHome?: boolean; codexDir?: string },
 ) {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-doctor-capture-")));
   roots.push(root);
   mkdirSync(join(root, ".agenthub")); mkdirSync(join(root, "bin")); mkdirSync(join(root, "home"));
   writeFileSync(join(root, ".agenthub/config.json"), "{}");
   writeFileSync(join(root, ".agenthub/config.local.json"), JSON.stringify({ memory: { enabled: false }, mlx: { enabled: false } }));
+  const codexHome = join(root, configs?.codexDir ?? "codex");
   if (configs) {
-    mkdirSync(join(root, "codex")); mkdirSync(join(root, "kimi"));
-    writeFileSync(join(root, "codex/config.toml"), configs.codex);
+    mkdirSync(codexHome); mkdirSync(join(root, "kimi"));
+    writeFileSync(join(codexHome, "config.toml"), configs.codex);
     writeFileSync(join(root, "kimi/mcp.json"), configs.kimi);
     if (configs.personalCodex !== undefined) {
       mkdirSync(join(root, "home/.codex"));
@@ -100,7 +101,7 @@ async function doctor(
   if (amem !== undefined) writeFileSync(join(root, "bin", "amem"), typeof amem === "function" ? amem(root) : amem, { mode: 0o755 });
   const home = join(root, configs?.symlinkHome ? "home-link" : "home");
   if (configs?.symlinkHome) symlinkSync(join(root, "home"), home);
-  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: join(root, "claude"), CODEX_HOME: join(root, "codex"), KIMI_CODE_HOME: join(root, "kimi"), AGENTHUB_HOME: join(root, "ahub"), AMEM_HOME: join(root, "mem"), PATH: `${join(root, "bin")}:/usr/bin:/bin`, AGENTHUB_OMNIROUTE_URL: "http://127.0.0.1:9/v1" };
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: join(root, "claude"), CODEX_HOME: codexHome, KIMI_CODE_HOME: join(root, "kimi"), AGENTHUB_HOME: join(root, "ahub"), AMEM_HOME: join(root, "mem"), PATH: `${join(root, "bin")}:/usr/bin:/bin`, AGENTHUB_OMNIROUTE_URL: "http://127.0.0.1:9/v1" };
   for (const marker of ["AGENTHUB_PEER_ID", "AGENTHUB_CHANNEL", "AGENTHUB_DELIVERY_ONLY", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "AGENTHUB_PROJECT_DIR", "AGENTHUB_STATE_DIR", "AGENTHUB_INSTANCE_ID", "AGENTHUB_LAUNCH_ID"]) delete env[marker];
   const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "doctor", "--json"], { cwd: root, env, stdout: "pipe", stderr: "pipe" });
   const [, stdout] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]).then(([code, out, err]) => [code, out, err] as const);
@@ -184,3 +185,43 @@ test("doctor reports suite-managed hook readiness from the structured preview", 
     { name: "memory capture: kimi", level: "warn", detail: "agent-suite manages MCP; run `amem doctor` to check capture setup" },
   ]);
 }, 20_000);
+
+test("doctor withholds apply advice when a legacy MCP config exceeds its inspection bound", async () => {
+  const { rows } = await doctor(fakeAmem({
+    codex: plan("codex", { mcpChange: "replace" }),
+    kimi: plan("kimi"),
+  }), {
+    codex: '# ' + 'x'.repeat(257 * 1024) + '\n[mcp_servers.amem]\ncommand = "asuite"\nargs = ["mcp-shim", "amem"]\n',
+    kimi: "{}",
+  });
+  expect(rows[0]?.level).toBe("unknown");
+  expect(rows[0]!.detail).toContain("amem doctor");
+  expect(rows[0]!.detail).not.toContain("--apply");
+}, 20_000);
+
+test("doctor inspects a profile whose directory name ends in a space", async () => {
+  const { rows } = await doctor(fakeAmem({
+    codex: plan("codex", { mcpChange: "replace" }),
+    kimi: plan("kimi"),
+  }), {
+    codexDir: "codex ",
+    codex: '[mcp_servers.amem]\ncommand = "asuite"\nargs = ["mcp-shim", "amem"]\n',
+    kimi: "{}",
+  });
+  expect(rows[0]).toMatchObject({ level: "warn", detail: expect.stringContaining("agent-suite manages MCP") });
+}, 20_000);
+
+test("malformed or contradictory suite status is unknown without apply advice", () => {
+  for (const fields of [
+    { suiteManaged: null },
+    { suiteManaged: [] },
+    { suiteManaged: {} },
+    { suiteManaged: { hooksCurrent: "true" } },
+    { suiteManaged: { hooksCurrent: true }, mcpChange: "replace" },
+  ]) {
+    const row = nativeMemoryCaptureRow("codex", read(plan("codex", fields)));
+    expect(row.ok).toBeUndefined();
+    expect(row.detail).toContain("amem doctor");
+    expect(row.detail).not.toContain("--apply");
+  }
+});
