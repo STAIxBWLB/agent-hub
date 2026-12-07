@@ -297,3 +297,62 @@ for (const hiddenBy of ["text pattern", "private path"] as const) {
     expect(() => readFileSync(ledgerPath(dir))).toThrow();
   });
 }
+
+// #2015: a same-head approval after changes_requested.
+const recordCount = (dir: string) => readLedger(dir).filter(event => event.type === "record").length;
+
+test("#2015 AC1: a rejection with a coverage gap, then a same-head approval with full coverage: the gate shows no coverage item", () => {
+  const { dir, head, units } = fixture();
+  expect(recordHubReview(input(head, units, { verdict: "changes_requested", coverage: { reviewed: [units[0]!] } }), target(dir)).kind).toBe("recorded");
+  expect(gateReport(dir, { head }).open.join("\n")).toContain(`coverage:${units[1]}`);
+  const out = recordHubReview(input(head, units), target(dir));
+  expect(out.kind).toBe("recorded");
+  const gate = gateReport(dir, { head });
+  expect(gate.open.join("\n")).not.toContain("coverage:");
+  expect(gate.ok).toBe(true);
+});
+
+test("#2015 AC2: a same-head approval that keeps an unmet item does not resolve that item", () => {
+  const { dir, head, units } = fixture();
+  recordHubReview(input(head, units, { verdict: "changes_requested", coverage: { reviewed: [units[0]!] }, unmet: ["Tests are missing", "Docs not updated"] }), target(dir));
+  recordHubReview(input(head, units, { unmet: ["Tests are missing"] }), target(dir)); // full coverage, still lists one unmet item
+  const open = gateReport(dir, { head }).open.join("\n");
+  expect(open).toContain("compliance:unmet-tests-are-missing");
+  expect(open).not.toContain("docs-not-updated");
+  // the same holds on the resolve branch (equal coverage)
+  const other = fixture();
+  recordHubReview(input(other.head, other.units, { verdict: "changes_requested", unmet: ["Tests are missing", "Docs not updated"] }), target(other.dir));
+  recordHubReview(input(other.head, other.units, { unmet: ["Tests are missing"] }), target(other.dir));
+  expect(gateReport(other.dir, { head: other.head }).open.join("\n")).toContain("compliance:unmet-tests-are-missing");
+});
+
+test("#2015 AC3: a failure after the record write is finished by retrying the same verdict, and the gate reflects every resolve", () => {
+  const { dir, head, units } = fixture();
+  recordHubReview(input(head, units, { verdict: "changes_requested", coverage: { reviewed: [units[0]!] }, unmet: ["Tests are missing", "Docs not updated"] }), target(dir));
+  const approval = input(head, units);
+  const before = recordCount(dir);
+  // the first resolve write fails: the approval record is already written, its resolves are not
+  let calls = 0;
+  const failing = (...args: Parameters<typeof resolveFinding>) => { if (++calls === 2) throw new Error("injected ledger write failure"); return resolveFinding(...args); };
+  expect(() => recordHubReview(approval, { ...target(dir), resolve: failing })).toThrow("injected ledger write failure");
+  expect(recordCount(dir)).toBe(before + 1);
+  expect(gateReport(dir, { head }).ok).toBe(false); // half settled: one rejection blocker is still open
+  // the retry finishes the resolves and writes no second record
+  expect(recordHubReview(approval, target(dir))).toEqual({ kind: "resolved", count: 1 });
+  expect(recordCount(dir)).toBe(before + 1);
+  expect(gateReport(dir, { head }).ok).toBe(true);
+  const resolved = readLedger(dir).filter(event => event.type === "resolve").map(event => event.type === "resolve" ? event.finding : "");
+  expect(resolved.sort()).toEqual(["compliance:unmet-docs-not-updated", "compliance:unmet-tests-are-missing"]);
+  expect(recordHubReview(approval, target(dir))).toEqual({ kind: "unchanged" });
+});
+
+test("#2015 AC4: retrying an identical approval whose coverage has surrounding whitespace writes no second record", () => {
+  const { dir, head, units } = fixture();
+  recordHubReview(input(head, units, { verdict: "changes_requested", coverage: { reviewed: [units[0]!] } }), target(dir));
+  const padded = input(head, units, { coverage: { reviewed: units.map(unit => `  ${unit}\n`) } });
+  expect(recordHubReview(padded, target(dir)).kind).toBe("recorded");
+  const records = recordCount(dir);
+  expect(recordHubReview(padded, target(dir))).toEqual({ kind: "unchanged" });
+  expect(recordCount(dir)).toBe(records);
+  expect(gateReport(dir, { head }).ok).toBe(true);
+});
