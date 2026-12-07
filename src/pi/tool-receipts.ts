@@ -4,14 +4,18 @@ import { openHubDatabase } from "../hub/db-schema.ts";
 import { createHash } from "node:crypto";
 import { POST_EFFECT_CAUSE_TEXT, PostEffectFailure, PreEffectToolRefusal, type PostEffectCause } from "../hub/tool-refusal.ts";
 
-/** #2002 S1a: the one string a Pi tool call nothing can settle ends with. It never repeats an effect and never quotes an error. */
+/** #2002 S1a: prefix for an unsettled Pi receipt. A managed completion refusal appends its bounded hub explanation for the caller. */
 const PI_UNSETTLED = "error: tool outcome is uncertain; stop and reconcile it, do not repeat the effect";
 /** Where the hub logs one line about an unsettled Pi tool call: the tool name and, for a coded failure, its code. */
 interface PiReceiptLog { warn(line: string): void }
 
 function receiptFailureDetail(error: unknown): { label: string; text: string; cause?: PostEffectCause } {
   // #2002 S1a: both labels are fixed text. An error name is a writable property its thrower chooses, so neither sink renders it.
-  if (error instanceof PostEffectFailure && Object.hasOwn(POST_EFFECT_CAUSE_TEXT, error.cause)) return { label: "PostEffectFailure", text: POST_EFFECT_CAUSE_TEXT[error.cause], cause: error.cause };
+  if (error instanceof PostEffectFailure && Object.hasOwn(POST_EFFECT_CAUSE_TEXT, error.cause)) {
+    const text = POST_EFFECT_CAUSE_TEXT[error.cause];
+    const detail = error.cause === "completion-refused" ? error.receiptDetail : undefined;
+    return { label: "PostEffectFailure", text: detail ? `${text}. ${detail}` : text, cause: error.cause };
+  }
   return { label: "withheld", text: "its detail is not shown, because it can carry a subprocess output or a credential" };
 }
 
@@ -91,8 +95,8 @@ export class PiToolReceipts {
       if (error instanceof PreEffectToolRefusal) return settle(`error: ${error.message}`);
       throw error;
     }).catch((error: unknown) => {
-      // #2002 S1a: the receipt and the log never read the error's message. A coded post-effect failure shows its fixed wording and logs
-      // its code; anything else is withheld, because a wrapped runner rejection or a storage failure can carry a credential in its text.
+      // A coded failure supplies fixed wording. Only a managed completion refusal adds sanitized, capped detail
+      // to the caller's receipt. The log uses the cause code and registered tool name.
       const failure = receiptFailureDetail(error);
       // #2002 S1a: the log names the tool only when the hub-owned registry knows that name, and "unknown" otherwise. A Pi request carries a
       // tool name even when no such tool was registered, so the request's own string is never echoed into a log line.

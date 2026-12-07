@@ -5,6 +5,9 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - A same-head approval after a hub `changes_requested` replaces the coverage `arev gate` judges when its coverage differs from the rejection's, resolves only the blockers it no longer carries (generated unmet items included), and a retry of the same verdict finishes any missing resolves without writing a second record. Coverage is compared in the core's trimmed and framed form, so an identical retry with surrounding whitespace writes nothing (Refs #2015).
+||||||| 43d25ffde
+- When managed work has already been committed, Pi now receives the hub's reason for refusing completion so it can correct the request and re-file. The hub log keeps only the cause code (Refs #2017).
+
 - When the agent-suite MCP shim would be replaced, `ahub doctor` points to `amem doctor` for memory capture checks (Refs #1996).
 - A re-filed `hub_task_done` completes when the task branch still ends at the commit the hub recorded, the state a push or
   PR step that failed after the hub's commit leaves behind: the hub pushes the validated commit by SHA, reads exactly
