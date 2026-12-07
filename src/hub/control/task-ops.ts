@@ -15,7 +15,7 @@ import { MEMORY_READ_TOOLS, memoryRead, sourceRead, validateMemoryRead, validate
 import { sdlcGh } from "../sdlc.ts";
 import { fetchSpec, specRefs } from "../spec-read.ts";
 import { compactRow, pageTasks, parseListQuery } from "../task-list-page.ts";
-import { PreEffectToolRefusal } from "../tool-refusal.ts";
+import { PostEffectFailure, PreEffectToolRefusal } from "../tool-refusal.ts";
 import { createHash } from "node:crypto";
 import { chmodSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -168,7 +168,7 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
     const managed = await scope.tasks.worktreeForCheck(by, current.id, stillCurrent);
     const checked = managed ?? current;
     if (!managed && !stillCurrent()) throw new PreEffectToolRefusal("check unavailable");
-    if (managed && (scope.stopping || scope.recoveryActive() || !scope.runnerState.available || !scope.currentCheck({ task: checked.id, owner: by, generation, updated: checked.updated, revision: checked.history.length }))) throw new Error("check unavailable: task authority or runner changed after the worktree commit; read hub_task_show for the recorded commit before retrying");
+    if (managed && (scope.stopping || scope.recoveryActive() || !scope.runnerState.available || !scope.currentCheck({ task: checked.id, owner: by, generation, updated: checked.updated, revision: checked.history.length }))) throw new PostEffectFailure("check unavailable: task authority or runner changed after the worktree commit; read hub_task_show for the recorded commit before retrying");
     const ref = checked.refs.commit ?? checked.refs.branch;
     if (!ref) throw new PreEffectToolRefusal("check requires task branch or commit");
     let handle: ReturnType<typeof scope.checkRunner.start>;
@@ -177,7 +177,7 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
     } catch (error) {
       if (managed && error instanceof PreEffectToolRefusal) {
         const cause = error.message === "busy" ? "runner busy" : "runner refused the check";
-        throw new Error(`${cause} after the worktree commit ${ref}; the commit is recorded on the task, read hub_task_show and retry hub_check_start when the runner is available`);
+        throw new PostEffectFailure(`${cause} after the worktree commit ${ref}; the commit is recorded on the task, read hub_task_show and retry hub_check_start when the runner is available`);
       }
       throw error;
     }

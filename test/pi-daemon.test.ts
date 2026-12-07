@@ -1745,6 +1745,10 @@ test("Pi check commits its managed worktree and runs the exact recorded head (#1
   const rejected = await piToolCall(peer, "hub_check_start", { id: task.id, check: "typecheck" }, "managed-busy");
   expect(rejected.failed).toBe(true);
   expect(rejected.text).toContain("outcome is uncertain");
+  // #1409 round 4: the commit is already recorded, so the refusal is post-effect; it must still name the cause it knows (a busy runner)
+  // rather than arrive as a plain error whose message the receipt withholds.
+  expect(rejected.text).toContain("runner busy after the worktree commit");
+  expect(rejected.text).toContain("hub_check_start");
   const updated = board.get(task.id)!;
   expect(updated.refs.commit).toMatch(/^[0-9a-f]{40}$/);
   expect(updated.refs.commit).not.toBe(saved.refs.commit);

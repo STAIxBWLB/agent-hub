@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hubGitSync } from "../src/hub/git.ts";
@@ -104,14 +105,15 @@ test("#2002 S1 a commit whose push failed is pushed on the retry, and its stderr
   if (failed.ok) throw new Error("unreachable");
   expect(failed.uncertain).toBe(true);
   expect(failed.reason).toContain("the push failed");
-  expect(failed.reason).toContain("its output is in hub.log");
+  expect(failed.reason).toContain("hub.log records its exit status and a fixed category");
   expect(failed.reason).not.toContain("ghp_"); // no subprocess output in a refusal that reaches Pi and the board
   expect(failed.reason).not.toContain("x-access-token");
   if (!failed.commit) throw new Error("the commit must be reported so the caller knows what landed");
   expect(f.git(made.path, "rev-parse", taskWorktreeBranch("pi", 7))).toBe(failed.commit);
   const line = f.lines.at(-1) ?? "";
-  expect(line).toStartWith("task worktree push: ");
-  expect(line).not.toContain("ghp_abcdefghijklmnop"); // screened before it reaches hub.log
+  // #1409 round 4: the log line carries the step, the exit status and one fixed category — no subprocess text at all.
+  expect(line).toMatch(/^task worktree push: exit \d+, (the remote branch moved or rejected it|authentication or permission refused|the network refused or could not be reached|it timed out|other)$/u);
+  expect(line).not.toContain("ghp_abcdefghijklmnop");
   expect(line).not.toContain("x-access-token");
   // With no pushed marker, the retry pushes the hub's own commit again instead of completing silently.
   const retried = await f.worktrees.commitAndPush({ peer: "pi", task: 7, title: "fix: work (Refs #2002)" });
@@ -274,4 +276,81 @@ test("#1409 round 3 a managed check that cannot push reports the hub's own reaso
   expect((failure as Error).message).toContain("managed worktree check");
   expect((failure as Error).message).toContain("the push failed");
   expect((failure as Error).message).toContain("hub_check_start"); // the retry this check's caller must make, not hub_task_done
+});
+
+/**
+ * #1409 round 4: a git on PATH that can do two things the real one cannot be made to: print a stderr of our choosing on push, and move the
+ * task branch inside the push process (after the hub's tip check, before git resolves the refspec). Everything else execs the real git.
+ */
+function shimGit() {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-git-shim-"));
+  const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  const script = join(dir, "git"), before = process.env.PATH ?? "";
+  writeFileSync(script, [
+    "#!/bin/sh",
+    'for a in "$@"; do',
+    '  if [ "$a" = "push" ]; then',
+    `    if [ -n "$SHIM_MOVE_REF" ]; then "${real}" -C "$SHIM_MOVE_DIR" update-ref "$SHIM_MOVE_REF" "$SHIM_MOVE_SHA" || exit 1; fi`,
+    '    if [ -n "$SHIM_PUSH_STDERR" ]; then printf "%s" "$SHIM_PUSH_STDERR" >&2; fi',
+    '    if [ -n "$SHIM_PUSH_EXIT" ]; then exit "$SHIM_PUSH_EXIT"; fi',
+    "    break",
+    "  fi",
+    "done",
+    `exec "${real}" "$@"`,
+    "",
+  ].join("\n"));
+  chmodSync(script, 0o755);
+  process.env.PATH = `${dir}:${before}`;
+  const set = (options: { pushStderr?: string; pushExit?: number; moveRef?: { dir: string; ref: string; sha: string } }) => {
+    const pairs: [string, string | undefined][] = [["SHIM_PUSH_STDERR", options.pushStderr], ["SHIM_PUSH_EXIT", options.pushExit === undefined ? undefined : String(options.pushExit)], ["SHIM_MOVE_DIR", options.moveRef?.dir], ["SHIM_MOVE_REF", options.moveRef?.ref], ["SHIM_MOVE_SHA", options.moveRef?.sha]];
+    for (const [key, value] of pairs) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+  };
+  return { set, restore: () => { process.env.PATH = before; set({}); } };
+}
+
+test("#1409 round 4 a failing push logs a fixed category, and no subprocess text reaches hub.log or the refusal", async () => {
+  const f = fixture(), shim = shimGit();
+  try {
+    const made = f.worktrees.create({ peer: "pi", task: 8 });
+    if (!made.ok) throw new Error(made.reason);
+    writeFileSync(join(made.path, "a.txt"), "changed\n");
+    // A stderr full of the shapes a scrubber keeps losing: an unlisted authorization scheme, Digest fields after the first comma, and a
+    // credential in the URL's userinfo. None of it may reach the log line or the reason the peer reads.
+    const stderr = "fatal: unable to access 'https://user:pw123@example.invalid/o/r.git': Authorization: Custom opaque123\n"
+      + 'Digest username="digestuser", realm="r", nonce="nonce123", response="resp123"\n';
+    shim.set({ pushStderr: stderr, pushExit: 1 });
+    const failed = await f.worktrees.commitAndPush({ peer: "pi", task: 8, title: "fix: work (Refs #2002)" });
+    expect(failed.ok).toBe(false);
+    if (failed.ok) throw new Error("unreachable");
+    expect(failed.uncertain).toBe(true);
+    const line = f.lines.at(-1) ?? "";
+    expect(line).toMatch(/^task worktree push: exit 1, (the remote branch moved or rejected it|authentication or permission refused|the network refused or could not be reached|it timed out|other)$/u);
+    for (const secret of ["opaque123", "pw123", "user:pw123", "digestuser", "nonce123", "resp123", "Digest", "Custom"]) {
+      expect(line).not.toContain(secret);
+      expect(failed.reason).not.toContain(secret); // the refusal that reaches Pi and the board carries no subprocess text either
+    }
+    expect(failed.reason).toContain("hub.log records its exit status and a fixed category");
+  } finally { shim.restore(); }
+});
+
+test("#1409 round 4 the push sends the validated commit, so a branch moved inside the push cannot reach origin", async () => {
+  const f = fixture(), shim = shimGit();
+  try {
+    const made = f.worktrees.create({ peer: "pi", task: 9 });
+    if (!made.ok) throw new Error(made.reason);
+    writeFileSync(join(made.path, "feature.txt"), "work\n");
+    shim.set({ pushExit: 1, pushStderr: "fatal: the remote end hung up unexpectedly\n" });
+    const failed = await f.worktrees.commitAndPush({ peer: "pi", task: 9, title: "feat: work (Refs #2002)" });
+    expect(failed.ok).toBe(false);
+    if (failed.ok || !failed.commit) throw new Error("the hub must keep its commit when the push fails");
+    const kept = failed.commit, branch = taskWorktreeBranch("pi", 9);
+    // The retry: the shim moves the task branch to the base commit inside the push, after the hub's tip check and before git resolves the
+    // refspec. A refspec naming the branch would send the base commit; naming the validated commit sends exactly what was checked.
+    shim.set({ moveRef: { dir: f.root, ref: `refs/heads/${branch}`, sha: f.base } });
+    const retried = await f.worktrees.commitAndPush({ peer: "pi", task: 9, title: "feat: work (Refs #2002)" });
+    if (!retried.ok) throw new Error(retried.reason);
+    expect(retried.commit).toBe(kept);
+    expect(f.git(f.root, "rev-parse", `refs/heads/${branch}`)).toBe(f.base); // the local ref really did move
+    expect(f.git(f.bare, "rev-parse", `refs/heads/${branch}`)).toBe(kept); // origin received the validated commit, not the moved tip
+  } finally { shim.restore(); }
 });

@@ -3,7 +3,6 @@ import type { Database } from "../hub/db-schema.ts";
 import { openHubDatabase } from "../hub/db-schema.ts";
 import { createHash } from "node:crypto";
 import { PostEffectFailure, PreEffectToolRefusal } from "../hub/tool-refusal.ts";
-import { screenDiagnosticText } from "../hub/redact.ts";
 
 export const PI_TOOL_RESULT_CAP = 100_000;
 /** #1555 AC6: what a settled receipt of a closed session keeps. A replay inside that session never needs more than the outcome and, for a shell, its exit code. */
@@ -47,13 +46,21 @@ const DETAIL_CAP = 240, TOOL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
  * nothing decides a receipt's state from it (docs/agent-notes/adapters.md). #1409: any other error's message is withheld — a subprocess or
  * storage failure can carry stderr, and a failed managed git push puts the remote URL and its credential there.
  */
+/** One line, capped: the only shape a hub-worded failure is allowed to arrive in. */
+function boundedLine(text: string): string {
+  const flat = text.replace(/[\u0000-\u001f\u007f]+/gu, " ").replace(/\s+/gu, " ").trim();
+  return flat.length > DETAIL_CAP ? flat.slice(0, DETAIL_CAP) : flat;
+}
+
 function receiptFailureDetail(error: unknown): string {
   const source = error as { name?: unknown; message?: unknown; constructor?: { name?: unknown } } | null | undefined;
   // A subclass names itself through its class; `error.name` is what a plain Error from the hub sets, so either identifies the throw site.
   const named = (value: unknown): string | undefined => typeof value === "string" && /^[A-Za-z][A-Za-z0-9]{0,40}$/u.test(value) && value !== "Error" ? value : undefined;
   const kind = named(source?.name) ?? named(source?.constructor?.name) ?? "Error";
   if (!(error instanceof PostEffectFailure)) return `${kind}: message withheld (a subprocess or storage failure, whose output may carry a credential)`;
-  const message = screenDiagnosticText(error.message, DETAIL_CAP);
+  // #1409 round 4: this text is the hub's own wording, never a subprocess's, so only the bound is enforced here (one line, capped length).
+  // Credentials are kept out at the source: the worktree logs a fixed category instead of stderr, and nothing screens text at this sink.
+  const message = boundedLine(error.message);
   return message ? `${kind}: ${message}` : kind;
 }
 

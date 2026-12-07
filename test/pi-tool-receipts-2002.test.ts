@@ -57,21 +57,19 @@ test("#1409 finding 2 an unmarked error's message is withheld from both the rece
     expect(withheld).not.toContain("s3cretValue");
     expect(withheld).not.toContain("dXNlcjpwYXNzd29yZA");
     expect(lines.at(-1)).toBe(`pi tool hub_task_done stayed unsettled: ${withheld}`);
-    // A hub-worded failure is shown, and its text is still screened: a quoted JSON value, a Basic header and URL userinfo are all redacted.
+    // #1409 round 4: no screening happens at this sink; the rule is that only the hub's own wording ever gets here (a subprocess's text
+    // never does, because the worktree logs a fixed category). So a hub-worded failure is shown as written, folded to one line and capped.
     const marked = await ledger.execute("s", "c2", "hub_task_done", {}, async () => {
-      throw new PostEffectFailure(`push refused for https://token:ghp_abcdefghijklmnop@github.com/o/r.git: Authorization: Basic dXNlcjpwYXNzd29yZA== {"password": "s3cretValue"}\n\tat frame`);
+      throw new PostEffectFailure("push refused for task/7-pi: the remote branch moved or rejected it\n\tat frame");
     });
-    expect(marked).toStartWith(`${REFUSAL} (PostEffectFailure: push refused for https://redacted@github.com/o/r.git`);
-    for (const secret of ["ghp_abcdefghijklmnop", "dXNlcjpwYXNzd29yZA", "s3cretValue", "x-access-token"]) expect(marked).not.toContain(secret);
+    expect(marked).toBe(`${REFUSAL} (PostEffectFailure: push refused for task/7-pi: the remote branch moved or rejected it at frame)`);
     expect(marked).not.toContain("\n"); // one line: control characters are folded, so a log line stays one line
-    expect(lines.at(-1)).toStartWith("pi tool hub_task_done stayed unsettled: ");
-    for (const secret of ["ghp_abcdefghijklmnop", "dXNlcjpwYXNzd29yZA", "s3cretValue"]) expect(lines.at(-1)).not.toContain(secret);
-    // #1409 round 3: a quoted key, an opaque value that is no token shape, and a proxy header are redacted too, in the receipt and the log.
+    expect(lines.at(-1)).toBe(`pi tool hub_task_done stayed unsettled: ${marked}`);
+    // A length beyond the cap is cut, and a credential shape is not special-cased any more: it can only arrive inside hub wording.
     const quoted = await ledger.execute("s", "c7", "hub_task_done", {}, async () => {
-      throw new PostEffectFailure(`{"Authorization": "opaqueSessionValue", 'proxy-authorization': 'proxyOpaqueValue'} Authorization: opaqueHeaderValue`);
+      throw new PostEffectFailure("x".repeat(2_000));
     });
-    for (const secret of ["opaqueSessionValue", "proxyOpaqueValue", "opaqueHeaderValue"]) { expect(quoted).not.toContain(secret); expect(lines.at(-1) ?? "").not.toContain(secret); }
-    expect(quoted).toContain("redacted");
+    expect(quoted.length).toBeLessThan(400);
     // A runaway message is bounded, and a throw with no message or an unusable name still labels itself.
     const long = await ledger.execute("s", "c3", "hub_task_done", {}, async () => { throw new PostEffectFailure("x".repeat(5_000)); });
     expect(long.length).toBeLessThan(400);
