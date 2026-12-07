@@ -7239,8 +7239,11 @@ export class Tasks {
       findingGuard(initial);
     }
     // A Tasks without a brief provider (library use; the daemon always has one) has no coverage gate.
-    if (verdict === "approved" && by !== USER && mode !== "off" && this.d.reviewBrief) {
-      const t = valid(), enforce = mode === "enforce", list = (paths: string[]) => `${paths.slice(0, 20).join(", ")}${paths.length > 20 ? ", ..." : ""}`;
+    // #2020: a changes_requested verdict takes the same brief to refuse a verdict that accounts for none of it; only an approval takes the other coverage gates.
+    let coverageUnknown = false;
+    if ((verdict === "approved" || verdict === "changes_requested") && by !== USER && mode !== "off" && this.d.reviewBrief) {
+      const approving = verdict === "approved";
+      const t = valid(), enforce = mode === "enforce" && approving, list = (paths: string[]) => `${paths.slice(0, 20).join(", ")}${paths.length > 20 ? ", ..." : ""}`;
       // Code work (a commit, branch or PR) needs a brief; work with none of them is exempt and has nothing to account for.
       const code = !this.isPii(t) && !!(t.refs.commit || t.refs.branch || t.sdlc?.pr);
       // The commit under review: the task's, else the head the verdict names, else the lifecycle receipt's.
@@ -7252,16 +7255,21 @@ export class Tasks {
         // An unknown inventory is never an empty one.
         if (enforce) throw new PreEffectToolRefusal(`coverage: the review brief is unavailable (${brief.unavailable}); an approval needs a complete brief of the task's commit`);
         note = `${note ?? ""}\nCoverage unknown: the review brief is unavailable (${brief.unavailable})`.trim();
+        coverageUnknown = true; // #2020: no AREV record is written with coverage the hub could not check
       } else if (brief) {
         // One head: the brief's, the task's commit, and the head the verdict names or inherits from an earlier review (with a
         // PR, the lifecycle gate binds that head to the PR's).
         const effective = typeof head === "string" ? head : t.sdlc?.reviewedHead;
         if (effective !== undefined && effective !== brief.head && enforce) throw new PreEffectToolRefusal(`coverage: the verdict ${typeof head === "string" ? "names" : "inherits"} head ${effective}, but the review brief is for ${brief.head} (the commit under review)`);
-        covered = { commit: t.refs.commit, receipt: JSON.stringify(t.sdlc ?? null) };
-        checkout = this.checkoutEvidence(brief, by);
+        if (approving) {
+          covered = { commit: t.refs.commit, receipt: JSON.stringify(t.sdlc ?? null) };
+          checkout = this.checkoutEvidence(brief, by);
+        }
         const gap = coverageGap(brief, coverage);
-        if (gap.length && enforce) throw new PreEffectToolRefusal(`coverage: ${gap.length} reviewable path(s) of the review brief are not accounted for: ${list(gap)}. Pass coverage {reviewed, skipped: [{path, reason}]}.`);
-        if (gap.length) note = `${note ?? ""}\nCoverage gap (${gap.length}): ${list(gap)}`.trim();
+        // #2020: in every lifecycle mode a verdict that accounts for none of the brief's paths is refused before any effect; partial coverage keeps the note below.
+        const none = gap.length > 0 && gap.length === brief.reviewable.length;
+        if (gap.length && (enforce || none)) throw new PreEffectToolRefusal(`coverage: ${gap.length} reviewable path(s) of the review brief are not accounted for: ${list(gap)}. Pass coverage {reviewed, skipped: [{path, reason}]}.`);
+        if (gap.length && approving) note = `${note ?? ""}\nCoverage gap (${gap.length}): ${list(gap)}`.trim();
       }
     }
     if (head !== undefined && resolvedHead && findingHead !== resolvedHead) throw new PreEffectToolRefusal(`task #${initial.id}: supplied review head ${findingHead} differs from recorded task head ${resolvedHead}; owner must re-file hub_task_done with refs.commit set to the supplied full SHA before review`);
@@ -7367,7 +7375,7 @@ export class Tasks {
       this.watchCi(next);
       notifyAcceptedReopens();
       this.recordConsideredAfter(next, parsed.filter(finding => finding.disposition === "false_positive"), "review", findingHead ?? reviewedHead);
-      this.recordInLedger(next, by, "approved", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn);
+      this.recordInLedger(next, by, "approved", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn || coverageUnknown);
       // #1936: the settled class is the outcome label of adec's triage decision; a down adec never blocks the approval.
       // Under enforce the class adec itself named is not an outcome: it would label its own answer.
       const adecNamedClass = this.adecNamed.get(next.id);
@@ -7399,7 +7407,7 @@ export class Tasks {
     this.watchCi(rejected);
     notifyAcceptedReopens();
     this.recordConsideredAfter(rejected, parsed.filter(finding => finding.disposition === "false_positive"), "review", findingHead ?? reviewedHead);
-    const rounds = this.recordInLedger(rejected, by, "changes_requested", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn);
+    const rounds = this.recordInLedger(rejected, by, "changes_requested", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn || coverageUnknown);
     void this.mirrorVerdict(rejected, by, "changes_requested", reviewedHead ?? rejected.sdlc?.reviewedHead, note, withheld || observerExcluded);
     if (!evidenceOnly) this.releaseNotice(`task #${rejected.id}: review saved but recurring-finding proposal unavailable`, () => this.proposeRecurringFindings(rejected, by, parsed, withheld));
     if (!evidenceOnly) this.releaseNotice(`task #${rejected.id}: review saved but recurring-criterion proposal unavailable`, () => { this.proposeCriterionCandidates(rejected, by, withheld); this.proposeRemovalCandidates(by, withheld); });
