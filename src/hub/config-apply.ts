@@ -222,7 +222,7 @@ const schema: Record<string, Check> = {
   // S6 owns this closed schema at the committed candidate boundary; config.local is ignored before runtime publication.
   release: () => {},
   conductor: block({ feed: words(["own", "all", "off"]), approval_wait_s: number(0, 2_147_483_647 / 1000) }),
-  budget: block({ gate: number(0, 1), stale_min: timerMinutes, poll_min: timerMinutes, checkpoint_timeout_s: timerSeconds, kimi_tokens_5h: number(0), wait_max_min: number(0), cross_account_handoff: bool }),
+  budget: block({ gate: number(0, 1), stale_min: timerMinutes, poll_min: timerMinutes, checkpoint_timeout_s: timerSeconds, kimi_tokens_5h: number(0), wait_max_min: number(0), cross_account_handoff: bool, rotate: block({ mode: words(["off", "shadow", "enforce"]), at_tokens: number(1) }) }),
   context: block({ gate: number(0, 1), stale_min: timerMinutes, max_assignment_used: number(0, 1) }),
   supervision: block({ mode: words(["off", "shadow", "advisory"]) }),
   edit_governance: block({ arm: words(["baseline", "route_guard", "occ_guard", "combined_guard"]) }),
