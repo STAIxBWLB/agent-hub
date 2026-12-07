@@ -1,7 +1,6 @@
 // #1874 V4 step 5: a head-bound hub verdict is recorded in the AREV ledger, so `arev gate` answers for a hub-reviewed head
 // the way it does for any other. Only the AREV core writes the ledger (`recordReview`, `resolveFinding`, `appendPacketEvent`);
 // this module builds the report from what the hub already validated and never touches the ledger files itself.
-import { isDeepStrictEqual } from "node:util";
 import {
   appendPacketEvent, buildPacket, packetSettings, readLedger, recordReview, resolveFinding, roundSignal, Refusal,
   type PacketBundle, type RecordFinding, type ReviewFinding, type RoundSignal,
@@ -107,11 +106,7 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget)
     const known = existing?.type === "record" ? new Set(existing.record.findings.map(f => f.id)) : undefined;
     const unmet = unmetFindings(input.unmet, structured);
     const resolvable = known !== undefined && input.findings.every(f => known.has(f.id)) && unmet.every(f => known.has(f.id));
-    const coverage = coverageOf(packet, input.coverage);
-    if (resolvable && existing?.type === "record" &&
-        (input.verdict !== "approved" || isDeepStrictEqual(coverage, existing.record.coverage))) {
-      return resolveKnown(cwd, input, packet.subject.head, events, existing.record);
-    }
+    if (known !== undefined && resolvable && existing?.type === "record") return resolveKnown(cwd, input, packet.subject.head, events, existing.record);
 
     const accepted = input.findings.filter(f => f.disposition === "accepted");
     const findings = [...input.findings.map(f => toRecordFinding(input.task, f, input, target)), ...unmet];
@@ -123,18 +118,12 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget)
     const report = {
       v: 1, packet: { id: packet.id, subject: { head: packet.subject.head, ...(packet.subject.pr === undefined ? {} : { pr: packet.subject.pr }) } },
       reviewer: { id: input.reviewer, modelFamily: input.family, started: "self", sameFamilyFallback: sameFamily, ...(input.implementer ? { implementer: input.implementer } : {}) },
-      coverage, findings, verdict: input.verdict, call: { ok: true },
+      coverage: coverageOf(packet, input.coverage), findings, verdict: input.verdict, call: { ok: true },
     };
-    // A retry with the same coverage and findings takes the resolve branch above.
+    // A retry is idempotent: a record at this packet that carries every finding takes the resolve branch above, so it never doubles.
     const settings = packetSettings(cwd, bundle);
     if (!events.some(e => e.type === "packet" && e.packet.id === packet.id)) appendPacketEvent(cwd, bundle, settings);
     const done = recordReview(cwd, report, { label: `hub task ${input.task}`, ...(input.implementer ? { implementer: input.implementer } : {}) });
-    // A fresh report updates coverage. Any omitted blockers from the prior round still need a resolution.
-    if (input.verdict === "approved" && existing?.type === "record") {
-      const listed = new Set(input.findings.map(f => f.id));
-      const omitted = existing.record.findings.filter(f => !listed.has(f.id));
-      resolveKnown(cwd, { ...input, findings: [] }, packet.subject.head, events, { findings: omitted });
-    }
     // `accepted` is a person's decision and a report cannot carry it: the finding is recorded open, then resolved.
     if (input.person) for (const f of accepted) resolveFinding(cwd, f.id, { as: "accepted", person: true, head: input.head, ...(input.pr === undefined ? {} : { pr: input.pr }), ...(f.rationale ? { rationale: f.rationale } : { rationale: `accepted by the person in hub task ${input.task}` }) });
     const signal = input.pr === undefined ? undefined : roundSignal(readLedger(cwd), input.pr, settings.stopAfter);
