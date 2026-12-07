@@ -8,7 +8,7 @@ import { HUB } from "../src/hub/envelope.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { Tasks } from "../src/hub/tasks.ts";
-import { ArevReviewer, acquireHeavySlot, type ArevReviewDeps } from "../src/hub/arev-review.ts";
+import { ArevReviewer, acquireHeavySlot, gitOut, type ArevReviewDeps } from "../src/hub/arev-review.ts";
 import { reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
 
 // #2004 part 1 (AC1, AC2, AC5, AC7): the hub runs `arev run` once per head and applies the ledger record. Offline: a fake arev executable, a
@@ -47,13 +47,13 @@ recordReview(cwd, {
   v: 1, packet: { id: bundle.packet.id, subject: { head } },
   reviewer: { id: "kimi", modelFamily: "kimi", model: "k2-test", started: "self", sameFamilyFallback: false, implementer: args[args.indexOf("--implementer") + 1] },
   coverage: process.env.FAKE_AREV_SKIP ? { reviewed: [], skipped: units.map(path => ({ path, reason: "not read" })) } : { reviewed: units, skipped: [] },
-  findings: blocked ? [{ id: "bugs:off-by-one", term: "bugs", severity: "blocking", path: "src/a.ts", text: "SECRET FINDING TEXT", disposition: "open", origin: "introduced" }] : [],
-  verdict: blocked ? "changes_requested" : "approved", call: { ok: true },
+  findings: process.env.FAKE_AREV_CALLERR ? [{ id: "bugs:minor-nit", term: "bugs", severity: "advisory", path: "src/a.ts", text: "a nit", disposition: "open", origin: "introduced" }] : blocked ? [{ id: "bugs:off-by-one", term: "bugs", severity: "blocking", path: "src/a.ts", text: "SECRET FINDING TEXT", disposition: "open", origin: "introduced" }] : [],
+  verdict: blocked ? "changes_requested" : "approved", call: process.env.FAKE_AREV_CALLERR ? { ok: false, error: "SECRET REVIEWER PROSE" } : { ok: true },
 }, { label: "arev run", implementer: args[args.indexOf("--implementer") + 1] });
 } catch (error) { console.error(String(error && error.message || error)); process.exit(1); }
 `;
 
-async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>[0]["reviewAuthority"]; verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"]; skip?: boolean; apply?: ArevReviewDeps["apply"] } = {}) {
+async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>[0]["reviewAuthority"]; verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"]; skip?: boolean; callError?: boolean; apply?: ArevReviewDeps["apply"] } = {}) {
   const scratch = reviewScratch(cleanups);
   process.env.AGENTHUB_HOME = scratch("ahub-arev-home-");
   const dir = scratch("ahub-arev-repo-");
@@ -75,6 +75,7 @@ async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>
   if (opts.verdict) process.env.FAKE_AREV_VERDICT = opts.verdict;
   if (opts.fail) process.env.FAKE_AREV_FAIL = "1";
   if (opts.skip) process.env.FAKE_AREV_SKIP = "1"; else delete process.env.FAKE_AREV_SKIP;
+  if (opts.callError) process.env.FAKE_AREV_CALLERR = "1"; else delete process.env.FAKE_AREV_CALLERR;
   const bus = new Bus({ batchMs: 0 });
   for (const id of ["claude", "codex", "local"]) { const p = new FakePeer(id); bus.add(p); await p.start(); }
   const board = new Board(join(scratch("ahub-arev-db-"), "hub.db")); boards.push(board);
@@ -350,4 +351,41 @@ test("a task without a PR is bound to its own record: a record of another implem
   board.update(1, HUB, "owner changed", { owner: "codex" } as never);
   reviewer.request(board.get(1)!); await settle();
   expect(runs()).toHaveLength(2);
+});
+
+test("the gate note carries fixed text for known causes, never the reviewer's call error", async () => {
+  const { board, reviewer, settle } = await rig({ callError: true });
+  reviewer.request(board.get(1)!); await settle();
+  const note = board.get(1)!.history.findLast(row => row.event === "changes_requested")?.note ?? "";
+  expect(note).toContain("the recorded review call failed");
+  expect(note).not.toContain("SECRET REVIEWER PROSE");
+});
+
+test("a security pass that is unknown (unreadable inventory) stays on the retry notice, not the person route", async () => {
+  const { board, reviewer, settle, notices } = await rig({ apply: async () => { throw new Error("security pass applicability unknown: the PR file inventory is incomplete or unreadable; fix the readback, then approve"); } });
+  reviewer.request(board.get(1)!); await settle();
+  const text = notices.join("\n");
+  expect(text).toMatch(/could not be applied/);
+  expect(text).not.toMatch(/security-sensitive paths/);
+});
+
+test("a hung git head check is killed when the reviewer stops, inside the shutdown deadline", async () => {
+  const { dir } = await rig();
+  const abort = new AbortController();
+  const started = Date.now();
+  const call = gitOut(["-c", "alias.hang=!sleep 30", "hang"], dir, 20_000, abort.signal);
+  setTimeout(() => abort.abort(), 100);
+  expect(await call).toBeUndefined();
+  expect(Date.now() - started).toBeLessThan(5000);
+});
+
+test("a no-PR task whose newest record at the head is another implementer's runs its own review instead of applying that gate", async () => {
+  const { board, reviewer, settle, runs } = await rig({ verdict: "changes_requested", headOf: () => board.get(1)!.refs.commit, apply: async () => board.get(1)! });
+  board.update(1, HUB, "owner changed", { owner: "codex" } as never);
+  reviewer.request(board.get(1)!); await settle(); // codex's blocked record is now the newest at the head
+  expect(runs()).toHaveLength(1);
+  board.update(1, HUB, "owner changed", { owner: "local" } as never);
+  process.env.FAKE_AREV_VERDICT = "approved";
+  reviewer.request(board.get(1)!); await settle();
+  expect(runs()).toHaveLength(2); // the blocked record of another implementer was not applied: the owner's own run followed
 });
