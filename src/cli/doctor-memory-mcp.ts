@@ -1,16 +1,21 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, resolve } from "node:path";
 import { DOCTOR_MEMORY_MCP_LAYOUT } from "../adapters/registry.ts";
 
 const MAX_CONFIG_BYTES = 256 * 1024;
 
-export function isSuiteMemoryMcp(tool: keyof typeof DOCTOR_MEMORY_MCP_LAYOUT, env: NodeJS.ProcessEnv = process.env): boolean {
+export function isSuiteMemoryMcp(tool: keyof typeof DOCTOR_MEMORY_MCP_LAYOUT, previewFile?: string, env: NodeJS.ProcessEnv = process.env): boolean {
   const layout = DOCTOR_MEMORY_MCP_LAYOUT[tool];
-  const home = env[layout.homeEnv]?.trim() || join(env.HOME?.trim() || homedir(), layout.homeDir);
+  const personal = resolve(env.HOME?.trim() || homedir(), layout.homeDir, layout.file);
+  const profileHome = env[layout.homeEnv]?.trim();
+  const profile = profileHome ? resolve(profileHome, layout.file) : personal;
+  // Follow the preview's selected file for Orca redirects, confined to the host's two known config paths.
+  const file = previewFile ?? profile;
+  if (file !== profile && file !== personal) return false;
   let fd: number | undefined;
   try {
-    fd = openSync(join(home, layout.file), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.size > MAX_CONFIG_BYTES) return false;
     const bytes = Buffer.alloc(stat.size + 1);

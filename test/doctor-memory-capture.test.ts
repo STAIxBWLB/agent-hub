@@ -75,7 +75,10 @@ test("the row keeps its section and optional severity: a failed capture row is a
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
-async function doctor(amem: string | undefined, configs?: { codex: string; kimi: string }) {
+async function doctor(
+  amem: string | ((root: string) => string) | undefined,
+  configs?: { codex: string; kimi: string; personalCodex?: string },
+) {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-doctor-capture-")));
   roots.push(root);
   mkdirSync(join(root, ".agenthub")); mkdirSync(join(root, "bin")); mkdirSync(join(root, "home"));
@@ -85,12 +88,16 @@ async function doctor(amem: string | undefined, configs?: { codex: string; kimi:
     mkdirSync(join(root, "codex")); mkdirSync(join(root, "kimi"));
     writeFileSync(join(root, "codex/config.toml"), configs.codex);
     writeFileSync(join(root, "kimi/mcp.json"), configs.kimi);
+    if (configs.personalCodex !== undefined) {
+      mkdirSync(join(root, "home/.codex"));
+      writeFileSync(join(root, "home/.codex/config.toml"), configs.personalCodex);
+    }
   }
   const calls = join(root, "calls.log");
   for (const name of ["bun", "claude", "codex", "kimi", "jcode", "qwen", "agy", "pi"]) writeFileSync(join(root, "bin", name), '#!/bin/sh\ncase "$1" in --version) echo "fixture 1.0";; plugin) echo "[]";; esac\n', { mode: 0o755 });
   // `dot` records every call: the doctor must never ask it about memory again (#1008).
   writeFileSync(join(root, "bin", "dot"), `#!/bin/sh\necho "dot $*" >> '${calls}'\necho "✓ codex ready"\necho "✓ kimi ready"\n`, { mode: 0o755 });
-  if (amem !== undefined) writeFileSync(join(root, "bin", "amem"), amem, { mode: 0o755 });
+  if (amem !== undefined) writeFileSync(join(root, "bin", "amem"), typeof amem === "function" ? amem(root) : amem, { mode: 0o755 });
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: join(root, "home"), CLAUDE_CONFIG_DIR: join(root, "claude"), CODEX_HOME: join(root, "codex"), KIMI_CODE_HOME: join(root, "kimi"), AGENTHUB_HOME: join(root, "ahub"), AMEM_HOME: join(root, "mem"), PATH: `${join(root, "bin")}:/usr/bin:/bin`, AGENTHUB_OMNIROUTE_URL: "http://127.0.0.1:9/v1" };
   for (const marker of ["AGENTHUB_PEER_ID", "AGENTHUB_CHANNEL", "AGENTHUB_DELIVERY_ONLY", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "AGENTHUB_PROJECT_DIR", "AGENTHUB_STATE_DIR", "AGENTHUB_INSTANCE_ID", "AGENTHUB_LAUNCH_ID"]) delete env[marker];
   const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "doctor", "--json"], { cwd: root, env, stdout: "pipe", stderr: "pipe" });
@@ -148,4 +155,18 @@ test("doctor steers suite-managed replacement advice to amem doctor and keeps di
     expect(row).toMatchObject({ level: "warn", detail: "agent-suite manages MCP; run `amem doctor` to check capture setup" });
     expect(direct?.detail).toContain(`amem setup ${directTool} --apply`);
   }
+}, 20_000);
+
+test("doctor checks the personal Codex registration selected by an Orca-redirected preview", async () => {
+  const result = await doctor(root => fakeAmem({
+    codex: plan("codex", { mcpChange: "replace", files: [join(root, "home/.codex/config.toml"), join(root, "home/.codex/hooks.json")] }),
+    kimi: plan("kimi"),
+  }), {
+    codex: '[mcp_servers.amem]\ncommand = "bun"\nargs = ["amem.js", "mcp"]\n',
+    personalCodex: '[mcp_servers.amem]\ncommand = "asuite"\nargs = ["mcp-shim", "amem"]\n',
+    kimi: "{}",
+  });
+  expect(result.rows[0]).toMatchObject({
+    name: "memory capture: codex", level: "warn", detail: "agent-suite manages MCP; run `amem doctor` to check capture setup",
+  });
 }, 20_000);
