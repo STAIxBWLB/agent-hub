@@ -1137,6 +1137,7 @@
   "src/hub/arev-review.ts:execute:inline:head.slice=12#0": "contract",
   "src/hub/arev-review.ts:execute:inline:read.id.slice=8#0": "contract",
   "src/hub/arev-review.ts:execute:inline:seen.slice=12#0": "contract",
+  "src/hub/arev-review.ts:termMs:inline:termMs=5_000#0": "safety floor",
   "src/hub/arev-review.ts:timeout:inline:timeout=2000#0": "safety floor",
   "src/hub/arev-review.ts:timeout:inline:timeout=20_000#0": "safety floor",
   "src/hub/arev-review.ts:timeout:inline:timeout=5000#0": "safety floor",

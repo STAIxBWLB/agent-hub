@@ -10,6 +10,7 @@ import {
   type RecordFinding, type ReviewRecordV1,
 } from "@staix/agent-review/core";
 import { hubGitSync } from "./git.ts";
+import { stopOwnedProcess } from "./child-process.ts";
 import type { HubRounds } from "./review-ledger.ts";
 import type { Task } from "./board.ts";
 
@@ -124,18 +125,22 @@ export async function acquireHeavySlot(root: string, signal: AbortSignal, waitMs
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
     if (Date.now() >= until) throw new Error(`the repository heavy-job slot is held; if its holder is gone, delete ${lock}`);
-    await new Promise<void>(resolve => { const timer = setTimeout(resolve, Math.max(1, Math.min(2000, until - Date.now()))); signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true }); });
+    await new Promise<void>(resolve => {
+      const done = () => { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); };
+      const timer = setTimeout(done, Math.max(1, Math.min(2000, until - Date.now())));
+      signal.addEventListener("abort", done, { once: true });
+    });
   }
 }
 
 function runChild(job: ArevJob): Promise<ArevJobResult> {
   return new Promise(resolve => {
-    // detached: the child leads its own process group, so stop and the timeout end the reviewer host it starts too.
+    // detached: the child leads its own process group. arev starts its reviewer host in a group of its own, so stopOwnedProcess walks the descendants too and gives arev a TERM first, so its cleanup (review worktree, out-files) can run.
     const child = spawn(job.argv[0]!, job.argv.slice(1), { cwd: job.cwd, env: job.env, stdio: ["ignore", "ignore", "pipe"], detached: true });
     let stderr = "";
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", chunk => { if (stderr.length < 8192) stderr += chunk; });
-    const killGroup = () => { try { if (child.pid) process.kill(-child.pid, "SIGKILL"); } catch { try { child.kill("SIGKILL"); } catch { /* gone */ } } };
+    const killGroup = () => { void stopOwnedProcess(child, { group: true, termMs: 5_000 }).catch(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } }); };
     const timer = setTimeout(killGroup, job.timeoutMs);
     const onAbort = () => killGroup();
     if (job.signal?.aborted) onAbort(); else job.signal?.addEventListener("abort", onAbort, { once: true });

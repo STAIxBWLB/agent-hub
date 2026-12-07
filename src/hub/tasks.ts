@@ -7476,8 +7476,8 @@ export class Tasks {
     } catch (error) {
       // A refused verdict leaves the task as it was: the reviewer is only AREV once its verdict landed.
       const now = this.d.board.get(task.id);
-      if (now && now.state === "in_review" && previous && previous !== AREV_REVIEWER && now.reviewer === AREV_REVIEWER) {
-        try { this.d.board.update(task.id, HUB, "reviewer changed", { reviewer: previous }, `AREV verdict for ${input.head} was refused`, undefined, now.history.length); } catch { /* the next pass retries */ }
+      if (now && now.state === "in_review" && previous !== AREV_REVIEWER && now.reviewer === AREV_REVIEWER) {
+        try { this.d.board.update(task.id, HUB, "reviewer changed", { reviewer: previous ?? null }, `AREV verdict for ${input.head} was refused`, undefined, now.history.length); } catch { /* the next pass retries */ }
       }
       throw error;
     } finally { this.arevRounds.delete(task.id); }
