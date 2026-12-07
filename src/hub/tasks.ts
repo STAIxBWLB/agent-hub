@@ -918,11 +918,14 @@ export class Tasks {
       }
       if (e.t === "state" && e.state === "offline") { this.autoPullAttached.delete(e.peer); this.capacityBackoff.delete(e.peer); }
       // #1626 A2: the back-off ends at the peer's next idle state, and that idle is a trigger to offer it work (B).
-      if (e.t === "state" && e.state === "idle" && this.capacityBackoff.delete(e.peer) && this.d.autoPull?.() === true && (this.topReservedReady(e.peer, undefined, true) || this.backlog.unreservedPick(e.peer) || this.fillPick(e.peer))) this.queueAutoPulls(new Set([e.peer]), "idle after a capacity decline");
-      if (e.t === "state" && e.state === "idle" && !this.autoPullAttached.has(e.peer) && this.d.autoPull?.() === true) {
-        this.backlog.autoPullForAttachment(e.peer);
-      } else if (e.t === "state" && e.state === "idle" && this.backlog.unreservedPick(e.peer)) {
-        this.queueAutoPulls(new Set([e.peer]), "peer available");
+      if (e.t === "state" && e.state === "idle") {
+        const capacityRestored = this.capacityBackoff.delete(e.peer);
+        if (!this.autoPullAttached.has(e.peer)) {
+          this.backlog.autoPullForAttachment(e.peer);
+        } else if (this.backlog.unreservedPick(e.peer) || (capacityRestored && this.d.autoPull?.() === true
+          && (this.topReservedReady(e.peer, undefined, true) || this.fillPick(e.peer)))) {
+          this.queueAutoPulls(new Set([e.peer]), capacityRestored ? "idle after a capacity decline" : "peer available");
+        }
       }
       if (e.t === "overflow" && e.env.from === HUB && e.env.kind === "task" && Array.isArray(e.env.refs?.backlog)) {
         const ids = e.env.refs.backlog;

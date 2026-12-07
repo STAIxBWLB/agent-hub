@@ -158,9 +158,13 @@ export class BacklogDomain {
     return this.autoPullAdmitted() && this.d.autoPullUnreserved?.() === true;
   }
 
+  private autoPullPlanner(card: Task): PeerId | undefined {
+    return this.host.taskPlanner(card).find(planner => this.d.bus.isRostered(planner));
+  }
+
   unreservedOwner(card: Task, peer?: PeerId): PeerId | undefined {
-    if (!this.unreservedEnabled() || card.state !== "backlog" || card.owner || card.reserved || !card.planner
-      || !this.d.bus.isRostered(card.planner) || !this.host.taskPlanner(card).includes(card.planner) || this.host.isPii(card)
+    if (!this.unreservedEnabled() || card.state !== "backlog" || card.owner || card.reserved || !this.autoPullPlanner(card)
+      || this.host.isPii(card)
       || card.pinned || card.needsPerson || card.draft || !taskCanPlan(card) || this.host.waitsFor(card).length
       || plannedStartPending(card, this.d.now?.() ?? Date.now())) return;
     if (card.release != null && !["planning", "active"].includes(this.d.board.release(card.release)?.state ?? "")) return;
@@ -184,15 +188,15 @@ export class BacklogDomain {
     if (!card) { await this.host.fillSlot(peer, cause); return; }
     const unreserved = !card.reserved;
     // The planner of record is the card's own: its bound planner, else the first current holder, and it must be rostered. A private card never gets here (topReservedReady skips it).
-    const planner = this.host.taskPlanner(card)[0];
-    if (!planner || !this.d.bus.isRostered(planner)) return;
+    const planner = this.autoPullPlanner(card);
+    if (!planner) return;
     const reason = `auto_pull: ${cause} for ${peer}${unreserved ? " (unreserved)" : ""}; hub acted for planner ${planner}`;
     try {
       await this.pullPlanned(HUB, { id: card.id, revision: card.planningRevision ?? 0, reason }, { onBehalfOf: planner, ...(unreserved ? { candidate: peer } : {}), guard: () => {
         if (!this.autoPullAdmitted()) throw new PreEffectToolRefusal("auto pull is no longer admitted: tasks.auto_pull was turned off or a recovery, shutdown or storage hold began");
         const current = this.d.board.get(card.id);
         // refusal:by-design world-action: the card or available-peer inputs changed while the pull was waiting
-        if (unreserved && (!current || this.unreservedOwner(current, peer) !== peer || current.planner !== planner)) throw new PreEffectToolRefusal("unreserved backlog admission changed");
+        if (unreserved && (!current || this.unreservedOwner(current, peer) !== peer || this.autoPullPlanner(current) !== planner)) throw new PreEffectToolRefusal("unreserved backlog admission changed");
         if (current && plannedStartPending(current, this.d.now?.() ?? Date.now())) throw new PreEffectToolRefusal("auto pull is waiting for the planned start");
       } });
     } catch (e) {

@@ -14,15 +14,16 @@ import { untilReturnDeadlineMsSleep5P1 as until } from "./helpers/until.ts";
 class BacklogTestPeer extends BasePeer {
   readonly received: Envelope[] = [];
   async start() { this.setState("idle"); }
+  busy() { this.setState("busy"); }
   async stop() { this.setState("offline"); }
   async deliver(envelopes: Envelope[]) { this.received.push(...envelopes); }
 }
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); });
 
-async function fixture(unreserved = true, autoPull = true) {
+async function fixture(unreserved = true, autoPull = true, plannerRostered = true) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-unreserved-"));
-  const board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0 });
+  const board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0, rostered: peer => plannerRostered || peer !== "claude" });
   cleanup.push(() => { bus.closeJournal(); board.close(); rmSync(cwd, { recursive: true, force: true }); });
   const clock = { now: Date.now() };
   const notices: string[] = [];
@@ -56,12 +57,12 @@ for (const [base, enabled, owner] of [[true, true, "codex"], [true, false, null]
   });
 }
 
-test("unreserved pickup skips protected, unready and planner-less cards", async () => {
+test("unreserved pickup skips protected and unready cards", async () => {
   const f = await fixture();
   const release = f.board.newRelease("train", "goal", 1);
   for (const state of ["active", "frozen"] as const) f.board.updateRelease(release.id, { state }, f.board.release(release.id)!.revision);
   const exclusions = [
-    f.card({ signals: ["pii_path"] }), f.card({ reserved: "kimi" }), f.card({ planner: null }),
+    f.card({ signals: ["pii_path"] }), f.card({ reserved: "kimi" }),
     f.card({ draft: true }), f.card({ deps: [9999] }),
     ...([{ pinned: true }, { needsPerson: true }, { plannedStart: f.clock.now + 60_000 }, { release: release.id }].map(fields => {
       const card = f.card();
@@ -115,6 +116,13 @@ test("the offline sweep moves only the unaccepted offer", async () => {
   expect(f.board.get(accepted.id)).toMatchObject({ owner: "codex", state: "in_progress" });
   expect(f.notices.filter(line => line.includes("accepted owner codex is offline"))).toHaveLength(1);
   expect(await until(() => f.claude.received.some(envelope => envelope.body.includes("accepted owner codex is offline")))).toBe(true);
+  f.clock.now += 305_000;
+  await f.codex.start();
+  await f.codex.stop();
+  expect((await f.tasks.sweep(f.clock.now + 59_999)).filter(item => item.task === accepted.id)).toEqual([]);
+  for (const elapsed of [61_000, 122_000, 183_000, 244_000]) await f.tasks.sweep(f.clock.now + elapsed);
+  expect(f.notices.filter(line => line.includes("accepted owner codex is offline"))).toHaveLength(2);
+  expect(await until(() => f.claude.received.filter(envelope => envelope.body.includes("accepted owner codex is offline")).length === 2)).toBe(true);
 });
 
 test("simultaneous availability triggers pull a ready backlog card only once", async () => {
@@ -152,4 +160,37 @@ test("backlog split immediately offers only the ready child", async () => {
   await f.settled();
   expect(f.board.get(ready!.id)?.owner).toBe("codex");
   expect(f.board.get(waiting!.id)).toMatchObject({ state: "backlog", owner: null });
+});
+
+
+for (const planner of [null, "retired"] as const) test(`unreserved work uses the effective planner for a ${planner} binding`, async () => {
+  const f = await fixture();
+  const ready = f.card({ planner });
+  await f.codex.start();
+  await f.settled();
+  expect(f.board.get(ready.id)?.owner).toBe("codex");
+});
+
+test("unreserved work stays in backlog without an effective rostered planner", async () => {
+  const f = await fixture(true, true, false);
+  const ready = f.card({ planner: null });
+  await f.codex.start();
+  await f.settled();
+  expect(f.board.get(ready.id)).toMatchObject({ state: "backlog", owner: null });
+});
+
+
+test("a capacity decline queues one pull when the peer next reports idle", async () => {
+  const f = await fixture();
+  await f.codex.start();
+  const mine = await f.tasks.propose(USER, { title: "current offer", class: "implement", owner: "codex" });
+  f.codex.busy();
+  await f.tasks.decline("codex", mine.id, "at capacity", true);
+  await f.settled();
+  const ready = f.card();
+  const idle = f.codex.start();
+  expect(f.tasks.autoPullsPending()).toBe(1);
+  await idle;
+  await f.settled();
+  expect(f.board.get(ready.id)?.owner).toBe("codex");
 });

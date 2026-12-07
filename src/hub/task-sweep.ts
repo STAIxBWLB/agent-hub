@@ -77,6 +77,7 @@ export function nextSweep(task: Task, config: TaskSweepConfig, now: number, read
   if (now - at < threshold * 60_000) return undefined;
   let previous = task.history.flatMap((h) => h.sweep?.kind === kind && h.sweep.activity === activity ? [h.sweep] : []).at(-1);
   if (questionSettled !== undefined && previous && previous.at <= questionSettled) previous = undefined;
+  if (ownerOfflineSince !== undefined && previous && previous.at < ownerOfflineSince) previous = undefined;
   if (previous && (previous.step === 3 || now - previous.at < config.ladder_min * 60_000)) return undefined;
   return { kind, activity, step: previous ? (previous.step + 1) as 2 | 3 : 1, at: now };
 }
