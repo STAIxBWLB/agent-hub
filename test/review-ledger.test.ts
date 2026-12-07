@@ -55,7 +55,7 @@ test("an approved head gates ok, naming the chosen peer and family in the record
   expect(gate.open).toEqual([]);
   expect(gate.ok).toBe(true);
   const record = readLedger(dir).findLast(event => event.type === "record");
-  expect(record?.type === "record" && record.record.reviewer).toMatchObject({ id: "claude", modelFamily: "claude", implementer: "codex", sameFamilyFallback: false });
+  expect(record?.type === "record" && record.record.reviewer).toMatchObject({ id: "claude", modelFamily: "anthropic", started: "self", implementer: "codex", sameFamilyFallback: false });
 });
 
 test("a changes_requested head fails the gate until its blocking finding is resolved, by a later disposition", () => {
@@ -420,4 +420,40 @@ test("#2015 review: reject, approve, reject with the same ids writes a new rejec
   expect(gateReport(dir, { head }).ok).toBe(false);
   reject(); // a retry of the newest rejection writes nothing more
   expect(recordCount(dir)).toBe(before + 1);
+});
+
+test("#2024: a first approval with an unmet item and no earlier record still fails the gate", () => {
+  const { dir, head, units } = fixture();
+  const out = recordHubReview(input(head, units, { unmet: ["Tests are missing"] }), target(dir));
+  expect(out.kind).toBe("recorded");
+  const gate = gateReport(dir, { head });
+  expect(gate.ok).toBe(false);
+  expect(gate.open.join("\n")).toContain("compliance:unmet-tests-are-missing");
+});
+
+test("#2024: an approval with five advisory findings plus an unmet item is recorded at the advisory cap", () => {
+  const { dir, head, units } = fixture();
+  const nits = ["a", "b", "c", "d", "e"].map(x => finding(`bugs:nit-${x}`, { severity: "nit" }));
+  const out = recordHubReview(input(head, units, { findings: nits, unmet: ["Docs not updated"] }), target(dir));
+  expect(out.kind).toBe("recorded");
+  expect(gateReport(dir, { head }).ok).toBe(false);
+});
+
+test("#2024: a person's approval that accepts a new important finding writes to the ledger", () => {
+  const { dir, head, units } = fixture();
+  const out = recordHubReview(input(head, units, { person: true, findings: [finding("bugs:accepted-risk", { disposition: "accepted", rationale: "accepted risk" })] }), target(dir));
+  expect(out.kind).toBe("recorded");
+  const written = readLedger(dir).findLast(e => e.type === "record");
+  expect(written?.type === "record" && written.record.verdict).toBe("changes_requested");
+  expect(written?.type === "record" && written.record.findings.find(f => f.id === "bugs:accepted-risk")?.disposition).toBe("open");
+  const resolve = readLedger(dir).findLast(e => e.type === "resolve" && e.finding === "bugs:accepted-risk");
+  expect(resolve?.type === "resolve" && resolve.as).toBe("accepted");
+  expect(gateReport(dir, { head }).ok).toBe(true);
+});
+
+test("#2024: an approval with an open important structured finding and no unmet item records and fails the gate", () => {
+  const { dir, head, units } = fixture();
+  const out = recordHubReview(input(head, units, { findings: [finding("bugs:still-open")] }), target(dir));
+  expect(out.kind).toBe("recorded");
+  expect(gateReport(dir, { head }).ok).toBe(false);
 });
