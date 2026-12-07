@@ -81,6 +81,11 @@ function toRecordFinding(task: number, item: ReviewFinding, input: HubReviewReco
   };
 }
 
+/** Ledger privacy is decided on packet paths, independently of whether a brief can display their text. */
+export function packetHasPrivatePath(packet: PacketBundle["packet"], privatePath: (path: string) => boolean): boolean {
+  return packet.units.some(unit => privatePath(unit.path)) || packet.excluded.some(item => privatePath(item.path));
+}
+
 /**
  * Record `input` for its head, or append the resolutions it carries, through the AREV core. Idempotent: the same verdict twice is one
  * record. Throws an Error naming the cause and the next step when the ledger cannot be written; the verdict on the board stands.
@@ -92,9 +97,8 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget)
   catch (error) { throw new Error(`the AREV packet for ${input.head} could not be built (${reason(error)}); run arev packet and arev record by hand`); }
   const packet = bundle.packet;
   if (packet.subject.head !== input.head) throw new Error(`the AREV packet names head ${packet.subject.head}, not ${input.head}; nothing was recorded`);
-  const named = [...packet.units.map(u => u.path), ...packet.excluded.map(e => e.path)];
   // A subject with a withheld path can never be recorded: a skip, not a failure, so nothing is queued for a retry.
-  if (named.some(path => target.privatePath(path))) return { kind: "skipped", why: "the subject changes paths the hub withholds, so no AREV record is written; record the review by hand with arev record" };
+  if (packetHasPrivatePath(packet, target.privatePath)) return { kind: "skipped", why: "the subject changes paths the hub withholds, so no AREV record is written; record the review by hand with arev record" };
   try {
     const events = readLedger(cwd);
     const existing = events.findLast(e => e.type === "record" && e.record.packet.id === packet.id);

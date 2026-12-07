@@ -7,6 +7,8 @@ import { Bus } from "../src/hub/bus.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { Tasks } from "../src/hub/tasks.ts";
+import { buildReviewBrief } from "../src/hub/review-brief.ts";
+import { PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
 import { recordHubReview, type HubReviewRecord } from "../src/hub/review-ledger.ts";
 import { inReview, reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
 
@@ -17,7 +19,7 @@ afterEach(() => { for (const f of cleanup.splice(0).reverse()) f(); if (saved ==
 const scratch = reviewScratch(cleanup);
 const privatePath = (path: string) => path === "private.txt";
 
-function fixture() {
+function fixture({ threePaths = false } = {}) {
   const home = scratch("ahub-ledger-home-"); process.env.AGENTHUB_HOME = home;
   const dir = scratch("ahub-ledger-repo-");
   const git = reviewGit(dir, "throw");
@@ -30,6 +32,7 @@ function fixture() {
   git("checkout", "-qb", "work");
   writeFileSync(join(dir, "src/a.ts"), "export const a = 2;\nexport const b = 3;\n");
   writeFileSync(join(dir, "src/b.ts"), "export const b = 1;\n");
+  if (threePaths) writeFileSync(join(dir, "src/c.ts"), "export const c = 1;\n");
   git("add", "."); git("commit", "-qm", "work");
   const head = git("rev-parse", "HEAD");
   git("checkout", "-q", "main");
@@ -215,3 +218,82 @@ test("a withheld-path subject is not queued for a retry, and the reader is told 
   expect(notices.filter(line => line.includes("no AREV record for")).length).toBe(2);
   expect(notices.join("\n")).not.toContain("was not written");
 });
+
+function adviseCoverageFixture(ledger = true) {
+  const { dir, head, units } = fixture({ threePaths: true });
+  const { board, tasks } = tasksFor(dir, {
+    sdlc: { config: () => sdlcConfig({ mode: "advise" }) },
+    reviewBrief: () => buildReviewBrief(dir, head, { privatePath, nameable: () => true }),
+    ...(ledger ? { reviewLedger: (_task: unknown, review: HubReviewRecord) => recordHubReview(review, target(dir)) } : {}),
+  });
+  const task = inReview(board, head);
+  expect(units).toEqual(["src/a.ts", "src/b.ts", "src/c.ts"]);
+  return { dir, head, units, board, tasks, task, partial: { reviewed: units.slice(0, 2) } };
+}
+
+test("#2013 AC1: advise refuses a ledger-bound coverage gap before effects", async () => {
+  const { dir, board, tasks, task, partial } = adviseCoverageFixture();
+  const before = board.get(task.id);
+  const verdict = tasks.review("claude", task.id, "approved", "fine", undefined, undefined, partial, []);
+  await expect(verdict).rejects.toBeInstanceOf(PreEffectToolRefusal);
+  await expect(verdict).rejects.toThrow("coverage: 1 reviewable path(s) of the review brief are not accounted for: src/c.ts");
+  expect(board.get(task.id)).toEqual(before);
+  expect(() => readFileSync(ledgerPath(dir))).toThrow();
+  expect(tasks.briefText(task)).toContain("This is required for an approval recorded in the AREV ledger.");
+});
+
+test("#2013 AC2: complete advise coverage records an approval that passes the gate", async () => {
+  const { dir, head, units, board, tasks, task } = adviseCoverageFixture();
+  await tasks.review("claude", task.id, "approved", "fine", undefined, undefined, { reviewed: units }, []);
+  expect(board.get(task.id)?.state).toBe("approved");
+  expect(readLedger(dir).filter(event => event.type === "record")).toHaveLength(1);
+  expect(gateReport(dir, { head })).toMatchObject({ ok: true, open: [] });
+});
+
+test("#2013 AC3: advise changes requested still records the gap as skipped", async () => {
+  const { dir, head, board, tasks, task, partial } = adviseCoverageFixture();
+  await tasks.review("claude", task.id, "changes_requested", "needs work", undefined, undefined, partial, []);
+  expect(board.get(task.id)?.history.some(row => row.event === "changes_requested")).toBe(true);
+  const event = readLedger(dir).findLast(row => row.type === "record");
+  expect(event?.type === "record" && event.record.coverage.skipped).toContainEqual({
+    path: "src/c.ts", reason: "not accounted for in the verdict's coverage",
+  });
+  expect(gateReport(dir, { head }).open.join("\n")).toContain("coverage:src/c.ts");
+});
+
+test("#2013 AC4: advise without AREV still records the approval and notes the gap", async () => {
+  const { dir, board, tasks, task, partial } = adviseCoverageFixture(false);
+  await tasks.review("claude", task.id, "approved", "fine", undefined, undefined, partial, []);
+  expect(board.get(task.id)).toMatchObject({ state: "approved" });
+  expect(board.get(task.id)?.history.findLast(row => row.event === "approved")?.note).toContain("Coverage gap (1): src/c.ts");
+  expect(() => readFileSync(ledgerPath(dir))).toThrow();
+});
+
+for (const hiddenBy of ["text pattern", "private path"] as const) {
+  test(`#2013 distinguishes brief and ledger path privacy: ${hiddenBy}`, async () => {
+    const { dir, head, units } = fixture({ threePaths: true });
+    const hidden = "src/b.ts";
+    const policyPrivatePath = (path: string) => hiddenBy === "private path" && path === hidden;
+    const routing = loadRouting(dir);
+    routing.signals.pii_patterns = hiddenBy === "text pattern" ? ["src/b[.]ts"] : [];
+    const { tasks, board } = tasksFor(dir, {
+      sdlc: { config: () => sdlcConfig({ mode: "advise" }) },
+      routing: () => routing,
+      reviewBrief: () => buildReviewBrief(dir, head, { privatePath: policyPrivatePath, nameable: tasks.nameable }),
+      reviewLedger: (_task: unknown, review: HubReviewRecord) => recordHubReview(review, { ...target(dir), privatePath: policyPrivatePath }),
+    });
+    const task = inReview(board, head);
+    const brief = tasks.briefText(task);
+    expect(brief).toContain("1 withheld by the privacy policy");
+    expect(brief).not.toContain(hidden);
+    const verdict = tasks.review("claude", task.id, "approved", "fine", undefined, undefined, { reviewed: [units[0]] }, []);
+    if (hiddenBy === "text pattern") {
+      await expect(verdict).rejects.toThrow("1 reviewable path(s) of the review brief are not accounted for: src/c.ts.");
+      expect(board.get(task.id)?.state).toBe("in_review");
+    } else {
+      await verdict;
+      expect(board.get(task.id)?.state).toBe("approved");
+    }
+    expect(() => readFileSync(ledgerPath(dir))).toThrow();
+  });
+}

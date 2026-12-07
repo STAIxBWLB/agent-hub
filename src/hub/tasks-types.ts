@@ -210,7 +210,7 @@ export interface TasksDeps {
   checkEnded?: (owner: PeerId) => void;
   recordOverlap?: (task: number, owner: PeerId, others: { task: number; owner: PeerId; paths: string[]; symbols?: string[] }[]) => void;
   /** Quota per peer from fresh readings (issue #36): routing drains the windows that reset soonest first. */
-  quota?: () => Record<PeerId, { headroom: number; resetsAt?: number }>;
+  quota?: () => Record<PeerId, { headroom: number; resetsAt?: number; pace?: number }>;
   /** Optional persisted task/run execution limits (issue #102). */
   executionBudget?: ExecutionBudget;
   /** Project-scoped immutable-source metadata, read only before a study transaction. */

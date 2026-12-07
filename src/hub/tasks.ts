@@ -1834,7 +1834,7 @@ export class Tasks {
     const entryDiagnostic = task ? this.entryDiagnostic(task) : undefined;
     const quota = this.d.quota?.();
     const health = projectedHealth ?? this.health(), clock = health.now ?? now;
-    return { ...health, ...(entryDiagnostic ? { entryDiagnostic } : {}), ...(task && this.hasPersonReservation(task) && task.reserved ? { queueReservedHold: task.reserved } : {}), planners: this.plannerHolders(), ...(task ? { reviewPool: this.reviewPoolOptions(task), ...(task.planner ? { keptPlanner: task.planner } : {}) } : {}), now: clock, demoted: this.demoted(cls, clock), reviews: this.reviewRecord(cls), ...(quota ? { quota } : {}), ...(this.d.review?.adaptive ? { adaptive: { min: this.d.review.min_reviews } } : {}) };
+    return { ...health, ...(entryDiagnostic ? { entryDiagnostic } : {}), ...(task && this.hasPersonReservation(task) && task.reserved ? { queueReservedHold: task.reserved } : {}), planners: this.plannerHolders(), ...(task ? { reviewPool: this.reviewPoolOptions(task), ...(task.planner ? { keptPlanner: task.planner } : {}) } : {}), now: clock, demoted: this.demoted(cls, clock), reviews: this.reviewRecord(cls), ...(quota ? { quota, pacing: Object.fromEntries(Object.entries(quota).map(([peer, q]) => [peer, { ...(q.pace !== undefined ? { pace: q.pace } : {}) }])) } : {}), ...(this.d.review?.adaptive ? { adaptive: { min: this.d.review.min_reviews } } : {}) };
   }
 
   /**
@@ -3245,7 +3245,8 @@ export class Tasks {
     const admission = pool?.admissionRule ? this.nameable(pool.admissionRule) ? Array.from(sanitize(pool.admissionRule).replace(/\s+/g, " ")).slice(0, 160).join("") : "[withheld]" : undefined;
     const recorded = pool ? `${tagged}; reviewerFamily=${metadata.reviewerFamily ?? "none"}; reviewerReason=${metadata.reviewerReason ?? pool.blocked}${pool.blocked ? `; pool=${pool.blocked}; walk: ${walk}` : ""}${admission ? `; reviewerQuotaRule=${admission}` : ""}` : tagged;
     const quota = pool?.quotaWait ? `; quota wait: ${pool.quotaWait.candidates.map(row => `${row.id} ${row.state}, reset ${new Date(row.resetsAt).toISOString()}`).join("; ")}` : "";
-    return assignment.plannerFallback ? `${recorded}; reviewer=planner (fallback)${quota}` : recorded + quota;
+    const pace = assignment.pace ? `; pace ${Object.entries(assignment.pace.paces).map(([peer, value]) => `${peer}=${value}`).join(", ")} (${assignment.pace.reason})` : "";
+    return assignment.plannerFallback ? `${recorded}; reviewer=planner (fallback)${quota}${pace}` : recorded + quota + pace;
   }
 
   /** A later move to another owner means the caller's assignment was superseded, so its success tail is not authoritative. */
@@ -7149,6 +7150,11 @@ export class Tasks {
     // #520: what the coverage was checked against, pinned through every await: the commit and the lifecycle receipt (the
     // inherited reviewedHead lives there).
     let covered: { commit: string | undefined; receipt: string } | undefined;
+    let ledgerCoverageGap: string[] | undefined;
+    const list = (paths: string[]) => `${paths.slice(0, 20).join(", ")}${paths.length > 20 ? ", ..." : ""}`;
+    const refuseCoverageGap = (gap: string[]): never => {
+      throw new PreEffectToolRefusal(`coverage: ${gap.length} reviewable path(s) of the review brief are not accounted for: ${list(gap)}. Pass coverage {reviewed, skipped: [{path, reason}]}.`);
+    };
     // #1646: the reviewer's checkout at this verdict, read from the brief's own files; absent when it could not be read.
     let checkout: ReviewCheckoutEvidence | undefined;
     let conformanceIdentity: string | undefined;
@@ -7176,8 +7182,7 @@ export class Tasks {
     if ((this.d.sdlc?.config().mode ?? "off") !== "off") conformanceIdentity = this.planIdentity(valid());
     const items = textList(unmet);
     if (items.length) note = `${note ?? ""}\nUnmet: ${items.join("; ")}`.trim();
-    // #520: an approval accounts for every reviewable path of the brief. enforce refuses before any effect, advise records
-    // the gap in the verdict note, off and a person's own verdict skip it.
+    // #520, #2013: enforce and ledger-bound advise approvals require full coverage of the review brief.
     const mode = this.d.sdlc?.config().mode ?? "off";
     const initial = valid(), suppliedFindings = findings !== undefined;
     reviewRound = this.reviewRequestRevision(initial);
@@ -7240,7 +7245,7 @@ export class Tasks {
     }
     // A Tasks without a brief provider (library use; the daemon always has one) has no coverage gate.
     if (verdict === "approved" && by !== USER && mode !== "off" && this.d.reviewBrief) {
-      const t = valid(), enforce = mode === "enforce", list = (paths: string[]) => `${paths.slice(0, 20).join(", ")}${paths.length > 20 ? ", ..." : ""}`;
+      const t = valid(), enforce = mode === "enforce";
       // Code work (a commit, branch or PR) needs a brief; work with none of them is exempt and has nothing to account for.
       const code = !this.isPii(t) && !!(t.refs.commit || t.refs.branch || t.sdlc?.pr);
       // The commit under review: the task's, else the head the verdict names, else the lifecycle receipt's.
@@ -7260,8 +7265,11 @@ export class Tasks {
         covered = { commit: t.refs.commit, receipt: JSON.stringify(t.sdlc ?? null) };
         checkout = this.checkoutEvidence(brief, by);
         const gap = coverageGap(brief, coverage);
-        if (gap.length && enforce) throw new PreEffectToolRefusal(`coverage: ${gap.length} reviewable path(s) of the review brief are not accounted for: ${list(gap)}. Pass coverage {reviewed, skipped: [{path, reason}]}.`);
-        if (gap.length) note = `${note ?? ""}\nCoverage gap (${gap.length}): ${list(gap)}`.trim();
+        if (gap.length) {
+          if (enforce) refuseCoverageGap(gap);
+          if (!brief.ledgerSkipsPrivatePaths) ledgerCoverageGap = gap;
+          note = `${note ?? ""}\nCoverage gap (${gap.length}): ${list(gap)}`.trim();
+        }
       }
     }
     if (head !== undefined && resolvedHead && findingHead !== resolvedHead) throw new PreEffectToolRefusal(`task #${initial.id}: supplied review head ${findingHead} differs from recorded task head ${resolvedHead}; owner must re-file hub_task_done with refs.commit set to the supplied full SHA before review`);
@@ -7279,6 +7287,12 @@ export class Tasks {
       const checked = sdlcReceipt({ reviewedHead: head }, task.sdlc, this.d.sdlc?.config() ?? sdlcConfig(undefined));
       reviewedHead = checked.reviewedHead;
     }
+    const checkLedgerCoverage = (current: Task) => {
+      if (ledgerCoverageGap && this.canRecordInLedger(current, by, findingHead ?? reviewedHead, withheld || reviewObserverTurn)) {
+        refuseCoverageGap(ledgerCoverageGap);
+      }
+    };
+    checkLedgerCoverage(task);
     // #509a: an approval binds the bytes that were delivered. The files are read again now: unchanged, their hashes go on the approval; changed,
     // missing or unreadable, a reviewer's approval is refused before any write, and the person may approve the files as they are, saying so.
     let boundDeliverables: DeliverableRecord[] | undefined;
@@ -7360,6 +7374,7 @@ export class Tasks {
     const result = (saved: Task) => reopenedWithoutReason.length
       ? { ...saved, reopenedWithoutReason } : saved;
     if (verdict === "approved") {
+      checkLedgerCoverage(task);
       const capacity = this.capacityBefore(task);
       this.heldReviews.delete(task.id);
       this.roundsHeld.delete(task.id);
@@ -7454,6 +7469,10 @@ export class Tasks {
   /** #1874 V4: verdicts whose AREV record did not land, by task; the next verdict of that task tries them again first (the write is idempotent). */
   private readonly ledgerPending = new Map<number, HubReviewRecord[]>();
 
+  private canRecordInLedger(task: Task, by: PeerId, head: string | undefined, withheld: boolean): head is string {
+    return !!this.d.reviewLedger && !withheld && !this.isPii(task) && !this.d.privateTurn?.(by) && /^[a-f0-9]{40}$/.test(head ?? "");
+  }
+
   /**
    * #1874 V4: record a head-bound verdict in the AREV ledger through `TasksDeps.reviewLedger`. The verdict on the board stands whatever
    * happens here: a failed write is one console notice naming the cause and the next step, never a throw. A PII task, a private turn and a
@@ -7461,11 +7480,11 @@ export class Tasks {
    */
   private recordInLedger(task: Task, by: PeerId, verdict: "approved" | "changes_requested", head: string | undefined, findings: ReviewFinding[], unmet: string[], coverage: unknown, withheld: boolean): HubRounds | undefined {
     const hook = this.d.reviewLedger;
-    if (!hook || withheld || this.isPii(task) || this.d.privateTurn?.(by) || !/^[a-f0-9]{40}$/.test(head ?? "")) return undefined;
+    if (!hook || !this.canRecordInLedger(task, by, head, withheld)) return undefined;
     let rounds: HubRounds | undefined;
     const family: string = by === USER ? "human" : (this.d.adapterCatalog?.familyOf ?? familyOf)(by, this.d.instances?.()) ?? by;
     const implementerFamily = task.owner ? (this.d.adapterCatalog?.familyOf ?? familyOf)(task.owner, this.d.instances?.()) : undefined;
-    const input: HubReviewRecord = { task: task.id, head: head!, ...(task.sdlc?.pr !== undefined ? { pr: task.sdlc.pr } : {}), reviewer: by, family,
+    const input: HubReviewRecord = { task: task.id, head, ...(task.sdlc?.pr !== undefined ? { pr: task.sdlc.pr } : {}), reviewer: by, family,
       ...(task.owner ? { implementer: task.owner } : {}), ...(implementerFamily ? { implementerFamily } : {}), verdict, findings, unmet, coverage, person: by === USER };
     const queue = [...(this.ledgerPending.get(task.id) ?? []), input];
     this.ledgerPending.delete(task.id);

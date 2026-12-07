@@ -3,6 +3,7 @@ import { checkStructureBudget, updateStructureBaseline, type StructureRules } fr
 import { parseStructureBaseline, scanStructureRevision } from "./structure-scan.ts";
 import type { CodeFactResult, CodeSymbol } from "./code-facts.ts";
 import { buildPacket, coverageGap as coreCoverageGap } from "@staix/agent-review/core";
+import { packetHasPrivatePath } from "./review-ledger.ts";
 import { sanitize } from "./envelope.ts";
 import { childEnv } from "./child-process.ts";
 import { hubGitSync } from "./git.ts";
@@ -41,6 +42,8 @@ export interface ReviewBrief {
   excluded: BriefExcluded[];
   /** Changes left out by the privacy policy, both sides of a move included; counted, never named. */
   withheld: number;
+  /** The packet contains a policy-private path that makes the ledger skip the entire subject. */
+  ledgerSkipsPrivatePaths?: true;
   /** Rule files by name (REVIEW.md, then `ahub-review-rules` attribute values) with their text at the merge base. */
   rules: { source: string; text: string }[];
   /** Configured rule files the brief could not load, with why: the reviewer reads them in the repository. */
@@ -125,7 +128,7 @@ export function buildReviewBrief(cwd: string, head: unknown, policy: BriefPolicy
   let withheld = groups.length - shown.length;
   const classified = options.private ? classifyLocally(cwd, commit, from, mergeBase, shown, head) : classifyWithPacket(cwd, commit, from, mergeBase, shown, head, policy, options);
   if ("unavailable" in classified) return classified;
-  const { reviewable, excluded, scopedRules } = classified;
+  const { reviewable, excluded, scopedRules, ledgerSkipsPrivatePaths } = classified;
   withheld += classified.withheld;
   const ruleText = new Map<string, string>(), rulesMissing = new Map<string, string>();
   const readRule = (source: string): boolean => {
@@ -158,10 +161,10 @@ export function buildReviewBrief(cwd: string, head: unknown, policy: BriefPolicy
   const listed = new Set(shown.flatMap(g => g.paths)), hidden = new Set(groups.filter(g => !shown.includes(g)).flatMap(g => g.paths));
   const unlisted = plain.stdout.split("\0").filter(path => path && !listed.has(path) && !hidden.has(path));
   const structure = reviewStructure(cwd, mergeBase, commit, policy);
-  return { ...(structure?.length ? { structure } : {}), head: commit, base: from, mergeBase, reviewable, excluded, withheld, rules: [...ruleText].map(([source, text]) => ({ source, text })), rulesMissing: [...rulesMissing].map(([source, reason]) => ({ source, reason })), ruleGroups: [...byKey.values()], unlisted };
+  return { ...(structure?.length ? { structure } : {}), head: commit, base: from, mergeBase, reviewable, excluded, withheld, ...(ledgerSkipsPrivatePaths ? { ledgerSkipsPrivatePaths } : {}), rules: [...ruleText].map(([source, text]) => ({ source, text })), rulesMissing: [...rulesMissing].map(([source, reason]) => ({ source, reason })), ruleGroups: [...byKey.values()], unlisted };
 }
 
-interface Classified { reviewable: BriefFile[]; excluded: BriefExcluded[]; withheld: number; scopedRules: (file: BriefFile) => string[]; missing: { source: string; reason: string }[] }
+interface Classified { reviewable: BriefFile[]; excluded: BriefExcluded[]; withheld: number; ledgerSkipsPrivatePaths?: true; scopedRules: (file: BriefFile) => string[]; missing: { source: string; reason: string }[] }
 type Shown = { status: string; paths: string[] }[];
 
 /** Hub-local classification, kept for a private task: no AREV packet is built for it. */
@@ -216,7 +219,7 @@ function classifyWithPacket(cwd: string, commit: string, from: string, mergeBase
   const scopedRules = (file: BriefFile) => scoped.filter(rule => rule.appliesTo.includes(file.path)).map(rule => rule.name);
   const reasonOf = (reason: string) => reason.startsWith("not found as a file") ? "not found at the merge base" : /^over the limit of (\d+) rule files/.test(reason) ? reason.replace(/^over the limit of (\d+) rule files.*/, "over the brief's $1 rule files") : reason;
   const missing = bundle.rulesMissing.filter(item => item.source !== "REVIEW.md" && item.source !== "AGENTS.md").map(item => ({ source: item.source, reason: reasonOf(item.reason) }));
-  return { reviewable, excluded, withheld, scopedRules, missing };
+  return { reviewable, excluded, withheld, ...(packetHasPrivatePath(packet, policy.privatePath) ? { ledgerSkipsPrivatePaths: true } : {}), scopedRules, missing };
 }
 
 function reviewStructure(cwd: string, base: string, head: string, policy: BriefPolicy): string[] | undefined {
@@ -333,7 +336,7 @@ export function renderReviewBrief(brief: ReviewBrief): string {
     ...(brief.rulesMissing.length ? ["Configured rules not loaded (read them in the repository):", ...brief.rulesMissing.map(m => `- ${m.source}: ${m.reason}`)] : []),
     ...(brief.structure?.length ? ["Structure changes:", ...brief.structure] : []),
     ...brief.rules.map(r => `--- ${r.source} ---\n${r.text.trimEnd()}`),
-    `Coverage: pass hub_review coverage {reviewed: [paths], skipped: [{path, reason}]} naming every reviewable path above.`,
+    `Coverage: pass hub_review coverage {reviewed: [paths], skipped: [{path, reason}]} naming every reviewable path above. This is required for an approval recorded in the AREV ledger.`,
   ].join("\n");
 }
 

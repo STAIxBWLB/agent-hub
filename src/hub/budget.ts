@@ -1,4 +1,5 @@
 import { quotaAccountUsage, type QuotaAccountUsage, type QuotaAccountReading } from "./quota-account.ts";
+import { accountPace } from "./pace.ts";
 import type { AdapterDefinition } from "../adapters/registry-types.ts";
 import type { Database } from "./db-schema.ts";
 import { openHubDatabase } from "./db-schema.ts";
@@ -737,6 +738,11 @@ export class Budget {
       const resetsAt = binding.some((r) => r.resetsAt === undefined) ? undefined : Math.max(...binding.map((r) => r.resetsAt!));
       return [[peer, { headroom: 1 - used, ...(resetsAt !== undefined ? { resetsAt } : {}) }]];
     }));
+  }
+
+  /** #1971: per peer, the pace of its gating readings; a peer with no usable pace is absent, never zero. */
+  pace(): Record<PeerId, { pace?: number }> {
+    return Object.fromEntries([...this.readings.keys()].flatMap(peer => { const row = accountPace(this.gating(peer), this.now()); return Object.keys(row).length ? [[peer, row]] : []; }));
   }
 
   private readonly reviewerResetProof = new Map<string, { since: number; resetsAt: number }>();

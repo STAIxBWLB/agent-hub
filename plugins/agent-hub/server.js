@@ -6193,6 +6193,18 @@ var init_mutation = __esm(() => {
   mutations = new WeakMap;
 });
 
+// node_modules/@staix/agent-mem/src/memory/sync-cadence.ts
+var SYNC_INTERVAL_MS, SYNC_BACKOFF_BASE_MS, SYNC_BACKOFF_CAP_MS, syncStopCause, syncCliWriterRefused, syncTransportAttempt;
+var init_sync_cadence = __esm(() => {
+  init_generation();
+  SYNC_INTERVAL_MS = 60 * 60000;
+  SYNC_BACKOFF_BASE_MS = 15 * 60000;
+  SYNC_BACKOFF_CAP_MS = 24 * 60 * 60000;
+  syncStopCause = Symbol("sync stop cause");
+  syncCliWriterRefused = Symbol("CLI sync writer refused");
+  syncTransportAttempt = Symbol("sync transport attempt");
+});
+
 // node_modules/@staix/agent-mem/src/memory/capture-input.ts
 var TOOL_INPUT_OMIT;
 var init_capture_input = __esm(() => {
@@ -6592,6 +6604,7 @@ var init_sync_binding = () => {};
 // node_modules/@staix/agent-mem/src/memory/sync.ts
 var liveGroups;
 var init_sync = __esm(() => {
+  init_sync_cadence();
   init_purge_rebind();
   init_purge_intent();
   init_sync_placement_guard();
@@ -6611,6 +6624,7 @@ var init_sync = __esm(() => {
 // node_modules/@staix/agent-mem/src/memory/generation-sync.ts
 var zero;
 var init_generation_sync = __esm(() => {
+  init_sync_cadence();
   init_sync_placement_guard();
   init_bridge();
   init_generation();
@@ -6625,6 +6639,7 @@ var init_generation_sync = __esm(() => {
 var init_sync_placement_activation_locks = __esm(() => {
   init_purge_intent();
   init_generation();
+  init_profile_lock_diagnostic();
   init_mutation();
   init_generation_sync();
   init_reader_lease();
@@ -7154,7 +7169,6 @@ var init_purge_handle_helper = __esm(() => {
   INVALID_HELPER_FILE = Symbol("invalid purge handle helper");
   HELPER_DIGEST = createHash3("sha256").update(HELPER).digest("hex");
 });
-
 // node_modules/@staix/agent-mem/src/memory/purge-matcher.ts
 var init_purge_matcher = __esm(() => {
   init_generation();
@@ -9463,6 +9477,7 @@ var init_setup_paths = __esm(() => {
 // node_modules/@staix/agent-mem/src/setup-suite-wiring.ts
 var init_setup_suite_wiring = __esm(() => {
   init_platform();
+  init_setup_owned();
 });
 
 // node_modules/@staix/agent-mem/src/setup-suite-writer-root.ts
@@ -9482,6 +9497,7 @@ var init_setup_writer_roots = __esm(() => {
   init_platform();
   init_setup_owned();
   init_setup_suite_writer_root();
+  init_setup_suite_wiring();
   init_setup_toml();
   SETUP_TARGETS = ["claude", "codex", "kimi", "pi", "qwen", "jcode", "opencode", "gemini", "agy"];
   MAX2 = SETUP_CONFIG_BYTES;
@@ -10867,13 +10883,29 @@ var init_capacity_text = __esm(() => {
   init_style();
 });
 
+// node_modules/@staix/agent-mem/src/memory/retired-index-text.ts
+var init_retired_index_text = () => {};
+
+// node_modules/@staix/agent-mem/src/memory/retired-indexes.ts
+var init_retired_indexes = __esm(() => {
+  init_formats();
+  init_formats_raise();
+  init_generation();
+  init_platform();
+  init_purge_intent();
+  init_shard();
+});
+
 // node_modules/@staix/agent-mem/src/memory/usage.ts
 var init_usage = __esm(() => {
+  init_retired_index_text();
+  init_retired_indexes();
   init_catalog();
 });
 
 // node_modules/@staix/agent-mem/src/memory/gc.ts
 var init_gc = __esm(() => {
+  init_retired_indexes();
   init_capture();
   init_catalog();
   init_lifecycle();
@@ -10881,19 +10913,28 @@ var init_gc = __esm(() => {
 
 // node_modules/@staix/agent-mem/src/memory/gc-text.ts
 var init_gc_text = __esm(() => {
+  init_retired_index_text();
   init_src();
   init_style();
 });
 
 // node_modules/@staix/agent-mem/src/memory/curated-read.ts
 var init_curated_read = __esm(() => {
+  init_formats();
+  init_generation();
   init_recap_scratch();
   init_store();
   init_shard();
 });
 
+// node_modules/@staix/agent-mem/src/memory/host-policy-floor.ts
+var init_host_policy_floor = __esm(() => {
+  init_config();
+  init_policy();
+});
+
 // node_modules/@staix/agent-mem/src/memory/read-curated-entries.ts
-var FRESHNESS_HASH_BYTES, READ_CURATED_COPY_MAX_BYTES, READ_CURATED_COPY_CALL_MAX_BYTES, PROJECT_EXPORT_MAX_BODY_BYTES, unprovableExport, boundedExport, staleExport;
+var FRESHNESS_HASH_BYTES, READ_CURATED_COPY_MAX_BYTES, READ_CURATED_COPY_CALL_MAX_BYTES, PROJECT_EXPORT_PROOF_BYTES, unprovableExport, boundedExport, staleExport;
 var init_read_curated_entries = __esm(() => {
   init_platform();
   init_formats();
@@ -10903,6 +10944,7 @@ var init_read_curated_entries = __esm(() => {
   init_shard_bridge();
   init_public_prune_view();
   init_lifecycle();
+  init_host_policy_floor();
   init_purge_intent();
   init_generation();
   init_shard();
@@ -10910,7 +10952,7 @@ var init_read_curated_entries = __esm(() => {
   FRESHNESS_HASH_BYTES = 16 * 1024 * 1024;
   READ_CURATED_COPY_MAX_BYTES = 128 * 1024 * 1024;
   READ_CURATED_COPY_CALL_MAX_BYTES = 256 * 1024 * 1024;
-  PROJECT_EXPORT_MAX_BODY_BYTES = 16 * 1024 * 1024;
+  PROJECT_EXPORT_PROOF_BYTES = 1024 * 1024 * 1024;
   unprovableExport = Symbol("unprovable project export");
   boundedExport = Symbol("project export bound exceeded");
   staleExport = Symbol("stale project export");
@@ -10943,6 +10985,7 @@ var init_work_lists = __esm(() => {
 });
 
 // node_modules/@staix/agent-mem/src/memory/project-export.ts
+var READ_ONLY_PROJECT_EXPORT_MAX_BYTES;
 var init_project_export = __esm(() => {
   init_catalog();
   init_curated_read();
@@ -10950,10 +10993,11 @@ var init_project_export = __esm(() => {
   init_generation();
   init_read_curated_entries();
   init_platform();
-  init_policy();
+  init_host_policy_floor();
   init_screen();
   init_shard();
   init_work_lists();
+  READ_ONLY_PROJECT_EXPORT_MAX_BYTES = 16 * 1024 * 1024;
 });
 
 // node_modules/@staix/agent-mem/src/memory/project-import.ts
@@ -10981,17 +11025,17 @@ var init_external_import = __esm(() => {
   init_screen();
   EXTERNAL_IMPORT_LIMITS = { maxFiles: 256, maxDirectories: 512, maxEntriesPerDirectory: 512, maxDepth: 16, maxFileBytes: 1024 * 1024, maxCandidatesPerRun: 100, candidateTextChars: 3000, titleChars: 200 };
 });
-
 // node_modules/@staix/agent-mem/src/memory/vault.ts
 var init_vault = __esm(() => {
   init_generation();
-  init_policy();
+  init_host_policy_floor();
   init_style();
   init_generation();
 });
 
 // node_modules/@staix/agent-mem/src/memory/cross-project.ts
 var init_cross_project = __esm(() => {
+  init_host_policy_floor();
   init_search_fts();
   init_capture();
   init_catalog();
@@ -11023,6 +11067,7 @@ var init_sync_progress = __esm(() => {
 });
 // node_modules/@staix/agent-mem/src/memory/report-text.ts
 var init_report_text = __esm(() => {
+  init_retired_index_text();
   init_src();
   init_sync_progress();
   init_style();
@@ -11422,7 +11467,6 @@ var init_ingest = __esm(() => {
   utf8 = new TextDecoder("utf-8", { fatal: true });
   MAX_RECORD = 256 * 1024;
 });
-
 // node_modules/@staix/agent-mem/src/brief-curated-native.ts
 var init_brief_curated_native = __esm(() => {
   init_brief_cache();
@@ -11655,6 +11699,22 @@ var init_sync_placement_journal = __esm(() => {
   init_sync_placement_writer_revision_format();
 });
 
+// node_modules/@staix/agent-mem/src/sync-placement-writer-context.ts
+var init_sync_placement_writer_context = __esm(() => {
+  init_platform();
+  init_generation();
+  init_setup_writer_roots();
+  init_sync_placement_guard();
+  init_sync_placement_writers();
+  init_sync_placement_effective_writers();
+  init_sync_placement_prerequisites();
+  init_formats_raise();
+  init_setup_suite_wiring();
+  init_formats();
+  init_sync_placement_writer_revision_format();
+  init_sync_placement_refusal_category();
+});
+
 // node_modules/@staix/agent-mem/src/skills-install.ts
 import { fileURLToPath as fileURLToPath2 } from "url";
 var maxBytes, defaultRoot;
@@ -11691,6 +11751,10 @@ var init_setup_drift = __esm(() => {
 // node_modules/@staix/agent-mem/src/setup.ts
 var SETUP_ALL_TARGETS, PACKAGE_JSON_MAX;
 var init_setup = __esm(() => {
+  init_setup_suite_wiring();
+  init_formats_raise();
+  init_setup_suite_writer_root();
+  init_sync_placement_writer_context();
   init_skills_install();
   init_src();
   init_cli_attribution();
@@ -11714,18 +11778,39 @@ var init_setup = __esm(() => {
   PACKAGE_JSON_MAX = 64 * 1024;
 });
 
-// node_modules/@staix/agent-mem/src/sync-placement-writer-context.ts
-var init_sync_placement_writer_context = __esm(() => {
-  init_platform();
-  init_generation();
-  init_setup_writer_roots();
-  init_sync_placement_guard();
-  init_sync_placement_writers();
-  init_sync_placement_effective_writers();
-  init_sync_placement_prerequisites();
+// node_modules/@staix/agent-mem/src/memory/capture-export.ts
+var MAX_OUTPUT_BYTES, MAX_DATABASE_BYTES;
+var init_capture_export = __esm(() => {
+  init_aliases();
+  init_capture_input();
+  init_config();
   init_formats();
-  init_sync_placement_writer_revision_format();
-  init_sync_placement_refusal_category();
+  init_generation();
+  init_lifecycle();
+  init_platform();
+  init_policy();
+  init_project2();
+  init_private_spans();
+  init_purge_intent();
+  init_shard();
+  MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
+  MAX_DATABASE_BYTES = 512 * 1024 * 1024;
+});
+
+// node_modules/@staix/agent-mem/src/handoff-brief.ts
+var TOOL_EVENTS2;
+var init_handoff_brief = __esm(() => {
+  init_brief_capture();
+  init_hook_record();
+  init_aliases();
+  init_capture_export();
+  init_config();
+  init_lifecycle();
+  init_policy();
+  init_private_spans();
+  init_project2();
+  init_purge_intent();
+  TOOL_EVENTS2 = new Set(["PreToolUse", "PostToolUse", "PostToolUseFailure"]);
 });
 
 // node_modules/@staix/agent-mem/src/index.ts
@@ -11756,6 +11841,7 @@ var init_src2 = __esm(() => {
   init_record_instruction();
   init_skills_install();
   init_read_curated_entries();
+  init_handoff_brief();
   init_capture();
   init_shard();
   init_catalog();
