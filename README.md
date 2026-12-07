@@ -171,7 +171,7 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   person changes it from a terminal with `ahub settings set instructed.mode off|exact|intent`.
   Budgets forecast when each quota window would reach its limit (`ahub budget`) and pause an
   agent before it runs out of quota (at 99% of a window by default, the
-  `budget.gate` setting), a reviewer is skipped when its known usage reaches 80% or
+  `budget.gate` setting; the opt-in `budget.rotate` config for hub-owned sessions is off by default and not yet evaluated by the daemon), a reviewer is skipped when its known usage reaches 80% or
   its quota is unknown (`review.gate`, `review.unknown_quota`), and recovery never
   replays an effect whose outcome is unknown.
 - **Operations.** A terminal console and a local dashboard, one hub per repository or

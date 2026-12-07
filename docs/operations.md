@@ -5922,6 +5922,10 @@ session is long, you can start a new session and give it the structured
 checkpoint as its preface, or continue the same session after the native
 compaction. Nothing resets automatically.
 
+### Opt-in rotation of hub-owned sessions (`budget.rotate`, #1972)
+
+`budget.rotate` is off by default. `mode` is `off`, `shadow` or `enforce`, and `at_tokens` (default 200000) is the context size that counts as a crossing. `shadow` is accepted but not yet evaluated by the daemon: the daemon wiring (the shadow log line, the checkpoint probe and the attachment classification) is step 2, hub task 1432. The pure policy `RotationPolicy` in `src/hub/rotation.ts` already decides: shadow would log `rotation (shadow): <peer> would rotate: ...` once per crossing and change nothing. It waits for a safe point (turn ended, no open tool call, no pending delivery), never touches a session a person is attached to (a Claude channel session, a peer in its terminal form, or a Codex peer configured headless with a TUI on its frontend proxy; one `rotation:` notice line instead) and reports nothing when the checkpoint flow would refuse (a private turn, a PII pattern or an open PII task). `enforce` is not wired: it waits until agent-mem publishes its handoff brief (agent-mem#796).
+
 ## Context headroom admission for new work (#802)
 
 `context.max_assignment_used` is a separate, default-off admission threshold.
