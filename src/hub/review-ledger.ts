@@ -67,11 +67,20 @@ function coverageOf(packet: PacketBundle["packet"], given: unknown): Coverage {
   const reviewed = Array.isArray(c.reviewed) ? c.reviewed.filter((p): p is string => typeof p === "string" && p.trim() !== "").map(stored) : [];
   const skipped = Array.isArray(c.skipped) ? c.skipped.flatMap((s: { path?: unknown; reason?: unknown } | null) =>
     s && typeof s.path === "string" && s.path.trim() !== "" && typeof s.reason === "string" && s.reason.trim() ? [{ path: stored(s.path), reason: stored(s.reason) }] : []) : [];
-  const accounted = new Set([...reviewed, ...skipped.map(s => s.path)]);
+  // Units are raw packet paths: match them on the trimmed raw path, and keep `stored` for the record-to-record comparison only.
+  const accounted = new Set([
+    ...(Array.isArray(c.reviewed) ? c.reviewed.filter((p): p is string => typeof p === "string").map(p => p.trim()) : []),
+    ...(Array.isArray(c.skipped) ? c.skipped.flatMap((x: { path?: unknown } | null) => x && typeof x.path === "string" ? [x.path.trim()] : []) : []),
+  ]);
   // A unit the verdict did not account for is recorded as skipped, never as reviewed: the gate then names it, which is the truth.
   for (const unit of packet.units) if (!accounted.has(unit.path)) skipped.push({ path: unit.path, reason: "not accounted for in the verdict's coverage" });
   return { reviewed, skipped };
 }
+/** True when `id` was settled after the newest record that reports it: a later rejection reporting it again needs a new settling. */
+const settledSince = (events: ReturnType<typeof readLedger>, head: string, id: string): boolean => {
+  const lastReport = events.findLastIndex(e => e.type === "record" && e.record.findings.some(f => f.id === id));
+  return events.some((e, i) => i > lastReport && e.type === "resolve" && e.head === head && e.finding === id);
+};
 const sameCoverage = (a: Coverage, b: Coverage): boolean => {
   const key = (c: Coverage) => JSON.stringify([[...c.reviewed].sort(), c.skipped.map(x => [x.path, x.reason]).sort()]);
   return key(a) === key(b);
@@ -119,6 +128,7 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget)
     // (its own coverage, its own findings); the resolve branch would keep the rejection's skips. The same coverage takes the resolve branch.
     const priorRecords = events.filter((e): e is Extract<typeof e, { type: "record" }> => e.type === "record" && e.record.packet.id === packet.id);
     const rejection = priorRecords.findLast(e => e.record.verdict === "changes_requested")?.record;
+    const settles = !input.person && input.verdict === "approved" && rejection !== undefined;
     const replace = !input.person && input.verdict === "approved" && rejection !== undefined && !sameCoverage(rejection.coverage, coverageOf(packet, input.coverage));
     const resolvable = known !== undefined && input.findings.every(f => known.has(f.id)) && unmet.every(f => known.has(f.id));
     if (!replace && known !== undefined && resolvable && existing?.type === "record") return resolveKnown(cwd, input, packet.subject.head, events, existing.record, new Set(unmet.map(f => f.id)));
@@ -141,11 +151,12 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget)
     const coverage = report.coverage;
     const newest = priorRecords.at(-1)?.record;
     // A retry of the same approval finds its own record newest, with the same coverage and the same findings: it writes none again.
-    const identical = replace && newest !== undefined && newest.verdict === "approved" && sameCoverage(newest.coverage, coverage)
+    const identical = settles && newest !== undefined && newest.verdict === "approved" && sameCoverage(newest.coverage, coverage)
       && JSON.stringify(newest.findings.map(f => [f.id, f.disposition]).sort()) === JSON.stringify(findings.map(f => [f.id, f.disposition]).sort());
     if (identical) return settleReplaced(cwd, input, packet.subject.head, events, priorRecords, new Set(findings.filter(f => f.disposition === "open").map(f => f.id)), target.resolve ?? resolveFinding);
     const done = recordReview(cwd, report, { label: `hub task ${input.task}`, ...(input.implementer ? { implementer: input.implementer } : {}) });
-    if (replace) settleReplaced(cwd, input, packet.subject.head, readLedger(cwd), priorRecords, new Set(findings.filter(f => f.disposition === "open").map(f => f.id)), target.resolve ?? resolveFinding);
+    // Every peer approval that follows a rejection and writes a record settles the rejection's dropped blockers, same coverage or not.
+    if (settles) settleReplaced(cwd, input, packet.subject.head, readLedger(cwd), priorRecords, new Set(findings.filter(f => f.disposition === "open").map(f => f.id)), target.resolve ?? resolveFinding);
     // `accepted` is a person's decision and a report cannot carry it: the finding is recorded open, then resolved.
     if (input.person) for (const f of accepted) resolveFinding(cwd, f.id, { as: "accepted", person: true, head: input.head, ...(input.pr === undefined ? {} : { pr: input.pr }), ...(f.rationale ? { rationale: f.rationale } : { rationale: `accepted by the person in hub task ${input.task}` }) });
     const signal = input.pr === undefined ? undefined : roundSignal(readLedger(cwd), input.pr, settings.stopAfter);
@@ -165,12 +176,22 @@ function settleReplaced(cwd: string, input: HubReviewRecord, head: string, event
   priorRecords: readonly { record: { findings: RecordFinding[]; verdict: string } }[], carried: ReadonlySet<string>, resolve: typeof resolveFinding): LedgerOutcome {
   let count = 0;
   const done = new Set<string>();
+  // An id the approval lists with another disposition is settled with that disposition and its evidence, never as `fixed`.
+  for (const f of input.findings) {
+    if (f.disposition === "open" || f.disposition === "accepted") continue;
+    done.add(f.id);
+    if (events.some(e => e.type === "resolve" && e.head === head && e.finding === f.id && e.as === f.disposition)) continue;
+    resolve(cwd, f.id, { as: f.disposition, person: input.person, head, ...(input.pr === undefined ? {} : { pr: input.pr }),
+      ...(f.disposition === "false_positive" ? { evidence: [`hub task ${input.task} review by ${input.reviewer}`] } : {}),
+      ...(f.rationale ? { rationale: f.rationale } : {}) });
+    count++;
+  }
   for (const { record } of priorRecords) {
     if (record.verdict !== "changes_requested") continue;
     for (const f of record.findings) {
       if (f.severity !== "blocking" || f.disposition !== "open" || carried.has(f.id) || done.has(f.id)) continue;
       done.add(f.id);
-      if (events.some(e => e.type === "resolve" && e.head === head && e.finding === f.id)) continue;
+      if (settledSince(events, head, f.id)) continue;
       resolve(cwd, f.id, { as: "fixed", person: input.person, head, ...(input.pr === undefined ? {} : { pr: input.pr }),
         rationale: `settled by the approval of ${input.reviewer} in hub task ${input.task}` });
       count++;
@@ -203,7 +224,7 @@ function resolveKnown(cwd: string, input: HubReviewRecord, head: string, events:
     const carried = new Set([...input.findings.filter(f => f.disposition === "open").map(f => f.id), ...generated]);
     for (const f of record.findings) {
       if (f.severity !== "blocking" || f.disposition !== "open" || carried.has(f.id) || settled.has(f.id)) continue;
-      if (events.some(e => e.type === "resolve" && e.head === head && e.finding === f.id)) continue;
+      if (settledSince(events, head, f.id)) continue;
       resolveFinding(cwd, f.id, { as: "fixed", person: input.person, head, ...(input.pr === undefined ? {} : { pr: input.pr }),
         rationale: `settled by the approval of ${input.reviewer} in hub task ${input.task}` });
       count++;

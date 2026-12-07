@@ -356,3 +356,36 @@ test("#2015 AC4: retrying an identical approval whose coverage has surrounding w
   expect(recordCount(dir)).toBe(records);
   expect(gateReport(dir, { head }).ok).toBe(true);
 });
+
+test("#2015 review: a blocker the replacing approval marks false_positive stays false_positive, never fixed", () => {
+  const { dir, head, units } = fixture();
+  recordHubReview(input(head, units, { verdict: "changes_requested", coverage: { reviewed: [units[0]!] }, findings: [finding("bugs:x")] }), target(dir));
+  recordHubReview(input(head, units, { findings: [finding("bugs:x", { disposition: "false_positive" })] }), target(dir));
+  const resolves = readLedger(dir).filter(e => e.type === "resolve" && e.finding === "bugs:x");
+  expect(resolves.map(e => e.type === "resolve" && e.as)).toEqual(["false_positive"]);
+  expect(gateReport(dir, { head }).ok).toBe(true);
+});
+
+test("#2015 review: same coverage plus a new nit still settles the rejection's dropped blockers", () => {
+  const { dir, head, units } = fixture();
+  recordHubReview(input(head, units, { verdict: "changes_requested", findings: [finding("bugs:x")] }), target(dir));
+  recordHubReview(input(head, units, { findings: [finding("bugs:new", { severity: "nit" })] }), target(dir));
+  expect(gateReport(dir, { head }).open.join("\n")).not.toContain("bugs:x");
+  expect(gateReport(dir, { head }).ok).toBe(true);
+});
+
+test("#2015 review: reject, approve, reject, approve settles the blocker again", () => {
+  const { dir, head, units } = fixture();
+  const reject = () => recordHubReview(input(head, units, { verdict: "changes_requested", findings: [finding("bugs:x")] }), target(dir));
+  reject();
+  recordHubReview(input(head, units, { findings: [finding("bugs:first-nit", { severity: "nit" })] }), target(dir));
+  reject();
+  recordHubReview(input(head, units, { findings: [finding("bugs:second-nit", { severity: "nit" })] }), target(dir));
+  expect(gateReport(dir, { head }).open.join("\n")).not.toContain("bugs:x");
+});
+
+test("#2015 review: framed coverage paths still match the packet units", () => {
+  const { dir, head, units } = fixture();
+  recordHubReview(input(head, units, { coverage: { reviewed: units.map(u => ` ${u} `) } }), target(dir));
+  expect(gateReport(dir, { head }).open.join("\n")).not.toContain("coverage:");
+});
