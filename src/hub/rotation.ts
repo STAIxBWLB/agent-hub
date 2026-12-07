@@ -63,6 +63,7 @@ export class RotationPolicy {
 }
 
 /** What the daemon knows about how a peer is attached; every field is a fact read from the live adapter. */
+// used-by: test/rotation.test.ts
 export interface AttachmentFacts {
   /** The hub has a live adapter for the peer. */
   owned: boolean;
