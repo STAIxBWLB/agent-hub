@@ -27,8 +27,13 @@ export function arevContractOk(contract: unknown): boolean {
   return match !== null && Number(match[1]) === AREV_CONTRACT_RANGE.major && Number(match[2]) >= AREV_CONTRACT_RANGE.minMinor;
 }
 
+/** A repair that does not run through this hub (the hub may be what refuses): asuite, or a global install when asuite is absent. */
+export function arevRepairHint(target = "the release you want"): string {
+  return `run \`asuite update arev ahub\`, or, when asuite is absent, \`bun add -g @staix/agent-hub@${target}\``;
+}
+
 /** Refuse a loaded AREV core whose contract this hub does not support, naming the fix. */
 export function assertArevContract(contract: unknown): void {
   if (arevContractOk(contract)) return;
-  throw new Error(`the loaded @staix/agent-review declares CORE_CONTRACT ${JSON.stringify(contract)}, which this hub does not support (needs ${AREV_CONTRACT_RANGE.major}.${AREV_CONTRACT_RANGE.minMinor}.x or a later 1.x minor); install an agent-review release in ${AREV_RANGE} or upgrade agent-hub`);
+  throw new Error(`the loaded @staix/agent-review declares CORE_CONTRACT ${JSON.stringify(contract)}, which this hub does not support (needs ${AREV_CONTRACT_RANGE.major}.${AREV_CONTRACT_RANGE.minMinor}.x or a later 1.x minor); install an agent-review release in ${AREV_RANGE} or upgrade agent-hub: ${arevRepairHint()}`);
 }

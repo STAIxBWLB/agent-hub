@@ -78,6 +78,14 @@ test("recovery rejects invalid AREV pins, layout and dependencies", () => {
       const core = join(review, "src", "core.ts");
       writeFileSync(core, readFileSync(core, "utf8").replace(/export const CORE_CONTRACT = "([^"]*)"/, 'export const CORE_CONTRACT = "1.3" + ".0"'));
     }],
+    ["initializer continued on the next line", "could not establish the agent-review core contract without executing", () => {
+      const core = join(review, "src", "core.ts");
+      writeFileSync(core, readFileSync(core, "utf8").replace(/export const CORE_CONTRACT = "([^"]*)";/, 'export const CORE_CONTRACT = "1.3"\n  + ".0";'));
+    }],
+    ["unsupported contract names a repair outside this hub", "asuite update arev ahub.*bun add -g @staix/agent-hub@", () => {
+      const core = join(review, "src", "core.ts");
+      writeFileSync(core, readFileSync(core, "utf8").replace(/export const CORE_CONTRACT = "[^"]*"/, 'export const CORE_CONTRACT = "2.0.0"'));
+    }],
     ["extra dependency", "declares an unsupported dependency", () => {
       changeReviewManifest(value => { value.dependencies = { ...(value.dependencies as object), extra: "1.0.0" }; });
     }],

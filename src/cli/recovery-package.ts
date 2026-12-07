@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { hubHome, realPath } from "../hub/project.ts";
 import { Registry } from "../hub/registry.ts";
-import { arevContractOk, arevVersionInRange, isArevFloorRange } from "../hub/arev-range.ts";
+import { arevContractOk, arevRepairHint, arevVersionInRange, isArevFloorRange } from "../hub/arev-range.ts";
 import { AGENT_MEM_HOST_API_RANGE, agentMemHostApiOk, agentMemVersionInRange, isAgentMemFloorRange, readHostApiConstants } from "../hub/agent-mem-range.ts";
 import { MEMORY_RUNTIME_LAYOUTS, REVIEW_RUNTIME_LAYOUT } from "../hub/runtime-package-assets.ts";
 import { parseSessionContract, type SessionContract } from "../hub/upgrade-session-contract.ts";
@@ -192,10 +192,10 @@ function reviewRuntime(root: string, memory: RuntimePackage | undefined, output:
   // The contract is read from the package's own core entry, never imported: the preserved package must not run at capture time.
   // Only one complete string literal counts (optionally typed, ending in `;` or the line end): a concatenation, template or identifier cannot be
   // read without running the package.
-  const contract = /^\s*export\s+const\s+CORE_CONTRACT\s*(?::\s*string\s*)?=\s*(?:"([^"\\\n]*)"|'([^'\\\n]*)')\s*(?:;|$)/m
+  const contract = /^\s*export\s+const\s+CORE_CONTRACT\s*(?::\s*string\s*)?=\s*(?:"([^"\\\n]*)"|'([^'\\\n]*)')[ \t]*;/m
     .exec(readFileSync(entry, "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ""));
-  if (!legacyExact && !contract) return refuse("recovery could not establish the agent-review core contract without executing the package (CORE_CONTRACT must be one string literal in src/core.ts); install an agent-review release in the declared range");
-  if (!legacyExact && !arevContractOk(contract?.[1] ?? contract?.[2])) return refuse(`the agent-review core contract ${JSON.stringify(contract?.[1] ?? contract?.[2])} is unsupported (needs 1.3.x or a later 1.x minor)`);
+  if (!legacyExact && !contract) return refuse(`recovery could not establish the agent-review core contract without executing the package (CORE_CONTRACT must be one string literal ending in a semicolon on its line in src/core.ts); install an agent-review release in the declared range, then ${arevRepairHint()}`);
+  if (!legacyExact && !arevContractOk(contract?.[1] ?? contract?.[2])) return refuse(`the agent-review core contract ${JSON.stringify(contract?.[1] ?? contract?.[2])} is unsupported (needs 1.3.x or a later 1.x minor); ${arevRepairHint()}`);
   const required = installed.dependencies;
   if (!required || typeof required !== "object" || Array.isArray(required)
     || Object.keys(required).some(key => !["@staix/agent-mem", "@staix/cli-output", "@staix/mcp-stdio"].includes(key))

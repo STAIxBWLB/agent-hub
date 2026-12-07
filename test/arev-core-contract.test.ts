@@ -17,6 +17,18 @@ test("loading the hub's AREV core boundary never throws; the first AREV operatio
   expect(typeof ledger.recordHubReview).toBe("function");
 });
 
+test("every callable taken from the core refuses on an unsupported contract; a plain import still loads", async () => {
+  const core = await import("../src/hub/arev-core.ts");
+  const real = core.arevCoreSeam.contract;
+  try {
+    core.arevCoreSeam.contract = "2.0.0";
+    expect(() => core.parseReviewFindings({}, "head")).toThrow(/does not support/);
+    expect(() => core.sanitize("x")).toThrow(/asuite update arev ahub/);
+    expect(() => core.assertArevCore()).toThrow(/bun add -g @staix\/agent-hub@/);
+  } finally { core.arevCoreSeam.contract = real; }
+  expect(core.sanitize("x")).toBe("x");
+});
+
 test("the supported AREV contract range is major 1, minor 3 or later, and the refusal names the fix", () => {
   for (const ok of ["1.3.0", "1.4.2", "1.10.0"]) expect(arevContractOk(ok), ok).toBe(true);
   for (const bad of ["1.2.0", "1.1.0", "2.0.0", "0.9.0", "1.3", undefined, 1.3]) expect(arevContractOk(bad), String(bad)).toBe(false);
