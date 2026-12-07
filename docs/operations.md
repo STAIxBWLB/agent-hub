@@ -5953,6 +5953,11 @@ action. Old pending receipts carry no proof of a past refusal and stay pending
 across startup. Conductor assignment and escalation entry checks explicitly opt
 into refusal typing; internal escalation after a saved review remains generic.
 
+When a pending receipt's cause is the hub's own wording (`PostEffectFailure`), the
+first response and the hub log carry that class and one bounded line; any other
+failure's message stays out of both. Repeating the same pending call returns only
+the reconciliation warning.
+
 Pi exit records show code or signal, turn/tool activity, whether teardown was
 expected, startup status, and the last tool's name without arguments. An
 unobserved native-terminal exit records unknown OS status. The console notice

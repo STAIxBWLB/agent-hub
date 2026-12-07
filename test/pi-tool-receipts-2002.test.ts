@@ -45,6 +45,25 @@ test("#2002 S1 a hub-worded post-effect failure keeps its class and message and 
   } finally { await ledger.close(); rmSync(f.dir, { recursive: true, force: true }); }
 });
 
+test("#1409 round 7 a hint appended to the message after the throw never reaches the receipt or the hub log", async () => {
+  const f = fixture(), lines: string[] = [];
+  const ledger = new PiToolReceipts(f.file, { warn: line => lines.push(line) });
+  try {
+    const hint = "[agent-hub] a held delivery for pi is waiting: delivery d-9f3c (hub_inbox reads it)";
+    const shown = await ledger.execute("s", "hinted", "hub_task_done", {}, async () => {
+      const error = new PostEffectFailure("managed branch was pushed; the push failed (hub.log records its exit status and a fixed category); the commit is kept");
+      // What the daemon does after a throw (daemon.ts:5098-5104): the hint is appended to the mutable message, not to the wording.
+      error.message += `\n\n${hint}`;
+      throw error;
+    });
+    expect(shown).toBe(`${REFUSAL} (PostEffectFailure: managed branch was pushed; the push failed (hub.log records its exit status and a fixed category); the commit is kept)`);
+    expect(shown).not.toContain("d-9f3c");
+    expect(shown).not.toContain("held delivery");
+    expect(lines.at(-1)).toBe(`pi tool hub_task_done stayed unsettled: ${shown}`);
+    expect(lines.at(-1)).not.toContain("d-9f3c");
+  } finally { await ledger.close(); rmSync(f.dir, { recursive: true, force: true }); }
+});
+
 test("#1409 finding 2 an unmarked error's message is withheld from both the receipt and the log", async () => {
   const f = fixture(), lines: string[] = [];
   const ledger = new PiToolReceipts(f.file, { warn: line => lines.push(line) });

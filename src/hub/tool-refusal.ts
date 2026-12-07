@@ -11,8 +11,14 @@ export class PreEffectToolRefusal extends Error {
  * hub-authored, so a hub receipt may show it to the peer; a generic subprocess or storage error may not, because its text can carry stderr.
  */
 export class PostEffectFailure extends Error {
+  /**
+   * #1409 round 7: the hub's own wording, as it was thrown. `message` can grow afterwards — the daemon appends a held-delivery hint that names
+   * delivery ids — so a receipt renders this field instead of the mutable message. Named to avoid Error.cause.
+   */
+  readonly causeText: string;
   constructor(message: string) {
     super(message);
     this.name = "PostEffectFailure";
+    this.causeText = message;
   }
 }

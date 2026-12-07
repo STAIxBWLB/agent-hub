@@ -58,9 +58,9 @@ function receiptFailureDetail(error: unknown): string {
   const named = (value: unknown): string | undefined => typeof value === "string" && /^[A-Za-z][A-Za-z0-9]{0,40}$/u.test(value) && value !== "Error" ? value : undefined;
   const kind = named(source?.name) ?? named(source?.constructor?.name) ?? "Error";
   if (!(error instanceof PostEffectFailure)) return `${kind}: message withheld (a subprocess or storage failure, whose output may carry a credential)`;
-  // #1409 round 4: this text is the hub's own wording, never a subprocess's, so only the bound is enforced here (one line, capped length).
-  // Credentials are kept out at the source: the worktree logs a fixed category instead of stderr, and nothing screens text at this sink.
-  const message = boundedLine(error.message);
+  // #1409 round 7: the field the constructor set, never `message` — the daemon appends a held-delivery hint (with delivery ids) to the message
+  // after a throw, and that text must not reach a receipt or hub.log. Only the bound is enforced here, since this wording is the hub's own.
+  const message = boundedLine(error.causeText);
   return message ? `${kind}: ${message}` : kind;
 }
 
