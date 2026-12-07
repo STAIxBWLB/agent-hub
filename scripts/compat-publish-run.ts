@@ -11,8 +11,18 @@ export interface GithubAPI { request(method: "GET" | "POST" | "PATCH", route: st
 export interface CompatPublisherInput { preparedDir: string; repository: string; sourceBaseSha: string; dryRun: boolean; validateOnly?: boolean }
 export interface CompatPublisherResult { dryRun: boolean; sourceBaseSha: string; actions: CompatPublishPlan["actions"]; pullRequests: { number: number; head: string; id: string; version: string }[]; skipped?: { number: number; id: string; version: string; state: "merged" | "closed" }[]; blocked?: { number: number; id: string; version: string; refusal: "manual-head" }[] }
 export class GithubApiError extends Error { readonly status: number; constructor(status: number) { super("GitHub request failed; inspect the workflow request status"); this.status = status; } }
-export class CompatPublisherError extends Error { readonly causeClass: string; constructor(causeClass: string) { super(`compat publisher refused (${causeClass}); inspect the trusted preparation and bot branch before retrying`); this.causeClass = causeClass; } }
-const fail = (cause: string): never => { throw new CompatPublisherError(cause); };
+// #1968 advisory 1: a refusal may name the half state it left behind, so a person can see that the retry is safe. The
+// detail is rendered only when it is built from the characters a validated branch name, PR number or fixed phrase uses;
+// PR, issue or comment text never reaches a log through it.
+const DETAIL = /^[A-Za-z0-9 .,:;#/()_-]{1,200}$/;
+export class CompatPublisherError extends Error {
+  readonly causeClass: string;
+  constructor(causeClass: string, detail?: string) {
+    super(`compat publisher refused (${causeClass})${detail !== undefined && DETAIL.test(detail) ? `: ${detail}` : ""}; inspect the trusted preparation and bot branch before retrying`);
+    this.causeClass = causeClass;
+  }
+}
+const fail = (cause: string, detail?: string): never => { throw new CompatPublisherError(cause, detail); };
 const SHA = /^[a-f0-9]{40}$/, HASH = /^[a-f0-9]{64}$/, ID = /^[a-z][a-z0-9-]{0,63}$/;
 const VERSION = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 const JSON_CAP = 4 * 1024 * 1024, ASSET_CAP = 64 * 1024 * 1024, TOTAL_CAP = 128 * 1024 * 1024, ISSUE_PAGES = 10, PULL_PAGES = 100;
@@ -142,12 +152,12 @@ async function ref(api: GithubAPI, base: string, branch: string): Promise<string
   const value = await optional(api, `${base}/git/ref/heads/${branch}`); return value === undefined ? undefined : sha(object(object(value).object).sha);
 }
 const BEGIN = "<!-- agent-compat-publisher:start -->", END = "<!-- agent-compat-publisher:end -->", META = "<!-- agent-compat-publisher:v1 ";
-interface Ownership { id: string; version: string; sourceBaseSha: string; head: string; tree: string; receiptPath: string; receiptSha256: string }
+export interface Ownership { id: string; version: string; sourceBaseSha: string; head: string; tree: string; receiptPath: string; receiptSha256: string }
 function title(id: string, version: string): string { return `chore(compat): verify ${id} ${version}`; }
-function managed(owner: Ownership): string {
+export function managed(owner: Ownership): string {
   return `${BEGIN}\nRefs #888 and #1248.\n\nModel-free compatibility receipt for ${owner.id} ${owner.version}.\nReceipt: \`${owner.receiptPath}\`.\nSource base: \`${owner.sourceBaseSha}\`.\nHead: \`${owner.head}\`.\n\nReview and exact-head checks are required; this PR is never auto-merged.\n\n${META}${JSON.stringify(owner)} -->\n${END}`;
 }
-function ownership(body: string, id: string, version: string): { owner: Ownership; prefix: string; suffix: string } {
+export function ownership(body: string, id: string, version: string): { owner: Ownership; prefix: string; suffix: string } {
   if (body.split(BEGIN).length !== 2 || body.split(END).length !== 2 || body.split(META).length !== 2) return fail("bot-marker");
   const start = body.indexOf(BEGIN), end = body.indexOf(END) + END.length, marker = body.indexOf(META), finish = body.indexOf(" -->", marker);
   let value: unknown; try { value = JSON.parse(body.slice(marker + META.length, finish)); } catch { return fail("bot-marker"); }
@@ -291,7 +301,13 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     if (blockedBy) { blocked.push({ ...blockedBy, refusal: "manual-head" }); continue; }
     const rawCollisions = rows.filter(value => { const row = object(value); return row.state === "open" && object(row.head).ref === action.branch; });
     const pull = pulls.find(p => p.state === "open" && p.branch === action.branch), currentRef = await ref(api, base, action.branch);
-    if (rawCollisions.length > 1 || rawCollisions.length && !pull || currentRef && !pull || action.kind === "update-pr" && pull?.number !== action.number) fail("branch-collision");
+    if (rawCollisions.length > 1 || rawCollisions.length && !pull || currentRef && !pull || action.kind === "update-pr" && pull?.number !== action.number) {
+      // #1968 advisory 2: a settled bot PR whose head was changed by hand leaves its branch behind, and force:false means
+      // that branch can never be re-used. Name the PR and the next step rather than a collision a person has to reconstruct.
+      const stale = currentRef && !pull && !rawCollisions.length ? notes.skipped.find(row => `compat/${row.id}-${row.version}` === action.branch) : undefined;
+      if (stale) fail("stale-bot-branch", `branch ${action.branch} still points at the ${stale.state} bot PR #${stale.number} whose head was changed by hand; delete the branch or inspect that PR by hand`);
+      fail("branch-collision");
+    }
     if (pull) await verifyOwned(api, base, pull);
     work.push({ action, bundle: data.bundles.get(`${action.id}-${action.version}`)!, ...(pull ? { pull } : {}) });
   }
@@ -340,8 +356,20 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     if (!result.pullRequests.some(p => p.id === action.id && p.version === action.replacementVersion)) fail("replacement-not-ready");
     const current = botPull(await api.request("GET", `${base}/pulls/${action.number}`), input.repository, manifest);
     if (!current || current.state !== "open") fail("supersede-owner"); await verifyOwned(api, base, current!); await assertBase();
-    await api.request("POST", `${base}/issues/${action.number}/comments`, { body: `Superseded by the successful compatibility candidate ${action.replacementVersion} on \`${action.replacementBranch}\`. Review the replacement PR and its checks. Refs #888.` });
-    await api.request("PATCH", `${base}/pulls/${action.number}`, { state: "closed" });
+    // #1968 advisory 1: the note and the close are two writes, so a close refused after the note is retried without a
+    // second note. The comment list is read through the same bounded inventory as the other inventories.
+    const note = `Superseded by the successful compatibility candidate ${action.replacementVersion} on \`${action.replacementBranch}\`. Review the replacement PR and its checks. Refs #888.`;
+    const noted = (await inventory(api, `${base}/issues/${action.number}/comments`, ISSUE_PAGES)).some(value => object(value).body === note);
+    if (!noted) await api.request("POST", `${base}/issues/${action.number}/comments`, { body: note });
+    try { await api.request("PATCH", `${base}/pulls/${action.number}`, { state: "closed" }); }
+    catch (error) {
+      // A failed call may still have closed it (a bad body after a 2xx): re-read, continue when closed, refuse only while it is open.
+      const again = await api.request("GET", `${base}/pulls/${action.number}`).then(value => object(value), () => undefined);
+      if (again?.state === "closed") continue;
+      const why = error instanceof GithubApiError ? `status ${error.status}` : "transport";
+      fail("supersede-close-refused", again === undefined
+        ? `PR #${action.number} carries the supersede note; close unconfirmed: state could not be re-read (${why}); rerun the publisher to close it`
+        : `PR #${action.number} carries the supersede note and is still open (${why}); rerun the publisher to close it`); }
   }
   const changes = new Map<string, string | undefined>(verified.map(id => [id, undefined]));
   for (const action of plan.actions) if (action.kind === "update-drift") changes.set(action.id, driftBlock(action));

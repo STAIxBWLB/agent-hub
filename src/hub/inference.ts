@@ -1,6 +1,6 @@
 import { INFERENCE_BACKOFF_SETTING, INFERENCE_DIGEST_ITEMS_SETTING, INFERENCE_DIGEST_CHARS_SETTING } from "./operational-settings.ts";
 import type { MlxHandle } from "../models/mlx.ts";
-import type { ChatMessage, OmniRoute } from "../omniroute/client.ts";
+import { gatewayUnavailable, type ChatMessage, type OmniRoute } from "../omniroute/client.ts";
 import { CLASSES, type TaskClass } from "./board.ts";
 import { DIGEST, newEnvelope, type Envelope } from "./envelope.ts";
 import { buildEscalationRequest } from "../models/route/hub-prompts.ts";
@@ -83,7 +83,7 @@ export class Inference {
     try {
       // No gateway configured is the normal state of a fresh install; one that is configured but unreachable costs a
       // probe every time, so both back off.
-      if (!(await this.d.omni.base())) return this.backOff("no gateway configured or reachable", quiet);
+      if (!(await this.d.omni.base())) throw gatewayUnavailable(this.d.omni, "no gateway configured or reachable");
       if (signal.aborted || allowed?.() === false) return undefined;
       const messages = [{ role: "system" as const, content: system }, { role: "user" as const, content: user }];
       const body = { model: pinnedModel ?? this.d.fixedModel(), messages, max_tokens: maxTokens };
