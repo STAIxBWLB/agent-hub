@@ -27,12 +27,12 @@ export type PostEffectCause =
 
 /** The one wording a receipt or a log line may show for a cause. Fixed text, never interpolated. */
 export const POST_EFFECT_CAUSE_TEXT: Record<PostEffectCause, string> = {
-  "commit-push-failed": "the hub could not finish its commit or push; the worktree commit is kept",
+  "commit-push-failed": "the hub could not confirm its commit or push; verify the branch head and the remote before relying on the commit",
   "authority-changed": "task authority changed after the commit; read the task before retrying",
   "origin-changed": "the project origin changed after the push; check the origin before retrying",
   "pr-identity-unavailable": "the pull request identity is unavailable after the push; inspect the task before retrying",
   "completion-refused": "the worktree was committed before completion was refused; the commit is kept",
-  "check-commit-failed": "the managed check worktree could not be committed; read the task before retrying",
+  "check-commit-failed": "the managed check worktree commit or push did not finish; check the worktree branch and the remote before retrying",
   "check-unavailable": "the check runner or the task authority changed after the commit; read the task before retrying",
   "check-runner-busy": "the check runner is busy; the commit is recorded, retry hub_check_start",
   "check-runner-refused": "the check runner refused the check; the commit is recorded, retry hub_check_start",

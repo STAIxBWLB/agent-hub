@@ -34,7 +34,7 @@ describe("a coded post-effect failure", () => {
       expect(receipt).toContain("error: tool outcome is uncertain; stop and reconcile it, do not repeat the effect");
       expect(receipt).toContain(`(PostEffectFailure: ${POST_EFFECT_CAUSE_TEXT[code]})`);
       expect(receipt).not.toContain("withheld");
-      expect(lines.at(-1)).toBe(`pi tool hub_task_done stayed unsettled: ${code}`);
+      expect(lines.at(-1)).toBe(`pi tool unknown stayed unsettled: ${code}`);
     }
     expect(lines).toHaveLength(CODES.length);
     expect(CODES.length).toBeGreaterThan(4);
@@ -47,7 +47,7 @@ describe("a coded post-effect failure", () => {
     (drifted as { message: string }).message += ` [delivery held; hub delivery ids d1,d2; hint for ${TOKEN}]`;
     expect(await hinted.call(drifted)).toBe(bearing);
     expect(hinted.lines).toEqual(plain.lines);
-    expect(hinted.lines[0]).toBe("pi tool hub_task_done stayed unsettled: check-runner-busy");
+    expect(hinted.lines[0]).toBe("pi tool unknown stayed unsettled: check-runner-busy");
   });
 
   test("an authority change during the awaited PR lookup keeps its code", async () => {
@@ -59,7 +59,7 @@ describe("a coded post-effect failure", () => {
     expect((failure as PostEffectFailure).cause).toBe("authority-changed");
     const receipt = await call(failure);
     expect(receipt).toContain(POST_EFFECT_CAUSE_TEXT["authority-changed"]);
-    expect(lines[0]).toBe("pi tool hub_task_done stayed unsettled: authority-changed");
+    expect(lines[0]).toBe("pi tool unknown stayed unsettled: authority-changed");
   });
 });
 
@@ -70,10 +70,10 @@ describe("anything else", () => {
     expect(failure).toBeInstanceOf(Error);
     expect(failure).not.toBeInstanceOf(PostEffectFailure);
     const receipt = await call(failure);
-    expect(receipt).toContain("message withheld");
+    expect(receipt).toContain("(withheld: ");
     expect(receipt).not.toContain(TOKEN);
     expect(receipt).not.toContain("authentication");
-    expect(lines[0]).toBe("pi tool hub_task_done stayed unsettled: Error: message withheld");
+    expect(lines[0]).toBe("pi tool unknown stayed unsettled: withheld");
     expect(lines[0]).not.toContain(TOKEN);
   });
 
@@ -82,8 +82,8 @@ describe("anything else", () => {
     const failure = await managedTaskPullRequest({ ...PR, current: () => {} }, async () => ({ code: 1, stdout: "" })).catch(error => error);
     expect(failure).not.toBeInstanceOf(PostEffectFailure);
     const receipt = await call(failure);
-    expect(receipt).toContain("message withheld");
-    expect(lines[0]).toContain("message withheld");
+    expect(receipt).toContain("(withheld: ");
+    expect(lines[0]).toBe("pi tool unknown stayed unsettled: withheld");
   });
 
   test("a plain Error carrying a token-like string reaches neither sink", async () => {
@@ -92,6 +92,24 @@ describe("anything else", () => {
     expect(receipt).not.toContain(TOKEN);
     expect(receipt).not.toContain("Authorization");
     expect(lines.join("\n")).not.toContain(TOKEN);
-    expect(lines[0]).toBe("pi tool hub_task_done stayed unsettled: Error: message withheld");
+    expect(lines[0]).toBe("pi tool unknown stayed unsettled: withheld");
+  });
+
+  test("an error name its thrower chose reaches neither sink", async () => {
+    const { lines, call } = rig();
+    class Mystery extends Error { override name = "SneakyToken"; }
+    const receipt = await call(new Mystery(`boom for ${TOKEN}`));
+    expect(receipt).not.toContain("SneakyToken");
+    expect(receipt).not.toContain(TOKEN);
+    expect(receipt).toContain("(withheld: ");
+    expect(lines.join("\n")).not.toContain("SneakyToken");
+    expect(lines[0]).toBe("pi tool unknown stayed unsettled: withheld");
+  });
+
+  test("a tool name the request chose is never logged", async () => {
+    const { lines, call } = rig();
+    const receipt = await call(new PostEffectFailure("completion-refused"), "evil_tool_name");
+    expect(lines[0]).toBe("pi tool unknown stayed unsettled: completion-refused");
+    expect(receipt).not.toContain("evil_tool_name");
   });
 });

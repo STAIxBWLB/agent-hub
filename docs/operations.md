@@ -5955,10 +5955,11 @@ into refusal typing; internal escalation after a saved review remains generic.
 A hub call that throws after its effect may already exist throws
 `PostEffectFailure`, which carries a closed cause code rather than a sentence.
 A Pi receipt renders `outcome uncertain` plus that code's fixed wording from
-one table, and `hub.log` gets one line naming the tool and the code; neither
-sink reads an error message, so a subprocess output, a wrapped runner rejection
-or a held-delivery hint appended to the message cannot reach them. Everything
-else stays `message withheld`. The codes are `commit-push-failed`,
+one table, and `hub.log` gets one line with the code and a fixed `unknown` tool
+label; neither sink reads an error message or an error name, and neither echoes
+the tool name a request chose, so a subprocess output, a wrapped runner
+rejection or a held-delivery hint appended to the message cannot reach them.
+Everything else renders and logs as `withheld`. The codes are `commit-push-failed`,
 `authority-changed`, `origin-changed`, `pr-identity-unavailable`,
 `completion-refused`, `check-commit-failed`, `check-unavailable`,
 `check-runner-busy` and `check-runner-refused`. A catch that wraps an error

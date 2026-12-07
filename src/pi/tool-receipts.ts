@@ -6,16 +6,13 @@ import { POST_EFFECT_CAUSE_TEXT, PostEffectFailure, PreEffectToolRefusal, type P
 
 /** #2002 S1a: the one string a Pi tool call nothing can settle ends with. It never repeats an effect and never quotes an error. */
 const PI_UNSETTLED = "error: tool outcome is uncertain; stop and reconcile it, do not repeat the effect";
-const TOOL_NAME = /^[a-z][a-z0-9_.:-]{0,63}$/;
 /** Where the hub logs one line about an unsettled Pi tool call: the tool name and, for a coded failure, its code. */
 interface PiReceiptLog { warn(line: string): void }
 
-function receiptFailureDetail(error: unknown): { kind: string; text: string; cause?: PostEffectCause } {
-  const name = error instanceof Error && typeof error.name === "string" ? error.name : "";
-  const kind = /^[A-Za-z][A-Za-z0-9_.]{0,48}$/.test(name) ? name : "Error";
-  // A coded failure says what happened in fixed words; its message is never read, so a held-delivery hint or a subprocess output cannot be shown.
-  if (error instanceof PostEffectFailure && Object.hasOwn(POST_EFFECT_CAUSE_TEXT, error.cause)) return { kind, text: POST_EFFECT_CAUSE_TEXT[error.cause], cause: error.cause };
-  return { kind, text: "message withheld (its text can carry a subprocess output or a credential)" };
+function receiptFailureDetail(error: unknown): { label: string; text: string; cause?: PostEffectCause } {
+  // #2002 S1a: both labels are fixed text. An error name is a writable property its thrower chooses, so neither sink renders it.
+  if (error instanceof PostEffectFailure && Object.hasOwn(POST_EFFECT_CAUSE_TEXT, error.cause)) return { label: "PostEffectFailure", text: POST_EFFECT_CAUSE_TEXT[error.cause], cause: error.cause };
+  return { label: "withheld", text: "its detail is not shown, because it can carry a subprocess output or a credential" };
 }
 
 export const PI_TOOL_RESULT_CAP = 100_000;
@@ -90,9 +87,10 @@ export class PiToolReceipts {
       // #2002 S1a: the receipt and the log never read the error's message. A coded post-effect failure shows its fixed wording and logs
       // its code; anything else is withheld, because a wrapped runner rejection or a storage failure can carry a credential in its text.
       const failure = receiptFailureDetail(error);
-      const tool = TOOL_NAME.test(name) ? name : "tool";
-      try { this.log.warn(failure.cause ? `pi tool ${tool} stayed unsettled: ${failure.cause}` : `pi tool ${tool} stayed unsettled: ${failure.kind}: message withheld`); } catch { /* the log is never why a receipt fails */ }
-      return `${PI_UNSETTLED} (${failure.kind}: ${failure.text})`;
+      // #2002 S1a: the tool label is fixed as well. A Pi request carries a tool name even when that tool is not registered, so the ledger
+      // names the code it knows instead of echoing a caller-chosen string; the exit report already carries the registered lastToolName.
+      try { this.log.warn(failure.cause ? `pi tool unknown stayed unsettled: ${failure.cause}` : "pi tool unknown stayed unsettled: withheld"); } catch { /* the log is never why a receipt fails */ }
+      return `${PI_UNSETTLED} (${failure.label}: ${failure.text})`;
     }).finally(() => this.pending.delete(key));
     this.pending.set(key, work);
     return work;
