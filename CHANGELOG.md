@@ -4,7 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
-- `budget.rotate` adds opt-in rotation policy for hub-owned headless sessions at a context threshold (modes off, shadow, enforce; default off). Shadow logs each would-be rotation once per crossing and never changes a session; it waits for a safe point, never rotates a person-attached session and honors checkpoint refusals. Enforce is not wired yet (#1972).
+- `budget.rotate` adds opt-in rotation policy for hub-owned headless sessions at a context threshold (modes off, shadow, enforce; default off). Step 1 of #1972 adds the config (`at_tokens`, modes off and shadow accepted) and the pure policy only; the daemon does not evaluate shadow until step 2 (hub task 1432), and enforce is not wired (#1972).
 - When the agent-suite MCP shim would be replaced, `ahub doctor` points to `amem doctor` for memory capture checks (Refs #1996).
 - A re-filed `hub_task_done` completes when the task branch still ends at the commit the hub recorded, the state a push or
   PR step that failed after the hub's commit leaves behind: the hub pushes the validated commit by SHA, reads exactly

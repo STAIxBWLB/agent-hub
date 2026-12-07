@@ -59,16 +59,6 @@ test("a refused checkpoint (private turn or PII) means no rotation", () => {
   expect(policy("shadow").evaluate("p", input({ checkpointRefused: true })).action).toBe("refused");
 });
 
-test("shadow observation does not depend on context.gate: ContextWindows reports every fresh current-session reading", async () => {
-  const { ContextWindows } = await import("../src/hub/context-window.ts");
-  const seen: number[] = [];
-  const windows = new ContextWindows({ gate: 0, stale_min: 30 }, () => true, () => 1_000_000, (_peer, reading) => { seen.push(reading.tokens ?? -1); });
-  const reading = (tokens: number, sessionId = "s1") => ({ source: "codex_token_usage" as const, sessionId, measuredAt: 1_000_000, tokens, window: 400_000, used: 0.5 });
-  windows.report("codex", reading(250_000), "s1");
-  windows.report("codex", reading(260_000, "other"), "s1"); // another session: ignored
-  expect(seen).toEqual([250_000]);
-});
-
 const headless: AttachmentFacts = { owned: true, claudeChannel: false, controlWs: false, ownerAttachment: false, standbySessions: 0, jcodeUnowned: false, headless: true, frontendProxy: "none" };
 
 test("a hub-owned headless session is rotatable; a Codex peer configured headless with a live TUI on its frontend proxy is a person's", () => {
@@ -77,14 +67,4 @@ test("a hub-owned headless session is rotatable; a Codex peer configured headles
   expect(personAttached({ ...headless, frontendProxy: "attached" })).toBe(true);
   expect(personAttached({ ...headless, frontendProxy: "unknown" })).toBe(true);
   for (const over of [{ owned: false }, { claudeChannel: true }, { controlWs: true }, { ownerAttachment: true }, { standbySessions: 1 }, { jcodeUnowned: true }, { headless: false }]) expect(personAttached({ ...headless, ...over })).toBe(true);
-});
-
-test("shadow mode asks the checkpoint request's own eligibility check (a probe), not a copy of its conditions", () => {
-  const source = readFileSync(join(import.meta.dir, "../src/hub/daemon.ts"), "utf8");
-  const start = source.indexOf("const apply = (checkpointRefused: boolean)");
-  const hook = source.slice(start, start + 2200);
-  expect(hook).toContain('requestCheckpoint(peer, "context", true)');
-  expect(hook).not.toContain("contextSession(peer)");
-  expect(hook).not.toContain("contextPii(peer)");
-  expect(source.slice(source.indexOf("const requestCheckpoint ="), source.indexOf("const requestCheckpoint =") + 2600)).toContain('if (probe) return Promise.resolve("eligible")');
 });

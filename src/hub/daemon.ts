@@ -278,7 +278,6 @@ import { hasKimiHubMcp } from "../cli/kimi-mcp.ts";
 import type { TerminalOpener } from "./terminal-open.ts";
 import { isHubWritePath, grantablePath, isPermissionMode, permissionBoundary, permissionDefaults, permissionGrant, PI_EDIT_TOOLS, type PermissionMode } from "./permission-mode.ts";
 import { ContextWindows, readNativeContext } from "./context-window.ts";
-import { RotationPolicy, parseRotate, personAttached } from "./rotation.ts";
 import { detectTooling } from "./tooling.ts";
 import { CaptureStore, configuredPolicy, recordsEnabled, looksSecret, DEFAULT_LEASE_MS, memoryHome, SUGGESTED, taskKey, type CandidateStore, type MemoryStore, type GoalView, type Suggested, type View as MemoryView } from "@staix/agent-mem";
 import { memoryProjectKey } from "@staix/agent-mem";
@@ -3644,8 +3643,7 @@ export async function startDaemon(opts: DaemonOptions) {
   };
   // A Claude session's title, read from its transcript where the last read stopped; its current item from PreToolUse input.
   const claudeDoing = new Map<PeerId, { session: string; cursor: TitleCursor; todos: ClaudeTodoSource }>();
-  // `probe`: stop after the eligibility checks and answer "eligible" without asking the peer; rotation shadow mode (#1972) uses the same checks, so it can never disagree with the request.
-  const requestCheckpoint = (peer: PeerId, reason: "quota" | "context", probe?: true): Promise<string | undefined> => {
+  const requestCheckpoint = (peer: PeerId, reason: "quota" | "context"): Promise<string | undefined> => {
     // One outstanding request per peer. A quota transition may proceed without a summary rather than steal a context waiter.
     if (checkpointWaits.has(peer) || recoveryActive() || stopping) return Promise.resolve(undefined);
     const owner = bus.peers.get(peer);
@@ -3668,7 +3666,6 @@ export async function startDaemon(opts: DaemonOptions) {
       if (reason === "quota") log(`budget ${peer}: no open work, no checkpoint`);
       return Promise.resolve(undefined);
     }
-    if (probe) return Promise.resolve("eligible");
     const previousRefusal = checkpointOwnershipRefusals.get(peer);
     if (previousRefusal) { clearTimeout(previousRefusal.timer); checkpointOwnershipRefusals.delete(peer); }
     const requestId = randomUUID();
@@ -3710,40 +3707,12 @@ export async function startDaemon(opts: DaemonOptions) {
       bus.publish(ask);
     });
   };
-  // #1972 AC4: only a session the hub positively owns and runs headless may rotate. Anything attached over the control WS, with an owner attachment or standby session, in a terminal form, an unowned Jcode launch or an unknown owner counts as a person's, and gets the one notice line.
-  const rotationPersonAttached = (peer: string): boolean => {
-    const owner = bus.peers.get(peer);
-    if (!owner) return true;
-    const proxy = frontendProxyState(peer, owner);
-    return personAttached({
-      owned: true, claudeChannel: definitionOf(peer)?.transport === "claude-channel", controlWs: "claiming" in owner, ownerAttachment: owner.ownerAttachment !== undefined, // only a control WS peer has `claiming`
-      standbySessions: owner.standbySessions?.length ?? 0, jcodeUnowned: jcodeLaunches.has(peer) && (!ownedLaunchServing(peer) || jcodeDetached.has(peer)), // jcodeLaunches holds only Jcode peers
-      headless: ("form" in owner ? owner.form : startModeOf(config.peers, peer, declarations, adapterCatalog)) === "headless",
-      frontendProxy: !proxy.present ? "none" : !proxy.port ? "unknown" : proxy.port.attached ? "attached" : "detached",
-    });
-  };
-  const rotationEnforceLogged = new Map<string, string>();
-  const rotation = new RotationPolicy(() => parseRotate(config.budget.rotate));
   const contexts = new ContextWindows(config.context, (peer, reading) => {
     if (!["idle", "busy"].includes(bus.stateOf(peer)) || recoveryActive() || stopping) return false;
     event({ type: "context_pressure", peer, source: reading.source, measuredAt: reading.measuredAt, used: reading.used!, window: reading.window });
     notify(`context: ${peer} crossed ${Math.round(config.context.gate * 100)}% (${reading.source}, measured ${new Date(reading.measuredAt).toISOString()}); the operator controls session continuation`);
     if (definitionOf(peer)?.budget?.checkpoint === true) void requestCheckpoint(peer, "context").catch(() => {});
     return true;
-  }, Date.now, (peer, reading) => {
-    // #1972 H3: shadow only. Enforce is not wired until agent-mem's handoff brief (agent-mem#796) is published, so it never changes a session here.
-    if (parseRotate(config.budget.rotate).mode === "off") return;
-    const apply = (checkpointRefused: boolean) => {
-      const d = rotation.evaluate(peer, { tokens: reading.tokens, session: reading.sessionId, turnEnded: bus.stateOf(peer) === "idle",
-        toolCallOpen: (bus.queueSummary(peer).liveAccepted?.length ?? 0) > 0, pendingDeliveries: bus.queued(peer), personAttached: rotationPersonAttached(peer), checkpointRefused });
-      if (d.action === "shadow") log(`rotation (shadow): ${peer} would rotate: ${d.reason}`);
-      else if (d.action === "notice") log(`rotation: ${peer}: ${d.reason}`);
-      else if (d.action === "rotate") { if (rotationEnforceLogged.get(peer) !== reading.sessionId) { rotationEnforceLogged.set(peer, reading.sessionId); log(`rotation (enforce): ${peer} crossed (${d.reason}); enforce is not wired until agent-mem#796 is published, nothing changed`); } }
-      else if (d.action === "none" && d.reason === "below") rotationEnforceLogged.delete(peer);
-    };
-    // The checkpoint request's own eligibility decides whether a checkpoint would be accepted (a probe asks nothing of the peer).
-    if (definitionOf(peer)?.budget?.checkpoint !== true) apply(true);
-    else void requestCheckpoint(peer, "context", true).then(answer => apply(answer === undefined), () => apply(true));
   });
   const PLATFORM = QUOTA_HANDOFF_PLATFORMS;
   const budgetFeedSeen = new Map<string, string>();

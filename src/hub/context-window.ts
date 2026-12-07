@@ -31,7 +31,7 @@ export const unknownContext = (): ContextView => ({ source: null, measuredAt: nu
 export class ContextWindows {
   private readings = new Map<string, ContextReading>();
   private high = new Map<string, { sessionId: string; crossed: boolean }>();
-  constructor(private cfg: ContextConfig, private crossing: (peer: string, reading: ContextReading) => unknown, private now: () => number = Date.now, private observe?: (peer: string, reading: ContextReading) => void) {
+  constructor(private cfg: ContextConfig, private crossing: (peer: string, reading: ContextReading) => unknown, private now: () => number = Date.now) {
     if (!Number.isFinite(cfg.gate) || cfg.gate < 0 || cfg.gate > 1 || !Number.isFinite(cfg.stale_min) || cfg.stale_min <= 0) throw new Error("context: gate must be 0..1 and stale_min positive");
   }
   report(peer: string, reading: ContextReading, currentSession: string | undefined): void {
@@ -39,9 +39,7 @@ export class ContextWindows {
     const previous = this.readings.get(peer);
     if (previous?.sessionId === reading.sessionId && positive(previous.measuredAt) && previous.measuredAt <= this.now() && positive(reading.measuredAt) && reading.measuredAt <= this.now() && previous.measuredAt > reading.measuredAt) return;
     this.readings.set(peer, reading);
-    if (!positive(reading.measuredAt) || reading.measuredAt > this.now() || reading.used === null || !nonnegative(reading.used) || reading.used > 1 || this.now() - reading.measuredAt > this.cfg.stale_min * 60_000) return;
-    this.observe?.(peer, reading); // #1972: rotation reads every fresh current-session reading, independent of `context.gate`
-    if (!this.cfg.gate) return;
+    if (!positive(reading.measuredAt) || reading.measuredAt > this.now() || reading.used === null || !nonnegative(reading.used) || reading.used > 1 || this.now() - reading.measuredAt > this.cfg.stale_min * 60_000 || !this.cfg.gate) return;
     const state = this.high.get(peer);
     const crossed = state?.sessionId === reading.sessionId && state.crossed;
     const over = reading.used >= this.cfg.gate;

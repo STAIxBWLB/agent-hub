@@ -5,6 +5,7 @@ export interface RotateConfig { mode: RotateMode; at_tokens: number }
 const DEFAULT_ROTATE: RotateConfig = { mode: "off", at_tokens: 200_000 };
 
 /** `budget.rotate` is a nested block, so a project file replaces it whole; fill each missing key from the default. */
+// used-by: test/rotation.test.ts (step 1 of #1972; the daemon wiring is hub task 1432)
 export function parseRotate(raw: unknown): RotateConfig {
   const r = raw && typeof raw === "object" ? raw as Partial<RotateConfig> : {};
   const mode = r.mode === "shadow" || r.mode === "enforce" ? r.mode : "off";
@@ -33,6 +34,7 @@ type RotationDecision =
   | { action: "shadow"; reason: string }
   | { action: "rotate"; reason: string };
 
+// used-by: test/rotation.test.ts (step 1 of #1972; the daemon wiring is hub task 1432)
 export class RotationPolicy {
   private logged = new Map<string, string>();
   private noticed = new Map<string, string>();
@@ -80,6 +82,7 @@ export interface AttachmentFacts {
   frontendProxy: "none" | "attached" | "detached" | "unknown";
 }
 /** #1972: only a session the hub positively owns and runs headless, with no person's frontend on it, may rotate. Everything else counts as a person's. */
+// used-by: test/rotation.test.ts (step 1 of #1972; the daemon wiring is hub task 1432)
 export function personAttached(f: AttachmentFacts): boolean {
   if (!f.owned || f.claudeChannel || f.controlWs || f.ownerAttachment || f.standbySessions > 0 || f.jcodeUnowned || !f.headless) return true;
   return f.frontendProxy === "attached" || f.frontendProxy === "unknown";
