@@ -328,7 +328,11 @@ export class TaskWorktrees implements TaskWorktreePort {
     try {
       if (this.git(["read-tree", expectedTip], path, GIT_TIMEOUT_MS, own).status !== 0) return fail("the hub's private index could not be built from the recorded commit");
       const added = await this.gitAsync(["add", "-A", "--", "."], path, GIT_TIMEOUT_MS, own);
-      if (added.status !== 0) { this.logged("stage", added); return fail("staging the worktree failed; the hub logged the step and its exit status"); }
+      if (added.status !== 0) {
+        this.logged("stage", added);
+        // Pre-effect, so this is the whole answer the peer gets: the step and its status, a next step it can take, and the one place only the person can read.
+        return fail(`staging the worktree failed (git add exited ${added.status ?? "none"}); nothing was committed. Check the worktree for a file the hub cannot read (a socket, an unreadable path or a broken link), then call hub_task_done again; if it repeats, decline the task and ask the person to read hub.log`);
+      }
       const written = this.git(["write-tree"], path, GIT_TIMEOUT_MS, own), tree = written.stdout.trim();
       if (written.status !== 0 || !SHA.test(tree)) return fail("the staged tree could not be written");
       const raw = this.git(["diff-tree", "-r", "--raw", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", expectedTip, tree], path);
@@ -350,7 +354,10 @@ export class TaskWorktrees implements TaskWorktreePort {
       const title = shown(input.title, 200) || `task ${task}`;
       uncertain = true; // Git may have written an object or moved the branch even if a later step fails.
       const made = this.git(["-c", `user.name=${peer}`, "-c", `user.email=${peer}@agent-hub.invalid`, "-c", "commit.gpgSign=false", "commit-tree", tree, "-p", expectedTip, "-m", title, "-m", `Task #${task} by ${peer}. Committed by the hub for a sandboxed peer.`], path), commit = made.stdout.trim();
-      if (made.status !== 0 || !SHA.test(commit)) { this.logged("commit", made); return fail("the hub could not make the commit; the hub logged the step and its exit status"); }
+      if (made.status !== 0 || !SHA.test(commit)) {
+        this.logged("commit", made);
+        return fail(`the hub could not make the commit (git commit-tree exited ${made.status ?? "none"}); nothing was committed. Call hub_task_done again; if it repeats, decline the task and ask the person to read hub.log`);
+      }
       if (this.git(["update-ref", `refs/heads/${branch}`, commit, expectedTip], path).status !== 0) return fail(`${branch} moved while the hub was committing; nothing was kept. Decline the task so the hub clears it`);
       if (this.tip(branch) !== commit || this.git(["rev-parse", `${commit}^{tree}`], path).stdout.trim() !== tree) return fail("the commit did not land on the task branch as expected; the hub will not push it");
       // The worktree's own index (peer-writable) is brought in line with the new HEAD, and refreshed (read-tree leaves no stat data, so diff-index would call every file modified), so `git status`
@@ -382,7 +389,10 @@ export class TaskWorktrees implements TaskWorktreePort {
     // The validated commit by SHA, never a ref name: what moves on the remote is exactly the commit the hub checked, whatever the local branch does next.
     const pushed = await this.gitAsync(["-c", "push.followTags=false", "-c", "remote.origin.mirror=false", "-c", "push.recurseSubmodules=no", "-c", "push.gpgSign=false", "push", "--no-verify", "origin", `${commit}:refs/heads/${branch}`], path, PUSH_TIMEOUT_MS);
     // The cause stays a code (the caller words it from POST_EFFECT_CAUSE_TEXT); git's own output goes to the log as a category only.
-    if (pushed.status !== 0) { this.logged("push", pushed); return fail(`committed ${commit.slice(0, 12)} on ${branch} but the push did not complete; the commit is kept, call hub_task_done again to retry the push`, commit); }
+    if (pushed.status !== 0) {
+      this.logged("push", pushed);
+      return fail(`committed ${commit.slice(0, 12)} on ${branch} but the push did not complete (git push exited ${pushed.status ?? "none"}); the commit is kept, call hub_task_done again to retry the push; if it repeats, ask the person to check this machine's git credentials and this origin`, commit);
+    }
     return { ok: true, commit, branch, pushed: true };
   }
 

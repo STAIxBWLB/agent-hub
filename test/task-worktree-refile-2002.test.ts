@@ -76,7 +76,8 @@ test("hub task 1380: a push that failed after the hub's own commit is completed 
   expect((second as Extract<TaskWorktreeCommit, { ok: true }>).commit).toBe(commit);
   expect((second as Extract<TaskWorktreeCommit, { ok: true }>).pushed).toBe(true);
   expect(f.remoteTip(branch)).toBe(commit);
-  // Both attempts carried exactly the commit the hub validated, pushed by SHA rather than by a ref name: the refused one and the one that landed.
+  // Both attempts carried exactly the same commit object, so the retry reused the hub's commit instead of making another one: it can prove that,
+  // but not that the refspec named the SHA (a hook sees the same ref and SHA either way).
   expect(f.tips(branch)).toEqual([commit, commit]);
 });
 
@@ -99,7 +100,7 @@ test("a re-file after the push landed pushes nothing and still reports the branc
   expect(f.tips(branch)).toEqual([commit]); // one push for this branch, the one that published it
 });
 
-test("a moved tip is refused before any push, and the probe reads only the exact branch ref", async () => {
+test("a moved tip is refused before any push", async () => {
   const f = rig();
   expect(f.worktrees.create({ peer: "pi", task: 9 }).ok).toBe(true);
   f.accept();
@@ -107,7 +108,8 @@ test("a moved tip is refused before any push, and the probe reads only the exact
   writeFileSync(join(path, "a.txt"), "a\nmoved\n");
   const done = await f.worktrees.commitAndPush({ peer: "pi", task: 9, title: "edit a" });
   expect(done.ok).toBe(true);
-  // A branch the peer moved on is not the hub's commit any more, so nothing is pushed and the reason names the mismatch.
+  // A branch the peer moved on is not the hub's commit any more, so nothing is pushed and the reason names the mismatch. The refusal comes from
+  // the tip check at the top of commit(), which runs before any remote read; the re-check after the probe's await is not exercised here.
   f.git(f.cwd, "update-ref", `refs/heads/${branch}`, f.git(f.cwd, "rev-parse", "HEAD"));
   const again = await f.worktrees.commitAndPush({ peer: "pi", task: 9, title: "edit a" });
   expect(again.ok).toBe(false);
