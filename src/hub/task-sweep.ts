@@ -1,6 +1,12 @@
 import type { Task } from "./board.ts";
 import { normalizePlanSymbol, symbolsOverlap } from "./symbol-normalizer.ts";
 
+/** A sweep may yield while delivering an earlier offer from the same board snapshot. */
+export function sweepRowCurrent(snapshot: Task, current: Task | undefined): boolean {
+  return !!current && current.state === snapshot.state && current.owner === snapshot.owner
+    && current.history.length === snapshot.history.length;
+}
+
 export type SweepKind = "unaccepted-assignment" | "idle-owner" | "review-pending" | "ready-unassigned";
 export interface SweepRecord {
   kind: SweepKind;

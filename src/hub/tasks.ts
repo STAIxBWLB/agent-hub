@@ -117,7 +117,7 @@ import { DEFAULT_SPECS_CONFIG, type SpecsConfig } from "./specs-config.ts";
 import type { SpecsCheckReport, SpecsCoverReport } from "./specs.ts";
 import { definitionOf as builtinDefinitionOf } from "../adapters/registry.ts";
 import { ADAPTERS, DEFAULT_REVIEW_POOL, definitionOf, familyOf, type ProjectAdapterCatalog } from "../adapters/registry.ts";
-import { nextSweep, plannedStartPending, taskSweepConfig, taskWait, TASK_WAIT_MAX_MS, TASK_WAIT_REASON_MAX, type TaskSweepConfig, type SweepRecord } from "./task-sweep.ts";
+import { nextSweep, plannedStartPending, sweepRowCurrent, taskSweepConfig, taskWait, TASK_WAIT_MAX_MS, TASK_WAIT_REASON_MAX, type TaskSweepConfig, type SweepRecord } from "./task-sweep.ts";
 import { CiWatchers, pollCi, type CiOutcome, type CiRetryDecision, type CiShardRetry, type CiSnapshot, type CiWatch } from "./ci-watch.ts";
 import { acceptedSpecEdit, linkedReceipt, openPrFor, readPrCostHistory, readReviewReadiness, reviewReadinessFromEvidence, type PrEvidence, type ReviewReadiness, readPlanIssueMetadata, canonicalStage, checklistOf, readSdlcPr, readSdlcPrHead, readSpecEdit, sdlcConfig, sdlcReceipt, sdlcStatus, specState, stageDefinition, lifecycleStage, type SdlcConfig, type MergeRecord, type ReadbackMergeRecord, sdlcGh, type SdlcGh, type SdlcStatus, type SpecEdit, type SpecState } from "./sdlc.ts";
 import { parseSpecReadbackReport, type ReadbackView, type SpecReadbackReport } from "./spec-readback.ts";
@@ -1020,6 +1020,7 @@ export class Tasks {
         const owner = task.owner;
         const detached = config.auto_reassign && (task.state === "proposed" || task.state === "in_progress")
           && !!owner && owner !== USER && bus.stateOf(owner) === "offline" && !bus.isPaused(owner);
+        if (detached && !sweepRowCurrent(task, this.d.board.get(task.id))) continue;
         const offlineSince = detached ? this.offlineSince.get(owner) ?? now : undefined;
         if (detached) this.offlineSince.set(owner, offlineSince!);
         const finding = nextSweep(task, config, now, this.waitsFor(task).length === 0 && !plannedStartPending(task, now), questionWait, offlineSince);
@@ -1059,7 +1060,7 @@ export class Tasks {
         const message = `Task ${title}: ${finding.kind}, idle escalation ${finding.step}/3.`;
         // Only identifiers, kind and step are kept in the ladder event. A crash after this write and before publish
         // leaves the notice unpublished or uncertain; the durable-delivery journal owns any delivery retries.
-        this.d.board.update(task.id, HUB, "idle sweep", {}, undefined, { sweep: finding });
+        const swept = this.d.board.update(task.id, HUB, "idle sweep", {}, undefined, { sweep: finding });
         recorded.push({ task: task.id, finding });
         if (finding.step === 1) {
           if (!detached) this.sweepNotice(task, responsible, `${message} Check its current state with hub_task_list and accept, complete or review your assigned work.`, finding.kind === "review-pending" ? "reviewer" : "owner");
@@ -1076,8 +1077,9 @@ export class Tasks {
           this.d.notify(`${message} ${reviewer ? "Reviewer" : "Owner"} reassignment suggestion: ${candidate ?? "no eligible peer"}.`);
           if (!reviewer && candidate && config.auto_reassign && this.sweepAvailable(candidate)) {
             try {
+              if (detached && !sweepRowCurrent(swept, this.d.board.get(task.id))) continue;
               // refusal:by-design world-action: the owner reattached or a hub hold began during the sweep
-              await this.assignOwner(this.d.board.get(task.id)!, HUB, { candidates: [candidate], exclude: [responsible], event: "reassigned", reason: "idle", note: `idle sweep: ${finding.kind}; from ${responsible}`, ...(detached ? { withdrawPreviousOffer: true, current: () => { if (this.offlineSince.get(responsible) !== offlineSince || bus.stateOf(responsible) !== "offline" || bus.isPaused(responsible) || this.d.sweepHeld?.() || bus.isRecoveryHeld || bus.storageError) throw new PreEffectToolRefusal("offline sweep reassignment is no longer admitted"); } } : {}) });
+              await this.assignOwner(detached ? swept : this.d.board.get(task.id)!, HUB, { candidates: [candidate], exclude: [responsible], event: "reassigned", reason: "idle", note: `idle sweep: ${finding.kind}; from ${responsible}`, ...(detached ? { withdrawPreviousOffer: true, expectedFlowRevision: swept.history.length, current: () => { if (this.offlineSince.get(responsible) !== offlineSince || bus.stateOf(responsible) !== "offline" || bus.isPaused(responsible) || this.d.sweepHeld?.() || bus.isRecoveryHeld || bus.storageError) throw new PreEffectToolRefusal("offline sweep reassignment is no longer admitted"); } } : {}) });
             } catch (e) {
               // A saved move whose delivery failed: the console notice was printed where the error was thrown, and
               // the sweep goes on (#297).
@@ -3330,6 +3332,7 @@ export class Tasks {
       const gap = task.sdlc?.planReview ? await this.planReviewGap(task) : "plan not reviewed since proposal";
       opts.current?.();
       const current = this.d.board.get(task.id);
+      if (opts.withdrawPreviousOffer && !sweepRowCurrent(task, current)) return current ?? task;
       if (!current || !this.ownerAssignmentCurrent(task, current)) {
         if (opts.plannerPull) throw new PreEffectToolRefusal("planner pull changed during admission");
         return current ?? task;
@@ -3397,6 +3400,7 @@ export class Tasks {
     opts.current?.();
     const current = this.d.board.get(task.id) ?? task;
     if (by === HUB && !current.owner && ["backlog", "proposed"].includes(current.state) && plannedStartPending(current, this.d.now?.() ?? Date.now())) throw new PreEffectToolRefusal("planned start is in the future");
+    if (opts.withdrawPreviousOffer && !sweepRowCurrent(task, current)) return current;
     this.studyDispatchCheck(current, a.owner);
     const next = opts.plannerPull
       ? this.d.board.pullAssigned(task.id, by, a.owner, opts.plannerPull.revision, opts.plannerPull.note, opts.plannerPull.withheld, a.reviewer ?? null, assignmentNote, assignmentExtra, task.history.length, binding)

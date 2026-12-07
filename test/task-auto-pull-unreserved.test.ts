@@ -256,3 +256,23 @@ test("a generated control-band card is immediately offered to the idle planner",
   await f.settled();
   expect(f.board.get(created[0]!)).toMatchObject({ class: "plan", state: "proposed", owner: "claude" });
 });
+
+
+test("offline sweep skips an offer reassigned while delivering an earlier offer", async () => {
+  const f = await fixture(false);
+  await f.codex.start();
+  await f.kimi.start();
+  const offer = () => {
+    const row = f.board.propose(USER, { title: "work", class: "implement" });
+    return f.board.update(row.id, HUB, "assigned", { owner: "codex" });
+  };
+  const first = offer(), later = offer();
+  f.clock.now = Date.now();
+  await f.codex.stop();
+  for (const elapsed of [61_000, 122_000]) await f.tasks.sweep(f.clock.now + elapsed);
+  const pending = f.tasks.sweep(f.clock.now + 183_000);
+  expect(f.board.get(first.id)?.owner).toBe("kimi");
+  const moved = f.board.update(later.id, USER, "reassigned", { owner: "claude" });
+  expect((await pending).some(row => row.task === later.id)).toBe(false);
+  expect(f.board.get(later.id)).toEqual(moved);
+});
