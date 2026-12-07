@@ -34,7 +34,7 @@ import { execFileSync } from "node:child_process";
 import { appendPacketEvent, buildPacket, packetSettings, recordReview } from "${core}";
 const [, , command, ...args] = process.argv;
 appendFileSync(process.env.FAKE_AREV_LOG, [command, ...args].join(" ") + "\\n");
-if (process.env.FAKE_AREV_FAIL) { console.error("no host can run: claude, codex and kimi are not on PATH"); process.exit(2); }
+if (process.env.FAKE_AREV_FAIL) { console.error("No selected reviewer executable is available"); process.exit(2); }
 try {
 const cwd = process.cwd();
 const head = execFileSync("git", ["-C", cwd, "rev-parse", "HEAD"]).toString().trim();
@@ -84,7 +84,7 @@ async function rig(opts: { verdict?: "approved" | "changes_requested"; fail?: bo
   await tasks.done("local", 1, "v1", { commit: head, branch: "work" } as never);
   const reviewer = new ArevReviewer({
     tasks: () => board.list("in_review"), get: id => board.get(id), root: () => dir, isPrivate: task => tasks.isPii(task),
-    apply: verdict => tasks.applyArevVerdict(verdict), notice: (task, text) => tasks.tellArev(task, text), log: () => {},
+    apply: verdict => tasks.applyArevVerdict(verdict), notice: (task, text, notifyOwner) => tasks.tellArev(task, text, notifyOwner), log: () => {},
     executable: () => opts.executable === false ? undefined : arev, outRoot: () => scratch("ahub-arev-out-"),
     slot: opts.slot ?? (async () => () => {}), ...(opts.run ? { run: opts.run } : {}), ...(opts.headOf ? { headOf: opts.headOf } : {}),
   });
@@ -131,6 +131,18 @@ test("AC2 a record with an open blocking finding returns the task naming the fin
   expect(rejected.by).toBe("arev");
   expect(rejected.note).toContain("bugs:off-by-one");
   expect(JSON.stringify([task.history, notices])).not.toContain("SECRET FINDING TEXT");
+});
+
+test("two failed reviewer runs stop paid retries for the filed head and notify once", async () => {
+  let attempts = 0;
+  const { board, reviewer, settle, notices } = await rig({ run: async () => {
+    attempts++;
+    return { code: 1, stderr: "reviewer failed" };
+  } });
+  for (let i = 0; i < 4; i++) { reviewer.pass(); await settle(); }
+  expect(attempts).toBe(2);
+  expect(notices.filter(line => line.includes("stopped after two failed attempts") && line.includes("hub_review"))).toHaveLength(1);
+  expect(board.get(1)?.state).toBe("in_review");
 });
 
 test("an unavailable run leaves the task in_review with one notice, retries on the next pass, and never asks a peer", async () => {

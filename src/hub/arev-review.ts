@@ -46,7 +46,7 @@ export interface ArevReviewDeps {
   /** Apply the verdict to the task (`Tasks.applyArevVerdict`). Rejects with a refusal whose message is the reason the task stays in_review. */
   apply: (verdict: ArevVerdict) => Promise<unknown>;
   /** One console notice plus the conductor's, ids only. */
-  notice: (task: Task, text: string) => void;
+  notice: (task: Task, text: string, notifyOwner?: boolean) => void;
   log: (line: string) => void;
   /** The `arev` executable; absent means no run can start (a notice, never a peer fallback). */
   executable: () => string | undefined;
@@ -153,6 +153,7 @@ export class ArevReviewer {
   private readonly inflight = new Map<string, Promise<void>>();
   /** (task, head, reason) a notice was already sent for: one conductor notice per cause, not one per retry pass. */
   private readonly told = new Set<string>();
+  private readonly failures = new Map<string, number>();
   private readonly abort = new AbortController();
   private stopped = false;
   constructor(private readonly d: ArevReviewDeps) {}
@@ -179,11 +180,11 @@ export class ArevReviewer {
 
   pending(): number { return this.inflight.size; }
 
-  private tell(task: Task, head: string, cause: string, text: string): void {
+  private tell(task: Task, head: string, cause: string, text: string, notifyOwner = false): void {
     const key = `${task.id}:${head}:${cause}`;
     if (this.told.has(key)) return;
     this.told.add(key);
-    try { this.d.notice(task, text); } catch { /* a notice failure never stops the retry */ }
+    try { this.d.notice(task, text, notifyOwner); } catch { /* a notice failure never stops the retry */ }
   }
 
   private current(id: number, head: string): Task | undefined {
@@ -199,24 +200,40 @@ export class ArevReviewer {
     try { read = readArevRecord(root, head, pr); }
     catch (error) { if (!(error instanceof Refusal)) throw error; read = undefined; this.d.log(`task #${id}: the AREV gate cannot answer for ${head} yet (${oneLine(error.message)})`); }
     if (!read) {
+      const key = `${id}:${head}`;
+      const failed = this.failures.get(key) ?? 0;
+      if (failed >= 2) return;
       const exe = this.d.executable();
       if (!exe) { this.tell(task, head, "no-arev", `Task #${id} stays in_review: the arev executable is not installed or not on the hub's PATH, so AREV cannot review ${head}. The hub retries on its next pass; hub_review stays available to a person or the conductor.`); return; }
       if (!task.owner) { this.tell(task, head, "no-owner", `Task #${id} stays in_review: it has no owner, and arev run needs the implementer id. Next step: set an owner, or have a person or the conductor give the verdict through hub_review.`); return; }
       const seen = (this.d.headOf ?? defaultHeadOf)(root, pr);
       if (seen !== head) { this.tell(task, head, "head", `Task #${id} stays in_review: arev run reviews ${pr === undefined ? "the checkout's HEAD" : `the head of PR #${pr}`}, which is ${seen ? seen.slice(0, 12) : "unreadable"}, not the filed head ${head.slice(0, 12)}, so no paid run starts. Next step: push or check out the filed head and re-file hub_task_done, or give the verdict through hub_review.`); return; }
       const out = mkdtempSync(join(this.d.outRoot(), `arev-${id}-`));
+      let result: ArevJobResult;
       let release: (() => void) | undefined;
       try {
         try { release = await (this.d.slot ?? acquireHeavySlot)(root, this.abort.signal); }
         catch (error) { this.tell(task, head, "slot", `Task #${id} stays in_review: AREV cannot start (${oneLine(error)}). The hub retries on its next pass.`); return; }
         if (!(task = this.current(id, head))) return; // the head or state moved while the job waited for the slot
         const argv = [exe, "run", ...(pr === undefined ? [] : ["--pr", String(pr)]), "--implementer", task.owner!, "--out", join(out, "run")];
-        const result = await (this.d.run ?? runChild)({ cwd: root, argv, env: process.env, timeoutMs: this.d.timeoutMs ?? 35 * 60_000, signal: this.abort.signal });
+        result = await (this.d.run ?? runChild)({ cwd: root, argv, env: process.env, timeoutMs: this.d.timeoutMs ?? 35 * 60_000, signal: this.abort.signal });
         if (result.code !== 0) this.d.log(`task #${id}: arev run exited ${result.code ?? "without a code"} (${oneLine(result.stderr)})`);
-        if (result.code !== 0) this.tell(task, head, "run", `Task #${id} stays in_review: arev run for ${head} did not finish (${oneLine(result.stderr) || "no reason given"}). The hub retries on its next pass; no peer review is started.`);
+
       } finally { release?.(); try { rmSync(out, { recursive: true, force: true }); } catch { /* scratch only */ } }
       try { read = readArevRecord(root, head, pr); }
       catch (error) { if (!(error instanceof Refusal)) throw error; this.tell(task, head, "gate", `Task #${id} stays in_review: the AREV gate cannot answer for ${head} (${oneLine(error.message)}).`); return; }
+      if (!(task = this.current(id, head)) || this.stopped) return;
+      if (!read && result.code !== 0) {
+        // AREV refuses before spawning a paid reviewer when host selection fails.
+        const unavailable = /No selected reviewer executable is available/i.test(result.stderr);
+        if (!unavailable) this.failures.set(key, failed + 1);
+        if (!unavailable && failed + 1 >= 2) {
+          this.tell(task, head, "exhausted", `Task #${id} stays in_review: AREV stopped after two failed attempts for ${head}. A person or the conductor can give the verdict through hub_review.`, true);
+        } else {
+          this.tell(task, head, "run", `Task #${id} stays in_review: arev run for ${head} did not finish (${oneLine(result.stderr) || "no reason given"}). The hub retries on its next pass; no peer review is started.`);
+        }
+        return;
+      }
       if (!read) { this.tell(task, head, "no-record", `Task #${id} stays in_review: arev run finished but wrote no record for ${head}. The hub retries on its next pass; hub_review is the override.`); return; }
     }
     if (!(task = this.current(id, head))) return;

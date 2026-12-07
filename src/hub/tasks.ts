@@ -7486,10 +7486,13 @@ export class Tasks {
   }
 
   /** #2004: one console notice and the conductor's, ids only, for an AREV review that could not run or be applied. The task stays in_review; no peer is asked. */
-  tellArev(task: Task, text: string): void {
+  tellArev(task: Task, text: string, notifyOwner = false): void {
     const line = sanitize(text);
     this.releaseNotice(line);
     const conductors = Object.entries(this.d.roles ?? {}).filter(([peer, roles]) => !isRemotePeerId(peer) && Array.isArray(roles) && roles.includes("conductor")).map(([actor]) => actor);
+    if (notifyOwner && task.owner && !conductors.includes(task.owner)) {
+      this.releaseNotice(`task #${task.id}: could not tell the owner the AREV review is stuck`, () => this.tell(task, line, this.isPii(task)));
+    }
     if (conductors.length) this.releaseNotice(`task #${task.id}: could not tell the conductor the AREV review is stuck`, () => {
       this.d.bus.publish(newEnvelope(HUB, line, { to: conductors, kind: "task", refs: { task: String(task.id) }, ...(this.isPii(task) ? { private: true } : {}) }));
     });

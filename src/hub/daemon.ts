@@ -6846,7 +6846,7 @@ export async function startDaemon(opts: DaemonOptions) {
     root: task => executionRoot(task.owner ?? ""),
     isPrivate: task => tasks.isPii(task) || !!(task.owner && turns.get(task.owner)?.private),
     apply: verdict => tasks.applyArevVerdict(verdict),
-    notice: (task, text) => tasks.tellArev(task, text),
+    notice: (task, text, notifyOwner) => tasks.tellArev(task, text, notifyOwner),
     log,
     executable: () => { try { return hostExecutable("arev", opts.cwd); } catch { return undefined; } },
     outRoot: () => { const dir = join(hubHome(), "arev-runs"); mkdirSync(dir, { recursive: true, mode: 0o700 }); return dir; },
