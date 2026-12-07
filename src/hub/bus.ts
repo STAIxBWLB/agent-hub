@@ -921,6 +921,10 @@ export class Bus {
           }
           if (action === "retry") this.queues.set(record.peer, queue);
         }
+        // #1994 advisory: a pending held hint was built before this resolution, so rebuild it here, in the same transaction as the resolve and
+        // before the one persist that stores both. Two writes would let a storage failure between them commit the resolution and leave the hint
+        // naming the settled row; one transaction rolls back both, and the error path above still restores the captured preface.
+        if (record.state === "needs_review" && !remoteId(record.peer) && this.prefaces.get(record.peer)?.body.split("\n\n").some(block => HELD_HINT_HEADER.test(block))) this.prefaceHeld(record.peer);
         this.persist();
       });
     } catch (error) {
@@ -931,8 +935,6 @@ export class Bus {
       throw error;
     }
     if (explicitAcceptedDisposition) this.activeDeliveries.delete(id);
-    // #1946: a pending held hint was built before this resolution; rebuild it from the rows still held so it never names the settled one.
-    if (record.state === "needs_review" && !remoteId(record.peer) && this.prefaces.get(record.peer)?.body.split("\n\n").some(block => HELD_HINT_HEADER.test(block))) { this.prefaceHeld(record.peer); this.persist(); } // persisted, or a restart reloads the stale hint from the snapshot
     this.refreshRecoveryHold(record.peer);
     this.onQueues?.();
     void this.drain(record.peer);
