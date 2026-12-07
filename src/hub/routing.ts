@@ -640,7 +640,10 @@ export function assign(
    */
   const paceTies = (ranked: PeerId[]): { order: PeerId[]; groups: PeerId[][] } => {
     const kindOfPeer = (id: PeerId) => (opts.adapterCatalog?.kindOf ?? kindOf)(id, opts.instances);
-    const tie = (p: PeerId) => JSON.stringify([kindOfPeer(p), !!peerEntry(opts.demoted, p), states[p] === "idle", count(opts.wip, p), count(opts.load, p), drain(p) ?? null]);
+    // The index of the configured class entry a peer came from, taken before filtering: a peer of another entry between two siblings that was filtered out still separates them.
+    const entryOf = new Map<PeerId, number>();
+    (policy?.peers ?? []).forEach((entry, index) => { for (const id of expandClassPeers([entry], states, opts)) if (!entryOf.has(id)) entryOf.set(id, index); });
+    const tie = (p: PeerId) => JSON.stringify([entryOf.get(p) ?? -1, kindOfPeer(p), !!peerEntry(opts.demoted, p), states[p] === "idle", count(opts.wip, p), count(opts.load, p), drain(p) ?? null]);
     const order: PeerId[] = [], groups: PeerId[][] = [];
     for (let start = 0; start < ranked.length;) {
       let end = start + 1;

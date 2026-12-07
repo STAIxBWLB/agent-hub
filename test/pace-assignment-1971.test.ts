@@ -32,9 +32,18 @@ test("rule 1: pace never crosses a rank: [codex-a, kimi, codex-b] with a lower p
   const a = choose(idle, { pacing }, ["codex-a", "kimi", "codex-b"]);
   expect(a.owner).toBe("codex-a");
   expect(a.pace).toBeUndefined();
-  expect(choose(idle, { pacing }, ["codex-a", "codex-b", "kimi"]).owner).toBe("codex-b"); // adjacent: the same rank
+  expect(choose(idle, { pacing }, ["codex", "kimi"]).owner).toBe("codex-b"); // one configured entry (the kind) expands to both: the same rank
+  expect(choose(idle, { pacing }, ["codex-a", "codex-b", "kimi"]).owner).toBe("codex-a"); // two configured entries are two ranks, even when adjacent
   // another kind's lower pace never beats the first rank
   expect(choose(idle, { pacing: { "codex-a": { pace: 2 }, "codex-b": { pace: 2 }, "kimi-a": { pace: 0.1 } } }, ["codex", "kimi"]).owner).toBe("codex-a");
+});
+
+test("rule 1: a peer of another configured rank that was filtered out still separates its neighbours", () => {
+  const pacing = { "codex-a": { pace: 1.5 }, "codex-b": { pace: 0.2 } };
+  const states = { "codex-a": "idle", "codex-b": "idle", kimi: "offline" } as const;
+  const a = choose(states, { pacing }, ["codex-a", "kimi", "codex-b"]);
+  expect(a.owner).toBe("codex-a");
+  expect(a.pace).toBeUndefined();
 });
 
 test("rule 1: idle, workload, quota order and demotion all decide before pace", () => {
@@ -83,6 +92,22 @@ test("pace arithmetic: used over elapsed share of the window, unknown when the w
   expect(windowPace({ id: "tokens", used: 0.5, resetsAt: now + h, windowMins: 120 }, now)).toBeCloseTo(1, 5);
   expect(windowPace(at(1, 1.5), now)).toBeUndefined();
   expect(accountPace([at(4, 0.13), { id: "week", used: 0.9, resetsAt: now + 6 * 24 * h }], now).pace).toBeGreaterThan(1); // the hot week decides
+});
+
+test("pace is taken at the time the reading was measured, not at assignment time", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agenthub-pace-at-"));
+  try {
+    const clock = { now: 1_800_000_000_000 }, h = 3_600_000, min = 60_000;
+    const budget = new Budget(join(dir, "hub.db"), { ...DEFAULT_BUDGET, gate: 0.99 }, {
+      pause: () => {}, resume: () => {}, requestCheckpoint: async () => undefined, platformContext: async () => undefined,
+      canHandOff: () => false, attached: () => false, handoff: async () => [], resumed: () => {}, notify: () => {},
+    }, () => clock.now);
+    // 10 minutes into a 5 h window: below the 5% floor when measured
+    budget.report("codex-a", [{ id: "5h", used: 0.1, resetsAt: clock.now + 5 * h - 10 * min, source: "native" }]);
+    expect(budget.pace()["codex-a"]).toBeUndefined();
+    clock.now += 10 * min; // read 20 minutes in: assignment-time elapsed would be past the floor, the measurement was not
+    expect(budget.pace()["codex-a"]?.pace).toBeUndefined();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("AC3 Budget.pace carries pace from gating readings only, and a count-only reading adds none", () => {

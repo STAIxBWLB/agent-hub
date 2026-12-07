@@ -11,6 +11,8 @@ interface PaceWindow {
   /** epoch ms */
   resetsAt?: number;
   windowMins?: number;
+  /** epoch ms the `used` figure was measured; the elapsed share is taken at this time, not at assignment time. Absent: the caller's now. */
+  at?: number;
 }
 
 const HOUR_MS = 3_600_000;
@@ -24,7 +26,7 @@ const finite = (n: unknown): n is number => typeof n === "number" && Number.isFi
 function elapsed(window: PaceWindow, now: number): { fraction: number } | undefined {
   const length = finite(window.windowMins) && window.windowMins > 0 ? window.windowMins * 60_000 : WINDOW_MS[window.id];
   if (length === undefined || !finite(window.resetsAt) || !finite(now) || !finite(window.used) || window.used < 0 || window.used > 1) return undefined;
-  const ms = length - (window.resetsAt - now);
+  const ms = length - (window.resetsAt - (finite(window.at) ? window.at : now));
   const fraction = ms / length;
   return fraction >= MIN_ELAPSED_FRACTION && fraction <= 1 ? { fraction } : undefined;
 }
