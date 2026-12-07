@@ -5,6 +5,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - The hub loads `@staix/agent-review` on the floor range `>=0.22.0 <1.0.0` instead of an exact pin: it supports `CORE_CONTRACT` 1.3 or later in major 1, refuses a core outside that with a message naming the fix, and recovery accepts an in-range installed package (Refs #2024).
+- `hub_review` refuses a code-task verdict (approved or changes_requested) whose coverage accounts for none of the review brief's reviewable paths in advise and enforce, with the message enforce already gave and before any effect; partial coverage in advise records the gap in the note for a verdict that is not a ledger-bound approval, and an unavailable brief writes no AREV record with empty coverage (Refs #2020).
+- A same-head approval after a hub `changes_requested` replaces the coverage `arev gate` judges when its coverage differs from the rejection's, resolves only the blockers it no longer carries (generated unmet items included), and a retry of the same verdict finishes any missing resolves without writing a second record. Coverage is compared in the core's trimmed and framed form, so an identical retry with surrounding whitespace writes nothing (Refs #2015).
 - When managed work has already been committed, Pi now receives the hub's reason for refusing completion so it can correct the request and re-file. The hub log keeps only the cause code (Refs #2017).
 
 - When the agent-suite MCP shim would be replaced, `ahub doctor` points to `amem doctor` for memory capture checks (Refs #1996).
