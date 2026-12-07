@@ -8,7 +8,7 @@ import { HUB } from "../src/hub/envelope.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { Tasks } from "../src/hub/tasks.ts";
-import { ArevReviewer, acquireHeavySlot, type ArevReviewDeps } from "../src/hub/arev-review.ts";
+import { ArevReviewer, acquireHeavySlot, gitOut, type ArevReviewDeps } from "../src/hub/arev-review.ts";
 import { reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
 
 // #2004 part 1 (AC1, AC2, AC5, AC7): the hub runs `arev run` once per head and applies the ledger record. Offline: a fake arev executable, a
@@ -46,14 +46,14 @@ const blocked = process.env.FAKE_AREV_VERDICT === "changes_requested";
 recordReview(cwd, {
   v: 1, packet: { id: bundle.packet.id, subject: { head } },
   reviewer: { id: "kimi", modelFamily: "kimi", model: "k2-test", started: "self", sameFamilyFallback: false, implementer: args[args.indexOf("--implementer") + 1] },
-  coverage: { reviewed: units, skipped: [] },
-  findings: blocked ? [{ id: "bugs:off-by-one", term: "bugs", severity: "blocking", path: "src/a.ts", text: "SECRET FINDING TEXT", disposition: "open", origin: "introduced" }] : [],
-  verdict: blocked ? "changes_requested" : "approved", call: { ok: true },
+  coverage: process.env.FAKE_AREV_SKIP ? { reviewed: [], skipped: units.map(path => ({ path, reason: "not read" })) } : { reviewed: units, skipped: [] },
+  findings: process.env.FAKE_AREV_CALLERR ? [{ id: "bugs:minor-nit", term: "bugs", severity: "advisory", path: "src/a.ts", text: "a nit", disposition: "open", origin: "introduced" }] : blocked ? [{ id: "bugs:off-by-one", term: "bugs", severity: "blocking", path: "src/a.ts", text: "SECRET FINDING TEXT", disposition: "open", origin: "introduced" }] : [],
+  verdict: blocked ? "changes_requested" : "approved", call: process.env.FAKE_AREV_CALLERR ? { ok: false, error: "SECRET REVIEWER PROSE" } : { ok: true },
 }, { label: "arev run", implementer: args[args.indexOf("--implementer") + 1] });
 } catch (error) { console.error(String(error && error.message || error)); process.exit(1); }
 `;
 
-async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>[0]["reviewAuthority"]; verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"] } = {}) {
+async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>[0]["reviewAuthority"]; verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"]; skip?: boolean; callError?: boolean; apply?: ArevReviewDeps["apply"] } = {}) {
   const scratch = reviewScratch(cleanups);
   process.env.AGENTHUB_HOME = scratch("ahub-arev-home-");
   const dir = scratch("ahub-arev-repo-");
@@ -74,6 +74,8 @@ async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>
   process.env.FAKE_AREV_LOG = log;
   if (opts.verdict) process.env.FAKE_AREV_VERDICT = opts.verdict;
   if (opts.fail) process.env.FAKE_AREV_FAIL = "1";
+  if (opts.skip) process.env.FAKE_AREV_SKIP = "1"; else delete process.env.FAKE_AREV_SKIP;
+  if (opts.callError) process.env.FAKE_AREV_CALLERR = "1"; else delete process.env.FAKE_AREV_CALLERR;
   const bus = new Bus({ batchMs: 0 });
   for (const id of ["claude", "codex", "local"]) { const p = new FakePeer(id); bus.add(p); await p.start(); }
   const board = new Board(join(scratch("ahub-arev-db-"), "hub.db")); boards.push(board);
@@ -84,7 +86,7 @@ async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>
   await tasks.done("local", 1, "v1", { commit: head, branch: "work" } as never);
   const reviewer = new ArevReviewer({
     tasks: () => board.list("in_review"), get: id => board.get(id), root: () => dir, isPrivate: task => tasks.isPii(task),
-    apply: verdict => tasks.applyArevVerdict(verdict), notice: (task, text, notifyOwner) => tasks.tellArev(task, text, notifyOwner), log: () => {},
+    apply: opts.apply ?? (verdict => tasks.applyArevVerdict(verdict)), notice: (task, text, notifyOwner) => tasks.tellArev(task, text, notifyOwner), log: () => {},
     executable: () => opts.executable === false ? undefined : arev, outRoot: () => scratch("ahub-arev-out-"),
     slot: opts.slot ?? (async () => () => {}), ...(opts.run ? { run: opts.run } : {}), ...(opts.headOf ? { headOf: opts.headOf } : {}),
   });
@@ -289,4 +291,122 @@ test("stopping the reviewer kills the child's process group and releases the hea
   await reviewer.stop();
   expect(seen?.aborted).toBe(true);
   expect(released).toBe(true);
+});
+
+// #2004 follow-up (hub task 1434): AREV runner advisories from PR #2007 round 6.
+test("a gate that is open without a blocking finding carries its reason into the changes_requested note", async () => {
+  const { board, reviewer, settle } = await rig({ skip: true });
+  reviewer.request(board.get(1)!); await settle();
+  const entry = board.get(1)!.history.findLast(row => row.event === "changes_requested");
+  expect(entry?.note).toContain("The AREV gate is open:");
+  expect(entry?.note).toContain("coverage:src/a.ts was skipped");
+});
+
+test("the head check never blocks the event loop: an async headOf is awaited and the run starts after it resolves", async () => {
+  let release!: (sha: string) => void;
+  const pending = new Promise<string>(resolve => { release = resolve; });
+  const jobs: unknown[] = [];
+  const { board, reviewer, settle } = await rig({ headOf: () => pending, run: async job => { jobs.push(job); return { code: 0, stderr: "" }; } });
+  reviewer.request(board.get(1)!);
+  await Bun.sleep(50);
+  expect(reviewer.pending()).toBe(1);
+  expect(jobs).toHaveLength(0);
+  release(board.get(1)!.refs.commit!);
+  await settle();
+  expect(jobs).toHaveLength(1);
+});
+
+test("stopping the daemon while a job waits for the slot sends no stays-in_review notice", async () => {
+  const { board, reviewer, notices } = await rig({ slot: (_root, signal) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("stopped")))) });
+  reviewer.request(board.get(1)!);
+  await Bun.sleep(50);
+  const before = notices.length;
+  await reviewer.stop();
+  expect(notices.slice(before)).toEqual([]);
+  expect(notices.join("\n")).not.toMatch(/AREV cannot start/);
+});
+
+test("an approval blocked by the security pass is a person's verdict: one notice names hub_review with security_pass and tells the owner", async () => {
+  const { board, reviewer, settle, notices } = await rig({ apply: async () => { throw new Error("security pass required: this PR changes 2 security-sensitive paths; record hub_review security_pass"); } });
+  reviewer.request(board.get(1)!); await settle();
+  reviewer.pass(); await settle();
+  const lines = notices.filter(line => /security-sensitive/.test(line));
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toMatch(/hub_review with security_pass/);
+  expect(board.get(1)!.state).toBe("in_review");
+});
+
+test("the head notice for a PR names the PR as the next step, not a checkout", async () => {
+  const { board, reviewer, settle, notices } = await rig({ headOf: () => "b".repeat(40) });
+  board.update(1, HUB, "linked", { sdlc: { pr: 7 } as never });
+  reviewer.request(board.get(1)!); await settle();
+  expect(notices.join("\n")).toMatch(/push the filed head to PR #7/);
+  expect(notices.join("\n")).not.toMatch(/check out the filed head/);
+});
+
+test("a task without a PR is bound to its own record: a record of another implementer at the same head is not applied", async () => {
+  const { board, reviewer, settle, runs } = await rig({ headOf: () => board.get(1)!.refs.commit, apply: async () => board.get(1)! });
+  reviewer.request(board.get(1)!); await settle();
+  expect(runs()).toHaveLength(1);
+  board.update(1, HUB, "owner changed", { owner: "codex" } as never);
+  reviewer.request(board.get(1)!); await settle();
+  expect(runs()).toHaveLength(2);
+});
+
+test("the gate note carries fixed text for known causes, never the reviewer's call error", async () => {
+  const { board, reviewer, settle } = await rig({ callError: true });
+  reviewer.request(board.get(1)!); await settle();
+  const note = board.get(1)!.history.findLast(row => row.event === "changes_requested")?.note ?? "";
+  expect(note).toContain("the recorded review call failed");
+  expect(note).not.toContain("SECRET REVIEWER PROSE");
+});
+
+test("a security pass that is unknown (unreadable inventory) stays on the retry notice, not the person route", async () => {
+  const { board, reviewer, settle, notices } = await rig({ apply: async () => { throw new Error("security pass applicability unknown: the PR file inventory is incomplete or unreadable; fix the readback, then approve"); } });
+  reviewer.request(board.get(1)!); await settle();
+  const text = notices.join("\n");
+  expect(text).toMatch(/could not be applied/);
+  expect(text).not.toMatch(/security-sensitive paths/);
+});
+
+test("a hung git head check is killed when the reviewer stops, inside the shutdown deadline", async () => {
+  const { dir } = await rig();
+  const abort = new AbortController();
+  const started = Date.now();
+  const call = gitOut(["-c", "alias.hang=!sleep 30", "hang"], dir, 20_000, abort.signal);
+  setTimeout(() => abort.abort(), 100);
+  expect(await call).toBeUndefined();
+  expect(Date.now() - started).toBeLessThan(5000);
+});
+
+test("a no-PR task whose newest record at the head is another implementer's runs its own review instead of applying that gate", async () => {
+  const { board, reviewer, settle, runs } = await rig({ verdict: "changes_requested", headOf: () => board.get(1)!.refs.commit, apply: async () => board.get(1)! });
+  board.update(1, HUB, "owner changed", { owner: "codex" } as never);
+  reviewer.request(board.get(1)!); await settle(); // codex's blocked record is now the newest at the head
+  expect(runs()).toHaveLength(1);
+  board.update(1, HUB, "owner changed", { owner: "local" } as never);
+  process.env.FAKE_AREV_VERDICT = "approved";
+  reviewer.request(board.get(1)!); await settle();
+  expect(runs()).toHaveLength(2); // the blocked record of another implementer was not applied: the owner's own run followed
+});
+
+test("the security route matches the whole refusal, not its first 200 characters", async () => {
+  const long = `task #1: SDLC approve blocked: ${"plan departure from the accepted plan; ".repeat(12)}security pass required: this PR changes 2 security-sensitive paths; record hub_review security_pass`;
+  const { board, reviewer, settle, notices } = await rig({ apply: async () => { throw new Error(long); } });
+  reviewer.request(board.get(1)!); await settle();
+  expect(notices.join("\n")).toMatch(/hub_review with security_pass/);
+});
+
+test("a PR link that changes during the async head check is not reviewed at the old PR", async () => {
+  let release!: (sha: string) => void;
+  const pending = new Promise<string>(resolve => { release = resolve; });
+  const jobs: { argv: string[] }[] = [];
+  const { board, reviewer, settle } = await rig({ headOf: () => pending, run: async job => { jobs.push(job); return { code: 0, stderr: "" }; } });
+  board.update(1, HUB, "linked", { sdlc: { pr: 7 } as never });
+  reviewer.request(board.get(1)!);
+  await Bun.sleep(30);
+  board.update(1, HUB, "relinked", { sdlc: { pr: 8 } as never });
+  release(board.get(1)!.refs.commit!);
+  await settle();
+  expect(jobs).toHaveLength(0);
 });

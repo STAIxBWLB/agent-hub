@@ -9,7 +9,7 @@ import {
   buildPacket, gateReport, packetSettings, readLedger, roundSignal, Refusal,
   type RecordFinding, type ReviewRecordV1,
 } from "@staix/agent-review/core";
-import { hubGitSync } from "./git.ts";
+import { hubGitArgv, hubGitEnv, hubGitSync } from "./git.ts";
 import { stopOwnedProcess } from "./child-process.ts";
 import type { HubRounds } from "./review-ledger.ts";
 import type { Task } from "./board.ts";
@@ -29,6 +29,8 @@ export interface ArevVerdict {
   model: string;
   record: string;
   rounds?: HubRounds;
+  /** Why the gate is not ok when no open blocking finding names it (a skipped unit, no implementer, self-review): bounded gate lines, ids and paths only. */
+  gateOpen?: string[];
 }
 
 interface ArevJob { cwd: string; argv: string[]; env: NodeJS.ProcessEnv; timeoutMs: number; signal?: AbortSignal }
@@ -58,18 +60,34 @@ export interface ArevReviewDeps {
   slot?: (root: string, signal: AbortSignal) => Promise<() => void>;
   timeoutMs?: number;
   /** The head `arev run` would review in `root` for this task: the PR head on GitHub when `pr` is given, else the checkout's HEAD. Undefined when it cannot be read. */
-  headOf?: (root: string, pr: number | undefined) => string | undefined;
+  headOf?: (root: string, pr: number | undefined, signal?: AbortSignal) => Promise<string | undefined> | string | undefined;
 }
 
-function defaultHeadOf(root: string, pr: number | undefined): string | undefined {
+/** One bounded git call that never blocks the daemon's event loop (the ls-remote can take its whole timeout). Undefined on any failure. */
+// used-by: test/arev-review-2004.test.ts
+export function gitOut(args: string[], cwd: string, timeoutMs: number, signal?: AbortSignal): Promise<string | undefined> {
+  return new Promise(done => {
+    const argv = hubGitArgv(args);
+    let text = "", settled = false;
+    const finish = (value: string | undefined) => { if (!settled) { settled = true; clearTimeout(timer); signal?.removeEventListener("abort", stop); done(value); } };
+    // detached: the child leads its own group, so a stop (the bound or the daemon's shutdown) reaps git's helpers too, inside the shutdown deadline.
+    const child = spawn(argv[0]!, argv.slice(1), { cwd, env: hubGitEnv(process.env, { repositoryIsolation: true }), stdio: ["ignore", "pipe", "ignore"], detached: true });
+    const stop = () => { void stopOwnedProcess(child, { group: true, termMs: 200, killMs: 500 }).catch(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } }).finally(() => finish(undefined)); };
+    const timer = setTimeout(stop, timeoutMs);
+    if (signal?.aborted) stop(); else signal?.addEventListener("abort", stop, { once: true });
+    child.stdout.on("data", chunk => { if (text.length < 4096) text += String(chunk); });
+    child.on("error", () => finish(undefined));
+    child.on("close", code => finish(code === 0 ? text : undefined));
+  });
+}
+
+async function defaultHeadOf(root: string, pr: number | undefined, signal?: AbortSignal): Promise<string | undefined> {
   if (pr !== undefined) {
     // git, not gh: the hub keeps one trusted gh call site. The remote's pull ref is the PR head GitHub shows.
-    const out = hubGitSync(["ls-remote", "origin", `refs/pull/${pr}/head`], { cwd: root, encoding: "utf8", timeout: 20_000, maxBuffer: 4096 });
-    const sha = out.status === 0 ? String(out.stdout ?? "").trim().split(/\s+/)[0] : "";
+    const sha = ((await gitOut(["ls-remote", "origin", `refs/pull/${pr}/head`], root, 20_000, signal)) ?? "").trim().split(/\s+/)[0] ?? "";
     return sha && FULL.test(sha) ? sha : undefined;
   }
-  const out = hubGitSync(["rev-parse", "HEAD"], { cwd: root, encoding: "utf8", timeout: 5000, maxBuffer: 4096 });
-  return out.status === 0 ? String(out.stdout ?? "").trim() || undefined : undefined;
+  return ((await gitOut(["rev-parse", "HEAD"], root, 5000, signal)) ?? "").trim() || undefined;
 }
 
 const FULL = /^[a-f0-9]{40}$/;
@@ -78,10 +96,13 @@ const REASON_CHARS = 200;
 const oneLine = (value: unknown): string => String(value instanceof Error ? value.message : value ?? "").replace(/[^\x20-\x7e]+/g, " ").replace(/\s+/g, " ").trim().slice(0, REASON_CHARS);
 
 /** The newest record of the AREV ledger at `head` (and `pr` when given), with the gate's answer for it. Throws the reason the gate cannot answer. */
-function readArevRecord(cwd: string, head: string, pr?: number): { id: string; record: ReviewRecordV1; ok: boolean; open: string[]; rounds?: HubRounds } | undefined {
+function readArevRecord(cwd: string, head: string, pr?: number, owner?: string): { id: string; record: ReviewRecordV1; ok: boolean; open: string[]; rounds?: HubRounds } | undefined {
   const events = readLedger(cwd);
   const event = events.findLast(e => e.type === "record" && e.record.packet.subject.head === head && (pr === undefined || e.record.packet.subject.pr === pr));
   if (event?.type !== "record") return undefined;
+  // A task without a PR has only the head to bind a record to it, and `arev gate` judges the newest record at the head whoever wrote it: so the
+  // newest record must be this owner's, else the gate answers for another implementer's review and the task has no record of its own yet.
+  if (pr === undefined && owner !== undefined && event.record.reviewer.implementer !== owner) return undefined;
   const gate = gateReport(cwd, { head, ...(pr === undefined ? {} : { pr }) });
   let rounds: HubRounds | undefined;
   if (pr !== undefined) {
@@ -97,13 +118,31 @@ function readArevRecord(cwd: string, head: string, pr?: number): { id: string; r
   return { id: event.id, record: event.record, ok: gate.ok, open: gate.open, ...(rounds ? { rounds } : {}) };
 }
 
+/** A gate line as fixed text: ids and paths only, never the reviewer's free-form text (a manually recorded `call.error` rides on the gate's lines). */
+function gateCause(line: string): string {
+  const skipped = /^coverage:(.+?) was skipped/.exec(line);
+  if (skipped) return `coverage:${oneLine(skipped[1]).slice(0, 120)} was skipped`;
+  if (/reviewer call failed/i.test(line)) return "the recorded review call failed";
+  if (/reviewed no path/i.test(line)) return "the record reviewed no path";
+  if (/names no implementer/i.test(line)) return "the record names no implementer";
+  if (/is the implementer|implementer's family|same-family fallback/i.test(line)) return "the reviewer is not independent of the implementer";
+  if (/merge base/i.test(line) && /record made against/i.test(line)) return "the record was made against another merge base";
+  if (/record subject is/i.test(line)) return "the record subject is not a range or PR review";
+  if (/unsupported claim/i.test(line)) return "an unsupported claim is open";
+  if (/no record for head/i.test(line)) return "no record exists for the head";
+  if (/REVIEW\.md/.test(line)) return "REVIEW.md cannot be read at the merge base";
+  return "the AREV gate is open for another reason";
+}
+
 function verdictOf(task: Task, head: string, read: NonNullable<ReturnType<typeof readArevRecord>>): ArevVerdict {
   const blocking = read.record.findings.filter((f: RecordFinding) => f.severity === "blocking" && f.disposition === "open").map(f => f.id);
   // A gate that is not ok without an open blocking finding (a skipped unit, a missing coverage) still holds the head: the verdict names the gate.
   const blockingIds = read.ok ? [] : blocking.length ? blocking : ["compliance:gate-open"];
+  const gateOpen = !read.ok && !blocking.length ? [...new Set(read.open.slice(0, 8).map(gateCause))] : [];
   return {
     task: task.id, head, verdict: read.ok ? "approved" : "changes_requested", blockingIds, coverage: read.record.coverage,
     host: read.record.reviewer.id, model: read.record.reviewer.model ?? "unknown", record: read.id, ...(read.rounds ? { rounds: read.rounds } : {}),
+    ...(gateOpen.length ? { gateOpen } : {}),
   };
 }
 
@@ -181,6 +220,7 @@ export class ArevReviewer {
   pending(): number { return this.inflight.size; }
 
   private tell(task: Task, head: string, cause: string, text: string, notifyOwner = false): void {
+    if (this.stopped || this.abort.signal.aborted) return; // a daemon stop is not a stuck review: no notice
     const key = `${task.id}:${head}:${cause}`;
     if (this.told.has(key)) return;
     this.told.add(key);
@@ -197,7 +237,7 @@ export class ArevReviewer {
     if (!task) return;
     const pr = task.sdlc?.pr, root = this.d.root(task);
     let read: ReturnType<typeof readArevRecord>;
-    try { read = readArevRecord(root, head, pr); }
+    try { read = readArevRecord(root, head, pr, task.owner ?? undefined); }
     catch (error) {
       if (!(error instanceof Refusal)) throw error;
       this.tell(task, head, "gate", `Task #${id} stays in_review: the AREV gate cannot answer for ${head} (${oneLine(error.message)}). The hub retries the ledger check on its next pass; hub_review is the override.`);
@@ -210,8 +250,10 @@ export class ArevReviewer {
       const exe = this.d.executable();
       if (!exe) { this.tell(task, head, "no-arev", `Task #${id} stays in_review: the arev executable is not installed or not on the hub's PATH, so AREV cannot review ${head}. The hub retries on its next pass; hub_review stays available to a person or the conductor.`); return; }
       if (!task.owner) { this.tell(task, head, "no-owner", `Task #${id} stays in_review: it has no owner, and arev run needs the implementer id. Next step: set an owner, or have a person or the conductor give the verdict through hub_review.`); return; }
-      const seen = (this.d.headOf ?? defaultHeadOf)(root, pr);
-      if (seen !== head) { this.tell(task, head, "head", `Task #${id} stays in_review: arev run reviews ${pr === undefined ? "the checkout's HEAD" : `the head of PR #${pr}`}, which is ${seen ? seen.slice(0, 12) : "unreadable"}, not the filed head ${head.slice(0, 12)}, so no paid run starts. Next step: push or check out the filed head and re-file hub_task_done, or give the verdict through hub_review.`); return; }
+      const seen = await (this.d.headOf ?? defaultHeadOf)(root, pr, this.abort.signal);
+      if (this.stopped || !(task = this.current(id, head))) return; // the head check awaited: the state or head may have moved
+      if (task.sdlc?.pr !== pr || this.d.root(task) !== root) return; // the PR link or checkout moved during the check: the next pass reviews the current one
+      if (seen !== head) { this.tell(task, head, "head", `Task #${id} stays in_review: arev run reviews ${pr === undefined ? "the checkout's HEAD" : `the head of PR #${pr}`}, which is ${seen ? seen.slice(0, 12) : "unreadable"}, not the filed head ${head.slice(0, 12)}, so no paid run starts. Next step: ${pr === undefined ? "check out the filed head and re-file hub_task_done" : `push the filed head to PR #${pr} (or re-file hub_task_done at the PR's current head)`}, or give the verdict through hub_review.`); return; }
       const out = mkdtempSync(join(this.d.outRoot(), `arev-${id}-`));
       let result: ArevJobResult;
       let release: (() => void) | undefined;
@@ -225,7 +267,7 @@ export class ArevReviewer {
         if (result.code !== 0) this.d.log(`task #${id}: arev run exited ${result.code ?? "without a code"} (${oneLine(result.stderr)})`);
       } finally { release?.(); try { rmSync(out, { recursive: true, force: true }); } catch { /* scratch only */ } }
       let gateError: string | undefined;
-      try { read = readArevRecord(root, head, pr); }
+      try { read = readArevRecord(root, head, pr, task.owner ?? undefined); }
       catch (error) { gateError = oneLine(error); }
       if (!(task = this.current(id, head)) || this.stopped) return;
       if (!read) {
@@ -244,6 +286,9 @@ export class ArevReviewer {
     }
     if (!(task = this.current(id, head))) return;
     try { await this.d.apply(verdictOf(task, head, read)); }
-    catch (error) { this.tell(task, head, "apply", `Task #${id} stays in_review: the AREV record ${read.id.slice(0, 8)} for ${head} could not be applied (${oneLine(error)}). The hub retries on its next pass; hub_review is the override.`); }
+    catch (error) {
+      // An approval that needs a security pass cannot come from a record: a person (or the conductor) gives it through hub_review with security_pass.
+      if (/security pass required/i.test(error instanceof Error ? error.message : String(error))) { this.tell(task, head, "security", `Task #${id} stays in_review: the AREV record ${read.id.slice(0, 8)} for ${head} cannot approve it because this PR touches security-sensitive paths (${oneLine(error)}). Next step: a person or the conductor gives the verdict through hub_review with security_pass {covered, not_covered}.`, true); return; }
+      this.tell(task, head, "apply", `Task #${id} stays in_review: the AREV record ${read.id.slice(0, 8)} for ${head} could not be applied (${oneLine(error)}). The hub retries on its next pass; hub_review is the override.`); }
   }
 }
