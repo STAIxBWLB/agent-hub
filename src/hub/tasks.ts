@@ -7202,7 +7202,7 @@ export class Tasks {
     try { parsed = parsed.map(item => item.anchor && anchorPrivacy.get(item.anchor.path) ? { ...item, anchor: privateReviewAnchor(item.anchor) } : item); }
     catch { throw new PreEffectToolRefusal("private finding path needs an existing lineRange or structural selector; remove quoted selectors and retry"); }
     const observerExcluded = evidenceObserverExcluded || reviewObserverTurn || parsed.some(item => item.anchor !== undefined);
-    // #852 AC3 (amended): a code-scope reviewer's changes_requested is always recorded, never refused. Without an open structured finding it is
+    // #852 AC3 (amended): a code-scope reviewer's changes_requested is recorded after the applicable coverage gate passes. Without an open structured finding it is
     // evidence-only: it does not count toward rejections or escalation, the task returns to its owner as usual, and the conductor gets one ids-only
     // notice. The rule is structural (a finding with disposition open), never a reading of the unmet text.
     const codeScope = by !== USER && this.d.reviewScope?.(by) === "code";
@@ -7388,7 +7388,7 @@ export class Tasks {
       this.watchCi(next);
       notifyAcceptedReopens();
       this.recordConsideredAfter(next, parsed.filter(finding => finding.disposition === "false_positive"), "review", findingHead ?? reviewedHead);
-      this.recordInLedger(next, by, "approved", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn || coverageUnknown);
+      this.recordInLedger(next, by, "approved", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn, coverageUnknown);
       // #1936: the settled class is the outcome label of adec's triage decision; a down adec never blocks the approval.
       // Under enforce the class adec itself named is not an outcome: it would label its own answer.
       const adecNamedClass = this.adecNamed.get(next.id);
@@ -7420,7 +7420,7 @@ export class Tasks {
     this.watchCi(rejected);
     notifyAcceptedReopens();
     this.recordConsideredAfter(rejected, parsed.filter(finding => finding.disposition === "false_positive"), "review", findingHead ?? reviewedHead);
-    const rounds = this.recordInLedger(rejected, by, "changes_requested", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn || coverageUnknown);
+    const rounds = this.recordInLedger(rejected, by, "changes_requested", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn, coverageUnknown);
     void this.mirrorVerdict(rejected, by, "changes_requested", reviewedHead ?? rejected.sdlc?.reviewedHead, note, withheld || observerExcluded);
     if (!evidenceOnly) this.releaseNotice(`task #${rejected.id}: review saved but recurring-finding proposal unavailable`, () => this.proposeRecurringFindings(rejected, by, parsed, withheld));
     if (!evidenceOnly) this.releaseNotice(`task #${rejected.id}: review saved but recurring-criterion proposal unavailable`, () => { this.proposeCriterionCandidates(rejected, by, withheld); this.proposeRemovalCandidates(by, withheld); });
@@ -7484,7 +7484,7 @@ export class Tasks {
    * happens here: a failed write is one console notice naming the cause and the next step, never a throw. A PII task, a private turn and a
    * withheld verdict write nothing, so such a head has no record and `arev gate` will not pass it.
    */
-  private recordInLedger(task: Task, by: PeerId, verdict: "approved" | "changes_requested", head: string | undefined, findings: ReviewFinding[], unmet: string[], coverage: unknown, withheld: boolean): HubRounds | undefined {
+  private recordInLedger(task: Task, by: PeerId, verdict: "approved" | "changes_requested", head: string | undefined, findings: ReviewFinding[], unmet: string[], coverage: unknown, withheld: boolean, coverageUnknown: boolean): HubRounds | undefined {
     const hook = this.d.reviewLedger;
     if (!hook || !this.canRecordInLedger(task, by, head, withheld)) return undefined;
     let rounds: HubRounds | undefined;
@@ -7492,7 +7492,8 @@ export class Tasks {
     const implementerFamily = task.owner ? (this.d.adapterCatalog?.familyOf ?? familyOf)(task.owner, this.d.instances?.()) : undefined;
     const input: HubReviewRecord = { task: task.id, head, ...(task.sdlc?.pr !== undefined ? { pr: task.sdlc.pr } : {}), reviewer: by, family,
       ...(task.owner ? { implementer: task.owner } : {}), ...(implementerFamily ? { implementerFamily } : {}), verdict, findings, unmet, coverage, person: by === USER };
-    const queue = [...(this.ledgerPending.get(task.id) ?? []), input];
+    const queue = this.ledgerPending.get(task.id) ?? [];
+    if (!coverageUnknown) queue.push(input);
     this.ledgerPending.delete(task.id);
     const failed: HubReviewRecord[] = [];
     for (const item of queue) {

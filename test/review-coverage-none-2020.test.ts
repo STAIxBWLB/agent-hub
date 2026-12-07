@@ -17,7 +17,7 @@ const scratch = reviewScratch(cleanup);
 const policy = { privatePath: (path: string) => path === "private.txt", nameable: () => true };
 class Idle extends BasePeer { async deliver() {} async start() { this.setState("idle"); } async stop() {} }
 
-async function rig(mode: "advise" | "enforce", unavailable = false) {
+async function rig(mode: "advise" | "enforce", unavailable = false, reviewLedger?: ConstructorParameters<typeof Tasks>[0]["reviewLedger"]) {
   const { dir, head } = reviewBriefFixture(scratch, "brief");
   const board = new Board(join(scratch("ahub-none-board-"), "hub.db")); cleanup.push(() => board.close());
   const bus = new Bus({ batchMs: 0 });
@@ -25,7 +25,7 @@ async function rig(mode: "advise" | "enforce", unavailable = false) {
   const records: unknown[] = [];
   const tasks = new Tasks({ board, bus, cwd: dir, project: "fixture", routing: () => loadRouting(dir), notify: () => {}, sdlc: { config: () => sdlcConfig({ mode }) },
     reviewBrief: task => unavailable ? { unavailable: "no default branch" } : buildReviewBrief(dir, task.refs.commit, policy),
-    reviewLedger: (_task, input) => { records.push(input); return { kind: "recorded" } as never; } });
+    reviewLedger: reviewLedger ?? ((_task, input) => { records.push(input); return { kind: "recorded" } as never; }) });
   const t = inReview(board, head);
   return { tasks, board, t, records, history: () => board.get(t.id)!.history.length };
 }
@@ -77,4 +77,22 @@ test("a rejection pins the task's commit and lifecycle receipt: a receipt that m
     piiScreen: async () => { board.update(t.id, "claude", "receipt moved", { sdlc: { ...(board.get(t.id)!.sdlc ?? {}), reviewedHead: "c".repeat(40) } as never }); return { label: "clear" as const, ms: 0 }; } });
   t = inReview(board, head);
   await expect(tasks.review("claude", t.id, "changes_requested", "Ask Alice Kim about the fix", ["fix a"], undefined, { reviewed: ["src/a.ts"] })).rejects.toThrow(/commit or lifecycle receipt changed during the verdict/);
+});
+
+test("an unknown-brief approval retries the failed prior head and omits the current head", async () => {
+  const attempts: string[] = [];
+  const { tasks, t, board } = await rig("advise", false, (_task, input) => {
+    attempts.push(input.head);
+    if (attempts.length === 1) throw new Error("ledger temporarily unavailable");
+    return { kind: "recorded", id: "retried" };
+  });
+  const first = t.refs.commit!;
+  await tasks.review("claude", t.id, "changes_requested", "revise", undefined, first, { reviewed: ["src/a.ts"] });
+  expect(attempts).toEqual([first]);
+  const nextHead = "b".repeat(40);
+  board.update(t.id, "codex", "done", { state: "in_review", reviewer: "claude", refs: { commit: nextHead } });
+  const done = await tasks.review("claude", t.id, "approved", "ok", undefined, nextHead);
+  expect(done.state).toBe("approved");
+  expect(done.history.findLast(entry => entry.event === "approved")?.note).toContain("Coverage unknown");
+  expect(attempts).toEqual([first, first]);
 });
