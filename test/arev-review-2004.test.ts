@@ -53,7 +53,7 @@ recordReview(cwd, {
 } catch (error) { console.error(String(error && error.message || error)); process.exit(1); }
 `;
 
-async function rig(opts: { verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"] } = {}) {
+async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>[0]["reviewAuthority"]; verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"] } = {}) {
   const scratch = reviewScratch(cleanups);
   process.env.AGENTHUB_HOME = scratch("ahub-arev-home-");
   const dir = scratch("ahub-arev-repo-");
@@ -78,7 +78,7 @@ async function rig(opts: { verdict?: "approved" | "changes_requested"; fail?: bo
   for (const id of ["claude", "codex", "local"]) { const p = new FakePeer(id); bus.add(p); await p.start(); }
   const board = new Board(join(scratch("ahub-arev-db-"), "hub.db")); boards.push(board);
   const notices: string[] = [];
-  const tasks = new Tasks({ board, bus, routing: () => loadRouting(dir), cwd: dir, project: "agent-hub", notify: line => notices.push(line) });
+  const tasks = new Tasks({ board, bus, reviewAuthority: opts.reviewAuthority, routing: () => loadRouting(dir), cwd: dir, project: "agent-hub", notify: line => notices.push(line) });
   await tasks.propose("claude", { title: "fix the parser", class: "implement", refs: {} });
   tasks.accept("local", 1);
   await tasks.done("local", 1, "v1", { commit: head, branch: "work" } as never);
@@ -93,6 +93,23 @@ async function rig(opts: { verdict?: "approved" | "changes_requested"; fail?: bo
   const runs = () => existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean) : [];
   return { tasks, board, reviewer, settle, runs, notices, dir, head, home: process.env.AGENTHUB_HOME! };
 }
+
+test("a refused AREV verdict preserves the peer's bound review request", async () => {
+  let boundPeerReview: () => boolean = () => false;
+  const { tasks, board, head } = await rig({
+    reviewAuthority: by => () => by === "arev" ? "AREV verdict refused"
+      : boundPeerReview() ? undefined : "peer review request changed",
+  });
+  const before = board.get(1)!;
+  const binding = { head, flowRevision: before.history.findLastIndex(entry => entry.event === "done") + 1 };
+  boundPeerReview = () => tasks.reviewBindingCurrent("claude", 1, binding);
+  expect(boundPeerReview()).toBe(true);
+  await expect(tasks.applyArevVerdict({ task: 1, head, verdict: "approved", blockingIds: [],
+    coverage: { reviewed: [], skipped: [] }, host: "kimi", model: "test", record: "record-id" })).rejects.toThrow("AREV verdict refused");
+  expect(board.get(1)!.history).toEqual(before.history);
+  expect(boundPeerReview()).toBe(true);
+  expect(await tasks.review("claude", 1, "approved", "peer verdict", undefined, head)).toMatchObject({ state: "approved", reviewer: "claude" });
+});
 
 test("AC1 filing a head starts exactly one arev run, and the same head again starts none", async () => {
   const { board, reviewer, settle, runs, head } = await rig({ verdict: "approved" });
