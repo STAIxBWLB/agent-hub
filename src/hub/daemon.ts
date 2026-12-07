@@ -65,7 +65,7 @@ import { ContainerRunner, RemoteRunner, type RunnerOptions, type RunnerState, ty
 import { fetchSpec, specAvailable } from "./spec-read.ts";
 import { readbackAcceptField } from "./spec-readback.ts";
 import { isDenied } from "../local/deny.ts";
-import { hostShellPath } from "./host-executable.ts";
+import { hostExecutable, hostShellPath } from "./host-executable.ts";
 import { supersededDeliveryReason, deliveryTaskContext } from "./delivery-superseded.ts";
 import { renderHeldHint } from "./delivery-hints.ts";
 import { MemoryTelemetry } from "./memory-candidates.ts";
@@ -85,6 +85,7 @@ import { CodeFacts, type CodeFactResult, type CodeSymbol } from "./code-facts.ts
 import { gitAuditSource, checkoutAuditSource } from "./audit-source.ts";
 import { buildReviewBrief, withCodeSymbols } from "./review-brief.ts";
 import { recordHubReview } from "./review-ledger.ts";
+import { ArevReviewer } from "./arev-review.ts";
 import { profileName, resolveProfile } from "./profiles.ts";
 import { catalogAssignments, loadRoleCatalog, selectedRoles, roleIdentity } from "./roles.ts";
 import { ActivityRing } from "./activity.ts";
@@ -351,6 +352,8 @@ function mlxPinProblem(routing: Routing, project: boolean): string | undefined {
 }
 
 export interface DaemonOptions {
+  /** #2004: the production host starts `arev run` for a task filed for review at a head (off in direct `startDaemon` callers, so a fixture never spawns a reviewer). */
+  arevReview?: boolean;
   /** Explicit project context; defaults to `cwd`, `stateDir` and the process environment at start. */
   context?: DaemonProjectContext;
   /** #1779 T3a: set by a host process; reported in `status.json` and the status reply. */
@@ -6836,6 +6839,28 @@ export async function startDaemon(opts: DaemonOptions) {
     if (controlWriteTelemetry) controlWriteTelemetry.observe("queue-hook", controlWritePrivacyGuard(true, true, undefined, task.id), changed);
     else changed();
   };
+  // #2004 part 1: AREV owns the review of a head. `done` files it, the next pass retries what could not run, and the record that lands is the verdict.
+  const arevReviewer = opts.arevReview ? new ArevReviewer({
+    tasks: () => board.list("in_review"),
+    get: id => board.get(id),
+    root: task => executionRoot(task.owner ?? ""),
+    isPrivate: task => tasks.isPii(task) || !!(task.owner && turns.get(task.owner)?.private),
+    apply: verdict => tasks.applyArevVerdict(verdict),
+    notice: (task, text) => tasks.tellArev(task, text),
+    log,
+    executable: () => { try { return hostExecutable("arev", opts.cwd); } catch { return undefined; } },
+    outRoot: () => { const dir = join(hubHome(), "arev-runs"); mkdirSync(dir, { recursive: true, mode: 0o700 }); return dir; },
+  }) : undefined;
+  if (arevReviewer) {
+    const filed = board.onChange;
+    board.onChange = (task, entry) => {
+      try { filed?.(task, entry); }
+      finally { if (entry.event === "done" && task.state === "in_review") { try { arevReviewer.request(task); } catch { /* never throw after a board write */ } } }
+    };
+    arevReviewer.pass();
+  }
+  const arevTimer = arevReviewer ? setInterval(() => arevReviewer.pass(), 5 * 60_000) : undefined;
+  arevTimer?.unref?.();
 
   // A queue change is not a bus event: without this, status.json reports the queue as it was before the last
   // message and keeps a phantom `queued N` after the queue drains (measured on a live 0.6.3 hub).
@@ -10471,6 +10496,8 @@ export async function startDaemon(opts: DaemonOptions) {
     clearMemorySyncTimers();
     clearInterval(schedulesTimer);
     tasks.stopCiWatchers(); // #785 P1b: no per-head CI watcher outlives the hub
+    if (arevTimer) clearInterval(arevTimer);
+    await arevReviewer?.stop(); // #2004: a run in flight ends before the board closes
     for (const i of intervals) clearInterval(i);
     for (const pending of checkpointWaits.values()) pending.done(undefined);
     for (const refusal of checkpointOwnershipRefusals.values()) clearTimeout(refusal.timer);

@@ -69,6 +69,7 @@ import { INLINE_MERGE_READBACK_DEADLINE_MS, MERGE_READBACK_DEADLINE_MS, adoptMer
 import { mirrorVerdict as mirrorToGitHub, type MirrorVerdict } from "./sdlc-mirror.ts";
 import { CODE_SCOPE_LINE, evidenceOnlyNotice, type ReviewScope } from "./review-scope.ts";
 import type { HubReviewRecord, HubRounds } from "./review-ledger.ts";
+import { AREV_REVIEWER, type ArevVerdict } from "./arev-review.ts";
 import { DEFAULT_MAX_NITS, parseReviewFindings, findingsForHead, findingHead as resolveFindingHead, findingTally, findingFollowUps, positionalFindingId, type ReviewFinding, type ReviewFindingSet } from "./review-findings.ts";
 import type { ReleaseReportPolicy } from "./sdlc-release.ts";
 import { loadRoleCatalog, taskRole, taskRoleText, type RoleCatalog } from "./roles.ts";
@@ -7449,6 +7450,41 @@ export class Tasks {
     return result(reopened);
   }
 
+  /** #2004: the round signal read with an AREV record, held for the one `review()` call that applies it. */
+  private readonly arevRounds = new Map<number, HubRounds>();
+
+  /**
+   * #2004 part 1: apply the verdict AREV recorded in the ledger for this task's head, the way a `hub_review` would: approved when `arev gate`
+   * passes for the head, else changes_requested naming the open blocking finding ids. The task's reviewer becomes `arev`, and the host and
+   * model the record names go in the verdict note. Host-only (the daemon's `ArevReviewer` calls it); a [pii] task, a task that left
+   * in_review and a head that moved are refused before any write, so such a task stays as it was.
+   */
+  async applyArevVerdict(input: ArevVerdict): Promise<Task> {
+    const task = this.need(input.task, false, true);
+    if (this.isPii(task)) throw new PreEffectToolRefusal("a [pii] task takes a person verdict through hub_review");
+    if (task.state !== "in_review") throw new PreEffectToolRefusal(`task #${task.id} is ${task.state}, not in_review`);
+    if (this.reviewHead(task) !== input.head) throw new PreEffectToolRefusal(`task #${task.id}'s head moved from ${input.head}; the AREV record is for the old head`);
+    if (task.reviewer !== AREV_REVIEWER) {
+      this.d.board.update(task.id, HUB, "reviewer changed", { reviewer: AREV_REVIEWER }, `AREV owns the review of ${input.head}`, undefined, task.history.length);
+    }
+    const reviewer = `${input.host}${input.model === "unknown" ? "" : ` ${input.model}`}`;
+    const note = `Reviewed by arev on ${reviewer} (record ${input.record.slice(0, 8)}).`;
+    if (input.rounds) this.arevRounds.set(task.id, input.rounds);
+    try {
+      return await this.review(AREV_REVIEWER, task.id, input.verdict, note, input.verdict === "approved" ? undefined : input.blockingIds, input.head, input.coverage);
+    } finally { this.arevRounds.delete(task.id); }
+  }
+
+  /** #2004: one console notice and the conductor's, ids only, for an AREV review that could not run or be applied. The task stays in_review; no peer is asked. */
+  tellArev(task: Task, text: string): void {
+    const line = sanitize(text);
+    this.releaseNotice(line);
+    const conductors = Object.entries(this.d.roles ?? {}).filter(([peer, roles]) => !isRemotePeerId(peer) && Array.isArray(roles) && roles.includes("conductor")).map(([actor]) => actor);
+    if (conductors.length) this.releaseNotice(`task #${task.id}: could not tell the conductor the AREV review is stuck`, () => {
+      this.d.bus.publish(newEnvelope(HUB, line, { to: conductors, kind: "task", refs: { task: String(task.id) }, ...(this.isPii(task) ? { private: true } : {}) }));
+    });
+  }
+
   /** #1874 V4: verdicts whose AREV record did not land, by task; the next verdict of that task tries them again first (the write is idempotent). */
   private readonly ledgerPending = new Map<number, HubReviewRecord[]>();
 
@@ -7458,6 +7494,8 @@ export class Tasks {
    * withheld verdict write nothing, so such a head has no record and `arev gate` will not pass it.
    */
   private recordInLedger(task: Task, by: PeerId, verdict: "approved" | "changes_requested", head: string | undefined, findings: ReviewFinding[], unmet: string[], coverage: unknown, withheld: boolean): HubRounds | undefined {
+    // #2004: an AREV verdict is read from the ledger, where `arev run` already wrote it; the hub never writes the same record twice.
+    if (by === AREV_REVIEWER) return this.arevRounds.get(task.id);
     const hook = this.d.reviewLedger;
     if (!hook || withheld || this.isPii(task) || this.d.privateTurn?.(by) || !/^[a-f0-9]{40}$/.test(head ?? "")) return undefined;
     let rounds: HubRounds | undefined;

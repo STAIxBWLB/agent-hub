@@ -1,0 +1,204 @@
+// #2004 part 1: AREV owns the reviewer role. When a task enters `in_review` at a head, the hub starts one `arev run` for that head as a
+// hub-owned job under the repository heavy-job slot, and applies the record that lands in the AREV ledger to the task the way a
+// `hub_review` would. This module owns the job (eligibility, dedupe, slot, child process, notices); `Tasks.applyArevVerdict` owns the
+// verdict. It never writes the ledger itself: only `arev run` does, through the AREV core.
+import { spawn } from "node:child_process";
+import { mkdirSync, readFileSync, rmSync, writeFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  buildPacket, gateReport, packetSettings, readLedger, roundSignal, Refusal,
+  type RecordFinding, type ReviewRecordV1,
+} from "@staix/agent-review/core";
+import { hubGitSync } from "./git.ts";
+import type { HubRounds } from "./review-ledger.ts";
+import type { Task } from "./board.ts";
+
+/** The reviewer a task shows once AREV owns its review; the host and model the record names go in the verdict note. */
+export const AREV_REVIEWER = "arev";
+
+/** What the ledger says about one head, reduced to what the board needs. Ids and paths only; no finding text. */
+export interface ArevVerdict {
+  task: number;
+  head: string;
+  verdict: "approved" | "changes_requested";
+  /** The open blocking finding ids of the record (empty for an approval). */
+  blockingIds: string[];
+  coverage: { reviewed: string[]; skipped: { path: string; reason: string }[] };
+  host: string;
+  model: string;
+  record: string;
+  rounds?: HubRounds;
+}
+
+export interface ArevJob { cwd: string; argv: string[]; env: NodeJS.ProcessEnv; timeoutMs: number }
+export interface ArevJobResult { code: number | null; stderr: string }
+
+export interface ArevReviewDeps {
+  /** The in_review tasks the retry pass looks at. */
+  tasks: () => Task[];
+  get: (id: number) => Task | undefined;
+  /** The checkout the head lives in (the owner's execution root); also where the ledger is read, as for `reviewLedger`. */
+  root: (task: Task) => string;
+  /** A [pii] task or an owner in a private turn starts no run and writes nothing. */
+  isPrivate: (task: Task) => boolean;
+  /** Apply the verdict to the task (`Tasks.applyArevVerdict`). Rejects with a refusal whose message is the reason the task stays in_review. */
+  apply: (verdict: ArevVerdict) => Promise<unknown>;
+  /** One console notice plus the conductor's, ids only. */
+  notice: (task: Task, text: string) => void;
+  log: (line: string) => void;
+  /** The `arev` executable; absent means no run can start (a notice, never a peer fallback). */
+  executable: () => string | undefined;
+  /** Scratch parent for `--out`; outside the source worktree. */
+  outRoot: () => string;
+  /** Run the job; injectable so a test needs no real reviewer host. */
+  run?: (job: ArevJob) => Promise<ArevJobResult>;
+  /** The repository heavy-job slot. */
+  slot?: (root: string, signal: AbortSignal) => Promise<() => void>;
+  timeoutMs?: number;
+}
+
+const FULL = /^[a-f0-9]{40}$/;
+const HEAVY_WAIT_MS = 30 * 60_000;
+const REASON_CHARS = 200;
+const oneLine = (value: unknown): string => String(value instanceof Error ? value.message : value ?? "").replace(/[^\x20-\x7e]+/g, " ").replace(/\s+/g, " ").trim().slice(0, REASON_CHARS);
+
+/** The newest record of the AREV ledger at `head` (and `pr` when given), with the gate's answer for it. Throws the reason the gate cannot answer. */
+export function readArevRecord(cwd: string, head: string, pr?: number): { id: string; record: ReviewRecordV1; ok: boolean; open: string[]; rounds?: HubRounds } | undefined {
+  const events = readLedger(cwd);
+  const event = events.findLast(e => e.type === "record" && e.record.packet.subject.head === head && (pr === undefined || e.record.packet.subject.pr === pr));
+  if (event?.type !== "record") return undefined;
+  const gate = gateReport(cwd, { head, ...(pr === undefined ? {} : { pr }) });
+  let rounds: HubRounds | undefined;
+  if (pr !== undefined) {
+    try {
+      const subject = event.record.packet.subject, base = subject.mergeBase ?? subject.base;
+      if (base) {
+        const settings = packetSettings(cwd, buildPacket(cwd, { kind: "range", base, head, pr }));
+        const signal = roundSignal(events, pr, settings.stopAfter);
+        rounds = { round: signal.round, changesRequested: signal.changesRequested, stop: signal.stop, blockingIds: signal.blockingIds, paths: signal.paths };
+      }
+    } catch { /* an unreadable round signal leaves escalate_after as it was */ }
+  }
+  return { id: event.id, record: event.record, ok: gate.ok, open: gate.open, ...(rounds ? { rounds } : {}) };
+}
+
+export function verdictOf(task: Task, head: string, read: NonNullable<ReturnType<typeof readArevRecord>>): ArevVerdict {
+  const blocking = read.record.findings.filter((f: RecordFinding) => f.severity === "blocking" && f.disposition === "open").map(f => f.id);
+  // A gate that is not ok without an open blocking finding (a skipped unit, a missing coverage) still holds the head: the verdict names the gate.
+  const blockingIds = read.ok ? [] : blocking.length ? blocking : ["compliance:gate-open"];
+  return {
+    task: task.id, head, verdict: read.ok ? "approved" : "changes_requested", blockingIds, coverage: read.record.coverage,
+    host: read.record.reviewer.id, model: read.record.reviewer.model ?? "unknown", record: read.id, ...(read.rounds ? { rounds: read.rounds } : {}),
+  };
+}
+
+/** The repository heavy-job slot every hub heavy job shares (`ahub-heavy.lock` in the git common directory, also check.sh and the check runner). A lock whose holder is gone is never removed here: the job waits, then says which file to delete. */
+export async function acquireHeavySlot(root: string, signal: AbortSignal, waitMs = HEAVY_WAIT_MS): Promise<() => void> {
+  const common = hubGitSync(["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: root, encoding: "utf8", timeout: 2000, maxBuffer: 4096 });
+  const directory = common.status === 0 ? String(common.stdout ?? "").trim() : "";
+  if (!directory) throw new Error("repository resource identity unavailable");
+  const lock = join(directory, "ahub-heavy.lock"), owner = `${process.pid} arev-run since ${Date.now()} in ${root}`;
+  const until = Date.now() + waitMs;
+  for (;;) {
+    if (signal.aborted) throw new Error("stopped");
+    try {
+      mkdirSync(lock);
+      try { writeFileSync(join(lock, "owner"), owner); } catch (error) { rmSync(lock, { recursive: true, force: true }); throw error; }
+      return () => { try { if (readFileSync(join(lock, "owner"), "utf8") === owner) rmSync(lock, { recursive: true, force: true }); } catch { /* already gone */ } };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    if (Date.now() >= until) throw new Error(`the repository heavy-job slot is held; if its holder is gone, delete ${lock}`);
+    await new Promise<void>(resolve => { const timer = setTimeout(resolve, Math.max(1, Math.min(2000, until - Date.now()))); signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true }); });
+  }
+}
+
+function runChild(job: ArevJob): Promise<ArevJobResult> {
+  return new Promise(resolve => {
+    const child = spawn(job.argv[0]!, job.argv.slice(1), { cwd: job.cwd, env: job.env, stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", chunk => { if (stderr.length < 8192) stderr += chunk; });
+    const timer = setTimeout(() => { try { child.kill("SIGTERM"); } catch { /* gone */ } }, job.timeoutMs);
+    child.on("error", error => { clearTimeout(timer); resolve({ code: null, stderr: oneLine(error) }); });
+    child.on("close", code => { clearTimeout(timer); resolve({ code, stderr }); });
+  });
+}
+
+export class ArevReviewer {
+  private readonly inflight = new Map<string, Promise<void>>();
+  /** (task, head, reason) a notice was already sent for: one conductor notice per cause, not one per retry pass. */
+  private readonly told = new Set<string>();
+  private readonly abort = new AbortController();
+  private stopped = false;
+  constructor(private readonly d: ArevReviewDeps) {}
+
+  /** Start the review of this task's head, unless it is not eligible, has a record already applied, or a run is in flight. Never throws. */
+  request(task: Task): void {
+    if (this.stopped || task.state !== "in_review") return;
+    const head = task.refs.commit;
+    if (!head || !FULL.test(head)) return;
+    if (this.d.isPrivate(task)) return;
+    const key = `${task.id}:${head}`;
+    if (this.inflight.has(key)) return;
+    const job = this.execute(task.id, head).catch(error => this.d.log(`task #${task.id}: AREV review failed unexpectedly (${oneLine(error)})`)).finally(() => this.inflight.delete(key));
+    this.inflight.set(key, job);
+  }
+
+  /** The retry pass: every in_review task again. A head with a record is applied without a second run. */
+  pass(): void { for (const task of this.d.tasks()) this.request(task); }
+
+  async stop(): Promise<void> {
+    this.stopped = true; this.abort.abort();
+    await Promise.allSettled([...this.inflight.values()]);
+  }
+
+  pending(): number { return this.inflight.size; }
+
+  private tell(task: Task, head: string, cause: string, text: string): void {
+    const key = `${task.id}:${head}:${cause}`;
+    if (this.told.has(key)) return;
+    this.told.add(key);
+    try { this.d.notice(task, text); } catch { /* a notice failure never stops the retry */ }
+  }
+
+  private current(id: number, head: string): Task | undefined {
+    const task = this.d.get(id);
+    return task && task.state === "in_review" && task.refs.commit === head && !this.d.isPrivate(task) ? task : undefined;
+  }
+
+  private async execute(id: number, head: string): Promise<void> {
+    let task = this.current(id, head);
+    if (!task) return;
+    const pr = task.sdlc?.pr, root = this.d.root(task);
+    let read: ReturnType<typeof readArevRecord>;
+    try { read = readArevRecord(root, head, pr); }
+    catch (error) { if (!(error instanceof Refusal)) throw error; read = undefined; this.d.log(`task #${id}: the AREV gate cannot answer for ${head} yet (${oneLine(error.message)})`); }
+    if (!read) {
+      const exe = this.d.executable();
+      if (!exe) { this.tell(task, head, "no-arev", `Task #${id} stays in_review: the arev executable is not installed or not on the hub's PATH, so AREV cannot review ${head}. The hub retries on its next pass; hub_review stays available to a person or the conductor.`); return; }
+      if (!task.owner) { this.tell(task, head, "no-owner", `Task #${id} stays in_review: it has no owner, and arev run needs the implementer id.`); return; }
+      const out = mkdtempSync(join(this.d.outRoot(), `arev-${id}-`));
+      let release: (() => void) | undefined;
+      try {
+        try { release = await (this.d.slot ?? acquireHeavySlot)(root, this.abort.signal); }
+        catch (error) { this.tell(task, head, "slot", `Task #${id} stays in_review: AREV cannot start (${oneLine(error)}). The hub retries on its next pass.`); return; }
+        if (!(task = this.current(id, head))) return; // the head or state moved while the job waited for the slot
+        const argv = [exe, "run", ...(pr === undefined ? [] : ["--pr", String(pr)]), "--implementer", task.owner!, "--out", join(out, "run")];
+        const result = await (this.d.run ?? runChild)({ cwd: root, argv, env: process.env, timeoutMs: this.d.timeoutMs ?? 35 * 60_000 });
+        if (result.code !== 0) this.d.log(`task #${id}: arev run exited ${result.code ?? "without a code"} (${oneLine(result.stderr)})`);
+        if (result.code !== 0) this.tell(task, head, "run", `Task #${id} stays in_review: arev run for ${head} did not finish (${oneLine(result.stderr) || "no reason given"}). The hub retries on its next pass; no peer review is started.`);
+      } finally { release?.(); try { rmSync(out, { recursive: true, force: true }); } catch { /* scratch only */ } }
+      try { read = readArevRecord(root, head, pr); }
+      catch (error) { if (!(error instanceof Refusal)) throw error; this.tell(task, head, "gate", `Task #${id} stays in_review: the AREV gate cannot answer for ${head} (${oneLine(error.message)}).`); return; }
+      if (!read) return;
+    }
+    if (!(task = this.current(id, head))) return;
+    try { await this.d.apply(verdictOf(task, head, read)); }
+    catch (error) { this.tell(task, head, "apply", `Task #${id} stays in_review: the AREV record ${read.id.slice(0, 8)} for ${head} could not be applied (${oneLine(error)}). The hub retries on its next pass; hub_review is the override.`); }
+  }
+}
+
+/** A scratch parent under the hub's temp area for `--out` (a test passes its own). */
+export const defaultOutRoot = (): string => tmpdir();
