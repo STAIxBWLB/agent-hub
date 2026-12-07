@@ -11,7 +11,7 @@ import { sdlcConfig, type SdlcGh } from "../src/hub/sdlc.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { TaskWorktrees } from "../src/hub/task-worktree.ts";
 import { BasePeer } from "../src/hub/peers.ts";
-import { PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
+import { PostEffectFailure, PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
 import type { Envelope } from "../src/hub/envelope.ts";
 
 // #1115: Tasks.accept makes the hub-sandboxed owner's worktree before any write, a refusal leaves no ref, decline and cancel clear it, and hub_task_done carries the hub's commit.
@@ -102,7 +102,9 @@ test("an untrusted origin cannot dispatch GitHub PR calls", async () => {
   const f = await rig({ pushed: true, gh }); const row = f.offer("pi"); f.tasks.accept("pi", row.id);
   f.git("remote", "set-url", "origin", "https://github.com/other/repo.git");
   writeFileSync(join(f.cwd, ".worktrees", `pi-${row.id}`, "a.txt"), "edited\n");
-  await expect(f.tasks.worktreeHandoff("pi", row.id, undefined)).rejects.toThrow("origin is unavailable or changed");
+  // #2002 S1a: the post-effect refusal names a closed cause code instead of a sentence that could carry free text.
+  const origin = await f.tasks.worktreeHandoff("pi", row.id, undefined).catch(error => error);
+  expect(origin).toBeInstanceOf(PostEffectFailure); expect((origin as PostEffectFailure).cause).toBe("origin-changed");
   expect(calls).toHaveLength(0); expect(f.board.get(row.id)?.sdlc?.pr).toBeUndefined();
 });
 
@@ -113,7 +115,8 @@ test("lost owner authority after the push stops the PR write and is reported as 
   writeFileSync(join(f.cwd, ".worktrees", `pi-${row.id}`, "a.txt"), "edited\n");
   let failure: unknown; try { await f.tasks.worktreeHandoff("pi", row.id, undefined); } catch (error) { failure = error; }
   expect(failure).toBeInstanceOf(Error); expect(failure).not.toBeInstanceOf(PreEffectToolRefusal);
-  expect((failure as Error).message).toContain("authority changed after the commit");
+  // #2002 S1a: the awaited PR call's catch rethrows the coded failure unchanged instead of wrapping it.
+  expect(failure).toBeInstanceOf(PostEffectFailure); expect((failure as PostEffectFailure).cause).toBe("authority-changed");
   expect(calls).toHaveLength(1); expect(f.board.get(row.id)?.sdlc?.pr).toBeUndefined();
 });
 
@@ -128,7 +131,7 @@ test("an existing task PR is reused and a later done refusal reports the prior c
   let error: unknown;
   try { await f.tasks.done("pi", row.id, "finished", refs, [{ path: "/outside", format: "md" }]); } catch (caught) { error = caught; }
   expect(error).toBeInstanceOf(Error); expect(error).not.toBeInstanceOf(PreEffectToolRefusal);
-  expect((error as Error).message).toContain("managed worktree was committed");
+  expect(error).toBeInstanceOf(PostEffectFailure); expect((error as PostEffectFailure).cause).toBe("completion-refused");
   expect(f.board.get(row.id)?.sdlc?.pr).toBe(32); expect(f.board.get(row.id)?.state).toBe("in_progress");
 });
 
