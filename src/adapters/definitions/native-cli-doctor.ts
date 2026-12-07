@@ -8,27 +8,61 @@ const nativeTools = [
 ] as const;
 export const DOCTOR_TOOL_PROBES: readonly string[] = Object.freeze(["bun", ...nativeTools.filter(tool => tool.initial).map(tool => tool.id)]);
 export const DOCTOR_MEMORY_CAPTURE_PEERS = Object.freeze(["codex", "kimi"] as const);
+export const DOCTOR_MEMORY_MCP_LAYOUT = {
+  codex: { homeEnv: "CODEX_HOME", homeDir: ".codex", file: "config.toml", format: "toml", servers: "mcp_servers" },
+  kimi: { homeEnv: "KIMI_CODE_HOME", homeDir: ".kimi-code", file: "mcp.json", format: "json", servers: "mcpServers" },
+} as const;
 /**
  * What one read of agent-mem's own setup state gave (`amem setup <tool> --json`, a preview that writes nothing): the parsed plan, or why there is none. Agent-mem owns the state;
- * doctor never reads dotfiles text or a client's config itself (#1008).
+ * the host shim check can qualify repair advice without changing that reading (#1996).
  */
 export type MemorySetupReading = { kind: "read"; plan: unknown } | { kind: "unavailable"; reason: string };
 
-/**
- * One memory-capture doctor row from agent-mem's structured setup plan: `applied` (the hub's receipt matches and the MCP entry and hooks are as setup would write them), `pending`
- * (setup would add or replace something, so `amem setup <tool> --apply` is the fix), or `client missing` (the native CLI is not installed). A reading that cannot be trusted as the shape
- * agent-mem documents is unknown, never ready: the row says it could not be read instead of guessing. Pure: the plan is data, never text, and nothing here runs a process.
- * Codex also needs the person's native `/hooks` review before a newly registered hook runs, which agent-mem's setup does not grant, so an applied Codex row says so.
- */
-export function nativeMemoryCaptureRow(tool: string, reading: MemorySetupReading): { ok: boolean | undefined; detail: string } {
-  const unknown = (why: string) => ({ ok: undefined, detail: `unknown (${why})` });
-  if (reading.kind !== "read") return unknown(reading.reason);
+function memorySetupAction(tool: string, reading: MemorySetupReading): Record<string, unknown> | undefined {
+  if (reading.kind !== "read") return;
   const plan = reading.plan as { mode?: unknown; actions?: unknown } | null;
   const actions = plan && typeof plan === "object" && plan.mode === "preview" && Array.isArray(plan.actions) ? plan.actions : undefined;
   const action = actions?.length === 1 ? actions[0] as Record<string, unknown> | null : undefined;
   if (!action || typeof action !== "object" || action.target !== tool || typeof action.available !== "boolean" || !["add", "replace", "restore", "unchanged"].includes(String(action.mcpChange)))
-    return unknown("`amem setup " + tool + " --json` did not return the setup plan it documents");
+    return;
+  return action;
+}
+
+export function nativeMemoryReplacementPreview(tool: string, reading: MemorySetupReading): { file?: string } | undefined {
+  const action = memorySetupAction(tool, reading);
+  if (!action || !action.available || action.mcpChange !== "replace" || Object.hasOwn(action, "suiteManaged")) return;
+  const file = Array.isArray(action.files) ? action.files[0] : undefined;
+  return { file: typeof file === "string" ? file : undefined };
+}
+
+/**
+ * One memory-capture doctor row from agent-mem's structured setup plan: `applied` (the hub's receipt matches and the MCP entry and hooks are as setup would write them), `pending`
+ * (setup would add or replace something), suite-managed, or `client missing` (the native CLI is not installed). A reading that cannot be trusted as the shape
+ * agent-mem documents is unknown, never ready: the row says it could not be read instead of guessing. Pure: the plan is data, never text, and nothing here runs a process.
+ * Codex also needs the person's native `/hooks` review before a newly registered hook runs, which agent-mem's setup does not grant, so an applied Codex row says so.
+ */
+export function nativeMemoryCaptureRow(tool: string, reading: MemorySetupReading, suiteShim?: boolean | "unknown"): { ok: boolean | undefined; detail: string } {
+  const unknown = (why: string) => ({ ok: undefined, detail: `unknown (${why})` });
+  if (reading.kind !== "read") return unknown(reading.reason);
+  const action = memorySetupAction(tool, reading);
+  if (!action) return unknown("`amem setup " + tool + " --json` did not return the setup plan it documents");
   if (action.available === false) return { ok: false, detail: `client missing: the ${tool} CLI is not installed, so there is nothing to set up` };
+  const suiteAdvice = "agent-suite manages MCP; run `amem doctor` to check capture setup";
+  const managed = action.suiteManaged;
+  if (Object.hasOwn(action, "suiteManaged")) {
+    if (action.mcpChange !== "unchanged" || !managed || typeof managed !== "object" || Array.isArray(managed)
+        || !("hooksCurrent" in managed) || typeof managed.hooksCurrent !== "boolean") {
+      return unknown("invalid agent-suite setup status; run `amem doctor` to check capture setup");
+    }
+    return managed.hooksCurrent
+      ? { ok: true, detail: "agent-suite manages MCP; capture hooks current" }
+      : { ok: false, detail: suiteAdvice };
+  }
+  // ponytail: keep the live shim check while the supported range includes previews before agent-mem#818.
+  if (action.mcpChange === "replace") {
+    if (suiteShim === true) return { ok: false, detail: suiteAdvice };
+    if (suiteShim === "unknown") return unknown("could not inspect the MCP config; run `amem doctor` to check capture setup");
+  }
   const setup = `amem setup ${tool} --apply`;
   if (action.mcpChange !== "unchanged") {
     const state = typeof action.state === "string" ? action.state.slice(0, 60).replace(/[^\x20-\x7e]/g, "?") : "unknown";

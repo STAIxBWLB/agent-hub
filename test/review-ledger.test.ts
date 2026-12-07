@@ -119,6 +119,21 @@ test("hub_review records its verdict through the daemon's hook, and the gate agr
   expect(gate.ok).toBe(true);
 });
 
+test("arev show lists a hub review under its PR (#1983)", async () => {
+  const { dir, head, units, home } = fixture();
+  const { board, tasks } = tasksFor(dir, { reviewLedger: (_t: unknown, i: HubReviewRecord) => recordHubReview(i, target(dir)) });
+  const t = inReview(board, head);
+  board.update(t.id, "user", "fixture PR receipt", { sdlc: { stage: "review", pr: 42 } });
+  await tasks.review("claude", t.id, "approved", "fine", undefined, undefined, { reviewed: units });
+  const event = readLedger(dir).findLast(row => row.type === "record");
+  expect(event?.type === "record" && event.record.packet.subject).toMatchObject({ head, pr: 42 });
+
+  const bin = new URL("../bin/arev.js", import.meta.resolve("@staix/agent-review/core"));
+  const show = Bun.spawnSync([process.execPath, "--no-env-file", Bun.fileURLToPath(bin), "show", "--pr", "42", "--json"], { cwd: dir, env: { ...process.env, AGENTHUB_HOME: home } });
+  expect(show.exitCode).toBe(0);
+  expect(JSON.parse(show.stdout.toString())).toMatchObject({ head, pr: 42, verdict: "approved" });
+});
+
 test("a PII task and a private turn write nothing under the review home, whatever the verdict says", async () => {
   const { dir, head, units, home } = fixture();
   let calls = 0;

@@ -5,7 +5,7 @@ Code, Codex, Kimi Code, Pi and a hub-owned local worker (plus Qwen Code, Jcode a
 Antigravity if you want them) share a message bus, a task board and a memory, each
 connected through its own native interface.
 
-Status: 0.54.0, control protocol 17 (accepts 16). Bun + TypeScript, one loopback daemon per
+Status: 0.55.0, control protocol 17 (accepts 16). Bun + TypeScript, one loopback daemon per
 project. Site: [agent-hub.staix.net](https://agent-hub.staix.net).
 
 Inspect bounded task and attempt metadata with `ahub lineage show`; admit external
@@ -198,6 +198,10 @@ installed. Read the notes for your version in
 the [Quickstart](docs/quickstart.md) ("Upgrading to ...") and the
 [Changelog](CHANGELOG.md) first: some releases need a one-time step, such as
 refreshing an agent's MCP entry.
+
+The Claude plugin prefers a native agent-suite relay that advertises MCP relay
+contract v1 and falls back to its bundled relay otherwise; see
+[the relay contract](docs/specs/relay-contract.md).
 
 Agent CLIs update themselves. `ahub agents` shows which installed versions the hub
 accepts, `ahub agents trust <id> <version>` accepts an untested one on this

@@ -295,7 +295,9 @@ and QUOTA, whether or not MODE is present.
 
 Agent-hub versions (#1385). A line above the Peers table names the running
 daemon's version, this console's, the global `ahub` on PATH (read from its
-`package.json`, never run) and the installed Claude plugin (one bounded
+`package.json` or from the active agent-suite install receipt when PATH
+points to the suite launcher, without running `ahub`) and the installed
+Claude plugin (one bounded
 `claude plugin list --json` read when the console starts). One older than the
 daemon reads `(older)` in the attention tone, by the comparison `ahub doctor`
 prints; a value that cannot be read is `unknown` and is never flagged. AHUB is
@@ -681,7 +683,7 @@ and so is every help entry the gate has no class for yet;
 
 | Command | Class | Why |
 | --- | --- | --- |
-| `ahub doctor [--json] [--full] [--color=...]` | Allowed | a read-only check of tools, daemon, plugin, gateway, models and memory; the `memory capture: codex` and `memory capture: kimi` rows come from agent-mem's setup state (`amem setup <tool> --json` on PATH, a preview that writes nothing), as set up, `amem setup <tool> --apply` needed, client missing, or unknown when `amem` is missing, refuses or prints no setup plan (#1008) |
+| `ahub doctor [--json] [--full] [--color=...]` | Allowed | a read-only check of tools, daemon, plugin, gateway, models and memory; the `memory capture: codex` and `memory capture: kimi` rows come from agent-mem's setup state (`amem setup <tool> --json` on PATH, a preview that writes nothing), as set up, setup pending, client missing, or unknown when the preview is unavailable (#1008). For agent-suite, the row passes when capture hooks are current and otherwise points to `amem doctor`. A legacy replacement preview also triggers a bounded read of the selected host MCP file to detect the suite shim before suggesting `amem setup <tool> --apply` (#1996) |
 | `ahub doctor --stale-anchors [--json]` | Allowed | a bounded read-only report of memory symbol anchors at current HEAD |
 | `ahub queue list [--peer <id>] [--json] [--full] [--color=...]` | Allowed | public queue metadata only; inspect your own public held bodies through `hub_inbox`; `ahub queue show` and operator resolution remain person/conductor operations |
 | `ahub roster [list] [--json] [--color=...]` | Allowed | public roster status; add/remove retain conductor admission |
@@ -1541,7 +1543,7 @@ assignment skips it until a delivery completes; inspect `ahub route explain` for
 reason. A task owned by a peer whose task delivery exhausts retries is escalated with
 that delivery's error, and the console is notified.
 
-A delivery in `needs_review` holds automatic later deliveries to that peer; an explicit `hub_inbox` read may read new queued work behind it without releasing or replaying the hold (#1079). The console announces
+A delivery in `needs_review` holds automatic later deliveries to that peer, except a local row left by an unrequested ACP stop (a steer included), which holds only itself (`holdsSelf`, #1946); an explicit `hub_inbox` read may read new queued work behind it without releasing or replaying the hold (#1079). The console announces
 the hold once, and status, task assignment and route explanations name its delivery id.
 Inspect it with `ahub queue show <id>` and explicitly choose `completed`, `retry` or
 `discard` through `ahub queue resolve`. Reassignment or approval of its task never
@@ -1765,7 +1767,13 @@ A task reaching `approved` is a board transition. It is not proof that an
 external side effect happened unless the task's refs and a live readback show
 that effect. After `tasks.escalate_after` consecutive `changes_requested` verdicts
 (default 3, `.agenthub/config.json`), the hub moves the task to the next attached
-peer in the class's `escalate_to`.
+peer in the class's `escalate_to`. When the task's PR has a recorded AREV round signal
+that says stop (`stop_after` in `REVIEW.md`, default five `changes_requested` heads, and
+the last two heads each naming a new blocking id), the hub does not move it: it asks the
+person (reason `rounds`, round count, blocking id count and paths only) to choose a
+redesign, a narrower spec or a split, and `tasks.escalate_after` leaves the task alone
+until the person reassigns, escalates or approves it (held in memory, so a hub restart
+lets it fire once more).
 
 A review request carries a checklist: map the changed signatures and call sites
 to the task's plan (without one, to its detail, which the request then
@@ -4409,17 +4417,30 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.54.0 | 2026-12-06 |
+| 17 | v0.26.0 | 2026-11-01 | v0.55.0 | 2026-12-07 |
 
-Through 2026-12-06, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
+Through 2026-12-07, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.54.x, N-1 is 0.53.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.55.x, N-1 is 0.54.0,
+the latest published patch of 0.54.x (declared `@staix/agent-mem` `>=0.50.0 <1.0.0`,
+0.50.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
+patch on 0.55.x keeps that release baseline. A fresh registry stage of 0.54.0 resolved agent-mem
+0.53.0, agent-review 0.17.3 and a single cli-output 0.1.6 on 2026-12-06 (scratch directory, never a hub home),
+so the 0.53.0 cli-output version mismatch below did not appear in it then (dependency
+inspection only; the stage was not run through the rollback package verifier). That is an observation of one
+resolution, not a property of the release: a fresh stage pins only the hub and resolves agent-mem
+within its declared range at install time, while the N-1 fixture lock stays frozen. For 0.54.x, N-1 is 0.53.0,
 the latest published patch of 0.53.x (declared `@staix/agent-mem` `>=0.47.0 <1.0.0`,
 0.47.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
-patch on 0.54.x keeps that release baseline. For 0.53.x, N-1 is 0.52.0,
+patch on 0.54.x keeps that release baseline. That baseline is the frozen fixture (agent-mem 0.47.0) and
+the retained runtimes; a fresh rollback is different. Staging 0.53.0 from the registry asks only for the
+hub version, so it resolves the newest agent-mem the range allows (0.52.0 on 2026-12-06, pinned to cli-output
+0.1.6 while the 0.53.0 hub pins 0.1.5), and `verifyPackage` refuses that stage with a memory runtime
+dependency mismatch (reproduced in a scratch directory, never in a hub home). Roll back to a retained 0.53.0
+runtime, not a fresh stage. For 0.53.x, N-1 is 0.52.0,
 the latest published patch of 0.52.x (declared `@staix/agent-mem` `>=0.47.0 <1.0.0`,
 0.47.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
 patch on 0.53.x keeps that release baseline. For 0.52.x, N-1 is 0.51.0,
@@ -5935,6 +5956,20 @@ post-effect or storage failure remains pending: inspect it before repeating an
 action. Old pending receipts carry no proof of a past refusal and stay pending
 across startup. Conductor assignment and escalation entry checks explicitly opt
 into refusal typing; internal escalation after a saved review remains generic.
+A hub call that throws after its effect may already exist throws
+`PostEffectFailure`, which carries a closed cause code rather than a sentence.
+A Pi receipt renders `outcome uncertain` plus that code's fixed wording from
+one table, and `hub.log` gets one line with the code and the tool name only
+when the hub's own tool registry knows that name (`unknown` otherwise); neither
+sink reads an error message or an error name, and neither echoes a tool name a
+request chose, so a subprocess output, a wrapped runner rejection or a
+held-delivery hint appended to the message cannot reach them.
+Everything else renders and logs as `withheld`. The codes are `commit-push-failed`,
+`authority-changed`, `origin-changed`, `pr-identity-unavailable`,
+`completion-refused`, `check-commit-failed`, `check-unavailable`,
+`check-runner-busy` and `check-runner-refused`. A catch that wraps an error
+rethrows an existing `PostEffectFailure` unchanged and wraps anything else as
+a plain `Error`, as before.
 
 Pi exit records show code or signal, turn/tool activity, whether teardown was
 expected, startup status, and the last tool's name without arguments. An
@@ -5964,8 +5999,9 @@ the one-restart-in-60-seconds limit still applies. The same cause
 minutes is not restarted again; the console notice says so and gives `ahub pi`.
 The exit record also carries that reason label, the last native event, a
 bounded stderr tail and the provider a `model_select` named. The hub adds no
-task text, but the stderr tail is Pi's native output, cut to 300 characters and
-not filtered, so check it before sharing a log.
+task text, but the stderr tail is Pi's native output, not filtered, so check it before
+sharing a log. The adapter retains up to 300 characters of it, and the exit log line carries only
+the last 200 of those.
 
 ### Explicit Pi history replacement
 
@@ -7439,6 +7475,31 @@ Start a self-hosted broker as described above, then create a room with
 be on a public broker's `--owner` allowlist. `room list` prints that fingerprint.
 No room joins or exposure are loaded from committed configuration.
 
+For a broker behind Cloudflare Access (#1961), put the room's Access policy in
+the local `.agenthub/config.local.json`.
+
+```json
+{
+  "rooms": {
+    "team": {
+      "access": {
+        "access_hosts": ["broker.example"],
+        "cf_client_id_file": "/path/to/service-token-id",
+        "cf_client_secret_file": "/path/to/service-token-secret"
+      }
+    }
+  }
+}
+```
+
+Use exact broker hostnames and absolute paths to the two private files. The
+client reads the files on each upgrade attempt and sends a complete pair only
+to an allowed host over `wss://`. The client refuses redirects. If the edge
+responds with 401 or 403 before upgrade, or redirects the configured Access
+endpoint, room status shows `access_denied`. Configure the host and files
+locally, then check that the Access policy admits the service token. The
+broker's signed roster and membership challenge still apply.
+
 Exchange these artifacts privately out of band:
 
 1. Owner: `ahub room invite team`, send the invitation token to the joining person.
@@ -8126,5 +8187,14 @@ A symlinked host config home (`~/.codex` -> a data directory, say) is the host's
 skills directory or a link inside a tree is reported as linked and left alone.
 
 `ahub doctor` has one `hub skills` row covering the Claude plugin's own copy and each installed host's state:
-`installed`, `stale`, `missing`, `modified`, `foreign` or `linked`. A stale or missing tree makes the row fail and
+`installed`, `suite`, `stale`, `missing`, `modified`, `foreign` or `linked`. A stale or missing tree makes the row fail and
 names the repair command; a tree the hub will not touch is a warning, never a failure.
+
+In a suite-managed install agent-suite owns the skills on the other hosts: each skill is a link into
+`plugins/agent-hub/skills/<name>` of an `@staix/agent-hub` package under `<suite home>/pkgs/ahub/` (`AGENT_SUITE_HOME`,
+else `AGENTHUB_HOME/suite`, else `~/.agenthub/suite`), with no marker. Such a link into a package at the running version
+grades `suite` and is healthy; into another version it is stale, fails the row and names `asuite sync --tools ahub --apply`
+(if asuite refuses a link for lack of a placement receipt, remove that link and rerun the sync; marker copies keep `ahub setup`; both are named when both apply). When the link goes through
+`<suite home>/pkgs/ahub/current` and its version differs from the running hub, sync cannot help: the running ahub is not
+the suite-installed one, so the row names that cause and says to put the asuite user bin first on PATH and restart the
+hub. A link that does not resolve under the suite home stays `linked`, a warning. `ahub setup` never touches these links.

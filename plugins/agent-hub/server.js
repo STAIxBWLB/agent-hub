@@ -755,13 +755,13 @@ var init_compat = __esm(() => {
     },
     "codex-appserver": {
       label: "Codex app-server handshake",
-      verified: ["0.166.0"],
+      verified: ["0.166.0", "0.174.0"],
       gate: "observe",
       probe: ["codex", "--version"],
       config: "codex_bin",
       parse: (out) => plain(out.trim().replace(/^codex-cli /, "")),
-      trustNote: "Only the app-server initialize answer of 0.166.0 was probed (no account). This entry is watched, never a gate: another version is reported and nothing is refused.",
-      receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md"
+      trustNote: "Only the app-server initialize answer of 0.166.0 and 0.174.0 was probed (no account; 0.174.0 on a hosted disposable runner). This entry is watched, never a gate: another version is reported and nothing is refused.",
+      receipt: "docs/verification/2026-12-06-codex-appserver-0.174.0.md"
     },
     "kimi-acp": {
       label: "Kimi ACP handshake",
@@ -2170,7 +2170,7 @@ var package_default;
 var init_package = __esm(() => {
   package_default = {
     name: "@staix/agent-hub",
-    version: "0.54.0",
+    version: "0.55.0",
     sessionContract: {
       claude: 1,
       codex: 1
@@ -2192,7 +2192,7 @@ var init_package = __esm(() => {
     },
     dependencies: {
       "@staix/agent-mem": ">=0.50.0 <1.0.0",
-      "@staix/agent-review": "0.17.3",
+      "@staix/agent-review": "0.20.1",
       "@staix/cli-output": "0.1.6"
     },
     devDependencies: {
@@ -4847,6 +4847,14 @@ var init_findings = __esm(() => {
   MAX_BYTES2 = 64 * 1024;
 });
 
+// node_modules/@staix/agent-review/src/review-rounds.ts
+var init_review_rounds = __esm(() => {
+  init_deny();
+  init_frame();
+  init_ledger();
+  init_review_git();
+});
+
 // node_modules/@staix/agent-review/src/review-md.ts
 var init_review_md = __esm(() => {
   init_ledger();
@@ -4867,6 +4875,7 @@ var init_packet = __esm(() => {
   init_deny();
   init_frame();
   init_ledger();
+  init_review_rounds();
   init_review_md();
   init_review_git();
   init_rules();
@@ -4943,6 +4952,8 @@ var init_core = __esm(() => {
   init_record();
   init_gate();
   init_host();
+  init_review_rounds();
+  init_review_md();
 });
 
 // src/hub/review-findings.ts
@@ -5207,6 +5218,24 @@ var init_model = __esm(() => {
 // src/cli/study.ts
 var init_study = () => {};
 
+// src/omniroute/access.ts
+var init_access = () => {};
+
+// src/omniroute/usage.ts
+function safeModelLabel(value) {
+  if (typeof value !== "string")
+    return;
+  const label = value.trim();
+  return label.length > 0 && label.length <= 160 && /^[A-Za-z0-9][A-Za-z0-9._:/+@-]*$/.test(label) ? label : undefined;
+}
+
+// src/omniroute/client.ts
+var ACCESS_TOKEN_FILES = "omniroute.cf_client_id_file and omniroute.cf_client_secret_file in .agenthub/config.local.json", ACCESS_TOKEN_HINT;
+var init_client = __esm(() => {
+  init_access();
+  ACCESS_TOKEN_HINT = `Access service token missing or unreadable: set ${ACCESS_TOKEN_FILES}`;
+});
+
 // src/models/route/stage-input.ts
 var TEXT_BYTES;
 var init_stage_input = __esm(() => {
@@ -5236,6 +5265,7 @@ var init_judge_replies = __esm(() => {
 var DEFAULT_INFERENCE, BACKOFF_MS, PII_CATEGORIES, SCREEN_TIMEOUT_MS = 8000, SCREEN_PROMPT;
 var init_inference = __esm(() => {
   init_operational_settings();
+  init_client();
   init_board();
   init_envelope();
   init_hub_prompts();
@@ -11780,14 +11810,6 @@ var init_log_rotation = __esm(() => {
   HUB_LOG_SEGMENT_BYTES = 16 * 1024 * 1024;
 });
 
-// src/omniroute/usage.ts
-function safeModelLabel(value) {
-  if (typeof value !== "string")
-    return;
-  const label = value.trim();
-  return label.length > 0 && label.length <= 160 && /^[A-Za-z0-9][A-Za-z0-9._:/+@-]*$/.test(label) ? label : undefined;
-}
-
 // src/hub/events.ts
 var init_events = __esm(() => {
   init_log_rotation();
@@ -12545,7 +12567,7 @@ var init_hub_tools = __esm(() => {
     tool2("hub_sdlc_record", "Record artifact ids or claimed local checks on your task. This grants no authority or external-check evidence. Only its owner/reviewer or the person may record; only its reviewer/person may name a reviewed head or phase checklist. Phase evidence refs are content hashes, not external verification.", { id: id2, receipt: { type: "object", properties: { deliverables: deliverablesSchema, stage: { type: "string", enum: ["spec", "plan", "implement", "review", "verify", "merge", "release"] }, repo: str, issue: id2, pr: id2, localHead: str, localResult: { type: "string", enum: ["passed", "failed", "unknown"] }, reviewedHead: str, phase: { type: "object", properties: { id: str, head: str, tasks: { type: "array", maxItems: 64, items: { type: "object", properties: { id: id2, after: { type: "array", maxItems: 16, items: id2 } }, required: ["id", "after"], additionalProperties: false } }, criteria: { type: "array", maxItems: 32, items: { type: "object", properties: { id: str, required: { type: "boolean" }, result: { type: "string", enum: ["verified", "failed", "unverified"] }, refs: { type: "array", maxItems: 8, items: str } }, required: ["id", "required", "result", "refs"], additionalProperties: false } } }, required: ["id", "tasks", "criteria"], additionalProperties: false } }, additionalProperties: false } }, ["id", "receipt"]),
     tool2("hub_task_list", "The task board, newest updated first, 50 compact rows (id, state, owner, reviewer, title) per call. The reply is {tasks, total, next?}: pass next as cursor for the following page. Use ids for full rows of specific tasks, or detail: true for full rows of a page. PII tasks show as [pii].", { state: { type: "string", enum: ["proposed", "in_progress", "in_review", "approved", "changes_requested", "cancelled"] }, ready: { type: "boolean", description: "only proposed tasks with nothing left to wait for" }, limit: { type: "integer", minimum: 1, maximum: 200, description: "rows per page, default 50" }, cursor: { type: "string", description: "the next value from the previous reply, unchanged" }, ids: { type: "array", minItems: 1, maxItems: 200, items: { type: "integer", minimum: 1 }, description: "full rows for exactly these task numbers; no paging" }, detail: { type: "boolean", description: "full rows instead of compact rows" } }),
     tool2("hub_specs", "Read the project's design-spec checks or find specs covering repository-relative paths. Read-only; at most 20 result items are returned. Does not reveal private task data.", { action: { type: "string", enum: ["check", "covers"] }, paths: { type: "array", maxItems: 32, items: { type: "string", minLength: 1, maxLength: 2000 } } }, ["action"]),
-    tool2("hub_review", "Give your verdict on a task you were asked to review: map the changed signatures and call sites to the task's plan or detail, read the check result (hub_task_show has it, with the done summary), and list what is unmet. The verdict notifies the task owner; no duplicate hub_send chat is needed. Consecutive changes_requested verdicts (three by default, `tasks.escalate_after`) move the task to another peer.", { id: id2, head: { type: "string", description: "full SHA actually reviewed; enforce binds approval to the current PR head" }, findings: reviewFindings, verdict: { type: "string", enum: ["approved", "changes_requested"] }, note: str, unmet: { type: "array", items: str, description: 'each requirement of the plan or detail that the change does not meet; when the review request lists acceptance criteria, start an item with its id ("AC1: what is missing") so the verdict names it' }, coverage: { type: "object", description: "the review brief's reviewable paths you read (reviewed) and any you did not (skipped, each with a reason); in enforce an approval must account for every one", properties: { reviewed: { type: "array", items: str }, skipped: { type: "array", items: { type: "object", properties: { path: str, reason: str }, required: ["path", "reason"] } } } } }, ["id", "verdict"]),
+    tool2("hub_review", "Give your verdict on a task you were asked to review: map the changed signatures and call sites to the task's plan or detail, read the check result (hub_task_show has it, with the done summary), and list what is unmet. The verdict notifies the task owner; no duplicate hub_send chat is needed. Consecutive changes_requested verdicts (three by default, `tasks.escalate_after`) move the task to another peer, unless the review rounds of its PR stop converging (arev's `stop_after`, default five changes_requested heads and the last two each naming a new blocking id): then the task stays and the person is asked to choose a redesign, a narrower spec or a split.", { id: id2, head: { type: "string", description: "full SHA actually reviewed; enforce binds approval to the current PR head" }, findings: reviewFindings, verdict: { type: "string", enum: ["approved", "changes_requested"] }, note: str, unmet: { type: "array", items: str, description: 'each requirement of the plan or detail that the change does not meet; when the review request lists acceptance criteria, start an item with its id ("AC1: what is missing") so the verdict names it' }, coverage: { type: "object", description: "the review brief's reviewable paths you read (reviewed) and any you did not (skipped, each with a reason); in enforce an approval must account for every one", properties: { reviewed: { type: "array", items: str }, skipped: { type: "array", items: { type: "object", properties: { path: str, reason: str }, required: ["path", "reason"] } } } } }, ["id", "verdict"]),
     tool2("hub_review_file", "Read one file of your task's review brief at the reviewed head, from the repository's own Git objects, so what you read is the commit you approve even when your checkout stands elsewhere. The task's owner or reviewer only; the path must be one the brief lists; the hub's material caps bound each answer. Excluded from capture.", { id: id2, path: { type: "string", minLength: 1, maxLength: 1024, description: "one reviewable path as the brief names it" } }, ["id", "path"]),
     tool2("hub_checkpoint", `Answer a checkpoint request from the hub (quota or context window pressure): what you were doing, what is half done, what whoever continues must know. Write the same to .agenthub/checkpoint.md first if you can. ${CHECKPOINT_FIELDS_SENTENCE} A field over its limit is refused, never cut; summary stays required.`, { summary: str, ...Object.fromEntries(CHECKPOINT_FIELDS.map((name) => [name, { type: "string", description: `${CHECKPOINT_HEADINGS[name]}: at most ${CHECKPOINT_FIELD_MAX_LINES} lines of ${CHECKPOINT_FIELD_MAX_LINE_CHARS} characters` }])), request_id: { type: "string", description: "The request id supplied by a context checkpoint request; required for context checkpoints" } }, ["summary"]),
     tool2("hub_source_read", "Read a registered source snapshot. Unicode character range, at most 32 KiB of sanitized UTF-8 text with next character offset. Private sources return only id, kind and private unless called by the on-prem worker inside a PII task. Excluded from capture.", { id: { type: "string", pattern: "^src:[0-9a-f]{16}$" }, range: { type: "object", properties: { offset: { type: "integer", minimum: 0 }, length: { type: "integer", minimum: 1 } }, required: ["offset", "length"], additionalProperties: false } }, ["id"]),

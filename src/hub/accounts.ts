@@ -12,7 +12,7 @@ import { isBuiltinAdapterKind } from "../adapters/definitions/native-help.ts";
 interface AccountDeclaration { readonly kind: string; readonly home: string }
 export type Accounts = Readonly<Record<string, AccountDeclaration>>;
 
-/** The label of a peer without a declared account: its budget key stays the bare kind, exactly as before accounts existed. */
+/** The label of a peer on its kind's undeclared (default) account. Its budget key stays the bare kind until the kind has a declared account; then it is `<kind>:default` (#1941, `accountKeyFor`). */
 export const DEFAULT_ACCOUNT_LABEL = "default";
 /** The kinds whose home variable the hub already handles (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). A kind with no confirmed variable stays out. */
 /** The fixed builtin kinds with a native account home: the Claude channel and the Codex app-server. Read from the builtin transport policy. */

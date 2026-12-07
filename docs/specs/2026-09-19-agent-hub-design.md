@@ -390,8 +390,10 @@ observations remain in `docs/smoke.md`.
 
 L3, OmniRoute (amended in M3): candidates from `omniroute.urls` (for the owner: the internal
 URL over VPN, then a public URL behind Cloudflare Access; the tool ships with none)
-are probed at the same time with `GET <base>/models`; the most preferred one that answers 2xx
-within 4 s wins (a Cloudflare Access 403 is not healthy);
+are probed at the same time with `GET <base>/models`. The most preferred candidate that serves
+a 2xx JSON object with a `data` array within 4 s wins. The probe refuses redirects and never
+follows them. A keyless HTTP 401 keeps the missing API key diagnostic, and does not qualify
+the candidate as healthy.
 OmniRoute 3.8.50 has `/healthz` and `/api/health` but no `/health` (verified). Key from
 `OMNIROUTE_API_KEY` or `omniroute.api_key_file`; the two Cloudflare Access headers, read from
 files, go only to hosts in `omniroute.access_hosts`. `omniroute tokens create` issues CLI
@@ -405,7 +407,7 @@ Assignment is a pure function of `routing.toml`, the task's signals and the peer
 same function and prints its trace: signals, every candidate with the reason it was kept
 or skipped, owner, reviewer and route. `local` uses the class's `route` / `fixed_model` for a
 task turn and `[local]` otherwise. Verification failure (tests fail, review `changes_requested` `tasks.escalate_after` times in a row, default 3, #488) escalates
-the task to the next peer in `escalate_to`; hub routes handle per-call escalation
+the task to the next peer in `escalate_to`, except when the PR's review ledger carries arev's round signal (`stop_after` in `REVIEW.md`, #1983): the task then stays with its owner and the person decides; hub routes handle per-call escalation
 inside a peer.
 
 ### Budget relay
@@ -654,7 +656,7 @@ AGENTS.md, REVIEW.md
    `end_turn`, never lost.
 3. `[STATUS]` messages from one peer are batched into one digest per recipient.
 4. A task proposed by Claude, accepted by Codex, marked done, is auto-routed to the
-   reviewer; `tasks.escalate_after` consecutive `changes_requested` (default 3) escalate per `routing.toml`.
+   reviewer; `tasks.escalate_after` consecutive `changes_requested` (default 3) escalate per `routing.toml`, unless arev's `stop_after` round signal holds the task with its owner for the person to decide (#1983).
 5. `ahub local` completes a `bulk_edit` task; OmniRoute log shows the request with the
    per-peer token and `x-omniroute-provider: vllm`; `ahub route explain` shows the
    chosen route.

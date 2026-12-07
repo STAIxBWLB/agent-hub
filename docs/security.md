@@ -1459,6 +1459,16 @@ answer is reused only while its privacy and observer facts still hold, and a
 change across the request refuses the stale turn. The PII screen, `assign()` and
 the escalation and advisor triggers never use it.
 
+## Cloudflare Access on room broker upgrades (#1961)
+
+A person can configure service-token file paths and exact hostnames per room in
+the machine-local room policy. The room client sends a complete pair only on the
+`wss://` upgrade to a configured host. It refuses redirects. The secret values
+stay in the upgrade headers and are excluded from room state, frames, invites,
+diagnostics and status. Edge failures expose a closed access cause, without
+response headers or error text. The broker still authenticates each member
+through the room challenge and signed roster.
+
 ## Bounded visual attachments (#1058)
 
 `hub_visual` stores a validated acon `VisualPayload` in `hub.db` under hub

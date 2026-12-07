@@ -68,7 +68,7 @@ import { readMergeQueue, type DeliveryTask, type MergeQueue } from "./sdlc-queue
 import { INLINE_MERGE_READBACK_DEADLINE_MS, MERGE_READBACK_DEADLINE_MS, adoptMergeGates, guardedMerge, mergeModeFor, mergeView, readAdoptMergeEvidence, requiredChecksFor, type MergeView } from "./sdlc-merge.ts";
 import { mirrorVerdict as mirrorToGitHub, type MirrorVerdict } from "./sdlc-mirror.ts";
 import { CODE_SCOPE_LINE, evidenceOnlyNotice, type ReviewScope } from "./review-scope.ts";
-import type { HubReviewRecord } from "./review-ledger.ts";
+import type { HubReviewRecord, HubRounds } from "./review-ledger.ts";
 import { DEFAULT_MAX_NITS, parseReviewFindings, findingsForHead, findingHead as resolveFindingHead, findingTally, findingFollowUps, positionalFindingId, type ReviewFinding, type ReviewFindingSet } from "./review-findings.ts";
 import type { ReleaseReportPolicy } from "./sdlc-release.ts";
 import { loadRoleCatalog, taskRole, taskRoleText, type RoleCatalog } from "./roles.ts";
@@ -109,7 +109,7 @@ import { Cohorts, MAX_REQUESTS, type Cohort, type Completion } from "./cohorts.t
 import { realPath } from "./project.ts";
 import { TaskRepositories, githubOriginRepository } from "./task-repository.ts";
 import { mainCheckoutWarning } from "./main-checkout.ts";
-import { PreEffectToolRefusal } from "./tool-refusal.ts";
+import { PostEffectFailure, PreEffectToolRefusal } from "./tool-refusal.ts";
 import type { TaskWorktreePort } from "./task-worktree.ts";
 import { coverageGap, renderReviewBrief, renderSpecTaskReport, type BriefFile, type ReviewBrief } from "./review-brief.ts";
 import type { ReviewCheckoutEvidence } from "./review-checkout.ts";
@@ -3259,6 +3259,7 @@ export class Tasks {
 
   /** `override`: a person's explicit assign, which past refusals do not block and which drops an agent's reservation (#207). */
   private async assignOwner(task: Task, by: PeerId, opts: { current?: () => void; conductorManual?: true; queueOverride?: "owner"; candidates?: PeerId[]; namedOwner?: PeerId; event?: string; note?: string; reason?: TaskMoveReason; clearOnFail?: boolean; exclude?: PeerId[]; context?: string; contextWithheld?: boolean; claim?: boolean; override?: boolean; roster?: boolean; planner?: boolean; expectedFlowRevision?: number; refuseNamed?: "pre" | "plain"; plannerPull?: { revision: number; note: string; withheld: boolean; guard: () => void } } = {}): Promise<Task> {
+    if (by === USER) this.roundsHeld.delete(task.id); // the person acted (#1983)
     opts.current?.();
     if (by === HUB && !task.owner && ["backlog", "proposed"].includes(task.state) && plannedStartPending(task, this.d.now?.() ?? Date.now())) throw new PreEffectToolRefusal("planned start is in the future");
     if (task.state === "backlog" && !opts.plannerPull) throw new PreEffectToolRefusal(`task #${task.id}: pull backlog work before assigning it`);
@@ -5869,25 +5870,27 @@ export class Tasks {
     const result = await port.commitAndPush({ peer: by, task: task.id, title: task.title, current });
     if (!result.ok) {
       const message = `hub_task_done for task #${task.id}: ${result.reason}`;
-      if (result.uncertain) throw new Error(message);
+      if (result.uncertain) throw new PostEffectFailure("commit-push-failed");
       throw new PreEffectToolRefusal(message);
     }
-    const stillCurrent = () => { if (!current()) throw new Error("managed handoff authority changed after the commit; inspect the task and GitHub before retrying"); };
+    const stillCurrent = () => { if (!current()) throw new PostEffectFailure("authority-changed"); };
     stillCurrent();
     if (result.note) this.doneNotes.set(task.id, result.note);
     let repo: string | undefined, pr: number | undefined;
     if (result.pushed && !task.sdlc?.pr) {
       repo = githubOriginRepository(this.d.cwd);
       const named = task.sdlc?.repo ?? task.refs.repo;
-      if (!repo || named && named.toLowerCase() !== repo || this.d.repository && this.d.repository.toLowerCase() !== repo) throw new Error("managed branch was pushed but the project GitHub origin is unavailable or changed; inspect the origin and retry hub_task_done");
+      if (!repo || named && named.toLowerCase() !== repo || this.d.repository && this.d.repository.toLowerCase() !== repo) throw new PostEffectFailure("origin-changed");
       let issue: { repo: string; issue: number } | undefined;
-      try { issue = this.planIssueIdentity(task); } catch { throw new Error("managed branch was pushed but its issue identity is ambiguous; inspect the task before retrying hub_task_done"); }
-      if (issue && issue.repo.toLowerCase() !== repo) throw new Error("managed branch was pushed but the spec issue belongs to another repository; inspect the task before retrying hub_task_done");
-      if (!this.publicMetadataText(JSON.stringify({ repo, branch: result.branch, ...(issue ? { issue: issue.issue } : {}) }))) throw new Error("managed branch was pushed but PR identity is not public; inspect the task before retrying hub_task_done");
+      try { issue = this.planIssueIdentity(task); } catch { throw new PostEffectFailure("pr-identity-unavailable"); }
+      if (issue && issue.repo.toLowerCase() !== repo) throw new PostEffectFailure("pr-identity-unavailable");
+      if (!this.publicMetadataText(JSON.stringify({ repo, branch: result.branch, ...(issue ? { issue: issue.issue } : {}) }))) throw new PostEffectFailure("pr-identity-unavailable");
       const verifiedRepo = repo;
-      const authority = () => { stillCurrent(); if (githubOriginRepository(this.d.cwd) !== verifiedRepo) throw new Error("managed origin changed after the push; inspect GitHub before retrying"); };
+      const authority = () => { stillCurrent(); if (githubOriginRepository(this.d.cwd) !== verifiedRepo) throw new PostEffectFailure("origin-changed"); };
       try { pr = await managedTaskPullRequest({ repo, branch: result.branch, commit: result.commit, task: task.id, ...(this.publicMetadataText(task.title) ? { title: task.title } : {}), ...(issue ? { issue: issue.issue } : {}), current: authority }, this.d.sdlc?.gh ?? sdlcGh); }
-      catch (error) { throw new Error(`managed branch was pushed; ${error instanceof Error && this.publicMetadataText(error.message) ? error.message : "PR outcome is unavailable; inspect GitHub before retrying hub_task_done"}`); }
+      // #2002 S1a: a coded failure from the authority callback keeps its code through this catch; anything else stays main's plain
+      // Error, whose text neither the receipt nor the log renders, because a subprocess output can ride in it.
+      catch (error) { if (error instanceof PostEffectFailure) throw error; throw new Error(`managed branch was pushed; ${error instanceof Error && this.publicMetadataText(error.message) ? error.message : "PR outcome is unavailable; inspect GitHub before retrying hub_task_done"}`); }
       authority();
     }
     const handed: ManagedHandoffRefs<typeof MANAGED_HANDOFF> = { ...cleanRefs(refs), commit: result.commit, branch: result.branch };
@@ -5906,12 +5909,12 @@ export class Tasks {
     // A commit or push can have landed even when the request loses authority during an await.
     if (!result.ok) {
       const reason = `managed worktree check: ${result.reason.replaceAll("hub_task_done", "hub_check_start")}`;
-      if (result.uncertain) throw new Error(reason);
+      if (result.uncertain) throw new PostEffectFailure("check-commit-failed");
       throw new PreEffectToolRefusal(reason);
     }
-    if (!current()) throw new Error("check unavailable: task authority changed after the worktree commit; read hub_task_show before retrying");
+    if (!current()) throw new PostEffectFailure("authority-changed");
     const fresh = this.d.board.get(id);
-    if (!fresh || fresh.history.length !== task.history.length) throw new Error("check unavailable: task changed after the worktree commit; read hub_task_show before retrying");
+    if (!fresh || fresh.history.length !== task.history.length) throw new PostEffectFailure("authority-changed");
     if (fresh.refs.commit === result.commit && fresh.refs.branch === result.branch) return fresh;
     return this.d.board.update(id, HUB, "check worktree committed", { refs: { commit: result.commit, branch: result.branch } }, undefined, {}, fresh.history.length);
   }
@@ -6142,7 +6145,7 @@ export class Tasks {
   async done(by: PeerId, id: unknown, summary?: string, refs?: TaskRefs, deliverables?: unknown, specAck?: unknown, resolved?: unknown): Promise<Task> {
     try { return await this.doneWithHandoff(by, id, summary, refs, deliverables, specAck, resolved); }
     catch (error) {
-      if ((refs as ManagedHandoffRefs<typeof MANAGED_HANDOFF> | undefined)?.[MANAGED_HANDOFF] && error instanceof PreEffectToolRefusal) throw new Error(`managed worktree was committed before completion was refused: ${error.message}; inspect the task and GitHub before retrying hub_task_done`);
+      if ((refs as ManagedHandoffRefs<typeof MANAGED_HANDOFF> | undefined)?.[MANAGED_HANDOFF] && error instanceof PreEffectToolRefusal) throw new PostEffectFailure("completion-refused");
       throw error;
     }
   }
@@ -7359,6 +7362,7 @@ export class Tasks {
     if (verdict === "approved") {
       const capacity = this.capacityBefore(task);
       this.heldReviews.delete(task.id);
+      this.roundsHeld.delete(task.id);
       const next = this.d.board.update(task.id, by, "approved", { state: "approved", rejections: 0, ...(reviewedHead && task.sdlc ? { sdlc: { ...task.sdlc, reviewedHead, stage: lifecycleStage(this.d.sdlc?.config() ?? sdlcConfig(undefined), "merge") } } : {}) }, note, flag);
       this.watchCi(next);
       notifyAcceptedReopens();
@@ -7395,7 +7399,7 @@ export class Tasks {
     this.watchCi(rejected);
     notifyAcceptedReopens();
     this.recordConsideredAfter(rejected, parsed.filter(finding => finding.disposition === "false_positive"), "review", findingHead ?? reviewedHead);
-    this.recordInLedger(rejected, by, "changes_requested", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn);
+    const rounds = this.recordInLedger(rejected, by, "changes_requested", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn);
     void this.mirrorVerdict(rejected, by, "changes_requested", reviewedHead ?? rejected.sdlc?.reviewedHead, note, withheld || observerExcluded);
     if (!evidenceOnly) this.releaseNotice(`task #${rejected.id}: review saved but recurring-finding proposal unavailable`, () => this.proposeRecurringFindings(rejected, by, parsed, withheld));
     if (!evidenceOnly) this.releaseNotice(`task #${rejected.id}: review saved but recurring-criterion proposal unavailable`, () => { this.proposeCriterionCandidates(rejected, by, withheld); this.proposeRemovalCandidates(by, withheld); });
@@ -7412,6 +7416,15 @@ export class Tasks {
       this.releaseNotice(`task ${this.publicTitle(rejected)}: could not tell its owner the approval was withdrawn`, () =>
         this.tell(rejected, `Task #${rejected.id}: ${by} withdrew approval and requests changes. Review the findings, then call hub_task_done with the updated head.`, pii));
       return result(rejected);
+    }
+    // #1983: arev's stop signal (stop_after changes_requested heads, the last two each naming a new blocking id) replaces moving the task to another peer:
+    // the person decides a redesign, a narrower spec or a split. Until the person acts, `tasks.escalate_after` does not move this task.
+    if (!evidenceOnly && rounds?.stop) { this.roundsHeld.add(rejected.id); this.askPersonForRounds(rejected, rounds); }
+    if (!evidenceOnly && this.roundsHeld.has(rejected.id)) {
+      const held = this.d.board.update(rejected.id, HUB, "reopened", { state: "in_progress" });
+      this.releaseNotice(`task ${this.publicTitle(held)}: could not tell ${held.owner ?? "its owner"} changes were requested`, () =>
+        this.tell(held, `Task #${held.id}: ${by} requests changes.${note ? ` ${this.screen(held, note, "review note", held.owner, withheld)}` : ""} The review rounds have stopped converging, so the person was asked to choose a redesign, a narrower spec or a split. Do not keep patching: fix only what the person decides, then call hub_task_done.`, pii, "owner", observerExcluded));
+      return result(held);
     }
     if (!evidenceOnly && rejected.rejections >= (this.d.escalateAfter?.() ?? ESCALATE_AFTER)) {
       let moved: Task;
@@ -7446,9 +7459,10 @@ export class Tasks {
    * happens here: a failed write is one console notice naming the cause and the next step, never a throw. A PII task, a private turn and a
    * withheld verdict write nothing, so such a head has no record and `arev gate` will not pass it.
    */
-  private recordInLedger(task: Task, by: PeerId, verdict: "approved" | "changes_requested", head: string | undefined, findings: ReviewFinding[], unmet: string[], coverage: unknown, withheld: boolean): void {
+  private recordInLedger(task: Task, by: PeerId, verdict: "approved" | "changes_requested", head: string | undefined, findings: ReviewFinding[], unmet: string[], coverage: unknown, withheld: boolean): HubRounds | undefined {
     const hook = this.d.reviewLedger;
-    if (!hook || withheld || this.isPii(task) || this.d.privateTurn?.(by) || !/^[a-f0-9]{40}$/.test(head ?? "")) return;
+    if (!hook || withheld || this.isPii(task) || this.d.privateTurn?.(by) || !/^[a-f0-9]{40}$/.test(head ?? "")) return undefined;
+    let rounds: HubRounds | undefined;
     const family: string = by === USER ? "human" : (this.d.adapterCatalog?.familyOf ?? familyOf)(by, this.d.instances?.()) ?? by;
     const implementerFamily = task.owner ? (this.d.adapterCatalog?.familyOf ?? familyOf)(task.owner, this.d.instances?.()) : undefined;
     const input: HubReviewRecord = { task: task.id, head: head!, ...(task.sdlc?.pr !== undefined ? { pr: task.sdlc.pr } : {}), reviewer: by, family,
@@ -7460,12 +7474,28 @@ export class Tasks {
       this.releaseNotice(`task #${task.id}: review saved but the AREV record for ${item.head} was not written (the next verdict of this task retries it; arev record writes it by hand)`, () => {
         try {
           const outcome = hook(task, item);
+          if (outcome.kind === "recorded" && outcome.rounds && item === input) rounds = outcome.rounds;
           // A skip is not a failure: it can never be recorded, so it is not queued; the reader is told once why.
           if (outcome.kind === "skipped") this.releaseNotice(`task #${task.id}: no AREV record for ${item.head}: ${outcome.why}`);
         } catch (error) { failed.push(item); throw error; }
       });
     }
     if (failed.length) this.ledgerPending.set(task.id, failed);
+    return rounds;
+  }
+
+  /** Tasks whose review rounds stopped converging (#1983): `escalate_after` leaves them alone until the person acts. In memory, so a restart lets escalate_after fire once more. ponytail: persist it if restarts matter. */
+  private readonly roundsHeld = new Set<number>();
+
+  /** The person's decision request: reason rounds, counts and paths only, never finding text. The conductor is told too when one is configured. */
+  private askPersonForRounds(task: Task, rounds: HubRounds): void {
+    const paths = rounds.paths.length ? rounds.paths.map(path => JSON.stringify(path)).join(", ") : "(none recorded)";
+    const text = `Task #${task.id} needs your decision (reason: rounds): ${rounds.changesRequested} reviewed heads asked for changes and the last two each named a new blocking finding. Round ${rounds.round}, ${rounds.blockingIds} blocking finding ids. Paths: ${paths}. Choose a redesign, a narrower spec or a split; the hub will not move this task to another peer until you act.`;
+    this.releaseNotice(text);
+    const conductors = Object.entries(this.d.roles ?? {}).filter(([peer, roles]) => !isRemotePeerId(peer) && Array.isArray(roles) && roles.includes("conductor")).map(([actor]) => actor);
+    if (conductors.length) this.releaseNotice(`task #${task.id}: could not tell the conductor the review rounds stopped`, () => {
+      this.d.bus.publish(newEnvelope(HUB, sanitize(text), { to: conductors, kind: "task", refs: { task: String(task.id) } }));
+    });
   }
 
   /**
@@ -7485,6 +7515,7 @@ export class Tasks {
   async escalate(by: PeerId, id: unknown, why = "by hand", reason: TaskMoveReason | undefined = by === HUB ? undefined : "manual", preEffect = false): Promise<Task> {
     requireLocalTaskPeer(by);
     let task = this.need(id, true, preEffect);
+    if (by === USER) this.roundsHeld.delete(task.id); // the person acted (#1983)
     const list = this.d.routing().classes[task.class]?.escalate_to ?? [];
     if (task.state === "changes_requested") task = this.d.board.update(task.id, HUB, "reopened", { state: "in_progress" });
     const from = task.owner;

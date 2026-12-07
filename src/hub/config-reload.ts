@@ -78,6 +78,10 @@ function validateRoutingRaw(value: unknown): void {
     // parseRouting delegates these tables to the existing parseHubRoutes validator.
     hub_routes: (v, k) => { table(v, k); },
     stay_switch: (v, k) => choice(v, k, ["off", "shadow", "enforce"]), max_switch_prefill_tokens: numeric,
+    inference: (v, k) => closed(v, k, {
+      triage_adec: (x, p) => choice(x, p, ["off", "shadow", "enforce"]),
+      triage_adec_endpoint: text,
+    }),
     signals: (v, k) => closed(v, k, { pii_patterns: strings, long_context_tokens: numeric, pii_screen: (x, p) => choice(x, p, ["off", "local"]) }),
     constraints: (v, k) => closed(v, k, { pii: (x, p) => choice(x, p, ["local_only", "off"]), long_context: (x, p) => choice(x, p, ["skip_local", "off"]), budget_paused: (x, p) => choice(x, p, ["skip_peer", "off"]) }),
     classes: (v, k) => { for (const [name, item] of Object.entries(table(v, k))) {

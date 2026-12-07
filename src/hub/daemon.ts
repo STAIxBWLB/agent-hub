@@ -2728,7 +2728,7 @@ export async function startDaemon(opts: DaemonOptions) {
     prepareReviewBrief: async task => {
       if (tasks.isPii(task) || !task.refs.commit) return;
       const root = executionRoot(task.owner ?? "");
-      const brief = buildReviewBrief(root, task.refs.commit, briefPolicy(root), { private: tasks.isPii(task) });
+      const brief = buildReviewBrief(root, task.refs.commit, briefPolicy(root), { private: tasks.isPii(task), pr: task.sdlc?.pr });
       if ("unavailable" in brief) return;
       const key = JSON.stringify([root, brief.head, brief.mergeBase]);
       // prepareOnly and completion share one exact-tree pass, including an unknown result.
@@ -2754,13 +2754,13 @@ export async function startDaemon(opts: DaemonOptions) {
       const root = executionRoot(task.owner ?? "");
       // ponytail: the brief builds a packet and recordHubReview builds it again, both synchronously per verdict (one git call per reviewable file each);
       // the upgrade is a buildReviewBrief option that returns its packet bundle so the recorder reuses it.
-      const brief = buildReviewBrief(root, input.head, briefPolicy(root));
+      const brief = buildReviewBrief(root, input.head, briefPolicy(root), { pr: input.pr });
       if ("unavailable" in brief) throw new Error(`the review brief is unavailable (${brief.unavailable}); nothing was recorded`);
       return recordHubReview(input, { cwd: root, base: brief.base, privatePath: briefPolicy(root).privatePath });
     },
     reviewBrief: task => {
       const root = executionRoot(task.owner ?? "");
-      const brief = buildReviewBrief(root, task.refs.commit, briefPolicy(root), { private: tasks.isPii(task) });
+      const brief = buildReviewBrief(root, task.refs.commit, briefPolicy(root), { private: tasks.isPii(task), pr: task.sdlc?.pr });
       return "unavailable" in brief ? brief : withCodeSymbols(brief, reviewSymbols.get(JSON.stringify([root, brief.head, brief.mergeBase])) ?? { state: "unknown" }, task.plan?.symbols, tasks.publicMetadataText);
     },
     specsConfig: () => config.specs,
@@ -3933,9 +3933,12 @@ export async function startDaemon(opts: DaemonOptions) {
       const at = earlyBudgetWarning(window.projection, window.resetsAt, now);
       return at === undefined ? [] : [{ window: window.id, at }];
     });
-    const def = definitionOf(peer);
+    const def = definitionOf(peer) ?? definitionOf(baseAccount(peer)); // #1952: an account key (`claude:default`, `claude:lab`) is not a peer id
+    const renewable = !!def?.budget && !def.budget.quotaExempt;
+    // `ahub budget renew` takes a peer id; an account key (`claude:default`) is renewed through any member peer of that account.
+    const renewPeer = renewable && peer.includes(":") ? accountMembers(peer).find(id => { const d = definitionOf(id); return !!d?.budget && !d.budget.quotaExempt; }) : undefined;
     return { ...row, windows, ...(warnings.length ? { warnings } : {}),
-      ...(def?.budget && !def.budget.quotaExempt ? { renewable: true } : {}) };
+      ...(renewable ? { renewable: true } : {}), ...(renewPeer ? { renewPeer } : {}) };
   }
   function budgetViews(status: ReturnType<Budget["status"]>): ReturnType<Budget["status"]> {
     return Object.fromEntries(Object.entries(status).map(([peer, row]) => [peer, windowRow(peer, row)]));
@@ -4448,7 +4451,7 @@ export async function startDaemon(opts: DaemonOptions) {
       // #1646 T3: a reviewer reading its brief at the reviewed head is scoped to exactly the paths the brief lists, which the host
       // builds itself. The reader's caps (MAX_FILES per operation, PROJECTED_DIFF_BYTES) still bound every answer.
       if (scope === "brief") {
-        const brief = buildReviewBrief(root, head, briefPolicy(root), { private: tasks.isPii(task) });
+        const brief = buildReviewBrief(root, head, briefPolicy(root), { private: tasks.isPii(task), pr: task.sdlc?.pr });
         if ("unavailable" in brief) return unavailable();
         scopes.push(...brief.reviewable.map(file => file.path));
       }
@@ -8261,8 +8264,12 @@ export async function startDaemon(opts: DaemonOptions) {
       if (!declarations[peer]) globalModelRelay(modelRelay);
       const nativeRoot = nativeStateDir(peer);
       mkdirSync(nativeRoot, { recursive: true });
-      const piReceipts = piReceiptLedgers.get(peer) ?? new PiToolReceipts(join(nativeRoot, "hub.db"));
+      // #2002 S1a: the ledger logs a tool name only when the hub registry registered it, so the roster is built once and shared.
+      const piTools = [...TOOL_SCHEMAS.map((t) => t.function), ...sessionTitleTools([...profileTaskTools(resolvedProfile, lifecycleConfig.stages, lifecycleConfig.mode !== "off", lifecycleConfig.mode !== "off" && lifecycleConfig.security !== undefined, lifecycleConfig.mode !== "off", taskSweepConfig(config.task_sweep).enabled), ...CONDUCTOR_TOOLS], adapter?.title === "hub").map((t) => ({ name: t.name, description: t.description, parameters: t.inputSchema }))];
+      const piReceipts = piReceiptLedgers.get(peer) ?? new PiToolReceipts(join(nativeRoot, "hub.db"), { warn: line => log(line) });
       piReceiptLedgers.set(peer, piReceipts);
+      // #2002 S1a: the ledger is shared across re-launches, so each launch re-points its roster check at the tools it just registered.
+      piReceipts.setRegistered(name => piTools.some(tool => tool.name === name));
       taskWorktree.registerDependencyPreparation(peer, async (cwd, current, base) => {
         const parent = join(hubHome(), "state", "dependency-preparation");
         try {
@@ -8350,7 +8357,7 @@ export async function startDaemon(opts: DaemonOptions) {
         sessionId: args.sessionId, sessionFile: args.sessionFile,
         admitBudget: async (envs, unit) => unit === "model_calls" ? [] : tasks.admitExecutionEnvelopes(envs, peer, unit),
         relay: { url: modelRelay.url, token: modelRelay.token, models: modelRelay.models.map((id) => ({ id, contextWindow: id.startsWith("mlx/") ? Math.min(routing.pi.mlx_max_context_tokens, config.mlx.provider === "ollama" ? (config.mlx.contextWindow ?? 8192) : routing.pi.mlx_max_context_tokens) : routing.pi.dgx_max_context_tokens, maxTokens: id === "hub/auto" ? (config.mlx.enabled === false ? 8192 : Math.min(config.mlx.maxTokens ?? 2048, 8192)) : id.startsWith("mlx/") ? (config.mlx.maxTokens ?? 2048) : 8192 })) },
-        tools: [...TOOL_SCHEMAS.map((t) => t.function), ...sessionTitleTools([...profileTaskTools(resolvedProfile, lifecycleConfig.stages, lifecycleConfig.mode !== "off", lifecycleConfig.mode !== "off" && lifecycleConfig.security !== undefined, lifecycleConfig.mode !== "off", taskSweepConfig(config.task_sweep).enabled), ...CONDUCTOR_TOOLS], adapter?.title === "hub").map((t) => ({ name: t.name, description: t.description, parameters: t.inputSchema }))],
+        tools: piTools,
         executeTool: async (name, raw, callId, sessionId, signal, context) => {
           const reviewToolTurn = reviewObserverHeld(peer) || pi.budgetEnvelopes.some(isReviewObserverExcluded) || bus.lastDeliveredTo(peer).some(isReviewObserverExcluded);
           if (MEMORY_READ_TOOLS.has(name)) validateMemoryRead(name, raw as Record<string, unknown>);

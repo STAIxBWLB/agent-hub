@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadRouting } from "../src/hub/routing.ts";
-import { OmniRoute } from "../src/omniroute/client.ts";
+import { GatewayInventoryError, OmniRoute } from "../src/omniroute/client.ts";
 import { startFakeModelServer } from "./fakes/model-server.ts";
 
 const cleanup: (() => unknown)[] = [];
@@ -177,4 +177,83 @@ test("on campus is a positive finding: an unreachable gateway is not on campus, 
   expect(await dead.onCampus()).toBe(false);
   expect(await dead.offCampus()).toBe(false); // which is why PII decisions must not use !offCampus()
   expect(dead.isAccessHost("not a url")).toBe(true);
+});
+
+test("#1995 login redirects and non-JSON probe responses cannot select a gateway", async () => {
+  const healthy = startFakeModelServer();
+  let followed = 0;
+  const gateway = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
+    const url = new URL(req.url);
+    if (url.pathname === "/redirect/models") return Response.redirect(new URL("/login", url).href, 302);
+    if (url.pathname === "/login") followed++;
+    return new Response("<title>fixture login body</title>", { headers: { "content-type": "text/html" } });
+  } });
+  cleanup.push(healthy.stop, () => gateway.stop(true));
+  process.env.OMNIROUTE_API_KEY = "fixture";
+  const address = `http://127.0.0.1:${gateway.port}`;
+  const invalid = [`${address}/redirect`, `${address}/html`];
+  expect(await new OmniRoute({ urls: [...invalid, healthy.url], access_hosts: [] }).base()).toBe(healthy.url);
+  const access = new OmniRoute({ urls: [invalid[0]!], access_hosts: ["127.0.0.1"] });
+  expect(await access.base()).toBeUndefined();
+  expect(await access.onCampus()).toBe(false);
+  expect(await access.offCampus()).toBe(false);
+  await expect(access.models()).rejects.toBeInstanceOf(GatewayInventoryError);
+  await expect(access.models()).rejects.toThrow("gateway answered with a login redirect");
+  expect(followed).toBe(0);
+});
+
+test("#1995 an unauthenticated /models 401 keeps the missing-key diagnostic", async () => {
+  delete process.env.OMNIROUTE_API_KEY;
+  let chats = 0;
+  const gateway = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
+    if (new URL(req.url).pathname === "/v1/models") {
+      return new Response("fixture auth body", { status: 401 });
+    }
+    chats++;
+    return new Response(null, { status: 500 });
+  } });
+  cleanup.push(() => gateway.stop(true));
+  const client = new OmniRoute({ urls: [`http://127.0.0.1:${gateway.port}/v1`], access_hosts: [] });
+  expect(await client.base()).toBeUndefined();
+  const diagnostic = "no OmniRoute API key (set OMNIROUTE_API_KEY or omniroute.api_key_file)";
+  await expect(client.chat({ model: "m", messages: [] })).rejects.toThrow(diagnostic);
+  await expect(client.models()).rejects.toThrow(diagnostic);
+  expect(chats).toBe(0);
+});
+
+for (const status of [401, 403]) test(`#1995 Access HTTP ${status} with a token pair points to the token settings`, async () => {
+  const gateway = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
+    if (req.headers.get("cf-access-client-id") !== "fixture-id" || req.headers.get("cf-access-client-secret") !== "fixture-secret") {
+      return new Response(null, { status: 500 });
+    }
+    return new Response("fixture denial body", { status });
+  } });
+  cleanup.push(() => gateway.stop(true));
+  process.env.OMNIROUTE_API_KEY = "fixture-key";
+  const client = new OmniRoute({
+    urls: [`http://127.0.0.1:${gateway.port}/v1`],
+    access_hosts: ["127.0.0.1"],
+    cf_client_id_file: secretFile("fixture-id"),
+    cf_client_secret_file: secretFile("fixture-secret"),
+  });
+  expect(await client.base()).toBeUndefined();
+  const detail = client.probeFailure()?.message ?? "";
+  expect(detail).toContain(`HTTP ${status}; Access service token may have been rejected`);
+  expect(detail).toContain("recheck omniroute.cf_client_id_file and omniroute.cf_client_secret_file in .agenthub/config.local.json");
+  expect(detail).not.toContain("fixture denial body");
+  expect(detail).not.toContain("fixture-secret");
+});
+
+for (const status of [401, 403]) test(`#1995 gateway HTTP ${status} with an API key points to the key settings`, async () => {
+  const gateway = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
+    if (req.headers.get("authorization") !== "Bearer fixture-key") return new Response(null, { status: 500 });
+    return new Response("fixture denial body", { status });
+  } });
+  cleanup.push(() => gateway.stop(true));
+  process.env.OMNIROUTE_API_KEY = "fixture-key";
+  const client = new OmniRoute({ urls: [`http://127.0.0.1:${gateway.port}/v1`], access_hosts: [] });
+  expect(await client.base()).toBeUndefined();
+  expect(client.probeFailure()?.message).toBe(
+    `model inventory failed: HTTP ${status}; recheck the OmniRoute API key in OMNIROUTE_API_KEY or omniroute.api_key_file`,
+  );
 });

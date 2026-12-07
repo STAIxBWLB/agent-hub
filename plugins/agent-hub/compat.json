@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "release": "0.54.0",
+  "release": "0.55.0",
   "entries": {
     "pi": {
       "verified": [
@@ -81,7 +81,8 @@
     },
     "codex-appserver": {
       "verified": [
-        "0.166.0"
+        "0.166.0",
+        "0.174.0"
       ],
       "gate": "observe"
     },
