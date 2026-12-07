@@ -10,7 +10,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - The console reports the global CLI version when `ahub` on PATH uses the agent-suite launcher (Refs #1989).
 - Strict config reload now accepts the routing.toml `[inference]` settings when changing the roster or reloading config (Refs #1988).
 - A held-delivery hint waiting for a peer's next delivery is rebuilt when its row is resolved, hold-notice keys parse a peer id that contains a colon, and `ahub budget` prints a runnable renewal command for a `<kind>:default` or `<kind>:<label>` account row through a member peer of that account (none is invented when the account has no member peer) (Refs #1946, #1941).
-- A Pi tool call that keeps its effect no longer hides the cause: the receipt and the hub log carry the error's class and one screened line beside `tool outcome is uncertain`, and re-filing `hub_task_done` completes when the task branch still sits at the commit the hub already pushed, instead of pushing and asking for a pull request again (Refs #2002).
+- A Pi tool call that keeps its effect no longer hides the cause: the receipt and the hub log carry the error's class and one screened line beside `tool outcome is uncertain`, while a failure the hub did not word keeps its message out of both. A `hub_task_done` or a managed check whose commit landed but whose push or pull-request step failed completes on a retry: it re-pushes the hub's commit (a no-op when origin has it, so a deleted remote branch comes back and a moved one is refused) and reuses the task's pull request (Refs #2002).
 
 ## 0.55.0
 

@@ -33,14 +33,12 @@ export interface TaskWorktreeEntry {
   peer: string; task: number; path: string; branch: string; base: string;
   /** The hub's own last commit on the branch, once it made one. */
   head?: string;
-  /** #2002 S1: the hub's commit that origin already has, so a re-file after a later step failed does not push or open a PR again. */
-  pushed?: string;
 }
 export type TaskWorktreeAvailability = { ok: true } | { ok: false; reason: string; next: string };
 export type TaskWorktreeResult = { ok: true; path: string; branch: string; base: string; created: boolean } | { ok: false; reason: string };
 /**
- * #1409: `pushed` says whether THIS call pushed; `published` names the commit origin is known to have, including a commit an earlier call
- * pushed. PR reconciliation reads `published`, so a check that published the head first never makes the following done skip the PR step.
+ * #1409: `pushed` says whether THIS call pushed, and `published` names the commit it put on origin. PR reconciliation reads `published`, so a
+ * head a check already published is reconciled by the following done too, and no cached marker can claim a remote branch that has since gone.
  */
 export type TaskWorktreeCommit = { ok: true; commit: string; branch: string; pushed: boolean; published?: string; note?: string } | { ok: false; reason: string; commit?: string; uncertain?: true };
 export interface TaskWorktreeRemoval { removed: boolean; branchDeleted: boolean; kept?: string }
@@ -158,7 +156,7 @@ export class TaskWorktrees implements TaskWorktreePort {
     }
     try {
       const parsed = JSON.parse(text) as Record<string, TaskWorktreeEntry>;
-      for (const entry of Object.values(parsed)) if (!PEER.test(entry.peer) || !Number.isSafeInteger(entry.task) || !SHA.test(entry.base) || (entry.head !== undefined && !SHA.test(entry.head)) || (entry.pushed !== undefined && !SHA.test(entry.pushed))) throw new Error("bad record");
+      for (const entry of Object.values(parsed)) if (!PEER.test(entry.peer) || !Number.isSafeInteger(entry.task) || !SHA.test(entry.base) || (entry.head !== undefined && !SHA.test(entry.head))) throw new Error("bad record");
       return parsed;
     } catch { throw new Error("the task worktree record file is malformed; the person can delete it after checking .worktrees"); }
   }
@@ -317,17 +315,11 @@ export class TaskWorktrees implements TaskWorktreePort {
       const parts = raw.stdout.split("\0").filter(Boolean), changed: { mode: string; path: string }[] = [];
       for (let i = 0; i + 1 < parts.length; i += 2) { const meta = /^:(\d{6}) (\d{6}) /.exec(parts[i]!); if (!meta) return fail("the staged change has an unreadable entry"); changed.push({ mode: meta[2]!, path: parts[i + 1]! }); }
       if (!current()) return fail("task authority changed before the worktree commit");
-      // Nothing new since the hub's own commit: this is a retry after a failed push, so push the commit it already made.
-      if (!changed.length && entry.head) {
-        // #2002 S1: a retry after a later step failed (the push, or a step after it) must complete, not fail again. Origin already has this
-        // exact commit, so nothing is pushed and no PR is recreated; the note says so on the board instead of another silent attempt.
-        if (entry.pushed === entry.head) {
-          // #1409: the tip check above ran before this call's awaited git work, so a branch moved meanwhile must not be reported as the hub's head.
-          if (this.tip(branch) !== entry.head) return fail(`${branch} moved after the hub read it: it no longer points at the hub's commit ${shown(entry.head, 12)}, so the hub will not report that head. Decline the task so the hub clears it`, entry.head);
-          return { ok: true, commit: entry.head, branch, pushed: false, published: entry.head, note: `${shown(entry.head, 12)} on ${branch} was already pushed for this task and the branch has not moved since, so hub_task_done completed without pushing again` };
-        }
-        return this.push(path, branch, entry.head, peer, task, current);
-      }
+      // Nothing new since the hub's own commit: this is a retry after a failed push, so push the commit it already made. Every re-file goes
+      // through the push (#1409 round 3): a marker would claim origin still has a commit that may have been deleted or moved since, which
+      // either fails the pull-request step for a missing branch or opens a draft for another commit. A no-op push succeeds, a deleted remote
+      // branch is restored, and a moved one is refused as a non-fast-forward — so the re-file fails closed and never guesses.
+      if (!changed.length && entry.head) return this.push(path, branch, entry.head, peer, task, current);
       if (!changed.length) return fail(`no changes under ${path}: edit files there, then call hub_task_done again`);
       if (changed.length > MAX_PATHS) return fail(`${changed.length} paths changed, more than the ${MAX_PATHS} the hub commits for a sandboxed peer; split the work into smaller tasks`);
       // 3. The same path policy a person's grant uses: the denylist, the agent and hub write names, and (when the policy is on) the instruction files.
@@ -355,7 +347,7 @@ export class TaskWorktrees implements TaskWorktreePort {
   private async push(path: string, branch: string, commit: string, peer: PeerId, task: number, current: () => boolean): Promise<TaskWorktreeCommit> {
     const fail = (reason: string, sha?: string): TaskWorktreeCommit => ({ ok: false, reason, ...(sha ? { commit: sha } : {}), uncertain: true });
     if (!current()) return fail("task authority changed after the worktree commit; the commit was kept", commit);
-    if (this.tip(branch) !== commit) return fail(`${branch} no longer points at the hub's commit ${commit.slice(0, 12)}; the hub will not push it. Decline the task so the hub clears it`);
+    if (this.tip(branch) !== commit) return fail(`${branch} no longer points at the hub's commit ${commit.slice(0, 12)}; the hub will not push it. Decline the task so the hub clears it`, commit);
     const urls = [...this.git(["remote", "get-url", "--push", "--all", "origin"], path).stdout.trim().split("\n"), ...this.git(["remote", "get-url", "--all", "origin"], path).stdout.trim().split("\n")].filter(Boolean);
     const verdict = this.o.pushAllowed?.(urls);
     // No GitHub origin was configured when the hub started (a local repository, or another host): the commit is the result, and `hub_task_done` carries it without a push.
@@ -364,9 +356,8 @@ export class TaskWorktrees implements TaskWorktreePort {
     if (verdict !== true) return fail(`committed ${commit.slice(0, 12)} on ${branch} but origin is not this project's repository, so nothing was pushed; ask the person to check the origin URL, then call hub_task_done again`, commit);
     const pushed = await this.gitAsync(["-c", "push.followTags=false", "-c", "remote.origin.mirror=false", "-c", "push.recurseSubmodules=no", "-c", "push.gpgSign=false", "push", "--no-verify", "origin", `refs/heads/${branch}:refs/heads/${branch}`], path, PUSH_TIMEOUT_MS);
     if (pushed.status !== 0) { this.subprocessOutput("push", pushed.stderr); return fail(`committed ${commit.slice(0, 12)} on ${branch} but the push failed (its output is in hub.log); the commit is kept, call hub_task_done again to retry the push`, commit); }
-    // #2002 S1: origin holds this exact commit now. Recording it is what lets a retry complete when a later step of hub_task_done failed,
-    // instead of pushing again and running the pull-request step a second time; a failure here costs only that marker.
-    try { this.mutate(records => { const key = this.key(peer, task), row = records[key]; if (row && row.head === commit) records[key] = { ...row, pushed: commit }; }); } catch { /* the push stands; only the retry marker is missing */ }
+    // #1409 round 3: nothing is recorded as "already pushed". Origin holding this commit is re-proved by this very push on every re-file, so
+    // a footer marker can never outlive a deleted or moved remote branch; `published` only says which head this call put on origin.
     return { ok: true, commit, branch, pushed: true, published: commit };
   }
 

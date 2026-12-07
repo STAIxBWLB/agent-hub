@@ -5909,7 +5909,9 @@ export class Tasks {
     // A commit or push can have landed even when the request loses authority during an await.
     if (!result.ok) {
       const reason = `managed worktree check: ${result.reason.replaceAll("hub_task_done", "hub_check_start")}`;
-      if (result.uncertain) throw new Error(reason);
+      // #1409 round 3: the hub worded this reason itself, so it is safe to show; a plain Error would be withheld by the receipt and the peer
+      // would learn only that the check failed. The receipt still stays pending, because the commit or push may have landed.
+      if (result.uncertain) throw new PostEffectFailure(reason);
       throw new PreEffectToolRefusal(reason);
     }
     if (!current()) throw new PostEffectFailure("check unavailable: task authority changed after the worktree commit; read hub_task_show before retrying");

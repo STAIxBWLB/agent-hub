@@ -47,19 +47,21 @@ test("#2002 S1 a re-filed done completes once origin has the hub's commit, and n
   expect(f.git(f.bare, "rev-parse", `refs/heads/${taskWorktreeBranch("pi", 1380)}`)).toBe(first.commit);
 
   // The 1380 shape: the commit and the push landed, and the step after them threw, so the same call comes again with nothing new staged.
+  // #1409 round 3: no marker is trusted. The re-file pushes the hub's own commit again — a no-op when origin already has it — so the answer
+  // proves origin holds the head instead of remembering that it once did, and PR reconciliation still runs on the published head.
   const retry = await f.worktrees.commitAndPush({ peer: "pi", task: 1380, title: "feat: work (Refs #2002)" });
   if (!retry.ok) throw new Error(retry.reason);
   expect(retry.commit).toBe(first.commit);
-  expect(retry.pushed).toBe(false); // this call did not push…
-  expect(retry.published).toBe(first.commit); // …and the head is still published, so PR reconciliation is not skipped (#1409 finding 1)
-  expect(retry.note).toContain(`${first.commit.slice(0, 12)} on ${taskWorktreeBranch("pi", 1380)} was already pushed`);
+  expect(retry.pushed).toBe(true);
+  expect(retry.published).toBe(first.commit);
+  expect(retry.note).toBeUndefined();
   expect(f.git(f.bare, "rev-parse", `refs/heads/${taskWorktreeBranch("pi", 1380)}`)).toBe(first.commit);
 
-  // The marker is durable: a restarted hub reads it from the record file and still completes the re-file.
+  // Nothing durable is remembered as "already pushed", so a restarted hub takes the same safe path.
   const reopened = f.again();
-  expect(await reopened.commitAndPush({ peer: "pi", task: 1380, title: "feat: work (Refs #2002)" })).toMatchObject({ ok: true, commit: first.commit, pushed: false, published: first.commit });
+  expect(await reopened.commitAndPush({ peer: "pi", task: 1380, title: "feat: work (Refs #2002)" })).toMatchObject({ ok: true, commit: first.commit, pushed: true, published: first.commit });
 
-  // New work after the hub's commit is a normal commit, and it is pushed: the marker never suppresses a real push.
+  // New work after the hub's commit is a normal commit and is pushed. A deleted or moved remote branch is re-proved the same way.
   writeFileSync(join(made.path, "feature.txt"), "work, revised\n");
   const second = await reopened.commitAndPush({ peer: "pi", task: 1380, title: "fix: revise (Refs #2002)" });
   if (!second.ok) throw new Error(second.reason);
@@ -81,10 +83,13 @@ test("#1409 finding 3 the cached path rechecks the branch after its awaited git 
   const racing = await f.worktrees.commitAndPush({ peer: "pi", task: 1380, title: "feat: work (Refs #2002)", current: () => { calls += 1; if (calls === 2) f.git(f.root, "update-ref", `refs/heads/${branch}`, moved); return true; } });
   expect(racing.ok).toBe(false);
   if (racing.ok) throw new Error("unreachable");
-  expect(racing.reason).toContain("moved after the hub read it");
+  // The re-file delegates to the push, which repeats the same tip check, so a moved branch is refused before anything is pushed.
+  expect(racing.uncertain).toBe(true);
+  expect(racing.reason).toContain(`no longer points at the hub's commit`);
   expect(racing.reason).toContain(branch);
   expect(racing.commit).toBe(first.commit); // the caller learns which head the hub had
   expect(f.git(f.root, "rev-parse", `refs/heads/${branch}`)).toBe(moved); // and nothing was reported or pushed for the stale head
+  expect(f.git(f.bare, "rev-parse", `refs/heads/${branch}`)).toBe(first.commit); // the remote ref was never touched
 });
 
 test("#2002 S1 a commit whose push failed is pushed on the retry, and its stderr goes to the log only (#1409 finding 2)", async () => {
@@ -108,7 +113,7 @@ test("#2002 S1 a commit whose push failed is pushed on the retry, and its stderr
   expect(line).toStartWith("task worktree push: ");
   expect(line).not.toContain("ghp_abcdefghijklmnop"); // screened before it reaches hub.log
   expect(line).not.toContain("x-access-token");
-  // With no pushed marker, the retry pushes the hub's own commit instead of completing silently.
+  // With no pushed marker, the retry pushes the hub's own commit again instead of completing silently.
   const retried = await f.worktrees.commitAndPush({ peer: "pi", task: 7, title: "fix: work (Refs #2002)" });
   expect(retried.ok).toBe(false);
   if (retried.ok) throw new Error("unreachable");
@@ -203,4 +208,70 @@ test("#1409 finding 1 a post-push PR failure re-files onto the published head an
   expect(f.at(f.bare, "rev-parse", `refs/heads/task/${f.row.id}-pi`)).toBe(pushed); // and pushed nothing again
   const done = await f.tasks.done("pi", f.row.id, "finished", refs);
   expect(done.sdlc?.pr).toBe(42);
+});
+test("#1409 round 3 a re-file restores a remote branch deleted after the PR step failed, then records its PR", async () => {
+  let lookupFails = true, draft = true; const calls: string[][] = [];
+  const f = await tasksRig(async args => {
+    calls.push(args);
+    if (args[0] === "api") return { code: 0, stdout: "main" };
+    if (args[1] === "list" && lookupFails) return { code: 1, stdout: "" };
+    if (args[1] === "ready") { draft = false; return { code: 0, stdout: "" }; }
+    return { code: 0, stdout: JSON.stringify(lookupFails ? [] : [{ number: 43, state: "OPEN", headRefName: `task/${f.row.id}-pi`, headRefOid: f.git("rev-parse", `task/${f.row.id}-pi`), isDraft: draft, isCrossRepository: false, headRepository: { nameWithOwner: "example/repo" } }]) };
+  });
+  f.tasks.accept("pi", f.row.id);
+  writeFileSync(join(f.cwd, ".worktrees", `pi-${f.row.id}`, "a.txt"), "edited\n");
+  let failure: unknown;
+  try { await f.tasks.worktreeHandoff("pi", f.row.id, undefined); } catch (error) { failure = error; }
+  expect((failure as Error).name).toBe("PostEffectFailure");
+  const pushed = f.at(f.bare, "rev-parse", `refs/heads/task/${f.row.id}-pi`);
+  f.at(f.bare, "update-ref", "-d", `refs/heads/task/${f.row.id}-pi`); // the branch is gone, as after a merge that pruned it
+  lookupFails = false;
+  const refs = await f.tasks.worktreeHandoff("pi", f.row.id, undefined);
+  expect(refs?.commit).toBe(pushed); // the re-file re-pushed, so the pull-request step has a head branch again
+  expect(f.at(f.bare, "rev-parse", `refs/heads/task/${f.row.id}-pi`)).toBe(pushed);
+  expect(calls.some(args => args[1] === "create")).toBe(false); // the open PR was found, never a second one
+  expect((await f.tasks.done("pi", f.row.id, "finished", refs)).sdlc?.pr).toBe(43);
+});
+
+test("#1409 round 3 a re-file whose remote branch moved fails closed and opens no pull request", async () => {
+  let lookupFails = true; const calls: string[][] = [];
+  const f = await tasksRig(async args => {
+    calls.push(args);
+    if (args[0] === "api") return { code: 0, stdout: "main" };
+    if (args[1] === "list" && lookupFails) return { code: 1, stdout: "" };
+    return { code: 0, stdout: "[]" };
+  });
+  f.tasks.accept("pi", f.row.id);
+  writeFileSync(join(f.cwd, ".worktrees", `pi-${f.row.id}`, "a.txt"), "edited\n");
+  let failure: unknown;
+  try { await f.tasks.worktreeHandoff("pi", f.row.id, undefined); } catch (error) { failure = error; }
+  expect((failure as Error).name).toBe("PostEffectFailure");
+  const branch = `task/${f.row.id}-pi`, pushed = f.at(f.bare, "rev-parse", `refs/heads/${branch}`);
+  // Another commit reaches the remote branch, so the hub's head is no longer a fast-forward of it.
+  writeFileSync(join(f.cwd, "b.txt"), "b\n"); f.git("add", "b.txt"); f.git("commit", "-qm", "moved on main");
+  f.git("push", "-q", "origin", "main");
+  const elsewhere = f.git("rev-parse", "HEAD");
+  f.at(f.bare, "update-ref", `refs/heads/${branch}`, elsewhere);
+  lookupFails = false;
+  let second: unknown;
+  try { await f.tasks.worktreeHandoff("pi", f.row.id, undefined); } catch (error) { second = error; }
+  expect((second as Error).name).toBe("PostEffectFailure"); // the receipt shows which commit the hub kept
+  expect((second as Error).message).toContain("the push failed");
+  expect((second as Error).message).toContain(pushed.slice(0, 12));
+  expect(calls.some(args => args[1] === "create")).toBe(false); // no draft for the commit that moved the branch
+  expect(f.at(f.bare, "rev-parse", `refs/heads/${branch}`)).toBe(elsewhere); // and the remote ref was left alone
+});
+
+test("#1409 round 3 a managed check that cannot push reports the hub's own reason instead of a withheld one", async () => {
+  const f = await tasksRig(async args => (args[0] === "api" ? { code: 0, stdout: "main" } : { code: 0, stdout: "[]" }));
+  f.tasks.accept("pi", f.row.id);
+  writeFileSync(join(f.cwd, ".worktrees", `pi-${f.row.id}`, "a.txt"), "edited\n");
+  rmSync(f.bare, { recursive: true, force: true }); // the commit lands and the push then fails, which is a post-effect outcome
+  let failure: unknown;
+  try { await f.tasks.worktreeForCheck("pi", f.row.id, () => true); } catch (error) { failure = error; }
+  // The receipt shows a PostEffectFailure's text and withholds a plain Error's, so this class is what keeps the cause visible to the peer.
+  expect((failure as Error).name).toBe("PostEffectFailure");
+  expect((failure as Error).message).toContain("managed worktree check");
+  expect((failure as Error).message).toContain("the push failed");
+  expect((failure as Error).message).toContain("hub_check_start"); // the retry this check's caller must make, not hub_task_done
 });

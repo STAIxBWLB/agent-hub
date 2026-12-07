@@ -66,6 +66,12 @@ test("#1409 finding 2 an unmarked error's message is withheld from both the rece
     expect(marked).not.toContain("\n"); // one line: control characters are folded, so a log line stays one line
     expect(lines.at(-1)).toStartWith("pi tool hub_task_done stayed unsettled: ");
     for (const secret of ["ghp_abcdefghijklmnop", "dXNlcjpwYXNzd29yZA", "s3cretValue"]) expect(lines.at(-1)).not.toContain(secret);
+    // #1409 round 3: a quoted key, an opaque value that is no token shape, and a proxy header are redacted too, in the receipt and the log.
+    const quoted = await ledger.execute("s", "c7", "hub_task_done", {}, async () => {
+      throw new PostEffectFailure(`{"Authorization": "opaqueSessionValue", 'proxy-authorization': 'proxyOpaqueValue'} Authorization: opaqueHeaderValue`);
+    });
+    for (const secret of ["opaqueSessionValue", "proxyOpaqueValue", "opaqueHeaderValue"]) { expect(quoted).not.toContain(secret); expect(lines.at(-1) ?? "").not.toContain(secret); }
+    expect(quoted).toContain("redacted");
     // A runaway message is bounded, and a throw with no message or an unusable name still labels itself.
     const long = await ledger.execute("s", "c3", "hub_task_done", {}, async () => { throw new PostEffectFailure("x".repeat(5_000)); });
     expect(long.length).toBeLessThan(400);
