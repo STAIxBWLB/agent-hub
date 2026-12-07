@@ -203,6 +203,7 @@ import { Briefs, preferRecordItems, type NativeItem, type BriefTask } from "../m
 import { Board, isClosedTaskState, taskProposalAt, taskHasStarted, CLASSES, type Task, type TaskClass } from "./board.ts";
 import { UsageRollup } from "./usage-rollup.ts";
 import { Budget, readNativeQuota } from "./budget.ts";
+import type { QuotaRow } from "./pace.ts";
 import { earlyBudgetWarning, projectExhaustion, windowLeft, WINDOW_MINS, type ExhaustionProjection } from "./budget-projection.ts";
 import { remoteEnvelope, HUB } from "./envelope.ts";
 import { applyTurnAttribution, turnAttribution } from "./turn-attribution.ts";
@@ -2563,6 +2564,7 @@ export async function startDaemon(opts: DaemonOptions) {
     applies: peer => definitionOf(peer)?.trust.hubSandboxed === true,
     deny: () => config.local.deny, protectInstructions: () => config.protect_instruction_files,
     pushAllowed: urls => originVerdict(shellProjectRepository, urls, url => githubRemoteRepository(url)),
+    log: line => log(line),
   });
   const peerCapabilities = () => {
     // Keep the last confirmed capability during a bounded, single-flight refresh; replace it only on a result.
@@ -2887,7 +2889,7 @@ export async function startDaemon(opts: DaemonOptions) {
         () => boundedSafe(text)) : screen();
     },
     recordScreen: (record) => event({ type: "pii_screen", ...record }),
-    quota: (): ReturnType<Budget["headroom"]> => projectBudgetHeadroom(budget.headroom(), accountMembers), // budget is built below; this runs at assignment time
+    quota: (): Record<string, QuotaRow> => { const paces = budget.pace(); return projectBudgetHeadroom(Object.fromEntries(Object.entries(budget.headroom()).map(([peer, row]) => [peer, { ...row, ...paces[peer] }])), accountMembers); }, // budget is built below; this runs at assignment time
     get review() { return config.review; },
     reviewBudget: () => {
       return { paused: Object.fromEntries(SUPPORTED_PEERS.flatMap(peer => { const paused = budget.reviewerPause(peer); return paused ? [[peer, paused]] : []; })), manualPaused: [...manualPaused] };

@@ -5,7 +5,15 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - Opt-in unreserved backlog pull offers ready work to eligible peers, and automatic sweep reassignment can move an unaccepted offer from a detached owner while flagging accepted work for the conductor and console (Refs #1993).
+- `hub_review` refuses a code-task verdict (approved or changes_requested) whose coverage accounts for none of the review brief's reviewable paths in advise and enforce, with the message enforce already gave and before any effect; partial coverage in advise records the gap in the note for a verdict that is not a ledger-bound approval, and an unavailable brief writes no AREV record with empty coverage (Refs #2020).
+- A same-head approval after a hub `changes_requested` replaces the coverage `arev gate` judges when its coverage differs from the rejection's, resolves only the blockers it no longer carries (generated unmet items included), and a retry of the same verdict finishes any missing resolves without writing a second record. Coverage is compared in the core's trimmed and framed form, so an identical retry with surrounding whitespace writes nothing (Refs #2015).
+- When managed work has already been committed, Pi now receives the hub's reason for refusing completion so it can correct the request and re-file. The hub log keeps only the cause code (Refs #2017).
+
 - When the agent-suite MCP shim would be replaced, `ahub doctor` points to `amem doctor` for memory capture checks (Refs #1996).
+- A re-filed `hub_task_done` completes when the task branch still ends at the commit the hub recorded, the state a push or
+  PR step that failed after the hub's commit leaves behind: the hub pushes the validated commit by SHA, reads exactly
+  `refs/heads/<branch>` and pushes nothing when the remote already has it, and a failed git step logs only the step, its
+  exit status and a fixed category (Refs #2002).
 - When gateway discovery returns HTTP 401 without a key, hub inference, the model relay, and pinned campus calls name the API key settings (Refs #1995).
 - `ahub doctor` grades hub skills that agent-suite links into the active `@staix/agent-hub` package as `suite` (healthy at the running version) instead of a link warning; links under `<suite home>/pkgs/ahub/` into another version fail the row and name `asuite sync --tools ahub --apply` (through the suite `current` alias, the row instead says the running ahub differs from the suite-installed one: put the asuite user bin first on PATH and restart the hub), marker copies keep `ahub setup`. `ahub setup` still leaves links untouched (Closes #1998).
 - A Pi tool call that fails after its effect may have happened now answers with the `PostEffectFailure` label and that cause's fixed wording instead of any error text, while `hub.log` records the cause code beside the tool name the current launch registered; neither sink reads an error message or an error name, and neither echoes a tool name a request chose (Refs #2002).
@@ -15,6 +23,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - Strict config reload now accepts the routing.toml `[inference]` settings when changing the roster or reloading config (Refs #1988).
 - A held-delivery hint waiting for a peer's next delivery is rebuilt when its row is resolved, hold-notice keys parse a peer id that contains a colon, and `ahub budget` prints a runnable renewal command for a `<kind>:default` or `<kind>:<label>` account row through a member peer of that account (none is invented when the account has no member peer) (Refs #1946, #1941).
 - The compat publisher retries a supersede whose close was refused without posting the note twice and names the branch a settled hand-changed bot PR leaves behind instead of a bare collision; its publisher health line says when the pull request list bound was reached which id and version a blocking PR holds back, and a bot PR with a changed title, base or marker body (checked with the publisher's own parser) as stopping every id; a supersede close whose reply failed is re-read before it is called still open (Refs #1966).
+- Refuse hub review approvals with missing path coverage in advise mode when the verdict goes to the AREV ledger (Refs #2013).
 - `ahub queue resolve` commits the resolution and the held hint it invalidates in one transaction, so a storage failure between them can no longer leave a settled delivery still named by the hint (Refs #1994).
 
 ## 0.55.0
@@ -25,6 +34,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - The hub pins `@staix/agent-review` 0.20.1, so a review brief for a PR with an earlier record carries Previous rounds, and a task whose AREV round signal says stop (`stop_after`, default five `changes_requested` heads and the last two each naming a new blocking id) is not moved to another peer: the person is asked to choose a redesign, a narrower spec or a split, and `tasks.escalate_after` leaves it alone until they act; the hold is kept in memory, so a hub restart lets `tasks.escalate_after` move it once more (Refs #1983).
 - Hub reviews on linked PRs appear in `arev show --pr N`. Hub review briefs also pass the linked PR when building the AREV packet (Refs #1983).
 - Periodic memory sync honors the memory home's opt-in placement checkpoint when the journal object size bound is reached (Refs #1979).
+- Assignment breaks a tie between adjacent same-kind peers of one preference rank by the lowest quota pace (used over elapsed share of the window, from the hub's own gating readings), after idle, workload, demotion and quota order. Pace never crosses a rank or moves a demoted peer ahead, applies only when every tied peer has a known pace, never reaches the reviewer walk, and the assignment note records the paces and the reason only when pace decided the owner (Refs #1971).
 - Room clients can connect to a broker behind Cloudflare Access using a locally configured service token. Room status distinguishes edge denial from a broker refusal (Refs #1961).
 
 ## 0.54.0
