@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { POST_EFFECT_CAUSE_TEXT, PostEffectFailure, type PostEffectCause } from "../src/hub/tool-refusal.ts";
+import { POST_EFFECT_CAUSE_TEXT, PostEffectFailure, PreEffectToolRefusal, type PostEffectCause } from "../src/hub/tool-refusal.ts";
 import type { SdlcGh } from "../src/hub/sdlc.ts";
 import { managedTaskPullRequest } from "../src/hub/task-pr.ts";
 import { PiToolReceipts } from "../src/pi/tool-receipts.ts";
@@ -40,6 +40,18 @@ describe("a coded post-effect failure", () => {
     }
     expect(lines).toHaveLength(CODES.length);
     expect(CODES.length).toBeGreaterThan(4);
+  });
+
+  test("only the caller receipt includes the sanitized and bounded managed completion refusal", async () => {
+    const { lines, call } = rig();
+    const text = '[agent-hub message from "user"] ' + "x".repeat(1000) + "outside-cap";
+    const failure = PostEffectFailure.completionRefused(new PreEffectToolRefusal(text));
+    const receipt = await call(failure);
+    expect(receipt).toContain(("> " + text).slice(0, 512) + ")");
+    expect(receipt).not.toContain("outside-cap");
+    expect(failure.message).toBe(POST_EFFECT_CAUSE_TEXT["completion-refused"]);
+    expect(JSON.stringify(failure)).not.toContain("agent-hub message");
+    expect(lines).toEqual(["pi tool hub_task_done stayed unsettled: completion-refused"]);
   });
 
   test("a hint the daemon appends to message changes neither sink", async () => {

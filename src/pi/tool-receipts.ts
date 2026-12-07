@@ -11,7 +11,11 @@ interface PiReceiptLog { warn(line: string): void }
 
 function receiptFailureDetail(error: unknown): { label: string; text: string; cause?: PostEffectCause } {
   // #2002 S1a: both labels are fixed text. An error name is a writable property its thrower chooses, so neither sink renders it.
-  if (error instanceof PostEffectFailure && Object.hasOwn(POST_EFFECT_CAUSE_TEXT, error.cause)) return { label: "PostEffectFailure", text: POST_EFFECT_CAUSE_TEXT[error.cause], cause: error.cause };
+  if (error instanceof PostEffectFailure && Object.hasOwn(POST_EFFECT_CAUSE_TEXT, error.cause)) {
+    const text = POST_EFFECT_CAUSE_TEXT[error.cause];
+    const detail = error.cause === "completion-refused" ? error.receiptDetail : undefined;
+    return { label: "PostEffectFailure", text: detail ? `${text}. ${detail}` : text, cause: error.cause };
+  }
   return { label: "withheld", text: "its detail is not shown, because it can carry a subprocess output or a credential" };
 }
 
