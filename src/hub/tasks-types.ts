@@ -160,6 +160,7 @@ export interface TasksDeps {
   ciWatch?: { deadlineMs?: number; missingRunMs?: number; pollMs?: number };
   /** #785 P1c: `tasks.auto_pull`, read for every automatic pull trigger; absent or false pulls nothing. */
   autoPull?: () => boolean;
+  autoPullUnreserved?: () => boolean;
   briefs?: Briefs;
   /** Screened live fail notes directly intersecting the task plan or refs; read-only advice. */
   planFails?: (task: Task) => NativeItem[];

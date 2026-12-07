@@ -75,3 +75,28 @@ test("an every-only project leaves an older target allowed", async () => {
     finally { await f.close(); }
   }
 }, 20_000);
+
+test("the unreserved auto-pull recovery floor covers raw true and false in either config file", async () => {
+  for (const name of ["config.json", "config.local.json"]) for (const enabled of [true, false]) {
+    const f = await fixture(undefined, { [name]: { tasks: { auto_pull_unreserved: enabled } } });
+    try {
+      expect(f.status.features).toContain("task_auto_pull_unreserved");
+      const older = DAEMON_FEATURES.filter(feature => feature !== "task_auto_pull_unreserved");
+      for (const op of ["inspect", "prepare", "commit"]) {
+        expect(await request(f, op, older), `${name} ${enabled} ${op}`).toMatchObject({
+          ok: false, error: expect.stringContaining("target lacks task_auto_pull_unreserved"),
+        });
+      }
+      expect(await phase(f)).toBeUndefined();
+      expect(await request(f, "inspect", DAEMON_FEATURES)).toMatchObject({ ok: true });
+    } finally { await f.close(); }
+  }
+}, 20_000);
+
+test("an older target can inspect recovery when the raw auto-pull key is absent", async () => {
+  const f = await fixture(undefined, { "config.local.json": { tasks: { auto_pull: true } } });
+  try {
+    const older = DAEMON_FEATURES.filter(feature => feature !== "task_auto_pull_unreserved");
+    expect(await request(f, "inspect", older)).toMatchObject({ ok: true });
+  } finally { await f.close(); }
+}, 20_000);

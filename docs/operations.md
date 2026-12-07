@@ -2963,6 +2963,7 @@ A guarded file edit that the daemon keeps at its accepted value remains visible 
 | Routing | `tasks.rescreen_max` (1-100 attempts, default 10) | `config.local.json` | live; the next release-timer re-screen uses it |
 | Routing | `tasks.split_min_observations` (3-100 measured tasks, default 5) | `config.local.json` | live; the next shadow split prediction uses it |
 | Routing | `tasks.split_max_failure_share` (0-1, default 0.3) | `config.local.json` | live; the next shadow split prediction uses it |
+| Switches | `tasks.auto_pull_unreserved` (default off, requires `tasks.auto_pull`) | `config.local.json` | live; the next trigger uses it |
 | Switches | `tasks.auto_pull` (default off: pull the top explicitly reserved ready card when a slot frees, a backlog plan or dependency approval readies it, or its peer first attaches idle) | `config.local.json` | live; the next trigger uses it |
 | Routing | `tasks.queue_backpressure.max_queued` (0-10000), `.max_oldest_s` (0-604800); 0, the default, disables each ([backpressure](#queue-backpressure-on-automatic-task-offers-800)) | `config.local.json` | live |
 | Roles | `planner` (one or up to eight planner holders) | `config.local.json` | at once |
@@ -3927,13 +3928,24 @@ attachment queues a pull for that peer. The hub pulls the one top backlog card
 explicitly reserved for that peer, through the same planner pull a
 planner makes: revision, dependency, reservation, pinned, frozen-release, P0 order
 and WIP checks all apply unchanged, and a refusal becomes a console notice naming
-why. Unreserved cards, cards reserved for another peer and private (PII) cards are
-never pulled. One card per trigger, as the hub for the card's own planner of record:
+why. Cards reserved for another peer and private (PII) cards are never pulled. One card per trigger, as the hub for the card's own planner of record:
 the history entry reads `by: hub` with that planner and a reason of the form
 `auto_pull: <cause> for <peer>; hub acted for planner <planner>`. The cause is
 `capacity released`, `backlog planned`, `backlog ready` or `peer available`. When no reserved card is ready, the idle or freed peer is offered the first ready, unowned proposed task it is eligible for, one per trigger, through the ordinary routing gates and only for classes whose routing list names it (#1626). Every owner choice the hub makes on its own also skips a peer at its WIP cap, with a held queue, or backing off after a capacity decline; an explicit person or conductor assignment is unchanged. A hub that
 is paused for recovery pulls nothing, also when the setting is turned off or recovery begins while a pull is already waiting on its screening: that pull writes nothing, and a recovery waits for pulls in flight. A committed `config.json` cannot turn it on: like
 the other machine-local policies it is ignored there with a log line.
+
+`tasks.auto_pull_unreserved` (default off, machine-local and live) also requires
+`tasks.auto_pull`. When no reserved card is ready for a peer, the hub checks
+unreserved Backlog in ready order before To Do. The hub checks on attachment, idle and capacity release. Immediate pickup
+when an unreserved card becomes ready is deferred to hub task 1435. The hub acts for the recorded planner and adds `(unreserved)` after
+the peer in the pull reason. Draft, pinned, person-run, private, planner-less,
+blocked, future-start and frozen-release cards stay in Backlog.
+
+With `task_sweep.auto_reassign` enabled, an offered task whose owner has been
+offline for the full window enters the sweep ladder. Step three may route the
+offer to another attached peer. Accepted work stays assigned and the console
+and conductor receive one notice per stall.
 
 A backlog or unowned proposed card whose `plannedStart` is still in the future is
 not started automatically (#1092). Until that time the hub sends no
@@ -5696,8 +5708,11 @@ PII notices contain only the public task stub, never its text, refs or plan.
 
 Busy, paused, offline or native-active peers, queued/in-flight deliveries and
 queue holds, unresolved dependencies, completion checks, recovery/shutdown and
-silent turn-free cohorts suppress the sweep. An offline owner remains governed
-by the existing `tasks.release_after_min` policy. Human reviews produce console
+silent turn-free cohorts generally suppress the sweep. With
+`task_sweep.auto_reassign` enabled, an unaccepted offer whose owner stays offline
+through the sweep window can be reassigned at step 3. Accepted work stays with
+its offline owner and sends a notice to the conductor and console. The existing
+`tasks.release_after_min` policy remains in effect. Human reviews produce console
 notices. The sweep does not change route-explain output.
 
 For Claude, `ahub claude` installs the existing PreToolUse/PostToolUse/Stop

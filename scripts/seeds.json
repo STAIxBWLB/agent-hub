@@ -1948,8 +1948,8 @@
     {
       "id": "planner-offer-capacity-recheck",
       "file": "src/hub/tasks.ts",
-      "search": "const plannerFull = plannedMove ? this.plannerFull(task) : hubOffer ? this.hubOfferFull(task) : [];",
-      "replacement": "const plannerFull = hubOffer ? this.hubOfferFull(task) : [];",
+      "search": "const plannerFull = hubOffer || opts.withdrawPreviousOffer ? this.hubOfferFull(task) : plannedMove ? this.plannerFull(task) : [];",
+      "replacement": "const plannerFull = hubOffer || opts.withdrawPreviousOffer ? this.hubOfferFull(task) : [];",
       "testFile": "test/planner-pull.test.ts",
       "testName": "planner offers recheck reserved capacity and refuse another peer's slot (#263)"
     },
