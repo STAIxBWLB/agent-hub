@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { OmniRoute } from "../src/omniroute/client.ts";
 import { acquireGeneration } from "../src/models/mlx.ts";
 import { BackendCooldowns, startModelRelay, type RelayCooldownEvent, type RelayRequest } from "../src/models/relay.ts";
 import { HubRouteRuntime, type RouteEvent } from "../src/models/route/runtime.ts";
@@ -802,4 +803,36 @@ test("#199 review: a client that disconnects mid-stream does not mark the backen
   for (let i = 0; i < 100 && relay.requests().length === 0; i++) await Bun.sleep(5);
   expect(relay.requests()[0]?.outcome).not.toBe("completed");
   expect(relay.status().backends.find((b) => b.alias === "dgx/fast")).not.toHaveProperty("failingUntil");
+});
+
+
+test("#1995 keyless inventory denial explains the missing key to relay and pinned chat", async () => {
+  const environment = { OMNIROUTE_API_KEY: process.env.OMNIROUTE_API_KEY, AGENTHUB_OMNIROUTE_URL: process.env.AGENTHUB_OMNIROUTE_URL };
+  for (const name of Object.keys(environment)) delete process.env[name];
+  cleanup.push(() => {
+    for (const [name, value] of Object.entries(environment)) if (value !== undefined) process.env[name] = value;
+  });
+  const paths: string[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch(request) {
+      const path = new URL(request.url).pathname;
+      paths.push(path);
+      return new Response("upstream diagnostic body", { status: path === "/v1/models" && !request.headers.has("authorization") ? 401 : 500 });
+    },
+  });
+  cleanup.push(() => server.stop(true));
+  const gateway = new OmniRoute({ urls: [`http://127.0.0.1:${server.port}/v1`], access_hosts: [] });
+  const missingKey = "no OmniRoute API key (set OMNIROUTE_API_KEY or omniroute.api_key_file)";
+  const relay = await startModelRelay({ omni: gateway, allowedDGXmodels: { "dgx/fast": "fast" }, token: "keyless" });
+  cleanup.push(relay.close);
+  const response = await fetch(`${relay.url}/chat/completions`, {
+    method: "POST", headers: { authorization: `Bearer ${relay.token}`, "content-type": "application/json" },
+    body: JSON.stringify({ model: "dgx/fast", messages: [{ role: "user", content: "hello" }] }),
+  });
+  expect(response.status).toBe(502);
+  expect(await response.json()).toEqual({ error: missingKey });
+  expect(relay.status().backends).toContainEqual(expect.objectContaining({ alias: "dgx/fast", lastError: missingKey }));
+  await expect(gateway.pinCampusChat("fast")).rejects.toThrow(missingKey);
+  expect(new Set(paths)).toEqual(new Set(["/v1/models"]));
 });

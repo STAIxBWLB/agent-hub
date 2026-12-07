@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isIP } from "node:net";
-import type { OmniRoute, ChatMessage } from "../omniroute/client.ts";
+import { gatewayUnavailable, type OmniRoute, type ChatMessage } from "../omniroute/client.ts";
 import { ensureMlx, MlxBusyError, type MlxHandle, type MlxOptions, type MlxStatus } from "./mlx.ts";
 import { AutoRouteSelector, type AutoChoice, type RelayRouteEvent } from "./route/relay-selector.ts";
 import { estimateInputTokens, estimateStageInputTokens } from "./route/stage-input.ts";
@@ -547,7 +547,9 @@ export async function startModelRelay(options: ModelRelayOptions): Promise<Model
       if (pre && "error" in pre) throw pre.error;
       release = pre?.release ?? await handle.acquire(signal, options.slotWaitMs);
     } else {
-      base = (await options.omni.base()) ?? (() => { throw new Error("DGX gateway is unavailable"); })();
+      const endpoint = await options.omni.base();
+      if (!endpoint) throw gatewayUnavailable(options.omni, "DGX gateway is unavailable");
+      base = endpoint;
       model = options.allowedDGXmodels[backend.alias]!;
     }
     const key = backend.kind === "dgx" ? options.omni.apiKey() : "";
