@@ -295,7 +295,9 @@ and QUOTA, whether or not MODE is present.
 
 Agent-hub versions (#1385). A line above the Peers table names the running
 daemon's version, this console's, the global `ahub` on PATH (read from its
-`package.json`, never run) and the installed Claude plugin (one bounded
+`package.json` or from the active agent-suite install receipt when PATH
+points to the suite launcher, without running `ahub`) and the installed
+Claude plugin (one bounded
 `claude plugin list --json` read when the console starts). One older than the
 daemon reads `(older)` in the attention tone, by the comparison `ahub doctor`
 prints; a value that cannot be read is `unknown` and is never flagged. AHUB is
@@ -1541,7 +1543,7 @@ assignment skips it until a delivery completes; inspect `ahub route explain` for
 reason. A task owned by a peer whose task delivery exhausts retries is escalated with
 that delivery's error, and the console is notified.
 
-A delivery in `needs_review` holds automatic later deliveries to that peer; an explicit `hub_inbox` read may read new queued work behind it without releasing or replaying the hold (#1079). The console announces
+A delivery in `needs_review` holds automatic later deliveries to that peer, except a local row left by an unrequested ACP stop (a steer included), which holds only itself (`holdsSelf`, #1946); an explicit `hub_inbox` read may read new queued work behind it without releasing or replaying the hold (#1079). The console announces
 the hold once, and status, task assignment and route explanations name its delivery id.
 Inspect it with `ahub queue show <id>` and explicitly choose `completed`, `retry` or
 `discard` through `ahub queue resolve`. Reassignment or approval of its task never

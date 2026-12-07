@@ -3915,9 +3915,12 @@ export async function startDaemon(opts: DaemonOptions) {
       const at = earlyBudgetWarning(window.projection, window.resetsAt, now);
       return at === undefined ? [] : [{ window: window.id, at }];
     });
-    const def = definitionOf(peer);
+    const def = definitionOf(peer) ?? definitionOf(baseAccount(peer)); // #1952: an account key (`claude:default`, `claude:lab`) is not a peer id
+    const renewable = !!def?.budget && !def.budget.quotaExempt;
+    // `ahub budget renew` takes a peer id; an account key (`claude:default`) is renewed through any member peer of that account.
+    const renewPeer = renewable && peer.includes(":") ? accountMembers(peer).find(id => { const d = definitionOf(id); return !!d?.budget && !d.budget.quotaExempt; }) : undefined;
     return { ...row, windows, ...(warnings.length ? { warnings } : {}),
-      ...(def?.budget && !def.budget.quotaExempt ? { renewable: true } : {}) };
+      ...(renewable ? { renewable: true } : {}), ...(renewPeer ? { renewPeer } : {}) };
   }
   function budgetViews(status: ReturnType<Budget["status"]>): ReturnType<Budget["status"]> {
     return Object.fromEntries(Object.entries(status).map(([peer, row]) => [peer, windowRow(peer, row)]));

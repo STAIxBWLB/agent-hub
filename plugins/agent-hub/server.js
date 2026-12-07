@@ -5219,6 +5219,24 @@ var init_model = __esm(() => {
 // src/cli/study.ts
 var init_study = () => {};
 
+// src/omniroute/access.ts
+var init_access = () => {};
+
+// src/omniroute/usage.ts
+function safeModelLabel(value) {
+  if (typeof value !== "string")
+    return;
+  const label = value.trim();
+  return label.length > 0 && label.length <= 160 && /^[A-Za-z0-9][A-Za-z0-9._:/+@-]*$/.test(label) ? label : undefined;
+}
+
+// src/omniroute/client.ts
+var ACCESS_TOKEN_FILES = "omniroute.cf_client_id_file and omniroute.cf_client_secret_file in .agenthub/config.local.json", ACCESS_TOKEN_HINT;
+var init_client = __esm(() => {
+  init_access();
+  ACCESS_TOKEN_HINT = `Access service token missing or unreadable: set ${ACCESS_TOKEN_FILES}`;
+});
+
 // src/models/route/stage-input.ts
 var TEXT_BYTES;
 var init_stage_input = __esm(() => {
@@ -5248,6 +5266,7 @@ var init_judge_replies = __esm(() => {
 var DEFAULT_INFERENCE, BACKOFF_MS, PII_CATEGORIES, SCREEN_TIMEOUT_MS = 8000, SCREEN_PROMPT;
 var init_inference = __esm(() => {
   init_operational_settings();
+  init_client();
   init_board();
   init_envelope();
   init_hub_prompts();
@@ -11791,14 +11810,6 @@ var init_log_rotation = __esm(() => {
   EVENTS_SEGMENT_BYTES = 64 * 1024 * 1024;
   HUB_LOG_SEGMENT_BYTES = 16 * 1024 * 1024;
 });
-
-// src/omniroute/usage.ts
-function safeModelLabel(value) {
-  if (typeof value !== "string")
-    return;
-  const label = value.trim();
-  return label.length > 0 && label.length <= 160 && /^[A-Za-z0-9][A-Za-z0-9._:/+@-]*$/.test(label) ? label : undefined;
-}
 
 // src/hub/events.ts
 var init_events = __esm(() => {

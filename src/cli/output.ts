@@ -671,9 +671,11 @@ export function renderBudget(data: BudgetOutput, columns?: number, now = Date.no
   for (const note of data.peers ?? []) out.push(...detail(note.peer, note.note, columns, peerTone(note.peer)));
   for (const [peer, b] of Object.entries(data.budget)) if (b.paused) out.push(...detail(`paused ${peer}`, `${b.paused.reason ?? "budget"}${typeof b.paused.resetsAt === "number" ? `; resumes ${relative(b.paused.resetsAt, now)}` : ""}`, columns, "attention"));
   for (const [peer, b] of Object.entries(data.budget)) {
-    if (b.renewable !== true || !/^[a-z0-9][a-z0-9-]*$/.test(peer) || !(b.paused || b.warnings?.length)) continue;
-    out.push(...detail("Same account after resetting its quota", `ahub budget renew ${peer} --reset`, columns));
-    out.push(...detail("After switching accounts", `ahub budget renew ${peer} --switched`, columns));
+    // An account key (`claude:default`) is not a peer id: the hub names a member peer of that account in `renewPeer` (#1952).
+    const target = /^[a-z0-9][a-z0-9-]*$/.test(peer) ? peer : typeof b.renewPeer === "string" && /^[a-z0-9][a-z0-9-]*$/.test(b.renewPeer) ? b.renewPeer : undefined;
+    if (b.renewable !== true || !target || !(b.paused || b.warnings?.length)) continue;
+    out.push(...detail("Same account after resetting its quota", `ahub budget renew ${target} --reset`, columns));
+    out.push(...detail("After switching accounts", `ahub budget renew ${target} --switched`, columns));
   }
   for (const [peer, b] of Object.entries(data.budget)) {
     const info = b.paused ? quotaAccountReading(b.accountUsage) : undefined;

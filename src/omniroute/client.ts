@@ -51,6 +51,12 @@ export class GatewayInventoryError extends Error {
   constructor(message: string, readonly missingKey = false) { super(message); }
 }
 
+/** Keep caller-specific fallback wording while preserving the actionable keyless probe failure. */
+export function gatewayUnavailable(gateway: Partial<Pick<OmniRoute, "probeFailure">>, fallback: string): Error {
+  const failure = gateway.probeFailure?.();
+  return failure?.missingKey ? failure : new Error(fallback);
+}
+
 const ACCESS_TOKEN_FILES = "omniroute.cf_client_id_file and omniroute.cf_client_secret_file in .agenthub/config.local.json";
 const ACCESS_TOKEN_HINT = `Access service token missing or unreadable: set ${ACCESS_TOKEN_FILES}`;
 const MODEL_ENDPOINT_HINT = "check that the configured gateway base serves an OpenAI-compatible /models endpoint";
@@ -202,11 +208,7 @@ export class OmniRoute {
 
   async chat(body: ChatRequest, opts: ChatOptions = {}): Promise<ChatResult> {
     const base = await this.base();
-    if (!base) {
-      const failure = this.probeFailure();
-      if (failure?.missingKey) throw failure;
-      throw new Error("no model gateway is configured or reachable (omniroute.urls in .agenthub/config.json; see ahub doctor)");
-    }
+    if (!base) throw gatewayUnavailable(this, "no model gateway is configured or reachable (omniroute.urls in .agenthub/config.json; see ahub doctor)");
     if (opts.onCampusOnly && this.isAccessHost(base)) throw new Error("PII model calls require the confirmed campus gateway");
     if (opts.decisionChoice) {
       opts.decisionChoice.assertCurrent();
@@ -219,7 +221,7 @@ export class OmniRoute {
   async pinCampusChat(model: string): Promise<(body: Omit<ChatRequest, "model">, signal: AbortSignal) => Promise<ChatResult>> {
     const onCampus = await this.onCampus();
     const base = this.live;
-    if (!base) throw new Error("campus gateway unavailable (no healthy endpoint); run ahub doctor");
+    if (!base) throw gatewayUnavailable(this, "campus gateway unavailable (no healthy endpoint); run ahub doctor");
     if (this.isAccessHost(base)) throw new Error("campus gateway unavailable (Access endpoint selected); run ahub doctor on campus");
     if (!onCampus) throw new Error("campus gateway unavailable (campus connection unconfirmed); run ahub doctor");
     return (body, signal) => this.chatAt(base, { ...body, model }, { signal }, true);
