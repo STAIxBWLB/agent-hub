@@ -2563,8 +2563,6 @@ export async function startDaemon(opts: DaemonOptions) {
     applies: peer => definitionOf(peer)?.trust.hubSandboxed === true,
     deny: () => config.local.deny, protectInstructions: () => config.protect_instruction_files,
     pushAllowed: urls => originVerdict(shellProjectRepository, urls, url => githubRemoteRepository(url)),
-    // #1409: a managed git failure's own output (a remote URL can carry a credential) goes to hub.log only, screened, never into a refusal.
-    log: line => log(line),
   });
   const peerCapabilities = () => {
     // Keep the last confirmed capability during a bounded, single-flight refresh; replace it only on a result.

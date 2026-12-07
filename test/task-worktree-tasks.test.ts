@@ -42,7 +42,7 @@ async function rig(options: { pushed?: boolean; gh?: SdlcGh; mode?: "off" | "adv
   if (options.pushed) git("remote", "add", "origin", "https://github.com/example/repo.git");
   const port = options.pushed ? {
     applies: worktrees.applies, available: () => worktrees.available(), create: worktrees.create.bind(worktrees), describe: worktrees.describe.bind(worktrees), remove: worktrees.remove.bind(worktrees),
-    commitAndPush: async (input: Parameters<TaskWorktrees["commitAndPush"]>[0]) => { const result = await worktrees.commitAndPush(input); return result.ok ? { ...result, pushed: true, published: result.commit } : result; }, // #1409: a port that reports a published head names the commit, not just this call's push
+    commitAndPush: async (input: Parameters<TaskWorktrees["commitAndPush"]>[0]) => { const result = await worktrees.commitAndPush(input); return result.ok ? { ...result, pushed: true } : result; },
   } : worktrees;
   const tasks = new Tasks({ cwd, board, bus, project: "fixture", roles: { claude: ["planner"] }, routing: () => loadRouting(cwd), notify: line => notices.push(line), wipLimit: () => 5,
     ...(options.pushed ? { repository: "example/repo" } : {}), sdlc: { config: () => sdlcConfig({ mode: options.mode ?? "off" }), ...(options.gh ? { gh: options.gh } : {}) }, taskWorktree: port,

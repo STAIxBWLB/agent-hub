@@ -5870,16 +5870,14 @@ export class Tasks {
     const result = await port.commitAndPush({ peer: by, task: task.id, title: task.title, current });
     if (!result.ok) {
       const message = `hub_task_done for task #${task.id}: ${result.reason}`;
-      if (result.uncertain) throw new PostEffectFailure(message);
+      if (result.uncertain) throw new Error(message);
       throw new PreEffectToolRefusal(message);
     }
     const stillCurrent = () => { if (!current()) throw new PostEffectFailure("managed handoff authority changed after the commit; inspect the task and GitHub before retrying"); };
     stillCurrent();
     if (result.note) this.doneNotes.set(task.id, result.note);
     let repo: string | undefined, pr: number | undefined;
-    // #1409: reconciliation reads the published head, not this call's push. A check may have published it first, and an earlier attempt may
-    // have created the PR without recording its number; the lookup in task-pr is idempotent, so it runs for every published head without one.
-    if (result.published && !task.sdlc?.pr) {
+    if (result.pushed && !task.sdlc?.pr) {
       repo = githubOriginRepository(this.d.cwd);
       const named = task.sdlc?.repo ?? task.refs.repo;
       if (!repo || named && named.toLowerCase() !== repo || this.d.repository && this.d.repository.toLowerCase() !== repo) throw new PostEffectFailure("managed branch was pushed but the project GitHub origin is unavailable or changed; inspect the origin and retry hub_task_done");
@@ -5909,9 +5907,7 @@ export class Tasks {
     // A commit or push can have landed even when the request loses authority during an await.
     if (!result.ok) {
       const reason = `managed worktree check: ${result.reason.replaceAll("hub_task_done", "hub_check_start")}`;
-      // #1409 round 3: the hub worded this reason itself, so it is safe to show; a plain Error would be withheld by the receipt and the peer
-      // would learn only that the check failed. The receipt still stays pending, because the commit or push may have landed.
-      if (result.uncertain) throw new PostEffectFailure(reason);
+      if (result.uncertain) throw new Error(reason);
       throw new PreEffectToolRefusal(reason);
     }
     if (!current()) throw new PostEffectFailure("check unavailable: task authority changed after the worktree commit; read hub_task_show before retrying");
@@ -6147,9 +6143,7 @@ export class Tasks {
   async done(by: PeerId, id: unknown, summary?: string, refs?: TaskRefs, deliverables?: unknown, specAck?: unknown, resolved?: unknown): Promise<Task> {
     try { return await this.doneWithHandoff(by, id, summary, refs, deliverables, specAck, resolved); }
     catch (error) {
-      // #1409 round 5: a fixed cause. The nested refusal can echo text the caller supplied (a duplicate deliverable path before the privacy
-      // check sees it), and this message is shown in the receipt and written to hub.log; the reason stays in the refusal the caller gets.
-      if ((refs as ManagedHandoffRefs<typeof MANAGED_HANDOFF> | undefined)?.[MANAGED_HANDOFF] && error instanceof PreEffectToolRefusal) throw new PostEffectFailure("managed worktree was committed before completion was refused; the commit is kept, call hub_task_done again to see the refusal reason");
+      if ((refs as ManagedHandoffRefs<typeof MANAGED_HANDOFF> | undefined)?.[MANAGED_HANDOFF] && error instanceof PreEffectToolRefusal) throw new Error(`managed worktree was committed before completion was refused: ${error.message}; inspect the task and GitHub before retrying hub_task_done`);
       throw error;
     }
   }
