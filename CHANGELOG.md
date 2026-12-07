@@ -4,6 +4,9 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+## 0.56.0
+
+- Release N-1 for 0.56.x is published 0.55.0, which declares agent-mem `>=0.50.0 <1.0.0`; its fixture lock pins the 0.50.0 that the 0.55.0 release resolved (with agent-review 0.20.1, cli-output 0.1.6 and mcp-stdio 1.2.1 and 1.3.0), with control protocol 17 (descriptor floor 16). Wire and protocol, `hub.db` format, memory store formats, MCP tools and CLI commands and flags are unchanged and compatible both ways. The AREV ledger is shared: agent-review 0.20.1, as a 0.55.0 hub pins it, read all events of a copy of this repository's ledger written through agent-review 0.22.0 and gave the same `arev gate` answers on three PR heads as 0.22.0 (2026-12-08), but a 0.55.0 hub neither runs AREV on submission nor applies the 0.22.0 verdict rules. Settings have a ceiling: a 0.55.0 hub refuses `budget.rotate` and `tasks.auto_pull_unreserved` in `.agenthub/`. The N-1 fixture and matrix pin that package; the separate protocol-16 fixture stays at 0.25.0.
 - AREV review runs no longer block the daemon on `git ls-remote` for the PR head check, say nothing when the daemon stops while a job waits for its slot, carry the reason into the verdict note when the AREV gate is open without a blocking finding, bind a no-PR task to its own owner's record, tell the owner to push to the PR when the PR head differs, and route an approval blocked by the security pass to a person's `hub_review` with one notice (Refs #2004).
 - The hub's `@staix/agent-review` pin is raised to 0.22.0 (contract 1.3.0). With agent-review's stricter core, the AREV ledger verdict of a hub review is `approved` only when no mapped finding is open and blocking, and a person's accepted finding is recorded open before its accepted resolution (Refs #2024).
 - `budget.rotate` adds opt-in rotation policy for hub-owned headless sessions at a context threshold (modes off, shadow, enforce; default off). Step 1 of #1972 adds the config (`at_tokens`, modes off and shadow accepted) and the pure policy only; the daemon does not evaluate shadow until step 2 (hub task 1432), and enforce is not wired (#1972).
@@ -12,7 +15,6 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - When managed work has already been committed, Pi now receives the hub's reason for refusing completion so it can correct the request and re-file. The hub log keeps only the cause code (Refs #2017).
 - Opt-in unreserved backlog pull offers ready work on attachment, idle or capacity release (immediate pickup on readiness is deferred to hub task 1435), and automatic sweep reassignment can move an unaccepted offer from a detached owner while flagging accepted work for the conductor and console (Refs #1993).
 - The hub runs AREV on a task filed for review: one `arev run` per head under the repository heavy-job slot, with the ledger record applied as the verdict (approved when `arev gate` passes, else changes_requested naming the open blocking finding ids, reviewer `arev` with the record's host and model). An unavailable AREV leaves the task `in_review` with one notice and retries; a `[pii]` task starts no run (Refs #2004, part 1).
-
 - When the agent-suite MCP shim would be replaced, `ahub doctor` points to `amem doctor` for memory capture checks (Refs #1996).
 - A re-filed `hub_task_done` completes when the task branch still ends at the commit the hub recorded, the state a push or
   PR step that failed after the hub's commit leaves behind: the hub pushes the validated commit by SHA, reads exactly
@@ -30,6 +32,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - Refuse hub review approvals with missing path coverage in advise mode when the verdict goes to the AREV ledger (Refs #2013).
 - `ahub queue resolve` commits the resolution and the held hint it invalidates in one transaction, so a storage failure between them can no longer leave a settled delivery still named by the hint (Refs #1994).
 - Capability discovery accepts the exact Kimi Code 2.9.0 ACP listing after an account-free native check (Refs #1808).
+- Assignment breaks a tie between adjacent same-kind peers of one preference rank by the lowest quota pace (used over elapsed share of the window, from the hub's own gating readings), after idle, workload, demotion and quota order. Pace never crosses a rank or moves a demoted peer ahead, applies only when every tied peer has a known pace, never reaches the reviewer walk, and the assignment note records the paces and the reason only when pace decided the owner (Refs #1971).
 
 ## 0.55.0
 
@@ -39,7 +42,6 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - The hub pins `@staix/agent-review` 0.20.1, so a review brief for a PR with an earlier record carries Previous rounds, and a task whose AREV round signal says stop (`stop_after`, default five `changes_requested` heads and the last two each naming a new blocking id) is not moved to another peer: the person is asked to choose a redesign, a narrower spec or a split, and `tasks.escalate_after` leaves it alone until they act; the hold is kept in memory, so a hub restart lets `tasks.escalate_after` move it once more (Refs #1983).
 - Hub reviews on linked PRs appear in `arev show --pr N`. Hub review briefs also pass the linked PR when building the AREV packet (Refs #1983).
 - Periodic memory sync honors the memory home's opt-in placement checkpoint when the journal object size bound is reached (Refs #1979).
-- Assignment breaks a tie between adjacent same-kind peers of one preference rank by the lowest quota pace (used over elapsed share of the window, from the hub's own gating readings), after idle, workload, demotion and quota order. Pace never crosses a rank or moves a demoted peer ahead, applies only when every tied peer has a known pace, never reaches the reviewer walk, and the assignment note records the paces and the reason only when pace decided the owner (Refs #1971).
 - Room clients can connect to a broker behind Cloudflare Access using a locally configured service token. Room status distinguishes edge denial from a broker refusal (Refs #1961).
 
 ## 0.54.0

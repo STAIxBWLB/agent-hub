@@ -5,7 +5,7 @@ Code, Codex, Kimi Code, Pi and a hub-owned local worker (plus Qwen Code, Jcode a
 Antigravity if you want them) share a message bus, a task board and a memory, each
 connected through its own native interface.
 
-Status: 0.55.0, control protocol 17 (accepts 16). Bun + TypeScript, one loopback daemon per
+Status: 0.56.0, control protocol 17 (accepts 16). Bun + TypeScript, one loopback daemon per
 project. Site: [agent-hub.staix.net](https://agent-hub.staix.net).
 
 Inspect bounded task and attempt metadata with `ahub lineage show`; admit external
@@ -38,7 +38,9 @@ its PID and keeps waiting for readiness. Completed starts write phase timings to
 the 120-second outer bound and the next step for unconfirmed readiness.
 
 `ahub setup` also installs the hub's own skills for Codex, Kimi, Qwen, Jcode, Pi and agy behind a
-`.ahub-skill.json` marker (`ahub setup --undo` removes only unmodified trees it wrote), and registers
+`.ahub-skill.json` marker (`ahub setup --undo` removes only unmodified trees it wrote; on an agent-suite
+install the skills are suite-owned links that setup leaves alone and `ahub doctor` grades by package
+version, see [hub skills on other hosts](docs/operations.md#hub-skills-on-other-hosts-1622)), and registers
 agent-hub as a plugin of the family console
 ([agent-console](https://github.com/STAIxBWLB/agent-console), `acon ui`): the same dashboard
 appears as a panel for every registered project, and pending approvals, reviews assigned
