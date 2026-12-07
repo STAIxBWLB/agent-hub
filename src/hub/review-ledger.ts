@@ -145,7 +145,10 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget)
     }
 
     const accepted = input.findings.filter(f => f.disposition === "accepted");
-    const findings = [...input.findings.map(f => toRecordFinding(input.task, f, input, target)), ...unmet];
+    const findings = [...input.findings.map(f => toRecordFinding(input.task, f, input, target)),
+      // agent-review 0.22.0 refuses an approval that carries an open blocking finding: an approved verdict's unmet items are recorded as advisory,
+      // while the rejection's own blocking record stays open until a later approval no longer names it (#2024).
+      ...(input.verdict === "approved" ? unmet.map(f => ({ ...f, severity: "advisory" as const })) : unmet)];
     if (input.verdict === "changes_requested" && !findings.some(f => f.severity === "blocking" && f.disposition === "open")) {
       // A rejection that names no open blocking finding would pass `arev gate`; the verdict itself is the finding.
       findings.push({ id: REJECTED_ID, term: "compliance", severity: "blocking", disposition: "open", origin: "introduced", text: "The reviewer requested changes without a structured finding." });
