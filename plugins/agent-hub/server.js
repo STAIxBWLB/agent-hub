@@ -2192,7 +2192,7 @@ var init_package = __esm(() => {
     },
     dependencies: {
       "@staix/agent-mem": ">=0.50.0 <1.0.0",
-      "@staix/agent-review": "0.20.1",
+      "@staix/agent-review": "0.21.0",
       "@staix/cli-output": "0.1.6"
     },
     devDependencies: {
@@ -4897,6 +4897,9 @@ var init_packet = __esm(() => {
   MAX_CONTRACT_BYTES = 128 * 1024;
 });
 
+// node_modules/@staix/agent-review/src/family.ts
+var init_family = () => {};
+
 // node_modules/@staix/agent-review/src/record.ts
 var MAX_FINDING_BYTES;
 var init_record = __esm(() => {
@@ -4904,7 +4907,9 @@ var init_record = __esm(() => {
   init_anchor();
   init_findings();
   init_deny();
+  init_family();
   init_frame();
+  init_review_rounds();
   init_ledger();
   init_packet();
   init_review_git();
@@ -4917,8 +4922,10 @@ var GH_READ_MAX_BUFFER;
 var init_gate = __esm(() => {
   init_src();
   init_ledger();
+  init_family();
   init_packet();
   init_record();
+  init_review_rounds();
   init_review_md();
   init_review_git();
   init_rules();

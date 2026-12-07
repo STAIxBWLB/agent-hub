@@ -4,7 +4,7 @@ import { findingsForHead } from "../src/hub/review-findings.ts";
 import { parseReviewAnchor } from "../src/hub/review-anchor.ts";
 
 test("AREV publishes the review core contract the hub expects", () => {
-  expect(CORE_CONTRACT).toMatch(/^1\.1\.\d+$/);
+  expect(CORE_CONTRACT).toMatch(/^1\.2\.\d+$/);
 });
 
 test("a leading space cannot make a denied anchor path acceptable", () => {
