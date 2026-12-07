@@ -217,6 +217,8 @@ uses the home must run a version that understands the new layout.
 Machine sync uses amem's public writer attestation; status and the dashboard
 show an unverified writer's cause and the person-run next step.
 
+On 2026-12-07, the hub pinned `@staix/agent-review` 0.20.1 (contract 1.1.0) while the installed arev 0.21.0 (contract 1.2.0) wrote to the same ledger; the hub now loads it on a floor range (#2024).
+
 ## Where it is going
 
 - **Curated memory** ([#412](https://github.com/STAIxBWLB/agent-hub/issues/412)):
