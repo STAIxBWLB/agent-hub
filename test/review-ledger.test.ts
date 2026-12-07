@@ -261,6 +261,20 @@ test("#2013 AC3: advise changes requested still records the gap as skipped", asy
   expect(gateReport(dir, { head }).open.join("\n")).toContain("coverage:src/c.ts");
 });
 
+test("#2013: a same-head approval replaces coverage from the rejected round", async () => {
+  const { dir, head, units, board, tasks, task, partial } = adviseCoverageFixture();
+  await tasks.review("claude", task.id, "changes_requested", "needs work", undefined, undefined, partial, []);
+  expect(gateReport(dir, { head }).open.join("\n")).toContain("coverage:src/c.ts");
+
+  board.update(task.id, "codex", "done", { state: "in_review", reviewer: "claude" }, "same-head redo");
+  await tasks.review("claude", task.id, "approved", "all paths reviewed", undefined, undefined, { reviewed: units }, []);
+
+  expect(board.get(task.id)?.state).toBe("approved");
+  const event = readLedger(dir).findLast(row => row.type === "record");
+  expect(event?.type === "record" && event.record.coverage).toEqual({ reviewed: units, skipped: [] });
+  expect(gateReport(dir, { head })).toMatchObject({ ok: true, open: [] });
+});
+
 test("#2013 AC4: advise without AREV still records the approval and notes the gap", async () => {
   const { dir, board, tasks, task, partial } = adviseCoverageFixture(false);
   await tasks.review("claude", task.id, "approved", "fine", undefined, undefined, partial, []);
