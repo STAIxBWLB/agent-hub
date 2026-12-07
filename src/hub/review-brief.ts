@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { checkStructureBudget, updateStructureBaseline, type StructureRules } from "./structure-budget.ts";
 import { parseStructureBaseline, scanStructureRevision } from "./structure-scan.ts";
 import type { CodeFactResult, CodeSymbol } from "./code-facts.ts";
-import { buildPacket, coverageGap as coreCoverageGap } from "./arev-core.ts";
+import { assertArevCore, buildPacket, coverageGap as coreCoverageGap } from "./arev-core.ts";
 import { packetHasPrivatePath } from "./review-ledger.ts";
 import { sanitize } from "./envelope.ts";
 import { childEnv } from "./child-process.ts";
@@ -194,7 +194,7 @@ function classifyLocally(cwd: string, commit: string, from: string, mergeBase: s
 /** The AREV packet of the same head and merge base decides which files are reviewable, which are excluded and why (its reason names, verbatim), and which rules apply to each. */
 function classifyWithPacket(cwd: string, commit: string, from: string, mergeBase: string, shown: Shown, head: unknown, policy: BriefPolicy, options: BriefOptions): Classified | { unavailable: string } {
   let bundle: ReturnType<typeof buildPacket>;
-  try { bundle = (options.buildPacket ?? buildPacket)(cwd, { kind: "range", base: from, head: commit, ...(options.pr === undefined ? {} : { pr: options.pr }) }); }
+  try { assertArevCore(); bundle = (options.buildPacket ?? buildPacket)(cwd, { kind: "range", base: from, head: commit, ...(options.pr === undefined ? {} : { pr: options.pr }) }); }
   catch (error) {
     // AREV's own refusal (over its file or patch limit, an unreadable subject) is the cause a reviewer needs; it is screened first.
     const cause = sanitize(error instanceof Error ? error.message : "unknown error").slice(0, CAUSE_CHARS);

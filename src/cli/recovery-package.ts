@@ -190,8 +190,12 @@ function reviewRuntime(root: string, memory: RuntimePackage | undefined, output:
   if (installed?.name !== name || (legacyExact ? installed.version !== pin : !arevVersionInRange(installed.version, pin)) || installed.exports?.["./core"] !== "./src/core.ts")
     return refuse("the agent-review manifest name, version or core entry does not match the reviewed package");
   // The contract is read from the package's own core entry, never imported: the preserved package must not run at capture time.
-  const contract = /export\s+const\s+CORE_CONTRACT\s*(?::\s*string\s*)?=\s*["'`]([^"'`]*)["'`]/.exec(readFileSync(entry, "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ""))?.[1];
-  if (!legacyExact && !arevContractOk(contract)) return refuse(`the agent-review core contract ${JSON.stringify(contract)} is unsupported (needs 1.3.x or a later 1.x minor)`);
+  // Only one complete string literal counts (optionally typed, ending in `;` or the line end): a concatenation, template or identifier cannot be
+  // read without running the package.
+  const contract = /^\s*export\s+const\s+CORE_CONTRACT\s*(?::\s*string\s*)?=\s*(?:"([^"\\\n]*)"|'([^'\\\n]*)')\s*(?:;|$)/m
+    .exec(readFileSync(entry, "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ""));
+  if (!legacyExact && !contract) return refuse("recovery could not establish the agent-review core contract without executing the package (CORE_CONTRACT must be one string literal in src/core.ts); install an agent-review release in the declared range");
+  if (!legacyExact && !arevContractOk(contract?.[1] ?? contract?.[2])) return refuse(`the agent-review core contract ${JSON.stringify(contract?.[1] ?? contract?.[2])} is unsupported (needs 1.3.x or a later 1.x minor)`);
   const required = installed.dependencies;
   if (!required || typeof required !== "object" || Array.isArray(required)
     || Object.keys(required).some(key => !["@staix/agent-mem", "@staix/cli-output", "@staix/mcp-stdio"].includes(key))

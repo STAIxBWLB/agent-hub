@@ -74,6 +74,10 @@ test("recovery rejects invalid AREV pins, layout and dependencies", () => {
       const core = join(review, "src", "core.ts");
       writeFileSync(core, `// export const CORE_CONTRACT = "1.3.0";\n/* export const CORE_CONTRACT = "1.3.0"; */\n` + readFileSync(core, "utf8").replace(/export const CORE_CONTRACT = "[^"]*"/, 'export const CORE_CONTRACT = "2.0.0"'));
     }],
+    ["concatenated contract initializer", "could not establish the agent-review core contract without executing", () => {
+      const core = join(review, "src", "core.ts");
+      writeFileSync(core, readFileSync(core, "utf8").replace(/export const CORE_CONTRACT = "([^"]*)"/, 'export const CORE_CONTRACT = "1.3" + ".0"'));
+    }],
     ["extra dependency", "declares an unsupported dependency", () => {
       changeReviewManifest(value => { value.dependencies = { ...(value.dependencies as object), extra: "1.0.0" }; });
     }],

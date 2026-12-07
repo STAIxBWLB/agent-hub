@@ -9,6 +9,14 @@ test("AREV publishes the review core contract the hub expects", () => {
   expect(() => assertArevContract(CORE_CONTRACT)).not.toThrow();
 });
 
+test("loading the hub's AREV core boundary never throws; the first AREV operation refuses with the installed contract and the fix", async () => {
+  const core = await import("../src/hub/arev-core.ts");
+  expect(() => core.assertArevCore()).not.toThrow();
+  expect(() => core.assertArevCore("2.0.0")).toThrow(/CORE_CONTRACT "2\.0\.0".*install an agent-review release in/);
+  const ledger = await import("../src/hub/review-ledger.ts"); // importing the hub modules does not throw either
+  expect(typeof ledger.recordHubReview).toBe("function");
+});
+
 test("the supported AREV contract range is major 1, minor 3 or later, and the refusal names the fix", () => {
   for (const ok of ["1.3.0", "1.4.2", "1.10.0"]) expect(arevContractOk(ok), ok).toBe(true);
   for (const bad of ["1.2.0", "1.1.0", "2.0.0", "0.9.0", "1.3", undefined, 1.3]) expect(arevContractOk(bad), String(bad)).toBe(false);
