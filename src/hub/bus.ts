@@ -489,7 +489,7 @@ export class Bus {
     if (newAttachment) try { this.onPeerAdded?.(peer.id); } catch { /* observers cannot undo a registered peer */ }
   }
 
-  private persist(): void {
+  private persist({ deferOutcomeAck = false } = {}): void {
     if (!this.journal) return;
     const tracking = this.trackingQueuePressure();
     const wasUnavailable = this.storageError !== undefined;
@@ -498,7 +498,7 @@ export class Bus {
         for (const outcome of this.pendingOutcomes) this.journal!.createDelivery(outcome);
         this.journal!.persistBus(this.snapshotWithoutJournal(), [...this.manualPaused], tracking);
       });
-      this.pendingOutcomes.length = 0;
+      if (!deferOutcomeAck) this.pendingOutcomes.length = 0;
       this.storageError = undefined;
       if (wasUnavailable) queueMicrotask(() => {
         if (this.closed || this.storageError) return;
@@ -921,8 +921,15 @@ export class Bus {
           }
           if (action === "retry") this.queues.set(record.peer, queue);
         }
-        this.persist();
+        // #1946: commit the refreshed pending held hint together with the resolution.
+        if (record.state === "needs_review" && !remoteId(record.peer)
+          && this.prefaces.get(record.peer)?.body.split("\n\n").some(block => HELD_HINT_HEADER.test(block))) {
+          this.rebuildHeldPreface(record.peer);
+        }
+        this.persist({ deferOutcomeAck: true });
       });
+      // The outer transaction owns the outcome rows and can still roll back the snapshot.
+      this.pendingOutcomes.length = 0;
     } catch (error) {
       queue.splice(0, queue.length, ...before);
       if (!hadQueue) this.queues.delete(record.peer);
@@ -931,8 +938,6 @@ export class Bus {
       throw error;
     }
     if (explicitAcceptedDisposition) this.activeDeliveries.delete(id);
-    // #1946: a pending held hint was built before this resolution; rebuild it from the rows still held so it never names the settled one.
-    if (record.state === "needs_review" && !remoteId(record.peer) && this.prefaces.get(record.peer)?.body.split("\n\n").some(block => HELD_HINT_HEADER.test(block))) { this.prefaceHeld(record.peer); this.persist(); } // persisted, or a restart reloads the stale hint from the snapshot
     this.refreshRecoveryHold(record.peer);
     this.onQueues?.();
     void this.drain(record.peer);
@@ -1024,19 +1029,24 @@ export class Bus {
 
   /** #1946: a plain local needs_review row no longer stops later work, so the next delivery names it once through the bounded, body-free held hint. */
   private prefaceHeld(peer: PeerId): void {
-    try {
-      const adapter = this.peers.get(peer) as { deliveryOnly?: boolean } | undefined;
-      const rows = this.heldDeliveryHints(peer);
-      if (rows === undefined) return; // rows cannot be read (storage outage): keep any pending hint rather than erase it
-      const hint = renderHeldHint(rows, Date.now(), !adapter || !("deliveryOnly" in adapter) || adapter.deliveryOnly === false);
-      // A reattach or a resolution before the next delivery replaces the pending hint instead of merging a second one (its age text differs each time), and drops it when no row is held any more.
-      const pending = this.prefaces.get(peer);
-      if (pending) {
-        const kept = pending.body.split("\n\n").filter(block => !HELD_HINT_HEADER.test(block)).join("\n\n");
-        if (kept !== pending.body) { if (kept) this.prefaces.set(peer, { ...pending, body: kept }); else this.prefaces.delete(peer); }
-      }
-      if (hint) this.preface(peer, hint);
-    } catch { /* a missing hint is not a delivery failure */ }
+    try { if (this.rebuildHeldPreface(peer)) this.persist(); }
+    catch { /* a missing hint is not a delivery failure */ }
+  }
+
+  private rebuildHeldPreface(peer: PeerId): boolean {
+    if (remoteId(peer)) return false;
+    const adapter = this.peers.get(peer) as { deliveryOnly?: boolean } | undefined;
+    const rows = this.heldDeliveryHints(peer);
+    if (rows === undefined) return false; // storage outage: keep any pending hint rather than erase it
+    const hint = renderHeldHint(rows, Date.now(), !adapter || !("deliveryOnly" in adapter) || adapter.deliveryOnly === false);
+    // Replace the pending held hint on reattach or resolution and drop it when no row is held.
+    const pending = this.prefaces.get(peer);
+    if (pending) {
+      const kept = pending.body.split("\n\n").filter(block => !HELD_HINT_HEADER.test(block)).join("\n\n");
+      if (kept !== pending.body) { if (kept) this.prefaces.set(peer, { ...pending, body: kept }); else this.prefaces.delete(peer); }
+    }
+    if (hint) this.stagePreface(peer, hint);
+    return !!hint;
   }
 
   private refreshRecoveryHold(peer: PeerId): void {
@@ -1125,17 +1135,20 @@ export class Bus {
   /** Context the hub wants the peer to see once: it rides in front of the next delivery instead of costing a turn of its own. */
   preface(id: PeerId, text: string): void {
     if (remoteId(id)) return;
+    this.stagePreface(id, text);
+    this.persist();
+  }
+
+  private stagePreface(id: PeerId, text: string): void {
     const body = uniqueMemoryLines(quoteNotes(text));
     const existing = this.prefaces.get(id);
     if (existing) {
       // A fresh daemon recalls again after restoring queued context. Merge repeated blocks,
       // retain distinct context and keep the original envelope id/hop for retry bookkeeping.
       this.prefaces.set(id, { ...existing, body: mergePrefaces(existing.body, body) });
-      this.persist();
       return;
     }
     this.prefaces.set(id, newEnvelope(HUB, body, { to: [id], kind: "presence" }));
-    this.persist();
   }
 
   /** Another peer's shared note: rides in the preface like recall. The newest NOTES_KEPT stay; older ones remain in amem. */
