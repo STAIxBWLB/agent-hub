@@ -4,9 +4,10 @@ import packageJson from "../../package.json";
  * #2024: the first-party AREV core is declared as `>=X.Y.Z <1.0.0` (X.Y.Z at or above 0.22.0, the first release with contract 1.3.0), so a new
  * agent-review release reaches users without a hub release; the core's `CORE_CONTRACT`, not its version number, decides compatibility.
  */
+// used-by: test/arev-core-contract.test.ts
 export const AREV_RANGE: string = packageJson.dependencies["@staix/agent-review"];
 /** The core contract this hub supports: major 1, minor at least 3. A new contract major is a reviewed hub change. */
-export const AREV_CONTRACT_RANGE = { major: 1, minMinor: 3 } as const;
+const AREV_CONTRACT_RANGE = { major: 1, minMinor: 3 } as const;
 
 /** The declared form `>=X.Y.Z <1.0.0` with X.Y.Z at or above 0.22.0. */
 export function isArevFloorRange(value: unknown): boolean {
