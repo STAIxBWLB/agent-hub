@@ -779,6 +779,7 @@ export class Tasks {
       hasPersonReservation: (...args) => this.hasPersonReservation(...args),
       health: (...args) => this.health(...args),
       get isPii() { return host.isPii; },
+      personUnassigned: (...args) => this.personUnassigned(...args),
       ownedReadyDependents: (...args) => this.ownedReadyDependents(...args),
       ownedReadyNow: (...args) => this.ownedReadyNow(...args),
       ownerRefusals: (...args) => this.ownerRefusals(...args),
@@ -1426,6 +1427,7 @@ export class Tasks {
       if (this.isPii({ signals }) || !this.candidateTextAllowed(`${card.title}\n${card.detail}`)) continue;
       const proposal = this.d.board.propose(HUB, { ...draft, class: "plan", backlog: true, signals });
       this.incomingBacklog.add(proposal.id); keys.add(key); created.push(proposal.id);
+      this.queueBacklogReady(proposal);
     }
     for (const id of created) this.releaseNotice(`task #${id}: checklist removal candidate proposed in the backlog`);
   }
@@ -1457,6 +1459,7 @@ export class Tasks {
       if (this.isPii({ signals }) || !this.candidateTextAllowed(`${card.title}\n${draft.detail}`)) continue;
       const proposal = this.d.board.propose(HUB, { ...draft, class: "plan", backlog: true, signals });
       this.incomingBacklog.add(proposal.id); keys.add(criterionKey(group)); created.push(proposal.id);
+      this.queueBacklogReady(proposal);
     }
     for (const id of created) this.releaseNotice(`task #${id}: recurring unmet criterion candidate proposed in the backlog`);
   }
@@ -1489,6 +1492,7 @@ export class Tasks {
       if (this.isPii({ signals }) || !this.candidateTextAllowed(`${title}\n${detail}`)) continue;
       const proposal = this.d.board.propose(HUB, { ...draft, class: "plan", backlog: true, signals });
       this.incomingBacklog.add(proposal.id); keys.add(key); created.push(proposal.id);
+      this.queueBacklogReady(proposal);
     }
     for (const id of created) this.releaseNotice(`task #${id}: recurring review finding amendment proposed in the backlog`);
   }
@@ -1520,6 +1524,7 @@ export class Tasks {
       if (this.isPii({ signals }) || !this.candidateTextAllowed(`${title}\n${detail}`)) continue;
       const proposal = this.d.board.propose(HUB, { ...draft, class: kind === "validation" ? "triage" : "plan", backlog: true, signals });
       this.incomingBacklog.add(proposal.id); keys.add(key); created.push(proposal.id);
+      this.queueBacklogReady(proposal);
     }
     for (const id of created) this.releaseNotice(`task #${id}: finding follow-up proposed in the backlog`);
   }
@@ -4439,6 +4444,7 @@ export class Tasks {
       if (this.isPii({ signals }) || !this.candidateTextAllowed(`${title}\n${detail}`)) continue;
       const proposal = this.d.board.propose(HUB, { ...draft, class: diagnose ? "triage" : "plan", backlog: true, signals });
       this.incomingBacklog.add(proposal.id); seen.add(full); open.add(band.metric); created.push(proposal.id);
+      this.queueBacklogReady(proposal);
     }
     for (const id of created) this.releaseNotice(`task #${id}: SDLC control band breach proposed in the backlog`);
     return created;

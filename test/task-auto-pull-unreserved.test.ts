@@ -6,6 +6,7 @@ import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { HUB, USER, newEnvelope, type Envelope } from "../src/hub/envelope.ts";
 import { BasePeer } from "../src/hub/peers.ts";
+import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { DEFAULT_TASK_SWEEP } from "../src/hub/task-sweep.ts";
 import { Tasks } from "../src/hub/tasks.ts";
@@ -34,6 +35,10 @@ async function fixture(unreserved = true, autoPull = true, plannerRostered = tru
     routing: () => {
       const routing = loadRouting(cwd);
       return { ...routing, classes: { ...routing.classes, implement: { ...routing.classes.implement, peers: ["codex", "kimi"] } } };
+    },
+    sdlc: {
+      config: () => sdlcConfig({ mode: "advise", bands: { rework_rounds: { window: 10, min_samples: 8, min_delta: 0 } } }),
+      gh: async () => ({ code: 1, stdout: "" }),
     },
     sweep: { ...DEFAULT_TASK_SWEEP, enabled: true, auto_reassign: true, unaccepted_min: 1, idle_min: 1, ladder_min: 1 },
   });
@@ -216,4 +221,38 @@ test("a swept offer is withdrawn before the detached former owner reconnects", a
   await f.codex.start();
   expect(await until(() => f.codex.received.some(envelope => envelope.id === ping.id))).toBe(true);
   expect(f.codex.received.map(envelope => envelope.id)).not.toContain(original);
+});
+
+test("ready backlog auto-pull respects a person's manual unassignment", async () => {
+  const f = await fixture();
+  await f.codex.start();
+  await f.settled();
+  const offered = await f.tasks.propose(USER, { title: "manually unassigned", class: "implement", owner: "codex" });
+  await f.tasks.unassign(offered.id);
+  await f.tasks.moveBacklog(USER, offered.id, false);
+  await f.tasks.planBacklog(USER, { id: offered.id, revision: 0, fields: { priority: 2 }, reason: "reorder backlog" });
+  await f.settled();
+  expect(f.board.get(offered.id)).toMatchObject({ state: "backlog", owner: null });
+  await f.kimi.start();
+  await f.settled();
+  expect(f.board.get(offered.id)).toMatchObject({ state: "backlog", owner: null });
+});
+
+test("a generated control-band card is immediately offered to the idle planner", async () => {
+  const f = await fixture();
+  for (const rounds of [1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 9]) {
+    const task = f.board.propose(USER, { title: "prior work", class: "implement" });
+    f.board.update(task.id, "codex", "accepted", { state: "in_progress", owner: "codex" });
+    for (let round = 0; round < rounds; round++) {
+      f.board.update(task.id, "codex", "done", { state: "in_review" });
+      f.board.update(task.id, "claude", "changes_requested", { state: "changes_requested" });
+      f.board.update(task.id, "codex", "accepted", { state: "in_progress" });
+    }
+    f.board.update(task.id, "codex", "done", { state: "in_review" });
+    f.board.update(task.id, "claude", "approved", { state: "approved" });
+  }
+  const created = f.tasks.proposeFromBands();
+  expect(created).toHaveLength(1);
+  await f.settled();
+  expect(f.board.get(created[0]!)).toMatchObject({ class: "plan", state: "proposed", owner: "claude" });
 });

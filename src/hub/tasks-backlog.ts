@@ -29,6 +29,7 @@ interface BacklogHost {
   hasPersonReservation: Tasks["hasPersonReservation"];
   health: Tasks["health"];
   readonly isPii: Tasks["isPii"];
+  personUnassigned: Tasks["personUnassigned"];
   ownedReadyDependents: Tasks["ownedReadyDependents"];
   ownedReadyNow: Tasks["ownedReadyNow"];
   ownerRefusals: Tasks["ownerRefusals"];
@@ -164,7 +165,7 @@ export class BacklogDomain {
 
   unreservedOwner(card: Task, peer?: PeerId): PeerId | undefined {
     if (!this.unreservedEnabled() || card.state !== "backlog" || card.owner || card.reserved || !this.autoPullPlanner(card)
-      || this.host.isPii(card)
+      || this.host.isPii(card) || this.host.personUnassigned(card)
       || card.pinned || card.needsPerson || card.draft || !taskCanPlan(card) || this.host.waitsFor(card).length
       || plannedStartPending(card, this.d.now?.() ?? Date.now())) return;
     if (card.release != null && !["planning", "active"].includes(this.d.board.release(card.release)?.state ?? "")) return;
