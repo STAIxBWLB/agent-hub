@@ -1142,9 +1142,13 @@
   "src/hub/arev-review.ts:execute:inline:read.id.slice=8#0": "contract",
   "src/hub/arev-review.ts:execute:inline:read.id.slice=8#1": "contract",
   "src/hub/arev-review.ts:execute:inline:seen.slice=12#0": "contract",
+  "src/hub/arev-review.ts:gateCause:inline:oneLine(skipped[1]).slice=120#0": "safety floor",
   "src/hub/arev-review.ts:gateOpen:inline:read.open.slice=8#0": "safety floor",
+  "src/hub/arev-review.ts:killMs:inline:killMs=500#0": "operational",
   "src/hub/arev-review.ts:sha:inline:((await gitOut([ls-remote, origin, refs/pull/${pr}/head], root, 20_000)) ?? ).trim().split(/\\s+/)[0] ?? =0#0": "operational",
+  "src/hub/arev-review.ts:sha:inline:((await gitOut([ls-remote, origin, refs/pull/${pr}/head], root, 20_000, signal)) ?? ).trim().split(/\\s+/)[0] ?? =0#0": "contract",
   "src/hub/arev-review.ts:sha:inline:gitOut=20_000#0": "operational",
+  "src/hub/arev-review.ts:termMs:inline:termMs=200#0": "operational",
   "src/hub/arev-review.ts:termMs:inline:termMs=5_000#0": "safety floor",
   "src/hub/arev-review.ts:timeout:inline:timeout=2000#0": "safety floor",
   "src/hub/arev-review.ts:timeout:inline:timeout=20_000#0": "safety floor",
@@ -3612,9 +3616,5 @@
   "src/ui/plugin.ts:title:inline:#${p.task}: ${String(p.action).slice(0, 32)}.slice=200#0": "safety floor",
   "src/ui/plugin.ts:title:inline:String(p.action).slice=32#0": "safety floor",
   "src/ui/task-progress.ts:waiting:inline:waiting=0#0": "contract",
-  "src/version.ts:displayVersion:inline:value.length <= 64=64#0": "safety floor",
-  "src/hub/arev-review.ts:termMs:inline:termMs=200#0": "operational",
-  "src/hub/arev-review.ts:killMs:inline:killMs=500#0": "operational",
-  "src/hub/arev-review.ts:sha:inline:((await gitOut([ls-remote, origin, refs/pull/${pr}/head], root, 20_000, signal)) ?? ).trim().split(/\\s+/)[0] ?? =0#0": "contract",
-  "src/hub/arev-review.ts:gateCause:inline:oneLine(skipped[1]).slice=120#0": "safety floor"
+  "src/version.ts:displayVersion:inline:value.length <= 64=64#0": "safety floor"
 }
