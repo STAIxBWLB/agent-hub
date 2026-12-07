@@ -4,7 +4,6 @@
 // verdict. It never writes the ledger itself: only `arev run` does, through the AREV core.
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   buildPacket, gateReport, packetSettings, readLedger, roundSignal, Refusal,
@@ -64,7 +63,7 @@ const REASON_CHARS = 200;
 const oneLine = (value: unknown): string => String(value instanceof Error ? value.message : value ?? "").replace(/[^\x20-\x7e]+/g, " ").replace(/\s+/g, " ").trim().slice(0, REASON_CHARS);
 
 /** The newest record of the AREV ledger at `head` (and `pr` when given), with the gate's answer for it. Throws the reason the gate cannot answer. */
-export function readArevRecord(cwd: string, head: string, pr?: number): { id: string; record: ReviewRecordV1; ok: boolean; open: string[]; rounds?: HubRounds } | undefined {
+function readArevRecord(cwd: string, head: string, pr?: number): { id: string; record: ReviewRecordV1; ok: boolean; open: string[]; rounds?: HubRounds } | undefined {
   const events = readLedger(cwd);
   const event = events.findLast(e => e.type === "record" && e.record.packet.subject.head === head && (pr === undefined || e.record.packet.subject.pr === pr));
   if (event?.type !== "record") return undefined;
@@ -83,7 +82,7 @@ export function readArevRecord(cwd: string, head: string, pr?: number): { id: st
   return { id: event.id, record: event.record, ok: gate.ok, open: gate.open, ...(rounds ? { rounds } : {}) };
 }
 
-export function verdictOf(task: Task, head: string, read: NonNullable<ReturnType<typeof readArevRecord>>): ArevVerdict {
+function verdictOf(task: Task, head: string, read: NonNullable<ReturnType<typeof readArevRecord>>): ArevVerdict {
   const blocking = read.record.findings.filter((f: RecordFinding) => f.severity === "blocking" && f.disposition === "open").map(f => f.id);
   // A gate that is not ok without an open blocking finding (a skipped unit, a missing coverage) still holds the head: the verdict names the gate.
   const blockingIds = read.ok ? [] : blocking.length ? blocking : ["compliance:gate-open"];
@@ -94,6 +93,7 @@ export function verdictOf(task: Task, head: string, read: NonNullable<ReturnType
 }
 
 /** The repository heavy-job slot every hub heavy job shares (`ahub-heavy.lock` in the git common directory, also check.sh and the check runner). A lock whose holder is gone is never removed here: the job waits, then says which file to delete. */
+// used-by: test/arev-review-2004.test.ts
 export async function acquireHeavySlot(root: string, signal: AbortSignal, waitMs = HEAVY_WAIT_MS): Promise<() => void> {
   const common = hubGitSync(["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: root, encoding: "utf8", timeout: 2000, maxBuffer: 4096 });
   const directory = common.status === 0 ? String(common.stdout ?? "").trim() : "";
@@ -199,6 +199,3 @@ export class ArevReviewer {
     catch (error) { this.tell(task, head, "apply", `Task #${id} stays in_review: the AREV record ${read.id.slice(0, 8)} for ${head} could not be applied (${oneLine(error)}). The hub retries on its next pass; hub_review is the override.`); }
   }
 }
-
-/** A scratch parent under the hub's temp area for `--out` (a test passes its own). */
-export const defaultOutRoot = (): string => tmpdir();
