@@ -7,6 +7,8 @@ import { Bus } from "../src/hub/bus.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { Tasks } from "../src/hub/tasks.ts";
+import { buildReviewBrief } from "../src/hub/review-brief.ts";
+import { PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
 import { recordHubReview, type HubReviewRecord } from "../src/hub/review-ledger.ts";
 import { inReview, reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
 
@@ -17,7 +19,7 @@ afterEach(() => { for (const f of cleanup.splice(0).reverse()) f(); if (saved ==
 const scratch = reviewScratch(cleanup);
 const privatePath = (path: string) => path === "private.txt";
 
-function fixture() {
+function fixture({ threePaths = false } = {}) {
   const home = scratch("ahub-ledger-home-"); process.env.AGENTHUB_HOME = home;
   const dir = scratch("ahub-ledger-repo-");
   const git = reviewGit(dir, "throw");
@@ -30,6 +32,7 @@ function fixture() {
   git("checkout", "-qb", "work");
   writeFileSync(join(dir, "src/a.ts"), "export const a = 2;\nexport const b = 3;\n");
   writeFileSync(join(dir, "src/b.ts"), "export const b = 1;\n");
+  if (threePaths) writeFileSync(join(dir, "src/c.ts"), "export const c = 1;\n");
   git("add", "."); git("commit", "-qm", "work");
   const head = git("rev-parse", "HEAD");
   git("checkout", "-q", "main");
@@ -214,4 +217,207 @@ test("a withheld-path subject is not queued for a retry, and the reader is told 
   expect(calls).toBe(2);
   expect(notices.filter(line => line.includes("no AREV record for")).length).toBe(2);
   expect(notices.join("\n")).not.toContain("was not written");
+});
+
+function adviseCoverageFixture(ledger = true) {
+  const { dir, head, units } = fixture({ threePaths: true });
+  const { board, tasks } = tasksFor(dir, {
+    sdlc: { config: () => sdlcConfig({ mode: "advise" }) },
+    reviewBrief: () => buildReviewBrief(dir, head, { privatePath, nameable: () => true }),
+    ...(ledger ? { reviewLedger: (_task: unknown, review: HubReviewRecord) => recordHubReview(review, target(dir)) } : {}),
+  });
+  const task = inReview(board, head);
+  expect(units).toEqual(["src/a.ts", "src/b.ts", "src/c.ts"]);
+  return { dir, head, units, board, tasks, task, partial: { reviewed: units.slice(0, 2) } };
+}
+
+test("#2013 AC1: advise refuses a ledger-bound coverage gap before effects", async () => {
+  const { dir, board, tasks, task, partial } = adviseCoverageFixture();
+  const before = board.get(task.id);
+  const verdict = tasks.review("claude", task.id, "approved", "fine", undefined, undefined, partial, []);
+  await expect(verdict).rejects.toBeInstanceOf(PreEffectToolRefusal);
+  await expect(verdict).rejects.toThrow("coverage: 1 reviewable path(s) of the review brief are not accounted for: src/c.ts");
+  expect(board.get(task.id)).toEqual(before);
+  expect(() => readFileSync(ledgerPath(dir))).toThrow();
+  expect(tasks.briefText(task)).toContain("This is required for an approval recorded in the AREV ledger.");
+});
+
+test("#2013 AC2: complete advise coverage records an approval that passes the gate", async () => {
+  const { dir, head, units, board, tasks, task } = adviseCoverageFixture();
+  await tasks.review("claude", task.id, "approved", "fine", undefined, undefined, { reviewed: units }, []);
+  expect(board.get(task.id)?.state).toBe("approved");
+  expect(readLedger(dir).filter(event => event.type === "record")).toHaveLength(1);
+  expect(gateReport(dir, { head })).toMatchObject({ ok: true, open: [] });
+});
+
+test("#2013 AC3: advise changes requested still records the gap as skipped", async () => {
+  const { dir, head, board, tasks, task, partial } = adviseCoverageFixture();
+  await tasks.review("claude", task.id, "changes_requested", "needs work", undefined, undefined, partial, []);
+  expect(board.get(task.id)?.history.some(row => row.event === "changes_requested")).toBe(true);
+  const event = readLedger(dir).findLast(row => row.type === "record");
+  expect(event?.type === "record" && event.record.coverage.skipped).toContainEqual({
+    path: "src/c.ts", reason: "not accounted for in the verdict's coverage",
+  });
+  expect(gateReport(dir, { head }).open.join("\n")).toContain("coverage:src/c.ts");
+});
+
+test("#2013 AC4: advise without AREV still records the approval and notes the gap", async () => {
+  const { dir, board, tasks, task, partial } = adviseCoverageFixture(false);
+  await tasks.review("claude", task.id, "approved", "fine", undefined, undefined, partial, []);
+  expect(board.get(task.id)).toMatchObject({ state: "approved" });
+  expect(board.get(task.id)?.history.findLast(row => row.event === "approved")?.note).toContain("Coverage gap (1): src/c.ts");
+  expect(() => readFileSync(ledgerPath(dir))).toThrow();
+});
+
+for (const hiddenBy of ["text pattern", "private path"] as const) {
+  test(`#2013 distinguishes brief and ledger path privacy: ${hiddenBy}`, async () => {
+    const { dir, head, units } = fixture({ threePaths: true });
+    const hidden = "src/b.ts";
+    const policyPrivatePath = (path: string) => hiddenBy === "private path" && path === hidden;
+    const routing = loadRouting(dir);
+    routing.signals.pii_patterns = hiddenBy === "text pattern" ? ["src/b[.]ts"] : [];
+    const { tasks, board } = tasksFor(dir, {
+      sdlc: { config: () => sdlcConfig({ mode: "advise" }) },
+      routing: () => routing,
+      reviewBrief: () => buildReviewBrief(dir, head, { privatePath: policyPrivatePath, nameable: tasks.nameable }),
+      reviewLedger: (_task: unknown, review: HubReviewRecord) => recordHubReview(review, { ...target(dir), privatePath: policyPrivatePath }),
+    });
+    const task = inReview(board, head);
+    const brief = tasks.briefText(task);
+    expect(brief).toContain("1 withheld by the privacy policy");
+    expect(brief).not.toContain(hidden);
+    const verdict = tasks.review("claude", task.id, "approved", "fine", undefined, undefined, { reviewed: [units[0]] }, []);
+    if (hiddenBy === "text pattern") {
+      await expect(verdict).rejects.toThrow("1 reviewable path(s) of the review brief are not accounted for: src/c.ts.");
+      expect(board.get(task.id)?.state).toBe("in_review");
+    } else {
+      await verdict;
+      expect(board.get(task.id)?.state).toBe("approved");
+    }
+    expect(() => readFileSync(ledgerPath(dir))).toThrow();
+  });
+}
+
+// #2015: a same-head approval after changes_requested.
+const recordCount = (dir: string) => readLedger(dir).filter(event => event.type === "record").length;
+
+test("#2015 AC1: a rejection with a coverage gap, then a same-head approval with full coverage: the gate shows no coverage item", () => {
+  const { dir, head, units } = fixture();
+  expect(recordHubReview(input(head, units, { verdict: "changes_requested", coverage: { reviewed: [units[0]!] } }), target(dir)).kind).toBe("recorded");
+  expect(gateReport(dir, { head }).open.join("\n")).toContain(`coverage:${units[1]}`);
+  const out = recordHubReview(input(head, units), target(dir));
+  expect(out.kind).toBe("recorded");
+  const gate = gateReport(dir, { head });
+  expect(gate.open.join("\n")).not.toContain("coverage:");
+  expect(gate.ok).toBe(true);
+});
+
+test("#2015 AC2: a same-head approval that keeps an unmet item does not resolve that item", () => {
+  const { dir, head, units } = fixture();
+  recordHubReview(input(head, units, { verdict: "changes_requested", coverage: { reviewed: [units[0]!] }, unmet: ["Tests are missing", "Docs not updated"] }), target(dir));
+  recordHubReview(input(head, units, { unmet: ["Tests are missing"] }), target(dir)); // full coverage, still lists one unmet item
+  const open = gateReport(dir, { head }).open.join("\n");
+  expect(open).toContain("compliance:unmet-tests-are-missing");
+  expect(open).not.toContain("docs-not-updated");
+  // the same holds on the resolve branch (equal coverage)
+  const other = fixture();
+  recordHubReview(input(other.head, other.units, { verdict: "changes_requested", unmet: ["Tests are missing", "Docs not updated"] }), target(other.dir));
+  recordHubReview(input(other.head, other.units, { unmet: ["Tests are missing"] }), target(other.dir));
+  expect(gateReport(other.dir, { head: other.head }).open.join("\n")).toContain("compliance:unmet-tests-are-missing");
+});
+
+test("#2015 AC3: a failure after the record write is finished by retrying the same verdict, and the gate reflects every resolve", () => {
+  const { dir, head, units } = fixture();
+  recordHubReview(input(head, units, { verdict: "changes_requested", coverage: { reviewed: [units[0]!] }, unmet: ["Tests are missing", "Docs not updated"] }), target(dir));
+  const approval = input(head, units);
+  const before = recordCount(dir);
+  // the first resolve write fails: the approval record is already written, its resolves are not
+  let calls = 0;
+  const failing = (...args: Parameters<typeof resolveFinding>) => { if (++calls === 2) throw new Error("injected ledger write failure"); return resolveFinding(...args); };
+  expect(() => recordHubReview(approval, { ...target(dir), resolve: failing })).toThrow("injected ledger write failure");
+  expect(recordCount(dir)).toBe(before + 1);
+  expect(gateReport(dir, { head }).ok).toBe(false); // half settled: one rejection blocker is still open
+  // the retry finishes the resolves and writes no second record
+  expect(recordHubReview(approval, target(dir))).toEqual({ kind: "resolved", count: 1 });
+  expect(recordCount(dir)).toBe(before + 1);
+  expect(gateReport(dir, { head }).ok).toBe(true);
+  const resolved = readLedger(dir).filter(event => event.type === "resolve").map(event => event.type === "resolve" ? event.finding : "");
+  expect(resolved.sort()).toEqual(["compliance:unmet-docs-not-updated", "compliance:unmet-tests-are-missing"]);
+  expect(recordHubReview(approval, target(dir))).toEqual({ kind: "unchanged" });
+});
+
+test("#2015 AC4: retrying an identical approval whose coverage has surrounding whitespace writes no second record", () => {
+  const { dir, head, units } = fixture();
+  recordHubReview(input(head, units, { verdict: "changes_requested", coverage: { reviewed: [units[0]!] } }), target(dir));
+  const padded = input(head, units, { coverage: { reviewed: units.map(unit => `  ${unit}\n`) } });
+  expect(recordHubReview(padded, target(dir)).kind).toBe("recorded");
+  const records = recordCount(dir);
+  expect(recordHubReview(padded, target(dir))).toEqual({ kind: "unchanged" });
+  expect(recordCount(dir)).toBe(records);
+  expect(gateReport(dir, { head }).ok).toBe(true);
+});
+
+test("#2015 review: a blocker the replacing approval marks false_positive stays false_positive, never fixed", () => {
+  const { dir, head, units } = fixture();
+  recordHubReview(input(head, units, { verdict: "changes_requested", coverage: { reviewed: [units[0]!] }, findings: [finding("bugs:x")] }), target(dir));
+  recordHubReview(input(head, units, { findings: [finding("bugs:x", { disposition: "false_positive" })] }), target(dir));
+  const resolves = readLedger(dir).filter(e => e.type === "resolve" && e.finding === "bugs:x");
+  expect(resolves.map(e => e.type === "resolve" && e.as)).toEqual(["false_positive"]);
+  expect(gateReport(dir, { head }).ok).toBe(true);
+});
+
+test("#2015 review: same coverage plus a new nit still settles the rejection's dropped blockers", () => {
+  const { dir, head, units } = fixture();
+  recordHubReview(input(head, units, { verdict: "changes_requested", findings: [finding("bugs:x")] }), target(dir));
+  recordHubReview(input(head, units, { findings: [finding("bugs:new", { severity: "nit" })] }), target(dir));
+  expect(gateReport(dir, { head }).open.join("\n")).not.toContain("bugs:x");
+  expect(gateReport(dir, { head }).ok).toBe(true);
+});
+
+test("#2015 review: reject, approve, reject, approve settles the blocker again", () => {
+  const { dir, head, units } = fixture();
+  const reject = () => recordHubReview(input(head, units, { verdict: "changes_requested", findings: [finding("bugs:x")] }), target(dir));
+  reject();
+  recordHubReview(input(head, units, { findings: [finding("bugs:first-nit", { severity: "nit" })] }), target(dir));
+  reject();
+  recordHubReview(input(head, units, { findings: [finding("bugs:second-nit", { severity: "nit" })] }), target(dir));
+  expect(gateReport(dir, { head }).open.join("\n")).not.toContain("bugs:x");
+});
+
+test("#2015 review: framed coverage paths still match the packet units", () => {
+  const { dir, head, units } = fixture();
+  recordHubReview(input(head, units, { coverage: { reviewed: units.map(u => ` ${u} `) } }), target(dir));
+  expect(gateReport(dir, { head }).open.join("\n")).not.toContain("coverage:");
+});
+
+test("#2015 review: equal coverage plus a new finding, a failed resolve is finished by the retry", () => {
+  const { dir, head, units } = fixture();
+  recordHubReview(input(head, units, { verdict: "changes_requested", findings: [finding("bugs:x")] }), target(dir));
+  const approval = input(head, units, { findings: [finding("bugs:later-nit", { severity: "nit" })] });
+  const failing = () => { throw new Error("injected ledger write failure"); };
+  expect(() => recordHubReview(approval, { ...target(dir), resolve: failing })).toThrow("injected ledger write failure");
+  expect(gateReport(dir, { head }).ok).toBe(false);
+  expect(recordHubReview(approval, target(dir))).toEqual({ kind: "resolved", count: 1 });
+  expect(gateReport(dir, { head }).ok).toBe(true);
+  expect(recordHubReview(approval, target(dir))).toEqual({ kind: "unchanged" });
+});
+
+test("#2015 review: a skipped entry with a blank reason is recorded as skipped by the hub, not dropped from coverage", () => {
+  const { dir, head, units } = fixture();
+  const out = recordHubReview(input(head, units, { coverage: { reviewed: [units[0]!], skipped: [{ path: units[1]!, reason: "" }] } }), target(dir));
+  expect(out.kind).toBe("recorded");
+});
+
+test("#2015 review: reject, approve, reject with the same ids writes a new rejection record and the gate fails again", () => {
+  const { dir, head, units } = fixture();
+  const reject = () => recordHubReview(input(head, units, { verdict: "changes_requested", findings: [finding("bugs:x")] }), target(dir));
+  reject();
+  recordHubReview(input(head, units), target(dir));
+  expect(gateReport(dir, { head }).ok).toBe(true);
+  const before = recordCount(dir);
+  reject();
+  expect(recordCount(dir)).toBe(before + 1);
+  expect(gateReport(dir, { head }).ok).toBe(false);
+  reject(); // a retry of the newest rejection writes nothing more
+  expect(recordCount(dir)).toBe(before + 1);
 });

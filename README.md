@@ -83,7 +83,9 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
 - **A shared task board.** Work is proposed, accepted, done and reviewed through hub
   tools. Roles split planning, implementation and review (up to eight planners,
   each task bound to one), `routing.toml` picks
-  owners by task class, and owners of overlapping work are told what changed. A
+  owners by task class (among adjacent same-kind peers of one preference rank that
+  tie on workload and quota, and all report a quota pace, the account burning its
+  window slowest goes first), and owners of overlapping work are told what changed. A
   peer that accepted or finished a task never reviews it, a review request lists
   the task's acceptance criteria by id, and a done report can name deliverable
   files that the hub hashes itself, so an approval binds the bytes reviewed, and
@@ -169,7 +171,7 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   person changes it from a terminal with `ahub settings set instructed.mode off|exact|intent`.
   Budgets forecast when each quota window would reach its limit (`ahub budget`) and pause an
   agent before it runs out of quota (at 99% of a window by default, the
-  `budget.gate` setting), a reviewer is skipped when its known usage reaches 80% or
+  `budget.gate` setting; the opt-in `budget.rotate` config for hub-owned sessions is off by default and not yet evaluated by the daemon), a reviewer is skipped when its known usage reaches 80% or
   its quota is unknown (`review.gate`, `review.unknown_quota`), and recovery never
   replays an effect whose outcome is unknown.
 - **Operations.** A terminal console and a local dashboard, one hub per repository or

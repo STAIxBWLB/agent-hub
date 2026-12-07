@@ -1,4 +1,5 @@
 import { quotaAccountUsage, type QuotaAccountUsage, type QuotaAccountReading } from "./quota-account.ts";
+import { accountPace } from "./pace.ts";
 import type { AdapterDefinition } from "../adapters/registry-types.ts";
 import type { Database } from "./db-schema.ts";
 import { openHubDatabase } from "./db-schema.ts";
@@ -61,6 +62,8 @@ export interface BudgetConfig {
   wait_max_min: number;
   /** #1810: a paused account's work may go to a peer of the same kind on another declared account. Off restores handoff across kinds only. */
   cross_account_handoff: boolean;
+  /** #1972: opt-in rotation of hub-owned headless sessions; absent means off. Read it through `parseRotate`. */
+  rotate?: Partial<import("./rotation.ts").RotateConfig>;
 }
 // wait_max_min is off here, as approvals.notify is: a project config turns it on (30 unless it says otherwise).
 export const DEFAULT_BUDGET: BudgetConfig = { gate: 0.99, stale_min: 30, poll_min: 10, checkpoint_timeout_s: 90, kimi_tokens_5h: 0, wait_max_min: 0, cross_account_handoff: true };
@@ -735,6 +738,11 @@ export class Budget {
       const resetsAt = binding.some((r) => r.resetsAt === undefined) ? undefined : Math.max(...binding.map((r) => r.resetsAt!));
       return [[peer, { headroom: 1 - used, ...(resetsAt !== undefined ? { resetsAt } : {}) }]];
     }));
+  }
+
+  /** #1971: per peer, the pace of its gating readings; a peer with no usable pace is absent, never zero. */
+  pace(): Record<PeerId, { pace?: number }> {
+    return Object.fromEntries([...this.readings.keys()].flatMap(peer => { const row = accountPace(this.gating(peer), this.now()); return Object.keys(row).length ? [[peer, row]] : []; }));
   }
 
   private readonly reviewerResetProof = new Map<string, { since: number; resetsAt: number }>();
