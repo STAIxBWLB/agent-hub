@@ -10,4 +10,4 @@ export {
   type ReviewAnchorStatus,
   type ReviewSelector,
   type ReviewThread,
-} from "@staix/agent-review/core";
+} from "./arev-core.ts";

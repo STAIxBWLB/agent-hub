@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { checkStructureBudget, updateStructureBaseline, type StructureRules } from "./structure-budget.ts";
 import { parseStructureBaseline, scanStructureRevision } from "./structure-scan.ts";
 import type { CodeFactResult, CodeSymbol } from "./code-facts.ts";
-import { buildPacket, coverageGap as coreCoverageGap } from "@staix/agent-review/core";
+import { buildPacket, coverageGap as coreCoverageGap } from "./arev-core.ts";
 import { packetHasPrivatePath } from "./review-ledger.ts";
 import { sanitize } from "./envelope.ts";
 import { childEnv } from "./child-process.ts";

@@ -421,3 +421,36 @@ test("#2015 review: reject, approve, reject with the same ids writes a new rejec
   reject(); // a retry of the newest rejection writes nothing more
   expect(recordCount(dir)).toBe(before + 1);
 });
+
+test("#2024: a first approval with an unmet item and no earlier record still fails the gate", () => {
+  const { dir, head, units } = fixture();
+  const out = recordHubReview(input(head, units, { unmet: ["Tests are missing"] }), target(dir));
+  expect(out.kind).toBe("recorded");
+  const gate = gateReport(dir, { head });
+  expect(gate.ok).toBe(false);
+  expect(gate.open.join("\n")).toContain("compliance:unmet-tests-are-missing");
+});
+
+test("#2024: an approval with five advisory findings plus an unmet item is recorded at the advisory cap", () => {
+  const { dir, head, units } = fixture();
+  const nits = ["a", "b", "c", "d", "e"].map(x => finding(`bugs:nit-${x}`, { severity: "nit" }));
+  const out = recordHubReview(input(head, units, { findings: nits, unmet: ["Docs not updated"] }), target(dir));
+  expect(out.kind).toBe("recorded");
+  expect(gateReport(dir, { head }).ok).toBe(false);
+});
+
+test("#2024: a person's approval that accepts a new important finding writes to the ledger", () => {
+  const { dir, head, units } = fixture();
+  const out = recordHubReview(input(head, units, { person: true, findings: [finding("bugs:accepted-risk", { disposition: "accepted", rationale: "accepted risk" })] }), target(dir));
+  expect(out.kind).toBe("recorded");
+  const resolve = readLedger(dir).findLast(e => e.type === "resolve" && e.finding === "bugs:accepted-risk");
+  expect(resolve?.type === "resolve" && resolve.as).toBe("accepted");
+  expect(gateReport(dir, { head }).ok).toBe(true);
+});
+
+test("#2024: every hub import of the AREV core goes through the contract-checked boundary", () => {
+  const root = join(import.meta.dir, "../src");
+  const offenders = [...new Bun.Glob("**/*.ts").scanSync(root)].filter(f => f !== "hub/arev-core.ts")
+    .filter(f => /from "@staix\/agent-review\/core"/.test(readFileSync(join(root, f), "utf8")));
+  expect(offenders).toEqual([]);
+});

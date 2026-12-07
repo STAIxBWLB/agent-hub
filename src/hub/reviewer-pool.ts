@@ -1,4 +1,4 @@
-import { chooseHost } from "@staix/agent-review/core";
+import { chooseHost } from "./arev-core.ts";
 import { reviewBudgetAdmission, type ReviewBudgetSnapshot } from "./review-budget.ts";
 export type ReviewerPoolReason = "rotation" | "implementer skip" | "unavailable skip" | "same-family fallback";
 export interface ReviewerPoolCandidate { id: string; kind: string; family: string; blocked?: string }

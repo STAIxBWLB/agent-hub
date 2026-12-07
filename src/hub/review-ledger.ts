@@ -2,10 +2,9 @@
 // the way it does for any other. Only the AREV core writes the ledger (`recordReview`, `resolveFinding`, `appendPacketEvent`);
 // this module builds the report from what the hub already validated and never touches the ledger files itself.
 import {
-  appendPacketEvent, buildPacket, CORE_CONTRACT, packetSettings, readLedger, recordReview, resolveFinding, roundSignal, sanitize, Refusal,
+  appendPacketEvent, buildPacket, packetSettings, readLedger, recordReview, resolveFinding, roundSignal, sanitize, Refusal,
   type PacketBundle, type RecordFinding, type ReviewFinding, type RoundSignal,
-} from "@staix/agent-review/core";
-import { assertArevContract } from "./arev-range.ts";
+} from "./arev-core.ts";
 
 export interface HubReviewRecord {
   task: number;
@@ -86,7 +85,9 @@ const sameCoverage = (a: Coverage, b: Coverage): boolean => {
 };
 
 function toRecordFinding(task: number, item: ReviewFinding, input: HubReviewRecord, target: HubLedgerTarget): RecordFinding {
-  const open = item.disposition === "accepted" ? "open" : item.disposition;
+  // A person's accepted finding on an approval is recorded `fixed` (agent-review 0.22.0 refuses an approval with an open blocking finding) and
+  // then resolved `accepted`, which the replay reads last; on a rejection it is recorded open, as before.
+  const open = item.disposition === "accepted" ? (input.person && input.verdict === "approved" ? "fixed" : "open") : item.disposition;
   const path = item.path && !target.privatePath(item.path) ? item.path : undefined;
   return {
     id: item.id, term: item.pass, severity: item.severity === "important" ? "blocking" : "advisory",
@@ -110,7 +111,6 @@ export function packetHasPrivatePath(packet: PacketBundle["packet"], privatePath
  */
 export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget): LedgerOutcome {
   const { cwd } = target;
-  assertArevContract(CORE_CONTRACT); // #2024: a core whose contract this hub does not support never writes the ledger
   let bundle: PacketBundle;
   try { bundle = buildPacket(cwd, { kind: "range", base: target.base, head: input.head, ...(input.pr === undefined ? {} : { pr: input.pr }) }); }
   catch (error) { throw new Error(`the AREV packet for ${input.head} could not be built (${reason(error)}); run arev packet and arev record by hand`); }
@@ -145,10 +145,10 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget)
     }
 
     const accepted = input.findings.filter(f => f.disposition === "accepted");
-    const findings = [...input.findings.map(f => toRecordFinding(input.task, f, input, target)),
-      // agent-review 0.22.0 refuses an approval that carries an open blocking finding: an approved verdict's unmet items are recorded as advisory,
-      // while the rejection's own blocking record stays open until a later approval no longer names it (#2024).
-      ...(input.verdict === "approved" ? unmet.map(f => ({ ...f, severity: "advisory" as const })) : unmet)];
+    const findings = [...input.findings.map(f => toRecordFinding(input.task, f, input, target)), ...unmet];
+    // #2024: an approval that still names an unmet item is recorded as changes_requested (the core refuses an approval with an open blocking
+    // finding, and every unmet item blocks `arev gate` until it is settled); the board keeps the verdict the reviewer gave.
+    const recordVerdict = input.verdict === "approved" && unmet.length > 0 ? "changes_requested" : input.verdict;
     if (input.verdict === "changes_requested" && !findings.some(f => f.severity === "blocking" && f.disposition === "open")) {
       // A rejection that names no open blocking finding would pass `arev gate`; the verdict itself is the finding.
       findings.push({ id: REJECTED_ID, term: "compliance", severity: "blocking", disposition: "open", origin: "introduced", text: "The reviewer requested changes without a structured finding." });
@@ -157,7 +157,7 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget)
     const report = {
       v: 1, packet: { id: packet.id, subject: { head: packet.subject.head, ...(packet.subject.pr === undefined ? {} : { pr: packet.subject.pr }) } },
       reviewer: { id: input.reviewer, modelFamily: input.family, started: "self", sameFamilyFallback: sameFamily, ...(input.implementer ? { implementer: input.implementer } : {}) },
-      coverage: coverageOf(packet, input.coverage), findings, verdict: input.verdict, call: { ok: true },
+      coverage: coverageOf(packet, input.coverage), findings, verdict: recordVerdict, call: { ok: true },
     };
     // A retry is idempotent: a record at this packet that carries every finding takes the resolve branch above, so it never doubles.
     const settings = packetSettings(cwd, bundle);

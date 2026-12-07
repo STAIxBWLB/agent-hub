@@ -1,11 +1,11 @@
-import type { ReviewMaterial } from "@staix/agent-review/core";
+import type { ReviewMaterial } from "./arev-core.ts";
 import { createHash } from "node:crypto";
 import { extname, join } from "node:path";
 import { projectionPath, snapshotBytes, PROJECTED_DIFF_BYTES } from "./projected-diff.ts";
 import type { Repo } from "./snapshots.ts";
 import type { TextProjections } from "./text-projection.ts";
 
-export type { ReviewMaterial } from "@staix/agent-review/core";
+export type { ReviewMaterial } from "./arev-core.ts";
 
 export interface ReviewReadRequest { path: string; side?: "base" | "head" }
 export interface ReviewMaterialBatch { head: string; materials: ReviewMaterial[] }
