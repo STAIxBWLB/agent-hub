@@ -55,7 +55,7 @@ test("an approved head gates ok, naming the chosen peer and family in the record
   expect(gate.open).toEqual([]);
   expect(gate.ok).toBe(true);
   const record = readLedger(dir).findLast(event => event.type === "record");
-  expect(record?.type === "record" && record.record.reviewer).toMatchObject({ id: "claude", modelFamily: "claude", implementer: "codex", sameFamilyFallback: false });
+  expect(record?.type === "record" && record.record.reviewer).toMatchObject({ id: "claude", modelFamily: "anthropic", started: "self", implementer: "codex", sameFamilyFallback: false });
 });
 
 test("a changes_requested head fails the gate until its blocking finding is resolved, by a later disposition", () => {

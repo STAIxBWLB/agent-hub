@@ -2,9 +2,10 @@
 // the way it does for any other. Only the AREV core writes the ledger (`recordReview`, `resolveFinding`, `appendPacketEvent`);
 // this module builds the report from what the hub already validated and never touches the ledger files itself.
 import {
-  appendPacketEvent, buildPacket, packetSettings, readLedger, recordReview, resolveFinding, roundSignal, Refusal,
+  appendPacketEvent, buildPacket, CORE_CONTRACT, packetSettings, readLedger, recordReview, resolveFinding, roundSignal, Refusal,
   type PacketBundle, type RecordFinding, type ReviewFinding, type RoundSignal,
 } from "@staix/agent-review/core";
+import { assertArevContract } from "./arev-range.ts";
 
 export interface HubReviewRecord {
   task: number;
@@ -92,6 +93,7 @@ export function packetHasPrivatePath(packet: PacketBundle["packet"], privatePath
  */
 export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget): LedgerOutcome {
   const { cwd } = target;
+  assertArevContract(CORE_CONTRACT); // #2024: a core whose contract this hub does not support never writes the ledger
   let bundle: PacketBundle;
   try { bundle = buildPacket(cwd, { kind: "range", base: target.base, head: input.head, ...(input.pr === undefined ? {} : { pr: input.pr }) }); }
   catch (error) { throw new Error(`the AREV packet for ${input.head} could not be built (${reason(error)}); run arev packet and arev record by hand`); }

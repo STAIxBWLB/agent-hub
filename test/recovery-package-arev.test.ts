@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import hubPackage from "../package.json";
+import { arevContractOk, arevVersionInRange } from "../src/hub/arev-range.ts";
 import { packageDigest, preserveRuntimePackage } from "../src/cli/recovery-package.ts";
 
 test("a recovery capture imports the AREV core without its CLI dependencies", () => {
@@ -15,12 +16,12 @@ test("a recovery capture imports the AREV core without its CLI dependencies", ()
     expect(preserveRuntimePackage(source, destination, digest).digest).toBe(digest);
     const review = join(destination, "node_modules", "@staix", "agent-review");
     expect(readdirSync(review).sort()).toEqual(["package.json", "src"]);
-    expect(JSON.parse(readFileSync(join(review, "package.json"), "utf8")).version).toBe("0.20.1");
+    expect(arevVersionInRange(JSON.parse(readFileSync(join(review, "package.json"), "utf8")).version)).toBe(true);
     const probe = join(destination, "probe.ts");
     writeFileSync(probe, 'import { CORE_CONTRACT } from "@staix/agent-review/core"; console.log(CORE_CONTRACT);');
     const result = spawnSync(process.execPath, [probe], { cwd: destination, env: { PATH: process.env.PATH }, encoding: "utf8", timeout: 10_000 });
     expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout.trim()).toBe("1.1.0");
+    expect(arevContractOk(result.stdout.trim())).toBe(true);
   } finally { rmSync(temp, { recursive: true, force: true }); }
 }, 20_000);
 
@@ -46,7 +47,7 @@ test("recovery rejects invalid AREV pins, layout and dependencies", () => {
     writeFileSync(reviewManifest, JSON.stringify(value));
   };
   const variants: [label: string, cause: string, mutate: () => void][] = [
-    ["range pin", "must use an exact version", () => {
+    ["range pin", "must use the declared floor range", () => {
       const value = JSON.parse(readFileSync(manifest, "utf8"));
       value.dependencies["@staix/agent-review"] = "^0.17.1";
       writeFileSync(manifest, JSON.stringify(value));
@@ -61,6 +62,13 @@ test("recovery rejects invalid AREV pins, layout and dependencies", () => {
     }],
     ["wrong version", "name, version or core entry does not match", () => {
       changeReviewManifest(value => { value.version = "0.0.0"; });
+    }],
+    ["version below the floor", "name, version or core entry does not match", () => {
+      changeReviewManifest(value => { value.version = "0.21.0"; });
+    }],
+    ["unsupported contract", "core contract .* is unsupported", () => {
+      const core = join(review, "src", "core.ts");
+      writeFileSync(core, readFileSync(core, "utf8").replace(/export const CORE_CONTRACT = "[^"]*"/, 'export const CORE_CONTRACT = "2.0.0"'));
     }],
     ["extra dependency", "declares an unsupported dependency", () => {
       changeReviewManifest(value => { value.dependencies = { ...(value.dependencies as object), extra: "1.0.0" }; });
@@ -80,5 +88,10 @@ test("recovery rejects invalid AREV pins, layout and dependencies", () => {
         new RegExp(`^AREV recovery dependency: .*${cause}.*retry$`),
       );
     }
+    // An in-range release with a supported contract is accepted (#2024).
+    rmSync(source, { recursive: true });
+    fixture();
+    changeReviewManifest(value => { value.version = "0.99.0"; });
+    expect(packageDigest(source, { ownDependencies: true })).toMatch(/^[a-f0-9]{64}$/);
   } finally { rmSync(temp, { recursive: true, force: true }); }
 }, 20_000);
