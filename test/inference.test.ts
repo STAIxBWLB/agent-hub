@@ -115,6 +115,32 @@ test("an unreachable gateway backs off too, and the clock covers the probe, not 
   expect(Date.now() - t1).toBeLessThan(400);
 });
 
+test("#1995 a keyless inventory 401 logs the missing-key remedy and backs off", async () => {
+  delete process.env.OMNIROUTE_API_KEY;
+  const urlOverride = process.env.AGENTHUB_OMNIROUTE_URL;
+  delete process.env.AGENTHUB_OMNIROUTE_URL;
+  cleanup.push(() => { if (urlOverride !== undefined) process.env.AGENTHUB_OMNIROUTE_URL = urlOverride; });
+  const paths: string[] = [];
+  const gateway = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch(request) {
+      const path = new URL(request.url).pathname;
+      paths.push(path);
+      return new Response("upstream diagnostic body", { status: path === "/v1/models" && !request.headers.has("authorization") ? 401 : 500 });
+    },
+  });
+  cleanup.push(() => gateway.stop(true));
+  const omni = new OmniRoute({ urls: [`http://127.0.0.1:${gateway.port}/v1`], access_hosts: [] });
+  const lines: string[] = [];
+  const inference = new Inference(DEFAULT_INFERENCE, { omni, fixedModel: () => "fast", log: line => lines.push(line) });
+  expect(await inference.complete("system", "user", 1)).toBeUndefined();
+  const probes = paths.length;
+  expect(await inference.complete("system", "user", 1)).toBeUndefined();
+  expect(paths).toHaveLength(probes);
+  expect(lines).toEqual(["inference: off for 5 min (no OmniRoute API key (set OMNIROUTE_API_KEY or omniroute.api_key_file))"]);
+  expect(new Set(paths)).toEqual(new Set(["/v1/models"]));
+});
+
 test("in the bus: the peer gets the condensed delivery, and a failed delivery puts the originals back", async () => {
   class Peer extends BasePeer {
     got: Envelope[][] = [];
