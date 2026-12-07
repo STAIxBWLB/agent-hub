@@ -5789,15 +5789,6 @@ function replayRounds(events, pr, stopAfter) {
 function roundSignal(events, pr, stopAfter) {
   return replayRounds(events, pr, stopAfter).signal;
 }
-function decisionCommand(pr) {
-  return `arev decide --pr ${pr} --as redesign|narrow|split|continue --rationale "..."`;
-}
-function reviewStopItem(events, pr, stopAfter) {
-  const { stoppedAfter } = replayRounds(events, pr, stopAfter);
-  if (stoppedAfter === undefined)
-    return;
-  return `review stopped for PR ${pr} after ${stoppedAfter} heads with open blocking findings; a person records the choice with ${decisionCommand(pr)}`;
-}
 var advisoryCapGuidance = "The advisory cap never changes a finding's severity. Drop the weakest advisory finding instead.", fullOid;
 var init_review_rounds = __esm(() => {
   init_deny();
@@ -6300,18 +6291,6 @@ function bindPacketContract(packet, contract) {
   const { id: _id, ...body } = packet;
   const updated = { ...body, contract: { kind, ref, sha256 } };
   return { id: createHash5("sha256").update(canonicalJson2(updated)).digest("hex"), ...updated };
-}
-function packetBrief(bundle, mode) {
-  if (bundle.contractText === undefined)
-    return bundle.brief;
-  const where = {
-    file: "contract.md beside this brief",
-    result: "the contract field of this result",
-    inline: "the framed contract below"
-  }[mode];
-  return `${bundle.brief}
-
-Contract: Read ${where}. No GitHub access is needed.`;
 }
 function readProfileFile(file, limit, role, nextStep) {
   try {
@@ -7003,13 +6982,6 @@ function modelFamily(value) {
 }
 function storedFamily(value) {
   return modelFamily(value) ?? value;
-}
-function sameFamilyRule(reviewer, implementer) {
-  if (reviewer.id === implementer)
-    return "same-id";
-  const mine = modelFamily(reviewer.id) ?? modelFamily(reviewer.modelFamily);
-  const theirs = modelFamily(implementer);
-  return mine !== undefined && mine === theirs ? "same-family" : undefined;
 }
 var ALIASES;
 var init_family = __esm(() => {
@@ -7800,139 +7772,7 @@ var init_record = __esm(() => {
 });
 
 // node_modules/@staix/agent-review/src/gate.ts
-function ruleBase(record) {
-  const { mergeBase, base } = record.packet.subject;
-  return mergeBase ?? base;
-}
-function currentMergeBase(cwd, head, baseRef) {
-  if (baseRef !== undefined) {
-    if (!validPrBaseRef(cwd, baseRef)) {
-      throw new Refusal("The recorded PR target branch is invalid", "rerun arev packet --pr for the review");
-    }
-    const ref = `refs/remotes/origin/${baseRef}`;
-    if (reviewGit(cwd, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]).status !== 0) {
-      const visible = shown(baseRef);
-      const branch = /^[a-zA-Z0-9_./-]+$/.test(visible) ? visible : "'" + visible.replaceAll("'", "'\\''") + "'";
-      throw new Refusal(`The PR target origin/${visible} is missing locally`, visible === "<withheld>" ? "fetch the PR target branch from origin and retry" : `git fetch origin ${branch}`);
-    }
-    return mergeBaseOid(cwd, commitOid(cwd, ref), head);
-  }
-  const defaultRef = ["origin/HEAD", "origin/main", "origin/master"].find((ref) => reviewGit(cwd, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]).status === 0);
-  if (!defaultRef) {
-    throw new Refusal("No origin default branch is available. Fetch origin and set its default branch with git remote set-head origin --auto.", "git remote set-head origin --auto");
-  }
-  return mergeBaseOid(cwd, commitOid(cwd, defaultRef), head);
-}
-function defaultGateHead(cwd, events) {
-  try {
-    return commitOid(cwd, "HEAD");
-  } catch (error) {
-    const lastRecord = events.findLast((event) => event.type === "record");
-    if (lastRecord?.record.packet.subject.kind === "file-set")
-      return lastRecord.record.packet.subject.head;
-    throw error;
-  }
-}
-function namesHead(event, head) {
-  if (event.type === "packet")
-    return event.packet.subject.head === head;
-  if (event.type === "record")
-    return event.record.packet.subject.head === head;
-  return false;
-}
-function gateReport(cwd, options = {}) {
-  const events = readLedger(cwd, { home: options.home });
-  const head = options.head ?? defaultGateHead(cwd, events);
-  if (!FULL_OID3.test(head))
-    throw new Refusal(`--head must be a full commit SHA${shownHead(head)}`, "pass the full 40-character head SHA");
-  const view = ledgerEventsView(events, head, options.pr);
-  const deferred = ledgerEventsView(events, head, options.pr, { includeSettled: true }).findings.filter((finding) => finding.disposition === "deferred").map((finding) => ({ finding: shown(finding.id), ...finding.issue === undefined ? {} : { issue: finding.issue } }));
-  const recordEvent = view.record === undefined ? undefined : events.find((event) => event.type === "record" && event.id === view.record);
-  const packet = recordEvent?.record.packet;
-  const fileSet = packet?.subject.kind === "file-set";
-  if (!recordEvent && head.length === 64 && !events.some((event) => namesHead(event, head)) && reviewGit(cwd, ["cat-file", "-e", `${head}^{commit}`]).status !== 0) {
-    const format = reviewGit(cwd, ["rev-parse", "--show-object-format"]);
-    if (format.status === 0 && format.stdout.trim() === "sha256") {
-      throw new Refusal(`head ${head} may be a file-set head with no recorded review, or a commit that has not been fetched`, "build the packet with `arev packet --files ...` and record its report with `arev record <report.json>`, or fetch the missing history and retry");
-    }
-    throw new Refusal(`no review is recorded for file-set head ${head}`, "build the packet with `arev packet --files ...`, then record its report with `arev record <report.json>`");
-  }
-  const subject = packet?.subject;
-  const baseRef = options.pr !== "none" && subject?.pr !== undefined ? subject.baseRef : undefined;
-  const mergeBase = fileSet ? undefined : currentMergeBase(cwd, head, baseRef);
-  const base = fileSet ? packet?.subject.commit : recordEvent ? ruleBase(recordEvent.record) : undefined;
-  const open = [];
-  const pr = subject?.pr ?? (typeof options.pr === "number" ? options.pr : undefined);
-  const rulesCommit = recordEvent ? base : pr === undefined ? undefined : mergeBase;
-  const rules = rulesCommit === undefined ? [] : readRules(cwd, rulesCommit, []).rules;
-  const settings = parseReviewMd(rules);
-  if (pr !== undefined) {
-    const stopped = reviewStopItem(events, pr, settings.stopAfter);
-    if (stopped !== undefined)
-      open.push(stopped);
-  }
-  const coverage = recordEvent && coverageState(recordEvent.record, events);
-  if (!recordEvent) {
-    open.push(`no record for head ${head}; run arev record with the report for this head`);
-  } else {
-    const record = recordEvent.record;
-    const reviewer = record.reviewer;
-    const implementer = reviewer.implementer;
-    const familyRule = implementer === undefined ? undefined : sameFamilyRule(reviewer, implementer);
-    const selfReview = familyRule !== undefined;
-    const kind = record.packet.subject.kind;
-    if (!fileSet && (kind === undefined || !BRANCH_KINDS.includes(kind))) {
-      open.push(`record subject is ${kind ?? "(unstated)"}; record a range or PR review`);
-    }
-    const recordedBase = record.packet.subject.mergeBase;
-    if (!fileSet && recordedBase !== mergeBase) {
-      open.push(`record made against merge base ${recordedBase ?? "(none)"}; current merge base is ${mergeBase}; rerun arev packet`);
-    }
-    if (recordIncomplete(record))
-      open.push("the record reviewed no path; review the head again");
-    const allowed = settings.sameFamily === "allow";
-    if (implementer === undefined) {
-      open.push("the record names no implementer, so independence cannot be checked; run arev record <report> --implementer <peer>");
-    }
-    if (selfReview && !(reviewer.sameFamilyFallback && allowed)) {
-      open.push(familyRule === "same-id" ? `the reviewer ${reviewer.id} is the implementer; a self-review passes only with sameFamilyFallback and [gate] same_family = "allow"` : `the reviewer ${reviewer.id} is the implementer's family (${modelFamily(implementer ?? "") ?? ""}); a same-family review passes only with sameFamilyFallback and [gate] same_family = "allow"`);
-    }
-    if (reviewer.sameFamilyFallback && !allowed && !selfReview) {
-      open.push(`the reviewer ${reviewer.id} declares a same-family fallback and REVIEW.md does not set [gate] same_family = "allow"`);
-    }
-    for (const { findingId, status } of view.evidenceStates ?? []) {
-      if (status === "needs_evidence" || status === "evidence_attached") {
-        open.push(`unsupported claim ${findingId} is open (${status}); run arev evidence list --head ${head}`);
-      }
-    }
-    if (view.openBlocking.length)
-      open.push(`blocking findings are open: ${view.openBlocking.join(", ")}`);
-    for (const { path } of coverage?.open ?? []) {
-      open.push(`${COVERAGE_PREFIX}${shown(path)} was skipped; review it in a new record, or have a person accept the skip with arev resolve --as accepted --rationale`);
-    }
-    if (!record.call.ok)
-      open.push(`the reviewer call failed${record.call.error ? `: ${record.call.error}` : ""}`);
-    if (record.light !== true && !rules.some((rule) => rule.name === "REVIEW.md")) {
-      open.push(`${base === undefined ? "the record names no base to read REVIEW.md at" : `REVIEW.md is not at the merge base ${base}`}; record the review with --light only when it was made without one`);
-    }
-  }
-  return {
-    head,
-    ...base === undefined ? {} : { base },
-    ...mergeBase === undefined ? {} : { mergeBase },
-    ...fileSet ? { subjectKind: "file-set" } : {},
-    ...recordEvent ? {
-      record: recordEvent.id,
-      verdict: recordEvent.record.verdict,
-      ...recordEvent.record.packet.subject.pr === undefined ? {} : { pr: recordEvent.record.packet.subject.pr }
-    } : {},
-    ...coverage === undefined ? {} : { coverage: coverage.counts },
-    ok: open.length === 0 && recordEvent !== undefined,
-    open,
-    ...deferred.length === 0 ? {} : { deferred }
-  };
-}
-var FULL_OID3, HEX, BRANCH_KINDS, shownHead = (value) => HEX.test(value) ? ` (got ${value})` : ` (got ${value.length} characters that are not a hexadecimal commit SHA)`, GH_READ_MAX_BUFFER;
+var GH_READ_MAX_BUFFER;
 var init_gate = __esm(() => {
   init_src();
   init_ledger();
@@ -7943,9 +7783,6 @@ var init_gate = __esm(() => {
   init_review_md();
   init_review_git();
   init_rules();
-  FULL_OID3 = /^[a-f0-9]{40}$|^[a-f0-9]{64}$/;
-  HEX = /^[0-9a-f]{1,64}$/i;
-  BRANCH_KINDS = ["range", "pr"];
   GH_READ_MAX_BUFFER = 16 * 1024 * 1024;
 });
 
@@ -8031,7 +7868,7 @@ function guarded(fn) {
     return fn(...args);
   };
 }
-var arevCoreSeam, parseReviewFindings2, blocksApproval2, findingsForHead2, findingTally2, findingFollowUps2, findingHead2, positionalFindingId2, parseReviewAnchor2, anchorStatus2, reviewAnchorContractProblems2, reviewThreadContractProblems2, reviewThreadsContractProblems2, reviewAnchorErrorMessage2, frame3, sanitize3, safeCopyText2, buildPacket2, packetBrief2, coverageGap2, appendPacketEvent2, packetSettings2, readLedger2, ledgerPath2, reviewHome2, reviewProjectId2, recordId2, recordReview2, parseReviewRecord2, resolveFinding2, coverageState2, gateReport2, chooseHost2, roundSignal2;
+var arevCoreSeam, parseReviewFindings2, blocksApproval2, findingsForHead2, findingTally2, findingFollowUps2, findingHead2, positionalFindingId2, parseReviewAnchor2, anchorStatus2, reviewAnchorContractProblems2, reviewThreadContractProblems2, reviewThreadsContractProblems2, reviewAnchorErrorMessage2, sanitize3, buildPacket2, coverageGap2, appendPacketEvent2, packetSettings2, readLedger2, recordReview2, resolveFinding2, chooseHost2, roundSignal2;
 var init_arev_core = __esm(() => {
   init_core();
   init_arev_range();
@@ -8049,24 +7886,14 @@ var init_arev_core = __esm(() => {
   reviewThreadContractProblems2 = guarded(reviewThreadContractProblems);
   reviewThreadsContractProblems2 = guarded(reviewThreadsContractProblems);
   reviewAnchorErrorMessage2 = guarded(reviewAnchorErrorMessage);
-  frame3 = guarded(frame2);
   sanitize3 = guarded(sanitize2);
-  safeCopyText2 = guarded(safeCopyText);
   buildPacket2 = guarded(buildPacket);
-  packetBrief2 = guarded(packetBrief);
   coverageGap2 = guarded(coverageGap);
   appendPacketEvent2 = guarded(appendPacketEvent);
   packetSettings2 = guarded(packetSettings);
   readLedger2 = guarded(readLedger);
-  ledgerPath2 = guarded(ledgerPath);
-  reviewHome2 = guarded(reviewHome);
-  reviewProjectId2 = guarded(reviewProjectId);
-  recordId2 = guarded(recordId);
   recordReview2 = guarded(recordReview);
-  parseReviewRecord2 = guarded(parseReviewRecord);
   resolveFinding2 = guarded(resolveFinding);
-  coverageState2 = guarded(coverageState);
-  gateReport2 = guarded(gateReport);
   chooseHost2 = guarded(chooseHost);
   roundSignal2 = guarded(roundSignal);
 });
@@ -32245,7 +32072,7 @@ function endpointPath(status) {
     return;
   }
 }
-function frame4(line) {
+function frame3(line) {
   try {
     return JSON.parse(line) ?? {};
   } catch {
@@ -32391,7 +32218,7 @@ async function relay(project, initial, peer) {
     link.on("data", lineReader(REPLY_LIMIT, (line) => {
       if (refused || link.destroyed)
         return;
-      const response = frame4(line);
+      const response = frame3(line);
       if (response.id === null && response.error?.code === -32000) {
         code = Number.isSafeInteger(response.error.data?.closeCode) ? response.error.data?.closeCode : undefined;
         message = typeof response.error.message === "string" ? response.error.message : undefined;
@@ -32417,7 +32244,7 @@ async function relay(project, initial, peer) {
         flushEarly();
         if (ownsStdio)
           for (const held of gap.release())
-            forward(held.line, frame4(held.line));
+            forward(held.line, frame3(held.line));
         return;
       }
       if (!served || !ownsStdio) {
@@ -32471,7 +32298,7 @@ async function relay(project, initial, peer) {
   process.stdin.once("close", end);
   process.stdin.on("error", end);
   process.stdout.on("error", end);
-  process.stdin.on("data", lineReader(LINE_LIMIT, (line) => forward(line, frame4(line)), end));
+  process.stdin.on("data", lineReader(LINE_LIMIT, (line) => forward(line, frame3(line)), end));
   connection.flushEarly();
   for (let attempt = 0;!stopped && !terminal; attempt++) {
     const ended = await connection?.ended;

@@ -22,7 +22,7 @@ test("every callable taken from the core refuses on an unsupported contract; a p
   const real = core.arevCoreSeam.contract;
   try {
     core.arevCoreSeam.contract = "2.0.0";
-    expect(() => core.parseReviewFindings({}, "head")).toThrow(/does not support/);
+    expect(() => core.parseReviewFindings({}, { person: false, maxNits: 5 })).toThrow(/does not support/);
     expect(() => core.sanitize("x")).toThrow(/asuite update arev ahub/);
     expect(() => core.assertArevCore()).toThrow(/bun add -g @staix\/agent-hub@/);
   } finally { core.arevCoreSeam.contract = real; }

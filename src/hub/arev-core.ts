@@ -15,7 +15,7 @@ function guarded<F extends (...args: any[]) => any>(fn: F): F {
   return ((...args: unknown[]) => { assertArevCore(); return fn(...args); }) as F;
 }
 
-export const { CORE_CONTRACT, DEFAULT_MAX_NITS, COVERAGE_PREFIX, HOST_ORDER, DEFAULT_STOP_AFTER, Refusal, ReviewAnchorError } = core;
+export const { DEFAULT_MAX_NITS, Refusal, ReviewAnchorError } = core;
 export const parseReviewFindings = guarded(core.parseReviewFindings);
 export const blocksApproval = guarded(core.blocksApproval);
 export const findingsForHead = guarded(core.findingsForHead);
@@ -29,24 +29,14 @@ export const reviewAnchorContractProblems = guarded(core.reviewAnchorContractPro
 export const reviewThreadContractProblems = guarded(core.reviewThreadContractProblems);
 export const reviewThreadsContractProblems = guarded(core.reviewThreadsContractProblems);
 export const reviewAnchorErrorMessage = guarded(core.reviewAnchorErrorMessage);
-export const frame = guarded(core.frame);
 export const sanitize = guarded(core.sanitize);
-export const safeCopyText = guarded(core.safeCopyText);
 export const buildPacket = guarded(core.buildPacket);
-export const packetBrief = guarded(core.packetBrief);
 export const coverageGap = guarded(core.coverageGap);
 export const appendPacketEvent = guarded(core.appendPacketEvent);
 export const packetSettings = guarded(core.packetSettings);
 export const readLedger = guarded(core.readLedger);
-export const ledgerPath = guarded(core.ledgerPath);
-export const reviewHome = guarded(core.reviewHome);
-export const reviewProjectId = guarded(core.reviewProjectId);
-export const recordId = guarded(core.recordId);
 export const recordReview = guarded(core.recordReview);
-export const parseReviewRecord = guarded(core.parseReviewRecord);
 export const resolveFinding = guarded(core.resolveFinding);
-export const coverageState = guarded(core.coverageState);
-export const gateReport = guarded(core.gateReport);
 export const chooseHost = guarded(core.chooseHost);
 export const roundSignal = guarded(core.roundSignal);
 
