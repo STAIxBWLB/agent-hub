@@ -198,7 +198,11 @@ export class ArevReviewer {
     const pr = task.sdlc?.pr, root = this.d.root(task);
     let read: ReturnType<typeof readArevRecord>;
     try { read = readArevRecord(root, head, pr); }
-    catch (error) { if (!(error instanceof Refusal)) throw error; read = undefined; this.d.log(`task #${id}: the AREV gate cannot answer for ${head} yet (${oneLine(error.message)})`); }
+    catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      this.tell(task, head, "gate", `Task #${id} stays in_review: the AREV gate cannot answer for ${head} (${oneLine(error.message)}). The hub retries the ledger check on its next pass; hub_review is the override.`);
+      return;
+    }
     if (!read) {
       const key = `${id}:${head}`;
       const failed = this.failures.get(key) ?? 0;
@@ -216,25 +220,27 @@ export class ArevReviewer {
         catch (error) { this.tell(task, head, "slot", `Task #${id} stays in_review: AREV cannot start (${oneLine(error)}). The hub retries on its next pass.`); return; }
         if (!(task = this.current(id, head))) return; // the head or state moved while the job waited for the slot
         const argv = [exe, "run", ...(pr === undefined ? [] : ["--pr", String(pr)]), "--implementer", task.owner!, "--out", join(out, "run")];
-        result = await (this.d.run ?? runChild)({ cwd: root, argv, env: process.env, timeoutMs: this.d.timeoutMs ?? 35 * 60_000, signal: this.abort.signal });
+        try { result = await (this.d.run ?? runChild)({ cwd: root, argv, env: process.env, timeoutMs: this.d.timeoutMs ?? 35 * 60_000, signal: this.abort.signal }); }
+        catch (error) { result = { code: null, stderr: oneLine(error) }; }
         if (result.code !== 0) this.d.log(`task #${id}: arev run exited ${result.code ?? "without a code"} (${oneLine(result.stderr)})`);
-
       } finally { release?.(); try { rmSync(out, { recursive: true, force: true }); } catch { /* scratch only */ } }
+      let gateError: string | undefined;
       try { read = readArevRecord(root, head, pr); }
-      catch (error) { if (!(error instanceof Refusal)) throw error; this.tell(task, head, "gate", `Task #${id} stays in_review: the AREV gate cannot answer for ${head} (${oneLine(error.message)}).`); return; }
+      catch (error) { gateError = oneLine(error); }
       if (!(task = this.current(id, head)) || this.stopped) return;
-      if (!read && result.code !== 0) {
-        // AREV refuses before spawning a paid reviewer when host selection fails.
-        const unavailable = /No selected reviewer executable is available/i.test(result.stderr);
+      if (!read) {
+        // The host-selection refusal happens before AREV starts a reviewer.
+        const unavailable = result.code !== 0 && /No selected reviewer executable is available/i.test(result.stderr);
         if (!unavailable) this.failures.set(key, failed + 1);
         if (!unavailable && failed + 1 >= 2) {
           this.tell(task, head, "exhausted", `Task #${id} stays in_review: AREV stopped after two failed attempts for ${head}. A person or the conductor can give the verdict through hub_review.`, true);
         } else {
-          this.tell(task, head, "run", `Task #${id} stays in_review: arev run for ${head} did not finish (${oneLine(result.stderr) || "no reason given"}). The hub retries on its next pass; no peer review is started.`);
+          const reason = gateError ? `the gate could not read the result (${gateError})`
+            : result.code === 0 ? "it wrote no record" : oneLine(result.stderr) || "no reason given";
+          this.tell(task, head, "run", `Task #${id} stays in_review: arev run for ${head} did not finish (${reason}). The hub retries on its next pass; no peer review is started.`);
         }
         return;
       }
-      if (!read) { this.tell(task, head, "no-record", `Task #${id} stays in_review: arev run finished but wrote no record for ${head}. The hub retries on its next pass; hub_review is the override.`); return; }
     }
     if (!(task = this.current(id, head))) return;
     try { await this.d.apply(verdictOf(task, head, read)); }

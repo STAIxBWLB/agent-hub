@@ -133,17 +133,29 @@ test("AC2 a record with an open blocking finding returns the task naming the fin
   expect(JSON.stringify([task.history, notices])).not.toContain("SECRET FINDING TEXT");
 });
 
-test("two failed reviewer runs stop paid retries for the filed head and notify once", async () => {
-  let attempts = 0;
-  const { board, reviewer, settle, notices } = await rig({ run: async () => {
-    attempts++;
-    return { code: 1, stderr: "reviewer failed" };
-  } });
-  for (let i = 0; i < 4; i++) { reviewer.pass(); await settle(); }
-  expect(attempts).toBe(2);
-  expect(notices.filter(line => line.includes("stopped after two failed attempts") && line.includes("hub_review"))).toHaveLength(1);
-  expect(board.get(1)?.state).toBe("in_review");
-});
+for (const outcome of ["nonzero exit", "zero exit without record", "ledger refusal"] as const) {
+  test(`paid retries stop after two attempts: ${outcome}`, async () => {
+    let attempts = 0;
+    const { board, reviewer, settle, notices, home } = await rig({ run: async job => {
+      attempts++;
+      if (outcome === "ledger refusal") process.env.AGENTHUB_HOME = job.cwd;
+      return { code: outcome === "nonzero exit" ? 1 : 0, stderr: "reviewer failed" };
+    } });
+    for (let i = 0; i < 4; i++) {
+      process.env.AGENTHUB_HOME = home;
+      reviewer.pass(); await settle();
+      if (outcome === "ledger refusal") {
+        // A still-unreadable ledger on the next pass cannot authorize another run.
+        const before = attempts;
+        reviewer.pass(); await settle();
+        expect(attempts).toBe(before);
+      }
+    }
+    expect(attempts).toBe(2);
+    expect(notices.filter(line => line.includes("stopped after two failed attempts") && line.includes("hub_review"))).toHaveLength(1);
+    expect(board.get(1)?.state).toBe("in_review");
+  });
+}
 
 test("an unavailable run leaves the task in_review with one notice, retries on the next pass, and never asks a peer", async () => {
   const { board, reviewer, settle, runs, notices } = await rig({ fail: true });
