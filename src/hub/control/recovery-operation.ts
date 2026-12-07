@@ -211,6 +211,18 @@ export async function recoveryOp(scope: DaemonScope, msg: any, checkCurrent: () 
       } catch { return "calendar_schedules compatibility is unknown; configuration could not be read"; }
       if (namesCalendar) return "target lacks calendar_schedules; the project's schedules use cron or tz, which that daemon cannot load";
     }
+    // An older parser rejects the raw key even when it is false or comes from a file whose machine-local settings are ignored.
+    if (!Array.isArray(msg.targetFeatures) || !msg.targetFeatures.includes("task_auto_pull_unreserved")) {
+      let namesUnreserved = scope.config.tasks.auto_pull_unreserved === true;
+      try {
+        const texts = configSourceTexts(scope.opts.cwd);
+        namesUnreserved ||= CONFIG_FILES.some(name => {
+          const tasks = texts[name] === null ? undefined : (JSON.parse(texts[name]!) as Record<string, unknown>).tasks;
+          return !!tasks && typeof tasks === "object" && Object.hasOwn(tasks, "auto_pull_unreserved");
+        });
+      } catch { return "task_auto_pull_unreserved compatibility is unknown; configuration could not be read"; }
+      if (namesUnreserved) return "target lacks task_auto_pull_unreserved; the project's tasks.auto_pull_unreserved cannot be loaded by that daemon";
+    }
     if (!Array.isArray(msg.targetFeatures) || !msg.targetFeatures.includes("schema_guard"))
       return "target lacks schema_guard; controlled recovery requires a guard-aware runtime";
     return undefined;
