@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -48,19 +48,19 @@ test("#2002 S1 a re-filed done completes once origin has the hub's commit, and n
   expect(f.git(f.bare, "rev-parse", `refs/heads/${taskWorktreeBranch("pi", 1380)}`)).toBe(first.commit);
 
   // The 1380 shape: the commit and the push landed, and the step after them threw, so the same call comes again with nothing new staged.
-  // #1409 round 3: no marker is trusted. The re-file pushes the hub's own commit again — a no-op when origin already has it — so the answer
-  // proves origin holds the head instead of remembering that it once did, and PR reconciliation still runs on the published head.
+  // #1409 rounds 3 and 5: no marker is trusted, and the proof is a read. The re-file reads the remote head, sees this exact commit and
+  // skips the push (so a read-only grant completes), while still naming the head as published for PR reconciliation.
   const retry = await f.worktrees.commitAndPush({ peer: "pi", task: 1380, title: "feat: work (Refs #2002)" });
   if (!retry.ok) throw new Error(retry.reason);
   expect(retry.commit).toBe(first.commit);
-  expect(retry.pushed).toBe(true);
+  expect(retry.pushed).toBe(false); // ls-remote already showed origin at this commit, so nothing was written
   expect(retry.published).toBe(first.commit);
   expect(retry.note).toBeUndefined();
   expect(f.git(f.bare, "rev-parse", `refs/heads/${taskWorktreeBranch("pi", 1380)}`)).toBe(first.commit);
 
   // Nothing durable is remembered as "already pushed", so a restarted hub takes the same safe path.
   const reopened = f.again();
-  expect(await reopened.commitAndPush({ peer: "pi", task: 1380, title: "feat: work (Refs #2002)" })).toMatchObject({ ok: true, commit: first.commit, pushed: true, published: first.commit });
+  expect(await reopened.commitAndPush({ peer: "pi", task: 1380, title: "feat: work (Refs #2002)" })).toMatchObject({ ok: true, commit: first.commit, pushed: false, published: first.commit });
 
   // New work after the hub's commit is a normal commit and is pushed. A deleted or moved remote branch is re-proved the same way.
   writeFileSync(join(made.path, "feature.txt"), "work, revised\n");
@@ -156,7 +156,7 @@ async function tasksRig(gh: (args: string[]) => Promise<{ code: number; stdout: 
   cleanup.push(() => { bus.closeJournal(); board.close(); });
   for (const id of ["pi", "codex"]) { const peer = new Peer(id); bus.add(peer); await peer.start(); }
   const worktrees = new TaskWorktrees({ root: cwd, stateFile: join(state, "task-worktrees.json"), applies: peer => peer === "pi", deny: () => [], protectInstructions: () => false, log: () => {}, pushAllowed: urls => urls.length > 0 && urls.every(url => url === bare || url === "https://github.com/example/repo.git") }); // get-url reports the insteadOf target
-  const tasks = new Tasks({ cwd, board, bus, project: "fixture", roles: { claude: ["planner"] }, routing: () => loadRouting(cwd), notify: () => {}, wipLimit: () => 5, repository: "example/repo",
+  const tasks = new Tasks({ cwd, board, bus, project: "fixture", piiPaths: ["patients/"], roles: { claude: ["planner"] }, routing: () => loadRouting(cwd), notify: () => {}, wipLimit: () => 5, repository: "example/repo",
     sdlc: { config: () => sdlcConfig({ mode: "off" }), gh },
     taskWorktree: { applies: worktrees.applies, available: () => worktrees.available(), create: worktrees.create.bind(worktrees), describe: worktrees.describe.bind(worktrees), remove: worktrees.remove.bind(worktrees), commitAndPush: worktrees.commitAndPush.bind(worktrees) },
     capabilities: () => ({ pi: { tests: true, spec: true, network: true, worktree: true }, codex: { tests: true, spec: true, network: true, worktree: true } }) });
@@ -284,10 +284,13 @@ test("#1409 round 3 a managed check that cannot push reports the hub's own reaso
  */
 function shimGit() {
   const dir = mkdtempSync(join(tmpdir(), "ahub-git-shim-"));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const log = join(dir, "argv.log");
   const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
   const script = join(dir, "git"), before = process.env.PATH ?? "";
   writeFileSync(script, [
     "#!/bin/sh",
+    'if [ -n "$SHIM_LOG" ]; then printf "%s\\n" "$*" >> "$SHIM_LOG"; fi',
     'for a in "$@"; do',
     '  if [ "$a" = "push" ]; then',
     `    if [ -n "$SHIM_MOVE_REF" ]; then "${real}" -C "$SHIM_MOVE_DIR" update-ref "$SHIM_MOVE_REF" "$SHIM_MOVE_SHA" || exit 1; fi`,
@@ -301,11 +304,15 @@ function shimGit() {
   ].join("\n"));
   chmodSync(script, 0o755);
   process.env.PATH = `${dir}:${before}`;
+  const priorLog = process.env.SHIM_LOG;
+  process.env.SHIM_LOG = log;
   const set = (options: { pushStderr?: string; pushExit?: number; moveRef?: { dir: string; ref: string; sha: string } }) => {
     const pairs: [string, string | undefined][] = [["SHIM_PUSH_STDERR", options.pushStderr], ["SHIM_PUSH_EXIT", options.pushExit === undefined ? undefined : String(options.pushExit)], ["SHIM_MOVE_DIR", options.moveRef?.dir], ["SHIM_MOVE_REF", options.moveRef?.ref], ["SHIM_MOVE_SHA", options.moveRef?.sha]];
     for (const [key, value] of pairs) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
   };
-  return { set, restore: () => { process.env.PATH = before; set({}); } };
+  const invoked = (): string[] => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []);
+  const fresh = () => { rmSync(log, { force: true }); };
+  return { set, restore: () => { process.env.PATH = before; if (priorLog === undefined) delete process.env.SHIM_LOG; else process.env.SHIM_LOG = priorLog; set({}); }, log, invoked, fresh };
 }
 
 test("#1409 round 4 a failing push logs a fixed category, and no subprocess text reaches hub.log or the refusal", async () => {
@@ -353,4 +360,61 @@ test("#1409 round 4 the push sends the validated commit, so a branch moved insid
     expect(f.git(f.root, "rev-parse", `refs/heads/${branch}`)).toBe(f.base); // the local ref really did move
     expect(f.git(f.bare, "rev-parse", `refs/heads/${branch}`)).toBe(kept); // origin received the validated commit, not the moved tip
   } finally { shim.restore(); }
+});
+
+test("#1409 round 5 a re-file whose remote head already holds the commit completes without a push", async () => {
+  let lookupFails = true, draft = true; const calls: string[][] = [];
+  const f = await tasksRig(async args => {
+    calls.push(args);
+    if (args[0] === "api") return { code: 0, stdout: "main" };
+    if (args[1] === "list" && lookupFails) return { code: 1, stdout: "" };
+    if (args[1] === "ready") { draft = false; return { code: 0, stdout: "" }; }
+    return { code: 0, stdout: JSON.stringify(lookupFails ? [] : [{ number: 44, state: "OPEN", headRefName: `task/${f.row.id}-pi`, headRefOid: f.git("rev-parse", `task/${f.row.id}-pi`), isDraft: draft, isCrossRepository: false, headRepository: { nameWithOwner: "example/repo" } }]) };
+  });
+  f.tasks.accept("pi", f.row.id);
+  writeFileSync(join(f.cwd, ".worktrees", `pi-${f.row.id}`, "a.txt"), "edited\n");
+  let failure: unknown;
+  try { await f.tasks.worktreeHandoff("pi", f.row.id, undefined); } catch (error) { failure = error; }
+  expect((failure as Error).name).toBe("PostEffectFailure"); // the push landed and the pull-request step then failed
+  const pushed = f.at(f.bare, "rev-parse", `refs/heads/task/${f.row.id}-pi`);
+  // From here the peer may read the remote but not write it: any push attempt fails outright, while ls-remote answers for real.
+  const shim = shimGit();
+  try {
+    shim.set({ pushExit: 1 });
+    lookupFails = false;
+    const refs = await f.tasks.worktreeHandoff("pi", f.row.id, undefined);
+    expect(refs?.commit).toBe(pushed);
+    const seen = shim.invoked();
+    expect(seen.some(line => line.includes("ls-remote"))).toBe(true);
+    expect(seen.some(line => line.includes(" push "))).toBe(false); // the remote already had the commit, so nothing was written
+    expect(calls.some(args => args[1] === "create")).toBe(false); // and the open PR was reused
+    if (!refs) throw new Error("the re-file must name its refs");
+    expect((await f.tasks.done("pi", f.row.id, "finished", refs)).sdlc?.pr).toBe(44);
+  } finally { shim.restore(); }
+});
+
+test("#1409 round 5 a managed refusal after the commit keeps a caller-supplied path out of its fixed cause", async () => {
+  let draft = true;
+  const f = await tasksRig(async args => {
+    if (args[0] === "api") return { code: 0, stdout: "main" };
+    if (args[1] === "ready") { draft = false; return { code: 0, stdout: "" }; }
+    return { code: 0, stdout: JSON.stringify([{ number: 45, state: "OPEN", headRefName: `task/${f.row.id}-pi`, headRefOid: f.git("rev-parse", `task/${f.row.id}-pi`), isDraft: draft, isCrossRepository: false, headRepository: { nameWithOwner: "example/repo" } }]) };
+  });
+  f.tasks.accept("pi", f.row.id);
+  writeFileSync(join(f.cwd, ".worktrees", `pi-${f.row.id}`, "a.txt"), "edited\n");
+  const file = (path: string) => ({ path, format: "csv" });
+  // A duplicate deliverable path is refused by name, before the privacy check screens it. With nothing handed off yet the refusal is
+  // pre-effect, so the caller still learns the reason.
+  let pre: unknown;
+  try { await f.tasks.done("pi", f.row.id, "finished", undefined, [file("patients/dup.csv"), file("patients/dup.csv")]); } catch (error) { pre = error; }
+  expect((pre as Error).name).toBe("PreEffectToolRefusal");
+  expect((pre as Error).message).toContain("patients/dup.csv");
+  // Once the hub's commit exists the same refusal is post-effect, and that text is what the receipt shows and hub.log records, so it must
+  // not echo the path the caller supplied.
+  const refs = await f.tasks.worktreeHandoff("pi", f.row.id, undefined);
+  let post: unknown;
+  try { await f.tasks.done("pi", f.row.id, "finished", refs, [file("patients/dup.csv"), file("patients/dup.csv")]); } catch (error) { post = error; }
+  expect((post as Error).name).toBe("PostEffectFailure");
+  expect((post as Error).message).toBe("managed worktree was committed before completion was refused; the commit is kept, call hub_task_done again to see the refusal reason");
+  expect((post as Error).message).not.toContain("patients");
 });

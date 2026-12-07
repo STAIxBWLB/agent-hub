@@ -6147,7 +6147,9 @@ export class Tasks {
   async done(by: PeerId, id: unknown, summary?: string, refs?: TaskRefs, deliverables?: unknown, specAck?: unknown, resolved?: unknown): Promise<Task> {
     try { return await this.doneWithHandoff(by, id, summary, refs, deliverables, specAck, resolved); }
     catch (error) {
-      if ((refs as ManagedHandoffRefs<typeof MANAGED_HANDOFF> | undefined)?.[MANAGED_HANDOFF] && error instanceof PreEffectToolRefusal) throw new PostEffectFailure(`managed worktree was committed before completion was refused: ${error.message}; inspect the task and GitHub before retrying hub_task_done`);
+      // #1409 round 5: a fixed cause. The nested refusal can echo text the caller supplied (a duplicate deliverable path before the privacy
+      // check sees it), and this message is shown in the receipt and written to hub.log; the reason stays in the refusal the caller gets.
+      if ((refs as ManagedHandoffRefs<typeof MANAGED_HANDOFF> | undefined)?.[MANAGED_HANDOFF] && error instanceof PreEffectToolRefusal) throw new PostEffectFailure("managed worktree was committed before completion was refused; the commit is kept, call hub_task_done again to see the refusal reason");
       throw error;
     }
   }

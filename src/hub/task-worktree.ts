@@ -364,6 +364,13 @@ export class TaskWorktrees implements TaskWorktreePort {
     if (verdict !== true) return fail(`committed ${commit.slice(0, 12)} on ${branch} but origin is not this project's repository, so nothing was pushed; ask the person to check the origin URL, then call hub_task_done again`, commit);
     // #1409 round 4: the source side is the commit this call validated, not the branch name. A refspec naming the branch lets git resolve it
     // again after the tip check, and the peer can move that ref in between; naming the commit makes the push send exactly what was checked.
+    // #1409 round 5: read the remote head without writing first. When origin already holds this commit the push would change nothing, so a
+    // peer whose grant covers reads but not pushes can still complete a re-file. A failed read is not a refusal: the push below is the
+    // authority, and it also restores a branch that was deleted since.
+    // Awaited like the push below: a slow or unreachable origin must not block the daemon's event loop for the length of the timeout.
+    const remote = await this.gitAsync(["ls-remote", "origin", `refs/heads/${branch}`], path, PUSH_TIMEOUT_MS);
+    const remoteHead = remote.status === 0 ? (remote.stdout.trim().split("\n")[0] ?? "").split("\t")[0]?.trim() : undefined;
+    if (remoteHead === commit) return { ok: true, commit, branch, pushed: false, published: commit };
     const pushed = await this.gitAsync(["-c", "push.followTags=false", "-c", "remote.origin.mirror=false", "-c", "push.recurseSubmodules=no", "-c", "push.gpgSign=false", "push", "--no-verify", "origin", `${commit}:refs/heads/${branch}`], path, PUSH_TIMEOUT_MS);
     if (pushed.status !== 0) { this.subprocessOutput("push", pushed.status, pushed.stderr); return fail(`committed ${commit.slice(0, 12)} on ${branch} but the push failed (hub.log records its exit status and a fixed category); the commit is kept, call hub_task_done again to retry the push`, commit); }
     // #1409 round 3: nothing is recorded as "already pushed". Origin holding this commit is re-proved by this very push on every re-file, so
