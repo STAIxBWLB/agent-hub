@@ -202,7 +202,7 @@ test("a swept offer is withdrawn before the detached former owner reconnects", a
   f.codex.busy();
   const offered = await f.tasks.propose(USER, { title: "pending offer", class: "implement", owner: "codex" });
   const original = f.board.get(offered.id)?.offer?.envelopeId;
-  expect(original).toBeDefined();
+  if (!original) throw new Error("fixture assignment did not record an offer");
   expect(f.bus.pendingEnvelopes("codex").map(envelope => envelope.id)).toContain(original);
 
   f.clock.now = Date.now();
