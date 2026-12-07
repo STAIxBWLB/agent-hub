@@ -268,3 +268,32 @@ test("#2013 AC4: advise without AREV still records the approval and notes the ga
   expect(board.get(task.id)?.history.findLast(row => row.event === "approved")?.note).toContain("Coverage gap (1): src/c.ts");
   expect(() => readFileSync(ledgerPath(dir))).toThrow();
 });
+
+for (const hiddenBy of ["text pattern", "private path"] as const) {
+  test(`#2013 distinguishes brief and ledger path privacy: ${hiddenBy}`, async () => {
+    const { dir, head, units } = fixture({ threePaths: true });
+    const hidden = "src/b.ts";
+    const policyPrivatePath = (path: string) => hiddenBy === "private path" && path === hidden;
+    const routing = loadRouting(dir);
+    routing.signals.pii_patterns = hiddenBy === "text pattern" ? ["src/b[.]ts"] : [];
+    const { tasks, board } = tasksFor(dir, {
+      sdlc: { config: () => sdlcConfig({ mode: "advise" }) },
+      routing: () => routing,
+      reviewBrief: () => buildReviewBrief(dir, head, { privatePath: policyPrivatePath, nameable: tasks.nameable }),
+      reviewLedger: (_task: unknown, review: HubReviewRecord) => recordHubReview(review, { ...target(dir), privatePath: policyPrivatePath }),
+    });
+    const task = inReview(board, head);
+    const brief = tasks.briefText(task);
+    expect(brief).toContain("1 withheld by the privacy policy");
+    expect(brief).not.toContain(hidden);
+    const verdict = tasks.review("claude", task.id, "approved", "fine", undefined, undefined, { reviewed: [units[0]] }, []);
+    if (hiddenBy === "text pattern") {
+      await expect(verdict).rejects.toThrow("1 reviewable path(s) of the review brief are not accounted for: src/c.ts.");
+      expect(board.get(task.id)?.state).toBe("in_review");
+    } else {
+      await verdict;
+      expect(board.get(task.id)?.state).toBe("approved");
+    }
+    expect(() => readFileSync(ledgerPath(dir))).toThrow();
+  });
+}

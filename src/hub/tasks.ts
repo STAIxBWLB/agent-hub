@@ -7264,7 +7264,7 @@ export class Tasks {
         const gap = coverageGap(brief, coverage);
         if (gap.length) {
           if (enforce) refuseCoverageGap(gap);
-          if (brief.withheld === 0) ledgerCoverageGap = gap;
+          if (!brief.ledgerSkipsPrivatePaths) ledgerCoverageGap = gap;
           note = `${note ?? ""}\nCoverage gap (${gap.length}): ${list(gap)}`.trim();
         }
       }
