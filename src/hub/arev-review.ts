@@ -2,7 +2,7 @@
 // hub-owned job under the repository heavy-job slot, and applies the record that lands in the AREV ledger to the task the way a
 // `hub_review` would. This module owns the job (eligibility, dedupe, slot, child process, notices); `Tasks.applyArevVerdict` owns the
 // verdict. It never writes the ledger itself: only `arev run` does, through the AREV core.
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -62,8 +62,10 @@ export interface ArevReviewDeps {
 
 function defaultHeadOf(root: string, pr: number | undefined): string | undefined {
   if (pr !== undefined) {
-    const out = spawnSync("gh", ["pr", "view", String(pr), "--json", "headRefOid", "-q", ".headRefOid"], { cwd: root, encoding: "utf8", timeout: 20_000 });
-    return out.status === 0 ? String(out.stdout ?? "").trim() || undefined : undefined;
+    // git, not gh: the hub keeps one trusted gh call site. The remote's pull ref is the PR head GitHub shows.
+    const out = hubGitSync(["ls-remote", "origin", `refs/pull/${pr}/head`], { cwd: root, encoding: "utf8", timeout: 20_000, maxBuffer: 4096 });
+    const sha = out.status === 0 ? String(out.stdout ?? "").trim().split(/\s+/)[0] : "";
+    return sha && FULL.test(sha) ? sha : undefined;
   }
   const out = hubGitSync(["rev-parse", "HEAD"], { cwd: root, encoding: "utf8", timeout: 5000, maxBuffer: 4096 });
   return out.status === 0 ? String(out.stdout ?? "").trim() || undefined : undefined;
