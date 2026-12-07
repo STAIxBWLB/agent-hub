@@ -3148,6 +3148,7 @@
   "src/hub/text-projection.ts:timeoutMs:inline:Math.max=1#0": "operational",
   "src/hub/text-projection.ts:timeoutMs:inline:Math.min=100#0": "safety floor",
   "src/hub/text-projection.ts:timeoutMs:inline:Math.min=5000#0": "safety floor",
+  "src/hub/tool-refusal.ts:RECEIPT_DETAIL_CAP:constant:RECEIPT_DETAIL_CAP=512#0": "safety floor",
   "src/hub/tool-request.ts:MAX_FUTURE_MS:constant:MAX_FUTURE_MS=30000#0": "safety floor",
   "src/hub/tool-request.ts:RETENTION_MS:constant:RETENTION_MS=15 * 60 * 1000#0": "operational",
   "src/hub/tool-request.ts:parts:inline:request.id.length <= 256=256#0": "contract",
