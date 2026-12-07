@@ -401,3 +401,23 @@ test("#2015 review: equal coverage plus a new finding, a failed resolve is finis
   expect(gateReport(dir, { head }).ok).toBe(true);
   expect(recordHubReview(approval, target(dir))).toEqual({ kind: "unchanged" });
 });
+
+test("#2015 review: a skipped entry with a blank reason is recorded as skipped by the hub, not dropped from coverage", () => {
+  const { dir, head, units } = fixture();
+  const out = recordHubReview(input(head, units, { coverage: { reviewed: [units[0]!], skipped: [{ path: units[1]!, reason: "" }] } }), target(dir));
+  expect(out.kind).toBe("recorded");
+});
+
+test("#2015 review: reject, approve, reject with the same ids writes a new rejection record and the gate fails again", () => {
+  const { dir, head, units } = fixture();
+  const reject = () => recordHubReview(input(head, units, { verdict: "changes_requested", findings: [finding("bugs:x")] }), target(dir));
+  reject();
+  recordHubReview(input(head, units), target(dir));
+  expect(gateReport(dir, { head }).ok).toBe(true);
+  const before = recordCount(dir);
+  reject();
+  expect(recordCount(dir)).toBe(before + 1);
+  expect(gateReport(dir, { head }).ok).toBe(false);
+  reject(); // a retry of the newest rejection writes nothing more
+  expect(recordCount(dir)).toBe(before + 1);
+});

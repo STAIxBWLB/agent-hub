@@ -67,11 +67,8 @@ function coverageOf(packet: PacketBundle["packet"], given: unknown): Coverage {
   const reviewed = Array.isArray(c.reviewed) ? c.reviewed.filter((p): p is string => typeof p === "string" && p.trim() !== "").map(p => p.trim()) : [];
   const skipped = Array.isArray(c.skipped) ? c.skipped.flatMap((s: { path?: unknown; reason?: unknown } | null) =>
     s && typeof s.path === "string" && s.path.trim() !== "" && typeof s.reason === "string" && s.reason.trim() ? [{ path: s.path.trim(), reason: s.reason.trim() }] : []) : [];
-  // Units are raw packet paths: match them on the trimmed raw path, and keep `stored` for the record-to-record comparison only.
-  const accounted = new Set([
-    ...(Array.isArray(c.reviewed) ? c.reviewed.filter((p): p is string => typeof p === "string").map(p => p.trim()) : []),
-    ...(Array.isArray(c.skipped) ? c.skipped.flatMap((x: { path?: unknown } | null) => x && typeof x.path === "string" ? [x.path.trim()] : []) : []),
-  ]);
+  // Units are raw packet paths: account only for the entries that survive into the report, trimmed.
+  const accounted = new Set([...reviewed, ...skipped.map(x => x.path)]);
   // A unit the verdict did not account for is recorded as skipped, never as reviewed: the gate then names it, which is the truth.
   for (const unit of packet.units) if (!accounted.has(unit.path)) skipped.push({ path: unit.path, reason: "not accounted for in the verdict's coverage" });
   return { reviewed, skipped };
@@ -130,9 +127,13 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget)
     const priorRecords = events.filter((e): e is Extract<typeof e, { type: "record" }> => e.type === "record" && e.record.packet.id === packet.id);
     const rejection = priorRecords.findLast(e => e.record.verdict === "changes_requested")?.record;
     const settles = !input.person && input.verdict === "approved" && rejection !== undefined;
-    const replace = !input.person && input.verdict === "approved" && rejection !== undefined && !sameCoverage(rejection.coverage, coverageOf(packet, input.coverage));
+    const newestRecord = priorRecords.at(-1)?.record;
+    const replace = !input.person && input.verdict === "approved" && rejection !== undefined && newestRecord !== undefined && !sameCoverage(newestRecord.coverage, coverageOf(packet, input.coverage));
+    // A rejection always writes a record unless its own retry (the newest record is already a rejection): a rejection after an approval must
+    // reopen the gate, even when every id it names was recorded before.
+    const rejectionRetry = input.verdict !== "changes_requested" || (newestRecord?.verdict === "changes_requested" && !newestRecord.findings.some(f => settledSince(events, packet.id, packet.subject.head, f.id)));
     const resolvable = known !== undefined && input.findings.every(f => known.has(f.id)) && unmet.every(f => known.has(f.id));
-    if (!replace && known !== undefined && resolvable && existing?.type === "record") {
+    if (!replace && rejectionRetry && known !== undefined && resolvable && existing?.type === "record") {
       // A retry whose newest record is this approval still settles the rejection's dropped blockers first (#2015 AC3), then the dispositions.
       const carriedOpen = new Set([...input.findings.filter(f => f.disposition === "open").map(f => f.id), ...unmet.map(f => f.id)]);
       const settled = settles ? settleReplaced(cwd, input, packet.subject.head, packet.id, events, priorRecords, carriedOpen, target.resolve ?? resolveFinding) : undefined;
