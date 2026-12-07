@@ -234,3 +234,22 @@ test("offline sweep rechecks capacity backoff after awaiting plan admission", as
   expect(f.board.get(card.id)?.owner).toBe("codex");
   expect(f.board.get(card.id)?.history.some(entry => entry.event === "reassigned")).toBe(false);
 });
+
+test("offline reassignment delivers the committed offer when the former owner reattaches during the brief", async () => {
+  const f = await fixture(false, false);
+  await f.codex.start();
+  await f.kimi.start();
+  const offered = await f.tasks.propose(USER, { title: "reattachment during delivery", class: "implement", owner: "codex" });
+  f.clock.now = Date.now();
+  await f.codex.stop();
+  for (const elapsed of [61_000, 122_000]) await f.tasks.sweep(f.clock.now + elapsed);
+
+  const pending = f.tasks.sweep(f.clock.now + 183_000);
+  expect(f.board.get(offered.id)?.owner).toBe("kimi");
+  expect(f.kimi.received).toHaveLength(0);
+  await f.codex.start();
+  await pending;
+  const offer = f.board.get(offered.id)?.offer;
+  expect(offer?.owner).toBe("kimi");
+  expect(await until(() => f.kimi.received.some(envelope => envelope.id === offer?.envelopeId))).toBe(true);
+});

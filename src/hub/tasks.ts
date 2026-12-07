@@ -3409,13 +3409,14 @@ export class Tasks {
     // The cohort record formed just below reads it, and so does `route explain` while that turn lasts.
     if (opts.claim && a.owner === by && this.d.bus.peers.get(by)?.state === "busy") this.sent.set(handOver(next, by), by);
     try {
-      // The board has moved already. Withdraw before the delivery fence can refuse on reattachment.
+      // The former owner only needs to be offline until the board commits the reassignment.
+      const deliveryAuthority = opts.withdrawPreviousOffer ? undefined : opts.current;
       if (opts.withdrawPreviousOffer && task.owner !== next.owner) {
         this.withdrawRoleRequest(task, next, "owner");
         const offer = task.offer;
         if (offer && offer.owner === task.owner) this.releaseNotice(`task #${next.id}: stale offer withdrawal failed`, () => this.d.bus.withdraw(offer.envelopeId));
       }
-      opts.current?.();
+      deliveryAuthority?.();
       if (opts.plannerPull && task.offer) {
         const prior = { ...task, owner: task.offer.owner };
         this.withdrawRoleRequest(prior, next, "owner");
@@ -3429,7 +3430,7 @@ export class Tasks {
         this.tellEarlierOwners(next, hits);
       }
       this.announceRouting(next, a);
-      if (!opts.claim || a.owner !== by) await this.sendTask(next, a, opts.context, this.overlaps(next, true, hits), opts.contextWithheld, opts.current);
+      if (!opts.claim || a.owner !== by) await this.sendTask(next, a, opts.context, this.overlaps(next, true, hits), opts.contextWithheld, deliveryAuthority);
     } catch (e) {
       // Everything between the write and the end of the delivery is in here: the move is fact, and a failure is a
       // delivery failure (#297). The one console notice is printed here, once, for every caller; callers decide
