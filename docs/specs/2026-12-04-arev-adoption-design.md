@@ -66,7 +66,7 @@ Plan of record: entelecheia/ai-workspace#78, phase **V4 hub adoption** ("agent-h
 
 The owner approved V4 on 2026-12-04. Agent-review 0.17.1 publishes
 `@staix/agent-review/core` with `CORE_CONTRACT = "1.0.0"` and
-`@staix/agent-review/fixtures/review-cases.json`. The hub pins agent-review exactly (0.17.1 at approval, 0.23.0 now with contract 2.0.0, STAIxBWLB/cli-output#48 lockstep); the floor range `>=0.23.0 <1.0.0` with a contract guard at the core boundary (#2024) is deferred to hub task 1433. The hub asserts the contract in `test/arev-core-contract.test.ts`. Agent-review 1.0.0 waits for
+`@staix/agent-review/fixtures/review-cases.json`. The hub pins agent-review exactly (0.17.1 at approval, 0.24.0 now with contract 2.0.0, STAIxBWLB/cli-output#48 lockstep); the floor range `>=0.23.0 <1.0.0` with a contract guard at the core boundary (#2024) is deferred to hub task 1433. The hub asserts the contract in `test/arev-core-contract.test.ts`. Agent-review 1.0.0 waits for
 this adoption to verify the contract.
 
 Agent-review 0.17.3 pins `@staix/mcp-stdio` 1.3.0 and `@staix/cli-output` 0.1.6. The hub's locked
