@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - Budget rotation shadow mode adds notices for Pi model-call counts and for sessions that stay idle above the context threshold (Refs #1972).
+- A task worktree's failed git step now logs the peer and the task it belongs to and categorises the failure for the step it happened in, so the line is attributable without a peer's own text (Refs #2002).
 - A managed task worktree's `git ls-remote` probe and push keep the person's credential helper, so a push over an HTTPS GitHub transport no longer fails with an auth error; every other git call still clears it, and a repository config that sets `credential.*`, `core.askpass`, `url.*.insteadof`, `url.*.pushinsteadof` or `remote.*.pushurl` is refused (#2039).
 - A hub-started `arev run` spawns the executable under the name `arev`, so it works when `arev` resolves to the shared suite launcher, which dispatches on its invoked name (#2036).
 - When both `tasks.auto_pull` and `tasks.auto_pull_unreserved` are enabled, a newly ready unreserved backlog card immediately triggers an offer to an eligible idle peer in backlog order (Refs #1993).

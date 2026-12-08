@@ -2991,6 +2991,7 @@
   "src/hub/task-worktree.ts:<anonymous>:inline:stdout.length < 8 * 1024 * 1024=8 * 1024 * 1024#0": "safety floor",
   "src/hub/task-worktree.ts:AVAILABLE_TTL_MS:constant:AVAILABLE_TTL_MS=30000#0": "operational",
   "src/hub/task-worktree.ts:GIT_TIMEOUT_MS:constant:GIT_TIMEOUT_MS=30000#0": "operational",
+  "src/hub/task-worktree.ts:PROBE_TIMEOUT_MS:constant:PROBE_TIMEOUT_MS=20000#0": "operational",
   "src/hub/task-worktree.ts:PUSH_TIMEOUT_MS:constant:PUSH_TIMEOUT_MS=90000#0": "operational",
   "src/hub/task-worktree.ts:commit:inline:expectedTip.slice=12#1": "contract",
   "src/hub/task-worktree.ts:commit:inline:tip?.slice=12#1": "contract",

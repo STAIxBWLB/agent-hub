@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hubGitSync } from "../src/hub/git.ts";
 import { realPath } from "../src/hub/project.ts";
-import { TaskWorktrees, type TaskWorktreeCommit } from "../src/hub/task-worktree.ts";
+import { gitFailureCategory, TaskWorktrees, type TaskWorktreeCommit } from "../src/hub/task-worktree.ts";
 
 // #2002 S1b: a re-filed `hub_task_done` completes when the branch tip is still the commit the hub recorded, which is the state a failed push or
 // PR step leaves behind (hub task 1380). The hub pushes the validated commit by SHA, never a ref name, and reads exactly `refs/heads/<branch>`
@@ -67,7 +67,7 @@ test("hub task 1380: a push that failed after the hub's own commit is completed 
   expect(f.remoteTip(branch)).toBeUndefined();
   // The remote's own words never reach the refusal, and the log carries only the step, the exit status and a category.
   expect(failed.reason).not.toContain("boom-marker-leaks-nothing");
-  expect(f.lines.some(line => /^task worktree push: exit \d+, other$/.test(line))).toBe(true);
+  expect(f.lines.some(line => /^task worktree pi#1380 push: exit \d+, other$/.test(line))).toBe(true);
   expect(f.lines.every(line => !line.includes("boom-marker-leaks-nothing"))).toBe(true);
 
   // The re-file: nothing new to stage, the tip is still the hub's commit, so it pushes that commit and completes.
@@ -114,4 +114,68 @@ test("a moved tip is refused before any push", async () => {
   const again = await f.worktrees.commitAndPush({ peer: "pi", task: 9, title: "edit a" });
   expect(again.ok).toBe(false);
   expect((again as Extract<TaskWorktreeCommit, { ok: false }>).reason).toContain("not at the commit the hub recorded");
+});
+
+
+test("a remote branch whose name merely ends the same way is not this branch (#1427)", async () => {
+  const f = rig();
+  expect(f.worktrees.create({ peer: "pi", task: 11 }).ok).toBe(true);
+  const path = join(f.cwd, ".worktrees", "pi-11"), branch = "task/11-pi";
+  writeFileSync(join(path, "a.txt"), "a\ntail\n");
+  const first = await f.worktrees.commitAndPush({ peer: "pi", task: 11, title: "edit a" });
+  expect(first.ok).toBe(false); // this origin refuses its first push
+  const commit = (first as Extract<TaskWorktreeCommit, { ok: false }>).commit!;
+  f.accept();
+  // `ls-remote` matches its pattern against the tail of a ref, so this impostor answers the query for the branch the hub asked about.
+  f.git(f.cwd, "push", "-q", "origin", `${commit}:refs/heads/x/refs/heads/${branch}`);
+  expect(f.git(f.cwd, "ls-remote", "origin", `refs/heads/${branch}`)).toContain(`refs/heads/x/refs/heads/${branch}`);
+  const again = await f.worktrees.commitAndPush({ peer: "pi", task: 11, title: "edit a" });
+  expect(again.ok).toBe(true);
+  // Reading the impostor would have reported the branch as already published and skipped the push; the exact ref had to be created.
+  expect((again as Extract<TaskWorktreeCommit, { ok: true }>).note ?? "").not.toContain("origin already had the commit");
+  expect(f.remoteTip(branch)).toBe(commit);
+});
+
+test("a repository that names a remote upload-pack program is refused before any commit (#1427)", async () => {
+  const f = rig();
+  expect(f.worktrees.create({ peer: "pi", task: 12 }).ok).toBe(true);
+  writeFileSync(join(f.cwd, ".worktrees", "pi-12", "a.txt"), "a\nuploadpack\n");
+  f.git(f.cwd, "config", "remote.origin.uploadpack", "/bin/echo");
+  try {
+    const done = await f.worktrees.commitAndPush({ peer: "pi", task: 12, title: "edit a" });
+    expect(done.ok).toBe(false);
+    expect((done as Extract<TaskWorktreeCommit, { ok: false }>).reason).toContain("remote override");
+  } finally {
+    f.git(f.cwd, "config", "--unset", "remote.origin.uploadpack");
+  }
+});
+
+test("both ls-remote probes are bounded as probes, not as pushes (#1427)", () => {
+  const source = readFileSync(join(import.meta.dir, "..", "src", "hub", "task-worktree.ts"), "utf8");
+  const probes = source.split("\n").filter(line => line.includes('"ls-remote"'));
+  expect(probes).toHaveLength(2);
+  for (const line of probes) { expect(line).toContain("PROBE_TIMEOUT_MS"); expect(line).not.toContain("PUSH_TIMEOUT_MS"); }
+  const number = (name: string): number => Number(new RegExp(`${name} = (\\d[\\d_]*)`).exec(source)?.[1]?.replaceAll("_", ""));
+  expect(number("PROBE_TIMEOUT_MS")).toBeGreaterThan(0);
+  expect(number("PROBE_TIMEOUT_MS")).toBeLessThan(number("PUSH_TIMEOUT_MS"));
+});
+
+test("a failure is categorised by the step it happened in (#1427)", () => {
+  expect(gitFailureCategory("push", " ! [rejected] main -> main (non-fast-forward)")).toBe("rejected");
+  expect(gitFailureCategory("probe", " ! [rejected] main -> main (non-fast-forward)")).toBe("other");
+  expect(gitFailureCategory("probe", "Permission denied (publickey)")).toBe("auth");
+  expect(gitFailureCategory("push", "fatal: Unable to create '.git/index.lock'")).toBe("other");
+  expect(gitFailureCategory("stage", "fatal: Unable to create '.git/index.lock'")).toBe("lock");
+});
+
+test("a failed step's log line names the peer and the task, and nothing a peer wrote (#1427)", async () => {
+  const f = rig();
+  expect(f.worktrees.create({ peer: "pi", task: 13 }).ok).toBe(true);
+  writeFileSync(join(f.cwd, ".worktrees", "pi-13", "a.txt"), "a\nlog\n");
+  const done = await f.worktrees.commitAndPush({ peer: "pi", task: 13, title: "edit a" });
+  expect(done.ok).toBe(false);
+  const line = f.lines.find(candidate => candidate.startsWith("task worktree pi#13 "));
+  expect(line).toBeDefined();
+  expect(line).toMatch(/^task worktree pi#13 push: exit \d+, other$/);
+  expect(line).not.toContain("boom-marker-leaks-nothing");
 });
