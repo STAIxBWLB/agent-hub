@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- A managed task worktree's `git ls-remote` probe and push keep the person's credential helper, so a push over an HTTPS GitHub transport no longer fails with an auth error; every other git call still clears it, and a repository config that sets `credential.*`, `core.askpass`, `url.*.insteadof`, `url.*.pushinsteadof` or `remote.*.pushurl` is refused (#2039).
 - When both `tasks.auto_pull` and `tasks.auto_pull_unreserved` are enabled, a newly ready unreserved backlog card immediately triggers an offer to an eligible idle peer in backlog order (Refs #1993).
 - A no-PR task no longer takes a PR thread's AREV verdict: its record lookup and gate use only the no-PR thread, so a PR record at the same head neither approves it nor blocks its own review (#2004).
 
