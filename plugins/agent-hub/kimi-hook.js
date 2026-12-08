@@ -1044,7 +1044,7 @@ var init_package = __esm(() => {
     },
     dependencies: {
       "@staix/agent-mem": ">=0.50.0 <1.0.0",
-      "@staix/agent-review": "0.23.0",
+      "@staix/agent-review": "0.24.0",
       "@staix/cli-output": "0.1.6"
     },
     devDependencies: {
