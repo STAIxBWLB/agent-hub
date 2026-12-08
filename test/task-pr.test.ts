@@ -68,3 +68,10 @@ test("uses the admitted public task title", async () => {
   const create = f.calls.find(args => args[1] === "create")!;
   expect(create[create.indexOf("--title") + 1]).toBe("fix(pi): link PR");
 });
+
+test("a recorded PR that differs from the PR the lookup finds is refused, and nothing is created", async () => {
+  const f = fake("ready");
+  await expect(managedTaskPullRequest({ ...input(), expectedPr: 99 }, f.run)).rejects.toThrow("recorded PR does not match");
+  expect(f.calls.filter(args => args[1] === "create")).toHaveLength(0);
+  expect(await managedTaskPullRequest({ ...input(), expectedPr: 32 }, fake("ready").run)).toBe(32);
+});
