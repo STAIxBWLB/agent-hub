@@ -1,7 +1,7 @@
 import { REMEMBERED } from "./adec-triage.ts";
 import { ESCALATE_AFTER } from "./operational-settings.ts";
 import { conductorPeer, requireConductor } from "./conductor.ts";
-import { managedTaskPullRequest } from "./task-pr.ts";
+import { managedTaskPullRequest, readTaskPullRequest, type TaskPullRequestView } from "./task-pr.ts";
 import { type Milestone, type MilestoneLinkKind, type MilestonePatch, type MilestoneState, type MilestoneSuggestion, type DecomposePart, type DecomposeIntake, type MilestoneDecomposition } from "./roadmap.ts";
 import { type MilestoneView, type RoadmapSnapshot } from "./roadmap-view.ts";
 import { roadmapExport } from "./roadmap-export.ts";
@@ -120,7 +120,7 @@ import { definitionOf as builtinDefinitionOf } from "../adapters/registry.ts";
 import { ADAPTERS, DEFAULT_REVIEW_POOL, definitionOf, familyOf, type ProjectAdapterCatalog } from "../adapters/registry.ts";
 import { nextSweep, plannedStartPending, sweepRowCurrent, taskSweepConfig, taskWait, TASK_WAIT_MAX_MS, TASK_WAIT_REASON_MAX, type TaskSweepConfig, type SweepRecord, type OfflineEpisode } from "./task-sweep.ts";
 import { CiWatchers, pollCi, type CiOutcome, type CiRetryDecision, type CiShardRetry, type CiSnapshot, type CiWatch } from "./ci-watch.ts";
-import { acceptedSpecEdit, linkedReceipt, openPrFor, readPrCostHistory, readReviewReadiness, reviewReadinessFromEvidence, type PrEvidence, type ReviewReadiness, readPlanIssueMetadata, canonicalStage, checklistOf, readSdlcPr, readSdlcPrHead, readSpecEdit, sdlcConfig, sdlcReceipt, sdlcStatus, specState, stageDefinition, lifecycleStage, type SdlcConfig, type MergeRecord, type ReadbackMergeRecord, sdlcGh, type SdlcGh, type SdlcStatus, type SpecEdit, type SpecState } from "./sdlc.ts";
+import { acceptedSpecEdit, linkedReceipt, requiredCheckNames, openPrFor, readPrCostHistory, readReviewReadiness, reviewReadinessFromEvidence, type PrEvidence, type ReviewReadiness, readPlanIssueMetadata, canonicalStage, checklistOf, readSdlcPr, readSdlcPrHead, readSpecEdit, sdlcConfig, sdlcReceipt, sdlcStatus, specState, stageDefinition, lifecycleStage, type SdlcConfig, type MergeRecord, type ReadbackMergeRecord, sdlcGh, type SdlcGh, type SdlcStatus, type SpecEdit, type SpecState } from "./sdlc.ts";
 import { parseSpecReadbackReport, type ReadbackView, type SpecReadbackReport } from "./spec-readback.ts";
 import { StudyDomain, type StudyHost } from "./tasks-study.ts";
 import { RoadmapDomain, type RoadmapHost } from "./tasks-roadmap.ts";
@@ -5946,7 +5946,7 @@ export class Tasks {
     stillCurrent();
     if (result.note) this.doneNotes.set(task.id, result.note);
     let repo: string | undefined, pr: number | undefined;
-    if (result.pushed && !task.sdlc?.pr) {
+    if (result.pushed) {
       repo = githubOriginRepository(this.d.cwd);
       const named = task.sdlc?.repo ?? task.refs.repo;
       if (!repo || named && named.toLowerCase() !== repo || this.d.repository && this.d.repository.toLowerCase() !== repo) throw new PostEffectFailure("origin-changed");
@@ -5956,7 +5956,7 @@ export class Tasks {
       if (!this.publicMetadataText(JSON.stringify({ repo, branch: result.branch, ...(issue ? { issue: issue.issue } : {}) }))) throw new PostEffectFailure("pr-identity-unavailable");
       const verifiedRepo = repo;
       const authority = () => { stillCurrent(); if (githubOriginRepository(this.d.cwd) !== verifiedRepo) throw new PostEffectFailure("origin-changed"); };
-      try { pr = await managedTaskPullRequest({ repo, branch: result.branch, commit: result.commit, task: task.id, ...(this.publicMetadataText(task.title) ? { title: task.title } : {}), ...(issue ? { issue: issue.issue } : {}), current: authority }, this.d.sdlc?.gh ?? sdlcGh); }
+      try { pr = await managedTaskPullRequest({ repo, branch: result.branch, commit: result.commit, task: task.id, ...(this.publicMetadataText(task.title) ? { title: task.title } : {}), ...(issue ? { issue: issue.issue } : {}), expectedPr: task.sdlc?.pr, current: authority }, this.d.sdlc?.gh ?? sdlcGh); }
       // #2002 S1a: a coded failure from the authority callback keeps its code through this catch; anything else stays main's plain
       // Error, whose text neither the receipt nor the log renders, because a subprocess output can ride in it.
       catch (error) { if (error instanceof PostEffectFailure) throw error; throw new Error(`managed branch was pushed; ${error instanceof Error && this.publicMetadataText(error.message) ? error.message : "PR outcome is unavailable; inspect GitHub before retrying hub_task_done"}`); }
@@ -5965,6 +5965,26 @@ export class Tasks {
     const handed: ManagedHandoffRefs<typeof MANAGED_HANDOFF> = { ...cleanRefs(refs), commit: result.commit, branch: result.branch };
     Object.defineProperty(handed, MANAGED_HANDOFF, { value: { task: task.id, owner: by, revision, commit: result.commit, branch: result.branch, ...(repo && pr ? { repo, pr } : {}) } });
     return handed;
+  }
+
+  async taskPullRequest(by: PeerId, id: unknown): Promise<TaskPullRequestView> {
+    const task = this.need(id, false, true), receipt = task.sdlc;
+    const refuse = () => new PreEffectToolRefusal("task PR read requires the current owner and a recorded public PR head; inspect the task with hub_task_show");
+    if (task.owner !== by || !receipt?.repo || !receipt.pr || !receipt.localHead) throw refuse();
+    const requestCheck = this.requestCheck(by);
+    const { repo, pr, localHead: commit } = receipt;
+    const branch = this.d.taskWorktree?.describe(by, task.id)?.branch;
+    if (!branch) throw refuse();
+    const current = () => {
+      requestCheck();
+      const row = this.d.board.get(task.id);
+      if (!row || row.created !== task.created || row.owner !== by || this.isPii(row) || this.d.privateTurn?.(by) ||
+        this.observerExcluded(by) || row.sdlc?.repo !== repo || row.sdlc.pr !== pr || row.sdlc.localHead !== commit ||
+        githubOriginRepository(this.d.cwd) !== repo.toLowerCase() || this.d.repository && this.d.repository.toLowerCase() !== repo.toLowerCase() ||
+        !this.d.taskWorktree?.applies(by) || this.d.taskWorktree.describe(by, task.id)?.branch !== branch) throw refuse();
+    };
+    const config = this.d.sdlc?.config() ?? sdlcConfig(undefined);
+    return readTaskPullRequest({ repo, pr, commit, branch, current, requiredChecks: requiredCheckNames(repo, requiredChecksFor(config, repo)) }, this.d.sdlc?.gh ?? sdlcGh);
   }
 
   /** Commit the managed owner worktree for a check and bind its exact head through the board. */
@@ -6214,7 +6234,14 @@ export class Tasks {
   async done(by: PeerId, id: unknown, summary?: string, refs?: TaskRefs, deliverables?: unknown, specAck?: unknown, resolved?: unknown): Promise<Task> {
     try { return await this.doneWithHandoff(by, id, summary, refs, deliverables, specAck, resolved); }
     catch (error) {
-      if ((refs as ManagedHandoffRefs<typeof MANAGED_HANDOFF> | undefined)?.[MANAGED_HANDOFF] && error instanceof PreEffectToolRefusal) throw PostEffectFailure.completionRefused(error);
+      const handoff = (refs as ManagedHandoffRefs<typeof MANAGED_HANDOFF> | undefined)?.[MANAGED_HANDOFF];
+      if (handoff && error instanceof PreEffectToolRefusal) {
+        const row = this.d.board.get(handoff.task);
+        if (row?.owner === by && !this.isPii(row) && !this.d.privateTurn?.(by) && row.sdlc?.pr && row.sdlc.localHead === handoff.commit) {
+          throw PostEffectFailure.completionRefused(new PreEffectToolRefusal(`PR #${row.sdlc.pr} at ${handoff.commit}. Read hub_task_pr for the recorded head. ${error.message}`));
+        }
+        throw PostEffectFailure.completionRefused(error);
+      }
       throw error;
     }
   }
@@ -6287,6 +6314,17 @@ export class Tasks {
     };
     const current = () => stageHandoff(this.stagedSpec(by, this.withLink(valid(), link, refs), specCarry));
     task = current();
+    const recordedReceipt = handoff ? this.d.board.get(task.id)?.sdlc : undefined;
+    if (handoff?.repo && handoff.pr && task.sdlc &&
+      (recordedReceipt?.pr !== handoff.pr || recordedReceipt?.localHead !== handoff.commit)) {
+      const receipt = sdlcReceipt({ localHead: handoff.commit, localResult: "unknown" }, task.sdlc, this.d.sdlc?.config() ?? sdlcConfig(undefined));
+      const recorded = this.d.board.update(task.id, HUB, "lifecycle", { sdlc: receipt });
+      managedRevision = recorded.history.length;
+      if (link) link.managedRevision = managedRevision;
+      if (refresh) refresh.revision = managedRevision;
+      this.watchCi(recorded);
+      task = current();
+    }
     let reviewEvidence: PrEvidence | undefined;
     if (this.d.sdlc && this.d.sdlc.config().mode !== "off") { reviewEvidence = await this.lifecycleGate(task, "review", undefined, undefined, refileHead); task = current(); }
     const reviewAdmission = task.reviewer || this.d.prepareReviewBrief ? await this.reviewRequestAdmission(task, refs, true, by, reviewEvidence, undefined, staged => stageHandoff(this.stagedSpec(by, this.withLink(this.completionDraft(staged, draft), link, refs), specCarry)), !task.reviewer, refileHead) : undefined;

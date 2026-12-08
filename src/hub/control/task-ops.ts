@@ -402,6 +402,9 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
     case "hub_spec_ack":
       if (piiTurn || scope.turns.get(by)?.private || scope.contextPii(by)) throw new PreEffectToolRefusal("spec acknowledgement is unavailable in a private or PII turn; use hub_spec_ack from a public turn");
       return line(await scope.tasks.specAck(by, a.id, a.head, a.spec_ack));
+    case "hub_task_pr":
+      if (piiTurn || scope.contextPii(by)) throw new PreEffectToolRefusal("task PR reads are unavailable in a private or PII turn; call hub_task_pr from a public turn");
+      return JSON.stringify(await scope.tasks.taskPullRequest(by, a.id));
     case "hub_task_done": {
       // #1115: a hub-sandboxed peer's worktree is staged, committed and pushed by the hub first, so the done carries the real head and branch.
       const handed = await scope.tasks.worktreeHandoff(by, a.id, a.refs);
@@ -420,14 +423,15 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
       const doneLine = by === USER ? scope.tasks.resultLine(t, by) : line(t);
       const result = scope.tasks.isChecking(t.id) ? `${doneLine}; its check is queued or running, and the result comes as a task message` : doneLine;
       const specReport = by === USER ? "" : scope.tasks.specReportText(t, by);
+      const pr = handed?.commit && t.sdlc?.pr && t.sdlc.localHead === handed.commit ? `PR #${t.sdlc.pr} at ${handed.commit}` : "";
       // #1329 (report): a memory review's completion carries counts only, on the board and in the answer that reaches its
       // reviewer; no note text, no reviewed line. Counts this hub run did not observe read as unknown, never as zero.
       if (by !== USER && memoryReviewTask(t) && !scope.tasks.isPii(t)) {
         const counts = reviewCountLine(scope, t);
         scope.board.update(t.id, HUB, "review counts", {}, counts);
-        return [result, counts, specReport, extra].filter(Boolean).join("\n");
+        return [result, counts, specReport, pr, extra].filter(Boolean).join("\n");
       }
-      return [result, specReport, extra].filter(Boolean).join("\n");
+      return [result, specReport, pr, extra].filter(Boolean).join("\n");
     }
     case "hub_sdlc_record":
       return line(await scope.tasks.recordSdlc(by, a.id, a.receipt));

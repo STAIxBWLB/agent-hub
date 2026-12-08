@@ -45,12 +45,13 @@ async function rig(options: { pushed?: boolean; gh?: SdlcGh; mode?: "off" | "adv
     applies: worktrees.applies, available: () => worktrees.available(), create: worktrees.create.bind(worktrees), describe: worktrees.describe.bind(worktrees), remove: worktrees.remove.bind(worktrees),
     commitAndPush: async (input: Parameters<TaskWorktrees["commitAndPush"]>[0]) => { const result = await worktrees.commitAndPush(input); return result.ok ? { ...result, pushed: true } : result; },
   } : worktrees;
+  let lifecycleMode: "off" | "advise" | "enforce" = options.mode ?? "off";
   const tasks = new Tasks({ cwd, board, bus, inspectSpecs: options.inspectSpecs, project: "fixture", roles: { claude: ["planner"] }, routing: () => loadRouting(cwd), notify: line => notices.push(line), wipLimit: () => 5,
-    ...(options.pushed ? { repository: "example/repo" } : {}), sdlc: { config: () => sdlcConfig({ mode: options.mode ?? "off" }), ...(options.gh ? { gh: options.gh } : {}) }, taskWorktree: port,
+    ...(options.pushed ? { repository: "example/repo" } : {}), sdlc: { config: () => sdlcConfig({ mode: lifecycleMode }), ...(options.gh ? { gh: options.gh } : {}) }, taskWorktree: port,
     ...(options.turnFree ? { turnFree: () => true, capable: () => true, idle: () => false, treeHash: () => "same", integrationFacts: () => ({ id: "facts", text: "facts" }), factsCurrent: () => true } : {}),
     capabilities: () => ({ pi: { tests: true, spec: true, network: true, worktree: true }, codex: { tests: true, spec: true, network: true, worktree: true } }) });
   const offer = (owner: string, signals: string[] = ["needs_worktree"], cls: "implement" | "bulk_edit" | "test" | "summarize" | "triage" | "review" | "plan" = "implement") => { const row = board.propose("user", { title: "raise the pin", class: cls, signals: signals as any }); board.update(row.id, "user", "assigned", { owner }); return row; };
-  return { cwd, state, board, tasks, worktrees, notices, git, offer, branches: () => git("for-each-ref", "--format=%(refname)", "refs/heads/task/") };
+  return { cwd, state, board, tasks, worktrees, notices, git, offer, enforce: () => { lifecycleMode = "enforce"; }, branches: () => git("for-each-ref", "--format=%(refname)", "refs/heads/task/") };
 }
 
 test("accepting worktree work as a hub-sandboxed peer makes the worktree on the task branch before the accept, and the answer says where to edit", async () => {
@@ -71,6 +72,16 @@ for (const mode of ["off", "advise"] as const) test(`managed pushed worktree ope
   let f: Awaited<ReturnType<typeof rig>>, state: "missing" | "draft" | "ready" = "missing"; const calls: string[][] = [];
   const gh: SdlcGh = async args => {
     calls.push(args);
+    if (args[1] === "graphql" && args.some(arg => arg.includes("reviewThreads(first:20)"))) {
+      const head = f.git("rev-parse", "task/1-pi");
+      const pullRequest = {
+        number: 32, headRefName: "task/1-pi", headRefOid: head, state: "OPEN", isDraft: true, isCrossRepository: false,
+        headRepository: { nameWithOwner: "example/repo" },
+        reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } },
+        commits: { nodes: [{ commit: { oid: head, statusCheckRollup: null } }] },
+      };
+      return { code: 0, stdout: JSON.stringify({ data: { repository: { nameWithOwner: "example/repo", pullRequest } } }) };
+    }
     if (args[0] === "api") return { code: 0, stdout: "main" };
     if (args[1] === "create") { state = "draft"; return { code: 0, stdout: "" }; }
     if (args[1] === "ready") { state = "ready"; return { code: 0, stdout: "" }; }
@@ -83,9 +94,15 @@ for (const mode of ["off", "advise"] as const) test(`managed pushed worktree ope
   expect(f.board.get(row.id)?.sdlc?.pr).toBeUndefined();
   const done = await f.tasks.done("pi", row.id, "finished", refs);
   expect(done.sdlc?.pr).toBe(32); expect(done.sdlc?.issue).toBe(7);
+  expect(done.sdlc?.localHead).toBe(refs?.commit);
+  expect(calls.some(args => args[1] === "ready")).toBe(false);
   const create = calls.find(args => args[1] === "create")!;
   expect(create.join(" ")).toContain("Refs #7");
   expect(create[create.indexOf("--title") + 1]).toBe("raise the pin");
+  await expect(f.tasks.taskPullRequest("codex", row.id)).rejects.toThrow("requires the current owner");
+  expect(await f.tasks.taskPullRequest("pi", row.id)).toMatchObject({ pr: 32, head: refs?.commit, draft: true });
+  f.git("remote", "set-url", "origin", "https://github.com/other/repo.git");
+  await expect(f.tasks.taskPullRequest("pi", row.id)).rejects.toThrow("requires the current owner");
 });
 
 test("an origin change after push refuses PR creation without recording an identity", async () => {
@@ -123,12 +140,17 @@ test("lost owner authority after the push stops the PR write and is reported as 
 
 test("an existing task PR is reused and a later done refusal reports the prior commit effect", async () => {
   const calls: string[][] = [];
-  const gh: SdlcGh = async args => { calls.push(args); return { code: 1, stdout: "" }; };
-  const f = await rig({ pushed: true, gh }); const row = f.offer("pi");
+  let f: Awaited<ReturnType<typeof rig>>;
+  const gh: SdlcGh = async args => {
+    calls.push(args);
+    return { code: 0, stdout: JSON.stringify([{ number: 32, state: "OPEN", headRefName: "task/1-pi", headRefOid: f.git("rev-parse", "task/1-pi"), isDraft: true, isCrossRepository: false, headRepository: { nameWithOwner: "example/repo" } }]) };
+  };
+  f = await rig({ pushed: true, gh }); const row = f.offer("pi");
   f.board.update(row.id, "user", "link PR", { sdlc: { stage: "build", repo: "example/repo", pr: 32 } }); f.tasks.accept("pi", row.id);
   writeFileSync(join(f.cwd, ".worktrees", `pi-${row.id}`, "a.txt"), "edited\n");
   const refs = await f.tasks.worktreeHandoff("pi", row.id, undefined);
-  expect(calls).toHaveLength(0);
+  expect(calls).toHaveLength(1);
+  expect(calls[0]?.slice(0, 2)).toEqual(["pr", "list"]);
   let error: unknown;
   try { await f.tasks.done("pi", row.id, "finished", refs, [{ path: "/outside", format: "md" }]); } catch (caught) { error = caught; }
   expect(error).toBeInstanceOf(Error); expect(error).not.toBeInstanceOf(PreEffectToolRefusal);
@@ -378,4 +400,29 @@ test("a managed done receipt names the refused spec_ack and the corrected re-fil
     expect(f.git("rev-parse", branch)).toBe(head);
     expect(f.git("rev-list", "--count", `${base}..${branch}`)).toBe("1");
   } finally { await receipts.close(); }
+});
+
+
+test("a managed draft receipt survives a held review, without carrying the earlier head's local result", async () => {
+  let f: Awaited<ReturnType<typeof rig>>;
+  const gh: SdlcGh = async args => args[1] === "list"
+    ? { code: 0, stdout: JSON.stringify([{ number: 32, state: "OPEN", headRefName: "task/1-pi",
+      headRefOid: f.git("rev-parse", "task/1-pi"), isDraft: true, isCrossRepository: false,
+      headRepository: { nameWithOwner: "example/repo" } }]) }
+    : { code: 1, stdout: "" };
+  f = await rig({ pushed: true, gh });
+  const row = f.offer("pi");
+  f.board.update(row.id, "user", "link older PR head", { sdlc: {
+    stage: "build", issue: 7, repo: "example/repo", pr: 32, localHead: "c".repeat(40), localResult: "passed",
+  } });
+  f.tasks.accept("pi", row.id);
+  f.enforce();
+  writeFileSync(join(f.cwd, ".worktrees", "pi-1", "a.txt"), "edited\n");
+  const refs = await f.tasks.worktreeHandoff("pi", row.id, undefined);
+  const refusal = await f.tasks.done("pi", row.id, "finished", refs).catch(error => error);
+  expect(refusal).toBeInstanceOf(PostEffectFailure);
+  expect(refusal.receiptDetail).toContain(`PR #32 at ${refs?.commit}`);
+  expect(f.board.get(row.id)).toMatchObject({
+    state: "in_progress", sdlc: { pr: 32, localHead: refs?.commit, localResult: "unknown" },
+  });
 });
