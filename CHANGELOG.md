@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- The hub pins `@staix/agent-review` 0.23.0 exactly and accepts AREV contract 2.0.x (published 2026-12-08 06:43 UTC). The round signal counts fewer changes requested when blockers were resolved as accepted or false positive, and the gate fails a record whose reviewer family arev cannot name unless REVIEW.md allows same-family reviews; claude, codex, kimi and qwen are named (Refs #2024).
+
 - Sandboxed task owners get a draft PR and recorded head from the hub, and can read review threads and required checks through `hub_task_pr` (Refs #2002).
 - Budget rotation shadow mode adds notices for Pi model-call counts and for sessions that stay idle above the context threshold (Refs #1972).
 - A task worktree's failed git step now logs the peer and the task it belongs to and categorises the failure for the step it happened in, so the line is attributable without a peer's own text (Refs #2002).
