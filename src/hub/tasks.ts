@@ -1,7 +1,7 @@
 import { REMEMBERED } from "./adec-triage.ts";
 import { ESCALATE_AFTER } from "./operational-settings.ts";
 import { conductorPeer, requireConductor } from "./conductor.ts";
-import { managedTaskPullRequest, readTaskPullRequest, type TaskPullRequestView } from "./task-pr.ts";
+import { managedTaskPullRequest, postTaskPullRequestReply, readTaskPullRequest, type TaskPullRequestView } from "./task-pr.ts";
 import { type Milestone, type MilestoneLinkKind, type MilestonePatch, type MilestoneState, type MilestoneSuggestion, type DecomposePart, type DecomposeIntake, type MilestoneDecomposition } from "./roadmap.ts";
 import { type MilestoneView, type RoadmapSnapshot } from "./roadmap-view.ts";
 import { roadmapExport } from "./roadmap-export.ts";
@@ -5967,24 +5967,47 @@ export class Tasks {
     return handed;
   }
 
-  async taskPullRequest(by: PeerId, id: unknown): Promise<TaskPullRequestView> {
+  private taskPullRequestBinding(by: PeerId, id: unknown, reply = false, fence?: () => string | undefined) {
     const task = this.need(id, false, true), receipt = task.sdlc;
-    const refuse = () => new PreEffectToolRefusal("task PR read requires the current owner and a recorded public PR head; inspect the task with hub_task_show");
+    const refuse = () => reply
+      ? new PreEffectToolRefusal("task PR reply requires the current owner, an active public task and its recorded PR; inspect the task with hub_task_show")
+      : new PreEffectToolRefusal("task PR read requires the current owner and a recorded public PR head; inspect the task with hub_task_show");
     if (task.owner !== by || !receipt?.repo || !receipt.pr || !receipt.localHead) throw refuse();
-    const requestCheck = this.requestCheck(by);
+    const requestCheck = this.requestCheck(by, fence);
     const { repo, pr, localHead: commit } = receipt;
     const branch = this.d.taskWorktree?.describe(by, task.id)?.branch;
     if (!branch) throw refuse();
     const current = () => {
       requestCheck();
       const row = this.d.board.get(task.id);
-      if (!row || row.created !== task.created || row.owner !== by || this.isPii(row) || this.d.privateTurn?.(by) ||
+      if (!row || row.created !== task.created || row.owner !== by || (reply && (row.signals.includes("pii") || (row.state !== "in_progress" && row.state !== "changes_requested"))) || this.isPii(row) || this.d.privateTurn?.(by) ||
         this.observerExcluded(by) || row.sdlc?.repo !== repo || row.sdlc.pr !== pr || row.sdlc.localHead !== commit ||
         githubOriginRepository(this.d.cwd) !== repo.toLowerCase() || this.d.repository && this.d.repository.toLowerCase() !== repo.toLowerCase() ||
         !this.d.taskWorktree?.applies(by) || this.d.taskWorktree.describe(by, task.id)?.branch !== branch) throw refuse();
     };
+    return { task, repo, pr, commit, branch, current };
+  }
+
+  async taskPullRequest(by: PeerId, id: unknown): Promise<TaskPullRequestView> {
+    const { repo, pr, commit, branch, current } = this.taskPullRequestBinding(by, id);
     const config = this.d.sdlc?.config() ?? sdlcConfig(undefined);
     return readTaskPullRequest({ repo, pr, commit, branch, current, requiredChecks: requiredCheckNames(repo, requiredChecksFor(config, repo)) }, this.d.sdlc?.gh ?? sdlcGh);
+  }
+
+  async replyPullRequestThread(by: PeerId, input: { id: unknown; pr: unknown; thread: unknown; body: unknown }, fence?: () => string | undefined): Promise<{ pr: number; reply: number }> {
+    const { task, repo, pr, branch, current } = this.taskPullRequestBinding(by, input.id, true, fence);
+    current();
+    if (input.pr !== pr) throw new PreEffectToolRefusal("reply PR does not match the PR recorded on this task; use hub_task_pr to find the recorded PR");
+    if (typeof input.thread !== "string" || !/^[A-Za-z0-9_=-]{1,128}$/.test(input.thread)) throw new PreEffectToolRefusal("reply requires a review thread id from hub_task_pr");
+    if (typeof input.body !== "string" || input.body.length > 2000 || !input.body.trim()) throw new PreEffectToolRefusal("reply body must contain text and fit within 2000 characters; revise it and retry hub_task_pr_reply");
+    const body = sanitize(input.body).trim();
+    if (body.length > 2000 || !this.publicMetadataText(body) || await this.withholds("review note", body, task)) throw new PreEffectToolRefusal("reply body exceeds its limit or is withheld by privacy policy; revise it and retry hub_task_pr_reply");
+    current();
+    const reply = await postTaskPullRequestReply({ repo, pr, branch, thread: input.thread, body, current }, this.d.sdlc?.gh ?? sdlcGh);
+    const row = this.d.board.get(task.id);
+    if (!row || row.created !== task.created) throw new Error("GitHub posted the reply but its task history is unavailable; inspect the recorded thread before retrying");
+    this.d.board.update(task.id, by, "PR thread reply", {}, `PR #${pr}, reply ${reply}`);
+    return { pr, reply };
   }
 
   /** Commit the managed owner worktree for a check and bind its exact head through the board. */

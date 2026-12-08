@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Sandboxed task owners can reply to review threads on their task's recorded PR through the hub (Refs #2002).
 - The task PR read marks its thread text `untrusted` with a note, and says the PR has not caught up with the filed head instead of a generic refusal when the PR still shows its previous head (Refs #2002).
 - The hub pins `@staix/agent-review` 0.23.0 exactly and accepts AREV contract 2.0.x (published 2026-12-08 06:43 UTC). The round signal counts fewer changes requested when blockers were resolved as accepted or false positive, and the gate fails a record whose reviewer family arev cannot name unless REVIEW.md allows same-family reviews; claude, codex, kimi and qwen are named (Refs #2024).
 

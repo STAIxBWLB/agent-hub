@@ -6714,3 +6714,13 @@ bodies, truncation flags and the configured required check states at the
 recorded head. It refuses stale heads, missing ownership or private work.
 Credentials and raw subprocess output stay on the host. S4 covers reading
 threads. Posting replies is a separate follow-up under #2002.
+
+## Thread reply contract
+
+The hub accepts a reply only from the current owner of an `in_progress` or
+`changes_requested` task, on a review thread belonging to the pull request
+recorded on that task in its repository. The hub sanitizes and caps the body.
+This operation supports replies only. Resolution, editing, deletion and review
+submission have no entry point. The GitHub credential stays on the host. PII
+tasks and private turns are refused. Each posted reply is recorded in the task
+history by its identifiers.

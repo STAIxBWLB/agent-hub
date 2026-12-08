@@ -1,3 +1,4 @@
+import { PreEffectToolRefusal } from "./tool-refusal.ts";
 import { latestCheckRuns, parsePrEvidence, type PrEvidence, type SdlcGh } from "./sdlc.ts";
 import { sanitize } from "./envelope.ts";
 import { GITHUB_PAGE_SIZE, GITHUB_READ_DEADLINE_MS } from "./github-import.ts";
@@ -142,4 +143,52 @@ export async function readTaskPullRequest(input: TaskPullRequestInput, run: Sdlc
     return { name, state: !complete || matching.length > 1 ? "unknown" as const : matching[0]?.state ?? "missing" as const };
   });
   return { pr, head: commit, draft: row.isDraft, threads: threadView, threadsTruncated: threads.pageInfo.hasNextPage, checks, untrusted: true, note: TASK_PR_NOTE };
+}
+
+const REPLY_TARGET_QUERY = `query($owner:String!,$name:String!,$number:Int!) {
+  repository(owner:$owner,name:$name) {
+    nameWithOwner
+    pullRequest(number:$number) {
+      number state headRefName isCrossRepository headRepository { nameWithOwner }
+      reviewThreads(first:20) { nodes { id comments(first:1) { nodes { databaseId } } } }
+    }
+  }
+}`;
+
+export async function postTaskPullRequestReply(
+  input: Pick<TaskPullRequestInput, "repo" | "pr" | "branch" | "current"> & { thread: string; body: string },
+  run: SdlcGh,
+): Promise<number> {
+  const { repo, pr, branch, thread, body, current } = input;
+  const refuse = () => new PreEffectToolRefusal("review thread is not available on the recorded open PR; inspect hub_task_pr before replying");
+  if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/.test(repo) ||
+      !Number.isSafeInteger(pr) || pr < 1 || !/^[A-Za-z0-9_=-]{1,128}$/.test(thread)) throw refuse();
+  const [owner, name] = repo.split("/");
+  current();
+  const result = await run(["api", "graphql", "--hostname", "github.com", "-f", `query=${REPLY_TARGET_QUERY}`,
+    "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${pr}`], 10_000, undefined, 64 * 1024);
+  current();
+  if (result.code !== 0 || Buffer.byteLength(result.stdout) > 64 * 1024) throw refuse();
+  let parsed;
+  try { parsed = JSON.parse(result.stdout); } catch { throw refuse(); }
+  const repository = parsed?.data?.repository, row = repository?.pullRequest;
+  const sameRepo = (value: unknown) => typeof value === "string" && value.toLowerCase() === repo.toLowerCase();
+  const threads = row?.reviewThreads?.nodes;
+  if (parsed?.errors !== undefined || !sameRepo(repository?.nameWithOwner) || row?.number !== pr ||
+      row.state !== "OPEN" || row.headRefName !== branch || row.isCrossRepository !== false ||
+      !sameRepo(row.headRepository?.nameWithOwner) || !Array.isArray(threads) || threads.length > 20) throw refuse();
+  const matches = threads.filter(candidate => candidate?.id === thread);
+  const parent = matches[0]?.comments?.nodes?.[0]?.databaseId;
+  if (matches.length !== 1 || !Number.isSafeInteger(parent) || parent < 1) throw refuse();
+
+  // The POST endpoint binds the comment to this PR. A reply does not change thread resolution or review state.
+  current();
+  const uncertain = () => new Error("GitHub reply outcome is uncertain; inspect the recorded thread before retrying");
+  try {
+    const posted = await run(["api", `repos/${repo}/pulls/${pr}/comments/${parent}/replies`,
+      "--hostname", "github.com", "--method", "POST", "-f", `body=${body}`, "--jq", ".id"], 10_000, undefined, 4096);
+    const id = Number(posted.stdout.trim());
+    if (posted.code !== 0 || !/^[1-9][0-9]*$/.test(posted.stdout.trim()) || !Number.isSafeInteger(id)) throw uncertain();
+    return id;
+  } catch { throw uncertain(); }
 }
