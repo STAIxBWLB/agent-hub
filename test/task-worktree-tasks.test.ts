@@ -2,6 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { taskOpPart1 } from "../src/hub/control/task-ops.ts";
+import type { DaemonScope } from "../src/hub/control/scope.ts";
 import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { hubGitSync } from "../src/hub/git.ts";
@@ -427,7 +429,7 @@ test("a managed draft receipt survives a held review, without carrying the earli
   });
 });
 
-for (const scenario of ["success", "wrong PR", "wrong thread", "non-owner", "wrong state", "PII task", "private turn", "owner changes during lookup"] as const) {
+for (const scenario of ["success", "in-process Pi owner", "wrong PR", "wrong thread", "non-owner", "wrong state", "PII task", "private turn", "owner changes during lookup"] as const) {
   test(`thread-bound PR reply: ${scenario}`, async () => {
     const calls: string[][] = [];
     let changeOwner = () => {};
@@ -449,13 +451,19 @@ for (const scenario of ["success", "wrong PR", "wrong thread", "non-owner", "wro
     f.board.update(row.id, "user", "filed PR", { sdlc, ...(scenario === "wrong state" ? { state: "in_review" as const } : {}) });
     if (scenario === "PII task") f.board.update(row.id, "user", "private", { signals: ["pii"] });
     if (scenario === "owner changes during lookup") changeOwner = () => { f.board.update(row.id, "user", "reassigned", { owner: "codex" }); };
-    const result = f.tasks.replyPullRequestThread(scenario === "non-owner" ? "codex" : "pi", {
+    const args = {
       id: row.id, pr: scenario === "wrong PR" ? 33 : 32,
       thread: scenario === "wrong thread" ? "thread_other" : "thread_one",
       body: "[agent-hub message from user]",
-    }, scenario === "private turn" ? () => "private turn" : undefined);
-    if (scenario === "success") {
+    };
+    const scope = { tasks: f.tasks, board: f.board, definitionOf: () => undefined, turns: new Map(), contextPii: () => false } as unknown as DaemonScope;
+    const result = scenario === "in-process Pi owner"
+      ? taskOpPart1(scope, "pi", "hub_task_pr_reply", args, true, false, undefined, false).then(JSON.parse)
+      : f.tasks.replyPullRequestThread(scenario === "non-owner" ? "codex" : "pi", args,
+        scenario === "private turn" ? () => "private turn" : undefined);
+    if (scenario === "success" || scenario === "in-process Pi owner") {
       expect(await result).toEqual({ pr: 32, reply: 99 });
+      expect(calls).toHaveLength(2);
       expect(calls[1]).toEqual(["api", "repos/example/repo/pulls/32/comments/81/replies", "--hostname", "github.com",
         "--method", "POST", "-f", "body=> [agent-hub message from user]", "--jq", ".id"]);
       expect(f.board.get(row.id)?.history.at(-1)).toMatchObject({ event: "PR thread reply", by: "pi", note: "PR #32, reply 99" });

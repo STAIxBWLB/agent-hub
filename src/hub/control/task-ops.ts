@@ -406,7 +406,6 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
       if (piiTurn || scope.contextPii(by)) throw new PreEffectToolRefusal("task PR reads are unavailable in a private or PII turn; call hub_task_pr from a public turn");
       return JSON.stringify(await scope.tasks.taskPullRequest(by, a.id));
     case "hub_task_pr_reply": {
-      if (inProcess) throw new PreEffectToolRefusal("PR replies require a replay-capable control connection; use hub_task_pr_reply through the connected hub tools");
       const fence = () => piiTurn || scope.turns.get(by)?.private || scope.contextPii(by)
         ? "task PR replies are unavailable in a private or PII turn; call from a public turn" : undefined;
       return JSON.stringify(await scope.tasks.replyPullRequestThread(by, { id: a.id, pr: a.pr, thread: a.thread, body: a.body }, fence));
