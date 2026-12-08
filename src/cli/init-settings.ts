@@ -180,8 +180,8 @@ function editObject(text: string, span: ObjectSpan, head: string, tail: readonly
 }
 
 /** The current text of each file init may write (`null` when absent), and what the plan makes of them. */
-export type InitSettingTexts = Record<InitSettingFile, string | null>;
-export interface InitSettingsPlan { rows: InitSettingRow[]; next: Partial<Record<InitSettingFile, string>>; }
+type InitSettingTexts = Record<InitSettingFile, string | null>;
+interface InitSettingsPlan { rows: InitSettingRow[]; next: Partial<Record<InitSettingFile, string>>; }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 function parseJsonObject(file: string, text: string): Record<string, unknown> {

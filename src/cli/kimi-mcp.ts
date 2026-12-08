@@ -7,7 +7,7 @@ export const KIMI_MCP_FILE = ".kimi-code/mcp.json";
 type Document = Record<string, unknown> & { mcpServers?: Record<string, unknown> };
 
 /** No writes: the daemon uses this check before an ACP launch to avoid a second hub connection. */
-export function kimiMcpDocument(cwd: string): Document {
+function kimiMcpDocument(cwd: string): Document {
   const directory = join(cwd, ".kimi-code"), file = join(cwd, KIMI_MCP_FILE);
   const dir = lstatSync(directory, { throwIfNoEntry: false });
   if (dir && (!dir.isDirectory() || dir.isSymbolicLink())) throw new Error(".kimi-code must be a project directory, not a link");

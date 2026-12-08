@@ -5,8 +5,8 @@ export type ReleaseGuardRequest =
   | { kind: "npm-publish" };
 export interface ReleasePushUpdate { localRef: string; localOid: string; remoteRef: string; remoteOid: string; version: string; }
 type Refusal = { ok: false; reason: string };
-export type ReleaseGuardParse = { ok: true; request: ReleaseGuardRequest } | Refusal;
-export type ReleasePushParse = { ok: true; remoteName: string; remoteUrl: string; updates: ReleasePushUpdate[]; stdin: string } | Refusal;
+type ReleaseGuardParse = { ok: true; request: ReleaseGuardRequest } | Refusal;
+type ReleasePushParse = { ok: true; remoteName: string; remoteUrl: string; updates: ReleasePushUpdate[]; stdin: string } | Refusal;
 const refuse = (): Refusal => ({ ok: false, reason: "release target is ambiguous, unsupported or invalid" });
 const SEMVER = /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:[+][0-9A-Za-z.-]+)?$/;
 const oid = (value: string) => /^[0-9a-f]{40}$/.test(value);

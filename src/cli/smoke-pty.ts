@@ -10,7 +10,7 @@ const MAX_TIMEOUT_MS = 120_000;
 const SCRIPT = "/usr/bin/script";
 const PTY_COMMAND = '/bin/stty rows 40 cols 120 || exit 125; exec "$@"';
 
-export interface PtyOptions {
+interface PtyOptions {
   cwd: string;
   env: NodeJS.ProcessEnv;
   timeoutMs: number;
@@ -19,7 +19,7 @@ export interface PtyOptions {
   ready?: () => Promise<void>;
 }
 
-export interface PtyResult {
+interface PtyResult {
   outcome: "exited" | "completed" | "timeout" | "aborted" | "failed";
   exitCode: number | null;
   outputBytes: number;

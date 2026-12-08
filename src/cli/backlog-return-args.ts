@@ -8,8 +8,8 @@
  * these exact tokens. `--reserved=<peer>` is the same as `--reserved <peer>`.
  */
 const PEER = /^[a-z][a-z0-9-]{0,31}$/;
-export type BacklogReturn = { ok: true; value: { reason: string; fields?: { reserved: string | null } } } | { ok: false; error: string };
-export const BACKLOG_RETURN_USAGE = "usage: ahub backlog return <task> <revision> <reason...> [--reserved <peer> | --unreserve]";
+type BacklogReturn = { ok: true; value: { reason: string; fields?: { reserved: string | null } } } | { ok: false; error: string };
+const BACKLOG_RETURN_USAGE = "usage: ahub backlog return <task> <revision> <reason...> [--reserved <peer> | --unreserve]";
 
 export function parseBacklogReturn(words: readonly string[]): BacklogReturn {
   const fail = (error: string): { ok: false; error: string } => ({ ok: false, error: `${BACKLOG_RETURN_USAGE}; ${error}` });

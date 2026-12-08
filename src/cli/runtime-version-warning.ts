@@ -51,7 +51,7 @@ export function globalUpdateAfterUpgrade(target: unknown, cli: unknown, plugin: 
   ];
 }
 
-export interface GlobalUpdateInputs {
+interface GlobalUpdateInputs {
   /** The daemon this upgrade installs. */
   target: string;
   /** This process's own version. */

@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync,
 import { join } from "node:path";
 import { cliCommandLabel } from "./identity.ts";
 
-export interface CliAudit {
+interface CliAudit {
   v: 1; id: string; at: number; peer: string; command: string; outcome: "run" | "refused" | "invalid" | "delegated"; instructed?: true;
 }
 const MAX_FILES = 256;

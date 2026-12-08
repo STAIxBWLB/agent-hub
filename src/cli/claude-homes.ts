@@ -5,13 +5,13 @@ import { launcherOf, recordPath, MAX_COMMAND_MS, type ProcessIdentity } from "./
 import { CLAUDE_PLUGIN_INVENTORY, PLUGIN, nextStep, pluginState, type InstalledPlugin, type Marketplace, type PluginState, type SetupStep } from "./setup.ts";
 import { checkClaudeProfileHook, type ClaudeProfileHookCheck, type ClaudeProfileHookOptions } from "./claude-profile-hook.ts";
 
-export type ClaudeHomeSource = "environment" | "default" | "recorded-launch" | "declared";
+type ClaudeHomeSource = "environment" | "default" | "recorded-launch" | "declared";
 /** `label` (#1810) is the declared account label of a home the person declared in `accounts`; setup shows it beside the home and the hub never derives one. */
 export interface ClaudeHome { path: string; exists: boolean; sources: ClaudeHomeSource[]; label?: string }
 /** The caller selects Claude channel peers from the resolved project catalog, never from an id spelling. */
 export interface ClaudeHomeProject { root: string; stateDir: string; instanceId: string; claudePeers: readonly string[] }
-export interface ClaudeHomeDiscovery { homes: ClaudeHome[]; notices: string[]; complete: boolean }
-export interface ClaudeHomeDiscoveryInput {
+interface ClaudeHomeDiscovery { homes: ClaudeHome[]; notices: string[]; complete: boolean }
+interface ClaudeHomeDiscoveryInput {
   home: string;
   env: NodeJS.ProcessEnv;
   projects?: readonly ClaudeHomeProject[];
@@ -86,7 +86,7 @@ export function claudeHomeEnvironment(home: Pick<ClaudeHome, "path">, env: NodeJ
   return { ...env, CLAUDE_CONFIG_DIR: home.path };
 }
 
-export interface ClaudeHomeProbeOptions { env: NodeJS.ProcessEnv; timeoutMs: number }
+interface ClaudeHomeProbeOptions { env: NodeJS.ProcessEnv; timeoutMs: number }
 /** Implementations must enforce timeoutMs at their subprocess boundary. Only the two JSON reads are requested. */
 export type ClaudeHomeProbe = (argv: readonly string[], options: ClaudeHomeProbeOptions) => { status: number; stdout: string } | Promise<{ status: number; stdout: string }>;
 export interface ClaudeHomeCheck {

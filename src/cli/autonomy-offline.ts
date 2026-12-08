@@ -9,7 +9,7 @@ import { readInstanceConfigLayers, readInstanceRoleConfig } from "../hub/instanc
 import { checkSettingValue, settingDef, settingText, writeAutonomyPreset } from "../hub/settings.ts";
 import type { Project } from "../hub/registry.ts";
 
-export interface OfflineAutonomyPlan { fingerprint: string; operations: AutonomyOperation[]; lines: string[] }
+interface OfflineAutonomyPlan { fingerprint: string; operations: AutonomyOperation[]; lines: string[] }
 type Target = Pick<Project, "root" | "stateDir">;
 function scopeOf(root: string) {
   const directory = lstatSync(join(root, ".agenthub"), { throwIfNoEntry: false });

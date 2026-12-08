@@ -6,7 +6,7 @@ import type { StartMode } from "../hub/start-mode.ts";
  * #1408 R2: `ahub doctor`'s `roles` row. Pure: the caller passes what the loader settled (`roles`, after every ceiling), what the config declared before the ceilings, each peer's effective
  * start mode and the roster. A warning, never a failure, like the other advisory rows: doctor's exit code stays what it was for a project that has not looked at this yet.
  */
-export interface RolesRowInput {
+interface RolesRowInput {
   /** `roles` after the loader's ceilings (what the hub holds). */
   roles: Readonly<Record<string, readonly string[]>>;
   /** The raw `roles` block of the config layers merged, before any ceiling, or undefined when none is declared. */
@@ -14,7 +14,7 @@ export interface RolesRowInput {
   startMode: (peer: string) => StartMode | undefined;
   rostered: (peer: string) => boolean;
 }
-export interface RolesRow { ok: boolean | undefined; detail: string }
+interface RolesRow { ok: boolean | undefined; detail: string }
 
 const holders = (roles: RolesRowInput["roles"], role: string, rostered: (peer: string) => boolean) => Object.keys(roles).filter(peer => roles[peer]!.includes(role) && rostered(peer)).sort();
 

@@ -12,7 +12,7 @@ import type { Project, Registry } from "../hub/registry.ts";
 import { applyOfflineAutonomy, planOfflineAutonomy } from "./autonomy-offline.ts";
 
 export interface PreparedAutonomyProject { lines: string[]; apply(): Promise<string[]>; close(): void }
-export interface AllProjectAutonomyPorts {
+interface AllProjectAutonomyPorts {
   home: string;
   environment: string;
   projects: readonly Project[];

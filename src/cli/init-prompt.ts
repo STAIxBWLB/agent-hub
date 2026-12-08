@@ -29,7 +29,7 @@ export interface InitPromptPorts {
 export interface InitAnswers { request: InitSettingsRequest; profile?: string; shadow: boolean; releaseGuard: boolean }
 
 /** `declined`: the person answered no. `interrupted`: end of input or Ctrl-C. `refused`: a question got no valid answer in three tries. Nothing is written in any of the three. */
-export type InitPromptResult = { ok: true; answers: InitAnswers } | { ok: false; reason: "declined" | "interrupted" | "refused"; message: string };
+type InitPromptResult = { ok: true; answers: InitAnswers } | { ok: false; reason: "declined" | "interrupted" | "refused"; message: string };
 
 /** The four questions that are choices of `ahub init` but not rows of the settings table. */
 const NOT_ROWS: ReadonlySet<string> = new Set(["profile", TRACK_CONFIG, "autonomy", "release-guard", "shadow", ...Object.values(ROLE_FLAGS).map(roleKeyOf)]);
@@ -38,7 +38,7 @@ const NOTHING = "nothing was written";
 const yes = (text: string) => /^(y|yes)$/i.test(text.trim());
 const word = (text: string) => text.trim().toLowerCase();
 
-export interface InitQuestion {
+interface InitQuestion {
   /** The `INIT_SETTINGS` id, or `profile`, `autonomy`, `release-guard`, `shadow` for the four choices that are not rows. */
   id: string;
   label: string;
@@ -83,7 +83,7 @@ const oneOf = (id: string, label: string, values: readonly string[], shown: stri
   read: text => { const w = word(text); if (values.includes(w)) return w; throw new Error(`answer one of ${values.join(", ")}`); },
 });
 
-export interface InitQuestionContext {
+interface InitQuestionContext {
   /** The agent set `ahub setup` chose on this machine (the default shown for the agents question), or `undefined` for the shipped default. */
   machineAgents?: readonly string[];
   /** Effective research default for this new project, read from the trusted setup choice (else off). */

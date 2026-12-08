@@ -5,8 +5,8 @@ import { planSymbolMatches } from "../hub/review-brief.ts";
 // Advisory only: ripwire does not report deleted symbols, so these lists never establish that a plan was or was not followed. The plan names are `plan.symbols`,
 // the same list `withCodeSymbols` reads as `planned` in the review brief (daemon.ts passes `task.plan?.symbols`), not a second source.
 
-export interface ChangedSymbol { id: string; path: string; name: string; kind: string }
-export interface SymbolBlock { state: "known" | "unknown"; complete: boolean; head?: string; matching: ChangedSymbol[]; unplanned: ChangedSymbol[]; untouched: string[] }
+interface ChangedSymbol { id: string; path: string; name: string; kind: string }
+interface SymbolBlock { state: "known" | "unknown"; complete: boolean; head?: string; matching: ChangedSymbol[]; unplanned: ChangedSymbol[]; untouched: string[] }
 
 const MAX_LINES = 40;
 const isPrivate = (task: any): boolean =>

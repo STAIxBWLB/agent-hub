@@ -3,8 +3,8 @@ import type { AutonomyPeerStatus } from "../hub/autonomy.ts";
 import type { ClaudeHomeCheck } from "./claude-homes.ts";
 
 export { autonomyEnvironment } from "../hub/autonomy.ts";
-export const AUTONOMY_USAGE = "usage: ahub autonomy on [--all-projects] [--yes] | off [--all-projects] | status [--json]";
-export interface AutonomyCliPorts {
+const AUTONOMY_USAGE = "usage: ahub autonomy on [--all-projects] [--yes] | off [--all-projects] | status [--json]";
+interface AutonomyCliPorts {
   environment: string;
   request(message: Record<string, unknown>): Promise<Record<string, unknown>>;
   ask(prompt: string): Promise<string | null>;

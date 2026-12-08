@@ -12,7 +12,7 @@ export function supportsBoardColumnMetadata(status: unknown): boolean {
 }
 
 /** The most pages `ahub board` follows (200 rows each): a board larger than this is refused with a cause instead of read forever. */
-export const BOARD_MAX_PAGES = 100;
+const BOARD_MAX_PAGES = 100;
 
 /**
  * #1083: `hub_task_list` answers an agent with `{tasks, total, next?}` and the person's console, or a hub from before the change, with the bare array.

@@ -2,10 +2,10 @@
  * #1054 T4: `ahub results [--unread] [--read <id> | --read-all | --unread-last]`. Pure: argv to one closed request, never a decision about whether it applies (the hub checks
  * that a result exists and is unread). At most one action flag; `--unread` only narrows the list and takes no action.
  */
-export const RESULT_ID = /^cmp-[a-f0-9]{12}$/;
-export type ResultsRequest = { action: "list"; unread: boolean } | { action: "read"; id: string } | { action: "read-all" } | { action: "unread-last" };
-export type ResultsArgs = { ok: true; value: ResultsRequest } | { ok: false; error: string };
-export const RESULTS_USAGE = "usage: ahub results [--unread] [--read <id> | --read-all | --unread-last] [--json] [--color=auto|always|never]";
+const RESULT_ID = /^cmp-[a-f0-9]{12}$/;
+type ResultsRequest = { action: "list"; unread: boolean } | { action: "read"; id: string } | { action: "read-all" } | { action: "unread-last" };
+type ResultsArgs = { ok: true; value: ResultsRequest } | { ok: false; error: string };
+const RESULTS_USAGE = "usage: ahub results [--unread] [--read <id> | --read-all | --unread-last] [--json] [--color=auto|always|never]";
 
 export function parseResultsArgs(args: readonly string[]): ResultsArgs {
   const fail = (error: string): { ok: false; error: string } => ({ ok: false, error: `${RESULTS_USAGE}; ${error}` });

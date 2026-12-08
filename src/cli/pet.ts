@@ -36,8 +36,8 @@ export function parseNeedsSummary(raw: unknown): NeedsSummary | undefined {
   return { act: row.act, watch: row.watch, state: row.state as NeedsSummary["state"], ...(first ? { first } : {}) };
 }
 
-export interface PetView { summary?: NeedsSummary; unavailable: boolean; runnerUnknown?: boolean }
-export interface PetRecoveryReader { lock(): string | undefined; runner(id: string): number | "unknown" | undefined }
+interface PetView { summary?: NeedsSummary; unavailable: boolean; runnerUnknown?: boolean }
+interface PetRecoveryReader { lock(): string | undefined; runner(id: string): number | "unknown" | undefined }
 const recoveryReader: PetRecoveryReader = { lock: recoveryLock, runner: recoveryRunner };
 
 /** A recovery lock is read-only evidence; this function never resumes or changes an operation. */

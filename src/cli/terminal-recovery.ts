@@ -21,7 +21,7 @@ import type { ControlClient } from "../hub/control-client.ts";
 import { warnLine } from "./warn-line.ts";
 
 /** The only terminal commands used by this adapter. Keep this list in sync with Orca's public CLI. */
-export type OrcaTerminalCommand = "list" | "show" | "wait" | "close" | "create";
+type OrcaTerminalCommand = "list" | "show" | "wait" | "close" | "create";
 
 export interface CommandResult {
   /** Bun's name for the process exit status. */
@@ -73,7 +73,7 @@ export interface TerminalBinding {
   launchMetadata: LaunchMetadata;
 }
 
-export interface RecoveryBlocker {
+interface RecoveryBlocker {
   code:
     | "project-root-mismatch"
     | "stale-terminal"
@@ -99,12 +99,12 @@ export interface RecoveryBlocker {
 }
 
 /** Read-only evidence for one already recorded terminal, never a session-selection result. */
-export interface SavedTerminalInspection {
+interface SavedTerminalInspection {
   state: "present" | "orphaned" | "missing" | "changed" | "unknown";
   blocker?: RecoveryBlocker;
 }
 
-export interface TerminalInspection {
+interface TerminalInspection {
   bindings: TerminalBinding[];
   /** A map is convenient for callers recovering both peers at once. */
   byPeer: Partial<Record<TerminalPeer, TerminalBinding>>;
@@ -124,15 +124,15 @@ export interface OrphanedTerminal {
   root: string;
 }
 
-export interface IdleResult {
+interface IdleResult {
   satisfied: boolean;
   manualRequired: boolean;
   blockers: RecoveryBlocker[];
 }
 
-export type RestorationStatus = "restored" | "manual-required";
+type RestorationStatus = "restored" | "manual-required";
 
-export interface RestorationResult {
+interface RestorationResult {
   status: RestorationStatus;
   manualRequired: boolean;
   peer: TerminalPeer;
@@ -141,14 +141,14 @@ export interface RestorationResult {
   blockers: RecoveryBlocker[];
 }
 
-export interface TerminalCloseResult {
+interface TerminalCloseResult {
   closed: boolean;
   manualRequired: boolean;
   binding: TerminalBinding;
   blockers: RecoveryBlocker[];
 }
 
-export interface TerminalCreateResult {
+interface TerminalCreateResult {
   created: boolean;
   ready: boolean;
   manualRequired: boolean;
@@ -319,7 +319,7 @@ async function run(runner: CommandRunner, argv: readonly string[]): Promise<unkn
   return value;
 }
 
-export class OrcaCommandError extends Error {
+class OrcaCommandError extends Error {
   constructor(public readonly blocker: RecoveryBlocker) {
     super(blocker.message);
     this.name = "OrcaCommandError";
@@ -494,7 +494,7 @@ function writeLaunchRecords(stateDir: string, rows: unknown[]): void {
  * #215: live when the recorded process signature matches; gone when the pid no longer exists (ESRCH) or another
  * process holds it now; unknown when the pid exists but its identity cannot be read. Unknown is never gone.
  */
-export type LauncherState = "live" | "gone" | "unknown";
+type LauncherState = "live" | "gone" | "unknown";
 async function launcherState(row: RecordedTerminalLaunch, identity: ProcessIdentity, legacy: ProcessIdentity): Promise<LauncherState> {
   let current: string | undefined;
   try { current = await identity(row.launcherPid) || undefined; } catch { /* unreadable: decided by the pid probe */ }

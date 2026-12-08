@@ -8,7 +8,7 @@ import type { PlannedProject } from "./upgrade.ts";
 
 /** Host-selected native launch gates, never inferred from a peer's spelling or a reviewer policy. */
 export interface RecoveryVersionGate { peer: string; compatId: CompatId; command?: readonly string[] }
-export interface RecoveryVersionObservation {
+interface RecoveryVersionObservation {
   peer: string;
   compatId: CompatId;
   state: "accepted" | "refused" | "unknown";
@@ -16,7 +16,7 @@ export interface RecoveryVersionObservation {
   /** Fixed guidance only: never native output, executable paths or target exception text. */
   message: string;
 }
-export interface RecoveryVersionPorts {
+interface RecoveryVersionPorts {
   run: RunCommand;
   /** The caller revalidates the verified target root/digest and its own authority across awaits. */
   current(): boolean;
