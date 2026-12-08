@@ -11,6 +11,7 @@ interface StartupRoleScope {
   readonly config: HubConfig;
   readonly catalog: ReturnType<typeof loadRoleCatalog>;
   readonly resolvedProfile: ReturnType<typeof resolveProfile>;
+  readonly prepareRoleSelection: (peer: string) => void;
   readonly roleAssignments: ReturnType<typeof catalogAssignments>;
   readonly definitionOf: ReturnType<typeof createProjectAdapterCatalog>["definitionOf"];
   readonly lifecycleConfig: SdlcConfig;
@@ -20,9 +21,9 @@ interface StartupRoleScope {
 }
 
 export function createStartupRoles(scope: StartupRoleScope) {
-  const { config, catalog, resolvedProfile, roleAssignments, definitionOf, lifecycleConfig, event, log } = scope;
+  const { config, catalog, resolvedProfile, prepareRoleSelection, definitionOf, lifecycleConfig, event, log } = scope;
   const compatibleRoles = (peer: string) => [...catalog.roles.values()].filter(role => role.base.some(base => config.roles[peer]?.includes(base))).map(role => role.id).sort();
-  const configuredRoles = (peer: string) => selectedRoles(peer, config.roles, roleAssignments, catalog).map(role => role.id);
+  const configuredRoles = (peer: string) => selectedRoles(peer, config.roles, scope.roleAssignments, catalog).map(role => role.id);
   const dataRoleContract = (peer: string, contract: string) => config.data?.readonly.length && definitionOf(peer)?.trust.hubSandboxed === true
     ? contract + "\nManaged bash/git are filesystem read-only while data.readonly is active. Read data and return stdout; use managed write/edit only for unprotected outputs."
     : contract;
@@ -39,11 +40,10 @@ export function createStartupRoles(scope: StartupRoleScope) {
     const value = active ? prepared ?? null : configured;
     return { value, values: compatibleRoles(peer), ...(JSON.stringify(value) !== JSON.stringify(desired) ? { pending: desired } : {}), ...(note ? { note } : active && !prepared ? { note: "Current session guidance is unconfirmed; configuration is not receipt of model consumption." } : {}) };
   }
-  const prepareRoleSelection = (peer: string) => { roleAssignments[peer] = catalogAssignments(config.catalog_roles)[peer] ?? resolvedProfile.catalog_roles[peer] ?? []; };
   function sessionRoleContract(peer: string): string {
     try {
       prepareRoleSelection(peer);
-      const selected = selectedRoles(peer, config.roles, roleAssignments, catalog);
+      const selected = selectedRoles(peer, config.roles, scope.roleAssignments, catalog);
       preparedSessionRoles.set(peer, selected.map(role => role.id));
       preparedSessionRoleIdentities.set(peer, selected.map(roleIdentity));
       if (selected.length) event({ type: "role", peer, actor: "config", stage: "prepared", roles: selected.map(roleIdentity) });
@@ -58,5 +58,5 @@ export function createStartupRoles(scope: StartupRoleScope) {
       return fallback;
     }
   }
-  return { compatibleRoles, preparedSessionRoles, preparedSessionRoleIdentities, roleState, prepareRoleSelection, sessionRoleContract };
+  return { compatibleRoles, preparedSessionRoles, preparedSessionRoleIdentities, roleState, sessionRoleContract };
 }

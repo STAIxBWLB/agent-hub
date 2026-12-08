@@ -777,8 +777,10 @@ export async function startDaemon(opts: DaemonOptions) {
     else if (reviewerAccountingRelevant(entry)) reviewerJournalRows.push(stamped);
     return committed;
   };
-  const { compatibleRoles, preparedSessionRoles, preparedSessionRoleIdentities, roleState, prepareRoleSelection, sessionRoleContract } = createStartupRoles({
-    config, catalog, resolvedProfile, roleAssignments, definitionOf, lifecycleConfig, event, log,
+  const prepareRoleSelection = (peer: string) => { roleAssignments[peer] = catalogAssignments(config.catalog_roles)[peer] ?? resolvedProfile.catalog_roles[peer] ?? []; };
+  const { compatibleRoles, preparedSessionRoles, preparedSessionRoleIdentities, roleState, sessionRoleContract } = createStartupRoles({
+    config, catalog, resolvedProfile, definitionOf, lifecycleConfig, event, log, prepareRoleSelection,
+    get roleAssignments() { return roleAssignments; },
     get bus() { return bus; },
   });
   const { researchPending, writeResearch, recordResearch } = createStartupResearch({
