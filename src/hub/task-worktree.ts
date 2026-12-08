@@ -70,6 +70,11 @@ export interface TaskWorktreeOptions {
   /** `originVerdict`: true pushes, false refuses, undefined (or no callback) commits without pushing. */
   pushAllowed?: (urls: string[]) => boolean | undefined;
   now?: () => number;
+  /**
+   * Test seam: the bound of the two `ls-remote` probes, so a test can make one that cannot answer give up quickly instead of waiting out
+   * PROBE_TIMEOUT_MS. Production leaves it unset; nothing else may shorten a probe, and a push never uses this bound (#2002 S1c).
+   */
+  probeTimeoutMs?: number;
   /** Test seam: runs after the staged change was validated and before the hub commits it, where a sandboxed peer could race the worktree's own index. */
   beforeCommit?: () => void;
   /**
@@ -102,6 +107,7 @@ const FAILURE_PATTERNS: Record<TaskWorktreeStep, readonly (readonly [RegExp, str
   ],
   push: [
     [/non-fast-forward|fetch first|\[rejected\]|stale info/, "rejected"],
+    [/not a git repository|does not appear to be a git repository/, "repository"],
     [/authentication failed|could not read username|permission denied|access denied|terminal prompts disabled/, "auth"],
     [/could not resolve host|connection refused|connection timed out|network is unreachable|operation timed out|tls|ssl/, "network"],
   ],
@@ -207,6 +213,9 @@ export class TaskWorktrees implements TaskWorktreePort {
   }
   private key = (peer: PeerId, task: number) => `${peer}-${task}`;
 
+  /** The probe bound in force: PROBE_TIMEOUT_MS unless a test supplied one through the options seam. */
+  private probeBound(): number { return this.o.probeTimeoutMs ?? PROBE_TIMEOUT_MS; }
+
   /**
    * Whether the REPOSITORY's own configuration lets the hub run git on it (F-worktree-config-scope). The guard is against configuration a repository or a peer can plant:
    * the shared `.git/config` (`--local`, which a linked worktree reads too) and, where `extensions.worktreeConfig` is on, the worktree's own `config.worktree`. The person's
@@ -288,7 +297,7 @@ export class TaskWorktrees implements TaskWorktreePort {
   private async rebasedOntoDefault(tip: string, ids: TaskLogIds): Promise<boolean> {
     const parent = this.git(["rev-parse", "--verify", "--quiet", `${tip}^`]).stdout.trim();
     if (!SHA.test(parent)) return false;
-    const run = await this.gitAsync(["ls-remote", "--symref", "origin", "HEAD"], this.root, PROBE_TIMEOUT_MS, {}, true);
+    const run = await this.gitAsync(["ls-remote", "--symref", "origin", "HEAD"], this.root, this.probeBound(), {}, true);
     if (run.status !== 0) { this.logged("probe", run, ids); return false; }
     const lines = run.stdout.split("\n").map(line => line.trim()).filter(Boolean);
     // `git ls-remote --symref origin HEAD` answers `ref: refs/heads/<default> HEAD` and then that branch's commit; a remote that names no default branch answers neither.
@@ -308,7 +317,7 @@ export class TaskWorktrees implements TaskWorktreePort {
    * Undefined when the read fails, so a caller pushes rather than trusting a probe it could not make.
    */
   private async remoteHead(path: string, branch: string, ids: TaskLogIds): Promise<string | undefined> {
-    const run = await this.gitAsync(["ls-remote", "origin", `refs/heads/${branch}`], path, PROBE_TIMEOUT_MS, {}, true);
+    const run = await this.gitAsync(["ls-remote", "origin", `refs/heads/${branch}`], path, this.probeBound(), {}, true);
     if (run.status !== 0) { this.logged("probe", run, ids); return undefined; }
     const lines = run.stdout.split("\n").map(line => line.trim()).filter(Boolean);
     // `ls-remote` matches its pattern against the tail of a ref, so a remote branch named `x/refs/heads/<branch>` answers this query too. Only a line
