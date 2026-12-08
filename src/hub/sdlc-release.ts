@@ -83,7 +83,8 @@ export function verifiedProjectChecker(root: string, command: ProjectChecker): s
     if (hash.status === 0 && hash.stdout?.trim() === command.blob) return path;
   } catch { /* unavailable checkout evidence */ }
 }
-async function readDocEvidence(root: string, timeoutMs = 10_000): Promise<DocEvidence | undefined> {
+// used-by: test/check-docs.test.ts (reached through a string run with `bun -e`)
+export async function readDocEvidence(root: string, timeoutMs = 10_000): Promise<DocEvidence | undefined> {
   const read = await readDocEvidenceDetailed(root, timeoutMs);
   return "evidence" in read ? read.evidence : undefined;
 }
