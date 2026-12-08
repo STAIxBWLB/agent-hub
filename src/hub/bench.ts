@@ -12,7 +12,7 @@ import type { Addon, AddonName } from "./tooling.ts";
 export const BENCH_SCHEMA = "agent-hub.bench/v1";
 
 export interface SuiteTask { id: string; title: string; detail?: string; class?: string; owner?: string; ref: string; setup?: string; verify: string; timeout_s: number }
-export interface Suite { name: string; tasks: SuiteTask[] }
+interface Suite { name: string; tasks: SuiteTask[] }
 
 const TASK_FIELDS = new Set(["id", "title", "detail", "class", "owner", "ref", "setup", "verify", "timeout_s"]);
 const CLASSES = new Set(["plan", "implement", "bulk_edit", "test", "review", "summarize", "triage"]);
@@ -45,7 +45,7 @@ export function parseSuite(text: string): Suite {
 export const suiteHash = (text: string): string => createHash("sha256").update(text).digest("hex");
 
 export interface Fingerprint { peers: { id: string; model?: string; permissionMode?: string; addons?: Addon[] }[]; routingHash: string | null; hubVersion: string }
-export interface RunHeader {
+interface RunHeader {
   schema: typeof BENCH_SCHEMA; kind: "run"; run: string; suite: string; suiteHash: string; arm: string; fingerprint: Fingerprint;
   version: string; startedAt: string; tasks: number; repeats: number; runner: { pid: number; signature: string | null };
   /** Task ids in run order, so a running run can name the attempt in progress. */
@@ -68,11 +68,11 @@ export interface Attempt {
   schema: typeof BENCH_SCHEMA; kind: "attempt"; run: string; arm?: string; task: string; repeat: number; outcome: Outcome; error?: AttemptError;
   verifyExit: number | null; hubTask: number | null; startedAt: string; endedAt: string; ms: number; metrics: AttemptMetrics | null;
 }
-export interface RunEnd { schema: typeof BENCH_SCHEMA; kind: "end"; run: string; endedAt: string; stopped?: "timeout" | "interrupted" | "error" }
-export type BenchRecord = RunHeader | Attempt | RunEnd;
-export interface BenchRun { header: RunHeader; attempts: Attempt[]; end?: RunEnd; state: "running" | "finished" | "stopped" | "interrupted" | "unknown" }
+interface RunEnd { schema: typeof BENCH_SCHEMA; kind: "end"; run: string; endedAt: string; stopped?: "timeout" | "interrupted" | "error" }
+type BenchRecord = RunHeader | Attempt | RunEnd;
+interface BenchRun { header: RunHeader; attempts: Attempt[]; end?: RunEnd; state: "running" | "finished" | "stopped" | "interrupted" | "unknown" }
 
-export const benchDir = (home = hubHome()): string => join(home, "bench");
+const benchDir = (home = hubHome()): string => join(home, "bench");
 export const runFile = (run: string, home = hubHome()): string => join(benchDir(home), `${run}.jsonl`);
 export function appendBench(record: BenchRecord, home = hubHome()): void {
   mkdirSync(benchDir(home), { recursive: true, mode: 0o700 });
@@ -148,7 +148,7 @@ export function mulberry32(seed: number): () => number {
 }
 export const MIN_ATTEMPTS = 5;
 type MeasureName = "passRate" | "firstPassRate" | "tokensMedian" | "wallMsMedian";
-export interface Comparison {
+interface Comparison {
   arms: { arm: string; runs: number; measures: Measures }[];
   /** Each other arm against the first: the difference and its 95% bootstrap interval; inconclusive below MIN_ATTEMPTS. */
   differences: { arm: string; measure: MeasureName; diff: number | null; low: number | null; high: number | null; inconclusive: boolean }[];

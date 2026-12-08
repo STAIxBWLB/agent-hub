@@ -5,15 +5,15 @@ import { PERMISSION_MODES, type PermissionMode } from "./permission-mode.ts";
 import { isRecord as object } from "../primitives.ts";
 
 export type AutonomyEnvironment = string;
-export type AutonomyForm = "tui" | "headless";
+type AutonomyForm = "tui" | "headless";
 export interface AutonomyOperation { key: string; value: unknown; store: "config" | "runtime" }
-export interface AutonomySetting { store: "config" | "runtime"; values?: readonly string[]; locked?: string }
+interface AutonomySetting { store: "config" | "runtime"; values?: readonly string[]; locked?: string }
 export type AutonomySettingLookup = (key: string) => AutonomySetting | undefined;
 export interface AutonomyKindPreset {
   permission: Record<AutonomyForm, PermissionMode | null>;
   start: Record<MatrixEnvironment, AutonomyForm | null> & Record<string, AutonomyForm | null>;
 }
-export interface AutonomyEnvironmentPreset { matrixEnvironment: MatrixEnvironment; aliases: string[]; terminalOpen: string[] | null; instruction: string; detect: { priority: number; variable?: string; terminal?: boolean } }
+interface AutonomyEnvironmentPreset { matrixEnvironment: MatrixEnvironment; aliases: string[]; terminalOpen: string[] | null; instruction: string; detect: { priority: number; variable?: string; terminal?: boolean } }
 export interface AutonomyPreset {
   schema: 1;
   issue: string;
@@ -23,7 +23,7 @@ export interface AutonomyPreset {
   environments: Record<MatrixEnvironment, AutonomyEnvironmentPreset> & Record<string, AutonomyEnvironmentPreset>;
   kinds: Record<string, AutonomyKindPreset>;
 }
-export interface AutonomyStructuralGuard { verified: boolean; reason: string }
+interface AutonomyStructuralGuard { verified: boolean; reason: string }
 export interface AutonomyPeer {
   id: string;
   kind: string;
@@ -48,7 +48,7 @@ export interface AutonomyPeerStatus {
   floor: AutonomyFloorStatus[];
   missing: string[];
 }
-export interface AutonomyStatusInput {
+interface AutonomyStatusInput {
   environment: AutonomyEnvironment;
   peers: readonly AutonomyPeer[];
   rows?: readonly ConfirmationRow[];

@@ -30,7 +30,7 @@ export function actionPolicyConfig(value?: unknown): ActionPolicyConfig {
 }
 
 /** The classes the floor never lets always_ask drop: with the floor on, release-grade, destructive and foreign-write calls ask whatever the coarse selector says. */
-export const FLOOR_ASKED: readonly ActionClass[] = Object.freeze(["publish", "external-write", "destroy"] as const);
+const FLOOR_ASKED: readonly ActionClass[] = Object.freeze(["publish", "external-write", "destroy"] as const);
 /** The classes that ask under this policy: always_ask, plus every floor class while the floor is on. A disabled policy asks none. */
 export function askedClasses(config: ActionPolicyConfig): ActionClass[] {
   if (!config.enabled) return [];
@@ -48,7 +48,7 @@ export const FLOOR_GUARDS: readonly { readonly asks: string; readonly guard: str
   { asks: "gh release and a release tag", guard: RELEASE_FLOOR_GUARD },
   { asks: "deletion outside the project, a write to another repository", guard: "the peer's native sandbox" },
 ]);
-export const floorGuardText = (): string => FLOOR_GUARDS.map(entry => `${entry.asks}: ${entry.guard}`).join("; ");
+const floorGuardText = (): string => FLOOR_GUARDS.map(entry => `${entry.asks}: ${entry.guard}`).join("; ");
 
 /**
  * One classification's budget for host reads (#999 T3). Every authority read the floor makes goes through `read`: an identical key is answered once from the memo, at most `calls`
@@ -87,7 +87,7 @@ export const FLOOR_CLASS_TABLE: Readonly<Record<string, { readonly action: Actio
   "external-send": { action: "external-write", asks: "mail and posting", guard: null },
 });
 export const FLOOR_CLASSES: readonly string[] = Object.freeze(Object.keys(FLOOR_CLASS_TABLE));
-export interface FloorEnforcementRow { readonly class: string; readonly status: "hub-enforced" | "not-enforced"; readonly reason: string }
+interface FloorEnforcementRow { readonly class: string; readonly status: "hub-enforced" | "not-enforced"; readonly reason: string }
 /**
  * What the hub can say about each floor class for one peer, from the running policy and where the hub sees that peer's calls (`enforcement`, as `actionEnforcement`
  * in the daemon reports it). `hub-enforced`: the hub sees the call first and the class asks under this policy, with the floor on or off. `not-enforced`: it does not,
@@ -106,9 +106,9 @@ export function floorEnforcement(policy: ActionPolicyConfig | undefined, enforce
   return rows;
 }
 
-export interface ActionSessionBudget { readonly peer: string; readonly session: string }
+interface ActionSessionBudget { readonly peer: string; readonly session: string }
 export interface ActionChallenge { readonly classes: readonly ActionClass[] }
-export type ActionDecision = { kind: "native" } | { kind: "ask"; classes: ActionClass[]; challenge?: ActionChallenge } | { kind: "budget"; classes: ActionClass[] };
+type ActionDecision = { kind: "native" } | { kind: "ask"; classes: ActionClass[]; challenge?: ActionChallenge } | { kind: "budget"; classes: ActionClass[] };
 /** `grants` counts the class-budget approvals of this session and policy: a challenge remembers it, so a later approval can tell that another one landed first. */
 interface Session { handle: ActionSessionBudget; policy: string; remaining: Record<ActionClass, number>; grants: Record<ActionClass, number> }
 const empty = (): Record<ActionClass, number> => ({ publish: 0, destroy: 0, "external-write": 0, install: 0 });

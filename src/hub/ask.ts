@@ -5,7 +5,7 @@ import type { MemoryClient } from "../memory/client.ts";
 import type { Board, Task } from "./board.ts";
 import type { Inference } from "./inference.ts";
 
-export interface Evidence {
+interface Evidence {
   /** what the answer cites: `task #3`, `#65001`, `log 09-19 14:02:11.532` */
   id: string;
   kind: "task" | "memory" | "log" | "note";
