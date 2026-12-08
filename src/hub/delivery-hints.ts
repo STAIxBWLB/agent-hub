@@ -5,7 +5,7 @@ export const ACP_STOPPED_BEFORE_SETTLEMENT = "ACP session stopped before settlem
 export const HELD_DELIVERY_PAGE = 32;
 export const MAX_HELD_HINT_ROWS = 32;
 export const DELIVERY_RETRY_WARNING = sanitize("Hub redelivery warning: An earlier attempt of this delivery is uncertain; check for its effects before acting.");
-export interface HeldDeliveryHints {
+interface HeldDeliveryHints {
   count: number;
   rows: { id: string; revision?: number; senders: string[]; kinds: Kind[]; createdAt: number; state?: "accepted" | "needs_review" }[];
   truncated: boolean;

@@ -1,6 +1,6 @@
 import { sdlcGh, type SdlcGh } from "./sdlc.ts";
 export interface GitHubSource { provider: "github"; repo: string; issue: number; url: string; }
-export interface GitHubImportIssue { source: GitHubSource; title: string; detail: string; }
+interface GitHubImportIssue { source: GitHubSource; title: string; detail: string; }
 export interface GitHubImportSelection { repo?: string; label: string; milestone?: string; }
 const REPO=/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/;
 const selectionText=(value:unknown):value is string=>typeof value==="string"&&value.trim()===value&&value.length>0&&value.length<=100&&!value.startsWith("-")&&!/\p{Cc}/u.test(value);
@@ -29,12 +29,12 @@ export async function readGitHubImport(input: GitHubImportSelection, run: SdlcGh
 
 /** R3 (#1481): the paged, read-only reader the roadmap uses. One deadline covers repository resolution and every page. */
 export const GITHUB_PAGE_SIZE = 100;
-export const GITHUB_PAGE_LIMIT = 10;
+const GITHUB_PAGE_LIMIT = 10;
 export const GITHUB_READ_DEADLINE_MS = 20_000;
 export interface GitHubIssueRow { number: number; title: string; url: string; milestone: number | null }
-export interface GitHubMilestoneRow { number: number; title: string; description: string; due: string | null; url: string }
-export interface GitHubPagedRead<T> { repo: string; rows: T[]; partial: boolean }
-export interface GitHubPageOptions { repo?: string; pageSize?: number; maxPages?: number; deadlineMs?: number }
+interface GitHubMilestoneRow { number: number; title: string; description: string; due: string | null; url: string }
+interface GitHubPagedRead<T> { repo: string; rows: T[]; partial: boolean }
+interface GitHubPageOptions { repo?: string; pageSize?: number; maxPages?: number; deadlineMs?: number }
 const ISSUE_JQ = "[.[]|{number,title,url:.html_url,pr:(.pull_request!=null),milestone:(.milestone.number)}]";
 const MILESTONE_JQ = "[.[]|{number,title,description,due:.due_on,url:.html_url}]";
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}/;

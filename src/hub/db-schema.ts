@@ -10,8 +10,8 @@ export const HUB_DB_SCHEMA = 2;
 /** New/legacy databases keep format 1 until an incompatible record is committed. */
 export const HUB_DB_BASE_SCHEMA = 1;
 /** schema is the maximum supported format, never a request to migrate an existing compatible database. */
-export interface HubDbSchemaReader { schema: number; version: string }
-export interface HubDatabaseOptions {
+interface HubDbSchemaReader { schema: number; version: string }
+interface HubDatabaseOptions {
   readonly?: boolean;
   create?: boolean;
   reader?: HubDbSchemaReader;

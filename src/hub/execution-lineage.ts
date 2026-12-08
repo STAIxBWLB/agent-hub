@@ -3,8 +3,8 @@ import { EXECUTION_REFERENCE_LIMITS, executionReferenceKey, executionText, parse
 
 /** Snapshot admission is host-owned; never accept these authority flags from a caller or producer. */
 export const LINEAGE_LIMITS = Object.freeze({ nodes: 100, edges: 200, bytes: 256 * 1024, sourceNodes: 2048, sourceEdges: 4096, sourceBytes: 4 * 1024 * 1024, token: 128, state: 64, cursor: 512, minimumBytes: 4096 });
-export type LineageStrength = "declared" | "host-observed" | "runner-attested" | "unknown";
-export type LineageRelation = "dispatched" | "attempted" | "produced" | "reviewed" | "declared-external";
+type LineageStrength = "declared" | "host-observed" | "runner-attested" | "unknown";
+type LineageRelation = "dispatched" | "attempted" | "produced" | "reviewed" | "declared-external";
 export interface LineageNode { ref: ExecutionReferenceV1; state: string; strength: LineageStrength }
 export interface LineageEdge { from: ExecutionReferenceV1; to: ExecutionReferenceV1; relation: LineageRelation; strength: LineageStrength }
 export interface ExecutionLineageSource {

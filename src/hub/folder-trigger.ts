@@ -19,7 +19,7 @@ import { matchesPolicy } from "./path-policy.ts";
 export const MAX_FOLDER_ENTRIES = 100_000;
 /** Files one poll reads and hashes, and the bytes it reads doing so. Files already recorded at their path, size and mtime cost an `lstat` only. */
 export const MAX_HASH_FILES = 200;
-export const MAX_HASH_BYTES = 256 * 1024 * 1024;
+const MAX_HASH_BYTES = 256 * 1024 * 1024;
 const CHUNK = 64 * 1024;
 export { MAX_NEW_PER_POLL };
 export type { FolderRunResult, FolderScan, ScannedFile };
@@ -133,7 +133,7 @@ export function readScanned(file: Pick<ScannedFile, "real" | "size" | "sha256">)
 }
 
 /** What registering a scanned file needs from the host: the registry, the PII policy, the routing's patterns and the text projection. */
-export interface FolderRegistration {
+interface FolderRegistration {
   registry: Pick<SourceRegistry, "add">;
   cwd: string;
   piiPaths: readonly string[];
@@ -166,7 +166,7 @@ export function registerScanned(file: ScannedFile, host: FolderRegistration): { 
   return { id: added.id, private: added.private };
 }
 
-export interface FolderSeenRow { trigger: string; real_path: string; size: number; mtime: number; sha256: string; task: number | null; at: number }
+interface FolderSeenRow { trigger: string; real_path: string; size: number; mtime: number; sha256: string; task: number | null; at: number }
 
 /**
  * `folder_seen` in hub.db: what each trigger has already acted on, by real path, size, mtime and SHA-256. A file is NEW to a trigger when its content hash was not

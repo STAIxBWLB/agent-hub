@@ -39,7 +39,7 @@ export interface DogfoodInput {
   journal?: Source<{ digests: number; held: number; rows: number }>;
   log: Source<string[]>; features: Source<FeatureEvidence[]>;
 }
-export interface Metric { value: number | null; samples: number }
+interface Metric { value: number | null; samples: number }
 const metric = (value: number, known: boolean, samples = 1): Metric => ({ value: known ? value : null, samples });
 const known = (s: Source<unknown>) => s.available && s.complete;
 const positive = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) > 0;
@@ -160,7 +160,7 @@ export function dogfoodScorecard(input: DogfoodInput) {
     ...profileScorecard(input),
   };
 }
-export type DogfoodScorecard = ReturnType<typeof dogfoodScorecard>;
+type DogfoodScorecard = ReturnType<typeof dogfoodScorecard>;
 /** A stable readable receipt; null is explicitly unknown in both formats. */
 export function formatDogfood(report: DogfoodScorecard): string[] {
   return JSON.stringify(report, (_key,value) => value === null ? "unknown" : value, 2).split("\n");

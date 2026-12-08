@@ -55,7 +55,7 @@ const own = (value: unknown, keys: readonly string[], label: string): Record<str
 };
 
 /** A project-relative spelling: forward slashes, no `.` or `..` segments, no NUL or control characters, not empty, not absolute. */
-export function deliverablePath(value: unknown): string {
+function deliverablePath(value: unknown): string {
   if (typeof value !== "string" || !value || value.length > DELIVERABLE_LIMITS.pathChars) throw new Error("deliverable path: expected 1 to 512 characters");
   if (/[\u0000-\u001f\u007f\\]/.test(value) || value.startsWith("/") || /^[A-Za-z]:/.test(value)) throw new Error("deliverable path: expected a relative path with forward slashes");
   const parts = value.split("/");

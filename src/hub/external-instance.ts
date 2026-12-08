@@ -42,7 +42,7 @@ export function sameExternalInstanceBinding(left: ExternalInstanceBinding, right
 }
 
 /** Private host record; native ids are correlation, never liveness/ownership proof. */
-export interface ExternalInstanceRecord { readonly externalInstance: ExternalInstanceBinding; readonly sessionId: string }
+interface ExternalInstanceRecord { readonly externalInstance: ExternalInstanceBinding; readonly sessionId: string }
 export function externalInstanceStateDir(stateDir: string, instance: string): string {
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(instance)) throw new Error("invalid external instance id");
   const parent = join(realPath(stateDir), "instances"), result = join(parent, instance);
