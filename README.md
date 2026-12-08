@@ -5,7 +5,7 @@ Code, Codex, Kimi Code, Pi and a hub-owned local worker (plus Qwen Code, Jcode a
 Antigravity if you want them) share a message bus, a task board and a memory, each
 connected through its own native interface.
 
-Status: 0.56.0, control protocol 17 (accepts 16). Bun + TypeScript, one loopback daemon per
+Status: 0.57.0, control protocol 17 (accepts 16). Bun + TypeScript, one loopback daemon per
 project. Site: [agent-hub.staix.net](https://agent-hub.staix.net).
 
 Inspect bounded task and attempt metadata with `ahub lineage show`; admit external
@@ -173,7 +173,7 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   person changes it from a terminal with `ahub settings set instructed.mode off|exact|intent`.
   Budgets forecast when each quota window would reach its limit (`ahub budget`) and pause an
   agent before it runs out of quota (at 99% of a window by default, the
-  `budget.gate` setting; the opt-in `budget.rotate` config for hub-owned sessions is off by default and not yet evaluated by the daemon), a reviewer is skipped when its known usage reaches 80% or
+  `budget.gate` setting; the opt-in `budget.rotate` for hub-owned sessions is off by default, and its `shadow` mode only reports when a session would rotate), a reviewer is skipped when its known usage reaches 80% or
   its quota is unknown (`review.gate`, `review.unknown_quota`), and recovery never
   replays an effect whose outcome is unknown.
 - **Operations.** A terminal console and a local dashboard, one hub per repository or

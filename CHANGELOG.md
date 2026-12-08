@@ -4,13 +4,14 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+## 0.57.0
+
+- Release N-1 for 0.57.x is published 0.56.0, which declares agent-mem `>=0.50.0 <1.0.0`; its fixture lock pins the 0.50.0 that the 0.56.0 release resolved (with agent-review 0.22.0, cli-output 0.1.6 and mcp-stdio 1.2.1 and 1.3.0), with control protocol 17 (descriptor floor 16). Wire and protocol, `hub.db` format, memory store formats and CLI commands and flags are unchanged and compatible both ways; the MCP tool `hub_task_pr_reply` is new, and a 0.56.0 hub does not serve it. The AREV ledger is shared: agent-review 0.22.0, as a 0.56.0 hub pins it, read all events of a copy of this repository's ledger written through agent-review 0.24.0 and gave the same `arev gate` answers on three PR heads as 0.24.0 (2026-12-09). Settings have a ceiling: a 0.56.0 hub refuses `budget.rotate.after_calls` and `budget.rotate.after_idle_min` in `.agenthub/`. The N-1 fixture and matrix pin that package; the separate protocol-16 fixture stays at 0.25.0.
 - The hub pins `@staix/agent-review` 0.24.0 exactly. `arev run --pr` now accepts `--expect-base` and `--expect-head` and refuses a mismatched run before any packet, ledger write or reviewer start; the AREV contract stays 2.0.0 (Refs #2030).
 - PR thread replies keep recorded task waits in force. The hub explains when a private turn or PII task prevents a reply (Refs #2002).
-
 - Sandboxed task owners can reply to review threads on their task's recorded PR through the hub (Refs #2002).
 - The task PR read marks its thread text `untrusted` with a note, and says the PR has not caught up with the filed head instead of a generic refusal when the PR still shows its previous head (Refs #2002).
 - The hub pins `@staix/agent-review` 0.23.0 exactly and accepts AREV contract 2.0.x (published 2026-12-08 06:43 UTC). The round signal counts fewer changes requested when blockers were resolved as accepted or false positive, and the gate fails a record whose reviewer family arev cannot name unless REVIEW.md allows same-family reviews; claude, codex, kimi and qwen are named (Refs #2024).
-
 - Sandboxed task owners get a draft PR and recorded head from the hub, and can read review threads and required checks through `hub_task_pr` (Refs #2002).
 - Budget rotation shadow mode adds notices for Pi model-call counts and for sessions that stay idle above the context threshold (Refs #1972).
 - A task worktree's failed git step now logs the peer and the task it belongs to and categorises the failure for the step it happened in, so the line is attributable without a peer's own text (Refs #2002).
