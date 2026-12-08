@@ -252,6 +252,9 @@ export class JcodePeer extends AcpPeer {
   /** The id of this peer's current owned launch, for the provenance of what it publishes (agent-hub#1036). Evidence for the log, never a credential: nothing admits a connection by reading it. */
   get ownedLaunchId(): string | undefined { return this.ending ? undefined : this.launchId; }
 
+  // Closing an external terminal is not observable, so a served TUI stays attached for this launch.
+  get nativeFrontendAttached(): boolean { return this.tuiServed; }
+
   ownsLaunch(launchId: unknown): boolean { return !this.ending && typeof launchId === "string" && launchId === this.launchId; }
 
   /**

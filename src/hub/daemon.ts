@@ -278,6 +278,7 @@ import { hasKimiHubMcp } from "../cli/kimi-mcp.ts";
 import type { TerminalOpener } from "./terminal-open.ts";
 import { isHubWritePath, grantablePath, isPermissionMode, permissionBoundary, permissionDefaults, permissionGrant, PI_EDIT_TOOLS, type PermissionMode } from "./permission-mode.ts";
 import { ContextWindows, readNativeContext } from "./context-window.ts";
+import { shadowRotationObserver } from "./rotation.ts";
 import { detectTooling } from "./tooling.ts";
 import { CaptureStore, configuredPolicy, recordsEnabled, looksSecret, DEFAULT_LEASE_MS, memoryHome, SUGGESTED, taskKey, type CandidateStore, type MemoryStore, type GoalView, type Suggested, type View as MemoryView } from "@staix/agent-mem";
 import { memoryProjectKey } from "@staix/agent-mem";
@@ -3642,77 +3643,99 @@ export async function startDaemon(opts: DaemonOptions) {
   };
   // A Claude session's title, read from its transcript where the last read stopped; its current item from PreToolUse input.
   const claudeDoing = new Map<PeerId, { session: string; cursor: TitleCursor; todos: ClaudeTodoSource }>();
-  const requestCheckpoint = (peer: PeerId, reason: "quota" | "context"): Promise<string | undefined> => {
-    // One outstanding request per peer. A quota transition may proceed without a summary rather than steal a context waiter.
-    if (checkpointWaits.has(peer) || recoveryActive() || stopping) return Promise.resolve(undefined);
-    const owner = bus.peers.get(peer);
-    const state = bus.stateOf(peer);
-    const session = contextSession(peer);
-    const generationFenced = !!owner && owner.checkpointUsesSessionGeneration !== false && "sessionGeneration" in owner;
-    const generation = generationFenced ? owner.sessionGeneration : undefined;
-    if (!owner || (generationFenced && generation === undefined) || (isWsPeer(owner) && owner.claiming) || (state !== "idle" && state !== "busy") || (reason === "context" && (!session || turns.get(peer)?.private || contextPii(peer)))) return Promise.resolve(undefined);
-    const work = board.list();
-    // Repeated metadata patches naming the same owner do not create a new ownership epoch.
-    const ownerEpoch = (task: Task): number | undefined => {
-      let previous: Task["owner"] | undefined = task.owner, epoch: number | undefined;
-      for (const [index, entry] of task.history.entries()) if (Object.hasOwn(entry, "owner") && entry.owner !== previous) { previous = entry.owner; epoch = index; }
-      return epoch;
-    };
-    const ownedWork = work.filter(t => ["proposed", "in_progress", "changes_requested", "in_review"].includes(t.state) && t.owner === peer)
-      .map(task => ({ id: task.id, created: task.created, epoch: ownerEpoch(task) }));
-    const openWork = Boolean(ownedWork.length) || work.some(t => t.state === "in_review" && t.reviewer === peer);
-    if (!openWork && !bus.queued(peer) && !bus.hasInFlight(peer) && state !== "busy") {
-      if (reason === "quota") log(`budget ${peer}: no open work, no checkpoint`);
-      return Promise.resolve(undefined);
-    }
-    const previousRefusal = checkpointOwnershipRefusals.get(peer);
-    if (previousRefusal) { clearTimeout(previousRefusal.timer); checkpointOwnershipRefusals.delete(peer); }
-    const requestId = randomUUID();
-    const body = reason === "quota"
-      ? `Checkpoint request: your quota window is almost used up and the hub is about to pause you. Finish the step you are on, write what you were doing, what is half done and what whoever continues must know to .agenthub/checkpoint.md, then call hub_checkpoint {summary} with the same text. Your open tasks will be handed to another peer; you will be resumed when the window resets. ${CHECKPOINT_FIELDS_SENTENCE}`
-      : `Checkpoint request: your native context window is near the configured threshold. Finish the step you are on and call hub_checkpoint {summary, request_id: "${requestId}"} with what you were doing, what is half done and what a fresh session would need. This only saves a checkpoint; keep your tasks and session. The operator decides whether to continue or restart. ${CHECKPOINT_FIELDS_SENTENCE} Do not include private task text.`;
-    const ask = newEnvelope(HUB, body, { to: [peer], kind: "budget", priority: "important" });
-    return new Promise((resolve) => {
-      const identityCurrent = () => !stopping && !recoveryActive() && bus.peers.get(peer) === owner && (!generationFenced || owner.sessionGeneration === generation) && contextSession(peer) === session;
-      const peerCurrent = () => identityCurrent() && ["idle", "busy"].includes(bus.stateOf(peer));
-      const ownershipFailure = (): string | undefined => {
-        if (!identityCurrent()) return undefined; // A changed session learns no prior request's task ids.
-        for (const binding of ownedWork) {
-          try {
-            const task = board.get(binding.id);
-            if (!task || task.created !== binding.created) return `task #${binding.id} ownership is unavailable`;
-            if (task.state === "cancelled") return `task #${binding.id} was cancelled`;
-            if (task.owner !== peer || ownerEpoch(task) !== binding.epoch) return `task #${binding.id} ownership moved`;
-          } catch { return `task #${binding.id} ownership is unavailable`; }
-        }
+  const requestCheckpoint = (() => {
+    const checkpointEligibility = (peer: PeerId, reason: "quota" | "context") => {
+      // One outstanding request per peer. A quota transition may proceed without a summary rather than steal a context waiter.
+      if (checkpointWaits.has(peer) || recoveryActive() || stopping) return undefined;
+      const owner = bus.peers.get(peer);
+      const state = bus.stateOf(peer);
+      const session = contextSession(peer);
+      const generationFenced = !!owner && owner.checkpointUsesSessionGeneration !== false && "sessionGeneration" in owner;
+      const generation = generationFenced ? owner.sessionGeneration : undefined;
+      if (!owner || (generationFenced && generation === undefined) || (isWsPeer(owner) && owner.claiming) || (state !== "idle" && state !== "busy") || (reason === "context" && (!session || turns.get(peer)?.private || contextPii(peer)))) return undefined;
+      const work = board.list();
+      // Repeated metadata patches naming the same owner do not create a new ownership epoch.
+      const ownerEpoch = (task: Task): number | undefined => {
+        let previous: Task["owner"] | undefined = task.owner, epoch: number | undefined;
+        for (const [index, entry] of task.history.entries()) if (Object.hasOwn(entry, "owner") && entry.owner !== previous) { previous = entry.owner; epoch = index; }
+        return epoch;
+      };
+      const ownedWork = work.filter(t => ["proposed", "in_progress", "changes_requested", "in_review"].includes(t.state) && t.owner === peer)
+        .map(task => ({ id: task.id, created: task.created, epoch: ownerEpoch(task) }));
+      const openWork = Boolean(ownedWork.length) || work.some(t => t.state === "in_review" && t.reviewer === peer);
+      if (!openWork && !bus.queued(peer) && !bus.hasInFlight(peer) && state !== "busy") {
+        if (reason === "quota") log(`budget ${peer}: no open work, no checkpoint`);
         return undefined;
-      };
-      const valid = () => peerCurrent() && ownershipFailure() === undefined;
-      const done = (summary: string | undefined, expired = false) => {
-        const cause = !expired && summary === undefined ? ownershipFailure() : undefined;
-        const current = checkpointWaits.get(peer);
-        if (cause && (!current || current.requestId === requestId)) {
-          checkpointOwnershipRefusals.set(peer, { requestId, reason, current: identityCurrent, cause, timer });
-        } else {
-          clearTimeout(timer);
-          if (checkpointOwnershipRefusals.get(peer)?.requestId === requestId) checkpointOwnershipRefusals.delete(peer);
-        }
-        if (current?.requestId === requestId) checkpointWaits.delete(peer);
-        if (summary === undefined) bus.withdraw(ask.id);
-        resolve(summary);
-      };
-      const timer = setTimeout(() => done(undefined, true), config.budget.checkpoint_timeout_s * 1000);
-      checkpointWaits.set(peer, { reason, requestId, session, valid, ownershipFailure, done });
-      bus.publish(ask);
+      }
+      return { owner, session, generationFenced, generation, ownedWork, ownerEpoch };
+    };
+    const request = (peer: PeerId, reason: "quota" | "context"): Promise<string | undefined> => {
+      const eligibility = checkpointEligibility(peer, reason);
+      if (!eligibility) return Promise.resolve(undefined);
+      const { owner, session, generationFenced, generation, ownedWork, ownerEpoch } = eligibility;
+      const previousRefusal = checkpointOwnershipRefusals.get(peer);
+      if (previousRefusal) { clearTimeout(previousRefusal.timer); checkpointOwnershipRefusals.delete(peer); }
+      const requestId = randomUUID();
+      const body = reason === "quota"
+        ? `Checkpoint request: your quota window is almost used up and the hub is about to pause you. Finish the step you are on, write what you were doing, what is half done and what whoever continues must know to .agenthub/checkpoint.md, then call hub_checkpoint {summary} with the same text. Your open tasks will be handed to another peer; you will be resumed when the window resets. ${CHECKPOINT_FIELDS_SENTENCE}`
+        : `Checkpoint request: your native context window is near the configured threshold. Finish the step you are on and call hub_checkpoint {summary, request_id: "${requestId}"} with what you were doing, what is half done and what a fresh session would need. This only saves a checkpoint; keep your tasks and session. The operator decides whether to continue or restart. ${CHECKPOINT_FIELDS_SENTENCE} Do not include private task text.`;
+      const ask = newEnvelope(HUB, body, { to: [peer], kind: "budget", priority: "important" });
+      return new Promise((resolve) => {
+        const identityCurrent = () => !stopping && !recoveryActive() && bus.peers.get(peer) === owner && (!generationFenced || owner.sessionGeneration === generation) && contextSession(peer) === session;
+        const peerCurrent = () => identityCurrent() && ["idle", "busy"].includes(bus.stateOf(peer));
+        const ownershipFailure = (): string | undefined => {
+          if (!identityCurrent()) return undefined; // A changed session learns no prior request's task ids.
+          for (const binding of ownedWork) {
+            try {
+              const task = board.get(binding.id);
+              if (!task || task.created !== binding.created) return `task #${binding.id} ownership is unavailable`;
+              if (task.state === "cancelled") return `task #${binding.id} was cancelled`;
+              if (task.owner !== peer || ownerEpoch(task) !== binding.epoch) return `task #${binding.id} ownership moved`;
+            } catch { return `task #${binding.id} ownership is unavailable`; }
+          }
+          return undefined;
+        };
+        const valid = () => peerCurrent() && ownershipFailure() === undefined;
+        const done = (summary: string | undefined, expired = false) => {
+          const cause = !expired && summary === undefined ? ownershipFailure() : undefined;
+          const current = checkpointWaits.get(peer);
+          if (cause && (!current || current.requestId === requestId)) {
+            checkpointOwnershipRefusals.set(peer, { requestId, reason, current: identityCurrent, cause, timer });
+          } else {
+            clearTimeout(timer);
+            if (checkpointOwnershipRefusals.get(peer)?.requestId === requestId) checkpointOwnershipRefusals.delete(peer);
+          }
+          if (current?.requestId === requestId) checkpointWaits.delete(peer);
+          if (summary === undefined) bus.withdraw(ask.id);
+          resolve(summary);
+        };
+        const timer = setTimeout(() => done(undefined, true), config.budget.checkpoint_timeout_s * 1000);
+        checkpointWaits.set(peer, { reason, requestId, session, valid, ownershipFailure, done });
+        bus.publish(ask);
+      });
+    };
+    return Object.assign(request, {
+      eligible: (peer: PeerId): boolean => checkpointEligibility(peer, "context") !== undefined,
     });
-  };
+  })();
+  const observeShadowRotation = shadowRotationObserver({
+    config: () => config.budget.rotate,
+    owner: peer => bus.peers.get(peer),
+    enabled: peer => !stopping && !recoveryActive() && ["idle", "busy", "paused"].includes(bus.stateOf(peer)),
+    claudeChannel: peer => definitionOf(peer)?.transport === "claude-channel",
+    jcodeUnowned: peer => jcodeDetached.has(peer) || jcodeLaunches.has(peer) && !ownedLaunchServing(peer),
+    frontendProxy: frontendProxyState,
+    pendingDelivery: peer => bus.hasUnsettledDelivery(peer),
+    checkpointEligible: requestCheckpoint.eligible,
+    log,
+  });
   const contexts = new ContextWindows(config.context, (peer, reading) => {
     if (!["idle", "busy"].includes(bus.stateOf(peer)) || recoveryActive() || stopping) return false;
     event({ type: "context_pressure", peer, source: reading.source, measuredAt: reading.measuredAt, used: reading.used!, window: reading.window });
     notify(`context: ${peer} crossed ${Math.round(config.context.gate * 100)}% (${reading.source}, measured ${new Date(reading.measuredAt).toISOString()}); the operator controls session continuation`);
     if (definitionOf(peer)?.budget?.checkpoint === true) void requestCheckpoint(peer, "context").catch(() => {});
     return true;
-  });
+  }, Date.now, observeShadowRotation);
   const PLATFORM = QUOTA_HANDOFF_PLATFORMS;
   const budgetFeedSeen = new Map<string, string>();
   const feedBudgetPauses = () => {

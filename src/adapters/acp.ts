@@ -375,6 +375,12 @@ export class AcpPeer extends BasePeer {
   recoveryMetadata(): Record<string, unknown> {
     return { launch: { kind: "acp", ...(this.opts.launchModel ? { model: this.opts.launchModel } : {}) }, ...(this.sessionId ? { sessionId: this.sessionId } : {}) };
   }
+  get rotationQuiescence() {
+    return {
+      turnEnded: this.state === "idle" && !this.cancelWait && !this.activeDeliveryId && !this.activeLegacy,
+      toolCallOpen: this.openTools.size > 0 || this.permissionWaits.size > 0,
+    };
+  }
   get nativeSession(): string | undefined {
     const session = this.recoveryMetadata().sessionId;
     return typeof session === "string" ? session : undefined;
