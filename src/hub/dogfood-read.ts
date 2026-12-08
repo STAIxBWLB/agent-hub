@@ -12,7 +12,7 @@ import { CLASSES } from "./board.ts";
 import type { ProfileName } from "./profiles.ts";
 import type { StampedEvent } from "./events.ts";
 
-export const DOGFOOD_BYTE_CAP = 16 * 1024 * 1024;
+const DOGFOOD_BYTE_CAP = 16 * 1024 * 1024;
 /** MAX_PII bounds the PII inventory (ids and PR refs only), separately from the windowed task rows (#1147). */
 const MAX_TASKS = 500, MAX_PII = 2000, MAX_PRS = 16, MAX_CI_HEADS = 8, MAX_CI_READS = 32;
 const date = (value: unknown): number | undefined => typeof value === "string" && Number.isFinite(Date.parse(value)) ? Date.parse(value) : undefined;
@@ -55,7 +55,7 @@ export function dogfoodEvents(lines: Source<string[]>, since: number, until: num
   return { data: out, available: lines.available, complete };
 }
 /** One PII task as the privacy inventory knows it: an id and its PR ref, never any text. */
-export interface PiiRef { id: number; repo?: string; pr?: number }
+interface PiiRef { id: number; repo?: string; pr?: number }
 /**
  * #1147: every PII task of the board, read completely and independently of the scorecard window. Privacy depends only on a task's
  * signals and its sdlc receipt, so only those are read. A row whose signals cannot be read (null, oversized, not a JSON array)

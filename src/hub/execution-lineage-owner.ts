@@ -9,7 +9,7 @@ import { EXECUTION_LINK_LIMITS, taskExecutionReference, type ExecutionLinkRecord
 import { executionReferenceKey, parseExecutionReference, type ExecutionReferenceV1 } from "./execution-reference.ts";
 import { LINEAGE_LIMITS, readExecutionLineage, type ExecutionLineageSource, type LineageEdge, type LineageNode, type LineageQuery, type LineageResult } from "./execution-lineage.ts";
 
-export interface OwnerLineageQuery {
+interface OwnerLineageQuery {
   taskId?: number; attemptId?: string; root?: ExecutionReferenceV1; task?: { id: number; created: number };
   cursor?: string; nodes?: number; edges?: number; bytes?: number;
 }

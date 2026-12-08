@@ -34,8 +34,8 @@ export function matchConfigPath(pattern: string, path: string): boolean {
   return walk(0, 0);
 }
 
-export type EvalApplies = "config" | "code" | "unknown";
-export const configPathsOf = (config: Pick<SdlcConfig, "configPaths">): readonly string[] => config.configPaths ?? DEFAULT_CONFIG_PATHS;
+type EvalApplies = "config" | "code" | "unknown";
+const configPathsOf = (config: Pick<SdlcConfig, "configPaths">): readonly string[] => config.configPaths ?? DEFAULT_CONFIG_PATHS;
 
 /** `unknown` when the file inventory is not complete (never a clean code-only claim); `code` for a PR touching no configured path, an empty `config_paths` included. */
 export function evalApplies(config: Pick<SdlcConfig, "configPaths">, evidence: PrEvidence | undefined): { applies: EvalApplies; matched: string[] } {

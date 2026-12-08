@@ -7,7 +7,7 @@ import { summarizeByTask } from "./report.ts";
 import { isModelEvidence, type StampedEvent } from "./events.ts";
 import { safeModelLabel } from "../omniroute/usage.ts";
 
-export interface ProfileHistory {
+interface ProfileHistory {
   at: number; event: string; criteria?: string[]; criteriaPrivate?: true; deliverables?: string[];
   /** #901: on the hub's own check entries, the check key and the example check's unresolved-key count; on a `claim verdict` entry, the person's verdict. Closed values only, no claim text. */
   checkKey?: string; missingKeys?: number; claim?: { slot: number; verdict: "supported" | "unsupported" | "unclear"; model?: string; modelVerdict?: "supported" | "unsupported" | "unclear"; list?: string };

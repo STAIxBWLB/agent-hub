@@ -2,7 +2,7 @@ import { MAX_HELD_HINT_ROWS } from "./delivery-hints.ts";
 import { BUS_PULL_BUDGET_BYTES_SETTING } from "./operational-settings.ts";
 import { KINDS, sanitize, type Envelope } from "./envelope.ts";
 
-export interface DeliveryPublicPolicy {
+interface DeliveryPublicPolicy {
   publicOnly: boolean;
   taskPrivate(task: string): boolean;
   publicMetadataText(text: string): boolean;

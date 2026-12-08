@@ -146,7 +146,7 @@ export async function hashDeliverables(claims: readonly DeliverableClaim[], port
   return records;
 }
 
-export interface DeliverableCheck { record: DeliverableRecord; state: DeliverableState; why?: string }
+interface DeliverableCheck { record: DeliverableRecord; state: DeliverableState; why?: string }
 
 /**
  * Compare recorded deliverables with the files as they are now. `unchanged` and `changed` are measurements; `missing` is a file that is gone;

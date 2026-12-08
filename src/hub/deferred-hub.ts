@@ -13,7 +13,7 @@ export class RecoveryDeferredHubError extends Error {
 }
 
 /** Journal-less restore uses the same bounded core envelope shape as durable deferred work. */
-export function validateDeferredEnvelope(value: unknown, name: string): Envelope {
+function validateDeferredEnvelope(value: unknown, name: string): Envelope {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new RecoveryDeferredHubError(`${name} must be an envelope`);
   const env = value as Record<string, unknown>;
