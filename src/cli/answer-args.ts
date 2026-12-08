@@ -9,9 +9,9 @@ import { parseAnswerInstruction, QUESTION_SET } from "../hub/questions.ts";
  */
 
 const ID = /^[A-Za-z0-9_.-]{1,64}$/;
-export interface ParsedAnswer { set: string; instruction?: string; answers: { questionId: string; optionIds: string[]; other?: string }[] }
-export type AnswerArgs = { ok: true; value: ParsedAnswer } | { ok: false; error: string };
-export const ANSWER_USAGE = "usage: ahub answer <set> <question>=<option>[,<option>] [--other <text>]   (ahub answer lists the open questions)";
+interface ParsedAnswer { set: string; instruction?: string; answers: { questionId: string; optionIds: string[]; other?: string }[] }
+type AnswerArgs = { ok: true; value: ParsedAnswer } | { ok: false; error: string };
+const ANSWER_USAGE = "usage: ahub answer <set> <question>=<option>[,<option>] [--other <text>]   (ahub answer lists the open questions)";
 
 export function parseAnswerArgs(args: readonly string[]): AnswerArgs {
   const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });

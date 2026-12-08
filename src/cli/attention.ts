@@ -1,6 +1,6 @@
 import { needs, type Needs, type NeedsInput, type NeedItem } from "../ui/needs.ts";
 import { petFrame, type CharacterId, type PetPose } from "../pet/frame.ts";
-export interface AttentionState {
+interface AttentionState {
   approvals: readonly { id: string; peer?: string; expiresAt: number }[];
   permissionDefaults: readonly { peer: string }[];
   peers: Record<string, { state?: string; attached?: boolean; needsReview?: number; heldBy?: string }>;

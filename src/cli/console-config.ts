@@ -4,7 +4,7 @@
  * the hub and are shown as they are. A tier 3 key is confirmed by typing its name, never by `y`.
  */
 export interface ConfigEditBody { file: "config.local.json" | "sdlc.toml"; revision: string; set: { path: string[]; value: unknown }[] }
-export type ConfigFormKind = "instance" | "sdlc" | "other";
+type ConfigFormKind = "instance" | "sdlc" | "other";
 export interface ConfigForm {
   kind: ConfigFormKind; token: number;
   /** The instance ids the hub reports: an id in it changes leaf by leaf, a new id is added as one object. */
@@ -17,10 +17,10 @@ export interface ConfigForm {
   /** The key a tier 3 edit must be confirmed with, from the hub's preview. */
   typed?: string; warning?: string;
 }
-export type ConfigFormEffect =
+type ConfigFormEffect =
   | { type: "config_preview"; token: number; edit: ConfigEditBody }
   | { type: "config_write"; edit: ConfigEditBody; reason: string; confirm?: string };
-export interface ConfigFormStep { form?: ConfigForm; effect?: ConfigFormEffect; note?: string }
+interface ConfigFormStep { form?: ConfigForm; effect?: ConfigFormEffect; note?: string }
 
 const FIELDS: Record<ConfigFormKind, readonly { name: string; ask: string }[]> = {
   instance: [

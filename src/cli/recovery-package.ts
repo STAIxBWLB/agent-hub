@@ -9,7 +9,7 @@ import { AGENT_MEM_HOST_API_RANGE, agentMemHostApiOk, agentMemVersionInRange, is
 import { MEMORY_RUNTIME_LAYOUTS, REVIEW_RUNTIME_LAYOUT } from "../hub/runtime-package-assets.ts";
 import { parseSessionContract, type SessionContract } from "../hub/upgrade-session-contract.ts";
 
-export type CommandResult = { code: number; stdout: string; stderr: string };
+type CommandResult = { code: number; stdout: string; stderr: string };
 export type RunCommand = (args: string[], options?: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; input?: string; pipeExitGraceMs?: number }) => Promise<CommandResult>;
 export const runCommand: RunCommand = (args, options = {}) => new Promise((resolve, reject) => {
   const child = spawn(args[0]!, args.slice(1), { cwd: options.cwd, env: options.env, stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });

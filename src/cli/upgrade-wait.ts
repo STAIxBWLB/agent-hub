@@ -1,6 +1,6 @@
 import type { RecoveryOperation } from "./upgrade.ts";
 
-export interface OperationWaitPorts {
+interface OperationWaitPorts {
   read(id: string): RecoveryOperation;
   /** The claimed runner: a pid, "unknown" when it cannot be told, undefined when none holds the claim. */
   runner(id: string): number | "unknown" | undefined;
@@ -9,7 +9,7 @@ export interface OperationWaitPorts {
 }
 
 /** A runner claims and writes within a moment of being spawned; this long without either reads as gone. */
-export const RUNNER_APPEARS_MS = 10_000;
+const RUNNER_APPEARS_MS = 10_000;
 /**
  * The longest `upgrade --yes` waits for an operation that is still running. A restart waits up to 10 minutes for a quiet hub and each peer restore can wait as long (docs/operations.md), so this is
  * several of those; past it the command fails and names the status command, leaving the operation to its runner.

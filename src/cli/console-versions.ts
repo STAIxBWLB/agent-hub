@@ -53,7 +53,7 @@ export function globalCliVersion(env: NodeJS.ProcessEnv = process.env): string |
 }
 
 /** The installed Claude plugin's version from the `claude plugin list --json` listing `ahub doctor` reads, once, bounded. A missing `claude`, a failure or an unreadable list is unknown. */
-export async function installedPluginVersion(packageRoot: string): Promise<string | undefined> {
+async function installedPluginVersion(packageRoot: string): Promise<string | undefined> {
   try {
     const child = Bun.spawn([DOCTOR_PLUGIN_PROBE.command, ...DOCTOR_PLUGIN_PROBE.argv], { env: withoutOrcaEnv(childEnv()), stdin: "ignore", stdout: "pipe", stderr: "ignore" });
     const timer = setTimeout(() => child.kill(), PLUGIN_PROBE_MS);

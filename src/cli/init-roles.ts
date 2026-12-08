@@ -16,13 +16,13 @@ export const ROLE_FLAGS = { "--conductor": "conductor", "--planner": "planner", 
 export type RoleFlag = keyof typeof ROLE_FLAGS;
 /** The request keys the three choices use in `InitSettingsRequest.values`. */
 export const ROLE_KEYS = ["roles.conductor", "roles.planner", "roles.reviewer"] as const;
-export type RoleKey = typeof ROLE_KEYS[number];
+type RoleKey = typeof ROLE_KEYS[number];
 export const roleKeyOf = (role: EligibleRole): RoleKey => `roles.${role}`;
 
 /** `none` as the conductor and `person` as the reviewer are choices, not peers: the person conducts from `ahub console`, and reviews go to the person. */
 export const NO_CONDUCTOR = "none", PERSON_REVIEWS = "person";
 /** The value of a choice: a peer or `none` (conductor), a list of peers (planner), a list of peers or `person` (reviewer). */
-export type RoleChoice = string | string[];
+type RoleChoice = string | string[];
 
 /** The most planners a project can name; the loader refuses a longer `planner` list. */
 const MAX_PLANNERS = 8;
@@ -75,7 +75,7 @@ export function installedPeers(which: (binary: string) => string | null | undefi
 
 const listOf = (value: unknown): string[] | undefined => Array.isArray(value) && value.every(item => typeof item === "string") ? [...value] : undefined;
 /** The effective start mode of a peer in the two files: `config.local.json` wins over the shared file, as the loader reads them. */
-export function startModeIn(peer: string, shared: Record<string, unknown>, local: Record<string, unknown>): StartMode | undefined {
+function startModeIn(peer: string, shared: Record<string, unknown>, local: Record<string, unknown>): StartMode | undefined {
   for (const doc of [local, shared]) {
     const mode = isObject(doc.peers) && isObject(doc.peers[peer]) ? (doc.peers[peer] as { start_mode?: unknown }).start_mode : undefined;
     if ((START_MODES as readonly unknown[]).includes(mode)) return mode as StartMode;
@@ -83,11 +83,11 @@ export function startModeIn(peer: string, shared: Record<string, unknown>, local
   return undefined;
 }
 /** The roles a peer holds now: its entry in the shared file, else the adapter default (a peer left out of `roles` keeps its default). */
-export function effectiveRoles(peer: string, shared: Record<string, unknown>): string[] {
+function effectiveRoles(peer: string, shared: Record<string, unknown>): string[] {
   return (isObject(shared.roles) ? listOf(shared.roles[peer]) : undefined) ?? defaultPeerRoles(true)[peer] ?? [];
 }
 
-export interface RoleChange { peer: string; from: string[]; to: string[] }
+interface RoleChange { peer: string; from: string[]; to: string[] }
 
 /** The refusal for a peer that cannot take the role: the reason and fix from `roleEligibility`, and who can. */
 function refusal(flag: RoleFlag, peer: string, role: EligibleRole, startMode: StartMode | undefined, alternatives: readonly string[]): Error {

@@ -1,7 +1,7 @@
 // Argument parsing for `ahub study` (#601). Pure: argv in, one request description or a usage line out, so the I/O in main.ts stays a thin dispatcher and every form is testable without a daemon.
 export const STUDY_USAGE = "usage: ahub study draft <parent> <contract.json> | revise <id> <revision> <contract.json> | approve <id> <revision> | approve-protocol <hash> | close <id> <revision> --reason <text> | evidence <ev-id> [--revision <n>] | evidence --task <task> | check <task> <manifest.json> | show [<id> | --after <id>] | experiments (--campaign <id> [--after <n>] | --attempt <ra-id> [--events-after <n>] | --plan <hash> --baseline <ra-id> --variant <ra-id>) [--json] [--color=auto|always|never]";
 
-export type StudyRequest =
+type StudyRequest =
   | { op: "evidence"; id: string; revision?: number }
   | { op: "evidence_inventory"; taskId: number }
   | { op: "check"; taskId: number; file: string }

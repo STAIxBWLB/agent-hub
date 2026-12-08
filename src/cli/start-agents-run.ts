@@ -13,7 +13,7 @@ import { expectedHubLink, markStarted, type ExpectedLink, type HubCheck } from "
  * `hubStart`'s start (the peer's own start mode, the terminal provider, `already` for an attached peer, the manual command for
  * a refusal) and never a headless fallback. Nothing here reaches the daemon except that one message per listed peer.
  */
-export interface StartRequester { request(message: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, any>> }
+interface StartRequester { request(message: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, any>> }
 
 /** One printable line per agent. A refusal carries the hub's own reason, which already names the manual command. */
 export function startLine(id: string, reply: Record<string, any>): string {
@@ -78,7 +78,7 @@ async function startProjectAgentResults(project: { root: string; stateDir: strin
   finally { client.close(); }
 }
 
-export interface SetupStartPorts {
+interface SetupStartPorts {
   home: string;
   roots: readonly string[];
   /** `--agents <a,b>`, already split from argv, or undefined. */

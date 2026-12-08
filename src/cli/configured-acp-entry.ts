@@ -5,7 +5,7 @@ import type { InstancesConfig } from "../hub/instances.ts";
 import { requireActiveInstance, requirePeerInstances } from "./launch.ts";
 import { configuredAcpPreview } from "./preview.ts";
 
-export interface ConfiguredAcpSelection { peer: string; mode: "headless"; sessionId?: string; preview: boolean }
+interface ConfiguredAcpSelection { peer: string; mode: "headless"; sessionId?: string; preview: boolean }
 export function parseConfiguredAcpArguments(kind: string, raw: readonly string[], catalog: ProjectAdapterCatalog, instances?: InstancesConfig, declaredExternalInstances: readonly DeclaredExternalInstance[] = []): ConfiguredAcpSelection {
   const definition = catalog.definitionOf(kind);
   const print = definition?.start.daemonPort === "configured-print";

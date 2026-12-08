@@ -9,7 +9,7 @@ const TONE: Record<string, Tone | undefined> = { due: "attention", waiting: "att
 const WHEN: Record<string, string> = { scheduled: "next", due: "due now", waiting: "due, waiting for its task to close", held: "due, held (the hub is stopping or recovering)", paused: "paused" };
 
 /** The next run, as the person reads it: a paused schedule says so and what it would have been. */
-export const nextText = (row: any, now: number): string => {
+const nextText = (row: any, now: number): string => {
   // A calendar schedule reads its next run in its own zone, with the relative time after it; an `every` schedule keeps the UTC form.
   const at = (instant: unknown) => row?.zone && typeof instant === "number" && Number.isFinite(instant) ? `${scheduleWhen(row, instant)} (${moment(instant, now).replace(/^.*?\((.*)\)$/, "$1")})` : moment(instant, now);
   return row?.state === "paused" ? `paused (would be ${at(row.next)})` : row?.state === "scheduled" ? at(row.next) : WHEN[row?.state] ?? "unknown";

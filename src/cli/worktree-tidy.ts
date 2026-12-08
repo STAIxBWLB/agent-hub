@@ -17,9 +17,9 @@ import { join, resolve } from "node:path";
 export interface TidyRow { path: string; shown: string; branch: string | null; head: string; locked: boolean; reason: string; instance: boolean; taskState?: string;
   /** The branch THIS process read from git's own list (`null` when detached), as opposed to `branch`, which is the daemon's word. They must agree or the row is refused. */
   liveBranch?: string | null }
-export type RefusalReason = "branch changed since preview; run tidy again" | "main checkout" | "instance worktree" | "dirty" | "locked" | "no branch" | "unpushed commits" | "no upstream" | "branch not merged into the default branch" | "task not approved or cancelled" | "path missing" | "outside the project" | "git could not tell";
-export interface TidyEntry { path: string; shown: string; branch: string | null; reason: string; refused: RefusalReason[] }
-export interface TidyPlan { entries: TidyEntry[]; removable: TidyEntry[]; fingerprint: string }
+type RefusalReason = "branch changed since preview; run tidy again" | "main checkout" | "instance worktree" | "dirty" | "locked" | "no branch" | "unpushed commits" | "no upstream" | "branch not merged into the default branch" | "task not approved or cancelled" | "path missing" | "outside the project" | "git could not tell";
+interface TidyEntry { path: string; shown: string; branch: string | null; reason: string; refused: RefusalReason[] }
+interface TidyPlan { entries: TidyEntry[]; removable: TidyEntry[]; fingerprint: string }
 
 /** Read-only and removal git, bounded. `undefined` is a failed or timed-out call, never an empty answer. */
 export interface TidyGit { run(cwd: string, args: string[]): { status: number | null; stdout: string } | undefined }
@@ -122,7 +122,7 @@ export function planTidy(rows: readonly TidyRow[], root: string, git: TidyGit): 
   return { entries, removable: entries.filter(e => e.refused.length === 0), fingerprint: fingerprintOf(detailed.map(({ row, refused }) => ({ path: row.path, branch: row.branch, ...(row.liveBranch !== undefined ? { liveBranch: row.liveBranch } : {}), head: row.head, refused }))) };
 }
 
-export interface TidyOutcome { path: string; shown: string; branch: string; worktreeRemoved: boolean; branchDeleted: boolean; note?: string }
+interface TidyOutcome { path: string; shown: string; branch: string; worktreeRemoved: boolean; branchDeleted: boolean; note?: string }
 /**
  * Re-read, compare, then remove. `fresh` is a second `planTidy` the caller took AFTER the person typed the fingerprint, so a worktree that
  * changed in between refuses the whole run before anything is removed. Each removal is read back; a failed `worktree remove` skips its branch.

@@ -18,21 +18,21 @@ import { VERSION } from "../version.ts";
 export { hostSkillDir, SKILL_HOSTS, type SkillHost };
 
 export const SKILL_MARKER = ".ahub-skill.json";
-export const SKILL_TOOL = "agent-hub";
+const SKILL_TOOL = "agent-hub";
 
 const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const MAX_FILES = 256;
 const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_TREE_BYTES = 8 * 1024 * 1024;
 
-export class SkillsInstallError extends Error {}
+class SkillsInstallError extends Error {}
 
 interface TreeFile { path: string; bytes: Buffer }
 interface Tree { files: TreeFile[]; digest: string }
 interface Marker { tool: string; version: string; sha256: string }
 interface SourceSkill { name: string; tree: Tree }
 
-export type SkillAction =
+type SkillAction =
   | "install" | "replace" | "unchanged"          // a run that writes
   | "modified" | "foreign" | "linked" | "failed"  // a tree the hub does not own or cannot read
   | "absent" | "missing"                          // no host on this machine, or no tree where the host is installed
@@ -47,7 +47,7 @@ export interface SkillEntry {
   detail: string;
 }
 
-export type SkillState = "installed" | "stale" | "modified" | "foreign" | "linked" | "suite" | "missing" | "absent" | "failed";
+type SkillState = "installed" | "stale" | "modified" | "foreign" | "linked" | "suite" | "missing" | "absent" | "failed";
 export interface SkillHostState {
   host: SkillHost;
   /** The host's skills directory (the parent of the installed trees). */
@@ -64,7 +64,7 @@ export interface SkillHostState {
   setupBad?: boolean;
 }
 
-export interface SkillPaths {
+interface SkillPaths {
   home?: string;
   env?: NodeJS.ProcessEnv;
 }
@@ -406,7 +406,7 @@ export function skillRepairs(states: SkillHostState[]): { suite: boolean; setup:
   return { suite: bad.some(state => state.suiteSync), setup: bad.some(state => state.setupBad ?? true), ...(path ? { path } : {}) };
 }
 
-export interface SkillInstallOptions extends SkillPaths {
+interface SkillInstallOptions extends SkillPaths {
   /** The package's skill directory. Required for an install, unused by `undo`. */
   source?: string;
   undo?: boolean;

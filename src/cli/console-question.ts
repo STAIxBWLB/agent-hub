@@ -11,8 +11,8 @@ import { MAX_OTHER, type AskQuestion } from "../hub/questions.ts";
 export interface QuestionView { set: string; peer: string; created: number; private?: boolean; questions: AskQuestion[] }
 /** `picks` and `others` are Maps, never plain objects: a question id is the agent's (`constructor`, `toString` and `__proto__` are valid ids), and an object lookup would find an inherited member. */
 export interface QuestionFlow { set: string; index: number; picks: Map<string, string[]>; others: Map<string, string>; typing?: string }
-export interface FlowAnswer { questionId: string; optionIds: string[]; other?: string }
-export interface FlowStep { flow?: QuestionFlow; answers?: FlowAnswer[]; notice?: string }
+interface FlowAnswer { questionId: string; optionIds: string[]; other?: string }
+interface FlowStep { flow?: QuestionFlow; answers?: FlowAnswer[]; notice?: string }
 
 /** Rows from the hub's reply, copied by shape so a malformed row is dropped rather than rendered. */
 export function questionRows(raw: unknown): QuestionView[] {

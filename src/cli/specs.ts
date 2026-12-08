@@ -4,7 +4,7 @@ import { SpecsEngine, stampFrontmatter, type SpecsConfig, type SpecsStampRow } f
 import { terminalText } from "./console-state.ts";
 import { editJsonText } from "./init-settings.ts";
 
-export interface SpecsOutput { out(line: string): void; error(line: string): void }
+interface SpecsOutput { out(line: string): void; error(line: string): void }
 const output: SpecsOutput = { out: line => console.log(line), error: line => console.error(line) };
 
 /** Read-only repository inspection: no daemon connection or stamp mutation. */

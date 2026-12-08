@@ -13,7 +13,7 @@ const DISCOVERY_JOBS = 100;
 const WORKFLOW_FILES = 32;
 const WORKFLOW_BYTES = 256 * 1024;
 
-export interface InitCheckDiscovery { names: string[]; source: "CI" | "workflows" | "unknown"; reason?: string }
+interface InitCheckDiscovery { names: string[]; source: "CI" | "workflows" | "unknown"; reason?: string }
 const validNames = (names: unknown[]): names is string[] => names.length > 0 && names.length <= 32 && names.every(name => typeof name === "string" && name.trim() === name && name.length > 0 && name.length <= 120 && !/[\p{Cc}]/u.test(name));
 
 /** Literal block-style jobs only. ponytail: expressions, matrices and YAML aliases need an explicit override until a bounded YAML resolver is specified. */

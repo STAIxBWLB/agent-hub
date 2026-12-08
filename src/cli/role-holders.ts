@@ -1,5 +1,5 @@
 /** Read recorded task-holder metadata only; presentation never chooses a holder or parses note text. */
-export type TaskHolderRole = "planner" | "owner" | "reviewer";
+type TaskHolderRole = "planner" | "owner" | "reviewer";
 const word = (value: unknown): string | undefined => typeof value === "string" && value ? value : undefined;
 const entries = (task: any): Record<string, unknown>[] => Array.isArray(task?.history)
   ? task.history.filter((entry: unknown): entry is Record<string, unknown> => !!entry && typeof entry === "object" && !Array.isArray(entry)) : [];

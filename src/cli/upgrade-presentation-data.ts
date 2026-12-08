@@ -5,9 +5,9 @@ export interface RecoveryWaitTiming {
   readonly waitEndedAt?: string;
 }
 
-export type RecoveryPreservationCheck = "queues" | "manualPaused" | "boardDigest" | "budgetDigest";
+type RecoveryPreservationCheck = "queues" | "manualPaused" | "boardDigest" | "budgetDigest";
 
-export interface RecoveryPreservationCause {
+interface RecoveryPreservationCause {
   readonly kind: "preservation";
   readonly check: RecoveryPreservationCheck;
   readonly projectId?: string;

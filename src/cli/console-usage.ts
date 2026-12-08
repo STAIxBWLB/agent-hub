@@ -14,7 +14,7 @@ export interface UsageState {
   /** The hub's roll-up was still behind the event log when it answered: the numbers are partial (a later poll catches up). */
   behind?: boolean;
 }
-export interface UsagePeerRow { id: string }
+interface UsagePeerRow { id: string }
 
 const TAG: Record<Counter["source"], string> = { native: "native", count: "hub", manual: "manual", partial: "at least", unknown: "unknown" };
 const compact = (n: number): string => n >= 1e7 ? `${Math.round(n / 1e6)}M` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}k` : String(n);
@@ -56,12 +56,12 @@ export const USAGE_HEAD = ["PEER", "TODAY", "7D", "LIFETIME", "PAUSE", "QUOTA", 
 export const USAGE_DROP = ["LAST RESET"];
 
 /** The token split of one period: input, output, cache read, cache write, the total and the hub's own count, each with its source. */
-export function splitText(row: UsageRow | undefined): string {
+function splitText(row: UsageRow | undefined): string {
   if (!row) return "no records";
   return [`total ${counterText(row.total, true)}`, `input ${counterText(row.input, true)}`, `output ${counterText(row.output, true)}`,
     `cache read ${counterText(row.cacheRead, true)}`, `cache write ${counterText(row.cacheWrite, true)}`, `hub count ${counterText(row.counted, true)}`].join(", ");
 }
-export const taskLabel = (usage: UsageState | undefined): string =>
+const taskLabel = (usage: UsageState | undefined): string =>
   usage?.taskId === undefined ? "" : `#${usage.taskId}${usage.task?.taskPii ? " [pii]" : ""}`;
 
 /** The detail of one peer, as labelled one-line-per-field text. Values are hub-built from ids and numbers only. */
