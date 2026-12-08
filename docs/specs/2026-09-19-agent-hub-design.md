@@ -6698,3 +6698,19 @@ started and no delivery reached the peer after the sample. Activity, session
 changes, and a valid sample at or below the floor re-arm the idle notice. Missing
 or invalid occupancy prevents an idle decision. The same attachment, settlement
 and checkpoint eligibility checks apply to all shadow crossings.
+
+## Managed draft PR and task PR read (#2002 S4)
+
+For a sandboxed owner with a managed task worktree, `hub_task_done` commits
+and pushes the managed branch using host credentials. The hub opens a draft or
+reuses the open PR for that exact branch and head. It records the verified PR
+number and `localHead` before review admission can wait on CI and reports both
+identifiers. Only the reviewer moves an approved draft to ready.
+
+`hub_task_pr` takes a task id. The hub resolves repository, PR and commit from
+the current public task owner's managed worktree and recorded receipt. A bounded
+host read returns resolved and unresolved review threads with sanitized comment
+bodies, truncation flags and the configured required check states at the
+recorded head. It refuses stale heads, missing ownership or private work.
+Credentials and raw subprocess output stay on the host. S4 covers reading
+threads. Posting replies is a separate follow-up under #2002.

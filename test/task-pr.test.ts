@@ -16,17 +16,17 @@ function fake(initial: "missing" | "draft" | "ready" = "missing") {
   return { run, calls };
 }
 
-test("creates a draft and verifies the ready PR for the exact pushed head", async () => {
+test("creates a draft and verifies it at the exact pushed head", async () => {
   const f = fake(); expect(await managedTaskPullRequest(input(), f.run)).toBe(32);
   const create = f.calls.find(args => args[1] === "create")!;
   expect(create[create.indexOf("--title") + 1]).toBe("hub task 12"); expect(create).toContain("--draft"); expect(create).toContain("github.com/example/repo"); expect(create[create.indexOf("--body") + 1]).toBe("hub task 12\n\nRefs #7");
-  expect(f.calls.filter(args => args[1] === "ready")).toHaveLength(1);
-  expect(f.calls.filter(args => args[1] === "list")).toHaveLength(3);
+  expect(f.calls.filter(args => args[1] === "ready")).toHaveLength(0);
+  expect(f.calls.filter(args => args[1] === "list")).toHaveLength(2);
 });
 
 test("reuses existing PRs and refuses stale or ambiguous evidence", async () => {
   const ready = fake("ready"); expect(await managedTaskPullRequest(input(), ready.run)).toBe(32); expect(ready.calls).toHaveLength(1);
-  const draft = fake("draft"); expect(await managedTaskPullRequest(input(), draft.run)).toBe(32); expect(draft.calls.some(args => args[1] === "create")).toBe(false);
+  const draft = fake("draft"); expect(await managedTaskPullRequest(input(), draft.run)).toBe(32); expect(draft.calls).toHaveLength(1);
   const bad: SdlcGh = async () => ({ code: 0, stdout: JSON.stringify([{ number: 32, state: "OPEN", headRefName: "task/12-pi", headRefOid: "b".repeat(40), isDraft: false, isCrossRepository: false, headRepository: { nameWithOwner: "example/repo" } }]) });
   await expect(managedTaskPullRequest(input(), bad)).rejects.toThrow("identity or head");
   const failed: SdlcGh = async () => ({ code: 1, stdout: "" });
