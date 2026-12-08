@@ -278,6 +278,7 @@ import { hasKimiHubMcp } from "../cli/kimi-mcp.ts";
 import type { TerminalOpener } from "./terminal-open.ts";
 import { isHubWritePath, grantablePath, isPermissionMode, permissionBoundary, permissionDefaults, permissionGrant, PI_EDIT_TOOLS, type PermissionMode } from "./permission-mode.ts";
 import { ContextWindows, readNativeContext } from "./context-window.ts";
+import { shadowRotationObserver } from "./rotation.ts";
 import { detectTooling } from "./tooling.ts";
 import { CaptureStore, configuredPolicy, recordsEnabled, looksSecret, DEFAULT_LEASE_MS, memoryHome, SUGGESTED, taskKey, type CandidateStore, type MemoryStore, type GoalView, type Suggested, type View as MemoryView } from "@staix/agent-mem";
 import { memoryProjectKey } from "@staix/agent-mem";
@@ -3642,7 +3643,7 @@ export async function startDaemon(opts: DaemonOptions) {
   };
   // A Claude session's title, read from its transcript where the last read stopped; its current item from PreToolUse input.
   const claudeDoing = new Map<PeerId, { session: string; cursor: TitleCursor; todos: ClaudeTodoSource }>();
-  const requestCheckpoint = (peer: PeerId, reason: "quota" | "context"): Promise<string | undefined> => {
+  const requestCheckpoint = (peer: PeerId, reason: "quota" | "context", probe?: () => void): Promise<string | undefined> => {
     // One outstanding request per peer. A quota transition may proceed without a summary rather than steal a context waiter.
     if (checkpointWaits.has(peer) || recoveryActive() || stopping) return Promise.resolve(undefined);
     const owner = bus.peers.get(peer);
@@ -3663,6 +3664,11 @@ export async function startDaemon(opts: DaemonOptions) {
     const openWork = Boolean(ownedWork.length) || work.some(t => t.state === "in_review" && t.reviewer === peer);
     if (!openWork && !bus.queued(peer) && !bus.hasInFlight(peer) && state !== "busy") {
       if (reason === "quota") log(`budget ${peer}: no open work, no checkpoint`);
+      return Promise.resolve(undefined);
+    }
+    // The shadow probe reads the same admission path synchronously without starting a waiter.
+    if (probe) {
+      probe();
       return Promise.resolve(undefined);
     }
     const previousRefusal = checkpointOwnershipRefusals.get(peer);
@@ -3706,13 +3712,28 @@ export async function startDaemon(opts: DaemonOptions) {
       bus.publish(ask);
     });
   };
+  const observeShadowRotation = shadowRotationObserver({
+    config: () => config.budget.rotate,
+    owner: peer => bus.peers.get(peer),
+    enabled: peer => !stopping && !recoveryActive() && ["idle", "busy", "paused"].includes(bus.stateOf(peer)),
+    claudeChannel: peer => definitionOf(peer)?.transport === "claude-channel",
+    jcodeUnowned: peer => jcodeDetached.has(peer) || jcodeLaunches.has(peer) && !ownedLaunchServing(peer),
+    frontendProxy: frontendProxyState,
+    pendingDelivery: peer => bus.hasUnsettledDelivery(peer),
+    checkpointEligible: peer => {
+      let eligible = false;
+      void requestCheckpoint(peer, "context", () => { eligible = true; });
+      return eligible;
+    },
+    log,
+  });
   const contexts = new ContextWindows(config.context, (peer, reading) => {
     if (!["idle", "busy"].includes(bus.stateOf(peer)) || recoveryActive() || stopping) return false;
     event({ type: "context_pressure", peer, source: reading.source, measuredAt: reading.measuredAt, used: reading.used!, window: reading.window });
     notify(`context: ${peer} crossed ${Math.round(config.context.gate * 100)}% (${reading.source}, measured ${new Date(reading.measuredAt).toISOString()}); the operator controls session continuation`);
     if (definitionOf(peer)?.budget?.checkpoint === true) void requestCheckpoint(peer, "context").catch(() => {});
     return true;
-  });
+  }, Date.now, observeShadowRotation);
   const PLATFORM = QUOTA_HANDOFF_PLATFORMS;
   const budgetFeedSeen = new Map<string, string>();
   const feedBudgetPauses = () => {

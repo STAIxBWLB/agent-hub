@@ -943,6 +943,12 @@ export class Bus {
     void this.drain(record.peer);
   }
 
+  /** Include queued, draining and durably unresolved deliveries. Unknown storage stays occupied. */
+  hasUnsettledDelivery(peer: PeerId): boolean {
+    return this.closed || this.recoveryHeld || !!this.storageError || this.hasInFlight(peer)
+      || this.pendingEnvelopes(peer).length > 0 || this.journal?.pendingPeers().includes(peer) === true;
+  }
+
   queueSummary(peer: string): { needsReview: number; heldBy?: string; liveAccepted?: string[]; oldestQueuedAt?: number } {
     const rows = this.storageError ? [] : this.queueList(peer, true);
     const queued = this.queues.get(peer) ?? [];

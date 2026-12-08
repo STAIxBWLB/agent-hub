@@ -302,6 +302,12 @@ export class PiPeer extends BasePeer {
     const session = this.recoveryMetadata().sessionId;
     return typeof session === "string" ? session : undefined;
   }
+  get rotationQuiescence() {
+    return {
+      turnEnded: this.state === "idle" && !this.agentRunning && !this.activeEnvs.length,
+      toolCallOpen: this.activeTools > 0 || this.pendingToolGenerations.size > 0,
+    };
+  }
   get verifiedRecordSession(): string | undefined { return this.verifiedOwner() ? this.nativeSession : undefined; }
 
   /** Verify the live source before choosing ID-only restoration. Never infer emptiness from a missing file. */

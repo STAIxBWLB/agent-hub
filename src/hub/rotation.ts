@@ -1,3 +1,6 @@
+import type { ContextReading } from "./context-window.ts";
+import type { FrontendProxyPort, PeerAdapter } from "./peers.ts";
+
 /** Opt-in rotation of hub-owned headless sessions at a context threshold (#1972, usage governor H3). Policy and shadow mode only. */
 type RotateMode = "off" | "shadow" | "enforce";
 export interface RotateConfig { mode: RotateMode; at_tokens: number }
@@ -5,7 +8,7 @@ export interface RotateConfig { mode: RotateMode; at_tokens: number }
 const DEFAULT_ROTATE: RotateConfig = { mode: "off", at_tokens: 200_000 };
 
 /** `budget.rotate` is a nested block, so a project file replaces it whole; fill each missing key from the default. */
-// used-by: test/rotation.test.ts (step 1 of #1972; the daemon wiring is hub task 1432)
+// used-by: test/rotation.test.ts
 export function parseRotate(raw: unknown): RotateConfig {
   const r = raw && typeof raw === "object" ? raw as Partial<RotateConfig> : {};
   const mode = r.mode === "shadow" || r.mode === "enforce" ? r.mode : "off";
@@ -34,7 +37,7 @@ type RotationDecision =
   | { action: "shadow"; reason: string }
   | { action: "rotate"; reason: string };
 
-// used-by: test/rotation.test.ts (step 1 of #1972; the daemon wiring is hub task 1432)
+// used-by: test/rotation.test.ts
 export class RotationPolicy {
   private logged = new Map<string, string>();
   private noticed = new Map<string, string>();
@@ -82,8 +85,65 @@ export interface AttachmentFacts {
   frontendProxy: "none" | "attached" | "detached" | "unknown";
 }
 /** #1972: only a session the hub positively owns and runs headless, with no person's frontend on it, may rotate. Everything else counts as a person's. */
-// used-by: test/rotation.test.ts (step 1 of #1972; the daemon wiring is hub task 1432)
+// used-by: test/rotation.test.ts
 export function personAttached(f: AttachmentFacts): boolean {
   if (!f.owned || f.claudeChannel || f.controlWs || f.ownerAttachment || f.standbySessions > 0 || f.jcodeUnowned || !f.headless) return true;
   return f.frontendProxy === "attached" || f.frontendProxy === "unknown";
+}
+
+interface ShadowRotationPorts {
+  config(): Partial<RotateConfig> | undefined;
+  enabled(peer: string): boolean;
+  owner(peer: string): PeerAdapter | undefined;
+  claudeChannel(peer: string): boolean;
+  jcodeUnowned(peer: string): boolean;
+  frontendProxy(peer: string, owner: PeerAdapter | undefined): { present: boolean; port: FrontendProxyPort | undefined };
+  pendingDelivery(peer: string): boolean;
+  checkpointEligible(peer: string): boolean;
+  log(line: string): void;
+}
+
+/** Read live evidence on each fresh report or retry. The policy owns the only crossing state. */
+export function shadowRotationObserver(ports: ShadowRotationPorts): (peer: string, reading: ContextReading) => void {
+  const policy = new RotationPolicy(() => parseRotate(ports.config()));
+  function attached(peer: string, owner: PeerAdapter | undefined): boolean {
+    try {
+      if (owner?.nativeFrontendAttached === true) return true;
+      const proxy = ports.frontendProxy(peer, owner);
+      const frontendAttached = proxy.port?.attached;
+      return personAttached({
+        owned: owner?.hubOwned === true,
+        claudeChannel: ports.claudeChannel(peer),
+        controlWs: typeof owner?.ownsSocket === "function",
+        ownerAttachment: owner?.ownerAttachment !== undefined,
+        standbySessions: owner?.standbySessions?.length ?? 0,
+        jcodeUnowned: ports.jcodeUnowned(peer),
+        headless: owner?.form === "headless",
+        frontendProxy: !proxy.present ? "none" : frontendAttached === false ? "detached" : frontendAttached === true ? "attached" : "unknown",
+      });
+    } catch {
+      return true;
+    }
+  }
+
+  return (peer, reading) => {
+    if (parseRotate(ports.config()).mode !== "shadow" || reading.tokens === null
+      || !Number.isFinite(reading.tokens) || reading.tokens < 0 || !ports.enabled(peer)) return;
+    try {
+      const owner = ports.owner(peer);
+      const decision = policy.evaluate(peer, {
+        tokens: reading.tokens,
+        session: reading.sessionId,
+        get personAttached() { return attached(peer, owner); },
+        get turnEnded() { return owner?.rotationQuiescence?.turnEnded === true; },
+        get toolCallOpen() { return owner?.rotationQuiescence?.toolCallOpen !== false; },
+        get pendingDeliveries() { return Number(ports.pendingDelivery(peer)); },
+        get checkpointRefused() { return !ports.checkpointEligible(peer); },
+      });
+      if (decision.action === "shadow") ports.log(`rotation (shadow): ${peer} would rotate: ${decision.reason}`);
+      if (decision.action === "notice") ports.log(`rotation: ${peer}: ${decision.reason}`);
+    } catch {
+      // Unavailable settlement or checkpoint evidence cannot authorize a would-rotate log.
+    }
+  };
 }

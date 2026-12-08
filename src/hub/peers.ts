@@ -94,6 +94,10 @@ export interface PeerAdapter {
   readonly deliveryOnly?: boolean;
   /** The hub owns this runtime and may stop it; absent or undefined refuses. */
   readonly hubOwned?: boolean;
+  /** An external native frontend the adapter has served and cannot yet rule out. */
+  readonly nativeFrontendAttached?: boolean;
+  /** Native turn and tool settlement for shadow rotation. Missing evidence leaves the safe point unproven. */
+  readonly rotationQuiescence?: { turnEnded: boolean; toolCallOpen: boolean };
   /** An owned process remains whose exit is unconfirmed. */
   readonly pendingOwnedProcess?: boolean;
   /** Native running form; absent keeps the site's default, present undefined is unknown. */

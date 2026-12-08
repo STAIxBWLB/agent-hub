@@ -8,6 +8,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - A hub-started `arev run` spawns the executable under the name `arev`, so it works when `arev` resolves to the shared suite launcher, which dispatches on its invoked name (#2036).
 - When both `tasks.auto_pull` and `tasks.auto_pull_unreserved` are enabled, a newly ready unreserved backlog card immediately triggers an offer to an eligible idle peer in backlog order (Refs #1993).
 - Hub review verdicts skip the AREV ledger when the review brief withholds a changed path, so the packet and coverage entries stay unrecorded (Refs #2013).
+- Budget rotation in shadow mode now logs eligible context crossings for hub-owned headless peers and shows one notice for person-attached sessions (Refs #1972).
 - A no-PR task no longer takes a PR thread's AREV verdict: its record lookup and gate use only the no-PR thread, so a PR record at the same head neither approves it nor blocks its own review (#2004).
 - A re-filed `hub_task_done` accepts a task branch that was rebased onto the default branch when `git patch-id --stable` shows the same patch and the new tip's base is already on that branch, and records the new tip; any other move, including a commit inserted below a replayed tip, is refused with both checks named. An overlap notice is no longer sent when the only shared path is `CHANGELOG.md`. (Refs #2002)
 - Restarting the hub preserves an offline owner's recorded sweep steps. If the owner reconnects and then disconnects, a fresh sweep can notify the console and conductor (Refs #1993).
