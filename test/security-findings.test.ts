@@ -1,3 +1,4 @@
+import { BacklogReadyPeer, expectReadyPull } from "./helpers/backlog-ready.ts";
 import { afterEach, expect, test } from "bun:test";
 import { type Task } from "../src/hub/board.ts";
 import { Tasks } from "../src/hub/tasks.ts";
@@ -195,3 +196,30 @@ test("a later report replaces the #1403 fields instead of inheriting them: a hyp
   expect(findingTally(findingsForHead(downgraded, "B")).openImportant).toBe(1);
   expect(findingFollowUps(downgraded).preExisting).toEqual([]);
 });
+
+for (const enabled of [false, true]) {
+  for (const path of ["validation", "pre-existing", "recurring"] as const) {
+    test(`#1993 ${path} finding card readiness, auto_pull_unreserved=${enabled}`, async () => {
+      const r = rig("enforce", { autoPull: () => true, autoPullUnreserved: () => enabled,
+        roles: { claude: ["planner", "reviewer"], kimi: ["implementer"] } });
+      for (const id of ["claude", "kimi"]) {
+        const peer = new BacklogReadyPeer(id);
+        r.bus.add(peer);
+        await peer.start();
+      }
+      const row = r.create();
+      if (path === "recurring") {
+        const item = finding("shared-bug", { pass: "bugs" });
+        await submit(r.tasks, row.id, [item]);
+        await submit(r.tasks, r.create().id, [item]);
+      } else {
+        const item = path === "validation" ? hypothesis() : finding("old-debt", { pass: "bugs", origin: "pre_existing" });
+        await submit(r.tasks, row.id, [item], "approved", "user");
+      }
+      const marker = path === "recurring" ? "Review finding key:" : "Finding follow-up key:";
+      const created = r.board.list().filter(card => card.detail.startsWith(marker));
+      expect(created).toHaveLength(1);
+      await expectReadyPull(r, created[0]!.id, enabled);
+    });
+  }
+}

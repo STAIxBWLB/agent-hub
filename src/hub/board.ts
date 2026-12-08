@@ -546,31 +546,50 @@ const JSON_COLS = ["refs", "plan", "deps", "signals", "history", "sdlc"] as cons
 // Separate storage keeps older SELECT * readers from exporting unscreened derived metadata.
 const TASK_SELECT = "SELECT tasks.*, (SELECT CASE WHEN length(CAST(payload AS BLOB)) <= 65536 THEN payload END FROM task_code_symbols WHERE task=tasks.id) AS code_symbols FROM tasks";
 
+interface BoardChange { task: Task; previous: Task | undefined; entry: HistoryEntry }
+
 /** Task board in `.agenthub/state/hub.db`. It outlives the hub process: `ahub kill` leaves the file. */
 export class Board {
   private readonly db: Database;
   private reviewObserverCacheStamp = "";
   private readonly reviewObserverScopeCache = new Map<string, boolean>();
-  private pendingChanges: { task: Task; entry: HistoryEntry }[] | undefined;
+  private pendingChanges: BoardChange[] | undefined;
+  /** Task admission observes committed rows independently of telemetry. */
+  onTaskCommitted?: (task: Task, previous?: Task) => void;
   /** Every recorded change, as it lands (telemetry, issue #40). */
   onChange?: (task: Task, entry: HistoryEntry) => void;
   /** Host lifecycle policy, installed by Tasks; off projects keep their original history shape. */
   trackPlanRevisions?: () => boolean;
   /** Fixed host-owned pure selection; no model, network or asynchronous work is admitted inside the insert. */
   proposalPlanner?: (task: Task) => PlannerBinding;
-  private changed(task: Task, entry: HistoryEntry): void {
-    if (this.pendingChanges) { this.pendingChanges.push({ task, entry }); return; }
+  private changed(task: Task, entry: HistoryEntry, previous: Task | undefined): void {
+    if (this.pendingChanges) { this.pendingChanges.push({ task, entry, previous }); return; }
+    this.notifyCommitted(task, previous);
+    this.notifyHistory(task, entry);
+  }
+  private notifyCommitted(task: Task, previous?: Task): void {
+    try { this.onTaskCommitted?.(task, previous); } catch { /* admission cannot roll back a committed write */ }
+  }
+  private notifyHistory(task: Task, entry: HistoryEntry): void {
     try { this.onChange?.(task, entry); } catch { /* never throw after a board write */ }
   }
   /** Multi-row changes become observable only once their transaction commits. */
   private atomic<T>(write: () => T): T {
     if (this.pendingChanges) throw new Error("nested board transaction is not supported");
-    const changes: { task: Task; entry: HistoryEntry }[] = [];
+    const changes: BoardChange[] = [];
     this.pendingChanges = changes;
     let result: T;
     try { result = this.db.transaction(write)(); }
     finally { this.pendingChanges = undefined; }
-    for (const change of changes) this.changed(change.task, change.entry);
+    // Readiness sees each row's net transition. History observers still receive every entry in order.
+    const rows = new Map<number, BoardChange>();
+    for (const change of changes) {
+      const first = rows.get(change.task.id);
+      if (first) rows.set(change.task.id, { ...change, previous: first.previous });
+      else rows.set(change.task.id, change);
+    }
+    for (const { task, previous } of rows.values()) this.notifyCommitted(task, previous);
+    for (const { task, entry } of changes) this.notifyHistory(task, entry);
     return result;
   }
 
@@ -2574,7 +2593,7 @@ export class Board {
       return inserted;
     });
     const task = this.get(Number(lastInsertRowid))!;
-    this.changed(task, history[0]!);
+    this.changed(task, history[0]!, undefined);
     return task;
   }
 
@@ -2961,7 +2980,7 @@ export class Board {
       return result;
     });
     const updated = this.get(id)!;
-    this.changed(updated, history.at(-1)!);
+    this.changed(updated, history.at(-1)!, task);
     return updated;
   }
 
@@ -2979,7 +2998,7 @@ export class Board {
     const result = this.taskWrite(() => this.db.query(`UPDATE tasks SET rank=?, priority=?, "release"=?, planned_start=?, due=?, pinned=?, needs_person=?, deps=?, reserved=?, planning_revision=planning_revision+1, history=?, updated=?, sdlc=? WHERE id=? AND planning_revision=?`)
       .run(next.rank ?? null, next.priority ?? null, next.release ?? null, next.plannedStart ?? null, next.due ?? null, next.pinned ? 1 : 0, next.needsPerson ? 1 : 0, JSON.stringify(next.deps ?? []), next.reserved ?? null, JSON.stringify([...task.history, entry]), now, next.sdlc === undefined ? null : JSON.stringify(next.sdlc), id, revision));
     if (result.changes !== 1) throw new Error("planning revision changed");
-    const updated = this.get(id)!; this.changed(updated, entry); return updated;
+    const updated = this.get(id)!; this.changed(updated, entry, task); return updated;
   }
 
   /** A planner reserves a routing slot without claiming or dispatching the work. */
@@ -2992,7 +3011,7 @@ export class Board {
     const result = this.taskWrite(() => this.db.query("UPDATE tasks SET state='proposed',owner=NULL,reviewer=NULL,offer=NULL,reserved=?,planning_revision=planning_revision+1,history=?,updated=?,planner=? WHERE id=? AND planning_revision=? AND state='backlog' AND owner IS NULL")
       .run(reserved, JSON.stringify([...task.history, entry]), now, binding ? selected.planner ?? null : task.planner ?? null, id, revision));
     if (result.changes !== 1) throw new Error("planner pull changed");
-    const updated = this.get(id)!; this.changed(updated, entry); return updated;
+    const updated = this.get(id)!; this.changed(updated, entry, task); return updated;
   }
 
   /** Publish no intermediate ownerless pull: Tasks has already admitted the exact reserved peer. */
@@ -3017,7 +3036,7 @@ export class Board {
     const result = this.taskWrite(() => this.db.query("UPDATE tasks SET state='backlog',owner=NULL,reviewer=NULL,reserved=?,planning_revision=planning_revision+1,history=?,updated=? WHERE id=? AND planning_revision=? AND state='proposed' AND owner IS NULL")
       .run(pull.previous.reserved ?? null, JSON.stringify([...task.history, entry]), now, id, revision));
     if (result.changes !== 1) throw new Error("planner pull undo changed");
-    const updated = this.get(id)!; this.changed(updated, entry); return updated;
+    const updated = this.get(id)!; this.changed(updated, entry, task); return updated;
   }
 
   /** #334: set by `Tasks` for exactly the next `splitBacklog` and cleared by it, so the hub's own intake split requires its parent to still be a draft. */
@@ -3064,7 +3083,7 @@ export class Board {
         const now = Date.now(), entry: HistoryEntry = { at: now, by, event: "draft approved", note };
         const result = this.taskWrite(() => this.db.query("UPDATE tasks SET draft=0, history=?, updated=? WHERE id=? AND draft=1").run(JSON.stringify([...row!.history, entry]), now, row!.id));
         if (result.changes !== 1) throw new Error("draft changed, approved or started");
-        const updated = this.get(row!.id)!; this.changed(updated, entry); return updated;
+        const updated = this.get(row!.id)!; this.changed(updated, entry, row!); return updated;
       });
     });
   }

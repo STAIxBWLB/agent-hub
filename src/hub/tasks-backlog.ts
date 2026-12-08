@@ -43,6 +43,7 @@ interface BacklogHost {
   readonly publicMetadataText: Tasks["publicMetadataText"];
   readonly publicTitle: Tasks["publicTitle"];
   publicView: Tasks["publicView"];
+  enqueueAutoPull: Tasks["enqueueAutoPull"];
   queueAutoPulls: Tasks["queueAutoPulls"];
   releaseNotice: Tasks["releaseNotice"];
   requestCheck: Tasks["requestCheck"];
@@ -161,12 +162,57 @@ export class BacklogDomain {
     return this.host.taskPlanner(card).find(planner => this.d.bus.isRostered(planner));
   }
 
-  unreservedOwner(card: Task, peer: PeerId): PeerId | undefined {
-    if (!this.unreservedEnabled() || card.state !== "backlog" || card.owner || card.reserved || !this.autoPullPlanner(card)
-      || this.host.isPii(card) || this.host.personUnassigned(card)
-      || card.pinned || card.needsPerson || card.draft || !taskCanPlan(card) || this.host.waitsFor(card).length
-      || plannedStartPending(card, this.d.now?.() ?? Date.now())) return;
-    if (card.release != null && !["planning", "active"].includes(this.d.board.release(card.release)?.state ?? "")) return;
+  private unreservedReady(card: Task): boolean {
+    return card.state === "backlog" && !card.owner && !card.reserved && !!this.autoPullPlanner(card)
+      && !this.host.isPii(card) && !this.host.personUnassigned(card)
+      && !card.pinned && !card.needsPerson && !card.draft && taskCanPlan(card) && !this.host.waitsFor(card).length
+      && !plannedStartPending(card, this.d.now?.() ?? Date.now())
+      && (card.release == null || ["planning", "active"].includes(this.d.board.release(card.release)?.state ?? ""));
+  }
+
+  // Coalesce rows from the same commit/turn. Re-read the card and route on the serialized chain,
+  // after compound writes (split, study, survey) and the writer's synchronous bookkeeping finish.
+  private newlyReady = new Set<number>();
+  observeReadiness(task: Task, previous?: Task): void {
+    if (!this.unreservedEnabled()) return;
+    if (task.state === "backlog" && (!previous || !this.unreservedReady(previous))) this.queueIfReady(task);
+    if (task.state === "approved" && previous?.state !== "approved") {
+      for (const card of this.d.board.list("backlog")) {
+        if (card.deps?.includes(task.id)) this.queueIfReady(card);
+      }
+    }
+  }
+
+  private queueIfReady(task: Task): void {
+    if (!this.unreservedOwner(task)) return;
+    if (!this.newlyReady.size) this.host.enqueueAutoPull(() => this.pullAfterCommit());
+    this.newlyReady.add(task.id);
+  }
+
+  private async pullAfterCommit(): Promise<void> {
+    const ready = this.newlyReady;
+    this.newlyReady = new Set();
+    if (!this.unreservedEnabled()) return;
+    const cards = [...ready].map(id => this.d.board.get(id)).filter((card): card is Task => !!card).sort(this.host.readyOrder);
+    for (const card of cards) {
+      const current = this.d.board.get(card.id);
+      const peer = current && this.unreservedOwner(current);
+      if (!peer) continue;
+      const selected = this.firstReadyFor(peer);
+      if (!selected) continue;
+      await this.pullForPeer(selected, peer, "backlog ready", () => {
+        const trigger = this.d.board.get(card.id);
+        if (!trigger || this.unreservedOwner(trigger, peer) !== peer) return false;
+        if (this.firstReadyFor(peer)?.id === selected.id) return true;
+        // Priority or a reservation changed while admission was waiting. Preserve this trigger for a fresh pick.
+        this.queueIfReady(trigger);
+        return false;
+      });
+    }
+  }
+
+  unreservedOwner(card: Task, peer?: PeerId): PeerId | undefined {
+    if (!this.unreservedEnabled() || !this.unreservedReady(card)) return;
     return this.host.autoBacklogOwner(card, peer);
   }
 
@@ -175,24 +221,39 @@ export class BacklogDomain {
     return this.d.board.list("backlog").sort(this.host.readyOrder).find(card => this.unreservedOwner(card, peer) === peer);
   }
 
+  private firstReadyFor(peer: PeerId): Task | undefined {
+    return this.host.topReservedReady(peer, undefined, true) ?? this.unreservedPick(peer);
+  }
+
   async autoPull(peer: PeerId, cause: string): Promise<void> {
     if (!this.autoPullAdmitted()) return;
-    const card = this.host.topReservedReady(peer, undefined, true) ?? this.unreservedPick(peer);
-    if (!card) { await this.host.fillSlot(peer, cause); return; }
+    const card = this.firstReadyFor(peer);
+    if (card) await this.pullForPeer(card, peer, cause);
+    else await this.host.fillSlot(peer, cause);
+  }
+
+  private async pullForPeer(card: Task, peer: PeerId, cause: string, selectionCurrent?: () => boolean): Promise<void> {
     const unreserved = !card.reserved;
     // The planner of record is the card's own: its bound planner, else the first current holder, and it must be rostered. A private card never gets here (topReservedReady skips it).
     const planner = this.autoPullPlanner(card);
     if (!planner) return;
+    let selectionChanged = false;
     const reason = `auto_pull: ${cause} for ${peer}${unreserved ? " (unreserved)" : ""}; hub acted for planner ${planner}`;
     try {
       await this.pullPlanned(HUB, { id: card.id, revision: card.planningRevision ?? 0, reason }, { onBehalfOf: planner, ...(unreserved ? { candidate: peer } : {}), guard: () => {
         if (!this.autoPullAdmitted()) throw new PreEffectToolRefusal("auto pull is no longer admitted: tasks.auto_pull was turned off or a recovery, shutdown or storage hold began");
+        if (selectionCurrent && !selectionCurrent()) {
+          selectionChanged = true;
+          // refusal:by-design world-action: the queued selection became stale; its readiness observer handles the new order
+          throw new PreEffectToolRefusal("backlog readiness or order changed during admission");
+        }
         const current = this.d.board.get(card.id);
         // refusal:by-design world-action: the card or available-peer inputs changed while the pull was waiting
         if (unreserved && (!current || this.unreservedOwner(current, peer) !== peer || this.autoPullPlanner(current) !== planner)) throw new PreEffectToolRefusal("unreserved backlog admission changed");
         if (current && plannedStartPending(current, this.d.now?.() ?? Date.now())) throw new PreEffectToolRefusal("auto pull is waiting for the planned start");
       } });
     } catch (e) {
+      if (selectionChanged) return;
       // A guard refusal is the setting or a hold doing its job, not a failure to report.
       const current = this.d.board.get(card.id);
       if (!this.autoPullAdmitted() || current && plannedStartPending(current, this.d.now?.() ?? Date.now())) return;

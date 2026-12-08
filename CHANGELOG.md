@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- When both `tasks.auto_pull` and `tasks.auto_pull_unreserved` are enabled, a newly ready unreserved backlog card immediately triggers an offer to an eligible idle peer in backlog order (Refs #1993).
+
 ## 0.56.0
 
 - Release N-1 for 0.56.x is published 0.55.0, which declares agent-mem `>=0.50.0 <1.0.0`; its fixture lock pins the 0.50.0 that the 0.55.0 release resolved (with agent-review 0.20.1, cli-output 0.1.6 and mcp-stdio 1.2.1 and 1.3.0), with control protocol 17 (descriptor floor 16). Wire and protocol, `hub.db` format, memory store formats, MCP tools and CLI commands and flags are unchanged and compatible both ways. The AREV ledger is shared: agent-review 0.20.1, as a 0.55.0 hub pins it, read all events of a copy of this repository's ledger written through agent-review 0.22.0 and gave the same `arev gate` answers on three PR heads as 0.22.0 (2026-12-08), but a 0.55.0 hub neither runs AREV on submission nor applies the 0.22.0 verdict rules. Settings have a ceiling: a 0.55.0 hub refuses `budget.rotate` and `tasks.auto_pull_unreserved` in `.agenthub/`. The N-1 fixture and matrix pin that package; the separate protocol-16 fixture stays at 0.25.0.

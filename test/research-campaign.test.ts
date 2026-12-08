@@ -1,3 +1,4 @@
+import { expectReadyPull } from "./helpers/backlog-ready.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,7 +25,7 @@ class Peer extends BasePeer {
   async deliver(envs: Envelope[]) { this.got.push(...envs); }
 }
 const contract = syntheticCampaignContract;
-async function fixture() {
+async function fixture(unreserved?: boolean) {
   const dir = mkdtempSync(join(tmpdir(), "ahub-study-")); clean.push(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, "hub.db"); let board = new Board(file); clean.push(() => board.close());
   const bus = new Bus({ batchMs: 0 }), peers = [new Peer("claude"), new Peer("codex"), new Peer("local")];
@@ -34,7 +35,7 @@ async function fixture() {
   const routing = loadRouting(dir), roles = { claude: ["planner", "reviewer"], codex: ["implementer"], local: ["implementer"] };
   let screen: ConstructorParameters<typeof Tasks>[0]["piiScreen"];
   let notify = (_line: string): void => {};
-  const build = () => new Tasks({ board, bus, cwd: dir, project: "fixture-project", roles, routing: () => routing, notify: line => notify(line), executionBudget, studyNow: () => NOW,
+  const build = () => new Tasks({ board, bus, cwd: dir, project: "fixture-project", autoPull: () => unreserved !== undefined, autoPullUnreserved: () => unreserved === true, roles, routing: () => routing, notify: line => notify(line), executionBudget, studyNow: () => NOW,
     piiScreen: text => screen?.(text) ?? Promise.resolve({ label: "clear" as const, ms: 0 }),
     studySource: id => { expect((board as unknown as { db: Database }).db.inTransaction).toBe(false); return sources.get(id); } });
   let tasks = build();
@@ -404,3 +405,15 @@ test("#930 committed campaign mappings survive lost publication and cold planner
   expect(pulled.history.some(entry => entry.event === "backlog pulled")).toBe(true);
   expect(f.board.list()).toHaveLength(count);
 });
+
+for (const enabled of [false, true]) {
+  test(`#1993 study approval readiness, auto_pull_unreserved=${enabled}`, async () => {
+    const f = await fixture(enabled);
+    const draft = await f.tasks.studyDraft("claude", { parentTaskId: f.parent.id, contract: contract() });
+    const approved = await f.tasks.studyApprove(USER, { id: draft.id, revision: draft.revision });
+    const first = approved.units.find(unit => unit.unitId === "discover")!;
+    await expectReadyPull(f, first.taskId, enabled);
+    const dependent = approved.units.find(unit => unit.unitId === "synthesis")!;
+    expect(f.board.get(dependent.taskId)).toMatchObject({ state: "backlog", owner: null, deps: [first.taskId] });
+  });
+}

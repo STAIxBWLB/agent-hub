@@ -22,7 +22,7 @@ class BacklogTestPeer extends BasePeer {
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); });
 
-async function fixture(unreserved = true, autoPull = true, plannerRostered = true) {
+async function fixture(unreserved = true, autoPull = true, plannerRostered = true, screen?: () => Promise<void>) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-unreserved-"));
   const board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0, rostered: peer => plannerRostered || peer !== "claude" });
   cleanup.push(() => { bus.closeJournal(); board.close(); rmSync(cwd, { recursive: true, force: true }); });
@@ -34,8 +34,9 @@ async function fixture(unreserved = true, autoPull = true, plannerRostered = tru
     now: () => clock.now, autoPull: () => autoPull, autoPullUnreserved: () => unreserved, wipLimit: () => 1,
     routing: () => {
       const routing = loadRouting(cwd);
-      return { ...routing, classes: { ...routing.classes, implement: { ...routing.classes.implement, peers: ["codex", "kimi"] } } };
+      return { ...routing, ...(screen ? { signals: { ...routing.signals, pii_screen: "local" as const } } : {}), classes: { ...routing.classes, implement: { ...routing.classes.implement, peers: ["codex", "kimi"] } } };
     },
+    ...(screen && { piiScreen: async () => { await screen(); return { label: "clear" as const, ms: 0 }; } }),
     sdlc: {
       config: () => sdlcConfig({ mode: "advise" }),
       gh: async () => ({ code: 1, stdout: "" }),
@@ -48,7 +49,9 @@ async function fixture(unreserved = true, autoPull = true, plannerRostered = tru
   const card = (input: Partial<Parameters<Board["propose"]>[1]> = {}) =>
     board.propose(USER, { title: "ready work", class: "implement", backlog: true, planner: "claude", ...input });
   const settled = async () => expect(await until(() => tasks.autoPullsPending() === 0)).toBe(true);
-  return { board, bus, tasks, clock, notices, codex, kimi, claude, card, settled };
+  const setUnreserved = (enabled: boolean) => { unreserved = enabled; };
+  const setAutoPull = (enabled: boolean) => { autoPull = enabled; };
+  return { board, bus, tasks, clock, notices, codex, kimi, claude, card, settled, setUnreserved, setAutoPull };
 }
 
 for (const [base, enabled, owner] of [[true, true, "codex"], [true, false, null], [false, true, null]] as const) {
@@ -253,3 +256,133 @@ test("offline reassignment delivers the committed offer when the former owner re
   expect(offer?.owner).toBe("kimi");
   expect(await until(() => f.kimi.received.some(envelope => envelope.id === offer?.envelopeId))).toBe(true);
 });
+
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+async function expectReadyResult(f: Fixture, id: number, enabled: boolean) {
+  await f.settled();
+  const saved = f.board.get(id);
+  expect(saved).toMatchObject(enabled ? { state: "proposed", owner: "codex" } : { state: "backlog", owner: null });
+  if (enabled) {
+    const pulls = saved!.history.filter(entry => entry.event === "backlog pulled");
+    expect(pulls).toHaveLength(1);
+    expect(pulls[0]?.note).toContain("auto_pull: backlog ready for codex");
+  }
+}
+
+for (const enabled of [true, false]) {
+  test(`creating a ready backlog card with an idle owner, auto_pull_unreserved=${enabled}`, async () => {
+    const f = await fixture(enabled);
+    await f.codex.start();
+    await f.settled();
+    const card = await f.tasks.propose(USER, { title: "ready now", class: "implement", backlog: true });
+    await expectReadyResult(f, card.id, enabled);
+  });
+
+  test(`unpinning a backlog card makes it ready, auto_pull_unreserved=${enabled}`, async () => {
+    const f = await fixture(enabled);
+    const card = f.card();
+    f.board.plan(card.id, USER, { pinned: true }, 0);
+    await f.codex.start();
+    await f.settled();
+    expect(f.board.get(card.id)?.state).toBe("backlog");
+    await f.tasks.planBacklog(USER, { id: card.id, revision: 1, fields: { pinned: false }, reason: "allow pickup" });
+    await expectReadyResult(f, card.id, enabled);
+  });
+
+  test(`approval releases the dependent to an already idle peer, auto_pull_unreserved=${enabled}`, async () => {
+    const f = await fixture(enabled);
+    const prerequisite = f.board.propose(USER, { title: "prerequisite", class: "plan" });
+    f.board.update(prerequisite.id, HUB, "assigned", { owner: "claude", reviewer: USER });
+    f.board.update(prerequisite.id, "claude", "accepted", { state: "in_progress" });
+    f.board.update(prerequisite.id, "claude", "done", { state: "in_review" });
+    const card = f.card({ deps: [prerequisite.id] });
+    await f.codex.start();
+    await f.settled();
+    expect(f.board.get(card.id)?.state).toBe("backlog");
+    await f.tasks.review(USER, prerequisite.id, "approved");
+    await expectReadyResult(f, card.id, enabled);
+  });
+
+  test(`a backlog split offers its ready child, auto_pull_unreserved=${enabled}`, async () => {
+    const f = await fixture(false);
+    const parent = f.card();
+    await f.codex.start();
+    await f.settled();
+    f.setUnreserved(enabled);
+    const split = await f.tasks.splitBacklog(USER, { id: parent.id, revision: 0, reason: "deliver in order",
+      parts: [{ title: "first part" }, { title: "second part", afterParts: [0] }] });
+    await expectReadyResult(f, split.children[0]!.id, enabled);
+    expect(f.board.get(split.children[1]!.id)?.state).toBe("backlog");
+    expect(f.board.get(parent.id)?.state).toBe("backlog");
+  });
+
+  test(`undoing a backlog split offers the restored parent, auto_pull_unreserved=${enabled}`, async () => {
+    const f = await fixture(false);
+    const parent = f.card();
+    const split = await f.tasks.splitBacklog(USER, { id: parent.id, revision: 0, reason: "split work",
+      parts: [{ title: "first part" }, { title: "second part" }] });
+    await f.codex.start();
+    await f.settled();
+    f.setUnreserved(enabled);
+    await f.tasks.undoPlanning(USER, parent.id, split.parent.planningRevision!);
+    await expectReadyResult(f, parent.id, enabled);
+  });
+}
+
+for (const ordering of ["priority", "rank", "reservation"] as const) {
+  test(`a new unreserved card preserves ${ordering} precedence`, async () => {
+    const f = await fixture(false, false);
+    const oldest = f.card();
+    const earlier = f.card(ordering === "reservation" ? { reserved: "codex" } : {});
+    if (ordering === "priority") f.board.plan(earlier.id, USER, { priority: 0 }, 0);
+    if (ordering === "rank") f.board.plan(earlier.id, USER, { rank: 1 }, 0);
+    await f.codex.start();
+    await f.settled();
+    f.setUnreserved(true);
+    f.setAutoPull(true);
+    const trigger = await f.tasks.propose(USER, { title: "newly ready", class: "implement", backlog: true });
+    await expectReadyResult(f, earlier.id, true);
+    for (const waiting of [oldest, trigger]) expect(f.board.get(waiting.id)).toMatchObject({ state: "backlog", owner: null });
+  });
+}
+
+test("editing an already ready card does not manufacture a readiness transition", async () => {
+  const f = await fixture(false);
+  const card = f.card();
+  await f.codex.start();
+  await f.settled();
+  f.setUnreserved(true);
+  await f.tasks.planBacklog(USER, { id: card.id, revision: 0, fields: { priority: 1 }, reason: "reorder" });
+  await f.settled();
+  expect(f.board.get(card.id)).toMatchObject({ state: "backlog", owner: null });
+});
+
+for (const change of ["new reservation", "higher priority", "trigger pinned"] as const) {
+  test(`backlog readiness during admission rechecks ${change}`, async () => {
+    let screened = false;
+    let resume!: () => void;
+    const held = new Promise<void>(resolve => { resume = resolve; });
+    const f = await fixture(false, false, true, async () => { screened = true; await held; });
+    const competing = f.card();
+    // For the withdrawal case the already-ready card is the selected one. Pinning the
+    // trigger must cancel this pull even though its selected card is still eligible.
+    f.board.plan(competing.id, USER, { priority: change === "trigger pinned" ? 1 : 3 }, 0);
+    await f.codex.start();
+    await f.settled();
+    f.setAutoPull(true);
+    f.setUnreserved(true);
+    const trigger = f.card();
+    try {
+      expect(await until(() => screened)).toBe(true);
+      expect(f.board.get(trigger.id)?.state).toBe("backlog");
+      if (change === "trigger pinned") f.board.plan(trigger.id, USER, { pinned: true }, 0);
+      else f.board.plan(competing.id, USER, change === "new reservation" ? { reserved: "codex" } : { priority: 1 }, 1);
+    } finally {
+      resume();
+    }
+    await f.settled();
+    expect(f.board.get(trigger.id)).toMatchObject({ state: "backlog", owner: null });
+    await expectReadyResult(f, competing.id, change !== "trigger pinned");
+  });
+}
