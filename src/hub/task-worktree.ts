@@ -23,7 +23,7 @@ const SHA = /^[0-9a-f]{40}$/;
 const MAX_PATHS = 512;
 const GIT_TIMEOUT_MS = 30_000, PUSH_TIMEOUT_MS = 90_000, AVAILABLE_TTL_MS = 30_000;
 /** Repository configuration that would make a hub git call run a program, read through a helper or reach another remote. The #845 host path refuses the same keys. */
-const CONFIG_REFUSED = "^(include\\.path|includeif\\..*\\.path|extensions\\.partialclone|remote\\..*\\.promisor|filter\\..*\\.(clean|smudge|process)|diff\\..*\\.(command|textconv)|core\\.(sshcommand|gitproxy)|remote\\.origin\\.(vcs|proxy|receivepack|push|mirror)|push\\.pushoption)$";
+const CONFIG_REFUSED = "^(include\\.path|includeif\\..*\\.path|extensions\\.partialclone|remote\\..*\\.promisor|filter\\..*\\.(clean|smudge|process)|diff\\..*\\.(command|textconv)|core\\.(sshcommand|gitproxy)|remote\\.origin\\.(vcs|proxy|receivepack|push|mirror)|push\\.pushoption|credential\\..*|core\\.askpass|url\\..*\\.(insteadof|pushinsteadof)|remote\\..*\\.pushurl)$";
 
 export const taskWorktreePath = (root: string, peer: PeerId, task: number): string => join(root, ".worktrees", `${peer}-${task}`);
 export const taskWorktreeBranch = (peer: PeerId, task: number): string => `task/${task}-${peer}`;
@@ -140,9 +140,10 @@ export class TaskWorktrees implements TaskWorktreePort {
     const run = hubGitSync(["-C", cwd, "-c", "gc.auto=0", "-c", "maintenance.auto=false", ...args], { encoding: "utf8", timeout, maxBuffer: 8 * 1024 * 1024, env: { ...hubGitEnv(childEnv(), { repositoryIsolation: true }), ...extra } });
     return { status: run.error ? null : run.status, stdout: String(run.stdout ?? ""), stderr: String(run.stderr ?? "") };
   }
-  private gitAsync(args: string[], cwd: string, timeoutMs: number, extra: Record<string, string> = {}): Promise<Run> {
+  private gitAsync(args: string[], cwd: string, timeoutMs: number, extra: Record<string, string> = {}, credentials = false): Promise<Run> {
     return new Promise(resolve => {
-      const argv = hubGitArgv(["-C", cwd, "-c", "gc.auto=0", "-c", "maintenance.auto=false", ...args]);
+      // Only the two network calls (the ls-remote probe and the push) keep the person's credential helper; every other call clears it. CONFIG_REFUSED keeps a repository from supplying its own.
+      const argv = hubGitArgv(["-C", cwd, "-c", "gc.auto=0", "-c", "maintenance.auto=false", ...args], { credentials });
       const child = spawn(argv[0]!, argv.slice(1), { env: { ...hubGitEnv(childEnv(), { repositoryIsolation: true }), ...extra }, stdio: ["ignore", "pipe", "pipe"], detached: true });
       let stdout = "", stderr = "", done = false;
       const finish = (status: number | null) => { if (done) return; done = true; clearTimeout(timer); resolve({ status, stdout, stderr }); };
@@ -248,7 +249,7 @@ export class TaskWorktrees implements TaskWorktreePort {
    * Undefined when the read fails, so a caller pushes rather than trusting a probe it could not make.
    */
   private async remoteHead(path: string, branch: string): Promise<string | undefined> {
-    const run = await this.gitAsync(["ls-remote", "origin", `refs/heads/${branch}`], path, PUSH_TIMEOUT_MS);
+    const run = await this.gitAsync(["ls-remote", "origin", `refs/heads/${branch}`], path, PUSH_TIMEOUT_MS, {}, true);
     if (run.status !== 0) { this.logged("probe", run); return undefined; }
     const lines = run.stdout.split("\n").map(line => line.trim()).filter(Boolean);
     if (lines.length !== 1) return undefined;
@@ -387,7 +388,7 @@ export class TaskWorktrees implements TaskWorktreePort {
     if (this.tip(branch) !== commit) return fail(`${branch} no longer points at the hub's commit ${commit.slice(0, 12)}; the hub will not push it. Decline the task so the hub clears it`);
     if (remote === commit) return { ok: true, commit, branch, pushed: true, note: "origin already had the commit, so the hub pushed nothing" };
     // The validated commit by SHA, never a ref name: what moves on the remote is exactly the commit the hub checked, whatever the local branch does next.
-    const pushed = await this.gitAsync(["-c", "push.followTags=false", "-c", "remote.origin.mirror=false", "-c", "push.recurseSubmodules=no", "-c", "push.gpgSign=false", "push", "--no-verify", "origin", `${commit}:refs/heads/${branch}`], path, PUSH_TIMEOUT_MS);
+    const pushed = await this.gitAsync(["-c", "push.followTags=false", "-c", "remote.origin.mirror=false", "-c", "push.recurseSubmodules=no", "-c", "push.gpgSign=false", "push", "--no-verify", "origin", `${commit}:refs/heads/${branch}`], path, PUSH_TIMEOUT_MS, {}, true);
     // The cause stays a code (the caller words it from POST_EFFECT_CAUSE_TEXT); git's own output goes to the log as a category only.
     if (pushed.status !== 0) {
       this.logged("push", pushed);

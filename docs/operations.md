@@ -1459,7 +1459,7 @@ routing, a reservation, `ahub task assign` and `hub_task_accept` all refuse it b
   changed (docs/security.md, "Hub-made task worktree"). The hub pushes the commit it validated by SHA, never a ref
   name, and reads exactly `refs/heads/<branch>` first: a re-filed `hub_task_done` whose branch tip is still the
   commit the hub recorded completes, pushing nothing when the remote already has it, so a push or PR step that
-  failed after the hub's own commit is finished by the next call rather than repeated (#2002). A failed git step
+  failed after the hub's own commit is finished by the next call rather than repeated (#2002). Only that probe and the push keep the person's credential helper, so an HTTPS remote authenticates; every other git call clears it, and a repository config naming `credential.*`, `core.askpass`, `url.*.insteadof`, `url.*.pushinsteadof` or `remote.*.pushurl` refuses the worktree (#2039). A failed git step
   leaves one log line with the step, its exit status and a fixed category; git's own output never reaches a
   refusal or `hub.log`.
 
