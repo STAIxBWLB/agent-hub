@@ -3,7 +3,7 @@ import { checkStructureBudget, updateStructureBaseline, type StructureRules } fr
 import { parseStructureBaseline, scanStructureRevision } from "./structure-scan.ts";
 import type { CodeFactResult, CodeSymbol } from "./code-facts.ts";
 import { buildPacket, coverageGap as coreCoverageGap } from "@staix/agent-review/core";
-import { packetHasPrivatePath } from "./review-ledger.ts";
+import { packetHasPrivatePath, recordHubReview, type HubReviewRecord, type LedgerOutcome } from "./review-ledger.ts";
 import { sanitize } from "./envelope.ts";
 import { childEnv } from "./child-process.ts";
 import { hubGitSync } from "./git.ts";
@@ -162,6 +162,14 @@ export function buildReviewBrief(cwd: string, head: unknown, policy: BriefPolicy
   const unlisted = plain.stdout.split("\0").filter(path => path && !listed.has(path) && !hidden.has(path));
   const structure = reviewStructure(cwd, mergeBase, commit, policy);
   return { ...(structure?.length ? { structure } : {}), head: commit, base: from, mergeBase, reviewable, excluded, withheld, ...(ledgerSkipsPrivatePaths ? { ledgerSkipsPrivatePaths } : {}), rules: [...ruleText].map(([source, text]) => ({ source, text })), rulesMissing: [...rulesMissing].map(([source, reason]) => ({ source, reason })), ruleGroups: [...byKey.values()], unlisted };
+}
+
+/** Use the brief's changed-path inventory to decide whether its subject can be recorded. */
+export function recordHubReviewFromBrief(cwd: string, input: HubReviewRecord, policy: BriefPolicy): LedgerOutcome {
+  const brief = buildReviewBrief(cwd, input.head, policy, { pr: input.pr });
+  if ("unavailable" in brief) throw new Error(`the review brief is unavailable (${brief.unavailable}); nothing was recorded`);
+  // ponytail: public subjects build the packet again for recording. The upgrade is passing a validated brief packet bundle to the recorder.
+  return recordHubReview(input, { cwd, base: brief.base, privatePath: policy.privatePath, hasWithheldPaths: brief.withheld > 0 || brief.ledgerSkipsPrivatePaths === true });
 }
 
 interface Classified { reviewable: BriefFile[]; excluded: BriefExcluded[]; withheld: number; ledgerSkipsPrivatePaths?: true; scopedRules: (file: BriefFile) => string[]; missing: { source: string; reason: string }[] }

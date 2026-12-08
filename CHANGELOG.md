@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - When both `tasks.auto_pull` and `tasks.auto_pull_unreserved` are enabled, a newly ready unreserved backlog card immediately triggers an offer to an eligible idle peer in backlog order (Refs #1993).
+- Hub review verdicts skip the AREV ledger when the review brief withholds a changed path, so the packet and coverage entries stay unrecorded (Refs #2013).
 
 ## 0.56.0
 
