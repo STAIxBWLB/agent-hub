@@ -172,10 +172,13 @@ export async function acquireHeavySlot(root: string, signal: AbortSignal, waitMs
   }
 }
 
+// The host resolves `arev` to its real path, which for a suite install is the shared launcher; a multi-call launcher dispatches on the name it was run as (#2036).
+const ARGV0 = "arev";
+
 function runChild(job: ArevJob): Promise<ArevJobResult> {
   return new Promise(resolve => {
     // detached: the child leads its own process group. arev starts its reviewer host in a group of its own, so stopOwnedProcess walks the descendants too and gives arev a TERM first, so its cleanup (review worktree, out-files) can run.
-    const child = spawn(job.argv[0]!, job.argv.slice(1), { cwd: job.cwd, env: job.env, stdio: ["ignore", "ignore", "pipe"], detached: true });
+    const child = spawn(job.argv[0]!, job.argv.slice(1), { argv0: ARGV0, cwd: job.cwd, env: job.env, stdio: ["ignore", "ignore", "pipe"], detached: true });
     let stderr = "";
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", chunk => { if (stderr.length < 8192) stderr += chunk; });

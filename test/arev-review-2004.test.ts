@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Board } from "../src/hub/board.ts";
@@ -53,7 +53,7 @@ recordReview(cwd, {
 } catch (error) { console.error(String(error && error.message || error)); process.exit(1); }
 `;
 
-async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>[0]["reviewAuthority"]; verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"]; skip?: boolean; callError?: boolean; apply?: ArevReviewDeps["apply"] } = {}) {
+async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>[0]["reviewAuthority"]; verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"]; skip?: boolean; callError?: boolean; apply?: ArevReviewDeps["apply"]; exe?: string } = {}) {
   const scratch = reviewScratch(cleanups);
   process.env.AGENTHUB_HOME = scratch("ahub-arev-home-");
   const dir = scratch("ahub-arev-repo-");
@@ -87,7 +87,7 @@ async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>
   const reviewer = new ArevReviewer({
     tasks: () => board.list("in_review"), get: id => board.get(id), root: () => dir, isPrivate: task => tasks.isPii(task),
     apply: opts.apply ?? (verdict => tasks.applyArevVerdict(verdict)), notice: (task, text, notifyOwner) => tasks.tellArev(task, text, notifyOwner), log: () => {},
-    executable: () => opts.executable === false ? undefined : arev, outRoot: () => scratch("ahub-arev-out-"),
+    executable: () => opts.executable === false ? undefined : opts.exe ?? arev, outRoot: () => scratch("ahub-arev-out-"),
     slot: opts.slot ?? (async () => () => {}), ...(opts.run ? { run: opts.run } : {}), ...(opts.headOf ? { headOf: opts.headOf } : {}),
   });
   cleanups.push(() => { void reviewer.stop(); });
@@ -440,4 +440,15 @@ test("with a PR record and a no-PR record at the head, the no-PR task applies th
   expect(runs()).toHaveLength(0);
   expect(applied).toHaveLength(1);
   expect(notices.join("\n")).not.toMatch(/--pr/);
+});
+
+// agent-hub#2036 AC2: the runner spawns the host's real path (a multi-call suite launcher) under the name arev.
+test("the runner starts the arev executable under the name arev, even when its real path is a launcher", async () => {
+  const launcherDir = mkdtempSync(join(tmpdir(), "ahub-arev-launcher-")); cleanups.push(() => rmSync(launcherDir, { recursive: true, force: true }));
+  const launcher = join(launcherDir, ".asuite-launcher"), out = join(launcherDir, "argv0");
+  symlinkSync("/bin/sh", launcher); // a stand-in multi-call binary: sh runs the `run` script below in its own process, so `ps` shows the name it was started under
+  const { board, reviewer, settle, dir } = await rig({ exe: launcher, run: undefined });
+  writeFileSync(join(dir, "run"), `ps -o args= -p $$ > '${out}'\n`);
+  reviewer.request(board.get(1)!); await settle();
+  expect(readFileSync(out, "utf8").trim().split(/\s+/)[0]).toBe("arev");
 });
