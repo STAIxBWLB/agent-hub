@@ -1,7 +1,7 @@
 import type { Budget, BudgetHooks, Moved, PauseRecord } from "./budget.ts";
 import type { QuotaRow } from "./pace.ts";
 
-export type BudgetAccountMembers = (account: string) => readonly string[];
+type BudgetAccountMembers = (account: string) => readonly string[];
 type Headroom = Record<string, QuotaRow>;
 
 /** Membership comes only from the host's startup-bound registry/declarations, never from model text. */

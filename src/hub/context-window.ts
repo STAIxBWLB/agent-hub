@@ -26,7 +26,7 @@ export interface ContextView {
 }
 export interface ContextConfig { gate: number; stale_min: number; max_assignment_used?: number }
 export const DEFAULT_CONTEXT: ContextConfig = { gate: 0, stale_min: 30, max_assignment_used: 0 };
-export const unknownContext = (): ContextView => ({ source: null, measuredAt: null, tokens: null, window: null, used: null, freshness: "unknown" });
+const unknownContext = (): ContextView => ({ source: null, measuredAt: null, tokens: null, window: null, used: null, freshness: "unknown" });
 /** Invalid/stale readings hide the value but never rearm a threshold already crossed. */
 export class ContextWindows {
   private readings = new Map<string, ContextReading>();
@@ -76,7 +76,7 @@ export interface ContextAdmissionSnapshot {
   sessionId?: string;
   attached: boolean;
 }
-export interface ContextAdmissionPolicy { max_used: number; stale_min: number }
+interface ContextAdmissionPolicy { max_used: number; stale_min: number }
 export interface ContextAdmission {
   policy: ContextAdmissionPolicy;
   peers: Readonly<Record<string, ContextAdmissionSnapshot>>;

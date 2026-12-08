@@ -7,7 +7,7 @@ export class InstallPolicyError extends Error {
 export function installScriptsRefused(scripts: unknown): boolean {
   return scripts !== undefined && (!scripts || typeof scripts !== "object" || Array.isArray(scripts) || INSTALL_LIFECYCLE.some(name => Object.hasOwn(scripts, name)));
 }
-export function validateInstallManifest(value: unknown): asserts value is Record<string, unknown> {
+function validateInstallManifest(value: unknown): asserts value is Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new InstallPolicyError("invalid manifest");
   const scripts = (value as Record<string, unknown>).scripts;
   if (scripts === undefined) return;

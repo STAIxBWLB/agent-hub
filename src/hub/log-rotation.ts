@@ -11,12 +11,12 @@ import { basename, dirname, join } from "node:path";
  *
  * Operational limits: an event segment is 64 MiB and three are kept, hub.log keeps two of 16 MiB. ponytail: constants, not settings; the upgrade path is config keys once a project needs other bounds.
  */
-export const EVENTS_SEGMENT_BYTES = 64 * 1024 * 1024;
-export const EVENTS_SEGMENTS_KEPT = 3;
-export const HUB_LOG_SEGMENT_BYTES = 16 * 1024 * 1024;
-export const HUB_LOG_SEGMENTS_KEPT = 2;
+const EVENTS_SEGMENT_BYTES = 64 * 1024 * 1024;
+const EVENTS_SEGMENTS_KEPT = 3;
+const HUB_LOG_SEGMENT_BYTES = 16 * 1024 * 1024;
+const HUB_LOG_SEGMENTS_KEPT = 2;
 
-export interface Segment { path: string; start: number; size: number; live: boolean }
+interface Segment { path: string; start: number; size: number; live: boolean }
 
 /** Every segment of `file`, oldest first, the live file last when it exists. */
 export function segmentsOf(file: string): Segment[] {
@@ -53,7 +53,7 @@ function endsMidLine(file: string): boolean {
   } finally { closeSync(fd); }
 }
 
-export interface RotateOptions {
+interface RotateOptions {
   /** Rotated segments kept besides the live file (at least 1). */
   keep: number;
   /** `rename` moves the live file (nothing else holds it open); `copytruncate` copies it and truncates it in place, for a file a child process also holds open for append. */
@@ -63,7 +63,7 @@ export interface RotateOptions {
   /** Called right after a segment's file is removed, so a holder of state derived from it (the reviewer-accounting journal) can drop it too even when a later step throws. */
   onDrop?: (segment: Segment) => void;
 }
-export interface RotateResult { rotated: boolean; dropped: Segment[]; kept?: { segment: Segment; reason: string } }
+interface RotateResult { rotated: boolean; dropped: Segment[]; kept?: { segment: Segment; reason: string } }
 
 /**
  * Move the live file to `<file>.<start>`, and drop the oldest segment when `keep` segments already exist and `keepOldest` allows it. A segment that is kept makes the log grow past `keep` until its reason
