@@ -98,12 +98,12 @@ const oneLine = (value: unknown): string => String(value instanceof Error ? valu
 /** The newest record of the AREV ledger at `head` (and `pr` when given), with the gate's answer for it. Throws the reason the gate cannot answer. */
 function readArevRecord(cwd: string, head: string, pr?: number, owner?: string): { id: string; record: ReviewRecordV1; ok: boolean; open: string[]; rounds?: HubRounds } | undefined {
   const events = readLedger(cwd);
-  const event = events.findLast(e => e.type === "record" && e.record.packet.subject.head === head && (pr === undefined || e.record.packet.subject.pr === pr));
+  const event = events.findLast(e => e.type === "record" && e.record.packet.subject.head === head && (pr === undefined ? e.record.packet.subject.pr === undefined : e.record.packet.subject.pr === pr));
   if (event?.type !== "record") return undefined;
   // A task without a PR has only the head to bind a record to it, and `arev gate` judges the newest record at the head whoever wrote it: so the
   // newest record must be this owner's, else the gate answers for another implementer's review and the task has no record of its own yet.
   if (pr === undefined && owner !== undefined && event.record.reviewer.implementer !== owner) return undefined;
-  const gate = gateReport(cwd, { head, ...(pr === undefined ? {} : { pr }) });
+  const gate = gateReport(cwd, { head, pr: pr ?? "none" });
   let rounds: HubRounds | undefined;
   if (pr !== undefined) {
     try {

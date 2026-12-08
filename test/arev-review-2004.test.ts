@@ -410,3 +410,34 @@ test("a PR link that changes during the async head check is not reviewed at the 
   await settle();
   expect(jobs).toHaveLength(0);
 });
+
+// hub task 1439 (Refs #2004): a no-PR task reads only the no-PR thread of the ledger, never a PR thread's record at the same head.
+async function seedRecord(dir: string, head: string, pr: number | undefined, implementer: string): Promise<void> {
+  const core = await import("@staix/agent-review/core");
+  const bundle = core.buildPacket(dir, { kind: "range", base: "origin/main", head, ...(pr === undefined ? {} : { pr }) });
+  core.appendPacketEvent(dir, bundle, core.packetSettings(dir, bundle));
+  const units = bundle.packet.units.map((u: { path: string }) => u.path);
+  core.recordReview(dir, {
+    v: 1, packet: { id: bundle.packet.id, subject: { head, ...(pr === undefined ? {} : { pr }) } },
+    reviewer: { id: "kimi", modelFamily: "kimi", model: "k2-test", started: "self", sameFamilyFallback: false, implementer },
+    coverage: { reviewed: units, skipped: [] }, findings: [], verdict: "approved", call: { ok: true },
+  }, { label: "arev run", implementer });
+}
+
+test("an approved PR-thread record at the head does not approve a no-PR task", async () => {
+  const { board, reviewer, settle, runs, dir, head } = await rig({ headOf: () => board.get(1)!.refs.commit, apply: async () => board.get(1)! });
+  await seedRecord(dir, head, 7, "local");
+  reviewer.request(board.get(1)!); await settle();
+  expect(runs()).toHaveLength(1); // the PR thread's record was not applied: the no-PR review ran itself
+});
+
+test("with a PR record and a no-PR record at the head, the no-PR task applies the no-PR verdict without a refusal", async () => {
+  const applied: unknown[] = [];
+  const { board, reviewer, settle, runs, dir, head, notices } = await rig({ headOf: () => board.get(1)!.refs.commit, apply: async v => { applied.push(v); return board.get(1)!; } });
+  await seedRecord(dir, head, 7, "local");
+  await seedRecord(dir, head, undefined, "local");
+  reviewer.request(board.get(1)!); await settle();
+  expect(runs()).toHaveLength(0);
+  expect(applied).toHaveLength(1);
+  expect(notices.join("\n")).not.toMatch(/--pr/);
+});
