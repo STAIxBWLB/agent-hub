@@ -174,6 +174,7 @@ QUIET_EVENTS.add("claim verdict"); // #901: a person's bookkeeping on a plan cla
 QUIET_EVENTS.add("invocation");
 QUIET_EVENTS.add("check run passed"); // Isolated check bookkeeping does not invalidate an in-flight completion check.
 QUIET_EVENTS.add("check run failed");
+QUIET_EVENTS.add("PR thread reply"); // A GitHub reply receipt does not invalidate an in-flight completion check.
 QUIET_EVENTS.add("wait recorded"); // #1454: a recorded wait moves nothing; it only suspends the idle-owner ladder, so it must not turn a running check into "check finished late".
 QUIET_EVENTS.add("shell branch bound"); // #880: the hub's host-observed branch binding (#845) is bookkeeping; it neither moves nor settles the task.
 /** The records of the `done (checking)` entry a passed check now completes: what the owner delivered then (#509a). */

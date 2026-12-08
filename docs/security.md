@@ -1175,7 +1175,8 @@ endpoint. The hub verifies that the thread belongs to the recorded open PR in
 the task's repository and rechecks ownership, task state, repository and privacy
 after the lookup and before sending the capped, sanitized body. PII tasks and
 private turns are refused. Task history records the PR and reply number. GitHub
-credentials and subprocess output stay on the host.
+credentials and subprocess output stay on the host. If the reply acknowledgement
+is lost, repeating the call with the same request id reuses the recorded outcome.
 
 
 `hub_check_start` accepts only a current owner's in-progress task, its recorded branch/commit and either `typecheck` or one to 32 existing `test/*.test.ts` paths. `checks.runner = "container"` is a person opt-in in an untracked config file; a tracked config cannot grant it. Missing service/image, an unverified internal network, stale task/owner/native generation, unavailable dependencies or an invalid path fails closed. There is no host-shell, network or Seatbelt fallback.

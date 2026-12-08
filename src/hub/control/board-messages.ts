@@ -260,6 +260,16 @@ export function taskMessage(ds: DaemonScope, m: ControlMessage): void {
     const operation = toolWriteOperation(msg);
     const payload = { t: "task", op: msg.op, args: msg.args ?? {} };
     const actor = c.peer ?? USER, args = payload.args && typeof payload.args === "object" && !Array.isArray(payload.args) ? payload.args as Record<string, unknown> : {};
+    const prReply = operation === "hub_task_pr_reply";
+    if (prReply && msg.requestId === undefined) return void reply({ t: "task", ok: false, outcome: "refused",
+      error: "PR replies require a replay request id; use hub_task_pr_reply through the connected hub tools" });
+    const replyBinding = () => {
+      const id = ds.taskWriteId(args.id);
+      const row = id === undefined ? undefined : ds.board.get(id);
+      if (!row || row.owner !== actor || !row.sdlc?.repo || row.sdlc.pr !== args.pr || !row.sdlc.localHead ||
+          row.signals.includes("pii") || ds.tasks.isPii(row) || ds.turns.get(actor)?.private || ds.contextPii(actor)) return undefined;
+      return JSON.stringify([row.created, row.sdlc.repo, row.sdlc.pr, row.sdlc.localHead]);
+    };
     const knownPreEffectRefusal = operation !== undefined && (
       ds.readOnlyPeer(actor) && !ds.readOnlyHubTools.has(operation)
       || operation === "hub_task_propose" && (!ds.may(actor, "propose") || (() => {
@@ -278,8 +288,9 @@ export function taskMessage(ds: DaemonScope, m: ControlMessage): void {
       return;
     }
     const scope = ds.toolWriteScope(c, operation);
-    void ds.toolWriteRegistry.run({ id: msg.requestId, scope, bucket: actor, payload,
-      current: result => ds.toolWriteCurrent(c, sock, operation, payload, scope, result) && (() => { try { extraCurrent(); return true; } catch { return false; } })(),
+    const binding = prReply ? replyBinding() : undefined;
+    void ds.toolWriteRegistry.run({ id: msg.requestId, scope: binding === undefined ? scope : JSON.stringify([scope, binding]), bucket: actor, payload,
+      current: result => ds.toolWriteCurrent(c, sock, operation, payload, scope, prReply ? undefined : result) && (!prReply || binding !== undefined && binding === replyBinding()) && (() => { try { extraCurrent(); return true; } catch { return false; } })(),
     }, async () => {
       try { return { t: "task", ok: true, text: await run() }; }
       catch (error) {

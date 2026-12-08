@@ -1607,7 +1607,7 @@ function toolWriteOperation(msg) {
     } catch {
       return;
     }
-    if (operation === "hub_task_propose" || operation === "hub_review")
+    if (operation === "hub_task_propose" || operation === "hub_review" || operation === "hub_task_pr_reply")
       return operation;
   }
   return;
@@ -1623,6 +1623,8 @@ function settlingRead(msg) {
   const delivery = typeof msg.deliveryId === "string" && /^(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.test(msg.deliveryId) ? msg.deliveryId : "<delivery-id>";
   if (toolWriteOperation(msg) === "hub_delivery_done")
     return { read: `ahub queue show ${delivery} (person or conductor)`, absent: "completion is absent" };
+  if (toolWriteOperation(msg) === "hub_task_pr_reply" && Number.isSafeInteger(id) && id > 0)
+    return { read: `hub_task_pr {id: ${id}} (or the PR thread on GitHub)`, absent: "the reply is absent" };
   if (toolWriteOperation(msg) === "hub_review" && Number.isSafeInteger(id) && id > 0)
     return { read: `hub_task_show {id: ${id}}`, absent: "this verdict is absent" };
   return { read: "hub_task_list (then hub_task_show for the matching task)", absent: "the task is absent" };
@@ -12325,7 +12327,7 @@ function profileTaskTools(profile = "dev", stages, criteria = false, audit = fal
 var IMPLEMENTER_HUB_TOOL_NAMES, IMPLEMENTER_PERMISSION_TOOL, ACTIONABLE_MESSAGE_INSTRUCTION = "Do not use [FYI] for PR ready, done, submitted, ruling needed, blocker, or changed contract or path messages: each requires action from the recipient. Use [FYI] only for progress or information that needs no action. hub_task_done and hub_review already notify the assigned recipients; no duplicate hub_send chat is needed.", str, id2, toolWriteRequestId, visualSideSchema, visualTitle, visualCaption, visualInputSchema, refs, list5 = (description) => ({ type: "array", items: str, description }), deliverablesSchema, reviewAnchor, reviewFindings, boundaryField, securityReviewFindings, securityPassSchema, costPlanProperties, evidencePlanProperties, coldPlanProperties, plan, acceptPlan, tool2 = (name, description, properties, required = []) => ({
   name,
   description,
-  inputSchema: { type: "object", properties: name === "hub_review" || name === "hub_task_propose" ? { ...properties, request_id: toolWriteRequestId } : properties, required, additionalProperties: false }
+  inputSchema: { type: "object", properties: name === "hub_review" || name === "hub_task_propose" || name === "hub_task_pr_reply" ? { ...properties, request_id: toolWriteRequestId } : properties, required, additionalProperties: false }
 }), STUDY_TOOLS, SURVEY_REPORT_TOOL, READBACK_REPORT_TOOL, WAIT_TOOL, AUDIT_REPORT_TOOL, EVIDENCE_RECORD_TOOL, EVIDENCE_READ_TOOL, HANDOFF_TOOLS, LINEAGE_TOOL_NAMES, executionReference, lineageShow, GUIDANCE_TOOL_NAMES, guidanceEpoch, guidanceContentId, guidanceText, guidanceVariant, BOUNDED_TASK_TOOLS, CAPABILITY_TOOLS, TASK_TOOLS, PLANNER_REVIEW_TOOLS, SESSION_TITLE_TOOL, ASK_TOOL, ASK_ANSWER_TOOL, QUESTION_TOOLS, TASK_TOOL_NAMES, CONDUCTOR_TOOLS, CONDUCTOR_TOOL_NAMES, READ_ONLY_PROJECT_TOOLS, ROLE_TEXT, DEFAULT_ROLES2;
 var init_hub_tools = __esm(() => {
   init_spec_ack_tool();

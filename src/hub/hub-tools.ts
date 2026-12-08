@@ -151,7 +151,7 @@ export interface HubTool {
 const tool = (name: string, description: string, properties: Record<string, unknown>, required: string[] = []): HubTool => ({
   name,
   description,
-  inputSchema: { type: "object", properties: name === "hub_review" || name === "hub_task_propose" ? { ...properties, request_id: toolWriteRequestId } : properties, required, additionalProperties: false },
+  inputSchema: { type: "object", properties: name === "hub_review" || name === "hub_task_propose" || name === "hub_task_pr_reply" ? { ...properties, request_id: toolWriteRequestId } : properties, required, additionalProperties: false },
 });
 
 /** #601: a campaign's contract and handoff are model-written text about its sources. The write tools' arguments and every study result stay out of memory capture. */
