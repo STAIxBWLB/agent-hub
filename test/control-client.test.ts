@@ -265,11 +265,12 @@ test("delivery acknowledgement does not allocate a replay-window key", async () 
 
 test("a lost PR reply acknowledgement replays the stored result without a second post", async () => {
   let posts = 0, replies = 0, owner = "codex";
+  let privateTurn = false, piiContext = false, piiTask = false;
   const registry = new ToolWriteRegistry("i1");
   const scope = {
     taskWriteId: (id: number) => id,
     board: { get: () => ({ owner, created: 1, sdlc: { repo: "example/repo", pr: 32, localHead: "a".repeat(40) }, signals: [] }) },
-    tasks: { isPii: () => false }, turns: new Map(), contextPii: () => false,
+    tasks: { isPii: () => piiTask }, turns: { get: () => ({ private: privateTurn }) }, contextPii: () => piiContext,
     readOnlyPeer: () => false, readOnlyHubTools: new Set(), recoveryActive: () => false,
     toolWriteScope: () => "codex:hub_task_pr_reply", toolWriteRegistry: registry,
     toolWriteCurrent: (_client: unknown, _socket: unknown, _op: unknown, _payload: unknown, _scope: unknown, result: unknown) => result === undefined,
@@ -289,6 +290,18 @@ test("a lost PR reply acknowledgement replays the stored result without a second
   expect(first.error).toContain("hub_task_pr {id: 1}");
   const replay = await f.client.request({ t: "task", op: "hub_task_pr_reply", args: { ...args, request_id: requestId } });
   expect(replay).toMatchObject({ ok: true, text: '{"pr":32,"reply":99}', requestId });
+  const privacyCases = [
+    { enable: (value: boolean) => { privateTurn = value; }, error: "task PR replies are unavailable in a private or PII turn; call from a public turn" },
+    { enable: (value: boolean) => { piiContext = value; }, error: "task PR replies are unavailable in a private or PII turn; call from a public turn" },
+    { enable: (value: boolean) => { piiTask = value; }, error: "task PR replies are unavailable on a PII task; use a public task with a recorded PR" },
+  ];
+  for (const { enable, error } of privacyCases) {
+    enable(true);
+    const refused = await f.client.request({ t: "task", op: "hub_task_pr_reply", args, requestId });
+    expect(refused).toMatchObject({ ok: false, outcome: "refused", requestId, error });
+    expect(refused.text).toBeUndefined();
+    enable(false);
+  }
   owner = "pi";
   const afterReassignment = await f.client.request({ t: "task", op: "hub_task_pr_reply", args, requestId });
   expect(afterReassignment).toMatchObject({ ok: false, outcome: "refused", requestId });

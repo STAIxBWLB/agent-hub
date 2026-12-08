@@ -10,6 +10,7 @@ import { hubGitSync } from "../src/hub/git.ts";
 import { realPath } from "../src/hub/project.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { sdlcConfig, type SdlcGh } from "../src/hub/sdlc.ts";
+import { taskWait } from "../src/hub/task-sweep.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { TaskWorktrees } from "../src/hub/task-worktree.ts";
 import { BasePeer } from "../src/hub/peers.ts";
@@ -429,7 +430,7 @@ test("a managed draft receipt survives a held review, without carrying the earli
   });
 });
 
-for (const scenario of ["success", "in-process Pi owner", "wrong PR", "wrong thread", "non-owner", "wrong state", "PII task", "private turn", "owner changes during lookup"] as const) {
+for (const scenario of ["success", "bounded wait", "in-process Pi owner", "wrong PR", "wrong thread", "non-owner", "wrong state", "PII task", "private turn", "owner changes during lookup"] as const) {
   test(`thread-bound PR reply: ${scenario}`, async () => {
     const calls: string[][] = [];
     let changeOwner = () => {};
@@ -449,6 +450,8 @@ for (const scenario of ["success", "in-process Pi owner", "wrong PR", "wrong thr
     f.tasks.accept("pi", row.id);
     const sdlc = { stage: "build" as const, repo: "example/repo", pr: 32, localHead: f.git("rev-parse", "HEAD") };
     f.board.update(row.id, "user", "filed PR", { sdlc, ...(scenario === "wrong state" ? { state: "in_review" as const } : {}) });
+    const until = Date.now() + 60_000;
+    const wait = scenario === "bounded wait" ? taskWait(f.board.update(row.id, "pi", "wait recorded", {}, "Waiting for CI", { wait: { until, owner: "pi" } })) : undefined;
     if (scenario === "PII task") f.board.update(row.id, "user", "private", { signals: ["pii"] });
     if (scenario === "owner changes during lookup") changeOwner = () => { f.board.update(row.id, "user", "reassigned", { owner: "codex" }); };
     const args = {
@@ -461,12 +464,16 @@ for (const scenario of ["success", "in-process Pi owner", "wrong PR", "wrong thr
       ? taskOpPart1(scope, "pi", "hub_task_pr_reply", args, true, false, undefined, false).then(JSON.parse)
       : f.tasks.replyPullRequestThread(scenario === "non-owner" ? "codex" : "pi", args,
         scenario === "private turn" ? () => "private turn" : undefined);
-    if (scenario === "success" || scenario === "in-process Pi owner") {
+    if (scenario === "success" || scenario === "bounded wait" || scenario === "in-process Pi owner") {
       expect(await result).toEqual({ pr: 32, reply: 99 });
       expect(calls).toHaveLength(2);
       expect(calls[1]).toEqual(["api", "repos/example/repo/pulls/32/comments/81/replies", "--hostname", "github.com",
         "--method", "POST", "-f", "body=> [agent-hub message from user]", "--jq", ".id"]);
       expect(f.board.get(row.id)?.history.at(-1)).toMatchObject({ event: "PR thread reply", by: "pi", note: "PR #32, reply 99" });
+      if (scenario === "bounded wait") {
+        expect(wait?.until).toBe(until);
+        expect(taskWait(f.board.get(row.id)!)).toEqual(wait);
+      }
     } else {
       await expect(result).rejects.toBeInstanceOf(PreEffectToolRefusal);
       expect(calls).toHaveLength(scenario === "wrong thread" || scenario === "owner changes during lookup" ? 1 : 0);
