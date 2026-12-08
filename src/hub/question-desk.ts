@@ -10,7 +10,7 @@ import { answerProvenance, parseAnswerInstruction, parseAsk, QUESTION_SET, type 
  * envelope addressed to the asking peer.
  */
 
-export type AskResult =
+type AskResult =
   | { status: "answered"; questionSet: string; answers: QuestionAnswer[]; answeredBy: "person"; surface: QuestionSurface; actor?: string; instructed?: true; provenance?: string }
   | { status: "pending"; questionSet: string }
   | { status: "superseded"; questionSet: string }

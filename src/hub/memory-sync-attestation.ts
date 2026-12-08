@@ -4,8 +4,8 @@ import { createPlacementAttestation, PlacementWriterContextError, type SyncOptio
 /** The closed vocabulary of `PlacementWriterContextError.category` and `.causeClass` (agent-mem 0.23.0). Anything else projects as unknown. */
 const CATEGORIES = ["running CLI", "host package", "setup receipt", "declared writer", "active locator", "home floor", "writer renewal", "unknown"] as const;
 const CAUSE_CLASSES = ["missing", "changed", "unavailable"] as const;
-export type WriterRefusalCategory = typeof CATEGORIES[number];
-export type WriterRefusalCause = typeof CAUSE_CLASSES[number];
+type WriterRefusalCategory = typeof CATEGORIES[number];
+type WriterRefusalCause = typeof CAUSE_CLASSES[number];
 /** Public-safe projection of a writer-context refusal: two closed words, never the package's message, a path or a version. */
 export interface WriterRefusal { category: WriterRefusalCategory; causeClass: WriterRefusalCause }
 

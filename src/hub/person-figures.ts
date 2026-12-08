@@ -12,9 +12,9 @@ import type { StampedEvent } from "./events.ts";
  * - `consoleConfirmations` stays null: the hub records no event for a console confirmation (the confirm step is the console's own, and its approval arrives as the permission's `answered`).
  * Ceiling: a person interaction in a vendor TUI the hub cannot see is not observed here at all.
  */
-export interface PermissionFigures { asked: number; allowed: number; denied: number; expired: number }
-export interface QuestionFigures { asked: number; answered: number; expired: number }
-export interface LatencyFigures { sum: number; n: number; unknown: number }
+interface PermissionFigures { asked: number; allowed: number; denied: number; expired: number }
+interface QuestionFigures { asked: number; answered: number; expired: number }
+interface LatencyFigures { sum: number; n: number; unknown: number }
 export interface PersonFigures {
   permissions: PermissionFigures | null;
   questions: QuestionFigures | null;
@@ -31,7 +31,7 @@ export interface PersonCounts {
 export const emptyPersonCounts = (): PersonCounts => ({ permissions: { asked: 0, allowed: 0, denied: 0, expired: 0 }, questions: { asked: 0, answered: 0, expired: 0 }, completions: 0, cliRefusals: 0, latencyMs: { sum: 0, n: 0, unknown: 0 } });
 
 /** The four event types this module reads. */
-export const PERSON_EVENT_TYPES = ["permission", "question", "completion", "agent_cli"] as const;
+const PERSON_EVENT_TYPES = ["permission", "question", "completion", "agent_cli"] as const;
 export type PersonEvent = Extract<StampedEvent, { type: (typeof PERSON_EVENT_TYPES)[number] }>;
 export const isPersonEvent = (e: StampedEvent): e is PersonEvent => (PERSON_EVENT_TYPES as readonly string[]).includes(e.type);
 

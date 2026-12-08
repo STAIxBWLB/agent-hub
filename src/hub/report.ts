@@ -19,7 +19,7 @@ export interface Report {
   routes: Record<string, RouteSwitches>;
 }
 
-export interface RouteSwitches {
+interface RouteSwitches {
   decisions: number;
   /** Pins the planner started; 0 while stay_switch is off, when session boundaries are not recorded. */
   sessions: number;
@@ -32,7 +32,7 @@ export interface RouteSwitches {
   modes: string[];
 }
 
-export interface UsageCoverage {
+interface UsageCoverage {
   records: number;
   withUsage: number;
   withoutUsage: number;
@@ -48,7 +48,7 @@ export interface UsageCoverage {
   totalRecords: number;
 }
 
-export type UsageTotals = Omit<UsageCoverage, "records" | "withUsage" | "withoutUsage">;
+type UsageTotals = Omit<UsageCoverage, "records" | "withUsage" | "withoutUsage">;
 
 const emptyUsage = (): UsageCoverage => ({ records: 0, withUsage: 0, withoutUsage: 0, inputTokens: 0, inputRecords: 0, outputTokens: 0, outputRecords: 0, cacheReadTokens: 0, cacheReadRecords: 0, cacheWriteTokens: 0, cacheWriteRecords: 0, totalTokens: 0, totalRecords: 0 });
 
@@ -257,8 +257,8 @@ const usageCounters = ["inputTokens", "outputTokens", "cacheReadTokens", "cacheW
 const usageCounts = ["inputRecords", "outputRecords", "cacheReadRecords", "cacheWriteRecords", "totalRecords"] as const;
 type TaskUsage = Omit<UsageCoverage, typeof usageCounters[number]> & Record<typeof usageCounters[number], number | null>;
 export interface TaskPeerReport { tokens: number | null; usage: TaskUsage }
-export interface TaskTotals { turns: number; peers: Record<string, TaskPeerReport> }
-export interface TaskSummary extends TaskTotals { class: string | null; outcome: string | null; wallMs: number | null; pii?: true;
+interface TaskTotals { turns: number; peers: Record<string, TaskPeerReport> }
+interface TaskSummary extends TaskTotals { class: string | null; outcome: string | null; wallMs: number | null; pii?: true;
   /** #1278: the person's interactions with the task (`src/hub/person-figures.ts`), null parts when the log does not cover it. A PII task counts here without any text, as everywhere. */
   person: PersonFigures }
 export interface TaskReport {

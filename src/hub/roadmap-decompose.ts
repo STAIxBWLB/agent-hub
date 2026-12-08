@@ -3,17 +3,17 @@ import { CLASSES } from "./board.ts";
 import { DECOMPOSE_LIMITS, githubRepo, milestoneId, milestoneMembershipField, type DecomposeIntake, type DecomposePart } from "./roadmap.ts";
 
 export const DECOMPOSE_ITEMS = 40;
-export const DECOMPOSE_OUTCOME_CHARS = 2000;
-export const DECOMPOSE_ITEM_CHARS = 300;
+const DECOMPOSE_OUTCOME_CHARS = 2000;
+const DECOMPOSE_ITEM_CHARS = 300;
 /** Paths shown from one spec summary. The screen and the prompt read this one number, so what is screened is what is shown. */
 export const DECOMPOSE_PATHS = 6;
 /** A part title is cut to this before it becomes an issue title: a bound on what leaves the hub, not a claim about GitHub. */
-export const PART_ISSUE_TITLE_CHARS = 256;
+const PART_ISSUE_TITLE_CHARS = 256;
 export interface DecomposeItem { ref: string; /** The label shown to the model: `spec <id>` or `issue <owner/repo#N>`. */ label: string; /** The only item text the model sees. */ text: string }
-export interface DecomposeMilestone { id: number; title: string; outcome: string }
-export interface DecomposeInput { milestone: DecomposeMilestone; specs: readonly DecomposeItem[]; issues: readonly DecomposeItem[] }
-export interface DecomposePrompt { system: string; user: string; offered: Map<string, DecomposeItem>; milestone: DecomposeMilestone }
-export interface DecomposeParsed { parts: DecomposePart[]; dropped: number }
+interface DecomposeMilestone { id: number; title: string; outcome: string }
+interface DecomposeInput { milestone: DecomposeMilestone; specs: readonly DecomposeItem[]; issues: readonly DecomposeItem[] }
+interface DecomposePrompt { system: string; user: string; offered: Map<string, DecomposeItem>; milestone: DecomposeMilestone }
+interface DecomposeParsed { parts: DecomposePart[]; dropped: number }
 
 const clean = (text: string, max: number): string => text.replace(/[\p{Cc}\p{Cf}]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, max);
 const bounded = (raw: unknown, max: number): string | undefined => {
@@ -100,12 +100,12 @@ export interface PublishDraft {
   hold: "held" | "released";
 }
 /** `create`: this apply makes the issue; `published`: an earlier apply did; `task`: the draft is the work item; `released`: no hold. */
-export type PublishAction = "create" | "published" | "task" | "released";
+type PublishAction = "create" | "published" | "task" | "released";
 export interface PublishPlanPart { part: number; task: number; intake: DecomposeIntake; issue: number | null; action: PublishAction }
-export interface PublishPlan { parts: PublishPlanPart[]; calls: string[][] }
+interface PublishPlan { parts: PublishPlanPart[]; calls: string[][] }
 
 /** The issue's own identity: the project, milestone and draft it was created for, readable long after the local row is gone. */
-export function partIssueMarker(project: string, milestone: number, task: number): string {
+function partIssueMarker(project: string, milestone: number, task: number): string {
   if (typeof project !== "string" || !/^[A-Za-z0-9._-]{1,64}$/.test(project)) throw new Error("invalid roadmap project marker");
   return `<!-- ahub-roadmap-decompose:${project}:${milestoneId(milestone)}:${milestoneId(task)} -->`;
 }

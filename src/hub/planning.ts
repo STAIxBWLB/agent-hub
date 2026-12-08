@@ -4,7 +4,7 @@ import type { Task } from "./board.ts";
 
 export const BACKLOG_SPLIT_SCREEN_TIMEOUT_MS = 8000;
 
-export const PLANNING_FIELDS = ["rank", "priority", "release", "plannedStart", "due", "pinned", "needsPerson", "deps", "reserved", "sdlc"] as const;
+const PLANNING_FIELDS = ["rank", "priority", "release", "plannedStart", "due", "pinned", "needsPerson", "deps", "reserved", "sdlc"] as const;
 export interface PlanningFields {
   rank?: number | null;
   priority?: number | null;
@@ -18,7 +18,7 @@ export interface PlanningFields {
   reserved?: string | null;
   sdlc?: PlanningIssueIdentity;
 }
-export interface PlanningPatch extends PlanningFields {}
+interface PlanningPatch extends PlanningFields {}
 /** Machine-local capacity settings; ids never grant roster membership or authority. */
 export function planningWipLimits(input: unknown): Record<string, number> {
   if (input === undefined) return {};
@@ -30,7 +30,7 @@ export function planningWipLimits(input: unknown): Record<string, number> {
   }
   return limits;
 }
-export const RELEASE_STATES = ["planning", "active", "frozen", "shipped", "dropped"] as const;
+const RELEASE_STATES = ["planning", "active", "frozen", "shipped", "dropped"] as const;
 export type ReleaseState = (typeof RELEASE_STATES)[number];
 export interface Release {
   /** Null for rows created before task-scoped planners; no inferred backfill. */

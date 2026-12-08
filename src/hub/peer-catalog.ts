@@ -7,7 +7,7 @@ export { SUPPORTED_PEERS } from "../adapters/registry.ts";
 export const KNOWN_PEERS = ["claude", "codex", "kimi", "pi", "local"] as const;
 /** Optional production peers are added explicitly; legacy defaults remain stable. */
 export const OPTIONAL_PEERS = ["qwen", "jcode", "agy"] as const;
-export type KnownPeer = typeof SUPPORTED_PEERS[number];
+type KnownPeer = typeof SUPPORTED_PEERS[number];
 
 export const isKnownPeer = (value: unknown): value is KnownPeer =>
   typeof value === "string" && !!definitionOf(value) && !definitionOf(value)!.optional;

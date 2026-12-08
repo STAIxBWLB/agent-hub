@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { Registry } from "./registry.ts";
 import { hubHome } from "./project.ts";
 
-export const BASE_PORT = 4600;
+const BASE_PORT = 4600;
 export const STRIDE = 10;
 /** Offsets inside a project's stride. */
 export const CONTROL = 0;

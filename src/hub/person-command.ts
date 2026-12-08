@@ -2,7 +2,7 @@
  * #1399: a command the hub hands a person runs as printed. The first relay of `ahub queue resolve <id>` failed on its two required flags, the second on the
  * revision and on which checkout hosts the hub, so every hint is built here with the values the hub already knows.
  */
-export interface DeliveryHint { id: string; revision?: number; state?: string; peer?: string; senders?: readonly string[]; kinds?: readonly string[] }
+interface DeliveryHint { id: string; revision?: number; state?: string; peer?: string; senders?: readonly string[]; kinds?: readonly string[] }
 
 const word = (value: string) => value.replace(/[^\w.,:@~-]/g, "");
 const shellPath = (path: string) => /^[\w./@:+-]+$/.test(path) ? path : `'${path.replace(/'/g, `'\\''`)}'`;

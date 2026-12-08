@@ -60,7 +60,7 @@ interface ProgressState {
   turn: number;
 }
 
-export interface ProgressDimensions {
+interface ProgressDimensions {
   severity: number;
   spinning: number;
   exploring: number;
@@ -271,5 +271,5 @@ function conversation(observations: readonly NativeToolObservation[], task: Task
   };
 }
 
-export type ProgressVerdict = EscalationReply;
-export type ProgressCategory = Exclude<EscalationCategory, "none">;
+type ProgressVerdict = EscalationReply;
+type ProgressCategory = Exclude<EscalationCategory, "none">;

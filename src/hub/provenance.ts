@@ -2,7 +2,7 @@
 // and launch or instance id, and nothing else: never a path, a cwd, a project root, a message body or a token. Two sessions that both claim `claude` stay distinguishable in
 // events.jsonl because their launch ids differ, and an envelope can be traced to the connection that sent it.
 /** `instanceId` is a declared extra instance's id when the connection is one. It is never the hub run's own id, which is the same for every connection and so distinguishes none. */
-export interface ConnectionIdentity { role?: "peer" | "console" | "tools"; peer?: string; launchId?: string; instanceId?: string; session?: boolean }
+interface ConnectionIdentity { role?: "peer" | "console" | "tools"; peer?: string; launchId?: string; instanceId?: string; session?: boolean }
 /** `session: true` marks a distinct session: its `peer` is the daemon-minted `<peer>~<origin>` id (agent-hub#1036). */
 export type Origin = { role: "peer" | "console" | "tools" | "hub"; peer?: string; launch?: string; instance?: string; session?: true };
 

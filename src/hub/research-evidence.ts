@@ -3,12 +3,12 @@ import { types } from "node:util";
 import { validSourceId } from "./sources.ts";
 import { sanitize } from "./envelope.ts";
 
-export const EVIDENCE_RELATIONS = ["supports", "contradicts", "context"] as const;
-export const MAX_EVIDENCE_LOCATOR_SPAN = 4096;
+const EVIDENCE_RELATIONS = ["supports", "contradicts", "context"] as const;
+const MAX_EVIDENCE_LOCATOR_SPAN = 4096;
 export const MAX_EVIDENCE_RECORD_BYTES = 4096;
 
 /** Proposed zero-based, half-open scalar-value offsets. T1 stores bounds; T2 resolves and verifies them. */
-export interface EvidenceLocatorV1 { start: number; end: number }
+interface EvidenceLocatorV1 { start: number; end: number }
 /** #931 provenance only: a relation never creates a #901 person verdict or verifies entailment. */
 export interface EvidenceLinkV1 {
   id: string;
@@ -112,8 +112,8 @@ export function evidenceLinkCanonical(value: EvidenceLinkV1): string {
     ...(row.status === "withdrawn" ? { status: row.status } : {}) });
 }
 
-export const MAX_EVIDENCE_EXCERPT_BYTES = 4096;
-export interface EvidenceProjectionSnapshot {
+const MAX_EVIDENCE_EXCERPT_BYTES = 4096;
+interface EvidenceProjectionSnapshot {
   sourceId: string; rawSha256: string; projectionSha256: string; projectionVersion: string; text: string; complete: boolean;
 }
 export type EvidenceResolution =

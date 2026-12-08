@@ -6,8 +6,8 @@ export interface QueuePressure {
   oldestQueuedAt?: number | null;
 }
 export type QueueBackpressureCode = "queue-count" | "queue-age" | "queue-age-unknown";
-export interface QueueBackpressureRefusal { peer: string; code: QueueBackpressureCode; reason: string }
-export interface QueuePressurePeerStatus {
+interface QueueBackpressureRefusal { peer: string; code: QueueBackpressureCode; reason: string }
+interface QueuePressurePeerStatus {
   queued: number | null;
   oldestQueuedAt: number | null;
   oldestAgeMs: number | null;

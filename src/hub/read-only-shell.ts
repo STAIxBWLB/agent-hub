@@ -1,5 +1,5 @@
 /** Lexical data only. A successful parse grants no permission and proves no program read-only. */
-export interface SimpleShellWords {
+interface SimpleShellWords {
   words: readonly string[];
   /** Syntax-looking characters survived as quoted/escaped data; the grant policy must decide whether to accept them. */
   quotedMeta: boolean;
@@ -54,9 +54,9 @@ export function parseSimpleShell(command: unknown): SimpleShellWords | undefined
   return { words, quotedMeta };
 }
 
-export const READ_ONLY_PROGRAMS = ["ls","cat","head","tail","wc","rg","grep","stat","file","tree","pwd","find","git"] as const;
+const READ_ONLY_PROGRAMS = ["ls","cat","head","tail","wc","rg","grep","stat","file","tree","pwd","find","git"] as const;
 export type ReadOnlyProgram = typeof READ_ONLY_PROGRAMS[number];
-export interface ReadOnlyShellForm { program:ReadOnlyProgram; paths:readonly string[]; gitCwd?:string }
+interface ReadOnlyShellForm { program:ReadOnlyProgram; paths:readonly string[]; gitCwd?:string }
 type FlagKind = "none"|"number"|"pattern"|"path";
 const flags=(none:string[],values:Record<string,FlagKind>={}):Record<string,FlagKind>=>Object.assign(Object.fromEntries(none.map(flag=>[flag,"none"])),values);
 const numberArg=(value:string)=>/^[0-9]{1,7}$/.test(value) && Number(value)<=1_000_000;

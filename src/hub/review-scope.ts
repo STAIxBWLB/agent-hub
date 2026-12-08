@@ -4,7 +4,7 @@
  * recorded, and one with no open structured finding is recorded as evidence-only (see Tasks.review).
  */
 export type ReviewScope = "full" | "code";
-export const REVIEW_SCOPES: readonly ReviewScope[] = ["full", "code"];
+const REVIEW_SCOPES: readonly ReviewScope[] = ["full", "code"];
 export const isReviewScope = (value: unknown): value is ReviewScope => value === "full" || value === "code";
 
 /** The one review-request line for a `code` reviewer (AC2). Fixed text: no hub or PR content is interpolated. */

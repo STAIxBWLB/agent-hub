@@ -4,9 +4,9 @@ import { sanitize } from "./envelope.ts";
 import { parseReviewAnchor, type ReviewAnchorStatus as AnchorPlacement } from "./review-anchor.ts";
 
 export const REVIEW_COMMENT_LIMIT = 64;
-export const REVIEW_COMMENT_BODY_BYTES = 2048;
+const REVIEW_COMMENT_BODY_BYTES = 2048;
 export const REVIEW_PACKAGE_BYTES = 12000;
-export type ReviewCommentLifecycle = "draft" | "sent" | "resolved" | "dismissed";
+type ReviewCommentLifecycle = "draft" | "sent" | "resolved" | "dismissed";
 export interface ReviewCommentCounts { draft: number; sent: number; resolved: number; dismissed: number }
 export interface ReviewCommentRecord {
   thread: ReviewThread; task: number; taskCreated: number; commit: string;

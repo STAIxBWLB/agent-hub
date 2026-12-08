@@ -12,7 +12,7 @@ export function roadmapConfig(raw: unknown): RoadmapConfig {
 }
 export const MILESTONE_LIMITS = Object.freeze({ title: 300, outcome: 4000, spec: 160, issue: 300, actor: 64 });
 export type MilestoneState = typeof MILESTONE_STATES[number];
-export type MilestoneHorizon = typeof MILESTONE_HORIZONS[number];
+type MilestoneHorizon = typeof MILESTONE_HORIZONS[number];
 export type MilestoneLinkKind = typeof MILESTONE_LINK_KINDS[number];
 export interface MilestoneHistoryEntry {
   at: number; by: string; event: "created" | "edited" | "linked" | "unlinked" | "ordered" | "state";
@@ -138,8 +138,8 @@ export function githubRepo(raw: unknown): string {
 }
 
 /** R3 suggestions: model-written placements, kept apart from milestones until a person or planner accepts one. */
-export const SUGGESTION_ITEM_KINDS = ["issue", "task", "spec"] as const;
-export const SUGGESTION_STATES = ["pending", "accepted", "rejected", "superseded"] as const;
+const SUGGESTION_ITEM_KINDS = ["issue", "task", "spec"] as const;
+const SUGGESTION_STATES = ["pending", "accepted", "rejected", "superseded"] as const;
 export type SuggestionItemKind = typeof SUGGESTION_ITEM_KINDS[number];
 export type SuggestionState = typeof SUGGESTION_STATES[number];
 export interface MilestoneSuggestion {
@@ -155,8 +155,8 @@ export interface MilestoneSuggestion {
  * R2 (#1480): a model-written decomposition of one milestone. Advisory data like a suggestion: it is stored apart from the
  * roadmap, no accept path links anything from part 1, and a later intake reads it by id.
  */
-export const DECOMPOSE_INTAKES = ["spec", "task"] as const;
-export const DECOMPOSITION_STATES = ["pending", "accepted", "rejected", "superseded"] as const;
+const DECOMPOSE_INTAKES = ["spec", "task"] as const;
+const DECOMPOSITION_STATES = ["pending", "accepted", "rejected", "superseded"] as const;
 export const DECOMPOSE_LIMITS = Object.freeze({ parts: 8, title: 300, detail: 1200, cites: 16 });
 export type DecomposeIntake = typeof DECOMPOSE_INTAKES[number];
 export type DecompositionState = typeof DECOMPOSITION_STATES[number];

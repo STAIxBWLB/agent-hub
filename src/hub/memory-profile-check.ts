@@ -14,13 +14,13 @@ export interface ExpectedMemoryProfile {
   generation?: string;
   selectorRevision: string;
 }
-export interface RunningMemoryProfile extends ExpectedMemoryProfile {
+interface RunningMemoryProfile extends ExpectedMemoryProfile {
   agentMemVersion: string;
   state: "ready" | "stale" | "unavailable";
   skippedRows?: number;
 }
-export type UnboundMemoryProfile = UnboundMemoryProfileReceipt;
-export type ReportedMemoryProfile = RunningMemoryProfile | UnboundMemoryProfile;
+type UnboundMemoryProfile = UnboundMemoryProfileReceipt;
+type ReportedMemoryProfile = RunningMemoryProfile | UnboundMemoryProfile;
 export interface ProfileEvidence {
   project: Project;
   liveness: Liveness;
@@ -29,7 +29,7 @@ export interface ProfileEvidence {
   /** Resolved only after authenticated status; unknown is never treated as a different home. */
   canonicalHome?: string;
 }
-export interface CheckedMemoryDaemon {
+interface CheckedMemoryDaemon {
   projectId: string;
   projectRoot: string;
   pid: number | null;
@@ -42,7 +42,7 @@ export interface CheckedMemoryDaemon {
   quiesced?: true;
   reason?: string;
 }
-export interface MemoryProfileCheck {
+interface MemoryProfileCheck {
   ready: boolean;
   expected: ExpectedMemoryProfile;
   /** Only this registry was inventoried; other custom registries are outside this receipt. */

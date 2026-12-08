@@ -4,7 +4,7 @@ import { PreEffectToolRefusal } from "./tool-refusal.ts";
 
 const bytes = (text: string) => Buffer.byteLength(text, "utf8");
 const refuse = (): never => { throw new PreEffectToolRefusal("memory read unavailable"); };
-export interface CorrectionInput { id: string; text: string; reason: string }
+interface CorrectionInput { id: string; text: string; reason: string }
 
 /** Validate model input before resolving a memory id or opening the candidate sidecar. */
 export function correctionInput(args: unknown): CorrectionInput {
@@ -68,7 +68,7 @@ export function resolveVisibleMemory(store: MemoryStore, project: string, screen
 }
 
 export type MemoryCounterContext = Omit<CounterKey, "entryId" | "project">;
-export type MemoryCounterField = "rendered" | "delivered" | "cited";
+type MemoryCounterField = "rendered" | "delivered" | "cited";
 
 /** Sidecar-only observations: the absent fields stay unknown; no message body is persisted. */
 export class MemoryTelemetry {

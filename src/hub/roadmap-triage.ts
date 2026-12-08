@@ -2,18 +2,18 @@
 import type { SuggestionItemKind } from "./roadmap.ts";
 
 export const TRIAGE_BATCH = 25;
-export const TRIAGE_MILESTONES = 50;
-export const TRIAGE_OUTCOME_CHARS = 400;
-export const TRIAGE_CITE_MIN = 4;
-export const TRIAGE_CITE_MAX = 200;
+const TRIAGE_MILESTONES = 50;
+const TRIAGE_OUTCOME_CHARS = 400;
+const TRIAGE_CITE_MIN = 4;
+const TRIAGE_CITE_MAX = 200;
 export interface TriageItem { kind: SuggestionItemKind; ref: string; /** The only item text the model sees. */ text: string }
-export interface TriageMilestone { id: number; title: string; outcome: string }
-export interface TriageSuggestion {
+interface TriageMilestone { id: number; title: string; outcome: string }
+interface TriageSuggestion {
   kind: SuggestionItemKind; ref: string; milestone: number | null; proposal: { title: string; outcome: string } | null;
   citeMilestone: string | null; citeItem: string;
 }
-export interface TriagePrompt { system: string; user: string; offered: Map<string, TriageItem>; milestones: Map<number, TriageMilestone> }
-export interface TriageParsed { suggestions: TriageSuggestion[]; dropped: number }
+interface TriagePrompt { system: string; user: string; offered: Map<string, TriageItem>; milestones: Map<number, TriageMilestone> }
+interface TriageParsed { suggestions: TriageSuggestion[]; dropped: number }
 
 const label = (item: TriageItem): string => item.kind === "task" ? `task #${item.ref}` : `${item.kind} ${item.ref}`;
 const clean = (text: string, max: number): string => text.replace(/[\p{Cc}\p{Cf}]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, max);

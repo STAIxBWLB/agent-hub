@@ -3,25 +3,25 @@ import { createHash } from "node:crypto";
 /** Safe, process-local view of the most recent machine memory sync. */
 export type MemorySyncCause = "declined" | "remote" | "binding" | "stopped" | "transport" | "writer" | "unknown";
 /** Closed words of a refused writer attestation (agent-mem `PlacementWriterContextError`); never its message, a path or a version. */
-export interface MemorySyncWriterRefusal { writerCategory?: string; writerCauseClass?: string }
+interface MemorySyncWriterRefusal { writerCategory?: string; writerCauseClass?: string }
 export const WRITER_CATEGORIES: readonly string[] = ["running CLI", "host package", "setup receipt", "declared writer", "active locator", "home floor", "writer renewal", "unknown"];
 export const WRITER_CAUSE_CLASSES: readonly string[] = ["missing", "changed", "unavailable"];
 const closedWriter = (value: unknown, allowed: readonly string[]): string | undefined => typeof value === "string" && allowed.includes(value) ? value : undefined;
-export interface MemorySyncPlacementCounts { withheldCount: number; exportedCount: number }
-export type MemorySyncOutcome =
+interface MemorySyncPlacementCounts { withheldCount: number; exportedCount: number }
+type MemorySyncOutcome =
   | { state: "notrun" }
   | { state: "not-configured"; at: number }
   | { state: "stopped"; at: number }
   | { state: "ok"; at: number; withheldCount?: number; exportedCount?: number }
   | { state: "failed"; at: number; cause: MemorySyncCause; declinedCount?: number; declinedIdsKnown?: false; placementActive?: false } & MemorySyncWriterRefusal;
 
-export interface MemorySyncState {
+interface MemorySyncState {
   outcome: MemorySyncOutcome;
   /** Private dedupe key: never include this in a status or log line. */
   failureSignature?: string;
 }
 
-export type MemorySyncEvent =
+type MemorySyncEvent =
   | { type: "success"; at: number; withheldCount?: number; exportedCount?: number }
   | { type: "quiet"; at: number; state: "not-configured" | "stopped" }
   | { type: "failure"; at: number; cause: MemorySyncCause; declinedCount?: number; declinedIdsFingerprint?: string; declinedIdsKnown?: false; failureDetailHash?: string; placementActive?: false } & MemorySyncWriterRefusal;
@@ -69,7 +69,7 @@ function writerFields(value: { cause?: string } & MemorySyncWriterRefusal): Memo
   return { ...(writerCategory ? { writerCategory } : {}), ...(writerCauseClass ? { writerCauseClass } : {}) };
 }
 
-export interface MemorySyncView {
+interface MemorySyncView {
   state: "disabled" | "unavailable" | "notrun" | "not-configured" | "stopped" | "ok" | "failed" | "unknown";
   at?: number;
   cause?: MemorySyncCause;
@@ -141,7 +141,7 @@ export function memorySyncFailureDetailHash(error: unknown): string {
   return createHash("sha256").update(canonical).digest("hex");
 }
 
-export interface DeclinedMemoryInspection {
+interface DeclinedMemoryInspection {
   rows: readonly { id: string }[];
   declinedIdsFingerprint: string;
   complete: boolean;
