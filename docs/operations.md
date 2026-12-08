@@ -1460,7 +1460,11 @@ routing, a reservation, `ahub task assign` and `hub_task_accept` all refuse it b
   name, and reads exactly `refs/heads/<branch>` first, matching the whole ref rather than a remote branch whose name merely ends with
   it (#1427): a re-filed `hub_task_done` whose branch tip is still the
   commit the hub recorded completes, pushing nothing when the remote already has it, so a push or PR step that
-  failed after the hub's own commit is finished by the next call rather than repeated (#2002). Only the network calls (that probe, the default-branch `ls-remote` and the push) keep the person's credential helper, so an HTTPS remote authenticates; every other git call clears it, and a repository config naming `credential.*`, `core.askpass`, `url.*.insteadof`, `url.*.pushinsteadof`, `remote.*.pushurl` or `remote.*.uploadpack` refuses the worktree (#2039, #1427). The two probes
+  failed after the hub's own commit is finished by the next call rather than repeated (#2002). After the push the hub opens a draft PR,
+  or reuses the open PR for that exact branch and head, records the PR and head, and reports both; only the reviewer marks
+  the approved draft ready. The owner reads the PR's review threads and required checks at the recorded head with
+  `hub_task_pr {id}` and replies to one thread with `hub_task_pr_reply {id, pr, thread, body}`; both run on the host,
+  thread text comes back marked untrusted, and a private turn or PII task is refused (#2002). Only the network calls (that probe, the default-branch `ls-remote` and the push) keep the person's credential helper, so an HTTPS remote authenticates; every other git call clears it, and a repository config naming `credential.*`, `core.askpass`, `url.*.insteadof`, `url.*.pushinsteadof`, `remote.*.pushurl` or `remote.*.uploadpack` refuses the worktree (#2039, #1427). The two probes
   are bounded at 20 s rather than the push's 90 s, so a slow remote costs a probe. A branch that moved is accepted only when `git patch-id --stable` gives the recorded commit and the new tip the same patch, each against its own parent, and the new tip's parent is an ancestor of origin's default branch — the rebase onto that branch that resolved a conflict outside the change, so nothing was inserted below the tip — and the new tip is recorded then; any other move is refused naming both checks, and the hub never force-pushes. A failed git step
   leaves one log line naming the peer and the task, the step, its exit status and a category chosen for that step (#1427); git's own output
   never reaches a refusal or `hub.log`.
@@ -4441,14 +4445,21 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.56.0 | 2026-12-08 |
+| 17 | v0.26.0 | 2026-11-01 | v0.57.0 | 2026-12-09 |
 
-Through 2026-12-08, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
+Through 2026-12-09, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.56.x, N-1 is 0.55.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.57.x, N-1 is 0.56.0,
+the latest published patch of 0.56.x (declared `@staix/agent-mem` `>=0.50.0 <1.0.0`,
+0.50.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
+patch on 0.57.x keeps that release baseline. 0.56.0 pins agent-review 0.22.0 and 0.57.0 pins 0.24.0;
+on 2026-12-09 both read a copy of this repository's ledger (scratch directory, never a hub home)
+with the same 1834 events and the same gate result at three merged heads. 0.56.0 refuses the 0.57.0
+settings `budget.rotate.after_calls` and `budget.rotate.after_idle_min` as unknown keys, so remove
+them before rolling back. For 0.56.x, N-1 is 0.55.0,
 the latest published patch of 0.55.x (declared `@staix/agent-mem` `>=0.50.0 <1.0.0`,
 0.50.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
 patch on 0.56.x keeps that release baseline. 0.55.0 pins agent-review 0.20.1 and 0.56.0 pins 0.22.0;
@@ -5725,7 +5736,9 @@ queue holds, unresolved dependencies, completion checks, recovery/shutdown and
 silent turn-free cohorts generally suppress the sweep. With
 `task_sweep.auto_reassign` enabled, an unaccepted offer whose owner stays offline
 through the sweep window can be reassigned at step 3. Accepted work stays with
-its offline owner and sends a notice to the conductor and console. The existing
+its offline owner and sends a notice to the conductor and console. A hub restart
+keeps the sweep steps already recorded for an offline owner; once that owner
+reconnects and disconnects again, a fresh sweep can notify again (#1993). The existing
 `tasks.release_after_min` policy remains in effect. Human reviews produce console
 notices. The sweep does not change route-explain output.
 
