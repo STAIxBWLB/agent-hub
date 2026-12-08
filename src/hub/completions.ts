@@ -30,7 +30,7 @@ export interface SettleFacts {
   nativeBackground?: number | null;
 }
 
-export type RunState = "working" | "needs-input" | "settled";
+type RunState = "working" | "needs-input" | "settled";
 
 /** The one rule. A permission or question wins over everything else: the person has to act, so the run is needs-input and never "done". */
 export function settleVerdict(facts: SettleFacts): RunState {
@@ -43,7 +43,7 @@ export const OUTCOMES = Object.freeze(["done", "failed", "limit", "interrupted"]
 export type Outcome = (typeof OUTCOMES)[number];
 
 /** What a run saw while it lasted. Closed facts the daemon sets; none carries text. */
-export interface RunEvidence {
+interface RunEvidence {
   /** A turn of this run ended in a failure the adapter reported (a prompt that ended without normal completion, a refused turn). */
   failed?: true;
   /** A budget, step ceiling or context limit ended it. */

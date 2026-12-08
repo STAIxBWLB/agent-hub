@@ -19,9 +19,9 @@ import type { PeerId } from "./envelope.ts";
 /** Integration requests for one cohort revision before the outcome is recorded as unresolved. */
 export const MAX_REQUESTS = 3;
 /** A done this soon after an integration request is a retry of a lost answer, not a check of the work. */
-export const RETRY_MS = 2000;
+const RETRY_MS = 2000;
 
-export interface Member {
+interface Member {
   task: number;
   owner: PeerId;
   /** Changes whenever the task changes hands. */
@@ -36,7 +36,7 @@ export interface Member {
   stoppedAt?: number;
 }
 
-export interface Integration {
+interface Integration {
   task: number;
   owner: PeerId;
   gen: number;
@@ -65,7 +65,7 @@ export interface Cohort {
   held: Set<number>;
 }
 
-export interface CohortDeps {
+interface CohortDeps {
   /** Whether these owners may work without messages: turn-free on, no PII, every owner's context path verified. */
   silence: (owners: PeerId[]) => boolean;
   /**

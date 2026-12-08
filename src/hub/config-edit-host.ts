@@ -43,7 +43,7 @@ export interface ConfigEditHost {
   /** Durable intent must exist before this narrow conductor write. Values never enter it. */
   recordSdlcInstruction?: (by: string, paths: string[]) => boolean;
 }
-export interface ConfigEditView {
+interface ConfigEditView {
   revisions: Record<ConfigEditFile, string>;
   instances: { id: string; fields: Record<string, unknown>; tier3: string[] }[];
   /** The instance ids config.local.json holds now, including ones the running hub has not started with yet: the forms change those leaf by leaf. */
@@ -58,7 +58,7 @@ export interface ConfigEditView {
 const REASON_BYTES = 400;
 const BLOCKS: readonly (readonly string[])[] = [["review", "adaptive"], ["review", "min_reviews"], ["review", "pool"], ["review", "rerotate"], ["review", "same_family"], ["snapshots", "keep"], ["approvals", "timeout_s"], ["context", "gate"]];
 
-export const CONFIG_EDIT_OPS = ["config_edit_get", "config_edit_preview", "config_edit_apply"] as const;
+const CONFIG_EDIT_OPS = ["config_edit_get", "config_edit_preview", "config_edit_apply"] as const;
 
 export function createConfigEditor(host: ConfigEditHost) {
   const sdlcPending = (): boolean => {

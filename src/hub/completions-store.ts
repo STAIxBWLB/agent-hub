@@ -9,7 +9,7 @@
 import { openHubDatabase, type Database } from "./db-schema.ts";
 import { OUTCOMES, type Outcome, type Run } from "./completions.ts";
 
-export interface Completion {
+interface Completion {
   id: string;
   peer: string;
   runTurn: string;
@@ -31,7 +31,7 @@ const completionOf = (raw: RawCompletion): Completion => ({
 });
 
 /** An open run as the store keeps it: the ids a restart needs to settle it, nothing else. */
-export interface OpenRun { peer: string; runTurn: string; lastTurn: string; startedAt: number; promptEnvelope?: string; private: boolean }
+interface OpenRun { peer: string; runTurn: string; lastTurn: string; startedAt: number; promptEnvelope?: string; private: boolean }
 
 export class CompletionStore {
   private readonly db: Database;

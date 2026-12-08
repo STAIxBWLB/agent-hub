@@ -7,7 +7,7 @@ import { isWsPeer, type WsPeer } from "../adapters/channel-peer.ts";
 import { isFixedBuiltinDefinition, type AdapterDefinition } from "../adapters/registry.ts";
 import type { PeerAdapter } from "./peers.ts";
 
-export interface ClaudeLaunchRecordProof {
+interface ClaudeLaunchRecordProof {
   launchId: string;
   nativeSessionId?: string;
   launcherPid?: number;
