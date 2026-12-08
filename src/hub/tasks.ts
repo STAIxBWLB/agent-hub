@@ -118,7 +118,7 @@ import { DEFAULT_SPECS_CONFIG, type SpecsConfig } from "./specs-config.ts";
 import type { SpecsCheckReport, SpecsCoverReport } from "./specs.ts";
 import { definitionOf as builtinDefinitionOf } from "../adapters/registry.ts";
 import { ADAPTERS, DEFAULT_REVIEW_POOL, definitionOf, familyOf, type ProjectAdapterCatalog } from "../adapters/registry.ts";
-import { nextSweep, plannedStartPending, sweepRowCurrent, taskSweepConfig, taskWait, TASK_WAIT_MAX_MS, TASK_WAIT_REASON_MAX, type TaskSweepConfig, type SweepRecord } from "./task-sweep.ts";
+import { nextSweep, plannedStartPending, sweepRowCurrent, taskSweepConfig, taskWait, TASK_WAIT_MAX_MS, TASK_WAIT_REASON_MAX, type TaskSweepConfig, type SweepRecord, type OfflineEpisode } from "./task-sweep.ts";
 import { CiWatchers, pollCi, type CiOutcome, type CiRetryDecision, type CiShardRetry, type CiSnapshot, type CiWatch } from "./ci-watch.ts";
 import { acceptedSpecEdit, linkedReceipt, openPrFor, readPrCostHistory, readReviewReadiness, reviewReadinessFromEvidence, type PrEvidence, type ReviewReadiness, readPlanIssueMetadata, canonicalStage, checklistOf, readSdlcPr, readSdlcPrHead, readSpecEdit, sdlcConfig, sdlcReceipt, sdlcStatus, specState, stageDefinition, lifecycleStage, type SdlcConfig, type MergeRecord, type ReadbackMergeRecord, sdlcGh, type SdlcGh, type SdlcStatus, type SpecEdit, type SpecState } from "./sdlc.ts";
 import { parseSpecReadbackReport, type ReadbackView, type SpecReadbackReport } from "./spec-readback.ts";
@@ -910,15 +910,19 @@ export class Tasks {
     });
     // What the on-prem worker says about a PII task is private on the bus (console tail and log show a stub), so the
     // board keeps the text: `ahub task show <id>` is where the console user reads it, a refusal included.
+    for (const [peer, adapter] of d.bus.peers) if (adapter.state !== "offline") this.ownerOffline.set(peer, null);
     d.bus.onPeerAdded = peer => {
+      if (d.bus.stateOf(peer) !== "offline") this.ownerOffline.set(peer, null);
       this.autoPullAttached.delete(peer);
       if (d.bus.stateOf(peer) === "idle") this.backlog.autoPullForAttachment(peer);
     };
     d.bus.tap((e) => {
       if (e.t === "state") {
-        if (e.state === "offline" && !d.bus.isPaused(e.peer)) {
-          if (!this.offlineSince.has(e.peer)) this.offlineSince.set(e.peer, d.now?.() ?? Date.now());
-        } else this.offlineSince.delete(e.peer);
+        if (e.state !== "offline") this.ownerOffline.set(e.peer, null);
+        else if (!d.bus.isPaused(e.peer)) {
+          const prior = this.ownerOffline.get(e.peer);
+          if (!prior) this.ownerOffline.set(e.peer, { since: d.now?.() ?? Date.now(), observed: prior === null });
+        }
       }
       if (e.t === "state" && e.state === "offline") { this.autoPullAttached.delete(e.peer); this.capacityBackoff.delete(e.peer); }
       // #1626 A2: the back-off ends at the peer's next idle state, and that idle is a trigger to offer it work (B).
@@ -1006,7 +1010,8 @@ export class Tasks {
   /** Why free text is withheld: the pattern check first, as #69 words it. */
   private whyWithheld = (text: string) => (this.nameable(text) ? "the PII screen did not clear it" : "it matches a PII pattern");
 
-  private readonly offlineSince = new Map<PeerId, number>();
+  /** Null marks a peer seen online. An absent entry cannot prove a disconnect. */
+  private readonly ownerOffline = new Map<PeerId, OfflineEpisode | null>();
 
   /** Task-owned, default-off between-turn ladder. Persist before sending so restart cannot repeat a step. */
   async sweep(now = Date.now()): Promise<{ task: number; finding: SweepRecord }[]> {
@@ -1024,9 +1029,9 @@ export class Tasks {
         const detached = config.auto_reassign && (task.state === "proposed" || task.state === "in_progress")
           && !!owner && owner !== USER && bus.stateOf(owner) === "offline" && !bus.isPaused(owner);
         if (detached && !sweepRowCurrent(task, this.d.board.get(task.id))) continue;
-        const offlineSince = detached ? this.offlineSince.get(owner) ?? now : undefined;
-        if (detached) this.offlineSince.set(owner, offlineSince!);
-        const finding = nextSweep(task, config, now, this.waitsFor(task).length === 0 && !plannedStartPending(task, now), questionWait, offlineSince);
+        const offline = detached ? this.ownerOffline.get(owner) ?? { since: now, observed: false } : undefined;
+        if (detached && offline) this.ownerOffline.set(owner, offline);
+        const finding = nextSweep(task, config, now, this.waitsFor(task).length === 0 && !plannedStartPending(task, now), questionWait, offline);
         if (!finding || this.waitsFor(task).length || this.isChecking(task.id) || this.silentFor(task.id)) continue;
         if (finding.kind === "ready-unassigned") {
           this.d.board.update(task.id, HUB, "idle sweep", {}, undefined, { sweep: finding });
@@ -1082,7 +1087,7 @@ export class Tasks {
             try {
               if (detached && !sweepRowCurrent(swept, this.d.board.get(task.id))) continue;
               // refusal:by-design world-action: the owner reattached or a hub hold began during the sweep
-              await this.assignOwner(detached ? swept : this.d.board.get(task.id)!, HUB, { candidates: [candidate], exclude: [responsible], event: "reassigned", reason: "idle", note: `idle sweep: ${finding.kind}; from ${responsible}`, ...(detached ? { withdrawPreviousOffer: true, expectedFlowRevision: swept.history.length, current: () => { if (this.offlineSince.get(responsible) !== offlineSince || bus.stateOf(responsible) !== "offline" || bus.isPaused(responsible) || this.d.sweepHeld?.() || bus.isRecoveryHeld || bus.storageError) throw new PreEffectToolRefusal("offline sweep reassignment is no longer admitted"); } } : {}) });
+              await this.assignOwner(detached ? swept : this.d.board.get(task.id)!, HUB, { candidates: [candidate], exclude: [responsible], event: "reassigned", reason: "idle", note: `idle sweep: ${finding.kind}; from ${responsible}`, ...(detached ? { withdrawPreviousOffer: true, expectedFlowRevision: swept.history.length, current: () => { if (this.ownerOffline.get(responsible) !== offline || bus.stateOf(responsible) !== "offline" || bus.isPaused(responsible) || this.d.sweepHeld?.() || bus.isRecoveryHeld || bus.storageError) throw new PreEffectToolRefusal("offline sweep reassignment is no longer admitted"); } } : {}) });
             } catch (e) {
               // A saved move whose delivery failed: the console notice was printed where the error was thrown, and
               // the sweep goes on (#297).

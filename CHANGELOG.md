@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - When both `tasks.auto_pull` and `tasks.auto_pull_unreserved` are enabled, a newly ready unreserved backlog card immediately triggers an offer to an eligible idle peer in backlog order (Refs #1993).
+- Restarting the hub preserves an offline owner's recorded sweep steps. If the owner reconnects and then disconnects, a fresh sweep can notify the console and conductor (Refs #1993).
 
 ## 0.56.0
 

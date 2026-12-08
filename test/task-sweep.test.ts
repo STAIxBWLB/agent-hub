@@ -78,6 +78,53 @@ test("sweep: ladder persists through restart, planner escalation and default sug
   expect(f.deps.board.get(task.id)!.history.filter((h) => h.sweep).map((h) => h.sweep!.step)).toEqual([1, 2, 3]);
 });
 
+test("offline owner notice survives restart and resets after a new disconnect (#1993)", async () => {
+  const minute = 60_000;
+  let now = Date.now();
+  const f = await fixture({
+    now: () => now,
+    roles: { claude: ["conductor"] },
+    sweep: { ...DEFAULT_TASK_SWEEP, enabled: true, auto_reassign: true, idle_min: 1, ladder_min: 1 },
+  });
+  const task = f.make("in_progress");
+  now = task.history.at(-1)!.at + minute;
+  f.peers.codex!.set("offline");
+  now += minute;
+  expect(await f.tasks.sweep(now)).toMatchObject([{ task: task.id, finding: { step: 3 } }]);
+  await drain();
+  const offlineNotices = (lines: string[]) => lines.filter(line => line.includes("accepted owner codex is offline"));
+  expect(offlineNotices(f.notices)).toHaveLength(1);
+  expect(offlineNotices(f.peers.claude!.got.map(e => e.body))).toHaveLength(1);
+
+  const restartedBus = new Bus({ batchMs: 0 });
+  f.deps.bus = restartedBus;
+  const restarted = f.reopen();
+  const owner = new Peer("codex"), conductor = new Peer("claude");
+  restartedBus.add(owner);
+  restartedBus.add(conductor);
+  await conductor.start();
+  expect(await restarted.sweep(now)).toEqual([]);
+  // A status report of offline alone does not establish a new disconnect.
+  restartedBus.pause(owner.id);
+  restartedBus.resume(owner.id);
+  now += minute;
+  expect(await restarted.sweep(now)).toEqual([]);
+  now += minute;
+  expect(await restarted.sweep(now)).toEqual([]);
+  expect(offlineNotices(f.notices)).toHaveLength(1);
+  expect(offlineNotices(conductor.got.map(e => e.body))).toHaveLength(0);
+
+  await owner.start();
+  owner.set("offline");
+  now += minute;
+  expect(await restarted.sweep(now)).toMatchObject([{ task: task.id, finding: { step: 3 } }]);
+  now += minute;
+  expect(await restarted.sweep(now)).toEqual([]);
+  await drain();
+  expect(offlineNotices(f.notices)).toHaveLength(2);
+  expect(offlineNotices(conductor.got.map(e => e.body))).toHaveLength(1);
+});
+
 test("sweep: same-millisecond real activity resets ladder, its own history does not", async () => {
   const f = await fixture();
   const clock = spyOn(Date, "now").mockReturnValue(1000);
