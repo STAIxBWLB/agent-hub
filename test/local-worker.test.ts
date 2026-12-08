@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { LocalPeer, type LocalOptions } from "../src/adapters/local-worker.ts";
 import { Board } from "../src/hub/board.ts";
 import { Tasks } from "../src/hub/tasks.ts";
+import { postTaskPullRequestReply } from "../src/hub/task-pr.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { readEvents } from "../src/hub/events.ts";
@@ -299,6 +300,43 @@ test("a local turn that posted a PR reply is held for review if the next model c
   peer.onDelivery = receipt => receipts.push(receipt.state);
   await peer.deliver([newEnvelope("user", "reply to the thread", { to: ["local"] })], "local-pr-reply");
   await until(() => peer.state === "idle", "local reply turn failure");
+  expect(receipts).toEqual(["accepted", "needs_review"]);
+  expect(posts).toBe(1);
+  expect(said).toHaveLength(1);
+  expect(model.requests).toHaveLength(2);
+});
+
+test("a local PR reply with an uncertain outcome is held for review after a model failure", async () => {
+  let posts = 0;
+  const { peer, said, model } = await setup(body => {
+    const result = body.messages.find(message => message.role === "tool");
+    if (!result) return { tool_calls: [toolCall("hub_task_pr_reply", { id: 1, pr: 32, thread: "thread_one", body: "Thanks" })] };
+    throw new Error("model disconnected after uncertain reply");
+  }, { taskTool: async name => {
+    expect(name).toBe("hub_task_pr_reply");
+    return String(await postTaskPullRequestReply({
+      repo: "example/project", pr: 32, branch: "task/reply", thread: "thread_one", body: "Thanks", current: () => {},
+    }, async argv => {
+      if (argv.includes("POST")) {
+        posts++;
+        return { code: 1, stdout: "", stderr: "connection lost" };
+      }
+      return { code: 0, stderr: "", stdout: JSON.stringify({ data: { repository: {
+        nameWithOwner: "example/project",
+        pullRequest: {
+          number: 32, state: "OPEN", headRefName: "task/reply", isCrossRepository: false,
+          headRepository: { nameWithOwner: "example/project" },
+          reviewThreads: { nodes: [{ id: "thread_one", comments: { nodes: [{ databaseId: 99 }] } }] },
+        },
+      } } }) };
+    }));
+  } });
+  const receipts: string[] = [];
+  peer.onDelivery = receipt => receipts.push(receipt.state);
+  await peer.deliver([newEnvelope("user", "reply to the thread", { to: ["local"] })], "local-uncertain-reply");
+  await until(() => peer.state === "idle", "local reply turn failure");
+  const messages = model.requests.at(-1)?.body.messages as { role: string; content: string }[];
+  expect(messages.find(message => message.role === "tool")?.content).toContain("GitHub reply outcome is uncertain");
   expect(receipts).toEqual(["accepted", "needs_review"]);
   expect(posts).toBe(1);
   expect(said).toHaveLength(1);

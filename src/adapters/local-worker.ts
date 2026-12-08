@@ -543,7 +543,9 @@ export class LocalPeer extends BasePeer {
           if (turn !== this.turn) return "";
           if (!this.probeConfinement) this.touch();
           usedTools = true;
-          if (SIDE_EFFECTS.has(call.function.name) && !output.startsWith("error:")) progress.sideEffects++;
+          // A PR reply can reach GitHub even when the tool reports an error.
+          if (SIDE_EFFECTS.has(call.function.name) &&
+            (call.function.name === "hub_task_pr_reply" || !output.startsWith("error:"))) progress.sideEffects++;
           const result: ChatMessage = { role: "tool", tool_call_id: call.id, content: output, is_error: toolResultFailed(name, output) };
           msgs.push(result); results.push(result);
           if (this.approvalStopReason) { this.abort?.abort(); throw new ApprovalWaitStop(this.approvalStopReason); }
