@@ -411,7 +411,6 @@ test("a PR link that changes during the async head check is not reviewed at the 
   expect(jobs).toHaveLength(0);
 });
 
-<<<<<<< ours
 // hub task 1439 (Refs #2004): a no-PR task reads only the no-PR thread of the ledger, never a PR thread's record at the same head.
 async function seedRecord(dir: string, head: string, pr: number | undefined, implementer: string): Promise<void> {
   const core = await import("@staix/agent-review/core");
@@ -441,8 +440,8 @@ test("with a PR record and a no-PR record at the head, the no-PR task applies th
   expect(runs()).toHaveLength(0);
   expect(applied).toHaveLength(1);
   expect(notices.join("\n")).not.toMatch(/--pr/);
-||||||| base
-=======
+});
+
 // agent-hub#2036 AC2: the runner spawns the host's real path (a multi-call suite launcher) under the name arev.
 test("the runner starts the arev executable under the name arev, even when its real path is a launcher", async () => {
   const launcherDir = mkdtempSync(join(tmpdir(), "ahub-arev-launcher-")); cleanups.push(() => rmSync(launcherDir, { recursive: true, force: true }));
@@ -452,5 +451,4 @@ test("the runner starts the arev executable under the name arev, even when its r
   writeFileSync(join(dir, "run"), `ps -o args= -p $$ > '${out}'\n`);
   reviewer.request(board.get(1)!); await settle();
   expect(readFileSync(out, "utf8").trim().split(/\s+/)[0]).toBe("arev");
->>>>>>> theirs
 });
