@@ -33,7 +33,7 @@ export function withoutPii<T extends { title: string | null; text: string; about
  * The promotion screen for one project: another project's notes are left to that project's own processes; this one's
  * move only when no secret, PII pattern or private path (`policy()`, read when asked) is in them.
  */
-export type SyncPromotionPolicy = () => { screen(row: Record<string, unknown>): { ok: boolean; rule?: string } };
+type SyncPromotionPolicy = () => { screen(row: Record<string, unknown>): { ok: boolean; rule?: string } };
 
 export function promotionScreen(
   project: string,

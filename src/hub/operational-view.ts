@@ -5,7 +5,7 @@ import { safeModelLabel } from "../omniroute/usage.ts";
 import type { BusEvent } from "./bus.ts";
 import { CLASSES, type Task } from "./board.ts";
 
-export interface OperationalViewPorts {
+interface OperationalViewPorts {
   tasks: readonly Task[];
   isPii(task:Task):boolean;
   publicView(task:Task):Record<string,unknown>;

@@ -21,10 +21,10 @@ export function projectMemorySyncText(row: Record<string, unknown>, canonical = 
   return text;
 }
 
-export type MemorySyncHostScreen = (row: Record<string, unknown>) => { ok: boolean; rule?: string };
-export type MemorySyncPolicyResult = { ok: true } | { ok: false; rule: string };
+type MemorySyncHostScreen = (row: Record<string, unknown>) => { ok: boolean; rule?: string };
+type MemorySyncPolicyResult = { ok: true } | { ok: false; rule: string };
 
-export interface MemorySyncPolicyOptions {
+interface MemorySyncPolicyOptions {
   home: string;
   cwd?: string;
   /** Additional host deny paths and patterns. Machine and repository policy is always loaded and retained. */

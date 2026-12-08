@@ -8,7 +8,7 @@ import { realPath } from "./project.ts";
 import { atomicPrivateJSON, operationIdPattern } from "./recovery-store.ts";
 import { isRecord as record } from "../primitives.ts";
 
-export const RECOVERY_CONTINUITY_BUSY_TIMEOUT_MS = 3000;
+const RECOVERY_CONTINUITY_BUSY_TIMEOUT_MS = 3000;
 const MAX_BOOKMARK_BYTES = 16 * 1024;
 const BOOKMARK = "recovery-continuity.json", LOCK = "recovery-continuity-lock.db";
 
@@ -20,9 +20,9 @@ export interface RecoveryContinuityBookmark {
   at: number;
   pi: { sessionId: string; sessionFile?: string; backend?: "auto" | "dgx" | "mlx"; model?: string };
 }
-export interface RecoveryContinuityExpected { projectId: string; projectRoot: string; operationId?: string }
-export type ContinuityRetirementReason = "authenticated_session_changed" | "resume_unavailable" | "recovery_released";
-export type RecoveryContinuityReading =
+interface RecoveryContinuityExpected { projectId: string; projectRoot: string; operationId?: string }
+type ContinuityRetirementReason = "authenticated_session_changed" | "resume_unavailable" | "recovery_released";
+type RecoveryContinuityReading =
   | { state: "absent" }
   | { state: "invalid"; reason: "unavailable" | "invalid_shape" | "invalid_path" | "identity_mismatch" | "oversized" }
   | { state: "ready"; bookmark: RecoveryContinuityBookmark; digest: string };

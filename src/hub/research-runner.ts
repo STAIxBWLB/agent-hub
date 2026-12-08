@@ -3,9 +3,9 @@ import { types } from "node:util";
 import { canonicalJson } from "./packs.ts";
 
 export interface RegisteredRunnerV1 { publicKey: string; projects: string[]; revoked: boolean }
-export interface RunnerContainer { id: string; role: "candidate" | "evaluator" | "other" }
-export interface RunnerMount { container: string; path: string; readOnly: boolean; purpose: "evaluator-code" | "evaluator-data" | "candidate-output" | "other" }
-export interface RunnerOutput { name: string; sha256: string }
+interface RunnerContainer { id: string; role: "candidate" | "evaluator" | "other" }
+interface RunnerMount { container: string; path: string; readOnly: boolean; purpose: "evaluator-code" | "evaluator-data" | "candidate-output" | "other" }
+interface RunnerOutput { name: string; sha256: string }
 export interface AttemptReceiptV1 {
   receiptId: string; runner: string; projectId: string; attemptId: string; protocolHash: string;
   codeCommit?: string; imageDigest?: string; containers?: RunnerContainer[]; mounts?: RunnerMount[];

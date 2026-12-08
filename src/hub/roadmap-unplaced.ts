@@ -13,9 +13,9 @@ export const UNPLACED_REASONS = {
   taskNoIssue: "open task: no explicit link and it has no source issue to inherit from",
   spec: "spec: no milestone links it",
 } as const;
-export type UnplacedReason = typeof UNPLACED_REASONS[keyof typeof UNPLACED_REASONS];
+type UnplacedReason = typeof UNPLACED_REASONS[keyof typeof UNPLACED_REASONS];
 
-export interface UnplacedInput {
+interface UnplacedInput {
   milestones: readonly Milestone[];
   links: readonly MilestoneLink[];
   tasks: readonly Task[];
@@ -27,9 +27,9 @@ export interface UnplacedInput {
   privateTask(task: Task): boolean;
   publicText(text: string): boolean;
 }
-export interface UnplacedIssue { ref: string; title: string; reason: UnplacedReason }
-export interface UnplacedTask { id: number; title: string; state: Task["state"]; reason: UnplacedReason; issue?: string }
-export interface UnplacedSpec { id: string; title: string; status: string | null; reason: UnplacedReason }
+interface UnplacedIssue { ref: string; title: string; reason: UnplacedReason }
+interface UnplacedTask { id: number; title: string; state: Task["state"]; reason: UnplacedReason; issue?: string }
+interface UnplacedSpec { id: string; title: string; status: string | null; reason: UnplacedReason }
 export interface UnplacedResult {
   issues: UnplacedIssue[]; tasks: UnplacedTask[]; specs: UnplacedSpec[];
   /** Private tasks that would be listed: counted, never named (R1 rule). */
@@ -47,7 +47,7 @@ const open = (task: Task) => task.state !== "approved" && task.state !== "cancel
  * What the roadmap places: every link, except those into a dropped milestone (abandoned work is unplaced again; a done milestone still places what it shipped).
  * Tasks inherit through issues exactly as R1's views say, so a task whose source issue is placed is placed.
  */
-export function placedSets(input: Pick<UnplacedInput, "milestones" | "links" | "tasks" | "issueOf">) {
+function placedSets(input: Pick<UnplacedInput, "milestones" | "links" | "tasks" | "issueOf">) {
   const live = new Set(input.milestones.filter(milestone => milestone.state !== "dropped").map(milestone => milestone.id));
   const issues = new Set<string>(), specs = new Set<string>(), explicit = new Set<number>(), placedTasks = new Set<number>();
   for (const link of input.links) {
@@ -104,7 +104,7 @@ export function computeUnplaced(input: UnplacedInput): UnplacedResult {
 }
 
 /** The R1 per-milestone roll-up figures, summed over a milestone and its children by `withTree`. */
-export interface Rollup {
+interface Rollup {
   tasks: { approved: number; total: number };
   issues: { closed: number; total: number; unknown: number };
   specs: { fresh: number; stale: number; unverified: number; unknown: number; total: number };

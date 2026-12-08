@@ -201,8 +201,8 @@ export function parseResearchHandoff(input: unknown): ResearchHandoffV1 {
   return value;
 }
 
-export type ResearchResource = NonNullable<ResearchCampaignContract["budget"]>["hardCap"][number];
-export type ResearchBudgetSupport = "enforceable" | "unknown" | "advisory" | "unavailable";
+type ResearchResource = NonNullable<ResearchCampaignContract["budget"]>["hardCap"][number];
+type ResearchBudgetSupport = "enforceable" | "unknown" | "advisory" | "unavailable";
 export interface ResearchProjectionInput {
   campaign: { id: string; revision: number; status: ResearchCampaignStatus; contract: ResearchCampaignContract };
   bindings: readonly { unitId: string; taskId: number; round: number }[];
@@ -213,7 +213,7 @@ export interface ResearchProjectionInput {
     used?: Partial<Record<ResearchResource, number>>; coveredTaskIds: readonly number[] };
   instrumentedPeers?: readonly string[];
 }
-export interface ResearchProjection {
+interface ResearchProjection {
   id: string;
   revision: number;
   held: boolean;

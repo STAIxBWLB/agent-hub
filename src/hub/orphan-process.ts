@@ -4,8 +4,8 @@ import { processLiveness, type Liveness } from "../pi/process-signature.ts";
 import type { Project } from "./registry.ts";
 import type { ControlDescriptor } from "./control-client.ts";
 
-export interface OrphanSelection { root:string; projectId:string; instanceId:string; pid:number; executable:string; programs:readonly string[] }
-export interface SignedOrphan { pid:number; signature:string; root:string; projectId:string; instanceId:string; self:boolean }
+interface OrphanSelection { root:string; projectId:string; instanceId:string; pid:number; executable:string; programs:readonly string[] }
+interface SignedOrphan { pid:number; signature:string; root:string; projectId:string; instanceId:string; self:boolean }
 export interface OrphanPorts {
   rootState(root:string):"missing"|"present"|"unknown";
   liveness(pid:number,signature:string):Liveness;

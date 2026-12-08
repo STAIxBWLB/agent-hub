@@ -6,7 +6,7 @@ import { foldSegment } from "./permission-mode.ts";
 import { matchesPolicyLexically } from "./path-policy.ts";
 
 export const STALENESS_MAX_PROBES = 32;
-export interface StalenessOptions {
+interface StalenessOptions {
   cwd: string;
   privatePaths?: string[];
   deny?: string[];

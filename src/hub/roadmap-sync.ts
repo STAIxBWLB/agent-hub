@@ -3,11 +3,11 @@ import { githubRepo, milestoneId, milestoneMembershipField } from "./roadmap.ts"
 import type { SdlcGh } from "./sdlc.ts";
 import { GRAPHQL_CHUNK, readGraphqlIssueChunk } from "./roadmap-issue-states.ts";
 
-export interface MirrorIssue { number: number; milestone: number | null }
-export interface MirrorMilestone { number: number; title: string; state: "open" | "closed" }
-export interface MirrorDesired { title: string; state: "open" | "closed"; issues: number[]; marker: string }
-export interface MirrorPlan { calls: string[][]; fingerprint: string }
-export interface MirrorSnapshot { milestones: (MirrorMilestone & MarkerMilestone)[]; issues: MirrorIssue[] }
+interface MirrorIssue { number: number; milestone: number | null }
+interface MirrorMilestone { number: number; title: string; state: "open" | "closed" }
+interface MirrorDesired { title: string; state: "open" | "closed"; issues: number[]; marker: string }
+interface MirrorPlan { calls: string[][]; fingerprint: string }
+interface MirrorSnapshot { milestones: (MirrorMilestone & MarkerMilestone)[]; issues: MirrorIssue[] }
 
 export interface MirrorScope { boundNumbers: readonly number[]; markers: readonly { marker: string; title: string }[]; desiredIssues: readonly number[] }
 
@@ -71,8 +71,8 @@ export async function readMirrorSnapshot(repoInput: string, scope: MirrorScope, 
   return { milestones, issues: [...byNumber.values()] };
 }
 
-export interface MarkerMilestone { number: number; title: string; description: string | null }
-export type MirrorRecovery = (
+interface MarkerMilestone { number: number; title: string; description: string | null }
+type MirrorRecovery = (
   | { kind: "create" }
   | { kind: "bind"; number: number }
   | { kind: "ambiguous"; numbers: number[] }

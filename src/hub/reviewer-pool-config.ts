@@ -1,5 +1,5 @@
 import { MAX_REVIEW_MINUTES, type ReviewGate, type ReviewUnknownQuota } from "./review-budget.ts";
-export interface ReviewerPoolConfig { pool: string[]; rerotate: boolean; sameFamily?: "never"; gate?: ReviewGate; unknownQuota?: ReviewUnknownQuota; maxMinutes?: number }
+interface ReviewerPoolConfig { pool: string[]; rerotate: boolean; sameFamily?: "never"; gate?: ReviewGate; unknownQuota?: ReviewUnknownQuota; maxMinutes?: number }
 
 /** Kind order is project policy; capability and isolation evidence remain host-owned registry facts. */
 export function reviewerPoolConfig(raw: unknown, defaults: readonly string[], known: readonly string[]): ReviewerPoolConfig {

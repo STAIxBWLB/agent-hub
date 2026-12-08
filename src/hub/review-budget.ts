@@ -16,7 +16,7 @@ export interface ReviewBudgetSnapshot {
   paused: Readonly<Record<string, { resetsAt?: number }>>;
   manualPaused?: readonly string[];
 }
-export interface ReviewBudgetAdmission {
+interface ReviewBudgetAdmission {
   state: "available" | "paused" | "floor" | "unknown" | "manual";
   reason?: string;
   /** Stable host rule for explaining an admission, never native text. */

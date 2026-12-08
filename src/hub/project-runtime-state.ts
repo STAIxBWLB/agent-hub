@@ -22,7 +22,7 @@ export interface ProjectRuntimeSelection { version: string; root: string; digest
 export interface ProjectRuntimeIdentity extends ProjectRuntimeSelection {
   schema: 1; projectId: string; projectRoot: string; stateDir: string; instanceId: string | null;
 }
-export const PROJECT_RUNTIME_FILE = "runtime.json";
+const PROJECT_RUNTIME_FILE = "runtime.json";
 const LIMIT = 16 * 1024;
 // ponytail: three opens bound publication churn; use snapshots bound to publication generations if continuous writers need progress.
 const RUNTIME_REFERENCE_READ_ATTEMPTS = 3;

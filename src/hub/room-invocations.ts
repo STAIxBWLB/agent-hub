@@ -8,7 +8,7 @@ import { authorizeRoomInvocation, type RoomInvocationAuthorization } from "../ro
 import { decodeRoomInvocationBody, encodeRoomInvocationBody, type RoomReadInvocationRequest } from "../rooms/application.ts";
 import type { RoomInvocationIdentity, RoomInvocationIngress } from "../rooms/service.ts";
 
-export interface RoomInvocationPorts {
+interface RoomInvocationPorts {
   bus: Bus; ledger: InvocationLedger; shares: () => ShareConfig;
   identity: (peer: string, sender?: string) => RoomInvocationIdentity | undefined;
   target: (input: RoomInvocationIngress, request: RoomReadInvocationRequest) => Promise<void>;

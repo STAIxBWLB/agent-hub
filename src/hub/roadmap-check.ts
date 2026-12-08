@@ -1,5 +1,5 @@
 /** Evidence is supplied by the host, never by a model. Missing evidence stays unknown. */
-export interface DriftTask {
+interface DriftTask {
   id: number; state: string; issue: string | null | undefined; issueState: "open" | "closed" | "unknown";
   feature: boolean; specIssue: boolean | undefined; mergedAt: number | null | undefined;
   /** Unchanged specs without a recorded owner acknowledgement at the merged head. */
@@ -17,7 +17,7 @@ export interface RoadmapDriftInput {
 export interface RoadmapDrift {
   rule: number; milestone: number | null; items: string[]; cause: string; remedy: string;
 }
-export const ROADMAP_FINDING_LIMIT = 100;
+const ROADMAP_FINDING_LIMIT = 100;
 export function checkRoadmap(input: RoadmapDriftInput, include: (finding: RoadmapDrift) => boolean = () => true): { findings: RoadmapDrift[]; unknown: number[]; truncated?: true } {
   if (!Number.isFinite(input.now) || !Number.isFinite(input.closeLagMs) || input.closeLagMs < 0) throw new Error("invalid roadmap clock");
   const findings: RoadmapDrift[] = [], missing = new Set<number>(); let truncated = false;

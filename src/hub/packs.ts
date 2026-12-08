@@ -17,8 +17,8 @@ export interface DomainPack {
   checks: { id: string; note: string }[];
   layer: "shipped" | "project";
 }
-export interface PackCatalog { packs: Map<string, DomainPack>; errors: { id: string; reason: string }[] }
-export const PACK_SUFFIX = ".pack.json";
+interface PackCatalog { packs: Map<string, DomainPack>; errors: { id: string; reason: string }[] }
+const PACK_SUFFIX = ".pack.json";
 const NAME = /^[a-z][a-z0-9-]{0,47}$/;
 const MAX_BYTES = 8192, MAX_FILES = 16, MAX_ROLES = 8, MAX_RUBRIC = 12, MAX_CHECKS = 8;
 const KEYS = ["name", "profile", "summary", "roles", "rubric", "checks"];

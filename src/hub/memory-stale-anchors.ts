@@ -7,8 +7,8 @@ export const MEMORY_STALE_SCAN_LIMIT = 256;
 const PAGE = 64, NODE_SCAN_LIMIT = 256;
 const SHA = /^[a-f0-9]{40}$/, ID = /^[a-f0-9]{32}$/;
 export type MemoryTaskPrivacy = "public" | "private" | "unknown";
-export type MemoryStaleReason = "absent" | "withheld" | "provenance" | "task-private" | "task-privacy-unknown" | "unavailable" | "ambiguous" | "present-path-unverified" | "budget" | "head-changed";
-export interface MemoryStaleAnchorRow { id?: string; anchor?: string; state: "stale" | "unknown"; reason: MemoryStaleReason; label?: "absent from indexed definitions" }
+type MemoryStaleReason = "absent" | "withheld" | "provenance" | "task-private" | "task-privacy-unknown" | "unavailable" | "ambiguous" | "present-path-unverified" | "budget" | "head-changed";
+interface MemoryStaleAnchorRow { id?: string; anchor?: string; state: "stale" | "unknown"; reason: MemoryStaleReason; label?: "absent from indexed definitions" }
 export interface MemoryStaleAnchorReport {
   state: "known" | "unknown";
   head?: string;
