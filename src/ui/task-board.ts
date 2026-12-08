@@ -1,14 +1,14 @@
 /** Only structural public fields enter the board model; never titles, details or history. */
-export interface BoardCardInput {
+interface BoardCardInput {
   id: number; state: string; owner?: string | null; reviewer?: string | null;
   deps?: readonly number[]; reserved?: string | null; urgent?: boolean; priority?: number; rank?: number; started?: boolean;
 }
 export interface BoardPeerInput { state?: string; attached?: boolean; rostered?: boolean; needsReview?: number; heldBy?: string; }
-export interface BoardCardState {
+interface BoardCardState {
   id: number; column: string; priority: number; starred: boolean; waiting: string[];
   assignable: boolean; pull: boolean; returnable: boolean;
 }
-export interface BoardColumns {
+interface BoardColumns {
   columns: { id: string; label: string; ready: BoardCardState[]; waiting: BoardCardState[] }[];
   unknown: number[];
 }

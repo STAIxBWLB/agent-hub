@@ -5,7 +5,7 @@ import { encodeRoomMessage, parseRemotePeerId, type RoomChatEnvelope } from "./a
 import { readRoomOutbound, roomBoundary, type RoomBoundaryContext } from "./boundary.ts";
 import { RoomCodecPendingError, RoomCodecUnsupportedError, RoomNotSentError } from "./link.ts";
 
-export interface RemotePeerPorts {
+interface RemotePeerPorts {
   member: string;
   context: (env: Envelope) => RoomBoundaryContext;
   send: (env: RoomChatEnvelope, deliveryId: string, expiresAt: number, current: () => boolean, withheld: boolean) => Promise<void>;

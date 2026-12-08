@@ -3,7 +3,7 @@ import { controlWriteSpan } from "../hub/control-write-trace.ts";
 import type { PeerId } from "../hub/envelope.ts";
 import type { MemoryClient } from "./client.ts";
 
-export interface BriefItem {
+interface BriefItem {
   id: number | string;
   time: string;
   type: string;
@@ -35,7 +35,7 @@ export async function related(client: MemoryClient, project: string, query: stri
 
 /** A native memory line for a brief (#258): `mem:<id8> <kind> <tier>: <title or text>`, fails first. */
 export interface NativeItem { id: string; line: string; kind?: string; about?: readonly string[]; tier?: string; peer?: string; machine?: string; at?: string; anchors?: readonly string[] }
-export type NativeBrief = (task: BriefTask) => NativeItem[] | Promise<NativeItem[]>;
+type NativeBrief = (task: BriefTask) => NativeItem[] | Promise<NativeItem[]>;
 export interface IntentBriefContext { source: IntentBriefSource; options: IntentBriefOptions }
 /** Host-owned policy and store binding; the library owns relevance, ordering and text. */
 export type IntentBriefHost = (task: BriefTask) => IntentBriefContext | Promise<IntentBriefContext>;

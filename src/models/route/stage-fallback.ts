@@ -1,7 +1,7 @@
 import type { StageEvidence } from "./stage-evidence.ts";
 import type { StageTurn } from "./stage-input.ts";
 export type StageTier = "efficient" | "capable";
-export interface FallbackStagePolicy { confidenceThreshold?: number; holdTurns?: number; ambiguousBand?: number }
+interface FallbackStagePolicy { confidenceThreshold?: number; holdTurns?: number; ambiguousBand?: number }
 export interface FallbackStageState { recoveryHoldRemaining: number }
 export interface FallbackStageResult { tier: StageTier; source: "default" | "dimensions" | "override" | "hold"; score: number; state: FallbackStageState }
 export function selectFallbackStage(evidence: StageEvidence, policy: FallbackStagePolicy = {}, prior?: FallbackStageState): FallbackStageResult {
@@ -28,9 +28,9 @@ export function ambiguousStage(result: FallbackStageResult, policy: FallbackStag
 export type StaySwitchMode = "off" | "shadow" | "enforce";
 export interface StaySwitchPolicy { stay_switch: StaySwitchMode; max_switch_prefill_tokens: number }
 export const DEFAULT_STAY_SWITCH: StaySwitchPolicy = { stay_switch: "shadow", max_switch_prefill_tokens: 32_000 };
-export type StageSwitchReason = "new_pin" | "compaction" | "context_fit" | "same_tier" | "override" | "tool_loop" | "prefill_bound" | "user_turn";
+type StageSwitchReason = "new_pin" | "compaction" | "context_fit" | "same_tier" | "override" | "tool_loop" | "prefill_bound" | "user_turn";
 export interface StageSwitchTrace { turnType?: Exclude<StageTurn, "other">; prefillTokens?: number; staySwitch?: "shadow" | "enforce"; plan?: "stay" | "switch"; reason?: StageSwitchReason }
-export interface StageSwitchResult { tier: StageTier; pin: StageTier | undefined; trace: StageSwitchTrace }
+interface StageSwitchResult { tier: StageTier; pin: StageTier | undefined; trace: StageSwitchTrace }
 /** A switch proposal cannot bypass host fit or authorize a model call. */
 export function planStageSwitch(policy: StaySwitchPolicy | undefined, pin: StageTier | undefined, fallback: FallbackStageResult, turn: StageTurn,
   host: { inputTokens?: number; fits: (tier: StageTier) => boolean }): StageSwitchResult {

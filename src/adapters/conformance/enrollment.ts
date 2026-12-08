@@ -5,8 +5,8 @@ import { isFixedBuiltinDefinition } from "../registry.ts";
 export const ACP_LEGS = Object.freeze(["native-approval-rpc", "native-mode-ack", "native-quota", "watchdog-generation"] as const);
 export type AcpLeg = typeof ACP_LEGS[number];
 /** Mandatory product invariant, asserted for generic and owned ACP factories rather than skipped protocol legs. */
-export const ACP_PORTS_LEG = "restrictive-ports";
-export const NATIVE_PROOF_PORTS_LEG = "native-proof-ports";
+const ACP_PORTS_LEG = "restrictive-ports";
+const NATIVE_PROOF_PORTS_LEG = "native-proof-ports";
 /** No unsupported key or non-generic ACP engine can silently escape an executable catalog leg. */
 export function assertAcpLegEnrollment(definitions: readonly AdapterDefinition[], unsupportedLegs: Readonly<Record<string, string>> = {}): void {
   const acp = new Map(definitions.filter(definition => definition.transport === "acp").map(definition => [definition.kind, definition]));

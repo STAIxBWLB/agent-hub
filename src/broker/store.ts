@@ -8,7 +8,7 @@ import {
   type VerifiedPublicFrame, type VerifiedPublicRoster,
 } from "../rooms/wire.ts";
 
-export const BROKER_LIMIT_CEILINGS = Object.freeze({
+const BROKER_LIMIT_CEILINGS = Object.freeze({
   rooms: 64, queuedPerRoom: 200, queuedGlobal: 1000, packetBytes: 32 * 1024 * 1024,
   queuedBytesPerRoom: 4 * 1024 * 1024, queueTtlMs: 24 * 60 * 60 * 1000,
 });
@@ -20,8 +20,8 @@ export interface BrokerLimits {
   queuedBytesPerRoom: number;
   queueTtlMs: number;
 }
-export const DEFAULT_BROKER_LIMITS: Readonly<BrokerLimits> = Object.freeze({ ...BROKER_LIMIT_CEILINGS });
-export type BrokerStoreCode = "invalid" | "busy" | "corrupt" | "unsupported" | "limit" | "untrusted" | "conflict" | "full" | "expired";
+const DEFAULT_BROKER_LIMITS: Readonly<BrokerLimits> = Object.freeze({ ...BROKER_LIMIT_CEILINGS });
+type BrokerStoreCode = "invalid" | "busy" | "corrupt" | "unsupported" | "limit" | "untrusted" | "conflict" | "full" | "expired";
 export class BrokerStoreError extends Error {
   constructor(readonly code: BrokerStoreCode) { super(`Broker store: ${code}`); this.name = "BrokerStoreError"; }
 }
@@ -38,8 +38,8 @@ interface StoredRoom {
 }
 interface StoredFrame { room: string; sender: string; seq: string; digest: string; wire: Uint8Array; recipients: string; createdAt: number; expiresAt: number; epoch: string }
 interface StoredFloor { room: string; sender: string; seq: string; digest: string }
-export interface BrokerRoomState { current: VerifiedPublicRoster; previous?: { roster: VerifiedPublicRoster; expiresAt: number } }
-export interface BrokerStoreStats { rooms: number; queuedFrames: number; queuedBytes: number }
+interface BrokerRoomState { current: VerifiedPublicRoster; previous?: { roster: VerifiedPublicRoster; expiresAt: number } }
+interface BrokerStoreStats { rooms: number; queuedFrames: number; queuedBytes: number }
 
 function safeErrorCode(error: unknown): BrokerStoreCode {
   const text = String(error).toLowerCase();

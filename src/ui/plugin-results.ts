@@ -15,14 +15,14 @@
 import type { ActionMeta } from "@staix/agent-console/contract";
 
 export type { ActionMeta };
-export type ResultOutcome = "done" | "failed" | "limit" | "interrupted";
+type ResultOutcome = "done" | "failed" | "limit" | "interrupted";
 /** The detail the hub built at display (`completion-detail.ts`): a head of the request, a stub, or nothing. */
-export type ResultDetailView = { kind: "head" | "stub"; text: string } | { kind: "none" };
+type ResultDetailView = { kind: "head" | "stub"; text: string } | { kind: "none" };
 /** One row of the hub's `results` snapshot field. */
 export interface ResultRowView {
   id: string; peer: string; outcome: ResultOutcome; settledAt: number; ms?: number; private?: boolean; title?: string; detail?: ResultDetailView;
 }
-export interface ResultItem {
+interface ResultItem {
   id: string; group: "result"; kind: "result"; title: string; detail?: string; actor: string; project: string; at: string; chip: { text: string; tone: "ok" | "warn" | "err" | "neutral" };
   verbs: { id: string; label: string; primary?: boolean }[];
   link: { panel: string; params: Record<string, string> };
@@ -40,7 +40,7 @@ export type ResultAction = (typeof RESULT_ACTIONS)[number];
 /** Both features are needed. One alone is not enough: no group to render, or no person evidence for the receipt. */
 export const canPublishResults = (features: readonly string[] | undefined): boolean => !!features?.includes("inbox.result") && features.includes("action.meta");
 
-export const resultItemId = (project: string, id: string) => `result:${project}:${id}`;
+const resultItemId = (project: string, id: string) => `result:${project}:${id}`;
 export const RESULT_ITEM = /^result:([^:]+):(cmp-[a-f0-9]{12})$/;
 const OUTCOME_WORD: Record<ResultOutcome, string> = { done: "finished", failed: "failed", limit: "stopped at a limit", interrupted: "interrupted" };
 const CHIP: Record<ResultOutcome, { text: string; tone: "ok" | "warn" | "err" | "neutral" }> = {

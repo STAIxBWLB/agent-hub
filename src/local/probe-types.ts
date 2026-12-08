@@ -67,7 +67,7 @@ export interface ProbeLocalSource {
   sourceTree?: ProbeWorkspaceInput["sourceTree"];
   verifySource: ProbeWorkspaceInput["verifySource"];
 }
-export interface ProbeLocalFixturePorts {
+interface ProbeLocalFixturePorts {
   evidence: "fixture_only";
   materialize(input: ProbeWorkspaceInput): Promise<ProbeWorkspace>;
   confine(workspace: ProbeWorkspace): Promise<ProbeConfinement>;

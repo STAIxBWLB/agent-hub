@@ -95,7 +95,7 @@ export function nativeDoctorRecoveryIdentity(peer: { id: string; state: string; 
   return { ok: !!identity, name: `${peer.id} recovery ID`, detail: identity ? "recorded" : `missing; verify the current conversation and reconnect with ahub ${peer.id} before upgrading` };
 }
 
-export type NativeDoctorOptionalProbe =
+type NativeDoctorOptionalProbe =
   | { kind: "source-identity"; name: string; command: string[]; detail: string }
   | { kind: "jcode-mcp"; name: string; home: string; allow?: string[] }
   | { kind: "pinned-version"; name: string; command: string[]; compat: CompatId; confirmed: string; unconfirmed: string };

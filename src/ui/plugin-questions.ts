@@ -16,7 +16,7 @@ export interface QuestionRowView {
   questions: { id: string; prompt: string; options: { id: string; label: string; description?: string }[]; multi?: boolean; allowOther?: boolean }[];
 }
 type FormQuestion = VerbForm["questions"][number];
-export interface QuestionItem {
+interface QuestionItem {
   id: string; group: "decision"; kind: string; title: string; actor: string; project: string; at: string; chip: { text: string; tone: "warn" };
   verbs: InboxVerb[];
   link: { panel: string; params: Record<string, string> };
@@ -26,7 +26,7 @@ export interface QuestionItem {
 export const canAnswerInInbox = (features: readonly string[] | undefined): boolean => !!features?.includes("inbox.form") && features.includes("action.meta");
 
 const flat = (text: string, max: number) => Array.from(text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\s]+/g, " ").trim()).slice(0, max).join("");
-export const questionItemId = (project: string, set: string) => `question:${project}:${set}`;
+const questionItemId = (project: string, set: string) => `question:${project}:${set}`;
 export const QUESTION_ITEM = /^question:([^:]+):(qs-[a-f0-9]{12})$/;
 
 /**

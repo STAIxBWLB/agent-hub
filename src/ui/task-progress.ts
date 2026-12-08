@@ -7,7 +7,7 @@ export interface PublicProgressTask {
 export interface ProgressStage {
   id: number; stage: number; waiting: boolean; changes: boolean; label: string; cancelled?: true;
 }
-export interface TaskProgress {
+interface TaskProgress {
   total: number;
   counts: { proposed: number; waiting: number; in_progress: number; in_review: number; changes_requested: number; approved: number; backlog?: number; cancelled?: number; unknown?: number };
   stages: ProgressStage[];

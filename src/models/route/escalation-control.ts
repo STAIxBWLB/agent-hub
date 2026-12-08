@@ -1,6 +1,6 @@
 import type { EscalationCategory, EscalationReply } from "./judge-replies.ts";
 
-export interface EscalationSnapshot {
+interface EscalationSnapshot {
   latched: boolean;
   streak: number;
   category?: Exclude<EscalationCategory, "none">;

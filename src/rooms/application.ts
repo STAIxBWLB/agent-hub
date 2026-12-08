@@ -7,7 +7,8 @@ export const ROOM_APPLICATION_MAX_BYTES = ROOM_WIRE_LIMITS.plaintext;
 /** Compatibility evidence only: never a permission, privacy or capability grant. */
 export const ROOM_CODEC_FEATURES = ["chat_v1", "person_inbox_v1", "read_invocation_v1"] as const;
 export type RoomCodecFeature = typeof ROOM_CODEC_FEATURES[number];
-export const ROOM_CODEC_FEATURE_LIMIT = 16, ROOM_CODEC_FEATURE_NAME_LIMIT = 64;
+export const ROOM_CODEC_FEATURE_LIMIT = 16;
+const ROOM_CODEC_FEATURE_NAME_LIMIT = 64;
 export function roomCodecFeatures(value: unknown): readonly string[] {
   if (!Array.isArray(value) || value.length > ROOM_CODEC_FEATURE_LIMIT
     || value.some((item, index) => typeof item !== "string" || item.length > ROOM_CODEC_FEATURE_NAME_LIMIT

@@ -3,11 +3,11 @@ import { controlWriteSpan } from "../hub/control-write-trace.ts";
 import { AGENT_MEM_VERSION } from "../hub/memory-profile.ts";
 import { CaptureStore, SearchIndex, looksSecret, memoryBase, readCaptureConfig, type CaptureOptions as StoreCaptureOptions, type MemoryStore, type CandidateStore, type View } from "@staix/agent-mem";
 
-export interface CaptureEvent {
+interface CaptureEvent {
   project: string; at?: string; agent: string; event: string; tool?: string; paths?: string[]; status?: string; excerpt: string;
   cwd?: string; sourceId?: string; sessionId?: string; toolUseId?: string; input?: string; output?: string; platformSource?: string;
 }
-export interface MemoryClientOptions {
+interface MemoryClientOptions {
   project: string;
   store?: MemoryStore;
   candidates?: CandidateStore;

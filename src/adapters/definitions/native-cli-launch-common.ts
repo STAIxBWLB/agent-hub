@@ -3,7 +3,7 @@ import type { Launch } from "./native-launch-settings.ts";
 import { UNATTENDED_WARNING } from "./native-launch-settings.ts";
 import { shellQuote } from "../../cli/shell-quote.ts";
 
-export interface NativeLaunchPolicy { hubSwitches: readonly string[]; ownedFlags: readonly string[] }
+interface NativeLaunchPolicy { hubSwitches: readonly string[]; ownedFlags: readonly string[] }
 export function nativeLaunchArguments(tool: string, ctx: LaunchContext, policy: NativeLaunchPolicy) {
   const passthrough = ctx.userArgs.filter(arg => !policy.hubSwitches.includes(arg));
   const dup = passthrough.find(arg => policy.ownedFlags.some(flag => arg === flag || arg.startsWith(`${flag}=`)));

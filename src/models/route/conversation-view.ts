@@ -5,7 +5,7 @@ const MESSAGES = 64, RESULTS = 16, CALLS = 32, PARTS = 32;
 const RESULT_TEXT_BYTES = 64 * 1024;
 const unavailable = Object.freeze({ unavailable: true });
 
-export interface RouteResultObservation {
+interface RouteResultObservation {
   input: StageResultInput;
   /** Local positive proof of an entire native string result, never a wire field. */
   sourceTextComplete: boolean;

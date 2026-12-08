@@ -11,7 +11,7 @@ export interface ToolObservation {
   isError?: boolean;
   source?: string;
 }
-export interface ObservationOutcome {
+interface ObservationOutcome {
   severity: 0 | 0.3 | 0.7 | 1;
   tests: "pass" | "fail" | "none";
   failureDigests: readonly string[];

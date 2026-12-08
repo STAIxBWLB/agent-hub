@@ -30,7 +30,7 @@ export function decodeKimiTuiHook(event: string, value: unknown): NativeFactsInp
   return { event: event as NativeFactsInput["event"], phase, sessionId: value.session_id, transcriptPath, workspacePaths: [value.cwd], tool: "", input: {} };
 }
 
-export function encodeKimiTuiHook(): undefined { return undefined; }
+function encodeKimiTuiHook(): undefined { return undefined; }
 
 function readBytes(path: string, cap: number, tail = false): Buffer {
   const link = lstatSync(path);

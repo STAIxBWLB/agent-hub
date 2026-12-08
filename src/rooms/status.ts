@@ -16,7 +16,7 @@ const EPOCH = /^[1-9][0-9]{0,19}$/;
 const LINK_STATES = new Set(["online", "connecting", "offline", "left"]);
 const PEER_STATES = new Set<PeerState>(["idle", "busy", "paused", "offline"]);
 
-export interface RoomStatusHealth {
+interface RoomStatusHealth {
   refused: { invalid_presence: number; wrong_epoch: number; trust_changed: number; stale: number; invalid_frame: number } | null;
   outboxDepth: number | null;
   oldestOutboxAgeMs: number | null;
@@ -30,7 +30,7 @@ export interface RoomStatusPeer {
   liveness?: "untracked";
 }
 
-export interface RoomRelayStats {
+interface RoomRelayStats {
   since: number;
   outbound: number | null;
   inbound: number | null;
@@ -42,7 +42,7 @@ export interface RoomStatusDiagnostics {
   linkCause?: RoomHealthCause | null;
   linkNextStep?: string | null;
 }
-export interface RoomStatusUnavailable { code: RoomHealthCause | null; nextStep: string | null }
+interface RoomStatusUnavailable { code: RoomHealthCause | null; nextStep: string | null }
 
 /** Allowlisted room metadata. Missing member counts and peer lists stay unknown. */
 export interface RoomStatusView extends RoomStatusDiagnostics {
@@ -139,7 +139,7 @@ function relayStats(value: unknown): RoomRelayStats | null {
 }
 
 /** Counts and ages remain unknown when an older daemon cannot report them. */
-export function projectRoomHealth(value: unknown): RoomStatusHealth | null {
+function projectRoomHealth(value: unknown): RoomStatusHealth | null {
   if (!plainRecord(value)) return null;
   const rawRefused = ownData(value, "refused");
   let refused: RoomStatusHealth["refused"] = null;

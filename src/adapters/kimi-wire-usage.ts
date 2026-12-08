@@ -21,7 +21,7 @@ import { safeModelLabel } from "../omniroute/usage.ts";
  * of the session was read cleanly.
  */
 
-export const KIMI_WIRE_PROTOCOLS: readonly string[] = ["1.5"];
+const KIMI_WIRE_PROTOCOLS: readonly string[] = ["1.5"];
 
 export type KimiWireReason =
   | "no-index" | "outside-home" | "io-error" | "partial-line" | "no-metadata" | "untested-protocol"
@@ -39,11 +39,11 @@ export interface KimiWireRow {
   output: number;
 }
 
-export type KimiWireRead =
+type KimiWireRead =
   | { status: "ok"; rows: KimiWireRow[]; /** bytes remain unread because of the per-call bound: read again */ more: boolean }
   | { status: "unknown"; reason: KimiWireReason };
 
-export type KimiWireSlice =
+type KimiWireSlice =
   | { status: "ok"; rows: KimiWireRow[]; more: boolean; commit(): void }
   | { status: "unknown"; reason: KimiWireReason };
 
@@ -57,7 +57,7 @@ export function kimiRowTotal(row: Pick<KimiWireRow, "inputOther" | "inputCacheCr
   return kimiCountedTokens(row) + row.inputCacheRead;
 }
 
-export interface KimiWireOptions {
+interface KimiWireOptions {
   /** Kimi's data home (`KIMI_CODE_HOME`, else `~/.kimi-code`). */
   home: string;
   /** The ACP session id the hub owns; matched exactly against `session_index.jsonl`. */

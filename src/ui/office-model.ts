@@ -10,7 +10,7 @@ import { OFFICE_PEER_ORDER } from "../adapters/registry.ts";
  */
 
 /** The peer fields the scene reads from `status.peers[id]`. Everything else is ignored. */
-export interface OfficePeerInput {
+interface OfficePeerInput {
   state?: string;
   attached?: boolean;
   paused?: string;
@@ -23,7 +23,7 @@ export interface OfficePeerInput {
   turn?: { since?: number; task?: number; attribution?: string };
 }
 /** The task fields the scene reads. `title` is the public view (`[pii]` stub for private tasks). */
-export interface OfficeTaskInput {
+interface OfficeTaskInput {
   id: number;
   title?: string;
   class?: string;
@@ -40,19 +40,19 @@ export interface OfficeTaskInput {
   pinned?: boolean;
   plannedStart?: number | null;
 }
-export interface OfficeReleaseInput {
+interface OfficeReleaseInput {
   id: number; name?: string; state?: string; order?: number; cut?: number | null;
   tasks?: readonly { id: number; state?: string; deps?: readonly number[] }[];
 }
 /** Optional (phase 3): a warning line between desks. Task and peer ids only, never paths or symbols. */
-export interface OfficeLinkInput {
+interface OfficeLinkInput {
   kind?: string;
   tasks?: readonly number[];
   peers?: readonly string[];
   [key: string]: unknown;
 }
 /** The event-row fields the scene reads from `events[]`. Bodies and reasons are never read. */
-export interface OfficeEventInput {
+interface OfficeEventInput {
   seq?: number;
   event?: {
     t?: string;
@@ -73,19 +73,19 @@ export interface OfficeSnapshotInput {
   events?: readonly OfficeEventInput[];
   links?: readonly OfficeLinkInput[];
 }
-export interface OfficeLink {
+interface OfficeLink {
   kind: string;
   tasks: number[];
   peers: string[];
 }
-export interface OfficeCounts {
+interface OfficeCounts {
   proposed: number; waiting: number; in_progress: number; in_review: number; changes_requested: number; approved: number;
   backlog?: number;
   cancelled?: number;
   unknown?: number;
 }
 /** One task card. Positions are grid units; the renderer maps them into the SVG viewBox. */
-export interface OfficeCard {
+interface OfficeCard {
   id: number;
   taskClass: string;
   state: string;
@@ -105,7 +105,7 @@ export interface OfficeCard {
   name: string;
   x: number; y: number; w: number; h: number;
 }
-export interface OfficeDesk {
+interface OfficeDesk {
   id: string;
   slot: number;
   x: number; y: number; w: number; h: number;
@@ -136,7 +136,7 @@ export interface OfficeDesk {
   planner: boolean;
   unplanned: number;
 }
-export interface OfficeRoom {
+interface OfficeRoom {
   id: string;
   label: string;
   /** Task-list filter state the "+N more" control selects; empty when the room has none. */
@@ -147,18 +147,18 @@ export interface OfficeRoom {
   unplanned?: number;
   x: number; y: number; w: number; h: number;
 }
-export interface OfficeDock {
+interface OfficeDock {
   id: number; name: string; state: string; ordinal: number;
   approved: number; scope: number; ratio: number; cut: string;
   x: number; y: number; w: number; h: number;
 }
-export interface OfficeTransitions {
+interface OfficeTransitions {
   desksAdded: string[];
   desksRemoved: string[];
   cardsMoved: { id: number; from: string; to: string }[];
 }
 /** One message arc between desks (or from the hub/console anchor). Ids, kind and timing only. */
-export interface OfficeArc {
+interface OfficeArc {
   seq: number;
   from: string;
   /** Recipient peer ids; empty means a broadcast (the renderer fans out to every visible desk). */
@@ -172,7 +172,7 @@ export interface OfficeArc {
   until: number;
 }
 /** A delivery warning mark at a desk, from an overflow / undeliverable / stale / quiet event row. */
-export interface OfficeAlert {
+interface OfficeAlert {
   seq: number;
   peer: string;
   kind: string;
