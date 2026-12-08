@@ -32,6 +32,8 @@ interface HubLedgerTarget {
   base: string;
   /** The hub's path policy: a subject that touches a withheld path is not recorded, so no such path is named in the ledger. */
   privatePath(path: string): boolean;
+  /** The brief withheld one or more changes, including either side of a move. */
+  hasWithheldPaths?: boolean;
   /** The resolve write; the core's `resolveFinding` unless a test injects a failure into it. */
   resolve?: typeof resolveFinding;
 }
@@ -99,7 +101,7 @@ function toRecordFinding(task: number, item: ReviewFinding, input: HubReviewReco
   };
 }
 
-/** Ledger privacy is decided on packet paths, independently of whether a brief can display their text. */
+/** Also inspect packet paths that may be outside the brief inventory. */
 export function packetHasPrivatePath(packet: PacketBundle["packet"], privatePath: (path: string) => boolean): boolean {
   return packet.units.some(unit => privatePath(unit.path)) || packet.excluded.some(item => privatePath(item.path));
 }
@@ -110,13 +112,15 @@ export function packetHasPrivatePath(packet: PacketBundle["packet"], privatePath
  */
 export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget): LedgerOutcome {
   const { cwd } = target;
+  const skip = { kind: "skipped", why: "the subject changes paths the hub withholds, so no AREV record is written; record the review by hand with arev record" } as const;
+  if (target.hasWithheldPaths) return skip;
   let bundle: PacketBundle;
   try { bundle = buildPacket(cwd, { kind: "range", base: target.base, head: input.head, ...(input.pr === undefined ? {} : { pr: input.pr }) }); }
   catch (error) { throw new Error(`the AREV packet for ${input.head} could not be built (${reason(error)}); run arev packet and arev record by hand`); }
   const packet = bundle.packet;
   if (packet.subject.head !== input.head) throw new Error(`the AREV packet names head ${packet.subject.head}, not ${input.head}; nothing was recorded`);
   // A subject with a withheld path can never be recorded: a skip, not a failure, so nothing is queued for a retry.
-  if (packetHasPrivatePath(packet, target.privatePath)) return { kind: "skipped", why: "the subject changes paths the hub withholds, so no AREV record is written; record the review by hand with arev record" };
+  if (packetHasPrivatePath(packet, target.privatePath)) return skip;
   try {
     const events = readLedger(cwd);
     const existing = events.findLast(e => e.type === "record" && e.record.packet.id === packet.id);
