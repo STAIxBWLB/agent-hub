@@ -291,7 +291,7 @@ export async function reserveProbeWorkspaceStorage(workspace: ProbeWorkspace, by
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 /** What `collectProbeOutput` read: the manifest, the exact bytes it hashed (kept for retention, never re-read from a path), and the measured scratch. */
-export interface ProbeCollected {
+interface ProbeCollected {
   manifest: ProbeOutputManifestV1;
   /** The bytes hashed for each manifest entry, read once through the opened file. Retention copies these and never re-reads the workspace. Bounded by 64 files of 1 MiB. */
   contents: ReadonlyMap<string, Buffer>;
@@ -308,7 +308,7 @@ export const PROBE_WALK_DEPTH = 8;
  */
 export const PROBE_WALK_ENTRIES = 4096;
 /** Test seam only: a hook that runs between a file's lstat and its open, to swap the file the way a racing process would. */
-export interface ProbeCollectSeam { beforeOpen?(file: string): void; walkEntries?: number }
+interface ProbeCollectSeam { beforeOpen?(file: string): void; walkEntries?: number }
 class WalkCapReached extends Error {}
 
 /**

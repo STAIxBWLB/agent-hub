@@ -13,8 +13,8 @@ export const PI_DEPENDENCY_TIMEOUT_MS = 15_000;
 /** Safety ceiling on every traversed directory entry, excluding the contents of Git and installed modules. */
 export const PI_DEPENDENCY_ENTRY_LIMIT = 10_000;
 export const PI_DEPENDENCY_MANIFEST_BYTES = 64 * 1024;
-export const PI_DEPENDENCY_INPUT_BYTES = 4 * 1024 * 1024;
-export const PI_DEPENDENCY_SNAPSHOT_BYTES = 16 * 1024 * 1024;
+const PI_DEPENDENCY_INPUT_BYTES = 4 * 1024 * 1024;
+const PI_DEPENDENCY_SNAPSHOT_BYTES = 16 * 1024 * 1024;
 export type DependencyPreparation = { ready: true } | { ready: false; reason: "missing bun.lock" | "lifecycle script" | "invalid manifest" | "task changed" | "installer unavailable" | "install failed" | "install timed out" | "staging unavailable" | "node_modules exists" | "unsupported workspace layout" | "unsupported dependency layout" | "different filesystem" | "install inputs changed in task" | "unsupported install inputs" };
 type DependencyReason = Exclude<DependencyPreparation, { ready: true }>["reason"];
 export interface DependencyInstallRequest {
@@ -22,7 +22,7 @@ export interface DependencyInstallRequest {
   env: { HOME: string; BUN_INSTALL_CACHE_DIR: string }; timeoutMs: number;
 }
 export type DependencyRunner = (request: DependencyInstallRequest) => Promise<{ code: number | null; timedOut?: boolean }>;
-export interface DependencyPublishTarget { cwd: string; dev: number; ino: number; timeoutMs: number }
+interface DependencyPublishTarget { cwd: string; dev: number; ino: number; timeoutMs: number }
 /** Host-owned test/authority seams only; never populated from peer tool arguments or project config. */
 export interface PiDependencyOptions {
   /** Trusted TaskWorktrees record and original repository; never supplied by a peer. */

@@ -24,13 +24,13 @@ export interface WebFetchPort {
 /** The port as a tool call sees it: with whether this turn is a PII task turn. */
 export interface WebFetchContext extends WebFetchPort { pii: boolean }
 
-export const WEB_FETCH_TIMEOUT_MS = 15_000;
+const WEB_FETCH_TIMEOUT_MS = 15_000;
 /** Bytes read from a response, however large it says it is. Text past it is cut, never buffered. */
 export const WEB_FETCH_MAX_BYTES = 512 * 1024;
-export const WEB_FETCH_MAX_URL = 2000;
+const WEB_FETCH_MAX_URL = 2000;
 /** Redirects followed, each one re-checked against the allowlist before it is requested. */
 export const WEB_FETCH_MAX_REDIRECTS = 3;
-export const DEFAULT_WEB_LINES = 2000;
+const DEFAULT_WEB_LINES = 2000;
 
 const TEXT_TYPE = /^(?:text\/[a-z0-9.+-]+|application\/(?:json|xml|xhtml\+xml|[a-z0-9.+-]+\+(?:json|xml)))(?:\s*;.*)?$/i;
 

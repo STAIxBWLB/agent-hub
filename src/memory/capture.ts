@@ -7,7 +7,7 @@ import { isDenied } from "../local/deny.ts";
 import type { MemoryClient } from "./client.ts";
 import { stripRecordLines } from "./records.ts";
 
-export interface CaptureOptions {
+interface CaptureOptions {
   project: string;
   cwd: string;
   platformSource?: string;

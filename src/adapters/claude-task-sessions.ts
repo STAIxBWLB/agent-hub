@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { atomicPrivateJSON } from "../hub/recovery-store.ts";
 
-export interface ClaudeTaskSession {
+interface ClaudeTaskSession {
   sessionId: string;
   resume: boolean;
   persistent: boolean;

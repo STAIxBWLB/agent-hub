@@ -47,9 +47,9 @@ export function externalMetadataDefinitions(raw: unknown): readonly AdapterDefin
   })));
 }
 
-export type ExternalInstanceRole = "implementer" | "verifier" | "reviewer";
-export type ExternalInstanceRefusal = "catalog-unavailable" | "module-refused" | "kind-unavailable" | "binding-changed" | "ownership-unverified" | "off-roster" | "not-started";
-export interface ExternalInstanceMetadata {
+type ExternalInstanceRole = "implementer" | "verifier" | "reviewer";
+type ExternalInstanceRefusal = "catalog-unavailable" | "module-refused" | "kind-unavailable" | "binding-changed" | "ownership-unverified" | "off-roster" | "not-started";
+interface ExternalInstanceMetadata {
   readonly id: string;
   readonly kind: string;
   readonly displayName: string;

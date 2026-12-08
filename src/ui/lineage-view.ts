@@ -8,7 +8,7 @@ import type { LineageResult } from "../hub/execution-lineage.ts";
  * `parseExecutionReference`, which reject `\p{Cc}`; a terminal surface still strips at its own
  * boundary (`renderExecutionLineage` in src/cli/lineage.ts).
  */
-export const executionLineageAddress = (ref: ExecutionReferenceV1): string =>
+const executionLineageAddress = (ref: ExecutionReferenceV1): string =>
   `${ref.tool}:${ref.kind} ${ref.id} (project ${ref.projectKey}${ref.revision === undefined ? "" : `, revision ${ref.revision}`}${ref.sha256 === undefined ? "" : `, sha256 ${ref.sha256}`})`;
 
 type Unavailable = Extract<LineageResult, { state: "unavailable" }>;

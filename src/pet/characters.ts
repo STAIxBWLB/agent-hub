@@ -4,7 +4,7 @@ export type CharacterId = typeof CHARACTER_IDS[number];
 export type PetSize = "line" | "mini" | "full";
 export type PetGlyphs = "auto" | "ascii" | "blocks";
 export type PetPose = "waiting" | "blocked" | "review" | "working" | "idle" | "sleeping" | "waitingBlink";
-export interface Character { name: string; frames: Record<"ascii" | "blocks", Record<PetPose, Record<PetSize, readonly string[]>>>; accent?: Partial<Record<PetSize, { row: number; start: number; length: number }>> }
+interface Character { name: string; frames: Record<"ascii" | "blocks", Record<PetPose, Record<PetSize, readonly string[]>>>; accent?: Partial<Record<PetSize, { row: number; start: number; length: number }>> }
 export const CHARACTERS: Record<CharacterId, Character> = {
   "stai": {
     "name": "STAIx",

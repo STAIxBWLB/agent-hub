@@ -3,9 +3,9 @@ import type { ChatMessage } from "../../omniroute/client.ts";
 import { projectOutcomeWithContext, priorFailureContext, type RetainedObservationFailure } from "./observation-signals.ts";
 
 export type RouteTurnOutcome = "completed" | "failed";
-export type RouteTestOutcome = "pass" | "fail" | "none";
-export type RouteAdvisorOutcome = "approve" | "redo" | "failed";
-export interface RouteDimensions { severity: number; spinning: number; exploring: number; production: number }
+type RouteTestOutcome = "pass" | "fail" | "none";
+type RouteAdvisorOutcome = "approve" | "redo" | "failed";
+interface RouteDimensions { severity: number; spinning: number; exploring: number; production: number }
 export interface RouteTurnContext { turn: string; task?: number; pii: boolean }
 export interface RouteLabelEvent {
   decision: string;

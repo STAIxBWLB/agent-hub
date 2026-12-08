@@ -1,7 +1,7 @@
 import { execFile, spawnSync } from "node:child_process";
 
 export type ClaudeChannelEvidence = "development-channel-launch" | "inherited-marker" | "launch-unverified" | "unknown" | "unreported";
-export type ClaudeAttachMode = "channel" | "tools-only";
+type ClaudeAttachMode = "channel" | "tools-only";
 
 /** Internal host-observer seam; tests may replace only the raw process row. */
 export const claudeParentCommandPort: { read: (ppid: number) => string | undefined } = { read: readClaudeParentCommand };

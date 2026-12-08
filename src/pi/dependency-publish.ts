@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { stopOwnedProcess, trackGroup } from "../hub/child-process.ts";
 import { realPath } from "../hub/project.ts";
 
-export interface DependencyPublishTarget { cwd: string; dev: number; ino: number; timeoutMs: number }
+interface DependencyPublishTarget { cwd: string; dev: number; ino: number; timeoutMs: number }
 
 // CWD is a kernel-held directory reference. Verify it after spawn, then use a relative
 // destination so replacing an ancestor path cannot redirect this host write elsewhere.

@@ -10,7 +10,7 @@ import { roomHealthCause, roomHealthNextStep, type RoomHealthCause } from "./hea
 import { ROOM_CODEC_FEATURES, roomCodecFeatures, roomRequiredCodecFeature, decodeRoomMessage, encodeRoomMessage, type RoomCodecFeature, type RoomMessage } from "./application.ts";
 
 export type RoomLinkState = "offline" | "connecting" | "online";
-export type RoomPresenceState = "idle" | "busy" | "paused" | "offline";
+type RoomPresenceState = "idle" | "busy" | "paused" | "offline";
 export interface RoomPresencePeer { id: string; state: RoomPresenceState }
 export interface RoomLinkOptions {
   store: RoomStore;
@@ -42,7 +42,7 @@ export interface RoomLinkApplication {
 export class RoomApplicationDeferredError extends Error {
   constructor(readonly code: "capacity" | "journal_unavailable" | "admission_limit") { super(`Room application deferred: ${code}`); this.name = "RoomApplicationDeferredError"; }
 }
-export class RoomLinkError extends Error {
+class RoomLinkError extends Error {
   constructor(readonly code: "unavailable" | "invalid_wire" | "state_changed" | "untrusted" | "limit" | "access_denied") {
     super(`Room link: ${code}`); this.name = "RoomLinkError";
   }
@@ -66,7 +66,7 @@ export class RoomCodecPendingError extends RoomNotSentError {
     this.message = "Room codec observation is pending; wait for a signed codec advertisement, then retry.";
   }
 }
-export type RoomCodecState = "pending" | "supported" | "unsupported";
+type RoomCodecState = "pending" | "supported" | "unsupported";
 const RECEIPT_TTL_MS = 24 * 3_600_000;
 const LIMITS = Object.freeze({ packets: 8, queuedBytes: 2_097_152, packetBytes: 1_048_576, backpressure: 1_048_576, handshakeMs: 30_000, reconnectMaxMs: 300_000 });
 const decoder = new TextDecoder("utf-8", { fatal: true });

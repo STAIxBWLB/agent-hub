@@ -5,7 +5,7 @@ import type { Launch } from "../../cli/launch.ts";
 export const REDACTED = "[redacted]";
 export const UNRESOLVED = "[unresolved]";
 /** Fixed, pure/read-only CLI planning helpers. No command executor, control client or writer enters this port. */
-export interface NativePreviewHelpers {
+interface NativePreviewHelpers {
   buildLaunch: typeof import("../../cli/launch.ts").buildLaunch;
   claudeObservationHooks: typeof import("../../cli/launch.ts").claudeObservationHooks;
   buildKimiLaunch: typeof import("../../cli/launch.ts").buildKimiLaunch;

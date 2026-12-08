@@ -3,7 +3,7 @@ import { isAbsolute } from "node:path";
 import { CaptureStore, CAPTURE_MAX_EXCERPT, CAPTURE_MAX_PATHS, RECORD_INSTRUCTION, isDenied, looksSecret, parseRecordLines, type ParsedRecord } from "@staix/agent-mem";
 
 export interface RecordCaptureCounts { accepted: number; dropped: number; bytes: number }
-export interface RecordCaptureResult extends RecordCaptureCounts { text: string }
+interface RecordCaptureResult extends RecordCaptureCounts { text: string }
 export interface RecordCapturePolicy {
   /** Required effective machine/repository opt-in. Missing or unknown is disabled. */
   records: boolean;
@@ -17,7 +17,7 @@ export interface RecordCapturePolicy {
   /** Receives a lexical repository-relative path without a symbol suffix. Unknown must refuse. */
   denyPath(path: string): boolean;
 }
-export interface RecordCapturePorts {
+interface RecordCapturePorts {
   /** Whole-turn privacy, remote/review exclusion and adapter eligibility, before policy/config access. */
   eligible(): boolean;
   policy(): RecordCapturePolicy | undefined;

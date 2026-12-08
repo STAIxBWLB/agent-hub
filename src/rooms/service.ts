@@ -20,7 +20,7 @@ export interface RoomInvocationIngress {
   envelope: RoomChatEnvelope; room: string; member: string; epoch: string; remotePeer: string; hash: string;
   current: () => boolean; claim: () => boolean;
 }
-export interface RoomChatOptions {
+interface RoomChatOptions {
   bus: Bus; cwd: string; now?: () => number; refreshMs?: number;
   routing: () => Routing; piiPaths: () => readonly string[];
   senderPrivate: (peer: string) => boolean | undefined;
@@ -34,7 +34,7 @@ export interface RoomChatOptions {
   limits?: () => LimitsConfig;
   notice?: (value: { code: "application_capacity"; room: string; count: number }) => void;
 }
-export interface RoomMetrics { since: number; outbound: number | null; inbound: number | null; withheld: number | null }
+interface RoomMetrics { since: number; outbound: number | null; inbound: number | null; withheld: number | null }
 interface Binding { store: RoomStore; name: string; room: string; link: RoomLink; digest: string; rosterMembers: string; online: boolean; states: Map<string, PeerState>; observedAt: Map<string, number>; observedMembers: Set<string>; tracked?: boolean }
 interface Target { binding: Binding; member: string; peer: string }
 const ACTIVE = new Set(["dispatching", "accepted", "needs_review"]);

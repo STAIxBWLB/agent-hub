@@ -14,7 +14,7 @@ const MAX_PAIRS = 26;
 const REASONS = ["ok", "explicit", "pinned", "single", "no_candidate", "low_margin", "off_prem", "timeout", "http", "malformed", "outside_options", "state_too_long"] as const;
 const RULES = ["onprem_only", "explicit", "no_downgrade", "ctx_max", "no_candidate", "pin_broken", "pinned", "single"] as const;
 export type AdecReason = typeof REASONS[number];
-export type AdecRule = typeof RULES[number];
+type AdecRule = typeof RULES[number];
 export interface AdecPair { alias: string; effort: string }
 export interface AdecRouteRequest {
   policyId: string; turnId: string; evidence: string;

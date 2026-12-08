@@ -35,13 +35,13 @@ interface Context {
   heuristic?: string;
 }
 /** What one stage classification needs: bounded evidence instead of a conversation projection. */
-export interface StageClassifyContext {
+interface StageClassifyContext {
   route: string; scope: string; turn: ReturnType<RouteLabelTracker["captureTurn"]>;
   current(): boolean; messages: ChatMessage[]; evidence: StageEvidence; pii: boolean; signal: AbortSignal; tier: StageTier;
 }
 /** A purpose scopes the per-turn memo so one route type cannot read another's held answer. */
-export type DecisionPurpose = "stage" | "decision" | "phase" | "judge";
-export interface HostChoiceContext {
+type DecisionPurpose = "stage" | "decision" | "phase" | "judge";
+interface HostChoiceContext {
   route: string; scope: string; turn: ReturnType<RouteLabelTracker["captureTurn"]>;
   current(): boolean; messages: ChatMessage[]; evidence: StageEvidence; pii: boolean; signal: AbortSignal;
   purpose: HostChoicePurpose; phase?: HostPhase; deadline?: number; heuristic?: string;

@@ -26,7 +26,7 @@ export interface RoadmapMilestoneInput {
   };
 }
 
-export interface RoadmapCard {
+interface RoadmapCard {
   id: number; title: string; outcome: string; state: string; horizon: string; target: string; revision: number;
   /** Percent of the member tasks approved, or null when the milestone has no visible member (unknown, not 0). */
   percent: number | null;
@@ -37,7 +37,7 @@ export interface RoadmapCard {
   issueText: string;
 }
 
-export interface RoadmapLane { id: "now" | "next" | "later"; label: string; cards: RoadmapCard[] }
+interface RoadmapLane { id: "now" | "next" | "later"; label: string; cards: RoadmapCard[] }
 
 export function roadmapModel(views: readonly RoadmapMilestoneInput[]): { lanes: RoadmapLane[]; cards: RoadmapCard[] } {
   const lanes: RoadmapLane[] = [

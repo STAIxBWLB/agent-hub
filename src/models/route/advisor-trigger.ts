@@ -3,7 +3,7 @@ import type { JudgeConversation } from "./conversation-view.ts";
 const LEDGER_ENTRIES = 1024, STALLED_SCOPES = 1024, FAILED_REVIEWS = 3;
 const CONFIG_LIMIT = 200_000, SCOPE_KEY_BYTES = 4096;
 interface Budget { charged: number; failures: number }
-export interface AdvisorTriggerOptions {
+interface AdvisorTriggerOptions {
   trigger?: "no_tool_call" | "pattern";
   pattern?: string;
   maxReviews?: number;

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { characterId, type CharacterId, type PetSize, type PetGlyphs } from "./frame.ts";
 
-export type PetPalette = "blue" | "teal" | "violet" | "ochre";
+type PetPalette = "blue" | "teal" | "violet" | "ochre";
 const PALETTES: Record<string, PetPalette> = { a: "blue", b: "teal", c: "violet", d: "ochre", blue: "blue", teal: "teal", violet: "violet", ochre: "ochre" };
 export function petPalette(value: unknown): PetPalette | undefined {
   return typeof value === "string" ? PALETTES[value.toLowerCase()] : undefined;

@@ -30,7 +30,7 @@ export interface RouteHost extends DecisionHost {
   onAdvisor?: (event: AdvisorEvent) => void;
 }
 /** Internal model-free proof only; no choice data or authority is exposed. */
-export interface RouteProofPorts { choicePrepared?(ready: Promise<void>): void }
+interface RouteProofPorts { choicePrepared?(ready: Promise<void>): void }
 
 /** Transport stays in the host. Optional judge work has one deadline and five-minute failure backoff. */
 export class HubRouteRuntime {

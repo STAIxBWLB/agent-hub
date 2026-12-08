@@ -18,7 +18,7 @@ export interface RoomBoundaryContext {
   /** Host ledger provenance, never a serializable request/peer capability. */
   invocation?: RoomInvocationAuthorization;
 }
-export type RoomBoundaryCode = "invalid_message" | "not_exposed" | "boundary_refused" | "hop";
+type RoomBoundaryCode = "invalid_message" | "not_exposed" | "boundary_refused" | "hop";
 declare const proofBrand: unique symbol;
 export interface RoomOutboundProof { readonly [proofBrand]: true }
 export type RoomBoundaryResult = { status: "refused"; code: RoomBoundaryCode } | { status: "ready"; proof: RoomOutboundProof; withheld: boolean };

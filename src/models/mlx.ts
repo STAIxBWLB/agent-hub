@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createServer, isIP } from "node:net";
 import { Database } from "bun:sqlite";
 
-export type MlxState = "disabled" | "starting" | "ready" | "stopped" | "foreign" | "error";
+type MlxState = "disabled" | "starting" | "ready" | "stopped" | "foreign" | "error";
 
 export interface MlxOptions {
   provider?: "legacy" | "ollama";
@@ -65,7 +65,7 @@ interface OwnerRecord {
   processStart: string;
 }
 
-export interface ProcessSignature {
+interface ProcessSignature {
   command: string;
   start: string;
 }

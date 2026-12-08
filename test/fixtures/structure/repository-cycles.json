@@ -1,7 +1,4 @@
 [
-  "src/adapters/agy/definition.ts -> src/adapters/agy/entry.ts",
-  "src/adapters/agy/entry.ts -> src/cli/agy-mcp.ts",
-  "src/cli/agy-mcp.ts -> src/adapters/agy/definition.ts",
   "src/hub/board.ts -> src/hub/instructed-exact.ts",
   "src/hub/board.ts -> src/hub/packs.ts",
   "src/hub/board.ts -> src/hub/research-campaign.ts",

@@ -7,7 +7,7 @@ import type { StartMode } from "../hub/start-mode.ts";
  * and its reason cannot drift between them.
  */
 export type EligibleRole = "conductor" | "planner" | "reviewer";
-export interface RoleEligibility { eligible: boolean; reason?: string; fix?: string }
+interface RoleEligibility { eligible: boolean; reason?: string; fix?: string }
 
 type Definition = NonNullable<ReturnType<typeof definitionOf>>;
 const lookup = (peer: string, catalog?: ProjectAdapterCatalog): Definition | undefined => (catalog?.definitionOf ?? definitionOf)(peer);
@@ -70,7 +70,7 @@ export function applyRoleCeiling(peer: string, declared: readonly string[], star
 }
 
 /** One kind's row of the eligibility table: its start forms and what `roleEligibility` answers for it. */
-export interface EligibilityRow {
+interface EligibilityRow {
   peer: string;
   /** The forms the kind can start in, in the definition's order. */
   forms: readonly string[];

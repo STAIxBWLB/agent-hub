@@ -2,7 +2,7 @@ import { diagnoseStageResult } from "./stage-diagnostics.ts";
 import type { RouteConversationView } from "./conversation-view.ts";
 import { ScopeStore, type ScopeStoreOptions } from "./turn-state.ts";
 
-export interface PlanPhaseSnapshot {
+interface PlanPhaseSnapshot {
   phase: "planning" | "executing";
   fallbackTier: "efficient" | "capable";
   addPlanningInstruction: boolean;
