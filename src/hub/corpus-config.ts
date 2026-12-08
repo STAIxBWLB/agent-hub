@@ -2,9 +2,9 @@
 // imports nothing that touches the file system. The index and the vault refusal are in `corpus.ts`.
 
 export const MAX_CORPUS_ROOTS = 16;
-export const MAX_CORPUS_PATH_CHARS = 1024;
+const MAX_CORPUS_PATH_CHARS = 1024;
 
-export interface CorpusConfig { paths: string[] }
+interface CorpusConfig { paths: string[] }
 
 /** Why a path is not accepted, or undefined. A path is absolute or project-relative; `~` is never expanded, so what the person typed is what is read. */
 export function corpusPathProblem(value: unknown): string | undefined {
