@@ -31,11 +31,11 @@ export interface InstanceConfig {
 }
 const JCODE_FIELDS = ["jcode_home", "jcode_mcp_allow", "provider", "model", "provider_profile"] as const;
 /** At most this many extra Jcode instances per project (#685). */
-export const MAX_JCODE_INSTANCES = 8;
+const MAX_JCODE_INSTANCES = 8;
 /** A flag value jcode takes as one argv word: bounded, printable, no spaces. */
 export { isNativeModelToken } from "../adapters/model-token.ts";
 export type InstancesConfig = Readonly<Record<string, InstanceConfig>>;
-export interface InstanceCatalogEntry { id: string; kind: string; definition: AdapterDefinition; config?: InstanceConfig }
+interface InstanceCatalogEntry { id: string; kind: string; definition: AdapterDefinition; config?: InstanceConfig }
 const MAX_INSTANCES = 64;
 const FLOW_ROLES = new Set(["planner", "implementer", "verifier", "reviewer", "conductor"]);
 const PEER_ID = /^[a-z][a-z0-9-]{0,31}$/;

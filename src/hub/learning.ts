@@ -101,7 +101,7 @@ const PROFILE = /^[a-z][a-z0-9_-]{0,31}$/, CLASS = /^[a-z][a-z0-9_]{0,47}$/, CRI
  * REGENERATED from them by `overridesDiff` with a count the caller recomputes from the board, so no text of the card (the diff it prints, a count it states, a title) is ever
  * parsed as a value or written. A card that does not match is refused with a reason, never half read.
  */
-export type CandidateCard = { profile: string; class: string; criterion: string } | { refused: string };
+type CandidateCard = { profile: string; class: string; criterion: string } | { refused: string };
 export function parseCandidateCard(task: Pick<Task, "class" | "detail" | "history" | "title">): CandidateCard {
   if (task.class !== "plan" || task.history[0]?.by !== "hub") return { refused: "not a candidate the hub filed" };
   const first = task.detail.split("\n", 1)[0] ?? "";

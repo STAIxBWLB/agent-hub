@@ -3,7 +3,7 @@ import type { HubEvent } from "./events.ts";
 import { kimiRowTotal } from "../adapters/kimi-wire-usage.ts";
 import type { KimiRowAttribution } from "./kimi-usage.ts";
 
-export interface KimiEventPorts {
+interface KimiEventPorts {
   append(event: HubEvent): boolean;
   read(): readonly HubEvent[];
 }

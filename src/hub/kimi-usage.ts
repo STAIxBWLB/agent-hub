@@ -8,7 +8,7 @@ import { TokenWindow } from "./token-window.ts";
  * a bounded backoff after each cue. Each scheduled slice returns to the event loop before the next one. The ports keep the event log,
  * the budget, the clock and delayed scheduling in the daemon.
  */
-export const KIMI_WINDOW_MS = 5 * 3_600_000;
+const KIMI_WINDOW_MS = 5 * 3_600_000;
 /** A turn's rows are written after it starts: a row older than the hub's first sight of the session (less this slack) is history. */
 const FLOOR_SLACK_MS = 1000;
 const PASSES = 16;
@@ -18,11 +18,11 @@ const TURN_INTERVAL_LIMIT = 32;
 const TRANSIENT: ReadonlySet<KimiWireReason> = new Set(["no-index", "io-error", "partial-line"]);
 
 export type KimiUsageScheduler = (delayMs: number, run: () => void) => () => void;
-export interface KimiTurnStart { id: string; startedAt: number; attribution: TaskAttribution }
+interface KimiTurnStart { id: string; startedAt: number; attribution: TaskAttribution }
 export interface KimiRowAttribution { attribution: TaskAttribution; turn?: string }
 interface KimiTurnInterval extends KimiTurnStart { endedAt?: number }
 
-export interface KimiUsagePorts {
+interface KimiUsagePorts {
   /** Kimi's data home. */
   home: string;
   /** Per-call byte bound of the reader (its default otherwise); a test shrinks it to force several passes. */

@@ -11,7 +11,7 @@ import { isRecord as object } from "../primitives.ts";
 export const OUTCOMES = ["queued", "delivered", "completed", "refused", "failed", "expired", "timeout", "needs_review", "withheld"] as const;
 export type InvocationOutcome = (typeof OUTCOMES)[number];
 /** Still waiting on the target: counts for the open cap and blocks an upgrade of a target that lacks the feature. */
-export const OPEN_OUTCOMES: readonly InvocationOutcome[] = ["queued", "delivered"];
+const OPEN_OUTCOMES: readonly InvocationOutcome[] = ["queued", "delivered"];
 export const isOpenOutcome = (outcome: string): boolean => (OPEN_OUTCOMES as readonly string[]).includes(outcome);
 
 /** The result a caller reads is cut to this many UTF-8 bytes (D4, inferred: nothing the freeze names). */
@@ -26,7 +26,7 @@ export const MAX_OPEN_PER_TARGET = 8;
 const NATIVE_INPUT: FlatSchema = { type: "object", properties: { input: { type: "string" } }, additionalProperties: false };
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
 
-export type ArgsCheck = { ok: true; args: Record<string, string | number | boolean> } | { ok: false; reason: string };
+type ArgsCheck = { ok: true; args: Record<string, string | number | boolean> } | { ok: false; reason: string };
 /**
  * The caller's arguments against the capability's flat schema (absent schema means one optional text `input`). Tool callers are models: nothing is trusted, an
  * unknown key, a wrong type, a missing required key, a control character or an oversized value refuses the call. `native` additionally refuses a newline, because

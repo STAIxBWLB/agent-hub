@@ -6,9 +6,9 @@ export const INTAKE_MAX_TEXT = 7000;
 /** Sources one request may name. */
 export const INTAKE_MAX_SOURCES = 16;
 /** A model answer longer than this is not parsed. */
-export const INTAKE_MAX_ANSWER = 64 * 1024;
+const INTAKE_MAX_ANSWER = 64 * 1024;
 /** The criterion line format of #507: `<id>: <text>`, the id as the checklist's ids are. */
-export const CRITERION_LINE = /^\s*[-*]?\s*([A-Za-z][A-Za-z0-9-]{0,47}):\s+\S/;
+const CRITERION_LINE = /^\s*[-*]?\s*([A-Za-z][A-Za-z0-9-]{0,47}):\s+\S/;
 
 type Schema = { type?: string; properties?: Record<string, Schema>; required?: string[]; additionalProperties?: boolean; items?: Schema; minItems?: number; maxItems?: number; minLength?: number; maxLength?: number; minimum?: number; enum?: unknown[]; uniqueItems?: boolean; pattern?: string };
 
