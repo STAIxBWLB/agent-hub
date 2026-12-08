@@ -1,3 +1,4 @@
+import { expectReadyPull } from "./helpers/backlog-ready.ts";
 import { PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
@@ -20,7 +21,7 @@ afterEach(() => { for (const close of clean.splice(0).reverse()) close(); });
 class Peer extends BasePeer { async start() { this.setState("idle"); } async stop() { this.setState("offline"); } async deliver() {} }
 const finding = (id = "bounded-survey-parser", confidence = "high", pass = "bugs") => ({ id, pass, evidence: "src/parser.ts:12", paths: ["src/parser.ts"],
   impact: "IMPACT_CANARY invalid input accepted", effort: "S", risk: "RISK_CANARY bounded change", confidence, fix_sketch: "FIX_CANARY validate the boundary" });
-async function fixture(mode: SdlcMode = "advise") {
+async function fixture(mode: SdlcMode = "advise", unreserved?: boolean) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-survey-tasks-")), board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0 });
   clean.push(() => { bus.closeJournal(); board.close(); rmSync(cwd, { recursive: true, force: true }); });
   for (const id of ["claude", "codex", "kimi", "pi"]) { const peer = new Peer(id); bus.add(peer); await peer.start(); }
@@ -29,7 +30,7 @@ async function fixture(mode: SdlcMode = "advise") {
   const source: AuditSource = { head: () => { control.sourceCalls.push("head"); return H1; }, resolve: ref => { control.sourceCalls.push("resolve"); return [H0, H1].includes(ref) ? ref : undefined; },
     changed: (from, to) => { control.sourceCalls.push("changed"); return from === to ? [] : control.changed; } };
   const notices: string[] = [];
-  const deps: TasksDeps = { cwd, project: "survey-fixture", repository: "fixture/survey", board, bus, roles, notify: text => { notices.push(text); },
+  const deps: TasksDeps = { cwd, project: "survey-fixture", autoPull: () => unreserved !== undefined, autoPullUnreserved: () => unreserved === true, repository: "fixture/survey", board, bus, roles, notify: text => { notices.push(text); },
     routing: () => { const base = loadRouting(cwd); return { ...base, signals: { ...base.signals, pii_screen: "local" as const, pii_patterns: control.deny ? ["IMPACT_CANARY"] : [] } }; },
     piiScreen: async () => { await control.screen?.(); return { label: "clear", ms: 0 }; }, sweepHeld: () => control.held, privateTurn: () => control.private,
     sdlc: { config: () => config }, auditSource: source };
@@ -464,3 +465,13 @@ test("considered readback shares Git reads by ref only within one call and proje
   if (!("items" in fresh)) throw new Error("expected fresh survey items");
   expect(fresh.items.every(row => row.change === "changed" && row.suppressed === false)).toBe(true);
 });
+
+for (const enabled of [false, true]) {
+  test(`#1993 vetted survey card readiness, auto_pull_unreserved=${enabled}`, async () => {
+    const f = await fixture("advise", enabled), survey = await f.start(), row = finding();
+    const report = await f.tasks.surveyReport(survey.owner, { id: survey.task, findings: [row], vet: [{ id: row.id, verdict: "vetted" }] });
+    if (!report || !("createdIDs" in report)) throw new Error("expected vetted survey receipt");
+    expect(report.createdIDs).toHaveLength(1);
+    await expectReadyPull(f, report.createdIDs[0]!, enabled);
+  });
+}

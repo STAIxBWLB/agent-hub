@@ -131,6 +131,22 @@ test("isolated checks bind source, owner and generation, expose only public rece
   expect((await f.call("codex", "hub_check_result", { run, path: "/tmp" })).ok).toBe(false);
 });
 
+test("an unmanaged verifier check sends the task commit to the isolated runner (#2002 S3)", async () => {
+  const f = await fixture();
+  const commit = "a".repeat(40);
+  const task = f.task({ class: "test", role: "verifier", refs: { branch: "main", commit } });
+  const args = { id: task.id, check: "typecheck" };
+  expect((await f.call("kimi", "hub_check_start", args)).ok).toBe(false);
+  expect(f.records.size).toBe(0);
+
+  const started = await f.call("codex", "hub_check_start", args);
+  expect(started.ok).toBe(true);
+  const { run } = JSON.parse(started.text);
+  expect(f.records.get(run)).toMatchObject({ ref: commit, owner: "codex", task: task.id });
+  await f.complete(run);
+  expect(f.board.get(task.id)!.history.at(-1)).toMatchObject({ event: "check run passed", requestHead: commit });
+});
+
 test("output is screened whole before result and completion envelope; stale runs are person-only (#418)", async () => {
   const f = await fixture(), t = f.task();
   const { run } = JSON.parse((await f.call("codex", "hub_check_start", { id: t.id, check: "typecheck" })).text);

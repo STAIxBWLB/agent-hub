@@ -1,3 +1,4 @@
+import { expectReadyPull } from "./helpers/backlog-ready.ts";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -123,11 +124,11 @@ afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await c
 const criterion = (id: string) => ({ id, required: true, result: "unverified" as const, refs: [] as string[] });
 const SHIPPED_DEV = resolveProfile("dev").review_checklist!;
 
-async function rig(checklist: string[] = [...SHIPPED_DEV, LINE]) {
+async function rig(checklist: string[] = [...SHIPPED_DEV, LINE], autoPullUnreserved?: () => boolean) {
   const dir = mkdtempSync(join(tmpdir(), "ahub-learn-followup-")), board = new Board(join(dir, "hub.db")), bus = new Bus({ batchMs: 0 });
   for (const id of ["claude", "codex"]) { const peer = new Peer(id); bus.add(peer); await peer.start(); }
   const config = sdlcConfig({ mode: "advise", required_checks: [] }, "0.14.0");
-  const tasks = new Tasks({ board, bus, cwd: dir, project: "learn-followup", routing: () => loadRouting(dir), roles: { claude: ["planner", "reviewer"] }, notify: () => {}, piiScreen: async () => ({ label: "clear", ms: 0 }),
+  const tasks = new Tasks({ board, bus, cwd: dir, project: "learn-followup", autoPull: () => !!autoPullUnreserved, autoPullUnreserved, routing: () => loadRouting(dir), roles: { claude: ["planner", "reviewer"] }, notify: () => {}, piiScreen: async () => ({ label: "clear", ms: 0 }),
     sdlc: { config: () => config }, profileData: { ...resolveProfile("dev"), review_checklist: checklist } } as never);
   cleanup.push(() => { tasks.stopCiWatchers(); bus.closeJournal(); board.close(); rmSync(dir, { recursive: true, force: true }); });
   const rejected = async (title: string, criteria: string[]) => {
@@ -314,3 +315,23 @@ test("a real daemon: with no line carrying the marker the removal accept refuses
   expect(String(again.error)).toContain(`ahub learn reject ${removal!.id}`);
 }, 30_000);
 
+for (const enabled of [false, true]) {
+  test(`#1993 criterion candidate readiness, auto_pull_unreserved=${enabled}`, async () => {
+    const f = await rig(undefined, () => enabled);
+    for (const title of ["first piece", "second piece", "third piece"]) await f.rejected(title, ["AC1"]);
+    const candidates = f.board.list().filter(card => card.detail.startsWith("Criterion candidate key:"));
+    expect(candidates).toHaveLength(1);
+    await expectReadyPull(f, candidates[0]!.id, enabled);
+  });
+
+  test(`#1993 checklist removal readiness, auto_pull_unreserved=${enabled}`, async () => {
+    let pull = false;
+    const f = await rig(undefined, () => pull), [candidate] = await f.file();
+    await f.tasks.learnClose(USER, candidate!.id, "accepted", { unmet: 3, reviewed: 3 });
+    pull = enabled;
+    for (const title of ["fourth piece", "fifth piece", "sixth piece", "seventh piece", "eighth piece"]) await f.reviewed(title, ["AC1"]);
+    const removals = removalCards(f.board);
+    expect(removals).toHaveLength(1);
+    await expectReadyPull(f, removals[0]!.id, enabled);
+  });
+}

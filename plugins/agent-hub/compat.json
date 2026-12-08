@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "release": "0.55.0",
+  "release": "0.56.0",
   "entries": {
     "pi": {
       "verified": [
@@ -62,7 +62,8 @@
     },
     "kimi-capabilities": {
       "verified": [
-        "2.3.2"
+        "2.3.2",
+        "2.9.0"
       ],
       "gate": "contract"
     },

@@ -5,7 +5,7 @@ Code, Codex, Kimi Code, Pi and a hub-owned local worker (plus Qwen Code, Jcode a
 Antigravity if you want them) share a message bus, a task board and a memory, each
 connected through its own native interface.
 
-Status: 0.55.0, control protocol 17 (accepts 16). Bun + TypeScript, one loopback daemon per
+Status: 0.56.0, control protocol 17 (accepts 16). Bun + TypeScript, one loopback daemon per
 project. Site: [agent-hub.staix.net](https://agent-hub.staix.net).
 
 Inspect bounded task and attempt metadata with `ahub lineage show`; admit external
@@ -38,7 +38,9 @@ its PID and keeps waiting for readiness. Completed starts write phase timings to
 the 120-second outer bound and the next step for unconfirmed readiness.
 
 `ahub setup` also installs the hub's own skills for Codex, Kimi, Qwen, Jcode, Pi and agy behind a
-`.ahub-skill.json` marker (`ahub setup --undo` removes only unmodified trees it wrote), and registers
+`.ahub-skill.json` marker (`ahub setup --undo` removes only unmodified trees it wrote; on an agent-suite
+install the skills are suite-owned links that setup leaves alone and `ahub doctor` grades by package
+version, see [hub skills on other hosts](docs/operations.md#hub-skills-on-other-hosts-1622)), and registers
 agent-hub as a plugin of the family console
 ([agent-console](https://github.com/STAIxBWLB/agent-console), `acon ui`): the same dashboard
 appears as a panel for every registered project, and pending approvals, reviews assigned
@@ -171,7 +173,7 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   person changes it from a terminal with `ahub settings set instructed.mode off|exact|intent`.
   Budgets forecast when each quota window would reach its limit (`ahub budget`) and pause an
   agent before it runs out of quota (at 99% of a window by default, the
-  `budget.gate` setting), a reviewer is skipped when its known usage reaches 80% or
+  `budget.gate` setting; the opt-in `budget.rotate` config for hub-owned sessions is off by default and not yet evaluated by the daemon), a reviewer is skipped when its known usage reaches 80% or
   its quota is unknown (`review.gate`, `review.unknown_quota`), and recovery never
   replays an effect whose outcome is unknown.
 - **Operations.** A terminal console and a local dashboard, one hub per repository or

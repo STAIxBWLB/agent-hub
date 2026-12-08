@@ -69,6 +69,7 @@ import { INLINE_MERGE_READBACK_DEADLINE_MS, MERGE_READBACK_DEADLINE_MS, adoptMer
 import { mirrorVerdict as mirrorToGitHub, type MirrorVerdict } from "./sdlc-mirror.ts";
 import { CODE_SCOPE_LINE, evidenceOnlyNotice, type ReviewScope } from "./review-scope.ts";
 import type { HubReviewRecord, HubRounds } from "./review-ledger.ts";
+import { AREV_REVIEWER, type ArevVerdict } from "./arev-review.ts";
 import { DEFAULT_MAX_NITS, parseReviewFindings, findingsForHead, findingHead as resolveFindingHead, findingTally, findingFollowUps, positionalFindingId, type ReviewFinding, type ReviewFindingSet } from "./review-findings.ts";
 import type { ReleaseReportPolicy } from "./sdlc-release.ts";
 import { loadRoleCatalog, taskRole, taskRoleText, type RoleCatalog } from "./roles.ts";
@@ -117,7 +118,7 @@ import { DEFAULT_SPECS_CONFIG, type SpecsConfig } from "./specs-config.ts";
 import type { SpecsCheckReport, SpecsCoverReport } from "./specs.ts";
 import { definitionOf as builtinDefinitionOf } from "../adapters/registry.ts";
 import { ADAPTERS, DEFAULT_REVIEW_POOL, definitionOf, familyOf, type ProjectAdapterCatalog } from "../adapters/registry.ts";
-import { nextSweep, plannedStartPending, taskSweepConfig, taskWait, TASK_WAIT_MAX_MS, TASK_WAIT_REASON_MAX, type TaskSweepConfig, type SweepRecord } from "./task-sweep.ts";
+import { nextSweep, plannedStartPending, sweepRowCurrent, taskSweepConfig, taskWait, TASK_WAIT_MAX_MS, TASK_WAIT_REASON_MAX, type TaskSweepConfig, type SweepRecord } from "./task-sweep.ts";
 import { CiWatchers, pollCi, type CiOutcome, type CiRetryDecision, type CiShardRetry, type CiSnapshot, type CiWatch } from "./ci-watch.ts";
 import { acceptedSpecEdit, linkedReceipt, openPrFor, readPrCostHistory, readReviewReadiness, reviewReadinessFromEvidence, type PrEvidence, type ReviewReadiness, readPlanIssueMetadata, canonicalStage, checklistOf, readSdlcPr, readSdlcPrHead, readSpecEdit, sdlcConfig, sdlcReceipt, sdlcStatus, specState, stageDefinition, lifecycleStage, type SdlcConfig, type MergeRecord, type ReadbackMergeRecord, sdlcGh, type SdlcGh, type SdlcStatus, type SpecEdit, type SpecState } from "./sdlc.ts";
 import { parseSpecReadbackReport, type ReadbackView, type SpecReadbackReport } from "./spec-readback.ts";
@@ -311,6 +312,7 @@ export { GROOM_FYI_WINDOW_MS } from "./tasks-backlog.ts";
  * PII handling, envelopes, briefs and memory notes are decided in one place.
  */
 export type { ExperimentReceipt, ComparisonPlanReceipt, ProtocolApprovalReceipt, ExperimentAttemptView, ExperimentView } from "./tasks-experiment.ts";
+const HOST_AREV_VERDICT = Symbol("host AREV verdict");
 const MANAGED_HANDOFF = Symbol("managed worktree handoff");
 
 export const deliverableResult = (states: readonly DeliverableStatus["state"][]): DeliverableResult =>
@@ -775,9 +777,12 @@ export class Tasks {
       explicitQueueAssignment: (...args) => this.explicitQueueAssignment(...args),
       fillPick: (...args) => this.fillPick(...args),
       fillSlot: (...args) => this.fillSlot(...args),
+      autoBacklogOwner: (...args) => this.autoBacklogOwner(...args),
+      readyOrder: this.readyOrder,
       hasPersonReservation: (...args) => this.hasPersonReservation(...args),
       health: (...args) => this.health(...args),
       get isPii() { return host.isPii; },
+      personUnassigned: (...args) => this.personUnassigned(...args),
       ownedReadyDependents: (...args) => this.ownedReadyDependents(...args),
       ownedReadyNow: (...args) => this.ownedReadyNow(...args),
       ownerRefusals: (...args) => this.ownerRefusals(...args),
@@ -792,6 +797,7 @@ export class Tasks {
       get publicMetadataText() { return host.publicMetadataText; },
       get publicTitle() { return host.publicTitle; },
       publicView: (...args) => this.publicView(...args),
+      enqueueAutoPull: run => this.enqueueAutoPull(run),
       queueAutoPulls: (...args) => this.queueAutoPulls(...args),
       releaseNotice: (...args) => this.releaseNotice(...args),
       requestCheck: (...args) => this.requestCheck(...args),
@@ -885,6 +891,7 @@ export class Tasks {
     });
     d.board.trackPlanRevisions = () => (d.sdlc?.config().mode ?? "off") !== "off";
     this.repositories = new TaskRepositories(d.cwd, d.repository);
+    d.board.onTaskCommitted = (task, previous) => this.backlog.observeReadiness(task, previous);
     d.board.proposalPlanner = task => this.proposalPlanner(task);
     for (const task of d.board.list()) this.warmRepository(task);
     if (d.coordination) {
@@ -910,11 +917,21 @@ export class Tasks {
       if (d.bus.stateOf(peer) === "idle") this.backlog.autoPullForAttachment(peer);
     };
     d.bus.tap((e) => {
+      if (e.t === "state") {
+        if (e.state === "offline" && !d.bus.isPaused(e.peer)) {
+          if (!this.offlineSince.has(e.peer)) this.offlineSince.set(e.peer, d.now?.() ?? Date.now());
+        } else this.offlineSince.delete(e.peer);
+      }
       if (e.t === "state" && e.state === "offline") { this.autoPullAttached.delete(e.peer); this.capacityBackoff.delete(e.peer); }
       // #1626 A2: the back-off ends at the peer's next idle state, and that idle is a trigger to offer it work (B).
-      if (e.t === "state" && e.state === "idle" && this.capacityBackoff.delete(e.peer) && this.d.autoPull?.() === true && (this.topReservedReady(e.peer, undefined, true) || this.fillPick(e.peer))) this.queueAutoPulls(new Set([e.peer]), "idle after a capacity decline");
-      if (e.t === "state" && e.state === "idle" && !this.autoPullAttached.has(e.peer) && this.d.autoPull?.() === true) {
-        this.backlog.autoPullForAttachment(e.peer);
+      if (e.t === "state" && e.state === "idle") {
+        const capacityRestored = this.capacityBackoff.delete(e.peer);
+        if (!this.autoPullAttached.has(e.peer)) {
+          this.backlog.autoPullForAttachment(e.peer);
+        } else if (this.backlog.unreservedPick(e.peer) || (capacityRestored && this.d.autoPull?.() === true
+          && (this.topReservedReady(e.peer, undefined, true) || this.fillPick(e.peer)))) {
+          this.queueAutoPulls(new Set([e.peer]), capacityRestored ? "idle after a capacity decline" : "peer available");
+        }
       }
       if (e.t === "overflow" && e.env.from === HUB && e.env.kind === "task" && Array.isArray(e.env.refs?.backlog)) {
         const ids = e.env.refs.backlog;
@@ -991,6 +1008,8 @@ export class Tasks {
   /** Why free text is withheld: the pattern check first, as #69 words it. */
   private whyWithheld = (text: string) => (this.nameable(text) ? "the PII screen did not clear it" : "it matches a PII pattern");
 
+  private readonly offlineSince = new Map<PeerId, number>();
+
   /** Task-owned, default-off between-turn ladder. Persist before sending so restart cannot repeat a step. */
   async sweep(now = Date.now()): Promise<{ task: number; finding: SweepRecord }[]> {
     const recorded: { task: number; finding: SweepRecord }[] = [];
@@ -1002,7 +1021,14 @@ export class Tasks {
         if (this.d.sweepHeld?.() || this.d.bus.isRecoveryHeld || this.d.bus.storageError) break;
         if (!task.owner && this.personUnassigned(task)) continue;
         const questionWait = task.state === "in_progress" && task.owner ? this.d.ownerQuestionWait?.(task.id, task.owner) : undefined;
-        const finding = nextSweep(task, config, now, this.waitsFor(task).length === 0 && !plannedStartPending(task, now), questionWait);
+        const bus = this.d.bus;
+        const owner = task.owner;
+        const detached = config.auto_reassign && (task.state === "proposed" || task.state === "in_progress")
+          && !!owner && owner !== USER && bus.stateOf(owner) === "offline" && !bus.isPaused(owner);
+        if (detached && !sweepRowCurrent(task, this.d.board.get(task.id))) continue;
+        const offlineSince = detached ? this.offlineSince.get(owner) ?? now : undefined;
+        if (detached) this.offlineSince.set(owner, offlineSince!);
+        const finding = nextSweep(task, config, now, this.waitsFor(task).length === 0 && !plannedStartPending(task, now), questionWait, offlineSince);
         if (!finding || this.waitsFor(task).length || this.isChecking(task.id) || this.silentFor(task.id)) continue;
         if (finding.kind === "ready-unassigned") {
           this.d.board.update(task.id, HUB, "idle sweep", {}, undefined, { sweep: finding });
@@ -1023,16 +1049,26 @@ export class Tasks {
           continue;
         }
         const responsible = finding.kind === "review-pending" ? task.reviewer! : task.owner!;
-        if (responsible !== USER && !this.sweepAvailable(responsible)) continue;
+        if (detached && finding.kind === "idle-owner") {
+          const notice = { ...finding, step: 3 as const };
+          this.d.board.update(task.id, HUB, "idle sweep", {}, undefined, { sweep: notice });
+          recorded.push({ task: task.id, finding: notice });
+          const message = `Task ${this.publicTitle(task)}: accepted owner ${responsible} is offline. The assignment remains with its owner.`;
+          this.releaseNotice(message);
+          const conductor = conductorPeer(this.d.roles);
+          if (conductor) this.releaseNotice(`task #${task.id}: conductor notice unavailable`, () => this.sweepNotice(task, conductor, message, "planner"));
+          continue;
+        }
+        if (!detached && responsible !== USER && !this.sweepAvailable(responsible)) continue;
         if (finding.step === 3 && finding.kind !== "review-pending" && config.auto_reassign && this.plannerPullRecord(task)?.pull && !assign(task, this.states(), this.d.routing(), { exclude: [...this.excluded(task), responsible], excludeOwners: this.plannerFull(task), waitsFor: this.waitsFor(task), ...this.weights(task.class, task) }).owner) continue;
         const title = this.publicTitle(task);
         const message = `Task ${title}: ${finding.kind}, idle escalation ${finding.step}/3.`;
         // Only identifiers, kind and step are kept in the ladder event. A crash after this write and before publish
         // leaves the notice unpublished or uncertain; the durable-delivery journal owns any delivery retries.
-        this.d.board.update(task.id, HUB, "idle sweep", {}, undefined, { sweep: finding });
+        const swept = this.d.board.update(task.id, HUB, "idle sweep", {}, undefined, { sweep: finding });
         recorded.push({ task: task.id, finding });
         if (finding.step === 1) {
-          this.sweepNotice(task, responsible, `${message} Check its current state with hub_task_list and accept, complete or review your assigned work.`, finding.kind === "review-pending" ? "reviewer" : "owner");
+          if (!detached) this.sweepNotice(task, responsible, `${message} Check its current state with hub_task_list and accept, complete or review your assigned work.`, finding.kind === "review-pending" ? "reviewer" : "owner");
         } else if (finding.step === 2) {
           this.d.notify(message);
           for (const peer of this.taskPlanner(task)) {
@@ -1040,17 +1076,19 @@ export class Tasks {
           }
         } else {
           const reviewer = finding.kind === "review-pending";
-          const a = assign(task, this.states(), this.d.routing(), { exclude: [...this.excluded(task), responsible], excludeOwners: finding.kind !== "review-pending" && this.plannerPullRecord(task)?.pull ? this.plannerFull(task) : [], waitsFor: this.waitsFor(task), ...(reviewer ? { candidates: [], notReviewer: task.owner ?? undefined } : {}), ...this.weights(task.class, task) });
+          const a = assign(task, this.states(), this.d.routing(), { exclude: [...this.excluded(task), responsible], excludeOwners: detached ? this.hubOfferFull(task) : !reviewer && this.plannerPullRecord(task)?.pull ? this.plannerFull(task) : [], waitsFor: this.waitsFor(task), ...(reviewer ? { candidates: [], notReviewer: task.owner ?? undefined } : {}), ...this.weights(task.class, task) });
           const candidate = reviewer ? a.reviewer : a.owner;
           this.passedOver(task, a);
           this.d.notify(`${message} ${reviewer ? "Reviewer" : "Owner"} reassignment suggestion: ${candidate ?? "no eligible peer"}.`);
           if (!reviewer && candidate && config.auto_reassign && this.sweepAvailable(candidate)) {
             try {
-              await this.assignOwner(this.d.board.get(task.id)!, HUB, { candidates: [candidate], exclude: [responsible], event: "reassigned", reason: "idle", note: `idle sweep: ${finding.kind}; from ${responsible}` });
+              if (detached && !sweepRowCurrent(swept, this.d.board.get(task.id))) continue;
+              // refusal:by-design world-action: the owner reattached or a hub hold began during the sweep
+              await this.assignOwner(detached ? swept : this.d.board.get(task.id)!, HUB, { candidates: [candidate], exclude: [responsible], event: "reassigned", reason: "idle", note: `idle sweep: ${finding.kind}; from ${responsible}`, ...(detached ? { withdrawPreviousOffer: true, expectedFlowRevision: swept.history.length, current: () => { if (this.offlineSince.get(responsible) !== offlineSince || bus.stateOf(responsible) !== "offline" || bus.isPaused(responsible) || this.d.sweepHeld?.() || bus.isRecoveryHeld || bus.storageError) throw new PreEffectToolRefusal("offline sweep reassignment is no longer admitted"); } } : {}) });
             } catch (e) {
               // A saved move whose delivery failed: the console notice was printed where the error was thrown, and
               // the sweep goes on (#297).
-              if (!(e instanceof AssignmentUndeliveredError)) throw e;
+              if (!(e instanceof AssignmentUndeliveredError) && !(detached && e instanceof PreEffectToolRefusal)) throw e;
             }
           }
         }
@@ -2169,7 +2207,7 @@ export class Tasks {
   }
   /**
    * #785 P1c: `tasks.auto_pull`. A trigger pulls the one top backlog card explicitly reserved for a peer, through `pullPlanned` as the hub acting for that card's planner of
-   * record: revision, dependency, reservation, pinned, frozen-release, P0 order and WIP checks all run there unchanged. One card per release. Never an unreserved card, never PII.
+   * record: revision, dependency, reservation, pinned, frozen-release, P0 order and WIP checks all run there unchanged. One card per release. The separate unreserved switch admits eligible unreserved cards.
    * Serialized on one chain, so concurrent triggers cannot pick the same card; each job re-reads the board, so a card that moved meanwhile is skipped.
    */
   private autoPulls: Promise<void> = Promise.resolve();
@@ -2177,10 +2215,21 @@ export class Tasks {
   /** Queued or running auto pulls, so a recovery commit waits for them the way it waits for `checksPending` (#785 P1c): one that is mid-admission would otherwise write after the commit's digest. */
   autoPullsPending = (): number => this.autoPullsOpen;
   private queueAutoPulls(released: ReadonlySet<PeerId>, cause = "capacity released"): void {
-    for (const peer of released) {
-      this.autoPullsOpen++;
-      this.autoPulls = this.autoPulls.then(() => this.backlog.autoPull(peer, cause)).catch(() => { /* autoPull reports its own refusals */ }).finally(() => { this.autoPullsOpen--; });
-    }
+    for (const peer of released) this.enqueueAutoPull(() => this.backlog.autoPull(peer, cause));
+  }
+
+  private enqueueAutoPull(run: () => Promise<void>): void {
+    this.autoPullsOpen++;
+    this.autoPulls = this.autoPulls.then(run).catch(() => { /* autoPull reports its own refusals */ }).finally(() => { this.autoPullsOpen--; });
+  }
+
+  private autoBacklogOwner(task: Task, peer?: PeerId): PeerId | undefined {
+    const states = this.states();
+    const unavailable = Object.keys(states).filter(id => states[id] !== "idle" || (peer !== undefined && id !== peer));
+    return assign({ ...task, state: "proposed" }, states, this.d.routing(), {
+      exclude: this.excluded(task), excludeOwners: [...unavailable, ...this.hubOfferFull(task), ...this.studyExcludedOwners(task)],
+      waitsFor: this.waitsFor(task), ...this.weights(task.class, task),
+    }).owner;
   }
 
   /** Whether the hub may still start work on its own: the setting is on, and no recovery, shutdown or storage hold is active. Read at entry and again right before the assignment write. */
@@ -2294,7 +2343,7 @@ export class Tasks {
     return assign({ ...task, state: "proposed" }, states, routing, { exclude: this.excluded(task), excludeOwners: [...full, ...this.studyExcludedOwners(task)], ...(reservedOnly && task.reserved ? { candidates: [task.reserved], namedOwner: task.reserved } : {}), waitsFor: this.waitsFor(task), ...this.weights(task.class, task, projectedHealth), ...(queueOverride ? { queueOverride, contextOverride: true } : {}) });
   }
 
-  async pullPlanned(by: PeerId, input: { id: number; revision: number; reason: string }, opts: { onBehalfOf?: PeerId; guard?: () => void } = {}): Promise<Task> { return this.backlog.pullPlanned(by, input, opts); }
+  async pullPlanned(by: PeerId, input: { id: number; revision: number; reason: string }, opts: { onBehalfOf?: PeerId; guard?: () => void; candidate?: PeerId } = {}): Promise<Task> { return this.backlog.pullPlanned(by, input, opts); }
 
   backlogList(by: PeerId): Record<string, unknown>[] { return this.backlog.backlogList(by); }
   private addPlannerBacklog(peer: PeerId, ids: readonly number[]): void { return this.backlog.addPlannerBacklog(peer, ids); }
@@ -3264,7 +3313,7 @@ export class Tasks {
   }
 
   /** `override`: a person's explicit assign, which past refusals do not block and which drops an agent's reservation (#207). */
-  private async assignOwner(task: Task, by: PeerId, opts: { current?: () => void; conductorManual?: true; queueOverride?: "owner"; candidates?: PeerId[]; namedOwner?: PeerId; event?: string; note?: string; reason?: TaskMoveReason; clearOnFail?: boolean; exclude?: PeerId[]; context?: string; contextWithheld?: boolean; claim?: boolean; override?: boolean; roster?: boolean; planner?: boolean; expectedFlowRevision?: number; refuseNamed?: "pre" | "plain"; plannerPull?: { revision: number; note: string; withheld: boolean; guard: () => void } } = {}): Promise<Task> {
+  private async assignOwner(task: Task, by: PeerId, opts: { current?: () => void; withdrawPreviousOffer?: true; conductorManual?: true; queueOverride?: "owner"; candidates?: PeerId[]; namedOwner?: PeerId; event?: string; note?: string; reason?: TaskMoveReason; clearOnFail?: boolean; exclude?: PeerId[]; context?: string; contextWithheld?: boolean; claim?: boolean; override?: boolean; roster?: boolean; planner?: boolean; expectedFlowRevision?: number; refuseNamed?: "pre" | "plain"; plannerPull?: { revision: number; note: string; withheld: boolean; guard: () => void } } = {}): Promise<Task> {
     if (by === USER) this.roundsHeld.delete(task.id); // the person acted (#1983)
     opts.current?.();
     if (by === HUB && !task.owner && ["backlog", "proposed"].includes(task.state) && plannedStartPending(task, this.d.now?.() ?? Date.now())) throw new PreEffectToolRefusal("planned start is in the future");
@@ -3281,6 +3330,7 @@ export class Tasks {
       const gap = task.sdlc?.planReview ? await this.planReviewGap(task) : "plan not reviewed since proposal";
       opts.current?.();
       const current = this.d.board.get(task.id);
+      if (opts.withdrawPreviousOffer && !sweepRowCurrent(task, current)) return current ?? task;
       if (!current || !this.ownerAssignmentCurrent(task, current)) {
         if (opts.plannerPull) throw new PreEffectToolRefusal("planner pull changed during admission");
         return current ?? task;
@@ -3305,7 +3355,7 @@ export class Tasks {
     const plannedMove = opts.planner || this.plannerPullRecord(task)?.pull === true && (by === HUB || opts.roster) && (opts.reason !== "manual" || opts.roster);
     // #1626 A: an owner choice the hub makes on its own never offers a peer that must refuse it. A person's or conductor's explicit assignment, a claim and a roster move stay as they were.
     const hubOffer = !opts.roster && !opts.override && !opts.claim && !opts.namedOwner && !opts.conductorManual && !opts.queueOverride && !opts.plannerPull && this.plannerPullRecord(task)?.pull !== true && opts.reason !== "budget" && opts.reason !== "offline" && (by === HUB || !opts.candidates); // a pause or offline relay moves work that already has an owner, so it is not an offer
-    const plannerFull = plannedMove ? this.plannerFull(task) : hubOffer ? this.hubOfferFull(task) : [];
+    const plannerFull = hubOffer || opts.withdrawPreviousOffer ? this.hubOfferFull(task) : plannedMove ? this.plannerFull(task) : [];
     const a = assign(opts.plannerPull ? { ...task, state: "proposed" } : task, this.states(), this.d.routing(), { exclude: [...(opts.override ? [] : this.excluded(task)), ...(opts.exclude ?? []), ...(opts.event === "escalated" && task.owner ? [task.owner] : [])], excludeOwners: [...plannerFull, ...this.studyExcludedOwners(task)], ...(opts.candidates ? { candidates: opts.candidates } : {}), waitsFor: waits, ...this.weights(task.class, task), ...(opts.namedOwner ? { namedOwner: opts.namedOwner } : {}), // A self-claim hands over no envelope; reviewer admission remains automatic.
       contextOverride: !!(opts.queueOverride || opts.claim),
       ...(opts.queueOverride || opts.claim ? { queueOverride: opts.queueOverride ?? "owner" as const } : {}) });
@@ -3348,6 +3398,7 @@ export class Tasks {
     opts.current?.();
     const current = this.d.board.get(task.id) ?? task;
     if (by === HUB && !current.owner && ["backlog", "proposed"].includes(current.state) && plannedStartPending(current, this.d.now?.() ?? Date.now())) throw new PreEffectToolRefusal("planned start is in the future");
+    if (opts.withdrawPreviousOffer && !sweepRowCurrent(task, current)) return current;
     this.studyDispatchCheck(current, a.owner);
     const next = opts.plannerPull
       ? this.d.board.pullAssigned(task.id, by, a.owner, opts.plannerPull.revision, opts.plannerPull.note, opts.plannerPull.withheld, a.reviewer ?? null, assignmentNote, assignmentExtra, task.history.length, binding)
@@ -3367,7 +3418,14 @@ export class Tasks {
     // The cohort record formed just below reads it, and so does `route explain` while that turn lasts.
     if (opts.claim && a.owner === by && this.d.bus.peers.get(by)?.state === "busy") this.sent.set(handOver(next, by), by);
     try {
-      opts.current?.();
+      // The former owner only needs to be offline until the board commits the reassignment.
+      const deliveryAuthority = opts.withdrawPreviousOffer ? undefined : opts.current;
+      if (opts.withdrawPreviousOffer && task.owner !== next.owner) {
+        this.withdrawRoleRequest(task, next, "owner");
+        const offer = task.offer;
+        if (offer && offer.owner === task.owner) this.releaseNotice(`task #${next.id}: stale offer withdrawal failed`, () => this.d.bus.withdraw(offer.envelopeId));
+      }
+      deliveryAuthority?.();
       if (opts.plannerPull && task.offer) {
         const prior = { ...task, owner: task.offer.owner };
         this.withdrawRoleRequest(prior, next, "owner");
@@ -3381,7 +3439,7 @@ export class Tasks {
         this.tellEarlierOwners(next, hits);
       }
       this.announceRouting(next, a);
-      if (!opts.claim || a.owner !== by) await this.sendTask(next, a, opts.context, this.overlaps(next, true, hits), opts.contextWithheld, opts.current);
+      if (!opts.claim || a.owner !== by) await this.sendTask(next, a, opts.context, this.overlaps(next, true, hits), opts.contextWithheld, deliveryAuthority);
     } catch (e) {
       // Everything between the write and the end of the delivery is in here: the move is fact, and a failure is a
       // delivery failure (#297). The one console notice is printed here, once, for every caller; callers decide
@@ -6151,7 +6209,7 @@ export class Tasks {
   async done(by: PeerId, id: unknown, summary?: string, refs?: TaskRefs, deliverables?: unknown, specAck?: unknown, resolved?: unknown): Promise<Task> {
     try { return await this.doneWithHandoff(by, id, summary, refs, deliverables, specAck, resolved); }
     catch (error) {
-      if ((refs as ManagedHandoffRefs<typeof MANAGED_HANDOFF> | undefined)?.[MANAGED_HANDOFF] && error instanceof PreEffectToolRefusal) throw new PostEffectFailure("completion-refused");
+      if ((refs as ManagedHandoffRefs<typeof MANAGED_HANDOFF> | undefined)?.[MANAGED_HANDOFF] && error instanceof PreEffectToolRefusal) throw PostEffectFailure.completionRefused(error);
       throw error;
     }
   }
@@ -7142,11 +7200,12 @@ export class Tasks {
     } catch { return prefix("Review brief unavailable: it could not be built."); }
   }
 
-  async review(by: PeerId, id: unknown, verdict: unknown, note?: string, unmet?: unknown, head?: unknown, coverage?: unknown, findings?: unknown, securityPass?: unknown): Promise<Task & { reopenedWithoutReason?: string[] }> {
+  async review(by: PeerId, id: unknown, verdict: unknown, note?: string, unmet?: unknown, head?: unknown, coverage?: unknown, findings?: unknown, securityPass?: unknown, hostAuthority?: typeof HOST_AREV_VERDICT): Promise<Task & { reopenedWithoutReason?: string[] }> {
     if (by !== USER && hasReviewAnchorInput(findings)) {
       try { this.d.onReviewObserverInput?.(by); }
       catch { throw new PreEffectToolRefusal("the anchored review input could not be privately scoped; retry after ordinary new input"); }
     }
+    const arevVerdict = hostAuthority === HOST_AREV_VERDICT && by === AREV_REVIEWER;
     const evidenceObserverExcluded = this.observerExcluded(by);
     const requestCheck = this.requestCheck(by);
     if (typeof id !== "number" && !(typeof id === "string" && /^\s*\d+\s*$/.test(id))) this.need(id, false, true);
@@ -7176,7 +7235,7 @@ export class Tasks {
       if (withdrawalRevision !== undefined && t.history.length !== withdrawalRevision) throw new PreEffectToolRefusal(`task #${t.id}: approval changed during withdrawal`);
       if (reviewRound !== undefined && this.reviewRequestRevision(t) !== reviewRound) throw new PreEffectToolRefusal(`task #${t.id}: review request changed during the verdict; review the new head`);
       if (covered && (t.refs.commit !== covered.commit || JSON.stringify(t.sdlc ?? null) !== covered.receipt)) throw new PreEffectToolRefusal(`task #${t.id}'s commit or lifecycle receipt changed during the verdict: review the new head`);
-      this.mine(t, by, "reviewer", true);
+      if (!arevVerdict) this.mine(t, by, "reviewer", true);
       if (verdict !== "approved" && verdict !== "changes_requested") throw new PreEffectToolRefusal('verdict must be "approved" or "changes_requested"');
       if (t.state !== (withdrawing ? "approved" : "in_review")) throw new PreEffectToolRefusal(`task #${t.id} is ${t.state}: cannot move to ${verdict} before its owner calls hub_task_done`);
       if (conformanceIdentity !== undefined && conformanceIdentity !== this.planIdentity(t)) throw new PreEffectToolRefusal("plan conformance identity changed during verdict");
@@ -7207,7 +7266,7 @@ export class Tasks {
     try { parsed = parsed.map(item => item.anchor && anchorPrivacy.get(item.anchor.path) ? { ...item, anchor: privateReviewAnchor(item.anchor) } : item); }
     catch { throw new PreEffectToolRefusal("private finding path needs an existing lineRange or structural selector; remove quoted selectors and retry"); }
     const observerExcluded = evidenceObserverExcluded || reviewObserverTurn || parsed.some(item => item.anchor !== undefined);
-    // #852 AC3 (amended): a code-scope reviewer's changes_requested is always recorded, never refused. Without an open structured finding it is
+    // #852 AC3 (amended): a code-scope reviewer's changes_requested is recorded after the applicable coverage gate passes. Without an open structured finding it is
     // evidence-only: it does not count toward rejections or escalation, the task returns to its owner as usual, and the conductor gets one ids-only
     // notice. The rule is structural (a finding with disposition open), never a reading of the unmet text.
     const codeScope = by !== USER && this.d.reviewScope?.(by) === "code";
@@ -7249,8 +7308,11 @@ export class Tasks {
       findingGuard(initial);
     }
     // A Tasks without a brief provider (library use; the daemon always has one) has no coverage gate.
-    if (verdict === "approved" && by !== USER && mode !== "off" && this.d.reviewBrief) {
-      const t = valid(), enforce = mode === "enforce";
+    // #2020: a changes_requested verdict takes the same brief to refuse a verdict that accounts for none of it; only an approval takes the other coverage gates.
+    let coverageUnknown = false;
+    if ((verdict === "approved" || verdict === "changes_requested") && by !== USER && mode !== "off" && this.d.reviewBrief) {
+      const approving = verdict === "approved";
+      const t = valid(), enforce = mode === "enforce" && approving;
       // Code work (a commit, branch or PR) needs a brief; work with none of them is exempt and has nothing to account for.
       const code = !this.isPii(t) && !!(t.refs.commit || t.refs.branch || t.sdlc?.pr);
       // The commit under review: the task's, else the head the verdict names, else the lifecycle receipt's.
@@ -7262,17 +7324,20 @@ export class Tasks {
         // An unknown inventory is never an empty one.
         if (enforce) throw new PreEffectToolRefusal(`coverage: the review brief is unavailable (${brief.unavailable}); an approval needs a complete brief of the task's commit`);
         note = `${note ?? ""}\nCoverage unknown: the review brief is unavailable (${brief.unavailable})`.trim();
+        coverageUnknown = true; // #2020: no AREV record is written with coverage the hub could not check
       } else if (brief) {
         // One head: the brief's, the task's commit, and the head the verdict names or inherits from an earlier review (with a
         // PR, the lifecycle gate binds that head to the PR's).
         const effective = typeof head === "string" ? head : t.sdlc?.reviewedHead;
         if (effective !== undefined && effective !== brief.head && enforce) throw new PreEffectToolRefusal(`coverage: the verdict ${typeof head === "string" ? "names" : "inherits"} head ${effective}, but the review brief is for ${brief.head} (the commit under review)`);
+        // The commit and the lifecycle receipt are pinned for a rejection too: the coverage it records is checked against them.
         covered = { commit: t.refs.commit, receipt: JSON.stringify(t.sdlc ?? null) };
-        checkout = this.checkoutEvidence(brief, by);
+        if (approving) checkout = this.checkoutEvidence(brief, by);
         const gap = coverageGap(brief, coverage);
         if (gap.length) {
-          if (enforce) refuseCoverageGap(gap);
-          if (!brief.ledgerSkipsPrivatePaths) ledgerCoverageGap = gap;
+          // #2020: in every lifecycle mode a verdict that accounts for none of the brief's paths is refused before any effect.
+          if (enforce || gap.length === brief.reviewable.length) refuseCoverageGap(gap);
+          if (approving && !brief.ledgerSkipsPrivatePaths) ledgerCoverageGap = gap;
           note = `${note ?? ""}\nCoverage gap (${gap.length}): ${list(gap)}`.trim();
         }
       }
@@ -7383,11 +7448,11 @@ export class Tasks {
       const capacity = this.capacityBefore(task);
       this.heldReviews.delete(task.id);
       this.roundsHeld.delete(task.id);
-      const next = this.d.board.update(task.id, by, "approved", { state: "approved", rejections: 0, ...(reviewedHead && task.sdlc ? { sdlc: { ...task.sdlc, reviewedHead, stage: lifecycleStage(this.d.sdlc?.config() ?? sdlcConfig(undefined), "merge") } } : {}) }, note, flag);
+      const next = this.d.board.update(task.id, by, "approved", { state: "approved", ...(arevVerdict ? { reviewer: by } : {}), rejections: 0, ...(reviewedHead && task.sdlc ? { sdlc: { ...task.sdlc, reviewedHead, stage: lifecycleStage(this.d.sdlc?.config() ?? sdlcConfig(undefined), "merge") } } : {}) }, note, flag);
       this.watchCi(next);
       notifyAcceptedReopens();
       this.recordConsideredAfter(next, parsed.filter(finding => finding.disposition === "false_positive"), "review", findingHead ?? reviewedHead);
-      this.recordInLedger(next, by, "approved", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn);
+      this.recordInLedger(next, by, "approved", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn, coverageUnknown);
       // #1936: the settled class is the outcome label of adec's triage decision; a down adec never blocks the approval.
       // Under enforce the class adec itself named is not an outcome: it would label its own answer.
       const adecNamedClass = this.adecNamed.get(next.id);
@@ -7415,11 +7480,11 @@ export class Tasks {
       return result(next);
     }
     this.heldReviews.delete(task.id);
-    const rejected = this.d.board.update(task.id, by, "changes_requested", { state: "changes_requested", rejections: evidenceOnly ? task.rejections : task.rejections + 1 }, note, flag, task.history.length);
+    const rejected = this.d.board.update(task.id, by, "changes_requested", { state: "changes_requested", ...(arevVerdict ? { reviewer: by } : {}), rejections: evidenceOnly ? task.rejections : task.rejections + 1 }, note, flag, task.history.length);
     this.watchCi(rejected);
     notifyAcceptedReopens();
     this.recordConsideredAfter(rejected, parsed.filter(finding => finding.disposition === "false_positive"), "review", findingHead ?? reviewedHead);
-    const rounds = this.recordInLedger(rejected, by, "changes_requested", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn);
+    const rounds = this.recordInLedger(rejected, by, "changes_requested", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn, coverageUnknown);
     void this.mirrorVerdict(rejected, by, "changes_requested", reviewedHead ?? rejected.sdlc?.reviewedHead, note, withheld || observerExcluded);
     if (!evidenceOnly) this.releaseNotice(`task #${rejected.id}: review saved but recurring-finding proposal unavailable`, () => this.proposeRecurringFindings(rejected, by, parsed, withheld));
     if (!evidenceOnly) this.releaseNotice(`task #${rejected.id}: review saved but recurring-criterion proposal unavailable`, () => { this.proposeCriterionCandidates(rejected, by, withheld); this.proposeRemovalCandidates(by, withheld); });
@@ -7471,6 +7536,41 @@ export class Tasks {
     return result(reopened);
   }
 
+  /** #2004: the round signal read with an AREV record, held for the one `review()` call that applies it. */
+  private readonly arevRounds = new Map<number, HubRounds>();
+
+  /**
+   * #2004 part 1: apply the verdict AREV recorded in the ledger for this task's head, the way a `hub_review` would: approved when `arev gate`
+   * passes for the head, else changes_requested naming the open blocking finding ids. The task's reviewer becomes `arev`, and the host and
+   * model the record names go in the verdict note. Host-only (the daemon's `ArevReviewer` calls it); a [pii] task, a task that left
+   * in_review and a head that moved are refused before any write, so such a task stays as it was.
+   */
+  async applyArevVerdict(input: ArevVerdict): Promise<Task> {
+    const task = this.need(input.task, false, true);
+    if (this.isPii(task)) throw new PreEffectToolRefusal("a [pii] task takes a person verdict through hub_review");
+    if (task.state !== "in_review") throw new PreEffectToolRefusal(`task #${task.id} is ${task.state}, not in_review; read it with hub_task_show before any verdict`);
+    if (this.reviewHead(task) !== input.head) throw new PreEffectToolRefusal(`task #${task.id}'s head moved from ${input.head}; the AREV record is for the old head, so the hub reviews the new head on its next pass (hub_task_show ${task.id} shows the head)`);
+    const reviewer = `${input.host}${input.model === "unknown" ? "" : ` ${input.model}`}`;
+    const note = `Reviewed by arev on ${reviewer} (record ${input.record.slice(0, 8)}).${input.gateOpen?.length ? ` The AREV gate is open: ${input.gateOpen.join("; ")}.` : ""}`;
+    if (input.rounds) this.arevRounds.set(task.id, input.rounds);
+    try {
+      return await this.review(AREV_REVIEWER, task.id, input.verdict, note, input.verdict === "approved" ? undefined : input.blockingIds, input.head, input.coverage, undefined, undefined, HOST_AREV_VERDICT);
+    } finally { this.arevRounds.delete(task.id); }
+  }
+
+  /** #2004: one console notice and the conductor's, ids only, for an AREV review that could not run or be applied. The task stays in_review; no peer is asked. */
+  tellArev(task: Task, text: string, notifyOwner = false): void {
+    const line = sanitize(text);
+    this.releaseNotice(line);
+    const conductors = Object.entries(this.d.roles ?? {}).filter(([peer, roles]) => !isRemotePeerId(peer) && Array.isArray(roles) && roles.includes("conductor")).map(([actor]) => actor);
+    if (notifyOwner && task.owner && !conductors.includes(task.owner)) {
+      this.releaseNotice(`task #${task.id}: could not tell the owner the AREV review is stuck`, () => this.tell(task, line, this.isPii(task)));
+    }
+    if (conductors.length) this.releaseNotice(`task #${task.id}: could not tell the conductor the AREV review is stuck`, () => {
+      this.d.bus.publish(newEnvelope(HUB, line, { to: conductors, kind: "task", refs: { task: String(task.id) }, ...(this.isPii(task) ? { private: true } : {}) }));
+    });
+  }
+
   /** #1874 V4: verdicts whose AREV record did not land, by task; the next verdict of that task tries them again first (the write is idempotent). */
   private readonly ledgerPending = new Map<number, HubReviewRecord[]>();
 
@@ -7483,7 +7583,9 @@ export class Tasks {
    * happens here: a failed write is one console notice naming the cause and the next step, never a throw. A PII task, a private turn and a
    * withheld verdict write nothing, so such a head has no record and `arev gate` will not pass it.
    */
-  private recordInLedger(task: Task, by: PeerId, verdict: "approved" | "changes_requested", head: string | undefined, findings: ReviewFinding[], unmet: string[], coverage: unknown, withheld: boolean): HubRounds | undefined {
+  private recordInLedger(task: Task, by: PeerId, verdict: "approved" | "changes_requested", head: string | undefined, findings: ReviewFinding[], unmet: string[], coverage: unknown, withheld: boolean, coverageUnknown: boolean): HubRounds | undefined {
+    // #2004: an AREV verdict is read from the ledger, where `arev run` already wrote it; the hub never writes the same record twice.
+    if (by === AREV_REVIEWER) return this.arevRounds.get(task.id);
     const hook = this.d.reviewLedger;
     if (!hook || !this.canRecordInLedger(task, by, head, withheld)) return undefined;
     let rounds: HubRounds | undefined;
@@ -7491,7 +7593,8 @@ export class Tasks {
     const implementerFamily = task.owner ? (this.d.adapterCatalog?.familyOf ?? familyOf)(task.owner, this.d.instances?.()) : undefined;
     const input: HubReviewRecord = { task: task.id, head, ...(task.sdlc?.pr !== undefined ? { pr: task.sdlc.pr } : {}), reviewer: by, family,
       ...(task.owner ? { implementer: task.owner } : {}), ...(implementerFamily ? { implementerFamily } : {}), verdict, findings, unmet, coverage, person: by === USER };
-    const queue = [...(this.ledgerPending.get(task.id) ?? []), input];
+    const queue = this.ledgerPending.get(task.id) ?? [];
+    if (!coverageUnknown) queue.push(input);
     this.ledgerPending.delete(task.id);
     const failed: HubReviewRecord[] = [];
     for (const item of queue) {

@@ -1,6 +1,7 @@
 # Role catalog (#295)
 
 - Flow roles remain conductor, planner, implementer, verifier and reviewer. Only the existing `roles` block controls their authority and routing. Catalog roles are bounded guidance selected through `catalog_roles`; they add no tool, capability, permission mode, sandbox reach or routing preference.
+- AREV review on submission (#2004 part 1, see [task board](design/task-board.md#arev-runs-the-review-2004-part-1)): when a task goes `in_review` at a full head, the hub runs `arev run` and applies the ledger verdict with `arev` as the reviewer. The `reviewer` role is unchanged until the role and routing removal ships: peer reviewers still receive review requests, and `hub_review` stays the person's and the conductor's override.
 - Reviewer completion (#784, this repository): the reviewer that approves a PR at its head merges it once exact-head CI is green, no review thread is unresolved and no change request is pending, then removes the branch and worktree, or names the open gate. A release PR waits for the person's release consent. This is this repository's convention (its `AGENTS.md`, outside the managed block), not a shipped default: the AGENTS block template, the catalog roles and the flow role contracts are unchanged, so another project keeps merge with the person unless its own AGENTS.md delegates it.
 - Default catalog assignments are absent. Existing flow contracts are byte-identical to main d83cb8dd when no catalog role is selected.
 

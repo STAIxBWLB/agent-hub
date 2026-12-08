@@ -1,6 +1,12 @@
 import type { Task } from "./board.ts";
 import { normalizePlanSymbol, symbolsOverlap } from "./symbol-normalizer.ts";
 
+/** A sweep may yield while delivering an earlier offer from the same board snapshot. */
+export function sweepRowCurrent(snapshot: Task, current: Task | undefined): boolean {
+  return !!current && current.state === snapshot.state && current.owner === snapshot.owner
+    && current.history.length === snapshot.history.length;
+}
+
 export type SweepKind = "unaccepted-assignment" | "idle-owner" | "review-pending" | "ready-unassigned";
 export interface SweepRecord {
   kind: SweepKind;
@@ -50,7 +56,7 @@ export function taskSweepConfig(input: unknown): TaskSweepConfig {
 }
 
 /** Pure time/kind ladder; Tasks decides whether the responsible peer is available. */
-export function nextSweep(task: Task, config: TaskSweepConfig, now: number, ready = true, questionWait?: { open: boolean; settled?: number }): SweepRecord | undefined {
+export function nextSweep(task: Task, config: TaskSweepConfig, now: number, ready = true, questionWait?: { open: boolean; settled?: number }, ownerOfflineSince?: number): SweepRecord | undefined {
   if (!config.enabled || !Number.isFinite(now)) return undefined;
   // #1176: a person-run leg waits on the person, so no idle step ever escalates it to an agent.
   if (task.needsPerson) return undefined;
@@ -73,9 +79,11 @@ export function nextSweep(task: Task, config: TaskSweepConfig, now: number, read
     }
   }
   const threshold = kind === "ready-unassigned" ? config.ready_min ?? 60 : kind === "unaccepted-assignment" ? config.unaccepted_min : kind === "idle-owner" ? config.idle_min : config.review_min;
+  if (ownerOfflineSince !== undefined) at = Math.max(at, ownerOfflineSince);
   if (now - at < threshold * 60_000) return undefined;
   let previous = task.history.flatMap((h) => h.sweep?.kind === kind && h.sweep.activity === activity ? [h.sweep] : []).at(-1);
   if (questionSettled !== undefined && previous && previous.at <= questionSettled) previous = undefined;
+  if (ownerOfflineSince !== undefined && previous && previous.at <= ownerOfflineSince) previous = undefined;
   if (previous && (previous.step === 3 || now - previous.at < config.ladder_min * 60_000)) return undefined;
   return { kind, activity, step: previous ? (previous.step + 1) as 2 | 3 : 1, at: now };
 }

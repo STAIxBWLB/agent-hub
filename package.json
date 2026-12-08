@@ -1,6 +1,6 @@
 {
   "name": "@staix/agent-hub",
-  "version": "0.55.0",
+  "version": "0.56.0",
   "sessionContract": {
     "claude": 1,
     "codex": 1
@@ -22,7 +22,7 @@
   },
   "dependencies": {
     "@staix/agent-mem": ">=0.50.0 <1.0.0",
-    "@staix/agent-review": "0.20.1",
+    "@staix/agent-review": "0.22.0",
     "@staix/cli-output": "0.1.6"
   },
   "devDependencies": {
