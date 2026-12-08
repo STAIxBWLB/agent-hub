@@ -947,7 +947,7 @@
     },
     {
       "id": "role-research-fallback-empty",
-      "file": "src/hub/daemon.ts",
+      "file": "src/hub/daemon-startup-roles.ts",
       "search": "preparedSessionRoleIdentities.set(peer, []);",
       "replacement": "preparedSessionRoleIdentities.delete(peer);",
       "testFile": "test/role-settings.test.ts",
@@ -1083,7 +1083,7 @@
     },
     {
       "id": "override-native-guidance",
-      "file": "src/hub/daemon.ts",
+      "file": "src/hub/daemon-startup-roles.ts",
       "search": "roleContract(peer, config.roles, selected, resolvedProfile, lifecycleConfig.mode !== \"off\")",
       "replacement": "roleContract(peer, config.roles, selected, config.profile, lifecycleConfig.mode !== \"off\")",
       "testFile": "test/profile-overrides-runtime.test.ts",
@@ -4435,7 +4435,7 @@
     },
     {
       "id": "conductor-recovery-startup-policy",
-      "file": "src/hub/daemon.ts",
+      "file": "src/hub/daemon-startup-config.ts",
       "search": "if (recoveryInitiator !== undefined) {",
       "replacement": "if (false) {",
       "testFile": "test/conductor-recovery-config.test.ts",
