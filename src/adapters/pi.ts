@@ -204,6 +204,8 @@ export class PiPeer extends BasePeer {
   private budgetGeneration = 0;
   private settledGeneration: number | undefined;
   private modelStep = 0;
+  // ponytail: shadow counts only observed admissions in memory. Persist session accounting before enforce.
+  private rotationCalls?: { session: string; count: number };
   private readonly observationScope = randomUUID();
   private emptyResumeVerified = false;
   private verifiedEmptyResume?: VerifiedEmptyResume;
@@ -301,6 +303,9 @@ export class PiPeer extends BasePeer {
   get nativeSession(): string | undefined {
     const session = this.recoveryMetadata().sessionId;
     return typeof session === "string" ? session : undefined;
+  }
+  get rotationModelCalls(): number | undefined {
+    return this.rotationCalls?.session === this.sessionId ? this.rotationCalls?.count : undefined;
   }
   get rotationQuiescence() {
     return {
@@ -513,7 +518,10 @@ export class PiPeer extends BasePeer {
             void this.sendTui({ type: "abort_budget", generation }).catch((error) => this.opts.log?.(`[${this.id}] elapsed budget stop could not reach Pi: ${(error as Error).message}`));
           }, Math.max(0, remaining));
         }
-    if (!denied && body.unit === "model_calls") this.modelStep++;
+    if (!denied && body.unit === "model_calls") {
+      this.modelStep++;
+      this.rotationCalls = { session, count: (this.rotationModelCalls ?? 0) + 1 };
+    }
     return Response.json({ decisions, ...(reservation ? { reservation } : {}) });
   }
 
@@ -617,6 +625,7 @@ export class PiPeer extends BasePeer {
     if ((this.opts.sessionId && state.data.sessionId !== this.opts.sessionId) || (this.opts.sessionFile && state.data.sessionFile !== this.opts.sessionFile)) {
       throw new Error("Pi get_state session identity does not match the requested recovery session");
     }
+    if (this.sessionId !== state.data.sessionId) this.rotationCalls = undefined;
     this.sessionId = state.data.sessionId; this.sessionFile = state.data.sessionFile;
     // The hub spawned this headless owner and get_state proved its session. Pin the same
     // identity a native extension claim uses, including fakes that do not load the extension.
@@ -994,6 +1003,7 @@ export class PiPeer extends BasePeer {
       if (!this.ownerClaimed) { this.ownerClaimed = true; this.ownerToken = String(event.ownerToken ?? ""); }
       this.approvalTurnAbort = event.approvalTurnAbort === true;
       this.fencedPrompt ||= event.fencedPrompt === true;
+      if (this.sessionId !== event.sessionId) this.rotationCalls = undefined;
       this.sessionId = String(event.sessionId ?? ""); this.sessionFile = String(event.sessionFile ?? "");
       this.ownerPid = Number.isInteger(event.pid) ? event.pid : undefined; this.ownerSignature = typeof event.signature === "string" ? event.signature : undefined;
       if ((this.opts.sessionId && this.sessionId !== this.opts.sessionId) || (this.opts.sessionFile && this.sessionFile !== this.opts.sessionFile)) { this.opts.log?.(`[${this.id}] Pi session identity mismatch`); return; }

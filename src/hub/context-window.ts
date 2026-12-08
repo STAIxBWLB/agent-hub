@@ -31,7 +31,7 @@ export const unknownContext = (): ContextView => ({ source: null, measuredAt: nu
 export class ContextWindows {
   private readings = new Map<string, ContextReading>();
   private high = new Map<string, { sessionId: string; crossed: boolean }>();
-  constructor(private cfg: ContextConfig, private crossing: (peer: string, reading: ContextReading) => unknown, private now: () => number = Date.now, private observe?: (peer: string, reading: ContextReading) => void) {
+  constructor(private cfg: ContextConfig, private crossing: (peer: string, reading: ContextReading) => unknown, private now: () => number = Date.now, private observe?: (peer: string, reading: ContextReading | undefined, session?: string, retained?: ContextReading) => void) {
     if (!Number.isFinite(cfg.gate) || cfg.gate < 0 || cfg.gate > 1 || !Number.isFinite(cfg.stale_min) || cfg.stale_min <= 0) throw new Error("context: gate must be 0..1 and stale_min positive");
   }
   report(peer: string, reading: ContextReading, currentSession: string | undefined): void {
@@ -53,10 +53,13 @@ export class ContextWindows {
     const reading = this.readings.get(peer);
     return { ...(reading ? { reading: { ...reading } } : {}), sessionId: currentSession, attached };
   }
-  /** Reconsider a held crossing after release, using only the still-fresh reading and current native session. */
+  /** Reconsider fresh pressure. Shadow also receives a current-session sample after it goes stale. */
   retry(peer: string, currentSession: string | undefined): void {
     const reading = this.readings.get(peer);
-    if (reading) this.report(peer, reading, currentSession);
+    const now = this.now();
+    const retained = reading && reading.sessionId === currentSession && positive(reading.measuredAt) && reading.measuredAt <= now ? reading : undefined;
+    if (retained && now - retained.measuredAt <= this.cfg.stale_min * 60_000) this.report(peer, retained, currentSession);
+    else this.observe?.(peer, undefined, currentSession, retained);
   }
   view(peer: string, currentSession: string | undefined, attached: boolean): ContextView {
     const r = this.readings.get(peer);

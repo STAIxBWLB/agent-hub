@@ -5953,6 +5953,16 @@ compaction. Nothing resets automatically.
 
 `budget.rotate` is off by default. Set `mode` to `shadow` to evaluate fresh native token readings, including when `context.gate` is off. `at_tokens` sets the threshold (default 200000). Shadow writes `rotation (shadow): <peer> would rotate: ...` once per crossing, and a fresh reading below the threshold re-arms it. It waits for known native turn and tool settlement and for queued, in-flight and unsettled deliveries to clear. It also checks the existing context checkpoint eligibility, which refuses private and PII work. A person-attached session, including a terminal or proxy frontend or a session whose ownership or running form is unknown, gets one `rotation:` notice per crossing. Shadow makes no checkpoint request and leaves sessions in place. `enforce` waits for the agent-mem handoff brief (agent-mem#796).
 
+Two additional shadow triggers run independently of the fresh token crossing.
+`after_calls` defaults to 300 and counts Pi model-call admissions observed in the
+current native session even when token occupancy is unknown. Other adapters have
+no call trigger. A new native session or daemon restart clears the observed
+count. `after_idle_min` defaults to 60 and requires the last valid current-session
+occupancy to be above `at_tokens`. The sample can outlive the freshness window
+only if no turn started or delivery reached the peer after it was measured.
+Activity and a reading at or below the token floor re-arm the idle notice.
+
+
 ## Context headroom admission for new work (#802)
 
 `context.max_assignment_used` is a separate, default-off admission threshold.

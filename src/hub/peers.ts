@@ -97,6 +97,7 @@ export interface PeerAdapter {
   /** An external native frontend the adapter has served and cannot yet rule out. */
   readonly nativeFrontendAttached?: boolean;
   /** Native turn and tool settlement for shadow rotation. Missing evidence leaves the safe point unproven. */
+  readonly rotationModelCalls?: number;
   readonly rotationQuiescence?: { turnEnded: boolean; toolCallOpen: boolean };
   /** An owned process remains whose exit is unconfirmed. */
   readonly pendingOwnedProcess?: boolean;

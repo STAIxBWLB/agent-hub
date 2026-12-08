@@ -3712,6 +3712,8 @@ export async function startDaemon(opts: DaemonOptions) {
       bus.publish(ask);
     });
   };
+  const rotationActivityAt = new Map<PeerId, number>();
+  const markRotationActivity = (peer: PeerId) => { rotationActivityAt.set(peer, Date.now()); };
   const observeShadowRotation = shadowRotationObserver({
     config: () => config.budget.rotate,
     owner: peer => bus.peers.get(peer),
@@ -3720,6 +3722,12 @@ export async function startDaemon(opts: DaemonOptions) {
     jcodeUnowned: peer => jcodeDetached.has(peer) || jcodeLaunches.has(peer) && !ownedLaunchServing(peer),
     frontendProxy: frontendProxyState,
     pendingDelivery: peer => bus.hasUnsettledDelivery(peer),
+    idleElapsed: (peer, measuredAt) => {
+      const activityAt = Math.max(rotationActivityAt.get(peer) ?? hubStartedAt, activeAt.get(peer) ?? hubStartedAt);
+      if (bus.peers.get(peer)?.state !== "idle" || activityAt >= measuredAt) return undefined;
+      const idleSince = Math.max(activityAt, turnEnded.get(peer) ?? hubStartedAt);
+      return Date.now() - idleSince;
+    },
     checkpointEligible: peer => {
       let eligible = false;
       void requestCheckpoint(peer, "context", () => { eligible = true; });
@@ -3990,6 +3998,7 @@ export async function startDaemon(opts: DaemonOptions) {
   /** A native turn whose transcript, not its hook payload, proved a person origin. Native prompt text is never available here, so the result stays private. */
   const pendingNativePerson = new Set<PeerId>();
   bus.onDeliver = (peer, originals) => {
+    markRotationActivity(peer);
     if (peer.includes("@")) return;
     recordInputs.set(peer, { owner: bus.peers.get(peer), originals: [...originals] });
     resetReviewObserverSessionIfChanged(peer);
@@ -4118,8 +4127,8 @@ export async function startDaemon(opts: DaemonOptions) {
     const turn = turns.get(peer);
     supervisionTurns.set(peer, { id: turn?.id ?? `supervision-${randomUUID()}`, at: turn?.start ?? Date.now(), ...(turn?.tokens ? { tokens: turn.tokens } : {}), ...(contextSession(peer) ? { session: contextSession(peer) } : {}) });
   };
-  bus.onPulled = (peer, originals) => { notePulledReviewInput(peer, originals); };
-  bus.onSteering = (peer, originals) => { try { noteSteeredReviewInput(peer, originals); } finally { noteRecordSteered(peer, originals); } };
+  bus.onPulled = (peer, originals) => { markRotationActivity(peer); notePulledReviewInput(peer, originals); };
+  bus.onSteering = (peer, originals) => { markRotationActivity(peer); try { noteSteeredReviewInput(peer, originals); } finally { noteRecordSteered(peer, originals); } };
   bus.onDeliveryFailed = peer => {
     pendingDeliveryTask.delete(peer); pendingPersonDelivery.delete(peer); deliveredAwaitingTurn.delete(peer); supervisionTurns.delete(peer);
     const pending = pendingReviewObserverInputs.get(peer);
@@ -7205,6 +7214,7 @@ export async function startDaemon(opts: DaemonOptions) {
     uiEvents.push({ seq: ++uiSequence, event: e });
     if (uiEvents.length > 200) uiEvents.shift();
     if (e.t === "state") {
+      if (e.state === "offline") markRotationActivity(e.peer);
       if (e.state === "offline") { modelBoundaries.delete(e.peer); modelLatches.forget(e.peer); hookModels.delete(e.peer); observedModels.delete(e.peer); }
       roomCommands.changed();
       log(`state ${e.peer} -> ${e.state}`);
@@ -7216,6 +7226,7 @@ export async function startDaemon(opts: DaemonOptions) {
       // still did its work under that attachment.
       if (e.state === "offline") { attachedNow.delete(e.peer); publishedCaps.delete(e.peer); applyPendingPermissionDefault(e.peer); }
       else if (!attachedNow.has(e.peer)) {
+        markRotationActivity(e.peer);
         attachedNow.add(e.peer);
         const peer = e.peer, attachment = ++attachments;
         tooled.set(peer, attachment);
@@ -7226,6 +7237,7 @@ export async function startDaemon(opts: DaemonOptions) {
       // The adapter's own state: a pause shows a busy peer as paused, and its turn goes on all the same.
       const busy = (bus.peers.get(e.peer)?.state ?? e.state) === "busy";
       if (busy && !open) {
+        markRotationActivity(e.peer);
         const delivery = pendingDeliveryTask.get(e.peer);
         pendingDeliveryTask.delete(e.peer);
         const attribution = taskAttribution(e.peer, delivery);
