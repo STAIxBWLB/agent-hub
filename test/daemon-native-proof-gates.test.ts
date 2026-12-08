@@ -14,11 +14,11 @@ import { isWsPeer } from "../src/adapters/channel-peer.ts";
 import type { Envelope } from "../src/hub/envelope.ts";
 
 const source = readFileSync(new URL("../src/hub/daemon.ts", import.meta.url), "utf8");
-function hostFunction(name: string, next: string, ports: Record<string, unknown>): (...args: any[]) => any {
-  const start = source.indexOf(`  ${name}`), end = source.indexOf(`  ${next}`, start);
+function hostFunction(name: string, next: string, ports: Record<string, unknown>, sourceFile = source): (...args: any[]) => any {
+  const start = sourceFile.indexOf(`  ${name}`), end = sourceFile.indexOf(`  ${next}`, start);
   expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
   const functionName = name.replace(/^(?:async )?function /, "").split("(")[0]!;
-  return runInNewContext(new Bun.Transpiler({ loader: "ts" }).transformSync(source.slice(start, end)) + `\n${functionName}`, ports);
+  return runInNewContext(new Bun.Transpiler({ loader: "ts" }).transformSync(sourceFile.slice(start, end)) + `\n${functionName}`, ports);
 }
 function hostBinding(name: string, ports: Record<string, unknown>): (...args: any[]) => any {
   const start = source.indexOf(`  const ${name} =`), end = source.indexOf(";\n", start);
@@ -49,7 +49,8 @@ test("#625 offline Codex clear reads native proof state only under the fixed res
     const isSupportedPeer = hostBinding("isSupportedPeer", policyPorts), readOnlyPeer = hostBinding("readOnlyPeer", policyPorts);
     expect(isSupportedPeer("codex")).toBe(true); expect(isSupportedPeer("foreign-unregistered")).toBe(false);
     expect(readOnlyPeer("locked")).toBe(true); expect(readOnlyPeer("codex")).toBe(false);
-    const frontendProxyState = hostFunction("function frontendProxyState(", "const manualPaused =", { isFixedBuiltinDefinition, definitionOf: () => definition });
+    const frontendProxyState = hostFunction("function frontendProxyState(", "return frontendProxyState;", { isFixedBuiltinDefinition, definitionOf: () => definition },
+      readFileSync(new URL("../src/hub/daemon-startup.ts", import.meta.url), "utf8"));
     const run = hostFunction("async function changePermission(", "async function permissionChange(", {
       isFixedBuiltinDefinition, isCodexPeer, definitionOf: () => definition, isSupportedPeer, readOnlyPeer,
       frontendProxyState,

@@ -118,7 +118,7 @@ test("#625 fixed-builtin status projection preserves Codex and Qwen notice codes
   }
 });
 
-const sources = ["daemon.ts", "control/recovery-messages.ts"].map(file =>
+const sources = ["daemon.ts", "daemon-startup.ts", "control/recovery-messages.ts"].map(file =>
   ts.createSourceFile(file, readFileSync(new URL(`../src/hub/${file}`, import.meta.url), "utf8"), ts.ScriptTarget.Latest, true));
 function hostFunctions(names: string[], ports: Record<string, unknown>): Record<string, (...args: any[]) => any> {
   const found = new Map<string, string>();

@@ -1,3 +1,8 @@
+import { createFrontendProxyState, createStartupSessionHello, openStartupJournal, restoreDaemonStartup, restoreStartupHolds, startupAdmission, startupCapabilities, startupLimits } from "./daemon-startup.ts";
+import { bindDaemonExternalStartup, bindDaemonPeerConfig, bindStartupPeerSettings, loadDaemonStartupConfig, startupConfigSources } from "./daemon-startup-config.ts";
+import { createStartupRoles } from "./daemon-startup-roles.ts";
+import { createDaemonStartupMemory } from "./daemon-startup-memory.ts";
+import { createStartupResearch } from "./daemon-startup-research.ts";
 import { hostedControlWebSocket, type HostLaunchOptions } from "./host.ts";
 import { PiRestartLedger, piExitReason, piRestartableReason } from "./pi-exit-policy.ts";
 import { dispatchControlMessage } from "./control/dispatch.ts";
@@ -28,7 +33,7 @@ import { RoomInvocations, roomInvocationHash } from "./room-invocations.ts";
 import { parseRemotePeerId, roomInvocationArgs, encodeRoomInvocationBody, type RoomReadInvocationRequest } from "../rooms/application.ts";
 import { assertNativeProofPorts } from "../adapters/native-proof-ports.ts";
 import { externalInstanceCatalog } from "../adapters/external-metadata.ts";
-import { externalInstanceBinding, sameExternalInstanceBinding, externalInstanceStateDir, readExternalInstanceRecord, writeExternalInstanceRecord, type ExternalInstanceBinding } from "./external-instance.ts";
+import { sameExternalInstanceBinding, externalInstanceStateDir, writeExternalInstanceRecord, type ExternalInstanceBinding } from "./external-instance.ts";
 import { OperationalAuthorityError, OPERATIONAL_PERSON_GUIDANCE, operationalRefusal, operationalRequestLabel, CONDUCTOR_DAEMON_OPERATIONS, CONDUCTOR_TASK_OPS, conductorLocalOperation } from "./operational-authority.ts";
 import { operationalView, redactBusEvent } from "./operational-view.ts";
 import { inspectSelectedOrphans, stopSelectedOrphan, orphanProcessPorts } from "./orphan-process.ts";
@@ -49,11 +54,11 @@ import { ReleaseAuthorizations, releaseAuthorizationError } from "./sdlc-release
 import { readCommittedReleasePolicy } from "./sdlc-release-policy.ts";
 import { parseReleaseGuardArgv, parseReleasePushUpdates } from "../cli/sdlc-release-guard.ts";
 import type { DocEvidence, ReleaseReportPolicy } from "./sdlc-release.ts";
-import { loadExternalAdapterDefinitions, readAdapterModuleDeclarations, externalModuleIdentity, externalModuleIdentityCurrent } from "../adapters/external-modules.ts";
+import { loadExternalAdapterDefinitions } from "../adapters/external-modules.ts";
 import { WsPeer, isWsPeer } from "../adapters/channel-peer.ts";
 import { claudeRelayParentEvidence, type ClaudeChannelEvidence } from "../adapters/claude-channel-evidence.ts";
 import { homeTag } from "./home-tag.ts";
-import { accountKey, accountKeyFor, baseAccount, handoffEvents, handoffSiblings, instanceAccountEnv as instanceAccountEnvOf, isClaudeAccountKind, isDeclaredReading, DEFAULT_ACCOUNT_LABEL, labelForHome } from "./accounts.ts";
+import { accountKey, accountKeyFor, baseAccount, handoffEvents, handoffSiblings, isClaudeAccountKind, isDeclaredReading, DEFAULT_ACCOUNT_LABEL, labelForHome } from "./accounts.ts";
 import { ownerToolEffect, canonicalWriteUnknown } from "./no-writes.ts";
 import { NativeHookLaunches, type NativeHookLaunch } from "./native-hook-launch.ts";
 import { InstructionReceipts } from "./instruction-receipt.ts";
@@ -94,7 +99,7 @@ import { VERSION_REFUSAL, configuredCommands, describe, isCompatId } from "../ad
 import { agentVersionsAsync, type AgentVersionRow } from "../cli/agents.ts";
 import { driftedAgents, noticeDrift, type DriftedAgent } from "./agent-drift.ts";
 import { jcodeMcpReady } from "../cli/jcode-mcp.ts";
-import { loadSdlc, readSpecEdit, sdlcConfig, sdlcGh, type SdlcConfig, type SdlcGh } from "./sdlc.ts";
+import { readSpecEdit, sdlcConfig, sdlcGh, type SdlcConfig, type SdlcGh } from "./sdlc.ts";
 import { runSdlcCheck } from "./sdlc-check.ts";
 import { planSdlcSync } from "./sdlc-sync.ts";
 import { startMcpEndpoint, type McpEndpoint, type McpHello, type McpSessionServer } from "./mcp-endpoint.ts";
@@ -103,15 +108,14 @@ import { requiredChecksFor } from "./sdlc-merge.ts";
 import { discoverInitChecks } from "../cli/init-required-checks.ts";
 import { type KeptRoster } from "./recovery-kept-roster.ts";
 import { claudePeer as defaultChannelPeer, claudeStateFile, isClaudeSessionUuid, ownTerminalRow, pathEvidence, transcriptPersisted } from "./claude-state.ts";
-import { peerRosterConfig, rosterAllows, staleInstanceKey, type PeerRoster } from "./roster.ts";
+import { rosterAllows, type PeerRoster } from "./roster.ts";
 import { KNOWN_PEERS, OPTIONAL_PEERS, PLANNER_PEERS, SUPPORTED_PEERS, START_MODE_PEERS, isSupportedPeer, STARTABLE_PEERS, isStartablePeer } from "../adapters/registry.ts";
 import { databaseBusySite, isDatabaseBusy, RecoveryDatabaseBusy } from "./recovery-error.ts";
-import { ADAPTERS, DEFAULT_REVIEW_POOL, REVIEW_POOL_KINDS, QUOTA_HANDOFF_PLATFORMS, retainNativeRouting, DAEMON_PORTS, definitionOf, createProjectAdapterCatalog, isFixedBuiltinDefinition } from "../adapters/registry.ts";
-import { definitionOf as builtinDefinitionOf, KNOWN_PEERS as BASE_KNOWN_PEERS, SUPPORTED_PEERS as BASE_SUPPORTED_PEERS, STARTABLE_PEERS as BASE_STARTABLE_PEERS } from "../adapters/registry.ts";
+import { ADAPTERS, QUOTA_HANDOFF_PLATFORMS, retainNativeRouting, DAEMON_PORTS, definitionOf, createProjectAdapterCatalog, isFixedBuiltinDefinition } from "../adapters/registry.ts";
+import { KNOWN_PEERS as BASE_KNOWN_PEERS, SUPPORTED_PEERS as BASE_SUPPORTED_PEERS, STARTABLE_PEERS as BASE_STARTABLE_PEERS } from "../adapters/registry.ts";
 import type { NativeFactsTranscript } from "../adapters/registry-types.ts";
 import type { ReviewScope } from "./review-scope.ts";
-import { checkJcodeInstanceHomes, instanceDefinitionOf, effectiveInstanceRoles, isPlannerOnly, validateInstances, type InstancesConfig, instancePeerIds } from "./instances.ts";
-import { readInstanceConfig, readInstanceConfigLayers } from "./instance-config.ts";
+import { checkJcodeInstanceHomes, instanceDefinitionOf, isPlannerOnly, type InstancesConfig, instancePeerIds } from "./instances.ts";
 import { instanceBudgetHooks, projectBudgetHeadroom } from "./instance-budget.ts";
 import { resolveInstanceExecutionCwd } from "./instance-execution.ts";
 import { presetStatusById } from "../adapters/presets.ts";
@@ -143,13 +147,11 @@ import { ALL_MACHINE_LOCAL, configRefusal, configRepositoryPresent, configTracke
 import { instructedExecution, type InstructedExecution } from "./instructed-exact.ts";
 import { authorizeConfigLeaf, configApply, configIdentityScope, configChanges, validateRawConfig, validateEffectiveConfig } from "./config-apply.ts";
 import { resolveSettledRoles } from "./settled-roles.ts";
-import { CONFIG_SOURCE_FILES, configFingerprint, configSourceTexts, parseConfigSources, type ConfigSourceTexts, type ConfigSources } from "./config-reload.ts";
-import { authorizeConductorRecovery, assertConductorRecovery, RecoveryAuthorityError } from "./recovery-authority.ts";
-import { captureRecoveryPolicy, readRecoveryPolicyInputs, recoveryRoutingFallback } from "./recovery-policy.ts";
-import { readOperation, atomicPrivateJSON } from "./recovery-store.ts";
+import { CONFIG_SOURCE_FILES, configFingerprint, configSourceTexts, parseConfigSources, type ConfigSources } from "./config-reload.ts";
+import { recoveryRoutingFallback } from "./recovery-policy.ts";
+import { atomicPrivateJSON } from "./recovery-store.ts";
 import { packageDigest } from "../cli/recovery-package.ts";
 import { registeredProjects } from "../cli/upgrade.ts";
-import { conductorRecoveryBinding } from "../cli/conductor-recovery.ts";
 import { createConfigEditor } from "./config-edit-host.ts";
 import { readEditable } from "./config-edit.ts";
 import { eventLog, readEvents, turnModelFields, type HubEvent, type RoleIdentity, type TurnEdits } from "./events.ts";
@@ -192,7 +194,6 @@ import { isClaudeImplementerPeer } from "../adapters/claude-implementer.ts";
 import { isReviewerPrintPeer, reviewerNoVerdictLine, reviewerUnavailableReason, ReviewerUnavailableError, REVIEWER_FALLBACK_UNCONFIRMED, type ReviewerPrintPeer } from "../adapters/reviewer-print.ts";
 import type { OwnedInputContext } from "../adapters/claude-print-child.ts";
 import { createReviewerMcpSession, type ReviewerToolName } from "../adapters/reviewer-mcp.ts";
-import { reviewerPoolConfig } from "./reviewer-pool-config.ts";
 import { DEFAULT_REVIEW_MAX_MINUTES, DEFAULT_REVIEW_UNKNOWN_QUOTA, reviewBudgetPolicyDescription, reviewerAccountingIntegrity, reviewerAccountingRelevant } from "./review-budget.ts";
 import { reviewDiff } from "../adapters/claude-print.ts";
 import { Capture } from "../memory/capture.ts";
@@ -215,10 +216,10 @@ import { canonicalPath, realPath, hubHome, daemonProjectContext, projectChildEnv
 import { HandoffRefusal, checkTarget, handoffCatchUpRow, handoffChunks, handoffConnectFailure, handoffLogGate, handoffStateGate, handoffTargetStopped, handoffEventFor, type HandoffEvent } from "./handoff.ts";
 import { mainCheckoutBranch, mainCheckoutWarning } from "./main-checkout.ts";
 import type { BusEvent, PublishResult } from "./bus.ts";
-import { QUESTION_TOOLS, CONDUCTOR_TOOLS, CONDUCTOR_TOOL_NAMES, IMPLEMENTER_HUB_TOOL_NAMES, roleContract, TASK_TOOL_NAMES, TASK_TOOLS, GUIDANCE_TOOL_NAMES, DEFAULT_ROLES, profileTaskTools, sessionTitleTools } from "./hub-tools.ts";
+import { QUESTION_TOOLS, CONDUCTOR_TOOLS, CONDUCTOR_TOOL_NAMES, IMPLEMENTER_HUB_TOOL_NAMES, TASK_TOOL_NAMES, TASK_TOOLS, GUIDANCE_TOOL_NAMES, DEFAULT_ROLES, profileTaskTools, sessionTitleTools } from "./hub-tools.ts";
 import { readShare, shareView, type CapabilityManifest, effectiveClass } from "./capabilities.ts";
 import { invocationApproval, checkArgs, DEFAULT_TIMEOUT_S, InvocationLedger, invocationRefusal, refusedBy, renderInvocationResult, requestText, type InvocationOutcome, type InvocationRow } from "./invocations.ts";
-import { Conductor, ConductorHolds, conductorPeer, requireConductor, conductorProgressSink, type ConductEvent } from "./conductor.ts";
+import { Conductor, conductorPeer, requireConductor, conductorProgressSink, type ConductEvent } from "./conductor.ts";
 import { SupervisionFeed, holdNoticeDelivery } from "./supervision.ts";
 import { MAX_REFS, taskRevision, type SupervisionFacts, type SupervisionHistoryFact } from "./supervision-rules.ts";
 import { ProposalStore, SupervisionProposals, type SupervisionProposal } from "./supervision-proposals.ts";
@@ -232,7 +233,7 @@ import { autonomyConsentStateDir, createAutonomyConsent, type AutonomyConsentVal
 import { insideRoot } from "./path-policy.ts";
 import { autonomyPreset, autonomyEnvironment, planAutonomy, autonomyRemovalKeys, autonomyStatus, type AutonomyEnvironment, type AutonomyPeer } from "./autonomy.ts";
 import { readAutonomyDefaults } from "./autonomy-defaults.ts";
-import { AUTONOMY_UNDO, autonomyOwnershipDigest, autonomyUndoKeys, writeAutonomyPreset, LEARN_CHECKLIST, projectSettings, checkSettingValue, pendingUndo, pendingUndoIdentity, readOverlay, restoredValue, routingCandidate, storedLocally, sharedValue, settingDef as instanceSettingDef, settingRefusal, settingRows, settingText, undoSetting, valueAt, writeConfigSetting, writeRoutingSetting, type SettingAuthority, type SettingSource, type SettingDef, type SettingRow, type SettingValue, type UndoIdentity, ignoredLine } from "./settings.ts";
+import { AUTONOMY_UNDO, autonomyOwnershipDigest, autonomyUndoKeys, writeAutonomyPreset, LEARN_CHECKLIST, projectSettings, checkSettingValue, pendingUndo, pendingUndoIdentity, readOverlay, restoredValue, routingCandidate, storedLocally, sharedValue, settingRefusal, settingRows, settingText, undoSetting, valueAt, writeConfigSetting, writeRoutingSetting, type SettingAuthority, type SettingSource, type SettingDef, type SettingRow, type SettingValue, type UndoIdentity, ignoredLine } from "./settings.ts";
 import { githubOriginRepository, githubRemoteRepository } from "./task-repository.ts";
 import { TaskWorktrees, originVerdict } from "./task-worktree.ts";
 import { displayPath, shelfInsideRoot, partition, readWorktreeFacts, type ShelfRow } from "./worktree-shelf.ts";
@@ -240,22 +241,19 @@ import { PrObservations, refreshPrStates, refreshTargets } from "./worktree-prs.
 import { Bus } from "./bus.ts";
 import { queueResolveChoices, queueResolveCommand } from "./person-command.ts";
 import { attribute, deliveryTask, type TaskAttribution } from "./attribution.ts";
-import { ACCEPTED_SETTLE_TIMEOUT_REASON, DeliveryJournal } from "./delivery-journal.ts";
+import { ACCEPTED_SETTLE_TIMEOUT_REASON } from "./delivery-journal.ts";
 import { assertHubDbCompatible } from "./db-schema.ts";
 import { startDashboard, type DashboardSession } from "./ui.ts";
 import { codeGroup } from "./task-code-group.ts";
 import { ControlClient, DAEMON_FEATURES, HANDOFF_LOOKUP_CONNECT_MS, HANDOFF_LOOKUP_REQUEST_MS, PROTOCOL, PROTOCOL_MIN, readControl, stateDirFor } from "./control-client.ts";
-import { BRIDGE_PROTOCOL_RELEASES, DEFAULT_BRIDGE_WINDOW, bridgeProtocolWindow, bridgeWindowSettings, negotiateProtocol, protocolWindow } from "./protocol-window.ts";
+import { negotiateProtocol, protocolWindow } from "./protocol-window.ts";
 import { attachEvent, originOf, type Origin } from "./provenance.ts";
 import { mintSessionId, sessionGate } from "./session-identity.ts";
 import { MAX_HOP, isInvocationKind, newEnvelope, replyParent, sanitize, USER, type Envelope, type PeerId } from "./envelope.ts";
-import { BasePeer, type FrontendProxyPort, type PeerAdapter, type PeerTakeoverClaim } from "./peers.ts";
+import { BasePeer, type PeerAdapter, type PeerTakeoverClaim } from "./peers.ts";
 import { ClaudeTodoSource, DoingTracker, DOING_STUB, SESSION_TITLE_HINT, sessionTitleText, sessionTitleBindings, unnamedSessionLabel, type DoingKind, type PeerDoing, type TitleCursor } from "./peer-doing.ts";
 import { MemoryClient } from "../memory/client.ts";
 import { VERSION, displayVersion } from "../version.ts";
-import { appendRecords, ResearchTail, taskRecords } from "./research.ts";
-import { readEvidence } from "./research-record.ts";
-import { memoryFigures, onlyTaskMemory, UNKNOWN_MEMORY_FIGURES, type MemoryFigures } from "./research-memory.ts";
 import { parseResearchRunners } from "./research-runner.ts";
 import { benchReport, MIN_ATTEMPTS, readRuns, runSummary, type Measures, type RunSummary } from "./bench.ts";
 import { projectChain } from "@staix/agent-mem";
@@ -264,36 +262,31 @@ import { conflictsOf } from "./conflicts.ts";
 import { Facts, FACTS_PREFIX, type FactScope } from "./facts.ts";
 import { EditEvidence, editGuard } from "./edit-guard.ts";
 import { crashPlan, lossNotice, openCrashNotices, readSessions, removeSessions, writeSessions, type CrashNotice, type SessionsFile } from "./crash.ts";
-import type { JournalDelivery } from "./delivery-journal.ts";
-import { Limiter, PROJECT_LIMITS, type LimitsConfig } from "./limits.ts";
 import { soleWorktree, branchHeads, changedPaths, dirtySubmodules, submodulePaths, knownChangedPaths, hasTree, headState, headMoveCursor, incomingHeadPaths, repoOf, snapshot, SnapshotBudgetExceeded, SnapshotCooldown, budgetNow, Turns, type SnapshotBudget, type HeadMoveCursor, type Repo, type TurnRecord } from "./snapshots.ts";
-import { readRecoveryWaivers, readRestartSnapshot, restartPath, type RecoveryPhase, type RestartPeerSnapshot } from "./restart.ts";
+import { readRecoveryWaivers, type RecoveryPhase, type RestartPeerSnapshot } from "./restart.ts";
 import { consumeRecoveryContinuity, readRecoveryContinuity, retireRecoveryContinuity } from "./recovery-continuity.ts";
 import { shellQuote, publishTerminalLaunch, launcherOf, orcaExecutable } from "../cli/terminal-recovery.ts";
 import { OrcaPaneWatch, orcaAgentRunner } from "./orca-state.ts";
 import { TerminalLaunches, terminalOwnerReads } from "./terminal-launch.ts";
 
-import { peerStartConfig, PEER_START_RETRY_MS, startModeOf, type PeerStartConfig, type StartMode } from "./start-mode.ts";
+import { PEER_START_RETRY_MS, startModeOf, type StartMode } from "./start-mode.ts";
 import { hasKimiHubMcp } from "../cli/kimi-mcp.ts";
 import type { TerminalOpener } from "./terminal-open.ts";
 import { isHubWritePath, grantablePath, isPermissionMode, permissionBoundary, permissionDefaults, permissionGrant, PI_EDIT_TOOLS, type PermissionMode } from "./permission-mode.ts";
 import { ContextWindows, readNativeContext } from "./context-window.ts";
 import { shadowRotationObserver } from "./rotation.ts";
 import { detectTooling } from "./tooling.ts";
-import { CaptureStore, configuredPolicy, recordsEnabled, looksSecret, DEFAULT_LEASE_MS, memoryHome, SUGGESTED, taskKey, type CandidateStore, type MemoryStore, type GoalView, type Suggested, type View as MemoryView } from "@staix/agent-mem";
-import { memoryProjectKey } from "@staix/agent-mem";
-import { AGENT_MEM_VERSION, MEMORY_SPLIT_INCOMPLETE, createMemoryPolicyVersion, memoryProjectFor, openProfileMemory, openProfileCandidates, MemoryProfileBinding, type UnboundMemoryProfileReceipt } from "./memory-profile.ts";
+import { CaptureStore, configuredPolicy, recordsEnabled, looksSecret, DEFAULT_LEASE_MS, memoryHome, SUGGESTED, taskKey, type CandidateStore, type GoalView, type Suggested, type View as MemoryView } from "@staix/agent-mem";
+import { AGENT_MEM_VERSION, createMemoryPolicyVersion, memoryProjectFor, openProfileCandidates, MemoryProfileBinding, type UnboundMemoryProfileReceipt } from "./memory-profile.ts";
 import { syncMemory, createIntentBriefSource, createStandalonePolicy } from "@staix/agent-mem";
 import { SourceRegistry, SOURCE_UTF8_PROJECTION_VERSION, type SourceMeta } from "./sources.ts";
 import { evidenceSnapshotKey, readEvidenceSource } from "./source-read.ts";
 import { MEMORY_READ_TOOLS, memoryRead, validateMemoryRead } from "./read-tools.ts";
 import { nativeRecall } from "../memory/recall.ts";
-import { promotionScreen, withoutPii, mentionsPrivatePath } from "./memory-policy.ts";
-import { hostPlacementAttestation, memorySyncErrorText, writerRefusalOf, type WriterRefusal } from "./memory-sync-attestation.ts";
-import { classifyMemorySyncFailure, initialMemorySyncState, memorySyncDeclinedDetails, memorySyncFailureDetailHash, memorySyncView, memorySyncNextStep, memorySyncPlacementCounts, reduceMemorySync } from "./memory-sync-state.ts";
-import { createMemorySyncPolicy, inspectDeclinedMemoryRows } from "./memory-sync-policy.ts";
+import { withoutPii, mentionsPrivatePath } from "./memory-policy.ts";
+import { memorySyncView } from "./memory-sync-state.ts";
 
-import { CONFIG_FILES, DEFAULT_CONFIG as declarationDefaults, loadConfig as loadDeclarationConfig, loadConductorPolicy, mlxLaunchProblem, type HubConfig } from "./config.ts";
+import { CONFIG_FILES, DEFAULT_CONFIG as declarationDefaults, loadConfig as loadDeclarationConfig, mlxLaunchProblem, type HubConfig } from "./config.ts";
 import { taskOpBody as runTaskOpBody } from "./control/hub-tools.ts";
 import { uiAction as runUiAction } from "./control/ui-actions.ts";
 import type { DaemonScope, NativeTurnStart, ImplementerFailureEntry, GuidanceProbeRequestContext, ModelGrant, ReceiptSurface, RoadmapDrift, TitleResult, VisualFilePolicy } from "./control/scope.ts";
@@ -600,59 +593,15 @@ export async function startDaemon(opts: DaemonOptions) {
   const startupCleanup: (() => void | Promise<void>)[] = [];
   let ready = false;
   try {
-  let startupLayers: ReturnType<typeof readInstanceConfigLayers>;
-  let recoveryConfiguration: HubConfig | undefined, recoveryRouting: Routing | undefined, recoverySources: ConfigSourceTexts | undefined, recoveryDefaultRouting: string | undefined;
-  const recoveryInitiator = process.env.AGENTHUB_RECOVERY_CONDUCTOR;
-  if (recoveryInitiator !== undefined) {
-    // Before module imports or factories: the exact startup snapshot must match the source-issued policy.
-    try {
-      const operationId = process.env.AGENTHUB_RECOVERY_OPERATION;
-      if (!operationId) throw new RecoveryAuthorityError();
-      const operation = readOperation<import("../cli/upgrade.ts").RecoveryOperation>(operationId);
-      if (!operation || operation.id !== operationId) throw new RecoveryAuthorityError();
-      const snapshot = readRestartSnapshot(opts.stateDir, { projectRoot: opts.cwd, projectId, operationId });
-      if (!snapshot) throw new RecoveryAuthorityError();
-      const inputs = readRecoveryPolicyInputs(opts.cwd, operation.conductorRoutingDefaults?.[projectId]);
-      const candidate = loadConfig(opts.cwd, inputs.layers, inputs.routing.retired ?? [], []);
-      const expected = conductorRecoveryBinding(operation, { root: opts.cwd, id: projectId, stateDir: opts.stateDir }, recoveryInitiator, { config: candidate, inputs });
-      if (expected.sourceInstanceId !== snapshot.sourceInstanceId || expected.targetRoot !== resolve(import.meta.dir, "../..") || expected.targetDigest !== sourcePackageDigest) throw new RecoveryAuthorityError();
-      const proof = authorizeConductorRecovery(opts.stateDir, expected, () => { const value = captureRecoveryPolicy({ root: opts.cwd, id: projectId, stateDir: opts.stateDir }, recoveryInitiator, candidate, inputs); return value.policyDigest === expected.policyDigest && value.boardDigest === expected.boardDigest; });
-      assertConductorRecovery(proof);
-      startupLayers = inputs.layers; recoveryConfiguration = candidate; recoveryRouting = inputs.routing; recoverySources = inputs.texts; recoveryDefaultRouting = inputs.routingFallback;
-    } catch { throw new RecoveryAuthorityError(); }
-    delete process.env.AGENTHUB_RECOVERY_CONDUCTOR;
-    delete process.env.AGENTHUB_RECOVERY_CONTINUATION;
-    if (process.env.AGENTHUB_PEER_ID === recoveryInitiator) delete process.env.AGENTHUB_PEER_ID;
-  } else {
-    try { startupLayers = readInstanceConfigLayers(opts.cwd); }
-    catch (error) { if (!opts.config) throw error; startupLayers = []; }
-  } // Explicit embeddings may ignore unreadable file config; no code is loaded from it.
+  const { startupLayers, recoveryConfiguration, recoveryRouting, recoverySources, recoveryDefaultRouting } = startupConfigSources({
+    opts, projectId, sourcePackageDigest, loadConfig,
+  });
   const externalAdapterRefusals: import("../adapters/external-modules.ts").ExternalAdapterRefusalRecord[] = [];
   const externalDefinitions = await loadExternalAdapterDefinitions(opts.cwd, startupLayers, refusal => externalAdapterRefusals.push(refusal));
-  const externalAdapters = externalDefinitions.map(({ kind, displayName }) => ({ kind, displayName }));
-  const externalIds = new Set(externalAdapters.map(item => item.kind));
-  const moduleDeclarations = readAdapterModuleDeclarations(opts.cwd, startupLayers).modules;
-  const startupDeclarationRows = readInstanceConfig(opts.cwd, startupLayers, externalDefinitions).declaredExternalInstances ?? [];
-  const loadedConfig = recoveryConfiguration ?? (opts.config ? { ...opts.config, adapter_modules: moduleDeclarations.length ? moduleDeclarations : undefined }
-    : loadConfig(opts.cwd, startupLayers, undefined, externalDefinitions));
-  reviewerPoolConfig(loadedConfig.review, DEFAULT_REVIEW_POOL, REVIEW_POOL_KINDS);
-  const lifecycleConfig = opts.sdlc ?? loadSdlc(opts.cwd, VERSION);
-  /** The file's lifecycle as the status and settings views report it; a supplied fixture config stands in for it. */
-  const readSdlcFile = () => opts.sdlc ?? loadSdlc(opts.cwd, VERSION);
-  
-  // Preserve embedding-owned policy references, but never publish reloads into shared defaults.
-  const ownedConfig = Object.fromEntries(Object.entries(loadedConfig).map(([key, value]) => [key, !opts.config || value === (DEFAULT_CONFIG as unknown as Record<string, unknown>)[key] ? structuredClone(value) : value])) as unknown as HubConfig;
-  const adapterCatalog = createProjectAdapterCatalog(loadedConfig.adapters, externalDefinitions);
-  const configuredIds = adapterCatalog.definitions.filter(d => !builtinDefinitionOf(d.kind)).map(d => d.kind);
-  const declarations = validateInstances(loadedConfig.instances, adapterCatalog);
-  checkJcodeInstanceHomes(declarations, loadedConfig.jcode_home); // #685: one native home per Jcode, at startup and never partially
-  const extraIds = Object.keys(declarations);
-  // #450 I3: channel extras (Claude) attach from the person's terminal; the hub never starts them and their hello is admitted.
-  const channelExtras = extraIds.filter(id => adapterCatalog.definitionOf(id, declarations)?.attach?.externalHello === true);
-  // #624: every Claude peer whose own state files the daemon reads, keyed on the Claude transport, never on channel-plugin
-  // (agy is a channel-plugin peer with no Claude state): the builtin, then its declared instances.
-  const channelPeers = [...ADAPTERS.filter(definition => definition.transport === "claude-channel").map(definition => definition.kind),
-    ...channelExtras.filter(id => adapterCatalog.definitionOf(id, declarations)?.transport === "claude-channel")];
+  const {
+    externalAdapters, externalIds, moduleDeclarations, startupDeclarationRows, loadedConfig, lifecycleConfig, readSdlcFile,
+    ownedConfig, adapterCatalog, configuredIds, declarations, extraIds, channelExtras, channelPeers,
+  } = loadDaemonStartupConfig({ opts, startupLayers, recoveryConfiguration, externalDefinitions, loadConfig, defaultConfig: DEFAULT_CONFIG });
   const executionRoots = new Map<string, string>();
   const invocationRequestSignal = new AsyncLocalStorage<{ signal: AbortSignal; current: () => boolean }>();
   const childToolAuthority = new AsyncLocalStorage<{ by: string; current: () => boolean }>();
@@ -684,93 +633,16 @@ export async function startDaemon(opts: DaemonOptions) {
   const verifiedTerminalRootsThisTurn = new Set<object>();
   const reviewerUnavailable = new Map<string, string>();
   const reviewerToolObservers = new Map<string, (task: number, tool: ReviewerToolName, refusal?: string) => void>();
-  const roles = { ...Object.fromEntries(adapterCatalog.definitions.filter(d => configuredIds.includes(d.kind)).map(d => [d.kind, [...d.roles]])), ...loadedConfig.roles };
-  const permissionModesFromInstances: Record<string, PermissionMode> = {};
-  const startModesFromInstances: PeerStartConfig = {};
-  const instancePermissionSources: NonNullable<HubConfig["permission_default_sources"]> = {};
-  for (const [id, declaration] of Object.entries(declarations)) {
-    roles[id] = effectiveInstanceRoles(id, declarations, loadedConfig.roles, adapterCatalog);
-    if (!channelExtras.includes(id)) startModesFromInstances[id] = { start_mode: "headless" };
-    if (declaration.permission_mode !== undefined) {
-      permissionModesFromInstances[id] = declaration.permission_mode;
-      instancePermissionSources[id] = { mode: declaration.permission_mode, source: ".agenthub/config.local.json" };
-    }
-  }
-  const config: HubConfig = { ...ownedConfig, ...(extraIds.length ? { instances: declarations } : {}),
-    roster: peerRosterConfig(loadedConfig.roster, declarations, adapterCatalog, moduleDeclarations.length > 0),
-    permission_modes: { ...permissionModesFromInstances, ...permissionDefaults(loadedConfig.permission_modes, declarations, adapterCatalog) },
-    peers: { ...startModesFromInstances, ...peerStartConfig(loadedConfig.peers, declarations, adapterCatalog) },
-    ...(extraIds.length ? { permission_default_sources: { ...instancePermissionSources, ...loadedConfig.permission_default_sources } } : {}),
-    roles, conductor: { ...DEFAULT_CONFIG.conductor, ...loadedConfig.conductor } };
-  const [[oldestBridgeProtocol]] = BRIDGE_PROTOCOL_RELEASES;
-  const bridgeSettings = bridgeWindowSettings(config.upgrade);
-  const requestedBridgeWindow = bridgeProtocolWindow(bridgeSettings, oldestBridgeProtocol, Date.now());
-  const bridgeProtocolFloorLimited = requestedBridgeWindow.vMin < PROTOCOL_MIN
-    && (bridgeSettings.bridge_window_days > DEFAULT_BRIDGE_WINDOW.bridge_window_days
-      || bridgeSettings.bridge_window_min > DEFAULT_BRIDGE_WINDOW.bridge_window_min);
-  const acceptedBridgeWindow = { v: PROTOCOL, vMin: Math.max(PROTOCOL_MIN, requestedBridgeWindow.vMin) };
-  // The resolver and catalogs are bound to this daemon, never published into the process-global builtin registry.
-  const definitionOf = (peer: string) => adapterCatalog.definitionOf(peer, declarations);
+  const { config, definitionOf, bridgeProtocolFloorLimited, acceptedBridgeWindow } = bindDaemonPeerConfig({
+    adapterCatalog, configuredIds, declarations, loadedConfig, ownedConfig, channelExtras, extraIds, moduleDeclarations, defaultConfig: DEFAULT_CONFIG,
+  });
   const externalInstanceIds = extraIds.filter(id => externalIds.has(declarations[id]!.kind));
-  // Instance declarations and their effective role ceiling are restart-bound, even for a fresh native session.
-  const externalStartupPolicies = new Map(externalInstanceIds.map(id => [id, { declaration: structuredClone(declarations[id]!), roles: [...(config.roles[id] ?? [])] }]));
-  const externalRefusedRows = new Map(startupDeclarationRows.map(row => [row.id, row]));
-  const allExternalInstanceIds = () => [...new Set([...(restored?.peers ?? []).filter(row => row.externalInstance).map(row => row.id), ...externalInstanceIds, ...externalRefusedRows.keys()])];
+  const { externalRefusedRows, allExternalInstanceIds, externalEvidence, externalWorkspaceIdentity, captureExternalBinding, retainedExternalBinding } = bindDaemonExternalStartup({
+    opts, config, declarations, definitionOf, externalInstanceIds, startupDeclarationRows, externalDefinitions,
+    externalBindings, externalSessions, resolveExecutionCwd,
+    get restored() { return restored; },
+  });
   const isExternalInstance = (peer: string) => externalInstanceIds.includes(peer);
-  // ponytail: each instance costs about 10 synchronous Git calls per fresh turn (64 instances maximum);
-  // a stat-keyed evidence cache is the upgrade path, preserving fresh effect-boundary rechecks.
-  const externalEvidenceThisTurn = new Map<string, { binding: ExternalInstanceBinding; workspace: string } | undefined>();
-  let externalEvidenceExpiryQueued = false;
-  function externalEvidence(peer: string, fresh = false): { binding: ExternalInstanceBinding; workspace: string } | undefined {
-    if (!fresh && externalEvidenceThisTurn.has(peer)) return externalEvidenceThisTurn.get(peer);
-    let evidence: { binding: ExternalInstanceBinding; workspace: string } | undefined;
-    try {
-      if (externalRefusedRows.has(peer)) throw new Error("external instance module refused");
-      const binding = captureExternalBinding(peer);
-      const retained = externalBindings.get(peer);
-      if (retained && !sameExternalInstanceBinding(retained, binding)) throw new Error("external instance binding changed");
-      evidence = { binding, workspace: externalWorkspaceIdentity(binding.executionCwd) };
-      externalBindings.set(peer, binding);
-    } catch { /* Unavailable evidence is cached only for this synchronous turn, never authority. */ }
-    externalEvidenceThisTurn.set(peer, evidence);
-    if (!externalEvidenceExpiryQueued) {
-      externalEvidenceExpiryQueued = true;
-      queueMicrotask(() => { externalEvidenceThisTurn.clear(); externalEvidenceExpiryQueued = false; });
-    }
-    return evidence;
-  }
-  function externalWorkspaceIdentity(cwd: string): string {
-    const info = lstatSync(cwd);
-    if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("external workspace directory changed");
-    const branch = hubGitSync(["-C", cwd, "symbolic-ref", "-q", "HEAD"], { encoding: "utf8", timeout: 1000, maxBuffer: 4096 });
-    if (branch.error || branch.status !== 0 && branch.status !== 1) throw new Error("external workspace branch evidence unavailable");
-    return `${info.dev}:${info.ino}:${branch.status === 0 ? branch.stdout.trim() : "detached"}`;
-  }
-  function captureExternalBinding(peer: string, resumeSessionId?: string): ExternalInstanceBinding {
-    const definition = definitionOf(peer), identity = definition && externalModuleIdentity(definition);
-    if (!identity || !externalModuleIdentityCurrent(definition!)) throw new Error("external instance module binding changed");
-    const current = readInstanceConfig(opts.cwd, undefined, externalDefinitions);
-    const declaration = current.instances?.[peer];
-    if (!declaration || declaration.kind !== declarations[peer]?.kind) throw new Error("external instance declaration changed");
-    const policy = loadConductorPolicy(opts.cwd, undefined, current, DEFAULT_ROLES);
-    const currentRoles = effectiveInstanceRoles(peer, current.instances, policy.roles, current.catalog);
-    const cwd = resolveExecutionCwd(peer, current.instances, currentRoles, current.catalog);
-    const binding = externalInstanceBinding(identity, peer, declaration, currentRoles, cwd);
-    const startup = externalStartupPolicies.get(peer);
-    if (!startup || binding.policyDigest !== externalInstanceBinding(identity, peer, startup.declaration, startup.roles, cwd).policyDigest) throw new Error("external instance policy changed; restart the hub before starting under its new policy");
-    const record = readExternalInstanceRecord(opts.stateDir, peer);
-    const sameBinding = record && sameExternalInstanceBinding(record.externalInstance, binding);
-    if (resumeSessionId !== undefined) {
-      if (record && !sameBinding) throw new Error("external instance retained record binding changed");
-      if (!record || record.sessionId !== resumeSessionId) throw new Error("external instance resume requires its recorded native session id");
-    }
-    if (sameBinding) externalSessions.set(peer, record.sessionId);
-    else externalSessions.delete(peer); // Changed continuity does not prevent a person's fresh session. Successful start replaces the record.
-    return binding;
-  }
-  function retainedExternalBinding(peer: string, fresh = false): ExternalInstanceBinding | undefined {
-    return externalEvidence(peer, fresh)?.binding;
-  }
   const KNOWN_PEERS: readonly string[] = [...BASE_KNOWN_PEERS, ...configuredIds, ...extraIds];
   const SUPPORTED_PEERS: readonly string[] = [...BASE_SUPPORTED_PEERS, ...configuredIds, ...extraIds];
   const STARTABLE_PEERS: readonly string[] = [...BASE_STARTABLE_PEERS, ...configuredIds, ...extraIds.filter(id => !channelExtras.includes(id))];
@@ -803,31 +675,10 @@ export async function startDaemon(opts: DaemonOptions) {
   });
     const reviewOnlyItem = (peer: string, env: Envelope): boolean => env.from === USER || env.from === HUB && (env.kind === "review" || (env.kind === "task" && env.to?.includes(peer) === true));
   const readOnlyPeer = (peer: string): boolean => declarations[peer]?.readOnly === true;
-  const SETTINGS = projectSettings(declarations, adapterCatalog);
-  // #225: a roster key whose instance was undeclared has no row of its own. The only thing a person can do with it is delete it,
-  // so it gets a boolean roster row that checkSettingValue below only accepts as a removal.
-  const staleRosterKey = (key: unknown): string | undefined => {
-    const peer = typeof key === "string" && key.startsWith("roster.") ? key.slice("roster.".length) : undefined;
-    return peer !== undefined && !declarations[peer] && Object.hasOwn(config.roster, peer) && staleInstanceKey(peer, adapterCatalog) ? peer : undefined;
-  };
-  const settingDef = (key: unknown): SettingDef | string => {
-    const found = instanceSettingDef(key, declarations, adapterCatalog), stale = staleRosterKey(key);
-    return typeof found === "string" && stale ? { key: `roster.${stale}`, group: "Roster", label: `${stale}: stale roster key (instance no longer declared)`, type: "boolean", store: "config", applies: "live", risk: "raises", floor: false, path: ["roster", stale] } : found;
-  };
-  // #514b: undo resolves the managed checklist key, which is not a settings row, and every other key through the project-scoped lookup above (declared instances, the adapter catalog, a stale roster key).
-  const undoableDef = (key: unknown): SettingDef | string => key === AUTONOMY_UNDO.key ? AUTONOMY_UNDO : key === LEARN_CHECKLIST.key ? LEARN_CHECKLIST : settingDef(key);
-  // #1810/#1941: declared kinds use `<kind>:<label>` or `<kind>:default`; other kinds keep the bare key.
-  // An account key resolves to itself, and no peer id contains a colon.
-  // Any peer that carries an `accountLabel` (the channel peer does) reports it; this is a read of a display label, not a host branch on the peer class.
-  // A session's label comes from its home; a daemon-owned instance's from its declared `account` (#1810 AC3), so both budget under `<kind>:<label>`.
-  const peerAccountLabel = (peer: string): string | undefined => (bus.peers.get(peer) as { accountLabel?: string } | undefined)?.accountLabel ?? declarations[peer]?.account;
-  const defaultAccountNamed = (account: string): boolean => Object.values(config.accounts ?? {}).some(declared => declared.kind === account); // #1941
-  const accountOf = (peer: string): string => accountKeyFor(peer, definitionOf(peer)?.budget?.account, declarations[peer]?.kind, peerAccountLabel(peer), defaultAccountNamed);
-  // The account a handoff compares: the budget key, or just its kind when `budget.cross_account_handoff` is off (two labels of one kind are then siblings).
-  const handoffAccountOf = (peer: string): string => config.budget.cross_account_handoff === false ? baseAccount(accountOf(peer)) : accountOf(peer);
-  // #1810 AC3: a daemon-owned instance that names an account starts with that account's home in its kind's own variable. The home is read here from the loaded config and goes only into the child's environment.
-  const instanceAccountEnv = (peer: string): NodeJS.ProcessEnv | undefined => instanceAccountEnvOf(declarations[peer]?.account, config.accounts, definitionOf(peer)?.session.configDirEnv);
-  const accountMembers = (account: string, keyOf = accountOf) => [...new Set([...SUPPORTED_PEERS, ...Object.keys(declarations)])].filter(peer => keyOf(peer) === account);
+  const { SETTINGS, staleRosterKey, settingDef, undoableDef, peerAccountLabel, defaultAccountNamed, accountOf, handoffAccountOf, instanceAccountEnv, accountMembers } = bindStartupPeerSettings({
+    config, declarations, adapterCatalog, definitionOf, supportedPeers: SUPPORTED_PEERS,
+    get bus() { return bus; },
+  });
   let rosterChanging: string | undefined;
   let kimiSessionMode: StartMode | undefined;
   let kimiAdmissionId: string | undefined;
@@ -926,109 +777,21 @@ export async function startDaemon(opts: DaemonOptions) {
     else if (reviewerAccountingRelevant(entry)) reviewerJournalRows.push(stamped);
     return committed;
   };
-  const compatibleRoles = (peer: string) => [...catalog.roles.values()].filter(role => role.base.some(base => config.roles[peer]?.includes(base))).map(role => role.id).sort();
-  const configuredRoles = (peer: string) => selectedRoles(peer, config.roles, roleAssignments, catalog).map(role => role.id);
-  const dataRoleContract = (peer: string, contract: string) => config.data?.readonly.length && definitionOf(peer)?.trust.hubSandboxed === true
-    ? contract + "\nManaged bash/git are filesystem read-only while data.readonly is active. Read data and return stdout; use managed write/edit only for unprotected outputs."
-    : contract;
-  const preparedSessionRoles = new Map<string, string[]>();
-  const preparedSessionRoleIdentities = new Map<string, RoleIdentity[]>();
-  function roleState(peer: string) {
-    let configured: string[] = [], note: string | undefined;
-    try { configured = configuredRoles(peer); } catch { note = "catalog selection is incompatible or unavailable"; }
-    const prepared = preparedSessionRoles.get(peer);
-    const active = bus.peers.get(peer)?.state !== "offline" && bus.peers.has(peer);
-    let desired = configured;
-    try { desired = selectedRoles(peer, config.roles, { ...resolvedProfile.catalog_roles, ...catalogAssignments(config.catalog_roles) }, catalog).map(role => role.id); }
-    catch { note = "catalog selection is incompatible or unavailable"; }
-    const value = active ? prepared ?? null : configured;
-    return { value, values: compatibleRoles(peer), ...(JSON.stringify(value) !== JSON.stringify(desired) ? { pending: desired } : {}), ...(note ? { note } : active && !prepared ? { note: "Current session guidance is unconfirmed; configuration is not receipt of model consumption." } : {}) };
-  }
-  const prepareRoleSelection = (peer: string) => { roleAssignments[peer] = catalogAssignments(config.catalog_roles)[peer] ?? resolvedProfile.catalog_roles[peer] ?? []; };
-  function sessionRoleContract(peer: string): string {
-    try {
-      prepareRoleSelection(peer);
-      const selected = selectedRoles(peer, config.roles, roleAssignments, catalog);
-      preparedSessionRoles.set(peer, selected.map(role => role.id));
-      preparedSessionRoleIdentities.set(peer, selected.map(roleIdentity));
-      if (selected.length) event({ type: "role", peer, actor: "config", stage: "prepared", roles: selected.map(roleIdentity) });
-      return dataRoleContract(peer, roleContract(peer, config.roles, selected, resolvedProfile, lifecycleConfig.mode !== "off"));
-    } catch (error) {
-      preparedSessionRoles.delete(peer);
-      preparedSessionRoleIdentities.delete(peer);
-      log(`catalog role assignment refused for ${peer}: ${(error as Error).message}`);
-      const fallback = dataRoleContract(peer, roleContract(peer, config.roles, [], resolvedProfile, lifecycleConfig.mode !== "off"));
-      preparedSessionRoles.set(peer, []);
-      preparedSessionRoleIdentities.set(peer, []);
-      return fallback;
-    }
-  }
-  /**
-   * #247: the approved task's research record, built from events.jsonl with the function `ahub research backfill` uses.
-   * Never blocks or fails the task flow: a write error is one hub.log line per hub run.
-   * Reads one slice of the events file per closure (`ResearchTail`, #1555): after a start the first closure scans the file once, later ones only the bytes appended since.
-   */
-  let researchLogged = false;
-  // The approving turn ends after the approval and its usage arrives later still, so a record waits until no open turn
-  // is attributed to the task, checking every grace period. ponytail: polling with a 30 min cap, a turn_end hook if the
-  // wait ever matters. The first record written for a task is final (the store keeps one per task), so a hub that stops
-  // first writes once its peers have stopped and their turns ended.
-  const researchGraceMs = opts.researchGraceMs ?? 10_000;
-  const researchPending = new Map<number, { since: number; timer: ReturnType<typeof setTimeout> }>();
-  // #1555 AC5: a closing task reads the slice of events.jsonl from its own proposal, with the cross-task state carried up to there, not the file from byte 0 (`ResearchTail`; backfill keeps the whole-file pass).
-  const researchTail = new ResearchTail(join(opts.stateDir, "events.jsonl"));
-  /**
-   * #1279: the counter figures of one task, read from agent-mem's sidecar at the moment the record is written (the sidecar, the store and the memory project are bound further down, and exist by
-   * then). Undefined when memory or the sidecar is off, so the record's counters stay unknown; a task that is private reports none, whatever the sidecar holds.
-   */
-  const memoryFiguresFor = (taskId: number): MemoryFigures => {
-    const row = board.get(taskId);
-    if (!candidates || !memoryStore || !row || tasks.isPii(row)) return { ...UNKNOWN_MEMORY_FIGURES };
-    try {
-      const store = memoryStore, project = memoryProject;
-      const planContext = { cwd: opts.cwd, project, repo: memoryRepo, deny: config.local.deny };
-      const briefTask = { id: row.id, created: row.created, title: "", refs: { paths: row.refs.paths ?? [] }, plan: { paths: row.plan?.paths ?? [], symbols: row.plan?.symbols ?? [] } };
-      // The store has no read by id (`get` and `list` each rebuild the whole live view), so it is listed at most once per record, and only when the task has a rendered counter at all: a task with
-      // none never touches it. Only the rendered entries are screened, not the store. A hidden or unreadable entry is simply absent, and the figures then call their fail counts unknown.
-      let listed: Map<string, ReturnType<MemoryStore["list"]>[number]> | undefined;
-      const view = (id: string) => {
-        listed ??= new Map(store.list({ project, limit: Number.MAX_SAFE_INTEGER, includeSuperseded: true }).map(v => [v.id, v]));
-        const found = listed.get(id);
-        return found ? screenMemory([found])[0] : undefined;
-      };
-      return memoryFigures({
-        counters: candidates.counters(project),
-        taskKey: taskKey(project, row),
-        view,
-        matchingPlan: fails => matchingPlanFails(briefTask, fails, planContext),
-      });
-    } catch { return { ...UNKNOWN_MEMORY_FIGURES }; }
-  };
-  const writeResearch = (taskId: number) => {
-    const pending = researchPending.get(taskId);
-    if (pending) clearTimeout(pending.timer);
-    researchPending.delete(taskId);
-    try {
-      // #1277: the board and journal are read through a read-only handle, so the record carries its v2 blocks; the family lookup is the project's own (instances resolve there).
-      // Scoped to the one task: the live writer runs on the daemon thread and must not parse every task's history and the whole journal for one record (a backfill reads them all).
-      const evidence = { ...readEvidence(opts.stateDir, projectId, taskId), familyOf: (peer: string) => adapterCatalog.familyOf(peer, declarations), memory: onlyTaskMemory(taskId, memoryFiguresFor) };
-      const slice = researchTail.events(taskId);
-      appendRecords(projectId, taskRecords(slice.events, projectId, { version: VERSION, source: "live" }, evidence, slice.start).filter((r) => r.task === taskId));
-    } catch (error) {
-      if (!researchLogged) log(`research record not written: ${(error as Error).message}`);
-      researchLogged = true;
-    }
-  };
-  const settleResearch = (taskId: number) => {
-    const pending = researchPending.get(taskId);
-    if (!pending) return;
-    const open = [...turns.values()].some((t) => t.attribution.task === taskId);
-    if (open && Date.now() - pending.since < 30 * 60_000) pending.timer = setTimeout(() => settleResearch(taskId), researchGraceMs);
-    else writeResearch(taskId);
-  };
-  const recordResearch = (taskId: number) => {
-    if (!researchPending.has(taskId)) researchPending.set(taskId, { since: Date.now(), timer: setTimeout(() => settleResearch(taskId), researchGraceMs) });
-  };
+  const { compatibleRoles, preparedSessionRoles, preparedSessionRoleIdentities, roleState, prepareRoleSelection, sessionRoleContract } = createStartupRoles({
+    config, catalog, resolvedProfile, roleAssignments, definitionOf, lifecycleConfig, event, log,
+    get bus() { return bus; },
+  });
+  const { researchPending, writeResearch, recordResearch } = createStartupResearch({
+    opts, config, projectId, adapterCatalog, declarations, log,
+    get board() { return board; },
+    get candidates() { return candidates; },
+    get memoryStore() { return memoryStore; },
+    get tasks() { return tasks; },
+    get memoryProject() { return memoryProject; },
+    get memoryRepo() { return memoryRepo; },
+    get screenMemory() { return screenMemory; },
+    get turns() { return turns; },
+  });
 
   // Any local web page can open a WebSocket to a loopback port, so the control link needs a secret.
   // The file is written only after the port is bound: a second daemon that loses the bind must not clobber it.
@@ -1094,38 +857,11 @@ export async function startDaemon(opts: DaemonOptions) {
   startupTimings.mark("control");
 
 
-  const recoveryOperation = process.env.AGENTHUB_RECOVERY_OPERATION;
-  const restartFilePresent = existsSync(restartPath(opts.stateDir));
-  const restored = recoveryOperation
-    ? readRestartSnapshot(opts.stateDir, { projectRoot: opts.cwd, projectId, operationId: recoveryOperation })
-    : undefined;
-  if ((restartFilePresent && !restored) || (recoveryOperation && !restored)) throw new Error("restart state is unreadable, missing, or does not match this project and recovery operation");
-  for (const peer of restored?.peers ?? []) if (peer.externalInstance) {
-    try {
-      if (!isExternalInstance(peer.id) || !sameExternalInstanceBinding(peer.externalInstance, captureExternalBinding(peer.id))) throw new Error("external instance retained binding is unavailable");
-    } catch {
-      // Preserve historical correlation/integrity while refusing this instance alone. Builtins still restore.
-      externalRefusedRows.set(peer.id, { id: peer.id, kind: peer.externalInstance.kind, availability: "refused", refusalCode: "module-refused" });
-    }
-    externalBindings.set(peer.id, peer.externalInstance);
-    if (peer.sessionId) externalSessions.set(peer.id, peer.sessionId);
-  }
-
-  // A session record left by a run that never shut down means it crashed (issue #37). A controlled restart has its own.
-  const crashed = !recoveryOperation && !restartFilePresent ? readSessions(opts.stateDir) : undefined;
-  let piContinuity = readRecoveryContinuity(opts.stateDir, { projectId, projectRoot: opts.cwd });
-  // A disposed operation's exact session takes precedence over a stale crash record for this whole startup.
-  const archivedPiContinuity = piContinuity.state !== "absent";
-  if (config.mlx.enabled === false) {
-    const launches = [...(restored?.peers ?? []).filter(peer => definitionOf(peer.id)?.session.restoreOnStart).map(peer => peer.launch), ...(crashed?.peers ?? []).filter(peer => definitionOf(peer.peer)?.session.restoreOnStart && !archivedPiContinuity).map(peer => peer.meta.launch)];
-    for (const launch of launches) {
-      const problem = mlxLaunchProblem(config, (launch ?? {}) as { backend?: unknown; model?: unknown });
-      if (problem) throw new Error(`recorded Pi recovery: ${problem}`);
-    }
-  }
-  // A controlled restart's source may have been cut short before it removed its record: this run is not a crash, and
-  // a record left now would make the next ordinary start look like one.
-  if (recoveryOperation || restartFilePresent) try { removeSessions(opts.stateDir); } catch { /* nothing to remove */ }
+  const { recoveryOperation, restored, crashed, piContinuity: initialPiContinuity, archivedPiContinuity } = restoreDaemonStartup({
+    opts, projectId, config, definitionOf, isExternalInstance, captureExternalBinding,
+    externalRefusedRows, externalBindings, externalSessions,
+  });
+  let piContinuity = initialPiContinuity;
   const autoResume = () => config.recovery.auto_resume_after_crash === true; // a string "false" is not a yes
   const autoStartAdapter = ADAPTERS.find(adapter => adapter.start.autoStart !== undefined);
   const continuityKind = ADAPTERS.find(adapter => adapter.start.daemonPort === "pi-rpc")!.kind;
@@ -1144,24 +880,13 @@ export async function startDaemon(opts: DaemonOptions) {
   const adapterTiming = adapterOperationalReaders(() => config);
   const modelTiming = modelOperationalReaders(() => config);
   startupTimings.mark("recovery");
-  const journal = new DeliveryJournal({ file: join(opts.stateDir, "hub.db"), projectRoot: opts.cwd, projectId, instanceId, operationId: recoveryOperation, terminalHistoryLimit });
-  // What the crash left in flight, per recipient: opening the journal just marked these needs_review.
-  const lost = new Map<PeerId, JournalDelivery[]>();
-  if (crashed) for (const d of journal.list()) if (d.state === "needs_review" && d.reason === "daemon stopped during delivery" && d.updatedAt >= startedAt) { lost.set(d.peer, [...(lost.get(d.peer) ?? []), d]); crashLostIds.add(d.id); }
+  const { journal, lost } = openStartupJournal({
+    opts, projectId, instanceId, recoveryOperation, terminalHistoryLimit, crashed, startedAt, crashLostIds,
+  });
   // Capabilities (issue #39): enforced here and in taskOp, never by role text alone. Unlisted peers keep everything.
   // A listed peer whose value is not a list gets nothing: whoever listed it meant to narrow it.
   startupTimings.mark("journal");
-  const may = (peer: PeerId, cap: "propose" | "assign" | "remember" | "memory_correct" | "memory_read" | "important" | "spec_read" | "check_run" | "invoke"): boolean => {
-    if (peer === USER || peer === HUB || !Object.hasOwn(config.capabilities, peer)) return true;
-    const list = config.capabilities[peer];
-    return Array.isArray(list) && list.includes(cap);
-  };
-  const CAPABILITIES = ["propose", "assign", "remember", "memory_correct", "memory_read", "important", "spec_read", "check_run", "invoke"];
-  for (const [peer, list] of Object.entries(config.capabilities)) {
-    if (!PEER_ID.test(peer)) log(`capabilities.${peer} is not a peer id; ignored (capabilities is an object of lists, one per peer)`);
-    else if (!Array.isArray(list)) log(`capabilities.${peer} is not a list: ${peer} gets no capabilities`);
-    else for (const c of list) if (!CAPABILITIES.includes(c)) log(`capabilities.${peer}: ${JSON.stringify(c)} is not a capability (${CAPABILITIES.join(", ")}); it grants nothing`);
-  }
+  const may = startupCapabilities({ config, log, peerIdPattern: PEER_ID });
   // Agents only: the console user and the hub itself are never limited (issue #38).
   // A typo such as "12/min" would read as 0, which turns a limit off without a word: the project default instead.
   // Turn-free coordination (issue #107): owners of overlapping tasks work without messages.
@@ -1187,14 +912,7 @@ export async function startDaemon(opts: DaemonOptions) {
     const ids = [...cohort.members.keys()].sort((a, b) => a - b).map((id) => `#${id}`).join(", ");
     return `you and ${to} are in turn-free cohort #${cohort.id} (tasks ${ids}): owners in a cohort do not message each other; the hub shows each of you the other's changes and asks the last to finish to check the work against the others. The console user reads it in the log.`;
   };
-  for (const k of Object.keys(config.limits)) if (!(k in PROJECT_LIMITS)) log(`limits.${k} is not a known limit; ignored`);
-  const limits = Object.fromEntries(Object.entries(PROJECT_LIMITS).map(([k, fallback]) => {
-    const v = config.limits[k as keyof LimitsConfig];
-    if (typeof v === "number" && Number.isFinite(v) && v >= 0) return [k, v];
-    log(`limits.${k}: ${JSON.stringify(v)} is not a number of 0 or more; using ${fallback}`);
-    return [k, fallback];
-  })) as unknown as LimitsConfig;
-  const limiter = new Limiter(limits);
+  const { limits, limiter } = startupLimits({ config, log });
   // The local worker's and Pi's commands reach the network only through this proxy (issue #65); "direct" keeps the
   // open network of 0.10 and earlier until 0.13.0 (issue #83), anything else means none.
   let egress: EgressProxy | undefined;
@@ -1214,17 +932,7 @@ export async function startDaemon(opts: DaemonOptions) {
     startupCleanup.push(() => void webEgress?.close());
     log(`network: web_fetch egress proxy on 127.0.0.1:${webEgress.port}, ${webAllow().length} allowed host(s) (local.web_fetch.allow)`);
   }
-  const admit = (env: Envelope, parent?: string): string | undefined => {
-    // [FYI] is recorded and costs nobody a turn: nothing to limit.
-    if (env.from === USER || env.from === HUB || env.from === DIGEST || env.priority === "fyi") return undefined;
-    if (env.priority === "important" && !may(env.from, "important")) {
-      log(`capabilities: ${env.from} may not send important messages`);
-      return `${env.from} may not send important messages (no "important" in capabilities.${env.from}): send it without [IMPORTANT]`;
-    }
-    const refused = limiter.admit(env.from, env.to, env.priority, env.body, parent);
-    if (refused) log(`limits: ${env.from}: ${refused}`);
-    return refused;
-  };
+  const admit = startupAdmission({ may, limiter, log });
   /**
    * #852: what a reviewer reads. A fresh-reviewer instance's own `review_scope` (config.local.json only, tier 3) wins, else its definition's
    * scope (the sandboxed codex and kimi reviewers are `code`), else `full`. Only a review-only instance has one; any other peer is `full`.
@@ -1492,26 +1200,9 @@ export async function startDaemon(opts: DaemonOptions) {
     onImportantQueued: (peer, counts) => { const p = bus.peers.get(peer); if (isWsPeer(p)) p.notifyQueued(counts); } });
   startupCleanup.push(() => bus.closeJournal());
   const claudeLaunchProof = createClaudeLaunchProof({ stateDir: opts.stateDir, cwd: opts.cwd, instanceId, definitionOf, peer: peer => bus.peers.get(peer) });
-  /**
-   * agent-hub#1036: whether a tools hello is a distinct session instead of the peer it names. True when the plugin asked for it (`session`: it has no project of its own and inherited this hub's
-   * state), or when the name is a Claude channel peer and the hello PRESENTS a launch id that is not the current launch record's. An ABSENT id is never enough: the facts hook, a native
-   * helper or a person's own shell connects as the peer with none, and it must keep working (agent-hub#1036 AC4). Everything else keeps its admission as before: codex, kimi, qwen, agent
-   * shells without an inherited id, owned ACP peers and the Claude implementer child are not affected.
-   */
-  const sessionHello = (msg: Record<string, any>): boolean => {
-    if (typeof msg.session === "string") return true;
-    const peer = String(msg.peer ?? "");
-    if (definitionOf(peer)?.transport !== "claude-channel" || definitionOf(peer)?.start.daemonPort === "claude-implementer") return false;
-    try { const launch = readClaudeLaunchProof(opts.stateDir, peer, instanceId); return !!launch && typeof msg.launchId === "string" && msg.launchId !== launch.launchId; } catch { return false; }
-  };
-  function frontendProxyState(peer: string, owner: PeerAdapter | undefined): { present: boolean; port: FrontendProxyPort | undefined } {
-    if (!owner || !isFixedBuiltinDefinition(definitionOf(peer)) || !("frontendProxy" in owner)) return { present: false, port: undefined };
-    return { present: true, port: owner.frontendProxy };
-  }
-  const manualPaused = new Set<PeerId>(bus.manualPausedPeers()); // recovery never lifts an operator's pause
-  const conductorHolds = new ConductorHolds(join(opts.stateDir, "hub.db"));
-  startupCleanup.push(() => conductorHolds.close());
-  for (const hold of conductorHolds.list()) bus.pause(hold.peer);
+  const sessionHello = createStartupSessionHello({ opts, definitionOf, instanceId });
+  const frontendProxyState = createFrontendProxyState({ definitionOf });
+  const { manualPaused, conductorHolds } = restoreStartupHolds({ opts, bus, startupCleanup });
   let recoveryOperationId: string | undefined;
   let recoveryPhase: RecoveryPhase | undefined;
   let recoveryCommitted = false;
@@ -1540,50 +1231,20 @@ export async function startDaemon(opts: DaemonOptions) {
   startupTimings.mark("bus");
   const chain = projectChain(opts.cwd);
   const recalled = new Set<PeerId>(); // once per peer per hub run, however often the peer's session restarts
-  // #258: the hub's own store, machine-wide in ~/.agenthub/memory. Entries are filed under the project's memory key (its
-  // normalized origin remote, the same on every machine; without one, its path). Fail-open: without it the hub works as before.
-  // Daemon start never depends on the memory home: an unresolvable home falls back to the raw key.
-  const memoryProjectRaw = memoryProjectKey(opts.cwd);
-  const executionLineageProjectKey = `ahub-${createHash("sha256").update(memoryProjectRaw).digest("hex")}`;
-  const executionLineageCursorKey = randomBytes(32).toString("hex");
-  const memoryProject = (() => { try { return memoryProjectFor(opts.cwd); } catch { return memoryProjectRaw; } })();
-  let memoryStore: MemoryStore | undefined;
-  let memoryBinding: MemoryProfileBinding | undefined;
   let memoryProblem: string | undefined;
-  const syncStop = new AbortController();
-  let memoryNotice = (line: string) => log(line);
-  const memoryUnavailable = (reason: string) => {
-    memoryProblem = reason;
-    syncStop.abort();
-    memoryNotice(`hub native memory disabled: ${reason}`);
-  };
-  const memorySyncHostScreen = (row: Record<string, unknown>) => {
-    const title = typeof row.title === "string" ? row.title : "";
-    const text = typeof row.text === "string" ? row.text : "";
-    const about = Array.isArray(row.about) ? row.about.filter((node): node is string => typeof node === "string") : [];
-    const extraText = JSON.stringify(Object.fromEntries(Object.entries(row).filter(([key]) => !["title", "text", "about", "task", "project"].includes(key))));
-    const task = typeof row.task === "string" ? row.task : null;
-    const rowProject = typeof row.project === "string" ? row.project : undefined;
-    const taskMatch = rowProject === memoryProject && task?.startsWith(`${memoryProject}#`) ? /#(\d+)@(\d+)$/.exec(task) : null;
-    const item = taskMatch ? board.get(Number(taskMatch[1])) : undefined;
-    const taskPaths = item && String(item.created) === taskMatch?.[2] && taskKey(memoryProject, item) === task ? [...(item.refs.paths ?? []), ...(item.plan?.paths ?? [])] : [];
-    const candidate = { title, text: `${text}\n${extraText}`, about: [...about, ...taskPaths.map(path => `path:${path}`)], task, project: rowProject };
-    if (looksSecret(`${title}\n${text}\n${extraText}`)) return { ok: false, rule: "hub privacy policy: PII pattern or private path" };
-    if (!withoutPii([candidate], activeRouting(), opts.cwd, config.pii?.paths ?? []).length) return { ok: false, rule: "hub privacy policy: PII pattern or private path" };
-    return { ok: true };
-  };
-  const currentMemorySyncPolicy = () => createMemorySyncPolicy({
-    home: memoryBinding?.home ?? memoryHome(), cwd: opts.cwd,
-    denyPaths: config.local.deny, piiPatterns: activeRouting().signals.pii_patterns,
-    hostScreen: memorySyncHostScreen,
+  const memoryStartup = createDaemonStartupMemory({
+    opts, config, startupCleanup, log, activeRouting, quietSyncError,
+    get board() { return board; },
+    get stopping() { return stopping; },
+    get controlWriteTelemetry() { return controlWriteTelemetry; },
+    get memoryProblem() { return memoryProblem; },
+    set memoryProblem(reason) { memoryProblem = reason; },
+    get memorySyncPolicyVersion() { return memorySyncPolicyVersion; },
   });
-  if (config.memory.native) {
-    try { const opened = openProfileMemory({ project: memoryProject, projectKey: memoryProjectRaw, ttlMs: (config.memory.short_ttl_days ?? 14) * 24 * 3600_000, log, screen: promotionScreen(memoryProject, opts.cwd, () => activeRouting(), () => config.pii?.paths ?? [], (key) => {
-      const m = /#(\d+)@(\d+)$/.exec(key), t = m ? board.get(Number(m[1])) : undefined;
-      return t && String(t.created) === m![2] ? [...(t.refs.paths ?? []), ...(t.plan?.paths ?? [])] : [];
-    }, () => currentMemorySyncPolicy()) }, memoryUnavailable); memoryStore = opened.store; memoryBinding = opened.binding; startupCleanup.push(() => opened.store.close()); }
-    catch (error) { if (!memoryProblem) memoryUnavailable(error instanceof Error && error.message === MEMORY_SPLIT_INCOMPLETE ? error.message : "memory profile unavailable; inspect the selector and generation, then restart the hub"); }
-  }
+  const {
+    memoryProjectRaw, memoryProject, executionLineageProjectKey, executionLineageCursorKey,
+    memoryStore, memoryBinding, memoryUnavailable, syncStop, checkMemory, currentMemorySyncPolicy, syncNow,
+  } = memoryStartup;
   const memoryProfileStatus = (person = false) => {
     const value = memoryBinding?.status(memoryStore) ?? ({
       state: config.memory.native ? "unavailable" : "disabled", home: memoryHome(), agentMemVersion: AGENT_MEM_VERSION,
@@ -1592,15 +1253,12 @@ export async function startDaemon(opts: DaemonOptions) {
     const memorySyncAvailability = !config.memory.native || (config.memory.sync_interval_min ?? 10) <= 0
       ? "disabled" as const
       : !memoryStore || memoryProblem ? "unavailable" as const : "enabled" as const;
-    const withSync = { ...value, sync: memorySyncView(memorySyncState, memorySyncAvailability) };
+    const withSync = { ...value, sync: memorySyncView(memoryStartup.memorySyncState, memorySyncAvailability) };
     if (person) return withSync;
     // Skip counts, the selector receipt and the machine's home are person-local diagnostics.
     const { home: _home, selectorRevision: _selector, skippedRows: _skipped, ...publicStatus } = withSync as typeof withSync & { selectorRevision?: string; skippedRows?: number };
     return { ...publicStatus, ...("generation" in publicStatus && typeof publicStatus.generation === "string" ? { generation: publicStatus.generation.slice(0, 8) } : {}) };
   };
-  // ponytail: operation-entry fencing is not atomic with an in-flight cross-process cutover.
-  // Quiesce/close handles before migration; a public agent-mem pre-write hook is the upgrade path.
-  const checkMemory = () => memoryBinding?.assertCurrent();
   // Issues are named by the GitHub repository, taken from the project key (normalized: case, port, URL form).
   const memoryRepo = memoryProject.startsWith("github.com/") ? memoryProject.slice("github.com/".length) : memoryProject;
   /**
@@ -1801,84 +1459,7 @@ export async function startDaemon(opts: DaemonOptions) {
     if (!memoryStore) return;
     for (const t of board.list("in_progress")) if (!tasks.isPii(t)) renewLeases(t);
   }
-  let syncRun: Promise<void> | undefined;
-  let memorySyncState = initialMemorySyncState();
   let controlWriteTelemetry: ControlWriteTelemetry | undefined;
-  /** Machine sync, when a person set a remote; one log line per failure, never a blocked turn. Stopping aborts and awaits it. */
-  function syncNow(): Promise<void> {
-    if (!memoryStore || syncRun || stopping) return syncRun ?? Promise.resolve();
-    let attestation: ReturnType<typeof hostPlacementAttestation> | undefined;
-    const recordFailure = (cause: ReturnType<typeof classifyMemorySyncFailure> & { declinedIdsFingerprint?: string; declinedIdsKnown?: false; failureDetailHash?: string; placementActive?: false; writerCategory?: string; writerCauseClass?: string }, errorText?: string) => {
-      if (cause.cause !== "writer" && quietSyncError(errorText)) {
-        const state = errorText?.startsWith("stopped") ? "stopped" : "not-configured";
-        memorySyncState = reduceMemorySync(memorySyncState, { type: "quiet", at: Date.now(), state }).state;
-        return;
-      }
-      const reduced = reduceMemorySync(memorySyncState, { type: "failure", at: Date.now(), ...cause });
-      memorySyncState = reduced.state;
-      if (reduced.logFailure) log(`hub memory sync failed: ${cause.cause}${cause.cause === "declined" ? ` (${cause.declinedCount ?? 0} declined)` : cause.cause === "writer" ? ` (${cause.writerCategory ?? "unknown"}, ${cause.writerCauseClass ?? "unavailable"}); next: ${memorySyncNextStep("writer")}` : ""}`);
-    };
-    /** #1173: a refused writer attestation is its own closed cause with its category and next step, never a silent skip or a generic unknown. */
-    const writerFailure = (refusal: WriterRefusal) => ({ cause: "writer" as const, writerCategory: refusal.category, writerCauseClass: refusal.causeClass });
-    const recordUnexpectedFailure = (error: unknown) => {
-      const refusal = attestation?.refusal() ?? writerRefusalOf(error);
-      if (refusal) { recordFailure(writerFailure(refusal), undefined); return; }
-      const errorText = memorySyncErrorText(error);
-      if (quietSyncError(errorText)) {
-        recordFailure(classifyMemorySyncFailure(error), errorText);
-        return;
-      }
-      recordFailure({ cause: "unknown", failureDetailHash: memorySyncFailureDetailHash(error) }, errorText);
-    };
-    const run = async () => {
-      try {
-        checkMemory();
-        const policy = currentMemorySyncPolicy();
-        const policyVersion = memorySyncPolicyVersion();
-        // Fresh per pass: agent-mem re-measures every writer install on each check; the legacy transport ignores it.
-        attestation = hostPlacementAttestation(memoryStore!.profile.home);
-        const r = await (opts.memorySync ?? syncMemory)(memoryStore!, {
-          signal: syncStop.signal,
-          placementAttestation: attestation.attest,
-          placementCheckpoint: true,
-          screen: row => policy.screen(row, true).ok,
-          policyVersion: () => memorySyncPolicyVersion(),
-        });
-        const refused = attestation.refusal();
-        if (refused) { recordFailure(writerFailure(refused)); return; }
-        if (memorySyncPolicyVersion() !== policyVersion) {
-          recordFailure({ cause: "binding" }, "binding changed");
-          return;
-        }
-        checkMemory();
-        if (r.ok) {
-          memorySyncState = reduceMemorySync(memorySyncState, { type: "success", at: Date.now(), ...memorySyncPlacementCounts(r.placementPublication) }).state;
-          if (r.warning) log("hub memory sync completed with a warning");
-        } else {
-          const failure = classifyMemorySyncFailure(r.error);
-          if (failure.cause === "declined") {
-            const inspected = inspectDeclinedMemoryRows(memoryStore!, policy, memorySyncPolicyVersion);
-            recordFailure({ ...memorySyncDeclinedDetails(failure, inspected), ...(memoryStore!.profile.publicationFormat !== "agent-mem.sync-placement/v1" ? { placementActive: false as const } : {}) }, r.error);
-          } else recordFailure({ ...failure, failureDetailHash: memorySyncFailureDetailHash(r.error) }, r.error);
-        }
-      } catch (error) { recordUnexpectedFailure(error); }
-    };
-    // Publish the single-flight promise before invoking policy construction or telemetry: either can fail before `run` reaches its first await.
-    let settle!: () => void;
-    const flight = new Promise<void>(resolve => { settle = resolve; }).finally(() => {
-      if (syncRun === flight) syncRun = undefined;
-    });
-    syncRun = flight;
-    try {
-      const observed = controlWriteTelemetry ? controlWriteTelemetry.observe("memory", () => !stopping, run) : run();
-      void Promise.resolve(observed).then(settle, error => {
-        try { recordUnexpectedFailure(error); } finally { settle(); }
-      }).catch(() => {});
-    } catch (error) {
-      try { recordUnexpectedFailure(error); } finally { settle(); }
-    }
-    return flight;
-  }
 
   /** Session-start cross-platform recall. Awaited before the peer can receive anything, so it rides on the first delivery. Fail-open. */
   async function ensurePreface(peer: PeerId): Promise<void> {
@@ -1985,7 +1566,7 @@ export async function startDaemon(opts: DaemonOptions) {
     log(line);
     for (const c of consoles) if (c.data.tail) c.send(JSON.stringify({ t: "notice", line }));
   };
-  memoryNotice = notify;
+  memoryStartup.memoryNotice = notify;
   const auditConduct = (action: ConductEvent) => {
     event({ type: "conduct", peer: action.actor, action: action.action, ...(action.task === undefined ? {} : { task: action.task }), ...(action.peer ? { target: action.peer } : {}) });
     try { notify(`conductor ${action.actor}: ${action.action}${action.task === undefined ? "" : ` #${action.task}`}${action.peer ? ` ${action.peer}` : ""}`); } catch { /* never throw after a task/hold write */ }
@@ -10576,7 +10157,7 @@ export async function startDaemon(opts: DaemonOptions) {
       conductorHolds.close();
       executionBudget.close();
       syncStop.abort(); // a sync in flight kills its git step and ends before the store closes
-      await syncRun?.catch(() => undefined);
+      await memoryStartup.syncRun?.catch(() => undefined);
       for (const peer of recordFrames.keys()) closeRecordFrame(peer); recordInputs.clear(); generatedRecordNotes.clear();
       memory.close();
       candidates?.close();
