@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync
 import { processTable } from "../src/hub/child-process.ts";
 import { join } from "node:path";
 import { rosterPiFixture } from "./fakes/pi-roster-tui.ts";
+import { parseRotate, RotationPolicy } from "../src/hub/rotation.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { PiPeer, type PiExit, type PiOptions } from "../src/adapters/pi.ts";
 import { processSignature } from "../src/pi/process-signature.ts";
@@ -940,3 +941,40 @@ for (const accepted of [false, true]) test(`Pi ${accepted ? "acknowledges the ru
     }
   } finally { await f.cleanup(); await delivery; }
 }, 20_000);
+
+
+test("#1972 Pi admissions count across turns without context readings", async () => {
+  const stateDir = mkdtempSync(join(process.cwd(), ".pi-rotation-"));
+  const peer = new PiPeer("pi", {
+    cwd: process.cwd(), stateDir, mode: "headless", backend: "dgx",
+    cmd: [process.execPath, join(import.meta.dir, "fakes/pi-rpc.ts")],
+    relay: { url: "http://127.0.0.1:9/v1", token: "t", models: [] },
+    tools: [], executeTool: async () => "ok",
+  });
+  const policy = new RotationPolicy(() => parseRotate({ mode: "shadow", after_calls: 2 }));
+  try {
+    await peer.start();
+    const { env } = peer.tuiLaunch!;
+    const post = (path: string, body: unknown) => fetch(`${env.AGENTHUB_PI_BRIDGE_URL}${path}`, {
+      method: "POST", headers: { authorization: `Bearer ${env.AGENTHUB_PI_BRIDGE_TOKEN}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const session = peer.recoveryMetadata().sessionId;
+    if (typeof session !== "string") throw new Error("Pi native session is unavailable");
+    const evaluate = () => policy.evaluate("pi", {
+      session, tokens: null, calls: peer.rotationModelCalls,
+      ...peer.rotationQuiescence, pendingDeliveries: 0, personAttached: false, checkpointRefused: false,
+    }, "after_calls");
+    for (const generation of [1, 2]) {
+      await post("/event", { type: "agent_start", generation });
+      expect((await post("/budget", { unit: "model_calls", generation })).status).toBe(200);
+      await post("/event", { type: "agent_settled", generation });
+      expect(peer.rotationModelCalls).toBe(generation);
+      expect(evaluate().action).toBe(generation === 1 ? "none" : "shadow");
+    }
+    expect(evaluate().reason).toBe("already_logged");
+  } finally {
+    await peer.stop();
+    rmSync(stateDir, { recursive: true, force: true });
+  }
+});

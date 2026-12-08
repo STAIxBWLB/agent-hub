@@ -14,7 +14,7 @@ const id = "shadow-rotation";
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); });
 
-async function fixture() {
+async function fixture(idle = false) {
   const dir = mkdtempSync(join(tmpdir(), "ahub-shadow-rotation-"));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   const daemon = await startDaemon({
@@ -24,8 +24,8 @@ async function fixture() {
       batch_ms: 0,
       peers: { kimi: { start_mode: "headless" } },
       kimi_cmd: ["bun", join(import.meta.dir, "fakes/acp-server.ts")],
-      context: { gate: 0, stale_min: 1 },
-      budget: { ...DEFAULT_CONFIG.budget, rotate: { mode: "shadow", at_tokens: 100_000 } },
+      context: { gate: 0, stale_min: idle ? 0.015 : 1 },
+      budget: { ...DEFAULT_CONFIG.budget, rotate: { mode: "shadow", at_tokens: 100_000, ...(idle ? { after_idle_min: 0.022 } : {}) } },
       memory: { ...DEFAULT_CONFIG.memory, enabled: false },
       snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: false },
       pi: { ...DEFAULT_CONFIG.pi, enabled: false },
@@ -124,3 +124,24 @@ test("#1972 a person-attached peer gets one notice at a crossing, even with a he
   expect(notices()).toHaveLength(1);
   expect(f.shadow()).toHaveLength(0);
 });
+
+
+for (const scenario of ["above", "below", "activity"] as const) {
+  test(`#1972 idle crossing with ${scenario} context evidence`, async () => {
+    const f = await fixture(true);
+    await f.openWork();
+    await f.reading(scenario !== "below");
+    const idleLogs = () => f.shadow().filter(line => line.includes("after_idle_min"));
+    if (scenario === "activity") {
+      await Bun.sleep(10);
+      f.daemon.bus.publish(newEnvelope(USER, "another turn without an occupancy sample", { to: ["kimi"] }));
+      await until(() => f.daemon.bus.stateOf("kimi") === "idle" && !f.daemon.bus.hasUnsettledDelivery("kimi"), "later turn settled");
+    }
+    if (scenario === "above") {
+      await until(() => idleLogs().length === 1, "idle threshold after occupancy became stale");
+      expect((await f.status()).context.freshness).toBe("stale");
+    }
+    await Bun.sleep(scenario === "above" ? 1100 : 2400);
+    expect(idleLogs()).toHaveLength(scenario === "above" ? 1 : 0);
+  });
+}

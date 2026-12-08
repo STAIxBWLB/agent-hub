@@ -6680,3 +6680,21 @@ open for T4's full capability advertisement and compatibility work.
 **The moved branch (#2002 S2).** For a sandboxed owner the hub makes the commit on the task branch, so the branch belongs to the hub from then on: on a re-filed `hub_task_done` it re-reads the tip and refuses a branch it did not leave there. One move is accepted, and only when it added nothing of its own: the new tip must carry the same patch as the commit the hub recorded — `git patch-id --stable` over each commit's range against its own parent, so the same change on a new base matches — *and* its parent must be an ancestor of origin's default branch, read from `git ls-remote --symref origin HEAD` and checked with `git merge-base --is-ancestor`. That pair is the rebase onto the default branch which resolved a conflict outside the change, the hub task 1380 sequence. The patch-id reads one commit, so the ancestry check is what refuses a commit a peer inserted below the tip and replayed the hub's commit on top: the hub validates only the tip's tree, so history under it now has to be published to be accepted. On a match the new tip is recorded on the worktree entry and the re-file continues from it. Every other move is refused as before, and the refusal names both checks — the patch-id comparison and the rebased base that must be on the default branch — so the caller knows what was checked; a comparison the hub cannot make (a commit without a parent, a remote that names no default branch, a failed git step) refuses rather than accepts. Within a recorded tip that did not move, the rest of the contract is unchanged: the same validated commit is pushed by SHA, the entry's recorded commit is what a retry pushes, and the hub never force-pushes — when origin already names the accepted tip it pushes nothing and says so.
 
 **The overlap notice (#2002 S5).** A notice is for a collision on work. Two open tasks of different owners whose only shared place is `CHANGELOG.md` at the project root produce no notice, no ride-along note to the earlier owner and no overlap record; a shared source path, a directory that contains it, or any shared plan symbol still does. The decision is made once, where shared places are computed (`overlapHits`), so the console line, the earlier owner's note, the newcomer's answer and the telemetry record cannot disagree.
+
+
+## Shadow session rotation triggers (#1972)
+
+Shadow mode evaluates three independent crossings. A fresh reading at or above
+`at_tokens` crosses the token threshold. Pi crosses `after_calls` (default 300)
+on authenticated model-call admissions observed in its current native session,
+even when occupancy is unknown. Other peers have no call trigger. The count
+starts over on a session change or daemon restart. Enforce requires durable
+session accounting.
+
+`after_idle_min` (default 60) crosses only when the last valid reading for the
+current session is above `at_tokens` and the peer has been idle for the configured
+duration. The reading may outlive the context freshness window as long as no turn
+started and no delivery reached the peer after the sample. Activity, session
+changes, and a valid sample at or below the floor re-arm the idle notice. Missing
+or invalid occupancy prevents an idle decision. The same attachment, settlement
+and checkpoint eligibility checks apply to all shadow crossings.
