@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - When both `tasks.auto_pull` and `tasks.auto_pull_unreserved` are enabled, a newly ready unreserved backlog card immediately triggers an offer to an eligible idle peer in backlog order (Refs #1993).
+- A no-PR task no longer takes a PR thread's AREV verdict: its record lookup and gate use only the no-PR thread, so a PR record at the same head neither approves it nor blocks its own review (#2004).
 
 ## 0.56.0
 
