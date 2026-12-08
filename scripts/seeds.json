@@ -1043,8 +1043,8 @@
     },
     {
       "id": "shadow-project-facts-disabled",
-      "file": "src/hub/daemon.ts",
-      "search": "const repositoryFacts = !!factsRepo || profileName(config.profile) === \"dev\";",
+      "file": "src/hub/daemon-facts.ts",
+      "search": "const repositoryFacts = !!factsRepo || profileName(scope.config.profile) === \"dev\";",
       "replacement": "const repositoryFacts = true;",
       "testFile": "test/shadow-daemon.test.ts",
       "testName": "non-dev projects without Git/shadow disable facts and snapshots with one notice (#259)"

@@ -12,12 +12,11 @@ import { codexActivityServers } from "../adapters/definitions/native-activity.ts
 import { QuotaEventFilter } from "./quota-events.ts";
 import { piFailureText } from "./pi-failure.ts";
 import { nativeReviewerQuota } from "../adapters/definitions/native-quota.ts";
-import { GuidanceProbeStore } from "./guidance-probe-store.ts";
-import { GuidanceProbeError, probeSessionGeneration, probeSha256, type ProbePublicReceipt, type ProbePublicStatus, type ProbeReceiptExport } from "./guidance-probes.ts";
 import { executionText, EXECUTION_REFERENCE_LIMITS } from "./execution-reference.ts";
+import { probeSessionGeneration, type ProbePublicReceipt, type ProbePublicStatus, type ProbeReceiptExport } from "./guidance-probes.ts";
 import { GeneratedNoteRegistry, type GeneratedNoteProof } from "../memory/record-provenance.ts";
 import { RecordCapture, type RecordCapturePolicy } from "../memory/records.ts";
-import { VisualStore, validateVisualPayload, VISUAL_ID_PATTERN, type VisualRecord, type VisualSummary } from "./visual.ts";
+import { validateVisualPayload, VISUAL_ID_PATTERN, type VisualRecord, type VisualSummary } from "./visual.ts";
 import type { DeliverablePorts } from "./deliverable-files.ts";
 import { readStartupEventSeeds } from "./startup-event-seeds.ts";
 import { StartupTimings } from "./startup-timing.ts";
@@ -41,19 +40,18 @@ import { lastEventTime, rotateEventsIfLarge, textLogRotator } from "./log-rotati
 import { dogfoodLines } from "./dogfood-read.ts";
 import { deriveMemoryCodeOverlay, unavailableMemoryCodeOverlay } from "./memory-code-overlay.ts";
 import { readMemoryCodeHead, type MemoryCodeHead } from "./memory-code-head.ts";
-import { canonicalMemorySymbolNode, resolveMemorySymbolNodes, type MemorySymbolNodes } from "./memory-symbols.ts";
+import { canonicalMemorySymbolNode, resolveMemorySymbolNodes } from "./memory-symbols.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { normalizeUsage } from "../omniroute/usage.ts";
 import { createClaudeFailureTrace } from "./claude-failure-stage.ts";
 import { createClaudeLaunchProof, readClaudeLaunchProof } from "./claude-launch-proof.ts";
-import { InboxPolling } from "./inbox-polling.ts";
 import { ActionBudgets, floorEnforcement, floorReads } from "./action-policy.ts";
 import { actionGate } from "./action-enforce.ts";
 import type { FloorFacts } from "./action-class.ts";
 import { ReleaseAuthorizations, releaseAuthorizationError } from "./sdlc-release-authorization.ts";
 import { readCommittedReleasePolicy } from "./sdlc-release-policy.ts";
 import { parseReleaseGuardArgv, parseReleasePushUpdates } from "../cli/sdlc-release-guard.ts";
-import type { DocEvidence, ReleaseReportPolicy } from "./sdlc-release.ts";
+import type { DocEvidence } from "./sdlc-release.ts";
 import { loadExternalAdapterDefinitions } from "../adapters/external-modules.ts";
 import { WsPeer, isWsPeer } from "../adapters/channel-peer.ts";
 import { claudeRelayParentEvidence, type ClaudeChannelEvidence } from "../adapters/claude-channel-evidence.ts";
@@ -64,9 +62,9 @@ import { NativeHookLaunches, type NativeHookLaunch } from "./native-hook-launch.
 import { InstructionReceipts } from "./instruction-receipt.ts";
 import { Registry } from "./registry.ts";
 import { usedClaudeHomes } from "../cli/autonomy-homes.ts";
-import { readReleaseHostAdmission, type ReleaseHostAdmission } from "./release-admission.ts";
-import { MERGE_READBACK_INTERVAL_MS } from "./sdlc-merge.ts";
-import { ContainerRunner, RemoteRunner, type RunnerOptions, type RunnerState, type RunReceipt } from "./check-runner.ts";
+import { type ReleaseHostAdmission } from "./release-admission.ts";
+import { requiredChecksFor, MERGE_READBACK_INTERVAL_MS } from "./sdlc-merge.ts";
+import { ContainerRunner, type RunnerOptions, type RunReceipt } from "./check-runner.ts";
 import { fetchSpec, specAvailable } from "./spec-read.ts";
 import { readbackAcceptField } from "./spec-readback.ts";
 import { isDenied } from "../local/deny.ts";
@@ -84,9 +82,7 @@ import { listenWithoutPortCollision } from "./listen.ts";
 import { needs, type NeedsInput } from "../ui/needs.ts";
 import { overviewModel } from "../ui/overview-model.ts";
 import { loadPetConfig } from "../pet/config.ts";
-import { TextProjections } from "./text-projection.ts";
 import { policyPaths, policyRealPath, matchesPolicy } from "./path-policy.ts";
-import { CodeFacts, type CodeFactResult, type CodeSymbol } from "./code-facts.ts";
 import { gitAuditSource, checkoutAuditSource } from "./audit-source.ts";
 import { buildReviewBrief, recordHubReviewFromBrief, withCodeSymbols } from "./review-brief.ts";
 import { ArevReviewer } from "./arev-review.ts";
@@ -99,12 +95,11 @@ import { VERSION_REFUSAL, configuredCommands, describe, isCompatId } from "../ad
 import { agentVersionsAsync, type AgentVersionRow } from "../cli/agents.ts";
 import { driftedAgents, noticeDrift, type DriftedAgent } from "./agent-drift.ts";
 import { jcodeMcpReady } from "../cli/jcode-mcp.ts";
-import { readSpecEdit, sdlcConfig, sdlcGh, type SdlcConfig, type SdlcGh } from "./sdlc.ts";
-import { runSdlcCheck } from "./sdlc-check.ts";
+import { readSpecEdit, sdlcGh, type SdlcConfig, type SdlcGh } from "./sdlc.ts";
 import { planSdlcSync } from "./sdlc-sync.ts";
+import { runSdlcCheck } from "./sdlc-check.ts";
 import { startMcpEndpoint, type McpEndpoint, type McpHello, type McpSessionServer } from "./mcp-endpoint.ts";
 import { ListedTools, PushBuffers, serveMcpSession } from "./mcp-endpoint-serve.ts";
-import { requiredChecksFor } from "./sdlc-merge.ts";
 import { discoverInitChecks } from "../cli/init-required-checks.ts";
 import { type KeptRoster } from "./recovery-kept-roster.ts";
 import { claudePeer as defaultChannelPeer, claudeStateFile, isClaudeSessionUuid, ownTerminalRow, pathEvidence, transcriptPersisted } from "./claude-state.ts";
@@ -119,7 +114,7 @@ import { checkJcodeInstanceHomes, instanceDefinitionOf, isPlannerOnly, type Inst
 import { instanceBudgetHooks, projectBudgetHeadroom } from "./instance-budget.ts";
 import { resolveInstanceExecutionCwd } from "./instance-execution.ts";
 import { presetStatusById } from "../adapters/presets.ts";
-import { ProgressObserver, normalizeCodexObservation } from "./progress.ts";
+import { normalizeCodexObservation } from "./progress.ts";
 import type { NativeToolObservation as ToolObservation } from "./progress.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { appendFileSync, chmodSync, existsSync, fstatSync, mkdirSync, readFileSync, renameSync, rmSync, watchFile, unwatchFile, writeFileSync } from "node:fs";
@@ -155,26 +150,24 @@ import { registeredProjects } from "../cli/upgrade.ts";
 import { createConfigEditor } from "./config-edit-host.ts";
 import { readEditable } from "./config-edit.ts";
 import { eventLog, readEvents, turnModelFields, type HubEvent, type RoleIdentity, type TurnEdits } from "./events.ts";
-import { SpecTaskInspector } from "./specs-task.ts";
 import { KimiUsage, kimiSeedRows, type KimiRowAttribution, type KimiUsageScheduler } from "./kimi-usage.ts";
 import { KimiEventWriter } from "./kimi-events.ts";
 import { TokenWindow } from "./token-window.ts";
 import { budgetNotes, type BudgetPeerNote } from "./budget-notes.ts";
-import { ExecutionBudget } from "./execution-budget.ts";
-import { claudeReportedTokens, readClaudeTranscriptUsage, waitForClaudeCompletion } from "./usage.ts";
+import { claudeReportedTokens, readClaudeTranscriptUsage } from "./usage.ts";
 import type { ServerWebSocket, WebSocketHandler } from "bun";
 import { isAcpPeer, managedAcpLaunch, verifyManagedAcpLaunch, type AcpOptions, type AcpPeer, QwenIdentityError, ACTION_BUDGET_OPTION, type PermissionRequest, type ActionGateVerdict } from "../adapters/acp.ts";
 import { isCodexPeer, type CodexPeer } from "../adapters/codex-appserver.ts";
 import { isPiPeer, PiVersionRefusal, type PiPeer } from "../adapters/pi.ts";
 import { isQwenDualPeer, qwenDualVersionAsync, type QwenDualPeer } from "../adapters/qwen-dual.ts";
-import { startModelRelay, type ModelRelay } from "../models/relay.ts";
+import { startModelRelay } from "../models/relay.ts";
 import { ensureMlx } from "../models/mlx.ts";
 import { PiToolReceipts, packPiShellResult } from "../pi/tool-receipts.ts";
 import { preparePiDependencies } from "../pi/task-dependencies.ts";
 import { publishPiDependencies } from "../pi/dependency-publish.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
 import { CHECKPOINT_FIELDS_SENTENCE, checkpointFieldCount } from "./checkpoint-fields.ts";
-import { ModelOverrides, ModelOverrideLatches, type RuntimeModelStatus, type ModelSource } from "./model-overrides.ts";
+import { type RuntimeModelStatus, type ModelSource } from "./model-overrides.ts";
 import { isNativeModelToken } from "../adapters/model-token.ts";
 import { processSignature, processLiveness } from "../pi/process-signature.ts";
 import { processSignatureAsync } from "@staix/agent-mem/platform";
@@ -189,26 +182,24 @@ import { readTaskShellDefaultBranch } from "./task-shell-proof.ts";
 import { hostShellEnvironment } from "../local/shell-environment.ts";
 import { hubGitSync } from "./git.ts";
 import { isLocalPeer, type LocalPeer } from "../adapters/local-worker.ts";
-import { createLiveGuidanceProbeLocalAdapter } from "../adapters/local-probe.ts";
 import { isClaudeImplementerPeer } from "../adapters/claude-implementer.ts";
 import { isReviewerPrintPeer, reviewerNoVerdictLine, reviewerUnavailableReason, ReviewerUnavailableError, REVIEWER_FALLBACK_UNCONFIRMED, type ReviewerPrintPeer } from "../adapters/reviewer-print.ts";
 import type { OwnedInputContext } from "../adapters/claude-print-child.ts";
 import { createReviewerMcpSession, type ReviewerToolName } from "../adapters/reviewer-mcp.ts";
-import { DEFAULT_REVIEW_MAX_MINUTES, DEFAULT_REVIEW_UNKNOWN_QUOTA, reviewBudgetPolicyDescription, reviewerAccountingIntegrity, reviewerAccountingRelevant } from "./review-budget.ts";
+import { DEFAULT_REVIEW_MAX_MINUTES, DEFAULT_REVIEW_UNKNOWN_QUOTA, reviewBudgetPolicyDescription, reviewerAccountingRelevant } from "./review-budget.ts";
 import { reviewDiff } from "../adapters/claude-print.ts";
 import { Capture } from "../memory/capture.ts";
-import { OmniRoute } from "../omniroute/client.ts";
 import { CorpusIndex } from "./corpus.ts";
 import { corpusEvidence } from "./corpus-evidence.ts";
 import { Briefs, preferRecordItems, type NativeItem, type BriefTask } from "../memory/brief.ts";
-import { Board, isClosedTaskState, taskProposalAt, taskHasStarted, CLASSES, type Task, type TaskClass } from "./board.ts";
+import { Board, isClosedTaskState, taskProposalAt, taskHasStarted, type Task, type TaskClass } from "./board.ts";
 import { UsageRollup } from "./usage-rollup.ts";
 import { Budget, readNativeQuota } from "./budget.ts";
 import type { QuotaRow } from "./pace.ts";
 import { earlyBudgetWarning, projectExhaustion, windowLeft, WINDOW_MINS, type ExhaustionProjection } from "./budget-projection.ts";
 import { remoteEnvelope, HUB } from "./envelope.ts";
 import { applyTurnAttribution, turnAttribution } from "./turn-attribution.ts";
-import { recallMemoryLines, trimToTokens, aggregateUse, orderByUse } from "../memory/recall.ts";
+import { trimToTokens } from "../memory/recall.ts";
 import { closeSync, constants as fsConstants, openSync, lstatSync, readSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -217,12 +208,10 @@ import { HandoffRefusal, checkTarget, handoffCatchUpRow, handoffChunks, handoffC
 import { mainCheckoutBranch, mainCheckoutWarning } from "./main-checkout.ts";
 import type { BusEvent, PublishResult } from "./bus.ts";
 import { QUESTION_TOOLS, CONDUCTOR_TOOLS, CONDUCTOR_TOOL_NAMES, IMPLEMENTER_HUB_TOOL_NAMES, TASK_TOOL_NAMES, TASK_TOOLS, GUIDANCE_TOOL_NAMES, DEFAULT_ROLES, profileTaskTools, sessionTitleTools } from "./hub-tools.ts";
-import { readShare, shareView, type CapabilityManifest, effectiveClass } from "./capabilities.ts";
+import { readShare, shareView, effectiveClass } from "./capabilities.ts";
 import { invocationApproval, checkArgs, DEFAULT_TIMEOUT_S, InvocationLedger, invocationRefusal, refusedBy, renderInvocationResult, requestText, type InvocationOutcome, type InvocationRow } from "./invocations.ts";
-import { Conductor, conductorPeer, requireConductor, conductorProgressSink, type ConductEvent } from "./conductor.ts";
-import { SupervisionFeed, holdNoticeDelivery } from "./supervision.ts";
-import { MAX_REFS, taskRevision, type SupervisionFacts, type SupervisionHistoryFact } from "./supervision-rules.ts";
-import { ProposalStore, SupervisionProposals, type SupervisionProposal } from "./supervision-proposals.ts";
+import { Conductor, conductorPeer, requireConductor } from "./conductor.ts";
+import { taskRevision } from "./supervision-rules.ts";
 import { drainCliAudits } from "../cli/identity-audit.ts";
 import { launcherPreview } from "../cli/preview.ts";
 import { AssignmentUndeliveredError, ESCALATE_AFTER, Tasks } from "./tasks.ts";
@@ -235,7 +224,6 @@ import { autonomyPreset, autonomyEnvironment, planAutonomy, autonomyRemovalKeys,
 import { readAutonomyDefaults } from "./autonomy-defaults.ts";
 import { AUTONOMY_UNDO, autonomyOwnershipDigest, autonomyUndoKeys, writeAutonomyPreset, LEARN_CHECKLIST, projectSettings, checkSettingValue, pendingUndo, pendingUndoIdentity, readOverlay, restoredValue, routingCandidate, storedLocally, sharedValue, settingRefusal, settingRows, settingText, undoSetting, valueAt, writeConfigSetting, writeRoutingSetting, type SettingAuthority, type SettingSource, type SettingDef, type SettingRow, type SettingValue, type UndoIdentity, ignoredLine } from "./settings.ts";
 import { githubOriginRepository, githubRemoteRepository } from "./task-repository.ts";
-import { TaskWorktrees, originVerdict } from "./task-worktree.ts";
 import { displayPath, shelfInsideRoot, partition, readWorktreeFacts, type ShelfRow } from "./worktree-shelf.ts";
 import { PrObservations, refreshPrStates, refreshTargets } from "./worktree-prs.ts";
 import { Bus } from "./bus.ts";
@@ -243,7 +231,7 @@ import { queueResolveChoices, queueResolveCommand } from "./person-command.ts";
 import { attribute, deliveryTask, type TaskAttribution } from "./attribution.ts";
 import { ACCEPTED_SETTLE_TIMEOUT_REASON } from "./delivery-journal.ts";
 import { assertHubDbCompatible } from "./db-schema.ts";
-import { startDashboard, type DashboardSession } from "./ui.ts";
+import { type DashboardSession } from "./ui.ts";
 import { codeGroup } from "./task-code-group.ts";
 import { ControlClient, DAEMON_FEATURES, HANDOFF_LOOKUP_CONNECT_MS, HANDOFF_LOOKUP_REQUEST_MS, PROTOCOL, PROTOCOL_MIN, readControl, stateDirFor } from "./control-client.ts";
 import { negotiateProtocol, protocolWindow } from "./protocol-window.ts";
@@ -257,12 +245,10 @@ import { VERSION, displayVersion } from "../version.ts";
 import { parseResearchRunners } from "./research-runner.ts";
 import { benchReport, MIN_ATTEMPTS, readRuns, runSummary, type Measures, type RunSummary } from "./bench.ts";
 import { projectChain } from "@staix/agent-mem";
-import { recallFor } from "../memory/recall.ts";
 import { conflictsOf } from "./conflicts.ts";
-import { Facts, FACTS_PREFIX, type FactScope } from "./facts.ts";
-import { EditEvidence, editGuard } from "./edit-guard.ts";
+import { Facts, FACTS_PREFIX } from "./facts.ts";
 import { crashPlan, lossNotice, openCrashNotices, readSessions, removeSessions, writeSessions, type CrashNotice, type SessionsFile } from "./crash.ts";
-import { soleWorktree, branchHeads, changedPaths, dirtySubmodules, submodulePaths, knownChangedPaths, hasTree, headState, headMoveCursor, incomingHeadPaths, repoOf, snapshot, SnapshotBudgetExceeded, SnapshotCooldown, budgetNow, Turns, type SnapshotBudget, type HeadMoveCursor, type Repo, type TurnRecord } from "./snapshots.ts";
+import { soleWorktree, branchHeads, changedPaths, dirtySubmodules, submodulePaths, knownChangedPaths, hasTree, headState, headMoveCursor, incomingHeadPaths, snapshot, SnapshotBudgetExceeded, SnapshotCooldown, budgetNow, Turns, type SnapshotBudget, type HeadMoveCursor, type Repo, type TurnRecord } from "./snapshots.ts";
 import { readRecoveryWaivers, type RecoveryPhase, type RestartPeerSnapshot } from "./restart.ts";
 import { consumeRecoveryContinuity, readRecoveryContinuity, retireRecoveryContinuity } from "./recovery-continuity.ts";
 import { shellQuote, publishTerminalLaunch, launcherOf, orcaExecutable } from "../cli/terminal-recovery.ts";
@@ -272,7 +258,7 @@ import { TerminalLaunches, terminalOwnerReads } from "./terminal-launch.ts";
 import { PEER_START_RETRY_MS, startModeOf, type StartMode } from "./start-mode.ts";
 import { hasKimiHubMcp } from "../cli/kimi-mcp.ts";
 import type { TerminalOpener } from "./terminal-open.ts";
-import { isHubWritePath, grantablePath, isPermissionMode, permissionBoundary, permissionDefaults, permissionGrant, PI_EDIT_TOOLS, type PermissionMode } from "./permission-mode.ts";
+import { isHubWritePath, grantablePath, isPermissionMode, permissionBoundary, permissionGrant, PI_EDIT_TOOLS, type PermissionMode } from "./permission-mode.ts";
 import { ContextWindows, readNativeContext } from "./context-window.ts";
 import { shadowRotationObserver } from "./rotation.ts";
 import { detectTooling } from "./tooling.ts";
@@ -281,15 +267,26 @@ import { AGENT_MEM_VERSION, createMemoryPolicyVersion, memoryProjectFor, openPro
 import { syncMemory, createIntentBriefSource, createStandalonePolicy } from "@staix/agent-mem";
 import { SourceRegistry, SOURCE_UTF8_PROJECTION_VERSION, type SourceMeta } from "./sources.ts";
 import { evidenceSnapshotKey, readEvidenceSource } from "./source-read.ts";
-import { MEMORY_READ_TOOLS, memoryRead, validateMemoryRead } from "./read-tools.ts";
-import { nativeRecall } from "../memory/recall.ts";
+import { MEMORY_READ_TOOLS, validateMemoryRead } from "./read-tools.ts";
 import { withoutPii, mentionsPrivatePath } from "./memory-policy.ts";
 import { memorySyncView } from "./memory-sync-state.ts";
 
 import { CONFIG_FILES, DEFAULT_CONFIG as declarationDefaults, loadConfig as loadDeclarationConfig, mlxLaunchProblem, type HubConfig } from "./config.ts";
 import { taskOpBody as runTaskOpBody } from "./control/hub-tools.ts";
 import { uiAction as runUiAction } from "./control/ui-actions.ts";
-import type { DaemonScope, NativeTurnStart, ImplementerFailureEntry, GuidanceProbeRequestContext, ModelGrant, ReceiptSurface, RoadmapDrift, TitleResult, VisualFilePolicy } from "./control/scope.ts";
+import type { DaemonScope, ImplementerFailureEntry, GuidanceProbeRequestContext, ModelGrant, ReceiptSurface, RoadmapDrift, TitleResult, VisualFilePolicy } from "./control/scope.ts";
+import { createDaemonPreface } from "./daemon-preface.ts";
+import { createDaemonModelRuntime } from "./daemon-model-runtime.ts";
+import { createDaemonConsoleRuntime } from "./daemon-console-runtime.ts";
+import { createDaemonBoardStartup } from "./daemon-board-startup.ts";
+import { createDaemonTaskState } from "./daemon-task-state.ts";
+import { createDaemonInvocation } from "./daemon-invocation.ts";
+import { createDaemonBoundedChecks } from "./daemon-bounded-checks.ts";
+import { createDaemonTaskPorts } from "./daemon-task-ports.ts";
+import { createDaemonSupervision } from "./daemon-supervision.ts";
+import { createDaemonTaskNotices } from "./daemon-task-notices.ts";
+import { createDaemonFacts } from "./daemon-facts.ts";
+import { createDaemonTurnState } from "./daemon-turn-state.ts";
 
 export { loadConductorPolicy, type ConfigLayer, type HubConfig } from "./config.ts";
 export const DEFAULT_CONFIG: HubConfig = { ...declarationDefaults, roles: DEFAULT_ROLES };
@@ -1464,181 +1461,61 @@ export async function startDaemon(opts: DaemonOptions) {
   let controlWriteTelemetry: ControlWriteTelemetry | undefined;
 
   /** Session-start cross-platform recall. Awaited before the peer can receive anything, so it rides on the first delivery. Fail-open. */
-  async function ensurePreface(peer: PeerId): Promise<void> {
-    if ((!config.memory.enabled && !memoryStore) || recalled.has(peer) || reviewOnlyPeer(peer)) return; // #223 R2: no shared memory in a fresh review
-    // The hub's own long-term decisions, contracts and fails lead; amem's curated short-term notes follow, each with half the budget.
-    let own: string | undefined, orderedByUse = false;
-    try {
-      checkMemory();
-      // This project's active long-term tasks lead, then its latest long-term decisions, contracts and fails.
-      const goals = memoryStore ? screenMemory(memoryStore.goals(memoryProject).filter((g) => g.state !== "done" && g.state !== "dropped").map((g) => ({ ...g, text: "" }))).map(goalLine) : [];
-      // Entries and titles are agents' words from any synced machine: one line each, and no forged message header.
-      // #1330: order by observed use. Counter rows are per delivery, so they are summed per entry first; any read failure, a missing sidecar or a setting of 0 keeps the store order.
-      let usage: ReturnType<typeof aggregateUse> | undefined;
-      const unusedAfter = config.memory.preface_unused_after ?? 20;
-      if (candidates && unusedAfter > 0) { try { usage = aggregateUse(candidates.counters(memoryProject)); } catch { usage = undefined; } }
-      orderedByUse = usage !== undefined && usage.size > 0;
-      own = memoryStore ? nativeRecall([...goals, ...recallMemoryLines(screenMemory(memoryStore.list({ project: memoryProject, tier: "long", limit: Number.MAX_SAFE_INTEGER }).filter((v) => v.kind !== "finding")), 30, staleness(), notes => orderByUse(notes, usage, unusedAfter))], config.memory.enabled ? Math.floor(config.memory.inject_tokens / 2) : config.memory.inject_tokens, (line) => sanitize(line.replace(/\s+/g, " "))) : undefined;
-    }
-    catch (e) { log(`hub memory recall failed: ${(e as Error).message}`); }
-    const recordRecallTask: BriefTask = { owner: peer, title: "", refs: {} };
-    const recordRecallAllowed = () => !reviewOnlyPeer(peer) && !contextPii(peer) && !reviewObserverInput(peer) && recordReadAllowed(undefined, recordReadCwd(recordRecallTask));
-    const recordRecallTokens = own ? Math.ceil(config.memory.inject_tokens / 2) : config.memory.inject_tokens;
-    const theirs = config.memory.enabled ? await recallFor(peer, memory, chain, recordRecallTokens, {
-      allowed: recordRecallAllowed, policyVersion: () => recordReadVersion(recordRecallTask),
-      project: original => projectRecordRecall(peer, original, recordRecallTokens),
-      observe: counts => { if (recordRecallAllowed()) log(`records recall before=${counts.beforeBytes} after=${counts.afterBytes}`); },
-    }) : undefined;
-    const block = [own, theirs].filter(Boolean).join("\n\n");
-    if (!block || recalled.has(peer)) return; // nothing yet (worker down, no memory): the peer's next session tries again
-    recalled.add(peer);
-    bus.preface(peer, block);
-    // #1330: the size of what was injected and whether use reordered it, as numbers only, so the preface can be measured before and after.
-    event({ type: "preface", peer, bytes: Buffer.byteLength(block), lines: block.split("\n").filter(line => line.startsWith("mem:")).length, ordered: orderedByUse });
-    log(`recall ${peer}: ${block.length} chars`);
-  }
+  const prefaceRuntime = createDaemonPreface({
+    get bus() { return bus; },
+    get candidates() { return candidates; },
+    get chain() { return chain; },
+    get checkMemory() { return checkMemory; },
+    get config() { return config; },
+    get contextPii() { return contextPii; },
+    get event() { return event; },
+    get goalLine() { return goalLine; },
+    get log() { return log; },
+    get memory() { return memory; },
+    get memoryProject() { return memoryProject; },
+    get memoryStore() { return memoryStore; },
+    get projectRecordRecall() { return projectRecordRecall; },
+    get recalled() { return recalled; },
+    get recordReadAllowed() { return recordReadAllowed; },
+    get recordReadCwd() { return recordReadCwd; },
+    get recordReadVersion() { return recordReadVersion; },
+    get reviewObserverInput() { return reviewObserverInput; },
+    get reviewOnlyPeer() { return reviewOnlyPeer; },
+    get screenMemory() { return screenMemory; },
+    get staleness() { return staleness; },
+  });
+  const { ensurePreface } = prefaceRuntime;
 
-  const omni = new OmniRoute(config.omniroute, log);
-  let modelRelay: ModelRelay | undefined;
-  const piReceiptLedgers = new Map<string, PiToolReceipts>();
-  const modelRelays = new Map<string, ModelRelay>();
-  /** #368: the owned Jcode launch of each Jcode peer, from creation (its MCP child connects while `start()` runs, before the bus has the peer). */
-  const jcodeLaunches = new Map<string, JcodePeer>();
-  /**
-   * #1668: a rostered Jcode peer whose socket a server the hub did not start is serving, written from the tools hello that admission refused and
-   * read by `ahub status`. A hub-owned launch of that peer clears it. ponytail: this daemon's memory, so a restart forgets it until that server's next
-   * hello is refused; a durable record would need a state file the refusal path does not own.
-   */
-  const jcodeDetached = new Map<string, { cause: string; command: string }>();
-  /** #1795: the last hub-tools hello refused while that peer's owned launch was live and attached. One entry per peer, display only; it never marks the peer detached. */
-  const jcodeRefusedHello = new Map<string, { at: number; pid?: number; command?: string }>();
-  // #1795: the refused-hello record means "the owned launch is serving and a stray process was refused"; it is shown only while that holds.
-  const ownedLaunchServing = (id: string): boolean => { const owner = jcodeLaunches.get(id); return !!owner && owner.ownedLaunchId !== undefined && bus.peers.get(id) === owner && ["idle", "busy", "paused"].includes(bus.stateOf(id)); };
-  const globalModelRelay = (relay: ModelRelay) => { modelRelay = relay; };
-  const nativeStateDir = (peer: string) => declarations[peer] ? join(opts.stateDir, "instances", peer) : opts.stateDir;
-  const instanceAppPorts = new Map<string, number>();
-  const instanceAppPort = (peer: string): number => {
-    const prior = instanceAppPorts.get(peer);
-    if (prior !== undefined) return prior;
-    // The native server must bind its selected port itself. A competing bind is refused by its existing ownership probe.
-    const held: { stop(closeActiveConnections?: boolean): void }[] = [];
-    try {
-      for (let attempt = 0; attempt <= instanceAppPorts.size + 2; attempt++) {
-        const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
-        held.push(listener);
-        const port = listener.port;
-        if (port !== undefined && port !== opts.codexAppPort && port !== opts.codexProxyPort && ![...instanceAppPorts.values()].includes(port)) {
-          instanceAppPorts.set(peer, port); return port;
-        }
-      }
-      throw new Error("no distinct instance app-server port available");
-    } finally { for (const listener of held) listener.stop(true); }
-  };
-  const piCallsInFlight = () => [...piReceiptLedgers.values()].reduce((n, ledger) => n + ledger.inFlight, 0);
-  /** PII needs a positively confirmed campus gateway; unknown never counts as on campus. */
-  const onCampus = (): Promise<boolean> => omni.onCampus();
-  inference = new Inference(config.inference, { omni, fixedModel: () => activeRouting().local.fixed_model, log });
+  const modelRuntime = createDaemonModelRuntime({
+    get activeRouting() { return activeRouting; },
+    get bus() { return bus; },
+    get config() { return config; },
+    get declarations() { return declarations; },
+    get inference() { return inference; },
+    set inference(value: Inference | undefined) { inference = value; },
+    get log() { return log; },
+    get opts() { return opts; },
+  });
+  const { onCampus, omni, nativeStateDir, jcodeDetached, jcodeLaunches, ownedLaunchServing, piCallsInFlight, jcodeRefusedHello, modelRelays, piReceiptLedgers, instanceAppPort, globalModelRelay } = modelRuntime;
 
-  let dashboard: ReturnType<typeof startDashboard> | undefined;
-  const uiEvents: { seq: number; event: BusEvent }[] = [];
-  let uiSequence = 0;
-  const consoles = new Set<Sock>();
-  /** #1385: admitted `tools` connections (the MCP servers Codex, Kimi, agy and Jcode run), only so status can show the agent-hub version each one loaded. */
-  const toolsSockets = new Set<Sock>();
-  /** Per peer, the sorted distinct versions its open tools connections reported (`unreported` for a hello without one). One pass per status read. */
-  const toolsVersions = (): Map<string, string[]> => {
-    const byPeer = new Map<string, Set<string>>();
-    for (const sock of toolsSockets) {
-      const peer = sock.data.peer;
-      if (!peer || sock.data.closed) continue;
-      const seen = byPeer.get(peer) ?? new Set<string>();
-      seen.add(sock.data.clientVersion ?? "unreported");
-      byPeer.set(peer, seen);
-    }
-    return new Map([...byPeer].map(([peer, seen]) => [peer, [...seen].sort()]));
-  };
-  /** #1385: what agent-hub code a peer runs (status `peerVersions`): the daemon's own for an in-daemon adapter, else what its attached client reported. Absent while no client is attached. */
-  const ahubStatus = (p: PeerAdapter | undefined, tools: string[] | undefined) => {
-    const client = p?.hubClient;
-    const ahub = !p ? undefined : !client ? { runs: "daemon" as const, version: VERSION } : client.attached ? { runs: "client" as const, version: client.version ?? "unreported" } : undefined;
-    return { ...(ahub ? { ahub } : {}), ...(tools?.length ? { ahubTools: tools } : {}) };
-  };
-  /** A line for the human: hub.log and every open `ahub tail`. */
-  const notify = (line: string) => {
-    log(line);
-    for (const c of consoles) if (c.data.tail) c.send(JSON.stringify({ t: "notice", line }));
-  };
-  memoryStartup.memoryNotice = notify;
-  const auditConduct = (action: ConductEvent) => {
-    event({ type: "conduct", peer: action.actor, action: action.action, ...(action.task === undefined ? {} : { task: action.task }), ...(action.peer ? { target: action.peer } : {}) });
-    try { notify(`conductor ${action.actor}: ${action.action}${action.task === undefined ? "" : ` #${action.task}`}${action.peer ? ` ${action.peer}` : ""}`); } catch { /* never throw after a task/hold write */ }
-  };
-  const inboxPolling = new InboxPolling();
-  startupTimings.mark("model_runtime");
-  const board = new Board(join(opts.stateDir, "hub.db"));
-  let guidanceProbeStore: GuidanceProbeStore;
-  try { guidanceProbeStore = new GuidanceProbeStore(join(opts.stateDir, "hub.db")); }
-  catch { board.close(); throw new Error("guidance probe storage is unavailable; inspect retained probe state and hub.db before restarting"); }
-  try {
-    const retainedExecutionReferences = board.executionReferencesIntegrity(), expected = restored?.integrity?.executionReferences;
-    if (restored?.integrity && (expected ? expected.count !== retainedExecutionReferences.count || expected.digest !== retainedExecutionReferences.digest : retainedExecutionReferences.count !== 0)) throw new Error("changed recovery binding");
-  } catch {
-    guidanceProbeStore.close(); board.close(); throw new Error("execution reference state or recovery binding is unavailable; restore trusted project state and choose a compatible recovery target before retrying");
-  }
-  try {
-    const retained = board.roadmapIntegrity(), expected = restored?.integrity?.roadmap;
-    if (restored && (expected ? expected.milestones !== retained.milestones || expected.links !== retained.links || expected.digest !== retained.digest
-      : retained.milestones !== 0 || retained.links !== 0)) throw new Error("changed recovery binding");
-  } catch {
-    guidanceProbeStore.close(); board.close(); throw new Error("roadmap state or recovery binding is unavailable; restore trusted project state and choose a roadmap-compatible target before retrying");
-  }
-  try {
-    const retainedGuidance = board.guidanceVariantsIntegrity(), expected = restored?.integrity?.guidanceVariants;
-    if (restored?.integrity && (expected ? expected.experiments !== retainedGuidance.experiments || expected.variants !== retainedGuidance.variants
-      || expected.digest !== retainedGuidance.digest : retainedGuidance.experiments !== 0 || retainedGuidance.variants !== 0)) throw new Error("changed recovery binding");
-  } catch {
-    guidanceProbeStore.close(); board.close(); throw new Error("guidance variant state or recovery binding is unavailable; restore trusted project state and choose a supporting target before retrying");
-  }
-  try {
-    const retained = guidanceProbeStore.integrity(), expected = restored?.integrity?.guidanceProbes;
-    if (restored && (expected ? expected.experiments !== retained.experiments || expected.sessions !== retained.sessions || expected.digest !== retained.digest
-      : retained.experiments !== 0 || retained.sessions !== 0)) throw new Error("changed recovery binding");
-  } catch {
-    guidanceProbeStore.close(); board.close(); throw new Error("guidance probe state or recovery binding is unavailable; restore trusted project state and choose a compatible target before retrying");
-  }
-  try {
-    const retained = board.surveyIntegrity(), expected = restored?.integrity?.advisorSurveys;
-    if (restored && (expected ? expected.surveys !== retained.surveys || expected.findings !== retained.findings || expected.considered !== retained.considered || expected.digest !== retained.digest
-      : retained.surveys !== 0 || retained.findings !== 0 || retained.considered !== 0)) throw new Error("changed recovery binding");
-  } catch {
-    guidanceProbeStore.close(); board.close(); throw new Error("advisor survey state or recovery binding is unavailable; restore trusted project state and choose a supporting target before retrying");
-  }
-  try {
-    const retained = board.specReadbackIntegrity(), expected = restored?.integrity?.specReadbacks;
-    if (restored && (expected ? expected.readbacks !== retained.readbacks || expected.digest !== retained.digest
-      : retained.readbacks !== 0)) throw new Error("changed recovery binding");
-  } catch {
-    guidanceProbeStore.close(); board.close(); throw new Error("spec read-back state or recovery binding is unavailable; restore trusted project state and choose a supporting target before retrying");
-  }
-  startupCleanup.push(() => guidanceProbeStore.close());
-  // #1226 T3: the one explicit crash reconcile. A fresh process has no probe in flight, so a session still `reserved` or `running` belongs to a previous process
-  // and is recorded as unknown with an unknown receipt (never launched, retried or turned into a success). It runs after the integrity comparison above, never
-  // while a recovery holds the stores (the release path calls it again), and a failure is logged and leaves the rows untouched for the next start.
-  const reconcileGuidanceProbes = (): void => {
-    try {
-      // Every experiment is tried even when one fails; each failure is logged with its reason class and experiment id, never its content.
-      const { reconciled, failed } = guidanceProbeStore.reconcile(undefined, (key, error) =>
-        log(`guidance probe reconcile failed for ${key ? `experiment ${key.id.slice(0, 12)}` : "an unreadable experiment key"} (${error instanceof Error ? error.constructor.name : "error"}${error instanceof GuidanceProbeError ? `: ${error.reason}` : ""}); its sessions stay as stored and are retried at the next start`));
-      if (reconciled > 0) log(`guidance probe reconcile: ${reconciled} session${reconciled === 1 ? "" : "s"} left by a previous process recorded as unknown`);
-      if (failed > 0) log(`guidance probe reconcile: ${failed} experiment${failed === 1 ? "" : "s"} could not be reconciled`);
-    } catch (error) { log(`guidance probe reconcile failed (${error instanceof GuidanceProbeError ? error.reason : "error"}); the sessions stay as stored and are retried at the next start`); }
-  };
-  if (!recoveryActive()) reconcileGuidanceProbes();
-  const visuals = new VisualStore(join(opts.stateDir, "hub.db"));
-  startupCleanup.push(() => visuals.close());
-  // Held recovery must compare the source's exact rows before any retention mutation.
-  if (!recoveryActive() && !bus.isRecoveryHeld) visuals.prune(config.visuals.retention_days, Date.now(), task => !!board.get(task));
-  startupTimings.mark("board");
+  const consoleRuntime = createDaemonConsoleRuntime({
+    get event() { return event; },
+    get log() { return log; },
+    setMemoryNotice: notify => { memoryStartup.memoryNotice = notify; },
+    get startupTimings() { return startupTimings; },
+  });
+  const { consoles, toolsSockets, notify, inboxPolling, auditConduct, toolsVersions, ahubStatus, uiEvents } = consoleRuntime;
+  const boardStartupRuntime = createDaemonBoardStartup({
+    get bus() { return bus; },
+    get config() { return config; },
+    get log() { return log; },
+    get opts() { return opts; },
+    get recoveryActive() { return recoveryActive; },
+    get restored() { return restored; },
+    get startupCleanup() { return startupCleanup; },
+    get startupTimings() { return startupTimings; },
+  });
+  const { board, visuals, reconcileGuidanceProbes } = boardStartupRuntime;
   const reviewInputHeld = (peer: PeerId, envs: readonly Envelope[]): boolean => {
     if (envs.some(isReviewObserverExcluded)) return true;
     const taskIds = envs.flatMap(env => {
@@ -1870,76 +1747,34 @@ export async function startDaemon(opts: DaemonOptions) {
     catch { return true; }
   };
   const invocations = new InvocationLedger(join(opts.stateDir, "hub.db"));
-  startupCleanup.push(() => invocations.close());
-  bus.canRetryInvocation = id => invocations.get(id)?.class === "read" && !invocations.relay(id);
-  bus.onInvocationUncertain = id => { const row = invocations.get(id); if (row && (row.class !== "read" || invocations.relay(id))) finishInvocation(row, "needs_review", { reason: "delivery outcome is uncertain; check it by hand" }); };
-  const codeFacts = new CodeFacts();
-  const reviewSymbols = new Map<string, CodeFactResult<CodeSymbol[]>>();
-  const memorySymbols = new Map<string, MemorySymbolNodes>();
-  startupCleanup.push(() => board.close());
-  const modelOverrides = new ModelOverrides(join(opts.stateDir, "hub.db"));
-  const modelLatches = new ModelOverrideLatches(modelOverrides);
-  const modelManagedOwners = new WeakSet<PeerAdapter>();
-  const modelAcpOwners = new WeakMap<PeerAdapter, AcpPeer>();
-  const modelLaunchModels = new WeakMap<PeerAdapter, string>();
-  startupCleanup.push(() => modelOverrides.close());
-  startupCleanup.push(() => codeFacts.close());
-  const supervision = new SupervisionFeed({
-    conductor: () => conductorPeer(config.roles) ?? undefined,
-    scope: () => config.conductor?.feed ?? "own",
-    tasks: () => board.list(), publicTitle: (task) => tasks.publicTitle(task), isPrivate: (task) => tasks.isPii(task),
-    approvalAgeMs: () => (config.conductor?.approval_wait_s ?? 30) * 1000,
-    readRound: (peer) => conductorHolds.readRound(peer), writeRound: (peer, signature) => conductorHolds.writeRound(peer, signature),
-    revision: () => board.statusRevision(), task: (id) => board.get(id), // #1738: the 1 s tick and every task change check the round
-    emit: (notice) => {
-      if (stopping || recoveryActive()) return false;
-      return bus.publish(newEnvelope(HUB, notice.body, { to: [notice.peer], kind: notice.kind, priority: notice.priority,
-        refs: { supervision: true, supervisionKey: notice.key, ...(notice.task === undefined ? {} : { task: String(notice.task) }) } })).includes(notice.peer);
-    },
+  const taskStateRuntime = createDaemonTaskState({
+    get board() { return board; },
+    get budgetFeedSeen() { return budgetFeedSeen; },
+    get bus() { return bus; },
+    get conductorHolds() { return conductorHolds; },
+    get config() { return config; },
+    get declarations() { return declarations; },
+    get finishInvocation() { return finishInvocation; },
+    get invocations() { return invocations; },
+    get opts() { return opts; },
+    get policyRoles() { return policyRoles; },
+    set policyRoles(value: Record<string, string[]>) { policyRoles = value; },
+    get recoveryActive() { return recoveryActive; },
+    get settlePlanner() { return settlePlanner; },
+    get startupCleanup() { return startupCleanup; },
+    get stopping() { return stopping; },
+    get tasks() { return tasks; },
   });
-  const refreshConductorPolicy = () => {
-    if (opts.config) return; // explicit embedding/test configuration remains its authority
-    const before = conductorPeer(config.roles);
-    const policy = { roles: policyRoles, planner: config.planner, conductor: config.conductor };
-    policyRoles = structuredClone(policy.roles);
-    config.planner = policy.planner;
-    config.conductor = policy.conductor;
-    settlePlanner();
-    const after = conductorPeer(config.roles);
-    if (before && (before !== after || config.conductor.feed === "off")) { bus.revokeSupervision(before); supervision.resetPending(before); budgetFeedSeen.clear(); }
-    if (config.conductor.feed === "off" && after) bus.revokeSupervision(after);
-  };
-  const executionBudget = new ExecutionBudget(join(opts.stateDir, "hub.db"), declarations);
-  startupCleanup.push(() => executionBudget.close());
-  // Completion checks (issue #7): only from a config file git does not track, one at a time, killed on stop.
-  const allowedChecks = new Set([...CLASSES, ...Object.keys(resolvedProfile.classes)]);
-  const checkCommands = Object.fromEntries(Object.entries(config.checks).filter(([k, v]) => k !== "runner" && k !== "remote" && allowedChecks.has(k) && typeof v === "string" && v.trim())) as Record<string, string>;
-  const strayChecks = Object.keys(config.checks).filter((k) => k !== "timeout_s" && k !== "runner" && k !== "remote" && !(k in checkCommands));
-  if (strayChecks.length) log(`checks ignored for ${strayChecks.join(", ")}: not a task class with a command (classes: ${CLASSES.join(", ")})`);
-  // Commands and the other machine-local fields came only from a file git vouched for (loadConfig, issue #17).
-  for (const line of config.ignored ?? []) log(`${line}; only a config file nobody committed may set it`);
-  for (const line of config.releasePolicyNotices ?? []) log(`config: ${line}`);
-  for (const line of config.retired ?? []) log(`config: ${line}`);
-  const checksAllowed = Object.keys(checkCommands).length > 0;
-  const checkTimeoutS = typeof config.checks.timeout_s === "number" && config.checks.timeout_s >= 1 ? Math.min(config.checks.timeout_s, 3600) : 600;
-  const runningChecks = new Set<() => void>();
-  let checksClosed = false; // set on stop: a check still queued then must not start and outlive the hub
-  const interrupted = { code: null, timedOut: false, interrupted: true, tail: "" };
-  // Bounded capabilities (#418): inactive sandboxed peers need no host account probe.
-  // A config-file daemon probes configured Pi/runner at startup; embeddings opt in or probe lazily on use.
-  let specState: Awaited<ReturnType<typeof specAvailable>> = { available: false, reason: "gh unavailable: not probed" };
-  let specProbe: Promise<void> | undefined, specProbeSettled = false;
-  const ensureSpec = (refresh = false): Promise<void> => {
-    if (specProbe && (!refresh || !specProbeSettled)) return specProbe;
-    specProbeSettled = false;
-    specProbe = Promise.resolve().then(() => (opts.boundedTools?.specAvailable ?? specAvailable)({ projectDir: opts.cwd }))
-      .then(value => { specState = value; }, () => { specState = { available: false, reason: "gh unavailable" }; })
-      .finally(() => { specProbeSettled = true; });
-    return specProbe;
-  };
-  const checkPending = new Set<string>();
-  const checkConnections = new WeakMap<object, string>();
-  const checkBindings = new Map<string, Pick<RunReceipt, "task" | "owner" | "generation" | "updated" | "revision">>();
+  const { codeFacts, memorySymbols, reviewSymbols, executionBudget, supervision, modelOverrides, modelAcpOwners, modelManagedOwners, modelLaunchModels, modelLatches, refreshConductorPolicy } = taskStateRuntime;
+  const invocationRuntime = createDaemonInvocation({
+    get connectionGeneration() { return connectionGeneration; },
+    get bus() { return bus; },
+    get config() { return config; },
+    get log() { return log; },
+    get opts() { return opts; },
+    get resolvedProfile() { return resolvedProfile; },
+  });
+  const { checkBindings, ensureSpec, checksAllowed, checkCommands, interrupted, checkTimeoutS, runningChecks, checkConnections, manifestOf, checkPending, publishedCaps } = invocationRuntime;
   const connectionGeneration = (id: string): string | undefined => {
     const peer = bus.peers.get(id);
     if (!peer || peer.state === "offline" || isExternalInstance(id) && !currentExecutionOwner(id)) return undefined;
@@ -1949,18 +1784,6 @@ export async function startDaemon(opts: DaemonOptions) {
     const native = hasGeneration ? peer.sessionGeneration : peer.recoveryMetadata?.().sessionId;
     if (hasGeneration && native === undefined) return undefined;
     return `${instanceId}:${token}:${String(native ?? "")}`;
-  };
-  /**
-   * #445 C1: what a session published about itself, bound to the connection that published it. A reconnect, a restart or going offline drops it, so a list never
-   * outlives the session it described. A peer the hub reads natively (ACP, Codex) never publishes: its own source is the only one.
-   */
-  const publishedCaps = new Map<PeerId, { generation: string; manifest: CapabilityManifest }>();
-  const manifestOf = async (id: PeerId): Promise<CapabilityManifest | undefined> => {
-    const peer = bus.peers.get(id);
-    if (!peer || peer.state === "offline") return undefined;
-    if (peer.capabilityManifest) { try { return await peer.capabilityManifest(); } catch { return undefined; } } // an unanswered native list is no list, never a stale one
-    const held = publishedCaps.get(id);
-    return held && held.generation === connectionGeneration(id) ? held.manifest : undefined;
   };
   /**
    * #445 C2: the one place an invocation ends. It settles the row once (a late answer after a timeout changes nothing), writes the ids-only event, and, when
@@ -2086,119 +1909,55 @@ export async function startDaemon(opts: DaemonOptions) {
       tail: safeTail ? receipt.tail : "", output_bytes: receipt.output_bytes, truncated: receipt.truncated,
       output_withheld: receipt.output_withheld || !safeTail || !safeError, ...(safeError && receipt.error ? { error: receipt.error } : {}) };
   };
-  const checkOptions: RunnerOptions = {
-    projectDir: opts.cwd, stateDir: opts.stateDir, storageDir: join(hubHome(), "checks"),
-    projectKey: createHash("sha256").update(realPath(opts.cwd)).digest("hex").slice(0, 24),
-    enabled: () => config.checks.runner === "container" || config.checks.runner === "remote",
-    taskClosed: task => { const row = board.get(task); return !!row && isClosedTaskState(row.state); },
-    ...(config.checks.runner === "remote" ? { remote: config.checks.remote } : {}),
-    isDenied: path => isDenied(path, config.local.deny) || matchesPolicy(opts.cwd, path, config.pii?.paths ?? [], true),
-    isCurrent: currentCheck,
-    onResult: async receipt => {
-      if (!currentCheck(receipt)) { await checkRunner.markStale(receipt.run); return; }
-      // Only a screened, current-owner result is delivered; no tail enters capture or diagnostic logs.
-      const view = publicCheck(receipt);
-      checkBindings.set(receipt.run, { task: receipt.task, owner: receipt.owner, generation: receipt.generation, updated: receipt.updated, revision: receipt.revision });
-      while (checkBindings.size > 200) checkBindings.delete(checkBindings.keys().next().value!);
-      if (stopping || !currentCheck(receipt)) { await checkRunner.markStale(receipt.run); return; }
-      bus.publish(newEnvelope(HUB, sanitize(JSON.stringify(view)), { to: [receipt.owner], kind: "task", refs: { task: String(receipt.task), boundedCheck: receipt.run } }));
-      if (currentCheck(receipt)) tasks.recordCheckResult(receipt);
-      log(`check ${receipt.run}: exit ${receipt.exit ?? "unknown"}, bytes ${receipt.output_bytes}`);
-    },
-  };
-  const checkRunner = opts.boundedTools?.runner?.(checkOptions) ?? (config.checks.runner === "remote" ? new RemoteRunner(checkOptions) : new ContainerRunner(checkOptions));
-  const runnerRefreshAbort = new AbortController();
-  startupCleanup.push(() => { runnerRefreshAbort.abort(); void checkRunner.stopAll(); });
-  // #1445: run all three checks concurrently and spend at most STARTUP_RUNNER_WAIT_MS waiting for runner availability.
-  // Check and spec requests join the shared work before using its result.
-  let runnerState: RunnerState = { available: false, reason: "runner probe in progress" };
-  let runnerStateAt = 0, refreshingRunner: Promise<void> | undefined;
-  // `stopping` is declared far below and a probe can settle during startup, so the runner keeps its own closed flag, set where `stopping` is.
-  let runnerClosed = false;
-  const settleRunner = (probe: Promise<RunnerState>): Promise<void> => probe.then(value => {
-    if (runnerClosed || runnerRefreshAbort.signal.aborted) return;
-    runnerState = value; runnerStateAt = value.checkedAt ?? Date.now();
-  }, () => {
-    if (runnerClosed || runnerRefreshAbort.signal.aborted) return;
-    runnerState = { available: false, reason: config.checks.runner === "remote" ? "remote runner unavailable" : "container unavailable" }; runnerStateAt = Date.now();
-  }).finally(() => { refreshingRunner = undefined; });
-  let orphanChecks: string[] | undefined;
-  const orphanSweep = Promise.resolve().then(() => checkRunner.sweep(runnerRefreshAbort.signal)).then(lines => {
-    if (runnerClosed || runnerRefreshAbort.signal.aborted) return;
-    orphanChecks = lines.map(line => boundedSafe(line) ? sanitize(line) : "orphan check: details withheld by privacy policy");
-  }).catch(() => {
-    if (runnerClosed || runnerRefreshAbort.signal.aborted) return;
-    orphanChecks = ["orphan check: sweep unavailable"];
+  const boundedChecksRuntime = createDaemonBoundedChecks({
+    get board() { return board; },
+    get boundedSafe() { return boundedSafe; },
+    get bus() { return bus; },
+    get checkBindings() { return checkBindings; },
+    get config() { return config; },
+    get currentCheck() { return currentCheck; },
+    get ensureSpec() { return ensureSpec; },
+    get log() { return log; },
+    get opts() { return opts; },
+    get publicCheck() { return publicCheck; },
+    get startupCleanup() { return startupCleanup; },
+    get stopping() { return stopping; },
+    get tasks() { return tasks; },
   });
-  const firstRunnerProbe = refreshingRunner = settleRunner(checkRunner.available(runnerRefreshAbort.signal));
-  const firstSpecProbe = opts.boundedTools?.specAvailable || !opts.config && (config.pi.enabled || config.checks.runner === "container" || config.checks.runner === "remote")
-    ? ensureSpec() : undefined;
-  let firstSpecSettled = firstSpecProbe === undefined;
-  void firstSpecProbe?.finally(() => { firstSpecSettled = true; });
-  const startupSpecPending = () => !firstSpecSettled;
+  const { firstRunnerProbe, runnerRefreshAbort, settleRunner, checkRunner, orphanSweep, firstSpecProbe, startupSpecPending } = boundedChecksRuntime;
   await Promise.race([firstRunnerProbe, new Promise<void>(resolve => { const timer = setTimeout(resolve, STARTUP_RUNNER_WAIT_MS); timer.unref?.(); void firstRunnerProbe.finally(() => clearTimeout(timer)); })]);
-  startupTimings.mark("task_checks");
-  const refreshRunner = (): Promise<void> => {
-    if (stopping || runnerRefreshAbort.signal.aborted) return Promise.resolve();
-    if (Date.now() - runnerStateAt < 60_000) return Promise.resolve();
-    if (refreshingRunner) return refreshingRunner;
-    return refreshingRunner = settleRunner(checkRunner.available(runnerRefreshAbort.signal));
-  };
-  // #1115: the hub makes, commits and clears the task worktree of a hub-sandboxed peer. The sandbox profile is unchanged; the record file lives in the hub's state dir, which no sandbox root contains.
-  const taskWorktree = new TaskWorktrees({
-    root: opts.cwd, stateFile: join(opts.stateDir, "task-worktrees.json"),
-    applies: peer => definitionOf(peer)?.trust.hubSandboxed === true,
-    deny: () => config.local.deny, protectInstructions: () => config.protect_instruction_files,
-    pushAllowed: urls => originVerdict(shellProjectRepository, urls, url => githubRemoteRepository(url)),
-    log: line => log(line),
+  const taskPortsRuntime = createDaemonTaskPorts({
+    get accountMembers() { return accountMembers; },
+    get accountOf() { return accountOf; },
+    get budget() { return budget; },
+    get bus() { return bus; },
+    get checkRunner() { return checkRunner; },
+    get config() { return config; },
+    get currentExecutionOwner() { return currentExecutionOwner; },
+    get definitionOf() { return definitionOf; },
+    get executionOwners() { return executionOwners; },
+    get executionRoots() { return executionRoots; },
+    get log() { return log; },
+    get manualPaused() { return manualPaused; },
+    get may() { return may; },
+    get opts() { return opts; },
+    get ownerWriteRoot() { return ownerWriteRoot; },
+    get recoveryActive() { return recoveryActive; },
+    get refreshingRunner() { return boundedChecksRuntime.refreshingRunner; },
+    set refreshingRunner(value: Promise<void> | undefined) { boundedChecksRuntime.refreshingRunner = value; },
+    get runnerRefreshAbort() { return runnerRefreshAbort; },
+    get runnerState() { return boundedChecksRuntime.runnerState; },
+    get runnerStateAt() { return boundedChecksRuntime.runnerStateAt; },
+    get sandboxNetwork() { return sandboxNetwork; },
+    get settleRunner() { return settleRunner; },
+    get shellProjectRepository() { return shellProjectRepository; },
+    get specState() { return invocationRuntime.specState; },
+    get startupTimings() { return startupTimings; },
+    get stopping() { return stopping; },
+    get SUPPORTED_PEERS() { return SUPPORTED_PEERS; },
+    get tasks() { return tasks; },
   });
-  const peerCapabilities = () => {
-    // Keep the last confirmed capability during a bounded, single-flight refresh; replace it only on a result.
-    if (Date.now() - runnerStateAt >= 60_000) void refreshRunner();
-    return Object.fromEntries([...new Set([...SUPPORTED_PEERS, ...bus.peers.keys()])].map(peer => {
-    if (!definitionOf(peer)?.trust.hubSandboxed) return [peer, { tests: true, spec: true, network: true, worktree: true }];
-    // #1081: Pi and the local worker run their shell under one sandbox network setting (`local.bash_network`): false is no network at all, an egress proxy or "direct" is some.
-    const network = sandboxNetwork !== false;
-    // A hub sandbox never lets its shell run `git worktree add` (#270: it writes under the git common dir), so the hub makes the task worktree for such a peer (#1115): the capability is whether it can here.
-    const hubWorktree = taskWorktree.available();
-    return [peer, { tests: runnerState.available && may(peer, "check_run"), spec: specState.available && may(peer, "spec_read"), network, worktree: hubWorktree.ok,
-      ...(hubWorktree.ok ? {} : { worktreeReason: `the hub cannot make a task worktree for it: ${hubWorktree.reason}; ${hubWorktree.next} (#1115)` }),
-      ...(network ? {} : { networkReason: "local.bash_network is off, so its shell has no network (ahub settings local.bash_network)" }),
-      testsReason: !may(peer, "check_run") ? `capabilities.${peer}` : `runner unavailable: ${runnerState.reason ?? "unknown"}`,
-      specReason: !may(peer, "spec_read") ? `capabilities.${peer}` : specState.reason ?? "gh unauthenticated" }];
-    }));
-  };
-  const releaseQuotaSnapshot = () => {
-    const headroom = budget.headroom(), rows = [...bus.peers].filter(([, peer]) => peer.state !== "offline");
-    const reasons: string[] = [], notes: string[] = [];
-    for (const [id] of rows) {
-      const definition = definitionOf(id), account = accountOf(id);
-      if (manualPaused.has(id)) reasons.push(`${id}: manual pause; ahub resume ${id}`);
-      if (budget.record(account)) reasons.push(`${id}: paused quota window; inspect ahub budget or ahub budget resume ${id}`);
-      if (definition && (!definition.budget || definition.budget.quotaExempt)) continue;
-      // Quota reader capability belongs to the kind, even if its offline base has no account label.
-      // Read the pause and headroom under the exact account, including its label.
-      const hasSource = accountMembers(baseAccount(account), peer => baseAccount(accountOf(peer))).some(member => {
-        const policy = definitionOf(member)?.budget;
-        return !!policy?.reader || !!policy?.resetSoftTokensOnResume && config.budget.kimi_tokens_5h > 0;
-      });
-      if (definition && !hasSource) {
-        notes.push(`${id}: no quota source`);
-        continue;
-      }
-      const reading = headroom[account];
-      if (!reading || !Number.isFinite(reading.headroom)) reasons.push(`${id}: quota window unknown or stale; inspect ahub budget or ahub budget set ${id} <0..1>`);
-      else if (reading.headroom <= 1 - config.budget.gate) reasons.push(`${id}: quota window below release headroom; wait for reset or inspect ahub budget set ${id} <0..1>`);
-    }
-    const idle = rows.every(([, peer]) => peer.state === "idle");
-    return { quota: reasons.length === 0, idle, reasons, notes, signature: JSON.stringify({ gate: config.budget.gate, softTokens: config.budget.kimi_tokens_5h, rows: rows.map(([id, peer]) => [id, peer.state]), headroom, paused: rows.map(([id]) => manualPaused.has(id)), records: Object.entries(budget.status()).map(([peer, row]) => [peer, row.paused?.since, row.paused?.resetsAt]) }) };
-  };
-  const releaseWindow = async () => {
-    const host = await (opts.releaseHostAdmission ?? readReleaseHostAdmission)(opts.cwd), quota = releaseQuotaSnapshot();
-    if (stopping || recoveryActive()) quota.reasons.push("recovery or shutdown is holding release planning");
-    return { at: Date.now(), host: host.admitted && !stopping && !recoveryActive(), quota: quota.quota, idle: quota.idle, reasons: [...(host.reason ? [host.reason] : []), ...quota.reasons, ...quota.notes], close: host.close, current: () => host.current?.() !== false && !stopping && !recoveryActive() && releaseQuotaSnapshot().signature === quota.signature };
-  };
-  // Bind both legacy print transports and task-MCP calls to the child's original review request.
+  const { liveProbe, releaseWindow, peerCapabilities, taskWorktree, specRootSnapshot, specInspectorAt, sameSpecRoot, projectSpecs, refreshRunner } = taskPortsRuntime;
   const runningReviewAuthority = (by: PeerId, task: number): (() => string | undefined) | undefined => {
     // #792: only a reviewer backend runs bound reviews; an unavailable placeholder slot (agy) fences nothing.
     if (!definitionOf(by)?.reviewer?.backend) return undefined;
@@ -2206,46 +1965,10 @@ export async function startDaemon(opts: DaemonOptions) {
     return () => token!==undefined && binding!==undefined && bus.peers.get(by)===peer && peer?.reviewToken(task)===token && tasks.reviewBindingCurrent(by,task,binding)
       ? undefined : `no review of task #${task} is running for ${by} at its bound head and revision`;
   };
-  type SpecRootSnapshot = { peer: PeerId; root: string; executionRoot: string; verifiedRoot?: string; owner?: PeerAdapter; attached?: PeerAdapter; cwd?: string; socket?: Sock; launchId?: string; generation?: string | number; repo?: string };
-  const specInspectors = new Map<string, SpecTaskInspector>();
-  const specInspectorAt = (root: string): SpecTaskInspector => {
-    const cached = specInspectors.get(root);
-    if (cached) { specInspectors.delete(root); specInspectors.set(root, cached); return cached; }
-    const created = new SpecTaskInspector(root, () => config.specs);
-    specInspectors.set(root, created);
-    if (specInspectors.size > 8) specInspectors.delete(specInspectors.keys().next().value!);
-    return created;
-  };
-  const specRootSnapshot = (task: Task): SpecRootSnapshot => {
-    const peer = task.owner ?? USER, binding = executionOwners.get(peer), execution = executionRoots.get(peer) ?? opts.cwd;
-    const root = binding?.socket && !currentExecutionOwner(peer) ? opts.cwd : execution;
-    const verifiedRoot = ownerWriteRoot(peer), attached = bus.peers.get(peer);
-    return { peer, root, executionRoot: execution, ...(verifiedRoot ? { verifiedRoot } : {}), ...(binding ? { owner: binding.owner, cwd: binding.cwd, ...(binding.socket ? { socket: binding.socket } : {}), ...(binding.launchId ? { launchId: binding.launchId } : {}), ...(binding.generation === undefined ? {} : { generation: binding.generation }) } : {}), ...(attached ? { attached } : {}), ...(task.refs.repo ? { repo: task.refs.repo } : {}) };
-  };
-  const sameSpecRoot = (left: SpecRootSnapshot, right: SpecRootSnapshot): boolean => left.peer === right.peer && left.root === right.root
-    && left.executionRoot === right.executionRoot && left.verifiedRoot === right.verifiedRoot && left.owner === right.owner && left.attached === right.attached
-    && left.cwd === right.cwd && left.socket === right.socket && left.launchId === right.launchId && left.generation === right.generation && left.repo === right.repo;
-  const projectSpecs = specInspectorAt(opts.cwd);
-  let specsMissingBlockHintShown = false;
-  let releaseReportPolicy: ((head: string, repo: string) => ReleaseReportPolicy | undefined) | undefined;
-  let questionStore!: QuestionStore;
-  startupTimings.mark("task_ports");
-  const liveProbeId = process.env.AGENTHUB_LIVE_GUIDANCE_PROBE_ID;
-  const liveProbe = probeSha256(liveProbeId) ? {
-    id: liveProbeId,
-    adapter: createLiveGuidanceProbeLocalAdapter({
-      cwd: opts.cwd, omni: new OmniRoute(config.omniroute), permit: async () => false,
-      current: () => {
-        if (process.env.AGENTHUB_LIVE_GUIDANCE_PROBE_ID !== liveProbeId)
-          // refusal:by-design human-authority: only the host operator can restore the startup selection
-          throw new PreEffectToolRefusal("live guidance probe selection changed");
-      },
-    }),
-  } : undefined;
   const tasks: Tasks = new Tasks({
     taskTokens: () => Object.fromEntries(usageRollup.query({ by: "task" }).rows.flatMap(row => /^\d+$/.test(row.key) ? [[Number(row.key), row.counted.value]] : [])),
-    ownerQuestionWait: (task, peer) => questionStore?.ownerWait(task, peer),
-    guidanceProbes: { store: guidanceProbeStore, ...(liveProbe ? { live: liveProbe } : {}), session: by => {
+    ownerQuestionWait: (task, peer) => taskPortsRuntime.questionStore?.ownerWait(task, peer),
+    guidanceProbes: { store: boardStartupRuntime.guidanceProbeStore, ...(liveProbe ? { live: liveProbe } : {}), session: by => {
       const request = guidanceProbeRequestContext.getStore();
       return request?.actor === by ? { generation: request.generation, nativeSession: request.nativeSession,
         requestConnectionId: request.requestConnectionId, current: request.current } : undefined;
@@ -2375,7 +2098,7 @@ export async function startDaemon(opts: DaemonOptions) {
     sdlc: {
       config: () => lifecycleConfig,
       gh: (args, timeout, _cwd, bound) => sdlcGh(args, timeout, opts.cwd, bound),
-      reportPolicy: (head, repo) => releaseReportPolicy ? releaseReportPolicy(head, repo)
+      reportPolicy: (head, repo) => taskPortsRuntime.releaseReportPolicy ? taskPortsRuntime.releaseReportPolicy(head, repo)
         : { versionSource: "unknown", docsSource: "unknown", authorization: "unavailable" },
     },
     board,
@@ -2417,7 +2140,7 @@ export async function startDaemon(opts: DaemonOptions) {
     recordOverlap: (task, owner, others) => event({ type: "overlap", task, owner, others }),
     checkEnded: owner => settleCheck(owner), // #1054: a run waited on its owner's completion check
     ...(checksAllowed ? { check: (cls: string, task?: import("./board.ts").Task) => checkCommands[task?.profileClass ?? cls] ?? checkCommands[cls],
-      checkKey: (cls: string, task?: import("./board.ts").Task) => { const own = task?.profileClass ?? cls; return checkCommands[own] !== undefined ? own : checkCommands[cls] !== undefined ? cls : undefined; }, runCheck: async (command: string) => (checksClosed ? interrupted : runCheck(command, opts.cwd, checkTimeoutS * 1000, runningChecks)) } : {}),
+      checkKey: (cls: string, task?: import("./board.ts").Task) => { const own = task?.profileClass ?? cls; return checkCommands[own] !== undefined ? own : checkCommands[cls] !== undefined ? cls : undefined; }, runCheck: async (command: string) => (invocationRuntime.checksClosed ? interrupted : runCheck(command, opts.cwd, checkTimeoutS * 1000, runningChecks)) } : {}),
     // What a peer learned reaches the peers working now, on their next delivery, instead of at their next session (#68).
     // Fail-open: the note is already saved, so a bus that cannot persist costs the sharing, not the tool call.
     share: (by, line) => {
@@ -2515,256 +2238,67 @@ export async function startDaemon(opts: DaemonOptions) {
     held: () => Object.fromEntries(bus.knownPeers().flatMap((peer) => { const hold = queueHold(peer); return hold ? [[peer, hold]] : []; })),
   });
   startupTimings.mark("task_board");
-  /**
-   * #1221 T2: the bounded proposal queue. The store is built even while the mode is off (its tables are additive and a
-   * person may turn the mode on at the next reload), and nothing in it runs until an explicit decision arrives: reading
-   * the board is the only thing this side does on its own.
-   */
-  const proposalStore = new ProposalStore(join(opts.stateDir, "hub.db"));
-  startupCleanup.push(() => proposalStore.close());
-  const supervisionProposals = new SupervisionProposals(proposalStore, {
-    facts: (task) => proposalFacts(task),
-    isPrivate: (task) => { const row = board.get(task); return !row || tasks.isPii(row); },
-    // The native generation this reading was made under: the owner's session, or `hub` when no agent owns the task.
-    generation: (task) => {
-      const owner = board.get(task)?.owner;
-      return !owner || owner === USER || owner === HUB ? "hub" : `${owner}@${bus.peers.get(owner)?.sessionGeneration ?? "unknown"}`;
-    },
-    // Present roles only, and no new one: the task's owner and reviewer, the configured planner, the conductor, the person.
-    mayDecide: (actor, task) => {
-      const row = board.get(task);
-      if (!row) return false;
-      if (actor === USER || actor === conductorPeer(config.roles) || plannerPeers().includes(actor)) return true;
-      return row.owner === actor || row.reviewer === actor;
-    },
-    // The action's own authority, which a decision does not carry: `escalate` is the conductor's move and the person's,
-    // while the hub's owner notice for a recheck or an integration request runs for whoever may decide.
-    mayRun: (actor, proposal) =>
-      proposal.action !== "escalate" || actor === USER || actor === conductorPeer(config.roles),
-    // A needs_review delivery holds the owner's advice too; unavailable hold evidence is held, never a pass.
-    held: (task) => {
-      const owner = board.get(task)?.owner;
-      if (!owner || owner === USER || owner === HUB) return false;
-      const hints = bus.heldDeliveryHints(owner);
-      return hints === undefined || hints.count > 0;
-    },
-    run: (proposal, actor) => runSupervisionProposal(proposal, actor),
-    now: () => Date.now(),
+  const supervisionRuntime = createDaemonSupervision({
+    get board() { return board; },
+    get bus() { return bus; },
+    get conductor() { return conductor; },
+    get config() { return config; },
+    get log() { return log; },
+    get opts() { return opts; },
+    get plannerPeers() { return plannerPeers; },
+    get recoveryActive() { return recoveryActive; },
+    get reviewObserverHeld() { return reviewObserverHeld; },
+    get startupCleanup() { return startupCleanup; },
+    get stopping() { return stopping; },
+    get tasks() { return tasks; },
   });
-  const editEvidence = new EditEvidence();
-  /** The bounded fact set one proposal reads: the task, its declared overlap partners, and its own measurement. */
-  async function proposalFacts(task: number): Promise<SupervisionFacts> {
-    const row = board.get(task);
-    if (!row) return { tasks: [] };
-    const partners = tasks.overlapTasks(row).filter((id) => id !== row.id).slice(0, MAX_REFS);
-    const read = [row, ...partners.map((id) => board.get(id)).filter((candidate): candidate is typeof row => !!candidate)];
-    const facts: SupervisionFacts = {
-      tasks: read.map((candidate) => ({ id: candidate.id, state: candidate.state, history: candidate.history as SupervisionHistoryFact[] })),
-      overlaps: partners.map((other) => ({ task: row.id, other })),
-    };
-    const side = facts.tasks[0]!;
-    if (!tasks.isPii(row)) { const edits = editEvidence.snapshot(row.id, taskRevision(side).revision); if (edits) facts.edits = [edits]; }
-    const window = side.history.slice(taskRevision(side).from);
-    // Hashing is only owed when this revision recorded a check pass over delivered ids; otherwise the rule says so itself.
-    if (!tasks.isPii(row) && window.some((entry) => entry.event === "check passed" || entry.event === "check run passed") && window.some((entry) => (entry.deliverables?.length ?? 0) > 0)) {
-      const status = await tasks.deliverableStatus(row);
-      if (status) {
-        facts.deliverables = [{
-          task: row.id, checked: status.files.every((file) => file.state !== "unknown"),
-          changed: status.files.filter((file) => file.state === "changed").map((file) => file.id),
-          missing: status.files.filter((file) => file.state === "missing").map((file) => file.id),
-        }];
-      }
-    }
-    const latest = board.get(task);
-    if (!latest || latest.owner !== row.owner || latest.state !== row.state || latest.history.length !== row.history.length || tasks.isPii(latest) || latest.owner && reviewObserverHeld(latest.owner)) return { tasks: [] };
-    return facts;
-  }
-  /**
-   * The existing action a proposal names, through that action's own authority. `escalate` is the conductor's move (the
-   * person may always escalate, exactly as the console does); the other two are the hub's own owner notice, whose own
-   * authority is the delivery path: the check re-run and the integration stay the owner's actions, and their results
-   * land on the board as their own records.
-   */
-  async function runSupervisionProposal(proposal: SupervisionProposal, actor: string): Promise<{ outcome: "ran" | "refused" | "unknown"; detail?: string }> {
-    if (proposal.action === "escalate") {
-      try {
-        if (actor === USER) await tasks.escalate(USER, proposal.task, "a supervision proposal the person accepted", "manual", true);
-        else await conductor.execute(actor, "hub_task_escalate", { id: proposal.task });
-      } catch (error) {
-        // An action's own pre-effect refusal is a certain outcome: nothing ran. Anything else may have had an effect, and
-        // the queue records it `unknown` instead of pretending either way.
-        if (error instanceof PreEffectToolRefusal) return { outcome: "refused", detail: error.message.slice(0, 200) };
-        throw error;
-      }
-      return { outcome: "ran", detail: "escalate" };
-    }
-    const partner = proposal.refs.find((ref) => ref.startsWith("task:"));
-    const other = proposal.action === "request_integration" && partner ? Number(partner.slice("task:".length)) : undefined;
-    const stale = proposal.refs.filter((ref) => ref.startsWith("deliverable:")).join(", ");
-    const body = proposal.action === "recheck"
-      ? proposal.rule === "unverified_shell_write" ? `Task #${proposal.task}: supervision recheck. Unverified writes exceeded the observation threshold. Re-read affected files and run the relevant check.`
-        : proposal.rule === "cascading_edit_after_failed_check" ? `Task #${proposal.task}: supervision recheck. Further distinct edits followed a failed check without a diagnostic read. Inspect the failure and run the relevant check.`
-        : `Task #${proposal.task}: supervision recheck. The files delivered before the recorded check pass changed since then${stale ? ` (${stale})` : ""}. Run the check again and re-file hub_task_done with its result.`
-      : `Task #${proposal.task}: supervision integration. #${proposal.task} and #${other ?? "?"} declared overlapping work, both owners accepted, and no integration is recorded since. Land the integration, or record why the overlap does not need one.`;
-    const told = tasks.supervisionNotice(proposal.task, other, body);
-    return told.sent.length ? { outcome: "ran", detail: `notice to ${told.sent.join(", ")}` } : { outcome: "refused", detail: told.refused ?? "no owner to tell" };
-  }
-  /** `off` evaluates nothing; `shadow` stores bounded proposals with no console row or notice; `advisory` may show one. */
-  let evidenceMode = config.supervision?.mode ?? "off";
-  const supervisionMode = () => {
-    const mode = config.supervision?.mode ?? "off";
-    if (mode !== evidenceMode) { editEvidence.reset(); evidenceMode = mode; }
-    return mode;
-  };
-  /** What a tool result and the inbox show: codes and ids only, never a title, a note or a path. */
-  const proposalView = (proposal: SupervisionProposal) => ({
-    id: proposal.id, task: proposal.task, rule: proposal.rule, version: proposal.version, revision: proposal.revision, trigger: proposal.trigger,
-    refs: proposal.refs, limits: { records: proposal.records, truncated: proposal.truncated }, action: proposal.action, reason: proposal.reason,
-    state: proposal.state, created: proposal.createdAt, ...(proposal.actor ? { actor: proposal.actor } : {}),
-    ...(proposal.disposedAt === undefined ? {} : { decided: proposal.disposedAt }), ...(proposal.receipt ? { receipt: proposal.receipt } : {}),
+  const { supervisionProposals, supervisionMode, editEvidence, proposeObserved, proposalView } = supervisionRuntime;
+  const taskNoticesRuntime = createDaemonTaskNotices({
+    get board() { return board; },
+    get boundedSafe() { return boundedSafe; },
+    get bus() { return bus; },
+    get checkBindings() { return checkBindings; },
+    get checkRunner() { return checkRunner; },
+    get config() { return config; },
+    get currentCheck() { return currentCheck; },
+    get log() { return log; },
+    get orphanSweep() { return orphanSweep; },
+    get permissions() { return permissions; },
+    get relevantNotice() { return relevantNotice; },
+    set relevantNotice(value: (peer: PeerId, env: Envelope) => boolean) { relevantNotice = value; },
+    get runnerClosed() { return boundedChecksRuntime.runnerClosed; },
+    get startupTimings() { return startupTimings; },
+    get supervision() { return supervision; },
+    get supervisionProposals() { return supervisionProposals; },
+    get tasks() { return tasks; },
   });
-  const proposeObserved = (task: number): void => {
-    if (supervisionMode() === "off" || stopping || recoveryActive()) return;
-    const row = board.get(task);
-    // A declared pair's reading is bound to its lower task id, so a change on the higher-id side is only read by
-    // re-reading each partner: without that, a pair proposal would be created or invalidated from one side alone.
-    for (const id of new Set([task, ...(row ? tasks.overlapTasks(row) : [])])) {
-      const candidate = board.get(id);
-      if (!candidate || candidate.state === "backlog" || tasks.isPii(candidate)) continue;
-      void supervisionProposals.observe(id).catch((error: Error) => log(`supervision observe for #${id} failed: ${error.message}`));
-    }
-  };
-  relevantNotice = (peer, env) => {
-    if (env.from === HUB && env.refs?.boundedCheck) {
-      const run = env.refs.boundedCheck, binding = checkBindings.get(run);
-      let outputSafe = false;
-      try {
-        const value = JSON.parse(env.body) as { tail?: unknown; error?: unknown };
-        outputSafe = typeof value.tail === "string" && boundedSafe(value.tail)
-          && (value.error === undefined || typeof value.error === "string" && boundedSafe(value.error));
-      } catch { /* An unknown projection never reaches a model. */ }
-      if (!binding || binding.owner !== peer || !currentCheck(binding) || !outputSafe) {
-        checkBindings.delete(run);
-        void orphanSweep.then(() => runnerClosed ? undefined : checkRunner.markStale(run)).catch(() => {});
-        return false;
-      }
-      return true;
-    }
-    if (env.from !== HUB || !env.refs?.supervision) return tasks.relevant(peer, env);
-    if (conductorPeer(config.roles) !== peer || config.conductor.feed === "off") return false;
-    const key = env.refs.supervisionKey ?? "";
-    const approval = key.match(/:approval:([^:]+)$/)?.[1];
-    if (approval) { const pending = permissions.get(approval); return !!pending && pending.expiresAt > Date.now(); }
-    const delivery = holdNoticeDelivery(key);
-    if (delivery) return bus.queueShow(delivery)?.state === "needs_review";
-    if (env.refs.task && config.conductor.feed === "own") { const task = board.get(Number(env.refs.task)); return !!task && supervision.includes(task); }
-    return true;
-  };
-  tasks.recoverIntegrations();
-  startupTimings.mark("task_recovery");
-  // #1221 T2 AC6: a restart keeps the dedupe keys, the dispositions and an action outcome the hub never observed. A
-  // pending proposal whose task moved or closed expires here, once, with nothing replayed.
-  void supervisionProposals.recover().catch((error: Error) => log(`supervision reconcile failed: ${error.message}`));
-  /** Peers told, at their first attach, what the cohorts lost in the restart held for them (issue #107). */
-  const replayed = new Set<PeerId>();
-  // Turn-free facts (issue #108): what the others changed in an owner's files, at its tool calls. Scopes are read from
-  // the board once per change of it: every boundary asks for them.
-  let scopes = new Map<PeerId, FactScope | undefined>();
-  const projections = new TextProjections({ cwd: opts.cwd, stateDir: opts.stateDir, config: config.text_projection ?? {}, deny: config.local.deny, readAllow: config.local.read_allow, log });
-  const factsRepo = repoOf(opts.cwd);
-  const repositoryFacts = !!factsRepo || profileName(config.profile) === "dev";
-  if (!factsRepo) log(repositoryFacts ? "project has no Git or shadow repository; snapshots/undo and Git directory facts are unavailable; dev named-file facts remain (opt in with ahub init --shadow)" : "project has no Git or shadow repository; facts, snapshots and undo are off (opt in with ahub init --shadow)");
-  const editFactTask = (peer: PeerId) => {
-    if (turns.get(peer)?.private || reviewObserverHeld(peer)) return undefined;
-    const id = turns.get(peer)?.attribution.task, row = id === undefined ? undefined : board.get(id);
-    return row && row.owner === peer && row.state === "in_progress" && !tasks.isPii(row) ? row : undefined;
-  };
-  const editFactPorts = {
-    editTask: (peer: PeerId) => supervisionMode() === "off" ? undefined : editFactTask(peer)?.id,
-    onEdit: (peer: PeerId, file: string, route: "edit" | "shell", grade: 1 | 2 | 3 | undefined) => {
-      if (supervisionMode() === "off") return;
-      const row = editFactTask(peer); if (!row) return;
-      editEvidence.write(row.id, taskRevision({ history: row.history }).revision, file, route === "shell" || grade === 3);
-      proposeObserved(row.id);
-    },
-    onUnknownShell: (peer: PeerId) => {
-      if (supervisionMode() === "off") return;
-      const row = editFactTask(peer); if (!row) return;
-      editEvidence.unknownShell(row.id, taskRevision({ history: row.history }).revision); proposeObserved(row.id);
-    },
-    onDiagnosticRead: (peer: PeerId) => {
-      if (supervisionMode() === "off") return;
-      const row = editFactTask(peer); if (!row) return;
-      editEvidence.diagnosticRead(row.id, taskRevision({ history: row.history }).revision); proposeObserved(row.id);
-    },
-  };
-  const facts: Facts = new Facts({ ...editFactPorts, root: opts.cwd, repo: factsRepo, tmp: join(opts.stateDir, "facts"), instance: instanceId.slice(0, 8), scope: (peer) => repositoryFacts ? (scopes.has(peer) ? scopes.get(peer) : scopes.set(peer, tasks.factScope(peer)).get(peer)) : undefined, peers: () => [...bus.peers.keys()], nameable: tasks.nameable, deny: config.local.deny, privatePath: path => matchesPolicy(opts.cwd, path, config.pii?.paths ?? []), projection: file => projections.project(file) });
-  const worktreeFacts = new Map<string, Facts>();
-  const worktreeProjections = new Map<string, TextProjections>();
-  const executionRoot = (peer: string) => {
-    if (executionOwners.get(peer)?.socket && !currentExecutionOwner(peer)) return opts.cwd;
-    return executionRoots.get(peer) ?? opts.cwd;
-  };
-  const repoFor = (peer: string, budget?: SnapshotBudget) => executionRoot(peer) === opts.cwd ? factsRepo : repoOf(executionRoot(peer), budget);
-  /** The screening every review brief of `root` is built with, so the stored brief, the prepare pass and a brief-scoped read agree. */
-  const briefPolicy = (root: string) => ({
-    privatePath: (path: string) => isDenied(path, config.local.deny) || matchesPolicy(root, path, config.pii?.paths ?? [], true),
-    nameable: tasks.nameable,
-    structureRules: (config: unknown) => sdlcConfig(config, VERSION).structure,
+  const { replayed } = taskNoticesRuntime;
+  const factsRuntime = createDaemonFacts({
+    get board() { return board; },
+    get bus() { return bus; },
+    get config() { return config; },
+    get currentExecutionOwner() { return currentExecutionOwner; },
+    get editEvidence() { return editEvidence; },
+    get event() { return event; },
+    get executionOwners() { return executionOwners; },
+    get executionRoots() { return executionRoots; },
+    get inference() { return inference; },
+    get instanceId() { return instanceId; },
+    get log() { return log; },
+    get nativeStateDir() { return nativeStateDir; },
+    get notify() { return notify; },
+    get opts() { return opts; },
+    get proposeObserved() { return proposeObserved; },
+    get recoveryActive() { return recoveryActive; },
+    get reviewObserverHeld() { return reviewObserverHeld; },
+    get stopping() { return stopping; },
+    get supervision() { return supervision; },
+    get supervisionMode() { return supervisionMode; },
+    get tasks() { return tasks; },
+    get turnFree() { return turnFree; },
+    get turns() { return turns; },
   });
-  const projectionsFor = (peer: string): TextProjections => {
-    const root = executionRoot(peer);
-    if (root === opts.cwd) return projections;
-    let projection = worktreeProjections.get(peer);
-    if (!projection) {
-      projection = new TextProjections({ cwd: root, projectRoot: opts.cwd, stateDir: nativeStateDir(peer), config: config.text_projection ?? {}, deny: config.local.deny, readAllow: config.local.read_allow, log });
-      worktreeProjections.set(peer, projection);
-    }
-    return projection;
-  };
-  const factsFor = (peer: string): Facts => {
-    const root = executionRoot(peer);
-    if (root === opts.cwd) return facts;
-    let store = worktreeFacts.get(peer);
-    if (!store) {
-      const projection = projectionsFor(peer);
-      store = new Facts({ ...editFactPorts, root, repo: repoFor(peer), tmp: join(nativeStateDir(peer), "facts"), instance: `${instanceId.slice(0, 8)}-${peer}`,
-        scope: id => scopes.has(id) ? scopes.get(id) : scopes.set(id, tasks.factScope(id)).get(id),
-        peers: () => [...bus.peers.keys()].filter(id => executionRoot(id) === root), nameable: tasks.nameable, deny: config.local.deny,
-        privatePath: path => matchesPolicy(root, path, config.pii?.paths ?? []), projection: file => projection.project(file) });
-      worktreeFacts.set(peer, store);
-    }
-    return store;
-  };
-  const editGuardFor = (peer: PeerId, taskText: string | undefined, turnCurrent: () => boolean) => {
-    const id = Number(taskText), row = Number.isSafeInteger(id) && id > 0 ? board.get(id) : undefined;
-    if (!row || row.owner !== peer || row.state !== "in_progress" || tasks.isPii(row) || turns.get(peer)?.private || reviewObserverHeld(peer)) return undefined;
-    const root = executionRoot(peer), revision = taskRevision({ history: row.history }).revision;
-    const current = () => {
-      const fresh = board.get(id);
-      return turnCurrent() && !stopping && !recoveryActive() && executionRoot(peer) === root && !!fresh && fresh.owner === peer
-        && fresh.state === "in_progress" && !tasks.isPii(fresh) && !turns.get(peer)?.private && !reviewObserverHeld(peer)
-        && taskRevision({ history: fresh.history }).revision === revision;
-    };
-    const arm = () => config.edit_governance?.arm ?? "baseline";
-    const guard = editGuard({ root, peer, task: id, turn: turns.get(peer)?.id ?? "", ownerEpoch: revision,
-      arm, current, facts: factsFor(peer), evidence: editEvidence, revision, changed: () => proposeObserved(id), observeShell: () => supervisionMode() !== "off" });
-    // Observation is best-effort in baseline; it must never introduce a refusal in the existing tool path.
-    return {
-      read: (...args: Parameters<typeof guard.read>) => { const mode = supervisionMode(); if (arm() !== "baseline") guard.read(...args); else if (mode !== "off") try { guard.read(...args); } catch { /* observation only */ } },
-      write: (...args: Parameters<typeof guard.write>) => { const mode = supervisionMode(); if (arm() !== "baseline") return guard.write(...args); if (mode !== "off") try { return guard.write(...args); } catch { /* observation only */ } return undefined; },
-      written: (...args: Parameters<typeof guard.written>) => { if (supervisionMode() !== "off") guard.written(...args); },
-      shell: (...args: Parameters<typeof guard.shell>) => { const mode = supervisionMode(); if (arm() !== "baseline") return guard.shell(...args); if (mode !== "off") try { return guard.shell(...args); } catch { /* observation only */ } return undefined; },
-    };
-  };
-  const progress = new ProgressObserver({
-    tasks: () => board.list(),
-    isPrivate: () => [...turns.values()].some(turn => turn.private) || board.list().some(task => !isClosedTaskState(task.state) && tasks.isPii(task)),
-    inference: { escalate: (conversation, turn) => inference?.escalate(conversation, turn) ?? Promise.resolve(undefined) },
-    emit: conductorProgressSink(event, supervision),
-    notify,
-  });
+  const { progress, executionRoot, briefPolicy, projections, factsRepo, capable, facts, factsOn, factsFor, acked, worktreeFacts, repoFor, worktreeProjections, projectionsFor, checkCapability, editObservationOn, factSession, loseCapability, offerFor, editFactTask, editGuardFor } = factsRuntime;
   const observeProgress = (peer: PeerId, observation: ToolObservation | undefined, taskId?: string): void => {
     if (!observation) return;
     if (reviewObserverHeld(peer) || bus.lastDeliveredTo(peer).some(isReviewObserverExcluded)) { progress.clearPeer(peer); return; }
@@ -2787,116 +2321,21 @@ export async function startDaemon(opts: DaemonOptions) {
     return files !== undefined && files > 0 ? { edits: { obs: "tree", u: files } } : {};
   };
   /** Whether facts are tracked now. When tracking resumes (a PII task closed), everything observed before is dropped. */
-  let factsWereOn = false;
-  const factsOn = (): boolean => {
-    const on = repositoryFacts && turnFree();
-    if (on && !factsWereOn) { facts.reset(); for (const store of worktreeFacts.values()) store.reset(); }
-    // A PII task opened: every silent cohort speaks again, for good, and its members hear so at once (issue #108).
-    if (!on && factsWereOn) for (const cohort of tasks.cohorts.liftAll()) tasks.announceLift(cohort, "a private task opened, and facts are off while it is open");
-    factsWereOn = on;
-    return on;
-  };
-  const editObservationOn = (peer: PeerId): boolean => supervisionMode() !== "off" && !turns.get(peer)?.private && !reviewObserverHeld(peer)
-    && !board.list().some(task => !isClosedTaskState(task.state) && tasks.isPii(task));
-  /** Peers whose context path is verified in their current native session: a readback found an offered fact there. */
-  const capable = new Set<PeerId>();
-  const probes = new Map<PeerId, number>();
-  const factSessions = new Map<PeerId, string>();
-  /** A new native session or thread: its context path is unverified until a readback says otherwise. */
-  const factSession = (peer: PeerId, id: string | undefined) => {
-    if (!id || factSessions.get(peer) === id) return;
-    if (factSessions.has(peer)) {
-      if (capable.delete(peer)) loseCapability(peer, "a new native session started");
-      probes.delete(peer);
-    }
-    factSessions.set(peer, id);
-    factsFor(peer).session(peer, id);
-  };
-  const acked = (peer: PeerId, id: string, via: string) => {
-    const got = factsFor(peer).ack(peer, id);
-    if (!got) return;
-    event({ type: "fact_ack", peer, id, via, ms: Date.now() - got.at });
-    if (via !== "done" && !capable.has(peer)) {
-      capable.add(peer);
-      event({ type: "capability", peer, state: "verified", via });
-      log(`turn-free: ${peer}'s context path is verified (${via} readback of ${id})`);
-    }
-  };
-  /** Silent cohorts with this peer speak again; their members hear so. */
-  const loseCapability = (peer: PeerId, why: string) => {
-    event({ type: "capability", peer, state: "lost" });
-    log(`turn-free: ${peer}'s context path is no longer verified (${why})`);
-    for (const cohort of tasks.cohorts.lift(peer)) tasks.announceLift(cohort, `${peer}'s context path is no longer verified (${why})`);
-  };
-  /**
-   * A verified peer with three offers past a minute and no readback has lost its context path. Facts sent with an
-   * integration request wait for the next done, not a readback, so they never count.
-   */
-  const checkCapability = (peer: PeerId) => {
-    if (capable.has(peer) && factsFor(peer).pending(peer).filter((o) => !o.done && Date.now() - o.at > 60_000).length >= 3) {
-      capable.delete(peer);
-      loseCapability(peer, "three facts found no readback");
-    }
-  };
-  /**
-   * An offer for this boundary: the facts due, or, until the context path is verified, a probe (three per session).
-   * A peer without a verified path that left three offers unread gets none until a readback arrives: the same diff is
-   * not injected at every tool call.
-   */
-  const offerFor = (peer: PeerId, toolUseId?: string) => {
-    if (!repositoryFacts) return undefined;
-    if (!capable.has(peer) && factsFor(peer).pending(peer).filter((o) => !o.done).length >= 3) return undefined;
-    const due = factsFor(peer).due(peer, toolUseId);
-    if (due || capable.has(peer) || factsFor(peer).pending(peer).some((o) => o.probe) || (probes.get(peer) ?? 0) >= 3) return due;
-    probes.set(peer, (probes.get(peer) ?? 0) + 1);
-    return factsFor(peer).probe(peer, toolUseId);
-  };
-  // Claude's readback: the transcript row Claude Code writes for a hook's additional context, by tool use id.
-  const injected = new Map<string, string>();
-  let transcriptRead = { path: "", offset: 0 };
-  // Native turn ends (issue #107): Codex's is its adapter going idle, Claude's is its Stop hook. Never a task approval,
-  // never a delivery acknowledgement. Cohorts record them as they happen (`Cohorts.turnEnded`), so a later turn of the
-  // same peer cannot undo a settlement.
-  const turnEnded = new Map<PeerId, number>();
-  const nativeCompletedAt = new Map<PeerId, number>();
-  /** #1402: the model the latest accepted native hook payload named, per peer (Antigravity's `modelName`); `session` evidence, read once at the turn end and dropped when the peer goes offline. */
-  const hookModels = new Map<PeerId, string>();
-  startupTimings.mark("task_runtime");
-  const startupSeeds = readStartupEventSeeds(join(opts.stateDir, "events.jsonl"));
-  reviewerJournalComplete &&= startupSeeds.complete;
-  for (const row of startupSeeds.events) if (reviewerAccountingRelevant(row)) reviewerJournalRows.push(row);
-  const startupReviewerAccounting = reviewerAccountingIntegrity(reviewerJournalRows, reviewerJournalComplete);
-  reviewerJournalComplete &&= startupReviewerAccounting.complete;
-  const expectedReviewerQuota = restored?.integrity?.reviewerQuota;
-  if (restored?.integrity && (expectedReviewerQuota
-    ? JSON.stringify(startupReviewerAccounting) !== JSON.stringify({ rows: expectedReviewerQuota.rows, completed: expectedReviewerQuota.completed, pending: expectedReviewerQuota.pending, unknown: expectedReviewerQuota.unknown, complete: expectedReviewerQuota.complete, digest: expectedReviewerQuota.digest })
-    : startupReviewerAccounting.rows !== 0 || !startupReviewerAccounting.complete)) {
-    throw new Error("reviewer accounting recovery binding changed; retain the journal and use a supporting recovery target");
-  }
-  try { opts.startupSeedObserved?.({ readPasses: startupSeeds.readPasses, readBytes: startupSeeds.readBytes }); } catch { /* Diagnostic observers cannot change replay or readiness. */ }
-  const nativeStopsSeen = startupSeeds.nativeStopsSeen;
-  startupTimings.mark("native_stop_seed");
-  const activeAt = new Map<PeerId, number>();
-  const nativeTurnStart = new Map<PeerId, NativeTurnStart>();
-  const stopUnconfirmedNoticed = new WeakSet<NativeTurnStart>();
-  const nativeStopWaits = new Map<PeerId, { start: NativeTurnStart; wait: ReturnType<typeof waitForClaudeCompletion> }>();
-  /** Every Claude or managed native hook call's own start-up and the hub's time for it, summed per turn (issue #108): reported at Stop. */
-  const hookStats = new Map<PeerId, { n: number; startupMs: number; hubMs: number; maxStartupMs: number }>();
-  /**
-   * Between native turns now: Claude stopped after its last tool call began (its channel going offline says nothing
-   * about its session, whose hooks may still run); any other peer's adapter is not in a turn. The adapter's own state,
-   * never `stateOf`: a paused peer may still be in its turn.
-   */
-  const idle = (peer: PeerId): boolean => {
-    if (definitionOf(peer)?.turnEnd === "native-hook") return (turnEnded.get(peer) ?? -1) >= (activeAt.get(peer) ?? 0);
-    return (bus.peers.get(peer)?.state ?? "offline") !== "busy";
-  };
-  /** What quiescence was judged on, for the log when an integration waits on it. */
-  const stopEvidence = (peer: PeerId) => `${peer}: turn end ${turnEnded.has(peer) ? new Date(turnEnded.get(peer)!).toISOString() : "none"}, last tool call ${activeAt.has(peer) ? new Date(activeAt.get(peer)!).toISOString() : "none"}, ${bus.peers.get(peer)?.state ?? "offline"}`;
+  const turnStateRuntime = createDaemonTurnState({
+    get bus() { return bus; },
+    get definitionOf() { return definitionOf; },
+    get opts() { return opts; },
+    get restored() { return restored; },
+    get reviewerJournalComplete() { return reviewerJournalComplete; },
+    set reviewerJournalComplete(value: boolean) { reviewerJournalComplete = value; },
+    get reviewerJournalRows() { return reviewerJournalRows; },
+    get startupTimings() { return startupTimings; },
+  });
+  const { idle, stopEvidence, activeAt, turnEnded, startupSeeds, hookModels, hookStats, injected, nativeCompletedAt, nativeStopWaits, nativeStopsSeen, nativeTurnStart, stopUnconfirmedNoticed } = turnStateRuntime;
   /** #1555 AC6: ephemeral per-task state of a task that reached approved or cancelled. Retention only: a failure keeps the rows and the files, and no board row, rollup row or history field is read or written. */
   const compactClosedTask = (task: number) => {
     try { turnLog?.pruneTouches([task]); } catch { log("touches retention pass failed; the table keeps its rows"); }
-    void orphanSweep.then(() => runnerClosed ? undefined : checkRunner.compactTask?.(task)).catch(() => { log("check output retention pass failed; the files stay"); });
+    void orphanSweep.then(() => boundedChecksRuntime.runnerClosed ? undefined : checkRunner.compactTask?.(task)).catch(() => { log("check output retention pass failed; the files stay"); });
   };
   const compactedTasks = new Set<number>();
   const roadmapStates = new Map(board.list().map(task => [task.id, task.state]));
@@ -2922,7 +2361,7 @@ export async function startDaemon(opts: DaemonOptions) {
       if (t.reviewer) inboxPolling.reset(t.reviewer);
     }
     turnFreeNow = undefined;
-    scopes = new Map();
+    factsRuntime.scopes = new Map();
     progress.prune();
     const editRevision = taskRevision({ history: t.history }).revision;
     if (supervisionMode() !== "off" && !tasks.isPii(t) && !(t.owner && reviewObserverHeld(t.owner))) {
@@ -5109,7 +4548,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get reviewSpend() { return reviewSpend; },
     get roadmapDrift() { return roadmapDrift; },
     set roadmapDrift(value) { roadmapDrift = value; },
-    get runnerState() { return runnerState; },
+    get runnerState() { return boundedChecksRuntime.runnerState; },
     get scheduleEntries() { return scheduleEntries; },
     get scheduleNow() { return scheduleNow; },
     get schedulesStore() { return schedulesStore; },
@@ -5124,7 +4563,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get settleCheck() { return settleCheck; },
     get sourceReadCurrent() { return sourceReadCurrent; },
     get sourceRegistry() { return sourceRegistry; },
-    get specState() { return specState; },
+    get specState() { return invocationRuntime.specState; },
     get staleness() { return staleness; },
     get startupSpecPending() { return startupSpecPending; },
     get stop() { return stop; },
@@ -5193,7 +4632,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get finishSupervisionTurn() { return finishSupervisionTurn; },
     get floorFacts() { return floorFacts; },
     get frontendProxyState() { return frontendProxyState; },
-    get guidanceProbeStore() { return guidanceProbeStore; },
+    get guidanceProbeStore() { return boardStartupRuntime.guidanceProbeStore; },
     get hookModels() { return hookModels; },
     get hookStats() { return hookStats; },
     get hubTokenWindow() { return hubTokenWindow; },
@@ -5236,7 +4675,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get permissionModes() { return permissionModes; },
     get piCallsInFlight() { return piCallsInFlight; },
     get policyRoles() { return policyRoles; },
-    get questionStore() { return questionStore; },
+    get questionStore() { return taskPortsRuntime.questionStore; },
     get rawResearchRunnersPresent() { return rawResearchRunnersPresent; },
     get rawVisualsPresent() { return rawVisualsPresent; },
     get reconcileGuidanceProbes() { return reconcileGuidanceProbes; },
@@ -5276,8 +4715,8 @@ export async function startDaemon(opts: DaemonOptions) {
     get supervisionTurns() { return supervisionTurns; },
     get taskAttribution() { return taskAttribution; },
     get titlePrivate() { return titlePrivate; },
-    get transcriptRead() { return transcriptRead; },
-    set transcriptRead(value) { transcriptRead = value; },
+    get transcriptRead() { return turnStateRuntime.transcriptRead; },
+    set transcriptRead(value) { turnStateRuntime.transcriptRead = value; },
     get turnEnded() { return turnEnded; },
     get writeStatus() { return writeStatus; },
     get SERVER_JS() { return SERVER_JS; },
@@ -5293,8 +4732,8 @@ export async function startDaemon(opts: DaemonOptions) {
     get contexts() { return contexts; },
     get controlOperationFailed() { return controlOperationFailed; },
     get corpusPolicyVersion() { return corpusPolicyVersion; },
-    get dashboard() { return dashboard; },
-    set dashboard(value) { dashboard = value; },
+    get dashboard() { return consoleRuntime.dashboard; },
+    set dashboard(value) { consoleRuntime.dashboard = value; },
     get dashboardSnapshot() { return dashboardSnapshot; },
     get drainCliAuditsNow() { return drainCliAuditsNow; },
     get envelopeOrigins() { return envelopeOrigins; },
@@ -5308,7 +4747,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get logFile() { return logFile; },
     get memoryLine() { return memoryLine; },
     get noteSteeredReviewInput() { return noteSteeredReviewInput; },
-    get orphanChecks() { return orphanChecks; },
+    get orphanChecks() { return boundedChecksRuntime.orphanChecks; },
     get ownedObserverInputs() { return ownedObserverInputs; },
     get peerAccountLabel() { return peerAccountLabel; },
     get piReplacementAuthority() { return piReplacementAuthority; },
@@ -5329,8 +4768,8 @@ export async function startDaemon(opts: DaemonOptions) {
     get roomTickets() { return roomTickets; },
     get rosterView() { return rosterView; },
     get settingsView() { return settingsView; },
-    get specsMissingBlockHintShown() { return specsMissingBlockHintShown; },
-    set specsMissingBlockHintShown(value) { specsMissingBlockHintShown = value; },
+    get specsMissingBlockHintShown() { return taskPortsRuntime.specsMissingBlockHintShown; },
+    set specsMissingBlockHintShown(value) { taskPortsRuntime.specsMissingBlockHintShown = value; },
     get startHeldByRecovery() { return startHeldByRecovery; },
     get startMode() { return startMode; },
     get startPeerTakeover() { return startPeerTakeover; },
@@ -5524,8 +4963,8 @@ export async function startDaemon(opts: DaemonOptions) {
   const nativeUnattended = (peer: string): boolean => startingUnattended.get(peer) ?? unattendedPeers.has(peer);
   // #1053: questions a peer asks the person. The store is the one record; the desk owns the waiting calls, supersede, cancel, expiry and the late-answer envelope.
   // Question text lives in hub.db and the envelope to the asking peer only: never a log line, an event, a notice or memory capture.
-  questionStore = new QuestionStore(join(opts.stateDir, "hub.db"));
-  startupCleanup.push(() => questionStore.close());
+  taskPortsRuntime.questionStore = new QuestionStore(join(opts.stateDir, "hub.db"));
+  startupCleanup.push(() => taskPortsRuntime.questionStore.close());
   const questionAttributions = new Map<string, TaskAttribution>();
   /**
    * The attribution of a question event. It is resolved ONLY when the question opens (`asked`, or `unavailable`, which has no set), by the rule `turn_end` uses, and cached by set. Every later event
@@ -5545,7 +4984,7 @@ export async function startDaemon(opts: DaemonOptions) {
     return { ...e, ...attribution };
   };
   const questionDesk = new QuestionDesk({
-    store: questionStore, now: () => Date.now(),
+    store: taskPortsRuntime.questionStore, now: () => Date.now(),
     waitMs: peer => config.questions.wait_ms[definitionOf(peer)?.kind ?? peer] ?? definitionOf(peer)?.questionWaitMs ?? 45_000,
     ttlMs: () => config.questions.ttl_s * 1000,
     // A peer that reports no native session (or is offline) is "": unknown never cancels a question. Claude's id comes from its facts hook, the others from `nativeSession`; never `sessionGeneration`, which a reconnect changes.
@@ -5560,7 +4999,7 @@ export async function startDaemon(opts: DaemonOptions) {
     event: e => { event(e.type === "question" ? withQuestionAttribution(e) : e); if (e.type === "question" && e.event !== "asked" && e.event !== "pending" && e.event !== "unavailable") queueMicrotask(() => settleCheck(e.peer)); }, // #1054: a closed question may be the last thing a run waited on
     peerKnown: peer => bus.peers.has(peer) || (bus.knownPeers().includes(peer) && membershipAllowed(peer)),
   });
-  const instructedQuestionViews = () => questionStore.instructedAnswers().filter(row => !row.private && !contextPii(row.peer) && (row.task === undefined || (() => { const task = board.get(row.task); return !!task && !tasks.isPii(task); })())).map(questionView);
+  const instructedQuestionViews = () => taskPortsRuntime.questionStore.instructedAnswers().filter(row => !row.private && !contextPii(row.peer) && (row.task === undefined || (() => { const task = board.get(row.task); return !!task && !tasks.isPii(task); })())).map(questionView);
   // #1053: expiry (`questions.ttl_s`), a changed native session, an envelope a refused publish still owes, and old settled rows. Pushed here, after the desk exists, like the other late timers.
   const questionTimer = setInterval(() => { try { if (!stopping && !recoveryActive()) questionDesk.sweep(); } catch { log("question sweep failed; the rows keep their state"); } }, opts.questionSweepMs ?? 5_000);
   questionTimer.unref?.(); intervals.push(questionTimer);
@@ -5649,7 +5088,7 @@ export async function startDaemon(opts: DaemonOptions) {
       const run = runs.get(peer);
       if (!run || stopping) return;
       const nativeBackground = nativeBackgroundOf(peer);
-      const state = settleVerdict({ signal: run.signalled, queuedContinuations: queuedContinuations(peer), openPermissions: openPermissionsOf(peer), openQuestions: questionStore.openCount(peer), ownedChildren: ownedChildrenOf(peer), runningChecks: checksOwnedBy(peer), heldDeliveries: heldDeliveries(peer), nativeBackground });
+      const state = settleVerdict({ signal: run.signalled, queuedContinuations: queuedContinuations(peer), openPermissions: openPermissionsOf(peer), openQuestions: taskPortsRuntime.questionStore.openCount(peer), ownedChildren: ownedChildrenOf(peer), runningChecks: checksOwnedBy(peer), heldDeliveries: heldDeliveries(peer), nativeBackground });
       if (state !== "settled") {
         // Native task notifications are optional observations. Re-read the inventory and final turn until both are settled or the run/launch ends.
         // ponytail: a quiet peer backs off from 250 ms to 1 s while each read may scan a 16 MiB index and an 8 MiB wire tail. Upgrade: incremental offsets.
@@ -5817,7 +5256,7 @@ export async function startDaemon(opts: DaemonOptions) {
       ? { type: "release_authorization", by: receipt.by, authorization: receipt.id, commit: receipt.commit, version: receipt.version, docs: "none" }
       : { type: "release_authorization", by: receipt.by, authorization: receipt.id, commit: receipt.commit, version: receipt.version, docsDigest: receipt.docs.digest, documents: receipt.docs.documents }),
   });
-  releaseReportPolicy = (head, repo) => releaseAuthorizations.reportPolicy(head, repo);
+  taskPortsRuntime.releaseReportPolicy = (head, repo) => releaseAuthorizations.reportPolicy(head, repo);
   const terminalReads = terminalOwnerReads();
   const terminalLaunches = new TerminalLaunches({
     owner: row => {
@@ -6336,7 +5775,7 @@ export async function startDaemon(opts: DaemonOptions) {
     cwd: opts.cwd,
     controlPort: server.port,
     ...(mcpEndpoint ? { mcpSocket: mcpEndpoint.path, ...(opts.mcpServe ? { mcpServing: true } : {}) } : {}),
-    ...(dashboard ? { uiOrigin: dashboard.origin } : {}),
+    ...(consoleRuntime.dashboard ? { uiOrigin: consoleRuntime.dashboard.origin } : {}),
     codexProxyPort: opts.codexProxyPort,
     peers: Object.fromEntries(
       peerIds.map((id) => { const p = bus.peers.get(id); const summary = bus.queueSummary(id); const pressure = queueBackpressure?.peers[id]; const oldestQueuedAt = pressure ? pressure.oldestQueuedAt : summary.oldestQueuedAt; const context = contexts.view(id, contextSession(id), !!p && ["idle", "busy", "paused"].includes(bus.stateOf(id))); const statusNotice = isFixedBuiltinDefinition(definitionOf(id)) ? p?.statusNotice : undefined; const reviewObserverHoldNote = reviewObserverSessionIdentityHoldNote(id); const detached = jcodeDetached.get(id); return [id, { state: bus.stateOf(id), ...(includeAttentionItems && isExternalInstance(id) && !externalRefusedRows.has(id) && retainedExternalBinding(id) ? { externalInstance: retainedExternalBinding(id) } : {}), ...(!membershipAllowed(id) ? { rostered: false, rosterNote: "off roster" } : {}), ...permissionStatus(id, p), ...(statusNotice ? { statusNotice } : {}), ...(detached ? { detached } : {}), ...(jcodeRefusedHello.has(id) && ownedLaunchServing(id) ? { refusedHello: jcodeRefusedHello.get(id) } : {}), ...(reviewObserverHoldNote ? { reviewObserverHoldNote } : {}), ...(context.source !== null || context.measuredAt !== null ? { context } : {}), queued: bus.queued(id), ...(p ? {} : { attached: false }), ...(includeAttentionItems && p?.standbySessions?.length ? { standbySessions: p.standbySessions } : {}), ...(includeAttentionItems && p?.ownerAttachment ? { ownerAttachment: p.ownerAttachment } : {}), ...(declarations[id] && config.roles[id]?.includes("implementer") && definitionOf(id)?.transport === "claude-channel" ? { ownerIsolation: ownerIsolation[id] === true, ...(ownerIsolation[id] !== true ? { ownerIsolationNote: "terminal execution root not verified; owner admission refused" } : {}) } : {}), ...presetStatusRow(id), ...(summary.needsReview ? { needsReview: summary.needsReview } : {}), ...(summary.liveAccepted ? { liveAccepted: summary.liveAccepted, settlementNote: "awaiting adapter completion (Claude: correlated reply or hub_delivery_done); task state is independent" } : {}), ...queueHoldStatus(id, summary.heldBy, summary.needsReview), ...(typeof oldestQueuedAt === "number" ? { oldestQueuedAt } : {}), ...(bus.queuedImportant(id) ? { queuedImportant: bus.queuedImportant(id) } : {}), ...importantWaitingStatus(id, p), ...pausedNote(id), ...(reviewerUnavailable.has(id) ? { reviewerUnavailable: reviewerUnavailable.get(id) } : {}), ...jcodeModelSource(id), ...(reviewOnlyPeer(id) ? { reviewScope: reviewScopeOf(id) } : {}), ...(isLocalPeer(p) && p.lastServedBy ? { servedBy: p.lastServedBy } : {}), ...(isWsPeer(p) ? { ...(p.claiming ? { claiming: true } : {}), ...(definitionOf(id)?.transport === "claude-channel" && p.attached ? { attachMode: p.attachMode, attachEvidence: p.attachEvidence } : {}) } : {}), ...(isWsPeer(p) && p.pullOnly ? { pullOnly: true, toolsOnly: definitionOf(id)?.attach?.pullOnlyNotice ?? "tools-only: messages wait for hub_inbox; for pushes restart Claude with ahub claude", lastInboxAt: p.lastInboxAt ?? null } : {}), ...(isPiPeer(p) ? { requestedModel: p.getRequestedModel(), backends: modelRelays.get(id)?.status().backends ?? [] } : {}) }]; }),
@@ -6360,8 +5799,8 @@ export async function startDaemon(opts: DaemonOptions) {
     // #1411 T2: the review settings routing reads when no reviewer can run (assign() decides; `ahub roles` only reports them).
     reviewFallback: { required: config.review.pool !== undefined, sameFamily: config.review.same_family ?? "fallback" },
     ...(pendingPermissionDefaults.size ? { permissionDefaults: [...pendingPermissionDefaults].map(([peer, source]) => ({ peer, mode: "never-ask", source })) } : {}),
-    ...(modelRelay ? { models: modelRelay.status() } : {}),
-    ...(orphanChecks && { isolatedChecks: { pending: checkPending.size, orphans: orphanChecks, unknownReceipts: checkRunner.unknownReceipts ?? [], maintenanceUnavailable: checkRunner.maintenanceUnavailable === true } }),
+    ...(modelRuntime.modelRelay ? { models: modelRuntime.modelRelay.status() } : {}),
+    ...(boundedChecksRuntime.orphanChecks && { isolatedChecks: { pending: checkPending.size, orphans: boundedChecksRuntime.orphanChecks, unknownReceipts: checkRunner.unknownReceipts ?? [], maintenanceUnavailable: checkRunner.maintenanceUnavailable === true } }),
     taskCapabilities: peerCapabilities(),
     tasks: board.counts(),
     ...(board.personRunIds().length ? { personRun: board.personRunIds() } : {}), // #1176: cards waiting on the person (ids only)
@@ -6393,7 +5832,7 @@ export async function startDaemon(opts: DaemonOptions) {
       approvals: [...permissions].map(([id, row]) => ({ id, peer: row.peer, expiresAt: row.expiresAt, since: row.createdAt })),
       defaults: [...pendingPermissionDefaults.keys()].map(peer => ({ peer })),
       // #1053 T4: an open question is a need until it settles; the model gets the set id, the asking peer and the time, never a prompt or an option.
-      questions: questionStore.list({ state: "open" }, 64).map(row => ({ set: row.set, peer: row.peer, since: row.created })),
+      questions: taskPortsRuntime.questionStore.list({ state: "open" }, 64).map(row => ({ set: row.set, peer: row.peer, since: row.created })),
       peers: peerNeeds,
       storageBlocked: !!bus.storageError,
       recovery: recoveryOperationId ? { id: recoveryOperationId, running: true } : undefined,
@@ -6794,7 +6233,7 @@ export async function startDaemon(opts: DaemonOptions) {
     if (e.t === "envelope" && e.env.from === USER && e.env.kind !== "answer" && !e.dropped) { try { questionDesk.supersede(e.env.to ?? questionDesk.openPeers()); } catch { log("question supersede failed; the rows keep their state"); } }
     if (e.t === "envelope" && e.env.from !== HUB && e.env.from !== USER && bus.peers.has(e.env.from) && !e.env.private) citeMemory(e.env.from, e.env.body, `message:${e.env.id}`, [e.env]);
     e = redact(e);
-    uiEvents.push({ seq: ++uiSequence, event: e });
+    uiEvents.push({ seq: ++consoleRuntime.uiSequence, event: e });
     if (uiEvents.length > 200) uiEvents.shift();
     if (e.t === "state") {
       if (e.state === "offline") markRotationActivity(e.peer);
@@ -8913,12 +8352,12 @@ export async function startDaemon(opts: DaemonOptions) {
           : req;
       }),
       // #1053 T4: the open questions, for the person's surfaces (the panel and the acon inbox). A live-test dashboard never gets the text.
-      questions: session?.liveTest ? [] : questionStore.list({ state: "open" }, 64).map(row => ({ set: row.set, peer: row.peer, created: row.created, private: row.private, questions: row.questions })),
+      questions: session?.liveTest ? [] : taskPortsRuntime.questionStore.list({ state: "open" }, 64).map(row => ({ set: row.set, peer: row.peer, created: row.created, private: row.private, questions: row.questions })),
       answeredQuestions: session?.liveTest ? [] : instructedQuestionViews(),
       // #1054 T6: unread results for the person's surfaces (the panel and the acon inbox), only for the Agents view the inbox and the Results section read.
       ...(input?.view === "agents" ? { results: resultsView(session) } : {}),
       events: uiEvents.filter((e) => e.seq > after),
-      cursor: uiSequence,
+      cursor: consoleRuntime.uiSequence,
       memorySync: memoryProfileStatus(true).sync,
       ...settingsSnapshot(session),
       starts: startPlans(),
@@ -10085,7 +9524,7 @@ export async function startDaemon(opts: DaemonOptions) {
     return shutdown;
   }
   async function stopOnce(): Promise<void> {
-    stopping = true; runnerClosed = true;
+    stopping = true; boundedChecksRuntime.runnerClosed = true;
     // A failed bounded probe drain must return before teardown/finalization. The retained DB, owned fixture handles and retryable shutdown remain available.
     await tasks.stopGuidanceProbes();
     kimiUsage.stop();
@@ -10103,11 +9542,11 @@ export async function startDaemon(opts: DaemonOptions) {
     runnerRefreshAbort.abort();
     // A stop someone asked for is not a crash, even if it then runs past the shutdown deadline: forget the sessions now.
     try { removeSessions(opts.stateDir, instanceId); } catch { /* the state dir is gone */ }
-    checksClosed = true;
+    invocationRuntime.checksClosed = true;
     for (const kill of runningChecks) kill();
     log("hub stopping");
     writeStatus();
-    dashboard?.stop();
+    consoleRuntime.dashboard?.stop();
     stopConfigWatch();
     stopMergeReadbackSchedule();
     clearInterval(sweepTimer);
@@ -10135,7 +9574,7 @@ export async function startDaemon(opts: DaemonOptions) {
       // A peer can still be inside memory recall or its native handshake when kill arrives.
       // Drain those starts before taking the final owned-process snapshot.
       // Fence/abort the runner now, but slow container teardown must not consume the peer-stop deadline.
-      const runnerStopped = Promise.allSettled([checkRunner.stopAll(), refreshingRunner, orphanSweep, specProbe]);
+      const runnerStopped = Promise.allSettled([checkRunner.stopAll(), boundedChecksRuntime.refreshingRunner, orphanSweep, invocationRuntime.specProbe]);
       await Promise.allSettled([...starting.values()]);
       // A fingerprint still being detected belongs in the research records written below; its peer must still be
       // attached when it settles, so this comes before the peers stop (each detection is bounded by its probe deadline).
@@ -10166,7 +9605,7 @@ export async function startDaemon(opts: DaemonOptions) {
       memoryStore?.close();
       modelPreviews.clear(); modelOverrides.close();
       visuals.close();
-      guidanceProbeStore.close();
+      boardStartupRuntime.guidanceProbeStore.close();
       instructionReceipts.close();
       board.close();
       turnLog?.close();
@@ -10261,7 +9700,7 @@ export async function startDaemon(opts: DaemonOptions) {
   ready = true;
   startupTimings.mark("ready");
   // Keep the connection manifest available immediately, then publish each settled projection even on an idle hub.
-  if (!orphanChecks) void orphanSweep.then(() => { if (!stopping) writeStatus(); });
+  if (!boundedChecksRuntime.orphanChecks) void orphanSweep.then(() => { if (!stopping) writeStatus(); });
   if (startupSpecPending()) void firstSpecProbe?.then(() => {
     if (stopping) return;
     writeStatus();
