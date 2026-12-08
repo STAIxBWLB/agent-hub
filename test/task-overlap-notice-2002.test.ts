@@ -11,7 +11,7 @@ import type { Envelope } from "../src/hub/envelope.ts";
 
 // #2002 S5: the overlap notice is for a real collision. The append-only changelog is not one, so two tasks that share only CHANGELOG.md send no
 // notice to either owner, while a shared source path (or a shared symbol) still does.
-class Peer extends BasePeer {
+class OverlapPeer extends BasePeer {
   async deliver(_envs: Envelope[]) {}
   async start() { this.setState("idle"); }
   async stop() { this.setState("offline"); }
@@ -24,7 +24,7 @@ async function rig() {
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   const bus = new Bus({ batchMs: 0 }), board = new Board(join(dir, "hub.db"));
   cleanup.push(() => { bus.closeJournal(); board.close(); });
-  for (const id of ["claude", "codex", "kimi"]) { const peer = new Peer(id); bus.add(peer); await peer.start(); }
+  for (const id of ["claude", "codex", "kimi"]) { const peer = new OverlapPeer(id); bus.add(peer); await peer.start(); }
   const told: string[] = [], notices: string[] = [];
   const tasks = new Tasks({
     board, bus, cwd: dir, project: "agent-hub", routing: () => loadRouting(dir), wipLimit: () => 5,
