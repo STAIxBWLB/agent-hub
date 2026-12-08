@@ -328,3 +328,29 @@ test("companion launch-line v3 keeps the launch's options, prints a runnable exe
   }
   await f.stop();
 }, 60_000);
+
+const companionV4 = JSON.parse(readFileSync(join(ROOT, "docs/contracts/companion-cli-v4.json"), "utf8")) as typeof companionV3;
+
+test("companion launch-line v4 keeps a plain launch command's options and refuses what a shell would have to read", async () => {
+  expect(companionV4.version).toBe(4);
+  expect(Object.keys(companionV4.launchLine.input)).toEqual(["--exec", "--command", "--"]);
+  const f = await fixture();
+  const kept = await cli(f.home, f.project.root, ["launch-line", "claude", "--json", "--command", "claude --model opus --append-system-prompt 'a b'"]);
+  expect(kept.code, kept.stderr).toBe(0);
+  const response = JSON.parse(kept.stdout);
+  expect(conform(companionV4.launchLine.response, response)).toEqual([]);
+  expect(response.command).toBe(`ahub --project ${shellQuote(f.project.root)} claude --model opus --append-system-prompt 'a b'`);
+  const codex = await cli(f.home, f.project.root, ["launch-line", "codex", "--json", "--command", "codex -c model_reasoning_effort=high"]);
+  expect(codex.code, codex.stderr).toBe(0);
+  expect(JSON.parse(codex.stdout).command).toBe(`ahub --project ${shellQuote(f.project.root)} codex -c model_reasoning_effort=high`);
+  for (const bad of ["claude; x", "claude | x", "claude $(x)", "claude `x`", "claude > x", "VAR=x claude", "sudo claude"]) {
+    const out = await cli(f.home, f.project.root, ["launch-line", "claude", "--json", "--command", bad]);
+    expect(out.code, bad).toBe(1);
+    expect(out.stdout).toBe("");
+    expect(out.stderr).toContain("launch command cannot be kept");
+  }
+  const both = await cli(f.home, f.project.root, ["launch-line", "claude", "--json", "--command", "claude", "--", "-r"]);
+  expect(both.code).toBe(2); // a usage error, as the contract's --command input says
+  expect(both.stdout).toBe("");
+  await f.stop();
+}, 60_000);

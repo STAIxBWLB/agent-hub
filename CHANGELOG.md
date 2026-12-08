@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- `ahub launch-line <kind> --json --command <string>` takes a companion's one-string launch command (companion CLI v4). A plain launch of the kind's agent keeps its options in order, quoted words as one; anything a shell would have to expand, chain or redirect, a wrapper or other executable and a leading env assignment are refused with a fixed reason, and nothing in the string is expanded or run (Refs #2064).
+
 ## 0.57.0
 
 - Release N-1 for 0.57.x is published 0.56.0, which declares agent-mem `>=0.50.0 <1.0.0`; its fixture lock pins the 0.50.0 that the 0.56.0 release resolved (with agent-review 0.22.0, cli-output 0.1.6 and mcp-stdio 1.2.1 and 1.3.0), with control protocol 17 (descriptor floor 16). Wire and protocol, `hub.db` format, memory store formats and CLI commands and flags are unchanged and compatible both ways; the MCP tools `hub_task_pr` and `hub_task_pr_reply` are new, and a 0.56.0 hub serves neither. The AREV ledger is shared: agent-review 0.22.0, as a 0.56.0 hub pins it, read all events of a copy of this repository's ledger written through agent-review 0.24.0 and gave the same `arev gate` answers on three PR heads as 0.24.0 (2026-12-09). Settings have a ceiling: a 0.56.0 hub refuses `budget.rotate.after_calls` and `budget.rotate.after_idle_min` in `.agenthub/`. The N-1 fixture and matrix pin that package; the separate protocol-16 fixture stays at 0.25.0.

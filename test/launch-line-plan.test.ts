@@ -58,3 +58,38 @@ test("a launch carrying a flag the adapter owns is refused from the adapter poli
   for (const code of [0, 7, 9, 27, 31, 127, 0x80, 0x85, 0x9f]) expect(text(parseLaunchLineArgs(["claude", "--json", "--", `a${String.fromCharCode(code)}b`]))).toContain("control character");
   expect(parseLaunchLineArgs(["claude", "--json", "--", "a b\u00e9"])).toHaveProperty("launchArgs");
 });
+
+// #2064: companion CLI v4 takes the companion's one-string launch command.
+const v4 = JSON.parse(readFileSync(join(import.meta.dir, "../docs/contracts/companion-cli-v4.json"), "utf8"));
+const listed = (refusal: string): boolean => (v4.launchLine.refusals.reasons as string[]).some(reason => [reason, reason.replace(/ \([^()]*\)$/, "")].some(form =>
+  new RegExp(`^${form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/<[^>]+>/g, ".+")}$`).test(refusal)));
+const fromCommand = (kind: string, command: string) => parseLaunchLineArgs([kind, "--json", "--command", command]);
+
+test("#2064 AC1 and AC3: a plain launch command keeps the same options as the -- form, quoted words as one", () => {
+  expect(fromCommand("claude", "claude --model opus")).toEqual(parseLaunchLineArgs(["claude", "--json", "--", "--model", "opus"]) as never);
+  expect(fromCommand("codex", "codex -c model_reasoning_effort=high")).toEqual(parseLaunchLineArgs(["codex", "--json", "--", "-c", "model_reasoning_effort=high"]) as never);
+  expect(fromCommand("claude", "claude --append-system-prompt 'a b'")).toEqual({ kind: "claude", launchArgs: ["--append-system-prompt", "a b"] });
+  expect(fromCommand("claude", `/opt/bin/claude  "it's \\"x\\"" a\\ b '' 'p'"q" --x='$(y)' a=b`)).toEqual({ kind: "claude", launchArgs: [`it's "x"`, "a b", "", "pq", "--x=$(y)", "a=b"] });
+  expect(fromCommand("codex", "codex")).toEqual({ kind: "codex", launchArgs: [] });
+  expect(parseLaunchLineArgs(["claude", "--json", "--exec", "self", "--command", "claude -r"])).toEqual({ kind: "claude", exec: "self", launchArgs: ["-r"] });
+  expect(buildLaunchLineCommand("/p", "claude", ["ahub"], (fromCommand("claude", "claude --append-system-prompt 'a b'") as { launchArgs: string[] }).launchArgs)).toBe("ahub --project '/p' claude --append-system-prompt 'a b'");
+});
+
+test("#2064 AC2 and AC4: anything a shell would chain, expand or redirect, a wrapper, another executable or an env assignment is refused with a listed reason", () => {
+  const refused = ["claude; rm -rf x", "claude | tee x", "claude && x", "claude & x", "claude $(x)", "claude `x`", "claude $HOME", "claude > out", "claude < in", "claude 2>&1",
+    "VAR=x claude", "env claude", "sudo claude", "npx claude", "codex", "./claude", "bin/claude", "/opt/claude-code", "claude *", "claude ~/x", "claude {a,b}", "claude #c",
+    "claude =foo", "claude \"$x\"", "claude \"`x`\"", "claude \"!x\"", "claude 'a", "claude \"a", "claude a\\", "claude \u00e9", "claude\tx", "claude\nx", "", "   ",
+    "claude --as x", "claude --project=/x", "claude --dangerously-skip-permissions"];
+  for (const command of refused) {
+    const refusal = text(fromCommand("claude", command));
+    expect(refusal, command).not.toBe("");
+    expect(listed(refusal), refusal).toBe(true);
+  }
+  for (const both of [["--command", "claude", "--"], ["--command", "claude", "--", "-r"], ["--command"], ["--command", "claude", "--command", "claude"]]) {
+    const refusal = text(parseLaunchLineArgs(["claude", "--json", ...both]));
+    expect(refusal, both.join(" ")).toStartWith("usage: ");
+  }
+  expect(v4.version).toBe(4);
+  expect(v4.launchLine.minDaemon).toBe(LAUNCH_LINE_MIN_DAEMON);
+  expect(Object.keys(v4.launchLine.input)).toEqual(["--exec", "--command", "--"]);
+});
