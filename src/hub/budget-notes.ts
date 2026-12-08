@@ -12,7 +12,7 @@ export interface BudgetPeerNote {
 }
 
 /** What the Kimi count can say now (`KimiUsage.status`): a reason code at most. */
-export type KimiSourceState = { state: "off" | "waiting" | "counting" } | { state: "unreadable"; reason: string };
+type KimiSourceState = { state: "off" | "waiting" | "counting" } | { state: "unreadable"; reason: string };
 
 export interface BudgetNoteInput {
   /** The peers to describe: the attached ones, and any with a reading. */

@@ -9,7 +9,7 @@ import type { ActionGateVerdict } from "../adapters/acp.ts";
  */
 
 /** One native tool call as an adapter saw it: every name it is known by, the ACP tool kind when reported, and its arguments. */
-export interface ActionCall { names: readonly string[]; kind?: string; input: unknown }
+interface ActionCall { names: readonly string[]; kind?: string; input: unknown }
 
 /** The classes of one call. ACP names a shell call `execute` by kind whatever its tool is called, so that kind is also read as a shell. */
 export function classifyCall(call: ActionCall, root: string, floor?: FloorFacts): ActionClass[] {
@@ -46,7 +46,7 @@ export function commandText(input: unknown): string {
   try { return JSON.stringify(value) ?? ""; } catch { return ""; }
 }
 
-export interface ActionGatePorts<T> {
+interface ActionGatePorts<T> {
   budgets: ActionBudgets;
   policy(): ActionPolicyConfig | undefined;
   /** The peer's execution root: a delete outside it is classed. */

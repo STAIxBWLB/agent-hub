@@ -3,10 +3,10 @@ import { closeSync, constants, existsSync, fstatSync, fsyncSync, linkSync, lstat
 import { isAbsolute, join } from "node:path";
 import { types } from "node:util";
 
-export type AutonomyConsentPurpose = "permission" | "ownership" | "undo";
-export type AutonomyConsentValue = string;
+type AutonomyConsentPurpose = "permission" | "ownership" | "undo";
+type AutonomyConsentValue = string;
 export type AutonomyConsentValues = Record<string, Record<string, AutonomyConsentValue>>;
-export interface AutonomyConsent {
+interface AutonomyConsent {
   confirmed(current: AutonomyConsentValues, trusted: boolean): Set<string>;
   /** Host console-confirmation capability. Never exposed as a caller-selected operation. */
   confirm(values: AutonomyConsentValues): void;

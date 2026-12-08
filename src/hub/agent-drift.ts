@@ -26,9 +26,9 @@ export function driftedAgents(rows: readonly AgentVersionRow[]): DriftedAgent[] 
 }
 
 /** Durable key of one notice: the (id, version) and the planner it was queued for. */
-export const driftMarker = (agent: Pick<DriftedAgent, "id" | "version">, planner: PeerId): string => `${agent.id}:${agent.version}@${planner}`;
+const driftMarker = (agent: Pick<DriftedAgent, "id" | "version">, planner: PeerId): string => `${agent.id}:${agent.version}@${planner}`;
 
-export const driftNoticeBody = (agent: DriftedAgent): string =>
+const driftNoticeBody = (agent: DriftedAgent): string =>
   sanitize(`Agent CLI drift: ${agent.id} ${agent.version} ${agent.state}; last receipt ${agent.receipt}`);
 
 export interface DriftDeps {

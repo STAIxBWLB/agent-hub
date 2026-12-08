@@ -12,7 +12,7 @@ export interface SurveyFinding {
 }
 export interface SurveyVetDecision { id: string; verdict: "vetted" | "rejected"; reason?: string }
 export const SURVEY_LIMITS = { findings: 64, bytes: 64 * 1024, paths: 64, pathBytes: 512, textBytes: 2048, cardBytes: 8192 } as const;
-export interface SurveyInputProblem { field: string; rule: string }
+interface SurveyInputProblem { field: string; rule: string }
 const inputProblems = new WeakMap<object, SurveyInputProblem>();
 /** Add only host-written field/rule metadata; preserve generic parser/storage error messages. */
 export function surveyInputAt<T>(field: string, rule: string, read: () => T): T {
@@ -67,7 +67,7 @@ export function surveyFindingId(value: unknown): string {
   // Reuse the existing review id grammar; positional labels are not identities across tasks.
   return parseReviewFindings([{ id: value, pass: "bugs", severity: "nit", disposition: "open" }], { person: false, maxNits: 1 })[0]!.id;
 }
-export function surveySemanticId(value: unknown): string {
+function surveySemanticId(value: unknown): string {
   const id = surveyFindingId(value);
   if (positionalFindingId(id)) return invalid();
   return id;
@@ -116,7 +116,7 @@ export function publicSurveyFinding(finding: SurveyFinding) {
   const row = parseSurveyFindings([finding])[0]!;
   return row.pass === "security" ? { id: row.id, pass: row.pass, withheld: true as const } : row;
 }
-export interface SurveyCard { key: string; finding: SurveyFinding; class: "plan" | "triage"; readOnly: true }
+interface SurveyCard { key: string; finding: SurveyFinding; class: "plan" | "triage"; readOnly: true }
 /** No assignment, execution, storage or rejection-suppression policy. Explicit vetting alone creates candidates. */
 export function surveyCards(repo: string, findings: unknown, decisions: unknown): SurveyCard[] {
   const rows = parseSurveyFindings(findings), vets = parseSurveyVetDecisions(decisions), known = new Set(rows.map(row => row.id));

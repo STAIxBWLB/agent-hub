@@ -6,7 +6,7 @@
  * from `at` until the next one and the last bucket is a partial hour; `tokens` is that bucket's whole burn. The rate is
  * therefore measured to `now`, never to the last `at`.
  */
-export interface ProjectionPoint {
+interface ProjectionPoint {
   at: number;
   tokens: number;
 }
@@ -20,7 +20,7 @@ export type ExhaustionProjection =
   | { state: "projected"; at: number; basis: "lookback" | "window" | "renewal" }
   | { state: "unknown"; cause: "few_points" | "no_burn" | "reset_first" | "unknown_usage" };
 
-export interface ProjectionInput {
+interface ProjectionInput {
   /** The window's used fraction, 0..1. */
   used: number | null;
   /** When the current window opened, epoch ms. */

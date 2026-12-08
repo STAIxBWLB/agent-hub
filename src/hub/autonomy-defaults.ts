@@ -6,7 +6,7 @@ import { insideRoot } from "./path-policy.ts";
 import { checkStartAgents } from "./start-agents.ts";
 
 /** `startAgents` is the machine default of `start.agents` (#608), present only when `ahub setup` chose one. */
-export interface AutonomyDefaultsRead { enabled: boolean; fingerprint: string; notice?: string; startAgents?: string[]; researchEnabled?: boolean }
+interface AutonomyDefaultsRead { enabled: boolean; fingerprint: string; notice?: string; startAgents?: string[]; researchEnabled?: boolean }
 const MAX_BYTES = 4096;
 const same = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
 const refusal = () => new Error("machine autonomy defaults are unsafe or changed; nothing was written");
