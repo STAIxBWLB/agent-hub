@@ -261,6 +261,24 @@ export class TaskWorktrees implements TaskWorktreePort {
     return was !== undefined && now !== undefined && was === now;
   }
 
+  /**
+   * #2002 S2: a moved tip is a rebase only when the history under it is already published. The tip's parent must be an ancestor of origin's default
+   * branch, so nothing a peer inserted below the tip can ride along: the patch-id check reads one commit, and only this one covers the rest of the
+   * branch. False when the default branch, the parent or the ancestry cannot be read, so a caller refuses rather than accepting a move it could not check.
+   */
+  private async rebasedOntoDefault(tip: string): Promise<boolean> {
+    const parent = this.git(["rev-parse", "--verify", "--quiet", `${tip}^`]).stdout.trim();
+    if (!SHA.test(parent)) return false;
+    const run = await this.gitAsync(["ls-remote", "--symref", "origin", "HEAD"], this.root, PUSH_TIMEOUT_MS);
+    if (run.status !== 0) { this.logged("probe", run); return false; }
+    const lines = run.stdout.split("\n").map(line => line.trim()).filter(Boolean);
+    // `git ls-remote --symref origin HEAD` answers `ref: refs/heads/<default> HEAD` and then that branch's commit; a remote that names no default branch answers neither.
+    const named = lines.some(line => /^ref:\s+refs\/heads\/\S+\s+HEAD$/.test(line));
+    const defaultTip = lines.find(line => /^[0-9a-f]{40}\s+HEAD$/.test(line))?.split(/\s+/)[0] ?? "";
+    if (!named || !SHA.test(defaultTip)) return false;
+    return this.git(["merge-base", "--is-ancestor", parent, defaultTip]).status === 0;
+  }
+
   /** One log line per failed step: the step, the exit status and a fixed category. Never the command's stderr, never a peer's text. */
   private logged(step: string, run: Run): void {
     try { this.o.log?.(`task worktree ${step}: exit ${run.status ?? "none"}, ${gitFailureCategory(run.stderr)}`); } catch { /* a log sink that throws must not change the outcome */ }
@@ -343,11 +361,13 @@ export class TaskWorktrees implements TaskWorktreePort {
     if (this.git(["symbolic-ref", "-q", "HEAD"], path).stdout.trim() !== `refs/heads/${branch}`) return fail(`HEAD of the worktree is not ${branch}; the hub will not commit it. Decline the task so the hub clears it`);
     let tip = this.tip(branch), expected = expectedTip;
     if (tip !== expectedTip) {
-      // #2002 S2: a moved branch is accepted when its patch is unchanged, which is what a rebase that resolved a conflict outside the change leaves
-      // behind. The hub compares `git patch-id --stable` of the recorded commit's range with the new tip's, each against its own parent, so the same
-      // change on a different base matches and any other move is still refused with the check named.
-      const same = entry.head !== undefined && tip !== undefined && await this.samePatch(entry.head, tip);
-      if (!same) return fail(`${branch} is at ${tip?.slice(0, 12) ?? "nothing"}, not at the commit the hub recorded (${expectedTip.slice(0, 12)}), and the git patch-id comparison of the two commits' ranges does not match; the peer must not move the branch with a different patch. The hub will not commit or push it. Decline the task so the hub clears it`);
+      // #2002 S2: a moved branch is accepted only when the move added nothing of its own. The tip must carry the same patch as the commit the hub
+      // recorded (`git patch-id --stable`, each against its own parent) and its base must already be on origin's default branch, which is the
+      // rebase-onto-main that resolved a conflict outside the change; the patch-id reads one commit, so the ancestry check is what refuses a
+      // commit a peer inserted below the tip. Anything else is refused with both checks named, exactly as every move was before this change.
+      const same = tip !== undefined && entry.head !== undefined && await this.samePatch(entry.head, tip);
+      if (!same || tip === undefined) return fail(`${branch} is at ${tip?.slice(0, 12) ?? "nothing"}, not at the commit the hub recorded (${expectedTip.slice(0, 12)}), and the git patch-id comparison of the two commits' ranges does not match; the peer must not move the branch with a different patch. The hub will not commit or push it. Decline the task so the hub clears it`);
+      if (!await this.rebasedOntoDefault(tip)) return fail(`${branch} is at ${tip?.slice(0, 12) ?? "nothing"}, not at the commit the hub recorded (${expectedTip.slice(0, 12)}): its patch matches the hub's commit, but the rebased base must be on the default branch, and its parent is not on origin's default branch. Rebase ${branch} onto that branch and call hub_task_done again; any other move is refused`);
       try { this.mutate(current => { current[this.key(peer, task)] = { ...(current[this.key(peer, task)] ?? entry), head: tip! }; }); }
       catch { return fail("the branch moved with the same patch, but the hub could not record the new tip; call hub_task_done again"); }
       expected = tip!;

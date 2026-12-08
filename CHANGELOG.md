@@ -5,7 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - When the agent-suite MCP shim would be replaced, `ahub doctor` points to `amem doctor` for memory capture checks (Refs #1996).
-- A re-filed `hub_task_done` accepts a task branch that was rebased onto a new base when `git patch-id --stable` shows the same patch, and records the new tip; any other move is refused with the patch-id comparison named. An overlap notice is no longer sent when the only shared path is `CHANGELOG.md`. (Refs #2002)
+- A re-filed `hub_task_done` accepts a task branch that was rebased onto the default branch when `git patch-id --stable` shows the same patch and the new tip's base is already on that branch, and records the new tip; any other move, including a commit inserted below a replayed tip, is refused with both checks named. An overlap notice is no longer sent when the only shared path is `CHANGELOG.md`. (Refs #2002)
 - A re-filed `hub_task_done` completes when the task branch still ends at the commit the hub recorded, the state a push or
   PR step that failed after the hub's commit leaves behind: the hub pushes the validated commit by SHA, reads exactly
   `refs/heads/<branch>` and pushes nothing when the remote already has it, and a failed git step logs only the step, its
