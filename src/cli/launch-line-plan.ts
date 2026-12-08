@@ -61,7 +61,7 @@ const SAFE = /[A-Za-z0-9_@%+=:,./-]/;
  * would expand, redirect or chain is refused, as is a first word that is not the kind's launcher (the bare name or
  * an absolute path ending in it). Returns the words after the launcher, or the fixed refusal text.
  */
-export function splitLaunchCommand(kind: string, command: string): string[] | { refusal: string } {
+function splitLaunchCommand(kind: string, command: string): string[] | { refusal: string } {
   if (/[\x00-\x1f\x7f-\x9f]/.test(command)) return { refusal: `launch command cannot be kept: it contains a control character` };
   const words: string[] = [];
   let word: string | undefined;
