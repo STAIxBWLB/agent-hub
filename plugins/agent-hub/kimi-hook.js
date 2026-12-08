@@ -348,7 +348,7 @@ function toolWriteOperation(msg) {
     } catch {
       return;
     }
-    if (operation === "hub_task_propose" || operation === "hub_review")
+    if (operation === "hub_task_propose" || operation === "hub_review" || operation === "hub_task_pr_reply")
       return operation;
   }
   return;
@@ -364,6 +364,8 @@ function settlingRead(msg) {
   const delivery = typeof msg.deliveryId === "string" && /^(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.test(msg.deliveryId) ? msg.deliveryId : "<delivery-id>";
   if (toolWriteOperation(msg) === "hub_delivery_done")
     return { read: `ahub queue show ${delivery} (person or conductor)`, absent: "completion is absent" };
+  if (toolWriteOperation(msg) === "hub_task_pr_reply" && Number.isSafeInteger(id) && id > 0)
+    return { read: `hub_task_pr {id: ${id}} (or the PR thread on GitHub)`, absent: "the reply is absent" };
   if (toolWriteOperation(msg) === "hub_review" && Number.isSafeInteger(id) && id > 0)
     return { read: `hub_task_show {id: ${id}}`, absent: "this verdict is absent" };
   return { read: "hub_task_list (then hub_task_show for the matching task)", absent: "the task is absent" };

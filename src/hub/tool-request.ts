@@ -10,13 +10,13 @@ const MAX_FUTURE_MS = 30_000;
 type Reply = Record<string, unknown>;
 
 /** Writes with uncertain transport outcomes; delivery completion uses its journal rather than the replay registry. */
-export function toolWriteOperation(msg: Record<string, unknown>): "hub_task_propose" | "hub_review" | "hub_delivery_done" | undefined {
+export function toolWriteOperation(msg: Record<string, unknown>): "hub_task_propose" | "hub_review" | "hub_task_pr_reply" | "hub_delivery_done" | undefined {
   if (msg.t === "delivery_complete") return "hub_delivery_done";
   if (msg.t === "task") {
     // Match the control dispatcher's legacy operation coercion, so accepted writes cannot bypass replay protection.
     let operation: string;
     try { operation = String(msg.op); } catch { return undefined; }
-    if (operation === "hub_task_propose" || operation === "hub_review") return operation;
+    if (operation === "hub_task_propose" || operation === "hub_review" || operation === "hub_task_pr_reply") return operation;
   }
   return undefined;
 }
@@ -31,6 +31,7 @@ function settlingRead(msg: Record<string, unknown>): { read: string; absent: str
   const id = typeof args.id === "number" ? args.id : typeof args.id === "string" && /^\s*\d+\s*$/.test(args.id) ? Number(args.id) : undefined;
   const delivery = typeof msg.deliveryId === "string" && /^(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.test(msg.deliveryId) ? msg.deliveryId : "<delivery-id>";
   if (toolWriteOperation(msg) === "hub_delivery_done") return { read: `ahub queue show ${delivery} (person or conductor)`, absent: "completion is absent" };
+  if (toolWriteOperation(msg) === "hub_task_pr_reply" && Number.isSafeInteger(id) && id! > 0) return { read: `hub_task_pr {id: ${id}} (or the PR thread on GitHub)`, absent: "the reply is absent" };
   if (toolWriteOperation(msg) === "hub_review" && Number.isSafeInteger(id) && id! > 0) return { read: `hub_task_show {id: ${id}}`, absent: "this verdict is absent" };
   return { read: "hub_task_list (then hub_task_show for the matching task)", absent: "the task is absent" };
 }

@@ -98,7 +98,7 @@ const HISTORY_CHARS = 100_000;
 /** One turn may hold this much before its oldest tool outputs are replaced by a stub. */
 const TURN_CHARS = 120_000;
 /** Tools whose effects outlive a failed turn: once one ran, the turn is never redelivered. */
-const SIDE_EFFECTS = new Set(["write", "edit", "bash", "git", "hub_send"]);
+const SIDE_EFFECTS = new Set(["write", "edit", "bash", "git", "hub_send", "hub_task_pr_reply"]);
 class ExecutionBudgetStop extends Error { readonly budgetStop = true; }
 const chars = (msgs: ChatMessage[]) => msgs.reduce((n, m) => n + (m.content?.length ?? 0) + JSON.stringify(m.tool_calls ?? "").length, 0);
 
@@ -543,7 +543,9 @@ export class LocalPeer extends BasePeer {
           if (turn !== this.turn) return "";
           if (!this.probeConfinement) this.touch();
           usedTools = true;
-          if (SIDE_EFFECTS.has(call.function.name) && !output.startsWith("error:")) progress.sideEffects++;
+          // A PR reply can reach GitHub even when the tool reports an error.
+          if (SIDE_EFFECTS.has(call.function.name) &&
+            (call.function.name === "hub_task_pr_reply" || !output.startsWith("error:"))) progress.sideEffects++;
           const result: ChatMessage = { role: "tool", tool_call_id: call.id, content: output, is_error: toolResultFailed(name, output) };
           msgs.push(result); results.push(result);
           if (this.approvalStopReason) { this.abort?.abort(); throw new ApprovalWaitStop(this.approvalStopReason); }

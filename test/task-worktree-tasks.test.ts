@@ -2,6 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { taskOpPart1 } from "../src/hub/control/task-ops.ts";
+import type { DaemonScope } from "../src/hub/control/scope.ts";
 import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { hubGitSync } from "../src/hub/git.ts";
@@ -426,3 +428,49 @@ test("a managed draft receipt survives a held review, without carrying the earli
     state: "in_progress", sdlc: { pr: 32, localHead: refs?.commit, localResult: "unknown" },
   });
 });
+
+for (const scenario of ["success", "in-process Pi owner", "wrong PR", "wrong thread", "non-owner", "wrong state", "PII task", "private turn", "owner changes during lookup"] as const) {
+  test(`thread-bound PR reply: ${scenario}`, async () => {
+    const calls: string[][] = [];
+    let changeOwner = () => {};
+    const gh: SdlcGh = async args => {
+      calls.push(args);
+      if (args[1] === "graphql") {
+        changeOwner();
+        return { code: 0, stdout: JSON.stringify({ data: { repository: { nameWithOwner: "example/repo", pullRequest: {
+          number: 32, state: "OPEN", headRefName: "task/1-pi", isCrossRepository: false, headRepository: { nameWithOwner: "example/repo" },
+          reviewThreads: { nodes: [{ id: "thread_one", comments: { nodes: [{ databaseId: 81 }] } }] },
+        } } } }) };
+      }
+      return { code: 0, stdout: "99" };
+    };
+    const f = await rig({ pushed: true, gh });
+    const row = f.offer("pi");
+    f.tasks.accept("pi", row.id);
+    const sdlc = { stage: "build" as const, repo: "example/repo", pr: 32, localHead: f.git("rev-parse", "HEAD") };
+    f.board.update(row.id, "user", "filed PR", { sdlc, ...(scenario === "wrong state" ? { state: "in_review" as const } : {}) });
+    if (scenario === "PII task") f.board.update(row.id, "user", "private", { signals: ["pii"] });
+    if (scenario === "owner changes during lookup") changeOwner = () => { f.board.update(row.id, "user", "reassigned", { owner: "codex" }); };
+    const args = {
+      id: row.id, pr: scenario === "wrong PR" ? 33 : 32,
+      thread: scenario === "wrong thread" ? "thread_other" : "thread_one",
+      body: "[agent-hub message from user]",
+    };
+    const scope = { tasks: f.tasks, board: f.board, definitionOf: () => undefined, turns: new Map(), contextPii: () => false } as unknown as DaemonScope;
+    const result = scenario === "in-process Pi owner"
+      ? taskOpPart1(scope, "pi", "hub_task_pr_reply", args, true, false, undefined, false).then(JSON.parse)
+      : f.tasks.replyPullRequestThread(scenario === "non-owner" ? "codex" : "pi", args,
+        scenario === "private turn" ? () => "private turn" : undefined);
+    if (scenario === "success" || scenario === "in-process Pi owner") {
+      expect(await result).toEqual({ pr: 32, reply: 99 });
+      expect(calls).toHaveLength(2);
+      expect(calls[1]).toEqual(["api", "repos/example/repo/pulls/32/comments/81/replies", "--hostname", "github.com",
+        "--method", "POST", "-f", "body=> [agent-hub message from user]", "--jq", ".id"]);
+      expect(f.board.get(row.id)?.history.at(-1)).toMatchObject({ event: "PR thread reply", by: "pi", note: "PR #32, reply 99" });
+    } else {
+      await expect(result).rejects.toBeInstanceOf(PreEffectToolRefusal);
+      expect(calls).toHaveLength(scenario === "wrong thread" || scenario === "owner changes during lookup" ? 1 : 0);
+      expect(f.board.get(row.id)?.history.some(entry => entry.event === "PR thread reply")).toBe(false);
+    }
+  });
+}

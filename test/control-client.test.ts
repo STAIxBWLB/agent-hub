@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ControlClient, INVOCATION_CONTROL_TIMEOUT_MS, controlRequestTimeout, DAEMON_FEATURES, PROTOCOL, readControl, RECOVERY_SOURCE_PROTOCOLS } from "../src/hub/control-client.ts";
 
-import { TOOL_WRITE_FEATURE } from "../src/hub/tool-request.ts";
+import { taskMessage } from "../src/hub/control/board-messages.ts";
+import { TOOL_WRITE_FEATURE, ToolWriteRegistry } from "../src/hub/tool-request.ts";
 import { readRecoveryTargetFeatures } from "../src/hub/recovery-policy.ts";
 
 const ROOT = "/tmp/agent-hub-control-test";
@@ -134,7 +135,7 @@ test("C3 invocation deadline uses the approval-sized timer and sends request-sco
   } finally { globalThis.setTimeout = original; for (const timer of timers) clearTimeout(timer); }
 });
 
-async function writeOutcomeServer(replay = true) {
+async function writeOutcomeServer(replay = true, receive?: (msg: Record<string, any>, reply: (body: Record<string, unknown>) => void) => void) {
   const stateDir = mkdtempSync(join(tmpdir(), "ahub-write-outcome-")), seen: Record<string, any>[] = [];
   let socket: { send(value: string): unknown; close(): unknown } | undefined;
   const srv = Bun.serve({ hostname: "127.0.0.1", port: 0,
@@ -145,7 +146,10 @@ async function writeOutcomeServer(replay = true) {
         socket = ws;
         ws.send(JSON.stringify({ t: "welcome", rid: msg.rid, ok: true, projectId: "p1", instanceId: "i1", cwd: ROOT,
           features: replay ? ["tool_write_idempotency"] : [] }));
-      } else seen.push(msg);
+      } else {
+        seen.push(msg);
+        receive?.(msg, body => { ws.send(JSON.stringify({ rid: msg.rid, ...body })); });
+      }
     } },
   });
   cleanup.push(() => srv.stop(true));
@@ -257,4 +261,37 @@ test("delivery acknowledgement does not allocate a replay-window key", async () 
   const pending = f.client.request({ t: "delivery_complete", deliveryId: "a".repeat(32), generation: "fixture" });
   await f.untilSeen(1); expect(f.seen[0]).not.toHaveProperty("requestId");
   f.respond(f.seen[0]!.rid, { ok: true }); expect(await pending).toMatchObject({ ok: true });
+});
+
+test("a lost PR reply acknowledgement replays the stored result without a second post", async () => {
+  let posts = 0, replies = 0, owner = "codex";
+  const registry = new ToolWriteRegistry("i1");
+  const scope = {
+    taskWriteId: (id: number) => id,
+    board: { get: () => ({ owner, created: 1, sdlc: { repo: "example/repo", pr: 32, localHead: "a".repeat(40) }, signals: [] }) },
+    tasks: { isPii: () => false }, turns: new Map(), contextPii: () => false,
+    readOnlyPeer: () => false, readOnlyHubTools: new Set(), recoveryActive: () => false,
+    toolWriteScope: () => "codex:hub_task_pr_reply", toolWriteRegistry: registry,
+    toolWriteCurrent: (_client: unknown, _socket: unknown, _op: unknown, _payload: unknown, _scope: unknown, result: unknown) => result === undefined,
+    taskOp: async () => { posts++; return JSON.stringify({ pr: 32, reply: 99 }); },
+  } as unknown as Parameters<typeof taskMessage>[0];
+  const f = await writeOutcomeServer(true, (msg, send) => {
+    taskMessage(scope, { msg, c: { role: "tools", peer: "codex" }, reply: (body: Record<string, unknown>) => {
+      if (++replies > 1) send(body); // The write succeeded and was retained, but the first response was lost.
+    } } as Parameters<typeof taskMessage>[1]);
+  });
+  const args = { id: 1, pr: 32, thread: "thread_one", body: "Thanks" };
+  const first = await f.client.request({ t: "task", op: "hub_task_pr_reply", args }, 1000);
+  expect(posts).toBe(1);
+  const requestId = f.seen[0]!.requestId;
+  expect(requestId).toMatch(/^v1\/i1\//);
+  expect(first).toMatchObject({ ok: false, outcome: "unknown", requestId });
+  expect(first.error).toContain("hub_task_pr {id: 1}");
+  const replay = await f.client.request({ t: "task", op: "hub_task_pr_reply", args: { ...args, request_id: requestId } });
+  expect(replay).toMatchObject({ ok: true, text: '{"pr":32,"reply":99}', requestId });
+  owner = "pi";
+  const afterReassignment = await f.client.request({ t: "task", op: "hub_task_pr_reply", args, requestId });
+  expect(afterReassignment).toMatchObject({ ok: false, outcome: "refused", requestId });
+  expect(afterReassignment.text).toBeUndefined();
+  expect(posts).toBe(1);
 });

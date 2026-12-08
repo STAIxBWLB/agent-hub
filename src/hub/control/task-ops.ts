@@ -405,6 +405,11 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
     case "hub_task_pr":
       if (piiTurn || scope.contextPii(by)) throw new PreEffectToolRefusal("task PR reads are unavailable in a private or PII turn; call hub_task_pr from a public turn");
       return JSON.stringify(await scope.tasks.taskPullRequest(by, a.id));
+    case "hub_task_pr_reply": {
+      const fence = () => piiTurn || scope.turns.get(by)?.private || scope.contextPii(by)
+        ? "task PR replies are unavailable in a private or PII turn; call from a public turn" : undefined;
+      return JSON.stringify(await scope.tasks.replyPullRequestThread(by, { id: a.id, pr: a.pr, thread: a.thread, body: a.body }, fence));
+    }
     case "hub_task_done": {
       // #1115: a hub-sandboxed peer's worktree is staged, committed and pushed by the hub first, so the done carries the real head and branch.
       const handed = await scope.tasks.worktreeHandoff(by, a.id, a.refs);
