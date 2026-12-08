@@ -263,11 +263,24 @@ export function taskMessage(ds: DaemonScope, m: ControlMessage): void {
     const prReply = operation === "hub_task_pr_reply";
     if (prReply && msg.requestId === undefined) return void reply({ t: "task", ok: false, outcome: "refused",
       error: "PR replies require a replay request id; use hub_task_pr_reply through the connected hub tools" });
-    const replyBinding = () => {
+    const replyTask = () => {
       const id = ds.taskWriteId(args.id);
-      const row = id === undefined ? undefined : ds.board.get(id);
+      return id === undefined ? undefined : ds.board.get(id);
+    };
+    const replyPrivacyRefusal = (row: ReturnType<typeof replyTask>) => {
+      if (ds.turns.get(actor)?.private || ds.contextPii(actor))
+        return "task PR replies are unavailable in a private or PII turn; call from a public turn";
+      if (row?.owner === actor && (row.signals.includes("pii") || ds.tasks.isPii(row)))
+        return "task PR replies are unavailable on a PII task; use a public task with a recorded PR";
+    };
+    if (prReply) {
+      const error = replyPrivacyRefusal(replyTask());
+      if (error) return void reply({ t: "task", ok: false, outcome: "refused", requestId: msg.requestId, error });
+    }
+    const replyBinding = () => {
+      const row = replyTask();
       if (!row || row.owner !== actor || !row.sdlc?.repo || row.sdlc.pr !== args.pr || !row.sdlc.localHead ||
-          row.signals.includes("pii") || ds.tasks.isPii(row) || ds.turns.get(actor)?.private || ds.contextPii(actor)) return undefined;
+          replyPrivacyRefusal(row)) return undefined;
       return JSON.stringify([row.created, row.sdlc.repo, row.sdlc.pr, row.sdlc.localHead]);
     };
     const knownPreEffectRefusal = operation !== undefined && (
