@@ -13,8 +13,8 @@ export const releaseAuthorizationError = (error: unknown): string => error insta
 const SHA = /^[0-9a-f]{40}$/;
 const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 export const validReleaseVersion = (value: unknown): value is string => typeof value === "string" && value.length <= 128 && VERSION.test(value);
-export interface ReleaseDocsVerdict { fresh: true; errors: 0; documents: number; digest: string; checker?: string }
-export type ReleaseDocsReceipt = ReleaseDocsVerdict | ({ source: "none" } & { fresh?: never; errors?: never; documents?: never; digest?: never });
+interface ReleaseDocsVerdict { fresh: true; errors: 0; documents: number; digest: string; checker?: string }
+type ReleaseDocsReceipt = ReleaseDocsVerdict | ({ source: "none" } & { fresh?: never; errors?: never; documents?: never; digest?: never });
 export interface ReleaseAuthorization { schemaVersion: 1; id: string; by: PeerId; commit: string; version: string; at: number; docs: ReleaseDocsReceipt }
 export interface ReleaseAuthorizationPorts {
   git?: ReleaseGit;
@@ -30,7 +30,7 @@ export interface ReleaseAuthorizationPorts {
   conductor?: () => PeerId | undefined;
   record: (receipt: ReleaseAuthorization) => boolean;
 }
-export type ReleaseGuardVerdict = { ok: true; receipts: ReleaseAuthorization[] } | { ok: false; error: string };
+type ReleaseGuardVerdict = { ok: true; receipts: ReleaseAuthorization[] } | { ok: false; error: string };
 interface Origin { hash: string; urls: string[]; repo?: string }
 interface Entry { receipt: ReleaseAuthorization; origin: Origin; policy: ReleasePolicy; order: number }
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");

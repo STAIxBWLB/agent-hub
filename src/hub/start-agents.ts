@@ -13,7 +13,7 @@ const upStart = (id: string) => definitionOf(id)?.start.upStart;
 
 /** The kinds in the default set, in the registry's order. */
 export const START_AGENTS_DEFAULT: readonly string[] = Object.freeze(SUPPORTED_PEERS.filter(peer => { const s = upStart(peer); return s?.allowed === true && s.default === true; }));
-export const START_AGENTS_MAX = 8;
+const START_AGENTS_MAX = 8;
 const PEER = /^[a-z][a-z0-9-]{0,31}$/;
 
 /** The kinds `ahub up` may start. A declared instance, a channel extra and an unknown id are never in it. */

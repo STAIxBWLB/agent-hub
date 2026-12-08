@@ -7,7 +7,7 @@ import { hubGitArgv, hubGitEnv } from "./git.ts";
 import { realPath } from "./project.ts";
 import { taskShellBindingValid } from "./task-shell-command.ts";
 
-export interface TaskShellSandboxOptions { projectRoot: string; env: Record<string, string> }
+interface TaskShellSandboxOptions { projectRoot: string; env: Record<string, string> }
 const inside = (root: string, file: string) => { const rel = relative(root, file); return !rel || rel !== ".." && !rel.startsWith("../") && !isAbsolute(rel); };
 const literal = (file: string) => `(literal ${sbplString(file)})`;
 const subpath = (file: string) => `(subpath ${sbplString(file)})`;

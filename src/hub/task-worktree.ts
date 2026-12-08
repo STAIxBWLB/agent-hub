@@ -30,11 +30,11 @@ const CONFIG_REFUSED = "^(include\\.path|includeif\\..*\\.path|extensions\\.part
 export const taskWorktreePath = (root: string, peer: PeerId, task: number): string => join(root, ".worktrees", `${peer}-${task}`);
 export const taskWorktreeBranch = (peer: PeerId, task: number): string => `task/${task}-${peer}`;
 
-export interface TaskWorktreeEntry { peer: string; task: number; path: string; branch: string; base: string; /** The hub's own last commit on the branch, once it made one. */ head?: string }
-export type TaskWorktreeAvailability = { ok: true } | { ok: false; reason: string; next: string };
-export type TaskWorktreeResult = { ok: true; path: string; branch: string; base: string; created: boolean } | { ok: false; reason: string };
+interface TaskWorktreeEntry { peer: string; task: number; path: string; branch: string; base: string; /** The hub's own last commit on the branch, once it made one. */ head?: string }
+type TaskWorktreeAvailability = { ok: true } | { ok: false; reason: string; next: string };
+type TaskWorktreeResult = { ok: true; path: string; branch: string; base: string; created: boolean } | { ok: false; reason: string };
 export type TaskWorktreeCommit = { ok: true; commit: string; branch: string; pushed: boolean; note?: string } | { ok: false; reason: string; commit?: string; uncertain?: true };
-export interface TaskWorktreeRemoval { removed: boolean; branchDeleted: boolean; kept?: string }
+interface TaskWorktreeRemoval { removed: boolean; branchDeleted: boolean; kept?: string }
 
 export interface TaskWorktreePort {
   /** Only a peer whose own sandbox cannot make the worktree is served by the hub; every other peer keeps making its own. */
@@ -59,7 +59,7 @@ export function originVerdict(expected: string | undefined, urls: string[], repo
   return urls.length > 0 && urls.length <= 16 && urls.every(url => repositoryOf(url)?.toLowerCase() === wanted);
 }
 
-export interface TaskWorktreeOptions {
+interface TaskWorktreeOptions {
   /** The project root: the repository's top level, and the sandbox root of every hub-sandboxed peer. */
   root: string;
   /** Hub-owned record file, outside anything a peer's sandbox may write (`.agenthub` is refused to it, #270). */

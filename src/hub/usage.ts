@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { closeSync, fstatSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { normalizeUsage, safeModelLabel, type NormalizedUsage } from "../omniroute/usage.ts";
 
-export interface UsageRecord {
+interface UsageRecord {
   id: string;
   /** True only for a native assistant end_turn row, never a tool-use/compaction message. */
   completedTurn?: boolean;
@@ -22,7 +22,7 @@ export function claudeReportedTokens(usage: NormalizedUsage | undefined): number
   return Number.isSafeInteger(total) && total >= 0 ? total : undefined;
 }
 
-export type ClaudeCompletionWait = { record?: UsageRecord; reason: "verified" | "unavailable" | "baseline" | "before-start" | "superseded" };
+type ClaudeCompletionWait = { record?: UsageRecord; reason: "verified" | "unavailable" | "baseline" | "before-start" | "superseded" };
 /** After acknowledging Stop, observe its delayed transcript append within a bounded 1200 ms window. */
 export async function waitForClaudeCompletion(read: () => UsageRecord | undefined, current: () => boolean, start: { at: number; baseline?: string }, timeoutMs = 1200): Promise<ClaudeCompletionWait> {
   const budget = Number.isFinite(timeoutMs) ? Math.min(1200, Math.max(0, timeoutMs)) : 1200;
@@ -77,7 +77,7 @@ export const COMPLETION_TAIL_BYTES = 4 * 1024 * 1024;
  * ponytail: completion lookup reads at most 64 MiB plus one line-boundary byte. A row beyond that bound, or one
  * whose start is outside it, stays unavailable. Upgrade: a session-bound completion index instead of rescanning.
  */
-export const COMPLETION_SCAN_BYTES = 64 * 1024 * 1024;
+const COMPLETION_SCAN_BYTES = 64 * 1024 * 1024;
 
 /**
  * The newest completed assistant turn, scanning complete JSONL rows backwards in fixed chunks. Reassemble bytes

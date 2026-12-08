@@ -84,7 +84,7 @@ export function taskShellCommand(command: unknown, binding: TaskShellBinding): T
   return literalPath(file) ? result("pr-create", "gh", [file]) : undefined;
 }
 
-export interface ShellWriteClass { kind: "write" | "read" | "unknown"; targets: string[] }
+interface ShellWriteClass { kind: "write" | "read" | "unknown"; targets: string[] }
 
 const SINK = /^(?:\/dev\/(?:null|stdout|stderr|tty)|&\d+|-)$/;
 const unq = (w: string) => w.replace(/^(['"])(.*)\1$/, "$2");

@@ -48,10 +48,6 @@
       "lines": 1236,
       "bytes": 51349
     },
-    "scripts/unused-exports.baseline.json": {
-      "lines": 1449,
-      "bytes": 67463
-    },
     "src/adapters/acp.ts": {
       "lines": 1105,
       "bytes": 75739

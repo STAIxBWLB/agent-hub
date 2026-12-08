@@ -1,6 +1,6 @@
 import type { Task } from "./board.ts";
 
-export interface ApprovalBinding { head?: string; latestHead?: string; mismatch: boolean; current: boolean }
+interface ApprovalBinding { head?: string; latestHead?: string; mismatch: boolean; current: boolean }
 const fullHead = (value: unknown): string | undefined => typeof value === "string" && /^[a-f0-9]{40}$/.test(value) ? value : undefined;
 
 /** The last approval remains historical evidence after a new delivery or a withdrawal. Unknown legacy heads stay unknown. */

@@ -3,10 +3,10 @@ import { isClosedTaskState, type HistoryEntry, type Task, type TaskMoveReason, t
 import { sanitize, type Kind, type Priority } from "./envelope.ts";
 
 export type SupervisionScope = "own" | "all" | "off";
-export type SupervisionMilestone = "assigned" | "accepted" | "declined" | "done" | "review" | "approved" | "moved" | "escalated" | "stuck" | "sweep";
+type SupervisionMilestone = "assigned" | "accepted" | "declined" | "done" | "review" | "approved" | "moved" | "escalated" | "stuck" | "sweep";
 /** Codes, never free-form notes or check output. */
-export type SupervisionReason = TaskMoveReason | "repetition" | "false_progress" | "drift" | "desperation" | "capability_gap";
-export interface SupervisionFields {
+type SupervisionReason = TaskMoveReason | "repetition" | "false_progress" | "drift" | "desperation" | "capability_gap";
+interface SupervisionFields {
   by?: string;
   owner?: string | null;
   check?: "passed" | "failed" | "unknown";
@@ -23,7 +23,7 @@ export interface SupervisionNotice {
   kind: Kind;
   task?: number;
 }
-export interface SupervisionDeps {
+interface SupervisionDeps {
   /** Current role holder; undefined immediately revokes the feed. */
   conductor: () => string | undefined;
   scope: () => SupervisionScope;

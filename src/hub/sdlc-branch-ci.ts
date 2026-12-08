@@ -1,7 +1,7 @@
 import type { SdlcGh } from "./sdlc.ts";
 
 /** Bounded GitHub evidence; missing or ambiguous coverage never becomes a count. */
-export interface BranchCi {
+interface BranchCi {
   runs: { id: number; attempt: number }[];
   fullGateRuns: number;
   successfulGateRuns: number;

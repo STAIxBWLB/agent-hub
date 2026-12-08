@@ -4,7 +4,7 @@ import { PreEffectToolRefusal } from "./tool-refusal.ts";
 export const LIST_DEFAULT_LIMIT = 50;
 export const LIST_MAX_LIMIT = 200;
 
-export interface ListQuery {
+interface ListQuery {
   limit: number;
   /** Keyset position: the `updated` and `id` of the last row of the previous page. */
   after?: { updated: number; id: number };
@@ -17,7 +17,7 @@ export interface ListQuery {
 const PAGING_KEYS = ["limit", "cursor", "ids", "detail"] as const;
 
 /** True when the caller named any paging argument, whoever it is. */
-export const hasPagingArgs = (args: Record<string, unknown>): boolean => PAGING_KEYS.some(key => args[key] !== undefined);
+const hasPagingArgs = (args: Record<string, unknown>): boolean => PAGING_KEYS.some(key => args[key] !== undefined);
 
 /**
  * Read and validate the paging arguments. Every refusal names the cause and the next step, because it is the only signal a model gets for a rejected call.
@@ -46,7 +46,7 @@ export function parseListQuery(args: Record<string, unknown>, agent: boolean): L
   return { limit: (limit as number | undefined) ?? LIST_DEFAULT_LIMIT, ...(after ? { after } : {}), detail: detail === true };
 }
 
-export interface ListPage<T> {
+interface ListPage<T> {
   rows: T[];
   /** Rows that matched the filters, before the cursor and the limit. */
   total: number;

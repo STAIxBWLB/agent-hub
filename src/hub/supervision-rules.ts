@@ -14,26 +14,26 @@ import type { DeliverableRecord } from "./deliverables.ts";
 
 export const SUPERVISION_RULES = ["repeated_failure", "deliverable_invalidated_check", "declared_overlap_without_integration"] as const;
 /** Additive edit rules are evaluated only when a host supplies edit evidence. */
-export const EDIT_SUPERVISION_RULES = ["unverified_shell_write", "cascading_edit_after_failed_check"] as const;
-export const ALL_SUPERVISION_RULES = [...SUPERVISION_RULES, ...EDIT_SUPERVISION_RULES] as const;
+const EDIT_SUPERVISION_RULES = ["unverified_shell_write", "cascading_edit_after_failed_check"] as const;
+const ALL_SUPERVISION_RULES = [...SUPERVISION_RULES, ...EDIT_SUPERVISION_RULES] as const;
 export type SupervisionRuleId = (typeof ALL_SUPERVISION_RULES)[number];
 /** Bump one rule when its trigger, refs or reason codes change meaning: a stored observation names the version it was made under. */
-export const SUPERVISION_RULE_VERSION: Readonly<Record<SupervisionRuleId, number>> = { repeated_failure: 1, deliverable_invalidated_check: 2, declared_overlap_without_integration: 1, unverified_shell_write: 1, cascading_edit_after_failed_check: 1 };
+const SUPERVISION_RULE_VERSION: Readonly<Record<SupervisionRuleId, number>> = { repeated_failure: 1, deliverable_invalidated_check: 2, declared_overlap_without_integration: 1, unverified_shell_write: 1, cascading_edit_after_failed_check: 1 };
 
 /** The existing hub operation an observation names. T1 names one; nothing in this module runs it. */
-export const SUPERVISION_ACTIONS = ["escalate", "recheck", "request_integration"] as const;
+const SUPERVISION_ACTIONS = ["escalate", "recheck", "request_integration"] as const;
 export type SupervisionAction = (typeof SUPERVISION_ACTIONS)[number];
 /** Closed reason codes: an observation says why it fired in a token, never in prose. */
-export const SUPERVISION_REASONS = ["repeated_failure", "stale_check", "unintegrated_overlap", "unverified_shell_write", "cascading_edit_after_failed_check"] as const;
+const SUPERVISION_REASONS = ["repeated_failure", "stale_check", "unintegrated_overlap", "unverified_shell_write", "cascading_edit_after_failed_check"] as const;
 export type SupervisionReasonCode = (typeof SUPERVISION_REASONS)[number];
 /** Why a rule could not decide for one task and revision. A gap is not a trigger and never a zero. */
-export const SUPERVISION_GAPS = ["no-history", "no-deliverable-measurement", "history-truncated"] as const;
-export type SupervisionGapReason = (typeof SUPERVISION_GAPS)[number];
+const SUPERVISION_GAPS = ["no-history", "no-deliverable-measurement", "history-truncated"] as const;
+type SupervisionGapReason = (typeof SUPERVISION_GAPS)[number];
 
 /** The only history fields any rule may read: events, times, check codes, deliverable ids and plan revisions. Notes, withheld text and findings are absent from this type. */
 export type SupervisionHistoryFact = Pick<HistoryEntry, "at" | "event"> & Partial<Pick<HistoryEntry, "by" | "checkKey" | "noWrites" | "planRevision" | "evidenceOnly" | "deliverables">>;
 
-export interface TaskRevisionFacts {
+interface TaskRevisionFacts {
   id: number;
   state: TaskState;
   /** In history order, as the board appends it. A replayed record is the same record. */
@@ -41,7 +41,7 @@ export interface TaskRevisionFacts {
 }
 
 /** The hub's own deliverable reading (`Tasks.deliverableStatus`): ids and states, never a file body. */
-export interface DeliverableMeasurementFact {
+interface DeliverableMeasurementFact {
   task: number;
   /** True only when the hub measured the files for this task; an unmeasured row cannot say a file changed. */
   checked: boolean;
@@ -50,13 +50,13 @@ export interface DeliverableMeasurementFact {
 }
 
 /** The hub's declared-overlap reading for one unordered pair (`Tasks.overlapHits`), one row per pair. */
-export interface DeclaredOverlapFact {
+interface DeclaredOverlapFact {
   /** Either side of the pair. The observation binds to the pair's lower task id, so either direction reads the same. */
   task: number;
   other: number;
 }
 
-export interface ObservationLimits {
+interface ObservationLimits {
   /** Records the rule read for this observation, inside the current revision. */
   records: number;
   /** True when the revision held more records than a rule reads, so the observation saw a prefix. */
@@ -78,7 +78,7 @@ export interface SupervisionObservation {
   reason: SupervisionReasonCode;
 }
 
-export interface SupervisionGap {
+interface SupervisionGap {
   rule: SupervisionRuleId;
   version: number;
   task: number;
@@ -86,13 +86,13 @@ export interface SupervisionGap {
   reason: SupervisionGapReason;
 }
 
-export interface EvaluatedRevision {
+interface EvaluatedRevision {
   rule: SupervisionRuleId;
   task: number;
   revision: string;
 }
 
-export interface SupervisionEvaluation {
+interface SupervisionEvaluation {
   observations: SupervisionObservation[];
   gap: SupervisionGap[];
   /** Every `(rule, task, revision)` this evaluation read, deduped and in key order. A closed task is not read at all. */
@@ -100,7 +100,7 @@ export interface SupervisionEvaluation {
 }
 
 /** Text-free, in-memory edit evidence bound to an owner revision. */
-export interface EditRevisionFact { task: number; revision: string; unverified: number; cascading: number }
+interface EditRevisionFact { task: number; revision: string; unverified: number; cascading: number }
 
 export interface SupervisionFacts {
   tasks: readonly TaskRevisionFacts[];
@@ -126,7 +126,7 @@ const RESET_EVENTS: ReadonlySet<string> = new Set(["check passed", "integrated",
 /** Evidence that the pair's overlap was taken up: an attempt counts, a failure of one is the repetition rule's business. */
 const INTEGRATION_EVENTS: ReadonlySet<string> = new Set(["integration requested", "integrated", "integration unresolved"]);
 
-export interface TaskRevision {
+interface TaskRevision {
   revision: string;
   /** First history index inside the current revision. */
   from: number;
@@ -324,7 +324,7 @@ export function evaluateSupervision(facts: SupervisionFacts): SupervisionEvaluat
   };
 }
 
-export interface ShadowCounts {
+interface ShadowCounts {
   evaluations: number;
   observations: number;
   deduped: number;

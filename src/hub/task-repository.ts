@@ -7,7 +7,7 @@ import { hostExecutable } from "./host-executable.ts";
 import { canonicalPath, realPath } from "./project.ts";
 import { isGitHubRepository } from "./spec-read.ts";
 
-export interface TaskRepository { key: string; root?: string; aliases: string[]; }
+interface TaskRepository { key: string; root?: string; aliases: string[]; }
 const GIT_TIMEOUT_MS = 1000, GIT_MAX_BYTES = 16 * 1024, MAX_ANCESTORS = 64;
 const beneath = (root: string, path: string) => { const rel = relative(root, path); return !rel || rel !== ".." && !rel.startsWith("../") && !isAbsolute(rel); };
 const canonical = (path: string) => { try { return realPath(path); } catch { try { return canonicalPath(path); } catch { return resolve(path); } } };

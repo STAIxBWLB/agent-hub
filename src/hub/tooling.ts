@@ -18,7 +18,7 @@ const identities = new Map<string, Promise<string | null | false>>();
 const PROBE_MS = 2000, PROBE_BYTES = 4096;
 
 /** `env` supplies CLAUDE_CONFIG_DIR and CODEX_HOME, the runtimes' own config roots (the hub's environment by default). */
-export interface ToolingSources { home?: string; cwd?: string; path?: string; env?: Record<string, string | undefined> }
+interface ToolingSources { home?: string; cwd?: string; path?: string; env?: Record<string, string | undefined> }
 
 /** A version string as data, never anything longer or stranger. */
 const version = (v: unknown): string | null => typeof v === "string" && /^[0-9A-Za-z.+_-]{1,40}$/.test(v) ? v : null;

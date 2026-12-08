@@ -13,10 +13,10 @@ import type { Task } from "./board.ts";
  * CLI process (`worktree-tidy.ts`, a later change), and `test/worktree-shelf.test.ts` greps the daemon-reachable modules for any removal argv.
  */
 
-export type PrState = "open" | "merged" | "closed" | "unknown";
+type PrState = "open" | "merged" | "closed" | "unknown";
 /** `settled` is what a PII-bound row says in a reply for a merged or closed PR: the reason is real on the host, but a reply carries no PR state of a private task. */
-export type SettledReason = "merged" | "closed" | "quiet" | "parked" | "settled";
-export type OverrideValue = "settled" | "active";
+type SettledReason = "merged" | "closed" | "quiet" | "parked" | "settled";
+type OverrideValue = "settled" | "active";
 export interface WorktreeOverride { path: string; value: OverrideValue; at: number }
 
 export interface WorktreeFact {
@@ -40,7 +40,7 @@ export interface WorktreeFact {
 }
 /** A row built for a reply. A PII-bound row carries `private: true` and `taskState: "private"` and no task id or PR. This is the one place a reply row is made, so redaction happens here (AGENTS.md), never at a call site. */
 export interface ShelfRow { path: string; branch: string | null; reason?: SettledReason; task?: number; taskState?: string; pr?: number; private?: true; /** The main checkout or a declared instance worktree: never shelved, so a panel offers no Park for it. */ fixed?: true; lastActiveAt: number }
-export interface Partition { live: ShelfRow[]; settled: ShelfRow[] }
+interface Partition { live: ShelfRow[]; settled: ShelfRow[] }
 
 const DAY_MS = 86_400_000;
 const row = (fact: WorktreeFact, reason?: SettledReason): ShelfRow => ({
@@ -125,7 +125,7 @@ export function prFromTask(task: Pick<Task, "state" | "sdlc" | "history"> | unde
 /** The stored result of an explicit PR refresh for one repository and PR number, or undefined when none was read. */
 export type PrObserver = (repo: string, pr: number) => { state: "open" | "merged" | "closed"; changedAt?: number } | undefined;
 
-export interface RawWorktree { path: string; branch: string | null; head: string; locked: boolean; prunable: boolean }
+interface RawWorktree { path: string; branch: string | null; head: string; locked: boolean; prunable: boolean }
 /** `git worktree list --porcelain -z`: one NUL-separated field per attribute, an empty field ends a record. Bounded. */
 export function parseWorktreeList(stdout: string, limit = 256): { rows: RawWorktree[]; complete: boolean } {
   const rows: RawWorktree[] = [];
@@ -149,7 +149,7 @@ export interface ShelfGitPort {
   run(cwd: string, args: string[], timeoutMs: number): Promise<{ status: number | null; stdout: string } | undefined>;
 }
 /** One git call's ceiling, and the whole read's: a slow repository answers `complete: false` after this, never a stalled hub (D1's snapshot-budget pattern). */
-export const READ_TIMEOUT_MS = 5_000, TOTAL_BUDGET_MS = 3_000, READ_CONCURRENCY = 4;
+const READ_TIMEOUT_MS = 5_000, TOTAL_BUDGET_MS = 3_000, READ_CONCURRENCY = 4;
 export const realShelfGit: ShelfGitPort = {
   async run(cwd, args, timeoutMs) {
     if (!shelfReadAllowed(args)) throw new Error("the worktree shelf runs read-only git commands only");
@@ -167,14 +167,14 @@ export const realShelfGit: ShelfGitPort = {
  * The only git argv shapes the shelf runs, all reads. `realShelfGit.run` refuses anything else before spawning, so no removal, branch, ref or
  * prune argv can reach git from the daemon (AC4); the boundary test also greps the module text for them.
  */
-export const SHELF_GIT_READS: readonly (readonly string[])[] = [
+const SHELF_GIT_READS: readonly (readonly string[])[] = [
   ["worktree", "list", "--porcelain", "-z"],
   ["log", "-1", "--format=%ct", "HEAD"],
   ["rev-parse", "--absolute-git-dir"],
 ];
 export const shelfReadAllowed = (args: readonly string[]): boolean => SHELF_GIT_READS.some(shape => shape.length === args.length && shape.every((word, i) => word === args[i]));
 
-export interface ShelfInput {
+interface ShelfInput {
   root: string;
   /** Called AFTER the git reads, so the board is read once and fresh, never held across an await. */
   tasks: () => readonly Pick<Task, "id" | "state" | "refs" | "sdlc" | "updated" | "created" | "history">[];
@@ -188,7 +188,7 @@ export interface ShelfInput {
   now?: () => number;
   budgetMs?: number;
 }
-export interface ShelfFacts { facts: WorktreeFact[]; complete: boolean; available: boolean }
+interface ShelfFacts { facts: WorktreeFact[]; complete: boolean; available: boolean }
 
 /** The worktree's own index mtime (D1: it covers uncommitted editing). `undefined` is unknown; a missing index file is a known 0. */
 async function indexMtime(git: ShelfGitPort, path: string, timeoutMs: number): Promise<number | undefined> {

@@ -4,7 +4,7 @@ import { parseEventLine, type StampedEvent } from "./events.ts";
 import { segmentsOf } from "./log-rotation.ts";
 
 const STARTUP_EVENT_BUFFER_BYTES = 64 * 1024;
-export interface StartupEventSeeds {
+interface StartupEventSeeds {
   events: StampedEvent[];
   /** False if any nonblank record was malformed or the journal ended in a partial row. */
   complete: boolean;

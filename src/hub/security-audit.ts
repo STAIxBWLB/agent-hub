@@ -9,13 +9,13 @@ import type { SecurityPolicy } from "./security-pass.ts";
  */
 export const AUDIT_PROFILES = ["quick", "standard"] as const;
 export type AuditProfile = (typeof AUDIT_PROFILES)[number];
-export type UnitState = "planned" | "covered" | "deferred" | "out_of_scope";
-export const REPORTED_STATES: readonly UnitState[] = ["covered", "deferred", "out_of_scope"];
+type UnitState = "planned" | "covered" | "deferred" | "out_of_scope";
+const REPORTED_STATES: readonly UnitState[] = ["covered", "deferred", "out_of_scope"];
 /** The companion a quick audit (and a project that configures none) reads a surface against: the general checklist in one pass. */
-export const GENERAL_COMPANION = "general";
+const GENERAL_COMPANION = "general";
 const MAX_REASON_BYTES = 200, MAX_REPORT_UNITS = 64;
 
-export interface UnitPrior { audit: number; head: string }
+interface UnitPrior { audit: number; head: string }
 export interface AuditUnit {
   unit: string; surface: string; companion: string; state: UnitState;
   /** `covered (prior)`: the surface's paths are unchanged since this earlier audit's head, so the hub seeded it covered. Listed apart from this run's own coverage. */
@@ -26,7 +26,7 @@ export const unitId = (surface: string, companion: string): string => `${surface
 
 /** Where a surface was last covered, or undefined when it never was or its paths changed since (or the change cannot be read): unknown never carries. */
 export type CarryLookup = (surface: string, companion: string) => UnitPrior | undefined;
-export interface SeedOptions {
+interface SeedOptions {
   /** A scoped run (`--since`): only surfaces with a changed path in scope are seeded. Absent: every configured surface. */
   scoped?: readonly string[];
   carry?: CarryLookup;
@@ -45,7 +45,7 @@ export function seedLedger(policy: SecurityPolicy, profile: AuditProfile, option
 /** A quick or a scoped audit never claims the whole surface. */
 export const auditIsPartial = (profile: AuditProfile, scoped: boolean): boolean => profile === "quick" || scoped;
 
-export interface UnitReport { unit: string; state: UnitState; reason?: string }
+interface UnitReport { unit: string; state: UnitState; reason?: string }
 /** The tool input as unit reports, or a refusal that names the rule. Plain own data only, like a finding. */
 export function parseUnitReports(raw: unknown, known: readonly AuditUnit[]): UnitReport[] {
   const fail = (reason: string): never => { throw new Error(`units: ${reason}`); };
@@ -90,8 +90,8 @@ export function applyUnitReports(units: readonly AuditUnit[], reports: readonly 
 /** A finding the auditor filed, with who found it and who verified (or rejected) it. The finding itself is in the A1 shape. */
 /** `settledBy` and `settledAs` are the hub-written settlement of a verified finding; `finding.disposition` already reads as `settledAs` once it is set. */
 export interface AuditFinding { finding: ReviewFinding; foundBy: string; verifiedBy?: string; rejectedBy?: string; settledBy?: string; settledAs?: Settlement; at: number }
-export type FindingStatus = "verified" | "rejected" | "candidate" | "needs_validation" | "recorded" | "settled";
-export type Settlement = "fixed" | "false_positive";
+type FindingStatus = "verified" | "rejected" | "candidate" | "needs_validation" | "recorded" | "settled";
+type Settlement = "fixed" | "false_positive";
 export const SETTLEMENTS: readonly Settlement[] = ["fixed", "false_positive"];
 
 /** Only a confirmed open important security finding needs a second reader; everything else is recorded as filed. */
@@ -105,7 +105,7 @@ export function findingStatus(row: AuditFinding): FindingStatus {
   return row.verifiedBy ? "verified" : "candidate";
 }
 
-export type Verdict = "verified" | "rejected";
+type Verdict = "verified" | "rejected";
 /** The verification rule: a different reviewer than the finder, once, on a candidate. Returns the refusal, or undefined when `by` may decide. */
 export function verificationRefusal(row: AuditFinding | undefined, by: string): string | undefined {
   if (!row) return "no such finding in this audit";

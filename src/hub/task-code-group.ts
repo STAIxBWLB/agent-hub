@@ -4,8 +4,8 @@ import { symbolsOverlap } from "./symbol-normalizer.ts";
 // names out. The observation (`codeSymbols`) is the receipt `Tasks.publicView` already re-screened; the plan names are `plan.symbols`, the same
 // list the review brief reads as `planned`. Advisory only: ripwire does not report deleted symbols, so neither list proves a plan was followed.
 
-export interface CodeGroupSymbol { id: string; name: string; path: string; kind: string; mark: "matching" | "unplanned" }
-export interface CodeGroup {
+interface CodeGroupSymbol { id: string; name: string; path: string; kind: string; mark: "matching" | "unplanned" }
+interface CodeGroup {
   state: "known" | "unknown";
   complete: boolean;
   head?: string;
@@ -22,7 +22,7 @@ export interface CodeGroup {
 
 export const CODE_GROUP_MAX = 40;
 /** The stored plan's own bounds (`cleanPlan`: 300 characters a name, 50 names), so no stored name is dropped for its length alone. */
-export const PLAN_NAME_MAX = 300, PLAN_NAMES_MAX = 50;
+const PLAN_NAME_MAX = 300, PLAN_NAMES_MAX = 50;
 interface Receipt { state?: unknown; complete?: unknown; head?: unknown; symbols?: unknown }
 const word = (value: unknown, max: number): value is string => typeof value === "string" && value.length > 0 && value.length <= max && !/[\p{Cc}\p{Cf}]/u.test(value);
 

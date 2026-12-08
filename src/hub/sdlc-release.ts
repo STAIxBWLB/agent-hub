@@ -25,10 +25,10 @@ const sdlcGh: SdlcGh = async (...args) => {
   catch { return { code: 1, stdout: "" }; }
 };
 export interface DocEvidence { schemaVersion: 1; head?: string; version?: string; documents: { path?: string; state: "fresh" | "stale" | "nonancestor" | "unknown"; verifiedAgainst?: string; commits?: number; dirty?: boolean }[]; errors: number; fresh: boolean; messages?: string[]; }
-export type ReleaseReportSource = "package.json" | "release-notes" | "none" | "unknown";
-export type ReleaseReportDocsSource = "checker" | "none" | "command" | "unknown";
+type ReleaseReportSource = "package.json" | "release-notes" | "none" | "unknown";
+type ReleaseReportDocsSource = "checker" | "none" | "command" | "unknown";
 type ProjectChecker = Extract<ReleaseDocsPolicy, { source: "command" }>;
-export type ReleaseReportAuthorizationState = "matched" | "missing" | "stale" | "unavailable";
+type ReleaseReportAuthorizationState = "matched" | "missing" | "stale" | "unavailable";
 export interface ReleaseReportPolicy {
   versionSource: ReleaseReportSource;
   docsSource: ReleaseReportDocsSource;
@@ -39,7 +39,7 @@ export interface ReleaseReportPolicy {
 }
 export interface ReleaseReadiness { /** #1403 A4: the newest security audit as counts only (ref, profile, partial, unit states, finding tallies); never a path, a finding or a blocker. */ securityAudit?: import("./security-audit.ts").AuditSummary; /** #481 AC12: interval, approval-to-release lead time and hotfix rate over shipped releases, filled by Tasks.releaseReadiness. */ releaseMetrics?: ReturnType<typeof releaseMetrics>; releasePolicy?: ReleaseReportPolicy; repo: string; head?: string; version?: string; tag?: string; tagCommit?: string; commits: string[]; mergedPrs: { pr: number; commit: string }[]; documents?: DocEvidence; liveIssues: { id: number; state: "open" | "closed" | "unknown" }[]; blockers: string[]; sourceReady: boolean; native: "unverified"; ready: false; }
 export type ReleaseGit = (args: string[]) => { code: number; stdout: string };
-export interface ReleaseReaders { gh?: SdlcGh; git?: ReleaseGit; docs?: (root: string, timeoutMs: number) => Promise<DocEvidence | undefined>; /** Host-only selected authorization/config metadata; absent preserves standalone package.json behavior. */ reportPolicy?: (head: string, repo: string) => ReleaseReportPolicy | undefined; /** Test seam (#1120): the checker program the default docs reader spawns. */ checker?: string; }
+interface ReleaseReaders { gh?: SdlcGh; git?: ReleaseGit; docs?: (root: string, timeoutMs: number) => Promise<DocEvidence | undefined>; /** Host-only selected authorization/config metadata; absent preserves standalone package.json behavior. */ reportPolicy?: (head: string, repo: string) => ReleaseReportPolicy | undefined; /** Test seam (#1120): the checker program the default docs reader spawns. */ checker?: string; }
 const SHA = /^[0-9a-f]{40}$/;
 const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -51,7 +51,7 @@ function tagMatches(target: unknown, commit: string): boolean {
 }
 /** The bundled checker or the candidate's verified regular project checker may run. */
 /** #1120: why no evidence could be read, apart from evidence that says the documents are stale. */
-export type DocEvidenceRead = { evidence: DocEvidence } | { unavailable: string };
+type DocEvidenceRead = { evidence: DocEvidence } | { unavailable: string };
 const CHECKER_PATH = fileURLToPath(new URL("../../scripts/check-docs.mjs", import.meta.url));
 const CHECKER_MISSING = "the documentation checker scripts/check-docs.mjs is missing from the running hub (bundled checker); record consent from a hub started from a checkout or a release that carries the checker (docs/sdlc.md, release preparation)";
 function checkerName(command?: ProjectChecker): string {
@@ -83,6 +83,7 @@ export function verifiedProjectChecker(root: string, command: ProjectChecker): s
     if (hash.status === 0 && hash.stdout?.trim() === command.blob) return path;
   } catch { /* unavailable checkout evidence */ }
 }
+// used-by: test/check-docs.test.ts (reached through a string run with `bun -e`)
 export async function readDocEvidence(root: string, timeoutMs = 10_000): Promise<DocEvidence | undefined> {
   const read = await readDocEvidenceDetailed(root, timeoutMs);
   return "evidence" in read ? read.evidence : undefined;

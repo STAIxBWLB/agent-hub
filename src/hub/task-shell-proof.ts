@@ -49,7 +49,7 @@ export interface TaskShellProofOptions {
   /** Host privacy screen for the captured PR body. Missing or unknown screening never grants a body-file upload. */
   publicText?: (text: string) => boolean;
 }
-export interface TaskShellProof {
+interface TaskShellProof {
   fingerprint: string; program: TaskShellCommand["program"]; executable: string; argv: readonly string[];
   env: Readonly<Record<string, string>>; requiresSandbox: boolean;
 }

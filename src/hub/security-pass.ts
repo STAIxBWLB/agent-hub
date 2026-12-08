@@ -8,8 +8,8 @@ import type { PrEvidence } from "./sdlc.ts";
  * #1403 A2: changed paths that need a recorded security pass. `[security]` in `.agenthub/sdlc.toml` names the sensitive paths and the review companions that apply; when the PR's complete
  * file inventory (the one plan conformance reads) intersects them, an approval needs a `security_pass` on the verdict. Pure: no clock, no I/O, no board.
  */
-export const SECURITY_COMPANIONS = ["agents", "supply-chain", "local-ipc", "data-isolation"] as const;
-export type SecurityCompanion = (typeof SECURITY_COMPANIONS)[number];
+const SECURITY_COMPANIONS = ["agents", "supply-chain", "local-ipc", "data-isolation"] as const;
+type SecurityCompanion = (typeof SECURITY_COMPANIONS)[number];
 /** Where the checklist for each companion lives (written by #1403 A3). */
 export const SECURITY_CHECKLIST = "docs/agent-notes/security-review.md";
 export interface SecurityPolicy { paths: string[]; companions: SecurityCompanion[] }
@@ -74,7 +74,7 @@ export function storedSecurityPass(value: unknown): SecurityPassRecord {
   return { ...(head !== undefined ? { head: head as string } : {}), ...parsed };
 }
 
-export type SecurityPassState = "required" | "recorded" | "not_required" | "unknown";
+type SecurityPassState = "required" | "recorded" | "not_required" | "unknown";
 export interface SecurityPassView {
   state: SecurityPassState;
   /** How many changed paths matched. A count only: the readback reaches callers that must not learn path names, and the review brief already lists the changed files. Complete inventory whenever non-zero. */

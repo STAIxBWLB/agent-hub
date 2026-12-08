@@ -7,7 +7,7 @@ import type { SdlcGh } from "./sdlc.ts";
  */
 export const SECURITY_SOURCES = ["dependabot", "secret_scanning", "code_scanning"] as const;
 export type SecuritySource = typeof SECURITY_SOURCES[number];
-export interface SecurityScan { repo: string; sources: SecuritySource[]; counts: Partial<Record<SecuritySource, number | null>>; total: number | null }
+interface SecurityScan { repo: string; sources: SecuritySource[]; counts: Partial<Record<SecuritySource, number | null>>; total: number | null }
 const PATH: Record<SecuritySource, string> = { dependabot: "dependabot/alerts", secret_scanning: "secret-scanning/alerts", code_scanning: "code-scanning/alerts" };
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const MAX_ALERTS = 1000;

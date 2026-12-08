@@ -41,9 +41,9 @@ export interface MergeInput {
   fresh?: () => FreshBoard | undefined;
 }
 /** What the board says at the moment of dispatch. `allowed` is the asker's authority and the hub being free to write (no recovery hold). */
-export interface FreshBoard { subject: DeliveryTask; state: string; config: SdlcConfig; mode: AutoMergeMode; allowed: boolean }
-export type MergeDecision = { action: "merge"; argv: string[]; repo: string; pr: number; head: string } | { refused: string[] };
-export interface MergeOutcome {
+interface FreshBoard { subject: DeliveryTask; state: string; config: SdlcConfig; mode: AutoMergeMode; allowed: boolean }
+type MergeDecision = { action: "merge"; argv: string[]; repo: string; pr: number; head: string } | { refused: string[] };
+interface MergeOutcome {
   mode: AutoMergeMode;
   decision: MergeDecision;
   /** True only when `gh pr merge` was started. A dry-run and every refusal leave it false. */
@@ -262,7 +262,7 @@ export async function decideMerge(input: MergeInput, seen?: { queue?: MergeQueue
  * PR and reviewed head, its privacy, its dependencies (the edges and each one's state), its open Important findings for the head, the merge mode and required checks in
  * force, and the asker's authority. Any difference refuses: a gate checked before an await is never trusted after it.
  */
-export function dispatchGates(input: Pick<MergeInput, "subject" | "taskState"> & { config: SdlcConfig; mode: AutoMergeMode }, decision: { repo: string; pr: number; head: string }, now: FreshBoard | undefined): string[] {
+function dispatchGates(input: Pick<MergeInput, "subject" | "taskState"> & { config: SdlcConfig; mode: AutoMergeMode }, decision: { repo: string; pr: number; head: string }, now: FreshBoard | undefined): string[] {
   const moved = ["task changed during the merge check: nothing was run"];
   if (!now) return moved;
   const receipt = now.subject.receipt;
