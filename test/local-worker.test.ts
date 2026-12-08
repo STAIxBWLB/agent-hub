@@ -285,6 +285,26 @@ test("correlated local delivery after a side effect requires review", async () =
   expect(model.requests).toHaveLength(2);
 });
 
+test("a local turn that posted a PR reply is held for review if the next model call fails", async () => {
+  let posts = 0;
+  const { peer, said, model } = await setup(() => {
+    if (!posts) return { tool_calls: [toolCall("hub_task_pr_reply", { id: 1, pr: 32, thread: "thread_one", body: "Thanks" })] };
+    throw new Error("model disconnected after reply");
+  }, { taskTool: async name => {
+    expect(name).toBe("hub_task_pr_reply");
+    posts++;
+    return JSON.stringify({ pr: 32, reply: 99 });
+  } });
+  const receipts: string[] = [];
+  peer.onDelivery = receipt => receipts.push(receipt.state);
+  await peer.deliver([newEnvelope("user", "reply to the thread", { to: ["local"] })], "local-pr-reply");
+  await until(() => peer.state === "idle", "local reply turn failure");
+  expect(receipts).toEqual(["accepted", "needs_review"]);
+  expect(posts).toBe(1);
+  expect(said).toHaveLength(1);
+  expect(model.requests).toHaveLength(2);
+});
+
 test("a long turn elides its oldest tool outputs instead of outgrowing the context", async () => {
   const big = "x".repeat(19_000);
   const { bus, said, model, cwd } = await setup((body) => {

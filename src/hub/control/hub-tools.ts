@@ -106,7 +106,7 @@ export async function taskOpBody(scope: DaemonScope, by: PeerId, op: string, a: 
     if (!decision.ok) throw new PreEffectToolRefusal(decision.error);
     return JSON.stringify({ ok: true, proposal: scope.proposalView(decision.proposal), ...(decision.receipt ? { receipt: decision.receipt } : {}) });
   }
-  if (inProcess && (op === "hub_task_propose" || op === "hub_review") && a && typeof a === "object" && Object.hasOwn(a, "request_id")) throw new PreEffectToolRefusal("request_id replay keys require the control-protocol task transport");
+  if (inProcess && (op === "hub_task_propose" || op === "hub_review" || op === "hub_task_pr_reply") && a && typeof a === "object" && Object.hasOwn(a, "request_id")) throw new PreEffectToolRefusal("request_id replay keys require the control-protocol task transport");
   if (BOUNDED_TASK_TOOLS.has(op)) {
     const keys = op === "hub_task_spec" ? ["id"] : op === "hub_check_start" ? ["id", "check", "files"] : ["run"];
     if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => !keys.includes(key))

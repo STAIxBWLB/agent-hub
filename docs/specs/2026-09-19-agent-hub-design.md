@@ -6713,7 +6713,7 @@ host read returns resolved and unresolved review threads with sanitized comment
 bodies, truncation flags and the configured required check states at the
 recorded head. It refuses stale heads, missing ownership or private work.
 Credentials and raw subprocess output stay on the host. S4 covers reading
-threads. Posting replies is a separate follow-up under #2002.
+threads. The [Thread reply contract](#thread-reply-contract) governs posting replies.
 
 ## Thread reply contract
 
