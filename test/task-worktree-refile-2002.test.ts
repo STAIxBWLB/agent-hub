@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,7 +22,7 @@ echo "remote hook says: boom-marker-leaks-nothing" 1>&2
 exit 1
 `;
 
-function rig() {
+function rig(options: { probeTimeoutMs?: number } = {}) {
   const base = mkdtempSync(join(tmpdir(), "ahub-task-worktree-refile-")); cleanup.push(() => rmSync(base, { recursive: true, force: true }));
   const dir = realPath(base), cwd = join(dir, "project"), origin = join(dir, "origin.git"), state = join(dir, "state");
   mkdirSync(cwd); mkdirSync(state);
@@ -41,6 +42,7 @@ function rig() {
   const worktrees = new TaskWorktrees({
     root: cwd, stateFile: join(state, "task-worktrees.json"), applies: peer => peer === "pi", deny: () => [], protectInstructions: () => false,
     pushAllowed: () => true, log: line => lines.push(line),
+    ...(options.probeTimeoutMs === undefined ? {} : { probeTimeoutMs: options.probeTimeoutMs }),
   });
   // Every ref update the origin accepted or refused, as `sha ref` lines, in order.
   const received = () => existsSync(record) ? readFileSync(record, "utf8").trim().split("\n").filter(Boolean) : [];
@@ -150,14 +152,37 @@ test("a repository that names a remote upload-pack program is refused before any
   }
 });
 
-test("both ls-remote probes are bounded as probes, not as pushes (#1427)", () => {
-  const source = readFileSync(join(import.meta.dir, "..", "src", "hub", "task-worktree.ts"), "utf8");
-  const probes = source.split("\n").filter(line => line.includes('"ls-remote"'));
-  expect(probes).toHaveLength(2);
-  for (const line of probes) { expect(line).toContain("PROBE_TIMEOUT_MS"); expect(line).not.toContain("PUSH_TIMEOUT_MS"); }
-  const number = (name: string): number => Number(new RegExp(`${name} = (\\d[\\d_]*)`).exec(source)?.[1]?.replaceAll("_", ""));
-  expect(number("PROBE_TIMEOUT_MS")).toBeGreaterThan(0);
-  expect(number("PROBE_TIMEOUT_MS")).toBeLessThan(number("PUSH_TIMEOUT_MS"));
+// A `git` that never answers `ls-remote` and hands everything else to the real one: a probe that cannot answer, with no network involved.
+function hangingProbe(dir: string, git: string): { with<T>(work: () => Promise<T>): Promise<T> } {
+  const shim = join(dir, "shim"); mkdirSync(shim, { recursive: true });
+  writeFileSync(join(shim, "git"), `#!/bin/sh\nfor a in "$@"; do case "$a" in ls-remote) sleep 5; exit 1;; esac; done\nexec '${git}' "$@"\n`);
+  chmodSync(join(shim, "git"), 0o755);
+  return {
+    async with<T>(work: () => Promise<T>): Promise<T> {
+      const before = process.env.PATH;
+      process.env.PATH = `${shim}:${before ?? ""}`;
+      try { return await work(); } finally { if (before === undefined) delete process.env.PATH; else process.env.PATH = before; }
+    },
+  };
+}
+
+test("a probe that cannot answer is given up by the probe bound, and the push still happens (#2002 S1c)", async () => {
+  const f = rig({ probeTimeoutMs: 300 });
+  expect(f.worktrees.create({ peer: "pi", task: 21 }).ok).toBe(true);
+  const path = join(f.cwd, ".worktrees", "pi-21"), branch = "task/21-pi";
+  writeFileSync(join(path, "a.txt"), "a\nprobe\n");
+  f.accept();
+  const started = Date.now();
+  const done = await hangingProbe(f.cwd, execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim())
+    .with(() => f.worktrees.commitAndPush({ peer: "pi", task: 21, title: "edit a" }));
+  const elapsed = Date.now() - started;
+  // The shim's silence would take 5 s and the push bound is 90 s; only the 300 ms probe bound explains giving up this fast.
+  expect(elapsed).toBeLessThan(1500);
+  expect(f.lines.some(line => /^task worktree pi#21 probe: exit (none|\d+), /.test(line))).toBe(true);
+  // A probe it could not make is not a refusal: the hub pushes rather than trusting a read it does not have.
+  expect(done.ok).toBe(true);
+  const commit = (done as Extract<TaskWorktreeCommit, { ok: true }>).commit;
+  expect(f.remoteTip(branch)).toBe(commit);
 });
 
 test("a failure is categorised by the step it happened in (#1427)", () => {
@@ -166,6 +191,8 @@ test("a failure is categorised by the step it happened in (#1427)", () => {
   expect(gitFailureCategory("probe", "Permission denied (publickey)")).toBe("auth");
   expect(gitFailureCategory("push", "fatal: Unable to create '.git/index.lock'")).toBe("other");
   expect(gitFailureCategory("stage", "fatal: Unable to create '.git/index.lock'")).toBe("lock");
+  expect(gitFailureCategory("push", "fatal: '/tmp/x' does not appear to be a git repository")).toBe("repository");
+  expect(gitFailureCategory("probe", "fatal: '/tmp/x' does not appear to be a git repository")).toBe("repository");
 });
 
 test("a failed step's log line names the peer and the task, and nothing a peer wrote (#1427)", async () => {
