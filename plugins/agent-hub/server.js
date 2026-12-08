@@ -2193,7 +2193,7 @@ var init_package = __esm(() => {
     },
     dependencies: {
       "@staix/agent-mem": ">=0.50.0 <1.0.0",
-      "@staix/agent-review": "0.22.0",
+      "@staix/agent-review": "0.23.0",
       "@staix/cli-output": "0.1.6"
     },
     devDependencies: {
@@ -4937,12 +4937,15 @@ var init_gate = __esm(() => {
 });
 
 // node_modules/@staix/agent-review/src/host.ts
-var MAX_CONFIG_BYTES, MAX_CLAUDE_CONFIG_BYTES, HOST_CONFIG, KIMI_CONFIG_DIRECTORY;
+import { delimiter, join as join10, resolve as resolve6 } from "path";
+var HOST_ORDER, KNOWN_HOSTS, MAX_CONFIG_BYTES, MAX_CLAUDE_CONFIG_BYTES, HOST_CONFIG, KIMI_CONFIG_DIRECTORY, PI_DEFAULT_AGENT_DIRECTORY;
 var init_host = __esm(() => {
   init_src();
   init_ledger();
   init_packet();
   init_record();
+  HOST_ORDER = ["claude", "codex", "kimi"];
+  KNOWN_HOSTS = [...HOST_ORDER, "pi"];
   MAX_CONFIG_BYTES = 64 * 1024;
   MAX_CLAUDE_CONFIG_BYTES = 1024 * 1024;
   HOST_CONFIG = {
@@ -4951,6 +4954,7 @@ var init_host = __esm(() => {
     kimi: { directory: ".kimi-code", file: "config.toml", key: "default_model" }
   };
   KIMI_CONFIG_DIRECTORY = HOST_CONFIG.kimi.directory;
+  PI_DEFAULT_AGENT_DIRECTORY = join10(".pi", "agent");
 });
 
 // node_modules/@staix/agent-review/src/core.ts
@@ -5412,10 +5416,10 @@ var init_review_comments = __esm(() => {
 
 // node_modules/@staix/agent-mem/src/memory/purge-intent.ts
 import { lstatSync as lstatSync7 } from "fs";
-import { join as join10 } from "path";
+import { join as join11 } from "path";
 function barrierPresent(home, file) {
   try {
-    return lstatSync7(join10(home, file), { throwIfNoEntry: false }) !== undefined;
+    return lstatSync7(join11(home, file), { throwIfNoEntry: false }) !== undefined;
   } catch {
     return true;
   }
@@ -5949,7 +5953,7 @@ var init_sync_placement_journal_format = __esm(() => {
 
 // node_modules/@staix/agent-mem/src/memory/public-prune-view.ts
 import { constants as constants2, closeSync as closeSync2, fstatSync as fstatSync2, lstatSync as lstatSync9, openSync as openSync2, readSync as readSync2 } from "fs";
-import { join as join11 } from "path";
+import { join as join12 } from "path";
 function guard(ok) {
   if (!ok)
     unavailable2();
@@ -6008,10 +6012,10 @@ function readPublicPruneViewForActivation(home, hash, generation) {
     privateStat(rootStat, true);
     guard(rootStat.dev === original.dev && rootStat.ino === original.ino);
     reportBindingRead(root);
-    const directory = join11(root, "public-prune-input-sets"), dirStat = lstatSync9(directory);
+    const directory = join12(root, "public-prune-input-sets"), dirStat = lstatSync9(directory);
     privateStat(dirStat, true);
     reportBindingRead(directory);
-    const file = join11(directory, `${hash}.json`), before = lstatSync9(file);
+    const file = join12(directory, `${hash}.json`), before = lstatSync9(file);
     privateStat(before);
     guard(before.size > 0 && before.size <= MAX_BYTES4);
     reportBindingRead(file);
@@ -6059,7 +6063,7 @@ var init_public_prune_view = __esm(() => {
 
 // node_modules/@staix/agent-mem/src/memory/public-prune-input-chain.ts
 import { constants as constants3, closeSync as closeSync3, fstatSync as fstatSync3, lstatSync as lstatSync10, openSync as openSync3, readSync as readSync3 } from "fs";
-import { join as join12 } from "path";
+import { join as join13 } from "path";
 function guard2(ok, resource = false) {
   if (!ok)
     throw new PublicPruneInputError(resource ? "resource" : "unavailable");
@@ -6098,7 +6102,7 @@ function readPublicPruneInputSetChain(input) {
     const dir = realPath(input.dir), root = lstatSync10(dir, { bigint: true });
     owned(root, true);
     guard2(root.dev === original.dev && root.ino === original.ino);
-    const folder = join12(dir, "public-prune-input-sets"), parent = lstatSync10(folder, { bigint: true });
+    const folder = join13(dir, "public-prune-input-sets"), parent = lstatSync10(folder, { bigint: true });
     owned(parent, true);
     reportBindingRead(dir);
     reportBindingRead(folder);
@@ -6109,7 +6113,7 @@ function readPublicPruneInputSetChain(input) {
       guard2(seen.size < PUBLIC_PRUNE_MAX_SETS, true);
       seen.add(id);
       commitments.push(id);
-      const file = join12(folder, id + ".json"), before = lstatSync10(file, { bigint: true });
+      const file = join13(folder, id + ".json"), before = lstatSync10(file, { bigint: true });
       owned(before);
       reportBindingRead(file);
       guard2(before.size > 0n && before.size <= BigInt(PUBLIC_PRUNE_INPUT_MAX_BYTES), true);
@@ -6742,7 +6746,7 @@ __export(exports_search_fts, {
 });
 import { Database } from "bun:sqlite";
 import { chmodSync, existsSync as existsSync4 } from "fs";
-import { join as join13 } from "path";
+import { join as join14 } from "path";
 function searchFileName(generation) {
   return generation === undefined ? `search-s${SEARCH_SCHEMA}.db` : `search-${generation}-s${SEARCH_SCHEMA}.db`;
 }
@@ -7008,7 +7012,7 @@ class ScreenedSearchIndex {
 }
 function captureSearch(dir, q, limit, notBefore, options = {}) {
   const match = ftsTerms(q);
-  if (!match || !Number.isSafeInteger(limit) || limit < 1 || !fts5Available() || !existsSync4(join13(dir, "capture.db")))
+  if (!match || !Number.isSafeInteger(limit) || limit < 1 || !fts5Available() || !existsSync4(join14(dir, "capture.db")))
     return [];
   const weightEvents = options.weightEvents !== false, onePerSession = options.onePerSession ?? weightEvents;
   const eventWeight = captureEventWeightSql("r.event");
@@ -7016,7 +7020,7 @@ function captureSearch(dir, q, limit, notBefore, options = {}) {
   const selected = [], groups = new Set;
   let db;
   try {
-    db = new Database(join13(dir, "capture.db"), { readonly: true });
+    db = new Database(join14(dir, "capture.db"), { readonly: true });
     db.run("PRAGMA busy_timeout = 3000");
     if (!db.query("SELECT 1 FROM sqlite_master WHERE name = 'fts' AND type = 'table'").get())
       return [];
@@ -7485,7 +7489,7 @@ var init_sync_placement_writers = __esm(() => {
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-writer-revision-format.ts
 import { createHash as createHash4 } from "crypto";
-import { isAbsolute as isAbsolute4, resolve as resolve6 } from "path";
+import { isAbsolute as isAbsolute4, resolve as resolve7 } from "path";
 import { types as types8 } from "util";
 function fail7(code = "invalid") {
   throw new SharedWriterRevisionError(code);
@@ -7549,7 +7553,7 @@ function sequence(input) {
   return integer(input, 1, WRITER_REVISION_LIMIT);
 }
 function path(input) {
-  if (typeof input !== "string" || !isAbsolute4(input) || resolve6(input) !== input || input.includes("\x00"))
+  if (typeof input !== "string" || !isAbsolute4(input) || resolve7(input) !== input || input.includes("\x00"))
     fail7();
   if (Buffer.byteLength(input) > 4096)
     fail7("bound");
@@ -7917,7 +7921,7 @@ var init_sync_placement_checkpoint_format = __esm(() => {
 // node_modules/@staix/agent-mem/src/memory/sync-placement-checkpoint-storage.ts
 import { createHash as createHash6 } from "crypto";
 import { closeSync as closeSync5, constants as constants5, fstatSync as fstatSync5, lstatSync as lstatSync12, opendirSync, openSync as openSync5, readSync as readSync5 } from "fs";
-import { join as join14 } from "path";
+import { join as join15 } from "path";
 function fail9(code = "corrupt") {
   throw new SyncPlacementJournalError(code);
 }
@@ -7991,7 +7995,7 @@ function decode(bytes, validate) {
   return value;
 }
 function sealedMember(dir, expected, maximum) {
-  const found = read(join14(dir, expected.name), maximum);
+  const found = read(join15(dir, expected.name), maximum);
   if (!found || found.bytes.length !== expected.size || sha(found.bytes) !== expected.sha256)
     fail9();
   return found.bytes;
@@ -8004,7 +8008,7 @@ function verifyArchive(archived) {
     if (canonicalJSON(names) !== canonicalJSON(window.members.map((member) => member.name)))
       fail9();
     for (const member of window.members) {
-      const s = state(join14(window.dir, member.name));
+      const s = state(join15(window.dir, member.name));
       if (!s || s.size !== BigInt(member.size))
         fail9();
       stamps.push([window.window, member.name, member.sha256, stamp(s)]);
@@ -8030,8 +8034,8 @@ function resolvePlacementWindow(homeInput, epochHash) {
   const homeStat = state(home, true);
   if (!homeStat)
     fail9("changed");
-  const epochDir = join14(home, "sync-placement", "epochs", epochHash), root = join14(home, PLACEMENT_CHECKPOINT_DIR), checkpointDir = join14(root, epochHash);
-  const windowsDir = join14(checkpointDir, PLACEMENT_CHECKPOINT_WINDOWS), empty = sha(Buffer.alloc(0));
+  const epochDir = join15(home, "sync-placement", "epochs", epochHash), root = join15(home, PLACEMENT_CHECKPOINT_DIR), checkpointDir = join15(root, epochHash);
+  const windowsDir = join15(checkpointDir, PLACEMENT_CHECKPOINT_WINDOWS), empty = sha(Buffer.alloc(0));
   const base = {
     home,
     epochHash,
@@ -8039,7 +8043,7 @@ function resolvePlacementWindow(homeInput, epochHash) {
     checkpointDir,
     window: 0,
     dir: epochDir,
-    parents: [home, join14(home, "sync-placement"), join14(home, "sync-placement", "epochs")],
+    parents: [home, join15(home, "sync-placement"), join15(home, "sync-placement", "epochs")],
     archived: [],
     manifests: [],
     commits: [],
@@ -8060,13 +8064,13 @@ function resolvePlacementWindow(homeInput, epochHash) {
   for (const name of list3(checkpointDir, 4))
     if (![PLACEMENT_CHECKPOINT_COMMITS, PLACEMENT_CHECKPOINT_INTENT, PLACEMENT_CHECKPOINT_WINDOWS].includes(name))
       fail9();
-  const intentFile = read(join14(checkpointDir, PLACEMENT_CHECKPOINT_INTENT), PLACEMENT_CHECKPOINT_INTENT_MAX_BYTES);
+  const intentFile = read(join15(checkpointDir, PLACEMENT_CHECKPOINT_INTENT), PLACEMENT_CHECKPOINT_INTENT_MAX_BYTES);
   let intent;
   if (intentFile && intentFile.bytes.length && intentFile.bytes.at(-1) === 10)
     intent = decode(intentFile.bytes, validateCheckpointIntent);
   if (intent && intent.epochHash !== epochHash)
     fail9();
-  const logFile = read(join14(checkpointDir, PLACEMENT_CHECKPOINT_COMMITS), PLACEMENT_CHECKPOINT_COMMITS_MAX_BYTES), log = logFile?.bytes ?? Buffer.alloc(0);
+  const logFile = read(join15(checkpointDir, PLACEMENT_CHECKPOINT_COMMITS), PLACEMENT_CHECKPOINT_COMMITS_MAX_BYTES), log = logFile?.bytes ?? Buffer.alloc(0);
   const complete = log.lastIndexOf(10) + 1, torn = complete !== log.length;
   if (torn && !intentFile)
     fail9("pending");
@@ -8095,15 +8099,15 @@ function resolvePlacementWindow(homeInput, epochHash) {
   const manifests = [], archived = [], catalog = new Map;
   let projection;
   for (const commit of commits) {
-    const dir = join14(windowsDir, checkpointWindowName(commit.window));
+    const dir = join15(windowsDir, checkpointWindowName(commit.window));
     state(dir, true) ?? fail9();
-    const bytes = read(join14(dir, PLACEMENT_CHECKPOINT_MANIFEST), PLACEMENT_CHECKPOINT_MANIFEST_MAX_BYTES)?.bytes ?? fail9();
+    const bytes = read(join15(dir, PLACEMENT_CHECKPOINT_MANIFEST), PLACEMENT_CHECKPOINT_MANIFEST_MAX_BYTES)?.bytes ?? fail9();
     const manifest = decode(bytes, validateCheckpointManifest), previous = manifests.at(-1);
     if (manifest.seal !== commit.manifestHash || manifest.epochHash !== epochHash || manifest.window !== commit.window || manifest.previousManifestHash !== (previous?.seal ?? null))
       fail9();
     if (previous && (manifest.journal.sequence < previous.journal.sequence || manifest.writer.sequence < previous.writer.sequence))
       fail9();
-    const frozen = { window: manifest.archived.window, dir: manifest.archived.window ? join14(windowsDir, checkpointWindowName(manifest.archived.window)) : epochDir, members: manifest.archived.members };
+    const frozen = { window: manifest.archived.window, dir: manifest.archived.window ? join15(windowsDir, checkpointWindowName(manifest.archived.window)) : epochDir, members: manifest.archived.members };
     if (frozen.members.some((member) => member === undefined || member.name === "append-intent.json"))
       fail9();
     archived.push(frozen);
@@ -8133,8 +8137,8 @@ function resolvePlacementWindow(homeInput, epochHash) {
     if (projection.epochHash !== epochHash || projection.window !== commit.window || canonicalJSON(projection.journal) !== canonicalJSON({ sequence: manifest.journal.sequence, headHash: manifest.journal.headHash }))
       fail9();
     const genesis = checkpointWriterGenesis(epochHash, manifest.activationHash, manifest.seal, manifest.writer.headHash);
-    const revision = decode(read(join14(dir, writerRevisionFile(1)), WRITER_REVISION_MAX_BYTES)?.bytes ?? fail9(), (value) => validateWriterRevision(value, genesis));
-    const writerLog = read(join14(dir, WRITER_COMMIT_LOG), WRITER_COMMIT_MAX_BYTES)?.bytes ?? fail9(), first = writerLog.indexOf(10);
+    const revision = decode(read(join15(dir, writerRevisionFile(1)), WRITER_REVISION_MAX_BYTES)?.bytes ?? fail9(), (value) => validateWriterRevision(value, genesis));
+    const writerLog = read(join15(dir, WRITER_COMMIT_LOG), WRITER_COMMIT_MAX_BYTES)?.bytes ?? fail9(), first = writerLog.indexOf(10);
     if (first < 0)
       fail9();
     const writerCommit = decode(writerLog.subarray(0, first + 1), validateWriterCommit);
@@ -8144,7 +8148,7 @@ function resolvePlacementWindow(homeInput, epochHash) {
   }
   if (archived.length)
     verifyArchive(archived);
-  const window = commits.length, dir = window ? join14(windowsDir, checkpointWindowName(window)) : epochDir;
+  const window = commits.length, dir = window ? join15(windowsDir, checkpointWindowName(window)) : epochDir;
   const token = placementWindowToken(home, epochHash);
   if (logFile && !token.includes(stamp(logFile.stat)) || intentFile && !token.includes(stamp(intentFile.stat)))
     fail9("changed");
@@ -8169,19 +8173,19 @@ function resolvePlacementWindow(homeInput, epochHash) {
   };
 }
 function placementWindowToken(home, epochHash) {
-  const root = join14(home, PLACEMENT_CHECKPOINT_DIR), dir = join14(root, epochHash), windows = join14(dir, PLACEMENT_CHECKPOINT_WINDOWS);
+  const root = join15(home, PLACEMENT_CHECKPOINT_DIR), dir = join15(root, epochHash), windows = join15(dir, PLACEMENT_CHECKPOINT_WINDOWS);
   const rootStat = state(root, true);
   if (!rootStat)
     return canonicalJSON(["none"]);
   const dirStat = state(dir, true);
   if (!dirStat)
     return canonicalJSON(["root", String(rootStat.dev), String(rootStat.ino)]);
-  const log = state(join14(dir, PLACEMENT_CHECKPOINT_COMMITS)), intent = state(join14(dir, PLACEMENT_CHECKPOINT_INTENT)), windowsStat = state(windows, true);
+  const log = state(join15(dir, PLACEMENT_CHECKPOINT_COMMITS)), intent = state(join15(dir, PLACEMENT_CHECKPOINT_INTENT)), windowsStat = state(windows, true);
   const rows = [String(rootStat.dev), String(rootStat.ino), stamp(dirStat), log ? stamp(log) : null, intent ? stamp(intent) : null];
   if (windowsStat) {
     rows.push(stamp(windowsStat));
     for (const name of list3(windows, PLACEMENT_CHECKPOINT_LIMIT + 1)) {
-      const s = state(join14(windows, name), true);
+      const s = state(join15(windows, name), true);
       if (!s)
         fail9("changed");
       rows.push([name, String(s.dev), String(s.ino)]);
@@ -8203,7 +8207,7 @@ var init_sync_placement_checkpoint_storage = __esm(() => {
 // node_modules/@staix/agent-mem/src/memory/sync-placement-writer-history.ts
 import { createHash as createHash7 } from "crypto";
 import { closeSync as closeSync6, constants as constants6, fstatSync as fstatSync6, fsyncSync, linkSync, lstatSync as lstatSync13, openSync as openSync6, opendirSync as opendirSync2, readSync as readSync6, unlinkSync, writeSync } from "fs";
-import { dirname as dirname5, join as join15 } from "path";
+import { dirname as dirname5, join as join16 } from "path";
 import { types as types10 } from "util";
 function fail10(code = "invalid") {
   throw new SharedWriterRevisionError(code);
@@ -8312,7 +8316,7 @@ function paths(homeInput, input) {
     dirs.push([dir, checkedDir(dir)]);
   const manifest = window.manifests.at(-1);
   const genesis = manifest ? checkpointWriterGenesis(input.epochHash, input.activationHash, manifest.seal, manifest.writer.headHash) : writerInventoryGenesis(input.epochHash, input.activationHash);
-  return { home, epoch: window.dir, intent: join15(home, WRITER_RENEWAL_INTENT_FILE), log: join15(window.dir, WRITER_COMMIT_LOG), dirs, window, genesis };
+  return { home, epoch: window.dir, intent: join16(home, WRITER_RENEWAL_INTENT_FILE), log: join16(window.dir, WRITER_COMMIT_LOG), dirs, window, genesis };
 }
 function checkpointError(error) {
   const code = error && typeof error === "object" && !types10.isProxy(error) && error instanceof SyncPlacementJournalError ? Object.getOwnPropertyDescriptor(error, "code")?.value : undefined;
@@ -8325,7 +8329,7 @@ function archivedWriters(p, b) {
     const manifest = p.window.manifests[index], names = new Set(window.members.map((member) => member.name));
     let head = genesis, local = 0;
     if (names.has(WRITER_COMMIT_LOG)) {
-      const log = read2(join15(window.dir, WRITER_COMMIT_LOG), WRITER_COMMIT_MAX_BYTES)?.bytes ?? fail10();
+      const log = read2(join16(window.dir, WRITER_COMMIT_LOG), WRITER_COMMIT_MAX_BYTES)?.bytes ?? fail10();
       if (!log.length || log.at(-1) !== 10)
         fail10();
       let at = 0;
@@ -8335,7 +8339,7 @@ function archivedWriters(p, b) {
         at = end + 1;
         if (++local > WRITER_REVISION_LIMIT || commit.epochHash !== b.epochHash || commit.sequence !== local || commit.previousHash !== head)
           fail10();
-        const revision = decode2(read2(join15(window.dir, writerRevisionFile(local)), WRITER_REVISION_MAX_BYTES)?.bytes ?? fail10(), (value) => validateWriterRevision(value, genesis));
+        const revision = decode2(read2(join16(window.dir, writerRevisionFile(local)), WRITER_REVISION_MAX_BYTES)?.bytes ?? fail10(), (value) => validateWriterRevision(value, genesis));
         boundRevision(revision, b);
         if (revision.previousHash !== head || canonicalJSON(createWriterCommit(revision, genesis)) !== canonicalJSON(commit))
           fail10();
@@ -8440,7 +8444,7 @@ function readIntent(p, checks, expected, ignoreUnpublishedStaging = false) {
   }
   if (names.length > 1)
     fail10();
-  const temp = names[0] ? join15(p.home, names[0]) : undefined;
+  const temp = names[0] ? join16(p.home, names[0]) : undefined;
   const staging = temp ? read2(temp, WRITER_RENEWAL_INTENT_MAX_BYTES, checks, [1n, 2n]) : undefined;
   if (!final && !staging)
     return {};
@@ -8458,7 +8462,7 @@ function readIntent(p, checks, expected, ignoreUnpublishedStaging = false) {
       fail10("pending");
     }
   }
-  const full = encode(intent), known = join15(p.home, writerRenewalIntentTempName(intent));
+  const full = encode(intent), known = join16(p.home, writerRenewalIntentTempName(intent));
   if (temp && temp !== known)
     fail10();
   if (final) {
@@ -8527,7 +8531,7 @@ function snapshot2(home, b, allowPending, expected, ignoreUnpublishedStaging = f
       fail10("bound");
     if (commit.epochHash !== b.epochHash || commit.sequence !== commits.length + 1 || commit.previousHash !== head)
       fail10();
-    const file = join15(p.epoch, writerRevisionFile(commit.sequence)), raw = read2(file, WRITER_REVISION_MAX_BYTES, checks);
+    const file = join16(p.epoch, writerRevisionFile(commit.sequence)), raw = read2(file, WRITER_REVISION_MAX_BYTES, checks);
     if (!raw)
       fail10();
     const revision = decode2(raw.bytes, (value) => validateWriterRevision(value, p.genesis));
@@ -8563,7 +8567,7 @@ function snapshot2(home, b, allowPending, expected, ignoreUnpublishedStaging = f
     const tail = log.subarray(start), line = encode(pending.commit);
     if (tail.length > line.length || !tail.equals(line.subarray(0, tail.length)))
       fail10();
-    const candidateFile = join15(p.epoch, writerRevisionFile(next)), candidate = read2(candidateFile, WRITER_REVISION_MAX_BYTES, checks), full = encode(pending.revision);
+    const candidateFile = join16(p.epoch, writerRevisionFile(next)), candidate = read2(candidateFile, WRITER_REVISION_MAX_BYTES, checks), full = encode(pending.revision);
     if (candidate) {
       if (candidate.bytes.length > full.length || !candidate.bytes.equals(full.subarray(0, candidate.bytes.length)))
         fail10();
@@ -8706,7 +8710,7 @@ var init_sync_placement_batch_intent = __esm(() => {
 import { types as types12 } from "util";
 import { createHash as createHash9 } from "crypto";
 import { closeSync as closeSync7, constants as constants7, fstatSync as fstatSync7, fsyncSync as fsyncSync2, lstatSync as lstatSync14, mkdirSync, openSync as openSync7, opendirSync as opendirSync3, readSync as readSync7, unlinkSync as unlinkSync2, writeSync as writeSync2 } from "fs";
-import { join as join16 } from "path";
+import { join as join17 } from "path";
 function fail12(code = "corrupt") {
   throw new SyncPlacementJournalError(code);
 }
@@ -8736,8 +8740,8 @@ function paths2(home, epochHash) {
     return fail12("invalid");
   const canonical = realPath(home);
   owned4(lstatSync14(home, { bigint: true }), true);
-  const window = resolvePlacementWindow(canonical, epochHash), epochDir = join16(canonical, "sync-placement", "epochs", epochHash);
-  return { home: canonical, root: join16(canonical, "sync-placement"), epochs: join16(canonical, "sync-placement", "epochs"), dir: window.dir, hash: epochHash, epochDir, window };
+  const window = resolvePlacementWindow(canonical, epochHash), epochDir = join17(canonical, "sync-placement", "epochs", epochHash);
+  return { home: canonical, root: join17(canonical, "sync-placement"), epochs: join17(canonical, "sync-placement", "epochs"), dir: window.dir, hash: epochHash, epochDir, window };
 }
 function archivedChunks(p) {
   return p.window.archived.flatMap((window) => window.members.filter((member) => /^records-\d{5}\.jsonl$/.test(member.name)).map((member) => ({ dir: window.dir, name: member.name, member })));
@@ -8763,7 +8767,7 @@ function renewalIntentObjects(home) {
   for (const name of names(home, 20000)) {
     if (name !== WRITER_RENEWAL_INTENT_FILE && !isWriterRenewalIntentTempName(name))
       continue;
-    const s = lstatSync14(join16(home, name), { bigint: true });
+    const s = lstatSync14(join17(home, name), { bigint: true });
     if (!s.isFile() || s.isSymbolicLink() || s.uid !== BigInt(process.getuid?.() ?? -1) || (s.mode & 0o777n) !== 0o600n || ![1n, 2n].includes(s.nlink))
       fail12();
     if (s.size > BigInt(WRITER_RENEWAL_INTENT_MAX_BYTES))
@@ -8783,7 +8787,7 @@ function inventory(p) {
       if (name === "epochs")
         state2(p.epochs, true);
       else if (name === "active.json") {
-        const stat = state2(join16(p.root, name));
+        const stat = state2(join17(p.root, name));
         if (stat.size > BigInt(PLACEMENT_JOURNAL_ROOT_MAX_BYTES))
           fail12("bound");
       } else
@@ -8796,19 +8800,19 @@ function inventory(p) {
       const writerLimit = writerHistoryFileLimit(name), sealed = live && checkpointMember(name);
       if (!chunk && !publicationName(name) && writerLimit === undefined && !sealed && ![...live ? [] : ["epoch.json", "activation.json"], "append-intent.json"].includes(name))
         fail12();
-      const stat = state2(join16(p.dir, name));
+      const stat = state2(join17(p.dir, name));
       if (stat.size > BigInt(writerLimit ?? (sealed ? PLACEMENT_CHECKPOINT_MANIFEST_MAX_BYTES : name === "append-intent.json" ? PLACEMENT_BATCH_INTENT_MAX_BYTES : chunk || /-chunk-\d{5}\.json$/.test(name) ? PLACEMENT_JOURNAL_CHUNK_MAX_BYTES : PLACEMENT_JOURNAL_ROOT_MAX_BYTES)))
         fail12("bound");
       files.set(name, stat);
     }
   const metadata = live ? ["epoch.json", "activation.json"].map((name) => {
-    const stat = state2(join16(p.epochDir, name));
+    const stat = state2(join17(p.epochDir, name));
     return [name, stat ? stamp3(stat) : null];
   }) : [];
   const renewal = renewalIntentObjects(p.home);
   if (files.size + 1 + renewal.count > PLACEMENT_JOURNAL_MAX_OBJECTS)
     fail12("bound");
-  const fence = state2(join16(p.root, "active.json"));
+  const fence = state2(join17(p.root, "active.json"));
   return { files, renewalObjects: renewal.count, token: canonicalJSON({
     parents,
     renewal: renewal.token,
@@ -8880,7 +8884,7 @@ function replayArchive(p, epoch) {
   for (const [index, chunk] of archivedChunks(p).entries()) {
     if (chunk.name !== `records-${String(index).padStart(5, "0")}.jsonl`)
       fail12();
-    const bytes = readOwned(join16(chunk.dir, chunk.name), PLACEMENT_JOURNAL_CHUNK_MAX_BYTES);
+    const bytes = readOwned(join17(chunk.dir, chunk.name), PLACEMENT_JOURNAL_CHUNK_MAX_BYTES);
     if (!bytes?.length || bytes.length !== chunk.member.size || digest2(bytes) !== chunk.member.sha256)
       fail12();
     let start = 0;
@@ -8904,7 +8908,7 @@ function replayArchive(p, epoch) {
   return { records, chunks, projection };
 }
 function epochMetadataStamp(p) {
-  const stat = state2(join16(p.epochDir, "epoch.json"));
+  const stat = state2(join17(p.epochDir, "epoch.json"));
   if (!stat)
     fail12("changed");
   return stamp3(stat);
@@ -8916,13 +8920,13 @@ function snapshot3(p) {
   if (journalSnapshot?.token === canonicalJSON([p.dir, before.token]))
     return detachSnapshot(journalSnapshot.value);
   placementStorageDecodes.snapshot++;
-  const epoch = decode3(readOwned(join16(p.epochDir, "epoch.json"), PLACEMENT_JOURNAL_ROOT_MAX_BYTES), validatePlacementEpoch);
+  const epoch = decode3(readOwned(join17(p.epochDir, "epoch.json"), PLACEMENT_JOURNAL_ROOT_MAX_BYTES), validatePlacementEpoch);
   if (placementEpochHash(epoch) !== p.hash)
     return fail12("conflict");
-  const plan = decode3(readOwned(join16(p.epochDir, "activation.json"), PLACEMENT_JOURNAL_ROOT_MAX_BYTES), (value) => activation(epoch, p.hash, value));
+  const plan = decode3(readOwned(join17(p.epochDir, "activation.json"), PLACEMENT_JOURNAL_ROOT_MAX_BYTES), (value) => activation(epoch, p.hash, value));
   if (p.window.manifests.some((manifest) => manifest.activationHash !== plan.seal))
     fail12("conflict");
-  const pendingBytes = readOwned(join16(p.dir, "append-intent.json"), PLACEMENT_BATCH_INTENT_MAX_BYTES);
+  const pendingBytes = readOwned(join17(p.dir, "append-intent.json"), PLACEMENT_BATCH_INTENT_MAX_BYTES);
   const intentPending = pendingBytes !== undefined && (!pendingBytes.length || pendingBytes.at(-1) !== 10);
   let pending, batch;
   if (pendingBytes && !intentPending) {
@@ -8979,7 +8983,7 @@ function snapshot3(p) {
       prefix = { key: prefixKey(index), count: index, records: records.map(freeze2), chunks: [...chunks], projection: projection.clone() };
     if (name !== `records-${String(base + index).padStart(5, "0")}.jsonl`)
       fail12();
-    const bytes = readOwned(join16(p.dir, name), PLACEMENT_JOURNAL_CHUNK_MAX_BYTES);
+    const bytes = readOwned(join17(p.dir, name), PLACEMENT_JOURNAL_CHUNK_MAX_BYTES);
     const batchChunk = batch?.chunks.find((chunk) => chunk.name === name);
     if (batchChunk) {
       if (batchPartial || bytes.length < batchChunk.prefixBytes || digest2(bytes.subarray(0, batchChunk.prefixBytes)) !== batchChunk.prefixHash)
@@ -9049,7 +9053,7 @@ function snapshot3(p) {
     }
   }
   let fencePending = false, activeFence;
-  const fenceBytes = readOwned(join16(p.root, "active.json"), PLACEMENT_JOURNAL_ROOT_MAX_BYTES);
+  const fenceBytes = readOwned(join17(p.root, "active.json"), PLACEMENT_JOURNAL_ROOT_MAX_BYTES);
   if (fenceBytes !== undefined) {
     if (!fenceBytes.length || fenceBytes.at(-1) !== 10)
       fencePending = true;
@@ -9076,7 +9080,7 @@ function placementWriterJournalToken(home, epochHash) {
     const rows = [["window", p.window.window, placementWindowToken(p.home, p.hash)], ["directory", String(dir.dev), String(dir.ino), String(dir.mode), String(dir.uid)]];
     for (const name of names(p.dir, PLACEMENT_JOURNAL_MAX_OBJECTS - 1))
       if (name.startsWith("records-") || name === "append-intent.json") {
-        const s = state2(join16(p.dir, name));
+        const s = state2(join17(p.dir, name));
         if (!s)
           fail12("changed");
         rows.push([name, String(s.dev), String(s.ino), String(s.mode), String(s.uid), String(s.nlink), String(s.size), String(s.mtimeNs), String(s.ctimeNs)]);
@@ -9521,7 +9525,7 @@ __export(exports_purge_generation, {
   assertPurgeRecovery: () => assertPurgeRecovery
 });
 import { closeSync as closeSync8, constants as constants8, fstatSync as fstatSync8, fsyncSync as fsyncSync3, lstatSync as lstatSync15, mkdirSync as mkdirSync2, openSync as openSync8, readSync as readSync8, readdirSync as readdirSync2, renameSync, rmSync, unlinkSync as unlinkSync3, writeFileSync } from "fs";
-import { dirname as dirname6, join as join17, relative } from "path";
+import { dirname as dirname6, join as join18, relative } from "path";
 import { types as types13 } from "util";
 function record(value, keys) {
   if (!value || typeof value !== "object" || types13.isProxy(value) || Array.isArray(value))
@@ -9587,7 +9591,7 @@ function readPurgeState(home) {
   if (!purgePending(home))
     return;
   try {
-    const text = readPrivatePurgeText(join17(home, PURGE_INTENT_FILE), LIMIT);
+    const text = readPrivatePurgeText(join18(home, PURGE_INTENT_FILE), LIMIT);
     const input = record(JSON.parse(text), ["schema", "phase", "source", "successor", "planSeal", "replaySeal", "seal"]);
     const body = {
       schema: SCHEMA,
@@ -9657,7 +9661,7 @@ __export(exports_sync_placement_active, {
   withPlacementFenceMemo: () => withPlacementFenceMemo
 });
 import { closeSync as closeSync9, constants as constants9, fstatSync as fstatSync9, lstatSync as lstatSync16, openSync as openSync9, readSync as readSync9 } from "fs";
-import { join as join18 } from "path";
+import { join as join19 } from "path";
 function fail13() {
   throw new Error("sync placement activation metadata unavailable or changed; inspect the retained activation before continuing");
 }
@@ -9753,17 +9757,17 @@ function readActivePlacementBinding(homeInput, profileInput, shardsInput, recove
   const home = realPath(homeInput), root = lstatSync16(home, { bigint: true });
   owned5(root, true);
   const stampKey = () => {
-    const dir = join18(home, "sync-placement", "epochs", profile.placementHead), stamps = [];
+    const dir = join19(home, "sync-placement", "epochs", profile.placementHead), stamps = [];
     for (const [file, isDir] of [
       [home, true],
-      [join18(home, "sync-placement"), true],
-      [join18(home, "sync-placement", "epochs"), true],
+      [join19(home, "sync-placement"), true],
+      [join19(home, "sync-placement", "epochs"), true],
       [dir, true],
-      [join18(dir, "epoch.json"), false],
-      [join18(dir, "activation.json"), false],
-      [join18(home, "sync-placement", "active.json"), false],
-      [join18(home, "profile.json"), false],
-      [join18(home, "shards.json"), false]
+      [join19(dir, "epoch.json"), false],
+      [join19(dir, "activation.json"), false],
+      [join19(home, "sync-placement", "active.json"), false],
+      [join19(home, "profile.json"), false],
+      [join19(home, "shards.json"), false]
     ]) {
       const st = lstatSync16(file, { bigint: true, throwIfNoEntry: false });
       if (!st)
@@ -9841,20 +9845,20 @@ function readActivePlacementBinding(homeInput, profileInput, shardsInput, recove
       closeSync9(fd);
     }
   };
-  if (!directory(join18(home, "sync-placement")) || !directory(join18(home, "sync-placement", "epochs")))
+  if (!directory(join19(home, "sync-placement")) || !directory(join19(home, "sync-placement", "epochs")))
     return;
-  const dir = join18(home, "sync-placement", "epochs", profile.placementHead);
+  const dir = join19(home, "sync-placement", "epochs", profile.placementHead);
   if (!directory(dir))
     return;
-  const epochFile = read(join18(dir, "epoch.json")), activationFile = read(join18(dir, "activation.json")), fenceFile = read(join18(home, "sync-placement", "active.json"));
+  const epochFile = read(join19(dir, "epoch.json")), activationFile = read(join19(dir, "activation.json")), fenceFile = read(join19(home, "sync-placement", "active.json"));
   if (!epochFile || !activationFile || !fenceFile)
     return;
   const epoch = validatePlacementEpoch(epochFile.value), activation = validatePlacementPlan(activationFile.value), fence = validatePlacementActiveFence(fenceFile.value);
   const homeHash = homeIdentityHash(home, root, epoch.homeHash);
   if (epoch.homeHash !== homeHash || epoch.generation !== profile.generation || placementEpochHash(epoch) !== profile.placementHead || activation.contextHash !== epoch.contextHash || activation.generation !== epoch.generation || activation.targetProfile.placementHead !== profile.placementHead || fence.epochHash !== profile.placementHead || fence.homeHash !== homeHash || fence.generation !== profile.generation)
     fail13();
-  if (read(join18(home, "profile.json"))?.text !== canonicalJSON(profile) + `
-` || read(join18(home, "shards.json"))?.text !== canonicalJSON(shards) + `
+  if (read(join19(home, "profile.json"))?.text !== canonicalJSON(profile) + `
+` || read(join19(home, "shards.json"))?.text !== canonicalJSON(shards) + `
 `)
     fail13();
   assertPlacementViewAdvance(home, activation, profile, shards);
@@ -9964,7 +9968,7 @@ var init_sync_placement_realm_extension_format = __esm(() => {
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-realm-extension-storage.ts
 import { closeSync as closeSync10, constants as constants10, fstatSync as fstatSync10, lstatSync as lstatSync17, openSync as openSync10, readSync as readSync10 } from "fs";
-import { join as join19 } from "path";
+import { join as join20 } from "path";
 function owned6(stat, directory) {
   if (stat.isSymbolicLink() || stat.uid !== BigInt(process.getuid?.() ?? -1) || (directory ? !stat.isDirectory() || (stat.mode & 0o077n) !== 0n : !stat.isFile() || stat.nlink !== 1n || (stat.mode & 0o777n) !== 0o600n))
     fail15();
@@ -9982,7 +9986,7 @@ function readHistory(homeInput, binding, options) {
   owned6(root, true);
   if (original.dev !== root.dev || original.ino !== root.ino || !homeIdentityMatches(binding.homeHash, home, root))
     return fail15();
-  const file = join19(home, REALM_EXTENSION_LOG), before = lstatSync17(file, { bigint: true, throwIfNoEntry: false });
+  const file = join20(home, REALM_EXTENSION_LOG), before = lstatSync17(file, { bigint: true, throwIfNoEntry: false });
   const checks = () => {
     try {
       const nowHome = lstatSync17(home, { bigint: true }), nowOriginal = lstatSync17(homeInput, { bigint: true });
@@ -10080,7 +10084,7 @@ var init_sync_placement_realm_extension_storage = __esm(() => {
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-realm-pending.ts
 import { lstatSync as lstatSync18, opendirSync as opendirSync4 } from "fs";
-import { join as join20 } from "path";
+import { join as join21 } from "path";
 function pendingRealmInventory(home) {
   const hashes = new Set;
   let unknown = false, count = 0;
@@ -10103,7 +10107,7 @@ function pendingRealmInventory(home) {
         hashes.add(match[1]);
         if (hashes.size > 64)
           return { hashes: [], unknown: true };
-        const stat = lstatSync18(join20(home, entry.name));
+        const stat = lstatSync18(join21(home, entry.name));
         if (!stat.isFile() || stat.isSymbolicLink() || stat.uid !== process.getuid?.() || (stat.mode & 63) !== 0 || ![1, 2].includes(stat.nlink))
           unknown = true;
       }
@@ -10120,7 +10124,7 @@ var init_sync_placement_realm_pending = () => {};
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-realm-intent-format.ts
 import { createHash as createHash10 } from "crypto";
-import { isAbsolute as isAbsolute5, resolve as resolve7 } from "path";
+import { isAbsolute as isAbsolute5, resolve as resolve8 } from "path";
 import { types as types15 } from "util";
 function object9(value, keys) {
   if (!value || typeof value !== "object" || Array.isArray(value) || types15.isProxy(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
@@ -10172,7 +10176,7 @@ function checked2(input, sealed) {
     ...sealed ? ["seal"] : []
   ]);
   const journal = object9(row.journal, ["sequence", "headHash"]);
-  if (row.schema !== REALM_INTENT_SCHEMA || typeof row.home !== "string" || !isAbsolute5(row.home) || resolve7(row.home) !== row.home || row.home.includes("\x00") || Buffer.byteLength(row.home) > 4096 || typeof row.project !== "string" || !row.project.trim() || Buffer.byteLength(row.project) > 400 || /[\r\n\0]/.test(row.project) || row.mode !== "new" && row.mode !== "existing")
+  if (row.schema !== REALM_INTENT_SCHEMA || typeof row.home !== "string" || !isAbsolute5(row.home) || resolve8(row.home) !== row.home || row.home.includes("\x00") || Buffer.byteLength(row.home) > 4096 || typeof row.project !== "string" || !row.project.trim() || Buffer.byteLength(row.project) > 400 || /[\r\n\0]/.test(row.project) || row.mode !== "new" && row.mode !== "existing")
     return fail16();
   const body = {
     schema: REALM_INTENT_SCHEMA,
@@ -10219,7 +10223,7 @@ var init_sync_placement_realm_intent_format = __esm(() => {
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-realm-intent-storage.ts
 import { closeSync as closeSync11, constants as constants11, fstatSync as fstatSync11, fsyncSync as fsyncSync4, lstatSync as lstatSync19, openSync as openSync11, opendirSync as opendirSync5, readSync as readSync11, renameSync as renameSync2, unlinkSync as unlinkSync4, writeFileSync as writeFileSync2 } from "fs";
-import { join as join21 } from "path";
+import { join as join22 } from "path";
 function read3(home, keyHash) {
   const file = realmIntentPath(home, keyHash), before = lstatSync19(file, { bigint: true, throwIfNoEntry: false });
   if (!before)
@@ -10266,7 +10270,7 @@ var fail17 = () => {
 }, stamp5 = (stat) => [stat.dev, stat.ino, stat.uid, stat.mode, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].map(String).join(":"), owned7 = (stat) => {
   if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || stat.uid !== BigInt(process.getuid?.() ?? -1) || (stat.mode & 0o777n) !== 0o600n)
     fail17();
-}, realmIntentPath = (home, keyHash) => join21(home, `${REALM_INTENT_PREFIX}${keyHash}.json`);
+}, realmIntentPath = (home, keyHash) => join22(home, `${REALM_INTENT_PREFIX}${keyHash}.json`);
 var init_sync_placement_realm_intent_storage = __esm(() => {
   init_generation();
   init_mutation();
@@ -10278,7 +10282,7 @@ var init_sync_placement_realm_intent_storage = __esm(() => {
 
 // node_modules/@staix/agent-mem/src/memory/sync-placement-realm-proof.ts
 import { closeSync as closeSync12, constants as constants12, fstatSync as fstatSync12, fsyncSync as fsyncSync5, lstatSync as lstatSync20, openSync as openSync12, readSync as readSync12, renameSync as renameSync3, unlinkSync as unlinkSync5, writeSync as writeSync3 } from "fs";
-import { join as join22 } from "path";
+import { join as join23 } from "path";
 function owned8(stat) {
   if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || stat.uid !== BigInt(process.getuid?.() ?? -1) || (stat.mode & 0o777n) !== 0o600n)
     fail18();
@@ -10340,7 +10344,7 @@ function readRealmProof(homeInput, raw) {
 }
 var SCHEMA2 = "agent-mem.sync-placement-realm-proof/v1", LIMIT2 = 8192, fail18 = () => {
   throw new RealmExtensionFormatError;
-}, pathOf = (home, intent) => join22(home, `placement-realm-proof-${intent.seal}.json`), stamp6 = (stat) => [stat.dev, stat.ino, stat.uid, stat.mode, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].map(String).join(":");
+}, pathOf = (home, intent) => join23(home, `placement-realm-proof-${intent.seal}.json`), stamp6 = (stat) => [stat.dev, stat.ino, stat.uid, stat.mode, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].map(String).join(":");
 var init_sync_placement_realm_proof = __esm(() => {
   init_generation();
   init_mutation();
@@ -10573,15 +10577,15 @@ var init_sync_placement_guard = __esm(() => {
 
 // node_modules/@staix/agent-mem/src/memory/shard.ts
 import { createHash as createHash12, randomBytes } from "crypto";
-import { join as join23 } from "path";
+import { join as join24 } from "path";
 function shardKeyHash(key) {
   return createHash12("sha256").update(key).digest("hex").slice(0, 16);
 }
 function shardDir(base, key) {
-  return join23(base, "projects", shardKeyHash(key));
+  return join24(base, "projects", shardKeyHash(key));
 }
 function userShardDir(base) {
-  return join23(base, "user");
+  return join24(base, "user");
 }
 var placementActive2, realmEffective2, searchFts;
 var init_shard = __esm(() => {
@@ -28755,12 +28759,12 @@ var init_claude_channel_evidence = __esm(() => {
 
 // src/adapters/claude-channel.ts
 import { readFileSync as readFileSync7 } from "fs";
-import { isAbsolute as isAbsolute6, join as join24 } from "path";
+import { isAbsolute as isAbsolute6, join as join25 } from "path";
 import { homedir } from "os";
 function roles2() {
   const read = (name) => {
     try {
-      return JSON.parse(readFileSync7(join24(projectRoot2, ".agenthub", name), "utf8")).roles ?? {};
+      return JSON.parse(readFileSync7(join25(projectRoot2, ".agenthub", name), "utf8")).roles ?? {};
     } catch {
       return {};
     }
@@ -28779,7 +28783,7 @@ function sessionProfile() {
     for (const name of ["config.json", "config.local.json"]) {
       let data;
       try {
-        data = JSON.parse(readFileSync7(join24(projectRoot2, ".agenthub", name), "utf8"));
+        data = JSON.parse(readFileSync7(join25(projectRoot2, ".agenthub", name), "utf8"));
       } catch (error) {
         if (error.code === "ENOENT")
           continue;
@@ -28805,7 +28809,7 @@ function sessionRoles() {
     const read = (name) => {
       let raw;
       try {
-        raw = JSON.parse(readFileSync7(join24(projectRoot2, ".agenthub", name), "utf8")).catalog_roles;
+        raw = JSON.parse(readFileSync7(join25(projectRoot2, ".agenthub", name), "utf8")).catalog_roles;
       } catch {
         return {};
       }
@@ -28823,14 +28827,14 @@ function sessionRoles() {
 }
 function sessionSupported() {
   try {
-    return (JSON.parse(readFileSync7(join24(stateDir, "status.json"), "utf8")).features ?? []).includes("session_identity");
+    return (JSON.parse(readFileSync7(join25(stateDir, "status.json"), "utf8")).features ?? []).includes("session_identity");
   } catch {
     return false;
   }
 }
 function peerHeld() {
   try {
-    const status = JSON.parse(readFileSync7(join24(stateDir, "status.json"), "utf8"));
+    const status = JSON.parse(readFileSync7(join25(stateDir, "status.json"), "utf8"));
     const peer = status.peers?.[peerId];
     if (channel && peer?.toolsOnly && !peer.claiming)
       return false;
@@ -29044,7 +29048,7 @@ var init_claude_channel = __esm(async () => {
   unidentified = toolsMode && !process.env.AGENTHUB_PEER_ID;
   peerId = process.env.AGENTHUB_PEER_ID ?? (toolsMode ? "" : "claude");
   deliveryOnly = process.env.AGENTHUB_DELIVERY_ONLY === "true";
-  claudeHome = process.env.CLAUDE_CONFIG_DIR && isAbsolute6(process.env.CLAUDE_CONFIG_DIR) ? process.env.CLAUDE_CONFIG_DIR : join24(homedir(), ".claude");
+  claudeHome = process.env.CLAUDE_CONFIG_DIR && isAbsolute6(process.env.CLAUDE_CONFIG_DIR) ? process.env.CLAUDE_CONFIG_DIR : join25(homedir(), ".claude");
   channelEvidence = !toolsMode ? currentClaudeChannelEvidence() : "unknown";
   channel = !toolsMode && channelEvidence === "development-channel-launch";
   profile2 = sessionProfile();
@@ -29113,14 +29117,14 @@ init_claude_connection_policy();
 import { lstatSync as lstatSync22, readFileSync as readFileSync8 } from "fs";
 import { createConnection } from "net";
 import { homedir as homedir2 } from "os";
-import { dirname as dirname7, isAbsolute as isAbsolute7, join as join25, sep as sep4 } from "path";
+import { dirname as dirname7, isAbsolute as isAbsolute7, join as join26, sep as sep4 } from "path";
 var LINE_LIMIT = 1024 * 1024;
 var REPLY_LIMIT = 8 * LINE_LIMIT;
 var CONNECT_TIMEOUT_MS = 3000;
 var MAX_PENDING = 128;
 function readDescriptor(project) {
   try {
-    const row = JSON.parse(readFileSync8(join25(project.stateDir, "status.json"), "utf8"));
+    const row = JSON.parse(readFileSync8(join26(project.stateDir, "status.json"), "utf8"));
     if (typeof row.cwd !== "string" || typeof row.projectId !== "string" || typeof row.instanceId !== "string")
       return;
     return row;
@@ -29179,7 +29183,7 @@ async function relay(project, initial, peer) {
   const tools = process.env.AGENTHUB_MODE === "tools";
   const configuredHome = process.env.CLAUDE_CONFIG_DIR;
   const cwd = process.cwd(), channelRequested = process.env.AGENTHUB_CHANNEL === "1";
-  const home = configuredHome && isAbsolute7(configuredHome) ? configuredHome : join25(homedir2(), ".claude");
+  const home = configuredHome && isAbsolute7(configuredHome) ? configuredHome : join26(homedir2(), ".claude");
   const nativeSession = process.env.CLAUDE_CODE_SESSION_ID, launchId = process.env.AGENTHUB_LAUNCH_ID;
   const readyId = `ahub-relay-${crypto.randomUUID()}`;
   let socket, ready = false, initialized = false, ownsStdio = false, stopped = false;
@@ -29347,7 +29351,7 @@ async function relay(project, initial, peer) {
     if (!status || !path)
       return;
     try {
-      const token = readFileSync8(join25(project.stateDir, "control-token"), "utf8").trim();
+      const token = readFileSync8(join26(project.stateDir, "control-token"), "utf8").trim();
       return token ? connect(status, path, token) : undefined;
     } catch {
       return;
