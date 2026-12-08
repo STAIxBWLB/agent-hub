@@ -6,7 +6,7 @@ export interface ConsideredEntry {
   source: { task: number; created: number; kind: "review" | "audit" | "survey" }; withheld?: true;
 }
 export interface ConsideredDiff { repo: string; base: string; head: string; complete: boolean; paths: readonly string[] }
-export interface ConsideredMatch { status: "applicable" | "changed" | "unknown" | "different"; applicablePaths: string[] }
+interface ConsideredMatch { status: "applicable" | "changed" | "unknown" | "different"; applicablePaths: string[] }
 const invalid = (): never => { throw new Error("invalid considered finding"); };
 const sha = (value: unknown): string => typeof value === "string" && /^[a-f0-9]{40}$/.test(value) ? value : invalid();
 const integer = (value: unknown, min: number): number => typeof value === "number" && Number.isSafeInteger(value) && value >= min ? value : invalid();

@@ -9,14 +9,14 @@ import { realPath } from "./project.ts";
 // agent-hub #510 (hub task #331): the read-only plain-notes index. Spec: "Knowledge corpus (#510), owner decision 2026-10-22".
 // The hub reads plain notes folders. A folder that is, lies in or contains an Obsidian vault is refused: a vault is reached only through the Obsidian MCP tools.
 
-export const MAX_NOTES = 5000;
-export const MAX_DIRS = 4096;
-export const MAX_ENTRIES = 100_000;
+const MAX_NOTES = 5000;
+const MAX_DIRS = 4096;
+const MAX_ENTRIES = 100_000;
 export const MAX_DEPTH = 24;
 export const MAX_NOTE_BYTES = 256 * 1024;
 export const MAX_HEADINGS = 256;
 export const MAX_LINKS = 512;
-export const MAX_TAGS = 64;
+const MAX_TAGS = 64;
 export const MAX_FRONTMATTER_BYTES = 8 * 1024;
 /** A single evidence request may open at most this many freshly checked notes. */
 export const MAX_CORPUS_READS = 32;
@@ -35,7 +35,7 @@ export interface CorpusContext {
   piiPatterns?: readonly string[];
 }
 
-export type CorpusRootCheck = { ok: true; real: string } | { ok: false; reason: string };
+type CorpusRootCheck = { ok: true; real: string } | { ok: false; reason: string };
 
 const errno = (error: unknown): string | undefined => (error as NodeJS.ErrnoException | undefined)?.code;
 const clean = (text: string): string => text.replace(/[\x00-\x1f\x7f]/g, " ").replace(/\s+/g, " ").trim();
@@ -79,8 +79,8 @@ export function checkCorpusRoot(configured: string, ctx: CorpusContext): CorpusR
   return { ok: true, real };
 }
 
-export interface NoteLink { target: string; heading?: string; embed: boolean }
-export interface ParsedNote {
+interface NoteLink { target: string; heading?: string; embed: boolean }
+interface ParsedNote {
   title?: string;
   frontmatter: Record<string, string | string[]>;
   tags: string[];
@@ -171,7 +171,7 @@ export interface NoteRecord extends ParsedNote {
   mtimeMs: number;
   sha256: string;
 }
-export interface CorpusRootReport {
+interface CorpusRootReport {
   configured: string;
   label?: string;
   real?: string;
@@ -180,8 +180,8 @@ export interface CorpusRootReport {
   /** Counts of what was left out, by reason: never silently dropped. */
   skipped: { protected: number; links: number; large: number; unreadable: number; pii: number; overCap: number };
 }
-export interface CorpusRefresh { roots: CorpusRootReport[]; notes: number; parsed: number; reused: number; removed: number }
-export interface CorpusRead { record: NoteRecord; text: string; path: string }
+interface CorpusRefresh { roots: CorpusRootReport[]; notes: number; parsed: number; reused: number; removed: number }
+interface CorpusRead { record: NoteRecord; text: string; path: string }
 
 const sizeKey = (st: { size: number; mtimeMs: number; ctimeMs: number; ino: number; dev: number }) => `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
 
@@ -370,4 +370,4 @@ export class CorpusIndex {
 }
 
 /** The paths, spelled for a person: configured text as written. Exported for the status line and tests. */
-export const corpusRootLabel = (configured: string): string => isAbsolute(configured) ? configured : `./${configured}`;
+const corpusRootLabel = (configured: string): string => isAbsolute(configured) ? configured : `./${configured}`;

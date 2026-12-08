@@ -1,11 +1,11 @@
 /** S10 cost evidence is metadata only. Legacy scope and incomplete readback remain unknown. */
-export interface ReviewScope { scope: "none" | "delta" | "full"; reviewers: number }
+interface ReviewScope { scope: "none" | "delta" | "full"; reviewers: number }
 export interface CostPlan { review?: ReviewScope; ci?: "focused" | "full" | "reuse" }
 export interface ReviewCost extends CostPlan { head?: string }
 export interface CostTask { repo: string; pr: number; private?: boolean; history: { event: string; at: number; reviewCost?: ReviewCost }[] }
 export interface CostPr { repo: string; pr: number; state: "OPEN" | "CLOSED" | "MERGED"; mergedAt?: number; complete: boolean; ciRuns?: { id: number; attempt: number }[]; reviews?: number; fullGateRuns?: number; successfulGateRuns?: number; failedGateRuns?: number; cancelledGateRuns?: number; otherGateRuns?: number; macosShardRuns?: number; firstPass?: 0 | 1 | null }
 export interface CostRow { repo: string; pr: number; reviewRounds: number; ciRuns: number | null; ciReruns: number | null; fullReReviews: number; deltaReviews: number; reviewMs: number | null; unknownReviewScopes: number; githubReviews: number | null; complete: boolean; fullGateRuns?: number; successfulGateRuns?: number; failedGateRuns?: number; cancelledGateRuns?: number; otherGateRuns?: number; macosShardRuns?: number }
-export interface CostReport { rows: CostRow[]; truncated: boolean }
+interface CostReport { rows: CostRow[]; truncated: boolean }
 /**
  * #1087: why a cost scope was refused. The message is fixed text that names the field and its allowed values and never the value given, so a call site may show it
  * as it is. Only this class is passed through; any other error keeps the generic refusal.

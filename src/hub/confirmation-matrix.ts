@@ -10,18 +10,18 @@ import { isRecord as isObject } from "../primitives.ts";
  */
 export const MATRIX_ENVIRONMENTS = ["terminal", "orca", "headless"] as const;
 export type MatrixEnvironment = typeof MATRIX_ENVIRONMENTS[number];
-export const MATRIX_POINTS = ["tool-approval", "classed-action", "hub-tools", "session-start", "tui-open", "mode-confirmation", "approval-expiry", "unattended", "settings-raise", "task-flow", "merge", "release"] as const;
+const MATRIX_POINTS = ["tool-approval", "classed-action", "hub-tools", "session-start", "tui-open", "mode-confirmation", "approval-expiry", "unattended", "settings-raise", "task-flow", "merge", "release"] as const;
 /** The two points every peer kind needs a row for in every environment it can run in. */
 export const REQUIRED_POINTS = ["tool-approval", "classed-action"] as const;
-export const HUB_SEES = ["yes", "partial", "no", "unknown", "not-applicable"] as const;
-export const ASKED_BY = ["hub-console", "native-tui", "native-and-hub", "none", "unknown"] as const;
-export const KEY_KINDS = ["setting", "file", "launch-flag", "command", "native"] as const;
-export const HUB_MODES = ["mapped", "unmanaged", "unmanaged-in-tui"] as const;
+const HUB_SEES = ["yes", "partial", "no", "unknown", "not-applicable"] as const;
+const ASKED_BY = ["hub-console", "native-tui", "native-and-hub", "none", "unknown"] as const;
+const KEY_KINDS = ["setting", "file", "launch-flag", "command", "native"] as const;
+const HUB_MODES = ["mapped", "unmanaged", "unmanaged-in-tui"] as const;
 const FORMS = ["tui", "headless"] as const;
 /** Rows that belong to the hub itself, not to one agent kind. */
-export const HUB_ROW_KIND = "hub";
+const HUB_ROW_KIND = "hub";
 
-export interface MatrixEvidence { file: string; needle: string }
+interface MatrixEvidence { file: string; needle: string }
 export interface ConfirmationRow {
   id: string;
   kinds: string[];
@@ -37,7 +37,7 @@ export interface ConfirmationRow {
   unknowns?: string[];
   evidence: MatrixEvidence[];
 }
-export interface MatrixKey {
+interface MatrixKey {
   kind: typeof KEY_KINDS[number];
   setting: string | null;
   appliesTo?: string[];
@@ -47,7 +47,7 @@ export interface MatrixKey {
   setBy: string;
   doc: string;
 }
-export interface MatrixKind {
+interface MatrixKind {
   forms: string[];
   /** A form the kind has only as a declared instance or an explicit start, never as its default start forms. */
   extraForms: string[];

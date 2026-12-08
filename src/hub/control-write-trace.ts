@@ -1,23 +1,23 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isRecord as isObject } from "../primitives.ts";
 
-export const CONTROL_WRITE_KINDS = [
+const CONTROL_WRITE_KINDS = [
   "hub_task_propose", "hub_review", "hub_task_accept", "hub_task_done", "hub_task_decline", "hub_task_cancel",
   "hub_task_assign", "task_assign", "task_assign_checked", "task_unassign", "hub_delivery_done", "background",
 ] as const;
-export type ControlWriteKind = typeof CONTROL_WRITE_KINDS[number];
+type ControlWriteKind = typeof CONTROL_WRITE_KINDS[number];
 
-export const CONTROL_WRITE_PHASES = [
+const CONTROL_WRITE_PHASES = [
   "client-send", "client-wait", "daemon-dispatch", "daemon-reply",
   "board-write", "queue-hook", "status-hook", "memory", "external", "snapshot",
 ] as const;
-export type ControlWritePhase = typeof CONTROL_WRITE_PHASES[number];
+type ControlWritePhase = typeof CONTROL_WRITE_PHASES[number];
 
-export const CONTROL_WRITE_SLOW_MS = 1_000;
-export const CONTROL_WRITE_LOOP_DELAY_MS = 250;
-export const CONTROL_WRITE_SAMPLE_MS = 100;
+const CONTROL_WRITE_SLOW_MS = 1_000;
+const CONTROL_WRITE_LOOP_DELAY_MS = 250;
+const CONTROL_WRITE_SAMPLE_MS = 100;
 export const CONTROL_WRITE_MAX_LINE_BYTES = 2_048;
-export const CONTROL_WRITE_MAX_DURATION_MS = 86_400_000;
+const CONTROL_WRITE_MAX_DURATION_MS = 86_400_000;
 export const CONTROL_WRITE_REQUEST_MAX_AGE_MS = 5 * 60_000;
 
 const MAX_ACTIVE_REQUESTS = 128;
@@ -31,10 +31,10 @@ const MAX_EMITS_PER_MINUTE = 60;
 const RATE_LIMIT_MS = 1_000;
 const RATE_KEYS = ["slow", "loop"] as const;
 
-export interface ControlWriteMetadata { kind: ControlWriteKind; task?: number }
-export type ControlWritePrivacy = () => boolean;
-export type ControlWriteSink = (line: string) => void;
-export interface ControlWriteTelemetryOptions {
+interface ControlWriteMetadata { kind: ControlWriteKind; task?: number }
+type ControlWritePrivacy = () => boolean;
+type ControlWriteSink = (line: string) => void;
+interface ControlWriteTelemetryOptions {
   emit: ControlWriteSink;
   now?: () => number;
   maxActiveRequests?: number;

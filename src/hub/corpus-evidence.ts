@@ -1,11 +1,11 @@
 import { sanitize } from "./envelope.ts";
 import { CorpusIndex, MAX_CORPUS_READS, MAX_FRONTMATTER_BYTES, MAX_NOTE_BYTES, MAX_HEADINGS, parseNote, type NoteRecord } from "./corpus.ts";
 
-export const MAX_CORPUS_EVIDENCE = 6;
-export const MAX_CORPUS_EVIDENCE_ITEM_BYTES = 768;
-export const MAX_CORPUS_EVIDENCE_BYTES = 4096;
+const MAX_CORPUS_EVIDENCE = 6;
+const MAX_CORPUS_EVIDENCE_ITEM_BYTES = 768;
+const MAX_CORPUS_EVIDENCE_BYTES = 4096;
 
-export interface CorpusEvidencePolicy {
+interface CorpusEvidencePolicy {
   allowed(): boolean;
   version(): string;
   /** Screen the complete, fresh note plus its raw metadata before any excerpt is produced. */
@@ -22,7 +22,7 @@ const score = (query: readonly string[], text: string): number => {
 };
 
 /** Slugs retain Unicode letters and numbers, fold case, and use hyphens for punctuation or whitespace. */
-export function headingSlug(heading: string): string {
+function headingSlug(heading: string): string {
   return normalize(heading).replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "") || "section";
 }
 

@@ -8,7 +8,7 @@ import type { JournalDelivery } from "./delivery-journal.ts";
  * identity (the adapters' recovery metadata: ids and launch options, never message text). A clean stop removes the
  * file, so finding it at start means the previous run died.
  */
-export interface SessionRecord {
+interface SessionRecord {
   peer: string;
   /** The adapter's recovery metadata: `launch`, and `sessionId` / `threadId` / `sessionFile` where it has one. */
   meta: Record<string, unknown>;
