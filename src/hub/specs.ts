@@ -26,10 +26,10 @@ const TYPES = new Set(["goal", "architecture", "module", "submodule"]);
 const STATUS = new Set(["draft", "active", "deprecated"]);
 const RANK: Readonly<Record<string, number>> = { goal: 0, architecture: 1, module: 2, submodule: 3 };
 
-export type SpecsSeverity = "error" | "warning" | "info";
+type SpecsSeverity = "error" | "warning" | "info";
 export type SpecsFreshnessState = "fresh" | "stale" | "unverified" | "nonancestor" | "unknown";
 
-export interface SpecsDiagnostic {
+interface SpecsDiagnostic {
   severity: SpecsSeverity;
   code: string;
   message: string;
@@ -41,7 +41,7 @@ export interface SpecsDiagnostic {
   relatedId?: string;
 }
 
-export interface SpecSummary {
+interface SpecSummary {
   id: string;
   path: string;
   title: string;
@@ -58,14 +58,14 @@ export interface SpecsFreshness {
   dirty: boolean | null;
 }
 
-export interface SpecsListReport {
+interface SpecsListReport {
   specs: SpecSummary[];
   errors: number;
   truncated: boolean;
   items: SpecsDiagnostic[];
 }
 
-export interface SpecsCoverSummary { id: string; path: string; title: string }
+interface SpecsCoverSummary { id: string; path: string; title: string }
 export interface SpecsCoverReport { specs: SpecsCoverSummary[]; errors: number; truncated: boolean; items: SpecsDiagnostic[] }
 
 export interface SpecsCheckReport {
@@ -380,7 +380,7 @@ function coverSummary(node: SpecNode): SpecsCoverSummary { return { id: node.id 
 /** Cached, read-only graph and freshness engine shared by the daemon and CLI. */
 /** One document `ahub specs stamp` would change: a spec's `verified-against` line, or a stamps-file entry's `verifiedAgainst`. `from` is the stamp it holds now (`null`: none). */
 export interface SpecsStampRow { target: string; path: string; kind: "spec" | "stamps-file"; document?: string; from: string | null; to: string; paths: string[] }
-export interface SpecsStampPlan { head: string; rows: SpecsStampRow[]; refusals: string[] }
+interface SpecsStampPlan { head: string; rows: SpecsStampRow[]; refusals: string[] }
 
 /**
  * #1064 T3: the text of a spec with its `verified-against` set to `sha`, changing only that one line (or adding it before the closing delimiter) and keeping every other byte, the line endings and a byte order mark.

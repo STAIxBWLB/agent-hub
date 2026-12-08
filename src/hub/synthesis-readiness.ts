@@ -3,10 +3,10 @@ import { types } from "node:util";
 import { citationKeys } from "./citations.ts";
 import { evidenceLinkCanonical, parseEvidenceLink, type EvidenceLinkV1 } from "./research-evidence.ts";
 
-export const SYNTHESIS_LIMITS = Object.freeze({ manifestBytes: 64 * 1024, claims: 50, links: 128, citationKeyChars: 128 });
-export interface SynthesisInventoryBinding { revision: number; sha256: string }
-export interface SynthesisContradictionHistory { ids: readonly string[]; complete: boolean; members?: readonly string[]; binding?: SynthesisInventoryBinding }
-export interface SynthesisManifestClaim {
+const SYNTHESIS_LIMITS = Object.freeze({ manifestBytes: 64 * 1024, claims: 50, links: 128, citationKeyChars: 128 });
+interface SynthesisInventoryBinding { revision: number; sha256: string }
+interface SynthesisContradictionHistory { ids: readonly string[]; complete: boolean; members?: readonly string[]; binding?: SynthesisInventoryBinding }
+interface SynthesisManifestClaim {
   claimId: string;
   claimRevision: string;
   inventory: SynthesisInventoryBinding;
@@ -21,7 +21,7 @@ export interface SynthesisManifestV1 {
   claims: SynthesisManifestClaim[];
 }
 /** Withdrawal remains the host's evidence schema; this projection also accepts ordinary active link rows. */
-export type SynthesisInventoryLink = EvidenceLinkV1 | { link: EvidenceLinkV1; status: "active" | "withdrawn" };
+type SynthesisInventoryLink = EvidenceLinkV1 | { link: EvidenceLinkV1; status: "active" | "withdrawn" };
 export interface SynthesisArtifactSnapshot {
   id: string;
   sha256?: string;
@@ -47,8 +47,8 @@ export interface SynthesisCurrent {
   bibliography?: SynthesisArtifactSnapshot;
   claims?: readonly SynthesisCurrentClaim[];
 }
-export type SynthesisNext = "refresh_manifest" | "provide_artifact" | "repair_citations" | "record_evidence" | "resolve_locator" | "record_person_judgment" | "resolve_contradiction" | "read_complete_inventory" | "complete_manifest_claims";
-export interface SynthesisClaimReadiness {
+type SynthesisNext = "refresh_manifest" | "provide_artifact" | "repair_citations" | "record_evidence" | "resolve_locator" | "record_person_judgment" | "resolve_contradiction" | "read_complete_inventory" | "complete_manifest_claims";
+interface SynthesisClaimReadiness {
   claimId: string;
   claimRevision: string;
   claim: "current" | "stale" | "unknown";

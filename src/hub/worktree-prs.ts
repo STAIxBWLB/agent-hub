@@ -10,7 +10,8 @@ import type { PrObserver, WorktreeFact } from "./worktree-shelf.ts";
  * ponytail: the observations live in the daemon's memory, so a restart forgets them and those rows read `unknown` again until the next refresh; the upgrade is a
  * `worktree_pr` table beside `worktree_override`, which is not worth a schema change before live use shows people refresh often.
  */
-export const REFRESH_MAX_PRS = 8, REFRESH_CALL_MS = 8_000, REFRESH_TOTAL_MS = 25_000, OBSERVATIONS_MAX = 512;
+export const REFRESH_MAX_PRS = 8;
+const REFRESH_CALL_MS = 8_000, REFRESH_TOTAL_MS = 25_000, OBSERVATIONS_MAX = 512;
 
 /**
  * When GitHub says a PR that is no longer open was merged or closed, in ms. A second, narrow read (`pr view <n> --json mergedAt,closedAt`) that only a refresh makes and
@@ -30,8 +31,8 @@ export async function readPrChangeTime(repo: string, pr: number, state: "merged"
   } catch { return undefined; }
 }
 
-export interface PrObservation { state: "open" | "merged" | "closed"; changedAt?: number; at: number }
-export interface RefreshResult {
+interface PrObservation { state: "open" | "merged" | "closed"; changedAt?: number; at: number }
+interface RefreshResult {
   /** PRs read and stored. */
   read: number;
   /** PRs GitHub could not answer for (unreadable, no access, a gh failure): their state stays what it was. */

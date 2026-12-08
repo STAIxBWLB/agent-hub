@@ -16,8 +16,8 @@ export type StartMode = typeof START_MODES[number];
 export const START_MODE_PEERS = ["pi", "codex", "kimi", "jcode"] as const;
 /** Every peer the hub can start itself. */
 export const STARTABLE_PEERS = DECLARATION_SUPPORTED_PEERS;
-export type StartablePeer = typeof STARTABLE_PEERS[number];
-export const isStartablePeer = (value: unknown): value is StartablePeer => typeof value === "string" && !!definitionOf(value)?.start.conductorStartable;
+type StartablePeer = typeof STARTABLE_PEERS[number];
+const isStartablePeer = (value: unknown): value is StartablePeer => typeof value === "string" && !!definitionOf(value)?.start.conductorStartable;
 
 
 export type PeerStartConfig = Record<string, { start_mode?: StartMode }>;

@@ -1,7 +1,7 @@
 import { asRecord as record } from "../primitives.ts";
 import type { ReleaseGit } from "./sdlc-release.ts";
 
-export type ReleaseVersionPolicy =
+type ReleaseVersionPolicy =
   | { source: "package.json" }
   | { source: "release-notes"; notesPath: string }
   | { source: "none" };
@@ -12,7 +12,7 @@ export const DEFAULT_RELEASE_POLICY: ReleasePolicy = {
   version: { source: "package.json" },
   docs: { source: "checker" },
 };
-export const DEFAULT_RELEASE_NOTES_PATH = "docs/releases/v{version}.md";
+const DEFAULT_RELEASE_NOTES_PATH = "docs/releases/v{version}.md";
 
 
 function checkedNotesPath(value: unknown): string {

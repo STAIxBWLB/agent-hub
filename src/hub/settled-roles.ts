@@ -1,7 +1,7 @@
 import { conductorPeer } from "./conductor.ts";
 import { PLANNER_PEERS } from "../adapters/registry.ts";
 
-export interface SettledRoles {
+interface SettledRoles {
   roles: Record<string, string[]>;
   source: "setting" | "roles" | "automatic" | "none";
   planners: string[];

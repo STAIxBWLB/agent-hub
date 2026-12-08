@@ -11,7 +11,7 @@ import type { SdlcGh } from "./sdlc.ts";
  * only when the task is not private and the note was not withheld (a PII task mirrors the first line alone).
  */
 
-export type MirrorMode = "off" | "dry-run" | "on";
+type MirrorMode = "off" | "dry-run" | "on";
 export type MirrorVerdict = "approved" | "changes_requested";
 export interface MirrorInput {
   repo: string; pr: number;
@@ -25,7 +25,7 @@ export interface MirrorInput {
   mode: MirrorMode;
   run: SdlcGh;
 }
-export type MirrorOutcome =
+type MirrorOutcome =
   | { mode: MirrorMode; posted: false; reason: "off" | "stale head" | "pr not open" | "already mirrored" | "unreadable" | "in flight" | "invalid" }
   | { mode: "dry-run"; posted: false; reason: "dry-run"; argv: string[] }
   | { mode: "on"; posted: boolean; reason: "posted" | "post failed"; argv: string[] };

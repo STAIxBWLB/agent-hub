@@ -1,6 +1,6 @@
 import { HUB, USER, type Envelope } from "./envelope.ts";
 
-export type TurnTrigger = "assign" | "review" | "message" | "manual" | "schedule";
+type TurnTrigger = "assign" | "review" | "message" | "manual" | "schedule";
 export interface TurnAttribution { task?: number; attempt?: string; trigger?: TurnTrigger; private?: boolean; cloud?: boolean }
 
 /** Hints are not authority: only emit a task when the host's turn context is unambiguous. */

@@ -2,13 +2,13 @@
 // A metric that cannot be derived is `unknown` and counted as such, never 0.
 // `first_pass_check` prefers the completion check, then the latest isolated run before the first done at the same head.
 
-export const BAND_METRICS = ["acceptance_to_plan_ms", "acceptance_to_first_review_ms", "first_pass_approval", "rework_rounds", "first_pass_check", "stale_head_re_reviews", "hotfix_rate", "security_open_alerts"] as const;
+const BAND_METRICS = ["acceptance_to_plan_ms", "acceptance_to_first_review_ms", "first_pass_approval", "rework_rounds", "first_pass_check", "stale_head_re_reviews", "hotfix_rate", "security_open_alerts"] as const;
 export type BandMetric = typeof BAND_METRICS[number];
 /** Metrics whose series is not made of tasks: one value per shipped release (`hotfix_rate`, 1 for a hotfix) or per recorded security scan (`security_open_alerts`). The caller supplies them; the point's `task` is then a release or scan id. */
-export const EXTERNAL_METRICS: readonly BandMetric[] = ["hotfix_rate", "security_open_alerts"];
+const EXTERNAL_METRICS: readonly BandMetric[] = ["hotfix_rate", "security_open_alerts"];
 export type SeriesPoint = { value: number; task: number };
-export const BAND_TIERS = ["ok", "log", "diagnose", "propose"] as const;
-export type BandTier = typeof BAND_TIERS[number];
+const BAND_TIERS = ["ok", "log", "diagnose", "propose"] as const;
+type BandTier = typeof BAND_TIERS[number];
 
 /** The slice of a board task the metrics read. History entries carry ids, times and event names only. */
 export interface MetricTask {
@@ -21,7 +21,7 @@ export interface MetricTask {
 }
 
 /** Per-task values; `null` is unknown. */
-export interface TaskSample {
+interface TaskSample {
   id: number;
   /** When the sample counts: its first verdict, else its acceptance, else its first event. */
   at: number;
@@ -48,8 +48,8 @@ export interface TaskSample {
   macos_shard_runs: number | null;
 }
 
-export interface Summary { n: number; unknown: number; mean: number | null; median: number | null; p90: number | null; max: number | null }
-export interface StallCounts { open: number; byKind: Record<string, number>; doneWithoutWrites: number }
+interface Summary { n: number; unknown: number; mean: number | null; median: number | null; p90: number | null; max: number | null }
+interface StallCounts { open: number; byKind: Record<string, number>; doneWithoutWrites: number }
 export interface BandConfig { window: number; minSamples: number; logSigma: number; diagnoseSigma: number; proposeSigma: number; driftRun: number; minDelta: number }
 export type BandsConfig = Partial<Record<BandMetric, BandConfig>>;
 export interface BandResult {
@@ -69,10 +69,10 @@ export interface BandResult {
   /** What `lastTask` and `episode` number: a task unless the metric is an external series (a release or a security scan). */
   subject?: "task" | "release" | "scan";
 }
-export const SUBJECT: Partial<Record<BandMetric, "release" | "scan">> = { hotfix_rate: "release", security_open_alerts: "scan" };
+const SUBJECT: Partial<Record<BandMetric, "release" | "scan">> = { hotfix_rate: "release", security_open_alerts: "scan" };
 
 /** Which way is worse. A rate that falls and a time that grows are both breaches. */
-export const BAD_DIRECTION: Record<BandMetric, "up" | "down"> = {
+const BAD_DIRECTION: Record<BandMetric, "up" | "down"> = {
   acceptance_to_plan_ms: "up", acceptance_to_first_review_ms: "up", first_pass_approval: "down", rework_rounds: "up", first_pass_check: "down", stale_head_re_reviews: "up", hotfix_rate: "up", security_open_alerts: "up",
 };
 const HOUR = 3_600_000;
@@ -168,7 +168,7 @@ export function summarize(values: readonly (number | null)[]): Summary {
 const round = (value: number) => Math.round(value * 1000) / 1000;
 
 /** The values of one metric in the order they happened, unknown ones left out. */
-export type TaskMetric = Exclude<BandMetric, "hotfix_rate" | "security_open_alerts">;
+type TaskMetric = Exclude<BandMetric, "hotfix_rate" | "security_open_alerts">;
 export function series(samples: readonly TaskSample[], metric: TaskMetric): SeriesPoint[] {
   const final = metric === "rework_rounds" || metric === "stale_head_re_reviews";
   const when = (sample: TaskSample) => final ? sample.approved_at ?? sample.at : sample.at;

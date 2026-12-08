@@ -7,10 +7,10 @@ import { childEnv, stopOwnedProcess, trackGroup } from "./child-process.ts";
 const BODY_LIMIT = 64 * 1024, RESULT_LIMIT = 80 * 1024, STDOUT_LIMIT = 512 * 1024;
 const REPO = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const bytes = (text: string) => Buffer.byteLength(text, "utf8");
-export interface SpecResult { number: number; title: string; state: string; updated_at: string; html_url: string; body: string; }
+interface SpecResult { number: number; title: string; state: string; updated_at: string; html_url: string; body: string; }
 /** PATH/shorter timeout are host-owned fixture seams, never tool inputs. */
-export interface SpecOptions { path?: string; timeoutMs?: number; projectDir?: string; }
-export interface FetchSpecOptions extends SpecOptions { screen: (whole: string) => boolean | Promise<boolean>; }
+interface SpecOptions { path?: string; timeoutMs?: number; projectDir?: string; }
+interface FetchSpecOptions extends SpecOptions { screen: (whole: string) => boolean | Promise<boolean>; }
 /** Canonical owner/repo identity accepted by the fixed github.com fetch boundary. */
 export const isGitHubRepository = (repo: unknown): repo is string => typeof repo === "string" && REPO.test(repo);
 function validRepo(repo: string): void { if (!isGitHubRepository(repo)) throw new PreEffectToolRefusal("other repository"); }

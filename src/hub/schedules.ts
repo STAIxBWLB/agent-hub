@@ -5,13 +5,13 @@ import { corpusPathProblem } from "./corpus-config.ts";
 // agent-hub #512 (hub task #330): machine-local schedules. Spec: "Schedules and folder triggers (#512)".
 
 export const MIN_EVERY_MS = 15 * 60_000;
-export const MAX_EVERY_MS = 365 * 86_400_000;
-export const MAX_SCHEDULES = 64;
-export const MAX_SCHEDULE_SOURCES = 16;
+const MAX_EVERY_MS = 365 * 86_400_000;
+const MAX_SCHEDULES = 64;
+const MAX_SCHEDULE_SOURCES = 16;
 /** Under the board's 8000-character detail cap with the fixed lines and 16 source lines around it, so the marker line is never cut off. */
-export const MAX_SCHEDULE_DETAIL = 7000;
+const MAX_SCHEDULE_DETAIL = 7000;
 /** The first line of a scheduled task's detail: how the board finds the task a schedule made, whatever hub.db remembers. */
-export const SCHEDULE_MARKER = "Schedule key: ";
+const SCHEDULE_MARKER = "Schedule key: ";
 
 export interface ScheduleEntry {
   id: string;
@@ -48,9 +48,9 @@ export function parseEvery(value: unknown): number {
 // dependencies). Every function takes the time it works from, so a test pins a fixed clock.
 
 /** The five fields, each as the sorted values it allows. `domStar` and `dowStar`: the field began with `*`, which the day rule below reads. */
-export interface CronSpec { minutes: number[]; hours: number[]; doms: number[]; months: number[]; dows: number[]; domStar: boolean; dowStar: boolean }
+interface CronSpec { minutes: number[]; hours: number[]; doms: number[]; months: number[]; dows: number[]; domStar: boolean; dowStar: boolean }
 const CRON_FIELDS = [{ name: "minute", min: 0, max: 59 }, { name: "hour", min: 0, max: 23 }, { name: "day of month", min: 1, max: 31 }, { name: "month", min: 1, max: 12 }, { name: "day of week", min: 0, max: 7 }] as const;
-export const MAX_CRON_LENGTH = 100;
+const MAX_CRON_LENGTH = 100;
 /**
  * One Gregorian cycle: the calendar, and so every day-of-month, month and weekday pattern, repeats exactly every 146097 days (400 years, a whole number of weeks). Scanning that far makes
  * both questions complete: an expression that never fires has no matching day in it, and one that fires at all fires inside it from any start (a Feb 29 that is a Sunday recurs
@@ -86,7 +86,7 @@ export function parseCron(expression: unknown): CronSpec {
   return { minutes, hours, doms, months, dows, domStar: fields[2]!.startsWith("*"), dowStar: fields[4]!.startsWith("*") };
 }
 /** The expression as stored: the same five fields, single-spaced. */
-export const cronText = (expression: string): string => expression.trim().split(/\s+/).join(" ");
+const cronText = (expression: string): string => expression.trim().split(/\s+/).join(" ");
 
 function dayMatches(spec: CronSpec, dayMs: number): boolean {
   const date = new Date(dayMs);
@@ -132,7 +132,7 @@ export function checkZone(value: unknown): string {
   try { return zoneFormat(value).resolvedOptions().timeZone; } catch { throw new Error("tz is not a zone this machine knows; use an IANA name such as Asia/Seoul or America/New_York"); }
 }
 /** The zone a schedule's `cron` is read in: its `tz`, else this machine's own. */
-export function scheduleZone(entry: Pick<ScheduleEntry, "tz">): string {
+function scheduleZone(entry: Pick<ScheduleEntry, "tz">): string {
   if (entry.tz) return entry.tz;
   try { return new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; }
 }
@@ -271,8 +271,8 @@ export function schedulesConfig(input: unknown): ScheduleEntry[] {
 }
 
 // agent-hub #512c (hub task #336): machine-local folder triggers. The pure config only; the scan, the store and the registration are in `folder-trigger.ts`, which reaches the disk.
-export const MAX_FOLDER_TRIGGERS = 16;
-export const MAX_FOLDER_GLOB = 100;
+const MAX_FOLDER_TRIGGERS = 16;
+const MAX_FOLDER_GLOB = 100;
 /** The first line of a folder-triggered task's detail: which trigger made it. A task per file, so unlike a schedule's marker it blocks nothing. */
 export const FOLDER_MARKER = "Folder trigger: ";
 
@@ -289,7 +289,7 @@ export interface FolderEntry {
 const FOLDER_KEYS = new Set(["id", "folder", "glob", "class", "title", "detail", "owner", "queue"]);
 
 /** A file-name pattern: letters, digits, `.`, `_`, `-`, space, `*` and `?`. Never a path, so it cannot reach outside the folder. */
-export const folderGlobProblem = (value: unknown): string | undefined =>
+const folderGlobProblem = (value: unknown): string | undefined =>
   typeof value !== "string" || !value || value.length > MAX_FOLDER_GLOB || !/^[A-Za-z0-9._ *?-]+$/.test(value) || value === "." || value === ".."
     ? `glob is a file-name pattern of at most ${MAX_FOLDER_GLOB} characters (letters, digits, . _ - space, * and ?), never a path` : undefined;
 
@@ -360,7 +360,7 @@ export function folderDetail(entry: FolderEntry, source: string): string {
   return [`${FOLDER_MARKER}${entry.id}`, `Made by the machine-local folder trigger "${entry.id}" for a new file, registered as the source below.`, ...(entry.detail ? ["", entry.detail] : []), "", `Source: ${source}`].join("\n");
 }
 
-export interface ScheduleRow {
+interface ScheduleRow {
   id: string;
   /** The start of the current period: the first time the schedule was seen, then the last run. The next run is this plus `every`. */
   anchor: number;
@@ -419,11 +419,11 @@ export class ScheduleStore {
 }
 
 /** What one run of a schedule did. `changed`: the person paused or resumed it after the run was admitted, so it wrote nothing (#335). */
-export type ScheduleOutcome = "ran" | "held" | "waiting" | "failed" | "changed";
+type ScheduleOutcome = "ran" | "held" | "waiting" | "failed" | "changed";
 export interface ScheduleRunResult { id: string; outcome: ScheduleOutcome; task?: number }
 
-export type ScheduleState = "scheduled" | "due" | "waiting" | "held" | "paused";
-export interface ScheduleView {
+type ScheduleState = "scheduled" | "due" | "waiting" | "held" | "paused";
+interface ScheduleView {
   id: string;
   /** `every` or `cron`, never both; `zone` is the zone a `cron` is read in (its `tz`, else the machine's), so a person reads the next run with it (#1017). */
   every?: string;

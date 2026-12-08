@@ -15,11 +15,11 @@ export interface DeliveryTask {
   /** #1403 A2: the latest security pass an approving or rejecting verdict recorded, bound to the head it reviewed. */
   securityPass?: SecurityPassRecord;
 }
-export interface MergeQueueRow { /** #1403 A2: required | recorded | not_required | unknown for this PR across its holders; the worst one wins. */ securityPass?: SecurityPassView; evalGate?: EvalGate; testIntegrity?: (TestIntegrity & { task?: number })[]; planConformance?: { task?: number; state: string; outside: number; untouched: number; accepted: boolean }[]; findings?: ReviewFindingTally; pr: number; tasks: number[]; head?: string; private?: true; ready: boolean; blockers: string[]; after: number[]; }
+interface MergeQueueRow { /** #1403 A2: required | recorded | not_required | unknown for this PR across its holders; the worst one wins. */ securityPass?: SecurityPassView; evalGate?: EvalGate; testIntegrity?: (TestIntegrity & { task?: number })[]; planConformance?: { task?: number; state: string; outside: number; untouched: number; accepted: boolean }[]; findings?: ReviewFindingTally; pr: number; tasks: number[]; head?: string; private?: true; ready: boolean; blockers: string[]; after: number[]; }
 const SECURITY_ORDER: Record<SecurityPassView["state"], number> = { not_required: 0, recorded: 1, unknown: 2, required: 3 };
 /** The stricter of two views of the same PR: a holder that left a required pass unrecorded decides the row. */
 function worseSecurity(held: SecurityPassView | undefined, next: SecurityPassView): SecurityPassView { return held && SECURITY_ORDER[held.state] >= SECURITY_ORDER[next.state] ? held : next; }
-export interface MergeConflict { left: number; right: number; files: number; order: "dependency" | "person_required"; }
+interface MergeConflict { left: number; right: number; files: number; order: "dependency" | "person_required"; }
 export interface MergeQueue { repo: string; rows: MergeQueueRow[]; order: number[]; unordered?: number[]; conflicts: MergeConflict[]; complete: boolean; truncated: boolean; }
 const validRepo = (value: string) => /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value) && !value.startsWith("-");
 const validId = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;

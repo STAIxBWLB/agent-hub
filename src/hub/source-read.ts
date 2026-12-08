@@ -28,8 +28,8 @@ export interface SourceReadPolicy {
   canReadPrivate(): Promise<boolean>;
 }
 
-export interface SourceReadArgs { id: string; range?: { offset: number; length: number } }
-export type SourceReadResult =
+interface SourceReadArgs { id: string; range?: { offset: number; length: number } }
+type SourceReadResult =
   | { id: string; kind: SourceMeta["kind"]; private: true }
   | { id: string; kind: SourceMeta["kind"]; private: true; text: string; next: number }
   | { id: string; kind: SourceMeta["kind"]; private: false; text: string; next: number };

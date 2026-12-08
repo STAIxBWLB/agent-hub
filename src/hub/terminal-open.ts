@@ -3,7 +3,7 @@ import { personEnv } from "./child-process.ts";
 import { openStartTerminal, orcaExecutable, resolveStartTerminalWorktree, shellQuote, startTerminalCandidate, type CommandRunner } from "../cli/terminal-recovery.ts";
 
 /** #269: where a terminal for a hub-made start comes from, or why there is none. */
-export type TerminalOpened = { ok: true; via: string } | { ok: false; why: string; detail?: string };
+type TerminalOpened = { ok: true; via: string } | { ok: false; why: string; detail?: string };
 export interface TerminalOpener {
   /** Whether a start could open a terminal now; opens nothing. */
   available(): TerminalOpened;

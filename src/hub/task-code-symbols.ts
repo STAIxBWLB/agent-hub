@@ -1,6 +1,6 @@
 import type { ReviewBrief } from "./review-brief.ts";
 
-export interface TaskCodeSymbol { id: string; path: string; name: string; kind: string }
+interface TaskCodeSymbol { id: string; path: string; name: string; kind: string }
 export interface TaskCodeSymbols {
   head: string; mergeBase: string; repositoryKey: string;
   state: "known" | "unknown"; complete: boolean; countsFloor: true; symbols: TaskCodeSymbol[];
