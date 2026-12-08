@@ -1,8 +1,8 @@
 import { latestCheckRuns, requiredCheckNames, parsePrEvidence, type SdlcGh } from "./sdlc.ts";
 
 /** #1801: a single bounded snapshot per PR head and poll; each task phase gets its own deadline. */
-export const CI_WATCH_DEADLINE_MS = 45 * 60_000;
-export const CI_WATCH_POLL_MS = 60_000;
+const CI_WATCH_DEADLINE_MS = 45 * 60_000;
+const CI_WATCH_POLL_MS = 60_000;
 const CI_MISSING_RUN_MS = 10 * 60_000;
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 /** How many finished heads are remembered, so one head never tells the same outcome twice. */
@@ -235,7 +235,7 @@ async function pollCiSnapshot(watch: CiWatch, required: readonly string[], run: 
 
 export type CiRetryDecision = "waiting" | "reserved" | "confirmed" | "unconfirmed" | "ineligible" | "stale" | "stale-unconfirmed" | "final";
 
-export interface CiWatchersOptions {
+interface CiWatchersOptions {
   deadlineMs?: number;
   missingRunMs?: number;
   pollMs?: number;

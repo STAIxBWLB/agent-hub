@@ -10,7 +10,7 @@ import { isRecord as isObject } from "../primitives.ts";
  */
 export const CONFIG_EDIT_FILES = ["config.local.json", "sdlc.toml"] as const;
 export type ConfigEditFile = typeof CONFIG_EDIT_FILES[number];
-export type ConfigTier = { tier: 2 } | { tier: 3; key: string } | { refused: string };
+type ConfigTier = { tier: 2 } | { tier: 3; key: string } | { refused: string };
 
 const PEER = /^[a-z][a-z0-9-]{0,31}$/;
 const UNSAFE = new Set(["__proto__", "constructor", "prototype"]);

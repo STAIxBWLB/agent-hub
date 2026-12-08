@@ -11,7 +11,7 @@ import { readInstanceConfig, withoutInertInstancePolicy, type DeclaredExternalIn
 import { validateInstances } from "./instances.ts";
 
 export const CONFIG_SOURCE_FILES = ["config.json", "config.local.json", "routing.toml", "routing.local.toml"] as const;
-export type ConfigSourceName = typeof CONFIG_SOURCE_FILES[number];
+type ConfigSourceName = typeof CONFIG_SOURCE_FILES[number];
 export type ConfigSourceTexts = Record<ConfigSourceName, string | null>;
 export interface ConfigSources {
   texts: ConfigSourceTexts;

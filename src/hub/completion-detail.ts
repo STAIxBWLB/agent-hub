@@ -29,7 +29,7 @@ export function promptHead(body: string, max: number = PROMPT_HEAD_MAX): string 
   return points.length > max ? `${points.slice(0, Math.max(0, max - 1)).join("").trimEnd()}\u2026` : flat;
 }
 
-export interface DetailInput {
+interface DetailInput {
   /** The run was private (a PII turn, or the peer held PII): its prompt is never shown. */
   private: boolean;
   /** The starting prompt's envelope body, when the bus could still resolve it. Absent: no detail. */

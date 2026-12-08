@@ -11,17 +11,17 @@ import { isRecord as isObject } from "../primitives.ts";
  * #689: structural config edits. This module is pure file work plus the loaders' verdict: it never publishes, never
  * touches the board and never reads a secret. The daemon owns authority, events and reload (src/hub/daemon.ts).
  */
-export interface ConfigEditSet { path: string[]; /** `null` removes the key. */ value: unknown }
-export interface ConfigEditRequest { file: ConfigEditFile; /** The file's revision as the form read it: a sha256, or `absent`. */ revision: string; set: ConfigEditSet[] }
-export interface ConfigDiffRow { path: string; tier: 2 | 3; before: unknown; after: unknown; applies: "restart" | "next use" }
+interface ConfigEditSet { path: string[]; /** `null` removes the key. */ value: unknown }
+interface ConfigEditRequest { file: ConfigEditFile; /** The file's revision as the form read it: a sha256, or `absent`. */ revision: string; set: ConfigEditSet[] }
+interface ConfigDiffRow { path: string; tier: 2 | 3; before: unknown; after: unknown; applies: "restart" | "next use" }
 export type ConfigEditPlan =
   | { ok: true; request: ConfigEditRequest; before: string | null; next: string | null; diff: ConfigDiffRow[]; tier: 2 | 3; tier3Keys: string[]; tracked?: boolean; notes: string[] }
   | { ok: false; error: string; field?: string };
 /** The loaders' verdict on a candidate file text, thrown as the reason. `null` is a file that would not exist. */
 export type CandidateCheck = (file: ConfigEditFile, text: string | null) => void;
 
-export const MAX_EDIT_SETS = 16;
-export const MAX_VALUE_BYTES = 16 * 1024;
+const MAX_EDIT_SETS = 16;
+const MAX_VALUE_BYTES = 16 * 1024;
 const MAX_FILE_BYTES: Record<ConfigEditFile, number> = { "config.local.json": 1024 * 1024, "sdlc.toml": 64 * 1024 };
 export const BACKUPS_KEPT = 5;
 const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
@@ -32,7 +32,7 @@ const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(canonical(a) ?? null) === JSON.stringify(canonical(b) ?? null);
 
 /** The field a loader's reason names, so a form can show it at that field. */
-export function reasonField(message: string): string | undefined {
+function reasonField(message: string): string | undefined {
   return /\b(instances\.[a-z][a-z0-9-]*(?:\.[A-Za-z_]+)?|review\.[a-z_]+|snapshots\.[a-z_]+|approvals\.[a-z_]+|context\.[a-z_]+|sdlc\.[a-z_]+)\b/.exec(message)?.[1];
 }
 
@@ -224,7 +224,7 @@ export function planConfigEdit(cwd: string, rawRequest: unknown, check: Candidat
 }
 
 const backupDir = (stateDir: string): string => join(stateDir, "config-backups");
-export interface ConfigBackup { name: string; file: ConfigEditFile; at: number; bytes: number }
+interface ConfigBackup { name: string; file: ConfigEditFile; at: number; bytes: number }
 /** The newest backups first, at most `BACKUPS_KEPT` per file. */
 export function configBackups(stateDir: string): ConfigBackup[] {
   let names: string[];

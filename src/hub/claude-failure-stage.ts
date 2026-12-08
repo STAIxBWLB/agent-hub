@@ -1,5 +1,5 @@
-export type ClaudeFailureStage = "pre_permission" | "invalid_permission_request" | "wrapper_refused" | "manual_queue_expired" | "native_error";
-export interface ClaudeFailureEvidence {
+type ClaudeFailureStage = "pre_permission" | "invalid_permission_request" | "wrapper_refused" | "manual_queue_expired" | "native_error";
+interface ClaudeFailureEvidence {
   stage: ClaudeFailureStage;
   requestId?: string;
   instanceId?: string;

@@ -10,11 +10,11 @@ import { isRecord as object } from "../primitives.ts";
  * Everything that comes from an agent (names, descriptions, schemas, the publisher's side-effect declaration) is untrusted text and only ever narrows what is shown.
  */
 
-export const SIDE_EFFECTS = ["read", "write", "external", "destructive"] as const;
+const SIDE_EFFECTS = ["read", "write", "external", "destructive"] as const;
 export type SideEffect = (typeof SIDE_EFFECTS)[number];
-export const CAPABILITY_KINDS = ["command", "skill", "mcp_tool"] as const;
-export const CAPABILITY_SOURCES = ["acp", "codex-skills", "published"] as const;
-export const CAPABILITY_INVOKES = ["native", "prompt"] as const;
+const CAPABILITY_KINDS = ["command", "skill", "mcp_tool"] as const;
+const CAPABILITY_SOURCES = ["acp", "codex-skills", "published"] as const;
+const CAPABILITY_INVOKES = ["native", "prompt"] as const;
 
 export const NAME_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
 export const DESCRIPTION_MAX = 300;
@@ -164,7 +164,7 @@ export function validatePublished(raw: unknown, observedAt: number): CapabilityM
   return buildManifest(candidates, observedAt);
 }
 
-export interface ShareEntry { digest: string; class?: SideEffect }
+interface ShareEntry { digest: string; class?: SideEffect }
 export type ShareConfig = Record<string, Record<string, ShareEntry>>;
 const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
 /** `invocation.share` as written by a person: malformed entries are dropped and say nothing is shared for them; it is never an error that stops the hub. */
@@ -186,7 +186,7 @@ export function readShare(raw: unknown): ShareConfig {
   return out;
 }
 
-export interface Listed { id: string; kind: Capability["kind"]; name: string; description: string; inputSchema?: FlatSchema; class: SideEffect; invoke: Capability["invoke"]; source: Capability["source"]; digest: string }
+interface Listed { id: string; kind: Capability["kind"]; name: string; description: string; inputSchema?: FlatSchema; class: SideEffect; invoke: Capability["invoke"]; source: Capability["source"]; digest: string }
 /**
  * What `peer` offers: the capabilities of its manifest that the person listed BY THIS PEER ID and whose digest still matches. A digest change drops the entry until the person pins the new one, and a peer id
  * never reads another peer's entries (an instance `codex-2` does not inherit `codex`). With no share, or no manifest, the answer is nothing.

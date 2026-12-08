@@ -1,6 +1,6 @@
 import { childEnv } from "./child-process.ts";
 
-export interface CheckResult {
+interface CheckResult {
   code: number | null;
   timedOut: boolean;
   /** Killed because the hub stopped: not a verdict on the work. */
@@ -10,7 +10,7 @@ export interface CheckResult {
 }
 
 /** The part of a `Bun.spawn` child a check reads; tests substitute their own. */
-export interface CheckProcess {
+interface CheckProcess {
   pid: number;
   /** Resolves with the exit code once the child is gone (128 + signal for a signalled child). */
   exited: Promise<number>;

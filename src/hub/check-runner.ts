@@ -32,8 +32,8 @@ export interface RunReceipt extends CheckRequest {
   duration_ms: number; tail: string; output_bytes: number; truncated: boolean; output_withheld: boolean;
   error?: string;
 }
-export interface RunHandle { run: string; done: Promise<RunReceipt> }
-export interface CommandResult { code: number | null; stdout: string; outputBytes?: number }
+interface RunHandle { run: string; done: Promise<RunReceipt> }
+interface CommandResult { code: number | null; stdout: string; outputBytes?: number }
 /** Fixed-argv transport seam. The production implementation below is the only container spawner. */
 export type ContainerCommand = (args: string[], options?: { signal?: AbortSignal; timeoutMs?: number; output?: (data: Buffer) => void; input?: ReadableStream<Uint8Array> }) => Promise<CommandResult>;
 export interface RunnerOptions {
