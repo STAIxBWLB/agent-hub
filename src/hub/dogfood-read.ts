@@ -38,6 +38,7 @@ export function dogfoodLines(file: string, cap = DOGFOOD_BYTE_CAP): Source<strin
   } catch { return missing([]); }
   finally { if (fd !== undefined) closeSync(fd); }
 }
+// used-by: test/dogfood.test.ts
 export function dogfoodEvents(lines: Source<string[]>, since: number, until: number): Source<StampedEvent[]> {
   const out: StampedEvent[] = []; let complete = lines.complete;
   for (const line of lines.data) {
@@ -61,6 +62,7 @@ interface PiiRef { id: number; repo?: string; pr?: number }
  * signals and its sdlc receipt, so only those are read. A row whose signals cannot be read (null, oversized, not a JSON array)
  * could be a PII task, and a PII receipt that cannot be parsed hides its PR: both make the inventory incomplete, as does overflowing MAX_PII.
  */
+// used-by: test/dogfood-read.test.ts
 export function dogfoodPiiInventory(file: string): Source<PiiRef[]> {
   let db: Database | undefined;
   try {
@@ -95,6 +97,7 @@ export function dogfoodPiiInventory(file: string): Source<PiiRef[]> {
  * need all its tasks, so a sibling last updated before `since` must not be dropped. Their overflow shares the MAX_TASKS bound and
  * makes the source incomplete, which turns every board-derived PR metric unknown.
  */
+// used-by: test/dogfood.test.ts
 export function dogfoodTasks(file: string, window?: { since: number; until: number }, linkedPrs: number[] = []): Source<DogfoodTask[]> {
   let db: Database | undefined;
   try {
@@ -179,6 +182,7 @@ export function dogfoodTasks(file: string, window?: { since: number; until: numb
   finally { db?.close(); }
 }
 /** Journal terminal retention is finite: these are retained rows, never whole-window delivery totals. */
+// used-by: test/dogfood.test.ts
 export function dogfoodJournal(file: string, since: number, until: number): Source<{digests:number;held:number;rows:number}> {
   let db: Database | undefined;
   try {
@@ -193,6 +197,7 @@ export function dogfoodJournal(file: string, since: number, until: number): Sour
 }
 const connection = (value: any): any[] | undefined => value?.pageInfo?.hasNextPage === false && Array.isArray(value.nodes) && value.nodes.length <= 100 ? value.nodes : undefined;
 /** Reuse S10 cost readback; supplementary reads carry timestamps/ids only, never comment or issue bodies. */
+// used-by: test/dogfood.test.ts
 export async function dogfoodPrs(repo: string, tasks: Source<DogfoodTask[]>, since: number, until: number, run: SdlcGh = sdlcGh, pii?: Source<PiiRef[]>): Promise<Source<DogfoodPr[]>> {
   // An unknown privacy inventory forbids remote per-PR reads. With the PII inventory (#1147) only it decides privacy, so an incomplete
   // windowed task list no longer blocks them (its links stay unknown elsewhere); without it the task list is the inventory, as before.
@@ -270,6 +275,7 @@ export async function dogfoodPrs(repo: string, tasks: Source<DogfoodTask[]>, sin
   return source(rows,complete);
 }
 /** Row ordinals bind to this invocation's docs file; titles/state prose never enter the exported receipt. */
+// used-by: test/dogfood.test.ts
 export function dogfoodFeatures(file: string): Source<FeatureEvidence[]> {
   const text = dogfoodLines(file,128*1024);
   const mappings: [RegExp,string[],string[]?][] = [
@@ -284,6 +290,7 @@ export function dogfoodFeatures(file: string): Source<FeatureEvidence[]> {
   return {available:text.available,complete:text.complete,data:rows.map((row,index)=>{const rule=mappings.find(([re])=>re.test(row.split("|")[1] ?? ""));return {id:index+1,types:rule?.[1] ?? null,...(rule?.[2] ? {taskEvents:rule[2]} : {})};})};
 }
 /** Data-only profile selection; never load daemon configuration or project adapter modules. */
+// used-by: test/dogfood-profile.test.ts
 export function dogfoodProjectProfile(root: string): Source<ProfileName | null> {
   let selected: ProfileName = "dev";
   for (const name of ["config.json", "config.local.json"]) {

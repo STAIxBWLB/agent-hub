@@ -6,8 +6,8 @@ import { PreEffectToolRefusal } from "./tool-refusal.ts";
  * file. A field the caller left out is omitted, never invented. A field over its limit is refused with the limit named, never cut.
  */
 export const CHECKPOINT_FIELDS = ["done", "in_progress", "next", "verified_by", "traps"] as const;
-export type CheckpointField = (typeof CHECKPOINT_FIELDS)[number];
-export type CheckpointFields = Partial<Record<CheckpointField, string>>;
+type CheckpointField = (typeof CHECKPOINT_FIELDS)[number];
+type CheckpointFields = Partial<Record<CheckpointField, string>>;
 
 /** The heading each field renders under, and the heading the checkpoint request asks the agent to use in `.agenthub/checkpoint.md`. */
 export const CHECKPOINT_HEADINGS: Record<CheckpointField, string> = { done: "Done", in_progress: "In progress", next: "Next", verified_by: "Verified by", traps: "Traps" };
@@ -20,6 +20,7 @@ export const CHECKPOINT_FIELD_MAX_LINE_CHARS = 200;
  * to 3000 characters, so a longer structured checkpoint would lose its last field (`traps`) silently. A summary-only call keeps its
  * existing behavior and is not held to this number.
  */
+// used-by: test/checkpoint-fields.test.ts
 export const CHECKPOINT_TOTAL_MAX_CHARS = 3000;
 
 const chars = (text: string): number => [...text].length;

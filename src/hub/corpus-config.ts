@@ -1,6 +1,7 @@
 // agent-hub #510 (hub task #331): the `corpus` config block. Pure on purpose: it is read by the config schema, which the Claude channel bundle reaches, so it
 // imports nothing that touches the file system. The index and the vault refusal are in `corpus.ts`.
 
+// used-by: test/corpus.test.ts
 export const MAX_CORPUS_ROOTS = 16;
 const MAX_CORPUS_PATH_CHARS = 1024;
 

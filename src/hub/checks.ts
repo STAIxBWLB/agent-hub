@@ -18,6 +18,7 @@ interface CheckProcess {
   stdout: ReadableStream<Uint8Array>;
   stderr: ReadableStream<Uint8Array>;
 }
+// used-by: test/checks.test.ts
 export type CheckSpawn = (argv: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => CheckProcess;
 
 /**

@@ -6,8 +6,10 @@ import { VERSION } from "../version.ts";
 import { HUB_DB_BUSY_TIMEOUT_MS } from "./db-timeout.ts";
 
 /** Bump only for an incompatible hub.db format; compatible releases keep the introducing version. */
+// used-by: test/board-schema-guard.test.ts
 export const HUB_DB_SCHEMA = 2;
 /** New/legacy databases keep format 1 until an incompatible record is committed. */
+// used-by: test/board-schema-guard.test.ts
 export const HUB_DB_BASE_SCHEMA = 1;
 /** schema is the maximum supported format, never a request to migrate an existing compatible database. */
 interface HubDbSchemaReader { schema: number; version: string }
@@ -16,6 +18,7 @@ interface HubDatabaseOptions {
   create?: boolean;
   reader?: HubDbSchemaReader;
 }
+// used-by: test/board-schema-guard.test.ts
 export class HubDbSchemaError extends Error {
   readonly code = "HUB_DB_SCHEMA";
   constructor(message: string, readonly requiredVersion?: string) { super(message); this.name = "HubDbSchemaError"; }

@@ -54,6 +54,7 @@ export async function retryLaunchConnect<T>(attempt: (timeoutMs: number) => Prom
   }
 }
 
+// used-by: test/invocations-daemon.test.ts
 export interface Hello {
   /** `tools`: acts for `peer` (task tools, hub_send) without being a delivery target: the MCP server Kimi and Codex run. */
   role: "peer" | "console" | "tools";
@@ -132,6 +133,7 @@ const instancePins = new Map<string, { instanceId: string }>();
 
 /** Maximum supported 3600 s approval plus admission/transport margin; applies to every hub_invoke client path. */
 export const INVOCATION_CONTROL_TIMEOUT_MS = 3_665_000;
+// used-by: test/questions-daemon.test.ts
 export function controlRequestTimeout(msg: Record<string, unknown>, requested = 30_000): number {
   if (msg.t === "task" && msg.op === "hub_ask" && requested !== 0) return Math.max(Number.isFinite(requested) ? requested : 0, QUESTION_CONTROL_TIMEOUT_MS);
   if (msg.t === "task" && msg.op === "hub_task_handoff" && requested !== 0) return Math.max(Number.isFinite(requested) ? requested : 0, HANDOFF_CONTROL_TIMEOUT_MS);
@@ -148,12 +150,13 @@ export const HANDOFF_REQUEST_MS = 30_000;
 export const HANDOFF_LOOKUP_CONNECT_MS = 3_000;
 export const HANDOFF_LOOKUP_REQUEST_MS = 5_000;
 /** Two attempts, one by-key lookup, and a margin for the hello and the reply to travel back. */
+// used-by: test/handoff-core.test.ts
 export const HANDOFF_CONTROL_TIMEOUT_MS = 2 * (HANDOFF_CONNECT_MS + HANDOFF_REQUEST_MS) + HANDOFF_LOOKUP_CONNECT_MS + HANDOFF_LOOKUP_REQUEST_MS + 12_000;
 /**
  * #1053: `hub_ask` holds its request open for the daemon's bounded wait (at most `QUESTION_WAIT_MAX_MS`) plus a margin, so the client's own 30 s cap never turns a
  * working wait into "no answer from the hub". The daemon, not this bound, decides when the wait ends.
  */
-export const QUESTION_WAIT_MAX_MS = 600_000;
+const QUESTION_WAIT_MAX_MS = 600_000;
 export const QUESTION_CONTROL_TIMEOUT_MS = QUESTION_WAIT_MAX_MS + 15_000;
 
 

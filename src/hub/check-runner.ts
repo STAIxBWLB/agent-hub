@@ -12,11 +12,13 @@ import { installScriptsRefused } from "./install-policy.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
 import { processLiveness, processSignature } from "../pi/process-signature.ts";
 
+// used-by: test/pi-capabilities-daemon.test.ts
 export const CHECK_IMAGE = "oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d";
 const NETWORK = "agenthub-check";
 const DAY = 86_400_000;
 const MAX_OUTPUT = 1_048_576;
 export interface RunnerState { available: boolean; reason?: string; platform?: string; checkedAt?: number }
+// used-by: test/pi-capabilities-daemon.test.ts
 export interface CheckRequest {
   task: number; owner: string; generation: number | string; updated: number | string;
   /** Internal board history revision, never part of an agent receipt projection. */
@@ -35,6 +37,7 @@ export interface RunReceipt extends CheckRequest {
 interface RunHandle { run: string; done: Promise<RunReceipt> }
 interface CommandResult { code: number | null; stdout: string; outputBytes?: number }
 /** Fixed-argv transport seam. The production implementation below is the only container spawner. */
+// used-by: test/terminal-compaction.test.ts
 export type ContainerCommand = (args: string[], options?: { signal?: AbortSignal; timeoutMs?: number; output?: (data: Buffer) => void; input?: ReadableStream<Uint8Array> }) => Promise<CommandResult>;
 export interface RunnerOptions {
   projectDir: string; stateDir: string; storageDir: string; projectKey: string;
@@ -632,11 +635,13 @@ export function remoteRunnerConfig(value: unknown): RemoteRunnerConfig {
   return { host: raw.host, image: raw.image, root: raw.root };
 }
 /** OpenSSH joins its remote argv into a shell command. Quote every token, including fixed Docker arguments. */
+// used-by: test/check-runner-remote.test.ts
 export function remoteDockerArgs(host: string, args: readonly string[], mergeStderr = false): string[] {
   const quote = (word: string) => `'${word.replaceAll("'", `'"'"'`)}'`;
   return ["-T", "-a", "-x", "-o", "ClearAllForwardings=yes", "-o", "PermitLocalCommand=no", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", host, `docker ${args.map(quote).join(" ")}${args[0] === "exec" && mergeStderr ? " 2>&1" : ""}`];
 }
 /** Darwin's system tar is bsdtar even when a GNU tar shim comes first on PATH. */
+// used-by: test/check-runner-remote.test.ts
 export function remoteArchiveArgs(projectDir: string, source: string, platform: NodeJS.Platform = process.platform): string[] {
   const executable = platform === "darwin" ? "/usr/bin/tar" : hostExecutable("tar", projectDir);
   const metadata = platform === "darwin"
@@ -683,14 +688,17 @@ function runRemoteDocker(executable: string, remote: RemoteRunnerConfig, args: s
 const DEPENDENCY_PREFIX = "agenthub-check-deps-";
 const DEPS_PROJECT = "agenthub.deps.project", DEPS_KEY = "agenthub.deps.key";
 /** Newest dependency volumes kept per project, the current one included; older ones are pruned. */
+// used-by: test/check-runner-remote.test.ts
 export const KEEP_DEPENDENCY_VOLUMES = 3;
 /** Content key of a dependency volume: the commit's lockfile hash, Bun version, image architecture and image digest. */
+// used-by: test/check-runner-remote.test.ts
 export function dependencyKey(parts: { lockfile: string; manifest: string; bun: string; arch: string; image: string }): string {
   return createHash("sha256").update(["agenthub-deps-v2", parts.lockfile, parts.manifest, parts.bun, parts.arch, parts.image].join("\n")).digest("hex");
 }
 /** Files besides bun.lock that decide what `bun install --frozen-lockfile` produces: manifests, Bun and registry config, patches. */
 const INSTALL_INPUT = /(?:^|\/)(?:package\.json|bunfig\.toml|\.npmrc)$|^patches\//;
 /** Hash of every install-affecting file in the staged source, by path and content, so a changed manifest or config never reuses a volume. */
+// used-by: test/pi-task-dependencies.test.ts
 export async function dependencyManifest(source: string): Promise<string> {
   const files: string[] = [];
   const walk = async (dir: string, prefix: string): Promise<void> => {
@@ -717,6 +725,7 @@ export async function dependencyManifest(source: string): Promise<string> {
   }
   return digest.digest("hex");
 }
+// used-by: test/check-runner-remote.test.ts
 export function dependencyVolume(projectKey: string, key: string): string { return `${DEPENDENCY_PREFIX}${projectKey}-${key.slice(0, 32)}`; }
 /** Distinguish transport failures from deterministic request/snapshot refusals without leaking remote stderr. */
 class RemoteTransportError extends Error { constructor() { super("remote runner unavailable"); } }
@@ -724,6 +733,7 @@ class RemoteTransportError extends Error { constructor() { super("remote runner 
 class RemoteDependencyError extends Error { constructor() { super("remote dependencies unavailable"); } }
 
 /** Same production strategy for transport-only component/native checks; production uses RemoteRunner's dependency gate. */
+// used-by: test/check-runner-remote.test.ts
 export function remoteRunnerTransport(options: RunnerOptions): RunnerTransport {
   if (!/^[A-Za-z0-9_-]+$/.test(options.projectKey)) throw new Error("invalid project key");
   const remote = remoteRunnerConfig(options.remote), digest = remote.image.slice(remote.image.indexOf("@") + 1);

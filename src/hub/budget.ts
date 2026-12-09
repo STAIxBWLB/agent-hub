@@ -83,6 +83,7 @@ interface BudgetRenewalResult {
   moved: Pick<Moved, "id" | "to" | "from" | "role">[];
 }
 
+// used-by: test/budget-renew.test.ts
 export type BudgetLedgerEntry =
   | { type: "budget_renew"; peer: PeerId; mode: RenewalMode; by: "person" }
   | { type: "budget_pause"; peer: PeerId; reason: string; window: string; resetsAt: number; by: "hub" | "person" }

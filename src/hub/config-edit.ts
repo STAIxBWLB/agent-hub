@@ -23,10 +23,13 @@ export type CandidateCheck = (file: ConfigEditFile, text: string | null) => void
 const MAX_EDIT_SETS = 16;
 const MAX_VALUE_BYTES = 16 * 1024;
 const MAX_FILE_BYTES: Record<ConfigEditFile, number> = { "config.local.json": 1024 * 1024, "sdlc.toml": 64 * 1024 };
+// used-by: test/structural-config-edit.test.ts
 export const BACKUPS_KEPT = 5;
 const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
+// used-by: test/structural-config-edit.test.ts
 export const fileRevision = (text: string | null): string => text === null ? "absent" : sha(text);
 /** A short, stable hash of a value for the audit event: the value itself never enters it. */
+// used-by: test/structural-config-edit.test.ts
 export const valueHash = (value: unknown): string | null => value === undefined ? null : sha(JSON.stringify(canonical(value))).slice(0, 16);
 const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical) : isObject(value) ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(canonical(a) ?? null) === JSON.stringify(canonical(b) ?? null);
@@ -55,6 +58,7 @@ export function readEditable(cwd: string, file: ConfigEditFile): string | null {
 }
 /** The revisions for a view: a file that cannot be read safely is `unavailable`, so one bad file never takes the whole Settings view down. */
 export const viewRevisions = (cwd: string): Record<ConfigEditFile, string> => Object.fromEntries(CONFIG_EDIT_FILES.map(file => { try { return [file, fileRevision(readEditable(cwd, file))]; } catch { return [file, "unavailable"]; } })) as Record<ConfigEditFile, string>;
+// used-by: test/sdlc-configure.test.ts
 export const editRevisions = (cwd: string): Record<ConfigEditFile, string> => Object.fromEntries(CONFIG_EDIT_FILES.map(file => [file, fileRevision(readEditable(cwd, file))])) as Record<ConfigEditFile, string>;
 
 /** Strict shape of an untrusted request: unknown fields are refused, never dropped. */

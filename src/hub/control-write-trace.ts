@@ -16,8 +16,10 @@ type ControlWritePhase = typeof CONTROL_WRITE_PHASES[number];
 const CONTROL_WRITE_SLOW_MS = 1_000;
 const CONTROL_WRITE_LOOP_DELAY_MS = 250;
 const CONTROL_WRITE_SAMPLE_MS = 100;
+// used-by: test/control-write-trace.test.ts
 export const CONTROL_WRITE_MAX_LINE_BYTES = 2_048;
 const CONTROL_WRITE_MAX_DURATION_MS = 86_400_000;
+// used-by: test/control-write-trace.test.ts
 export const CONTROL_WRITE_REQUEST_MAX_AGE_MS = 5 * 60_000;
 
 const MAX_ACTIVE_REQUESTS = 128;

@@ -8,6 +8,7 @@ import { hubGitSync } from "./git.ts";
  * goes, or how far the local worker's sandbox reaches (issue #17). Only a file git confirms nobody committed may set
  * them; a cloned repository would otherwise choose them for the owner's machine.
  */
+// used-by: test/start-modes.test.ts
 export const MACHINE_LOCAL = [
   "kimi_cmd",
   "permission_modes",

@@ -13,6 +13,7 @@ import { realPath } from "./project.ts";
 import { sbplString } from "../local/deny.ts";
 import { sandboxCommandEnvironment } from "../local/shell-environment.ts";
 
+// used-by: test/claude-shell-wrapper.test.ts
 export interface ShellGrant {
   peer: string; task: number; generation: string; root: string; branch: string;
   executable: string; argv: readonly string[]; env: Readonly<Record<string, string>>;

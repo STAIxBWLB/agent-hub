@@ -11,7 +11,9 @@ import { VERSION } from "../version.ts";
  * daemon itself carries only a few lines of wiring: who may edit (authority), the typed confirmation for tier 3, the hold during
  * recovery or shutdown, the audit event and the scoped reload that applies or marks each key.
  */
+// used-by: test/structural-config-host.test.ts
 export type EditAuthority = "ordinary" | "settings" | "terminal";
+// used-by: test/sdlc-configure.test.ts
 export interface ConfigEditHost {
   cwd: string;
   stateDir: string;

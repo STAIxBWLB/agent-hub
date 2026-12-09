@@ -12,6 +12,7 @@ export const MATRIX_ENVIRONMENTS = ["terminal", "orca", "headless"] as const;
 export type MatrixEnvironment = typeof MATRIX_ENVIRONMENTS[number];
 const MATRIX_POINTS = ["tool-approval", "classed-action", "hub-tools", "session-start", "tui-open", "mode-confirmation", "approval-expiry", "unattended", "settings-raise", "task-flow", "merge", "release"] as const;
 /** The two points every peer kind needs a row for in every environment it can run in. */
+// used-by: test/confirmation-matrix.test.ts
 export const REQUIRED_POINTS = ["tool-approval", "classed-action"] as const;
 const HUB_SEES = ["yes", "partial", "no", "unknown", "not-applicable"] as const;
 const ASKED_BY = ["hub-console", "native-tui", "native-and-hub", "none", "unknown"] as const;
@@ -68,11 +69,13 @@ export interface ConfirmationMatrix {
   rows: ConfirmationRow[];
 }
 /** What the registry says about one kind, the facts the matrix's `kinds` block must equal. */
+// used-by: test/confirmation-matrix.test.ts
 export interface CatalogKind { kind: string; forms: string[]; extraForms: string[]; conductorStartable: boolean; pullOnlyForms: string[]; hubMode: typeof HUB_MODES[number] }
 
 export const confirmationMatrix = (): ConfirmationMatrix => matrixJson as unknown as ConfirmationMatrix;
 
 /** The catalog's kinds as the registry declares them now. A form a kind only has as a declared instance or an explicit start is `extraForms`. */
+// used-by: test/confirmation-matrix.test.ts
 export function catalogKinds(): CatalogKind[] {
   return ADAPTERS.map((definition): CatalogKind => ({
     kind: definition.kind,
@@ -88,6 +91,7 @@ const same = (left: readonly string[], right: readonly string[]): boolean => lef
 const oneOf = <T extends string>(list: readonly T[], value: unknown): value is T => typeof value === "string" && (list as readonly string[]).includes(value);
 
 /** Every kind and environment the rows cover, or name: a pair with neither the two required points nor an `unavailable` entry is a gap. */
+// used-by: test/confirmation-matrix.test.ts
 export function missingCoverage(matrix: ConfirmationMatrix, kinds: readonly string[]): string[] {
   const missing: string[] = [];
   for (const kind of kinds) {
@@ -103,6 +107,7 @@ export function missingCoverage(matrix: ConfirmationMatrix, kinds: readonly stri
 }
 
 /** The rows that apply to `kind` in `environment`, in file order. Hub rows (`kind: hub`) answer for the hub itself. */
+// used-by: test/confirmation-matrix.test.ts
 export function rowsFor(matrix: ConfirmationMatrix, kind: string, environment: MatrixEnvironment): ConfirmationRow[] {
   return matrix.rows.filter(row => row.kinds.includes(kind) && row.environments.includes(environment));
 }
@@ -111,6 +116,7 @@ export function rowsFor(matrix: ConfirmationMatrix, kind: string, environment: M
  * Structural problems of the matrix against the registry's catalog, empty when sound. Pure: no file or process access.
  * `evidence` needles are checked by `evidenceProblems` (it reads files).
  */
+// used-by: test/confirmation-matrix.test.ts
 export function validateConfirmationMatrix(value: unknown, catalog: readonly CatalogKind[] = catalogKinds()): string[] {
   if (!isObject(value)) return ["the matrix must be an object"];
   const problems: string[] = [];
@@ -189,6 +195,7 @@ export function validateConfirmationMatrix(value: unknown, catalog: readonly Cat
 }
 
 /** Evidence items whose file or needle no longer exists. `read` returns a file's text, or undefined when there is none. */
+// used-by: test/confirmation-matrix.test.ts
 export function evidenceProblems(matrix: ConfirmationMatrix, read: (file: string) => string | undefined): string[] {
   const problems: string[] = [];
   const cache = new Map<string, string | undefined>();

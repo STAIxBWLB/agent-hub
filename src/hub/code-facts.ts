@@ -11,6 +11,7 @@ import { releaseTrackedClean } from "./release-worktree.ts";
 export interface CodeSymbol { name: string; kind: string; path: string; line: number; endLine?: number; ambiguous: boolean; change: "unknown" }
 export type CodeFactResult<T> = { state: "known"; value: T } | { state: "unknown" };
 interface CodeLocation { repo: string; head: string; private?: boolean; priority?: "optional" }
+// used-by: test/code-facts-priority-684.test.ts
 export const OPTIONAL_CODE_UNKNOWN_TTL_MS = 5000;
 const unknown = (): {state:"unknown"} => ({state:"unknown"});
 const SHA = /^[a-f0-9]{40}$/;

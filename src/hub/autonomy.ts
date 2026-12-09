@@ -8,12 +8,15 @@ export type AutonomyEnvironment = string;
 type AutonomyForm = "tui" | "headless";
 export interface AutonomyOperation { key: string; value: unknown; store: "config" | "runtime" }
 interface AutonomySetting { store: "config" | "runtime"; values?: readonly string[]; locked?: string }
+// used-by: test/autonomy.test.ts
 export type AutonomySettingLookup = (key: string) => AutonomySetting | undefined;
+// used-by: test/autonomy.test.ts
 export interface AutonomyKindPreset {
   permission: Record<AutonomyForm, PermissionMode | null>;
   start: Record<MatrixEnvironment, AutonomyForm | null> & Record<string, AutonomyForm | null>;
 }
 interface AutonomyEnvironmentPreset { matrixEnvironment: MatrixEnvironment; aliases: string[]; terminalOpen: string[] | null; instruction: string; detect: { priority: number; variable?: string; terminal?: boolean } }
+// used-by: test/autonomy.test.ts
 export interface AutonomyPreset {
   schema: 1;
   issue: string;
@@ -73,6 +76,7 @@ export function autonomyEnvironment(env: NodeJS.ProcessEnv, terminal: boolean, p
 }
 
 /** Pure, closed-data validation. A new catalog kind needs preset data, never a new kind branch. */
+// used-by: test/autonomy.test.ts
 export function validateAutonomyPreset(value: unknown, matrix: ConfirmationMatrix = confirmationMatrix()): string[] {
   if (!object(value)) return ["autonomy preset must be an object"];
   const problems: string[] = [];

@@ -14,6 +14,7 @@ export interface BudgetPeerNote {
 /** What the Kimi count can say now (`KimiUsage.status`): a reason code at most. */
 type KimiSourceState = { state: "off" | "waiting" | "counting" } | { state: "unreadable"; reason: string };
 
+// used-by: test/budget-sources.test.ts
 export interface BudgetNoteInput {
   /** The peers to describe: the attached ones, and any with a reading. */
   peers: readonly string[];
@@ -27,6 +28,7 @@ export interface BudgetNoteInput {
 }
 
 /** `1.2M`, `340k`, `812`: a count a person reads at a glance. */
+// used-by: test/budget-sources.test.ts
 export function compactTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1).replace(/\.0$/, "")}M`;
   if (n >= 10_000) return `${Math.round(n / 1000)}k`;
@@ -35,6 +37,7 @@ export function compactTokens(n: number): string {
 }
 
 /** The line for a peer that has no windows, or undefined when its windows already say everything. */
+// used-by: test/budget-sources.test.ts
 export function budgetNote(peer: string, input: BudgetNoteInput): BudgetPeerNote | undefined {
   const definition = input.definition(peer), budget = definition?.budget;
   if (!budget) return undefined;

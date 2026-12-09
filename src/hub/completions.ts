@@ -13,6 +13,7 @@
  */
 
 /** The facts one settle check reads, all counts the daemon already holds. */
+// used-by: test/completions.test.ts
 export interface SettleFacts {
   /** The adapter's settle signal fired for the run's last turn (a verified native Stop, `turn/completed`, `agent_settled`, a route outcome, a prompt response, `message_stop`). */
   signal: boolean;

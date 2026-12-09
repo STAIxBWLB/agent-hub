@@ -71,6 +71,7 @@ export class ContextWindows {
 }
 
 /** Host-only snapshot: session identifiers never enter routing traces or task history. */
+// used-by: test/context-admission.test.ts
 export interface ContextAdmissionSnapshot {
   reading?: ContextReading;
   sessionId?: string;

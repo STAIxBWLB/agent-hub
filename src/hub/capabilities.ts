@@ -16,9 +16,12 @@ const CAPABILITY_KINDS = ["command", "skill", "mcp_tool"] as const;
 const CAPABILITY_SOURCES = ["acp", "codex-skills", "published"] as const;
 const CAPABILITY_INVOKES = ["native", "prompt"] as const;
 
+// used-by: test/capabilities.test.ts
 export const NAME_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
+// used-by: test/capabilities.test.ts
 export const DESCRIPTION_MAX = 300;
 /** A listing is bounded: no source can make the hub hold or show an unbounded manifest. */
+// used-by: test/capabilities.test.ts
 export const MAX_CAPABILITIES = 128;
 const MAX_SCHEMA_PROPERTIES = 16;
 const MAX_SCHEMA_ENUM = 32;
@@ -60,17 +63,20 @@ export function canonical(value: unknown): string {
  * The digest pins what a person agreed to: the identity of the capability, what it takes, the declared class, where it came from and how it is run. The description is NOT in it: it is capped untrusted text
  * a source may reword freely, so rewording must not unlist an entry, while a changed schema, class, source or invoke form must.
  */
+// used-by: test/capabilities.test.ts
 export function capabilityDigest(c: Pick<Capability, "kind" | "name" | "inputSchema" | "sideEffect" | "source" | "invoke">): string {
   return `sha256:${createHash("sha256").update(canonical({ kind: c.kind, name: c.name, inputSchema: c.inputSchema ?? null, sideEffect: c.sideEffect ?? null, source: c.source, invoke: c.invoke })).digest("hex")}`;
 }
 
 /** Agent text shown to another model: control and bidirectional characters out, header forgery quoted, whitespace collapsed, cut by code point. */
+// used-by: test/capabilities.test.ts
 export function cleanDescription(raw: unknown): string {
   const text = typeof raw === "string" ? raw : "";
   return Array.from(sanitize(text.replace(CONTROL, " ")).replace(/\s+/g, " ").trim()).slice(0, DESCRIPTION_MAX).join("");
 }
 
 /** A flat object of strings, numbers, booleans and string enums, nothing nested, nothing extra. Anything else is not a schema this hub will carry. */
+// used-by: test/capabilities.test.ts
 export function flatSchema(raw: unknown): FlatSchema | undefined {
   if (!object(raw) || raw.type !== "object" || raw.additionalProperties !== false || !object(raw.properties)) return undefined;
   const names = Object.keys(raw.properties);
@@ -99,6 +105,7 @@ export function flatSchema(raw: unknown): FlatSchema | undefined {
 }
 
 /** A class a side wrote: absent stays absent (it contributes nothing, O6), but a value that is not one of the four reads as the most dangerous one. */
+// used-by: test/capabilities.test.ts
 export function declaredClass(raw: unknown): SideEffect | undefined {
   if (raw === undefined) return undefined;
   return typeof raw === "string" && (SIDE_EFFECTS as readonly string[]).includes(raw) ? raw as SideEffect : "destructive";
@@ -114,6 +121,7 @@ export function effectiveClass(declared: SideEffect | undefined, person: unknown
 
 export interface Candidate { kind: unknown; name: unknown; description?: unknown; inputSchema?: unknown; sideEffect?: unknown; source: Capability["source"]; invoke: Capability["invoke"] }
 /** One capability from one source, made safe, or undefined when it is not a capability this hub will carry. The id is derived, never taken from the source. */
+// used-by: test/capabilities.test.ts
 export function buildCapability(candidate: Candidate): Capability | undefined {
   if (!(CAPABILITY_KINDS as readonly unknown[]).includes(candidate.kind) || typeof candidate.name !== "string" || !NAME_RE.test(candidate.name)) return undefined;
   let inputSchema: FlatSchema | undefined;
