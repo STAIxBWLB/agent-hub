@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { createHash } from "node:crypto";
+import { idFor } from "./project-id.ts";
 import { canonicalPath, hubHome, projectRoot } from "./project.ts";
 import { recoverProjectMove } from "./project-move.ts";
 import { processLiveness } from "../pi/process-signature.ts";
@@ -39,7 +39,7 @@ function projectFromRow(raw: Record<string, unknown>): Project {
   return project;
 }
 
-export const idFor = (root: string) => `p_${createHash("sha256").update(root).digest("hex").slice(0, 24)}`;
+export { idFor } from "./project-id.ts";
 // Preserve the original identifier of missing legacy checkouts as a reservation.
 const legacyRoot = (path: string) => { try { return realpathSync(path); } catch { return resolve(path); } };
 const canonicalState = canonicalPath;

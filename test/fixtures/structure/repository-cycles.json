@@ -1,8 +1,1 @@
-[
-  "src/hub/conductor.ts -> src/hub/tasks.ts",
-  "src/hub/project-move.ts -> src/hub/registry.ts",
-  "src/hub/registry.ts -> src/hub/project-move.ts",
-  "src/hub/sdlc.ts -> src/hub/workflow.ts",
-  "src/hub/tasks.ts -> src/hub/conductor.ts",
-  "src/hub/workflow.ts -> src/hub/sdlc.ts"
-]
+[]
