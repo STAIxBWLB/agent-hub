@@ -1,6 +1,6 @@
 import { isAbsolute } from "node:path";
-import { childEnv } from "./child-process.ts";
-import { withoutOrcaEnv } from "./orca-env.ts";
+import { childEnv } from "../../hub/child-process.ts";
+import { withoutOrcaEnv } from "../../hub/orca-env.ts";
 
 const accountHomes = {
   claude: "CLAUDE_CONFIG_DIR",
@@ -128,3 +128,6 @@ export async function applySuiteLaunchPlan(
   if (plan.status !== "off") log(`suite launch plan ${plan.status}; using the current launch settings (check asuite govern status)`);
   return { env: {}, args: [], account: null };
 }
+
+export const applyCodexSuiteLaunchPlan = applySuiteLaunchPlan.bind(undefined, "codex");
+export const applyPiSuiteLaunchPlan = applySuiteLaunchPlan.bind(undefined, "pi");

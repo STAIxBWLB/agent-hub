@@ -1,4 +1,4 @@
-import { applySuiteLaunchPlan } from "../hub/suite-launch-plan.ts";
+import { applySuiteLaunchPlan } from "./definitions/native-suite-launch.ts";
 import { nativeActivity, type ActivityTable } from "./definitions/native-activity.ts";
 import { activityText, updateActivity, type Activity, type ActivityKind } from "../hub/activity.ts";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";

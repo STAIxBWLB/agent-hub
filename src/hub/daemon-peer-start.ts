@@ -1,5 +1,5 @@
 import { kimiUsageHome } from "./kimi-usage.ts";
-import { applySuiteLaunchPlan, isGovernedKind } from "./suite-launch-plan.ts";
+import { applyCodexSuiteLaunchPlan, applySuiteLaunchPlan, isGovernedKind } from "../adapters/definitions/native-suite-launch.ts";
 import type { ModelOverrideLatches } from "./model-overrides.ts";
 import type { PermissionResult } from "./daemon-capability-runtime.ts";
 import type { TextProjections } from "./text-projection.ts";
@@ -314,7 +314,7 @@ export function createDaemonCodexAppserver(scope: CodexAppserverScope) {
     let codexSteering = false;
     const accountEnv = scope.instanceAccountEnv(peer);
     // The suite accepts native user choices here. The app-server verb and the hub's own MCP overrides are added below.
-    const plan = await applySuiteLaunchPlan("codex", scope.opts.cwd,
+    const plan = await applyCodexSuiteLaunchPlan(scope.opts.cwd,
       [...(args.model ? ["--model", args.model] : []), ...(args.sessionId ? ["resume", args.sessionId] : [])],
       { ...process.env, ...scope.ctx.env, ...accountEnv }, scope.log, true);
     startCurrent?.();

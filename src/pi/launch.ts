@@ -1,7 +1,7 @@
 import { ADAPTERS } from "../adapters/registry.ts";
 import { join } from "node:path";
 import { peerChildEnv } from "../hub/child-process.ts";
-import { applySuiteLaunchPlan } from "../hub/suite-launch-plan.ts";
+import { applyPiSuiteLaunchPlan } from "../adapters/definitions/native-suite-launch.ts";
 import type { PiOptions, PiModelDescriptor, PiTuiLaunch } from "../adapters/pi.ts";
 
 const modelFor = (backend: PiOptions["backend"], models: PiModelDescriptor[]): string => {
@@ -31,7 +31,7 @@ export async function applyManagedPiLaunch(
   log: (message: string) => void,
 ): Promise<{ launch: PiTuiLaunch; account: string | null }> {
   const preset = { ...inherited, PI_CODING_AGENT_DIR: launch.env.PI_CODING_AGENT_DIR };
-  const plan = await applySuiteLaunchPlan("pi", projectRoot, launch.args, preset, log);
+  const plan = await applyPiSuiteLaunchPlan(projectRoot, launch.args, preset, log);
   const env = { ...plan.env, ...launch.env };
   return { launch: { ...launch, env }, account: plan.account };
 }

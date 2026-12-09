@@ -1,5 +1,5 @@
 import { claudeSuiteAccount, type ClaudeSuiteAccount } from "../../hub/claude-suite-account.ts";
-import { applySuiteLaunchPlan } from "../../hub/suite-launch-plan.ts";
+import { applySuiteLaunchPlan } from "./native-suite-launch.ts";
 import { classifyClaudeParentCommand } from "../claude-channel-evidence.ts";
 import { retainedLaunchWarning } from "./native-cli-retained.ts";
 import { readFileSync } from "node:fs";

@@ -6,7 +6,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { applySuiteLaunchPlan, readSuiteLaunchPlan } from "../src/hub/suite-launch-plan.ts";
+import { applySuiteLaunchPlan, readSuiteLaunchPlan } from "../src/adapters/definitions/native-suite-launch.ts";
 import { shellQuote } from "../src/cli/shell-quote.ts";
 import { applyManagedPiLaunch, buildPiLaunch } from "../src/pi/launch.ts";
 import { ControlClient, readControl } from "../src/hub/control-client.ts";
@@ -15,14 +15,19 @@ import { realPath } from "../src/hub/project.ts";
 
 function fixture(output: unknown) {
   const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-suite-plan-")));
-  writeFileSync(join(cwd, "asuite"), [
+  const binary = join(cwd, "asuite");
+  const env = { PATH: cwd, HOME: cwd };
+  writeFileSync(binary, [
     "#!/bin/sh",
+    'if [ "$1" = "--fixture-ready" ]; then exit 0; fi',
     'printf "%s\\n" "$@" > "$PWD/asuite-args"',
     'printf "%s" "$PI_CODING_AGENT_DIR" > "$PWD/asuite-pi-dir"',
     'printf "%s" "$AGENTHUB_PI_BRIDGE_TOKEN" > "$PWD/asuite-bridge-token"',
     `printf "%s" ${shellQuote(JSON.stringify(output))}`,
   ].join("\n"), { mode: 0o700 });
-  return { cwd, env: { PATH: cwd, HOME: cwd }, close: () => rmSync(cwd, { force: true, recursive: true }) };
+  // Warm the script's first native exec on macOS outside the production governor deadline.
+  expect(Bun.spawnSync([binary, "--fixture-ready"], { cwd, env }).exitCode).toBe(0);
+  return { cwd, env, close: () => rmSync(cwd, { force: true, recursive: true }) };
 }
 
 test("a managed Pi launch passes its own agent directory as a preset and applies no suite account label", async () => {

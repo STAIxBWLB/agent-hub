@@ -1,4 +1,4 @@
-import { applySuiteLaunchPlan } from "../hub/suite-launch-plan.ts";
+import { applySuiteLaunchPlan } from "./definitions/native-suite-launch.ts";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { renderDigest, replyAudience, replyParent, sanitize, type Envelope, type PeerId } from "../hub/envelope.ts";

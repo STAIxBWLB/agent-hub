@@ -1,4 +1,4 @@
-import { applySuiteLaunchPlan } from "../hub/suite-launch-plan.ts";
+import { applySuiteLaunchPlan } from "./definitions/native-suite-launch.ts";
 import type { ModelOverrideSelection } from "./registry-types.ts";
 import { isNativeModelToken } from "./model-token.ts";
 import { randomUUID } from "node:crypto";
