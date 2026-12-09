@@ -3364,7 +3364,7 @@ export class Tasks {
     if (prepared) {
       opts.current?.();
       const current = this.d.board.get(task.id);
-      if (!current || current.history.length !== task.history.length || current.planningRevision !== task.planningRevision) {
+      if (!current || !this.ownerAssignmentCurrent(task, current) || current.planningRevision !== task.planningRevision) {
         if (opts.refuseNamed || opts.plannerPull) throw new PreEffectToolRefusal(`task changed during route admission; read ahub task show ${task.id} before retrying`);
         return current ?? task;
       }

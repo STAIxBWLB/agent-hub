@@ -301,3 +301,36 @@ test("a route that changes during the brief holds the proposal before assignment
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("quiet history written during a route-gated brief keeps the initial offer", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-route-quiet-"));
+  const board = new Board(join(dir, "board.db"));
+  const bus = new Bus({ batchMs: 0 });
+  const peer = new RouteOfferPeer("codex");
+  bus.add(peer);
+  const tasks = new Tasks({
+    board, bus, cwd: dir, project: "route-probe", routing: () => loadRouting(dir), notify: () => {},
+    ownerRouteReady: () => true,
+    briefs: { forTask: async (_peer: string, task: { id: number }) => {
+      await Promise.resolve();
+      board.update(task.id, "hub", "reviewer changed", { reviewer: "claude" });
+      board.update(task.id, "hub", "check finished late", {}, "check result recorded");
+      return "prepared brief";
+    } } as never,
+  });
+  try {
+    await peer.start();
+    const task = await tasks.propose("user", { title: "route remains verified through bookkeeping", class: "implement", owner: "codex" });
+    expect(task.owner).toBe("codex");
+    expect(board.get(task.id)?.reviewer).toBe("claude");
+    expect(board.get(task.id)?.offer).toMatchObject({ owner: "codex" });
+    await untilExpectDeadline3000Sleep5P1(() => peer.offers.some(env => env.kind === "task"));
+    expect(peer.offers.filter(env => env.kind === "task").map(env => env.body)).toEqual([expect.stringContaining("reviewer claude")]);
+    expect(board.stall(task.id)).toBeUndefined();
+  } finally {
+    await peer.stop();
+    bus.closeJournal();
+    board.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
