@@ -210,6 +210,7 @@ const SECTIONS: [string, [usage: string, description: string][]][] = [
     ["ahub usage limits [--peer <id>] [--limit <n>] [--json] [--color=auto|always|never]", "current quota windows and the history of pauses, resumes and resets"],
     ["ahub usage total [--json] [--color=auto|always|never]", "lifetime development tokens since the first event, per peer and overall"],
     ["ahub export [--since 7d|<iso>]", "structured events (events.jsonl) as JSON lines; never message bodies; the configured conductor gets a bounded projection (last 1000 events)"],
+    ["ahub export --format jsonl --read-only [--cursor <cursor>] [--limit <rows>]", "resume a content-free current-project export without a daemon; refuses --project, --since, --live-test and tools-role delegation"],
     ["ahub research [--since 30d] [--all] [--json]", "success, first-pass, rework and check-failure rates, tokens and wall time per approved task (cancelled tasks have records too and are not counted), from the opt-in research records"],
     ["ahub research addons [--since 30d] [--all] [--json]", "approved tasks with each add-on (claude-mem, ponytail, ripwire, ...) on against off, with intervals; association, not cause"],
     ["ahub research export [--format jsonl|csv | --dataset <dir>] [--since 30d] [--all]", "the research records for outside analysis: ids, counts and tokens, never text; --dataset writes per-project tasks.jsonl, manifest.json and quality.json (family names only, with each field's unknown count, quota gaps and token attribution share) to a directory in your home outside every project"],
@@ -356,7 +357,7 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
   study: ["ahub study show --json"], deliverables: ["ahub deliverables --task 12 --check"], review: ["ahub review 12 approved looks good", "ahub review brief 12"],
   route: ["ahub route explain 12"], ask: ["ahub ask what blocks task 12"], remember: ["ahub remember Pi 1.5.2 is verified"], budget: ["ahub budget --full"],
   guidance: ["ahub guidance list --task 12 --task-created 1760000000000"], lineage: ["ahub lineage show --task 12"], turns: ["ahub turns codex --limit 5"],
-  undo: ["ahub undo 42"], report: ["ahub report --since 7d"], usage: ["ahub usage --by peer --since 7d"], export: ["ahub export --since 7d"], research: ["ahub research --since 30d"],
+  undo: ["ahub undo 42"], report: ["ahub report --since 7d"], usage: ["ahub usage --by peer --since 7d"], export: ["ahub export --since 7d", "ahub export --format jsonl --read-only"], research: ["ahub research --since 30d"],
   bench: ["ahub bench list"], "check-path": ["ahub check-path src/cli/help.ts"], memory: ["ahub memory search sweep"], goal: ["ahub goal list"], ui: ["ahub ui --no-open"],
 };
 /** Commands nobody types: a process the hub starts, or a hook a tool calls. They have no example. */
@@ -401,6 +402,9 @@ export function helpFlags(command: string, entries: readonly HelpEntry[] = HELP)
  * file adds) falls back to the forms that take it, and `test/help.test.ts` fails a flag of any command in this file that has no line.
  */
 export const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
+  "export --read-only": "read event metadata without the daemon",
+  "export --format": "jsonl for a read-only cursor export",
+  "export --cursor": "resume using the previous trailer cursor",
   "structure --write": "write the initial or reduced baseline",
   "--json": "one JSON document on stdout, never colored",
   "--color": "auto, always or never; auto follows NO_COLOR, FORCE_COLOR and the terminal",

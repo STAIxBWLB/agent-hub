@@ -6,6 +6,46 @@ file is for tools (`ahub export`, `ahub report`, research measurements). The
 version is bumped only when a field changes meaning or goes away; new fields and
 new event types do not bump it.
 
+## Read-only event export
+
+Run `ahub export --format jsonl --read-only [--cursor C] [--limit N]` from the
+project to export event metadata. The page limit defaults to 1,000 rows and
+accepts 1 to 10,000. Save the trailer's opaque `nextCursor` and pass it as
+`--cursor` on the next call. Omit the flag for a null cursor.
+`--project`, `--since`, `--live-test` and tools-role delegation are refused.
+The command works when the hub is stopped and reads the log, its identity and
+the checkout's Git config without running Git, connecting to the daemon, or
+opening SQLite.
+
+Every row has schema `agent-hub.events-export/v1`, `projectId`, `epoch`,
+`offset` (the byte position of the line), `at`, `kind`, `pii` and `private`.
+It can include `taskId`, `turnId` and numeric `usage` when present. The dedupe
+key is **`(projectId, epoch, offset)`**. The writer publishes `events.epoch`
+before starting a new stream or adding to a pre-existing log without an
+identity. Rotation retains the epoch.
+
+The one final row has `type: "trailer"`, `schema`, `exported`, `nextCursor`
+and `complete`. Incomplete pages include `reason` and may include `gap` or
+`unparsed`. The offsets in each range refer to one epoch and `to` is exclusive.
+
+| Cursor or read outcome | Trailer and next step |
+| --- | --- |
+| No cursor and no lost prefix, or a same-epoch cursor in range | `complete: true` if every line in the page is readable and parseable. Resume with `nextCursor`. |
+| No cursor and an expired prefix, or a same-epoch cursor below the retained range | `reason: "rotated"`. `gap.from` is the requested offset or zero and `gap.to` is the oldest retained offset. Resume with `nextCursor`. |
+| A different epoch or a cursor beyond the stream end | `reason: "replaced"`. `gap.epoch` and `gap.from` identify the old cursor. The page and `nextCursor` refer to the current stream. |
+| A malformed or unsupported line, or a known event missing required data | `unparsed` gives `count`, `from` and `to` in the current stream. `reason` is `"unparsed"` unless the page also reports rotation or replacement. Resume with `nextCursor`. |
+| Non-empty log without its identity | Exit 75, `reason: "no-identity"`, zero rows and the input cursor. Rerun after the hub writes its next event. |
+| A covered file cannot be read, including a live file at cursor end | Exit 1, `reason: "unreadable"`, zero rows and the input cursor. Fix the named file's permissions or restore it and rerun with the same cursor. |
+| The segment list, live file identity or epoch changes on three attempts | Exit 75, `reason: "unstable"`, zero rows and the input cursor. Retry later with the same cursor. |
+
+The project id hashes the canonical origin URL in the repository's local Git
+config. Linked worktrees use the common Git directory. The host is
+case-insensitive, the path retains its case, and the digest input excludes
+userinfo, scheme, default port, query, fragment, trailing slashes and the
+`.git` suffix. Git includes and `insteadOf` rewrites are ignored. With no
+origin, `local:` plus the registry-style project id identifies this project
+on this machine.
+
 ## Rotation (#1546)
 
 `events.jsonl` rotates by size: when the live file reaches 64 MiB the daemon renames it to `events.jsonl.<start>`, where `<start>` is the byte offset, in the one stream the segments and the live file make together, of the segment's first byte. Three rotated segments are kept. The oldest is dropped only when no open task could need it: it is kept while its last event is at or after the creation of the oldest open task, so the log may grow past three segments until that task closes, and `hub.log` says when it kept one. Readers (`ahub export`, `ahub report`, `ahub research backfill`, `ahub usage`, the startup seeds, `dogfood`) read the segments oldest first and then the live file, so they see the lines an unrotated file would have held; a byte offset is a position in that stream and survives a rotation. Dropped segments are gone: an offset below the oldest kept byte starts at the oldest kept segment, and a task whose first event was dropped is read from what the log still holds. `hub.log` rotates the same way at 16 MiB with two segments kept, by copy and truncate while the daemon runs (its stderr also appends to the file) and by rename at the next start.

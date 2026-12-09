@@ -1,6 +1,8 @@
-import { appendFileSync, closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fstatSync, openSync, readFileSync, readdirSync, readSync, statSync } from "node:fs";
 import type { TaskAttribution } from "./attribution.ts";
-import { segmentsOf, streamEnd } from "./log-rotation.ts";
+import { dirname } from "node:path";
+import { publishEventEpoch, readEventEpoch } from "./events-epoch.ts";
+import { segmentStartOf, segmentsOf, streamEnd } from "./log-rotation.ts";
 import type { PeerId } from "./envelope.ts";
 import type { DecisionTrace } from "../models/route/decision.ts";
 import type { StageSwitchTrace as SwitchTrace } from "../models/route/stage-fallback.ts";
@@ -140,7 +142,6 @@ export type StampedEvent = HubEvent & { v: number; at: string };
 
 /** Whether the file's last byte is something other than a newline: a crash cut its last line short. */
 function cutShort(file: string): boolean {
-  if (!existsSync(file)) return false;
   const fd = openSync(file, "r");
   try {
     const { size } = fstatSync(fd);
@@ -158,8 +159,12 @@ export function eventLog(file: string, onFailure?: (e: HubEvent) => void): (e: H
   let first = true;
   return (e) => {
     try {
+      const live = statSync(file, { throwIfNoEntry: false });
+      if (live && !live.isFile()) throw new Error("event log is not a file");
+      const empty = !live && !readdirSync(dirname(file)).some(name => segmentStartOf(name, file) !== undefined);
+      if (empty || ((first || !live) && !readEventEpoch(file))) publishEventEpoch(file);
       // After a crash the first line goes on a line of its own, so only the cut event is lost.
-      const lead = first && cutShort(file) ? "\n" : "";
+      const lead = first && live && cutShort(file) ? "\n" : "";
       first = false;
       appendFileSync(file, `${lead}${JSON.stringify({ v: EVENTS_SCHEMA, at: new Date().toISOString(), ...e })}\n`);
       return true;

@@ -18,18 +18,25 @@ const HUB_LOG_SEGMENTS_KEPT = 2;
 
 interface Segment { path: string; start: number; size: number; live: boolean }
 
+/** The stream offset encoded in a rotated segment name. */
+export function segmentStartOf(name: string, file: string): number | undefined {
+  const prefix = basename(file) + ".";
+  if (!name.startsWith(prefix)) return undefined;
+  const digits = /^(0|[1-9][0-9]{0,15})$/.exec(name.slice(prefix.length));
+  return digits ? Number(digits[1]) : undefined;
+}
+
 /** Every segment of `file`, oldest first, the live file last when it exists. */
 export function segmentsOf(file: string): Segment[] {
-  const dir = dirname(file), prefix = `${basename(file)}.`;
+  const dir = dirname(file);
   let names: string[];
   try { names = readdirSync(dir); } catch { names = []; }
   const rotated: Segment[] = [];
   for (const name of names) {
-    if (!name.startsWith(prefix)) continue;
-    const digits = /^(0|[1-9][0-9]{0,15})$/.exec(name.slice(prefix.length));
-    if (!digits) continue;
+    const start = segmentStartOf(name, file);
+    if (start === undefined) continue;
     const path = join(dir, name);
-    try { const stat = statSync(path); if (stat.isFile()) rotated.push({ path, start: Number(digits[1]), size: stat.size, live: false }); } catch { /* removed while listing */ }
+    try { const stat = statSync(path); if (stat.isFile()) rotated.push({ path, start, size: stat.size, live: false }); } catch { /* removed while listing */ }
   }
   rotated.sort((a, b) => a.start - b.start);
   const last = rotated[rotated.length - 1];

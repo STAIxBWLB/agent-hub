@@ -100,6 +100,15 @@ const since = (): number => {
 const { argv, given, liveTest, selector: globalSelector } = selectCommand(
   process.argv.slice(2), fail, refuseRepeatedProjectSelector, refuseMissingProjectSelector,
 );
+if (argv[0] === "export" && argv.slice(1).some(arg => /^--(?:read-only|format|cursor|limit)(?:=|$)/.test(arg))) {
+  const { runReadOnly } = await import("./events-export-command.ts");
+  process.exit(await runReadOnly(argv.slice(1), {
+    ...(globalSelector === undefined ? {} : { project: globalSelector }),
+    liveTest,
+    person: detectCliIdentity(process.env).role === "console",
+    cwd: process.cwd(),
+  }));
+}
 let selector = globalSelector;
 // Upgrade accepts its documented command-local selector as well as the leading global form.
 if (argv[0] === "upgrade") {
