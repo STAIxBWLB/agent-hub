@@ -60,7 +60,8 @@ function canonicalOrigin(raw: string): string {
   let host: string, path: string;
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) {
     const url = new URL(raw);
-    const defaultPort = url.protocol === "ssh:" && url.port === "22";
+    // URL already removes the default HTTP and HTTPS ports. Git and SSH are non-special schemes.
+    const defaultPort = (url.protocol === "ssh:" && url.port === "22") || (url.protocol === "git:" && url.port === "9418");
     host = url.hostname.toLowerCase() + (url.port && !defaultPort ? ":" + url.port : "");
     path = url.pathname;
   } else {

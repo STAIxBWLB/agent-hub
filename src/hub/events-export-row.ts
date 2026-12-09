@@ -1,4 +1,4 @@
-import type { HubEvent } from "./events.ts";
+import { EVENTS_SCHEMA, type HubEvent } from "./events.ts";
 
 /** Required event fields are checked for presence. Only the export fields below can leave the log. */
 const REQUIRED_FIELDS = {
@@ -86,11 +86,13 @@ export function projectEventRow(line: string): EventExportFields | undefined {
     if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
     raw = value as Record<string, unknown>;
   } catch { return undefined; }
-  if (typeof raw.type !== "string" || !Object.hasOwn(REQUIRED_FIELDS, raw.type) || typeof raw.at !== "string") return undefined;
+  if (raw.v !== EVENTS_SCHEMA || typeof raw.type !== "string" || !Object.hasOwn(REQUIRED_FIELDS, raw.type) || typeof raw.at !== "string") return undefined;
   const at = Date.parse(raw.at);
   if (!Number.isFinite(at)) return undefined;
   const kind = raw.type as HubEvent["type"];
   if (REQUIRED_FIELDS[kind].some(field => !Object.hasOwn(raw, field))) return undefined;
+  if (kind === "release_authorization" && raw.docs !== "none"
+    && (typeof raw.docsDigest !== "string" || !nonnegative(raw.documents))) return undefined;
 
   const task = kind === "task" ? raw.id : (kind === "envelope" || kind === "stale") && typeof raw.task === "string" && /^[1-9][0-9]*$/.test(raw.task) ? Number(raw.task) : raw.task;
   if (kind === "task" && (!nonnegative(task) || task === 0)) return undefined;

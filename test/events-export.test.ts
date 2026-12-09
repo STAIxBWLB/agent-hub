@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { eventLog } from "../src/hub/events.ts";
+import { EVENTS_SCHEMA, eventLog } from "../src/hub/events.ts";
 import { eventEpochPath, readEventEpoch } from "../src/hub/events-epoch.ts";
 import { exportEvents } from "../src/hub/events-export.ts";
 import { rotateEventsIfLarge } from "../src/hub/log-rotation.ts";
@@ -169,7 +169,7 @@ test("AC7 a linked worktree reads only the common local config", () => {
 test("AC8 and AC9 projections keep flags, count malformed rows and never copy raw fields", () => {
   const path = file(), append = eventLog(path);
   append(event);
-  appendFileSync(path, JSON.stringify({ type: "envelope", at: new Date().toISOString(), id: "1", from: "user", priority: "normal", hop: 0, private: true, pii: true, body: "hidden text", title: "hidden title", path: "/hidden/file" }) + "\n");
+  appendFileSync(path, JSON.stringify({ v: EVENTS_SCHEMA, type: "envelope", at: new Date().toISOString(), id: "1", from: "user", priority: "normal", hop: 0, private: true, pii: true, body: "hidden text", title: "hidden title", path: "/hidden/file" }) + "\n");
   appendFileSync(path, "broken\n" + JSON.stringify({ type: "tokens", at: new Date().toISOString() }) + "\n");
   const page = read(path);
   expect(page.rows[1]).toMatchObject({ pii: true, private: true });
@@ -210,6 +210,35 @@ test("AC9 invalid read-only export flags exit with a usage error and no JSONL", 
     expect(out.stderr).toContain(error);
     expect(out.stderr).toContain("ahub export --format jsonl --read-only");
   }
+});
+
+test("AC7 git transport omits its default port from the project ID", () => {
+  const id = (origin: string) => exportProjectId('[remote "origin"]\n url = ' + origin, "fallback");
+  const canonical = id("git://example.test/Team/Repo.git");
+  expect(id("git://EXAMPLE.TEST:9418/Team/Repo.git")).toBe(canonical);
+  expect(id("git://example.test:9419/Team/Repo.git")).not.toBe(canonical);
+});
+
+test("AC8 a known event missing its schema version is unparsed", () => {
+  const path = file(), append = eventLog(path);
+  append(event);
+  appendFileSync(path, JSON.stringify({ ...event, at: new Date().toISOString() }) + "\n");
+  const page = read(path);
+  expect(page.rows).toHaveLength(1);
+  expect(page.trailer).toMatchObject({ complete: false, reason: "unparsed", unparsed: { count: 1 } });
+});
+
+test("AC8 release authorization needs one complete documentation variant", () => {
+  const path = file(), append = eventLog(path);
+  const release = { type: "release_authorization", by: "user", authorization: "fixture", commit: "a".repeat(40), version: "0.1.0" } as const;
+  const docsDigest = "b".repeat(64);
+  append({ ...release, docs: "none" });
+  append({ ...release, docsDigest, documents: 1 });
+  appendFileSync(path, [release, { ...release, docsDigest }].map(row =>
+    JSON.stringify({ ...row, v: EVENTS_SCHEMA, at: new Date().toISOString() }) + "\n").join(""));
+  const page = read(path);
+  expect(page.rows.map(row => row.kind)).toEqual(["release_authorization", "release_authorization"]);
+  expect(page.trailer).toMatchObject({ complete: false, reason: "unparsed", unparsed: { count: 2 } });
 });
 
 test("AC9 help and both project selector positions name read-only refusals", async () => {
