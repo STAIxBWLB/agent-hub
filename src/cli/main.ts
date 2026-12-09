@@ -101,7 +101,7 @@ const { argv, given, liveTest, selector: globalSelector } = selectCommand(
   process.argv.slice(2), fail, refuseRepeatedProjectSelector, refuseMissingProjectSelector,
 );
 if (argv[0] === "export" && argv.slice(1).some(arg => /^--(?:read-only|format|cursor|limit)(?:=|$)/.test(arg))) {
-  const { runReadOnly } = await import("./commands/export.ts");
+  const { runReadOnly } = await import("./events-export-command.ts");
   process.exit(await runReadOnly(argv.slice(1), {
     ...(globalSelector === undefined ? {} : { project: globalSelector }),
     liveTest,
