@@ -11,6 +11,7 @@ import {
 } from "@staix/agent-review/core";
 import { hubGitArgv, hubGitEnv, hubGitSync } from "./git.ts";
 import { stopOwnedProcess } from "./child-process.ts";
+import { changedPathGroups, resolveReviewRange } from "./review-brief.ts";
 import type { HubRounds } from "./review-ledger.ts";
 import type { Task } from "./board.ts";
 
@@ -45,6 +46,8 @@ export interface ArevReviewDeps {
   root: (task: Task) => string;
   /** A [pii] task or an owner in a private turn starts no run and writes nothing. */
   isPrivate: (task: Task) => boolean;
+  /** Screen the paths in the reviewed range, including both names of a move. */
+  privatePath: (task: Task, path: string) => boolean;
   /** Apply the verdict to the task (`Tasks.applyArevVerdict`). Rejects with a refusal whose message is the reason the task stays in_review. */
   apply: (verdict: ArevVerdict) => Promise<unknown>;
   /** One console notice plus the conductor's, ids only. */
@@ -253,22 +256,48 @@ export class ArevReviewer {
       const exe = this.d.executable();
       if (!exe) { this.tell(task, head, "no-arev", `Task #${id} stays in_review: the arev executable is not installed or not on the hub's PATH, so AREV cannot review ${head}. The hub retries on its next pass; hub_review stays available to a person or the conductor.`); return; }
       if (!task.owner) { this.tell(task, head, "no-owner", `Task #${id} stays in_review: it has no owner, and arev run needs the implementer id. Next step: set an owner, or have a person or the conductor give the verdict through hub_review.`); return; }
-      const seen = await (this.d.headOf ?? defaultHeadOf)(root, pr, this.abort.signal);
-      if (this.stopped || !(task = this.current(id, head))) return; // the head check awaited: the state or head may have moved
-      if (task.sdlc?.pr !== pr || this.d.root(task) !== root) return; // the PR link or checkout moved during the check: the next pass reviews the current one
-      if (seen !== head) { this.tell(task, head, "head", `Task #${id} stays in_review: arev run reviews ${pr === undefined ? "the checkout's HEAD" : `the head of PR #${pr}`}, which is ${seen ? seen.slice(0, 12) : "unreadable"}, not the filed head ${head.slice(0, 12)}, so no paid run starts. Next step: ${pr === undefined ? "check out the filed head and re-file hub_task_done" : `push the filed head to PR #${pr} (or re-file hub_task_done at the PR's current head)`}, or give the verdict through hub_review.`); return; }
-      const out = mkdtempSync(join(this.d.outRoot(), `arev-${id}-`));
+      let out: string | undefined;
       let result: ArevJobResult;
       let release: (() => void) | undefined;
       try {
         try { release = await (this.d.slot ?? acquireHeavySlot)(root, this.abort.signal); }
         catch (error) { this.tell(task, head, "slot", `Task #${id} stays in_review: AREV cannot start (${oneLine(error)}). The hub retries on its next pass.`); return; }
-        if (!(task = this.current(id, head))) return; // the head or state moved while the job waited for the slot
-        const argv = [exe, "run", ...(pr === undefined ? [] : ["--pr", String(pr)]), "--implementer", task.owner!, "--out", join(out, "run")];
+        if (!(task = this.current(id, head)) || task.sdlc?.pr !== pr || this.d.root(task) !== root) return;
+        const seen = await (this.d.headOf ?? defaultHeadOf)(root, pr, this.abort.signal);
+        if (this.stopped || !(task = this.current(id, head))) return; // the head check awaited: the state or head may have moved
+        if (task.sdlc?.pr !== pr || this.d.root(task) !== root) return; // the PR link or checkout moved during the check: the next pass reviews the current one
+        if (seen !== head) { this.tell(task, head, "head", `Task #${id} stays in_review: arev run reviews ${pr === undefined ? "the checkout's HEAD" : `the head of PR #${pr}`}, which is ${seen ? seen.slice(0, 12) : "unreadable"}, not the filed head ${head.slice(0, 12)}, so no paid run starts. Next step: ${pr === undefined ? "check out the filed head and re-file hub_task_done" : `push the filed head to PR #${pr} (or re-file hub_task_done at the PR's current head)`}, or give the verdict through hub_review.`); return; }
+        const range = resolveReviewRange(root, head);
+        const groups = "unavailable" in range ? undefined : changedPathGroups(root, range.commit, range.baseHead, range.mergeBase, "repository");
+        if ("unavailable" in range || !groups) {
+          this.tell(task, head, "range-unavailable", `AREV cannot verify the changed paths at ${head}; check the local default branch and filed head, then retry or use hub_review.`);
+          return;
+        }
+        const reviewing = task;
+        let privateDiff: boolean;
+        try {
+          // AREV packs the whole repository even when the task runs from a subdirectory.
+          privateDiff = groups.some(group => group.paths.some(path =>
+            this.d.privatePath(reviewing, path) || (range.prefix !== "" && path.startsWith(range.prefix)
+              && this.d.privatePath(reviewing, path.slice(range.prefix.length)))));
+        }
+        catch {
+          this.tell(task, head, "private-path-policy", `AREV cannot screen the changed paths at ${head}; check the project privacy policy before retrying or use hub_review.`);
+          return;
+        }
+        if (privateDiff) {
+          this.d.log(`arev-private-diff ${head}`);
+          return;
+        }
+        out = mkdtempSync(join(this.d.outRoot(), `arev-${id}-`));
+        // ponytail: without a PR the checkout can move between this check and the packet.
+        // Pass expected base and head for local runs when STAIxBWLB/agent-review#222 ships.
+        const pins = pr === undefined ? [] : ["--expect-base", range.baseHead, "--expect-head", head];
+        const argv = [exe, "run", ...(pr === undefined ? [] : ["--pr", String(pr)]), "--implementer", task.owner!, "--out", join(out, "run"), ...pins];
         try { result = await (this.d.run ?? runChild)({ cwd: root, argv, env: process.env, timeoutMs: this.d.timeoutMs ?? 35 * 60_000, signal: this.abort.signal }); }
         catch (error) { result = { code: null, stderr: oneLine(error) }; }
         if (result.code !== 0) this.d.log(`task #${id}: arev run exited ${result.code ?? "without a code"} (${oneLine(result.stderr)})`);
-      } finally { release?.(); try { rmSync(out, { recursive: true, force: true }); } catch { /* scratch only */ } }
+      } finally { release?.(); if (out) try { rmSync(out, { recursive: true, force: true }); } catch { /* scratch only */ } }
       let gateError: string | undefined;
       try { read = readArevRecord(root, head, pr, task.owner ?? undefined); }
       catch (error) { gateError = oneLine(error); }

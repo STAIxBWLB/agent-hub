@@ -9,6 +9,7 @@ import { BasePeer } from "../src/hub/peers.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { ArevReviewer, acquireHeavySlot, gitOut, type ArevReviewDeps } from "../src/hub/arev-review.ts";
+import { readLedger } from "@staix/agent-review/core";
 import { reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
 
 // #2004 part 1 (AC1, AC2, AC5, AC7): the hub runs `arev run` once per head and applies the ledger record. Offline: a fake arev executable, a
@@ -53,7 +54,7 @@ recordReview(cwd, {
 } catch (error) { console.error(String(error && error.message || error)); process.exit(1); }
 `;
 
-async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>[0]["reviewAuthority"]; verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"]; skip?: boolean; callError?: boolean; apply?: ArevReviewDeps["apply"]; exe?: string } = {}) {
+async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>[0]["reviewAuthority"]; verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"]; skip?: boolean; callError?: boolean; apply?: ArevReviewDeps["apply"]; privatePath?: ArevReviewDeps["privatePath"]; subdirectory?: string; exe?: string } = {}) {
   const scratch = reviewScratch(cleanups);
   process.env.AGENTHUB_HOME = scratch("ahub-arev-home-");
   const dir = scratch("ahub-arev-repo-");
@@ -68,6 +69,8 @@ async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>
   writeFileSync(join(dir, "src/a.ts"), "export const a = 1;\n");
   git("add", "."); git("commit", "-qm", "work");
   const head = git("rev-parse", "HEAD");
+  const root = opts.subdirectory === undefined ? dir : join(dir, opts.subdirectory);
+  mkdirSync(root, { recursive: true });
   const bin = scratch("ahub-arev-bin-"), log = join(bin, "arev.log"), arev = join(bin, "arev");
   writeFileSync(arev, FAKE(resolve(import.meta.dir, "../node_modules/@staix/agent-review/src/core.ts")));
   chmodSync(arev, 0o755);
@@ -80,20 +83,22 @@ async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>
   for (const id of ["claude", "codex", "local"]) { const p = new FakePeer(id); bus.add(p); await p.start(); }
   const board = new Board(join(scratch("ahub-arev-db-"), "hub.db")); boards.push(board);
   const notices: string[] = [];
+  const logs: string[] = [];
   const tasks = new Tasks({ board, bus, reviewAuthority: opts.reviewAuthority, routing: () => loadRouting(dir), cwd: dir, project: "agent-hub", notify: line => notices.push(line) });
   await tasks.propose("claude", { title: "fix the parser", class: "implement", refs: {} });
   tasks.accept("local", 1);
   await tasks.done("local", 1, "v1", { commit: head, branch: "work" } as never);
   const reviewer = new ArevReviewer({
-    tasks: () => board.list("in_review"), get: id => board.get(id), root: () => dir, isPrivate: task => tasks.isPii(task),
-    apply: opts.apply ?? (verdict => tasks.applyArevVerdict(verdict)), notice: (task, text, notifyOwner) => tasks.tellArev(task, text, notifyOwner), log: () => {},
+    tasks: () => board.list("in_review"), get: id => board.get(id), root: () => root, isPrivate: task => tasks.isPii(task),
+    privatePath: opts.privatePath ?? (() => false),
+    apply: opts.apply ?? (verdict => tasks.applyArevVerdict(verdict)), notice: (task, text, notifyOwner) => tasks.tellArev(task, text, notifyOwner), log: line => logs.push(line),
     executable: () => opts.executable === false ? undefined : opts.exe ?? arev, outRoot: () => scratch("ahub-arev-out-"),
     slot: opts.slot ?? (async () => () => {}), ...(opts.run ? { run: opts.run } : {}), ...(opts.headOf ? { headOf: opts.headOf } : {}),
   });
   cleanups.push(() => { void reviewer.stop(); });
   const settle = async () => { for (let i = 0; i < 400 && reviewer.pending(); i++) await Bun.sleep(25); expect(reviewer.pending()).toBe(0); };
   const runs = () => existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean) : [];
-  return { tasks, board, reviewer, settle, runs, notices, dir, head, home: process.env.AGENTHUB_HOME! };
+  return { tasks, board, reviewer, settle, runs, notices, logs, dir, head, home: process.env.AGENTHUB_HOME! };
 }
 
 test("a refused AREV verdict preserves the peer's bound review request", async () => {
@@ -111,6 +116,34 @@ test("a refused AREV verdict preserves the peer's bound review request", async (
   expect(board.get(1)!.history).toEqual(before.history);
   expect(boundPeerReview()).toBe(true);
   expect(await tasks.review("claude", 1, "approved", "peer verdict", undefined, head)).toMatchObject({ state: "approved", reviewer: "claude" });
+});
+
+test("#2030 a private changed path outside task refs starts no reviewer or ledger write", async () => {
+  const { board, reviewer, settle, runs, logs, dir, head } = await rig({
+    privatePath: (task, path) => task.id === 1 && path === "src/a.ts",
+  });
+  expect(board.get(1)!.refs.paths ?? []).toEqual([]);
+  reviewer.pass();
+  await settle();
+  expect(runs()).toEqual([]);
+  expect(readLedger(dir)).toEqual([]);
+  expect(board.get(1)!.state).toBe("in_review");
+  expect(logs).toEqual([`arev-private-diff ${head}`]);
+  expect(logs.join("\n")).not.toMatch(/src\/a\.ts|fix the parser/);
+});
+
+test.each([
+  { subdirectory: "sandbox", privateName: "src/a.ts" },
+  { subdirectory: "src", privateName: "a.ts" },
+])("#2030 screens repository and execution-root paths from $subdirectory", async ({ subdirectory, privateName }) => {
+  const { reviewer, settle, runs, logs, head } = await rig({
+    subdirectory,
+    privatePath: (_task, path) => path === privateName,
+  });
+  reviewer.pass();
+  await settle();
+  expect(runs()).toEqual([]);
+  expect(logs).toEqual([`arev-private-diff ${head}`]);
 });
 
 test("AC1 filing a head starts exactly one arev run, and the same head again starts none", async () => {
@@ -243,6 +276,7 @@ test("a task with a PR is reviewed by number: arev run --pr N --implementer <own
   expect(jobs).toHaveLength(1);
   expect(jobs[0]!.cwd).toBe(dir);
   expect(jobs[0]!.argv.slice(1, 6)).toEqual(["run", "--pr", "7", "--implementer", "local"]);
+  expect(jobs[0]!.argv.slice(-4)).toEqual(["--expect-base", reviewGit(dir, "throw")("rev-parse", "origin/main"), "--expect-head", board.get(1)!.refs.commit!]);
   const out = jobs[0]!.argv[jobs[0]!.argv.indexOf("--out") + 1]!;
   expect(out.startsWith(dir)).toBe(false);
 });
