@@ -30,6 +30,7 @@ export function parseConfiguredAcpArguments(kind: string, raw: readonly string[]
   if (values.has("--as") && !executable && !declaredOnly) throw new Error("--as must name a declared instance of this configured kind");
   return { peer, mode: "headless", ...(values.has("--session-id") ? { sessionId: values.get("--session-id")! } : {}), preview };
 }
+// used-by: test/external-instance-cli.test.ts
 export interface ConfiguredAcpControl {
   features: readonly string[];
   readonly instanceId?: string;

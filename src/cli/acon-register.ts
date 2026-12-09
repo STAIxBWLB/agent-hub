@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 
 /** Where `ahub setup` registers the acon plugin (#935): acon reads $AGENTHUB_HOME/console/plugins/<tool>.json. */
+// used-by: test/acon-plugin.test.ts
 export function aconManifestPath(home: string): string {
   return join(home, "console", "plugins", "ahub.json");
 }

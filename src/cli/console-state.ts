@@ -23,18 +23,19 @@ import { USAGE_DROP, USAGE_HEAD, usageCells, usageDetail, usagePeers, usageTaskL
 import type { RoomStatusView } from "../rooms/status.ts";
 import { peerHubVersion, type ConsoleVersions } from "./console-versions.ts";
 
-export interface Approval {
+interface Approval {
   id: string; peer: string; title: string; expiresAt: number;
   options: { optionId: string; name: string; kind: string }[];
 }
-export interface PermissionDefault { peer: string; mode: "never-ask"; source: string }
+interface PermissionDefault { peer: string; mode: "never-ask"; source: string }
 export interface ConsoleEvent { text: string; peer?: string; kind?: string; tone?: Tone }
-export interface SettingsEdit {
+interface SettingsEdit {
   token: number; key?: string; undo: boolean; phase: "value" | "preview" | "reason" | "confirm";
   /** The existing editor can also be opened by the Peers WIP shortcut. */
   panel?: 1 | 6;
   text: string; value?: SettingValue; reason?: string; lines?: string[]; confirm?: string; undoDigest?: string;
 }
+// used-by: test/console-usage.test.ts
 export interface ConsoleState {
   /** Launch-captured local presentation only; absent on legacy pure-state callers. */
   noticeMs?: number; historyLimit?: number;
@@ -90,6 +91,7 @@ export interface ConsoleState {
 }
 const roomsVisible = (s: Pick<ConsoleState, "rooms">) => s.rooms === null || Array.isArray(s.rooms) && s.rooms.length > 0;
 /** #1483 R5: what the Roadmap panel shows per milestone; `approved`/`total` are its task roll-up and `withheld` counts private members. */
+// used-by: test/console-roadmap.test.ts
 export interface ConsoleMilestone { id: number; title: string; horizon: string; state: string; order: number; approved: number; total: number; withheld: number }
 const ROADMAP_LANES = ["now", "next", "later"] as const;
 const laneOrder = (horizon: string) => { const at = ROADMAP_LANES.indexOf(horizon as typeof ROADMAP_LANES[number]); return at < 0 ? ROADMAP_LANES.length : at; };
@@ -309,7 +311,7 @@ function taskFields(detail: Record<string, unknown>): [string, unknown][] {
  * The Peers panel's detail row carries the whole peer, `budget` included. Its windows read as one line each: `5h 23% resets in 10m, native, claude status line, measured 6s ago`,
  * so a person sees what each number is and where it came from (#285 AC7). A window without a kind (an older hub) is classified like the CLI does.
  */
-export function budgetFields(budget: any, now: number): [string, unknown][] {
+function budgetFields(budget: any, now: number): [string, unknown][] {
   if (!budget || typeof budget !== "object") return [];
   const windows = Array.isArray(budget.windows) ? budget.windows : [];
   const lines = windows.map((w: any) => {
@@ -424,6 +426,7 @@ function bound(s: ConsoleState): ConsoleState {
 }
 const COMMANDS = new Set(["status", "board", "task", "backlog", "review", "say", "pause", "resume", "budget", "queue", "permit", "permission", "ask", "remember", "route", "sdlc", "turns", "undo", "check-path", "report", "ui", "pet", "peer"]);
 /** A tiny argv parser, never a shell. Quotes group arguments; backslash escapes one character. */
+// used-by: test/console.test.ts
 export function parseConsoleCommand(input: string): string[] {
   const words: string[] = []; let word = ""; let quote = ""; let escaped = false; let started = false;
   for (const char of input.trim()) {
@@ -440,10 +443,12 @@ export function parseConsoleCommand(input: string): string[] {
   if (words.some(w => w === "--project" || w.startsWith("--project="))) throw new Error("console commands stay in the selected project");
   return words;
 }
+// used-by: test/console-backlog.test.ts
 export function commandNeedsConfirmation(args: string[]): boolean {
   const positional = args.filter(arg => arg !== "--yes");
   return (args[0] === "backlog" && args[1] !== "list") || (args[0] === "task" && args[1] === "propose" && args.includes("--backlog")) || (positional[0] === "permission" && positional[2] === "never-ask") || (args[0] === "task" && ["assign", "unassign", "cancel"].includes(args[1] ?? "")) || (args[0] === "queue" && (args[1] === "resolve" || args[1] === "discard")) || (args[0] === "permit" && args[2] !== "deny");
 }
+// used-by: test/wip-breakdown.test.ts
 export function panelRows(s: ConsoleState): any[] {
   if (s.panel === 1) return Object.entries(s.peers).map(([id, peer]) => ({ id, ...peer, budget: s.budget[id] }));
   if (s.panel === 8) return s.rooms ?? [];
@@ -469,7 +474,7 @@ export function appendEvent(s: ConsoleState, event: ConsoleEvent, cap = 1000): v
   s.selection = following ? Math.max(0, rows.length - 1) : Math.max(0, rows.indexOf(held));
 }
 const newestEvent = (s: ConsoleState) => Math.max(0, panelRows(s).length - 1);
-export const selectedApproval = (s: ConsoleState) => s.approvals.find(a => a.id === s.approvalId);
+const selectedApproval = (s: ConsoleState) => s.approvals.find(a => a.id === s.approvalId);
 /** The selected row: approvals and refreshed Tasks/Queue rows are bound by id, never by a replacement row. */
 const selection = (s: ConsoleState) => {
   if (s.panel === 2) return s.approvals.findIndex(a => a.id === s.approvalId);
@@ -927,10 +932,13 @@ export function reduceConsole(state: ConsoleState, key: string, now = Date.now()
   if (s.mode === "stream" && !key.startsWith("\x1b")) { s.editing = true; s.input = terminalText(key).replace(/\n/g, ""); }
   return done();
 }
+// used-by: test/role-visibility-cli-345.test.ts
 export function renderConsole(s: ConsoleState, columns: number, rows = 24, now = Date.now()): string[] {
   return renderConsoleLines(s, columns, rows, now).map(line => paint(line, false));
 }
+// used-by: test/ui-operational-settings.test.ts
 export const NOTICE_MS = 10_000;
+// used-by: test/ui-operational-settings.test.ts
 export const CONSOLE_HISTORY_LIMIT = 100;
 export function activeNotice(s: Pick<ConsoleState, "notice" | "noticeAt" | "noticeMs">, now = Date.now()): boolean {
   return !!s.notice && now - (s.noticeAt ?? now) < (s.noticeMs ?? NOTICE_MS);

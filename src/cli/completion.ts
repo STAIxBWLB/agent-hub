@@ -5,6 +5,7 @@ type Value = readonly string[] | "path" | "text" | null;
 interface Node { children: Set<string>; options: Map<string, Value>; equals: Set<string> }
 
 /** Printed instead of candidates when the shell should complete file names. */
+// used-by: test/completion.test.ts
 export const FILES = "__files__";
 const WORD = /^[a-z][a-z0-9-]*$/;
 const ALTERNATION = /^[a-z][a-z0-9-]*(\|[a-z][a-z0-9-]*)*$/;
@@ -69,6 +70,7 @@ function options(group: string[], into: Node): void {
 
 let table: Map<string, Node> | undefined;
 /** The completion table, read from the `ahub help` entries so it cannot drift from what help documents. */
+// used-by: test/completion.test.ts
 export function completionTable(): Map<string, Node> {
   if (table) return table;
   const nodes = new Map<string, Node>();
@@ -103,6 +105,7 @@ export function completionTable(): Map<string, Node> {
 }
 
 /** Candidates for the last word, given every word after `ahub`. Static: no daemon, project or network. */
+// used-by: test/completion.test.ts
 export function completeWords(words: readonly string[]): string[] {
   const nodes = completionTable(), root = nodes.get("")!;
   const cur = words.at(-1) ?? "";

@@ -29,6 +29,7 @@ export function consoleNeeds(state: AttentionState, now: number): Needs {
   }
   return result;
 }
+// used-by: test/pet-config.test.ts
 export function attentionLine(value: Needs, now = 0, blink = false, next = true): string {
   const label = value.state === "waiting" ? `! ${value.act} need you` : value.state === "blocked" ? `! blocked (${value.act})` : value.state === "review" ? `? ${value.act} for review` : value.state === "working" ? "* working" : value.state === "idle" ? "idle" : "z asleep";
   const eyes = blink && value.items.some(item => item.kind === "approval") && Math.floor(now / 1000) % 2 ? "(- -)" : "(O O)";

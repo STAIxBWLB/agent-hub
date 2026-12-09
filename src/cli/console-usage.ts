@@ -19,8 +19,10 @@ interface UsagePeerRow { id: string }
 const TAG: Record<Counter["source"], string> = { native: "native", count: "hub", manual: "manual", partial: "at least", unknown: "unknown" };
 const compact = (n: number): string => n >= 1e7 ? `${Math.round(n / 1e6)}M` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}k` : String(n);
 /** `1.2M native`, `77 hub`, or `unknown`: a counter nobody reported is never shown as a number. */
+// used-by: test/console-usage.test.ts
 export const counterText = (c: Counter | undefined, exact = false): string => !c || c.value === null ? "unknown" : `${exact ? c.value : compact(c.value)} ${TAG[c.source]}`;
 /** A row's tokens: the provider's total when it reported one, otherwise what the hub counted, otherwise unknown. */
+// used-by: test/console-usage.test.ts
 export const rowTokens = (row: UsageRow | undefined): Counter =>
   row && row.total.value !== null ? row.total : row && row.counted.value !== null ? row.counted : { value: null, source: "unknown" };
 const periodText = (row: UsageRow | undefined, exact = false): string => row ? counterText(rowTokens(row), exact) : "no records";
