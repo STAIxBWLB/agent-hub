@@ -4,7 +4,6 @@ var __create = Object.create;
 var __getProtoOf = Object.getPrototypeOf;
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
-var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
 function __accessProp(key) {
   return this[key];
@@ -33,37 +32,7 @@ var __toESM = (mod, isNodeMode, target) => {
     cache.set(mod, to);
   return to;
 };
-var __toCommonJS = (from) => {
-  var entry = (__moduleCache ??= new WeakMap).get(from), desc;
-  if (entry)
-    return entry;
-  entry = __defProp({}, "__esModule", { value: true });
-  if (from && typeof from === "object" || typeof from === "function") {
-    for (var key of __getOwnPropNames(from))
-      if (!__hasOwnProp.call(entry, key))
-        __defProp(entry, key, {
-          get: __accessProp.bind(from, key),
-          enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable
-        });
-  }
-  __moduleCache.set(from, entry);
-  return entry;
-};
-var __moduleCache;
 var __commonJS = (cb, mod) => () => (mod || cb((mod = { exports: {} }).exports, mod), mod.exports);
-var __returnValue = (v) => v;
-function __exportSetter(name, newValue) {
-  this[name] = __returnValue.bind(null, newValue);
-}
-var __export = (target, all) => {
-  for (var name in all)
-    __defProp(target, name, {
-      get: all[name],
-      enumerable: true,
-      configurable: true,
-      set: __exportSetter.bind(all, name)
-    });
-};
 var __esm = (fn, res, err) => () => {
   if (fn)
     try {
@@ -75,14 +44,6 @@ var __esm = (fn, res, err) => () => {
     throw err[0];
   return res;
 };
-
-// src/omniroute/usage.ts
-function safeModelLabel(value) {
-  if (typeof value !== "string")
-    return;
-  const label = value.trim();
-  return label.length > 0 && label.length <= 160 && /^[A-Za-z0-9][A-Za-z0-9._:/+@-]*$/.test(label) ? label : undefined;
-}
 
 // src/primitives.ts
 var isRecord = (value) => !!value && typeof value === "object" && !Array.isArray(value), shellQuote = (value) => `'${value.replace(/'/g, `'\\''`)}'`;
@@ -1425,23 +1386,7 @@ var init_control_client = __esm(() => {
 });
 
 // node_modules/@staix/cli-output/src/index.ts
-function terminalText(value, options = {}) {
-  const text = String(value ?? "").replace(/\r\n?/g, `
-`).replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)/g, "").replace(/\x1b[P_X^][\s\S]*?(?:\x1b\\|$)/g, "").replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*(?:[@-~]|(?=\n|$))/g, "").replace(/\x1b[^\n]?/gu, "");
-  return options.singleLine ? text.replace(/[\x00-\x1f\x7f-\x9f]/g, " ") : text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
-}
-function paint(spans, color, styles = {}) {
-  return spans.map((span) => {
-    const text = terminalText(span.text);
-    const role = span.role && Object.hasOwn(ROLE_SGR, span.role) ? ROLE_SGR[span.role] : undefined;
-    const custom = span.style && Object.hasOwn(styles, span.style) ? styles[span.style] : undefined;
-    if (custom && !/^\x1b\[[0-9;]+m$/.test(custom))
-      throw new Error(`invalid SGR for style ${span.style}`);
-    const sgr = role !== undefined ? role : custom;
-    return color && sgr && text ? sgr + text + SGR_RESET : text;
-  }).join("");
-}
-var SGR_RESET = "\x1B[0m", ROLE_SGR, MARKERS, EXIT;
+var ROLE_SGR, MARKERS, EXIT;
 var init_src = __esm(() => {
   ROLE_SGR = Object.freeze({
     header: "\x1B[1;34m",
@@ -1467,11 +1412,21 @@ var init_src = __esm(() => {
   EXIT = Object.freeze({ ok: 0, fail: 1, usage: 2, tempfail: 75 });
 });
 // src/adapters/agy/hooks.ts
-init_primitives();
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "fs";
 import { homedir } from "os";
 import { isAbsolute, join, relative } from "path";
 import { createHash } from "crypto";
+
+// src/omniroute/usage.ts
+function safeModelLabel(value) {
+  if (typeof value !== "string")
+    return;
+  const label = value.trim();
+  return label.length > 0 && label.length <= 160 && /^[A-Za-z0-9][A-Za-z0-9._:/+@-]*$/.test(label) ? label : undefined;
+}
+
+// src/adapters/agy/hooks.ts
+init_primitives();
 var EVENTS = ["SessionStart", "PreInvocation", "PostInvocation", "PreToolUse", "PostToolUse", "Stop"];
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function agyModel(value) {

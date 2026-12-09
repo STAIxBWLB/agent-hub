@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { parseModelCommand } from "../cli/model.ts";
 import { parseStudyArgs } from "../cli/study.ts";
-import { SCREEN_TIMEOUT_MS } from "./inference.ts";
+import { SCREEN_TIMEOUT_MS } from "./screen-deadline.ts";
 
 export const INSTRUCTION_CHILD_TIMEOUT_MS = 30_000;
 export const INSTRUCTION_CONTROL_TIMEOUT_MS = INSTRUCTION_CHILD_TIMEOUT_MS + 3 * SCREEN_TIMEOUT_MS + 5_000;

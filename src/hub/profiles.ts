@@ -2,7 +2,7 @@ import dev from "../../templates/profiles/dev.json";
 import research from "../../templates/profiles/research.json";
 import writing from "../../templates/profiles/writing.json";
 import general from "../../templates/profiles/general.json";
-import { ALL_PLAN_KEYS, CLASSES, type TaskClass } from "./board.ts";
+import { ALL_PLAN_KEYS, CLASSES, type TaskClass } from "./task-classes.ts";
 import { catalogAssignments } from "./roles.ts";
 import { sanitize } from "./envelope.ts";
 export const PROFILE_NAMES = ["dev", "research", "writing", "general"] as const;
