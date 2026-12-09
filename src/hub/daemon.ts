@@ -86,7 +86,7 @@ import { listenWithoutPortCollision } from "./listen.ts";
 import { needs, type NeedsInput } from "../ui/needs.ts";
 import { overviewModel } from "../ui/overview-model.ts";
 import { loadPetConfig } from "../pet/config.ts";
-import { matchesPolicy } from "./path-policy.ts";
+import { matchesPolicy, policyPaths } from "./path-policy.ts";
 import { gitAuditSource, checkoutAuditSource } from "./audit-source.ts";
 import { buildReviewBrief, recordHubReviewFromBrief, withCodeSymbols } from "./review-brief.ts";
 import { ArevReviewer } from "./arev-review.ts";
@@ -138,7 +138,7 @@ import { CompletionStore } from "./completions-store.ts";
 import { roadmapConfig } from "./roadmap.ts";
 import { ALL_MACHINE_LOCAL, configRefusal, configRepositoryPresent, configTracked } from "./config-trust.ts";
 import { instructedExecution, type InstructedExecution } from "./instructed-exact.ts";
-import { authorizeConfigLeaf, configApply, configIdentityScope, configChanges, validateEffectiveConfig } from "./config-apply.ts";
+import { authorizeConfigLeaf, configApply, configIdentityScope, configChanges, validateEffectiveConfig, validateRawConfig } from "./config-apply.ts";
 import { resolveSettledRoles } from "./settled-roles.ts";
 import { CONFIG_SOURCE_FILES, configFingerprint, configSourceTexts, parseConfigSources, type ConfigSources } from "./config-reload.ts";
 import { recoveryRoutingFallback } from "./recovery-policy.ts";
@@ -258,7 +258,7 @@ import { memorySyncView } from "./memory-sync-state.ts";
 import { CONFIG_FILES, DEFAULT_CONFIG as declarationDefaults, loadConfig as loadDeclarationConfig, mlxLaunchProblem, type HubConfig } from "./config.ts";
 import { taskOpBody as runTaskOpBody } from "./control/hub-tools.ts";
 import { uiAction as runUiAction } from "./control/ui-actions.ts";
-import type { DaemonScope, ImplementerFailureEntry, GuidanceProbeRequestContext, ModelGrant, ReceiptSurface, RoadmapDrift, TitleResult } from "./control/scope.ts";
+import type { DaemonScope, ImplementerFailureEntry, GuidanceProbeRequestContext, ModelGrant, ReceiptSurface, RoadmapDrift, TitleResult, VisualFilePolicy } from "./control/scope.ts";
 import { createDaemonPreface } from "./daemon-preface.ts";
 import { createDaemonModelRuntime } from "./daemon-model-runtime.ts";
 import { createDaemonConsoleRuntime } from "./daemon-console-runtime.ts";
@@ -3700,14 +3700,63 @@ export async function startDaemon(opts: DaemonOptions) {
     get turns() { return turns; },
   });
   const { screenSourceText, invokeCapability } = capabilityRuntime;
+  const visualUnavailable = () => new PreEffectToolRefusal("visual unavailable under the current privacy or project policy; use a public visual in an ordinary context and retry");
+  const visualOperational = (cause: "stopping" | "recovery" | "authority" | "role" | "membership" | "observer" | "storage" | "concurrency" | "screen" | "policy") => new PreEffectToolRefusal({
+    stopping: "visual unavailable: hub is stopping; wait for the hub to restart and retry",
+    recovery: "visual operation is held by controlled recovery; check ahub status, wait for recovery release and retry",
+    authority: "visual request authority changed; reconnect your current peer session and retry",
+    role: "visual publication requires remember capability and a writable peer role; ask the person to update the peer role or capability and retry",
+    membership: "visual peer is off roster; ask the person to enable it and retry",
+    observer: "visual publication is held by an open review observer scope; finish or settle the review and start an ordinary turn",
+    storage: "visual delivery storage is unavailable; inspect ahub status and retry after storage recovers",
+    concurrency: "visual generation, task or policy changed while checking; inspect current task/session and retry",
+    screen: "visual privacy screen is unavailable or returned no clear verdict; shorten the visual if it exceeds the screen limit, or restore the configured screen, check ahub status and retry",
+    policy: "visual file policy is unavailable; repair the project configuration and retry",
+  }[cause]);
+  let visualPolicyCache: { key: string; value: VisualFilePolicy } | undefined;
+  // These two non-machine-local path policies use ordinary per-key local-over-shared precedence.
+  // Reading a candidate cannot relax accepted runtime restrictions until they are actually adopted.
+  const visualFilePolicy = (): VisualFilePolicy => {
+    try {
+      const texts = configSourceTexts(opts.cwd);
+      const key = JSON.stringify([texts["config.json"], texts["config.local.json"], config.pii?.paths ?? [], config.local.deny]);
+      if (visualPolicyCache?.key === key) return visualPolicyCache.value;
+      let pii: string[] = [], deny: string[] = [];
+      for (const name of CONFIG_FILES) {
+        if (texts[name] === null) continue;
+        const raw: unknown = JSON.parse(texts[name]!);
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw visualOperational("policy");
+        const input = raw as Record<string, unknown>;
+        if (input.pii !== undefined) {
+          const policies: Record<string, unknown> = { pii: input.pii };
+          validateRawConfig(policies, declarations, adapterCatalog);
+          const value = input.pii as Record<string, unknown>;
+          if (Object.hasOwn(value, "paths")) pii = policyPaths(value.paths, "pii.paths");
+        }
+        if (input.local !== undefined) {
+          if (!input.local || typeof input.local !== "object" || Array.isArray(input.local)) throw visualOperational("policy");
+          const value = input.local as Record<string, unknown>;
+          if (Object.hasOwn(value, "deny")) {
+            const localPolicy: Record<string, unknown> = { deny: value.deny }, policies: Record<string, unknown> = {};
+            policies.local = localPolicy;
+            validateRawConfig(policies, declarations, adapterCatalog);
+            deny = value.deny as string[];
+          }
+        }
+      }
+      const value = { pii: [...new Set([...(config.pii?.paths ?? []), ...pii])], deny: [...new Set([...config.local.deny, ...deny])] };
+      visualPolicyCache = { key, value }; return value;
+    } catch { throw visualOperational("policy"); }
+  };
+  const visualSafeText = (text: string, policy: VisualFilePolicy): boolean => boundedSafe(text) && tasks.publicMetadataText(text)
+    && !mentionsPrivatePath(text, [], [...policy.pii, ...policy.deny], opts.cwd);
   const visualRuntime = createDaemonVisualRuntime({
-    get adapterCatalog() { return adapterCatalog; },
+    visualFilePolicy,
+    visualSafeText,
     get board() { return board; },
-    get boundedSafe() { return boundedSafe; },
     get bus() { return bus; },
     get config() { return config; },
     get contextPii() { return contextPii; },
-    get declarations() { return declarations; },
     get opts() { return opts; },
     get recoveryActive() { return recoveryActive; },
     get reviewObserverHeld() { return reviewObserverHeld; },
@@ -3717,7 +3766,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get turns() { return turns; },
     get visuals() { return visuals; },
   });
-  const { visualOperational, executionLineageRead, guidanceRead, visualFilePolicy, visualPathPublic, visualPorts, visualPublic, visualRecord, visualSafeText, visualTaskPublic, visualUnavailable, visualView, visualList } = visualRuntime;
+  const { executionLineageRead, guidanceRead, visualPathPublic, visualPorts, visualPublic, visualRecord, visualTaskPublic, visualView, visualList } = visualRuntime;
     // #1830 S2a: the body lives in src/hub/control/hub-tools.ts; every startDaemon name it reads is a getter on this one object.
   const daemonScope: DaemonScope = {
     get activeRouting() { return activeRouting; },
