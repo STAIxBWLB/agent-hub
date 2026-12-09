@@ -132,6 +132,7 @@ export function parseSynthesisManifest(input: unknown): SynthesisManifestV1 {
   if (Buffer.byteLength(JSON.stringify(parsed)) > SYNTHESIS_LIMITS.manifestBytes) return invalid();
   return parsed;
 }
+// used-by: test/synthesis-readiness.test.ts
 export function synthesisManifestCanonical(input: unknown): string { return JSON.stringify(parseSynthesisManifest(input)); }
 export function synthesisManifestHash(input: unknown): string { return sha(synthesisManifestCanonical(input)); }
 

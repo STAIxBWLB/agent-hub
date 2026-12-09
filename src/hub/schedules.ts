@@ -4,6 +4,7 @@ import { corpusPathProblem } from "./corpus-config.ts";
 
 // agent-hub #512 (hub task #330): machine-local schedules. Spec: "Schedules and folder triggers (#512)".
 
+// used-by: test/schedules.test.ts
 export const MIN_EVERY_MS = 15 * 60_000;
 const MAX_EVERY_MS = 365 * 86_400_000;
 const MAX_SCHEDULES = 64;
@@ -76,6 +77,7 @@ function cronField(text: string, name: string, min: number, max: number): number
  * The standard five fields (minute, hour, day of month, month, day of week): numbers, lists, ranges and steps; day of week 0 and 7 are Sunday. No seconds, no year, no `@` macro, no names.
  * A day matches when both day fields are restricted and EITHER matches, or when one of them begins with `*` and BOTH match (the classic cron rule); month always has to match.
  */
+// used-by: test/schedules.test.ts
 export function parseCron(expression: unknown): CronSpec {
   if (typeof expression !== "string" || !expression.trim()) throw new Error("cron is five fields: minute hour day-of-month month day-of-week");
   if (expression.length > MAX_CRON_LENGTH || /[^\x20-\x7e]/.test(expression)) throw new Error(`cron is at most ${MAX_CRON_LENGTH} printable characters`);
@@ -100,6 +102,7 @@ function dayMatches(spec: CronSpec, dayMs: number): boolean {
  * Daylight saving can still move two fires closer on its one change day (a skipped time runs at the first valid minute); a schedule proposes at most one task per pass and none while its
  * previous task is open, so that costs no flood.
  */
+// used-by: test/schedules.test.ts
 export function cronMinGapMinutes(spec: CronSpec): number | undefined {
   const times = spec.hours.flatMap(hour => spec.minutes.map(minute => hour * 60 + minute));
   let gap = Infinity;
@@ -127,6 +130,7 @@ function zoneFormat(zone: string): Intl.DateTimeFormat {
   return format;
 }
 /** An IANA zone name the runtime knows, as it spells it (`utc` is `UTC`), or a thrown reason. */
+// used-by: test/schedules.test.ts
 export function checkZone(value: unknown): string {
   if (typeof value !== "string" || value.length > 64 || !/^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*$/.test(value)) throw new Error("tz is an IANA zone name such as Asia/Seoul or America/New_York");
   try { return zoneFormat(value).resolvedOptions().timeZone; } catch { throw new Error("tz is not a zone this machine knows; use an IANA name such as Asia/Seoul or America/New_York"); }
@@ -180,6 +184,7 @@ function nextWall(spec: CronSpec, wall: number): number | undefined {
  * The next fire strictly after `after` (epoch ms), or undefined when none exists (no day of a full 400-year cycle matches). Fires are found on the zone's wall clock and then placed on the timeline by
  * `instantOf`: a repeated wall time fires once, and a fire the clock skipped fires at the first valid minute.
  */
+// used-by: test/schedules.test.ts
 export function cronNext(spec: CronSpec, zone: string, after: number): number | undefined {
   let wall = wallOf(zone, after);
   wall -= wall % MIN_MS;
@@ -274,6 +279,7 @@ export function schedulesConfig(input: unknown): ScheduleEntry[] {
 const MAX_FOLDER_TRIGGERS = 16;
 const MAX_FOLDER_GLOB = 100;
 /** The first line of a folder-triggered task's detail: which trigger made it. A task per file, so unlike a schedule's marker it blocks nothing. */
+// used-by: test/folder-trigger.test.ts
 export const FOLDER_MARKER = "Folder trigger: ";
 
 export interface FolderEntry {

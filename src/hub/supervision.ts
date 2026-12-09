@@ -2,6 +2,7 @@ import { queueResolveCommand } from "./person-command.ts";
 import { isClosedTaskState, type HistoryEntry, type Task, type TaskMoveReason, type TaskStall } from "./board.ts";
 import { sanitize, type Kind, type Priority } from "./envelope.ts";
 
+// used-by: test/supervision.test.ts
 export type SupervisionScope = "own" | "all" | "off";
 type SupervisionMilestone = "assigned" | "accepted" | "declined" | "done" | "review" | "approved" | "moved" | "escalated" | "stuck" | "sweep";
 /** Codes, never free-form notes or check output. */
@@ -14,6 +15,7 @@ interface SupervisionFields {
   reason?: SupervisionReason;
   sweep?: "unaccepted-assignment" | "idle-owner" | "review-pending" | "ready-unassigned";
 }
+// used-by: test/bus-hold-1946.test.ts
 export interface SupervisionNotice {
   peer: string;
   /** Replace only queued entries with this key; accepted/in-flight deliveries stay authoritative. */

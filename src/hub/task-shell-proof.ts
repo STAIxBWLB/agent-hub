@@ -43,6 +43,7 @@ export function readTaskShellBinding(root: string, env: Record<string, string>, 
   } catch { return undefined; }
 }
 
+// used-by: test/task-shell-proof.test.ts
 export interface TaskShellProofOptions {
   root: string; projectRoot: string; deny: string[]; readOnly?: string[]; protectInstructions: boolean;
   binding: TaskShellBinding; env: Record<string, string>; repository?: string;

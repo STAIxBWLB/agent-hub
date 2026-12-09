@@ -13,6 +13,7 @@ import type { SdlcGh } from "./sdlc.ts";
 
 type MirrorMode = "off" | "dry-run" | "on";
 export type MirrorVerdict = "approved" | "changes_requested";
+// used-by: test/sdlc-mirror.test.ts
 export interface MirrorInput {
   repo: string; pr: number;
   /** The head the verdict was given for. A PR that is no longer at it gets nothing. */
@@ -34,14 +35,17 @@ const SHA = /^[0-9a-f]{40}$/;
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const PEER = /^[a-z][a-z0-9-]{0,31}$/;
 /** GitHub's review body limit is far larger; a mirror is a pointer, so it stays short. */
+// used-by: test/sdlc-mirror.test.ts
 export const MIRROR_NOTE_MAX = 3000;
 const MARK = "agent-hub verdict: ";
 
 /** The first line the mirror starts with. The retry check matches its stable part (verdict and task), so a different reviewer's repeat of the same verdict is not posted twice. */
+// used-by: test/sdlc-mirror.test.ts
 export const mirrorHeadline = (verdict: MirrorVerdict, task: number, reviewer: string): string => `${MARK}${verdict} (task #${task}, reviewer ${reviewer})`;
 const stableHeadline = (verdict: MirrorVerdict, task: number): string => `${MARK}${verdict} (task #${task}, reviewer `;
 
 /** The whole body: the headline, then the note when there is one. The note cannot forge a headline of its own (`sanitize` and a header strip) and is bounded. */
+// used-by: test/sdlc-mirror.test.ts
 export function mirrorBody(input: { task: number; reviewer: string; verdict: MirrorVerdict; note?: string }): string {
   const head = mirrorHeadline(input.verdict, input.task, input.reviewer);
   const note = (input.note ?? "").replace(/\r/g, "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim();
@@ -52,10 +56,12 @@ export function mirrorBody(input: { task: number; reviewer: string; verdict: Mir
 }
 
 /** The only write this module makes. A closed shape: the endpoint is this PR's reviews, the event is COMMENT, and the commit is the verdict's head. */
+// used-by: test/sdlc-mirror.test.ts
 export function mirrorArgv(repo: string, pr: number, head: string, body: string): string[] {
   if (!REPO.test(repo) || repo.startsWith("-") || !Number.isSafeInteger(pr) || pr <= 0 || !SHA.test(head)) throw new Error("mirror argv needs owner/repository, a PR number and a full head");
   return ["api", `repos/${repo}/pulls/${pr}/reviews`, "-f", "event=COMMENT", "-f", `commit_id=${head}`, "-f", `body=${body}`];
 }
+// used-by: test/sdlc-mirror.test.ts
 export function assertMirrorArgv(argv: readonly string[], head: string): void {
   const [verb, endpoint, f1, event, f2, commit, f3, body, ...rest] = argv;
   const shape = verb === "api" && /^repos\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pulls\/[1-9][0-9]*\/reviews$/.test(endpoint ?? "") && !endpoint!.startsWith("repos/-")

@@ -50,6 +50,7 @@ function safePath(value: unknown): value is string {
     && value.split("/").every(part => part !== "" && part !== "." && part !== "..");
 }
 /** Literal repository paths, never globs or filesystem reads. */
+// used-by: test/test-integrity.test.ts
 export function isTestPath(path: string): boolean {
   return safePath(path) && (path.split("/").slice(0, -1).some(part => ["test", "tests", "__tests__"].includes(part))
     || /\.(?:test|spec)\.(?:[cm]?[jt]sx?|py|go|rs|rb|java|kt|swift|sh)$/.test(path)

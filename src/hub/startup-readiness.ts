@@ -4,6 +4,7 @@ const STARTUP_POLL_MS = 100;
 const STARTUP_INSPECTION_MS = 3000;
 
 export type StartupOwner = { state: "live"; pid: number } | { state: "gone" } | { state: "unknown" } | undefined;
+// used-by: test/lifecycle-starting-1232.test.ts
 export interface StartupReadinessPorts<T> {
   now(): number;
   sleep(ms: number): Promise<void>;

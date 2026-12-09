@@ -72,6 +72,7 @@ export function readClaudeTranscriptUsage(sessionId: string, transcriptPath: str
 }
 
 /** Fixed backwards I/O chunk: a normal near-EOF completion costs only this tail read. */
+// used-by: test/claude-native-observation.test.ts
 export const COMPLETION_TAIL_BYTES = 4 * 1024 * 1024;
 /**
  * ponytail: completion lookup reads at most 64 MiB plus one line-boundary byte. A row beyond that bound, or one

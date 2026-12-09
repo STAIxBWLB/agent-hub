@@ -97,6 +97,7 @@ export const SETTLEMENTS: readonly Settlement[] = ["fixed", "false_positive"];
 /** Only a confirmed open important security finding needs a second reader; everything else is recorded as filed. */
 export const needsVerification = (finding: ReviewFinding): boolean =>
   finding.pass === "security" && finding.severity === "important" && finding.disposition === "open" && finding.state === "confirmed";
+// used-by: test/security-audit.test.ts
 export function findingStatus(row: AuditFinding): FindingStatus {
   if (row.settledAs) return "settled";
   if (row.rejectedBy) return "rejected";

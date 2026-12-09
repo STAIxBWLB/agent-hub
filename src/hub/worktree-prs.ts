@@ -10,6 +10,7 @@ import type { PrObserver, WorktreeFact } from "./worktree-shelf.ts";
  * ponytail: the observations live in the daemon's memory, so a restart forgets them and those rows read `unknown` again until the next refresh; the upgrade is a
  * `worktree_pr` table beside `worktree_override`, which is not worth a schema change before live use shows people refresh often.
  */
+// used-by: test/worktree-panel.test.ts
 export const REFRESH_MAX_PRS = 8;
 const REFRESH_CALL_MS = 8_000, REFRESH_TOTAL_MS = 25_000, OBSERVATIONS_MAX = 512;
 
@@ -18,6 +19,7 @@ const REFRESH_CALL_MS = 8_000, REFRESH_TOTAL_MS = 25_000, OBSERVATIONS_MAX = 512
  * only for a PR `readSdlcPr` found merged or closed, so the shared readback the guarded merge and the queue use is unchanged. A missing, malformed or non-finite time is undefined,
  * never 0: a merged PR with no change time is `unknown` to the partition, not settled.
  */
+// used-by: test/worktree-panel.test.ts
 export async function readPrChangeTime(repo: string, pr: number, state: "merged" | "closed", gh: SdlcGh): Promise<number | undefined> {
   // An owner and a name, each starting with a letter or digit: `..`, `.x` and `-x` are never a repository, so a hostile slug cannot reach gh as a path or a flag.
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9_.][A-Za-z0-9_.-]*$/.test(repo) || repo.split("/").some(part => part === "." || part === "..") || !Number.isSafeInteger(pr) || pr < 1) return undefined;

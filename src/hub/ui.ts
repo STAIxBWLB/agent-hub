@@ -26,6 +26,7 @@ interface DashboardOptions {
 const TICKET_MS = 60_000;
 const SESSION_MS = 60 * 60_000;
 /** How long a session opened by `ahub ui --settings` may change settings that raise authority; it stays an ordinary session after. */
+// used-by: test/settings.test.ts
 export const SETTINGS_MS = 15 * 60_000;
 /** The page's view names (index.html DASHBOARD_VIEWS): the only values a snapshot request's `view` may carry to a project hub. */
 export const DASHBOARD_VIEWS = ["board", "office", "stream", "agents", "message", "memory", "settings", "roadmap", "overview"] as const;

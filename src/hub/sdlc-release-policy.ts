@@ -26,6 +26,7 @@ function checkedNotesPath(value: unknown): string {
 }
 
 /** Parse only the release contract; unrelated project configuration is deliberately outside this policy reader. */
+// used-by: test/sdlc-release-configured-policy.test.ts
 export function parseReleasePolicy(config: unknown): ReleasePolicy {
   const root = record(config);
   if (!root) throw new Error("committed .agenthub/config.json must be a JSON object");
