@@ -27,9 +27,7 @@ import type { HubEvent, RoleIdentity } from "./events.ts";
 import type { actionGate } from "./action-enforce.ts";
 import { type Budget, readNativeQuota } from "./budget.ts";
 import type { OmniRoute } from "../omniroute/client.ts";
-import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { qwenDualVersionAsync, type QwenDualPeer } from "../adapters/qwen-dual.ts";
 import { codexActivityServers } from "../adapters/definitions/native-activity.ts";
 import { normalizeCodexObservation, type NativeToolObservation as ToolObservation } from "./progress.ts";
 import { homedir } from "node:os";
@@ -252,73 +250,6 @@ export function createDaemonPeerStart(scope: DaemonPeerStartScope) {
   };
 }
 
-interface QwenTerminalScope {
-  readonly declarations: Readonly<Record<string, InstanceConfig>>;
-  readonly onRoster: (peer: string) => boolean;
-  readonly config: HubConfig;
-  readonly ctx: DaemonProjectContext;
-  readonly log: (line: string) => void;
-  readonly actionBudgets: ActionBudgets;
-  readonly nativeStateDir: (peer: string) => string;
-  readonly opts: DaemonOptions;
-  readonly permissionMode: (peer: string) => PermissionMode;
-  readonly SERVER_JS: string;
-  readonly toolEnv: (peer: PeerId, deliveryOnly?: boolean) => { AGENTHUB_STATE_DIR: string; AGENTHUB_PROJECT_DIR: string; AGENTHUB_MODE: string; AGENTHUB_PEER_ID: string; AGENTHUB_DELIVERY_ONLY?: string | undefined; };
-  readonly sessionRoleContract: (peer: string) => string;
-  readonly stopping: boolean;
-  readonly HUB_TOOL_TITLES: Set<string>;
-  readonly onPermission: (req: PermissionRequest, signal?: AbortSignal) => Promise<string | undefined>;
-  readonly acpActionGate: (peer: PeerId) => ReturnType<typeof actionGate>;
-  readonly writeStatus: () => void;
-  readonly notify: (line: string) => void;
-  readonly recoveryTaskPreface: (peer: PeerId) => void;
-  readonly ensurePreface: (peer: PeerId) => Promise<void>;
-  readonly executionOwners: Map<string, { owner: PeerAdapter; cwd: string; socket?: Sock; launchId?: string; generation?: string | number; }>;
-  readonly bus: Bus;
-}
-
-export function createDaemonQwenTerminal(scope: QwenTerminalScope) {
-  return async function qwenTerminalStart(peer: string, existing: PeerAdapter | undefined, executionCwd: string, startCurrent: (() => void) | undefined, args: { model?: string; route?: string; mode?: "headless" | "tui"; backend?: "auto" | "dgx" | "mlx"; sessionId?: string; sessionFile?: string; replaceSession?: boolean; fresh?: boolean; unattended?: boolean; providerProfile?: string; }, adapter: AdapterDefinition): Promise<Record<string, unknown>> {
-    // #286 Part 3: Qwen's own TUI, driven through its dual-output files. The person's terminal runs it; the hub prepares the files and returns the launch.
-    if (scope.declarations[peer]) return { ok: false, error: "declared instances support headless starts only" };
-    if (!scope.onRoster(peer)) return { ok: false, error: "qwen is off roster; a person can add it with ahub roster add qwen" };
-    if (existing && existing.state !== "offline") return { ok: false, error: "Qwen is running headless; run ahub stop qwen before starting its TUI" };
-    // The compat entry of the dual-output contract, not the headless ACP entry: 0.26.1 only.
-    const verdict = await qwenDualVersionAsync(scope.config.qwen_cmd, executionCwd, scope.ctx.env);
-    startCurrent?.();
-    if (!verdict.ok) return { ok: false, error: verdict.reason };
-    if (verdict.note) scope.log(verdict.note);
-    if (args.sessionId !== undefined && !adapter.session.crashIdentity?.({ sessionId: args.sessionId }).sessionId) return { ok: false, error: "invalid Qwen session identity" };
-    scope.actionBudgets.revoke(peer);
-    const nativeRoot = scope.nativeStateDir(peer);
-    mkdirSync(nativeRoot, { recursive: true });
-    const qwenState = join(nativeRoot, "qwen");
-    startCurrent?.();
-    const tui: QwenDualPeer = adapter.start.createTui!({ instance: peer, projectRoot: scope.opts.cwd, stateDir: scope.opts.stateDir, kindConfig: scope.config, permission: scope.permissionMode(peer), mcpServers: [], daemon: DAEMON_PORTS["qwen-dual"]({
-      cwd: executionCwd, stateDir: qwenState, cmd: scope.config.qwen_cmd, ...(args.model ? { model: args.model } : {}), ...(args.sessionId ? { sessionId: args.sessionId } : {}),
-      mcpServers: [{ name: "agent-hub", command: "bun", args: ["run", scope.SERVER_JS], env: scope.toolEnv(peer, true) }],
-      watchdogMs: scope.config.watchdog_ms, preamble: scope.sessionRoleContract(peer),
-      // The hub's own tools only, by their exact `mcp__agent-hub__<name>`; everything else asks the console. Never a prefix, never a title.
-      autoApprove: name => !scope.stopping && scope.HUB_TOOL_TITLES.has(name),
-      // `stateDir` is the hub's own state dir: the adapter refuses any Qwen write or command that names it (the input file is a prompt channel).
-      guardDir: scope.opts.stateDir,
-      onPermission: scope.onPermission, actionGate: (call, session) => scope.acpActionGate(peer)({ names: call.names, input: call.input }, session),
-      onStalled: () => scope.writeStatus(),
-      onNotice: text => { try { scope.notify(text); } catch { /* the notice is advisory */ } },
-      onExit: () => { scope.notify(`Qwen's terminal ended; start it again with ahub qwen --mode tui`); scope.writeStatus(); },
-      log: scope.log,
-    }) }) as QwenDualPeer;
-    scope.recoveryTaskPreface(peer); await scope.ensurePreface(peer); startCurrent?.();
-    scope.executionOwners.set(peer, { owner: tui, cwd: executionCwd });
-    try {
-      startCurrent?.(); await tui.start(); startCurrent?.();
-      scope.bus.add(tui);
-      if (tui.state !== "offline") tui.onState?.(tui.state);
-    } catch (error) { await tui.stop().catch(stop => scope.log(`qwen tui stop after a failed start: ${(stop as Error).message}`)); throw error; }
-    return { ok: true, mode: "tui", ...(tui.adopted ? { adopted: true } : { launch: tui.launch }) };
-  };
-}
-
 interface CodexAppserverScope {
   readonly permissionMode: (peer: string) => PermissionMode;
   readonly actionBudgets: ActionBudgets;
@@ -355,7 +286,7 @@ interface CodexAppserverScope {
   readonly offerFor: (peer: PeerId, toolUseId?: string) => Offered | undefined;
   readonly instanceAppPort: (peer: string) => number;
   readonly SERVER_JS: string;
-  readonly toolEnv: (peer: PeerId, deliveryOnly?: boolean) => { AGENTHUB_STATE_DIR: string; AGENTHUB_PROJECT_DIR: string; AGENTHUB_MODE: string; AGENTHUB_PEER_ID: string; AGENTHUB_DELIVERY_ONLY?: string | undefined; };
+  readonly toolEnv: DaemonPeerStartScope["toolEnv"];
   readonly HUB_TOOLS: string[];
   readonly sessionRoleContract: (peer: string) => string;
   readonly budget: Budget;

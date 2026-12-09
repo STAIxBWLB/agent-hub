@@ -1,5 +1,5 @@
 import { createDaemonStatus } from "./daemon-status.ts";
-import { createDaemonCodexAppserver, createDaemonLocalWorker, createDaemonQwenTerminal } from "./daemon-peer-start.ts";
+import { createDaemonCodexAppserver, createDaemonLocalWorker } from "./daemon-peer-start.ts";
 import { dispatchAuthenticatedControl } from "./daemon-control-message.ts";
 import { createDaemonDashboardSnapshot } from "./daemon-dashboard-snapshot.ts";
 import { createDaemonConfiguration } from "./daemon-configuration.ts";
@@ -156,7 +156,7 @@ import type { ServerWebSocket, WebSocketHandler } from "bun";
 import { isAcpPeer, managedAcpLaunch, verifyManagedAcpLaunch, type AcpOptions, type AcpPeer, QwenIdentityError } from "../adapters/acp.ts";
 import { isCodexPeer, type CodexPeer } from "../adapters/codex-appserver.ts";
 import { isPiPeer, PiVersionRefusal, type PiPeer } from "../adapters/pi.ts";
-import { isQwenDualPeer } from "../adapters/qwen-dual.ts";
+import { isQwenDualPeer, qwenDualVersionAsync, type QwenDualPeer } from "../adapters/qwen-dual.ts";
 import { startModelRelay } from "../models/relay.ts";
 import { ensureMlx } from "../models/mlx.ts";
 import { PiToolReceipts, packPiShellResult } from "../pi/tool-receipts.ts";
@@ -5774,7 +5774,43 @@ export async function startDaemon(opts: DaemonOptions) {
       startCurrent?.();
     }
     if (adapter?.start.createTui && args.mode === "tui") {
-      return qwenTerminalStart(peer, existing, executionCwd, startCurrent, args, adapter);
+      // #286 Part 3: Qwen's own TUI, driven through its dual-output files. The person's terminal runs it; the hub prepares the files and returns the launch.
+      if (declarations[peer]) return { ok: false, error: "declared instances support headless starts only" };
+      if (!onRoster(peer)) return { ok: false, error: "qwen is off roster; a person can add it with ahub roster add qwen" };
+      if (existing && existing.state !== "offline") return { ok: false, error: "Qwen is running headless; run ahub stop qwen before starting its TUI" };
+      // The compat entry of the dual-output contract, not the headless ACP entry: 0.26.1 only.
+      const verdict = await qwenDualVersionAsync(config.qwen_cmd, executionCwd, ctx.env);
+      startCurrent?.();
+      if (!verdict.ok) return { ok: false, error: verdict.reason };
+      if (verdict.note) log(verdict.note);
+      if (args.sessionId !== undefined && !adapter.session.crashIdentity?.({ sessionId: args.sessionId }).sessionId) return { ok: false, error: "invalid Qwen session identity" };
+      actionBudgets.revoke(peer);
+      const nativeRoot = nativeStateDir(peer);
+      mkdirSync(nativeRoot, { recursive: true });
+      const qwenState = join(nativeRoot, "qwen");
+      startCurrent?.();
+      const tui: QwenDualPeer = adapter.start.createTui({ instance: peer, projectRoot: opts.cwd, stateDir: opts.stateDir, kindConfig: config, permission: permissionMode(peer), mcpServers: [], daemon: DAEMON_PORTS["qwen-dual"]({
+        cwd: executionCwd, stateDir: qwenState, cmd: config.qwen_cmd, ...(args.model ? { model: args.model } : {}), ...(args.sessionId ? { sessionId: args.sessionId } : {}),
+        mcpServers: [{ name: "agent-hub", command: "bun", args: ["run", SERVER_JS], env: toolEnv(peer, true) }],
+        watchdogMs: config.watchdog_ms, preamble: sessionRoleContract(peer),
+        // The hub's own tools only, by their exact `mcp__agent-hub__<name>`; everything else asks the console. Never a prefix, never a title.
+        autoApprove: name => !stopping && HUB_TOOL_TITLES.has(name),
+        // `stateDir` is the hub's own state dir: the adapter refuses any Qwen write or command that names it (the input file is a prompt channel).
+        guardDir: opts.stateDir,
+        onPermission, actionGate: (call, session) => acpActionGate(peer)({ names: call.names, input: call.input }, session),
+        onStalled: () => writeStatus(),
+        onNotice: text => { try { notify(text); } catch { /* the notice is advisory */ } },
+        onExit: () => { notify(`Qwen's terminal ended; start it again with ahub qwen --mode tui`); writeStatus(); },
+        log,
+      }) }) as QwenDualPeer;
+      recoveryTaskPreface(peer); await ensurePreface(peer); startCurrent?.();
+      executionOwners.set(peer, { owner: tui, cwd: executionCwd });
+      try {
+        startCurrent?.(); await tui.start(); startCurrent?.();
+        bus.add(tui);
+        if (tui.state !== "offline") tui.onState?.(tui.state);
+      } catch (error) { await tui.stop().catch(stop => log(`qwen tui stop after a failed start: ${(stop as Error).message}`)); throw error; }
+      return { ok: true, mode: "tui", ...(tui.adopted ? { adopted: true } : { launch: tui.launch }) };
     }
     if (adapter?.start.daemonPort === "owned-acp") {
       return startOwnedAcp(adapter, peer, args, executionCwd, startCurrent,
@@ -6423,30 +6459,6 @@ export async function startDaemon(opts: DaemonOptions) {
     get turns() { return turns; },
     get usageRuntime() { return usageRuntime; },
     get writeStatus() { return writeStatus; },
-  });
-  const qwenTerminalStart = createDaemonQwenTerminal({
-    get declarations() { return declarations; },
-    get onRoster() { return onRoster; },
-    get config() { return config; },
-    get ctx() { return ctx; },
-    get log() { return log; },
-    get actionBudgets() { return actionBudgets; },
-    get nativeStateDir() { return nativeStateDir; },
-    get opts() { return opts; },
-    get permissionMode() { return permissionMode; },
-    get SERVER_JS() { return SERVER_JS; },
-    get toolEnv() { return toolEnv; },
-    get sessionRoleContract() { return sessionRoleContract; },
-    get stopping() { return stopping; },
-    get HUB_TOOL_TITLES() { return HUB_TOOL_TITLES; },
-    get onPermission() { return onPermission; },
-    get acpActionGate() { return acpActionGate; },
-    get writeStatus() { return writeStatus; },
-    get notify() { return notify; },
-    get recoveryTaskPreface() { return recoveryTaskPreface; },
-    get ensurePreface() { return ensurePreface; },
-    get executionOwners() { return executionOwners; },
-    get bus() { return bus; },
   });
   const codexAppserverStart = createDaemonCodexAppserver({
     get permissionMode() { return permissionMode; },
