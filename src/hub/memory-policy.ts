@@ -60,6 +60,7 @@ export function promotionScreen(
 
 
 /** Host-only review capsules retain bodies for recipients, never observer sinks or capture. */
+// used-by: test/review-privacy-wiring.test.ts
 export function isTrustedReviewPackage(env: Pick<Envelope, "from" | "kind" | "refs">): boolean {
   return env.from === HUB && env.kind === "review" && typeof env.refs?.reviewPackage === "string"
     && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(env.refs.reviewPackage);

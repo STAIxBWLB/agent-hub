@@ -3,7 +3,7 @@ import type { Database } from "./db-schema.ts";
 import { openHubDatabase } from "./db-schema.ts";
 
 export type ExecutionUnit = "model_calls" | "tool_calls" | "elapsed_ms" | "tokens";
-export type ExecutionBudgetLimits = Partial<Record<ExecutionUnit, number>>;
+type ExecutionBudgetLimits = Partial<Record<ExecutionUnit, number>>;
 export interface ExecutionBudgetConfig {
   id: string;
   kind: "task" | "run";
@@ -12,7 +12,7 @@ export interface ExecutionBudgetConfig {
   limits: ExecutionBudgetLimits;
 }
 /** #1513 AC3: a person's reason for reconfiguring a budget, kept with who gave it and when. */
-export interface ExecutionOverride {
+interface ExecutionOverride {
   reason: string;
   by: string;
   at: number;

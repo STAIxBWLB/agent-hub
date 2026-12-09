@@ -10,6 +10,7 @@ export type { ProjectRuntimeIdentity, ProjectRuntimeSelection } from "./project-
 
 export const projectRuntimeRefusal = (version: string, detail?: string): Error => new Error(`this project runs ${version}; use ${version} or later / ahub upgrade${detail ? ` (${detail})` : ""}`);
 
+// used-by: test/upgrade-stopped-retarget.test.ts
 export function verifyProjectRuntime(runtime: ProjectRuntimeSelection): ProjectRuntimeSelection {
   assertExecutableRuntimeRoot(runtime.root);
   try {

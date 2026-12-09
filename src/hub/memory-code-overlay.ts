@@ -2,6 +2,7 @@ import type { NativeItem } from "../memory/brief.ts";
 import { unindexedSymbolSyntax, type CodeFactResult, type CodeSymbol } from "./code-facts.ts";
 import { canonicalMemorySymbolNode, MEMORY_SYMBOL_START_BUDGET_MS, type MemorySymbolContext } from "./memory-symbols.ts";
 
+// used-by: test/memory-code-overlay-684.test.ts
 export const MEMORY_CODE_SEEDS = 4, MEMORY_CODE_NEIGHBOURS = 32, MEMORY_CODE_EDGES = 64;
 const NOTE_LIMIT = 16, NOTE_SCAN_LIMIT = 128, SHA = /^[a-f0-9]{40}$/;
 export interface MemoryCodeNode { id: string; type: "symbol"; label: string; derived: true; head: string }
@@ -17,7 +18,9 @@ export interface MemoryCodeOverlay {
   truncated: boolean;
   countsFloor: boolean;
 }
+// used-by: test/memory-code-overlay-684.test.ts
 export interface CodeNeighbourhood { callers: CodeSymbol[]; callees: CodeSymbol[]; hiddenAmbiguous: number; countsFloor: boolean }
+// used-by: test/memory-code-overlay-684.test.ts
 export interface MemoryCodeOverlayOptions {
   context(): Omit<MemorySymbolContext, "allowed">;
   head(): string | undefined;

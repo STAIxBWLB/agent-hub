@@ -68,6 +68,7 @@ interface ProgressDimensions {
 }
 
 /** Observer calibration is independent of stage risk and never reads commands/arguments. */
+// used-by: test/progress.test.ts
 export function progressDimensions(observations: readonly NativeToolObservation[]): ProgressDimensions {
   let severity = 0, reads = 0, mutations = 0, inspected = 0;
   const turns = new Set<string>();
@@ -90,6 +91,7 @@ export function progressDimensions(observations: readonly NativeToolObservation[
     exploring: reads / Math.max(1, inspected), production: mutations / Math.max(1, inspected) };
 }
 
+// used-by: test/guidance-control.test.ts
 export interface ProgressDeps {
   tasks(): Task[];
   /** The same project-wide gate used for turn-free facts: no observation while any PII task is open. */

@@ -6,6 +6,7 @@
  * that inherits them reaches that Orca. A hub or a test run started from an Orca pane inherits them, so tests and the gate
  * start with the whole `ORCA_` prefix removed and a test that wants one sets it itself.
  */
+// used-by: test/orca-env-guard.test.ts
 export const ORCA_LAUNCHER_ENV: readonly string[] = Object.freeze(["ORCA_CLI_COMMAND", "ORCA_DEV_REPO_ROOT", "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID"]);
 
 /**
@@ -15,6 +16,7 @@ export const ORCA_LAUNCHER_ENV: readonly string[] = Object.freeze(["ORCA_CLI_COM
 export const ORCA_PANE_ENV = Object.freeze({ paneKey: "ORCA_PANE_KEY", tabId: "ORCA_TAB_ID", workspaceId: "ORCA_WORKSPACE_ID" } as const);
 
 /** Every variable an Orca terminal exports: the launcher's four and the rest of the pane's environment. */
+// used-by: test/hub-home.ts
 export const isOrcaEnvName = (name: string): boolean => name.startsWith("ORCA_");
 
 /** A copy of `env` with every `ORCA_` variable removed. */

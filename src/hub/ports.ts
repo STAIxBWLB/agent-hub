@@ -4,15 +4,18 @@ import { Registry } from "./registry.ts";
 import { hubHome } from "./project.ts";
 
 const BASE_PORT = 4600;
+// used-by: test/sidecar-retired.test.ts
 export const STRIDE = 10;
 /** Offsets inside a project's stride. */
 export const CONTROL = 0;
 export const CODEX_APP = 1;
 export const CODEX_PROXY = 2;
 /** Reserved after sidecar retirement (#553); never bind this offset or move later allocations. */
+// used-by: test/sidecar-retired.test.ts
 export const RESERVED_SIDECAR = 3;
 
 /** SQLite-backed project allocation; an explicit JSON path retains the legacy utility API under a lock. */
+// used-by: test/registry.test.ts
 export function allocatePorts(projectDir: string, registry?: string): number {
   if (registry === undefined) {
     const db = new Registry(join(hubHome(), "registry.db"));

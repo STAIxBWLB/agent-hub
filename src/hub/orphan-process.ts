@@ -6,6 +6,7 @@ import type { ControlDescriptor } from "./control-client.ts";
 
 interface OrphanSelection { root:string; projectId:string; instanceId:string; pid:number; executable:string; programs:readonly string[] }
 interface SignedOrphan { pid:number; signature:string; root:string; projectId:string; instanceId:string; self:boolean }
+// used-by: test/conductor-operations.test.ts
 export interface OrphanPorts {
   rootState(root:string):"missing"|"present"|"unknown";
   liveness(pid:number,signature:string):Liveness;
@@ -23,6 +24,7 @@ export const orphanProcessPorts: OrphanPorts = {
 };
 
 /** Host-known Bun executable and hub entrypoint only; joined argv cannot prove paths containing whitespace. */
+// used-by: test/conductor-operations.test.ts
 export function exactOrphanCommand(command:string|undefined,selection:Pick<OrphanSelection,"root"|"executable"|"programs">):boolean {
   if (!command || [selection.root,selection.executable,...selection.programs].some(word=>/\s/.test(word))) return false;
   const words=command.trim().split(/\s+/);

@@ -7,11 +7,13 @@ import { CLASSES, type TaskClass } from "./board.ts";
  * What crosses projects, and nothing else: no memory, evidence, turn content or task history (#1030 design 5). The per-field limits alone allow about 13 KB, so `bodyBytes` is the real
  * ceiling on the whole request: a body that fills several fields is refused whole, and no partial task is built from it.
  */
+// used-by: test/handoff-core.test.ts
 export const HANDOFF_LIMITS = Object.freeze({ title: 300, detail: 4000, paths: 16, path: 512, issue: 2_000_000_000, bodyBytes: 8 * 1024, duplicateOk: 300 });
 const HANDOFF_FIELDS = Object.freeze(["project", "title", "class", "detail", "paths", "issue", "task", "duplicate_ok", "handoffKey"] as const);
 /** #731 (agent-hub#1203): the origin's idempotency key for one handoff request, a lowercase UUID v4 (what `randomUUID` writes). */
 export const HANDOFF_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
+// used-by: test/handoff-core.test.ts
 export type HandoffRefusalCode =
   | "invalid" | "too_large" | "unregistered" | "same_project" | "not_running" | "older_target" | "pii_turn" | "pii_task" | "no_authority" | "duplicate" | "outcome_unknown" | "mismatch";
 
@@ -222,12 +224,14 @@ export function handoffEventFor(entryEvent: string, state: string): HandoffEvent
  * #733: whether the origin still asks a target about a handoff row. An open row always; an approved one for a grace period, because a reviewer can withdraw an approval and the origin only learns
  * of it through the sequence; a cancelled one never. ponytail: the grace period is a fixed 7 days; a per-row "reopenable" fact from the target would end it, at the cost of one more field per state.
  */
+// used-by: test/handoff-core.test.ts
 export const HANDOFF_APPROVED_GRACE_MS = 7 * 24 * 3600_000;
 export function handoffCatchUpRow(row: { state: string; updatedAt: number }, now: number): boolean {
   if (row.state === "cancelled") return false;
   return row.state !== "approved" || now - row.updatedAt <= HANDOFF_APPROVED_GRACE_MS;
 }
 /** One request carries at most this many task ids: the target refuses a longer list (`handoffStatesFor`). */
+// used-by: test/handoff-core.test.ts
 export const HANDOFF_STATES_CHUNK = 200;
 /** Split a project's task ids into requests of at most `HANDOFF_STATES_CHUNK`, in order, none dropped. */
 export function handoffChunks(ids: readonly number[]): number[][] {

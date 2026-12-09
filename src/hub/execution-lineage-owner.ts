@@ -266,6 +266,7 @@ export function executionOwnerSnapshot(ports: ExecutionLineageOwnerPorts, input:
     return { source, query: query(), task };
   } catch { return fail(source.health === "unsupported" ? "unsupported" : "corrupt"); }
 }
+// used-by: test/execution-lineage-owner.test.ts
 export function readOwnerExecutionLineage(ports: ExecutionLineageOwnerPorts, input: OwnerLineageQuery): LineageResult {
   const { source, query } = executionOwnerSnapshot(ports, input);
   return readExecutionLineage(source, query);

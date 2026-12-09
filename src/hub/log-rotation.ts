@@ -76,6 +76,7 @@ interface RotateResult { rotated: boolean; dropped: Segment[]; kept?: { segment:
  * Move the live file to `<file>.<start>`, and drop the oldest segment when `keep` segments already exist and `keepOldest` allows it. A segment that is kept makes the log grow past `keep` until its reason
  * ends: nothing an open task needs is ever dropped. Not safe against a second rotator on one file: the daemon is the only one.
  */
+// used-by: test/log-rotation.test.ts
 export function rotateSegments(file: string, options: RotateOptions): RotateResult {
   if (!Number.isSafeInteger(options.keep) || options.keep < 1) throw new Error("rotation must keep at least one segment; pass keep >= 1");
   const all = segmentsOf(file), live = all[all.length - 1];

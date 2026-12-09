@@ -17,6 +17,7 @@ type Schema = { type?: string; properties?: Record<string, Schema>; required?: s
  * The message never carries model text: not a value, and not a property NAME either. The path is built only from the schema's own property names and array indexes, and a
  * property the schema does not list is reported as `<path>: an unexpected property` without its name, so a refusal about a private request cannot leak its text into a note.
  */
+// used-by: test/intake.test.ts
 export function schemaError(schema: unknown, value: unknown, path = "parts"): string | undefined {
   const s = (schema ?? {}) as Schema;
   if (s.type === "array") {
@@ -85,6 +86,7 @@ export function parseIntakeSplit(raw: string | undefined, partsSchema: unknown, 
 }
 
 /** The ids of the acceptance criteria a part states in its detail, in the #507 `<id>: <text>` format. */
+// used-by: test/intake.test.ts
 export const criterionIds = (detail: unknown): string[] => typeof detail === "string" ? detail.split("\n").map(line => CRITERION_LINE.exec(line)?.[1]).filter((id): id is string => !!id) : [];
 
 /** A draft's detail: the request, then the sources it names on one last line. */

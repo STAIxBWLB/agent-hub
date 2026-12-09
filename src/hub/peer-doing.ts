@@ -7,6 +7,7 @@ import { closeSync, constants as fsConstants, fstatSync, openSync, readSync } fr
 export interface PeerDoing { text: string; source: "title" | "todo" | "label"; at: number; note?: string }
 export type DoingKind = "title" | "todo" | "reset";
 
+// used-by: test/peer-doing.test.ts
 export const DOING_MAX = 120;
 export const DOING_STUB = "[private]";
 export const SESSION_TITLE_HINT = "This session has no title yet. Once the task is clear, call hub_set_title once.";
@@ -38,7 +39,9 @@ export function unnamedSessionLabel(value: unknown, isPrivate: (text: string) =>
   return { text: hidden ? DOING_STUB : [...text].slice(0, 60).join(""), source: "label", at, note: INCOMING_LABEL_NOTE };
 }
 /** At most this much of a transcript is read per signal; lines over TITLE_LINE_MAX are skipped unparsed. */
+// used-by: test/peer-doing.test.ts
 export const TITLE_READ_MAX = 1024 * 1024;
+// used-by: test/peer-doing.test.ts
 export const TITLE_LINE_MAX = 64 * 1024;
 
 /** One line of display text: controls and line breaks become spaces, cut to DOING_MAX code points. */

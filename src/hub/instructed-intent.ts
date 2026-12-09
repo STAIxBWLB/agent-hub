@@ -1,6 +1,6 @@
 import { exactForm } from "./instructed-exact.ts";
 
-export interface IntentForm { argv: string[]; taskId?: number; targetPeer?: string; verdictIds?: string[]; review?: true }
+interface IntentForm { argv: string[]; taskId?: number; targetPeer?: string; verdictIds?: string[]; review?: true }
 
 /** Each id must occur as its own literal token; repeated ids need separate occurrences. */
 export function literalInstructionIds(prompt: string, ids: readonly string[]): boolean {

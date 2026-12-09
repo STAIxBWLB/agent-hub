@@ -5,6 +5,7 @@ import { completePlanInventory } from "./plan-conformance.ts";
  * #481 S5: the gate MECHANISM for agent-configuration PRs. A PR whose changed paths match `config_paths` needs the one check named by `eval_check`.
  * The hub chooses, creates and defaults to no suite: `eval_check` has no default, and the person names it (suite choice pending the person).
  */
+// used-by: test/sdlc-eval-gate.test.ts
 export const DEFAULT_CONFIG_PATHS: readonly string[] = [
   "AGENTS.md", "docs/agent-notes/**", "templates/**", ".agenthub/roles/**", ".agenthub/routing.toml", "routing.toml", "src/hub/hub-tools.ts",
 ];
@@ -38,6 +39,7 @@ type EvalApplies = "config" | "code" | "unknown";
 const configPathsOf = (config: Pick<SdlcConfig, "configPaths">): readonly string[] => config.configPaths ?? DEFAULT_CONFIG_PATHS;
 
 /** `unknown` when the file inventory is not complete (never a clean code-only claim); `code` for a PR touching no configured path, an empty `config_paths` included. */
+// used-by: test/sdlc-eval-gate.test.ts
 export function evalApplies(config: Pick<SdlcConfig, "configPaths">, evidence: PrEvidence | undefined): { applies: EvalApplies; matched: string[] } {
   const paths = configPathsOf(config);
   if (!paths.length) return { applies: "code", matched: [] };
@@ -68,7 +70,9 @@ export interface EvalGate {
   /** Shown, never a blocker in any mode: the gate has no suite behind it yet (suite choice pending the person). */
   notes?: string[];
 }
+// used-by: test/sdlc-eval-gate.test.ts
 export const EVAL_NOT_CONFIGURED = "eval check not configured: the person names one with eval_check in sdlc.toml (suite choice pending the person)";
+// used-by: test/sdlc-eval-gate.test.ts
 export const EVAL_COVERAGE_UNKNOWN = "eval gate: PR file coverage incomplete or unknown";
 export const evalReportedGap = (check: string) => `eval gate: pass rate or suite version not reported by ${check}`;
 const reported = evalReportedGap;
@@ -102,12 +106,14 @@ const MARK_RATE = /(?:^|\s)eval_pass_rate=(0(?:\.[0-9]{1,6})?|1(?:\.0{1,6})?)(?=
 const MARK_SUITE = /(?:^|\s)eval_suite=([A-Za-z0-9][A-Za-z0-9._-]{0,39})(?=\s|$)/;
 const SHA = /^[a-f0-9]{40}$/;
 /** Pure: the two markers, or nothing. The rest of the text is never kept. */
+// used-by: test/routing-receipt-check.test.ts
 export function parseEvalMarkers(text: string): { passRate?: number; suite?: string } {
   const rate = MARK_RATE.exec(text.slice(0, 2000))?.[1], suite = MARK_SUITE.exec(text.slice(0, 2000))?.[1];
   return { ...(rate === undefined ? {} : { passRate: Number(rate) }), ...(suite === undefined ? {} : { suite }) };
 }
 
 /** Read-only, fixed argv, bounded output and time. One completed check run of that exact name at that exact head, else `read: false`. */
+// used-by: test/routing-receipt-check.test.ts
 export async function readEvalResult(repository: string, head: string, check: string, run: SdlcGh): Promise<EvalResult> {
   const none: EvalResult = { check, head, read: false };
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || repository.startsWith("-") || !SHA.test(head) || !check || check.length > 120 || /[\x00-\x1f]/.test(check)) return none;

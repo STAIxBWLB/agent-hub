@@ -270,6 +270,7 @@ export function validateInstances(raw: unknown, catalog: ProjectAdapterCatalog):
 }
 
 /** Each call derives a fresh project-local projection, without registration or suffix discovery. */
+// used-by: test/instances.test.ts
 export function instanceCatalog(declarations: InstancesConfig | undefined, catalog: ProjectAdapterCatalog): readonly InstanceCatalogEntry[] {
   const instances = validateInstances(declarations, catalog);
   return Object.freeze([
@@ -278,6 +279,7 @@ export function instanceCatalog(declarations: InstancesConfig | undefined, catal
   ]);
 }
 export function instancePeerIds(declarations: InstancesConfig | undefined, catalog: ProjectAdapterCatalog): string[] { return instanceCatalog(declarations, catalog).map(entry => entry.id); }
+// used-by: test/instances.test.ts
 export function instanceDefaultRoles(declarations: InstancesConfig | undefined, includeOptional: boolean, catalog: ProjectAdapterCatalog): Record<string, string[]> {
   const result = defaultPeerRoles(includeOptional);
   for (const definition of catalog.definitions) if (!isBuiltinAdapterKind(definition.kind) && (includeOptional || !definition.optional)) result[definition.kind] = [...definition.roles];
