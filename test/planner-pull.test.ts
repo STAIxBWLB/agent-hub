@@ -7,7 +7,7 @@ import { Bus } from "../src/hub/bus.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { USER, type Envelope } from "../src/hub/envelope.ts";
 import { Tasks } from "../src/hub/tasks.ts";
-import { loadRouting } from "../src/hub/routing.ts";
+import { assign, loadRouting } from "../src/hub/routing.ts";
 import { planningWipLimits } from "../src/hub/planning.ts";
 
 class PullPeer extends BasePeer {
@@ -23,7 +23,7 @@ async function rig() {
   const tasks = new Tasks({ board, bus, cwd: dir, project: "pull", routing: () => ({ ...routing, signals: { ...routing.signals, pii_screen: screen.enabled ? "local" : "off" } }), roles: { claude: ["planner"] }, wipLimit: peer => peer === "codex" ? capacity.codex : peer === "claude" ? capacity.claude : 1, notify: () => {}, piiScreen: async () => { screen.run(); return { label: "clear", ms: 0 }; } });
   for (const id of ["codex", "claude"]) { const peer = new PullPeer(id); bus.add(peer); await peer.start(); }
   cleanup.push(() => { bus.closeJournal(); board.close(); rmSync(dir, { recursive: true, force: true }); });
-  return { tasks, board, bus, capacity, screen };
+  return { tasks, board, bus, capacity, screen, routing };
 }
 
 test("planner pull reserves WIP atomically and undo stops at owner assignment (#263)", async () => {
@@ -155,9 +155,23 @@ test("automatic rescreen admission retains planner WIP after privacy clears",asy
 });
 
 test("planner owner capacity never removes the required reviewer",async()=>{
- const {tasks,board}=await rig();const busy=board.propose(USER,{title:"reviewer owns work",class:"implement"});board.update(busy.id,USER,"assigned",{owner:"claude",state:"in_progress"});
- const task=await tasks.propose(USER,{title:"review required",class:"implement",backlog:true});await tasks.pullPlanned("claude",{id:task.id,revision:0,reason:"ready"});await tasks.releaseReady();expect(board.get(task.id)?.reviewer).toBeNull();await tasks.assignTo(task.id,"claude",USER,false,"reviewer");expect(board.get(task.id)?.reviewer).toBe("claude");tasks.accept("codex",task.id);
- const done=await tasks.done("codex",task.id,"complete");expect(done.state).toBe("in_review");
+  const { tasks, board, routing } = await rig();
+  const busy = board.propose(USER, { title: "reviewer owns work", class: "implement" });
+  board.update(busy.id, USER, "assigned", { owner: "claude", state: "in_progress" });
+  const task = await tasks.propose(USER, { title: "review required", class: "implement", backlog: true });
+  await tasks.pullPlanned("claude", { id: task.id, revision: 0, reason: "ready" });
+  await tasks.releaseReady();
+  const offered = board.get(task.id)!;
+  expect(offered).toMatchObject({ owner: "codex", reviewer: null });
+  const assignment = assign(offered, { codex: "idle", claude: "idle" }, routing, {
+    excludeOwners: ["claude"], namedReviewer: "claude",
+  });
+  expect(assignment.reviewer).toBe("claude");
+  await tasks.assignTo(task.id, "claude", USER, false, "reviewer");
+  expect(board.get(task.id)?.reviewer).toBe("claude");
+  tasks.accept("codex", task.id);
+  const done = await tasks.done("codex", task.id, "complete");
+  expect(done.state).toBe("in_review");
 });
 
 test("ordinary backlog return restores pre-planner reservation provenance",async()=>{
