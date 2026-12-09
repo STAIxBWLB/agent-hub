@@ -4,33 +4,28 @@ import type { readStartupEventSeeds } from "./startup-event-seeds.ts";
 import type { SupervisionFeed } from "./supervision.ts";
 import { QuotaEventFilter } from "./quota-events.ts";
 import { type StartupTimings } from "./startup-timing.ts";
-import { isWsPeer } from "../adapters/channel-peer.ts";
 import { baseAccount, handoffEvents, handoffSiblings } from "./accounts.ts";
 import { type JcodePeer } from "../adapters/jcode.ts";
 import { QUOTA_HANDOFF_PLATFORMS } from "../adapters/registry.ts";
 import { instanceBudgetHooks } from "./instance-budget.ts";
-import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { readEvents, type HubEvent, type RoleIdentity } from "./events.ts";
+import { readEvents, type HubEvent } from "./events.ts";
 import { KimiUsage, kimiSeedRows, type KimiRowAttribution } from "./kimi-usage.ts";
 import { KimiEventWriter } from "./kimi-events.ts";
 import { type TokenWindow } from "./token-window.ts";
 import { budgetNotes, type BudgetPeerNote } from "./budget-notes.ts";
-import { CHECKPOINT_FIELDS_SENTENCE } from "./checkpoint-fields.ts";
 import { DEFAULT_REVIEW_UNKNOWN_QUOTA, reviewBudgetPolicyDescription } from "./review-budget.ts";
-import { type Board, type Task } from "./board.ts";
+import { type Board } from "./board.ts";
 import { Budget } from "./budget.ts";
 import { HUB } from "./envelope.ts";
 import { trimToTokens } from "../memory/recall.ts";
 import { conductorPeer } from "./conductor.ts";
 import { type Tasks } from "./tasks.ts";
 import { type Bus } from "./bus.ts";
-import { type TaskAttribution } from "./attribution.ts";
 import { newEnvelope, USER, type PeerId } from "./envelope.ts";
 import { type PeerAdapter } from "./peers.ts";
 import { type MemoryClient } from "../memory/client.ts";
-import { type HeadMoveCursor } from "./snapshots.ts";
 import { ContextWindows } from "./context-window.ts";
 import { shadowRotationObserver } from "./rotation.ts";
 import { type HubConfig } from "./config.ts";
@@ -39,19 +34,16 @@ import type { AdapterDefinition } from "../adapters/registry-types.ts";
 import type { ConductorHolds } from "./conductor.ts";
 
 interface DaemonQuotaStartupScope {
+  readonly requestCheckpoint: (peer: PeerId, reason: "quota" | "context", probe?: () => void) => Promise<string | undefined>;
   readonly accountMembers: (account: string, keyOf?: (peer: string) => string) => string[];
   readonly accountOf: (peer: string) => string;
   readonly activeAt: Map<string, number>;
   readonly adapterCatalog: ProjectAdapterCatalog;
   readonly applyKimiTokens: (peer: PeerId, n: number, attributed: KimiRowAttribution) => void;
-  readonly board: Board;
   readonly bus: Bus;
   readonly chain: string[];
-  readonly checkpointOwnershipRefusals: Map<string, { requestId: string; reason: "quota" | "context"; current: () => boolean; cause: string; timer: ReturnType<typeof setTimeout>; }>;
-  readonly checkpointWaits: Map<string, { reason: "quota" | "context"; requestId: string; session: string | undefined; valid: () => boolean; ownershipFailure?: () => string | undefined; done: (summary: string | undefined) => void; }>;
   readonly conductorHolds: ConductorHolds;
   readonly config: HubConfig;
-  readonly contextPii: (peer: PeerId) => boolean;
   readonly contextSession: (peer: PeerId) => string | undefined;
   readonly definitionOf: (peer: string) => AdapterDefinition | undefined;
   readonly event: (e: HubEvent) => boolean;
@@ -78,79 +70,9 @@ interface DaemonQuotaStartupScope {
   readonly SUPPORTED_PEERS: readonly string[];
   readonly tasks: Tasks;
   readonly turnEnded: Map<string, number>;
-  readonly turns: Map<string, { capture?: boolean; id: string; start: number; tokens: number; tree?: string; head?: string | null; commit?: string | null; branches?: string; writeScope?: boolean; reflog?: HeadMoveCursor; snapshotMs?: number; private?: boolean; deliveryTask?: number; attribution: TaskAttribution; preparedRoles: RoleIdentity[] | null; writeTasks: { id: number; acceptance: number; }[]; taskEffect?: boolean; effectsPending?: number; }>;
 }
 
 export function createDaemonQuotaStartup(scope: DaemonQuotaStartupScope) {
-  const requestCheckpoint = (peer: PeerId, reason: "quota" | "context", probe?: () => void): Promise<string | undefined> => {
-    // One outstanding request per peer. A quota transition may proceed without a summary rather than steal a context waiter.
-    if (scope.checkpointWaits.has(peer) || scope.recoveryActive() || scope.stopping) return Promise.resolve(undefined);
-    const owner = scope.bus.peers.get(peer);
-    const state = scope.bus.stateOf(peer);
-    const session = scope.contextSession(peer);
-    const generationFenced = !!owner && owner.checkpointUsesSessionGeneration !== false && "sessionGeneration" in owner;
-    const generation = generationFenced ? owner.sessionGeneration : undefined;
-    if (!owner || (generationFenced && generation === undefined) || (isWsPeer(owner) && owner.claiming) || (state !== "idle" && state !== "busy") || (reason === "context" && (!session || scope.turns.get(peer)?.private || scope.contextPii(peer)))) return Promise.resolve(undefined);
-    const work = scope.board.list();
-    // Repeated metadata patches naming the same owner do not create a new ownership epoch.
-    const ownerEpoch = (task: Task): number | undefined => {
-      let previous: Task["owner"] | undefined = task.owner, epoch: number | undefined;
-      for (const [index, entry] of task.history.entries()) if (Object.hasOwn(entry, "owner") && entry.owner !== previous) { previous = entry.owner; epoch = index; }
-      return epoch;
-    };
-    const ownedWork = work.filter(t => ["proposed", "in_progress", "changes_requested", "in_review"].includes(t.state) && t.owner === peer)
-      .map(task => ({ id: task.id, created: task.created, epoch: ownerEpoch(task) }));
-    const openWork = Boolean(ownedWork.length) || work.some(t => t.state === "in_review" && t.reviewer === peer);
-    if (!openWork && !scope.bus.queued(peer) && !scope.bus.hasInFlight(peer) && state !== "busy") {
-      if (reason === "quota") scope.log(`budget ${peer}: no open work, no checkpoint`);
-      return Promise.resolve(undefined);
-    }
-    // The shadow probe reads the same admission path synchronously without starting a waiter.
-    if (probe) {
-      probe();
-      return Promise.resolve(undefined);
-    }
-    const previousRefusal = scope.checkpointOwnershipRefusals.get(peer);
-    if (previousRefusal) { clearTimeout(previousRefusal.timer); scope.checkpointOwnershipRefusals.delete(peer); }
-    const requestId = randomUUID();
-    const body = reason === "quota"
-      ? `Checkpoint request: your quota window is almost used up and the hub is about to pause you. Finish the step you are on, write what you were doing, what is half done and what whoever continues must know to .agenthub/checkpoint.md, then call hub_checkpoint {summary} with the same text. Your open tasks will be handed to another peer; you will be resumed when the window resets. ${CHECKPOINT_FIELDS_SENTENCE}`
-      : `Checkpoint request: your native context window is near the configured threshold. Finish the step you are on and call hub_checkpoint {summary, request_id: "${requestId}"} with what you were doing, what is half done and what a fresh session would need. This only saves a checkpoint; keep your tasks and session. The operator decides whether to continue or restart. ${CHECKPOINT_FIELDS_SENTENCE} Do not include private task text.`;
-    const ask = newEnvelope(HUB, body, { to: [peer], kind: "budget", priority: "important" });
-    return new Promise((resolve) => {
-      const identityCurrent = () => !scope.stopping && !scope.recoveryActive() && scope.bus.peers.get(peer) === owner && (!generationFenced || owner.sessionGeneration === generation) && scope.contextSession(peer) === session;
-      const peerCurrent = () => identityCurrent() && ["idle", "busy"].includes(scope.bus.stateOf(peer));
-      const ownershipFailure = (): string | undefined => {
-        if (!identityCurrent()) return undefined; // A changed session learns no prior request's task ids.
-        for (const binding of ownedWork) {
-          try {
-            const task = scope.board.get(binding.id);
-            if (!task || task.created !== binding.created) return `task #${binding.id} ownership is unavailable`;
-            if (task.state === "cancelled") return `task #${binding.id} was cancelled`;
-            if (task.owner !== peer || ownerEpoch(task) !== binding.epoch) return `task #${binding.id} ownership moved`;
-          } catch { return `task #${binding.id} ownership is unavailable`; }
-        }
-        return undefined;
-      };
-      const valid = () => peerCurrent() && ownershipFailure() === undefined;
-      const done = (summary: string | undefined, expired = false) => {
-        const cause = !expired && summary === undefined ? ownershipFailure() : undefined;
-        const current = scope.checkpointWaits.get(peer);
-        if (cause && (!current || current.requestId === requestId)) {
-          scope.checkpointOwnershipRefusals.set(peer, { requestId, reason, current: identityCurrent, cause, timer });
-        } else {
-          clearTimeout(timer);
-          if (scope.checkpointOwnershipRefusals.get(peer)?.requestId === requestId) scope.checkpointOwnershipRefusals.delete(peer);
-        }
-        if (current?.requestId === requestId) scope.checkpointWaits.delete(peer);
-        if (summary === undefined) scope.bus.withdraw(ask.id);
-        resolve(summary);
-      };
-      const timer = setTimeout(() => done(undefined, true), scope.config.budget.checkpoint_timeout_s * 1000);
-      scope.checkpointWaits.set(peer, { reason, requestId, session, valid, ownershipFailure, done });
-      scope.bus.publish(ask);
-    });
-  };
   const rotationActivityAt = new Map<PeerId, number>();
   const markRotationActivity = (peer: PeerId) => { rotationActivityAt.set(peer, Date.now()); };
   const observeShadowRotation = shadowRotationObserver({
@@ -169,7 +91,7 @@ export function createDaemonQuotaStartup(scope: DaemonQuotaStartupScope) {
     },
     checkpointEligible: peer => {
       let eligible = false;
-      void requestCheckpoint(peer, "context", () => { eligible = true; });
+      void scope.requestCheckpoint(peer, "context", () => { eligible = true; });
       return eligible;
     },
     log: scope.log,
@@ -178,7 +100,7 @@ export function createDaemonQuotaStartup(scope: DaemonQuotaStartupScope) {
     if (!["idle", "busy"].includes(scope.bus.stateOf(peer)) || scope.recoveryActive() || scope.stopping) return false;
     scope.event({ type: "context_pressure", peer, source: reading.source, measuredAt: reading.measuredAt, used: reading.used!, window: reading.window });
     scope.notify(`context: ${peer} crossed ${Math.round(scope.config.context.gate * 100)}% (${reading.source}, measured ${new Date(reading.measuredAt).toISOString()}); the operator controls session continuation`);
-    if (scope.definitionOf(peer)?.budget?.checkpoint === true) void requestCheckpoint(peer, "context").catch(() => {});
+    if (scope.definitionOf(peer)?.budget?.checkpoint === true) void scope.requestCheckpoint(peer, "context").catch(() => {});
     return true;
   }, Date.now, observeShadowRotation);
   const PLATFORM = QUOTA_HANDOFF_PLATFORMS;
@@ -199,7 +121,7 @@ export function createDaemonQuotaStartup(scope: DaemonQuotaStartupScope) {
       if (!scope.manualPaused.has(peer) && !scope.conductorHolds.has(peer)) scope.bus.resume(peer);
       queueMicrotask(() => scope.tasks.refreshReviewerQuotaWaits());
     },
-    requestCheckpoint: (peer) => requestCheckpoint(peer, "quota"),
+    requestCheckpoint: (peer) => scope.requestCheckpoint(peer, "quota"),
     platformContext: async (peer) => {
       const platform = PLATFORM[scope.definitionOf(peer)?.kind ?? peer];
       if (!scope.config.memory.enabled || !platform) return undefined;
