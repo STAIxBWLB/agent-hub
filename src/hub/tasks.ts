@@ -3244,7 +3244,7 @@ export class Tasks {
   }
 
   private announceRouting(task: Task, a: Assignment): void {
-    if (task.class !== "review" && !a.reviewer) this.d.notify(`task ${this.publicTitle(task)}: ${this.noReviewer()}`);
+    if (task.class !== "review" && !task.reviewer) this.d.notify(`task ${this.publicTitle(task)}: ${this.noReviewer()}`);
     const hold = a.owner ? peerEntry(this.d.held?.(), a.owner) : undefined;
     if (hold) this.d.notify(`task ${this.publicTitle(task)}: ${a.owner}'s queue is held (${hold}); the task arrives once the hold is resolved`);
   }
@@ -3345,13 +3345,13 @@ export class Tasks {
     opts.plannerPull?.guard();
     const assignmentNote = this.assignmentNote(`${opts.note ?? `to ${a.owner}`}${passed}`, a);
     const binding = this.plannerBinding(task, a, !!opts.plannerPull);
-    const reviewer = a.reviewer ?? (task.reviewer !== null && task.reviewer === a.owner ? USER : task.reviewer);
     const assignmentExtra = { ...(binding ? { plannerReason: binding.plannerReason } : {}), ...(profile ? { profile } : {}), ...(opts.reason ? { reason: opts.reason } : {}), ...(lasting ? { from: task.owner! } : {}), ...(opts.conductorManual ? { conductorManual: true as const } : {}) };
     opts.current?.();
     const current = this.d.board.get(task.id) ?? task;
     if (by === HUB && !current.owner && ["backlog", "proposed"].includes(current.state) && plannedStartPending(current, this.d.now?.() ?? Date.now())) throw new PreEffectToolRefusal("planned start is in the future");
     if (opts.withdrawPreviousOffer && !sweepRowCurrent(task, current)) return current;
     this.studyDispatchCheck(current, a.owner);
+    const reviewer = a.reviewer ?? (current.reviewer === a.owner ? USER : current.reviewer);
     const next = opts.plannerPull
       ? this.d.board.pullAssigned(task.id, by, a.owner, opts.plannerPull.revision, opts.plannerPull.note, opts.plannerPull.withheld, reviewer ?? null, assignmentNote, assignmentExtra, task.history.length, binding)
       : this.d.board.update(task.id, by, opts.event ?? "assigned", { owner: a.owner, reviewer: reviewer ?? null, ...(binding ? { planner: binding.planner } : {}), ...(opts.roster && task.state === "in_progress" ? { state: "proposed" as const } : {}), ...(opts.event === "escalated" ? { rejections: 0 } : {}), ...(opts.override && task.reserved ? { reserved: null } : {}) }, assignmentNote, assignmentExtra, opts.expectedFlowRevision);
@@ -3390,6 +3390,7 @@ export class Tasks {
         this.announceOverlap(next, hits);
         this.tellEarlierOwners(next, hits);
       }
+      this.withdrawRoleRequest(current, next, "reviewer");
       this.announceRouting(next, a);
       if (!opts.claim || a.owner !== by) await this.sendTask(next, a, opts.context, this.overlaps(next, true, hits), opts.contextWithheld, deliveryAuthority);
     } catch (e) {
@@ -3688,7 +3689,7 @@ export class Tasks {
       this.queuePressureQueued = false;
       if (!this.queuePressureAdmitted()) return;
       this.queuePressureDirty = false;
-      const pass = this.queuePressurePass ??= { ownerAfter: 0, reviewAfter: 0, ownerDone: false, reviewDone: true, retained: false, generation: this.queuePressureGeneration };
+      const pass = this.queuePressurePass ??= { ownerAfter: 0, ownerDone: false, retained: false, generation: this.queuePressureGeneration };
       this.queuePressureRunning = true;
       let failed = false;
       void this.recheckQueuePressureBatch(pass).catch(() => {
@@ -3699,7 +3700,7 @@ export class Tasks {
         this.queuePressureRunning = false;
         if (!this.queuePressureAdmitted()) { this.queuePressurePass = undefined; return; }
         if (failed) return;
-        if (this.queuePressurePass && (!pass.ownerDone || !pass.reviewDone)) {
+        if (this.queuePressurePass && !pass.ownerDone) {
           this.queuePressureContinuation = setImmediate(() => { this.queuePressureContinuation = undefined; this.scheduleQueuePressureRecheck(); });
           this.queuePressureContinuation.unref?.();
           return;
@@ -6481,7 +6482,7 @@ export class Tasks {
       if (specInspection && asyncCheckCompletion && this.refreshAsyncSpecInspection(specInspection, task, by)) { this.requestSpecRefile(task); return task; }
       reviewer = task.reviewer ?? (refresh?.state === "approved" || this.d.arevReview && task.class !== "review" && !this.isPii(task) ? USER : undefined);
     }
-    // A delayed local check needs a new readback; a completion-selected reviewer also needs optional facts in off mode.
+    // A delayed local check needs a new readback. Prepare optional code facts in off mode too.
     if (!admission && ((reviewer && (this.d.sdlc?.config().mode ?? "off") !== "off") || this.d.prepareReviewBrief)) {
       admission = await this.reviewRequestAdmission(task, refs, false, by, reviewEvidence, undefined, staged => this.withLink(this.completionDraft(staged, draft), link, refs), !reviewer);
       requestCheck();

@@ -309,7 +309,7 @@ export interface TasksDeps {
   splitMaxFailureShare?: () => number;
 }
 
-export interface QueuePressurePass { ownerAfter: number; reviewAfter: number; ownerDone: boolean; reviewDone: boolean; retained: boolean; generation: number }
+export interface QueuePressurePass { ownerAfter: number; ownerDone: boolean; retained: boolean; generation: number }
 
 /** #694: a PR staged at done with the commit or branch it was read for. */
 export interface ResearchCampaignReceipt { id: string; parentTaskId: number; revision: number; status: ResearchCampaignStatus; unitCount: number; units: ResearchUnitBinding[] }
