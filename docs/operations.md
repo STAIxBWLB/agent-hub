@@ -1714,8 +1714,9 @@ causal coverage remains unverified. See [the address contract](design/execution-
 
 ## A two-agent task and review
 
-Choose an owner explicitly, then inspect the reviewer selected by the project
-routing policy before work begins:
+Choose an owner explicitly. Since 0.58.0 (#2004) routing selects no peer reviewer:
+name one on the board when a peer should review, otherwise AREV reviews on
+submission and the person is the fallback. Inspect the task before work begins:
 
 ```bash
 ahub task propose implement "Update the parser" --owner codex --path src/parser.ts
@@ -1735,7 +1736,7 @@ cut.
 keep the whole title and the full SDLC advice.
 
 The owner accepts with `hub_task_accept`, makes the change, and reports with
-`hub_task_done` including a summary and refs. The reviewer receives a review
+`hub_task_done` including a summary and refs. A named reviewer receives a review
 request and responds with `hub_review`. A console review uses:
 
 ```bash
