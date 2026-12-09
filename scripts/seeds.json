@@ -627,7 +627,7 @@
     },
     {
       "id": "criteria-task-import-retired",
-      "file": "src/hub/workflow.ts",
+      "file": "src/hub/criteria-receipt.ts",
       "search": "if (p.tasks !== undefined && (!Array.isArray(p.tasks) || p.tasks.length))",
       "replacement": "if (false)",
       "testFile": "test/workflow.test.ts",
