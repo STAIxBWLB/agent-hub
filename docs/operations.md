@@ -7173,8 +7173,9 @@ review request runs one new `claude -p` session (never resumed) that may only re
 the checkout and call `hub_review` and `hub_task_show`, with no user settings,
 hooks or plugins. It gets the review facts and a bounded diff of the head, never
 the builder's summary or agent chat, and the board records its verdicts as
-`reviewContext: fresh`. Review requests go to it first; while it is not started,
-the planner reviews and the task's assignment note says `reviewer=planner (fallback)`.
+`reviewContext: fresh`. Since 0.58.0 (#2004) it receives a review request only when the
+person or the conductor assigns it as a task's reviewer; in 0.57.x review requests went to it
+first and, while it was not started, the planner reviewed with `reviewer=planner (fallback)`.
 A missing
 `peer_instances` feature on an old daemon or upgrade target requires a supporting
 version before launching or restoring extras. An older recovery source without it
