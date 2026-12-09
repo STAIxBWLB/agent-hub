@@ -1,7 +1,9 @@
+import { SCREEN_TIMEOUT_MS } from "./screen-deadline.ts";
+export { SCREEN_TIMEOUT_MS } from "./screen-deadline.ts";
 import { INFERENCE_BACKOFF_SETTING, INFERENCE_DIGEST_ITEMS_SETTING, INFERENCE_DIGEST_CHARS_SETTING } from "./operational-settings.ts";
 import type { MlxHandle } from "../models/mlx.ts";
 import { gatewayUnavailable, type ChatMessage, type OmniRoute } from "../omniroute/client.ts";
-import { CLASSES, type TaskClass } from "./board.ts";
+import { CLASSES, type TaskClass } from "./task-classes.ts";
 import { DIGEST, newEnvelope, type Envelope } from "./envelope.ts";
 import { buildEscalationRequest } from "../models/route/hub-prompts.ts";
 import { captureJudgeConversation } from "../models/route/conversation-view.ts";
@@ -213,8 +215,6 @@ export interface PiiScreenDeps {
   timeoutMs?: number;
 }
 
-/** With triage (8 s) and a brief (2 x 2 s), a proposal answers within 20 s, under the plugin's 30 s control timeout. */
-export const SCREEN_TIMEOUT_MS = 8_000;
 /** On campus, the share of the deadline the on-device model gets before the gateway takes over (a cold load, an error). */
 const DEVICE_SHARE = 0.6;
 /**

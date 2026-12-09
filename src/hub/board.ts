@@ -1,3 +1,5 @@
+import { ALL_PLAN_KEYS, CLASSES, type TaskClass } from "./task-classes.ts";
+export { ALL_PLAN_KEYS, CLASSES, PLAN_KEYS, type TaskClass } from "./task-classes.ts";
 import { specReportHistory } from "./spec-report-history.ts";
 import { instructedExecution, instructedHistory } from "./instructed-exact.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
@@ -223,8 +225,6 @@ const experimentPage = (after: number, limit: number): void => {
   if (!researchInteger(after, 0) || !researchInteger(limit) || limit > 50) throw experimentFailure();
 };
 
-export const CLASSES = ["plan", "implement", "bulk_edit", "test", "review", "summarize", "triage"] as const;
-export type TaskClass = (typeof CLASSES)[number];
 /** #1647: why a planner split or handed off this task. A closed set, so the board can group cost and rework by it; absent on every task proposed before it existed. */
 export const TASK_REASONS = ["explore", "parallel", "context", "verify", "capability", "person"] as const;
 export type TaskReason = (typeof TASK_REASONS)[number];
@@ -273,10 +273,7 @@ export interface TaskRefs {
   commit?: string;
   paths?: string[];
 }
-/** What an owner says it will change, before it starts (issue #31). Each list holds short free-text items. */
-export const PLAN_KEYS = ["paths", "symbols", "signatures", "insertion_points"] as const;
 export const DOCUMENT_PLAN_KEYS = ["paths", "sections", "sources", "claims"] as const;
-export const ALL_PLAN_KEYS = [...PLAN_KEYS, "sections", "sources", "claims", "proof", "risks"] as const;
 export interface ColdPlanIntent {
   base?: string;
   out_of_scope?: string[];
