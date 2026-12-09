@@ -132,8 +132,7 @@ import { AuditDomain } from "./tasks-audit.ts";
 import { HandoffDomain } from "./tasks-handoff.ts";
 import { SpecDomain, type PreparedSpecInspection, type SpecGateRead } from "./tasks-specs.ts";
 import { ExperimentDomain, type ExperimentHost, type ComparisonPlanReceipt, type ExperimentReceipt } from "./tasks-experiment.ts";
-import { OWNERSHIP_EVENTS, type TaskAssignmentRole, type EvidenceReadOrigins, type EvidenceReadResult, type RememberInput, type ReleaseWindow, type AuditView, type TasksDeps, type QueuePressurePass, type ResearchCampaignReceipt, type CompletionRefresh, type RefileHeadGuard, type IdentityLink, type ManagedHandoffRefs, type DeliverableResult, type DeliverableRow } from "./tasks-types.ts";
-export { OWNERSHIP_EVENTS } from "./tasks-types.ts";
+import type { TaskAssignmentRole, EvidenceReadOrigins, EvidenceReadResult, RememberInput, ReleaseWindow, AuditView, TasksDeps, QueuePressurePass, ResearchCampaignReceipt, CompletionRefresh, RefileHeadGuard, IdentityLink, ManagedHandoffRefs, DeliverableResult, DeliverableRow } from "./tasks-types.ts";
 export type { TaskAssignmentRole, EvidenceReadOrigins, EvidenceReadResult, RememberInput, ReleaseWindow, AuditView, TasksDeps, ResearchCampaignReceipt, DeliverableResult, DeliverableRow } from "./tasks-types.ts";
 import { SurveyDomain, type SurveyHost } from "./tasks-survey.ts";
 
@@ -219,6 +218,8 @@ export const samePlace = (a: string, b: string) => {
   return x === "." || y === "." || x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
 };
 
+/** Events that hand a task to an owner (or take it away); newer history records that owner on them (#67). */
+export const OWNERSHIP_EVENTS = new Set(["assigned", "escalated", "reassigned", "unassigned"]);
 /** The note on an accept recorded by the done call itself: its stages are unknown to the split prediction (issue #109). */
 const WITH_DONE = "with its done";
 /** How many times a task changed hands: a cohort member's generation (issue #107). */

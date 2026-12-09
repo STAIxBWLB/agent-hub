@@ -44,8 +44,6 @@ import type { ProjectAdapterCatalog } from "../adapters/registry.ts";
 import type { TaskSweepConfig } from "./task-sweep.ts";
 import type { SdlcConfig, SdlcGh } from "./sdlc.ts";
 
-/** Events that hand a task to an owner (or take it away); newer history records that owner on them (#67). */
-export const OWNERSHIP_EVENTS = new Set(["assigned", "escalated", "reassigned", "unassigned"]);
 export type TaskAssignmentRole = "owner" | "reviewer" | "planner";
 
 export type EvidenceReadOrigins = { state: "known"; group: string; groups: number } | { state: "unknown" };
