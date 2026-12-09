@@ -11,6 +11,7 @@ import { until } from "./kit.ts";
 
 
 /** The owned-ACP protocol flavor and its unmanaged mode ceiling are supplied explicitly. */
+// used-by: test/conformance/jcode.test.ts
 export function registerOwnedAcpConformance(definition: AdapterDefinition, { label = definition.displayName, unmanagedReason }: { label?: string; unmanagedReason?: string } = {}): void {
   if (definition.start.daemonPort !== "owned-acp") throw new Error(definition.kind + ": conformance requires owned-acp transport factory");
   if (!unmanagedReason?.trim()) throw new Error(definition.kind + ": owned-ACP unmanaged mode reason must be explicit");

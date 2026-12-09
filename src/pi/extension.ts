@@ -168,6 +168,7 @@ async function poll(pi: ExtensionAPI): Promise<void> {
   }
 }
 
+// used-by: test/session-title-adapters.test.ts
 export default function(pi: ExtensionAPI): void {
   if (relayUrl) {
     pi.registerProvider("agent-hub-local", {

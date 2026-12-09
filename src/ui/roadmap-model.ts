@@ -8,6 +8,7 @@
  */
 
 /** The fields of a hub milestone view this projection reads. Unknown numbers stay unknown, never zero. */
+// used-by: test/ui-roadmap.test.ts
 export interface RoadmapMilestoneInput {
   id: number;
   title: string;

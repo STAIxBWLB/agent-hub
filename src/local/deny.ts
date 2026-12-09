@@ -19,6 +19,7 @@ export const sbplString = (s: string) => `"${s.replace(/\\/g, "\\\\").replace(/"
  * `.git` (#270). One source for the seatbelt profile's folded patterns; the file tools' `foldSegment` removes
  * every default-ignorable, a superset of these.
  */
+// used-by: test/sandbox-git-refs.test.ts
 export const HFS_IGNORABLE_POINTS = ["\u200C", "\u200D", "\u200E", "\u200F", "\u202A", "\u202B", "\u202C", "\u202D", "\u202E", "\u206A", "\u206B", "\u206C", "\u206D", "\u206E", "\u206F", "\uFEFF"];
 
 /**

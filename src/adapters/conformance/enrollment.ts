@@ -2,12 +2,15 @@ import type { AdapterDefinition } from "../registry-types.ts";
 import { isFixedBuiltinDefinition } from "../registry.ts";
 
 /** Stable generic ACP legs; both actual test registration and enrollment validation consume this catalog. */
+// used-by: test/conformance/enrollment.ts
 export const ACP_LEGS = Object.freeze(["native-approval-rpc", "native-mode-ack", "native-quota", "watchdog-generation"] as const);
+// used-by: test/conformance/enrollment.ts
 export type AcpLeg = typeof ACP_LEGS[number];
 /** Mandatory product invariant, asserted for generic and owned ACP factories rather than skipped protocol legs. */
 const ACP_PORTS_LEG = "restrictive-ports";
 const NATIVE_PROOF_PORTS_LEG = "native-proof-ports";
 /** No unsupported key or non-generic ACP engine can silently escape an executable catalog leg. */
+// used-by: test/conformance/enrollment.ts
 export function assertAcpLegEnrollment(definitions: readonly AdapterDefinition[], unsupportedLegs: Readonly<Record<string, string>> = {}): void {
   const acp = new Map(definitions.filter(definition => definition.transport === "acp").map(definition => [definition.kind, definition]));
   for (const [key, reason] of Object.entries(unsupportedLegs)) {
@@ -29,11 +32,13 @@ export function assertAcpLegEnrollment(definitions: readonly AdapterDefinition[]
     }
   }
 }
+// used-by: test/conformance/enrollment.ts
 export function definitionIdentities(definitions: readonly AdapterDefinition[]): { id: string; definition: AdapterDefinition }[] {
   return definitions.flatMap(definition => [{ id: definition.kind, definition },
     ...(definition.reviewerVariant ? [{ id: `${definition.kind}:reviewer`, definition: definition.reviewerVariant }] : []),
     ...(definition.headlessVariant ? [{ id: `${definition.kind}:implementer`, definition: definition.headlessVariant }] : [])]);
 }
+// used-by: test/conformance/builtins.test.ts
 export function assertEnrollment(definitions: readonly AdapterDefinition[], enrolled: readonly string[], unsupported: Readonly<Record<string, string>>, unsupportedLegs: Readonly<Record<string, string>> = {}, coherence?: (definition: AdapterDefinition) => void): void {
   const rows = definitionIdentities(definitions), identities = new Set(rows.map(row => row.id));
   for (const { id, definition } of rows) {

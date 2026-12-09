@@ -84,6 +84,7 @@ interface EligibilityRow {
  * #1408 R4: the eligibility table, one row per builtin kind, read only from `roleEligibility` so the docs table, init, the loader and doctor cannot disagree. Pure and ordered as the registry is.
  * A conductor form is judged in that form (`roleEligibility(peer, "conductor", form)`), so a kind that can conduct only interactively lists only its interactive form.
  */
+// used-by: test/roles-doc.test.ts
 export function eligibilityRows(): EligibilityRow[] {
   return SUPPORTED_PEERS.map(peer => {
     const forms = definitionOf(peer)?.start.forms ?? [];
@@ -98,6 +99,7 @@ export function eligibilityRows(): EligibilityRow[] {
 
 const mark = (yes: boolean) => yes ? "yes" : "no";
 /** The Markdown table `docs/roles.md` carries, generated from `eligibilityRows`; `test/roles-doc.test.ts` compares the document with it. */
+// used-by: test/roles-doc.test.ts
 export function renderEligibilityTable(): string {
   const header = "| Kind | Start forms | Conductor | Planner | Reviewer |\n| --- | --- | --- | --- | --- |";
   const rows = eligibilityRows().map(row => `| ${row.peer} | ${row.forms.join(", ") || "none"} | ${row.conductor.length ? row.conductor.join(", ") : "no"} | ${mark(row.planner)} | ${mark(row.reviewer)} |`);

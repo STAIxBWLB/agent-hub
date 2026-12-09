@@ -12,6 +12,7 @@ import {
 export const BROKER_CODEC_FEATURES_OPT_IN = "1";
 export const BROKER_CONTROL_LIMITS = Object.freeze({ control: 1_048_576, challenge: 8192, nonceBytes: 32 });
 type BrokerProtocolCode = "invalid_wire" | "limit" | "untrusted" | "expired" | "authentication_failed";
+// used-by: test/broker-protocol.test.ts
 export class BrokerProtocolError extends Error {
   constructor(readonly code: BrokerProtocolCode) { super(`Broker protocol: ${code}`); this.name = "BrokerProtocolError"; }
 }

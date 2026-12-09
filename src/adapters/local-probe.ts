@@ -60,6 +60,7 @@ export function createLiveGuidanceProbeLocalAdapter(
 }
 
 /** Constructor-only fixture adapter. */
+// used-by: test/guidance-probe-local-worker.test.ts
 export function createGuidanceProbeLocalAdapter(options: ProbeLocalAdapterOptions): ProbeLocalAdapter {
   return createLocalAdapter(options, false);
 }

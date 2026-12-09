@@ -5,6 +5,7 @@ import type { StartForm } from "./registry-types.ts";
 import type { ClaudeChannelEvidence } from "./claude-channel-evidence.ts";
 
 /** Only the control socket operations the peer owns; authentication remains in the daemon. */
+// used-by: test/owner-attachment.test.ts
 export interface ChannelSocket {
   readyState: number;
   data: { launchId?: string; claudeSessionId?: string; claudeRelay?: boolean; protocol?: number; standbyId?: string; retainStandby?: boolean; clientPid?: number; clientVersion?: string; channel?: boolean; channelEvidence?: ClaudeChannelEvidence; cwd?: string; peerGeneration?: string | number; detachedByPerson?: boolean; accountLabel?: string };

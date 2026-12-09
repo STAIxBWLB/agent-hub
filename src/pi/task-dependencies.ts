@@ -9,21 +9,27 @@ import { stopOwnedProcess, trackGroup } from "../hub/child-process.ts";
 import { InstallPolicyError, parseInstallManifest } from "../hub/install-policy.ts";
 import { hubGitEnv, hubGitSync } from "../hub/git.ts";
 
+// used-by: test/pi-task-dependencies.test.ts
 export const PI_DEPENDENCY_TIMEOUT_MS = 15_000;
 /** Safety ceiling on every traversed directory entry, excluding the contents of Git and installed modules. */
+// used-by: test/pi-dependency-preparation.test.ts
 export const PI_DEPENDENCY_ENTRY_LIMIT = 10_000;
+// used-by: test/pi-task-dependencies.test.ts
 export const PI_DEPENDENCY_MANIFEST_BYTES = 64 * 1024;
 const PI_DEPENDENCY_INPUT_BYTES = 4 * 1024 * 1024;
 const PI_DEPENDENCY_SNAPSHOT_BYTES = 16 * 1024 * 1024;
 export type DependencyPreparation = { ready: true } | { ready: false; reason: "missing bun.lock" | "lifecycle script" | "invalid manifest" | "task changed" | "installer unavailable" | "install failed" | "install timed out" | "staging unavailable" | "node_modules exists" | "unsupported workspace layout" | "unsupported dependency layout" | "different filesystem" | "install inputs changed in task" | "unsupported install inputs" };
 type DependencyReason = Exclude<DependencyPreparation, { ready: true }>["reason"];
+// used-by: test/pi-task-dependencies.test.ts
 export interface DependencyInstallRequest {
   executable: string; args: readonly ["install", "--frozen-lockfile"]; cwd: string;
   env: { HOME: string; BUN_INSTALL_CACHE_DIR: string }; timeoutMs: number;
 }
+// used-by: test/pi-task-dependencies.test.ts
 export type DependencyRunner = (request: DependencyInstallRequest) => Promise<{ code: number | null; timedOut?: boolean }>;
 interface DependencyPublishTarget { cwd: string; dev: number; ino: number; timeoutMs: number }
 /** Host-owned test/authority seams only; never populated from peer tool arguments or project config. */
+// used-by: test/pi-task-dependencies.test.ts
 export interface PiDependencyOptions {
   /** Trusted TaskWorktrees record and original repository; never supplied by a peer. */
   base?: string; repositoryRoot?: string;

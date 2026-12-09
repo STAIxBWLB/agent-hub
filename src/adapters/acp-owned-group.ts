@@ -2,6 +2,7 @@ import type { ChildProcess } from "node:child_process";
 import { processSignature } from "@staix/agent-mem/platform";
 import { readProcessTable, type ProcRow } from "../hub/child-process.ts";
 
+// used-by: test/acp-owned-group.test.ts
 export interface AcpOwnedGroupPorts {
   table(): readonly ProcRow[] | undefined | Promise<readonly ProcRow[] | undefined>;
   signature(pid: number): string | undefined;

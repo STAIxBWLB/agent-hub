@@ -13,6 +13,7 @@ import type { AdapterDefinition } from "../registry-types.ts";
 import { createFromDefinition, expire } from "./factories.ts";
 
 /** Register only when called; native protocol and processes stay inside the test bodies. */
+// used-by: test/conformance/codex.test.ts
 export function registerCodexConformance(definition: AdapterDefinition, { label = definition.displayName }: { label?: string } = {}): void {
   if (definition.start.daemonPort !== "codex-appserver") throw new Error(definition.kind + ": conformance requires codex-appserver transport factory");
   async function fixture(fake: Pick<ReturnType<typeof startFakeAppServer>, "url" | "requests" | "stop"> = startFakeAppServer()) {

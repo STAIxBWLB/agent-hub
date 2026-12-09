@@ -23,6 +23,7 @@ interface RoomStatusHealth {
   lastReceiptAgeMs: number | null;
 }
 
+// used-by: test/rooms-liveness-status-736.test.ts
 export interface RoomStatusPeer {
   id: string;
   state: PeerState;

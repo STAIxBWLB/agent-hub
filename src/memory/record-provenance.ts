@@ -2,6 +2,7 @@ import { types } from "node:util";
 import { parseRecordLines } from "@staix/agent-mem";
 
 export interface GeneratedNoteProof { id: string; anchors: readonly string[] }
+// used-by: test/headless-record-provenance.test.ts
 export const GENERATED_NOTE_LIMITS = Object.freeze({ notes: 1024, anchors: 64, anchorBytes: 512, queryAnchors: 1024, matches: 32 });
 const noteId = (value: unknown): string | undefined => typeof value === "string" && /^(?:mem:)?[a-f0-9]{32}$/.test(value)
   ? value.startsWith("mem:") ? value : `mem:${value}` : undefined;

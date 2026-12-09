@@ -49,6 +49,7 @@ interface PersonInboxRow {
   received_at: number; expires_at: number; bytes: number; body: Uint8Array | null;
   state: RoomPersonInboxMeta["state"]; settled_at: number | null;
 }
+// used-by: test/rooms-person-inbox-store.test.ts
 export const ROOM_PERSON_INBOX_LIMITS = Object.freeze({ unreadPerRoom: 100, bodyBytes: 65536, globalBytes: 4 * 1024 * 1024, stubsPerRoom: 1000, ttlMs: 30 * 24 * 60 * 60 * 1000 });
 export interface RoomOutgoingInput { deliveryId: string; application: string; remotePeer: string; recipient: string; peer: string; ackTimeoutMs: number; ttlMs: number }
 export interface RoomOutgoing {
@@ -60,6 +61,7 @@ export interface RoomOutgoing {
   reason?: RoomReceiptReason; lateReceipt?: { outcome: "completed" | "failed_safe"; reason: RoomReceiptReason };
 }
 interface RoomOutboxEntry { digest: string; wire: Uint8Array; state: "dispatching" | "accepted"; kind: "generic" | "application" | "receipt"; receiptFor?: string; expiresAt?: number }
+// used-by: test/rooms-backpressure-732.test.ts
 export type RoomStoredReceipt =
   | { digest: string; wire: Uint8Array; state: "dispatching"; kind: "receipt"; receiptFor: string; expiresAt: number }
   | { digest: string; state: "accepted"; kind: "receipt"; receiptFor: string; expiresAt: number };
@@ -75,6 +77,7 @@ interface OutgoingRow {
 const APPLICATION_REASONS: readonly RoomReceiptReason[] = ["admitted", "not_exposed", "boundary_refused", "invalid_message", "rate_limited", "hop", "person_inbox_unsupported", "inbox_admitted", "inbox_full", "inbox_oversize", "inbox_expired", "inbox_age_unavailable"];
 const PERMANENT_OUTGOING_REFUSALS: readonly RoomReceiptReason[] = ["not_exposed", "boundary_refused", "invalid_message"];
 const APPLICATION_HISTORY_CAP = 1000;
+// used-by: test/rooms-delivery.test.ts
 export const ROOM_APPLICATION_RETENTION = Object.freeze({ identitiesPerRoom: 10_000, aliasesPerRoom: 10_000, settledMs: 30 * 24 * 60 * 60 * 1000 });
 const isTerminal = (state: string): boolean => state === "completed" || state === "failed_safe";
 const isSettledApplication = (state: string): boolean => isTerminal(state) || state === "disposed";

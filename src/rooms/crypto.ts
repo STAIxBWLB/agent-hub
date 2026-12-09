@@ -30,6 +30,7 @@ export interface WrappedEpochKey {
   ciphertext: string;
   signature: string;
 }
+// used-by: test/rooms-crypto.test.ts
 export type RoomCryptoCode = "unavailable" | "invalid_input" | "invalid_identity" | "invalid_key" | "authentication_failed";
 export class RoomCryptoError extends Error {
   constructor(readonly code: RoomCryptoCode) {
@@ -122,7 +123,7 @@ async function aes(encrypt: boolean, key: CryptoKey, nonce: Uint8Array, aad: Uin
   return new Uint8Array(await (encrypt ? crypto.subtle.encrypt(algorithm, key, buf(input)) : crypto.subtle.decrypt(algorithm, key, buf(input))));
 }
 
-export const ROOM_MIN_BUN_VERSION = "1.4.2";
+const ROOM_MIN_BUN_VERSION = "1.4.2";
 
 /** Cached actual built-in known-answer checks. Failure disables all async room crypto. */
 export function assertRoomCryptoReady(): Promise<void> {
@@ -262,6 +263,7 @@ export async function importEpochKey(raw: Uint8Array): Promise<EpochKey> {
     return key;
   }, "invalid_key");
 }
+// used-by: test/rooms-crypto.test.ts
 export async function exportEpochKeyForStorage(key: EpochKey): Promise<Uint8Array> {
   return operation(async () => Uint8Array.from(rootState(key)), "invalid_key");
 }
@@ -299,8 +301,8 @@ export async function verifyHmac(rawKey: Uint8Array, input: Uint8Array, mac: Uin
   });
 }
 
-export type EpochPurpose = "frame" | "roster" | "invite";
-export interface EpochCipherInput {
+type EpochPurpose = "frame" | "roster" | "invite";
+interface EpochCipherInput {
   key: EpochKey;
   purpose: EpochPurpose;
   context: Uint8Array;

@@ -1,4 +1,5 @@
 // Fake `codex app-server` (v2 shapes from codex-cli 0.154.0 generate-json-schema). One thread, echo turns.
+// used-by: test/daemon-local-action-ask.test.ts
 export function startFakeAppServer(
   delayMs = 30,
   port = 0,

@@ -84,6 +84,7 @@ function captureBundle(cwd: string, declaration: AdapterModuleDeclaration): Buff
 }
 
 /** Conservative code-loading rejection, not an isolation boundary for approved daemon-privileged code. */
+// used-by: test/external-adapter-modules.test.ts
 export function assertModuleBundle(source: string): void {
   for (const dependency of scanModuleSource(source)) {
     const allowed = dependency.path === ADAPTER_IMPORT || dependency.path !== "bun:test" && dependency.path !== "bun:ffi"
@@ -143,6 +144,7 @@ function capabilityDigest(definition: AdapterDefinition): string {
   };
   return digest(new TextEncoder().encode(JSON.stringify(canonical(ceiling))));
 }
+// used-by: test/external-module-instances.test.ts
 export function validateExternalDefinition(raw: unknown): AdapterDefinition {
   const definition = snapshot(raw) as AdapterDefinition;
   if (definition.api !== ADAPTER_API) return fail("adapter API mismatch");

@@ -13,6 +13,7 @@ import type { AdapterDefinition } from "../registry-types.ts";
 import { createFromDefinition, expire } from "./factories.ts";
 
 
+// used-by: test/conformance/local-pi.test.ts
 export function registerLocalConformance(definition: AdapterDefinition, { label = definition.displayName }: { label?: string } = {}): void {
   if (definition.start.daemonPort !== "local-worker") throw new Error(definition.kind + ": conformance requires local-worker transport factory");
   test(`P4 ${label}: a consumed model result from an expired generation cannot publish into the next turn`, async () => {
@@ -73,6 +74,7 @@ export function registerLocalConformance(definition: AdapterDefinition, { label 
 
 }
 
+// used-by: test/conformance/local-pi.test.ts
 export function registerPiConformance(definition: AdapterDefinition, { label = definition.displayName }: { label?: string } = {}): void {
   if (definition.start.daemonPort !== "pi-rpc") throw new Error(definition.kind + ": conformance requires pi-rpc transport factory");
   test(`P4 ${label}: recovery resumes its exact persisted session and rejects a stale bridge generation`, async () => {
