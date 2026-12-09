@@ -311,7 +311,7 @@ test("#1555 isolated checks contribute invalidation but not the failure streak",
 });
 
 test("daemon proposal facts measure delivered files after an isolated check pass", async () => {
-  const source = readFileSync(new URL("../src/hub/daemon.ts", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../src/hub/daemon-supervision.ts", import.meta.url), "utf8");
   const start = source.indexOf("  async function proposalFacts(");
   const end = source.indexOf("\n  /**", start);
   expect(start).toBeGreaterThanOrEqual(0);
