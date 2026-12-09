@@ -1,3 +1,4 @@
+import { claudeSuiteAccount } from "../src/hub/claude-suite-account.ts";
 import { AcpPeer } from "../src/adapters/acp.ts";
 import { randomUUID } from "node:crypto";
 import { claudeStateFile } from "../src/hub/claude-state.ts";
@@ -178,10 +179,12 @@ for (const scenario of ["matching home", "default label", "different home", "con
       clients.push(await ControlClient.connect(stateDir, { role: "peer", peer: "claude", projectRoot: f.cwd, home, launchId }));
       const person = await ControlClient.connect(stateDir, { role: "console", projectRoot: f.cwd });
       clients.push(person);
-      writeFileSync(join(stateDir, "claude-usage.json"), JSON.stringify({
+      const usage = JSON.stringify({
         home: homeTag(home), peer: "claude", launchId, at: Date.now(),
         rate_limits: { five_hour: { used_percentage: 23, resets_at: Date.now() + 60_000 } },
-      }));
+      });
+      writeFileSync(join(stateDir, "claude-usage.json"), usage);
+      writeFileSync(join(stateDir, `claude-usage.${homeTag(home)}.json`), usage);
       const budget = async () => (await person.request({ t: "budget" })).budget;
       const key = scenario === "matching home" ? "claude:work" : scenario === "configuration conflict" ? "claude:default" : "claude";
       const deadline = Date.now() + 2000;
@@ -245,5 +248,55 @@ test("headless Qwen starts with the suite home and keeps its account after one p
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
     f.close();
+  }
+}, 10_000);
+
+test("the Claude usage poll accounts for both attested suite homes after the shared tee file is overwritten", async () => {
+  const root = realPath(mkdtempSync(join(tmpdir(), "ahub-suite-quota-")));
+  const stateDir = join(root, "state");
+  let hub: Awaited<ReturnType<typeof startDaemon>> | undefined;
+  const clients: ControlClient[] = [];
+  try {
+    hub = await startDaemon({ cwd: root, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+      claudeUsagePollMs: 20,
+      config: { ...DEFAULT_CONFIG, instances: { "claude-other": { kind: "claude", roles: ["planner"] } },
+        roster: { ...DEFAULT_CONFIG.roster, "claude-other": true }, memory: { ...DEFAULT_CONFIG.memory, enabled: false },
+        pi: { ...DEFAULT_CONFIG.pi, auto_start: false } } });
+    const instanceId = readControl(stateDir)!.instanceId;
+    const launches = [
+      { peer: "claude", label: "work", used: 23 },
+      { peer: "claude-other", label: "personal", used: 47 },
+    ].map(launch => ({ ...launch, home: join(root, launch.label), launchId: randomUUID() }));
+    const tee = join(import.meta.dir, "../src/cli/statusline-tee.ts");
+    for (const launch of launches) {
+      mkdirSync(launch.home);
+      const { peer, label, launchId, home, used } = launch;
+      writeFileSync(join(stateDir, claudeStateFile("claude-launch", peer)), JSON.stringify({
+        instanceId, launchId, suiteAccount: claudeSuiteAccount(label, home),
+      }), { mode: 0o600 });
+      const result = Bun.spawnSync([process.execPath, tee], {
+        env: { ...process.env, AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PEER_ID: peer, AGENTHUB_LAUNCH_ID: launchId, CLAUDE_CONFIG_DIR: home },
+        stdin: Buffer.from(JSON.stringify({ rate_limits: { five_hour: { used_percentage: used, resets_at: Date.now() + 60_000 } } })),
+      });
+      expect(result.exitCode).toBe(0);
+    }
+    expect(JSON.parse(readFileSync(join(stateDir, "claude-usage.json"), "utf8")).peer).toBe("claude-other");
+    for (const { peer, home, launchId } of launches) {
+      clients.push(await ControlClient.connect(stateDir, { role: "peer", peer, projectRoot: root, home, launchId }));
+    }
+    const person = await ControlClient.connect(stateDir, { role: "console", projectRoot: root });
+    clients.push(person);
+    const deadline = Date.now() + 2000;
+    let rows = (await person.request({ t: "budget" })).budget;
+    while (launches.some(({ label, used }) => rows[`claude:${label}`]?.windows[0]?.used !== used / 100) && Date.now() < deadline) {
+      await Bun.sleep(20);
+      rows = (await person.request({ t: "budget" })).budget;
+    }
+    for (const { label, used } of launches) expect(rows[`claude:${label}`]?.windows[0]?.used).toBe(used / 100);
+    expect(rows.claude?.windows[0]?.used).toBeUndefined();
+  } finally {
+    for (const client of clients) client.close();
+    await hub?.stop();
+    rmSync(root, { force: true, recursive: true });
   }
 }, 10_000);

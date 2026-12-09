@@ -3434,7 +3434,16 @@ export async function startDaemon(opts: DaemonOptions) {
     // A verified context path whose hooks stopped altogether has no boundary left to notice it at (issue #108).
     setInterval(() => { for (const peer of [...capable]) checkCapability(peer); }, 30_000),
     setInterval(() => {
+      const report = (label: string, usage: { rate_limits?: unknown; sessionId?: string; launchId?: string }, at: number) => {
+        // The file's own timestamp, not "now": a file left behind by yesterday's session is a stale reading, not a fresh one.
+        for (const adapter of ADAPTERS.filter(adapter => adapter.transport === "claude-channel")) {
+          const windows = readNativeQuota(adapter, usage.rate_limits);
+          if (windows) budget.report(accountKeyFor(adapter.kind, adapter.budget?.account, undefined, label, defaultAccountNamed), windows, false, at, undefined,
+            { forecastSession: { sessionId: usage.sessionId, launchId: usage.launchId } });
+        }
+      };
       pollAccountUsage();
+      claudeSuiteAccounts.poll(opts.stateDir, report);
       try {
         const file = join(opts.stateDir, "claude-usage.json");
         const mtime = statSync(file).mtimeMs;
@@ -3446,12 +3455,8 @@ export async function startDaemon(opts: DaemonOptions) {
         if (suiteLabel === undefined && taggedLaunch && claudeLaunchProof.suiteAccount(usage.peer, usage.launchId)) return;
         usageRuntime.claudeUsageSeen = mtime;
         if (isDeclaredReading(usage.home, config.accounts, homeTag)) return; // a declared home has its own key; it must not pause the default one
-        // The file's own timestamp, not "now": a file left behind by yesterday's session is a stale reading, not a fresh one.
-        for (const adapter of ADAPTERS.filter(adapter => adapter.transport === "claude-channel")) {
-          const windows = readNativeQuota(adapter, usage.rate_limits);
-          if (windows) budget.report(accountKeyFor(adapter.kind, adapter.budget?.account, undefined, suiteLabel ?? DEFAULT_ACCOUNT_LABEL, defaultAccountNamed), windows, false, Number(usage.at) || mtime, undefined,
-            { forecastSession: { sessionId: usage.sessionId, launchId: usage.launchId } });
-        }
+        if (typeof suiteLabel === "string") return;
+        report(DEFAULT_ACCOUNT_LABEL, usage, Number(usage.at) || mtime);
       } catch {
         // no tee in this session, or a half-written file: next round
       }

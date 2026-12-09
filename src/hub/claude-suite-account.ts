@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { isAbsolute } from "node:path";
+import { readFileSync, statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { homeTag } from "./home-tag.ts";
 import { realPath } from "./project.ts";
 import { DEFAULT_ACCOUNT_LABEL, labelForHome, type Accounts } from "./accounts.ts";
@@ -27,8 +28,17 @@ export function readClaudeSuiteAccount(raw: unknown): ClaudeSuiteAccount | undef
   return { label: value.label, homeProof: value.homeProof };
 }
 
+interface ClaudeUsageReading {
+  peer?: unknown;
+  launchId?: string;
+  sessionId?: string;
+  home?: unknown;
+  at?: number;
+  rate_limits?: unknown;
+}
+
 export function createClaudeSuiteAccounts(log: (line: string) => void) {
-  const launches = new Map<string, { launchId: string; label?: string; tag?: string; reported: boolean }>();
+  const launches = new Map<string, { launchId: string; label?: string; tag?: string; reported: boolean; seen?: number }>();
   return {
     attach(peer: string, launchId: string, recorded: ClaudeSuiteAccount, home: unknown, kind: string, accounts: Accounts | undefined): string | undefined {
       const declared = labelForHome(home, kind, accounts);
@@ -44,6 +54,20 @@ export function createClaudeSuiteAccounts(log: (line: string) => void) {
       }
       launches.set(peer, { launchId, ...(label ? { label, tag: homeTag(home as string) } : {}), reported: reported || !label });
       return label;
+    },
+    poll(stateDir: string, report: (label: string, usage: ClaudeUsageReading, at: number) => void): void {
+      for (const [peer, launch] of launches) {
+        if (!launch.label || !launch.tag) continue;
+        try {
+          const file = join(stateDir, `claude-usage.${launch.tag}.json`);
+          const mtime = statSync(file).mtimeMs;
+          if (launch.seen === mtime) continue;
+          const usage: ClaudeUsageReading = JSON.parse(readFileSync(file, "utf8"));
+          if (usage.peer !== peer || usage.launchId !== launch.launchId || usage.home !== launch.tag) continue;
+          report(launch.label, usage, Number(usage.at) || mtime);
+          launch.seen = mtime;
+        } catch { /* The attested home may have no statusline reading yet. */ }
+      }
     },
     reading(peer: string, launchId: string, tag: unknown): string | null | undefined {
       const launch = launches.get(peer);
