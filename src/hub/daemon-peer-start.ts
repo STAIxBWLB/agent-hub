@@ -70,7 +70,7 @@ interface DaemonPeerStartScope {
   readonly supervisionTurns: Map<string, { id: string; at: number; tokens?: number; session?: string; nativeTurn?: string; }>;
   readonly taskAttribution: (peer: PeerId, delivery?: number | undefined) => TaskAttribution;
   readonly tasks: Tasks;
-  readonly toolEnv: (peer: PeerId, deliveryOnly?: boolean) => { AGENTHUB_STATE_DIR: string; AGENTHUB_PROJECT_DIR: string; AGENTHUB_MODE: string; AGENTHUB_PEER_ID: string; AGENTHUB_DELIVERY_ONLY?: string | undefined; };
+  readonly toolEnv: (peer: PeerId, deliveryOnly?: boolean) => Record<string, string>;
   readonly turns: ReadonlyMap<string, { start: number; private?: boolean }>;
   readonly usageRuntime: { codexUsageSeq: number };
   readonly writeStatus: () => void;
