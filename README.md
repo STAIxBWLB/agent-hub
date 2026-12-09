@@ -235,6 +235,8 @@ Live checks that still need a real account or a person are listed in the
 
 ## Documentation
 
+Use `ahub export --format jsonl --read-only` to export the current project's event metadata while its hub is stopped. Pass the returned cursor to resume. [Event export and cursor recovery](docs/events.md#read-only-event-export)
+
 | Read | For |
 | --- | --- |
 | [Quickstart](docs/quickstart.md) | install, the first session, a working day, upgrade notes |
