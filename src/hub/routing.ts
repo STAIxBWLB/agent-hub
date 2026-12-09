@@ -518,8 +518,8 @@ export function assign(
   const ownerWrites = ownerRoleOfClass(task.class) === "implementer";
   const refusals = new Map<string, RoutingRefusal>();
   const former = implementers(task.history);
-  const blocked = (peer: PeerId, role: "owner" | "reviewer"): string | undefined => {
-    const deny = (code: RoutingRefusalCode, reason: string): string => { refusals.set(`${role}:${peer}`, { peer, role, code, reason }); return reason; };
+  const blocked = (peer: PeerId, role: "owner" | "reviewer", record = true): string | undefined => {
+    const deny = (code: RoutingRefusalCode, reason: string): string => { if (record) refusals.set(`${role}:${peer}`, { peer, role, code, reason }); return reason; };
     if (isRemotePeerId(peer)) return deny("policy", "remote peers cannot hold local roles");
     const definition = (opts.adapterCatalog?.definitionOf ?? definitionOf)(peer, opts.instances);
     if (definition?.start.daemonPort === "configured-print") return deny("policy", "print peers return advisory answers and cannot own tasks or submit verdicts");
@@ -696,9 +696,16 @@ export function assign(
     const family = opts.adapterCatalog?.familyOf ?? familyOf;
     const ownerFamily = reviewOwner ? family(reviewOwner, opts.instances) : undefined;
     let reason = named === reviewOwner ? "is the owner" : blocked(named, "reviewer");
-    if (!reason && opts.reviewPool?.sameFamily === "never" && ownerFamily && family(named, opts.instances) === ownerFamily) {
-      reason = `same family as ${reviewOwner}; review.same_family is never`;
-      refusals.set(`reviewer:${named}`, { peer: named, role: "reviewer", code: "family", reason });
+    if (!reason && ownerFamily && family(named, opts.instances) === ownerFamily) {
+      const neverSame = opts.reviewPool?.sameFamily === "never";
+      const independent = instanceMode && Object.keys(states).some(peer => {
+        const peerFamily = family(peer, opts.instances);
+        return peerFamily !== undefined && peerFamily !== ownerFamily && !blocked(peer, "reviewer", false);
+      });
+      if (neverSame || independent) {
+        reason = `same family as ${reviewOwner}; ${neverSame ? "review.same_family is never" : "eligible other-family reviewer available"}`;
+        refusals.set(`reviewer:${named}`, { peer: named, role: "reviewer", code: "family", reason });
+      }
     }
     if (reason) trace.push(`  named reviewer ${named}: skipped, ${reason}`);
     else reviewer = named;
