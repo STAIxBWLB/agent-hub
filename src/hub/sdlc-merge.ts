@@ -16,6 +16,7 @@ import { latestCheckRuns, parsePrEvidence, readPrCostHistory, readSdlcPr, stageD
  * `assertMergeArgv` pins that shape right before the call, so a later edit cannot widen it without failing a test.
  */
 
+// used-by: test/sdlc-merge.test.ts
 export interface MergeInput {
   /** The task as the queue sees it: its receipt (repo, PR, reviewed head), findings and dependencies. */
   subject: DeliveryTask;
@@ -75,10 +76,12 @@ export function requiredChecksFor(config: SdlcConfig, repo: string | undefined):
 }
 
 /** The exact argv `on` mode runs, or an error. A closed shape: anything else is refused before it reaches gh. */
+// used-by: test/sdlc-merge.test.ts
 export function mergeArgv(repo: string, pr: number, head: string): string[] {
   if (!REPO.test(repo) || repo.startsWith("-") || !Number.isSafeInteger(pr) || pr <= 0 || !SHA.test(head)) throw new Error("merge argv needs owner/repository, a PR number and a full head");
   return ["pr", "merge", String(pr), "--repo", repo, "--squash", "--match-head-commit", head];
 }
+// used-by: test/sdlc-merge.test.ts
 export function assertMergeArgv(argv: readonly string[], head: string): void {
   const [verb, sub, pr, flag, repo, ...rest] = argv;
   const shape = verb === "pr" && sub === "merge" && /^[1-9][0-9]*$/.test(pr ?? "") && flag === "--repo" && REPO.test(repo ?? "") && !repo!.startsWith("-")
@@ -187,6 +190,7 @@ function evidenceGates(evidence: PrEvidence, approved: string | undefined, requi
  * The gates that come from the board, not from GitHub: privacy, approval, task dependencies, open Important findings on this head and a release stage. Pure and
  * synchronous on purpose: `decideMerge` runs it on its starting snapshot and `guardedMerge` runs it again on a fresh board read right before `gh pr merge`.
  */
+// used-by: test/sdlc-risk-review.test.ts
 export function localGates(input: { subject: DeliveryTask; state: string; taskState: (id: number) => string | undefined; config: SdlcConfig; head: string | undefined }): string[] {
   const { subject, config } = input, gates: string[] = [];
   if (subject.private) return ["private task: a person merges"];
@@ -229,6 +233,7 @@ function evalGaps(config: SdlcConfig, evidence: PrEvidence, result: EvalResult |
  * Every failing gate, never the first only: a person reading a refusal fixes them in one pass. Unknown evidence is a failing gate, never a pass.
  * `approvedHead` is the head the reviewer's verdict recorded (`receipt.reviewedHead`); a head that moved since is `head changed`.
  */
+// used-by: test/sdlc-merge.test.ts
 export async function decideMerge(input: MergeInput, seen?: { queue?: MergeQueue }): Promise<MergeDecision> {
   const { subject, config, run } = input, receipt = subject.receipt, repo = receipt?.repo, pr = receipt?.pr, approved = receipt?.reviewedHead;
   const gates: string[] = [];

@@ -1,7 +1,9 @@
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
 
 /** #1083: `hub_task_list` pages. 628 tasks were 2.4 MB, over every agent tool-output limit. */
+// used-by: test/task-list-page.test.ts
 export const LIST_DEFAULT_LIMIT = 50;
+// used-by: test/task-list-page.test.ts
 export const LIST_MAX_LIMIT = 200;
 
 interface ListQuery {

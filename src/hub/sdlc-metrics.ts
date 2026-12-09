@@ -50,6 +50,7 @@ interface TaskSample {
 
 interface Summary { n: number; unknown: number; mean: number | null; median: number | null; p90: number | null; max: number | null }
 interface StallCounts { open: number; byKind: Record<string, number>; doneWithoutWrites: number }
+// used-by: test/sdlc-metrics.test.ts
 export interface BandConfig { window: number; minSamples: number; logSigma: number; diagnoseSigma: number; proposeSigma: number; driftRun: number; minDelta: number }
 export type BandsConfig = Partial<Record<BandMetric, BandConfig>>;
 export interface BandResult {
@@ -77,10 +78,12 @@ const BAD_DIRECTION: Record<BandMetric, "up" | "down"> = {
 };
 const HOUR = 3_600_000;
 /** Per-metric floor on the absolute deviation, so a flat baseline does not make every wobble a breach. */
+// used-by: test/sdlc-metrics.test.ts
 export const DEFAULT_MIN_DELTA: Record<BandMetric, number> = {
   acceptance_to_plan_ms: HOUR, acceptance_to_first_review_ms: HOUR, first_pass_approval: 0.5, rework_rounds: 1, first_pass_check: 0.5, stale_head_re_reviews: 1, hotfix_rate: 0.5, security_open_alerts: 1,
 };
 /** Per-metric floor on the baseline deviation: a flat baseline (every value the same) must not turn one step into thousands of deviations. */
+// used-by: test/sdlc-metrics.test.ts
 export const SD_FLOOR: Record<BandMetric, number> = {
   acceptance_to_plan_ms: HOUR / 2, acceptance_to_first_review_ms: HOUR / 2, first_pass_approval: 0.5, rework_rounds: 0.5, first_pass_check: 0.5, stale_head_re_reviews: 0.5, hotfix_rate: 0.5, security_open_alerts: 0.5,
 };
@@ -158,6 +161,7 @@ export function taskSample(task: MetricTask, extra: { mergedAt?: number; ciRerun
 }
 
 const percentile = (sorted: number[], p: number) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1))]!;
+// used-by: test/sdlc-metrics.test.ts
 export function summarize(values: readonly (number | null)[]): Summary {
   const known = values.filter((value): value is number => value !== null && Number.isFinite(value)).sort((a, b) => a - b);
   const unknown = values.length - known.length;
@@ -169,6 +173,7 @@ const round = (value: number) => Math.round(value * 1000) / 1000;
 
 /** The values of one metric in the order they happened, unknown ones left out. */
 type TaskMetric = Exclude<BandMetric, "hotfix_rate" | "security_open_alerts">;
+// used-by: test/sdlc-metrics.test.ts
 export function series(samples: readonly TaskSample[], metric: TaskMetric): SeriesPoint[] {
   const final = metric === "rework_rounds" || metric === "stale_head_re_reviews";
   const when = (sample: TaskSample) => final ? sample.approved_at ?? sample.at : sample.at;
@@ -180,6 +185,7 @@ export function series(samples: readonly TaskSample[], metric: TaskMetric): Seri
  * deviations the newest value sits on the bad side. A run of `driftRun` newest values all more than one deviation on the bad
  * side is a drift and is at least `diagnose`. With fewer than `minSamples` before it, nothing fires.
  */
+// used-by: test/sdlc-metrics.test.ts
 export function controlBands(points: readonly { value: number; task: number }[], metric: BandMetric, config: BandConfig): BandResult {
   const baselineCount = Math.max(0, Math.min(config.window, points.length - 1));
   const none = (reason: string, extra: Partial<BandResult> = {}): BandResult => ({ metric, tier: "ok", reason, baseline: baselineCount, mean: null, sd: null, last: points.at(-1)?.value ?? null, z: null, lastTask: points.at(-1)?.task ?? null, episode: null, ...extra });
@@ -209,6 +215,7 @@ export const EPISODE_LOOKBACK = 200;
  * the values before each, with nothing after) was not `ok`. The episode is the task that started the run, so a sustained shift keeps one
  * key for as long as it lasts, and it is derived from history alone, so it survives a restart.
  */
+// used-by: test/sdlc-metrics.test.ts
 export function controlEpisode(points: readonly { value: number; task: number }[], metric: BandMetric, config: BandConfig): BandResult {
   const subject = SUBJECT[metric];
   const now = { ...controlBands(points, metric, config), ...(subject ? { subject } : {}) };

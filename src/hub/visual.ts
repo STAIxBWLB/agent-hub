@@ -13,6 +13,7 @@ export const VISUAL_ID_PATTERN = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
 /** Acon 0.1.7 source limit counts UTF-16 code units; the hub's UTF-8 byte limit is intentionally stricter.
  * Option/point bounds come from contract.ts; table caps from shell.js UI_LIMITS.
  * Other byte ceilings are explicit hub admission bounds, not additions to the acon type. No truncation. */
+// used-by: test/visual-conformance.test.ts
 export const VISUAL_LIMITS = Object.freeze({ source: 20 * 1024, options: 6, points: 10, rows: 500, columns: 12,
   title: 300, caption: 2000, alt: 1000, text: 20 * 1024, summary: 4000, point: 2000, cell: 4000, key: 128,
   path: 4096, asset: 256, payload: 1024 * 1024, filesJson: 32 * 1024, image: 8 * 1024 * 1024 });
@@ -20,6 +21,7 @@ const DAY_MS = 86_400_000, DEFAULT_RETENTION_DAYS = 30, DEFAULT_LIST_LIMIT = 20,
 const MERMAID = /^(?:flowchart|graph|sequenceDiagram|stateDiagram(?:-v2)?|classDiagram|erDiagram|gantt|mindmap|pie|journey|timeline)(?=\s|;|$)/;
 type Screen = (text: string) => boolean;
 const bytes = (value: string) => Buffer.byteLength(value, "utf8");
+// used-by: test/visual-conformance.test.ts
 export class VisualValidationError extends Error {
   constructor(readonly field: string, reason: string) { super(`${field}: ${reason}; correct the field and retry hub_visual`); this.name = "VisualValidationError"; }
 }

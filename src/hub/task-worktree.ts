@@ -27,12 +27,15 @@ const PROBE_TIMEOUT_MS = 20_000;
 /** Repository configuration that would make a hub git call run a program, read through a helper or reach another remote. The #845 host path refuses the same keys. */
 const CONFIG_REFUSED = "^(include\\.path|includeif\\..*\\.path|extensions\\.partialclone|remote\\..*\\.promisor|filter\\..*\\.(clean|smudge|process)|diff\\..*\\.(command|textconv)|core\\.(sshcommand|gitproxy)|remote\\.origin\\.(vcs|proxy|receivepack|push|mirror)|push\\.pushoption|credential\\..*|core\\.askpass|url\\..*\\.(insteadof|pushinsteadof)|remote\\..*\\.uploadpack|remote\\..*\\.pushurl)$";
 
+// used-by: test/task-worktree.test.ts
 export const taskWorktreePath = (root: string, peer: PeerId, task: number): string => join(root, ".worktrees", `${peer}-${task}`);
+// used-by: test/task-worktree.test.ts
 export const taskWorktreeBranch = (peer: PeerId, task: number): string => `task/${task}-${peer}`;
 
 interface TaskWorktreeEntry { peer: string; task: number; path: string; branch: string; base: string; /** The hub's own last commit on the branch, once it made one. */ head?: string }
 type TaskWorktreeAvailability = { ok: true } | { ok: false; reason: string; next: string };
 type TaskWorktreeResult = { ok: true; path: string; branch: string; base: string; created: boolean } | { ok: false; reason: string };
+// used-by: test/task-worktree-moved-branch-2002.test.ts
 export type TaskWorktreeCommit = { ok: true; commit: string; branch: string; pushed: boolean; note?: string } | { ok: false; reason: string; commit?: string; uncertain?: true };
 interface TaskWorktreeRemoval { removed: boolean; branchDeleted: boolean; kept?: string }
 

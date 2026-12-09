@@ -10,7 +10,9 @@ import { MAX_PROJECTION_INPUT, MAX_PROJECTION_TEXT, type ProjectedText } from ".
  * Pure over the filesystem: no daemon, no network (the URL fetch is a separate function the CLI calls), no model. Every refusal names its cap.
  */
 export const MAX_SOURCE_BYTES = MAX_PROJECTION_INPUT;
+// used-by: test/sources.test.ts
 export const MAX_REDIRECTS = 5;
+// used-by: test/sources.test.ts
 export const MAX_SOURCES = 10_000;
 export const MAX_ORIGINS = 256;
 export const MAX_ORIGIN_CHARS = 2000;
@@ -20,16 +22,18 @@ export const MAX_ORIGIN_CHARS = 2000;
  * per UTF-16 unit, twice over (the first origin is also the record's own), plus indentation: under 1.7 MiB, so 2 MiB. Text is the projection of the bytes:
  * a converter's is at most 256 KiB, a plain file's is its own decoded bytes, at most the raw cap.
  */
+// used-by: test/sources.test.ts
 export const MAX_META_BYTES = 2 * 1024 * 1024;
+// used-by: test/sources.test.ts
 export const MAX_SOURCE_TEXT = MAX_SOURCE_BYTES;
 /** How long a registration waits for another process's registration before it gives up. A lock is never taken from its holder. */
-export const LOCK_WAIT_MS = 10_000;
+const LOCK_WAIT_MS = 10_000;
 const ID = /^src:[0-9a-f]{16}$/;
-export type SourceKind = "file" | "url";
-export interface SourceOrigin { kind: SourceKind; origin: string; added_at: number; private: boolean }
+type SourceKind = "file" | "url";
+interface SourceOrigin { kind: SourceKind; origin: string; added_at: number; private: boolean }
 /** `meta.json`: the spec's `{id, kind, origin, sha256, bytes, added_at, private}` for the first registration, plus every origin ever registered for these bytes. */
 export interface SourceMeta { id: string; kind: SourceKind; origin: string; sha256: string; bytes: number; added_at: number; private: boolean; origins: SourceOrigin[]; projection?: SourceProjectionReceiptV1 }
-export interface SourceAdd { id: string; created: boolean; private: boolean; upgraded: boolean; text: boolean }
+interface SourceAdd { id: string; created: boolean; private: boolean; upgraded: boolean; text: boolean }
 /** Full registered projection output, never a source-read presentation window. */
 export interface SourceProjectionReceiptV1 {
   rawSha256: string; projectionSha256: string; projectionVersion: string; complete: true;
@@ -69,6 +73,7 @@ export function sourceProjectionReceipt(bytes: Buffer, text: string | undefined,
   } catch { return undefined; }
 }
 
+// used-by: test/sources.test.ts
 export const sourceId = (sha256: string): string => {
   if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error("source id needs a SHA-256 hex digest");
   return `src:${sha256.slice(0, 16)}`;
@@ -272,6 +277,7 @@ export class SourceRegistry {
 }
 
 /** Anything a person could paste that is not a plain https URL is refused before a connection is made. */
+// used-by: test/sources.test.ts
 export function checkSourceUrl(value: string): URL {
   let url: URL;
   try { url = new URL(value); } catch { throw new Error("not a URL"); }
@@ -318,8 +324,8 @@ export async function fetchSourceUrl(value: string, options: { fetch?: FetchLike
 }
 
 /** Why a registration is private, in fixed words: the reason a person reads, never the matched text. */
-export type PrivateReason = "path under pii.paths" | "text matches signals.pii_patterns" | "text could not be screened";
-export interface RegisterPolicy {
+type PrivateReason = "path under pii.paths" | "text matches signals.pii_patterns" | "text could not be screened";
+interface RegisterPolicy {
   /** `pii.paths` of the project config. */
   piiPaths: readonly string[];
   /** `routing.signals.pii_patterns`: the same regular expressions the hub applies to task text. */
@@ -356,4 +362,4 @@ export function screenRegistration(input: { bytes: Buffer; kind: SourceKind; pat
 /** The origin a registration is shown with: a private record shows none to anyone but the person (the CLI is the person). */
 export const publicSourceView = (meta: SourceMeta): { id: string; kind: SourceKind; private: true } | SourceMeta => meta.private ? { id: meta.id, kind: meta.kind, private: true } : meta;
 /** Existence check that never throws: used to tell a fixture from a corrupt directory. */
-export const sourceDirExists = (stateDir: string, id: string): boolean => { try { return lstatSync(join(stateDir, "sources", dirName(id))).isDirectory(); } catch { return false; } };
+const sourceDirExists = (stateDir: string, id: string): boolean => { try { return lstatSync(join(stateDir, "sources", dirName(id))).isDirectory(); } catch { return false; } };

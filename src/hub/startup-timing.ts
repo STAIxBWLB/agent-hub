@@ -7,6 +7,7 @@ export const STARTUP_PHASES = [
   // #1445: the steps between ready and the end of start, each its own boundary; `post_ready` keeps what follows the last of them.
   "post_ready_handoff", "post_ready_queue", "post_ready_watch", "post_ready_reconcile", "post_ready_goals", "post_ready_leases", "post_ready_crash", "post_ready_pi", "post_ready_drift", "post_ready",
 ] as const;
+// used-by: test/daemon-startup-1232.test.ts
 export type StartupPhase = typeof STARTUP_PHASES[number];
 
 /** Exclusive boundary durations; no timers, I/O, wall clock or startup policy changes. */

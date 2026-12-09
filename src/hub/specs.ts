@@ -27,6 +27,7 @@ const STATUS = new Set(["draft", "active", "deprecated"]);
 const RANK: Readonly<Record<string, number>> = { goal: 0, architecture: 1, module: 2, submodule: 3 };
 
 type SpecsSeverity = "error" | "warning" | "info";
+// used-by: test/check-docs-parity.test.ts
 export type SpecsFreshnessState = "fresh" | "stale" | "unverified" | "nonancestor" | "unknown";
 
 interface SpecsDiagnostic {

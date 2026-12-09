@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { descendantsOf, readProcessTable, stopOwnedProcess, trackGroup } from "./child-process.ts";
 import { processLiveness, processSignature } from "../pi/process-signature.ts";
 
+// used-by: test/terminal-launch.test.ts
 export interface TerminalOwnerProof {
   generation: string;
   nativePid?: number;

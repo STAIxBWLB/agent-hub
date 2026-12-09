@@ -6,17 +6,21 @@ import { createHash } from "node:crypto";
 import { MAX_ORIGINS, MAX_ORIGIN_CHARS, parseSourceProjectionReceipt, sha256Of, type SourceProjectionReceiptV1 } from "./sources.ts";
 import { resolveEvidenceLocator, type EvidenceLinkV1, type EvidenceResolution } from "./research-evidence.ts";
 
+// used-by: test/source-read.test.ts
 export const MAX_SOURCE_READ_BYTES = 32 * 1024;
+// used-by: test/research-evidence-resolution.test.ts
 export const SOURCE_READ_OFFSET_UNIT = "unicode-code-point";
 const CUT_MARKER = " [cut]";
 const REFUSAL = "source read unavailable";
 
+// used-by: test/source-read.test.ts
 export interface SourceReadRegistry {
   get(id: string): SourceMeta | undefined;
   readText(id: string): string | undefined;
   markPrivate(id: string): SourceMeta | undefined;
 }
 
+// used-by: test/source-read.test.ts
 export interface SourceReadPolicy {
   /** Host-only observational check: a failed/unknown screen refuses without upgrading registry privacy. */
   privacyReadOnly?: true;
@@ -166,7 +170,9 @@ function render(id: string, kind: SourceMeta["kind"], fullText: string, range: S
   return isPrivate ? { id, kind, private: true, text, next } : { id, kind, private: false, text, next };
 }
 
+// used-by: test/synthesis-privacy.test.ts
 export interface SourceEvidenceRegistry extends SourceReadRegistry { readRaw(id: string): Buffer | undefined }
+// used-by: test/research-evidence-resolution.test.ts
 export interface EvidenceSourcePolicy extends SourceReadPolicy {
   /** Current host decoder/converter fingerprint; never read from an evidence caller. No conversion is started here. */
   projectionVersion(receipt: SourceProjectionReceiptV1): string | undefined;

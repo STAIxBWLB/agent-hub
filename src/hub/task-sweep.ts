@@ -7,7 +7,7 @@ export function sweepRowCurrent(snapshot: Task, current: Task | undefined): bool
     && current.history.length === snapshot.history.length;
 }
 
-export type SweepKind = "unaccepted-assignment" | "idle-owner" | "review-pending" | "ready-unassigned";
+type SweepKind = "unaccepted-assignment" | "idle-owner" | "review-pending" | "ready-unassigned";
 export interface SweepRecord {
   kind: SweepKind;
   /** Index of the last real activity, distinguishing even events at the same time. */
@@ -100,7 +100,7 @@ export const TASK_WAIT_MAX_MS = 14 * 24 * 3_600_000;
 export const TASK_WAIT_REASON_MAX = 200;
 /** History events that leave a recorded wait in force: bookkeeping that neither moves the task nor is owner activity on it. Anything else (done, decline, return, reassignment, cancel) ends it. */
 const WAIT_KEEPING_EVENTS = new Set(["wait recorded", "idle sweep", "answer", "PR thread reply", "reviewer changed", "memory reference started", "ready held", "plan observed", "planner changed", "claim verdict", "invocation", "shell branch bound", "check run passed", "check run failed"]);
-export interface TaskWait { until: number; at: number; by: string; owner: string }
+interface TaskWait { until: number; at: number; by: string; owner: string }
 /** The wait that is still in force on an in_progress task: the latest `wait recorded` entry, for the current owner, with no state-changing entry after it. A passed `until` still counts (the planner groom view lists it); `nextSweep` is what lets the ladder restart. */
 export function taskWait(task: Pick<Task, "state" | "owner" | "history">): TaskWait | undefined {
   if (task.state !== "in_progress" || !task.owner) return undefined;
@@ -116,14 +116,14 @@ export function plannedStartPending(task: Pick<Task, "plannedStart">, now: numbe
   return task.plannedStart != null && (!Number.isFinite(now) || task.plannedStart > now);
 }
 
-export interface GroomingItem {
+interface GroomingItem {
   kind: "text-dependency" | "overlap" | "duplicate" | "over-wip" | "stale" | "superseded" | "blocked" | "closed-issue" | "scheduled" | "wait-passed";
   task: number;
   related?: number[];
   code?: string;
   personCommand?: string;
 }
-export interface PlannerGroomingOptions {
+interface PlannerGroomingOptions {
   repository: string;
   /** Host clock snapshot; omitted by legacy pure callers. */
   now?: number;

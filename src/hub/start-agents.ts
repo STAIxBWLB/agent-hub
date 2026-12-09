@@ -20,6 +20,7 @@ const PEER = /^[a-z][a-z0-9-]{0,31}$/;
 export const START_AGENTS_ALLOWED: readonly string[] = Object.freeze(SUPPORTED_PEERS.filter(peer => definitionOf(peer)?.start.conductorStartable === true && upStart(peer)?.allowed === true));
 
 /** Why `id` cannot be in the start set, or undefined. The reason never repeats the id unless it is a well-formed peer id. */
+// used-by: test/start-agents.test.ts
 export function startAgentRefusal(id: unknown): string | undefined {
   if (typeof id !== "string" || !PEER.test(id)) return "an entry is not a peer id (lowercase letters, digits and dashes)";
   if (START_AGENTS_ALLOWED.includes(id)) return undefined;

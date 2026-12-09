@@ -25,7 +25,7 @@ import { isRecord as isObject } from "../primitives.ts";
  * written by either. Writes go only to the machine-local files (`.agenthub/config.local.json`,
  * `.agenthub/routing.local.toml`), never to a tracked one.
  */
-export const SETTING_PEERS = SUPPORTED_PEERS;
+const SETTING_PEERS = SUPPORTED_PEERS;
 /** `null` removes the machine-local value, so the shared file's or the default applies again. */
 export type SettingValue = string | boolean | number | string[] | null;
 export interface SettingDef {
@@ -254,7 +254,7 @@ export function parseSettingText(def: SettingDef, text: string): unknown {
 export const settingText = (value: unknown): string => value === null || value === undefined ? "(not set)" : Array.isArray(value) ? value.join(",") || "(none)" : String(value);
 
 export type SettingSource = "dashboard" | "terminal" | "conductor";
-export type SettingWriteOptions = { preserveUndo?: boolean; keys?: string[] };
+type SettingWriteOptions = { preserveUndo?: boolean; keys?: string[] };
 /** `ordinary`: a dashboard session from `ahub ui`. `settings`: one from `ahub ui --settings`. `terminal`: `ahub settings`. */
 export type SettingAuthority = "ordinary" | "settings" | "terminal" | "conductor";
 /** Why this authority may not set this value, or undefined. Removing a stored value can raise, so it counts as one. */

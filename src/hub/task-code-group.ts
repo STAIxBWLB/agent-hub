@@ -20,6 +20,7 @@ interface CodeGroup {
   planWithheld: number;
 }
 
+// used-by: test/ui-code-group.test.ts
 export const CODE_GROUP_MAX = 40;
 /** The stored plan's own bounds (`cleanPlan`: 300 characters a name, 50 names), so no stored name is dropped for its length alone. */
 const PLAN_NAME_MAX = 300, PLAN_NAMES_MAX = 50;

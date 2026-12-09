@@ -154,9 +154,12 @@ export { ESCALATE_AFTER } from "./operational-settings.ts";
 // Demotion (issue #36): a failure counts half after a day. A peer is demoted for a class once its decayed failures
 // reach 1.5 (two within about half a day, three within two days) and outweigh its decayed successes there.
 // #489 H2: `tasks.demotion_half_life_h` and `tasks.demote_at` set these; unset they are exactly the constants below (pinned in test/operational-settings.test.ts).
+// used-by: test/operational-settings-tasks.test.ts
 export const DEMOTION_HALF_LIFE_MS = 24 * 3_600_000;
+// used-by: test/operational-settings-tasks.test.ts
 export const DEMOTE_AT = 1.5;
 /** An approval counts as contradicted when work on the same places fails within this window (issue #35); `tasks.contradiction_window_days` sets it. */
+// used-by: test/operational-settings-tasks.test.ts
 export const CONTRADICTION_WINDOW_MS = 7 * 86_400_000;
 const OPEN: Task["state"][] = ["proposed", "in_progress", "changes_requested"];
 const QUEUE_PRESSURE_CODES: readonly QueueBackpressureCode[] = ["queue-count", "queue-age", "queue-age-unknown"];
@@ -201,6 +204,7 @@ export class AssignmentUndeliveredError extends Error {
 }
 
 /** A later task-flow event won before the assignment could be published, so the stale envelope is suppressed. */
+// used-by: test/tasks.test.ts
 export class AssignmentSupersededError extends Error {
   constructor(task: Task) {
     super(`task #${task.id}: assignment was superseded before publication`);
@@ -209,7 +213,7 @@ export class AssignmentSupersededError extends Error {
 }
 
 /** A project path as one spelling (#67): no leading `./`, no repeated or trailing `/`; the root is `.`. */
-export const normPath = (p: string) => p.replace(/^(\.\/)+/, "").replace(/\/{2,}/g, "/").replace(/\/+$/, "") || ".";
+const normPath = (p: string) => p.replace(/^(\.\/)+/, "").replace(/\/{2,}/g, "/").replace(/\/+$/, "") || ".";
 
 /** Same path, or one is a directory of the other; the project root (`.`) holds everything. */
 export const samePlace = (a: string, b: string) => {
@@ -304,6 +308,7 @@ const planText = (plan: TaskPlan = {}) => [
 /** What the PII screen reads of a task (#198): the text the patterns are checked against. */
 const screenText = (t: { title: string; detail: string; plan?: TaskPlan; external?: Task["external"] }) => [t.title, t.detail, planText(t.plan), t.external?.repo, t.external?.url].filter(value => value !== undefined).join("\n");
 /** Re-screens of one task whose verdict was unknown, per hub run (#198). */
+// used-by: test/pii-screen.test.ts
 export const RESCREEN_MAX = 10;
 export { GROOM_FYI_WINDOW_MS } from "./tasks-backlog.ts";
 
@@ -315,7 +320,7 @@ export type { ExperimentReceipt, ComparisonPlanReceipt, ProtocolApprovalReceipt,
 const HOST_AREV_VERDICT = Symbol("host AREV verdict");
 const MANAGED_HANDOFF = Symbol("managed worktree handoff");
 
-export const deliverableResult = (states: readonly DeliverableStatus["state"][]): DeliverableResult =>
+const deliverableResult = (states: readonly DeliverableStatus["state"][]): DeliverableResult =>
   states.includes("changed") ? "changed" : states.includes("missing") ? "missing" : states.includes("unknown") || !states.length ? "unknown" : "unchanged";
 
 

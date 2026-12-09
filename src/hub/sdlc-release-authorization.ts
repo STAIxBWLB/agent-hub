@@ -15,7 +15,9 @@ const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)
 export const validReleaseVersion = (value: unknown): value is string => typeof value === "string" && value.length <= 128 && VERSION.test(value);
 interface ReleaseDocsVerdict { fresh: true; errors: 0; documents: number; digest: string; checker?: string }
 type ReleaseDocsReceipt = ReleaseDocsVerdict | ({ source: "none" } & { fresh?: never; errors?: never; documents?: never; digest?: never });
+// used-by: test/sdlc-release-authorization.test.ts
 export interface ReleaseAuthorization { schemaVersion: 1; id: string; by: PeerId; commit: string; version: string; at: number; docs: ReleaseDocsReceipt }
+// used-by: test/sdlc-release-authorization.test.ts
 export interface ReleaseAuthorizationPorts {
   git?: ReleaseGit;
   /** Host reader for policy committed at the candidate; absence preserves legacy package/checker policy for existing callers. */
