@@ -14,7 +14,8 @@ function builtinCliPolicy(kind: string): Pick<AdapterDefinition, "cli"> | undefi
 
 
 /** Recovery reads this declaration before delegating to another package's CLI. */
-const LIVE_TEST_SUPPORTED = true;
+// used-by: src/cli/upgrade-runtime.ts
+export const LIVE_TEST_SUPPORTED = true;
 
 /** Presentation prefixes cannot hide a person's recovery action from authorization. */
 function recoveryAction(args: readonly string[]): string | undefined {
