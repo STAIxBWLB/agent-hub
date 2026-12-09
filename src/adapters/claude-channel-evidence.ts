@@ -4,7 +4,8 @@ export type ClaudeChannelEvidence = "development-channel-launch" | "inherited-ma
 type ClaudeAttachMode = "channel" | "tools-only";
 
 /** Internal host-observer seam; tests may replace only the raw process row. */
-const claudeParentCommandPort: { read: (ppid: number) => string | undefined } = { read: readClaudeParentCommand };
+// used-by: test/fakes/claude-channel-parent.ts
+export const claudeParentCommandPort: { read: (ppid: number) => string | undefined } = { read: readClaudeParentCommand };
 
 const TARGETS = new Set(["plugin:agent-hub@agent-hub", "server:agent-hub"]);
 const DISABLING = new Set(["-p", "--print", "--output-format", "--background", "--detach", "--daemon", "daemon", "bg", "bg-spare"]);
