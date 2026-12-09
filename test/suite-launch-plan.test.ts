@@ -1,3 +1,6 @@
+import { ClaudeImplementerPeer } from "../src/adapters/claude-implementer.ts";
+import { newEnvelope } from "../src/hub/envelope.ts";
+
 import { claudeSuiteAccount } from "../src/hub/claude-suite-account.ts";
 import { AcpPeer } from "../src/adapters/acp.ts";
 import { randomUUID } from "node:crypto";
@@ -298,5 +301,62 @@ test("the Claude usage poll accounts for both attested suite homes after the sha
     for (const client of clients) client.close();
     await hub?.stop();
     rmSync(root, { force: true, recursive: true });
+  }
+}, 10_000);
+
+test("a persisted Claude task resumes on the launcher account after the suite plan changes", async () => {
+  const f = fixture({ contract: 1, env: { CLAUDE_CONFIG_DIR: "/suite/old" }, args: ["--model", "suite-old"], account: "old", off: false });
+  const previous = { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR };
+  const script = join(f.cwd, "claude.ts"), capture = join(f.cwd, "child.jsonl");
+  const governors = join(f.cwd, "asuite");
+  const makePeer = () => new ClaudeImplementerPeer("claude-worker", {
+    cwd: f.cwd, stateDir: f.cwd, projectRoot: f.cwd, instanceId: randomUUID(),
+    server: join(f.cwd, "server.js"), factsHook: join(f.cwd, "facts.ts"), watchdogMs: 5000, systemPrompt: "",
+    command: [process.execPath, script], admit: () => true, chatTask: () => undefined, prove: async () => () => true,
+  });
+  let peer: ClaudeImplementerPeer | undefined;
+  try {
+    delete process.env.CLAUDE_CONFIG_DIR;
+    process.env.PATH = [f.cwd, previous.PATH].filter(Boolean).join(":");
+    writeFileSync(script, `
+      import { appendFileSync } from "node:fs";
+      await Bun.stdin.text();
+      const args = process.argv.slice(2);
+      const mode = args.includes("--resume") ? "--resume" : "--session-id";
+      const session = args[args.indexOf(mode) + 1];
+      const model = args.includes("--model") ? args[args.indexOf("--model") + 1] : null;
+      appendFileSync(${JSON.stringify(capture)}, JSON.stringify({ mode, session, model, home: process.env.CLAUDE_CONFIG_DIR ?? null }) + "\\n");
+      console.log(JSON.stringify({ type: "result", subtype: "success", session_id: session }));
+    `);
+    peer = makePeer();
+    await peer.start();
+    const send = async (task?: string) => {
+      const target = peer!;
+      await target.deliver([newEnvelope("hub", "fixture", { kind: "task", ...(task ? { refs: { task } } : {}) })]);
+      const deadline = Date.now() + 3000;
+      while (target.state === "busy" && Date.now() < deadline) await Bun.sleep(10);
+      expect(target.state).toBe("idle");
+    };
+    await send();
+    expect(peer.accountLabel).toBe("old");
+    await send("7");
+    expect(peer.accountLabel).toBeUndefined();
+    await peer.stop();
+    writeFileSync(governors, readFileSync(governors, "utf8").replace("/suite/old", "/suite/new").replace("suite-old", "suite-new").replace('"old"', '"new"'));
+    peer = makePeer();
+    await peer.start();
+    await send("7");
+    expect(peer.accountLabel).toBeUndefined();
+    const calls = readFileSync(capture, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    expect(calls).toHaveLength(3);
+    expect(calls[0]).toMatchObject({ mode: "--session-id", model: "suite-old", home: "/suite/old" });
+    expect(calls[1]).toMatchObject({ mode: "--session-id", model: "suite-old", home: null });
+    expect(calls[2]).toEqual({ mode: "--resume", session: calls[1].session, model: null, home: null });
+  } finally {
+    await peer?.stop();
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    f.close();
   }
 }, 10_000);
