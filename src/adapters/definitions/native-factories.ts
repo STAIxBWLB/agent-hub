@@ -38,13 +38,13 @@ export function createPi(ctx: CreateContext): PeerAdapter {
   if (ctx.permission === "read-only") throw new Error("Pi has no verified read-only permission mapping");
   const { PiPeer, PiVersionRefusal, piVersionAsync } = require("../pi.ts") as typeof import("../pi.ts");
   const options = ctx.daemon.pi;
-  return new PiPeer(ctx.instance, { ...options, suiteProjectRoot: ctx.projectRoot }, async () => {
+  return new PiPeer(ctx.instance, options, async () => {
     const command = piCommand(options.cmd);
     const verdict = await piVersionAsync(command, options.cwd);
     if (!verdict.ok) throw new PiVersionRefusal(verdict);
     if (verdict.note) options.log?.(verdict.note);
     return command;
-  });
+  }, ctx.projectRoot);
 }
 
 export function createLocal(ctx: CreateContext): PeerAdapter {

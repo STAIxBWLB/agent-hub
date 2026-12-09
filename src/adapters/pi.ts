@@ -45,7 +45,6 @@ class PiPromptNotStarted extends Error {
 }
 class PiPromptUncertain extends Error {}
 export interface PiOptions {
-  suiteProjectRoot?: string;
   /** stateDir owns this native instance; hubStateDir retains the canonical daemon binding. */
   hubStateDir?: string;
   cwd: string; stateDir: string; cmd?: string[]; mode: "headless" | "tui"; backend: "auto" | "dgx" | "mlx"; sessionFile?: string; sessionId?: string;
@@ -261,7 +260,10 @@ export class PiPeer extends BasePeer {
   private tuiWaiters: Array<{ resolve: (command: Record<string, unknown> | undefined) => void; timer: ReturnType<typeof setTimeout> }> = [];
 
   /** The fixed production factory supplies preflight separately, preserving transport option identity. */
-  constructor(id: PeerId, private readonly opts: PiOptions, private readonly preflight?: () => Promise<string[]>) { super(id, opts.watchdogMs); this.baselineRequestedModel = opts.model ?? ""; }
+  constructor(id: PeerId, private readonly opts: PiOptions, private readonly preflight?: () => Promise<string[]>, private readonly suiteProjectRoot = opts.cwd) {
+    super(id, opts.watchdogMs);
+    this.baselineRequestedModel = opts.model ?? "";
+  }
   get tuiLaunch(): PiTuiLaunch | undefined { return this._tuiLaunch; }
   get pendingResume(): { sessionId?: string; sessionFile?: string } {
     if (this.canReuseVerifiedEmptyResume()) return { sessionId: this.verifiedEmptyResume!.sessionId };
@@ -594,7 +596,7 @@ export class PiPeer extends BasePeer {
     const inherited: NodeJS.ProcessEnv = {};
     for (const key of ["PATH", "HOME", "USER", "SHELL", "TMPDIR", "TERM", "TERM_PROGRAM", "LANG", "LC_ALL", "LC_CTYPE", "NO_COLOR", "CODEX_HOME"]) if (process.env[key]) inherited[key] = process.env[key];
     const launch = buildPiLaunch({ ...this.opts, cmd, instance: this.id }, inherited, extension, bridge.port!, token);
-    const planned = await applyManagedPiLaunch(launch, this.opts.suiteProjectRoot ?? this.opts.cwd, inherited, message => this.opts.log?.(message));
+    const planned = await applyManagedPiLaunch(launch, this.suiteProjectRoot, inherited, message => this.opts.log?.(message));
     if (this.stopping || this.server !== bridge) return;
     this._tuiLaunch = planned.launch;
     const { cmd: bin, args, env } = this._tuiLaunch;
