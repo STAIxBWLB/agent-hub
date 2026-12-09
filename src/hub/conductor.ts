@@ -5,7 +5,7 @@ import { openHubDatabase } from "./db-schema.ts";
 import type { Task } from "./board.ts";
 import { CONDUCTOR_TOOL_NAMES } from "./hub-tools.ts";
 import { HUB, sanitize, USER } from "./envelope.ts";
-import { OWNERSHIP_EVENTS, type TaskAssignmentRole } from "./tasks.ts";
+import { OWNERSHIP_EVENTS, type TaskAssignmentRole } from "./tasks-types.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
 import { conductorPeer, peerId } from "./conductor-peer.ts";
 export { conductorPeer };

@@ -4955,12 +4955,6 @@ var init_security_pass = __esm(() => {
 
 // src/hub/security-baseline.ts
 var init_security_baseline = () => {};
-
-// src/hub/workflow.ts
-var init_workflow = __esm(() => {
-  init_sdlc();
-});
-
 // src/hub/host-executable.ts
 var init_host_executable = __esm(() => {
   init_project();
@@ -4984,7 +4978,6 @@ var init_sdlc = __esm(() => {
   init_security_pass();
   init_eval_gate();
   init_security_baseline();
-  init_workflow();
   init_child_process();
   init_host_executable();
   init_sdlc_branch_ci();
