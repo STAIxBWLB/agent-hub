@@ -1,3 +1,4 @@
+import { instanceAccountEnv } from "../../hub/accounts.ts";
 import { claudeSuiteAccount, type ClaudeSuiteAccount } from "../../hub/claude-suite-account.ts";
 import { applySuiteLaunchPlan } from "./native-suite-launch.ts";
 import { classifyClaudeParentCommand } from "../claude-channel-evidence.ts";
@@ -90,11 +91,13 @@ export async function runClaudeEntry(ctx: NativeCliEntryContext): Promise<void> 
     }
   }
   // Turn-free facts and opted-in task sweeps share native PreToolUse/PostToolUse/Stop observations.
-  const facts = claudeObservationHooks(projectConfig(), { script: join(cliDir, "facts-hook.ts"), stateDir });
+  const config = projectConfig();
+  const facts = claudeObservationHooks(config, { script: join(cliDir, "facts-hook.ts"), stateDir });
   if (facts) facts.startCheck = true; // #1798 T3: the interactive entry alone opts in to the session-start Hub check
   let previousLaunch: unknown;
   try { previousLaunch = JSON.parse(readFileSync(join(stateDir, claudeStateFile("claude-launch", peer)), "utf8")); } catch { /* no previous managed launch */ }
-  const planned = await prepareClaudeTerminalLaunch(cwd, args, nativeLaunchEnv("claude", childEnv()), console.warn);
+  const accountEnv = instanceAccountEnv(ctx.instance ? config.instances?.[ctx.instance]?.account : undefined, config.accounts, "CLAUDE_CONFIG_DIR");
+  const planned = await prepareClaudeTerminalLaunch(cwd, args, nativeLaunchEnv("claude", { ...childEnv(), ...accountEnv }), console.warn);
   const launch = buildLaunch("claude", planned.args, { unattended: unattendedEnv, statusLine: { script: join(cliDir, "statusline-tee.ts"), stateDir, ...(original ? { original } : {}) }, ...(facts ? { facts } : {}) });
   let result: Awaited<ReturnType<typeof runClaudeLaunch>>;
   try {

@@ -5864,6 +5864,7 @@ export async function startDaemon(opts: DaemonOptions) {
         cwd: executionCwd, watchdogMs: config.watchdog_ms, onPermission,
         autoApprove: title => !externalIds.has(adapter.kind) && !stopping && HUB_TOOL_TITLES.has(title),
         log: () => log(`${peer}: ACP runtime diagnostic: details withheld`),
+        suiteNotice: line => log(`${peer}: ${line}`),
         onUsageDiagnostic: (observation, sessionId) => {
           if (observation.source !== "usage_update" || observation.shape !== "context-used") return;
           const current = contextSession(peer); if (!current) return;

@@ -99,15 +99,39 @@ test("a managed Kimi home wins and the rejected suite home reports its cause", a
   } finally { f.close(); }
 });
 
-test("a suite-selected Codex home reaches the native app-server and its quota comparison under one account label", async () => {
+async function openCodexThread(proxyUrl: string, sessionId?: string) {
+  const tui = new WebSocket(proxyUrl);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      tui.onopen = () => resolve();
+      tui.onerror = () => reject(new Error("Codex test proxy could not open"));
+    });
+    const request = (id: number, method: string, params: object) => new Promise<void>((resolve, reject) => {
+      tui.onmessage = ({ data }) => {
+        const reply = JSON.parse(String(data));
+        if (reply.id !== id) return;
+        if (reply.error) reject(new Error(JSON.stringify(reply.error)));
+        else resolve();
+      };
+      tui.send(JSON.stringify({ id, method, params }));
+    });
+    await request(1, "initialize", { clientInfo: { name: "fixture" } });
+    if (sessionId) await request(2, "thread/resume", { threadId: sessionId });
+    else await request(2, "thread/start", {});
+  } finally {
+    tui.close();
+  }
+}
+
+test("Codex starts and resumes on the launcher home when a suite account is configured", async () => {
   const f = fixture({ contract: 1, env: { CODEX_HOME: "/replaced-by-test" }, args: [], account: "work", off: false });
-  const suiteHome = join(f.cwd, "suite-home"), otherHome = join(f.cwd, "other-home");
+  const suiteHome = join(f.cwd, "suite-home");
   const bin = join(f.cwd, "codex"), script = join(f.cwd, "codex.ts"), capture = join(f.cwd, "spawn-home");
   const stateDir = join(f.cwd, "state");
   const previous = { PATH: process.env.PATH, CODEX_HOME: process.env.CODEX_HOME };
   let hub: Awaited<ReturnType<typeof startDaemon>> | undefined, person: ControlClient | undefined;
   try {
-    for (const dir of [stateDir, suiteHome, otherHome]) mkdirSync(dir);
+    for (const dir of [stateDir, suiteHome]) mkdirSync(dir);
     const asuite = join(f.cwd, "asuite");
     writeFileSync(asuite, readFileSync(asuite, "utf8").replace("/replaced-by-test", suiteHome));
     const fake = join(import.meta.dir, "../src/adapters/conformance/fakes/app-server.ts");
@@ -120,16 +144,31 @@ test("a suite-selected Codex home reaches the native app-server and its quota co
     `);
     delete process.env.CODEX_HOME;
     process.env.PATH = [f.cwd, previous.PATH].filter(Boolean).join(":");
-    hub = await startDaemon({ cwd: f.cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+    const startHub = () => startDaemon({ cwd: f.cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
       config: { ...DEFAULT_CONFIG, codex_bin: bin, instances: { "codex-govern": { kind: "codex", roles: ["verifier"] } },
         roster: { ...DEFAULT_CONFIG.roster, "codex-govern": true }, memory: { ...DEFAULT_CONFIG.memory, enabled: false },
         pi: { ...DEFAULT_CONFIG.pi, auto_start: false } } });
+    hub = await startHub();
     person = await ControlClient.connect(stateDir, { role: "console", projectRoot: f.cwd });
-    expect(await person.request({ t: "start", peer: "codex-govern" })).toMatchObject({ ok: true });
-    expect(readFileSync(capture, "utf8")).toBe(suiteHome);
+    const fresh = await person.request({ t: "start", peer: "codex-govern" });
+    expect(fresh.ok).toBe(true);
+    await openCodexThread(fresh.proxyUrl);
+    expect(readFileSync(capture, "utf8")).toBe("");
+    const sessionId = hub.bus.peers.get("codex-govern")?.nativeSession;
+    expect(sessionId).toBe("th1");
     const renew = (callerHome: string) => person!.request({ t: "budget_renew", peer: "codex-govern", mode: "switched", callerHome });
-    expect(await renew(otherHome)).toMatchObject({ ok: false, homes: [{ peer: "codex-govern", result: "different" }] });
-    expect(await renew(suiteHome)).toMatchObject({ ok: true, account: "codex:work", homeComparison: "same" });
+    const budget = await renew(suiteHome);
+    expect(budget.ok).toBe(false);
+    expect(budget.homes).toContainEqual({ peer: "codex-govern", result: "different" });
+    person.close();
+    await hub.stop();
+    hub = await startHub();
+    person = await ControlClient.connect(stateDir, { role: "console", projectRoot: f.cwd });
+    const resumed = await person.request({ t: "start", peer: "codex-govern", args: { sessionId } });
+    expect(resumed.ok).toBe(true);
+    await openCodexThread(resumed.proxyUrl, sessionId);
+    expect(readFileSync(capture, "utf8")).toBe("");
+    expect(hub.bus.peers.get("codex-govern")?.nativeSession).toBe(sessionId);
   } finally {
     person?.close();
     await hub?.stop();
@@ -220,8 +259,8 @@ test("Qwen terminal home requires an explicitly absent caller preset", async () 
   } finally { f.close(); }
 });
 
-test("headless Qwen starts with the suite home and keeps its account after one plan", async () => {
-  const f = fixture({ contract: 1, env: { QWEN_HOME: "/suite/work" }, args: [], account: "work", off: false }, ['printf "call\\n" >> "$PWD/governor-calls"', ...skipQwenPreset]);
+test("headless Qwen keeps the launcher home on start and resume and plans once per start", async () => {
+  const f = fixture({ contract: 1, env: { QWEN_HOME: "/suite/work" }, args: [], account: "work", off: false }, ['printf "call\\n" >> "$PWD/governor-calls"', ...skipQwenPreset, 'for arg; do [ "$arg" != "--resume" ] || exit 1; done']);
   const stateDir = join(f.cwd, "state"), capture = join(f.cwd, "qwen-home"), calls = join(f.cwd, "governor-calls");
   const previous = { PATH: process.env.PATH, QWEN_HOME: process.env.QWEN_HOME };
   let hub: Awaited<ReturnType<typeof startDaemon>> | undefined, person: ControlClient | undefined;
@@ -236,14 +275,23 @@ test("headless Qwen starts with the suite home and keeps its account after one p
     delete process.env.QWEN_HOME;
     process.env.PATH = [f.cwd, previous.PATH].filter(Boolean).join(":");
     hub = await startDaemon({ cwd: f.cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
-      config: { ...DEFAULT_CONFIG, qwen_cmd: [bin], roster: { qwen: true },
+      config: { ...DEFAULT_CONFIG, qwen_cmd: [bin, "--record-load", join(f.cwd, "loaded")], roster: { qwen: true },
         memory: { ...DEFAULT_CONFIG.memory, enabled: false }, pi: { ...DEFAULT_CONFIG.pi, auto_start: false } } });
     person = await ControlClient.connect(stateDir, { role: "console", projectRoot: f.cwd });
     expect(await person.request({ t: "start", peer: "qwen", args: { mode: "headless" } })).toMatchObject({ ok: true });
     expect(readFileSync(calls, "utf8")).toBe("call\n");
-    expect(readFileSync(capture, "utf8")).toBe("/suite/work");
+    expect(readFileSync(capture, "utf8")).toBe("");
     const peer = hub.bus.peers.get("qwen");
-    expect(peer instanceof AcpPeer ? peer.accountLabel : undefined).toBe("work");
+    expect(peer instanceof AcpPeer).toBe(true);
+    expect(peer).not.toHaveProperty("accountLabel");
+    const sessionId = peer?.nativeSession;
+    expect(sessionId).toBeTruthy();
+    expect(await person.request({ t: "peer_stop", peer: "qwen" })).toMatchObject({ ok: true });
+    expect(await person.request({ t: "start", peer: "qwen", args: { mode: "headless", sessionId } })).toMatchObject({ ok: true });
+    expect(readFileSync(capture, "utf8")).toBe("");
+    expect(readFileSync(join(f.cwd, "loaded"), "utf8")).toBe(sessionId!);
+    expect(readFileSync(calls, "utf8")).toBe("call\ncall\n");
+    expect(readFileSync(join(stateDir, "hub.log"), "utf8")).toContain("qwen: suite launch plan failed; using the current launch settings");
   } finally {
     person?.close();
     await hub?.stop();

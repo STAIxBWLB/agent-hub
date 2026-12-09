@@ -316,12 +316,12 @@ export function createDaemonCodexAppserver(scope: CodexAppserverScope) {
     // The suite accepts native user choices here. The app-server verb and the hub's own MCP overrides are added below.
     const plan = await applyCodexSuiteLaunchPlan(scope.opts.cwd,
       [...(args.model ? ["--model", args.model] : []), ...(args.sessionId ? ["resume", args.sessionId] : [])],
-      { ...process.env, ...scope.ctx.env, ...accountEnv }, scope.log, true);
+      { ...process.env, ...scope.ctx.env, ...accountEnv }, scope.log);
     startCurrent?.();
     scope.actionBudgets.revoke(peer);
     startCurrent?.();
     const codex: CodexPeer = adapter!.start.create!({ instance: peer, projectRoot: scope.opts.cwd, stateDir: scope.opts.stateDir, kindConfig: scope.config, permission: scope.permissionMode(peer), mcpServers: [], daemon: DAEMON_PORTS["codex-appserver"]({
-      activityServers: codexActivityServers(accountEnv?.CODEX_HOME || scope.ctx.env.CODEX_HOME || plan.env.CODEX_HOME || process.env.CODEX_HOME?.trim() || join(homedir(), ".codex"), executionCwd),
+      activityServers: codexActivityServers(accountEnv?.CODEX_HOME || scope.ctx.env.CODEX_HOME || process.env.CODEX_HOME?.trim() || join(homedir(), ".codex"), executionCwd),
       getModelOverride: () => scope.modelSelection(peer),
       onNativeModelApplied: model => { if (!scope.stopping && scope.bus.peers.get(peer) === codex && isNativeModelToken(model)) {
         try { scope.modelLatches.observeNative(peer, codex, model); } catch { scope.modelLatches.forget(peer); }
@@ -398,7 +398,6 @@ export function createDaemonCodexAppserver(scope: CodexAppserverScope) {
       usagePollMs: scope.config.budget.poll_min * 60_000,
       cwd: executionCwd,
       env: { ...plan.env, ...scope.ctx.env, ...accountEnv },
-      ...(plan.account ? { accountLabel: plan.account } : {}),
       watchdogMs: scope.config.watchdog_ms,
       log: scope.log,
     }) }) as CodexPeer;

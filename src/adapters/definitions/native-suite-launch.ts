@@ -129,7 +129,17 @@ export async function applySuiteLaunchPlan(
   return { env: {}, args: [], account: null };
 }
 
-export const applyCodexSuiteLaunchPlan = applySuiteLaunchPlan.bind(undefined, "codex");
+export async function applyResumableSuiteLaunchPlan(
+  kind: "codex" | "qwen", cwd: string, args: readonly string[], env: NodeJS.ProcessEnv, log: (message: string) => void,
+): Promise<Awaited<ReturnType<typeof applySuiteLaunchPlan>>> {
+  const plan = await applySuiteLaunchPlan(kind, cwd, args, env, log, true);
+  const home = accountHomes[kind];
+  if (!Object.hasOwn(plan.env, home)) return plan;
+  delete plan.env[home];
+  launchNotice(log, `Suite ${kind} home was not applied because this managed session resumes in the launcher's home.`);
+  return { ...plan, account: null };
+}
+export const applyCodexSuiteLaunchPlan = applyResumableSuiteLaunchPlan.bind(undefined, "codex");
 export const applyPiSuiteLaunchPlan = applySuiteLaunchPlan.bind(undefined, "pi");
 
 export async function applyManagedAcpSuiteLaunchPlan(
