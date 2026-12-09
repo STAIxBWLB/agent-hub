@@ -121,7 +121,7 @@ export async function benchPreflight(cwd: string, enabled: boolean, refs: string
  * branch someone named like the hash cannot stand in for it. `-ff` also removes a nested repository an agent created,
  * and only the root `.agenthub` is kept.
  */
-// used-by: test/memory-phase3.test.ts
+// used-by: test/bench.test.ts
 export async function reset(cwd: string, target: string, detach: boolean, log: (line: string) => void): Promise<boolean> {
   // A branch is named before `--`, so a path of the same name cannot be meant; a commit is peeled, so no branch can.
   if ((await git(cwd, ["checkout", "--quiet", "--force", ...(detach ? ["--detach", `${target}^{commit}`] : [target, "--"])])).code !== 0) { log(`  the reset could not check out ${target}`); return false; }
