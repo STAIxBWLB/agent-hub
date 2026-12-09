@@ -8,7 +8,8 @@ import { assertHubDbCompatible } from "./db-schema.ts";
 import { HUB_DB_BUSY_TIMEOUT_MS } from "./db-timeout.ts";
 import { parseProjectRuntime } from "./project-runtime-state.ts";
 import { recoveryLock } from "./recovery-store.ts";
-import { idFor, type Project, type Registry } from "./registry.ts";
+import { idFor } from "./project-id.ts";
+import type { Project, Registry } from "./registry.ts";
 
 type Rewrite = { table: string; column: string; count: number; root?: true };
 type Store = { project: Project; file: string; rewrites: Rewrite[]; pending: boolean };
