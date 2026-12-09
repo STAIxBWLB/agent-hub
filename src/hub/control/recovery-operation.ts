@@ -173,6 +173,8 @@ export async function recoveryOp(scope: DaemonScope, msg: any, checkCurrent: () 
       return "target lacks research_evidence_withdrawal; choose a supporting daemon to preserve withdrawal revisions";
     if ((!Array.isArray(msg.targetFeatures) || !msg.targetFeatures.includes("advisor_surveys")) && scope.board.hasSurveyState())
       return "target lacks advisor_surveys; persisted survey candidates and considered-finding history require a supporting daemon";
+    if ((!Array.isArray(msg.targetFeatures) || !msg.targetFeatures.includes("pi_route_holds")) && scope.tasks.hasRetainedRouteHolds())
+      return "target lacks pi_route_holds; retained Pi route holds require a supporting daemon. Choose a target advertising pi_route_holds or let the held offers settle before retrying.";
     if ((!Array.isArray(msg.targetFeatures) || !msg.targetFeatures.includes("spec_readbacks")) && scope.board.hasSpecReadbacksState())
       return "target lacks spec_readbacks; stored spec read-back requests and reports require a supporting daemon";
     if (!Array.isArray(msg.targetFeatures) || !msg.targetFeatures.includes("project_autonomy")) {

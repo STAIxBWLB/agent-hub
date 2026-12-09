@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ControlClient } from "../src/hub/control-client.ts";
+import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { BasePeer } from "../src/hub/peers.ts";
@@ -94,6 +96,7 @@ test("held work is re-offered exactly once after recovery releases it", async ()
   try {
     const task = await tasks.propose("user", { title: "route gated offer", class: "implement", owner: "codex" });
     expect(task.owner).toBeNull();
+    expect(tasks.stalled()).toMatchObject([{ task: task.id, cause: { code: "route_unavailable" } }]);
     expect(board.stalls()[0]?.cause.code).toBe("route_unavailable");
     bus.setRecoveryHold(true);
     const held = board.get(task.id);
@@ -218,3 +221,41 @@ test("the MLX probe requests bounded JSON using the relay model and releases its
     backend.stop(true);
   }
 });
+
+
+test("controlled recovery requires the Pi route-hold feature only while retryable proposals are retained", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-route-recovery-")), stateDir = join(root, "state");
+  mkdirSync(stateDir);
+  const board = new Board(join(stateDir, "hub.db"));
+  let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined;
+  let client: ControlClient | undefined;
+  try {
+    const task = board.propose("user", { title: "Pending model route", class: "implement" });
+    const cause = { kind: "no-eligible-peer", code: "route_unavailable", peer: "pi" } as const;
+    board.recordStall({ task: task.id, cause, signature: JSON.stringify(cause), replanRevision: 0, at: Date.now() });
+    daemon = await startDaemon({ cwd: root, stateDir, projectId: "pi-route-recovery-fixture", controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+      config: { ...DEFAULT_CONFIG, roster: {}, memory: { ...DEFAULT_CONFIG.memory, enabled: false, native: false },
+        snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: false }, pi: { ...DEFAULT_CONFIG.pi, enabled: false, auto_start: false },
+        inference: { ...DEFAULT_CONFIG.inference, enabled: false }, mlx: { ...DEFAULT_CONFIG.mlx, enabled: false } } });
+    client = await ControlClient.connect(stateDir, { role: "console", projectRoot: root });
+    const status = (await client.request({ t: "status" })).status;
+    expect(status.features).toContain("pi_route_holds");
+    expect(status.taskStalls).toMatchObject([{ task: task.id, cause }]);
+    const legacy = status.features.filter((feature: string) => feature !== "pi_route_holds");
+    const request = (op: string, targetFeatures: string[]) => client!.request({
+      t: "recovery", op, operationId: "pi-route-recovery", expectedInstanceId: status.instanceId, targetFeatures,
+    });
+    for (const op of ["prepare", "commit", "inspect"]) {
+      expect(await request(op, legacy)).toMatchObject({ ok: false, error: expect.stringContaining("target lacks pi_route_holds") });
+    }
+    expect(await request("prepare", status.features)).toMatchObject({ ok: true });
+    expect(await request("abort", status.features)).toMatchObject({ ok: true });
+    board.clearStall(task.id);
+    expect(await request("prepare", legacy)).toMatchObject({ ok: true });
+  } finally {
+    client?.close();
+    await daemon?.stop();
+    board.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 20_000);
