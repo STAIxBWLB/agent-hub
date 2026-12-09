@@ -1291,7 +1291,9 @@ paths a broader rule already ignores.
 
 `ahub roles [--json]` prints each rostered peer's flow roles as the running hub
 settled them (defaults, overrides and ceilings applied), the planner with how it
-was chosen, and who reviews when no reviewer can run: the person when
+was chosen, and a line on who reviews when no reviewer can run. Since 0.58.0
+(#2004) assignment no longer nominates a planner or pool reviewer, so that line
+still names the 0.57.x routing until the role output is updated: the person when
 `review.pool` is set, otherwise a planner other than the task's owner (another
 family first, or only another family under `review.same_family = "never"`), else
 the person. A task worktree has no `.agenthub` of its own and no hub; this
@@ -4445,14 +4447,20 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.57.0 | 2026-12-09 |
+| 17 | v0.26.0 | 2026-11-01 | v0.58.0 | 2026-12-10 |
 
-Through 2026-12-09, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
+Through 2026-12-10, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.57.x, N-1 is 0.56.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.58.x, N-1 is 0.57.0,
+the latest published patch of 0.57.x (declared `@staix/agent-mem` `>=0.50.0 <1.0.0`,
+0.50.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
+patch on 0.58.x keeps that release baseline. 0.57.0 and 0.58.0 both pin agent-review 0.24.0,
+so they read and write the shared AREV ledger with the same code. No setting, MCP tool or `hub.db`
+change separates them; 0.57.0 lacks only the CLI additions `ahub export --read-only` and
+`ahub launch-line --command`. For 0.57.x, N-1 is 0.56.0,
 the latest published patch of 0.56.x (declared `@staix/agent-mem` `>=0.50.0 <1.0.0`,
 0.50.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
 patch on 0.57.x keeps that release baseline. 0.56.0 pins agent-review 0.22.0 and 0.57.0 pins 0.24.0;
@@ -7174,6 +7182,8 @@ is refused only while a declared instance is live or unreadable; a source whose
 status shows every declared id offline proceeds.
 
 ### Fresh reviewer pool (#519)
+
+Since 0.58.0 (#2004 item 3a) assignment no longer walks this pool: `review.pool`, `review.rerotate` and the planner fallback do not choose a reviewer. AREV reviews on submission, a declared fresh reviewer reviews a task only when the person or the conductor assigns it on the board, and a task without a named reviewer falls to the person. The declarations, start commands and admission rules below still apply to such an explicit assignment; the rotation, continuity and fallback sentences describe 0.57.x and earlier.
 
 From 0.12.37 reviews can rotate across fresh headless Claude and Codex reviewers, and from 0.12.38 Kimi reviewers too. Declare reviewer-only instances with explicit headless mode and the Codex or Kimi fresh opt-in in `.agenthub/config.local.json`:
 
