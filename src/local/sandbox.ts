@@ -61,7 +61,7 @@ function worktreesRoot(root: string): string | undefined {
  * that must not be renamed, replaced, symlinked or recreated (the root, each git dir and every component between them, #281). Everything else under the root is refused to
  * write (#520): a git dir that is not discovered here is a plant, whatever its name.
  */
-export interface ModuleGit { root: string; entries: string[]; dirs?: string[] }
+interface ModuleGit { root: string; entries: string[]; dirs?: string[] }
 
 /** The deepest submodule nesting the profile follows: a git dir below it is not exempt, so a write there fails closed instead of going unprotected. */
 const MODULE_DEPTH = 8;
@@ -196,14 +196,14 @@ export function profile(cwd: string, network: SandboxNetwork, readAllow: string[
   ].join("\n");
 }
 
-export interface ExecResult {
+interface ExecResult {
   code: number | null;
   output: string;
   /** Probe-only owned-process proof; ordinary command results retain their existing shape. */
   quiescent?: boolean;
   stop?: () => Promise<void>;
 }
-export interface ProbeCommandOptions { workspaceRoot: string; temporaryRoot: string; home: string; current(): void; physical(): void }
+interface ProbeCommandOptions { workspaceRoot: string; temporaryRoot: string; home: string; current(): void; physical(): void }
 
 /** Run argv under seatbelt with a scrubbed environment. Never runs unsandboxed: no sandbox, no exec. */
 export function sandboxedExec(argv: string[], opts: { cwd: string; profile: string; timeoutMs?: number; env?: Record<string, string>; signal?: AbortSignal; readOnlyData?: boolean; probe?: ProbeCommandOptions }): Promise<ExecResult> {

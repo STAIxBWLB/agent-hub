@@ -4,7 +4,7 @@ export type ClaudeChannelEvidence = "development-channel-launch" | "inherited-ma
 type ClaudeAttachMode = "channel" | "tools-only";
 
 /** Internal host-observer seam; tests may replace only the raw process row. */
-export const claudeParentCommandPort: { read: (ppid: number) => string | undefined } = { read: readClaudeParentCommand };
+const claudeParentCommandPort: { read: (ppid: number) => string | undefined } = { read: readClaudeParentCommand };
 
 const TARGETS = new Set(["plugin:agent-hub@agent-hub", "server:agent-hub"]);
 const DISABLING = new Set(["-p", "--print", "--output-format", "--background", "--detach", "--daemon", "daemon", "bg", "bg-spare"]);
@@ -40,6 +40,7 @@ function readClaudeParentCommand(ppid: number): string | undefined {
 }
 
 /** The plugin's direct parent is Claude Code. Failure to read its bounded process row is unknown. */
+// used-by: test/claude-channel-evidence.test.ts
 export function claudeChannelEvidence(env: NodeJS.ProcessEnv = process.env, ppid = process.ppid, read: (pid: number) => string | undefined = claudeParentCommandPort.read): ClaudeChannelEvidence {
   if (env.AGENTHUB_CHANNEL !== "1") return "unknown";
   if (!Number.isSafeInteger(ppid) || ppid <= 1) return "unknown";

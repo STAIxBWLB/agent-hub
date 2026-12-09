@@ -11,6 +11,7 @@ interface BriefItem {
 }
 
 /** Amem entry tables (plus legacy numeric fixture compatibility): `| #65499 | 12:30 PM | ◆ | Title | ~372 |`. A row that does not match is skipped, never an error. */
+// used-by: test/tasks.test.ts
 export function parseRows(markdown: string | undefined): BriefItem[] {
   const out: BriefItem[] = [];
   for (const m of (markdown ?? "").matchAll(/^\|\s*#(mem:[a-f0-9]{32}|\d+)\s*\|\s*([^|]*?)\s*\|\s*([^|]*?)\s*\|\s*(.*?)\s*\|/gm)) {
@@ -38,16 +39,19 @@ export interface NativeItem { id: string; line: string; kind?: string; about?: r
 type NativeBrief = (task: BriefTask) => NativeItem[] | Promise<NativeItem[]>;
 export interface IntentBriefContext { source: IntentBriefSource; options: IntentBriefOptions }
 /** Host-owned policy and store binding; the library owns relevance, ordering and text. */
+// used-by: test/memory-brief-library.test.ts
 export type IntentBriefHost = (task: BriefTask) => IntentBriefContext | Promise<IntentBriefContext>;
 export interface BriefTask { id?: number; created?: number; updated?: number; owner?: string | null; history?: readonly unknown[]; title: string; refs: { paths?: string[] }; plan?: { paths?: string[]; symbols?: string[] } }
 
 /** Host-authorized corpus reads. The port screens and sanitizes its returned public note lines. */
+// used-by: test/brief-corpus.test.ts
 export interface CorpusBriefPort {
   allowed(task: BriefTask): boolean;
   policyVersion(): string;
   read(task: BriefTask): NativeItem[] | Promise<NativeItem[]>;
 }
 
+// used-by: test/headless-record-recall.test.ts
 export interface RecordPreferenceCounts { beforeBytes: number; afterBytes: number; replacedNotes: number; records: number }
 export interface RecordBriefSnapshot {
   /** Relevant complete rows already authorized and screened by the host, from readBriefRecords. */
@@ -58,6 +62,7 @@ export interface RecordBriefSnapshot {
   /** Re-screen complete rows and any supplied final context against current host policy; false/throw revokes the snapshot. */
   current?(text?: string): boolean;
 }
+// used-by: test/headless-record-recall.test.ts
 export interface RecordBriefPort {
   allowed(task: BriefTask): boolean;
   policyVersion(task?: BriefTask): string;

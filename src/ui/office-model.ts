@@ -64,6 +64,7 @@ interface OfficeEventInput {
     [key: string]: unknown;
   };
 }
+// used-by: test/office-model.test.ts
 export interface OfficeSnapshotInput {
   status?: { peers?: Record<string, OfficePeerInput>; roleInfo?: Record<string, { flowRoles?: readonly string[] }> };
   releases?: readonly OfficeReleaseInput[];

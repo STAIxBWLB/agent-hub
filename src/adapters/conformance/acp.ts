@@ -12,6 +12,7 @@ import { fakePaths } from "./fake-paths.ts";
 import { createFromDefinition, expire } from "./factories.ts";
 import { ACP_LEGS, assertAcpLegEnrollment, type AcpLeg } from "./enrollment.ts";
 
+// used-by: src/adapters/conformance/index.ts
 export interface AcpConformanceOptions {
   definition: AdapterDefinition;
   agentArgs?: readonly string[];
@@ -23,6 +24,7 @@ export interface AcpConformanceOptions {
   watchdogLabel?: string;
 }
 /** No protocol is run at import; callers explicitly select supported fake protocol legs. */
+// used-by: test/conformance/acp.test.ts
 export function registerAcpConformance(options: AcpConformanceOptions): void {
     const { definition } = options, kind = definition.kind, fake = fakePaths.acpServer;
     if (definition.transport !== "acp") throw new Error(kind + ": ACP conformance requires an ACP definition");

@@ -3,10 +3,12 @@ import { MAX_HOP, type Priority } from "../hub/envelope.ts";
 import { decodeBase64url } from "./crypto.ts";
 import { canonicalBytes, ROOM_WIRE_LIMITS } from "./wire.ts";
 
+// used-by: test/rooms-boundary.test.ts
 export const ROOM_APPLICATION_MAX_BYTES = ROOM_WIRE_LIMITS.plaintext;
 /** Compatibility evidence only: never a permission, privacy or capability grant. */
 export const ROOM_CODEC_FEATURES = ["chat_v1", "person_inbox_v1", "read_invocation_v1"] as const;
 export type RoomCodecFeature = typeof ROOM_CODEC_FEATURES[number];
+// used-by: test/rooms-codec-737.test.ts
 export const ROOM_CODEC_FEATURE_LIMIT = 16;
 const ROOM_CODEC_FEATURE_NAME_LIMIT = 64;
 export function roomCodecFeatures(value: unknown): readonly string[] {
@@ -28,6 +30,7 @@ export type RoomReceiptReason = "admitted" | "inbox_admitted" | "inbox_full" | "
 export type RoomMessage =
   | { v: 1; type: "chat"; envelope: RoomChatEnvelope }
   | { v: 1; type: "receipt"; frame: string; application: string; peer: string; outcome: "completed" | "failed_safe"; reason: RoomReceiptReason };
+// used-by: test/rooms-person-inbox.test.ts
 export class RoomApplicationError extends Error {
   constructor(readonly code: "invalid_message" | "limit") { super(`Room application: ${code}`); this.name = "RoomApplicationError"; }
 }

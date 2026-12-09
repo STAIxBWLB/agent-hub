@@ -6,11 +6,13 @@ import { newEnvelope } from "../../hub/envelope.ts";
 import type { PeerAdapter } from "../../hub/peers.ts";
 import { type AdapterDefinition } from "../registry.ts";
 
+// used-by: test/conformance/builtins.test.ts
 export async function until(condition: () => boolean, label: string): Promise<void> {
   const deadline = Date.now() + 5000;
   while (!condition() && Date.now() < deadline) await Bun.sleep(10);
   expect(condition(), label).toBe(true);
 }
+// used-by: test/conformance/builtins.test.ts
 export interface ConformanceFixture {
   peer: PeerAdapter;
   messages: string[];
@@ -20,6 +22,7 @@ export interface ConformanceFixture {
   verifyTransport(): void | Promise<void>;
   close(): Promise<void>;
 }
+// used-by: src/adapters/conformance/index.ts
 export interface AdapterConformance {
   kind: string;
   definition?: AdapterDefinition;
@@ -27,6 +30,7 @@ export interface AdapterConformance {
 }
 
 /** Every ACP factory product keeps the transport's restrictive delivery and ownership contract. */
+// used-by: src/adapters/conformance/factories.ts
 export function assertAcpProductPorts(definition: AdapterDefinition | undefined, product: PeerAdapter): void {
   if (definition?.transport !== "acp") return;
   for (const port of ["deliveryOnly", "hubOwned"] as const) {
@@ -36,6 +40,7 @@ export function assertAcpProductPorts(definition: AdapterDefinition | undefined,
 }
 
 /** Shared observable contract; every invocation uses the real adapter and its fake native transport. */
+// used-by: test/conformance/builtins.test.ts
 export function registerConformance(adapter: AdapterConformance): void {
   test(`P4 ${adapter.kind}: transport delivery, synchronous occupancy and owned teardown`, async () => {
     const f = await adapter.create();
@@ -62,4 +67,5 @@ export function registerConformance(adapter: AdapterConformance): void {
 }
 
 /** Host-owned authenticated channel fixtures share the observable delivery contract, not a driven native factory. */
+// used-by: test/conformance/builtins.test.ts
 export function registerExternalChannelConformance(adapter: AdapterConformance): void { registerConformance(adapter); }

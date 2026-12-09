@@ -124,6 +124,7 @@ export function claudeReviewerQuota(value: unknown): NativeReviewerQuota | undef
   return known ? { ...base, id, windowMins: id === "week" ? 10_080 : 300, ...(resetsAt === undefined ? {} : { resetsAt }) } : base;
 }
 /** Codex 0.166.0 exec ThreadErrorEvent is message-only. Never read assistant/item/tool prose or app-server-shaped invented fields. */
+// used-by: test/reviewer-quota.test.ts
 export const CODEX_EXEC_QUOTA_PREFIX = "You’ve hit your usage limit.";
 const CODEX_EXEC_QUOTA_MESSAGES = [
   "Your workspace is out of credits. Add credits to continue.",

@@ -1,14 +1,17 @@
 // Fake OpenAI-compatible gateway (OmniRoute-like): /health, bearer check, x-omniroute-provider, scripted replies.
 import type { ChatMessage } from "../../../omniroute/client.ts";
 
+// used-by: test/local-worker-inprocess.test.ts
 export type Script = (body: { model: string; messages: ChatMessage[]; tools?: unknown[]; max_tokens?: number }, call: number) => Partial<ChatMessage> | Promise<Partial<ChatMessage>>;
 
+// used-by: test/peer-stop.test.ts
 export const toolCall = (name: string, args: unknown, id = `call_${name}_${Math.random().toString(36).slice(2, 8)}`) => ({
   id,
   type: "function" as const,
   function: { name, arguments: typeof args === "string" ? args : JSON.stringify(args) },
 });
 
+// used-by: test/pi-capabilities-daemon.test.ts
 export function startFakeModelServer(opts: { key?: string; script?: Script; healthy?: boolean; models?: string[] } = {}) {
   const requests: { headers: Record<string, string>; body: any }[] = [];
   const state = { healthy: opts.healthy ?? true, script: opts.script ?? ((b) => ({ content: `echo: ${b.messages.at(-1)?.content}` })) };

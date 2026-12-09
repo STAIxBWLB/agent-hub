@@ -10,7 +10,7 @@ export const ROOM_WIRE_LIMITS = Object.freeze({
   plaintext: 65536, frame: 131072, roster: 524288, enrollment: 16384,
   members: 64, recipients: 64, exposedPeers: 64,
 });
-export type RoomWireCode = "invalid_wire" | "limit" | "untrusted" | "wrong_epoch" |
+type RoomWireCode = "invalid_wire" | "limit" | "untrusted" | "wrong_epoch" |
   "authentication_failed" | "state_unavailable" | "state_changed" | "expired";
 export class RoomWireError extends Error {
   constructor(readonly code: RoomWireCode) { super(`Room wire: ${code}`); this.name = "RoomWireError"; }
@@ -25,15 +25,16 @@ export interface FrameWire {
   v: 1; type: "frame"; room: string; epoch: string; sender: string;
   recipients: string[]; seq: string; ephemeral?: true; codecFeatures?: true; nonce: string; ciphertext: string; signature: string;
 }
-export interface RosterWire {
+interface RosterWire {
   v: 1; type: "roster"; room: string; epoch: string; owner: string;
   members: PublicHubIdentity[]; wraps: WrappedEpochKey[];
   privateNonce: string; privateCiphertext: string; signature: string;
 }
-export interface InviteWire {
+interface InviteWire {
   v: 1; type: "invite"; room: string; owner: string; broker: string;
   inviteId: string; expiresAt: number; secret: string;
 }
+// used-by: test/rooms-store.test.ts
 export interface JoinWire {
   v: 1; type: "join"; room: string; owner: string; inviteId: string;
   member: PublicHubIdentity; nonce: string; privateNonce: string;
@@ -450,6 +451,7 @@ export async function createJoin(input: {
   const wire = canonicalBytes({ ...body, mac: encodeBase64url(await hmac(secret, domain("join-mac", { invite: inviteClaims(invite), request: body }))) });
   decodeJoin(wire); return wire;
 }
+// used-by: test/rooms-wire.test.ts
 export interface EnrollmentPort {
   /** Transactionally compare original stored invite digest/expiry against the owner clock,
    * consume its one-time secret, bind admitted identity + request digest, and persist outcome.

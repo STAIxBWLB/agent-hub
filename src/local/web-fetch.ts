@@ -10,6 +10,7 @@ export { MAX_WEB_HOSTS, webFetchAllow, webHostProblem } from "./web-fetch-config
 // sanitized text only. Off by default.
 
 /** The refusal for a PII turn. It is the same text for every URL, so it says nothing about the request. */
+// used-by: test/web-fetch.test.ts
 export const WEB_FETCH_PII = "error: web_fetch is not available in a PII task turn, whatever the host: the URL or a query could carry PII to the web. Use doc_read or read for what the project already holds";
 
 /** What the daemon hands the worker when a project opts in (`local.web_fetch.allow` names at least one host). Getters, so a policy reload applies to the next call. */
@@ -26,9 +27,11 @@ export interface WebFetchContext extends WebFetchPort { pii: boolean }
 
 const WEB_FETCH_TIMEOUT_MS = 15_000;
 /** Bytes read from a response, however large it says it is. Text past it is cut, never buffered. */
+// used-by: test/web-fetch.test.ts
 export const WEB_FETCH_MAX_BYTES = 512 * 1024;
 const WEB_FETCH_MAX_URL = 2000;
 /** Redirects followed, each one re-checked against the allowlist before it is requested. */
+// used-by: test/web-fetch.test.ts
 export const WEB_FETCH_MAX_REDIRECTS = 3;
 const DEFAULT_WEB_LINES = 2000;
 
@@ -38,6 +41,7 @@ const TEXT_TYPE = /^(?:text\/[a-z0-9.+-]+|application\/(?:json|xml|xhtml\+xml|[a
  * Whether a URL may be requested at all: https, a host the list names, port 443 unless the entry says otherwise, no userinfo, no address literal, no fragment-only tricks.
  * A reason string, never a throw. The reason names the host (the model already wrote it) and never anything the person configured beyond "not in the list".
  */
+// used-by: test/web-fetch.test.ts
 export function checkWebUrl(raw: string, allow: readonly string[]): { ok: true; url: URL } | { ok: false; reason: string } {
   if (typeof raw !== "string" || !raw.trim() || raw.length > WEB_FETCH_MAX_URL || /[\x00-\x20\x7f]/.test(raw)) return { ok: false, reason: "url must be one https URL of at most 2000 characters with no spaces or control characters" };
   let url: URL;
@@ -80,6 +84,7 @@ const isNameCode = (code: number) => isAsciiLetter(code) || (code >= 48 && code 
  * target, so the work is linear in the body whatever is left unclosed (a repeated `<script>`, `<!--` or `<` costs one scan, not one per opener).
  * The 512 KiB body cap bounds the input; this bounds the CPU, because an AbortSignal cannot interrupt synchronous code.
  */
+// used-by: test/web-fetch.test.ts
 export function htmlText(html: string): string {
   const out: string[] = [];
   const closerMissing = new Set<string>();  // a failed search covered the whole suffix, so a later one for the same name would fail too

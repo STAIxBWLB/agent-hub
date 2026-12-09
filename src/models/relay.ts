@@ -16,7 +16,7 @@ export interface RelayRequest {
   [key: string]: unknown;
 }
 
-export interface RelayBackendStatus {
+interface RelayBackendStatus {
   alias: string;
   kind: ModelBackend["kind"];
   state: "idle" | "starting" | "ready" | "error";
@@ -32,7 +32,7 @@ export interface RelayBackendStatus {
   failingUntil?: string;
 }
 
-export interface ModelRelayStatus {
+interface ModelRelayStatus {
   url: string;
   models: string[];
   backends: RelayBackendStatus[];
@@ -48,7 +48,7 @@ export interface ModelRelayStatus {
  *  `identitySource` says where the served-model label came from: the gateway response header, a
  *  generation SSE event (#137 classification: heartbeats never identify), or the locally validated
  *  MLX configuration. HTTP 200, the requested alias and a previous request's label never identify. */
-export interface RelayUsageObservation {
+interface RelayUsageObservation {
   source: "openai-stream-usage";
   completeness: "complete" | "partial";
   promptTokens?: number;
@@ -211,10 +211,13 @@ export interface ModelRelay {
   readonly close: () => Promise<void>;
 }
 
+// used-by: test/model-operational-settings.test.ts
 export interface RelayCooldownEvent { alias: string; event: "start" | "end"; failures: number; ms?: number }
 
 /** Legacy defaults, independently pinned by the operational-settings tests. */
+// used-by: test/model-operational-settings.test.ts
 export const COOLDOWN_FAILURES = 3, COOLDOWN_MS = 30_000, COOLDOWN_CAP_MS = 300_000;
+// used-by: test/model-operational-settings.test.ts
 export const RELAY_TERMINAL_HISTORY_LIMIT = 1000;
 /** The longest one upstream request may take. */
 const REQUEST_DEADLINE_MS = 180_000;
@@ -227,6 +230,7 @@ const MOVE_FIRST_BYTE_MS = 15_000;
  * answer, a success included, ends it. Separately, a backend whose last dispatch failed in any way (an error status too)
  * gets no load move for COOLDOWN_MS or until it succeeds.
  */
+// used-by: test/model-operational-settings.test.ts
 export class BackendCooldowns {
   private readonly entries = new Map<string, { failures: number; until?: number; failedAt?: number; countedAt?: number }>();
   private readonly policy: { failures: number; cooldownMs: number; capMs: number };
@@ -310,6 +314,7 @@ class ExecutionAdmissionError extends Error {}
 
 const safeHeader = (value: string | null): string | undefined => value && value.length < 256 && !/\p{C}/u.test(value) ? value : undefined;
 
+// used-by: test/model-relay.test.ts
 export function normalizeRelayUsage(value: unknown): RelayUsageObservation | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const usage = value as Record<string, unknown>;

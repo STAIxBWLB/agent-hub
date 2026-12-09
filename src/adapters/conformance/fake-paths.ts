@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 
 /** Shipped assets are resolved without importing or executing their native protocol loops. */
+// used-by: test/external-instance-daemon.test.ts
 export const fakePaths = Object.freeze({
   acpServer: fileURLToPath(new URL("./fakes/acp-server.ts", import.meta.url)),
   appServer: fileURLToPath(new URL("./fakes/app-server.ts", import.meta.url)),

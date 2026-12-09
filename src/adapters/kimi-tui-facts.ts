@@ -18,6 +18,7 @@ const MAX_TASKS = 256;
 const integer = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const inside = (root: string, path: string) => { const rel = relative(root, path); return rel !== "" && rel !== ".." && !rel.startsWith("../") && !isAbsolute(rel); };
 
+// used-by: test/kimi-tui-facts.test.ts
 export function decodeKimiTuiHook(event: string, value: unknown): NativeFactsInput | undefined {
   if (!(EVENTS as readonly string[]).includes(event) || !record(value) || value.hook_event_name !== event || value.client_type !== "kimi_code_cli"
     || typeof value.session_id !== "string" || !SESSION.test(value.session_id) || typeof value.cwd !== "string" || !isAbsolute(value.cwd) || value.cwd.length > 4096) return;
@@ -98,6 +99,7 @@ interface Prompt { turn: number; id: string; origin: string }
 interface End { turn: number; reason: "completed" | "failed" | "cancelled" }
 const empty = (): NativeFactsTranscript => ({ factIds: [] });
 
+// used-by: test/kimi-tui-facts.test.ts
 export function readKimiTuiTranscript(session: string, index: string): NativeFactsTranscript {
   if (!SESSION.test(session) || basename(index) !== "session_index.jsonl" || !isAbsolute(index)) return empty();
   try {

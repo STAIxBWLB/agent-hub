@@ -20,6 +20,7 @@ export interface DocReadPort {
 /** The port as a tool call sees it: with whether this turn is a PII task turn. */
 export interface DocReadContext extends DocReadPort { pii: boolean }
 
+// used-by: test/doc-read.test.ts
 export const DEFAULT_DOC_LINES = 2000;
 
 /** The refusal text for a document the turn may not read, so the model is told why instead of retrying. */

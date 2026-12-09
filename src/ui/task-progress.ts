@@ -1,4 +1,5 @@
 /** Public structural fields only. Titles, details and history never enter progress calculations. */
+// used-by: test/task-progress.test.ts
 export interface PublicProgressTask {
   readonly id: number;
   readonly state: string;

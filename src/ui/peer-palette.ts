@@ -19,19 +19,23 @@ export const PEER_PALETTE = Object.freeze({
 export function peerStyle(peer: string): (typeof PEER_PALETTE)[keyof typeof PEER_PALETTE] {
   return PEER_PALETTE[Object.hasOwn(PEER_PALETTE, peer) ? peer as keyof typeof PEER_PALETTE : "other"];
 }
+// used-by: test/task-board.test.ts
 export function peerPaletteCss(): string {
   return Object.entries(PEER_PALETTE).map(([key, value]) => `.peer-${key}{--peer-color:${value.css}}`).join("");
 }
 
 // #469 R1: a light and a dark variant of every peer colour, one hue. The surfaces are the dashboard's panel tokens in
 // src/ui/index.html (a test compares them); a colour is moved along lightness only until it reaches 3:1 on all of them.
+// used-by: test/office-view.test.ts
 export const LIGHT_SURFACES = Object.freeze(["#eeeef1", "#f8f8fa", "#fcfcfd", "#f1f1f4"] as const);
+// used-by: test/office-view.test.ts
 export const DARK_SURFACES = Object.freeze(["#121316", "#1a1b1f", "#222328", "#16171a"] as const);
 const channel = (hex: string, at: number) => parseInt(hex.slice(at, at + 2), 16) / 255;
 function luminance(hex: string): number {
   const [r, g, b] = [1, 3, 5].map(at => channel(hex, at)).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
   return r! * 0.2126 + g! * 0.7152 + b! * 0.0722;
 }
+// used-by: test/ui-structural-config.test.ts
 export function contrast(a: string, b: string): number {
   const x = luminance(a), y = luminance(b);
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
@@ -50,6 +54,7 @@ function fromHsl(h: number, s: number, l: number): string {
   return "#" + [r, g, b].map(v => Math.round((v + m) * 255).toString(16).padStart(2, "0")).join("");
 }
 /** The colour with the same hue and saturation, moved in lightness (darker on light surfaces, lighter on dark) until it clears 3:1 on every surface. */
+// used-by: test/office-view.test.ts
 export function peerVariant(css: string, theme: "light" | "dark"): string {
   const surfaces = theme === "light" ? LIGHT_SURFACES : DARK_SURFACES;
   const ok = (hex: string) => surfaces.every(surface => contrast(hex, surface) >= 3);

@@ -21,6 +21,7 @@ export interface AdecRouteRequest {
   constraints: { contextTokens: number; pii: boolean; private: boolean; explicit?: AdecPair; current?: AdecPair };
   candidates?: string[];
 }
+// used-by: test/route-adec-client.test.ts
 export interface AdecDecision {
   id: string; policyId: string; alias: string | null; effort: string | null; margin: number; abstain: boolean;
   reason: AdecReason; fallbackApplied: boolean; pinned: boolean; rules: AdecRule[];

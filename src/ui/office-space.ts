@@ -112,6 +112,7 @@ export function officeSpace(model: OfficeScene, project: { id: string; label?: s
 }
 
 /** acon's caps: `actors`, `cards` and `links` are its SPACE_CAPS, `groups` its item bound; over them a scene fails conformance. */
+// used-by: test/acon-plugin.test.ts
 export const SPACE_CAPS = { actors: 96, groups: 200, cards: 200, links: 128 } as const;
 
 /** Joins per-project scenes within acon's caps, keeping every reference inside what was kept. */

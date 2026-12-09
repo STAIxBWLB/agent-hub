@@ -1,4 +1,5 @@
 /** Closed probe-only causes. They carry no physical path, model text, actor id or native diagnostic. */
+// used-by: test/guidance-probe-sandbox.test.ts
 export type ProbeToolRefusalCode = "outside_workspace" | "invalid_path" | "unadmitted_write" | "file_ceiling"
   | "hardlinked_target" | "nonregular_target" | "authority_stopped" | "target_changed" | "tool_unavailable"
   | "workspace_ceiling" | "confinement_unavailable" | "token_bound_unavailable" | "token_ceiling";

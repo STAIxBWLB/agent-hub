@@ -28,6 +28,7 @@ const entries = (text: string) => {
 
 export interface RecordRecallProjection { before: string; after: string; records?: number; current?(): boolean }
 /** Row/anchor proof and complete-row screening stay in the existing host; no new client read is added. */
+// used-by: test/headless-record-recall.test.ts
 export interface RecordRecallPort {
   allowed(): boolean;
   policyVersion(): string;
@@ -79,6 +80,7 @@ export async function recallFor(_peer: PeerId, client: MemoryClient, chain: stri
  * names the note's own task and author, and its title is the task title Tasks.note sets. An agent's decision that
  * merely starts the same way stays recallable; contracts and fails are never outcomes.
  */
+// used-by: test/recall.test.ts
 export function recallDisplayText(note: Pick<MemoryView, "kind" | "text"> & Partial<Pick<MemoryView, "peer" | "task" | "title">>): string | undefined {
   if (note.kind !== "decision") return note.text;
   const [first = "", ...rest] = note.text.split(/\r?\n/);
@@ -87,10 +89,12 @@ export function recallDisplayText(note: Pick<MemoryView, "kind" | "text"> & Part
   return m[2] === "approved" ? undefined : rest.join("\n").trim() || undefined;
 }
 
+// used-by: test/recall.test.ts
 export const RECALL_LINE_CHARS = 200;
 type RecallNote = Pick<MemoryView, "id" | "kind" | "tier" | "title" | "text"> & Partial<Pick<MemoryView, "peer" | "task" | "about">>;
 
 /** A complete-word excerpt with its memory reference intact, capped in Unicode code points. */
+// used-by: test/recall.test.ts
 export function recallMemoryLine(note: RecallNote, idChars = 8, stale = false): string | undefined {
   const text = recallDisplayText(note);
   if (text === undefined) return undefined;
@@ -110,6 +114,7 @@ export function recallMemoryLine(note: RecallNote, idChars = 8, stale = false): 
  * the sum of its rows. A row whose `delivered` and `cited` are both null observed nothing and adds nothing, so an entry with no
  * observed row has no figure at all: unknown is never read as zero.
  */
+// used-by: test/memory-preface-order.test.ts
 export interface MemoryUse { delivered: number; cited: number }
 interface CounterRow { key: { entryId: string }; delivered?: number | null; cited?: number | null }
 const count = (n: number | null | undefined): number | undefined => typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : undefined;

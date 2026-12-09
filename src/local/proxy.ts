@@ -56,6 +56,7 @@ function lastIPv4(v6: string): string {
 }
 
 /** Loopback, private, link-local, site-local, unspecified, carrier-grade NAT, benchmark, multicast or reserved. */
+// used-by: test/proxy.test.ts
 export function isInternal(address: string): boolean {
   // Only a non-global address carries a zone (`fe80::1%en0`, `::1%lo0`), and BlockList cannot parse one: internal.
   if (address.includes("%")) return true;

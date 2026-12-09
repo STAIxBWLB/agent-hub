@@ -15,7 +15,7 @@ export { isDenied };
 export type ToolApproval = boolean | "expired" | "aborted";
 export interface ApprovalProvenance { source: "person" | "automatic" | "expired" | "aborted"; answerEpoch: number; eligibleExpiry?: boolean; }
 export type ApprovalObserver = (provenance: ApprovalProvenance) => void;
-export const APPROVAL_EXPIRED_TEXT = "error: approval expired: no person answered; do not retry this call; hand the task off or stop";
+const APPROVAL_EXPIRED_TEXT = "error: approval expired: no person answered; do not retry this call; hand the task off or stop";
 export class ApprovalWaitStop extends Error {}
 const approvalError = (picked: ToolApproval, denied: string): string | undefined => picked === true ? undefined
   : picked === "expired" ? APPROVAL_EXPIRED_TEXT
@@ -24,7 +24,7 @@ const approvalError = (picked: ToolApproval, denied: string): string | undefined
 export type ShellPermitPolicy = { forceAsk?: true };
 export type ShellExecutionCheck = "valid" | "ask" | "aborted";
 /** Constructor-only probe authority. Model arguments never create or widen this capability. */
-export interface ProbeToolRestriction {
+interface ProbeToolRestriction {
   readonly root: string;
   readonly writableRoots: readonly string[];
   current(): void;

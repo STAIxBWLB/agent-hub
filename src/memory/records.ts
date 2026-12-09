@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { CaptureStore, CAPTURE_MAX_EXCERPT, CAPTURE_MAX_PATHS, RECORD_INSTRUCTION, isDenied, looksSecret, parseRecordLines, type ParsedRecord } from "@staix/agent-mem";
 
+// used-by: test/headless-records.test.ts
 export interface RecordCaptureCounts { accepted: number; dropped: number; bytes: number }
 interface RecordCaptureResult extends RecordCaptureCounts { text: string }
 export interface RecordCapturePolicy {

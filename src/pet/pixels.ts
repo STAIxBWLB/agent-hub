@@ -1,4 +1,5 @@
 /** Self-contained glyph pixels for the shared literal frame data; browser injection needs no font/image decoder. */
+// used-by: test/pet-dashboard.test.ts
 export function petPixels(frame: readonly string[]): { width: number; height: number; pixels: [number, number][] } {
   const font: Record<string, string[]> = {
     O:["01110","10001","10001","10001","10001","10001","01110"],

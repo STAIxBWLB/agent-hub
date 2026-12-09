@@ -71,6 +71,7 @@ export function needs(input: NeedsInput, now: number): Needs {
 }
 
 /** Global status never reads console-local unread messages or source text. */
+// used-by: test/pet-summary-validation.test.ts
 export function summarizeNeeds(input: Omit<NeedsInput, "messages">, now: number): NeedsSummary {
   const value = needs({ approvals: input.approvals, defaults: input.defaults, peers: input.peers,
     storageBlocked: input.storageBlocked, recovery: input.recovery, tasks: input.tasks, facts: input.facts, budget: input.budget, questions: input.questions, results: input.results, panes: input.panes }, now);

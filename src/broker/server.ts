@@ -6,7 +6,9 @@ import { BROKER_CODEC_FEATURES_OPT_IN, BROKER_CONTROL_LIMITS, decodeBrokerContro
 import { BrokerStore, BrokerStoreError, type BrokerLimits } from "./store.ts";
 
 const BROKER_SOCKET_LIMITS = Object.freeze({ connections: 128, verifications: 16, authMs: 10_000, rosterAckMs: 30_000, backpressureBytes: 1_048_576, queuedMessages: 8, queuedBytes: 2_097_152, globalQueuedBytes: 33_554_432 });
+// used-by: test/rooms-delivery.test.ts
 export type BrokerEvent = "started" | "stopped" | "connected" | "buffered" | "disconnected" | "refused" | "roster_installed";
+// used-by: test/rooms-liveness-link-736.test.ts
 export interface BrokerPorts {
   clock?: () => number;
   log?: (event: BrokerEvent, ids: Readonly<{ room?: string; member?: string; code?: string }>) => void;
@@ -44,6 +46,7 @@ interface Client {
   inFlightExpiresAt?: number;
   inFlightEpoch?: string;
 }
+// used-by: test/rooms-delivery.test.ts
 export interface BrokerRuntime {
   readonly port: number;
   readonly hostname: string;

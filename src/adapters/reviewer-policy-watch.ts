@@ -11,6 +11,7 @@ export interface ReviewerPolicyWatch {
   /** Only an explicit owner retry may repeat a failed join. */
   stop(retry?: boolean): Promise<void>;
 }
+// used-by: test/reviewer-policy-watch.test.ts
 export interface ReviewerPolicyWatchClock {
   now(): number;
   schedule(delayMs: number, run: () => void): () => void;

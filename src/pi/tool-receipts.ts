@@ -19,10 +19,13 @@ function receiptFailureDetail(error: unknown): { label: string; text: string; ca
   return { label: "withheld", text: "its detail is not shown, because it can carry a subprocess output or a credential" };
 }
 
+// used-by: test/pi-tool-receipts.test.ts
 export const PI_TOOL_RESULT_CAP = 100_000;
 /** #1555 AC6: what a settled receipt of a closed session keeps. A replay inside that session never needs more than the outcome and, for a shell, its exit code. */
+// used-by: test/terminal-compaction.test.ts
 export const PI_CLOSED_RESULT_CAP = 2_000;
 const COMPACTED = "\n[result compacted after the session closed]";
+// used-by: test/terminal-compaction.test.ts
 export function compactPiResult(result: string, cap = PI_CLOSED_RESULT_CAP): string {
   if (result.length <= cap) return result;
   try {

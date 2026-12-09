@@ -15,6 +15,7 @@ function agyModel(value: unknown): string | undefined {
   return model !== undefined && model.toLowerCase() !== "unknown" ? model : undefined;
 }
 /** The pinned 1.4.2 envelope has no event name: the managed command supplies it separately. */
+// used-by: test/turn-model-pi-agy.test.ts
 export function decodeAgyHook(event: string, value: unknown): NativeFactsInput | undefined {
   if (!(EVENTS as readonly string[]).includes(event) || !record(value) || typeof value.conversationId !== "string" || !UUID.test(value.conversationId)
     || typeof value.transcriptPath !== "string" || !isAbsolute(value.transcriptPath) || value.transcriptPath.length > 4096
@@ -64,6 +65,7 @@ export function decodeAgyHook(event: string, value: unknown): NativeFactsInput |
     ...(event === "Stop" ? { fullyIdle: value.fullyIdle as boolean, terminationReason: typeof value.terminationReason === "string" ? value.terminationReason : "" } : {}) };
 }
 
+// used-by: test/agy-hooks.test.ts
 export function encodeAgyHook(event: string, text?: string): Record<string, unknown> | undefined {
   // `allow` does not override native approval. Until a prompt mapping is proven, leave all native permissions alone.
   if (text && (event === "SessionStart" || event === "PreInvocation")) return { injectSteps: [{ ephemeralMessage: text }] };
@@ -71,6 +73,7 @@ export function encodeAgyHook(event: string, text?: string): Record<string, unkn
 }
 
 /** Only native-generated rows under the exact session cache path count as readback/completion evidence. */
+// used-by: test/agy-hooks.test.ts
 export function readAgyTranscript(session: string, transcript: string, options?: NativeFactsReadOptions): NativeFactsTranscript {
   const empty: NativeFactsTranscript = { factIds: [] };
   if (!UUID.test(session)) return empty;

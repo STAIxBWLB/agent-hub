@@ -12,6 +12,7 @@ import { ROOM_CODEC_FEATURES, roomCodecFeatures, roomRequiredCodecFeature, decod
 export type RoomLinkState = "offline" | "connecting" | "online";
 type RoomPresenceState = "idle" | "busy" | "paused" | "offline";
 export interface RoomPresencePeer { id: string; state: RoomPresenceState }
+// used-by: test/rooms-codec-737.test.ts
 export interface RoomLinkOptions {
   store: RoomStore;
   name: string;

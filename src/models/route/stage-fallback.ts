@@ -3,6 +3,7 @@ import type { StageTurn } from "./stage-input.ts";
 export type StageTier = "efficient" | "capable";
 interface FallbackStagePolicy { confidenceThreshold?: number; holdTurns?: number; ambiguousBand?: number }
 export interface FallbackStageState { recoveryHoldRemaining: number }
+// used-by: test/model-stage-fallback.test.ts
 export interface FallbackStageResult { tier: StageTier; source: "default" | "dimensions" | "override" | "hold"; score: number; state: FallbackStageState }
 export function selectFallbackStage(evidence: StageEvidence, policy: FallbackStagePolicy = {}, prior?: FallbackStageState): FallbackStageResult {
   const threshold = policy.confidenceThreshold ?? 0.5, hold = policy.holdTurns ?? 2;

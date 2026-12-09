@@ -20,7 +20,9 @@ export interface RoomBoundaryContext {
 }
 type RoomBoundaryCode = "invalid_message" | "not_exposed" | "boundary_refused" | "hop";
 declare const proofBrand: unique symbol;
+// used-by: test/rooms-boundary.test.ts
 export interface RoomOutboundProof { readonly [proofBrand]: true }
+// used-by: test/rooms-boundary.test.ts
 export type RoomBoundaryResult = { status: "refused"; code: RoomBoundaryCode } | { status: "ready"; proof: RoomOutboundProof; withheld: boolean };
 const proofs = new WeakMap<RoomOutboundProof, { envelope: Readonly<RoomChatEnvelope>; current: () => boolean }>();
 const ENVELOPE_FIELDS = new Set(["id", "trace", "hop", "from", "to", "kind", "priority", "body", "refs", "private", "ts"]);

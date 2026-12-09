@@ -152,6 +152,7 @@ function fold(results: readonly ResultFacts[], prior: readonly RetainedObservati
     failureDigests: [...new Set(failures.map(failure => failure.digest))] }, failures, retained };
 }
 
+// used-by: test/model-observation-signals.test.ts
 export function projectOutcomeBatch(assistant: unknown, tools: readonly unknown[]): ObservationOutcome | undefined {
   return projectOutcomeWithContext(assistant, tools)?.outcome;
 }
@@ -182,6 +183,7 @@ export function projectOutcomeWithContext(assistant: unknown, tools: readonly un
   } catch { return undefined; }
 }
 
+// used-by: test/model-observation-signals.test.ts
 export function priorFailureDigests(messages: readonly unknown[]): readonly string[] | undefined {
   const entries = priorFailureContext(messages);
   return entries && [...new Set(entries.map(entry => entry.digest))];

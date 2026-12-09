@@ -15,6 +15,7 @@ import { ProbeToolRefusal } from "./probe-errors.ts";
 /** Availability ceilings, narrowed by the admitted budget. ponytail: manifest-declared materialization ceilings are the upgrade path. */
 export const PROBE_WORKSPACE_LIMITS = Object.freeze({ fileBytes: 1024 * 1024, workspaceBytes: 64 * 1024 * 1024 });
 export interface ProbeMaterializedFile { dataId: string; relative: string; sha256: string; bytes: Uint8Array }
+// used-by: test/guidance-probe-input-matrix.test.ts
 export type ProbeSourceClass = "tree" | "task_source" | "closed_artifact" | "anonymized_deliverable" | "closed_round_evidence" | "improver_context";
 export interface ProbeWorkspaceInput {
   role: ProbeSlot["role"];
@@ -300,12 +301,14 @@ interface ProbeCollected {
   scratchUnmeasured: boolean;
 }
 /** The deepest directory level read under output or scratch. Anything deeper is excluded (output) or makes scratch unmeasured, never silently skipped. */
+// used-by: test/guidance-probe-cleanup.test.ts
 export const PROBE_WALK_DEPTH = 8;
 /**
  * The most directory entries read in ONE walk (output, then scratch separately). The walk is synchronous on the daemon's event loop, so a confined child that
  * leaves a million empty files (well under every byte cap) must not stall the control socket and every peer. Reaching it is a limit, never a silent stop:
  * output is excluded whole (`over_walk_cap`, nothing hashed or retained from a walk that did not finish) and scratch becomes unmeasured, which is over the cap.
  */
+// used-by: test/guidance-probe-cleanup.test.ts
 export const PROBE_WALK_ENTRIES = 4096;
 /** Test seam only: a hook that runs between a file's lstat and its open, to swap the file the way a racing process would. */
 interface ProbeCollectSeam { beforeOpen?(file: string): void; walkEntries?: number }
@@ -397,6 +400,7 @@ export function collectProbeOutput(workspace: ProbeWorkspace, maxBytes: number, 
 }
 
 /** A retained output directory the host itself created, with the identity it recorded at creation. Prune acts on nothing else. */
+// used-by: test/guidance-probe-cleanup.test.ts
 export type ProbeRetained = ProbeRetainedRecord;
 
 /**
@@ -434,6 +438,7 @@ export function retainProbeOutput(workspace: ProbeWorkspace, collected: Pick<Pro
 }
 
 /** What a prune would remove from one retained directory, and why anything is kept. Read-only. */
+// used-by: test/guidance-probe-cleanup.test.ts
 export function previewRetained(retained: ProbeRetained): { remove: { relative: string; bytes: number }[]; keep: { relative: string; reason: string }[] } {
   const remove: { relative: string; bytes: number }[] = [], keep: { relative: string; reason: string }[] = [];
   const root = lstatSync(retained.directory, { throwIfNoEntry: false });

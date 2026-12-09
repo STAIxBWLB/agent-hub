@@ -93,6 +93,7 @@ export function captureStageInput(source: unknown): StageInput | undefined {
 }
 
 /** Closed failure for numeric compatibility callers; never convert an unavailable size to zero. */
+// used-by: test/model-stage-input.test.ts
 export class StageSizingUnavailableError extends Error {
   constructor() { super("model input size is unavailable; provide bounded JSON messages and tool schemas"); }
 }

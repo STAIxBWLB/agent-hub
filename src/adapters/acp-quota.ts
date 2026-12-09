@@ -1,4 +1,5 @@
 /** Provider refusal observed from Kimi Code CLI 2.1.1 on 2026-10-11. No weekly/monthly or Qwen text is verified. */
+// used-by: test/configured-acp.test.ts
 export const KIMI_2_1_1_5H_REFUSAL_PREFIX = "Authentication required: 403 You've reached your 5-hour usage limit. Your quota will reset when the current 5-hour window ends.";
 export interface ACPQuotaRefusal {
   id: "5h";
