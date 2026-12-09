@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Automatic AREV review skips heads whose changed paths match the project privacy policy and logs only the cause and commit ID (Refs #2030).
 - `ahub launch-line <kind> --json --command <string>` takes a companion's one-string launch command (companion CLI v4). A plain launch of the kind's agent keeps its options in order, quoted words as one; anything a shell would have to expand, chain or redirect, a wrapper or other executable and a leading env assignment are refused with a fixed reason, and nothing in the string is expanded or run (Refs #2064).
 
 ## 0.57.0

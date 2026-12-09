@@ -87,8 +87,8 @@ const git = (cwd: string, args: string[]) => hubGitSync(["-C", cwd, ...args], { 
  * private file withholds a whole group when any side is private, so content never shows up under a public name.
  * ponytail: git's 50% similarity decides what counts as a move.
  */
-export function changedPathGroups(cwd: string, head: string, base = "HEAD", attrSource?: string): { status: string; paths: string[] }[] | undefined {
-  const r = git(cwd, [...attrFrom(attrSource), "diff", "--no-ext-diff", "--no-textconv", "--relative", "-M", "-C", "--find-copies-harder", "--name-status", "-z", `${base}...${head}`, "--"]);
+export function changedPathGroups(cwd: string, head: string, base = "HEAD", attrSource?: string, scope: "cwd" | "repository" = "cwd"): { status: string; paths: string[] }[] | undefined {
+  const r = git(cwd, [...attrFrom(attrSource), "diff", "--no-ext-diff", "--no-textconv", scope === "cwd" ? "--relative" : "--no-relative", "-M", "-C", "--find-copies-harder", "--name-status", "-z", `${base}...${head}`, "--"]);
   if (r.status !== 0 || typeof r.stdout !== "string") return undefined;
   const fields = r.stdout.split("\0"), groups: { status: string; paths: string[] }[] = [];
   for (let i = 0; i < fields.length - 1;) {
@@ -96,6 +96,29 @@ export function changedPathGroups(cwd: string, head: string, base = "HEAD", attr
     groups.push({ status, paths: fields.slice(i, i + sides) }); i += sides;
   }
   return groups;
+}
+
+interface ResolvedReviewRange { prefix: string; commit: string; from: string; baseHead: string; mergeBase: string }
+
+export function resolveReviewRange(cwd: string, head: unknown): ResolvedReviewRange | { unavailable: string } {
+  if (typeof head !== "string" || !HEX.test(head)) return { unavailable: "the task names no commit" };
+  const full = git(cwd, ["rev-parse", "--show-prefix", "--verify", "-q", `${head}^{commit}`]);
+  if (full.status !== 0 || typeof full.stdout !== "string") return { unavailable: `commit ${head} is not in this checkout` };
+  const output = full.stdout.trimEnd();
+  const separator = output.lastIndexOf("\n");
+  const prefix = output.slice(0, separator);
+  const commit = output.slice(separator + 1);
+  if (separator < 0 || !HEX.test(commit)) return { unavailable: "Git returned an invalid review range" };
+  // A reliable base only: the remote's default branch. This checkout may already be on the reviewed head.
+  for (const from of ["origin/HEAD", "origin/main", "origin/master"]) {
+    const resolved = git(cwd, ["rev-parse", "--verify", "-q", `${from}^{commit}`]);
+    if (resolved.status !== 0 || typeof resolved.stdout !== "string") continue;
+    const baseHead = resolved.stdout.trim();
+    const base = git(cwd, ["merge-base", baseHead, commit]);
+    if (base.status !== 0 || typeof base.stdout !== "string") return { unavailable: `commit ${head} shares no history with ${from}` };
+    return { prefix, commit, from, baseHead, mergeBase: base.stdout.trim() };
+  }
+  return { unavailable: "no default branch (origin/HEAD, origin/main or origin/master) to compare with" };
 }
 
 /**
@@ -109,18 +132,10 @@ export function changedPathGroups(cwd: string, head: string, base = "HEAD", attr
 interface BriefOptions { private?: boolean; pr?: number; buildPacket?: typeof buildPacket }
 
 export function buildReviewBrief(cwd: string, head: unknown, policy: BriefPolicy, options: BriefOptions = {}): ReviewBrief | { unavailable: string } {
-  if (typeof head !== "string" || !HEX.test(head)) return { unavailable: "the task names no commit" };
-  const full = git(cwd, ["rev-parse", "--verify", "-q", `${head}^{commit}`]);
-  if (full.status !== 0 || typeof full.stdout !== "string") return { unavailable: `commit ${head} is not in this checkout` };
-  const commit = full.stdout.trim();
-  // A reliable base only: the remote's default branch. The checkout's HEAD may be the head itself (an empty inventory)
-  // or another session's branch.
-  const from = ["origin/HEAD", "origin/main", "origin/master"].find(ref => git(cwd, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]).status === 0);
-  if (!from) return { unavailable: "no default branch (origin/HEAD, origin/main or origin/master) to compare with" };
-  const base = git(cwd, ["merge-base", from, commit]);
-  if (base.status !== 0 || typeof base.stdout !== "string") return { unavailable: `commit ${head} shares no history with ${from}` };
-  const mergeBase = base.stdout.trim();
-  const groups = changedPathGroups(cwd, commit, from, mergeBase);
+  const range = resolveReviewRange(cwd, head);
+  if ("unavailable" in range) return range;
+  const { commit, from, baseHead, mergeBase } = range;
+  const groups = changedPathGroups(cwd, commit, baseHead, mergeBase);
   if (!groups) return { unavailable: `the changes of ${head} could not be read` };
   if (!groups.length) return { unavailable: `commit ${head} has no changes against ${from}` };
   const shown = groups.filter(g => !g.paths.some(path => policy.privatePath(path) || !policy.nameable(path)));
