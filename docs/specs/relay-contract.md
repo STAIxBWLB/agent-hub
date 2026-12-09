@@ -2,18 +2,47 @@
 
 **Contract version:** 1
 
-The relay bridges host stdio and the project Unix socket using UTF-8, newline-delimited JSON. This contract describes the bundled Bun relay. The endpoint applies its own admission and MCP rules as described in [Per-project MCP endpoint](mcp-endpoint.md).
+The relay bridges host stdio and the project Unix socket using UTF-8, newline-delimited JSON. This contract describes the bundled Bun relay and any native relay that advertises version 1. The endpoint applies its own admission and MCP rules as described in [Per-project MCP endpoint](mcp-endpoint.md).
 
 ## Launcher negotiation
 
-The Claude plugin looks up `asuite` on its inherited PATH. It checks that executable with `mcp-shim ahub --contract`, a 500 ms limit, and stdio isolated from the MCP host. The command advertises version 1 by exiting successfully with only `1` on stdout. On a match, the launcher replaces itself with the same executable and arguments `mcp-shim ahub`, preserving stdio and the process identity. A missing executable, failed probe, version mismatch or exec error selects the bundled `server.js` with the usual Bun invocation. No shell interprets the probe output.
+The Claude plugin looks up `asuite` on its inherited PATH. It checks that executable with `mcp-shim ahub --contract`, a 500 ms limit, and stdio isolated from the MCP host. The command advertises version 1 by exiting successfully with only `1` on stdout. On a match, the launcher replaces itself with the same executable and arguments `mcp-shim ahub`, preserving stdio, the environment and the process identity. A missing executable, failed probe, version mismatch or exec error selects the bundled `server.js` with the usual Bun invocation. No shell interprets the probe output.
+
+## Relay inputs
+
+The relay reads its inputs from the process environment and the working directory before it reads stdio. An absent variable takes its default; an empty `AGENTHUB_PROJECT_DIR` or `AGENTHUB_STATE_DIR` is ignored.
+
+| Input | Source | Default |
+| --- | --- | --- |
+| working directory | the process's own | required |
+| project root | `AGENTHUB_PROJECT_DIR`, absolute | the nearest ancestor of the working directory that holds `.agenthub/config.json`, stopping at the git root, or the filesystem root outside a repository |
+| state directory | `AGENTHUB_STATE_DIR`, absolute | `<project root>/.agenthub/state` |
+| peer | `AGENTHUB_PEER_ID`, matching `^[a-z][a-z0-9-]{0,31}$` | `claude` in channel mode; no peer identity in tools mode. A value that does not match, or an absent one in tools mode, starts the legacy bridge |
+| mode | `AGENTHUB_MODE`, exact value `tools` selects tools mode | channel |
+| channel requested | `AGENTHUB_CHANNEL`, exact value `1` | false |
+| launch id | `AGENTHUB_LAUNCH_ID`, 1 to 128 characters | absent |
+| permission tool | `AGENTHUB_PERMISSION_TOOL`, exact value `1`, tools mode only | false |
+| delivery only | `AGENTHUB_DELIVERY_ONLY`, exact value `true` | false |
+| home | `CLAUDE_CONFIG_DIR` when absolute | the process user's home directory plus `.claude` |
+| native session | `CLAUDE_CODE_SESSION_ID` when UUID-shaped | absent |
+| control token | the trimmed `control-token` file in the state directory | required; without one the relay cannot connect, and starts the legacy bridge |
+
+The project and its state directory resolve together:
+
+- In tools mode with both variables set, they are used as given.
+- Otherwise the state directory is accepted only when the project root it records equals the resolved root, or when it records none and `AGENTHUB_PROJECT_DIR` names that root. A state directory that records another project is not this process's: a process with no project of its own joins that hub as a session, and a process with one keeps its own project's hub.
+- With neither variable set the state directory is `<project root>/.agenthub/state`. A relay that resolves no project has no hub, and starts the legacy bridge.
+
+The relay reports `cwd` as the working directory and `pid` and `ppid` as its own process and its parent. `home` is the absolute path above; the hub maps it to an account label and keeps no path.
+
+The session label is resolved with the project. `session` is present when the relay joined as a session rather than as its own project's peer, and its label may be empty: that empty origin label is the case where the hub mints the `<peer>~<id>` id. A relay with its own project sends no `session`.
 
 ## Startup and hello
 
-- Pin the resolved project before reading stdio. Read `status.json` in its state directory. A served endpoint requires `mcpServing: true` and an absolute `mcpSocket` ending in `run/<projectId>/mcp.sock`. The socket and its parent must belong to the current uid and have modes 0600 and 0700 respectively. Read the trimmed token from `control-token` in that state directory.
+- Pin the resolved project before reading stdio. Read `status.json` in its state directory; a descriptor whose `cwd` is not the resolved project root is not this relay's, and the relay starts the legacy bridge. A served endpoint requires `mcpServing: true` and an absolute `mcpSocket` ending in `run/<projectId>/mcp.sock`. The socket and its parent must belong to the current uid and have modes 0600 and 0700 respectively. Read the trimmed token from `control-token` in that state directory.
 - Send a hello with `v: 1`, `relay: true`, `mode` (`channel` or `tools`), `peer`, `pid`, `ppid`, `cwd`, `home`, `token`, `projectId`, `instanceId`, `projectRoot`, `channelRequested`, `standby` and `reconnect`. The project ID and root stay pinned. The instance ID comes from the current descriptor. `home` is the absolute Claude configuration directory or the user's `.claude` directory. `channelRequested` reflects the inherited channel marker. `standby` and `reconnect` start false.
 - Include `session` when a session label was resolved, including an empty origin label. Include `claudeSessionId` for a UUID-shaped native session ID and `launchId` for a nonempty launch ID of at most 128 characters. Send `permissionTool: true` only when requested in tools mode and `deliveryOnly: true` only when requested.
-- Follow the hello immediately with an internal JSON-RPC `ping` using an `ahub-relay-` prefixed UUID. A matching successful response with a result establishes readiness and stays internal. If startup cannot resolve or reach a served endpoint, the probe is refused, or readiness takes over three seconds, start the legacy bridge with stdin untouched.
+- Follow the hello immediately with an internal JSON-RPC `ping` using an `ahub-relay-` prefixed UUID. A matching successful response with a result establishes readiness and stays internal. If startup cannot resolve or reach a served endpoint, the probe is refused, or readiness takes over three seconds, start the legacy bridge with stdin untouched: replace the relay with the `bun` on `PATH` and the arguments `run`, `<CLAUDE_PLUGIN_ROOT>/server.js`, keeping the working directory, the environment and stdio, so the bridge owns them from then on. `CLAUDE_PLUGIN_ROOT` is the plugin root Claude Code provides to the plugin's MCP server, and the launcher's exec preserves it. A relay that finds it unset or not absolute, or that entry not a readable file, writes `[agent-hub] legacy bridge unavailable: CLAUDE_PLUGIN_ROOT is not set or server.js is unreadable` to stderr and exits 1 without reading stdin.
 
 ## Reconnect and refusal
 
@@ -22,11 +51,28 @@ The Claude plugin looks up `asuite` on its inherited PATH. It checks that execut
 - Never replay an outstanding request on a lost socket. Reply with JSON-RPC error -32000 using the terminal reason when available, or report that the outcome may be unknown. A new tool call arriving during an ordinary reconnect can wait up to 30 seconds for readiness. Send held calls in arrival order. Standby, terminal closes and wire mismatches do not hold new calls.
 - An endpoint line with `id: null` and error code -32000 is a refusal. Consume it and close the connection. With no terminal code, it follows the startup fallback or post-start retry policy. After startup, codes 4401, 4403, 4404, 4405, 4409 and 4430 stop reconnecting and use the shared [connection-policy text](../../src/adapters/claude-connection-policy.ts). Unsent tool calls receive that text as tool content, with `isError: true` for a person detach. Unsent non-tool requests receive JSON-RPC error -32000. A silent close has no refusal text.
 
+## Connection policy
+
+After startup, codes 4401, 4403, 4404, 4405, 4409 and 4430 stop reconnecting. The relay returns the code's text to the host as tool content with `isError: true` for an unsent tool call, and as JSON-RPC error -32000 for any other unsent request. Replace `<peer>` with the relay's own peer id; the other texts carry no placeholder. The same texts are published as a vendorable fixture whose digest is below.
+
+| Code | Text |
+| --- | --- |
+| 4401 | the hub refused the control token |
+| 4403 | the hub refused "<peer>": the id is reserved or malformed, or this process is not an owned launch of that peer (start it with ahub jcode) |
+| 4404 | the hub belongs to a different project or instance; restart this session from the intended project |
+| 4405 | detached by the person |
+| 4409 | the peer id "<peer>" is taken by a hub-managed adapter |
+| 4430 | this Claude launch ended; start a new session with ahub claude, or use a plain session with hub_inbox |
+
+| Fixture | SHA-256 |
+| --- | --- |
+| [connection-policy.json](../../test/fixtures/relay/connection-policy.json) | `ee5848e600482ebf7a21fd9763e3eefa9f57f979405eda43e0fa0464e65601b1` |
+
 ## Replay fixtures
 
-Each line starts with its direction and a space. `host>` writes to relay stdin, `endpoint<` checks a relay-to-endpoint line, `endpoint>` writes a socket response, and `host<` checks relay stdout. `stderr<` checks the relay diagnostic stream. `control drop` closes the active socket, and `control replace` changes the advertised instance before closing it. The absent-endpoint fixture starts without a served socket and checks the legacy bridge's response.
+Each line starts with its direction and a space. `host>` writes to relay stdin, `endpoint<` checks a relay-to-endpoint line, `endpoint>` writes a socket response, and `host<` checks relay stdout. `stderr<` checks the relay diagnostic stream. `control drop` closes the active socket, and `control replace` changes the advertised instance before closing it.
 
-Replay substitutes `{{PID}}`, `{{PPID}}`, `{{PROJECT}}`, `{{HOME}}`, `{{TOKEN}}` and `{{READY_ID}}` with fixture process and socket values. The readiness ID is captured once and reused through reconnect. All wire lines are checked byte for byte after substitution, excluding their framing newline. Only the terminal-close fixture asserts stderr, since the legacy bridge has its own startup diagnostics.
+Replay substitutes `{{PID}}`, `{{PPID}}`, `{{PROJECT}}`, `{{HOME}}`, `{{TOKEN}}` and `{{READY_ID}}` with fixture process and socket values. The readiness ID is captured once and reused through reconnect. All wire lines are checked byte for byte after substitution, excluding their framing newline. Only the terminal-close fixture asserts stderr, since the legacy bridge has its own startup diagnostics. The absent-endpoint fixture starts without a served socket and checks the legacy bridge's response; a native relay starts that same `server.js`, so one transcript is the fixture for both.
 
 | Fixture | SHA-256 |
 | --- | --- |
