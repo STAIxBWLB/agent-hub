@@ -2323,16 +2323,16 @@
     },
     {
       "id": "attention-approval-register-persist",
-      "file": "src/hub/daemon.ts",
-      "search": "writeStatus(); // an approval can wait without any subsequent bus event",
+      "file": "src/hub/daemon-permission-requests.ts",
+      "search": "scope.writeStatus(); // an approval can wait without any subsequent bus event",
       "replacement": "/* seeded missing approval snapshot update */",
       "testFile": "test/daemon.test.ts",
       "testName": "approval registration and settlement refresh token-free attention immediately (#280)"
     },
     {
       "id": "attention-approval-settle-persist",
-      "file": "src/hub/daemon.ts",
-      "search": "writeStatus(); // token-free readers must observe withdrawal before settlement callbacks",
+      "file": "src/hub/daemon-permission-requests.ts",
+      "search": "scope.writeStatus(); // token-free readers must observe withdrawal before settlement callbacks",
       "replacement": "/* seeded missing approval snapshot update */",
       "testFile": "test/daemon.test.ts",
       "testName": "approval registration and settlement refresh token-free attention immediately (#280)"
