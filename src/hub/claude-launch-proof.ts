@@ -1,3 +1,4 @@
+import { readClaudeSuiteAccount, type ClaudeSuiteAccount } from "./claude-suite-account.ts";
 import { closeSync, fstatSync, openSync, readSync, constants } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { processLiveness } from "../pi/process-signature.ts";
@@ -14,6 +15,7 @@ interface ClaudeLaunchRecordProof {
   launcherSignature?: string;
   executionCwd?: string;
   privateRecord: boolean;
+  suiteAccount?: ClaudeSuiteAccount;
   permissionHook: boolean;
   unattended: boolean;
   hookPurpose?: string;
@@ -32,7 +34,9 @@ export function readClaudeLaunchProof(stateDir: string, peer: string, instanceId
     if (count > 16 * 1024) return;
     const row = JSON.parse(bytes.subarray(0, count).toString("utf8"));
     if (row?.instanceId !== instanceId || typeof row.launchId !== "string" || !row.launchId || row.launchId.length > 128) return;
+    const suiteAccount = readClaudeSuiteAccount(row.suiteAccount);
     return { launchId: row.launchId,
+      ...(suiteAccount ? { suiteAccount } : {}),
       ...(isClaudeSessionUuid(row.nativeSessionId) ? { nativeSessionId: row.nativeSessionId } : {}),
       ...(Number.isSafeInteger(row.launcherPid) && row.launcherPid > 0 ? { launcherPid: row.launcherPid } : {}),
       ...(typeof row.launcherSignature === "string" && row.launcherSignature.length > 0 && row.launcherSignature.length <= 256 && !/[\p{Cc}\p{Cf}]/u.test(row.launcherSignature) ? { launcherSignature: row.launcherSignature } : {}), privateRecord: stat.nlink === 1 && (stat.mode & 0o777) === 0o600 && !!process.getuid && stat.uid === process.getuid(),
@@ -46,6 +50,7 @@ export function readClaudeLaunchProof(stateDir: string, peer: string, instanceId
 /** Host-only launch and socket-generation evidence; adapter-reported generations cannot establish it. */
 export interface ClaudeLaunchProof {
   permissionLaunch(peer: string): { launchId: string; unattended: boolean; hookPurpose?: string } | undefined;
+  suiteAccount(peer: string, launchId: string | undefined): ClaudeSuiteAccount | undefined;
   helloLaunch(peer: string, launchId: unknown): "admit" | "refuse";
   attestedSession(peer: string, launchId: string | undefined, reported: string | undefined): string | undefined;
   expectedLaunch(peer: string): string | undefined;
@@ -100,6 +105,11 @@ export function createClaudeLaunchProof(opts: {
   }
   return {
     permissionLaunch, helloLaunch, expectedLaunch, owner,
+    suiteAccount(peer, launchId) {
+      if (!channel(peer) || !launchId) return;
+      const launch = readClaudeLaunchProof(opts.stateDir, peer, opts.instanceId);
+      if (launch?.privateRecord && launch.launchId === launchId) return launch.suiteAccount;
+    },
     attestedSession(peer, launchId, reported) {
       if (!channel(peer) || !launchId || !isClaudeSessionUuid(reported)) return;
       const launch = readClaudeLaunchProof(opts.stateDir, peer, opts.instanceId);

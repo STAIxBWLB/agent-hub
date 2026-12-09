@@ -57,6 +57,8 @@ function confirmsReadOnlySandbox(value: unknown): boolean {
 /** A counter Codex reported: a finite non-negative number, otherwise 0 (an absent kind is not a negative delta). */
 const counter = (value: unknown): number => { const n = Number(value); return Number.isFinite(n) && n >= 0 ? n : 0; };
 export interface CodexOptions {
+  /** Applied suite account label for quota attribution. */
+  accountLabel?: string;
   activityServers?: ReadonlyMap<string, ActivityKind>;
   /** Host-only choice sampled once at the next turn/review boundary. */
   getModelOverride?: () => ModelOverrideSelection;
@@ -145,6 +147,7 @@ const TRACKED = new Set(["thread/start", "thread/resume"]);
  * TUI's, and their responses are swallowed.
  */
 export class CodexPeer extends BasePeer {
+  get accountLabel(): string | undefined { return this.opts.accountLabel; }
   readonly frontendProxy: FrontendProxyPort;
   private permissionMode: PermissionMode;
   private readonly actionWaits = new Map<AbortController, { link: Link; turn: string | undefined }>();

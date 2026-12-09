@@ -1,6 +1,7 @@
 import { ADAPTERS } from "../adapters/registry.ts";
 import { join } from "node:path";
 import { peerChildEnv } from "../hub/child-process.ts";
+import { applySuiteLaunchPlan } from "../hub/suite-launch-plan.ts";
 import type { PiOptions, PiModelDescriptor, PiTuiLaunch } from "../adapters/pi.ts";
 
 const modelFor = (backend: PiOptions["backend"], models: PiModelDescriptor[]): string => {
@@ -20,4 +21,17 @@ export function buildPiLaunch(opts: Pick<PiOptions, "stateDir" | "hubStateDir" |
   if (opts.sessionFile) args.push("--session", opts.sessionFile); else if (opts.sessionId) args.push("--session-id", opts.sessionId);
   const command = opts.cmd ?? [adapter.cli.command];
   return { cmd: command[0]!, args: [...command.slice(1), ...args], env };
+}
+
+/** Plan the managed launch without sharing the bridge tokens with the governor. */
+export async function applyManagedPiLaunch(
+  launch: PiTuiLaunch,
+  projectRoot: string,
+  inherited: NodeJS.ProcessEnv,
+  log: (message: string) => void,
+): Promise<{ launch: PiTuiLaunch; account: string | null }> {
+  const preset = { ...inherited, PI_CODING_AGENT_DIR: launch.env.PI_CODING_AGENT_DIR };
+  const plan = await applySuiteLaunchPlan("pi", projectRoot, launch.args, preset, log);
+  const env = { ...plan.env, ...launch.env };
+  return { launch: { ...launch, env }, account: plan.account };
 }

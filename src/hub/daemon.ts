@@ -1,3 +1,4 @@
+import { createClaudeSuiteAccounts } from "./claude-suite-account.ts";
 import { createDaemonStatus } from "./daemon-status.ts";
 import { createDaemonCodexAppserver, createDaemonLocalWorker } from "./daemon-peer-start.ts";
 import { dispatchAuthenticatedControl } from "./daemon-control-message.ts";
@@ -1181,6 +1182,7 @@ export async function startDaemon(opts: DaemonOptions) {
     onImportantQueued: (peer, counts) => { const p = bus.peers.get(peer); if (isWsPeer(p)) p.notifyQueued(counts); } });
   startupCleanup.push(() => bus.closeJournal());
   const claudeLaunchProof = createClaudeLaunchProof({ stateDir: opts.stateDir, cwd: opts.cwd, instanceId, definitionOf, peer: peer => bus.peers.get(peer) });
+  const claudeSuiteAccounts = createClaudeSuiteAccounts(log);
   const sessionHello = createStartupSessionHello({ opts, definitionOf, instanceId });
   const frontendProxyState = createFrontendProxyState({ definitionOf });
   const { manualPaused, conductorHolds } = restoreStartupHolds({ opts, bus, startupCleanup });
@@ -3437,13 +3439,17 @@ export async function startDaemon(opts: DaemonOptions) {
         const file = join(opts.stateDir, "claude-usage.json");
         const mtime = statSync(file).mtimeMs;
         if (mtime === usageRuntime.claudeUsageSeen) return;
-        usageRuntime.claudeUsageSeen = mtime;
         const usage = JSON.parse(readFileSync(file, "utf8"));
+        const taggedLaunch = typeof usage.peer === "string" && typeof usage.launchId === "string";
+        const suiteLabel = taggedLaunch ? claudeSuiteAccounts.reading(usage.peer, usage.launchId, usage.home) : undefined;
+        // The tee can redraw before the channel authenticates. Wait for its account evidence.
+        if (suiteLabel === undefined && taggedLaunch && claudeLaunchProof.suiteAccount(usage.peer, usage.launchId)) return;
+        usageRuntime.claudeUsageSeen = mtime;
         if (isDeclaredReading(usage.home, config.accounts, homeTag)) return; // a declared home has its own key; it must not pause the default one
         // The file's own timestamp, not "now": a file left behind by yesterday's session is a stale reading, not a fresh one.
         for (const adapter of ADAPTERS.filter(adapter => adapter.transport === "claude-channel")) {
           const windows = readNativeQuota(adapter, usage.rate_limits);
-          if (windows) budget.report(accountKeyFor(adapter.kind, adapter.budget?.account, undefined, DEFAULT_ACCOUNT_LABEL, defaultAccountNamed), windows, false, Number(usage.at) || mtime, undefined,
+          if (windows) budget.report(accountKeyFor(adapter.kind, adapter.budget?.account, undefined, suiteLabel ?? DEFAULT_ACCOUNT_LABEL, defaultAccountNamed), windows, false, Number(usage.at) || mtime, undefined,
             { forecastSession: { sessionId: usage.sessionId, launchId: usage.launchId } });
         }
       } catch {
@@ -7741,7 +7747,14 @@ export async function startDaemon(opts: DaemonOptions) {
         const clientPid = Number.isSafeInteger(msg.clientPid) && msg.clientPid > 0 && msg.clientPid <= 2_147_483_647 ? msg.clientPid as number : undefined;
         sock.data.clientPid = clientPid;
         // #1810: the session's home becomes a declared label here and the path goes no further; an undeclared home is the default label, which sets nothing.
-        { const label = labelForHome(msg.home, definitionOf(c.peer)?.budget?.account ?? declarations[c.peer]?.kind ?? c.peer, config.accounts); if (label !== DEFAULT_ACCOUNT_LABEL) sock.data.accountLabel = label; else delete sock.data.accountLabel; }
+        {
+          const kind = definitionOf(c.peer)?.budget?.account ?? declarations[c.peer]?.kind ?? c.peer;
+          const launchId = c.launchId;
+          const receipt = claudeLaunchProof.suiteAccount(c.peer, launchId);
+          const suiteLabel = launchId && receipt ? claudeSuiteAccounts.attach(c.peer, launchId, receipt, msg.home, kind, config.accounts) : undefined;
+          const label = suiteLabel ?? labelForHome(msg.home, kind, config.accounts);
+          if (label !== DEFAULT_ACCOUNT_LABEL) sock.data.accountLabel = label; else delete sock.data.accountLabel;
+        }
         sock.data.clientVersion = c.clientVersion;
         const pushOverPullOnly = msg.channel !== false && ws.attached && ws.pullOnly && !ws.claiming;
         const hasLiveHolder = ws.attached || ws.claiming;

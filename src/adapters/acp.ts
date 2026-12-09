@@ -1,3 +1,4 @@
+import { applySuiteLaunchPlan } from "../hub/suite-launch-plan.ts";
 import { nativeActivity, type ActivityTable } from "./definitions/native-activity.ts";
 import { activityText, updateActivity, type Activity, type ActivityKind } from "../hub/activity.ts";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
@@ -104,6 +105,8 @@ export function normalizeACPUsage(value: unknown, source: ACPUsageDiagnostic["so
 }
 
 export interface AcpOptions {
+  /** Fixed Qwen factory only. Configured transports never consult the governor. */
+  suiteProjectRoot?: string;
   /** Trusted host declaration, never inferred from an instance suffix or advertised agent text. */
   kind?: string;
   /** e.g. ["kimi", "acp"]. `opencode acp` fits the same adapter. */
@@ -254,6 +257,8 @@ function jsonObject(text: string | undefined): object | undefined {
 
 /** ACP client (JSON-RPC 2.0, newline-delimited, over the child's stdio). One session, one prompt in flight. */
 export class AcpPeer extends BasePeer {
+  private suiteAccount: string | undefined;
+  get accountLabel(): string | undefined { return this.suiteAccount; }
   readonly deliveryOnly: boolean = true;
   readonly hubOwned: boolean = true;
   readonly form: StartForm = "headless";
@@ -395,8 +400,14 @@ export class AcpPeer extends BasePeer {
     const launchedId = this.id;
     const launchedCwd = this.opts.cwd;
     const [bin, ...args] = this.opts.cmd;
+    const launchEnv = peerChildEnv(this.id, { ...process.env, ...(this.opts.env ?? {}) });
+    const plan = this.opts.suiteProjectRoot ? await applySuiteLaunchPlan("qwen", this.opts.suiteProjectRoot,
+      [...args.filter(arg => arg !== "acp"), ...(this.opts.resumeSessionId ? ["--resume", this.opts.resumeSessionId] : [])],
+      launchEnv, line => this.opts.log?.(line), true) : undefined;
+    if (this.stopping) return;
+    this.suiteAccount = plan?.account ?? undefined;
     // Its own process group, stopped as a whole (#115, as Codex's in #113): an agent CLI may be a launcher with a native child.
-    const proc = spawn(bin!, args, { cwd: launchedCwd, env: peerChildEnv(this.id, { ...process.env, ...(this.opts.env ?? {}) }), stdio: ["pipe", "pipe", "pipe"], detached: true });
+    const proc = spawn(bin!, args, { cwd: launchedCwd, env: { ...plan?.env, ...launchEnv }, stdio: ["pipe", "pipe", "pipe"], detached: true });
     this.proc = proc;
     trackGroup(proc);
     proc.on("error", (e) => { if (!this.opts.requireOwnedGroup || this.proc === proc) this.down(`spawn failed: ${e.message}`); });

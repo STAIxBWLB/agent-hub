@@ -29,7 +29,7 @@ export const QWEN_DEFINITION: AdapterDefinition = {
     create: context => {
       if (!("acp" in context.daemon)) throw new Error("Qwen requires its ACP transport options");
       if (context.permission === "read-only") throw new Error("Qwen has no verified read-only permission mapping");
-      return new AcpPeer(context.instance, { ...context.daemon.acp, qwen025: true, permissionMode: context.permission, mcpServers: context.mcpServers });
+      return new AcpPeer(context.instance, { ...context.daemon.acp, suiteProjectRoot: context.projectRoot, qwen025: true, permissionMode: context.permission, mcpServers: context.mcpServers });
     },
     conductorStartArgs: args => args.length ? new Error("conductor starts accept no launch overrides; use ahub qwen") : {},
   },

@@ -1,3 +1,5 @@
+import { claudeSuiteAccount, type ClaudeSuiteAccount } from "../../hub/claude-suite-account.ts";
+import { applySuiteLaunchPlan } from "../../hub/suite-launch-plan.ts";
 import { classifyClaudeParentCommand } from "../claude-channel-evidence.ts";
 import { retainedLaunchWarning } from "./native-cli-retained.ts";
 import { readFileSync } from "node:fs";
@@ -25,6 +27,19 @@ function managedSession(nativeArgs: string[]): string | undefined {
   const id = randomUUID();
   nativeArgs.splice(options.length, 0, "--session-id", id);
   return id;
+}
+
+// used-by: test/suite-launch-plan.test.ts
+export async function prepareClaudeTerminalLaunch(
+  cwd: string, args: string[], env: NodeJS.ProcessEnv, log: (message: string) => void,
+): Promise<{ args: string[]; env: NodeJS.ProcessEnv; account?: ClaudeSuiteAccount }> {
+  const plan = await applySuiteLaunchPlan("claude", cwd, args, env, log, true);
+  const account = claudeSuiteAccount(plan.account, plan.env.CLAUDE_CONFIG_DIR);
+  if (plan.account && !account) {
+    delete plan.env.CLAUDE_CONFIG_DIR;
+    log("Suite Claude home could not be verified. Using the current account. Check the suite account home before relaunching.");
+  }
+  return { args: [...plan.args, ...args], env: { ...env, ...plan.env }, ...(account ? { account } : {}) };
 }
 
 export async function runClaudeEntry(ctx: NativeCliEntryContext): Promise<void> {
@@ -79,13 +94,15 @@ export async function runClaudeEntry(ctx: NativeCliEntryContext): Promise<void> 
   if (facts) facts.startCheck = true; // #1798 T3: the interactive entry alone opts in to the session-start Hub check
   let previousLaunch: unknown;
   try { previousLaunch = JSON.parse(readFileSync(join(stateDir, claudeStateFile("claude-launch", peer)), "utf8")); } catch { /* no previous managed launch */ }
-  const launch = buildLaunch("claude", args, { unattended: unattendedEnv, statusLine: { script: join(cliDir, "statusline-tee.ts"), stateDir, ...(original ? { original } : {}) }, ...(facts ? { facts } : {}) });
+  const planned = await prepareClaudeTerminalLaunch(cwd, args, nativeLaunchEnv("claude", childEnv()), console.error);
+  const launch = buildLaunch("claude", planned.args, { unattended: unattendedEnv, statusLine: { script: join(cliDir, "statusline-tee.ts"), stateDir, ...(original ? { original } : {}) }, ...(facts ? { facts } : {}) });
   let result: Awaited<ReturnType<typeof runClaudeLaunch>>;
   try {
     let launchRecord: ClaudeLaunchRecord | undefined;
     if (control?.instanceId) {
       // Publish only the final launch's installed hook and effective permission flags.
       launchRecord = { ...(ctx.instance ? { peer, executionCwd } : {}), instanceId: control.instanceId, launchId: process.env.AGENTHUB_LAUNCH_ID!, permissionHook: launch.permissionHook === true, hookPurpose: launch.hookPurpose, settingsFile: launch.settingsFile, launcherPid: process.pid, launcherSignature: processSignature(process.pid), unattended: launch.unattended === true };
+      if (planned.account) launchRecord.suiteAccount = planned.account;
       const nativeSessionId = managedSession(launch.args);
       if (nativeSessionId) launchRecord.nativeSessionId = nativeSessionId;
       recordClaudeLaunch(stateDir, launchRecord);
@@ -104,7 +121,7 @@ export async function runClaudeEntry(ctx: NativeCliEntryContext): Promise<void> 
       if (process.stderr.isTTY !== true) return; // nothing would print, so make no connection
       printLaunchCheck({ hubCheck: await readLaunchCheck(timeoutMs => ctx.connectOnce(timeoutMs)) }, peer, ctx.definition, "tui");
     };
-    const env = nativeLaunchEnv("claude", childEnv());
+    const { env } = planned;
     if (ctx.instance) env.AGENTHUB_PEER_ID = peer; // the channel plugin and the statusline tee write for this instance
     result = await runClaudeLaunch(launch, { cwd: executionCwd, stateDir, env: { ...env, AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd }, ...(launchRecord ? { record: launchRecord } : {}), beforeSpawn });
   } finally {

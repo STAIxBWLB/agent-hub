@@ -9,9 +9,8 @@ import { type JcodePeer } from "../adapters/jcode.ts";
 import { QUOTA_HANDOFF_PLATFORMS } from "../adapters/registry.ts";
 import { instanceBudgetHooks } from "./instance-budget.ts";
 import { join } from "node:path";
-import { homedir } from "node:os";
 import { readEvents, type HubEvent } from "./events.ts";
-import { KimiUsage, kimiSeedRows, type KimiRowAttribution } from "./kimi-usage.ts";
+import { KimiUsage, kimiUsageHome, kimiSeedRows, type KimiRowAttribution } from "./kimi-usage.ts";
 import { KimiEventWriter } from "./kimi-events.ts";
 import { type TokenWindow } from "./token-window.ts";
 import { budgetNotes, type BudgetPeerNote } from "./budget-notes.ts";
@@ -176,7 +175,7 @@ export function createDaemonQuotaStartup(scope: DaemonQuotaStartupScope) {
   const softTokenRenewalAt = () => softTokenBudget && budget.renewalAt(softTokenBudget.account);
   const kimiEvents = new KimiEventWriter({ append: scope.event, read: () => readEvents(join(scope.opts.stateDir, "events.jsonl")) }, startupEvents);
   const kimiUsage = new KimiUsage({
-    home: scope.opts.kimiHome ?? process.env.KIMI_CODE_HOME ?? join(homedir(), ".kimi-code"),
+    home: kimiUsageHome(scope.opts.kimiHome),
     now: () => Date.now(),
     ceiling: () => scope.config.budget.kimi_tokens_5h,
     renewalAt: softTokenRenewalAt,

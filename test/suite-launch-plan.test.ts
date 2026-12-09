@@ -1,0 +1,187 @@
+import { randomUUID } from "node:crypto";
+import { claudeStateFile } from "../src/hub/claude-state.ts";
+import { homeTag } from "../src/hub/home-tag.ts";
+import { prepareClaudeTerminalLaunch } from "../src/adapters/definitions/native-cli-entry-claude.ts";
+import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { applySuiteLaunchPlan, readSuiteLaunchPlan } from "../src/hub/suite-launch-plan.ts";
+import { shellQuote } from "../src/cli/shell-quote.ts";
+import { applyManagedPiLaunch, buildPiLaunch } from "../src/pi/launch.ts";
+import { ControlClient, readControl } from "../src/hub/control-client.ts";
+import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
+import { realPath } from "../src/hub/project.ts";
+
+function fixture(output: unknown) {
+  const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-suite-plan-")));
+  writeFileSync(join(cwd, "asuite"), [
+    "#!/bin/sh",
+    'printf "%s\\n" "$@" > "$PWD/asuite-args"',
+    'printf "%s" "$PI_CODING_AGENT_DIR" > "$PWD/asuite-pi-dir"',
+    'printf "%s" "$AGENTHUB_PI_BRIDGE_TOKEN" > "$PWD/asuite-bridge-token"',
+    `printf "%s" ${shellQuote(JSON.stringify(output))}`,
+  ].join("\n"), { mode: 0o700 });
+  return { cwd, env: { PATH: cwd, HOME: cwd }, close: () => rmSync(cwd, { force: true, recursive: true }) };
+}
+
+test("a managed Pi launch passes its own agent directory as a preset and applies no suite account label", async () => {
+  const f = fixture({ contract: 1, env: { PI_CODING_AGENT_DIR: "/suite/other" }, args: [], account: "work", off: false });
+  try {
+    const original = buildPiLaunch({ stateDir: f.cwd, mode: "headless", backend: "auto", relay: { url: "local", token: "fixture", models: [] }, tools: [] }, f.env, "/fixture/extension.ts", 1, "private-bridge-fixture");
+    const applied = await applyManagedPiLaunch(original, f.cwd, f.env, () => {});
+    expect(applied.launch.env.PI_CODING_AGENT_DIR).toBe(join(f.cwd, "pi"));
+    expect(applied.account).toBeNull();
+    expect(applied.launch.args).toEqual(original.args);
+    expect(readFileSync(join(f.cwd, "asuite-pi-dir"), "utf8")).toBe(join(f.cwd, "pi"));
+    expect(readFileSync(join(f.cwd, "asuite-bridge-token"), "utf8")).toBe("");
+    expect(readFileSync(join(f.cwd, "asuite-args"), "utf8").split("\n").slice(0, 8))
+      .toEqual(["govern", "plan", "pi", "--cwd", f.cwd, "--apply", "--json", "--"]);
+  } finally { f.close(); }
+});
+
+test("only the hub-managed MCP binding suppresses the enforced suite profile and reports the reason", async () => {
+  const profile = ["--strict-mcp-config", "--mcp-config", "/suite/mcp.json"];
+  const model = ["--model", "fixture-model"];
+  const f = fixture({ contract: 1, env: { CLAUDE_CONFIG_DIR: "/suite/work" }, args: [...model, ...profile], account: "work", off: false });
+  try {
+    const logs: string[] = [];
+    const protectedLaunch = await applySuiteLaunchPlan("claude", f.cwd, [], f.env, line => logs.push(line), true);
+    expect(protectedLaunch.args).toEqual(model);
+    expect(protectedLaunch.env).toEqual({ CLAUDE_CONFIG_DIR: "/suite/work" });
+    expect(protectedLaunch.account).toBe("work");
+    expect(protectedLaunch.notice).toContain("hub-managed MCP binding");
+    expect(protectedLaunch.notice).toContain("enforced MCP restrictions do not apply");
+    expect(logs).toEqual([protectedLaunch.notice!]);
+
+    const standalone = await applySuiteLaunchPlan("claude", f.cwd, [], f.env, () => {});
+    expect(standalone.args).toEqual([...model, ...profile]);
+    expect(standalone.notice).toBeUndefined();
+  } finally { f.close(); }
+});
+
+test("off produces no plan and protected environment overrides fail closed", async () => {
+  const off = fixture({ contract: 1, env: {}, args: [], account: null, off: true });
+  const malformed = fixture({ contract: 1, env: { AGENTHUB_PROJECT_DIR: "/elsewhere" }, args: [], account: null, off: false });
+  try {
+    expect(await readSuiteLaunchPlan("codex", off.cwd, [], off.env)).toEqual({ status: "off" });
+    expect(await readSuiteLaunchPlan("codex", malformed.cwd, [], malformed.env)).toEqual({ status: "failed" });
+  } finally { off.close(); malformed.close(); }
+});
+
+test("a managed Kimi home wins and the rejected suite home reports its cause", async () => {
+  const f = fixture({ contract: 1, env: { KIMI_CODE_HOME: "/suite/work" }, args: [], account: "work", off: false });
+  try {
+    const logs: string[] = [];
+    const result = await applySuiteLaunchPlan("kimi", f.cwd, [], { ...f.env, KIMI_CODE_HOME: "/hub/usage-home" }, line => logs.push(line), true);
+    expect(result.env).toEqual({});
+    expect(result.account).toBeNull();
+    expect(logs).toEqual([result.notice!]);
+    expect(result.notice).toContain("quota reader share");
+  } finally { f.close(); }
+});
+
+test("a suite-selected Codex home reaches the native app-server and its quota comparison under one account label", async () => {
+  const f = fixture({ contract: 1, env: { CODEX_HOME: "/replaced-by-test" }, args: [], account: "work", off: false });
+  const suiteHome = join(f.cwd, "suite-home"), otherHome = join(f.cwd, "other-home");
+  const bin = join(f.cwd, "codex"), script = join(f.cwd, "codex.ts"), capture = join(f.cwd, "spawn-home");
+  const stateDir = join(f.cwd, "state");
+  const previous = { PATH: process.env.PATH, CODEX_HOME: process.env.CODEX_HOME };
+  let hub: Awaited<ReturnType<typeof startDaemon>> | undefined, person: ControlClient | undefined;
+  try {
+    for (const dir of [stateDir, suiteHome, otherHome]) mkdirSync(dir);
+    const asuite = join(f.cwd, "asuite");
+    writeFileSync(asuite, readFileSync(asuite, "utf8").replace("/replaced-by-test", suiteHome));
+    const fake = join(import.meta.dir, "../src/adapters/conformance/fakes/app-server.ts");
+    writeFileSync(bin, `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(script)} "$@"\n`, { mode: 0o700 });
+    writeFileSync(script, `
+      import { startFakeAppServer } from ${JSON.stringify(fake)};
+      const url = new URL(process.argv[process.argv.indexOf("--listen") + 1]!);
+      await Bun.write(${JSON.stringify(capture)}, process.env.CODEX_HOME ?? "");
+      startFakeAppServer(1, Number(url.port));
+    `);
+    delete process.env.CODEX_HOME;
+    process.env.PATH = [f.cwd, previous.PATH].filter(Boolean).join(":");
+    hub = await startDaemon({ cwd: f.cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+      config: { ...DEFAULT_CONFIG, codex_bin: bin, instances: { "codex-govern": { kind: "codex", roles: ["verifier"] } },
+        roster: { ...DEFAULT_CONFIG.roster, "codex-govern": true }, memory: { ...DEFAULT_CONFIG.memory, enabled: false },
+        pi: { ...DEFAULT_CONFIG.pi, auto_start: false } } });
+    person = await ControlClient.connect(stateDir, { role: "console", projectRoot: f.cwd });
+    expect(await person.request({ t: "start", peer: "codex-govern" })).toMatchObject({ ok: true });
+    expect(readFileSync(capture, "utf8")).toBe(suiteHome);
+    const renew = (callerHome: string) => person!.request({ t: "budget_renew", peer: "codex-govern", mode: "switched", callerHome });
+    expect(await renew(otherHome)).toMatchObject({ ok: false, homes: [{ peer: "codex-govern", result: "different" }] });
+    expect(await renew(suiteHome)).toMatchObject({ ok: true, account: "codex:work", homeComparison: "same" });
+  } finally {
+    person?.close();
+    await hub?.stop();
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    f.close();
+  }
+}, 10_000);
+
+test("the Claude terminal launch applies suite defaults with a visible MCP suppression", async () => {
+  const f = fixture({ contract: 1, env: { CLAUDE_CODE_SUBAGENT_MODEL: "fixture-subagent" },
+    args: ["--effort", "low", "--strict-mcp-config", "--mcp-config", "/suite/mcp.json"], account: null, off: false });
+  try {
+    const notices: string[] = [];
+    const result = await prepareClaudeTerminalLaunch(f.cwd, ["--model", "user/fixture"], f.env, line => notices.push(line));
+    expect(result.args).toEqual(["--effort", "low", "--model", "user/fixture"]);
+    expect(result.env.CLAUDE_CODE_SUBAGENT_MODEL).toBe("fixture-subagent");
+    expect(notices).toEqual([expect.stringContaining("enforced MCP restrictions do not apply")]);
+    expect(readFileSync(join(f.cwd, "asuite-args"), "utf8")).toContain("--\n--model\nuser/fixture\n");
+  } finally { f.close(); }
+});
+
+for (const scenario of ["matching home", "different home", "configuration conflict", "path in label"] as const) {
+  test(`Claude suite account evidence: ${scenario}`, async () => {
+    const f = fixture({ contract: 1, env: { CLAUDE_CONFIG_DIR: "/replace" }, args: [], account: "work", off: false });
+    const suiteHome = join(f.cwd, "suite"), otherHome = join(f.cwd, "other");
+    const stateDir = join(f.cwd, "state");
+    let hub: Awaited<ReturnType<typeof startDaemon>> | undefined;
+    const clients: ControlClient[] = [];
+    try {
+      mkdirSync(suiteHome); mkdirSync(otherHome);
+      const suite = join(f.cwd, "asuite");
+      writeFileSync(suite, readFileSync(suite, "utf8").replace("/replace", suiteHome));
+      const prepared = await prepareClaudeTerminalLaunch(f.cwd, [], f.env, () => {});
+      expect(prepared.env.CLAUDE_CONFIG_DIR).toBe(suiteHome);
+      const account = prepared.account!;
+      expect(account.label).toBe("work");
+      expect(JSON.stringify(account)).not.toContain(suiteHome);
+      hub = await startDaemon({ cwd: f.cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+        claudeUsagePollMs: 20,
+        config: { ...DEFAULT_CONFIG, accounts: scenario === "configuration conflict" ? { work: { kind: "claude", home: otherHome } } : undefined,
+          memory: { ...DEFAULT_CONFIG.memory, enabled: false }, pi: { ...DEFAULT_CONFIG.pi, auto_start: false } } });
+      const launchId = randomUUID();
+      writeFileSync(join(stateDir, claudeStateFile("claude-launch", "claude")), JSON.stringify({
+        instanceId: readControl(stateDir)!.instanceId, launchId,
+        suiteAccount: scenario === "path in label" ? { ...account, label: suiteHome } : account,
+      }), { mode: 0o600 });
+      const home = scenario === "different home" ? otherHome : suiteHome;
+      clients.push(await ControlClient.connect(stateDir, { role: "peer", peer: "claude", projectRoot: f.cwd, home, launchId }));
+      const person = await ControlClient.connect(stateDir, { role: "console", projectRoot: f.cwd });
+      clients.push(person);
+      writeFileSync(join(stateDir, "claude-usage.json"), JSON.stringify({
+        home: homeTag(home), peer: "claude", launchId, at: Date.now(),
+        rate_limits: { five_hour: { used_percentage: 23, resets_at: Date.now() + 60_000 } },
+      }));
+      const budget = async () => (await person.request({ t: "budget" })).budget;
+      const key = scenario === "matching home" ? "claude:work" : scenario === "configuration conflict" ? "claude:default" : "claude";
+      const deadline = Date.now() + 2000;
+      let rows = await budget();
+      while (rows[key]?.windows[0]?.used !== 0.23 && Date.now() < deadline) {
+        await Bun.sleep(20);
+        rows = await budget();
+      }
+      expect(rows[key]?.windows[0]?.used).toBe(0.23);
+      if (scenario !== "matching home") expect(rows["claude:work"]?.windows[0]?.used).toBeUndefined();
+    } finally {
+      for (const client of clients) client.close();
+      await hub?.stop();
+      f.close();
+    }
+  });
+}

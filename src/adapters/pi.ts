@@ -1,6 +1,6 @@
 import type { ModelOverrideSelection } from "./registry-types.ts";
 import { isNativeModelToken } from "./model-token.ts";
-import { buildPiLaunch } from "../pi/launch.ts";
+import { applyManagedPiLaunch, buildPiLaunch } from "../pi/launch.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -45,6 +45,7 @@ class PiPromptNotStarted extends Error {
 }
 class PiPromptUncertain extends Error {}
 export interface PiOptions {
+  suiteProjectRoot?: string;
   /** stateDir owns this native instance; hubStateDir retains the canonical daemon binding. */
   hubStateDir?: string;
   cwd: string; stateDir: string; cmd?: string[]; mode: "headless" | "tui"; backend: "auto" | "dgx" | "mlx"; sessionFile?: string; sessionId?: string;
@@ -592,7 +593,10 @@ export class PiPeer extends BasePeer {
     const extension = resolve(join(import.meta.dir, "../pi/extension.ts"));
     const inherited: NodeJS.ProcessEnv = {};
     for (const key of ["PATH", "HOME", "USER", "SHELL", "TMPDIR", "TERM", "TERM_PROGRAM", "LANG", "LC_ALL", "LC_CTYPE", "NO_COLOR", "CODEX_HOME"]) if (process.env[key]) inherited[key] = process.env[key];
-    this._tuiLaunch = buildPiLaunch({ ...this.opts, cmd, instance: this.id }, inherited, extension, bridge.port!, token);
+    const launch = buildPiLaunch({ ...this.opts, cmd, instance: this.id }, inherited, extension, bridge.port!, token);
+    const planned = await applyManagedPiLaunch(launch, this.opts.suiteProjectRoot ?? this.opts.cwd, inherited, message => this.opts.log?.(message));
+    if (this.stopping || this.server !== bridge) return;
+    this._tuiLaunch = planned.launch;
     const { cmd: bin, args, env } = this._tuiLaunch;
     if (this.opts.mode === "tui") { return; }
     // Its own process group, stopped as a whole (#115, as Codex's in #113).

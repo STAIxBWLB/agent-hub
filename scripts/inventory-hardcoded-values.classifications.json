@@ -2944,6 +2944,8 @@
   "src/hub/structure-scan.ts:scanSource:inline:sharedScopes.has=0#0": "contract",
   "src/hub/structure-scan.ts:structureNames:inline:line.slice=-2#0": "contract",
   "src/hub/structure-scan.ts:visit:inline:sharedScopes.has=0#0": "contract",
+  "src/hub/suite-launch-plan.ts:readOutput:inline:bytes > 64 * 1024=64 * 1024#0": "safety floor",
+  "src/hub/suite-launch-plan.ts:signal:inline:AbortSignal.timeout=300#0": "operational",
   "src/hub/supervision-proposals.ts:MAX_PROPOSAL_READ:constant:MAX_PROPOSAL_READ=50#0": "operational",
   "src/hub/supervision-proposals.ts:MAX_PROPOSAL_ROWS:constant:MAX_PROPOSAL_ROWS=400#0": "operational",
   "src/hub/supervision-proposals.ts:detail:inline:error.message.slice=200#0": "safety floor",

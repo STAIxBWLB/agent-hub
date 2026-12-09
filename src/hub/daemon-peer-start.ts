@@ -1,3 +1,5 @@
+import { kimiUsageHome } from "./kimi-usage.ts";
+import { applySuiteLaunchPlan, isGovernedKind } from "./suite-launch-plan.ts";
 import type { ModelOverrideLatches } from "./model-overrides.ts";
 import type { PermissionResult } from "./daemon-capability-runtime.ts";
 import type { TextProjections } from "./text-projection.ts";
@@ -163,6 +165,12 @@ export function createDaemonPeerStart(scope: DaemonPeerStartScope) {
   }
   async function startBuiltinAcp(adapter: AdapterDefinition, peer: string, args: Parameters<typeof scope.startPeerBody>[1], executionCwd: string, startCurrent: (() => void) | undefined): Promise<Record<string, unknown>> {
     const cmd = adapter.start.acpCommand!(scope.config.kimi_cmd, args.model);
+    const managedHome = { KIMI_CODE_HOME: kimiUsageHome(scope.opts.kimiHome) };
+    const nativeEnv = { ...process.env, ...scope.ctx.env, ...managedHome };
+    const plan = isGovernedKind(adapter.kind) ? await applySuiteLaunchPlan(adapter.kind, scope.opts.cwd,
+      [...cmd.slice(1).filter(arg => arg !== "acp"), ...(args.sessionId ? ["--session", args.sessionId] : [])],
+      nativeEnv, scope.log, true) : undefined;
+    startCurrent?.();
     scope.actionBudgets.revoke(peer); // a new owner never inherits the allowance of the one it replaces, even for the same session id
     startCurrent?.();
     const kimi: AcpPeer = adapter!.start.create!({ instance: peer, projectRoot: scope.opts.cwd, stateDir: scope.opts.stateDir, kindConfig: scope.config, permission: scope.permissionMode(peer), mcpServers: [], daemon: DAEMON_PORTS["acp"]({
@@ -176,7 +184,7 @@ export function createDaemonPeerStart(scope: DaemonPeerStartScope) {
       permissionMode: scope.permissionMode(peer),
       ...(args.model ? { launchModel: args.model } : {}),
       ...(args.sessionId ? { resumeSessionId: args.sessionId } : {}),
-      cwd: executionCwd, env: scope.ctx.env,
+      cwd: executionCwd, env: { ...plan?.env, ...scope.ctx.env, ...managedHome },
       watchdogMs: scope.config.watchdog_ms,
       onPermission: scope.onPermission,
       // The hub's own tools pass without a console prompt, as Codex's do (approval_mode below; issue #72).
@@ -304,10 +312,16 @@ export function createDaemonCodexAppserver(scope: CodexAppserverScope) {
   return async function codexAppserverStart(args: { model?: string; route?: string; mode?: "headless" | "tui"; backend?: "auto" | "dgx" | "mlx"; sessionId?: string; sessionFile?: string; replaceSession?: boolean; fresh?: boolean; unattended?: boolean; providerProfile?: string; }, peer: string, startCurrent: (() => void) | undefined, adapter: AdapterDefinition, executionCwd: string): Promise<Record<string, unknown>> {
     if (args.unattended && scope.permissionMode(peer) !== "ask") return { ok: false, error: "Codex --unattended cannot take a non-ask mode; run ahub permission codex ask first, or restart without --unattended" };
     let codexSteering = false;
+    const accountEnv = scope.instanceAccountEnv(peer);
+    // The suite accepts native user choices here. The app-server verb and the hub's own MCP overrides are added below.
+    const plan = await applySuiteLaunchPlan("codex", scope.opts.cwd,
+      [...(args.model ? ["--model", args.model] : []), ...(args.sessionId ? ["resume", args.sessionId] : [])],
+      { ...process.env, ...scope.ctx.env, ...accountEnv }, scope.log, true);
+    startCurrent?.();
     scope.actionBudgets.revoke(peer);
     startCurrent?.();
     const codex: CodexPeer = adapter!.start.create!({ instance: peer, projectRoot: scope.opts.cwd, stateDir: scope.opts.stateDir, kindConfig: scope.config, permission: scope.permissionMode(peer), mcpServers: [], daemon: DAEMON_PORTS["codex-appserver"]({
-      activityServers: codexActivityServers(scope.instanceAccountEnv(peer)?.CODEX_HOME || process.env.CODEX_HOME?.trim() || join(homedir(), ".codex"), executionCwd),
+      activityServers: codexActivityServers(accountEnv?.CODEX_HOME || scope.ctx.env.CODEX_HOME || plan.env.CODEX_HOME || process.env.CODEX_HOME?.trim() || join(homedir(), ".codex"), executionCwd),
       getModelOverride: () => scope.modelSelection(peer),
       onNativeModelApplied: model => { if (!scope.stopping && scope.bus.peers.get(peer) === codex && isNativeModelToken(model)) {
         try { scope.modelLatches.observeNative(peer, codex, model); } catch { scope.modelLatches.forget(peer); }
@@ -372,18 +386,19 @@ export function createDaemonCodexAppserver(scope: CodexAppserverScope) {
       bin: scope.config.codex_bin,
       // The hub spawns this app-server, so it can give Codex the task tools without touching ~/.codex/config.toml
       // (verified: app-server honours -c mcp_servers.* and the server reaches "ready").
-      extraArgs: [
+      extraArgs: [...plan.args, ...[
         ["command", '"bun"'],
         ["args", JSON.stringify(["run", scope.SERVER_JS])],
         ["env", `{${Object.entries(scope.toolEnv(peer)).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ")}}`],
         ...scope.HUB_TOOLS.map((name) => [`tools.${name}.approval_mode`, '"approve"']),
-      ].flatMap(([k, v]) => ["-c", `mcp_servers.agent-hub.${k}=${v}`]),
+      ].flatMap(([k, v]) => ["-c", `mcp_servers.agent-hub.${k}=${v}`])],
       preamble: scope.sessionRoleContract(peer),
       onUsage: (rateLimits, hard, accountUsage, origin) => { const windows = readNativeQuota(adapter, rateLimits); if (windows) scope.budget.report(peer, windows, hard, Date.now(), accountUsage, origin); },
       usagePause: { current: () => scope.budget.record(peer) !== undefined, subscribe: changed => scope.budget.watchPause(peer, changed) },
       usagePollMs: scope.config.budget.poll_min * 60_000,
       cwd: executionCwd,
-      env: { ...scope.ctx.env, ...(scope.instanceAccountEnv(peer) ?? {}) },
+      env: { ...plan.env, ...scope.ctx.env, ...accountEnv },
+      ...(plan.account ? { accountLabel: plan.account } : {}),
       watchdogMs: scope.config.watchdog_ms,
       log: scope.log,
     }) }) as CodexPeer;

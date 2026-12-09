@@ -1,0 +1,15 @@
+# Agent Hub consumer of govern apply v1
+
+Agent Hub uses the apply output tagged in agent-suite v0.1.20. The schema, examples and SHA256SUMS in [govern-apply-v1](govern-apply-v1/) are copied from that tag.
+
+The companion `ahub launch-line` stays process-free and retains its output contract. The governor applies when the returned `ahub <kind>` command runs. The native launch boundary requests `asuite govern plan <kind> --cwd <project> --apply --json -- <original arguments>`. It accepts contract 1 and validated overrides. The person's and the launcher's settings take precedence over the plan. A missing, failed or timed-out governor leaves launch settings unchanged and reports the fallback once. The deadline is 300 ms. An off governor returns no overrides.
+
+A hub-managed Pi start passes its daemon-owned `PI_CODING_AGENT_DIR` to the governor as a preset. Pi continues to use that directory, and the hub records a suite account label only when it applies the corresponding suite account home. A managed Pi start has no suite account label.
+
+A hub-managed Claude MCP binding takes precedence over a suite MCP profile. Agent Hub omits the strict profile arguments and keeps the remaining applicable settings. The actual launch reports the suppression on stderr or in the hub log. The suite's enforced MCP restrictions do not apply to that session. Without a hub-managed binding, the suite MCP profile arguments are retained unchanged.
+
+Managed Kimi uses the same data home as the hub's Kimi usage reader. The governor sees that home as a preset. If a plan nevertheless names a Kimi home, the hub reports that it kept the reader's home. It records no suite account label for that start. Multiple managed Kimi homes require separate usage accounting.
+
+A managed Codex app-server uses one account environment for its native process, activity sources and quota comparisons. The recorded suite label corresponds to that environment's applied home.
+
+Claude terminal launches record the suite account label with a hash of the selected home as typed and as resolved on disk. The authenticated channel hello must match that evidence before the hub can attribute quota to the suite account. The hub's account configuration takes precedence. A mismatched home or configuration conflict uses the existing account lookup and emits one notice per launch.

@@ -30,7 +30,7 @@ export function createQwenDual(ctx: CreateContext): PeerAdapter {
   if (!("qwenDual" in ctx.daemon)) throw new Error("Qwen TUI requires its dual-output transport options");
   if (ctx.permission === "read-only") throw new Error("Qwen has no verified read-only permission mapping");
   const { QwenDualPeer } = require("../qwen-dual.ts") as typeof import("../qwen-dual.ts");
-  return new QwenDualPeer(ctx.instance, ctx.daemon.qwenDual);
+  return new QwenDualPeer(ctx.instance, { ...ctx.daemon.qwenDual, suiteProjectRoot: ctx.projectRoot });
 }
 
 export function createPi(ctx: CreateContext): PeerAdapter {
@@ -38,7 +38,7 @@ export function createPi(ctx: CreateContext): PeerAdapter {
   if (ctx.permission === "read-only") throw new Error("Pi has no verified read-only permission mapping");
   const { PiPeer, PiVersionRefusal, piVersionAsync } = require("../pi.ts") as typeof import("../pi.ts");
   const options = ctx.daemon.pi;
-  return new PiPeer(ctx.instance, options, async () => {
+  return new PiPeer(ctx.instance, { ...options, suiteProjectRoot: ctx.projectRoot }, async () => {
     const command = piCommand(options.cmd);
     const verdict = await piVersionAsync(command, options.cwd);
     if (!verdict.ok) throw new PiVersionRefusal(verdict);
