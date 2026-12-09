@@ -109,7 +109,7 @@ export interface ClaudeLaunchRecord extends Record<string, unknown> {
   executionCwd?: string;
 }
 
-export interface ClaudeLaunchPublication { recorded: boolean; warning?: string; }
+interface ClaudeLaunchPublication { recorded: boolean; warning?: string; }
 
 /** Native attestation alone is serialized; managed hook metadata never waits on this lock. */
 async function withClaudeLaunchRecord(stateDir: string, action: () => void): Promise<ClaudeLaunchPublication> {
@@ -187,6 +187,7 @@ function privateClaudeNative(stateDir: string, launch: ClaudeLaunchRecord): { fi
     return { file, stat, record };
   } catch { return; }
 }
+// used-by: test/permission-modes.test.ts
 export function readClaudeNative(stateDir: string, launch: ClaudeLaunchRecord): ClaudeLaunchRecord | undefined {
   return privateClaudeNative(stateDir, launch)?.record;
 }
@@ -197,6 +198,7 @@ function removeClaudeNative(stateDir: string, launch: ClaudeLaunchRecord): void 
 }
 
 /** Never attach an old child's identity to a replacement launch, even when its spawn callback arrives later. */
+// used-by: test/permission-modes.test.ts
 export async function recordClaudeNative(stateDir: string, launch: ClaudeLaunchRecord, pid: number, signature: string, report?: (warning: string) => void): Promise<boolean> {
   let recorded = false;
   const publication = await withClaudeLaunchRecord(stateDir, () => {

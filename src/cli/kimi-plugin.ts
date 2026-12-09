@@ -110,6 +110,7 @@ export function kimiPluginPreview(home: string, hookScript: string): { file: str
   return { file: join(home, "plugins", "managed", ID), changed: true, action: "only after Kimi 2.5.2 is confirmed, install the launch-scoped completion plugin and remove it on exit; other versions keep the existing TUI with no plugin" };
 }
 
+// used-by: test/kimi-plugin.test.ts
 export function kimiPluginPlan(options: KimiPluginOptions): { file: string; changed: boolean; action: string } {
   const current = plan(options);
   return { file: current.managed, changed: current.changed, action: current.changed ? "create or update the launch-scoped Kimi plugin" : "keep the launch-scoped Kimi plugin" };

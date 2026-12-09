@@ -17,6 +17,7 @@ interface InitCheckDiscovery { names: string[]; source: "CI" | "workflows" | "un
 const validNames = (names: unknown[]): names is string[] => names.length > 0 && names.length <= 32 && names.every(name => typeof name === "string" && name.trim() === name && name.length > 0 && name.length <= 120 && !/[\p{Cc}]/u.test(name));
 
 /** Literal block-style jobs only. ponytail: expressions, matrices and YAML aliases need an explicit override until a bounded YAML resolver is specified. */
+// used-by: test/init-required-checks.test.ts
 export function workflowCheckNames(text: string): string[] | undefined {
   const lines = text.split(/\r?\n/), start = lines.findIndex(line => /^jobs:\s*(?:#.*)?$/.test(line));
   if (start < 0) return undefined;

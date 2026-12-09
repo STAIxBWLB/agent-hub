@@ -5,9 +5,10 @@ import { ROADMAP_FORMS } from "./roadmap-usage.ts";
 import { paint, wrap, Report as LayoutReport, type Span } from "./report-layout.ts";
 
 /** One usage form of `ahub help`: the usage starts with `ahub <command>`, alternatives joined by `|`. */
-export interface HelpEntry { section: string; usage: string; description: string; /** #1504: the overview row of a native agent, from the third element of its definition's `cli.usage` entry; never a table in this file that names a peer. */ summary?: string }
+interface HelpEntry { section: string; usage: string; description: string; /** #1504: the overview row of a native agent, from the third element of its definition's `cli.usage` entry; never a table in this file that names a peer. */ summary?: string }
 
 /** #1405: one source for the probe usage, read by `ahub help` and by the refusal of a malformed probe command. */
+// used-by: test/guidance-probe-usage.test.ts
 export const GUIDANCE_PROBE_USAGE = {
   register: "register --file <json> [--json]",
   start: "start --id <hash> --revision <n> [--variant <variant-id>] [--json]",
@@ -249,6 +250,7 @@ type HelpDefinition = Pick<AdapterDefinition, "kind" | "projection" | "instances
   cli: Pick<AdapterDefinition["cli"], "usage">;
 };
 
+// used-by: test/guidance-probe-usage.test.ts
 export function helpEntries(definitions: readonly HelpDefinition[] = Object.values(NATIVE_CLI_HELP)): readonly HelpEntry[] {
   const byKind = new Map(definitions.map(definition => [definition.kind, definition]));
   const order = [...definitions].sort((left, right) => compareNativeRank(left.projection?.helpRank, right.projection?.helpRank))
@@ -316,7 +318,7 @@ function firstClause(description: string, max: number): string {
   return `${out.replace(/[,:;\s]+$/, "")}...`;
 }
 /** One overview row: the command words an entry documents (`pause|resume`), and its one-line summary. */
-export interface OverviewRow { section: string; name: string; summary: string }
+interface OverviewRow { section: string; name: string; summary: string }
 export function helpOverviewRows(entries: readonly HelpEntry[] = HELP): OverviewRow[] {
   const shown = new Set<string>(), rows: OverviewRow[] = [];
   for (const entry of entries) {
@@ -335,6 +337,7 @@ export function helpOverviewRows(entries: readonly HelpEntry[] = HELP): Overview
  * (`test/help.test.ts` runs each against the dispatch table and the usage). A native agent's example is derived from its definition's usage, never named here.
  * Internal commands (`daemon`, `recovery-run`, `manager`, `facts`) have none: nobody types them.
  */
+// used-by: test/help.test.ts
 export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
   specs: ["ahub specs check --require-fresh", "ahub specs covers src/cli/help.ts"], worktrees: ["ahub worktrees tidy"], "--project": ["ahub --project ../other-repo status"],
   projects: ["ahub projects --json"], "--live-test": ["ahub --live-test status"], setup: ["ahub setup --agents claude,codex"], init: ["ahub init --profile dev --sdlc advise --dry-run --json"],
@@ -370,7 +373,7 @@ function nativeExample(command: string, entries: readonly HelpEntry[]): string[]
 }
 
 /** A flag of a command's usages: its value shape as the usage writes it, and the subcommand forms it appears in (empty for the command's base form). */
-export interface HelpFlag { flag: string; shape: string; /** `=` or a space: how the usage joins the flag and its value, kept so the Flags line reads as the usage does. */ joiner: "=" | " "; forms: string[] }
+interface HelpFlag { flag: string; shape: string; /** `=` or a space: how the usage joins the flag and its value, kept so the Flags line reads as the usage does. */ joiner: "=" | " "; forms: string[] }
 const FLAG = /(?<![\w-])(-{1,2}[A-Za-z][A-Za-z0-9-]*)(?:=([^\s\]()]+)| (<[^>]+>|[A-Z][A-Za-z]*\b|N\b|[a-z0-9_,.-]+(?:\|[a-z0-9_,.<>-]+)+))?/g;
 /** Every flag the usages of `command` name, in the order they first appear, once each. */
 export function helpFlags(command: string, entries: readonly HelpEntry[] = HELP): HelpFlag[] {
@@ -401,6 +404,7 @@ export function helpFlags(command: string, entries: readonly HelpEntry[] = HELP)
  * A key is a flag, or `<command> <flag>` where one command's flag is for something other than the flag's own entry. A flag with no entry (one a definition outside this
  * file adds) falls back to the forms that take it, and `test/help.test.ts` fails a flag of any command in this file that has no line.
  */
+// used-by: test/help.test.ts
 export const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "export --read-only": "read event metadata without the daemon",
   "export --format": "jsonl for a read-only cursor export",
@@ -469,8 +473,10 @@ export const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "task --revision": "refuse if the task has moved on", "agents --as": "kind name to write instead of the preset id", "study --revision": "revision of the evidence to read", "usage --by": "peer, task, issue, pr, release, day or model", "report --by": "group by task", "check-path --peer": "the peer asking (default: this one)",
 };
 /** The widest a flag's line may be, except the standard's two flags: it sits beside the longest label (30 cells and a gap) within 80 columns. */
+// used-by: test/help.test.ts
 export const FLAG_LINE = 46;
 /** What `command` says its `flag` is for: its own entry first, then the flag's. */
+// used-by: test/help.test.ts
 export function flagDescription(command: string, flag: string): string | undefined {
   return FLAG_DESCRIPTIONS[`${command} ${flag}`] ?? FLAG_DESCRIPTIONS[flag];
 }

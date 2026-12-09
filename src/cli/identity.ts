@@ -14,6 +14,7 @@ function builtinCliPolicy(kind: string): Pick<AdapterDefinition, "cli"> | undefi
 
 
 /** Recovery reads this declaration before delegating to another package's CLI. */
+// used-by: src/cli/upgrade-runtime.ts
 export const LIVE_TEST_SUPPORTED = true;
 
 /** Presentation prefixes cannot hide a person's recovery action from authorization. */
@@ -72,7 +73,7 @@ export function liveTestRefusal(command: string, args: readonly string[], contex
     || command === "peer";
 }
 
-export type CliIdentity =
+type CliIdentity =
   | { role: "console" }
   | { role: "tools"; peer: string }
   | { role: "invalid"; reason: string };
@@ -96,9 +97,11 @@ export function detectCliIdentity(env: Readonly<Record<string, string | undefine
   return peer === undefined ? { role: "console" } : { role: "tools", peer };
 }
 
+// used-by: test/identity.test.ts
 export type PeerCommandAccess = "allowed" | "conductor" | "console";
 
 /** #1522: the `ahub memory` subcommands an agent shell runs (reads, and the changes amem records under the agent's own name). Anything else in the family stays the person's. */
+// used-by: test/memory-agent-shell.test.ts
 export const AGENT_MEMORY_SUBS: readonly string[] = ["list", "search", "show", "suggestions", "machine", "sync", "import", "dedupe", "promote", "demote", "forget", "supersede", "rebuild", "decay", "declined"];
 /** The ones that change memory and record an actor: `memoryCommand` runs these under the agent's attribution. Reads and the two review previews run unchanged. */
 export const AGENT_MEMORY_RECORDING_SUBS: readonly string[] = ["sync", "import", "dedupe", "promote", "demote", "forget", "supersede", "rebuild"];
@@ -301,6 +304,7 @@ export function cliCommandLabel(command: string, args: readonly string[], catalo
  * #711: a hub refusal that only the person or the task's own reviewer could have avoided ("only its reviewer (user) or the console user can do that",
  * "only the person may ..."). The wording is the hub's, so this reads it and never invents it: anything else gets no extra line.
  */
+// used-by: test/console-review.test.ts
 export const personOnlyRefusal = (error: string): boolean => /\bonly\b[^.]*\b(?:console user|the person)\b/i.test(error);
 
 /**

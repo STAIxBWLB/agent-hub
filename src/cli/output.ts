@@ -22,6 +22,7 @@ import { queueResolveChoices, queueResolveCommand } from "../hub/person-command.
 
 export interface DoctorCheck { section: "Tools" | "Hub" | "Config" | "Models" | "Memory"; level: "ok" | "warn" | "fail" | "unknown"; name: string; detail: string }
 
+// used-by: test/reviewer-admission-daemon.test.ts
 export interface StatusOutput {
   attentionItems?: readonly NeedItem[];
   /** #1807: a new hub reports its startup-bound range and whether settings reach below its floor. */
@@ -59,8 +60,8 @@ export interface StatusOutput {
   tasks?: Record<string, number>; personRun?: number[]; models?: { backends?: any[] }; permissionDefaults?: any[]; deliveryError?: string; reviewInputHealth?: { state?: string; cause?: string | null }; crash?: string[];
 }
 /** `peers`: one note per peer that shows no number, and why (no quota, nothing read yet); absent from an older hub. */
-export interface BudgetOutput { budget: Record<string, any>; gate?: number; review?: { gate: ReviewGate; unknown_quota: ReviewUnknownQuota; rule: string }; peers?: { peer: string; kind?: string; note: string }[] }
-export interface RosterRow { peer: string; on: boolean; startMode: string; state: string; queued: number; tasks: number }
+interface BudgetOutput { budget: Record<string, any>; gate?: number; review?: { gate: ReviewGate; unknown_quota: ReviewUnknownQuota; rule: string }; peers?: { peer: string; kind?: string; note: string }[] }
+interface RosterRow { peer: string; on: boolean; startMode: string; state: string; queued: number; tasks: number }
 export function renderRuntimeModels(models: readonly RuntimeModelStatus[], columns?: number): Span[][] {
   const out = rows(["PEER", "EFFECTIVE MODEL", "SOURCE", "STATE"], models.map(row => [span(row.peer, "info", true), span(row.effectiveModel ?? "not reported"), span(row.source), span(row.pendingNextTurn ? "pending next turn" : "current")]), columns);
   for (const row of models) {
@@ -73,7 +74,7 @@ export function renderRoster(data: RosterRow[], columns?: number): Span[][] {
   return rows(["PEER", "ROSTER", "START", "STATE", "Q", "TASKS"], data.map(row => [span(row.peer, "info", true), span(row.on ? "on" : "off", row.on ? "success" : "muted", true), span(row.startMode, undefined, true), span(row.state, stateTone(row.state), true), span(row.queued, undefined, true), span(row.tasks, undefined, true)]), columns);
 }
 /** #1411 T2: who holds which flow role as the running hub settled them, from its status reply. */
-export interface RolesView {
+interface RolesView {
   peers: { peer: string; roles: string[] }[];
   planner: { peers: string[]; source: string } | null;
   reviewFallback: { required: boolean; sameFamily: string } | null;
@@ -436,11 +437,12 @@ export function renderStatus(data: StatusOutput, columns?: number, now = Date.no
   return out;
 }
 /** One thing on `ahub status` that needs action: a marker, the finding, and the exact next command when the fix is known. */
-export interface AttentionItem { marker: "fail" | "warn"; text: string; next?: string }
+interface AttentionItem { marker: "fail" | "warn"; text: string; next?: string }
 /**
  * CLI output standard v1: every item of the status data that needs a person or an agent to act, in one list. Facts stay out; a row that is only information
  * is not here. A next step is given only where the command is complete and copyable (no placeholder), never invented.
  */
+// used-by: test/status-default-view.test.ts
 export function statusAttention(data: StatusOutput, now = Date.now()): AttentionItem[] {
   const items: AttentionItem[] = [];
   const add = (marker: AttentionItem["marker"], text: string, next?: string) => { items.push({ marker, text: flat(text), ...(next ? { next } : {}) }); };
@@ -568,6 +570,7 @@ export function renderStatusDefault(data: StatusOutput, columns?: number, now = 
 const STAGE_CODES: [string, string][] = [["issue identity missing", "issue?"], ["PR identity missing", "PR?"], ["PR is not open", "PR closed"], ["current PR evidence unknown", "PR state?"],
   ["required check", "CI?"], ["local gate", "gate?"], ["current head has not been reviewed", "review?"], ["GitHub review approval", "approval?"], ["review requests", "requests?"],
   ["review threads", "threads?"], ["open important review findings", "findings"], ["person may inspect merge readiness", "ready"]];
+// used-by: test/board-compact.test.ts
 export function stageCode(next: string): string {
   const known = STAGE_CODES.find(([prefix]) => next.startsWith(prefix));
   return known ? known[1] : width(next) <= 12 ? next : characters(next).slice(0, 9).join("") + "...";
@@ -727,7 +730,7 @@ export function renderBoardColumns(tasks: any[], peers: Record<string, BoardPeer
 /** The standard's cap for every non-flexible text column (docs/design/cli-output.md, Layout grammar: Table). */
 const COLUMN_CAP = 32;
 /** A text longer than `cells` keeps its start and its end and drops the middle: `~/Library/.../home`. Never cuts inside a grapheme. */
-export function shortenMiddle(text: string, cells: number): string {
+function shortenMiddle(text: string, cells: number): string {
   const value = flat(text);
   if (width(value) <= cells || cells < 5) return value;
   const units = [...graphemes.segment(value)].map(part => part.segment), room = cells - 3;
@@ -907,7 +910,7 @@ export function renderReport(report: Report | TaskReport, columns?: number, now 
 // ---- ahub usage (#683 U2): every number names its source; an unknown number prints `unknown`, never 0 ----------------------------------------------
 const SOURCE_NAME: Record<Counter["source"], string> = { native: "native", count: "hub count", manual: "manual", partial: "partial, at least", unknown: "unknown" };
 /** `1234 (native)`, `1234 (hub count)`, or `unknown`: a missing counter is never shown as zero. */
-export const usageNumber = (c: Counter): string => c.value === null ? "unknown" : `${c.value} (${SOURCE_NAME[c.source]})`;
+const usageNumber = (c: Counter): string => c.value === null ? "unknown" : `${c.value} (${SOURCE_NAME[c.source]})`;
 const usageCell = (c: Counter): OutputCell => c.value === null ? span("unknown", "muted") : span(usageNumber(c), "number");
 
 export function renderUsage(result: UsageResult, columns?: number): Span[][] {

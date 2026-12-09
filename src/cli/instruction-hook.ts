@@ -5,7 +5,7 @@ import { canonicalInstruction, instructionHash } from "../hub/instruction-receip
 
 const MAX_HOOK_BYTES = 1024 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export type InstructionHookMessage =
+type InstructionHookMessage =
   | { t: "instruction_hook"; op: "pending"; session: string; promptId: string; transcript: string; home: string; cwd: string; hash: string }
   | { t: "instruction_hook"; op: "stop"; session: string };
 

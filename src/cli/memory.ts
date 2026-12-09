@@ -94,6 +94,7 @@ function createHubMemorySyncPolicy(cwd: string, home: string, boundProject: stri
 }
 
 /** Preserve any trusted caller's stricter sync screen and bind its epoch into the host policy stamp. */
+// used-by: test/memory-sync-cli-policy.test.ts
 export function composeMemorySyncOptions(host: Pick<SyncOptions, "screen" | "policyVersion">, caller?: Omit<SyncOptions, "remote">, canonical = false): Omit<SyncOptions, "remote"> {
   return {
     ...caller,
