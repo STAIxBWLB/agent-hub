@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Claude Code 2.1.341 is verified for the headless implementer: the 26 model-free native transport and host-wrapper cases pass and match the 2.1.337 control (Refs #888).
+
 ## 0.58.0
 
 - Release N-1 for 0.58.x is published 0.57.0, which declares agent-mem `>=0.50.0 <1.0.0`; its fixture lock pins the 0.50.0 that the 0.57.0 release resolved (with agent-review 0.24.0, cli-output 0.1.6 and mcp-stdio 1.2.1 and 1.3.0), with control protocol 17 (descriptor floor 16). Wire and protocol, `hub.db` format, memory store formats, settings and MCP tools are unchanged and compatible both ways. Both releases pin agent-review 0.24.0, so the shared AREV ledger is read and written by the same code. A 0.57.0 CLI lacks `ahub export --read-only` and `ahub launch-line --command`. The N-1 fixture and matrix pin that package; the separate protocol-16 fixture stays at 0.25.0.
