@@ -1,3 +1,7 @@
+import { dispatchAuthenticatedControl } from "./daemon-control-message.ts";
+import { createDaemonDashboardSnapshot } from "./daemon-dashboard-snapshot.ts";
+import { createDaemonConfiguration } from "./daemon-configuration.ts";
+import { createDaemonStop } from "./daemon-stop.ts";
 import { createDaemonPeerStart } from "./daemon-peer-start.ts";
 import { createDaemonOperationalView } from "./daemon-operational-view.ts";
 import { createDaemonProfileUsage } from "./daemon-profile-usage.ts";
@@ -28,7 +32,6 @@ import { createDaemonStartupMemory } from "./daemon-startup-memory.ts";
 import { createStartupResearch } from "./daemon-startup-research.ts";
 import { hostedControlWebSocket, type HostLaunchOptions } from "./host.ts";
 import { PiRestartLedger, piExitReason, piRestartableReason } from "./pi-exit-policy.ts";
-import { dispatchControlMessage } from "./control/dispatch.ts";
 import { PeerActivityTracker } from "./peer-activity.ts";
 import { TriageAdec } from "./adec-triage.ts";
 import { codexActivityServers } from "../adapters/definitions/native-activity.ts";
@@ -92,7 +95,6 @@ import { projectedDiff } from "./projected-diff.ts";
 import { listenWithoutPortCollision } from "./listen.ts";
 import { needs, type NeedsInput } from "../ui/needs.ts";
 import { overviewModel } from "../ui/overview-model.ts";
-import { loadPetConfig } from "../pet/config.ts";
 import { matchesPolicy, policyPaths } from "./path-policy.ts";
 import { gitAuditSource, checkoutAuditSource } from "./audit-source.ts";
 import { buildReviewBrief, recordHubReviewFromBrief, withCodeSymbols } from "./review-brief.ts";
@@ -115,7 +117,7 @@ import { claudePeer as defaultChannelPeer, claudeStateFile, isClaudeSessionUuid,
 import { rosterAllows, type PeerRoster } from "./roster.ts";
 import { KNOWN_PEERS, OPTIONAL_PEERS, PLANNER_PEERS, SUPPORTED_PEERS, START_MODE_PEERS, isSupportedPeer, STARTABLE_PEERS, isStartablePeer } from "../adapters/registry.ts";
 import { databaseBusySite, isDatabaseBusy, RecoveryDatabaseBusy } from "./recovery-error.ts";
-import { ADAPTERS, retainNativeRouting, DAEMON_PORTS, definitionOf, createProjectAdapterCatalog, isFixedBuiltinDefinition } from "../adapters/registry.ts";
+import { ADAPTERS, DAEMON_PORTS, definitionOf, createProjectAdapterCatalog, isFixedBuiltinDefinition } from "../adapters/registry.ts";
 import { KNOWN_PEERS as BASE_KNOWN_PEERS, SUPPORTED_PEERS as BASE_SUPPORTED_PEERS, STARTABLE_PEERS as BASE_STARTABLE_PEERS } from "../adapters/registry.ts";
 import type { NativeFactsTranscript } from "../adapters/registry-types.ts";
 import type { ReviewScope } from "./review-scope.ts";
@@ -126,7 +128,7 @@ import { presetStatusById } from "../adapters/presets.ts";
 import { normalizeCodexObservation } from "./progress.ts";
 import type { NativeToolObservation as ToolObservation } from "./progress.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, fstatSync, mkdirSync, readFileSync, renameSync, rmSync, watchFile, unwatchFile, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, fstatSync, mkdirSync, readFileSync, renameSync, watchFile, unwatchFile, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { homedir } from "node:os";
 import { runCheck } from "./checks.ts";
@@ -140,9 +142,9 @@ import { RunTracker, outcomeOf, settleVerdict, type Run } from "./completions.ts
 import { resultDetail, type ResultDetail } from "./completion-detail.ts";
 import { CompletionStore } from "./completions-store.ts";
 import { roadmapConfig } from "./roadmap.ts";
-import { ALL_MACHINE_LOCAL, configRefusal, configRepositoryPresent, configTracked } from "./config-trust.ts";
+import { configRefusal } from "./config-trust.ts";
 import { instructedExecution, type InstructedExecution } from "./instructed-exact.ts";
-import { authorizeConfigLeaf, configApply, configIdentityScope, configChanges, validateEffectiveConfig, validateRawConfig } from "./config-apply.ts";
+import { validateEffectiveConfig, validateRawConfig } from "./config-apply.ts";
 import { resolveSettledRoles } from "./settled-roles.ts";
 import { CONFIG_SOURCE_FILES, configFingerprint, configSourceTexts, parseConfigSources, type ConfigSources } from "./config-reload.ts";
 import { recoveryRoutingFallback } from "./recovery-policy.ts";
@@ -189,7 +191,7 @@ import { Capture } from "../memory/capture.ts";
 import { CorpusIndex } from "./corpus.ts";
 import { corpusEvidence } from "./corpus-evidence.ts";
 import { Briefs, preferRecordItems, type NativeItem, type BriefTask } from "../memory/brief.ts";
-import { Board, isClosedTaskState, taskProposalAt, taskHasStarted, type Task, type TaskClass } from "./board.ts";
+import { Board, isClosedTaskState, taskProposalAt, type Task, type TaskClass } from "./board.ts";
 import { readNativeQuota } from "./budget.ts";
 import type { QuotaRow } from "./pace.ts";
 import { remoteEnvelope, HUB } from "./envelope.ts";
@@ -209,7 +211,7 @@ import { launcherPreview } from "../cli/preview.ts";
 import { AssignmentUndeliveredError, ESCALATE_AFTER, Tasks } from "./tasks.ts";
 import { DIGEST, Inference, screenPii, type PiiVerdict } from "./inference.ts";
 import { ASK_NOTE_TITLE, RUN_START } from "./ask.ts";
-import { currentRouting, OVERLAY_FILE, overlayToml, parseRouting, routingText, type Routing } from "./routing.ts";
+import { currentRouting, OVERLAY_FILE, parseRouting, routingText, type Routing } from "./routing.ts";
 import { type AutonomyConsentValues } from "./autonomy-consent.ts";
 import { insideRoot } from "./path-policy.ts";
 import { autonomyPreset, planAutonomy, autonomyRemovalKeys, autonomyStatus, type AutonomyEnvironment, type AutonomyPeer } from "./autonomy.ts";
@@ -222,20 +224,19 @@ import { attribute, deliveryTask, type TaskAttribution } from "./attribution.ts"
 import { ACCEPTED_SETTLE_TIMEOUT_REASON } from "./delivery-journal.ts";
 import { assertHubDbCompatible } from "./db-schema.ts";
 import { type DashboardSession } from "./ui.ts";
-import { codeGroup } from "./task-code-group.ts";
 import { ControlClient, DAEMON_FEATURES, PROTOCOL, PROTOCOL_MIN, stateDirFor } from "./control-client.ts";
 import { negotiateProtocol, protocolWindow } from "./protocol-window.ts";
 import { attachEvent, originOf, type Origin } from "./provenance.ts";
 import { mintSessionId, sessionGate } from "./session-identity.ts";
 import { MAX_HOP, isInvocationKind, newEnvelope, replyParent, sanitize, USER, type Envelope, type PeerId } from "./envelope.ts";
-import { BasePeer, type PeerAdapter, type PeerTakeoverClaim } from "./peers.ts";
+import { type PeerAdapter, type PeerTakeoverClaim } from "./peers.ts";
 import { ClaudeTodoSource, DoingTracker, DOING_STUB, SESSION_TITLE_HINT, sessionTitleText, sessionTitleBindings, unnamedSessionLabel, type DoingKind, type PeerDoing, type TitleCursor } from "./peer-doing.ts";
 import { MemoryClient } from "../memory/client.ts";
 import { VERSION, displayVersion } from "../version.ts";
 import { parseResearchRunners } from "./research-runner.ts";
 import { projectChain } from "@staix/agent-mem";
 import { Facts, FACTS_PREFIX } from "./facts.ts";
-import { crashPlan, lossNotice, openCrashNotices, readSessions, removeSessions, writeSessions, type CrashNotice, type SessionsFile } from "./crash.ts";
+import { crashPlan, lossNotice, openCrashNotices, readSessions, writeSessions, type CrashNotice, type SessionsFile } from "./crash.ts";
 import { soleWorktree, branchHeads, changedPaths, dirtySubmodules, submodulePaths, knownChangedPaths, hasTree, headState, headMoveCursor, incomingHeadPaths, snapshot, SnapshotBudgetExceeded, SnapshotCooldown, budgetNow, Turns, type SnapshotBudget, type HeadMoveCursor, type Repo } from "./snapshots.ts";
 import { readRecoveryWaivers, type RecoveryPhase, type RestartPeerSnapshot } from "./restart.ts";
 import { consumeRecoveryContinuity, readRecoveryContinuity, retireRecoveryContinuity } from "./recovery-continuity.ts";
@@ -6920,415 +6921,136 @@ export async function startDaemon(opts: DaemonOptions) {
     return snapshot;
   }
   function uiSnapshot(after: number, input?: Record<string, unknown>, session?: DashboardSession) {
-    const quota = budget.status();
-    const peers = [...new Set([...Object.keys(quota), ...bus.knownPeers()])];
-    const budgetNoteOf = new Map(budgetPeerNotes().map(note => [note.peer, note] as const));
-    // #264 (phase 3): turn, checking and links are additive optional fields that older pages ignore,
-    // so PROTOCOL and EVENTS_SCHEMA stay unchanged. They carry ids and enums only.
-    const turnView = (peer: PeerId) => {
-      const turn = turns.get(peer);
-      if (!turn) return {};
-      const task = turn.attribution.task === undefined ? undefined : board.get(turn.attribution.task);
-      const pii = turn.private === true || turn.attribution.pii === true || (turn.attribution.task !== undefined && (!task || tasks.isPii(task)));
-      return { turn: { since: turn.start, attribution: turn.attribution.attribution, ...(!pii && turn.attribution.task !== undefined ? { task: turn.attribution.task } : {}) } };
-    };
-    const links = [
-      ...tasks.overlapLinks().map((link) => ({ kind: "overlap" as const, ...link })),
-      ...tasks.cohortLinks().map((link) => ({ kind: "cohort" as const, ...link })),
-      ...recentConflicts.flatMap((conflict) => {
-        const [a, b] = conflict.tasks;
-        const ta = board.get(a), tb = board.get(b);
-        return ta && tb && CONFLICT_STATES.includes(ta.state) && CONFLICT_STATES.includes(tb.state) ? [{ kind: "conflict" as const, tasks: conflict.tasks, peers: conflict.peers }] : [];
-      }),
-    ];
-    const attentionStatus = status(false, true, true, true);
-    let pet; try { const config = loadPetConfig(opts.cwd); pet = { enabled: config.enabled, character: config.character ?? "stai", blink: config.blink }; } catch { pet = { enabled: false }; }
-    const peerView = Object.fromEntries(Object.entries(attentionStatus.peers).map(([id, peer]) => [id, { ...peer, ...turnView(id as PeerId) }])), boardTasks = board.list();
-    const reviewPrivacyKey = createHash("sha256").update(JSON.stringify([config.pii?.paths ?? [], config.local.deny, activeRouting().signals.pii_patterns, privateSnapshotWindow()])).digest("hex");
-    const usageView = (open: boolean) => {
-      // #683 U4: the roll-up runs only while the Agents view that shows it is open, never on a hidden view's 1 s poll.
-      if (!open) return undefined;
-      try {
-        const caught = usageRollup.catchUp(100);
-        const status = budget.status();
-        const live = new Set(Object.entries(status).filter(([, v]) => v.paused).map(([peer]) => peer));
-        const limits = usageRollup.limits(undefined, { limit: 100, live });
-        const total = usageRollup.total();
-        const daily = usageRollup.daily(14);
-        const taskUsage = usageRollup.query({ by: "task" });
-        return {
-          // `behind`: the roll-up has not folded the whole log, so every figure below is a lower bound, never the whole (unknown is not 0).
-          behind: !caught,
-          daily,
-          limits,
-          total,
-          tasks: taskUsage.rows.map(r => ({
-            id: r.key === "unattributed" ? 0 : Number(r.key.replace(/^#/, "")),
-            pii: r.pii === true,
-            records: r.records,
-            input: r.input,
-            output: r.output,
-            cacheRead: r.cacheRead,
-            cacheWrite: r.cacheWrite,
-            reasoning: r.reasoning,
-            total: r.total,
-            counted: r.counted,
-            totalWithoutCache: r.totalWithoutCache,
-          })),
-        };
-      } catch (e) {
-        log(`dashboard usage view failed: ${(e as Error).message}`);
-        // The page keeps the last figures for `undefined` (a hidden view), so a failed read says so explicitly instead.
-        return { unavailable: true };
-      }
-    };
-    return {
-      ok: true,
-      projectId,
-      instanceId,
-      attention: attentionStatus.attentionInput,
-      ...runtimeModelProjection(),
-      rooms: attentionStatus.rooms,
-      pet,
-      status: { peers: peerView, pendingRestart: allPendingRestart(), retainedConfig, taskWip: attentionStatus.taskWip, roleInfo: attentionStatus.roleInfo, ownerIsolation: attentionStatus.ownerIsolation, ownerIsolationNotes: attentionStatus.ownerIsolationNotes },
-      boardCapabilities: { backlog: true },
-      planningCapabilities: { enabled: true, wipPull: true, split: true },
-      visuals: visualList(),
-      // #1144: source metadata only, including private records; never expose origins or stored text.
-      sources: sourceRegistry.list().map(({ id, kind, bytes, sha256, added_at }) => ({ id, kind, bytes, hashPrefix: sha256.slice(0, 12), added_at })),
-      releases: tasks.releaseList(USER),
-      // #1483 R5: the roadmap block is the read that computes spec freshness, so it rides only the view that shows it and
-      // never another view's 1 s poll. The board's Milestone filter reads the same rows here, and its placement is the
-      // explicit task link only (the projection above also places a task through the issue it came from).
-      // #1514: the Overview figures are computed only for the view that shows them, so no other view's 1 s poll pays for them.
-      ...(input?.view === "overview" ? { overview: overviewSnapshot() } : {}),
-      ...(input?.view === "roadmap" ? { roadmap: { ...roadmapSnapshot(session), drift: roadmapDrift } } : {}),
-      milestones: board.milestones().map(row => ({ id: row.id, title: row.title, horizon: row.horizon, state: row.state, order: row.order })),
-      milestoneOfTask: Object.fromEntries(board.milestoneLinks().filter(link => link.kind === "task").map(link => [link.ref, link.milestone] as const)),
-      // #335: each schedule's next run, ids and times only (a title or detail is task text). Absent when none is configured, so an older page and an unconfigured project see no change.
-      ...(scheduleEntries().length ? { schedules: scheduleViews(scheduleEntries(), schedulesStore.rows(), scheduleNow(), tasks.openScheduled(), tasks.schedulesHeld() || opts.schedulesHeld?.() === true) } : {}),
-      boardLegend: Object.entries(peerView).map(([id, peer]) => ({
-        peer: id, state: peer.state,
-        permissionMode: "permissionNote" in peer && peer.permissionNote ? "unmanaged" : permissionDisplay(id, bus.peers.get(id)),
-        // #784 AC3: the breakdown the status snapshot above already read (one grouped query); a peer it does not list reads as its own count.
-        ...(attentionStatus.taskWip[id] ? { wip: attentionStatus.taskWip[id]!.wip, wipLimit: attentionStatus.taskWip[id]!.wipLimit, wipBreakdown: { active: attentionStatus.taskWip[id]!.active, reviewWait: attentionStatus.taskWip[id]!.reviewWait, reserved: attentionStatus.taskWip[id]!.reserved } } : { wip: tasks.wip(id), wipLimit: tasks.wipLimit(id) }),
-        activeTasks: boardTasks.filter(task => task.owner === id && ["in_progress", "changes_requested"].includes(task.state)).map(task => task.id),
-      })),
-      // #1221 T2 AC5: the advisory row set for the console's existing inbox. Codes and ids only, never a title or a note;
-      // a private task's proposal is not in the list at all, and `off` or `shadow` adds no field, so an older page and a
-      // console that never opted in see exactly what they saw before.
-      ...(supervisionMode() === "advisory" ? { supervision: { mode: "advisory" as const, proposals: supervisionProposals.awaiting(USER).map(proposalView) } } : {}),
-      tasks: boardTasks.map((task) => {
-        const view = tasks.publicView(task);
-        // Refs and history can themselves quote private text. The dashboard needs neither.
-        const reviewHead = task.refs.commit ?? task.sdlc?.head ?? task.sdlc?.localHead;
-        const reviewStateKey = createHash("sha256").update(JSON.stringify([
-          task.id, task.created, reviewHead ?? null, tasks.isPii(task), task.signals.includes("pii"), task.signals.includes("pii_path"), task.owner, task.history.length,
-          reviewPrivacyKey,
-        ])).digest("hex");
-        return { id: task.id, title: view.title, detail: view.detail, class: task.class, ...(task.profile ? { profile: task.profile, profileClass: task.profileClass } : {}), ...(task.role ? { role: task.role } : {}), state: task.state, owner: task.owner, planner: view.planner ?? null, reviewer: task.reviewer, ...holderReasons(view), deps: view.deps ?? [], ...(task.reserved ? { reserved: task.reserved } : {}), planningRevision: task.planningRevision ?? 0, rank: task.rank ?? null, priority: task.priority ?? null, release: task.release ?? null, plannedStart: task.plannedStart ?? null, due: task.due ?? null, pinned: task.pinned === true, actualDates: view.actualDates, ...(view.codeSymbols ? { codeSymbols: view.codeSymbols } : {}), ...(() => { const group = codeGroup(task, view.codeSymbols, task.plan?.symbols, tasks.publicMetadataText, tasks.isPii(task)); return group ? { codeGroup: group } : {}; })(), ...(view.cancelled ? { cancelled: view.cancelled } : {}), ...(view.external ? { external: view.external } : {}), started: taskHasStarted(task), urgent: task.signals.includes("urgent"), updated: task.updated, flowRevision: task.history.length, reviewStateKey, reworkRound: task.history.filter(entry => entry.event === "changes_requested").length, checking: tasks.isChecking(task.id), ...(view.lifecycle ? { lifecycle: view.lifecycle } : {}), ...(() => { const deliverables = tasks.deliverableBadge(task); return deliverables ? { deliverables } : {}; })() };
-      }),
-      links: links.filter(link => link.tasks.every(id => { const task = board.get(id); return task && !tasks.isPii(task); })),
-      budget: Object.fromEntries(peers.map((id) => [id, { ...(quota[accountOf(id)] ? windowRow(accountOf(id), quota[accountOf(id)]!) : { windows: [] }), ...(budgetNoteOf.get(id) ? { note: budgetNoteOf.get(id)!.note, noteKind: budgetNoteOf.get(id)!.kind } : {}), context: contexts.view(id, contextSession(id), bus.peers.has(id) && ["idle", "busy", "paused"].includes(bus.stateOf(id))) }])),
-      permissions: [...permissions.values()].map(({ push }) => {
-        const req = JSON.parse(push);
-        // Local tool titles quote file contents and commands, including those of PII turns.
-        return definitionOf(req.peer)?.trust.hubSandboxed === true
-          ? { id: req.id, peer: req.peer, title: "Private tool details: review with ahub tail and answer with ahub permit", terminalOnly: true,
-              options: req.options.filter((o: { kind: string }) => o.kind === "reject_once").map((o: { optionId: string; kind: string }) => ({ ...o, name: "Deny" })) }
-          : req;
-      }),
-      // #1053 T4: the open questions, for the person's surfaces (the panel and the acon inbox). A live-test dashboard never gets the text.
-      questions: session?.liveTest ? [] : taskPortsRuntime.questionStore.list({ state: "open" }, 64).map(row => ({ set: row.set, peer: row.peer, created: row.created, private: row.private, questions: row.questions })),
-      answeredQuestions: session?.liveTest ? [] : instructedQuestionViews(),
-      // #1054 T6: unread results for the person's surfaces (the panel and the acon inbox), only for the Agents view the inbox and the Results section read.
-      ...(input?.view === "agents" ? { results: resultsView(session) } : {}),
-      events: uiEvents.filter((e) => e.seq > after),
-      cursor: consoleRuntime.uiSequence,
-      memorySync: memoryProfileStatus(true).sync,
-      ...settingsSnapshot(session),
-      starts: startPlans(),
-      roster: rosterView(),
-      ...benchView(),
-      ...memoryView(input?.memory),
-      usage: usageView(input?.view === "agents"),
-      worktrees: worktreesView(input?.view === "agents"),
-    };
+    return dashboardSnapshotRuntime.uiSnapshot(after, input, session);
   }
+  const dashboardSnapshotRuntime = createDaemonDashboardSnapshot({
+    get accountOf() { return accountOf; },
+    get activeRouting() { return activeRouting; },
+    get allPendingRestart() { return allPendingRestart; },
+    get benchView() { return benchView; },
+    get board() { return board; },
+    get budget() { return budget; },
+    get budgetPeerNotes() { return budgetPeerNotes; },
+    get bus() { return bus; },
+    get config() { return config; },
+    get CONFLICT_STATES() { return CONFLICT_STATES; },
+    get consoleRuntime() { return consoleRuntime; },
+    get contexts() { return contexts; },
+    get contextSession() { return contextSession; },
+    get definitionOf() { return definitionOf; },
+    get holderReasons() { return holderReasons; },
+    get instanceId() { return instanceId; },
+    get instructedQuestionViews() { return instructedQuestionViews; },
+    get log() { return log; },
+    get memoryProfileStatus() { return memoryProfileStatus; },
+    get memoryView() { return memoryView; },
+    get opts() { return opts; },
+    get overviewSnapshot() { return overviewSnapshot; },
+    get permissionDisplay() { return permissionDisplay; },
+    get permissions() { return permissions; },
+    get privateSnapshotWindow() { return privateSnapshotWindow; },
+    get projectId() { return projectId; },
+    get proposalView() { return proposalView; },
+    get recentConflicts() { return recentConflicts; },
+    get resultsView() { return resultsView; },
+    get retainedConfig() { return retainedConfig; },
+    get roadmapDrift() { return roadmapDrift; },
+    get roadmapSnapshot() { return roadmapSnapshot; },
+    get rosterView() { return rosterView; },
+    get runtimeModelProjection() { return runtimeModelProjection; },
+    get scheduleEntries() { return scheduleEntries; },
+    get scheduleNow() { return scheduleNow; },
+    get schedulesStore() { return schedulesStore; },
+    get settingsSnapshot() { return settingsSnapshot; },
+    get sourceRegistry() { return sourceRegistry; },
+    get startPlans() { return startPlans; },
+    get status() { return status; },
+    get supervisionMode() { return supervisionMode; },
+    get supervisionProposals() { return supervisionProposals; },
+    get taskPortsRuntime() { return taskPortsRuntime; },
+    get tasks() { return tasks; },
+    get turns() { return turns; },
+    get uiEvents() { return uiEvents; },
+    get usageRollup() { return usageRollup; },
+    get visualList() { return visualList; },
+    get windowRow() { return windowRow; },
+    get worktreesView() { return worktreesView; },
+  });
 
-  /** Set a validated leaf in place: objects captured by policy consumers retain their identity. */
-  function putConfig(target: object, key: string, value: unknown): void {
-    const parts = key.split(".");
-    if (parts.some(part => ["__proto__", "constructor", "prototype"].includes(part))) throw new Error("unsafe configuration path");
-    let node = target as Record<string, unknown>;
-    const trail: [Record<string, unknown>, string][] = [];
-    for (const part of parts.slice(0, -1)) {
-      if (!Object.hasOwn(node, part) || !node[part] || typeof node[part] !== "object" || Array.isArray(node[part])) node[part] = {};
-      trail.push([node, part]);
-      node = node[part] as Record<string, unknown>;
-    }
-    if (value === undefined) {
-      delete node[parts.at(-1)!];
-      for (const [parent, part] of trail.reverse()) {
-        if (!Object.hasOwn(DEFAULT_CONFIG, part) && !Object.keys(parent[part] as object).length) delete parent[part];
-      }
-    } else node[parts.at(-1)!] = structuredClone(value);
-  }
-  function changedRawPaths(before: unknown, after: unknown, prefix = ""): string[] {
-    const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
-    if (object(before) || object(after)) {
-      const old = object(before) ? before : {}, next = object(after) ? after : {};
-      return [...new Set([...Object.keys(old), ...Object.keys(next)])].flatMap(key => changedRawPaths(old[key], next[key], prefix ? `${prefix}.${key}` : key));
-    }
-    return JSON.stringify(before) === JSON.stringify(after) ? [] : [prefix];
-  }
-  function declaredPaths(value: unknown, prefix = ""): string[] {
-    if (prefix === "_autonomy" || prefix.startsWith("_autonomy.")) return [];
-    if (prefix === "release" || prefix.startsWith("release.")) return [];
-    if (prefix === "pet.window") return [];
-    // Retired dictionaries never enter active publication; hub ids remain opaque keys.
-    if (prefix === "routing.targets" || prefix === "routing.routes") return [];
-    if (prefix === "routing.hub_routes") return [prefix];
-    if (prefix === "research.runners") return [prefix];
-    if (value && typeof value === "object" && !Array.isArray(value)) return Object.entries(value).flatMap(([key, child]) => declaredPaths(child, prefix ? `${prefix}.${key}` : key));
-    return prefix ? [prefix] : [];
-  }
-  const isMachineKey = (key: string) => ALL_MACHINE_LOCAL.some(path => key === path || key.startsWith(`${path}.`));
-  function roleHolders(candidate: HubConfig): { planners: string[]; conductors: string[] } {
-    // A valid transfer may briefly have two conductors while its leaves are planned. Validate the final map later.
-    const policy = Object.fromEntries(Object.entries(candidate.roles).map(([peer, roles]) => [peer, roles.filter(role => role !== "conductor")]));
-    const settled = resolveSettledRoles(policy, candidate.planner, peer => projectRosterAllows(candidate.roster, peer, candidate.pi.enabled), peer => plannerEligible.has(peer));
-    return { planners: settled.planners, conductors: Object.keys(candidate.roles).filter(peer => candidate.roles[peer]!.includes("conductor")).sort() };
-  }
-  function prepareConfiguration(sources: ConfigSources, authority: SettingAuthority, scope?: string, confirmed: readonly string[] = []) {
-    const fileConfig = loadConfig(opts.cwd, sources.layers, sources.routing.retired ?? [], externalDefinitions);
-    validateEffectiveConfig(fileConfig, adapterCatalog);
-    const candidate = structuredClone(desiredConfig), routing = structuredClone(desiredRouting);
-    const accepted: string[] = [], rejected: { key: string; reason: string }[] = [], guarded: string[] = [];
-    const previews: { key: string; before: string; after: string; effect?: string }[] = [];
-    const paths = new Set<string>();
-    for (const layer of [...sources.trustLayers, ...acceptedSources.trustLayers]) {
-      const prefix = layer.name.endsWith(".toml") ? "routing" : "";
-      for (const path of declaredPaths(layer.raw, prefix)) paths.add(path);
-    }
-    if (!opts.config) for (const change of configChanges(desiredConfig, fileConfig, [{ catalog: adapterCatalog, instances: declarations }, configIdentityScope(acceptedSources.identity), configIdentityScope(sources.identity)])) paths.add(change.key);
-    for (const key of paths) {
-      if (scope && key !== scope) continue;
-      const route = key.startsWith("routing."), path = (route ? key.slice(8) : key).split(".");
-      const layers = sources.trustLayers.filter(layer => layer.name.endsWith(route ? ".toml" : ".json"));
-      const priorLayers = acceptedSources.trustLayers.filter(layer => layer.name.endsWith(route ? ".toml" : ".json"));
-      const current = [...layers].reverse().find(layer => valueAt(layer.raw, path) !== undefined);
-      const prior = [...priorLayers].reverse().find(layer => valueAt(layer.raw, path) !== undefined);
-      const changedLayers = [...new Set([...layers.map(layer => layer.name), ...priorLayers.map(layer => layer.name)])].filter(name => JSON.stringify(valueAt(layers.find(layer => layer.name === name)?.raw, path)) !== JSON.stringify(valueAt(priorLayers.find(layer => layer.name === name)?.raw, path)));
-      const rawChanged = changedLayers.length > 0;
-      if (opts.config && !rawChanged) continue; // embedding overrides are not file defaults
-      const before = valueAt(route ? desiredRouting : desiredConfig, path);
-      const after = valueAt(route ? sources.routing : opts.config && !current ? embeddedConfig : fileConfig, path);
-      const rawAfter = current ? valueAt(current.raw, path) : undefined;
-      if (!rawChanged && JSON.stringify(before) === JSON.stringify(after)) continue;
-      // Compare the running declaration, never a pending desired value accepted by an earlier reload.
-      // Instance declarations are restart-bound. Their derived role/permission/start defaults cannot leak into
-      // the live catalog while the old identities, paths and account callbacks still own the daemon.
-      const boundId = ["roles", "permission_modes", "peers", "permission_default_sources"].includes(path[0] ?? "") ? path[1] : undefined;
-      const boundKind = boundId ? declarations[boundId]?.kind ?? boundId : undefined;
-      if (!route && boundId && (JSON.stringify(config.instances?.[boundId]) !== JSON.stringify(fileConfig.instances?.[boundId]) || JSON.stringify(boundKind ? config.adapters?.[boundKind] : undefined) !== JSON.stringify(boundKind ? fileConfig.adapters?.[boundKind] : undefined))) {
-        rejected.push({ key, reason: "instance declaration changed; its derived defaults apply together after daemon restart" });
-        continue;
-      }
-      const machine = !route && isMachineKey(key);
-      const origin = current ?? prior;
-      let tracked = origin ? configTracked(opts.cwd, origin.name) : false;
-      if (!machine && tracked === undefined && !configRepositoryPresent(opts.cwd)) tracked = false;
-      const guard = SETTINGS.find(def => def.store === (route ? "routing" : "config") && def.path.join(".") === path.join("."));
-      const acceptedFallback = !machine && tracked !== undefined && !!current && JSON.stringify(after) === JSON.stringify(valueAt(route ? startupRouting : embeddedConfig, path)) && JSON.stringify(after) === JSON.stringify(rawAfter) && JSON.stringify(rawAfter) === JSON.stringify(valueAt(startupSources.find(layer => layer.name === current.name)?.raw, path));
-      if (key.startsWith("roster.") && scope !== key && JSON.stringify(before) !== JSON.stringify(after)) {
-        rejected.push({ key, reason: "use the confirmed ahub roster add/remove setting; a full reload cannot bypass peer lifecycle" });
-        continue;
-      }
-      let settledHolderChange = false, effect: string | undefined;
-      if (key === "planner" || key === "roles" || key.startsWith("roles.")) {
-        const prospective = structuredClone(candidate);
-        putConfig(prospective, path.join("."), after);
-        const oldHolders = roleHolders(candidate), newHolders = roleHolders(prospective);
-        settledHolderChange = JSON.stringify(oldHolders) !== JSON.stringify(newHolders);
-        if (settledHolderChange) effect = `planner ${JSON.stringify(oldHolders.planners)} -> ${JSON.stringify(newHolders.planners)}; conductor ${JSON.stringify(oldHolders.conductors)} -> ${JSON.stringify(newHolders.conductors)}`;
-      }
-      const input = { key, before, acceptedFallback, settledHolderChange, after: machine && rawChanged ? rawAfter : after, source: route ? "routing" as const : "config" as const, sourceFile: origin?.name, tracked, authority, guard, confirmed: !!scope || confirmed.includes(key), structural: !!scope && structuralScopes.has(scope) };
-      const decision = authorizeConfigLeaf(input);
-      if (!decision.allowed) {
-        const next = `${decision.reason}; review and run ahub settings reload, or revert this key${machine && tracked !== false ? "; move machine-local declarations to an untracked local file first" : ""}`;
-        rejected.push({ key, reason: next });
-        if (!scope && authority === "terminal" && authorizeConfigLeaf({ ...input, confirmed: true }).allowed) {
-          const shown = { key, before: before === undefined ? "(unset)" : JSON.stringify(before)!, after: after === undefined ? "(unset)" : JSON.stringify(after)!, ...(effect ? { effect } : {}) };
-          if (key.length > 160 || Buffer.byteLength(shown.before) > 16_384 || Buffer.byteLength(shown.after) > 16_384 || effect && Buffer.byteLength(effect) > 2048) rejected.at(-1)!.reason += "; complete preview exceeds the 16 KiB value/2 KiB effect bound; reduce this edit before confirmation";
-          else { guarded.push(key); previews.push(shown); }
-        }
-        continue;
-      }
-      putConfig(route ? routing : candidate, path.join("."), after);
-      if (route) {
-        routing.sources ??= {};
-        const origin = sources.routing.sources?.[path.join(".")];
-        if (origin) routing.sources[path.join(".")] = origin; else delete routing.sources[path.join(".")];
-      }
-      if (!route && path[0] === "permission_modes" && path[1]) {
-        candidate.permission_default_sources ??= {};
-        const source = fileConfig.permission_default_sources?.[path[1]];
-        if (source) candidate.permission_default_sources[path[1]] = source;
-        else delete candidate.permission_default_sources[path[1]];
-      }
-      accepted.push(key);
-    }
-    // Describe the guarded transaction against all safe changes already admitted by this plan.
-    const rolePreviews = previews.filter(item => item.key === "planner" || item.key === "roles" || item.key.startsWith("roles."));
-    if (rolePreviews.length) {
-      const prospective = structuredClone(candidate);
-      for (const item of rolePreviews) putConfig(prospective, item.key, item.after === "(unset)" ? undefined : JSON.parse(item.after));
-      const before = roleHolders(candidate), after = roleHolders(prospective);
-      const effect = `planner ${JSON.stringify(before.planners)} -> ${JSON.stringify(after.planners)}; conductor ${JSON.stringify(before.conductors)} -> ${JSON.stringify(after.conductors)}`;
-      for (const item of rolePreviews) item.effect = effect;
-    }
-    guarded.sort(); previews.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
-    if (previews.some(item => item.effect && Buffer.byteLength(item.effect) > 2048) || guarded.length > 200 || Buffer.byteLength(JSON.stringify({ token: "x".repeat(36), keys: guarded, changes: previews })) > 131_072) {
-      for (const item of rejected) if (guarded.includes(item.key)) item.reason += "; combined confirmation preview exceeds its 128 KiB bound; split this edit";
-      guarded.length = 0; previews.length = 0;
-    }
-    candidate.retired = fileConfig.retired;
-    candidate.releasePolicyNotices = fileConfig.releasePolicyNotices;
-    routing.retired = sources.routing.retired;
-    const changes = configChanges({ ...config, roles: policyRoles }, candidate, [{ catalog: adapterCatalog, instances: declarations }, configIdentityScope(acceptedSources.identity), configIdentityScope(sources.identity)]);
-    const running = structuredClone({ ...config, roles: policyRoles });
-    for (const change of changes) if (change.applies !== "restart") putConfig(running, change.key, change.after);
-    running.retired = fileConfig.retired;
-    running.releasePolicyNotices = fileConfig.releasePolicyNotices;
-    validateEffectiveConfig(running, adapterCatalog);
-    conductorPeer(running.roles);
-    for (const peer of Object.keys(running.catalog_roles ?? {})) selectedRoles(peer, running.roles, { ...resolvedProfile.catalog_roles, ...catalogAssignments(running.catalog_roles) }, catalog);
-    const problem = running.mlx.enabled === false ? mlxPinProblem(routing, sources.texts["routing.toml"] !== null) : undefined;
-    if (problem) throw new Error(problem);
-    return { sources, fileConfig, candidate, running, routing, changes, accepted, rejected, guarded, previews };
-  }
-  /** Acknowledging one field never hides another pending edit in the same file. */
-  function acknowledgeConfiguration(sources: ConfigSources, paths: readonly string[]): void {
-    const layers = acceptedSources.trustLayers.map(layer => ({ ...layer, raw: structuredClone(layer.raw) }));
-    for (const name of CONFIG_SOURCE_FILES) {
-      let layer = layers.find(layer => layer.name === name);
-      const relevant = paths.filter(key => key.startsWith("routing.") === name.endsWith(".toml"));
-      if (!relevant.length) continue;
-      if (!layer) { layer = { name, raw: {} }; layers.push(layer); }
-      const next = sources.trustLayers.find(layer => layer.name === name)?.raw;
-      for (const key of relevant) {
-        const path = key.startsWith("routing.") ? key.slice(8) : key;
-        const raw = valueAt(next, path.split("."));
-        const winning = [...sources.trustLayers].reverse().find(source => source.name.endsWith(name.endsWith(".toml") ? ".toml" : ".json") && valueAt(source.raw, path.split(".")) !== undefined);
-        if (raw !== undefined && winning?.name !== name) continue; // a shadowed edit was never authorized by its no-op effective value
-        if (raw === undefined && valueAt(layer.raw, path.split(".")) === undefined) continue;
-        putConfig(layer.raw, path, raw);
-      }
-    }
-    acceptedSources = { ...sources, trustLayers: layers, layers: layers.filter((layer): layer is typeof layer & { name: "config.json" | "config.local.json" } => layer.name.endsWith(".json")), routing: desiredRouting };
-  }
-  function configWriteCheck(scratch: string, authority: SettingAuthority, scope?: string): HubConfig {
-    const texts = configSourceTexts(opts.cwd), next = configSourceTexts(scratch);
-    texts["config.json"] = next["config.json"];
-    texts["config.local.json"] = next["config.local.json"];
-    const prepared = prepareConfiguration(parseConfigSources(texts, undefined, opts.cwd, externalAdapters, externalDefinitions), authority, scope);
-    const refusal = prepared.rejected.find(item => item.key === scope);
-    if (refusal) throw new Error(`${refusal.key}: ${refusal.reason}`);
-    return prepared.fileConfig;
-  }
-  function routingWriteCheck(authority: SettingAuthority, overlay: import("./routing.ts").RoutingOverlay | undefined, scope?: string): void {
-    const texts = configSourceTexts(opts.cwd);
-    texts["routing.local.toml"] = overlay === undefined ? null : overlayToml(overlay);
-    const prepared = prepareConfiguration(parseConfigSources(texts, undefined, opts.cwd, externalAdapters, externalDefinitions), authority, scope);
-    const refusal = prepared.rejected.find(item => item.key === scope);
-    if (refusal) throw new Error(`${refusal.key}: ${refusal.reason}`);
-  }
-  function runConfigWatch(): void {
-    if (stopping) return;
-    if (rosterChanging) { configWatchPending = true; return; }
-    void reloadConfig("ordinary");
-  }
-  /** The only publication path; named writes are scoped, full guarded reloads need person confirmation. */
-  async function reloadConfig(authority: SettingAuthority, scope?: string, confirm?: unknown): Promise<Record<string, unknown>> {
-    checkOperational(authority);
-    if (stopping || recoveryActive()) return { ok: false, error: "recovery or shutdown is holding configuration reload" };
-    let fingerprint = "unavailable", published = false;
-    try {
-      const texts = configSourceTexts(opts.cwd);
-      fingerprint = configFingerprint(texts);
-      if (confirm !== undefined && (typeof confirm !== "string" || authority !== "terminal" || scope || !reloadConfirmation || reloadConfirmation.token !== confirm || reloadConfirmation.fingerprint !== fingerprint || reloadConfirmation.revision !== configRevision)) return { ok: false, error: "configuration confirmation is stale or changed; run ahub settings reload again" };
-      const sources = parseConfigSources(texts, undefined, opts.cwd, externalAdapters, externalDefinitions);
-      const prepared = prepareConfiguration(sources, authority, scope, confirm === undefined ? [] : reloadConfirmation!.keys);
-      if (confirm !== undefined && prepared.rejected.some(item => reloadConfirmation!.keys.includes(item.key))) return { ok: false, error: "configuration trust changed; run ahub settings reload again" };
-      if (scope && prepared.rejected.some(item => item.key === scope)) return { ok: false, error: prepared.rejected.find(item => item.key === scope)!.reason };
-      const { changes, candidate } = prepared;
-      const routingChanges = changedRawPaths({ ...runningRouting, sources: undefined, retired: undefined }, { ...prepared.routing, sources: undefined, retired: undefined }, "routing");
-      if (prepared.running.snapshots.enabled && repo && !turnLog) turnLog = new Turns(join(opts.stateDir, "hub.db"));
-      const priorDesired = JSON.stringify([desiredConfig, desiredRouting, acceptedSources.trustLayers]);
-      const rolesChanged = changes.some(change => change.key === "roles" || change.key.startsWith("roles.") || change.key === "planner");
-      const beforeConductor = conductorPeer(config.roles);
-      published = true;
-      for (const change of changes) {
-        if (change.applies === "restart" || change.key === "roles" || change.key.startsWith("roles.")) continue;
-        putConfig(config, change.key, change.after);
-      }
-      if (changes.some(change => change.key === "action_policy" || change.key.startsWith("action_policy."))) { actionBudgets.policyChanged(); void refreshFloorFacts(); }
-      if (rolesChanged) { policyRoles = structuredClone(prepared.running.roles); settlePlanner(); }
-      for (const change of changes.filter(change => change.key === "permission_modes" || change.key.startsWith("permission_modes."))) {
-        for (const peer of change.key === "permission_modes" ? SUPPORTED_PEERS : [change.key.split(".")[1]!]) changedPermissionDefaults.add(peer);
-      }
-      const priorRetired = new Set(config.retired ?? []);
-      config.retired = prepared.running.retired;
-      for (const line of config.retired ?? []) if (!priorRetired.has(line)) log(`config: ${line}`);
-      const priorReleaseNotices = new Set(config.releasePolicyNotices ?? []);
-      config.releasePolicyNotices = prepared.running.releasePolicyNotices;
-      for (const line of config.releasePolicyNotices ?? []) if (!priorReleaseNotices.has(line)) log(`config: ${line}`);
-      config.permission_default_sources = candidate.permission_default_sources;
-      refreshAutonomyConsent(prepared.fileConfig);
-      for (const peer of changedPermissionDefaults) applyPendingPermissionDefault(peer);
-      if (changes.some(change => change.key === "task_sweep" || change.key.startsWith("task_sweep."))) rescheduleSweep();
-      const syncChange = changes.find(change => change.key === "memory.sync_interval_min");
-      if (syncChange) rescheduleMemorySync((Number(syncChange.before ?? 10) <= 0) && Number(syncChange.after ?? 10) > 0);
-      // #1329 part 1: no pause fence is synced here, and none is needed: a schedule's row is pruned as soon as its entry
-      // disappears (`Tasks.proposeFromSchedules`), so `off` leaves no pause behind and `on` starts from a fresh period. The
-      // one pause that outlives a config edit is a person's own `ahub schedule pause memory-review`, which `on` clears.
-      if (changes.some(change => change.key === "schedules" || change.key.startsWith("schedules.") || change.key === "folder_triggers" || change.key.startsWith("folder_triggers.") || change.key === "memory.review" || change.key.startsWith("memory.review."))) rescheduleSchedules();
-      if (changes.some(change => ["batch_max", "batch_ms", "queue_cap"].includes(change.key))) bus.configureScheduling({ batchMax: config.batch_max, batchMs: config.batch_ms, queueCap: config.queue_cap });
-      if (changes.some(change => change.key === "watchdog_ms")) for (const peer of bus.peers.values()) if (peer instanceof BasePeer) peer.configureWatchdog(config.watchdog_ms);
-      Object.assign(limits, config.limits);
-      turnFreeNow = undefined;
-      runningRouting = { ...prepared.routing, ...retainNativeRouting(runningRouting) };
-      desiredConfig = structuredClone(candidate);
-      desiredRouting = structuredClone(prepared.routing);
-      acknowledgeConfiguration(sources, prepared.accepted);
-      if (priorDesired !== JSON.stringify([desiredConfig, desiredRouting, acceptedSources.trustLayers])) configRevision++;
-      if (ready) { if (changes.some(change => change.key === "tasks.queue_backpressure" || change.key.startsWith("tasks.queue_backpressure."))) tasks.scheduleQueuePressureRecheck(); tasks.refreshReviewerQuotaWaits(); }
-      pendingRestart = configChanges({ ...config, roles: policyRoles }, candidate, [{ catalog: adapterCatalog, instances: declarations }, configIdentityScope(acceptedSources.identity), configIdentityScope(sources.identity)]).filter(change => change.applies === "restart").map(change => ({ key: change.key, reason: change.reason! }));
-      pendingRestart.push(...routingChanges.filter(key => configApply(key).applies === "restart").map(key => ({ key, reason: configApply(key).reason! })));
-      retainedConfig = retainedConfigAfterReload(sources, prepared.fileConfig, prepared.rejected, scope);
-      storedConfigCache = undefined;
-      if (beforeConductor && (beforeConductor !== conductorPeer(config.roles) || config.conductor.feed === "off")) {
-        bus.revokeSupervision(beforeConductor); supervision.resetPending(beforeConductor); budgetFeedSeen.clear();
-      }
-      if (confirm !== undefined) reloadConfirmation = undefined;
-      if (prepared.guarded.length) reloadConfirmation = { token: randomUUID(), fingerprint, revision: configRevision, keys: prepared.guarded };
-      const refusal = prepared.rejected.map(item => `${item.key}: ${item.reason}`).join("; ");
-      const failure = refusal ? `${fingerprint}:${refusal}` : undefined;
-      if (failure && lastReloadFailure !== failure) { try { notify(`config retained: ${retainedConfig.map(item => item.key).join(", ")}; run ahub settings reload`); } catch { log("configuration retained notice unavailable"); } }
-      lastReloadFailure = failure;
-      writeStatus();
-      const applied = [...changes.filter(change => change.applies !== "restart").map(change => change.key), ...routingChanges.filter(key => configApply(key).applies !== "restart")];
-      return { ok: true, applied, pendingRestart, rejected: prepared.rejected,
-        ...(prepared.guarded.length ? { confirmation: { token: reloadConfirmation!.token, keys: reloadConfirmation!.keys, changes: prepared.previews } } : {}),
-        text: [applied.length ? `configuration reloaded: ${applied.join(", ")}` : pendingRestart.length ? `pending restart: ${pendingRestart.map(item => item.key).join(", ")}` : "configuration unchanged", ...(prepared.rejected.length ? [`retained keys: ${prepared.rejected.map(item => item.key).join(", ")}; review ahub settings reload or revert the file`] : [])].join("\n") };
-    } catch (error) {
-      const message = sanitize(error instanceof Error ? error.message : "configuration reload could not be confirmed").slice(0, 600);
-      const failure = `${fingerprint}:${message}`;
-      if (lastReloadFailure !== failure) { lastReloadFailure = failure; try { notify(`configuration reload ${published ? "unconfirmed" : "refused"}: ${message}; run ahub settings reload after reviewing or reverting the file`); } catch { log("configuration reload notice unavailable"); } }
-      return { ok: false, error: message, ...(error instanceof OperationalAuthorityError ? { authorityRefused: true, authorityScope: error.scope } : {}), ...(published ? { applied: true } : {}), pendingRestart };
-    }
-  }
+  const configurationRuntime = createDaemonConfiguration({
+    get acceptedSources() { return acceptedSources; },
+    set acceptedSources(value: ConfigSources) { acceptedSources = value; },
+    get actionBudgets() { return actionBudgets; },
+    get adapterCatalog() { return adapterCatalog; },
+    get applyPendingPermissionDefault() { return applyPendingPermissionDefault; },
+    get budgetFeedSeen() { return budgetFeedSeen; },
+    get bus() { return bus; },
+    get catalog() { return catalog; },
+    get changedPermissionDefaults() { return changedPermissionDefaults; },
+    get checkOperational() { return checkOperational; },
+    get config() { return config; },
+    get configRevision() { return configRevision; },
+    set configRevision(value: number) { configRevision = value; },
+    get configWatchPending() { return configWatchPending; },
+    set configWatchPending(value: boolean) { configWatchPending = value; },
+    get declarations() { return declarations; },
+    get defaultConfig() { return DEFAULT_CONFIG; },
+    get desiredConfig() { return desiredConfig; },
+    set desiredConfig(value: HubConfig) { desiredConfig = value; },
+    get desiredRouting() { return desiredRouting; },
+    set desiredRouting(value: Routing) { desiredRouting = value; },
+    get embeddedConfig() { return embeddedConfig; },
+    get externalAdapters() { return externalAdapters; },
+    get externalDefinitions() { return externalDefinitions; },
+    get lastReloadFailure() { return lastReloadFailure; },
+    set lastReloadFailure(value: string | undefined) { lastReloadFailure = value; },
+    get limits() { return limits; },
+    get loadConfig() { return loadConfig; },
+    get log() { return log; },
+    get mlxPinProblem() { return mlxPinProblem; },
+    get notify() { return notify; },
+    get opts() { return opts; },
+    get pendingRestart() { return pendingRestart; },
+    set pendingRestart(value: { key: string; reason: string; }[]) { pendingRestart = value; },
+    get plannerEligible() { return plannerEligible; },
+    get policyRoles() { return policyRoles; },
+    set policyRoles(value: Record<string, string[]>) { policyRoles = value; },
+    get projectRosterAllows() { return projectRosterAllows; },
+    get ready() { return ready; },
+    get recoveryActive() { return recoveryActive; },
+    get refreshAutonomyConsent() { return refreshAutonomyConsent; },
+    get refreshFloorFacts() { return refreshFloorFacts; },
+    get reloadConfirmation() { return reloadConfirmation; },
+    set reloadConfirmation(value: { token: string; fingerprint: string; revision: number; keys: string[]; } | undefined) { reloadConfirmation = value; },
+    get repo() { return repo; },
+    get rescheduleMemorySync() { return rescheduleMemorySync; },
+    get rescheduleSchedules() { return rescheduleSchedules; },
+    get rescheduleSweep() { return rescheduleSweep; },
+    get resolvedProfile() { return resolvedProfile; },
+    get retainedConfig() { return retainedConfig; },
+    set retainedConfig(value: { key: string; reason: string; }[]) { retainedConfig = value; },
+    get retainedConfigAfterReload() { return retainedConfigAfterReload; },
+    get rosterChanging() { return rosterChanging; },
+    get runningRouting() { return runningRouting; },
+    set runningRouting(value: Routing) { runningRouting = value; },
+    get SETTINGS() { return SETTINGS; },
+    get settlePlanner() { return settlePlanner; },
+    get startupRouting() { return startupRouting; },
+    get startupSources() { return startupSources; },
+    get stopping() { return stopping; },
+    get storedConfigCache() { return storedConfigCache; },
+    set storedConfigCache(value: { stamp: string; config: HubConfig | undefined; } | undefined) { storedConfigCache = value; },
+    get structuralScopes() { return structuralScopes; },
+    get supervision() { return supervision; },
+    get SUPPORTED_PEERS() { return SUPPORTED_PEERS; },
+    get tasks() { return tasks; },
+    get turnFreeNow() { return turnFreeNow; },
+    set turnFreeNow(value: boolean | undefined) { turnFreeNow = value; },
+    get turnLog() { return turnLog; },
+    set turnLog(value: Turns | undefined) { turnLog = value; },
+    get writeStatus() { return writeStatus; },
+  });
+  const { configWriteCheck, reloadConfig, routingWriteCheck, runConfigWatch } = configurationRuntime;
 
   // #269: settings. One registry (src/hub/settings.ts) serves the dashboard and `ahub settings`; nothing outside it is written.
   let storedConfigCache: { stamp: string; config: HubConfig | undefined } | undefined;
@@ -8185,132 +7907,84 @@ export async function startDaemon(opts: DaemonOptions) {
     const committedSourceProof = c.role === "tools" && msg.t === "recovery_authority" && msg.op === "verify" && recoveryCommitted
       && msg.binding?.operationId === recoveryOperationId && msg.binding?.sourceInstanceId === instanceId;
     if (stopping && !committedSourceProof && msg.t !== "status" && msg.t !== "kill" && !(c.role === "console" && msg.t === "native_hook_launch" && msg.op === "end")) return void reply({ ok: false, error: msg.t === "task" && (msg.op === "hub_visual" || msg.op === "hub_visual_show") ? visualOperational("stopping").message : "hub is stopping" });
-    if (c.role === "peer" && c.detachedByPerson) return void reply({ t: msg.t, ok: false, error: "detached by the person; stop using this peer connection and tell the person; inspect ahub status before opening a fresh session" });
-    if (c.role !== "console" && c.peer && !membershipAllowed(c.peer)) return void reply({ ok: false, error: msg.t === "task" && (msg.op === "hub_visual" || msg.op === "hub_visual_show") ? visualOperational("membership").message : `${c.peer} is off roster` });
-    if (c.role === "peer" && c.peer) {
-      const currentPeer = bus.peers.get(c.peer);
-      if (c.standbyId && currentPeer?.ownsSocket?.(sock) !== true) return void reply({ t: msg.t, ok: false, error: "peer is standing by; a person must request takeover" });
-      if (c.peerGeneration !== undefined && currentPeer?.sessionGeneration !== c.peerGeneration) return void reply({ t: msg.t, ok: false, error: "peer session is no longer current; inspect ahub status to see which session owns the peer, then reconnect the intended session" });
-    }
-    if (c.externalOwner && !currentExternalTools(c)) return void reply({ ok: false, error: "external instance launch or execution root changed" });
-    if (c.toolsOwner && !currentImplementerTools(c)) return void reply({ ok: false, error: "Claude child generation or execution root changed" });
-    if (c.session) {
-      // agent-hub#1036: a distinct session sends and reads, and nothing else. The gate runs before any case, so a new control message is refused to a session unless it is added to the list.
-      const refusal = sessionGate(c.peer!, msg);
-      if (refusal) return void reply({ t: msg.t, ok: false, error: refusal });
-    }
-    dispatchControlMessage(daemonScope, { sock, c, msg, reply });
+    dispatchAuthenticatedControl({ sock, c, msg, reply }, {
+      bus, daemonScope, currentExternalTools, currentImplementerTools, membershipAllowed, visualOperational,
+    });
   }
 
 
-  let shutdown: Promise<void> | undefined;
-  function stop(): Promise<void> {
-    if (shutdown) return shutdown;
-    opts.onShutdownStart?.();
-    shutdown = stopOnce().catch((error) => { shutdown = undefined; throw error; });
-    return shutdown;
-  }
-  async function stopOnce(): Promise<void> {
-    stopping = true; boundedChecksRuntime.runnerClosed = true;
-    // A failed bounded probe drain must return before teardown/finalization. The retained DB, owned fixture handles and retryable shutdown remain available.
-    await tasks.stopGuidanceProbes();
-    kimiUsage.stop();
-    controlWriteTelemetry?.stop();
-    const roomsStopped = roomCommands.stop().catch(() => { log("room shutdown failed; inspect ahub room status after restart"); });
-    tasks.stopQueuePressureRechecks();
-    const studiesStopped = tasks.stopStudies();
-    const reviewCommentsStopped = tasks.stopReviewComments();
-    let implementerShellCleanupFailed = false;
-    const implementerShellStopped = implementerShellStart?.then(wrapper => wrapper.close()).catch(() => { implementerShellCleanupFailed = true; log("host shell cleanup failed during shutdown"); });
-    terminalLaunches.clear();
-    // Start cancellation immediately; a failed read cleanup must not strand the other owned peers or finalization.
-    const codeFactsStopped = codeFacts.close().catch(() => { log("code facts cleanup failed during shutdown"); });
-    const terminalReadsStopped = terminalReads.stop().catch(() => { log("terminal owner query cleanup failed during shutdown"); });
-    runnerRefreshAbort.abort();
-    // A stop someone asked for is not a crash, even if it then runs past the shutdown deadline: forget the sessions now.
-    try { removeSessions(opts.stateDir, instanceId); } catch { /* the state dir is gone */ }
-    invocationRuntime.checksClosed = true;
-    for (const kill of runningChecks) kill();
-    log("hub stopping");
-    writeStatus();
-    consoleRuntime.dashboard?.stop();
-    stopConfigWatch();
-    stopMergeReadbackSchedule();
-    clearInterval(sweepTimer);
-    clearMemorySyncTimers();
-    clearInterval(scheduleRuntime.schedulesTimer);
-    tasks.stopCiWatchers(); // #785 P1b: no per-head CI watcher outlives the hub
-    if (arevTimer) clearInterval(arevTimer);
-    await arevReviewer?.stop(); // #2004: a run in flight ends before the board closes
-    for (const i of intervals) clearInterval(i);
-    for (const pending of checkpointWaits.values()) pending.done(undefined);
-    for (const refusal of checkpointOwnershipRefusals.values()) clearTimeout(refusal.timer);
-    checkpointOwnershipRefusals.clear();
-    for (const p of permissions.values()) p.done(undefined);
-    questionDesk.close(); // #1053: waiting calls end `pending`; every row stays open for the late path after the restart
-    try {
-      // A schedule or study admission may be inside its PII screen: `stopping` is set, so its fence refuses the write when the screen returns. Wait for it (bounded, the screen has
-      // its own timeout) before the peers stop, the board closes and the store closes, so no admission runs against a closed database.
-      if (scheduleRuntime.schedulesPass || manualSchedulePasses.size || tasks.studiesPending() !== 0 || tasks.reviewCommentsPending() !== 0) {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        await Promise.race([Promise.all([scheduleRuntime.schedulesPass?.catch(() => undefined), ...manualSchedulePasses, studiesStopped, reviewCommentsStopped]), new Promise<void>(resolve => { timer = setTimeout(resolve, 5_000); timer.unref?.(); })]);
-        clearTimeout(timer);
-      }
-      await Promise.all([terminalReadsStopped, codeFactsStopped, implementerShellStopped, roomsStopped]);
-      await terminalLaunches.settled();
-      // A peer can still be inside memory recall or its native handshake when kill arrives.
-      // Drain those starts before taking the final owned-process snapshot.
-      // Fence/abort the runner now, but slow container teardown must not consume the peer-stop deadline.
-      const runnerStopped = Promise.allSettled([checkRunner.stopAll(), boundedChecksRuntime.refreshingRunner, orphanSweep, invocationRuntime.specProbe]);
-      await Promise.allSettled([...starting.values()]);
-      // A fingerprint still being detected belongs in the research records written below; its peer must still be
-      // attached when it settles, so this comes before the peers stop (each detection is bounded by its probe deadline).
-      await Promise.allSettled([...detecting]);
-      const exits = await Promise.allSettled([...bus.peers.values()].map((p) => p.stop()));
-      // A peer whose stop rejects must not strand the daemon (issue #56): its failure is
-      // logged and shutdown finishes anyway, or the process ignores SIGTERM forever.
-      for (const exit of exits) if (exit.status === "rejected") log(`peer stop failed during shutdown: ${(exit.reason as Error)?.message ?? exit.reason}`);
-      await runnerStopped;
-      await driftRuntime.mergeReadbackPass;
-      await Promise.all([...modelRelays.values()].map(relay => relay.close()));
-      await egress?.close();
-      await webEgress?.close();
-      await Promise.all([...piReceiptLedgers.values()].map(ledger => ledger.close()));
-      collectClaudeUsage();
-      quotaEvents.flush();
-      for (const id of [...researchPending.keys()]) writeResearch(id); // the peers have stopped, so their turns have ended
-      budget.close();
-      schedulesStore.close();
-      folderStore.close();
-      conductorHolds.close();
-      executionBudget.close();
-      syncStop.abort(); // a sync in flight kills its git step and ends before the store closes
-      await memoryStartup.syncRun?.catch(() => undefined);
-      for (const peer of recordFrames.keys()) closeRecordFrame(peer); recordInputs.clear(); generatedRecordNotes.clear();
-      memory.close();
-      candidates?.close();
-      memoryStore?.close();
-      modelPreviews.clear(); modelOverrides.close();
-      visuals.close();
-      boardStartupRuntime.guidanceProbeStore.close();
-      instructionReceipts.close();
-      board.close();
-      turnLog?.close();
-      server.stop(true);
-      try { await mcpEndpoint?.stop(); } catch { /* the socket is gone with the directory */ }
-      try { bus.closeJournal(); } catch { /* the state dir is gone; the journal went with it */ }
-    } finally {
-      // State removal and the stopped notification run no matter what failed above,
-      // or daemon.stopped never resolves and the daemon outlives its project.
-      try {
-        const current = JSON.parse(readFileSync(join(opts.stateDir, "status.json"), "utf8"));
-        if (current.instanceId === instanceId) for (const f of ["hub.pid", "status.json", "control-token"]) rmSync(join(opts.stateDir, f), { force: true });
-      } catch { /* another owner or no published state: never remove it */ }
-      onStop?.();
-    }
-    if (implementerShellCleanupFailed) throw new Error("host shell cleanup unconfirmed");
-  }
-  let onStop: (() => void) | undefined;
+  const stopRuntime = createDaemonStop({
+    get arevReviewer() { return arevReviewer; },
+    get arevTimer() { return arevTimer; },
+    get board() { return board; },
+    get boardStartupRuntime() { return boardStartupRuntime; },
+    get boundedChecksRuntime() { return boundedChecksRuntime; },
+    get budget() { return budget; },
+    get bus() { return bus; },
+    get candidates() { return candidates; },
+    get checkpointOwnershipRefusals() { return checkpointOwnershipRefusals; },
+    get checkpointWaits() { return checkpointWaits; },
+    get checkRunner() { return checkRunner; },
+    get clearMemorySyncTimers() { return clearMemorySyncTimers; },
+    get closeRecordFrame() { return closeRecordFrame; },
+    get codeFacts() { return codeFacts; },
+    get collectClaudeUsage() { return collectClaudeUsage; },
+    get conductorHolds() { return conductorHolds; },
+    get consoleRuntime() { return consoleRuntime; },
+    get controlWriteTelemetry() { return controlWriteTelemetry; },
+    get detecting() { return detecting; },
+    get driftRuntime() { return driftRuntime; },
+    get egress() { return egress; },
+    get executionBudget() { return executionBudget; },
+    get folderStore() { return folderStore; },
+    get generatedRecordNotes() { return generatedRecordNotes; },
+    get implementerShellStart() { return implementerShellStart; },
+    get instanceId() { return instanceId; },
+    get instructionReceipts() { return instructionReceipts; },
+    get intervals() { return intervals; },
+    get invocationRuntime() { return invocationRuntime; },
+    get kimiUsage() { return kimiUsage; },
+    get log() { return log; },
+    get manualSchedulePasses() { return manualSchedulePasses; },
+    get mcpEndpoint() { return mcpEndpoint; },
+    get memory() { return memory; },
+    get memoryStartup() { return memoryStartup; },
+    get memoryStore() { return memoryStore; },
+    get modelOverrides() { return modelOverrides; },
+    get modelPreviews() { return modelPreviews; },
+    get modelRelays() { return modelRelays; },
+    get opts() { return opts; },
+    get orphanSweep() { return orphanSweep; },
+    get permissions() { return permissions; },
+    get piReceiptLedgers() { return piReceiptLedgers; },
+    get questionDesk() { return questionDesk; },
+    get quotaEvents() { return quotaEvents; },
+    get recordFrames() { return recordFrames; },
+    get recordInputs() { return recordInputs; },
+    get researchPending() { return researchPending; },
+    get roomCommands() { return roomCommands; },
+    get runnerRefreshAbort() { return runnerRefreshAbort; },
+    get runningChecks() { return runningChecks; },
+    get scheduleRuntime() { return scheduleRuntime; },
+    get schedulesStore() { return schedulesStore; },
+    get server() { return server; },
+    get starting() { return starting; },
+    get stopConfigWatch() { return stopConfigWatch; },
+    get stopMergeReadbackSchedule() { return stopMergeReadbackSchedule; },
+    get stopping() { return stopping; },
+    set stopping(value: boolean) { stopping = value; },
+    get sweepTimer() { return sweepTimer; },
+    get syncStop() { return syncStop; },
+    get tasks() { return tasks; },
+    get terminalLaunches() { return terminalLaunches; },
+    get terminalReads() { return terminalReads; },
+    get turnLog() { return turnLog; },
+    get visuals() { return visuals; },
+    get webEgress() { return webEgress; },
+    get writeResearch() { return writeResearch; },
+    get writeStatus() { return writeStatus; },
+  });
+  const { stop } = stopRuntime;
 
   // A hub whose project root or state dir vanished has nothing left to serve: the test suite
   // rmSync's the temp dir of a leaked daemon, and operators delete projects (issue #56).
@@ -8451,7 +8125,7 @@ export async function startDaemon(opts: DaemonOptions) {
   // #515b: the loopback ports of the two egress proxies, for a host-only test that connects to the proxy this daemon actually started. Ports only: no list, no authority.
   startupTimings.mark("post_ready");
   log(startupTimings.finish());
-  return { bus, token, port: server.port as number, egressPorts: () => ({ bash: egress?.port, web: webEgress?.port }), bandEvaluations: () => bandEvaluations, sdlcFileReads: () => sdlcFileReads, stop, stopped: new Promise<void>((r) => (onStop = r)) };
+  return { bus, token, port: server.port as number, egressPorts: () => ({ bash: egress?.port, web: webEgress?.port }), bandEvaluations: () => bandEvaluations, sdlcFileReads: () => sdlcFileReads, stop, stopped: new Promise<void>((r) => (stopRuntime.onStop = r)) };
   } finally {
     if (!ready) for (const cleanup of startupCleanup.reverse()) { try { await cleanup(); } catch { /* preserve startup error */ } }
   }

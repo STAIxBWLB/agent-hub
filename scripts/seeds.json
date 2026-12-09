@@ -227,9 +227,9 @@
     },
     {
       "id": "roster-request-fence",
-      "file": "src/hub/daemon.ts",
-      "search": "    if (c.role !== \"console\" && c.peer && !membershipAllowed(c.peer)) return void reply({ ok: false, error: msg.t === \"task\" && (msg.op === \"hub_visual\" || msg.op === \"hub_visual_show\") ? visualOperational(\"membership\").message : `${c.peer} is off roster` });",
-      "replacement": "    if (c.role !== \"console\" && c.peer && false) return void reply({ ok: false, error: msg.t === \"task\" && (msg.op === \"hub_visual\" || msg.op === \"hub_visual_show\") ? visualOperational(\"membership\").message : `${c.peer} is off roster` });",
+      "file": "src/hub/daemon-control-message.ts",
+      "search": "  if (c.role !== \"console\" && c.peer && !membershipAllowed(c.peer)) return void reply({ ok: false, error: msg.t === \"task\" && (msg.op === \"hub_visual\" || msg.op === \"hub_visual_show\") ? visualOperational(\"membership\").message : `${c.peer} is off roster` });",
+      "replacement": "  if (c.role !== \"console\" && c.peer && false) return void reply({ ok: false, error: msg.t === \"task\" && (msg.op === \"hub_visual\" || msg.op === \"hub_visual_show\") ? visualOperational(\"membership\").message : `${c.peer} is off roster` });",
       "testFile": "test/roster.test.ts",
       "testName": "existing tools socket, conductor start, dashboard send and empty status all obey removal (#315)"
     },
@@ -1619,8 +1619,8 @@
     },
     {
       "id": "office-live-turn-privacy",
-      "file": "src/hub/daemon.ts",
-      "search": " || (turn.attribution.task !== undefined && (!task || tasks.isPii(task)))",
+      "file": "src/hub/daemon-dashboard-snapshot.ts",
+      "search": " || (turn.attribution.task !== undefined && (!task || scope.tasks.isPii(task)))",
       "replacement": " || false",
       "testFile": "test/daemon.test.ts",
       "testName": "office turn task privacy is revalidated after a live routing policy change (#264 merge)"
@@ -2155,7 +2155,7 @@
     },
     {
       "id": "role-dashboard-metadata",
-      "file": "src/hub/daemon.ts",
+      "file": "src/hub/daemon-dashboard-snapshot.ts",
       "search": "roleInfo: attentionStatus.roleInfo",
       "replacement": "roleInfo: {}",
       "testFile": "test/role-settings.test.ts",
