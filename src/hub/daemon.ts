@@ -1,5 +1,12 @@
+import { createDaemonProfileUsage } from "./daemon-profile-usage.ts";
+import { createDaemonModelCommands } from "./daemon-model-commands.ts";
+import { createDaemonDeliverySettlement } from "./daemon-delivery-settlement.ts";
+import { createDaemonOwnerRelease } from "./daemon-owner-release.ts";
+import { createDaemonConflictTracking } from "./daemon-conflict-tracking.ts";
+import { createDaemonCrashRecovery } from "./daemon-crash-recovery.ts";
+import { createDaemonPermissionRequests } from "./daemon-permission-requests.ts";
 import { createDaemonHandoffRuntime } from "./daemon-handoff-runtime.ts";
-import { createDaemonCapabilityRuntime, type PermissionResult } from "./daemon-capability-runtime.ts";
+import { createDaemonCapabilityRuntime } from "./daemon-capability-runtime.ts";
 import { createDaemonVisualRuntime } from "./daemon-visual-runtime.ts";
 import { createDaemonAutonomyRuntime } from "./daemon-autonomy-runtime.ts";
 import { createDaemonQuestionRuntime } from "./daemon-question-runtime.ts";
@@ -26,8 +33,8 @@ import { TriageAdec } from "./adec-triage.ts";
 import { codexActivityServers } from "../adapters/definitions/native-activity.ts";
 import { piFailureText } from "./pi-failure.ts";
 import { nativeReviewerQuota } from "../adapters/definitions/native-quota.ts";
-import { executionText, EXECUTION_REFERENCE_LIMITS } from "./execution-reference.ts";
 import { probeSessionGeneration, type ProbePublicReceipt, type ProbePublicStatus, type ProbeReceiptExport } from "./guidance-probes.ts";
+import { executionText, EXECUTION_REFERENCE_LIMITS } from "./execution-reference.ts";
 import { GeneratedNoteRegistry, type GeneratedNoteProof } from "../memory/record-provenance.ts";
 import { RecordCapture, type RecordCapturePolicy } from "../memory/records.ts";
 import { StartupTimings } from "./startup-timing.ts";
@@ -55,8 +62,8 @@ import { createClaudeLaunchProof, readClaudeLaunchProof } from "./claude-launch-
 import { ActionBudgets, floorEnforcement, floorReads } from "./action-policy.ts";
 import { actionGate } from "./action-enforce.ts";
 import type { FloorFacts } from "./action-class.ts";
-import { parseReleaseGuardArgv, parseReleasePushUpdates } from "../cli/sdlc-release-guard.ts";
 import { releaseAuthorizationError } from "./sdlc-release-authorization.ts";
+import { parseReleaseGuardArgv, parseReleasePushUpdates } from "../cli/sdlc-release-guard.ts";
 import type { DocEvidence } from "./sdlc-release.ts";
 import { loadExternalAdapterDefinitions } from "../adapters/external-modules.ts";
 import { WsPeer, isWsPeer } from "../adapters/channel-peer.ts";
@@ -73,7 +80,6 @@ import { fetchSpec, specAvailable } from "./spec-read.ts";
 import { readbackAcceptField } from "./spec-readback.ts";
 import { isDenied } from "../local/deny.ts";
 import { hostExecutable, hostShellPath } from "./host-executable.ts";
-import { supersededDeliveryReason, deliveryTaskContext } from "./delivery-superseded.ts";
 import { renderHeldHint } from "./delivery-hints.ts";
 import { MemoryTelemetry } from "./memory-candidates.ts";
 import { MemoryObservations } from "./memory-observations.ts";
@@ -99,13 +105,13 @@ import { VERSION_REFUSAL, describe, isCompatId } from "../adapters/compat.ts";
 import { type AgentVersionRow } from "../cli/agents.ts";
 import { jcodeMcpReady } from "../cli/jcode-mcp.ts";
 import { readSpecEdit, sdlcGh, type SdlcConfig, type SdlcGh } from "./sdlc.ts";
-import { planSdlcSync } from "./sdlc-sync.ts";
 import { runSdlcCheck } from "./sdlc-check.ts";
+import { planSdlcSync } from "./sdlc-sync.ts";
 import { startMcpEndpoint, type McpEndpoint, type McpHello, type McpSessionServer } from "./mcp-endpoint.ts";
 import { ListedTools, PushBuffers, serveMcpSession } from "./mcp-endpoint-serve.ts";
 import { discoverInitChecks } from "../cli/init-required-checks.ts";
 import { type KeptRoster } from "./recovery-kept-roster.ts";
-import { claudePeer as defaultChannelPeer, claudeStateFile, isClaudeSessionUuid, pathEvidence, transcriptPersisted } from "./claude-state.ts";
+import { claudePeer as defaultChannelPeer, claudeStateFile, isClaudeSessionUuid, pathEvidence } from "./claude-state.ts";
 import { rosterAllows, type PeerRoster } from "./roster.ts";
 import { KNOWN_PEERS, OPTIONAL_PEERS, PLANNER_PEERS, SUPPORTED_PEERS, START_MODE_PEERS, isSupportedPeer, STARTABLE_PEERS, isStartablePeer } from "../adapters/registry.ts";
 import { databaseBusySite, isDatabaseBusy, RecoveryDatabaseBusy } from "./recovery-error.ts";
@@ -123,8 +129,6 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { appendFileSync, chmodSync, existsSync, fstatSync, mkdirSync, readFileSync, renameSync, rmSync, watchFile, unwatchFile, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { homedir } from "node:os";
-import { spawn } from "node:child_process";
-import { childEnv } from "./child-process.ts";
 import { runCheck } from "./checks.ts";
 import { taskSweepConfig } from "./task-sweep.ts";
 import { GROOM_FYI_WINDOW_SETTING, taskOperationalReaders } from "./operational-settings.ts";
@@ -148,9 +152,9 @@ import { createConfigEditor } from "./config-edit-host.ts";
 import { readEditable } from "./config-edit.ts";
 import { eventLog, turnModelFields, type RoleIdentity, type TurnEdits } from "./events.ts";
 import { type KimiUsageScheduler } from "./kimi-usage.ts";
-import { claudeReportedTokens, readClaudeTranscriptUsage } from "./usage.ts";
+import { claudeReportedTokens } from "./usage.ts";
 import type { ServerWebSocket, WebSocketHandler } from "bun";
-import { isAcpPeer, managedAcpLaunch, verifyManagedAcpLaunch, type AcpOptions, type AcpPeer, QwenIdentityError, ACTION_BUDGET_OPTION, type PermissionRequest, type ActionGateVerdict } from "../adapters/acp.ts";
+import { isAcpPeer, managedAcpLaunch, verifyManagedAcpLaunch, type AcpOptions, type AcpPeer, QwenIdentityError } from "../adapters/acp.ts";
 import { isCodexPeer, type CodexPeer } from "../adapters/codex-appserver.ts";
 import { isPiPeer, PiVersionRefusal, type PiPeer } from "../adapters/pi.ts";
 import { isQwenDualPeer, qwenDualVersionAsync, type QwenDualPeer } from "../adapters/qwen-dual.ts";
@@ -176,7 +180,7 @@ import { hostShellEnvironment } from "../local/shell-environment.ts";
 import { hubGitSync } from "./git.ts";
 import { isLocalPeer, type LocalPeer } from "../adapters/local-worker.ts";
 import { isClaudeImplementerPeer } from "../adapters/claude-implementer.ts";
-import { isReviewerPrintPeer, reviewerNoVerdictLine, reviewerUnavailableReason, ReviewerUnavailableError, REVIEWER_FALLBACK_UNCONFIRMED, type ReviewerPrintPeer } from "../adapters/reviewer-print.ts";
+import { isReviewerPrintPeer, reviewerNoVerdictLine, reviewerUnavailableReason, ReviewerUnavailableError, type ReviewerPrintPeer } from "../adapters/reviewer-print.ts";
 import type { OwnedInputContext } from "../adapters/claude-print-child.ts";
 import { createReviewerMcpSession, type ReviewerToolName } from "../adapters/reviewer-mcp.ts";
 import { DEFAULT_REVIEW_MAX_MINUTES, reviewerAccountingRelevant } from "./review-budget.ts";
@@ -214,7 +218,6 @@ import { githubOriginRepository, githubRemoteRepository } from "./task-repositor
 import { displayPath, shelfInsideRoot, partition, readWorktreeFacts, type ShelfRow } from "./worktree-shelf.ts";
 import { PrObservations, refreshPrStates, refreshTargets } from "./worktree-prs.ts";
 import { Bus } from "./bus.ts";
-import { queueResolveChoices, queueResolveCommand } from "./person-command.ts";
 import { attribute, deliveryTask, type TaskAttribution } from "./attribution.ts";
 import { ACCEPTED_SETTLE_TIMEOUT_REASON } from "./delivery-journal.ts";
 import { assertHubDbCompatible } from "./db-schema.ts";
@@ -232,10 +235,9 @@ import { VERSION, displayVersion } from "../version.ts";
 import { parseResearchRunners } from "./research-runner.ts";
 import { benchReport, MIN_ATTEMPTS, readRuns, runSummary, type Measures, type RunSummary } from "./bench.ts";
 import { projectChain } from "@staix/agent-mem";
-import { conflictsOf } from "./conflicts.ts";
 import { Facts, FACTS_PREFIX } from "./facts.ts";
-import { crashPlan, lossNotice, openCrashNotices, readSessions, removeSessions, writeSessions, type CrashNotice, type SessionsFile } from "./crash.ts";
-import { soleWorktree, branchHeads, changedPaths, dirtySubmodules, submodulePaths, knownChangedPaths, hasTree, headState, headMoveCursor, incomingHeadPaths, snapshot, SnapshotBudgetExceeded, SnapshotCooldown, budgetNow, Turns, type SnapshotBudget, type HeadMoveCursor, type Repo, type TurnRecord } from "./snapshots.ts";
+import { lossNotice, openCrashNotices, readSessions, removeSessions, writeSessions, type CrashNotice } from "./crash.ts";
+import { soleWorktree, branchHeads, changedPaths, dirtySubmodules, submodulePaths, knownChangedPaths, hasTree, headState, headMoveCursor, incomingHeadPaths, snapshot, SnapshotBudgetExceeded, SnapshotCooldown, budgetNow, Turns, type SnapshotBudget, type HeadMoveCursor, type Repo } from "./snapshots.ts";
 import { readRecoveryWaivers, type RecoveryPhase, type RestartPeerSnapshot } from "./restart.ts";
 import { consumeRecoveryContinuity, readRecoveryContinuity, retireRecoveryContinuity } from "./recovery-continuity.ts";
 import { shellQuote } from "../cli/terminal-recovery.ts";
@@ -258,7 +260,7 @@ import { memorySyncView } from "./memory-sync-state.ts";
 import { CONFIG_FILES, DEFAULT_CONFIG as declarationDefaults, loadConfig as loadDeclarationConfig, mlxLaunchProblem, type HubConfig } from "./config.ts";
 import { taskOpBody as runTaskOpBody } from "./control/hub-tools.ts";
 import { uiAction as runUiAction } from "./control/ui-actions.ts";
-import type { DaemonScope, ImplementerFailureEntry, GuidanceProbeRequestContext, ModelGrant, ReceiptSurface, RoadmapDrift, TitleResult, VisualFilePolicy } from "./control/scope.ts";
+import type { DaemonScope, ModelGrant, ImplementerFailureEntry, GuidanceProbeRequestContext, ReceiptSurface, RoadmapDrift, TitleResult, VisualFilePolicy } from "./control/scope.ts";
 import { createDaemonPreface } from "./daemon-preface.ts";
 import { createDaemonModelRuntime } from "./daemon-model-runtime.ts";
 import { createDaemonConsoleRuntime } from "./daemon-console-runtime.ts";
@@ -4575,44 +4577,24 @@ export async function startDaemon(opts: DaemonOptions) {
     get stopping() { return stopping; },
   });
   const { claudeSession, instructionReceipts, claudeVersion } = nativeSessionRuntime;
-  /**
-   * A peer's split profile (issue #109): the hub's version, its agent's, and the hook profile, which is the hub's own (a
-   * turn-free project runs the facts hooks in Claude and steers facts into Codex). Undefined while a version is unknown.
-   * ponytail: the user's and plugins' hooks are not seen here, and only Claude and Codex report a version; read hooks
-   * from the native records, as the benchmark ledger does, and add other agents' versions when a pair needs them.
-   */
-  function splitProfile(peer: PeerId): string | undefined {
-    try {
-      const adapter = definitionOf(peer);
-      const version = adapter?.start.version?.({ instance: peer, peer: bus.peers.get(peer), observedVersion: adapter.transport === "claude-channel" ? claudeVersion() : undefined, env: Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)) });
-      return version ? `hub ${VERSION}; ${peer} ${version}; ${turnFree() ? "turn-free" : "advisory"}` : undefined; // the regime in force: a PII task suspends turn-free
-    } catch { return undefined; } // asked before the daemon finished starting
-  }
-  /** Claude persists projects/<slug>/<sessionId>.jsonl only with the first turn. Prefer the
-   * path Claude itself reported through the status line; fall back to the slug computation. */
-  // ponytail: the version probe reads the builtin claude peer only; extend per peer if an instance's version matters (#450 I3).
-  const claudeTranscriptPersisted = (peer: string, sessionId: string): boolean => transcriptPersisted(claudeSession(peer), sessionId, Object.hasOwn(declarations, peer),
-    join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects", opts.cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${sessionId}.jsonl`), path => pathEvidence(path, lstatSync));
-  // Optional native usage: only the instance-fenced explicit Claude session is read.
-  // IDs persist in telemetry, so a restart/resume never counts the same native message twice.
-  startupTimings.mark("services");
-  const claudeNativeUsageSeen = startupSeeds.claudeNativeUsageSeen;
-  startupTimings.mark("transcript_usage_seed");
-  const agyNativeUsageSeen = new Set(startupEvents.filter(e => e.type === "usage" && e.source === "agy_transcript").map(e => (e as { id: string }).id));
-  const agyTurnContext = new WeakMap<object, { hubTurnId?: string; baseline: number; attribution: TaskAttribution }>();
-  const collectClaudeUsage = () => { for (const peer of channelPeers) {
-    const session = claudeSession(peer);
-    if (!session.sessionId || !session.transcriptPath) continue;
-    for (const record of readClaudeTranscriptUsage(session.sessionId, session.transcriptPath)) {
-      if (claudeNativeUsageSeen.has(record.id)) continue;
-      claudeNativeUsageSeen.add(record.id);
-      const reported = claudeReportedTokens(record.usage);
-      if (reported !== undefined) addTokens(peer, reported);
-      event({ type: "usage", peer, source: "claude_transcript", id: record.id, ...record.usage, ...taskAttribution(peer), ...(record.servedModel ? { servedModel: record.servedModel } : {}), ...(record.at ? { measuredAt: record.at } : {}) });
-    }
-  } };
-  const claudeUsageTimer = setInterval(collectClaudeUsage, 2000);
-  claudeUsageTimer.unref(); intervals.push(claudeUsageTimer);
+  const profileUsageRuntime = createDaemonProfileUsage({
+    get addTokens() { return addTokens; },
+    get bus() { return bus; },
+    get channelPeers() { return channelPeers; },
+    get claudeSession() { return claudeSession; },
+    get claudeVersion() { return claudeVersion; },
+    get declarations() { return declarations; },
+    get definitionOf() { return definitionOf; },
+    get event() { return event; },
+    get intervals() { return intervals; },
+    get opts() { return opts; },
+    get startupEvents() { return startupEvents; },
+    get startupSeeds() { return startupSeeds; },
+    get startupTimings() { return startupTimings; },
+    get taskAttribution() { return taskAttribution; },
+    get turnFree() { return turnFree; },
+  });
+  const { splitProfile, agyNativeUsageSeen, agyTurnContext, claudeTranscriptPersisted, collectClaudeUsage } = profileUsageRuntime;
   const recoveryPeers = (): Record<string, RestartPeerSnapshot> => Object.fromEntries([...new Set([...bus.peers.keys(), ...allExternalInstanceIds()])].filter(id => !id.includes("@")).map(id => {
     const peer = bus.peers.get(id);
     if (isExternalInstance(id) || externalRefusedRows.has(id)) {
@@ -4691,52 +4673,26 @@ export async function startDaemon(opts: DaemonOptions) {
       if (isNativeModelToken(model)) modelLaunchModels.set(owner, model);
     } catch { /* No explicit launch evidence: leave native default unknown. Never read this hook on a poll. */ }
   };
-  const runtimeModelRow = (peer: string) => modelLatches.status(peer, bus.peers.get(peer), modelFallback(peer), modelUnsupported(peer));
-  const MODEL_DISPLAY_ROWS_MAX = 512;
-  const runtimeModelRows = (): RuntimeModelStatus[] | undefined => {
-    const ids = new Set<string>();
-    const add = (id: string) => { if (PEER_ID.test(id)) ids.add(id); return ids.size <= MODEL_DISPLAY_ROWS_MAX; };
-    // Stop at the first overflow: existing legacy attachments are not admission-bounded by this display ceiling.
-    for (const id of SUPPORTED_PEERS) if (!add(id)) return undefined;
-    for (const id of configuredIds) if (!add(id)) return undefined;
-    for (const id of extraIds) if (!add(id)) return undefined;
-    for (const peer of restored?.peers ?? []) if (peer.externalInstance && !add(peer.id)) return undefined;
-    for (const id of externalInstanceIds) if (!add(id)) return undefined;
-    for (const id of externalRefusedRows.keys()) if (!add(id)) return undefined;
-    for (const id of bus.peers.keys()) if (!add(id)) return undefined;
-    for (const row of modelOverrides.list()) if (!add(row.peer)) return undefined;
-    return [...ids].sort().map(runtimeModelRow);
-  };
-  const runtimeModelProjection = () => {
-    try { const rows = runtimeModelRows(); if (rows) return { runtimeModels: rows }; }
-    catch { /* Model metadata failure is not whole-daemon status failure. The explicit list keeps its refusal. */ }
-    return { runtimeModels: [] as RuntimeModelStatus[], runtimeModelsUnavailable: true as const };
-  };
-  const modelSelection = (peer: string) => {
-    const owner = bus.peers.get(peer);
-    if (!owner || modelUnsupported(peer)) throw new Error("model selection has no current supported owner; inspect ahub status and restart the peer before retrying");
-    let boundary = modelBoundaries.get(peer);
-    if (!boundary || boundary.owner !== owner) {
-      if (boundary) modelLatches.forget(peer);
-      boundary = { owner, token: {}, ...(turns.get(peer) ? { turn: turns.get(peer) } : {}) };
-      modelBoundaries.set(peer, boundary);
-    }
-    const captured = boundary;
-    const selection = modelLatches.capture(peer, owner, captured.token, () => !stopping && bus.peers.get(peer) === owner
-      && modelBoundaries.get(peer) === captured && (!captured.turn || turns.get(peer) === captured.turn));
-    return { model: selection.model, applied: (nativeModel?: string) => { selection.applied(nativeModel); if (!stopping) writeStatus(); }, rejected: () => {
-      if (stopping || bus.peers.get(peer) !== owner || modelBoundaries.get(peer) !== captured || captured.nativeStarted
-        || captured.turn && turns.get(peer) !== captured.turn) return;
-      if (modelLatches.end(peer, captured.token, true)) { modelBoundaries.delete(peer); writeStatus(); }
-    } };
-  };
-  const acpModelSelection = (peer: string) => {
-    if (modelUnsupported(peer)) {
-      if (modelOverrides.get(peer)) throw new Error("retained model override has no current receipt-verified ACP setter; clear it with ahub model clear or restart a supported peer before retrying");
-      return undefined; // An unavailable optional setter must not break ordinary no-override ACP work.
-    }
-    return modelSelection(peer);
-  };
+  const modelCommandsRuntime = createDaemonModelCommands({
+    peerIdPattern: PEER_ID,
+    get bus() { return bus; },
+    get configuredIds() { return configuredIds; },
+    get definitionOf() { return definitionOf; },
+    get externalInstanceIds() { return externalInstanceIds; },
+    get externalRefusedRows() { return externalRefusedRows; },
+    get extraIds() { return extraIds; },
+    get modelBoundaries() { return modelBoundaries; },
+    get modelFallback() { return modelFallback; },
+    get modelLatches() { return modelLatches; },
+    get modelOverrides() { return modelOverrides; },
+    get modelUnsupported() { return modelUnsupported; },
+    get restored() { return restored; },
+    get SUPPORTED_PEERS() { return SUPPORTED_PEERS; },
+    get writeStatus() { return writeStatus; },
+    get stopping() { return stopping; },
+    get turns() { return turns; },
+  });
+  const { runtimeModelRow, runtimeModelRows, runtimeModelProjection, acpModelSelection, modelSelection } = modelCommandsRuntime;
   type ModelPreview = { peer: string; action: "set" | "clear"; model?: string; expiresAt: number; scope: object | string; source: "cli" | "dashboard";
     revision: string; runtime: string; config: number; owner: PeerAdapter | undefined; generation: string | undefined; afterTurn: string | undefined };
   const modelPreviews = new Map<string, ModelPreview>();
@@ -5059,220 +5015,57 @@ export async function startDaemon(opts: DaemonOptions) {
   const arevTimer = arevReviewer ? setInterval(() => arevReviewer.pass(), 5 * 60_000) : undefined;
   arevTimer?.unref?.();
 
-  // A queue change is not a bus event: without this, status.json reports the queue as it was before the last
-  // message and keeps a phantom `queued N` after the queue drains (measured on a live 0.6.3 hub).
-  function heldRows(peer: PeerId) {
-    return bus.queueList(peer, true).filter(row => row.state === "needs_review").map(row => ({
-      id: row.id, senders: [...new Set(row.originals.map(env => sanitize(env.from)))],
-      kinds: [...new Set(row.originals.map(env => env.kind))], createdAt: row.createdAt,
-      reason: row.reason, revision: row.revision, holdsSelf: row.holdsSelf === true,
-      context: deliveryTaskContext(row.originals, board, peer),
-    }));
-  }
-  /** #1399: the full command for one held row, with the choices the hub cannot make for the person. */
-  function holdCommand(peer: PeerId, id: string): string {
-    const row = heldRows(peer).find(held => held.id === id);
-    return `${queueResolveCommand(row ? { ...row, peer, state: "needs_review" } : { id, peer }, opts.cwd)} (${queueResolveChoices("needs_review")})`;
-  }
-  function queueHold(peer: PeerId): string | undefined {
-    const rows = heldRows(peer);
-    if (!rows.length) return undefined;
-    return rows.map(row => `held by needs_review ${row.id} (from ${row.senders.join(",")}; kind ${row.kinds.join(",")}; age ${Math.max(0, Math.floor((Date.now() - row.createdAt) / 1000))}s${row.context ? `; ${row.context}` : ""}); ${queueResolveCommand({ ...row, peer, state: "needs_review" }, opts.cwd)} (${queueResolveChoices("needs_review")})`).join("; ");
-  }
-  let settlingSuperseded = false;
-  function settleSupersededDeliveries() {
-    if (settlingSuperseded || stopping || recoveryActive() || bus.isRecoveryHeld) return;
-    settlingSuperseded = true;
-    try {
-      for (const row of bus.queueList(undefined, true)) {
-        if (row.state !== "needs_review" || row.reason === ACCEPTED_SETTLE_TIMEOUT_REASON || row.reason?.startsWith("requested stop:") || row.reason?.startsWith(REVIEWER_FALLBACK_UNCONFIRMED)) continue;
-        const reason = supersededDeliveryReason(row.originals, board, row.peer);
-        if (!reason) continue;
-        try { bus.resolveDelivery(row.id, row.revision, "completed", reason, "hub"); }
-        catch { /* Busy peers, storage failures and changed revisions remain held for the next queue/board change. */ }
-      }
-    } finally { settlingSuperseded = false; }
-  }
-  // #1946: bus.hold_notice_ms, the one repeat of an unresolved hold notice.
-  const holdNoticeMs = (): number => config.bus?.hold_notice_ms ?? 1_800_000;
-  const selfHold = (holdsSelf: boolean | undefined, invocation: boolean) => holdsSelf === true && !invocation ? { afterMs: holdNoticeMs() } : undefined;
-  const noticedHolds = new Set<string>();
-  let reportingQueues = false;
-  let queuePressureStatusQueued = false;
-  bus.onQueues = () => {
-    const changed = () => {
-    if (stopping || settlingSuperseded || reportingQueues) return;
-    remoteQueueChanged();
-    try { for (const run of runs.open()) settleCheck(run.peer); } catch { log("completion settle after a queue change failed"); } // #1054: a drained or withdrawn continuation may be the last thing a run waited on
-    reportingQueues = true;
-    try {
-      settleSupersededDeliveries();
-      for (const peer of bus.knownPeers()) {
-        const rows = heldRows(peer);
-        if (!rows.some(row => !noticedHolds.has(row.id))) continue;
-        for (const row of rows) { noticedHolds.add(row.id); if (row.reason !== ACCEPTED_SETTLE_TIMEOUT_REASON) supervision.needsReview(peer, row.id, () => holdCommand(peer, row.id), selfHold(row.holdsSelf, row.kinds.some(kind => isInvocationKind({ kind })))); }
-        notify(`${peer} queue ${queueHold(peer)}`);
-      }
-      writeStatus();
-    } finally { reportingQueues = false; }
-    if (ready) {
-      if (!startupSpecPending()) tasks.scheduleQueuePressureRecheck();
-      tasks.refreshReviewerQuotaWaits();
-      const policy = queuePolicy();
-      if ((policy.max_queued > 0 || policy.max_oldest_s > 0) && !queuePressureStatusQueued) {
-        queuePressureStatusQueued = true;
-        // withdraw() notifies before its synchronous checkpoint. Refresh only after it commits.
-        queueMicrotask(() => {
-          queuePressureStatusQueued = false;
-          if (!stopping) try { writeStatus(); } catch { log("queue pressure status unavailable"); }
-        });
-      }
-    }
-    };
-    if (controlWriteTelemetry) controlWriteTelemetry.observe("queue-hook", () => true, changed);
-    else changed();
-  };
+  const deliverySettlementRuntime = createDaemonDeliverySettlement({
+    get board() { return board; },
+    get bus() { return bus; },
+    get config() { return config; },
+    get controlWriteTelemetry() { return controlWriteTelemetry; },
+    get log() { return log; },
+    get notify() { return notify; },
+    get opts() { return opts; },
+    get queuePolicy() { return queuePolicy; },
+    get ready() { return ready; },
+    get recoveryActive() { return recoveryActive; },
+    get remoteQueueChanged() { return remoteQueueChanged; },
+    get runs() { return runs; },
+    get settleCheck() { return settleCheck; },
+    get startupSpecPending() { return startupSpecPending; },
+    get stopping() { return stopping; },
+    get supervision() { return supervision; },
+    get tasks() { return tasks; },
+    get writeStatus() { return writeStatus; },
+  });
+  const { queueHold, holdCommand, selfHold, heldRows, settleSupersededDeliveries } = deliverySettlementRuntime;
+  bus.onQueues = deliverySettlementRuntime.onQueues;
   // Opening the journal/restoring the snapshot preceded callbacks; classify those holds too.
   settleSupersededDeliveries();
 
-  // When each peer went offline; a peer never seen attached counts from hub start (issue #6).
-  const offlineSince = new Map<PeerId, number>();
-  const releaseGoneOwners = async () => {
-    const limit = config.tasks.release_after_min;
-    if (releasing || stopping || recoveryActive()) return;
-    releasing = true;
-    try {
-      await tasks.releaseReady(); // #34: dependents a stop cut off between an approval and their assignment
-      await tasks.rescreen().catch((e: Error) => log(`PII re-screen failed: ${e.message}`)); // #198: no verdict yet, nobody has it
-      if (limit > 0) await releaseOwners(limit);
-    } finally {
-      releasing = false;
-    }
-  };
-  const releaseOwners = async (limit: number) => {
-    const owners = new Set(board.list().filter((t) => t.owner && ["proposed", "in_progress", "changes_requested"].includes(t.state)).map((t) => t.owner!));
-    for (const owner of owners) {
-      if (stopping || recoveryActive()) return;
-      if (owner === USER || owner === "hub" || bus.isPaused(owner) || bus.stateOf(owner) !== "offline") continue;
-      const since = offlineSince.get(owner) ?? hubStartedAt;
-      if (Date.now() - since < limit * 60_000) continue;
-      const moved = await tasks.releaseFromGone(owner, Math.round((Date.now() - since) / 60_000)).catch((e) => (log(`releasing tasks of ${owner} failed: ${(e as Error).message}`), []));
-      for (const m of moved) notify(`task ${m.title} moved from ${owner} (offline) to ${m.to ?? "nobody"}`);
-    }
-  };
-  const releaseTimer = setInterval(() => void releaseGoneOwners(), 60_000);
-  releaseTimer.unref?.();
-  intervals.push(releaseTimer);
+  const ownerReleaseRuntime = createDaemonOwnerRelease({
+    get board() { return board; },
+    get bus() { return bus; },
+    get config() { return config; },
+    get hubStartedAt() { return hubStartedAt; },
+    get intervals() { return intervals; },
+    get log() { return log; },
+    get notify() { return notify; },
+    get recoveryActive() { return recoveryActive; },
+    get releasing() { return releasing; },
+    set releasing(value: boolean) { releasing = value; },
+    get stopping() { return stopping; },
+    get tasks() { return tasks; },
+  });
+  const { offlineSince } = ownerReleaseRuntime;
 
-  // Early conflict detection (issue #32): the files a turn changed, against what other owners' open tasks changed
-  // before it. Warns both owners once per file and task; never blocks a write.
-  const conflictSeen = new Set<string>();
-  // #264 (phase 3): recent conflicts as dashboard warning links. A conflict is a moment at a turn's end, so the
-  // daemon keeps a short in-memory list; ids only, and the snapshot drops a link once a task of it is no longer open.
-  const recentConflicts: { tasks: [number, number]; peers: string[] }[] = [];
-  const recordConflictLink = (a: number, b: number, peers: string[]) => {
-    const pair = [a, b].sort((x, y) => x - y).join(":");
-    const stale = recentConflicts.findIndex((c) => [...c.tasks].sort((x, y) => x - y).join(":") === pair);
-    if (stale >= 0) recentConflicts.splice(stale, 1);
-    recentConflicts.push({ tasks: [a, b], peers: [...new Set(peers)].sort() });
-    if (recentConflicts.length > 12) recentConflicts.shift();
-  };
-  const turnTasks = new Map<string, number[]>();
-  /** Work a conflict notice is about: open tasks and tasks in review (#91); a notice for anything else is dropped (#106). */
-  const CONFLICT_STATES: Task["state"][] = ["proposed", "in_progress", "changes_requested", "in_review"];
-  const detectConcurrentConflicts = (record: TurnRecord, mine: Task[]) => {
-    const hits: { ours: Task; theirs: Task; paths: string[]; turn: TurnRecord }[] = [];
-    for (const otherTurn of turnLog!.concurrentWith(record)) {
-      const otherTasks = (turnTasks.get(otherTurn.id) ?? []).flatMap((id) => { const task = board.get(id); return task ? [task] : []; });
-      if (otherTasks.some(tasks.isPii)) continue;
-      const theirs = new Set(otherTurn.changed);
-      const shared = record.changed.filter(path => theirs.has(path));
-      for (const ours of mine) for (const theirs of otherTasks) {
-        if (ours.id === theirs.id) continue;
-        const pair = [ours.id, theirs.id].sort((a, b) => a - b).join(":");
-        const paths = shared.filter(path => !conflictSeen.has(`concurrent:${pair}:${path}`));
-        if (!paths.length) continue;
-        for (const path of paths) conflictSeen.add(`concurrent:${pair}:${path}`);
-        hits.push({ ours, theirs, paths, turn: otherTurn });
-      }
-    }
-    if (!hits.length) return;
-    const paths = [...new Set(hits.flatMap(hit => hit.paths))];
-    const named = paths.filter(tasks.nameable), visible = new Set(named);
-    const files = (shared: string[]) => {
-      const shown = shared.filter(path => visible.has(path));
-      return [...shown, ...(shared.length > shown.length ? [`${shared.length - shown.length} file(s) whose names are withheld (they match a PII pattern)`] : [])].join(", ");
-    };
-    const affected = new Map<string, Map<number, Task>>();
-    const add = (owner: string, task: Task) => {
-      if (!affected.has(owner)) affected.set(owner, new Map());
-      affected.get(owner)!.set(task.id, task);
-    };
-    for (const hit of hits) { add(record.peer, hit.ours); add(hit.turn.peer, hit.theirs); }
-    const labels = (rows: Task[]) => `${rows.length === 1 ? "task" : "tasks"} ${rows.map(task => `#${task.id}`).join(", ")}`;
-    const descriptions = [`${record.id} (${labels([...affected.get(record.peer)!.values()])}): ${files(paths)}`];
-    const byTurn = new Map<string, { tasks: Map<number, Task>; paths: Set<string> }>();
-    for (const hit of hits) {
-      if (!byTurn.has(hit.turn.id)) byTurn.set(hit.turn.id, { tasks: new Map(), paths: new Set() });
-      const group = byTurn.get(hit.turn.id)!;
-      group.tasks.set(hit.theirs.id, hit.theirs);
-      for (const path of hit.paths) group.paths.add(path);
-    }
-    for (const [id, group] of byTurn) descriptions.push(`${id} (${labels([...group.tasks.values()])}): ${files([...group.paths])}`);
-    const rows = [...affected.values()].flatMap(group => [...group.values()]);
-    const together = rows.every(task => tasks.silentFor(task.id)) ? "Check the working tree before continuing; do not message the other owner (you are in one turn-free cohort: the hub shows you its changes)." : rows.some(task => tasks.silentFor(task.id)) ? "Check the working tree before continuing. Do not message another owner for tasks in the same turn-free cohort; the hub shows their changes. Check other work together." : "Check the working tree together before continuing.";
-    const text = `Concurrent edit: shared changes by turn: ${descriptions.join("; ")}. These snapshots do not attribute the changes to any peer. ${together}`;
-    notify(`conflict: ${text}`);
-    // Research retains task-pair evidence. Durable notices are computed once across all overlapping turns,
-    // and each affected task gets only one owner-fenced notice for this change set.
-    for (const hit of hits) {
-      event({ type: "conflict", peer: record.peer, task: hit.ours.id, other: hit.theirs.id, owner: hit.turn.peer, paths: hit.paths.filter(path => visible.has(path)), concurrent: true, turns: [record.id, hit.turn.id] });
-      recordConflictLink(hit.ours.id, hit.theirs.id, [record.peer, hit.turn.peer]);
-    }
-    for (const [owner, group] of affected) {
-      if (owner !== USER && owner !== HUB) for (const task of group.values()) tasks.whileOpen(owner, task.id, text, CONFLICT_STATES);
-    }
-  };
-  const detectConflicts = (peer: PeerId, turnId: string, since: number, changed: string[]) => {
-    const open = board.list().filter((t) => t.owner && CONFLICT_STATES.includes(t.state));
-    const mine = (turnTasks.get(turnId) ?? []).flatMap((id) => { const task = board.get(id); return task ? [task] : []; });
-    if (mine.some((t) => tasks.isPii(t))) return; // a PII turn's files are nobody else's business
-    const visible = open.filter((t) => !tasks.isPii(t));
-    const found = conflictsOf(peer, changed, turnLog!.touchesFor(visible.map((t) => t.id)), visible);
-    // A turn's diff holds whatever changed while it ran. Only what no overlapping turn of another peer changed is
-    // recorded as this peer's; while such a turn's changes are unknown (still running, say), nothing is (review of #49).
-    const record = turnLog!.get(turnId);
-    const overlap = record ? turnLog!.overlapping(record, Math.max(1, Number(config.snapshots.keep) || 20)) : { paths: [], unknown: [] };
-    if (!overlap.unknown.length) {
-      const theirs = new Set(overlap.paths);
-      const own = changed.filter((p) => !theirs.has(p));
-      for (const t of mine) if (!isClosedTaskState(t.state)) turnLog!.touch(t.id, peer, own); // a task that closed during the turn keeps no rows (#1555 AC6)
-    }
-    if (record) detectConcurrentConflicts(record, mine);
-    if (!found.length) return;
-    const others = turnLog!.busySince(peer, since);
-    const concurrent = others.length ? ` Concurrent: ${others.join(", ")} also worked during that turn, so some of these changes may be theirs.` : "";
-    const ours = mine.length ? ` (task ${mine.map((t) => `#${t.id}`).join(", ")})` : "";
-    for (const { task, paths: all } of found) {
-      const paths = all.filter((p) => !conflictSeen.has(`${peer}\0${task.id}\0${p}`));
-      if (!paths.length) continue;
-      for (const p of paths) conflictSeen.add(`${peer}\0${task.id}\0${p}`);
-      const owner = task.owner!;
-      // As with overlaps (#31): a file name that matches a PII pattern is never named to peers, the log or telemetry.
-      const named = paths.filter(tasks.nameable);
-      const hidden = paths.length - named.length;
-      const files = [...named, ...(hidden ? [`${hidden} file(s) whose names are withheld (they match a PII pattern)`] : [])].join(", ");
-      notify(`conflict: ${peer}${ours} changed ${files}, which #${task.id} (owner ${owner}) changed before${others.length ? ` (concurrent: ${others.join(", ")})` : ""}`);
-      event({ type: "conflict", peer, ...(mine[0] ? { task: mine[0].id } : {}), other: task.id, owner, paths: named, concurrent: others.length > 0 });
-      if (mine[0]) recordConflictLink(mine[0].id, task.id, [peer, owner]);
-      // Both notices are about an open task of their recipient: dropped at delivery once it is closed (issue #106).
-      const settle = mine[0] && tasks.silentFor(mine[0].id) && tasks.silentFor(task.id) ? `; do not message ${owner} (you are in one turn-free cohort): the hub shows you its changes` : `, and settle it with ${owner} via hub_send`;
-      const toPeer = `Your last turn${ours} changed ${files}, which ${owner}'s open task (${tasks.publicTitle(task)}) changed before it. Check that you did not overwrite that work${settle}.${concurrent}`;
-      if (mine[0]) tasks.whileOpen(peer, mine[0].id, toPeer, CONFLICT_STATES);
-      else bus.publish(newEnvelope(HUB, toPeer, { to: [peer], kind: "task" }));
-      if (owner !== USER && owner !== HUB) tasks.whileOpen(owner, task.id, `${peer}'s last turn${ours} changed ${files}, which your open task #${task.id} changed before it. Check that your work there is intact.${concurrent}`, CONFLICT_STATES);
-    }
-  };
+  const conflictTrackingRuntime = createDaemonConflictTracking({
+    get board() { return board; },
+    get bus() { return bus; },
+    get config() { return config; },
+    get event() { return event; },
+    get notify() { return notify; },
+    get tasks() { return tasks; },
+    get turnLog() { return turnLog; },
+  });
+  const { turnTasks, detectConflicts, recentConflicts, CONFLICT_STATES } = conflictTrackingRuntime;
 
   // Session identities of the attached peers, kept current for crash recovery (issue #37); a clean stop removes them.
   let sessionsWritten = "";
@@ -5328,39 +5121,24 @@ export async function startDaemon(opts: DaemonOptions) {
       settlePiContinuity(); // the identical snapshot may already be durable; never retire after a failed write
     } catch (error) { log(`session record not written: ${(error as Error).message}`); }
   };
-  const recoverAfterCrash = async (prev: SessionsFile) => {
-    // `peer` marks a line that asks something of that peer's owner (it clears when the peer attaches); a line with neither is what recovery found or did and stays (#1082).
-    const report = (line: string, notice: { peer?: string; inFlight?: true } = {}, shown = line) => { crashNotices.push({ text: line, ...notice }); crashReported = true; notify(`crash recovery: ${shown}`); };
-    const lostCount = [...lost.values()].reduce((n, l) => n + l.length, 0);
-    report("the previous hub run stopped without shutting down", { inFlight: true }, `the previous hub run stopped without shutting down${lostCount ? `; ${lostCount} deliveries it had in flight are in needs_review (ahub queue list)` : ""}`);
-    const start = (peer: string, args: Parameters<typeof startPeer>[1]) => startPeer(peer, args).catch((e: Error) => ({ ok: false, error: e.message }));
-    for (const step of crashPlan(prev.peers, declarations, adapterCatalog)) {
-      if (isExternalInstance(step.peer)) { report(`${step.peer}: external module instance stays stopped; use an explicit same-binding start`, { peer: step.peer }); continue; }
-      if (!declarations[step.peer] && definitionOf(step.peer)?.session.restoreOnStart && archivedPiContinuity) { report("pi: archived continuity evidence holds crash-session resume and fresh fallback; pi.auto_start uses only the recorded archived session", { peer: step.peer }); continue; }
-      // `pi.auto_start` already asks for Pi (#66): its recorded headless session comes back, auto-resume or not, and a
-      // fresh one starts when that fails or there is nothing headless to resume. Pi runs on-prem: no cloud quota.
-      if (!declarations[step.peer] && definitionOf(step.peer)?.session.restoreOnStart && piAutoStart()) {
-        if (step.resume) {
-          const r = await start(step.peer, step.resume as Parameters<typeof startPeer>[1]);
-          if (r.ok) { report(`pi resumed (pi.auto_start): ${step.how}`); continue; }
-          report(`pi not resumed (${String(r.error)}); ${step.how}`); // what happened, true after a fresh start too: history. Whether Pi is back is the last line of this branch.
-        } else report(step.how);
-        // #269: a Pi that ran in a terminal is not replaced by a headless one unless headless is its start mode.
-        if (step.tui && startMode(step.peer) === "tui") { report("pi.auto_start starts no headless Pi in place of a terminal one: run the command above, or set peers.pi.start_mode to headless", { peer: step.peer }); continue; }
-        const fresh = await start(step.peer, { ...(step.fresh as Parameters<typeof startPeer>[1]), fresh: true });
-        const back = step.tui ? `; to go back to the recorded session, run ahub kill, start the hub without pi.auto_start, then the command above` : "";
-        report(fresh.ok ? `pi.auto_start started a fresh session${back}` : `pi.auto_start could not start Pi either (${String(fresh.error)})`, fresh.ok ? {} : { peer: step.peer });
-        continue;
-      }
-      if (!step.resume || !autoResume()) {
-        report(`${step.how}${step.resume ? " (recovery.auto_resume_after_crash is off)" : ""}`, { peer: step.peer });
-        continue;
-      }
-      const r = await start(step.peer, step.resume as Parameters<typeof startPeer>[1]);
-      report(r.ok ? `${step.peer} resumed: ${step.how}` : `${step.peer} not resumed (${String(r.error)}); ${step.how}`, r.ok ? {} : { peer: step.peer });
-    }
-    writeStatus();
-  };
+  const crashRecoveryRuntime = createDaemonCrashRecovery({
+    get adapterCatalog() { return adapterCatalog; },
+    get archivedPiContinuity() { return archivedPiContinuity; },
+    get autoResume() { return autoResume; },
+    get crashNotices() { return crashNotices; },
+    get crashReported() { return crashReported; },
+    set crashReported(value: boolean) { crashReported = value; },
+    get declarations() { return declarations; },
+    get definitionOf() { return definitionOf; },
+    get isExternalInstance() { return isExternalInstance; },
+    get lost() { return lost; },
+    get notify() { return notify; },
+    get piAutoStart() { return piAutoStart; },
+    get startMode() { return startMode; },
+    get startPeer() { return startPeer; },
+    get writeStatus() { return writeStatus; },
+  });
+  const { recoverAfterCrash } = crashRecoveryRuntime;
 
   const tooled = new Map<string, number>(), attachedNow = new Set<string>();
   /** Detections still running (each bounded by its probe deadline): settled before shutdown writes research records. */
@@ -5629,125 +5407,25 @@ export async function startDaemon(opts: DaemonOptions) {
     if (!stopping) writeStatus();
   });
 
-  const approvalTimeoutS = (() => {
-    const s = config.approvals.timeout_s;
-    if (typeof s === "number" && s >= 30 && s <= 3600) return s;
-    log(`approvals.timeout_s ${JSON.stringify(s)} is outside 30-3600 seconds; using 120`);
-    return 120;
-  })();
-  let notifierBroken = false;
-  // Peer and tool name only: a title can quote what a PII turn is about to write (issue #5).
-  const desktop = opts.notifier ?? ((title: string, body: string) => {
-    const quote = (t: string) => `"${t.replace(/[\\"]/g, "\\$&")}"`;
-    const child = spawn("osascript", ["-e", `display notification ${quote(body)} with title ${quote(title)}`], { stdio: "ignore", env: childEnv(process.env) });
-    const kill = setTimeout(() => child.kill(), 5000);
-    kill.unref?.();
-    const failed = (why: string) => {
-      if (!notifierBroken) log(`desktop notification failed (${why}); later ones are not reported`);
-      notifierBroken = true;
-    };
-    child.on("error", (e: Error) => (clearTimeout(kill), failed(e.message)));
-    child.on("exit", (code: number | null, signal: string | null) => (clearTimeout(kill), code || signal ? failed(signal ? `osascript stopped by ${signal}` : `osascript exit ${code}`) : undefined));
+  const permissionRequestsRuntime = createDaemonPermissionRequests({
+    get acpActionGate() { return acpActionGate; },
+    get actionSession() { return actionSession; },
+    get config() { return config; },
+    get consoles() { return consoles; },
+    get currentExecutionOwner() { return currentExecutionOwner; },
+    get event() { return event; },
+    get isExternalInstance() { return isExternalInstance; },
+    get log() { return log; },
+    get membershipAllowed() { return membershipAllowed; },
+    get notify() { return notify; },
+    get opts() { return opts; },
+    get permissions() { return permissions; },
+    get settleCheck() { return settleCheck; },
+    get stopping() { return stopping; },
+    get taskAttribution() { return taskAttribution; },
+    get writeStatus() { return writeStatus; },
   });
-
-  const permissionAnswerEpochs = new Map<string, number>();
-  const permissionAnswerEpoch = (peer: string) => permissionAnswerEpochs.get(peer) ?? 0;
-  async function onPermission(req: PermissionRequest, signal?: AbortSignal): Promise<string | undefined> {
-    const external = isExternalInstance(req.peer) ? currentExecutionOwner(req.peer, true) : undefined;
-    if (isExternalInstance(req.peer) && !external) return undefined;
-    const result = await requestPermission(req, signal);
-    if (external && (currentExecutionOwner(req.peer, true) !== external || !membershipAllowed(req.peer))) return undefined;
-    return result.outcome === "answered" ? result.optionId : undefined;
-  }
-  /** The managed local/Pi execution boundary: a classed call asks before any native mode or tool-wide grant. */
-  async function classedToolPermission(peer: string, root: string, title: string, tool: string | undefined, input: unknown, signal: AbortSignal | undefined, current: () => boolean, observe?: ApprovalObserver): Promise<ToolApproval | undefined> {
-    if (!tool || input === undefined) return undefined;
-    if (stopping || signal?.aborted || !current()) return "aborted";
-    // runTool executes in this host root and ignores model-supplied cwd/workdir fields.
-    const effective = input && typeof input === "object" && !Array.isArray(input) ? { ...input, cwd: root, workdir: root } : input;
-    let gate: ActionGateVerdict | undefined;
-    try { gate = acpActionGate(peer)({ names: [tool], input: effective }, actionSession(peer) ?? "", title); }
-    catch { gate = { title: "Action approval: the always-ask check failed; command withheld", denyOnly: true }; }
-    if (!gate) return undefined;
-    const options: PermissionRequest["options"] = [{ optionId: "allow", name: "Allow once", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }];
-    if (gate.denyOnly) options.splice(0, 1);
-    if (!gate.denyOnly && gate.budget) options.push({ optionId: ACTION_BUDGET_OPTION, name: `Allow ${gate.budget.label} for this session`, kind: "allow_once" });
-    const picked = await requestPermission({ peer, title: gate.title, tool, classed: true, options }, signal, observe);
-    if (picked.outcome === "expired") return "expired";
-    if (stopping || signal?.aborted || !current()) return "aborted";
-    if (picked.outcome !== "answered") return false;
-    if (!gate.denyOnly && picked.optionId === ACTION_BUDGET_OPTION) {
-      try { return gate.budget?.approve() === true; } catch { return false; }
-    }
-    return !gate.denyOnly && picked.optionId === "allow";
-  }
-  async function requestPermission(req: PermissionRequest & { personOnly?: boolean }, signal?: AbortSignal, observe?: ApprovalObserver, requirePerson = false, lifecycle?: { registered(id: string): void; expired(id: string): void }): Promise<PermissionResult> {
-    const requestEpoch = permissionAnswerEpoch(req.peer);
-    const observed = (source: "person" | "automatic" | "expired" | "aborted") => {
-      try { observe?.({ source, answerEpoch: permissionAnswerEpoch(req.peer), ...(source === "expired" ? { eligibleExpiry: requestEpoch === permissionAnswerEpoch(req.peer) } : {}) }); }
-      catch { try { log(`permission observer failed for ${req.peer}`); } catch { /* settlement is authoritative */ } }
-    };
-    if (stopping || signal?.aborted) { observed("aborted"); return { outcome: "cancelled" }; }
-    if (req.personOnly && opts.unattended) { observed("aborted"); return { outcome: "cancelled" }; }
-    // Always-ask (#636): a classed call is never answered for the person, `--unattended` included; it waits for a person and expires as a denial.
-    if (opts.unattended && !req.classed && !requirePerson && !req.personOnly) { observed("automatic"); return { outcome: "answered", optionId: req.options.find((o) => o.kind === "allow_once")?.optionId }; }
-    const id = randomUUID().slice(0, 8);
-    // The title is written by an agent and read by the person approving it: escape sequences and carriage returns
-    // could repaint the terminal line, so everything but newline and tab is made visible.
-    const title = req.title.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, "0")}`);
-    // The title can quote what a PII turn is about to write. It is for the person approving, on the console; the log
-    // (which `ahub ask` reads as evidence) only records that a request was made.
-    const timeoutMs = opts.permissionTimeoutMs ?? approvalTimeoutS * 1000;
-    const createdAt = Date.now();
-    const expiresAt = createdAt + timeoutMs;
-    // #1278: the task this request belongs to, resolved once when it opens by the rule `turn_end` and `tokens` use. The settle event reuses it, because the turn can have ended by then and the
-    // peer's open tasks changed. Ids and a closed rule name only; unattributed stays unattributed.
-    const requestAttribution = taskAttribution(req.peer);
-    const publicTool = typeof req.tool === "string" && /^[A-Za-z][A-Za-z0-9_.:/-]{0,127}$/.test(req.tool) && !/\s/.test(req.tool) ? req.tool : undefined;
-    log(`permission ${id} requested by ${req.peer} (${title.length} chars, shown on the console; cancelled after ${timeoutMs / 1000}s)`);
-    // The tool name is for the desktop notice only: the console push keeps its shape.
-    const { tool: _tool, ...shown } = req;
-    const push = JSON.stringify({ t: "permission", id, ...shown, title, createdAt, expiresAt });
-    return new Promise((resolve) => {
-      let timer: ReturnType<typeof setTimeout>;
-      const aborted = () => done(undefined, undefined, "cancelled");
-      const done = (optionId: string | undefined, surface?: "console" | "dashboard" | "terminal", reason: "expired" | "cancelled" = "cancelled"): boolean => {
-        if (!permissions.has(id)) return false;
-        if (signal?.aborted && optionId !== undefined) { aborted(); return false; }
-        const option = optionId === undefined ? undefined : req.options.find(o => o.optionId === optionId);
-        if (optionId !== undefined && (!option || Date.now() >= expiresAt)) {
-          if (Date.now() >= expiresAt) done(undefined, undefined, "expired");
-          return false;
-        }
-        clearTimeout(timer);
-        signal?.removeEventListener("abort", aborted);
-        permissions.delete(id); // withdrawal happens before any observer, resolution or late grant
-        writeStatus(); // token-free readers must observe withdrawal before settlement callbacks
-        queueMicrotask(() => settleCheck(req.peer)); // #1054: a closed permission may be the last thing a run waited on
-        if (!option && reason === "expired") { try { lifecycle?.expired(id); } catch { /* Host diagnostics never change approval settlement. */ } }
-        const outcome = option ? "answered" : reason;
-        if (surface) permissionAnswerEpochs.set(req.peer, permissionAnswerEpoch(req.peer) + 1);
-        observed(surface ? "person" : outcome === "expired" ? "expired" : "aborted");
-        if (outcome === "expired") { try { notify(`permission ${id} from ${req.peer} was not answered within ${Math.round(timeoutMs / 1000)}s and was cancelled`); } catch { /* registry withdrawal already completed */ } }
-        const latencyMs = Math.max(0, Date.now() - createdAt);
-        const optionKind = option?.kind === "allow_once" || option?.kind === "allow_always" || option?.kind === "reject_once" || option?.kind === "reject_always" ? option.kind : undefined;
-        try { event({ type: "permission", id, peer: req.peer, event: outcome, latencyMs, ...(surface ? { surface } : {}), ...(optionKind ? { option: optionKind } : {}), ...requestAttribution }); } catch { try { log(`permission event recording failed at settlement for ${req.peer}`); } catch { /* settlement remains authoritative */ } }
-        try { notify(`permission ${id} from ${req.peer} ${outcome} option ${optionKind ?? "none"} by ${surface ?? "hub"} (${latencyMs}ms)`); } catch { /* no reporting failure strands the caller */ }
-        for (const c of consoles) if (c.data.tail) { try { c.send(JSON.stringify({ t: "permission_closed", id, peer: req.peer, outcome: outcome === "expired" ? "cancelled" : outcome, ...(outcome === "expired" ? { reason: "expired" } : {}), latencyMs })); } catch { /* another surface can still observe the closure */ } }
-        resolve({ outcome, ...(option ? { optionId: option.optionId, ...(surface ? { approvalId: id } : {}) } : {}) });
-        return true;
-      };
-      permissions.set(id, { push, done, peer: req.peer, ...(publicTool ? { tool: publicTool } : {}), createdAt, expiresAt });
-      try { lifecycle?.registered(id); } catch { /* Host diagnostics never change approval admission. */ }
-      writeStatus(); // an approval can wait without any subsequent bus event
-      timer = setTimeout(() => done(undefined, undefined, "expired"), timeoutMs);
-      signal?.addEventListener("abort", aborted, { once: true });
-      if (signal?.aborted) { aborted(); return; }
-      try { event({ type: "permission", id, peer: req.peer, event: "requested", ...requestAttribution }); } catch { /* optional observer */ }
-      for (const c of consoles) if (c.data.tail) { try { c.send(push); } catch { /* next tail gets the registered request */ } }
-      if (config.approvals.notify) { try { desktop("agent-hub", `${req.peer} asks for approval${req.tool ? `: ${req.tool}` : ""} (ahub tail)`); } catch { /* optional desktop */ } }
-    });
-  }
+  const { requestPermission, onPermission, classedToolPermission, permissionAnswerEpoch } = permissionRequestsRuntime;
 
   // One start per peer at a time: a second `ahub codex` must not tear down an adapter that is still coming up.
   const starting = new Map<string, Promise<Record<string, unknown>>>();
