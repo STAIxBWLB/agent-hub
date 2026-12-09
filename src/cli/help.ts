@@ -416,6 +416,7 @@ export const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "--require-fresh": "also fail on stale documents", "--base": "compare against this git ref", "--agents": "agents ahub up starts", "--research": "turn research records on", "--no-research": "turn research records off",
   "--undo": "remove only the hub's unmodified skill trees",
   "--exec": "executable to print: absolute path or self",
+  "launch-line --command": "the launch as one string, never expanded",
   "--profile": "role profile or pack", "--sdlc": "SDLC mode: off, advise or enforce", "--required-checks": "CI check names that must pass", "--coordination": "advisory or turn-free", "--memory": "turn shared memory on",
   "--no-memory": "turn shared memory off", "--snapshots": "turn per-turn snapshots on", "--no-snapshots": "turn per-turn snapshots off", "--pi": "turn the Pi peer on", "--no-pi": "turn the Pi peer off",
   "--specs": "turn design specs on", "--no-specs": "turn design specs off", "--no-jcode-home": "init: do not create the hub-owned jcode home", "--spec-review": "how covering specs are reviewed", "--conductor": "the peer that conducts, or none", "--planner": "peers that plan",
