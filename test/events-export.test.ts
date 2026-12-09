@@ -178,6 +178,40 @@ test("AC8 and AC9 projections keep flags, count malformed rows and never copy ra
   expect(read(path, page.trailer.nextCursor!).rows).toEqual([]);
 });
 
+test("AC8 links daemon-shaped turns across the export and projects stale task ids", () => {
+  const path = file(), append = eventLog(path);
+  const peer = "codex", turn = "codex#abc.1";
+  append({ type: "turn_start", peer, turn });
+  append({ type: "turn_end", peer, turn, ms: 1 });
+  append({ type: "supervision_turn", peer, turn });
+  append({ type: "route", peer, route: "fixture", tier: "fast", source: "decision", score: 1, ms: 1, turn });
+  append({ type: "route_outcome", peer, decision: "fixture", turnId: turn, turn: "completed", pii: false, latched: false });
+  append({ type: "stale", id: "fixture", from: "user", peer, task: "42" });
+
+  const page = read(path);
+  expect(page.rows.map(({ kind, turnId, taskId }) => ({ kind, turnId, taskId }))).toEqual([
+    ...(["turn_start", "turn_end", "supervision_turn", "route", "route_outcome"] as const).map(kind => ({ kind, turnId: turn, taskId: undefined })),
+    { kind: "stale", taskId: 42, turnId: undefined },
+  ]);
+  expect(page.trailer).toMatchObject({ complete: true, exported: 6 });
+});
+
+test("AC9 invalid read-only export flags exit with a usage error and no JSONL", async () => {
+  const root = dir(), base = ["export", "--format", "jsonl", "--read-only"];
+  for (const [args, error] of [
+    [["--read-only"], "duplicate export flag"],
+    [["--unknown"], "unsupported read-only export flag"],
+    [["--limit"], "missing export flag value"],
+    [["--limit", "10001"], "--limit must be an integer"],
+  ] as const) {
+    const out = await cli(root, [...base, ...args]);
+    expect(out.code).toBe(2);
+    expect(out.stdout).toBe("");
+    expect(out.stderr).toContain(error);
+    expect(out.stderr).toContain("ahub export --format jsonl --read-only");
+  }
+});
+
 test("AC9 help and both project selector positions name read-only refusals", async () => {
   const root = dir(), base = ["export", "--format", "jsonl", "--read-only"];
   for (const [args, flag] of [

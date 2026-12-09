@@ -2,9 +2,9 @@ const READ_ONLY_FORM = "ahub export --format jsonl --read-only [--cursor C] [--l
 
 /** Enter before the legacy project selector or caller audit can open state. */
 export async function runReadOnly(args: readonly string[], options: { project?: string; liveTest: boolean; person: boolean; cwd: string }): Promise<number> {
-  const refuse = async (reason: string): Promise<number> => {
-    await Bun.write(Bun.stderr, reason + "; use " + READ_ONLY_FORM + "\n");
-    return 1;
+  const refuse = async (reason: string, code: 1 | 2 = 1): Promise<number> => {
+    await Bun.write(Bun.stderr, (code === 2 ? "usage: " : "") + reason + "; use " + READ_ONLY_FORM + "\n");
+    return code;
   };
   if (options.project !== undefined || args.some(a => a === "--project" || a.startsWith("--project="))) return refuse("--read-only export uses the current project and refuses --project");
   if (args.some(a => a === "--since" || a.startsWith("--since="))) return refuse("--read-only export uses a cursor and refuses --since");
@@ -13,16 +13,16 @@ export async function runReadOnly(args: readonly string[], options: { project?: 
   const flags = new Map<string, string>();
   for (let i = 0; i < args.length; i++) {
     const key = args[i]!;
-    if (flags.has(key)) return refuse("duplicate export flag");
+    if (flags.has(key)) return refuse("duplicate export flag", 2);
     if (key === "--read-only") { flags.set(key, ""); continue; }
-    if (key !== "--format" && key !== "--cursor" && key !== "--limit") return refuse("unsupported read-only export flag");
+    if (key !== "--format" && key !== "--cursor" && key !== "--limit") return refuse("unsupported read-only export flag", 2);
     const value = args[++i];
-    if (!value || value.startsWith("--")) return refuse("missing export flag value");
+    if (!value || value.startsWith("--")) return refuse("missing export flag value", 2);
     flags.set(key, value);
   }
-  if (!flags.has("--read-only") || flags.get("--format") !== "jsonl") return refuse("cursor export requires --format jsonl and --read-only");
+  if (!flags.has("--read-only") || flags.get("--format") !== "jsonl") return refuse("cursor export requires --format jsonl and --read-only", 2);
   const limitText = flags.get("--limit") ?? "1000", limit = Number(limitText);
-  if (!/^[1-9][0-9]*$/.test(limitText) || !Number.isSafeInteger(limit) || limit > 10_000) return refuse("--limit must be an integer from 1 to 10000");
+  if (!/^[1-9][0-9]*$/.test(limitText) || !Number.isSafeInteger(limit) || limit > 10_000) return refuse("--limit must be an integer from 1 to 10000", 2);
   const { exportEvents } = await import("../hub/events-export.ts");
   const { readOnlyExportProject } = await import("./events-export-project.ts");
   let project: ReturnType<typeof readOnlyExportProject>;

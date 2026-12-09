@@ -92,10 +92,10 @@ export function projectEventRow(line: string): EventExportFields | undefined {
   const kind = raw.type as HubEvent["type"];
   if (REQUIRED_FIELDS[kind].some(field => !Object.hasOwn(raw, field))) return undefined;
 
-  const task = kind === "task" ? raw.id : kind === "envelope" && typeof raw.task === "string" && /^[1-9][0-9]*$/.test(raw.task) ? Number(raw.task) : raw.task;
+  const task = kind === "task" ? raw.id : (kind === "envelope" || kind === "stale") && typeof raw.task === "string" && /^[1-9][0-9]*$/.test(raw.task) ? Number(raw.task) : raw.task;
   if (kind === "task" && (!nonnegative(task) || task === 0)) return undefined;
-  const turn = kind === "turn_start" || kind === "turn_end" || kind === "supervision_turn" ? raw.turn : kind === "route_outcome" ? raw.turnId : undefined;
-  if (turn !== undefined && (typeof turn !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(turn))) return undefined;
+  const turn = kind === "turn_start" || kind === "turn_end" || kind === "supervision_turn" || kind === "route" ? raw.turn : kind === "route_outcome" ? raw.turnId : undefined;
+  if (turn !== undefined && (typeof turn !== "string" || !/^[A-Za-z0-9][A-Za-z0-9.#_:-]{0,127}$/.test(turn))) return undefined;
   const usage: Usage = {};
   if (kind === "tokens") {
     if (!nonnegative(raw.n)) return undefined;
