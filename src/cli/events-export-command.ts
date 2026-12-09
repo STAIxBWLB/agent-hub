@@ -23,7 +23,7 @@ export async function runReadOnly(args: readonly string[], options: { project?: 
   if (!flags.has("--read-only") || flags.get("--format") !== "jsonl") return refuse("cursor export requires --format jsonl and --read-only", 2);
   const limitText = flags.get("--limit") ?? "1000", limit = Number(limitText);
   if (!/^[1-9][0-9]*$/.test(limitText) || !Number.isSafeInteger(limit) || limit > 10_000) return refuse("--limit must be an integer from 1 to 10000", 2);
-  const { exportEvents } = await import("../hub/events-export.ts");
+  const { exportEvents, InvalidEventCursor } = await import("../hub/events-export.ts");
   const { readOnlyExportProject } = await import("./events-export-project.ts");
   let project: ReturnType<typeof readOnlyExportProject>;
   try { project = readOnlyExportProject(options.cwd); }
@@ -33,7 +33,7 @@ export async function runReadOnly(args: readonly string[], options: { project?: 
     const cursor = flags.get("--cursor");
     page = exportEvents(project.file, { projectId: project.projectId, ...(cursor !== undefined ? { cursor } : {}), limit });
   } catch (error) {
-    return refuse(error instanceof Error ? error.message : "cannot read event export");
+    return refuse(error instanceof Error ? error.message : "cannot read event export", error instanceof InvalidEventCursor ? 2 : 1);
   }
   const lines = page.rows.map(row => JSON.stringify(row));
   lines.push(JSON.stringify(page.trailer));

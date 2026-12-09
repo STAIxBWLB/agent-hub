@@ -56,13 +56,21 @@ function readOrigin(config: string): string | undefined {
   return url;
 }
 
+// URL strips defaults for its built-in schemes. Apply Git's transport defaults to the others.
+const GIT_DEFAULT_PORT = new Map([
+  ["ssh:", "22"],
+  ["git+ssh:", "22"],
+  ["ssh+git:", "22"],
+  ["git:", "9418"],
+]);
+
 function canonicalOrigin(raw: string): string {
   let host: string, path: string;
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) {
     const url = new URL(raw);
-    // URL already removes the default HTTP and HTTPS ports. Git and SSH are non-special schemes.
-    const defaultPort = (url.protocol === "ssh:" && url.port === "22") || (url.protocol === "git:" && url.port === "9418");
-    host = url.hostname.toLowerCase() + (url.port && !defaultPort ? ":" + url.port : "");
+    const port = url.port === GIT_DEFAULT_PORT.get(url.protocol) ? "" : url.port;
+    // Hash host and path only, so SSH transport aliases share the same identity.
+    host = url.hostname.toLowerCase() + (port ? ":" + port : "");
     path = url.pathname;
   } else {
     const scp = /^(?:[^/@]+@)?(\[[^\]]+\]|[^/:]+):(.*)$/.exec(raw);

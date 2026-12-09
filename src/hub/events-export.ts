@@ -26,6 +26,8 @@ function encodeCursor(cursor: Cursor): string {
   return Buffer.from(JSON.stringify(cursor)).toString("base64url");
 }
 
+export class InvalidEventCursor extends Error {}
+
 function decodeCursor(input?: string): Cursor | undefined {
   if (input === undefined) return undefined;
   try {
@@ -33,7 +35,7 @@ function decodeCursor(input?: string): Cursor | undefined {
     const cursor = JSON.parse(Buffer.from(input, "base64url").toString("utf8")) as Cursor;
     if (isEventEpoch(cursor?.epoch) && Number.isSafeInteger(cursor.offset) && cursor.offset >= 0 && encodeCursor(cursor) === input) return cursor;
   } catch { /* one fixed refusal for any malformed cursor */ }
-  throw new Error("invalid event cursor; pass nextCursor from a prior export or omit --cursor");
+  throw new InvalidEventCursor("invalid event cursor; pass nextCursor from a prior export or omit --cursor");
 }
 
 interface Segment { path: string; start: number; size: number; stat: Stats; live: boolean }

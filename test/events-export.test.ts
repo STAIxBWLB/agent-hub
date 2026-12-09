@@ -203,6 +203,7 @@ test("AC9 invalid read-only export flags exit with a usage error and no JSONL", 
     [["--unknown"], "unsupported read-only export flag"],
     [["--limit"], "missing export flag value"],
     [["--limit", "10001"], "--limit must be an integer"],
+    [["--cursor", "invalid!"], "usage: invalid event cursor"],
   ] as const) {
     const out = await cli(root, [...base, ...args]);
     expect(out.code).toBe(2);
@@ -217,6 +218,15 @@ test("AC7 git transport omits its default port from the project ID", () => {
   const canonical = id("git://example.test/Team/Repo.git");
   expect(id("git://EXAMPLE.TEST:9418/Team/Repo.git")).toBe(canonical);
   expect(id("git://example.test:9419/Team/Repo.git")).not.toBe(canonical);
+});
+
+test("AC7 Git SSH aliases share a project ID with the canonical transport", () => {
+  const id = (origin: string) => exportProjectId('[remote "origin"]\n url = ' + origin, "fallback");
+  const canonical = id("ssh://example.test/Team/Repo");
+  expect(id("git+ssh://EXAMPLE.TEST:22/Team/Repo.git")).toBe(canonical);
+  expect(id("ssh+git://example.test/Team/Repo")).toBe(canonical);
+  expect(id("ssh+git://example.test:22/Team/Repo")).toBe(canonical);
+  expect(id("git+ssh://example.test:2222/Team/Repo")).not.toBe(canonical);
 });
 
 test("AC8 a known event missing its schema version is unparsed", () => {
