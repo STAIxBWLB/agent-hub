@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Pi implement work waits for fresh checks of its class route. Fixed aliases check one backend, and auto checks all eligible backends. Pi batches task envelopes only when their effective model aliases agree. Held work is offered when its route recovers (Refs #1973).
+
 ## 0.60.1
 
 - Claude Code 2.1.345 is verified for the headless implementer on macOS arm64. All permission transport and host-wrapper cases passed against the 2.1.341 control (Refs #888).

@@ -52,6 +52,8 @@ export interface FrontendProxyPort {
 
 export interface PeerAdapter {
   readonly id: PeerId;
+  /** Defined keys in a delivery batch must agree. Undefined does not constrain the batch. */
+  batchKey?(env: Envelope): string | undefined;
   /** Fixed builtin only. Synchronously compare the caller's home in memory. Undefined delegates to the next-launch comparison. */
   compareQuotaHome?(callerHome: string | undefined): "same" | "different" | "unknown" | undefined;
   /** Fixed builtin only. Ask the current process for a bounded quota reading after a saved renewal. */

@@ -34,6 +34,7 @@ import { createDaemonStartupMemory } from "./daemon-startup-memory.ts";
 import { createStartupResearch } from "./daemon-startup-research.ts";
 import { hostedControlWebSocket, type HostLaunchOptions } from "./host.ts";
 import { PiRestartLedger, piExitReason, piRestartableReason } from "./pi-exit-policy.ts";
+import { createPiRouteAdmission, piConcreteRoutes, resolvePiLaunchAlias, type RouteProbe } from "./pi-route-admission.ts";
 import { PeerActivityTracker } from "./peer-activity.ts";
 import { TriageAdec } from "./adec-triage.ts";
 import { TaskModelAdec } from "./adec-task-model.ts";
@@ -1962,6 +1963,9 @@ export async function startDaemon(opts: DaemonOptions) {
       ...(row.decision ? { decision: row.decision } : {}), ...(row.currentModel ? { currentModel: row.currentModel } : {}),
       ...(row.model ? { pickedModel: row.model } : {}), ...(row.effort ? { pickedEffort: row.effort } : {}) }),
   });
+  const piRoutes = new WeakMap<PeerAdapter, (task: Task) => readonly RouteProbe[]>();
+  const retryPiOffers = () => void tasks.retryRouteOffers().catch(() => log("Pi route retry failed; inspect ahub doctor and retry"));
+  const piRouteAdmission = createPiRouteAdmission({ now: Date.now, successMs: 60_000, retryMs: 5_000, onSettled: retryPiOffers });
   const tasks: Tasks = new Tasks({
     taskTokens: () => Object.fromEntries(usageRollup.query({ by: "task" }).rows.flatMap(row => /^\d+$/.test(row.key) ? [[Number(row.key), row.counted.value]] : [])),
     ownerQuestionWait: (task, peer) => taskPortsRuntime.questionStore?.ownerWait(task, peer),
@@ -2204,6 +2208,13 @@ export async function startDaemon(opts: DaemonOptions) {
     },
     sweep: taskSweepConfig(config.task_sweep),
     sweepHeld: () => stopping || recoveryActive(),
+    ownerRouteReady: (task, peer) => {
+      const adapter = bus.peers.get(peer);
+      const routes = adapter && piRoutes.get(adapter);
+      if (!routes) return true;
+      try { return piRouteAdmission.ready(routes(task)); }
+      catch { return false; }
+    },
     submodules: () => factsRepo ? submodulePaths(factsRepo) : [], // #798 D1: read from .gitmodules, no git call
     ciWatch: opts.ciWatch,
     autoPull: () => config.tasks.auto_pull === true,
@@ -3449,6 +3460,7 @@ export async function startDaemon(opts: DaemonOptions) {
       memoryBinding.status(memoryStore);
       if (before !== memoryProblem) writeStatus();
     }, 5_000),
+    setInterval(retryPiOffers, 5_000),
     // A verified context path whose hooks stopped altogether has no boundary left to notice it at (issue #108).
     setInterval(() => { for (const peer of [...capable]) checkCapability(peer); }, 30_000),
     setInterval(() => {
@@ -5946,6 +5958,15 @@ export async function startDaemon(opts: DaemonOptions) {
         },
       });
       modelRelays.set(peer, modelRelay);
+      const resolveLaunchAlias = (task?: Task) => resolvePiLaunchAlias({
+        model: args.model, backend, taskClass: task?.class, classBackend: task ? activeRouting().classes[task.class]?.pi_backend : undefined,
+        mlxEnabled: config.mlx.enabled !== false, models: modelRelay.models, disabledMlxPolicyProblem: () => disabledMlxPolicyProblem(config, opts.cwd),
+      });
+      const resolveEffectiveAlias = (task?: Task) => {
+        const baseline = resolveLaunchAlias(task);
+        return modelOverrides.get(peer)?.model ?? baseline;
+      };
+      const taskForEnvelope = (env?: Envelope) => env?.refs?.task ? board.get(Number(env.refs.task)) : undefined;
       startCurrent?.();
       if (!declarations[peer]) globalModelRelay(modelRelay);
       const nativeRoot = nativeStateDir(peer);
@@ -6080,26 +6101,16 @@ export async function startDaemon(opts: DaemonOptions) {
           } catch { /* a ledger refusal has no observed process exit */ }
           return { text: result, exitCode: null };
         },
+        batchKey: env => {
+          if (!env.refs?.task) return undefined;
+          try { return resolveEffectiveAlias(taskForEnvelope(env)); }
+          catch { return `unresolved:${env.refs.task}`; }
+        },
         selectModel: async (envs) => {
           piReply = replyParent(envs);
           const policy = tasks.turnPolicy(envs);
           if (policy?.pii || envs.some((e) => e.private)) throw new Error("PII work is restricted to the local peer");
-          if (args.model) {
-            if (!modelRelay!.models.includes(args.model)) throw new Error("unknown Pi model alias");
-            return args.model;
-          }
-          if (backend !== "auto") return backend === "mlx" ? "mlx/fast" : "dgx/coding";
-          const taskId = envs.find(env => env.refs?.task)?.refs?.task;
-          const task = taskId ? board.get(Number(taskId)) : undefined;
-          const policyBackend = task ? activeRouting().classes[task.class]?.pi_backend : undefined;
-          if (policyBackend === "mlx") {
-            if (config.mlx.enabled !== false) return "mlx/fast";
-            const problem = disabledMlxPolicyProblem(config, opts.cwd);
-            if (problem) throw new Error(problem);
-            return "hub/auto";
-          }
-          if (policyBackend === "dgx") return task && ["bulk_edit", "test"].includes(task.class) ? "dgx/fast" : "dgx/coding";
-          return "hub/auto";
+          return resolveLaunchAlias(taskForEnvelope(envs.find(env => env.refs?.task)));
         },
         onExit: (exit) => {
           const cause = exit.signal ? `signal ${exit.signal}` : exit.code !== null ? `code ${exit.code}` : exit.cause;
@@ -6206,6 +6217,7 @@ export async function startDaemon(opts: DaemonOptions) {
         },
         watchdogMs: config.watchdog_ms, maxSteps: config.pi.max_steps, log,
       }) }) as PiPeer;
+      piRoutes.set(pi, task => piConcreteRoutes(resolveEffectiveAlias(task), modelRelay.models).map(modelRelay.routeProbe));
       registerModelOwner(pi);
       recoveryTaskPreface(peer);
       await ensurePreface(peer); startCurrent?.();

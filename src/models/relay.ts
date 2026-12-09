@@ -3,6 +3,7 @@ import { isIP } from "node:net";
 import { gatewayUnavailable, type OmniRoute, type ChatMessage } from "../omniroute/client.ts";
 import { ensureMlx, MlxBusyError, type MlxHandle, type MlxOptions, type MlxStatus } from "./mlx.ts";
 import { AutoRouteSelector, type AutoChoice, type RelayRouteEvent } from "./route/relay-selector.ts";
+import { createRelayRouteProbe } from "./relay-route-probe.ts";
 import { estimateInputTokens, estimateStageInputTokens } from "./route/stage-input.ts";
 import type { StaySwitchPolicy } from "./route/stage-fallback.ts";
 
@@ -205,6 +206,7 @@ export interface ModelRelay {
   readonly url: string;
   readonly token: string;
   readonly models: string[];
+  readonly routeProbe: ReturnType<typeof createRelayRouteProbe>;
   readonly status: () => ModelRelayStatus;
   /** Closed request records, oldest first, bounded to the last 1000. */
   readonly requests: () => RelayRequestRecord[];
@@ -780,7 +782,7 @@ export async function startModelRelay(options: ModelRelayOptions): Promise<Model
     return { ...value, ...(cooling ? { coolingUntil: new Date(cooling.until).toISOString(), failures: cooling.failures } : {}), ...(failing ? { failingUntil: new Date(failing).toISOString() } : {}) };
   }) });
   const requests = (): RelayRequestRecord[] => journal.map(copyRecord);
-  return { url, token, models, status, requests, close: async () => {
+  return { url, token, models, routeProbe: createRelayRouteProbe(options, url, mlxAlias, ensureMlxHandle), status, requests, close: async () => {
     const closing = [...activeRequests].map(async (request) => {
       // The relay-initiated cancellation closes the record first: the abort below settles the stream
       // as a completed read, and the first terminal transition is the one that counts. Cancelling the

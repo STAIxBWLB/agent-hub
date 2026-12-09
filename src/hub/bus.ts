@@ -2132,8 +2132,12 @@ export class Bus {
           if (!this.journal) { if (preface) this.restorePreface(id, preface); queue.unshift(...batch.filter((e) => !this.withdrawn.has(e.id))); }
           break;
         }
-        // The final recheck (issue #106): a task can close while the delivery was condensed or prepared.
-        if (batch.some((e) => !this.isRelevant(id, e))) {
+        // Recheck relevance (issue #106) and live batch keys after asynchronous condensation.
+        const keys = mayCondense && peer.batchKey
+          ? batch.map(env => peer.batchKey!(env)).filter(key => key !== undefined)
+          : [];
+        const [firstKey, ...laterKeys] = keys;
+        if (batch.some((e) => !this.isRelevant(id, e)) || laterKeys.some(key => key !== firstKey)) {
           if (!this.journal) { if (preface) this.restorePreface(id, preface); queue.unshift(...batch.filter((e) => !this.withdrawn.has(e.id))); }
           this.dropIrrelevant(id, queue);
           continue;
@@ -2233,11 +2237,16 @@ export class Bus {
     const digestMax = this.opts.digestMax?.() ?? DIGEST_MAX;
     const ordered = [...queue.filter((e) => e.priority === "important"), ...queue.filter((e) => e.priority !== "important")];
     const batch: Envelope[] = [];
+    const peer = this.peers.get(id);
+    let batchKey: string | undefined;
     for (const env of ordered) {
       const failedBefore = this.attempts.has(`${id}:${env.id}`);
       if (failedBefore && batch.length) break;
       // #445 C2: an invocation or its result goes alone, so the reply to the turn answers exactly one of them.
       if (isInvocationKind(env) && batch.length) break;
+      const key = peer?.batchKey?.(env);
+      if (key !== undefined && batchKey !== undefined && key !== batchKey) break;
+      batchKey ??= key;
       batch.push(env);
       if (failedBefore || remoteId(id) || batch.length === digestMax || isInvocationKind(env)) break;
     }

@@ -3343,6 +3343,15 @@ export class Tasks {
       }
       return task;
     }
+    if (!opts.claim && ownerRoleOfClass(task.class) === "implementer" && this.d.ownerRouteReady?.(task, a.owner) === false) {
+      if (opts.refuseNamed || opts.plannerPull) throw new PreEffectToolRefusal("the model route is not verified; check ahub doctor and retry after the gateway answers");
+      if (!task.owner && task.state === "proposed") {
+        this.routeHeld.add(task.id);
+        if (!this.schedulesHeld()) this.reportStall(task, { kind: "no-eligible-peer", code: "route_unavailable", peer: a.owner }, undefined,
+          `Task #${task.id} stalled (route_unavailable): the model route is not verified; check ahub doctor and retry after the gateway answers.`);
+      }
+      return task;
+    }
     const profile = this.d.splitProfile?.(a.owner);
     // A person's explicit assign replaces an agent's reservation (#207). Only a refusal keeps the owner it moves away from
     // out for good: a reviewer's rejections or an escalation by hand, never the hub's own move after a failed delivery.
@@ -3398,6 +3407,7 @@ export class Tasks {
       this.withdrawRoleRequest(current, next, "reviewer");
       this.announceRouting(next, a);
       if (!opts.claim || a.owner !== by) await this.sendTask(next, a, opts.context, this.overlaps(next, true, hits), opts.contextWithheld, deliveryAuthority);
+      if (this.routeHeld.delete(next.id)) this.d.board.clearStall(next.id);
     } catch (e) {
       // Everything between the write and the end of the delivery is in here: the move is fact, and a failure is a
       // delivery failure (#297). The one console notice is printed here, once, for every caller; callers decide
@@ -4013,10 +4023,30 @@ export class Tasks {
     }
   }
 
-  async releaseReady(): Promise<void> {
+  private readonly routeHeld = new Set<number>();
+  private retryingRouteOffers = false;
+
+  async retryRouteOffers(): Promise<void> {
+    if (this.routeHeld.size === 0 || this.retryingRouteOffers || this.schedulesHeld()) return;
+    this.retryingRouteOffers = true;
+    try {
+      for (const id of this.routeHeld) {
+        const task = this.d.board.get(id);
+        if (!task || task.state !== "proposed" || task.owner || task.needsPerson || this.personUnassigned(task)) this.routeHeld.delete(id);
+      }
+      if (this.routeHeld.size) await this.releaseReady(true);
+    } finally {
+      this.retryingRouteOffers = false;
+    }
+  }
+
+  async releaseReady(routeOnly = false): Promise<void> {
     const now = this.d.now?.() ?? Date.now();
     const haveQueueOrigins = this.queuePressureKnown !== false && this.d.board.queuePressureStallPage(0, 1).afterTask > 0;
     for (const t of [...this.d.board.list("proposed")].sort(this.readyOrder)) {
+      const routeHeld = this.routeHeld.has(t.id);
+      if (routeOnly && !routeHeld) continue;
+      if (routeHeld && this.schedulesHeld()) continue;
       if (t.owner) { this.d.board.clearStall(t.id); continue; }
       if (t.needsPerson) { this.d.board.clearStall(t.id); continue; } // #1176: waiting on the person is the intent, not a stall: no owner is wanted, so none is reported missing
       const cancelledDependency = t.deps?.find(id => this.d.board.get(id)?.state === "cancelled");
@@ -4034,11 +4064,13 @@ export class Tasks {
         this.reportStall(t, this.ownerStallCause(t, admission, this.hasPersonReservation(t)));
         continue;
       }
-      this.d.board.clearStall(t.id);
-      if ((!t.deps?.length && !t.history.some(h => h.event === "backlog pulled")) || (!planned && last !== "blocked" && last !== "ready" && last !== "reserved" && !this.isHeld(t))) continue;
+      if (!routeHeld) this.d.board.clearStall(t.id);
+      if (!routeHeld && ((!t.deps?.length && !t.history.some(h => h.event === "backlog pulled")) || (!planned && last !== "blocked" && last !== "ready" && last !== "reserved" && !this.isHeld(t)))) continue;
       // ponytail: a reserved owner (#207) that attaches after another peer that can take the task is passed over here like
       // an offline one; hold reserved tasks for a grace period if restarts show that up.
-      await this.offerReady(t, "nothing left to wait for");
+      await this.offerReady(t, "nothing left to wait for", routeHeld ? () => {
+        if (this.schedulesHeld()) throw new PreEffectToolRefusal("route offer held by recovery; retry after ahub status shows recovery released");
+      } : undefined);
     }
   }
 
