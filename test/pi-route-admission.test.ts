@@ -124,7 +124,7 @@ test("held work is re-offered exactly once after recovery releases it", async ()
   }
 });
 
-test("a persisted route hold survives hub restart and produces one offer after the route recovers", async () => {
+test("a proposal held during recovery preparation survives hub restart and produces one offer", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pi-route-restart-"));
   const database = join(dir, "board.db");
   let board = new Board(database);
@@ -138,6 +138,7 @@ test("a persisted route hold survives hub restart and produces one offer after t
   });
   try {
     await peer.start();
+    bus.setRecoveryHold(true);
     const { id } = await tasksFor(board).propose("user", { title: "route held across restart", class: "implement", owner: "codex" });
     expect(board.get(id)?.owner).toBeNull();
     expect(board.stall(id)?.cause.code).toBe("route_unavailable");
@@ -146,6 +147,8 @@ test("a persisted route hold survives hub restart and produces one offer after t
     board.close();
     board = new Board(database);
     const restored = tasksFor(board);
+    expect(restored.hasRetainedRouteHolds()).toBe(true);
+    bus.setRecoveryHold(false);
     await restored.releaseReady();
     expect(board.stall(id)?.cause.code).toBe("route_unavailable");
     expect(peer.offers).toEqual([]);
@@ -259,3 +262,42 @@ test("controlled recovery requires the Pi route-hold feature only while retryabl
     rmSync(root, { recursive: true, force: true });
   }
 }, 20_000);
+
+test("a route that changes during the brief holds the proposal before assignment and publish", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-route-brief-"));
+  const board = new Board(join(dir, "board.db"));
+  const bus = new Bus({ batchMs: 0 });
+  const peer = new RouteOfferPeer("codex");
+  bus.add(peer);
+  const entered = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+  let ready = true;
+  const tasks = new Tasks({
+    board, bus, cwd: dir, project: "route-probe", routing: () => loadRouting(dir), notify: () => {},
+    ownerRouteReady: () => ready,
+    briefs: { forTask: async () => { entered.resolve(); await resume.promise; return "prepared brief"; } } as never,
+  });
+  try {
+    await peer.start();
+    const proposing = tasks.propose("user", { title: "route changes before offer", class: "implement", owner: "codex" });
+    await entered.promise;
+    ready = false;
+    resume.resolve();
+    const held = await proposing;
+    expect(held.owner).toBeNull();
+    expect(held.offer).toBeUndefined();
+    expect(board.stall(held.id)?.cause.code).toBe("route_unavailable");
+    expect(peer.offers).toEqual([]);
+
+    ready = true;
+    await tasks.retryRouteOffers();
+    await untilExpectDeadline3000Sleep5P1(() => peer.offers.some(env => env.kind === "task"));
+    expect(peer.offers.filter(env => env.kind === "task")).toHaveLength(1);
+    expect(board.stall(held.id)).toBeUndefined();
+  } finally {
+    resume.resolve();
+    await peer.stop();
+    bus.closeJournal();
+    board.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

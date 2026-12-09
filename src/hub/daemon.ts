@@ -2211,7 +2211,7 @@ export async function startDaemon(opts: DaemonOptions) {
     ownerRouteReady: (task, peer) => {
       const adapter = bus.peers.get(peer);
       const routes = adapter && piRoutes.get(adapter);
-      if (!routes) return true;
+      if (!routes) return undefined;
       try { return piRouteAdmission.ready(routes(task)); }
       catch { return false; }
     },

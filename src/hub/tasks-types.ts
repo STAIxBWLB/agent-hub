@@ -310,7 +310,7 @@ export interface TasksDeps {
   submodules?: () => string[];
   /** Shutdown or coordinator work (recovery) holds task sweeps, and a guarded merge at its dispatch (#491). */
   sweepHeld?: () => boolean;
-  ownerRouteReady?: (task: Task, peer: PeerId) => boolean;
+  ownerRouteReady?: (task: Task, peer: PeerId) => boolean | undefined;
   /** Consecutive changes_requested verdicts that move a task to another peer (`tasks.escalate_after`, #488). */
   escalateAfter?: () => number;
   /** #489 H1: current host configuration, read at each planner-notice flush; no task/request override. */

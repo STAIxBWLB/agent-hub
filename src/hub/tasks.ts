@@ -3348,14 +3348,28 @@ export class Tasks {
       }
       return task;
     }
-    if (!opts.claim && ownerRoleOfClass(task.class) === "implementer" && this.d.ownerRouteReady?.(task, a.owner) === false) {
+    const routeReady = !opts.claim && ownerRoleOfClass(task.class) === "implementer" ? this.d.ownerRouteReady?.(task, a.owner) : undefined;
+    const holdRoute = (current: Task): Task => {
       if (opts.refuseNamed || opts.plannerPull) throw new PreEffectToolRefusal("the model route is not verified; check ahub doctor and retry after the gateway answers");
-      if (!task.owner && task.state === "proposed") {
-        this.routeHeld.add(task.id);
-        if (!this.schedulesHeld()) this.reportStall(task, { kind: "no-eligible-peer", code: "route_unavailable", peer: a.owner }, undefined,
-          `Task #${task.id} stalled (route_unavailable): the model route is not verified; check ahub doctor and retry after the gateway answers.`);
+      if (this.routeOfferPending(current)) {
+        this.reportStall(current, { kind: "no-eligible-peer", code: "route_unavailable", peer: a.owner }, undefined,
+          `Task #${current.id} stalled (route_unavailable): the model route is not verified; check ahub doctor and retry after the gateway answers.`, this.schedulesHeld());
+        this.routeHeld.add(current.id);
       }
-      return task;
+      return current;
+    };
+    if (routeReady === false) return holdRoute(task);
+    // Route-gated work prepares its brief before the assignment, so the final route check and offer share one synchronous section.
+    const prepared = routeReady === true ? { brief: await this.taskBrief({ ...task, owner: a.owner }) } : undefined;
+    if (prepared) {
+      opts.current?.();
+      const current = this.d.board.get(task.id);
+      if (!current || current.history.length !== task.history.length || current.planningRevision !== task.planningRevision) {
+        if (opts.refuseNamed || opts.plannerPull) throw new PreEffectToolRefusal(`task changed during route admission; read ahub task show ${task.id} before retrying`);
+        return current ?? task;
+      }
+      if (this.d.ownerRouteReady?.(current, a.owner) !== true) return holdRoute(current);
+      task = current;
     }
     const profile = this.d.splitProfile?.(a.owner);
     // A person's explicit assign replaces an agent's reservation (#207). Only a refusal keeps the owner it moves away from
@@ -3411,7 +3425,7 @@ export class Tasks {
       }
       this.withdrawRoleRequest(current, next, "reviewer");
       this.announceRouting(next, a);
-      if (!opts.claim || a.owner !== by) await this.sendTask(next, a, opts.context, this.overlaps(next, true, hits), opts.contextWithheld, deliveryAuthority);
+      if (!opts.claim || a.owner !== by) await this.sendTask(next, a, opts.context, this.overlaps(next, true, hits), opts.contextWithheld, deliveryAuthority, prepared);
       if (this.routeHeld.delete(next.id)) this.d.board.clearStall(next.id);
     } catch (e) {
       // Everything between the write and the end of the delivery is in here: the move is fact, and a failure is a
@@ -3508,10 +3522,14 @@ export class Tasks {
     return moves(current.history).length === moves(assigned.history).length;
   }
 
+  private taskBrief(task: Task): Promise<string | undefined> | undefined {
+    return this.isPii(task) ? undefined : this.d.briefs?.forTask(task.owner!, task, this.planGuardItems(task)).catch(() => undefined);
+  }
+
   /** `contextWithheld`: the PII screen did not clear a budget hand-off (#198); an escalation's reason is the hub's own words. */
-  private async sendTask(task: Task, a: Assignment, context?: string, overlap = "", contextWithheld = false, currentAuthority?: () => void): Promise<void> {
+  private async sendTask(task: Task, a: Assignment, context?: string, overlap = "", contextWithheld = false, currentAuthority?: () => void, prepared?: { brief?: string }): Promise<void> {
     currentAuthority?.();
-    const brief = this.isPii(task) ? undefined : await this.d.briefs?.forTask(task.owner!, task, this.planGuardItems(task)).catch(() => undefined);
+    const brief = this.isPii(task) ? undefined : prepared ? prepared.brief : await this.taskBrief(task);
     currentAuthority?.();
     const current = this.d.board.get(task.id);
     if (!current || !this.ownerAssignmentCurrent(task, current)) throw new AssignmentSupersededError(current ?? task);
@@ -3839,11 +3857,11 @@ export class Tasks {
     const pressure = automatic ? admission.refusals?.find(row => row.role === "owner" && isQueuePressureCode(row.code)) : undefined;
     return refusal && !(automatic && isQueuePressureCode(refusal.code)) ? { kind: "reservation", peer: refusal.peer, code: persisted(refusal.code) } : { kind: "no-eligible-peer", code: pressure ? persisted(pressure.code) : "unavailable", refusals: admission.refusals?.filter(row => row.role === "owner").map(({ peer, code }) => ({ peer, code: persisted(code) })).sort((a, b) => a.peer.localeCompare(b.peer)) ?? [] };
   }
-  private reportStall(task: Task, cause: TaskStall["cause"], now = Date.now(), description?: string): void {
+  private reportStall(task: Task, cause: TaskStall["cause"], now = Date.now(), description?: string, quiet = false): void {
     // A temporary admission failure during startup must not overwrite the saved retry marker.
     if (this.routeHeld.has(task.id) && cause.code !== "route_unavailable" && (cause.kind === "no-eligible-peer" || cause.kind === "reservation")) return;
     const stall: TaskStall = { task: task.id, cause, signature: JSON.stringify(cause), replanRevision: task.planningRevision ?? 0, at: now };
-    if (!this.d.board.recordStall(stall)) return;
+    if (!this.d.board.recordStall(stall) || quiet) return;
     if (cause.kind === "no-eligible-peer" && isQueuePressureCode(cause.code)) this.markQueuePressureCandidate();
     const text = description ?? `Task #${task.id} stalled: ${cause.kind}${cause.peer ? ` ${cause.peer}` : ""}${cause.dependency ? ` #${cause.dependency}` : ""} (${cause.code}); configure the runner or peer, ahub task assign ${task.id} <peer>, re-plan dependencies, or cancel it.`;
     this.releaseNotice(text);
