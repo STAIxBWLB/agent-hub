@@ -227,6 +227,7 @@ test("recording a verdict while the completion check runs does not discard the c
   let release!: () => void; const held = new Promise<void>(resolve => { release = resolve; });
   // The check blocks until released; the person records a verdict in the meantime.
   (r.tasks as unknown as { d: { runCheck: () => Promise<unknown> } }).d.runCheck = async () => { await held; return { code: 0, timedOut: false, tail: "citations: 2 declared keys, 0 missing" }; };
+  await r.tasks.assignTo(task.id, "claude", "user", true, "reviewer");
   await r.tasks.done("codex", task.id, "checked");
   expect(r.tasks.checksPending()).toBe(1);
   r.tasks.recordClaimVerdict("user", task.id, { slot: 1, verdict: "supported", model: "m", modelVerdict: "supported" });

@@ -79,13 +79,21 @@ test("roster revocation after the first actual publication retains that move but
   } finally {await f.close();}
 });
 
-test("roster reviewer write is fenced and a committed reviewer change cannot publish after revocation",async()=>{
+test("roster reviewer removal refuses revoked authority and retains the named reviewer",async()=>{
   const f=await fixture();try {
-    const row=f.board.propose("user",{title:"reviewer publication fence",class:"implement"});f.board.update(row.id,"local","accepted",{owner:"local",reviewer:"kimi",state:"in_progress"});f.board.update(row.id,"local","done",{state:"in_review"});f.off.add("kimi");
+    const row=f.board.propose("user",{title:"reviewer publication fence",class:"implement"});f.board.update(row.id,"local","accepted",{owner:"local",reviewer:"kimi",state:"in_progress"});const reviewed=f.board.update(row.id,"local","done",{state:"in_review"});f.off.add("kimi");
     const published:Envelope[]=[];const publish=f.bus.publish.bind(f.bus);f.bus.publish=env=>{published.push(env);return publish(env);};
-    f.board.onChange=(_task,entry)=>{if(entry.event==="reviewer changed")f.roles.codex=[];};
+    f.roles.codex=[];
     await expect(f.tasks.reassignForRoster("kimi",f.current)).rejects.toThrow("conductor role");
-    expect(f.board.get(row.id)!.reviewer).toBe("claude");expect(f.board.get(row.id)!.history.filter(h=>h.event==="reviewer changed")).toHaveLength(1);expect(published.some(e=>e.kind==="review")).toBe(false);
+    expect(f.board.get(row.id)).toEqual(reviewed);
+    expect(f.notices).toEqual([]);
+    expect(published).toEqual([]);
+
+    f.roles.codex=["conductor"];
+    await expect(f.tasks.reassignForRoster("kimi",f.current)).resolves.toEqual([]);
+    expect(f.board.get(row.id)!.reviewer).toBe("kimi");
+    expect(f.board.get(row.id)!.history.filter(h=>h.event==="reviewer changed")).toHaveLength(0);
+    expect(published.filter(e=>e.kind==="review")).toHaveLength(0);
   } finally {await f.close();}
 });
 

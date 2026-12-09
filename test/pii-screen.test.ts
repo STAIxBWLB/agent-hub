@@ -88,6 +88,7 @@ test("AC1: with the screen off the screener is never called and tasks and free t
   const r = await rig("off", byName);
   const t = await r.tasks.propose("claude", { title: `call ${NAME} about the form`, class: "implement", owner: "codex" });
   expect(t).toMatchObject({ owner: "codex", signals: [] });
+  await r.tasks.assignTo(t.id, "claude", "user", true, "reviewer");
   await r.tasks.done("codex", t.id, `told ${NAME}`);
   await r.tasks.review("claude", t.id, "changes_requested", `ask ${NAME} again`);
   await r.tasks.remember("codex", { text: `${NAME} prefers mail` });
@@ -158,6 +159,7 @@ test("free text the hub screens since #69 goes through the same screen: summary,
   const r = await rig("local", byName, undefined, 2);
   const t = await r.tasks.propose("claude", { title: "follow-up list", class: "implement", owner: "codex", refs: { paths: ["src/list.ts"] } });
   const other = await r.tasks.propose("kimi", { title: "list paging", class: "implement", owner: "kimi", refs: { paths: ["src/list.ts"] } });
+  await r.tasks.assignTo(t.id, "claude", "user", true, "reviewer");
   await r.tasks.done("codex", t.id, `exported the list; called ${NAME}`);
   await tick();
   const review = r.peers.claude!.got.find((e) => e.kind === "review")!.body;
@@ -190,6 +192,7 @@ test("free text the hub screens since #69 goes through the same screen: summary,
 
   // Clear text is unchanged for everyone.
   const plain = await r.tasks.propose("claude", { title: "plain", class: "implement", owner: "kimi" });
+  await r.tasks.assignTo(plain.id, "claude", "user", true, "reviewer");
   await r.tasks.done("kimi", plain.id, "added the flag");
   await tick();
   expect(r.peers.claude!.got.filter((e) => e.kind === "review").at(-1)!.body).toContain("Done by kimi: added the flag");
@@ -350,6 +353,7 @@ test("checks run before the screen; an escalation's own reason is not screened; 
   const r = await rig("local", byName);
   const t = await r.tasks.propose("claude", { title: "follow-up list", class: "implement", owner: "codex" });
   const calls = r.screened.length;
+  await r.tasks.assignTo(t.id, "claude", "user", true, "reviewer");
   await expect(r.tasks.done("kimi", t.id, `told ${NAME}`)).rejects.toThrow(/only its owner/);
   await expect(r.tasks.review("claude", t.id, "approved", `ask ${NAME}`)).rejects.toThrow(/cannot move to approved/);
   await expect(r.tasks.review("claude", t.id, "fine", `ask ${NAME}`)).rejects.toThrow(/verdict must be/);
@@ -475,6 +479,7 @@ test("a device that fails or is still loading hands over to the campus gateway w
 test("with the screen off a summary that is not a string is stored as before; a PII task off campus says why no class was named", async () => {
   const r = await rig("off", byName);
   const t = await r.tasks.propose("claude", { title: "fix the parser", class: "implement", owner: "codex" });
+  await r.tasks.assignTo(t.id, "claude", "user", true, "reviewer");
   expect((await r.tasks.done("codex", t.id, { text: "fixed" } as unknown as string)).state).toBe("in_review");
   expect(r.screened).toHaveLength(0);
   const s = await rig("local", async () => ({ label: "unknown", miss: "off campus", ms: 1 }));

@@ -74,11 +74,14 @@ test("rule 3: the assignment records pace and reason only when pace decided the 
   expect(choose(idle, {}).pace).toBeUndefined();
 });
 
-test("rule 4: the reviewer walk never passes pace", () => {
+test("rule 4: pacing does not nominate a reviewer or produce a reviewer trace", () => {
   const both = { ...roles, "codex-a": ["implementer", "reviewer"], "codex-b": ["implementer", "reviewer"], "kimi-a": ["implementer", "reviewer"] };
   const run = (opts: Options) => assign(work, idle, routing(["kimi"]), { instances, roles: both, ownerIsolation: isolation, ...opts } as Options);
-  expect(run({ pacing: hotFirst }).reviewer).toBe(run({}).reviewer);
-  expect(run({ pacing: hotFirst }).reviewSelection).toEqual(run({}).reviewSelection);
+  for (const options of [{ pacing: hotFirst }, {}]) {
+    const result = run(options);
+    expect(result.reviewer).toBeUndefined();
+    expect(result.trace.some(line => line.includes("reviewer"))).toBe(false);
+  }
 });
 
 test("pace arithmetic: used over elapsed share of the window, unknown when the window is too young or unbounded", () => {

@@ -134,6 +134,7 @@ async function rig(checklist: string[] = [...SHIPPED_DEV, LINE], autoPullUnreser
   const rejected = async (title: string, criteria: string[]) => {
     const task = await tasks.propose("claude", { title, class: "implement", owner: "codex" });
     tasks.recordLifecycle(USER, task.id, { criteria: { id: "acceptance", head: "a".repeat(40), criteria: ["AC1"].map(criterion) } });
+    await tasks.assignTo(task.id, "claude", USER, true, "reviewer");
     await tasks.done("codex", task.id, "finished");
     await Bun.sleep(5);
     await tasks.review("claude", task.id, "changes_requested", "gaps", criteria.map(id => `${id}: a gap`));
@@ -143,6 +144,7 @@ async function rig(checklist: string[] = [...SHIPPED_DEV, LINE], autoPullUnreser
   const reviewed = async (title: string, unmet: string[] = []) => {
     const task = await tasks.propose("claude", { title, class: "implement", owner: "codex" });
     tasks.recordLifecycle(USER, task.id, { criteria: { id: "acceptance", head: "a".repeat(40), criteria: ["AC1"].map(criterion) } });
+    await tasks.assignTo(task.id, "claude", USER, true, "reviewer");
     await tasks.done("codex", task.id, "finished");
     await Bun.sleep(5);
     await tasks.review("claude", task.id, "changes_requested", "gaps", unmet.map(id => `${id}: a gap`));

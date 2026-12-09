@@ -7760,11 +7760,12 @@ export class Tasks {
     const routing = this.d.routing();
     return this.d.board.list().filter(task => !isClosedTaskState(task.state) && (task.owner === peer || task.reviewer === peer)).map(task => {
       const owner = task.owner === peer;
+      if (!owner) return { id: task.id, title: this.publicTitle(task), role: "reviewer", to: null };
       const weights = this.weights(task.class, task);
       const pii = this.isPii(task);
-      const candidates = owner ? relayCandidates(routing.classes[task.class]?.peers ?? [], pii, { ...this.instanceRouting(), states: this.states() }) : [];
-      const a = assign(task, this.states(), routing, { ...weights, offRoster: [...(weights.offRoster ?? []), peer], exclude: [peer], excludeOwners: owner && this.plannerPullRecord(task)?.pull ? this.plannerFull(task) : [], candidates, ...(owner ? { waitsFor: this.waitsFor(task) } : task.owner ? { notReviewer: task.owner } : {}) });
-      return { id: task.id, title: this.publicTitle(task), role: owner ? "owner" : "reviewer", to: owner ? a.owner ?? null : USER };
+      const candidates = relayCandidates(routing.classes[task.class]?.peers ?? [], pii, { ...this.instanceRouting(), states: this.states() });
+      const a = assign(task, this.states(), routing, { ...weights, offRoster: [...(weights.offRoster ?? []), peer], exclude: [peer], excludeOwners: this.plannerPullRecord(task)?.pull ? this.plannerFull(task) : [], candidates, waitsFor: this.waitsFor(task) });
+      return { id: task.id, title: this.publicTitle(task), role: "owner", to: a.owner ?? null };
     });
   }
 
@@ -7813,6 +7814,10 @@ export class Tasks {
         moved.push({ id: task.id, title: this.publicTitle(task), to: next.owner, role: "owner" });
       } else if (task.reviewer === peer && !isClosedTaskState(task.state)) {
         current?.();
+        if (roster) {
+          this.releaseNotice(`task ${this.publicTitle(task)}: its reviewer ${peer} is off roster and nobody else can review; the reviewer stays ${peer}; use ahub review ${task.id}`);
+          continue;
+        }
         const next = this.d.board.update(task.id, HUB, "reviewer changed", { reviewer: USER }, why, {}, task.history.length);
         this.reviewQuotaTaskChanged(next);
         moved.push({ id: task.id, title: this.publicTitle(task), to: USER, role: "reviewer" });

@@ -103,6 +103,7 @@ async function fixture(extra: boolean, options: { snapshots?: boolean; privateWi
   };
   const done = async (id: number) => {
     await io();
+    expect((await call(console_, "task_assign", { id, peer: "claude", role: "reviewer" })).ok).toBe(true);
     const reply = await call(console_, "hub_task_done", { id, summary: "completed and verified the requested work" });
     expect(reply.ok).toBe(true);
     const shown = await call(console_, "task_show", { id }); expect(shown.ok).toBe(true);

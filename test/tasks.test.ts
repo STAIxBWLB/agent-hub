@@ -92,7 +92,8 @@ test("assignment: preference order, idle before busy, paused/offline/detached sk
   const routing = loadRouting(dir);
   const all = { claude: "idle", codex: "idle", kimi: "idle", local: "idle" } as const;
   const task = (cls: any, signals: string[] = []) => ({ class: cls, signals });
-  expect(assign(task("implement"), all, routing)).toMatchObject({ owner: "local", reviewer: "claude" });
+  expect(assign(task("implement"), all, routing)).toMatchObject({ owner: "local" });
+  expect(assign(task("implement"), all, routing).reviewer).toBeUndefined();
   expect(assign(task("implement"), { ...all, codex: "busy" }, routing).owner).toBe("local");
   expect(assign(task("implement"), { codex: "busy", claude: "idle" }, routing).owner).toBe("codex"); // busy beats nobody
   expect(assign(task("implement"), { ...all, codex: "paused", kimi: "offline" }, routing).owner).toBe("local");
@@ -102,8 +103,8 @@ test("assignment: preference order, idle before busy, paused/offline/detached sk
   expect(assign(task("review"), all, routing)).toMatchObject({ owner: "claude" });
   expect(assign(task("plan"), all, routing, { candidates: ["local"] }).owner).toBeUndefined(); // local_allowed = false
   expect(assign(task("bulk_edit", ["long_context"]), all, routing).owner).toBe("kimi"); // long_context still skips local/Pi
-  expect(assign(task("implement"), { codex: "idle", claude: "idle" }, routing).reviewer).toBe("claude");
-  expect(assign(task("implement"), all, routing, { candidates: ["claude"] }).reviewer).toBe("codex"); // never reviews its own work
+  expect(assign(task("implement"), { codex: "idle", claude: "idle" }, routing).reviewer).toBeUndefined();
+  expect(assign(task("implement"), all, routing, { candidates: ["claude"], namedReviewer: "claude" }).reviewer).toBeUndefined(); // never reviews its own work
 
   const pii = assign(task("implement", ["pii"]), all, routing);
   expect(pii).toMatchObject({ owner: "local", reviewer: "user", route: "hub/stage" });
@@ -133,7 +134,7 @@ test("propose -> assigned by class -> accept -> done -> review envelope -> appro
   const { tasks, peers, board, saves } = await setup();
   const t = await tasks.propose("claude", { title: "add --json to ahub status", class: "implement", refs: { paths: ["src/cli/main.ts"] } });
   await tick();
-  expect(t).toMatchObject({ owner: "local", reviewer: "claude", state: "proposed" });
+  expect(t).toMatchObject({ owner: "local", reviewer: null, state: "proposed" });
   const offer = peers.local!.got.at(-1)!;
   expect(offer).toMatchObject({ from: HUB, kind: "task", priority: "important", refs: { task: "1" } });
   expect(offer.body).toContain("Task #1 [implement] add --json to ahub status");
@@ -142,6 +143,7 @@ test("propose -> assigned by class -> accept -> done -> review envelope -> appro
 
   expect(() => tasks.accept("kimi", 1)).toThrow(/only its owner \(local\)/);
   tasks.accept("local", 1);
+  await tasks.assignTo(1, "claude", USER, false, "reviewer");
   await expect(tasks.review("claude", 1, "approved")).rejects.toThrow(/cannot move/);
   await tasks.done("local", 1, "flag added, tests pass", { commit: "abc123" });
   await tick();
@@ -162,6 +164,7 @@ test("changes_requested twice escalates to the next attached peer in escalate_to
   const { tasks, peers, board, notices } = await setup();
   await tasks.propose("claude", { title: "fix the parser", class: "implement" });
   tasks.accept("local", 1);
+  await tasks.assignTo(1, "claude", USER, false, "reviewer");
   await tasks.done("local", 1, "v1");
   const once = await tasks.review("claude", 1, "changes_requested", "edge case missing");
   expect(once).toMatchObject({ state: "in_progress", owner: "local", rejections: 1 });
@@ -186,6 +189,7 @@ test("a decline reaches the next peer in the class list; a task that is in revie
   expect(tasks.explain(1).join("\n")).toContain("owner candidate local: skipped, excluded");
 
   tasks.accept("codex", 1);
+  await tasks.assignTo(1, "claude", USER, false, "reviewer");
   await tasks.done("codex", 1, "done", { paths: "src/thing.ts" } as any); // a model sent a string where the schema says array
   await tick();
   expect(board.get(1)).toMatchObject({ state: "in_review", refs: { paths: ["src/thing.ts"] } });
@@ -200,6 +204,7 @@ test("a second rejection escalates to the next configured peer", async () => {
   await tasks.propose("claude", { title: "summarize the log", class: "summarize", owner: "kimi" });
   tasks.accept("kimi", 1);
   for (const note of ["too long", "still too long"]) {
+    await tasks.assignTo(1, "claude", USER, false, "reviewer");
     await tasks.done("kimi", 1, "v");
     await tasks.review("claude", 1, "changes_requested", note);
   }
@@ -214,6 +219,7 @@ test("a second rejection with no available escalation peer still reaches the own
   await tasks.propose("claude", { title: "summarize the log", class: "summarize", owner: "kimi" });
   tasks.accept("kimi", 1);
   for (const note of ["too long", "still too long"]) {
+    await tasks.assignTo(1, "claude", USER, false, "reviewer");
     await tasks.done("kimi", 1, "v");
     await tasks.review("claude", 1, "changes_requested", note);
   }
@@ -328,6 +334,7 @@ test("hub_remember carries peer, kind and task; with the worker down the board w
   // #802: the outcome is structured, so a caller never reads the wording to know whether a note was stored.
   expect(await tasks.rememberOutcome("codex", { text: "x" })).toEqual({ message: "memory store unavailable; nothing saved", outcome: "not_saved" });
   tasks.accept("local", 1);
+  await tasks.assignTo(1, "claude", USER, false, "reviewer");
   expect((await tasks.done("local", 1, "done")).state).toBe("in_review");
 });
 
@@ -339,6 +346,7 @@ test("budget pause: open work goes to local first through the constraints, revie
   await tasks.propose("user", { title: "kimi's change", class: "implement", owner: "kimi" }); // #4, reviewer claude
   tasks.accept("codex", 1);
   tasks.accept("kimi", 4);
+  await tasks.assignTo(4, "claude", USER, false, "reviewer");
   await tasks.done("kimi", 4, "done by kimi");
   await tick();
 
@@ -357,18 +365,16 @@ test("budget pause: open work goes to local first through the constraints, revie
   bus.pause("claude"); // claude was reviewing #4 (in review) and now owns #2
   const second = await tasks.reassignForPause("claude", "ctx");
   await tick();
-  expect(second.find((m) => m.id === 4)).toMatchObject({ role: "reviewer", to: null }); // codex is paused too: nobody left
+  expect(second.find((m) => m.id === 4)).toMatchObject({ role: "reviewer", to: USER });
 
-  // with codex back, the replacement reviewer is codex, never the task's own owner, and gets the full request
+  // Even with codex back, a budget pause hands the review to the person.
   bus.resume("codex");
   board.update(4, "hub", "test setup", { reviewer: "claude" });
   const third = await tasks.reassignForPause("claude", undefined);
   await tick();
-  expect(third.find((m) => m.id === 4)).toMatchObject({ role: "reviewer", to: "codex" });
-  const ask = peers.codex!.got.at(-1)!;
-  expect(ask.kind).toBe("review");
-  expect(ask.body).toContain("Done by kimi: done by kimi");
-  expect(ask.body).toContain("claude was reviewing this and is paused");
+  expect(third.find((m) => m.id === 4)).toMatchObject({ role: "reviewer", to: USER });
+  expect(board.get(4)).toMatchObject({ owner: "kimi", reviewer: USER, state: "in_review" });
+  expect(peers.codex!.got.some(env => env.kind === "review" && env.refs?.task === "4")).toBe(false);
   bus.pause("codex");
   expect(second.find((m) => m.id === 2)).toMatchObject({ role: "owner", to: null });
 
@@ -447,11 +453,11 @@ test("notes: fail is a kind, an unknown kind is a finding, every saved note is s
   expect(shared).toHaveLength(2);
 });
 
-test("a claim: naming yourself as owner starts the task in progress with its reviewer, and no offer comes back to you", async () => {
+test("a claim starts in progress without naming a reviewer or sending an owner offer", async () => {
   const { tasks, peers, board, notices } = await setup();
   const t = await tasks.propose("codex", { title: "retry backoff", class: "implement", owner: "codex", refs: { paths: ["src/hub/bus.ts"] } });
   await tick();
-  expect(t).toMatchObject({ owner: "codex", reviewer: "claude", state: "in_progress" });
+  expect(t).toMatchObject({ owner: "codex", reviewer: null, state: "in_progress" });
   expect(board.get(1)!.history.map((h) => `${h.by}:${h.event}`)).toEqual(["codex:proposed", "codex:assigned", "codex:accepted"]);
   expect(peers.codex!.got).toHaveLength(0);
   expect(notices).toContain("task #1 retry backoff claimed by codex");
@@ -590,6 +596,7 @@ async function checked(result: { code: number | null; timedOut: boolean; interru
 test("a passing check sends the task to review with the command and its tail", async () => {
   const { tasks, board, peers, ran, release, saves } = await checked({ code: 0, timedOut: false, tail: "12 pass" });
   const t = await tasks.propose("codex", { title: "fix", class: "implement", owner: "codex" });
+  await tasks.assignTo(t.id, "claude", USER, false, "reviewer");
   const pending = await tasks.done("codex", t.id, "fixed the parser");
   expect(pending.state).toBe("in_progress");
   expect(tasks.isChecking(t.id)).toBe(true);
@@ -635,6 +642,7 @@ test("a class without a check completes at once; a task that moved on during its
 test("a shell branch binding written while the class check runs is bookkeeping: the check result still completes the task (#880)", async () => {
   const { tasks, board, peers, release } = await checked({ code: 0, timedOut: false, tail: "" });
   const t = await tasks.propose("codex", { title: "fix", class: "implement", owner: "codex" });
+  await tasks.assignTo(t.id, "claude", USER, false, "reviewer");
   await tasks.done("codex", t.id, "fixed");
   // What Tasks.bindShellBranch writes (#845): one hub entry that only sets refs.branch.
   board.update(t.id, HUB, "shell branch bound", { refs: { branch: "feature/fix" } }, JSON.stringify({ branch: "feature/fix", worktree: "0".repeat(64) }));
@@ -666,6 +674,7 @@ test("a task that left and came back does not take its old check's result; its o
 test("the console user's done runs the check too; a hub stop interrupts it without a verdict", async () => {
   const passed = await checked({ code: 0, timedOut: false, tail: "" });
   const t = await passed.tasks.propose("codex", { title: "fix", class: "implement", owner: "codex" });
+  await passed.tasks.assignTo(t.id, "claude", USER, false, "reviewer");
   await passed.tasks.done(USER, t.id, "closed by hand");
   passed.release();
   await until(() => passed.board.get(t.id)!.state === "in_review");
@@ -827,6 +836,7 @@ test("approving a dependency tells each owned dependent's owner once, never one 
   board.update(waiting.id, USER, "fixture owner", { owner: "codex", reserved: null });
   const readyLines = (peer: string) => peers[peer]!.got.filter(e => e.refs?.task === String(ready.id) && e.body.startsWith("ready: hub task"));
   const approve = async (id: number, refiled = false) => {
+    if (!refiled) await tasks.assignTo(id, board.get(id)!.owner! === "claude" ? "codex" : "claude", USER, false, "reviewer");
     if (!refiled) await tasks.done(board.get(id)!.owner!, id, "done");
     await tasks.review(board.get(id)!.reviewer!, id, "approved");
     await tick();
@@ -865,11 +875,13 @@ test("a task that waits is offered to nobody and cannot be claimed or worked; ap
 
   // approve a: c still waits for b
   for (const t of [a]) {
+    await tasks.assignTo(t.id, board.get(t.id)!.owner! === "claude" ? "codex" : "claude", USER, false, "reviewer");
     await tasks.done(board.get(t.id)!.owner!, t.id, "done");
     await tasks.review(board.get(t.id)!.reviewer!, t.id, "approved");
   }
   expect(board.get(c.id)!.owner).toBeNull();
   // approve b: c is ready and goes through assignment
+  await tasks.assignTo(b.id, board.get(b.id)!.owner! === "claude" ? "codex" : "claude", USER, false, "reviewer");
   await tasks.done(board.get(b.id)!.owner!, b.id, "done");
   await tasks.review(board.get(b.id)!.reviewer!, b.id, "approved");
   await tick();
@@ -902,6 +914,7 @@ test("a dependency approved while a proposal waits for triage does not leave the
   const a = await tasks.propose("claude", { title: "schema", class: "implement" });
   const pending = tasks.propose("claude", { title: "client", after: [a.id] });
   await until(() => !!answer);
+  await tasks.assignTo(a.id, base.board.get(a.id)!.owner! === "claude" ? "codex" : "claude", USER, false, "reviewer");
   await tasks.done(base.board.get(a.id)!.owner!, a.id, "done");
   await tasks.review(base.board.get(a.id)!.reviewer!, a.id, "approved");
   answer("implement");
@@ -914,6 +927,7 @@ test("dependents a stop cut off between an approval and their assignment are off
   const { tasks, board, peers } = await setup();
   const a = await tasks.propose("claude", { title: "schema", class: "implement" });
   const c = await tasks.propose("claude", { title: "client", class: "implement", after: [a.id] });
+  await tasks.assignTo(a.id, "claude", USER, false, "reviewer");
   await tasks.done(board.get(a.id)!.owner!, a.id, "done");
   board.update(a.id, board.get(a.id)!.reviewer!, "approved", { state: "approved" }); // saved, then the hub stopped
   expect(board.get(c.id)!.owner).toBeNull();
@@ -932,6 +946,7 @@ test("the sweep offers a cut-off dependent only once an attached peer can take i
   const { tasks, board, peers } = await setup(["claude", "codex"]); // implement goes to codex, not claude
   const a = await tasks.propose("claude", { title: "schema", class: "implement" });
   const c = await tasks.propose("claude", { title: "client", class: "implement", after: [a.id] });
+  await tasks.assignTo(a.id, "claude", USER, false, "reviewer");
   await tasks.done(board.get(a.id)!.owner!, a.id, "done");
   board.update(a.id, board.get(a.id)!.reviewer!, "approved", { state: "approved" }); // saved, then the hub stopped
   peers.codex!.set("offline"); // after the restart only claude is back
@@ -944,6 +959,7 @@ test("the sweep offers a cut-off dependent only once an attached peer can take i
 
 // issue #207: a reserved owner for work that waits.
 const approve = async (tasks: Tasks, board: Board, id: number) => {
+  await tasks.assignTo(id, board.get(id)!.owner! === "claude" ? "codex" : "claude", USER, false, "reviewer");
   await tasks.done(board.get(id)!.owner!, id, "done");
   await tasks.review(board.get(id)!.reviewer!, id, "approved");
   await tick();
@@ -1023,6 +1039,7 @@ test("an owner the task was escalated away from stays out of later reroutes", as
   const c = await tasks.propose("claude", { title: "client", class: "implement", owner: "codex", after: [a.id] });
   await approve(tasks, board, a.id);
   for (let round = 0; round < 2; round++) {
+    await tasks.assignTo(c.id, "claude", USER, false, "reviewer");
     await tasks.done("codex", c.id, "done");
     await tasks.review("claude", c.id, "changes_requested", "again");
   }
@@ -1151,6 +1168,7 @@ test("an approval and the sweep releasing the same dependents at once offer each
   const a = await tasks.propose("claude", { title: "schema", class: "implement" });
   const c1 = await tasks.propose("claude", { title: "client", class: "implement", after: [a.id] });
   const c2 = await tasks.propose("claude", { title: "server", class: "implement", after: [a.id] });
+  await tasks.assignTo(a.id, board.get(a.id)!.owner! === "claude" ? "codex" : "claude", USER, false, "reviewer");
   await tasks.done(board.get(a.id)!.owner!, a.id, "done");
   const approving = tasks.review(board.get(a.id)!.reviewer!, a.id, "approved"); // now awaiting c1's brief
   const sweeping = tasks.releaseReady(); // takes c2 before the approval's loop gets to it
@@ -1169,27 +1187,33 @@ test("a contradiction matches a file in any spelling, never `.`; a reassignment 
   const outcomes = (id: number) => board.reviews({ task: id }).map((r) => `${r.implementer}/${r.reviewer}:${r.kind}`);
   expect((await tasks.propose("claude", { title: "p", class: "implement", refs: { paths: ["./src//a.ts", "src/a.ts", "docs/"] } })).refs.paths).toEqual(["src/a.ts", "docs"]);
   const a = await tasks.propose("codex", { title: "a", class: "implement", owner: "codex", refs: { paths: ["src/a.ts"] } });
+  await tasks.assignTo(a.id, "claude", USER, false, "reviewer");
   await tasks.done("codex", a.id, "done");
   await tasks.review("claude", a.id, "approved");
   const root = await tasks.propose("kimi", { title: "root", class: "implement", owner: "kimi", refs: { paths: ["."] } });
+  await tasks.assignTo(root.id, "claude", USER, false, "reviewer");
   await tasks.done("kimi", root.id, "x");
   await tasks.review(board.get(root.id)!.reviewer!, root.id, "changes_requested", "no");
   expect(outcomes(a.id)).toEqual(["codex/claude:approved"]); // `.` blames nobody
   const wide = await tasks.propose("codex", { title: "wide", class: "implement", owner: "codex", refs: { paths: ["."] } });
+  await tasks.assignTo(wide.id, "claude", USER, false, "reviewer");
   await tasks.done("codex", wide.id, "done");
   await tasks.review("claude", wide.id, "approved");
   const wider = await tasks.propose("kimi", { title: "wider", class: "implement", owner: "kimi", refs: { paths: ["./"] } });
+  await tasks.assignTo(wider.id, "claude", USER, false, "reviewer");
   await tasks.done("kimi", wider.id, "x");
   await tasks.review(board.get(wider.id)!.reviewer!, wider.id, "changes_requested", "no");
   expect(outcomes(wide.id)).toEqual(["codex/claude:approved"]); // not even an approval on `.` itself
   board.update(a.id, HUB, "reopened", { refs: { paths: ["./src/a.ts"] } }); // a row stored as written, before #67
   const same = await tasks.propose("kimi", { title: "same", class: "implement", owner: "kimi", refs: { paths: ["src/a.ts"] } });
+  await tasks.assignTo(same.id, "claude", USER, false, "reviewer");
   await tasks.done("kimi", same.id, "x");
   await tasks.review(board.get(same.id)!.reviewer!, same.id, "changes_requested", "no");
   expect(outcomes(a.id)).toEqual(["codex/claude:approved", "codex/claude:contradicted"]);
   // changes requested on codex's work, then the console hands it to codex again: the catch is still codex's
   const b = await tasks.propose("claude", { title: "b", class: "implement", owner: "codex", refs: { paths: ["src/b.ts"] } });
-  const reviewer = board.get(b.id)!.reviewer!;
+  const reviewer = "claude";
+  await tasks.assignTo(b.id, reviewer, USER, false, "reviewer");
   await tasks.done("codex", b.id, "try");
   await tasks.review(reviewer, b.id, "changes_requested", "no");
   await tasks.assignTo(b.id, "codex");
@@ -1220,6 +1244,7 @@ test("a board written before #67 reads back unchanged: paths as written, history
 test("a done summary, review note or unmet item matching a PII pattern reaches neither claude-mem nor a cloud peer", async () => {
   const { tasks, board, peers, saves, notices } = await setup(["claude", "codex", "local"], undefined, undefined, 2);
   const t = await tasks.propose("claude", { title: "follow-up list", class: "implement", owner: "codex" });
+  await tasks.assignTo(t.id, "claude", USER, false, "reviewer");
   expect(board.get(t.id)!.reviewer).toBe("claude");
   await tasks.done("codex", t.id, `exported the list; ${PII}`);
   await tick();
@@ -1245,6 +1270,7 @@ test("a done summary, review note or unmet item matching a PII pattern reaches n
   expect(peers.local!.got.filter((e) => e.kind === "review").at(-1)!.body).toContain("[summary withheld");
   expect(peers.local!.got.filter((e) => e.kind === "review").at(-1)!.body).not.toContain("900101");
   const plain = await tasks.propose("claude", { title: "plain", class: "implement", owner: "codex" });
+  await tasks.assignTo(plain.id, "claude", USER, false, "reviewer");
   await tasks.done("codex", plain.id, "added the flag");
   await tick();
   expect(peers.claude!.got.filter((e) => e.kind === "review").at(-1)!.body).toContain("Done by codex: added the flag");
@@ -1319,6 +1345,7 @@ test("repeated failures in a class demote a peer there; the effect decays and su
 test("verdicts are recorded as outcomes of the owner: changes requested and a failed check count against, approval for", async () => {
   const { tasks, board } = await setup(["claude", "codex"]);
   const t = await tasks.propose("claude", { title: "y", class: "implement", owner: "codex" });
+  await tasks.assignTo(t.id, "claude", USER, false, "reviewer");
   await tasks.done("codex", t.id, "done");
   await tasks.review("claude", t.id, "changes_requested", "fix it");
   await tasks.done("codex", t.id, "again");
@@ -1345,6 +1372,7 @@ test("waiting out a short reset moves only urgent work", async () => {
 test("the review envelope carries a checklist against the plan and the check result; unmet items reach the owner", async () => {
   const { tasks, board, peers, release } = await checked({ code: 0, timedOut: false, tail: "12 pass" }, 2);
   const t = await tasks.propose("codex", { title: "cache", class: "implement", owner: "codex", plan: { signatures: ["set(key: string): void"] } });
+  await tasks.assignTo(t.id, "claude", USER, false, "reviewer");
   await tasks.done("codex", t.id, "added set");
   release();
   await until(() => board.get(t.id)!.state === "in_review");
@@ -1356,6 +1384,7 @@ test("the review envelope carries a checklist against the plan and the check res
   expect(peers.codex!.got.at(-1)!.body).toContain("Unmet: set() does not take a value; no test for overwrite");
   // without a plan the detail is the contract, so the request carries it
   const bare = await tasks.propose("codex", { title: "evict", detail: "evict the oldest key when full", class: "implement", owner: "codex" });
+  await tasks.assignTo(bare.id, "claude", USER, false, "reviewer");
   await tasks.done("codex", bare.id, "added evict");
   release();
   await until(() => board.get(bare.id)!.state === "in_review");
@@ -1366,6 +1395,7 @@ test("the review envelope carries a checklist against the plan and the check res
 test("review outcomes: approvals, caught changes, contradicted approvals (once) and escalations are recorded per task", async () => {
   const { tasks, board } = await setup(["claude", "codex", "kimi"]);
   const a = await tasks.propose("codex", { title: "a", class: "implement", owner: "codex", refs: { paths: ["src/a.ts"] } });
+  await tasks.assignTo(a.id, "claude", USER, false, "reviewer");
   await tasks.done("codex", a.id, "first");
   await tasks.review("claude", a.id, "changes_requested", "no");
   await tasks.done("codex", a.id, "second");
@@ -1373,6 +1403,7 @@ test("review outcomes: approvals, caught changes, contradicted approvals (once) 
   expect(board.reviews({ task: a.id }).map((r) => `${r.implementer}/${r.reviewer}:${r.kind}`)).toEqual(["codex/claude:approved", "codex/claude:caught"]);
   // later work on the same file fails review twice: claude's approval of a is contradicted, once
   const b = await tasks.propose("kimi", { title: "b", class: "implement", owner: "kimi", refs: { paths: ["src/a.ts"] } });
+  await tasks.assignTo(b.id, "claude", USER, false, "reviewer");
   await tasks.done("kimi", b.id, "x");
   await tasks.review(board.get(b.id)!.reviewer!, b.id, "changes_requested", "broken");
   await tasks.done("kimi", b.id, "y");
@@ -1380,7 +1411,7 @@ test("review outcomes: approvals, caught changes, contradicted approvals (once) 
   expect(board.reviews({ task: a.id }).filter((r) => r.kind === "contradicted")).toHaveLength(1);
   expect(board.reviews({ task: b.id }).some((r) => r.kind === "escalated")).toBe(true);
   expect(tasks.reviewRecord("implement").codex!.claude).toEqual({ score: 0, n: 1 }); // one task reviewed, and contradicted
-  expect(tasks.explain({ title: "c", class: "implement" }).join("\n")).toContain("review record with");
+  expect(tasks.explain({ title: "c", class: "implement" }).join("\n")).not.toContain("review record with");
 });
 
 test("review outcomes are credited to the work they judged: blame needs the same file, a catch belongs to the owner it caught", async () => {
@@ -1388,15 +1419,18 @@ test("review outcomes are credited to the work they judged: blame needs the same
   const outcomes = (id: number) => board.reviews({ task: id }).map((r) => `${r.implementer}/${r.reviewer}:${r.kind}`);
   // an approval of src/a.ts is not contradicted by a failure on `.`, only by one on the same file
   const a = await tasks.propose("codex", { title: "a", class: "implement", owner: "codex", refs: { paths: ["src/a.ts"] } });
+  await tasks.assignTo(a.id, "claude", USER, false, "reviewer");
   await tasks.done("codex", a.id, "done");
   await tasks.review("claude", a.id, "approved");
   const wide = await tasks.propose("kimi", { title: "wide", class: "implement", owner: "kimi", refs: { paths: ["."] } });
+  await tasks.assignTo(wide.id, "claude", USER, false, "reviewer");
   await tasks.done("kimi", wide.id, "x");
   await tasks.review(board.get(wide.id)!.reviewer!, wide.id, "changes_requested", "no");
   expect(outcomes(a.id)).toEqual(["codex/claude:approved"]);
   // changes requested twice on kimi's work, escalated, redone by someone else and approved: the catch was of kimi's work
   const b = await tasks.propose("claude", { title: "b", class: "implement", owner: "kimi", refs: { paths: ["src/b.ts"] } });
-  const reviewer = board.get(b.id)!.reviewer!;
+  const reviewer = "claude";
+  await tasks.assignTo(b.id, reviewer, USER, false, "reviewer");
   for (const n of [1, 2]) {
     await tasks.done("kimi", b.id, `try ${n}`);
     await tasks.review(reviewer, b.id, "changes_requested", "no");
@@ -1426,27 +1460,20 @@ test("a handoff that matches a PII pattern reaches the next owner as a stub", as
 });
 
 
-// issue #92: reviewer candidates also come from the config roles, and a task with no possible reviewer says so.
-test("reviewer roles from config join the candidates; with nobody left, the notice and the facts say done approves directly", async () => {
+test("reviewer roles load, with no automatic nomination or review envelope", async () => {
   const base = await setup(["claude", "codex", "kimi", "local"]);
   const tasks = new Tasks({
     board: base.board, bus: base.bus, routing: () => loadRouting(base.dir), cwd: base.dir, project: "agent-hub",
     notify: (l) => base.notices.push(l), roles: { kimi: ["implementer", "reviewer"] },
   });
-  base.peers.claude!.set("busy");
-  const t = await tasks.propose("claude", { title: "add a flag", class: "implement", owner: "codex" });
-  // claude (busy) and codex (the owner) are out: kimi reviews, from its role, not the review class
-  expect(t.reviewer).toBe("kimi");
-  expect(tasks.resultLine(t)).toBe(`task #${t.id}: proposed, owner codex, reviewer kimi`); // a reviewer: nothing added
-
-  const none = await setup(["local", "kimi"]);
-  const n = await none.tasks.propose("kimi", { title: "plain change", class: "implement" });
-  expect(n).toMatchObject({ owner: "local", reviewer: null });
-  const why = "no reviewer: done will approve directly (skipped: claude (not attached); codex (not attached))";
-  expect(none.notices).toContain(`task #${n.id} plain change: ${why}`);
-  expect(none.tasks.resultLine(n)).toBe(`task #${n.id}: proposed, owner local, reviewer none; ${why}`);
+  const task = await tasks.propose("claude", { title: "add a flag", class: "implement", owner: "codex" });
+  expect(task.reviewer).toBeNull();
+  expect(tasks.resultLine(task)).toBe(`task #${task.id}: proposed, owner codex, reviewer none; no reviewer named`);
+  expect(tasks.explain(task.id).some(line => line.includes("reviewer candidate") || line.includes("reviewer pool"))).toBe(false);
+  tasks.accept("codex", task.id);
+  expect((await tasks.done("codex", task.id, "fixture ready")).state).toBe("approved");
   await tick();
-  expect(none.peers.local!.got.find((e) => e.refs?.task === String(n.id))!.body).toContain(`Facts: class implement; ${why}`);
+  expect(base.peers.kimi!.got.some(env => env.kind === "review")).toBe(false);
 });
 
 // issues #89/#90: Tasks feeds failing and held into routing; the assign notices name the hold.
@@ -1461,7 +1488,7 @@ test("failing peers are skipped by assignment, and a held owner queue is named i
   const t = await tasks.propose("claude", { title: "held work", class: "implement" });
   expect(t.owner).toBe("codex"); // local is failing, so it is skipped
   expect(base.notices).toContain(`task #${t.id} held work: codex's queue is held (needs_review delivery d7); the task arrives once the hold is resolved`);
-  expect(tasks.resultLine(t)).toBe(`task #${t.id}: proposed, owner codex, reviewer claude; codex's queue is held (needs_review delivery d7); it receives the task once the hold is resolved`);
+  expect(tasks.resultLine(t)).toBe(`task #${t.id}: proposed, owner codex, reviewer none; no reviewer named; codex's queue is held (needs_review delivery d7); it receives the task once the hold is resolved`);
   const explained = tasks.explain(t.id).join("\n");
   expect(explained).toContain("owner candidate local: skipped, failing: 3 undeliverable deliveries");
   expect(explained).toContain("hold: codex's queue is held: needs_review delivery d7");
@@ -1509,7 +1536,8 @@ test("the same notice is delivered while the owner's task is still open, and oth
   expect(completedNotices(peers.kimi!)).toHaveLength(1);
   // A message about a closed task that is not conditional (an approval) still reaches its owner after the task closed.
   peers.kimi!.set("busy");
-  expect(board.get(kimis.id)!.reviewer).toBe("claude"); // the default routing in this rig
+  await tasks.assignTo(kimis.id, "claude", USER, false, "reviewer");
+  expect(board.get(kimis.id)!.reviewer).toBe("claude");
   await tasks.done("kimi", kimis.id, "done");
   await tasks.review("claude", kimis.id, "approved", "fine");
   expect(board.get(kimis.id)!.state).toBe("approved");
@@ -1524,6 +1552,7 @@ test("a notice to an owner who lost the task is dropped; check results, reviews 
   const kimis = await tasks.propose("kimi", { title: "a", class: "implement", owner: "kimi", refs: { paths: ["src/a.ts"] } });
   const codexs = await tasks.propose("codex", { title: "b", class: "implement", owner: "codex", refs: { paths: ["src/a.ts"] } });
   peers.kimi!.set("busy");
+  await tasks.assignTo(codexs.id, "claude", USER, false, "reviewer");
   await tasks.done("codex", codexs.id, "changed a"); // a completed-change notice for kimi's #a waits
   await tasks.assignTo(kimis.id, "claude"); // #a changes hands: the notice is about work kimi no longer owns
   peers.kimi!.set("idle");
@@ -1679,6 +1708,8 @@ test("a member's messages are held back until it has stopped after its task clos
 test("the member whose done completes the set integrates: one request with its facts, then its done for the same target", async () => {
   const { tasks, board, state, stop, later } = await turnFreeRig();
   const { first, second } = await pair(tasks);
+  await tasks.assignTo(first.id, "claude", USER, false, "reviewer");
+  await tasks.assignTo(second.id, "claude", USER, false, "reviewer");
   const early = await tasks.done("kimi", first.id, "edit takes several files\nmore");
   expect(early.history.at(-1)!.event).toBe("done"); // an earlier member is never held
   stop("kimi");
@@ -1802,6 +1833,8 @@ test("a done right after a request repeated after a confirmation is a retry; onl
     runCheck: async () => ({ code: await (results.shift() ?? Promise.resolve(0)), timedOut: false, interrupted: false, tail: "" }),
   });
   const { first, second } = await pair(tasks);
+  await tasks.assignTo(first.id, "claude", USER, false, "reviewer");
+  await tasks.assignTo(second.id, "claude", USER, false, "reviewer");
   await tasks.done("kimi", first.id, "a");
   await until(() => board.get(first.id)!.state === "in_review");
   stop("kimi");
@@ -1828,6 +1861,8 @@ test("an unresolved outcome is final for its revision: the member's check counts
     runCheck: async () => ({ code: 0, timedOut: false, interrupted: false, tail: "" }),
   });
   const { first, second } = await pair(tasks);
+  await tasks.assignTo(first.id, "claude", USER, false, "reviewer");
+  await tasks.assignTo(second.id, "claude", USER, false, "reviewer");
   await tasks.done("kimi", first.id, "a");
   await until(() => board.get(first.id)!.state === "in_review");
   for (let i = 0; i < 3; i++) {
@@ -1871,6 +1906,7 @@ test("a member settling between the integrating member's calls keeps its writes 
 test("a cohort whose members have all settled is over: a peer leaving afterwards lifts nothing, and a reopen stays outside it", async () => {
   const { tasks, stop, later, notices } = await turnFreeRig();
   const { first, second } = await pair(tasks);
+  await tasks.assignTo(first.id, "claude", USER, false, "reviewer");
   await tasks.done("kimi", first.id, "a");
   stop("kimi");
   await tasks.done("codex", second.id, "b");
@@ -1920,6 +1956,7 @@ test("a failed check or a reopened review voids the member's intent; an integrat
   let release!: (code: number) => void;
   const m = await turnFreeRig(checking(moved));
   const mp = await pair(m.tasks);
+  await m.tasks.assignTo(mp.first.id, "claude", USER, false, "reviewer");
   await m.tasks.done("kimi", mp.first.id, "a");
   await until(() => m.board.get(mp.first.id)!.state === "in_review");
   m.stop("kimi");
@@ -1938,6 +1975,8 @@ test("a failed check or a reopened review voids the member's intent; an integrat
   const results: Promise<number>[] = [];
   const { tasks, board, stop, later } = await turnFreeRig(checking(results));
   const { first, second } = await pair(tasks);
+  await tasks.assignTo(first.id, "claude", USER, false, "reviewer");
+  await tasks.assignTo(second.id, "claude", USER, false, "reviewer");
   results.push(new Promise<number>((r) => (release = r))); // kimi's check: held
   await tasks.done("kimi", first.id, "a"); // its check is running: its intent counts
   stop("kimi");
@@ -1953,6 +1992,7 @@ test("a failed check or a reopened review voids the member's intent; an integrat
   // A reopened review voids an intent the same way.
   const review = await turnFreeRig();
   const p = await pair(review.tasks);
+  await review.tasks.assignTo(p.first.id, "claude", USER, false, "reviewer");
   await review.tasks.done("kimi", p.first.id, "a");
   await review.tasks.review("claude", p.first.id, "changes_requested", "fix it");
   expect(review.tasks.cohorts.of(p.first.id)!.intents.has(p.first.id)).toBe(false);
@@ -2096,17 +2136,21 @@ test("split observations: tasks handed out with the peer's current profile, clai
       now += 10_000;
       tasks.accept("kimi", t.id);
       now += 40_000;
+      await tasks.assignTo(t.id, "claude", USER, false, "reviewer");
       await tasks.done("kimi", t.id, "done");
       await tasks.review(board.get(t.id)!.reviewer!, t.id, "approved");
     }
     const quick = await tasks.propose("claude", { title: "done at once", class: "implement", owner: "kimi" });
     now += 5_000;
+    await tasks.assignTo(quick.id, "claude", USER, false, "reviewer");
     await tasks.done("kimi", quick.id, "done"); // no separate accept: its stages are unknown
     await tasks.review(board.get(quick.id)!.reviewer!, quick.id, "approved");
     const failed = await tasks.propose("claude", { title: "failed", class: "implement", owner: "kimi" });
+    await tasks.assignTo(failed.id, "claude", USER, false, "reviewer");
     await tasks.done("kimi", failed.id, "done");
     await tasks.review(board.get(failed.id)!.reviewer!, failed.id, "changes_requested", "no");
     const claim = await tasks.propose("kimi", { title: "claimed", class: "implement", owner: "kimi" });
+    await tasks.assignTo(claim.id, "claude", USER, false, "reviewer");
     await tasks.done("kimi", claim.id, "done");
     await tasks.review(board.get(claim.id)!.reviewer!, claim.id, "approved"); // approved: left out as a claim, not as open work
     expect(tasks.splitObservations("implement", "kimi")).toEqual([
@@ -2133,6 +2177,7 @@ test("a split observation counts what happened from a hand-over to the next one:
   const next = board.get(t.id)!;
   expect(next.owner).toBe("kimi");
   tasks.accept("kimi", t.id);
+  await tasks.assignTo(t.id, "claude", USER, false, "reviewer");
   await tasks.done("kimi", t.id, "done");
   await tasks.review(board.get(t.id)!.reviewer!, t.id, "approved");
   expect(tasks.splitObservations("implement", "kimi").map((o) => o.outcome)).toEqual(["approved"]);
@@ -2148,6 +2193,7 @@ test("an escalation away is the previous owner's failure; work that waited for a
   const next = board.get(t.id)!.owner!;
   expect(next).not.toBe("codex");
   tasks.accept(next, t.id);
+  await tasks.assignTo(t.id, board.get(t.id)!.owner === "claude" ? "codex" : "claude", USER, false, "reviewer");
   await tasks.done(next, t.id, "done");
   await tasks.review(board.get(t.id)!.reviewer!, t.id, "approved");
   expect(tasks.splitObservations("implement", "codex")).toEqual([{ outcome: "failed" }]); // the escalation is codex's
@@ -2158,6 +2204,7 @@ test("an escalation away is the previous owner's failure; work that waited for a
   const waiting = await tasks.propose("claude", { title: "after first", class: "implement", after: [first.id], refs: { paths: ["src/d.ts"] } });
   expect(board.get(waiting.id)!.owner).toBeFalsy();
   recorded.length = 0;
+  await tasks.assignTo(first.id, "claude", USER, false, "reviewer");
   await tasks.done("kimi", first.id, "done");
   await tasks.review(board.get(first.id)!.reviewer!, first.id, "approved");
   expect(board.get(waiting.id)!.owner).toBeTruthy();
@@ -2351,6 +2398,7 @@ test("an approval offer with no peer is retried once codex returns, without time
   const { tasks, board, peers, notices } = await setup(["claude", "codex"]);
   const a = await tasks.propose("claude", { title: "schema", class: "implement" });
   const c = await tasks.propose("claude", { title: "client", class: "implement", after: [a.id] });
+  await tasks.assignTo(a.id, "claude", USER, false, "reviewer");
   await tasks.done("codex", a.id, "done");
   peers.codex!.set("offline");
   await tasks.review("claude", a.id, "approved");
@@ -2371,6 +2419,7 @@ for (const event of ["ready", "assigned"] as const) {
     const { tasks, board, peers, notices } = await setup(["claude", "codex"]);
     const a = await tasks.propose("claude", { title: "schema", class: "implement" });
     const c = await tasks.propose("claude", { title: "client", class: "implement", after: [a.id] });
+    await tasks.assignTo(a.id, "claude", USER, false, "reviewer");
     await tasks.done("codex", a.id, "done");
     const update = board.update.bind(board);
     board.update = (...args: Parameters<Board["update"]>) => {
@@ -2392,6 +2441,7 @@ for (const read of [1, 4]) {
     const { tasks, board, peers, notices } = await setup(["claude", "codex"]);
     const a = await tasks.propose("claude", { title: "schema", class: "implement" });
     const c = await tasks.propose("claude", { title: "client", class: "implement", after: [a.id] });
+    await tasks.assignTo(a.id, "claude", USER, false, "reviewer");
     await tasks.done("codex", a.id, "done");
     peers.codex!.set("offline"); // entry, ready update's two reads, then final owner check (no assignment write)
     const get = board.get.bind(board);
@@ -2423,6 +2473,7 @@ for (const path of ["ready", "catch", "finally"] as const) {
     } });
     const a = await tasks.propose("claude", { title: "schema", class: "implement" });
     const c = await tasks.propose("claude", { title: "client", class: "implement", after: [a.id] }); dependent = c.id;
+    await tasks.assignTo(a.id, "claude", USER, false, "reviewer");
     await tasks.done("codex", a.id, "done");
     const update = base.board.update.bind(base.board), get = base.board.get.bind(base.board);
     let reads = 0;
@@ -2450,6 +2501,7 @@ for (const path of ["list", "waits"] as const) {
     const { tasks, board, peers, notices } = await setup(["claude", "codex"]);
     const a = await tasks.propose("claude", { title: "schema", class: "implement" });
     const c = await tasks.propose("claude", { title: "client", class: "implement", after: [a.id] });
+    await tasks.assignTo(a.id, "claude", USER, false, "reviewer");
     await tasks.done("codex", a.id, "done");
     const list = board.list.bind(board), get = board.get.bind(board);
     let scanning = false, failedReads = 0;
@@ -2478,6 +2530,7 @@ for (const path of ["list", "waits"] as const) {
 test("a throwing publish after the approval write returns the approved task and names the failure (#243)", async () => {
   const { tasks, board, bus, notices } = await setup(["claude", "codex"]);
   const a = await tasks.propose("claude", { title: "schema", class: "implement" });
+  await tasks.assignTo(a.id, "claude", USER, false, "reviewer");
   await tasks.done("codex", a.id, "done");
   const publish = bus.publish.bind(bus);
   bus.publish = () => { throw new Error("delivery journal unavailable"); }; // a latched storage error
@@ -2514,6 +2567,7 @@ test("a second changes_requested returns the moved task when telling its old own
   const { tasks, board, bus, notices } = await setup();
   await tasks.propose("claude", { title: "summarize the log", class: "summarize", owner: "kimi" });
   tasks.accept("kimi", 1);
+  await tasks.assignTo(1, "claude", USER, false, "reviewer");
   await tasks.done("kimi", 1, "v");
   await tasks.review("claude", 1, "changes_requested", "too long");
   await tasks.done("kimi", 1, "v");
@@ -2530,6 +2584,7 @@ test("a second changes_requested returns the moved task when the escalation's as
   const { tasks, board, bus, peers, notices, saves } = await setup();
   await tasks.propose("claude", { title: "summarize the log", class: "summarize", owner: "kimi" });
   tasks.accept("kimi", 1);
+  await tasks.assignTo(1, "claude", USER, false, "reviewer");
   await tasks.done("kimi", 1, "v");
   await tasks.review("claude", 1, "changes_requested", "too long");
   await tasks.done("kimi", 1, "v");
@@ -2575,6 +2630,7 @@ test("a ready offer whose assignment cannot publish is noticed as saved-but-unco
   const { tasks, board, bus, peers, notices } = await setup(["claude", "codex"]);
   const a = await tasks.propose("claude", { title: "schema", class: "implement" });
   const c = await tasks.propose("claude", { title: "client", class: "implement", after: [a.id] });
+  await tasks.assignTo(a.id, "claude", USER, false, "reviewer");
   await tasks.done("codex", a.id, "done");
   const publish = bus.publish.bind(bus);
   bus.publish = (env) => { if (env.kind === "task" && env.refs?.task === String(c.id)) throw new Error("delivery journal unavailable"); return publish(env); };
@@ -2648,6 +2704,7 @@ test("a console that throws in assignOwner's pre-write notices no longer fails a
   } });
   await tasks.propose("claude", { title: "summarize the log", class: "summarize", owner: "kimi" });
   tasks.accept("kimi", 1);
+  await tasks.assignTo(1, "claude", USER, false, "reviewer");
   await tasks.done("kimi", 1, "v");
   await tasks.review("claude", 1, "changes_requested", "too long");
   await tasks.done("kimi", 1, "v2");
@@ -2660,6 +2717,7 @@ test("a move made while the assignment's brief is being read is supersession and
   const base = await setup();
   await base.tasks.propose("claude", { title: "summarize the log", class: "summarize", owner: "kimi" });
   base.tasks.accept("kimi", 1);
+  await base.tasks.assignTo(1, "claude", USER, false, "reviewer");
   await base.tasks.done("kimi", 1, "v");
   await base.tasks.review("claude", 1, "changes_requested", "too long");
   await base.tasks.done("kimi", 1, "v2");
@@ -2710,6 +2768,7 @@ test("a failure between the assignment write and the delivery is the one notice 
   const { tasks, board, notices } = await setup(["claude", "codex"]);
   const a = await tasks.propose("claude", { title: "schema", class: "implement" });
   const c = await tasks.propose("claude", { title: "client", class: "implement", after: [a.id] });
+  await tasks.assignTo(a.id, "claude", USER, false, "reviewer");
   await tasks.done("codex", a.id, "done");
   // overlapHits reads the board after the assignment write; a failure there is the same delivery failure (#297).
   (tasks as never as Record<string, unknown>).overlapHits = () => { throw new Error("board read failed mid-delivery"); };
@@ -2737,6 +2796,7 @@ test("a review whose escalation hits a failure between the write and the deliver
   const { tasks, board, notices } = await setup();
   await tasks.propose("claude", { title: "summarize the log", class: "summarize", owner: "kimi" });
   tasks.accept("kimi", 1);
+  await tasks.assignTo(1, "claude", USER, false, "reviewer");
   await tasks.done("kimi", 1, "v");
   await tasks.review("claude", 1, "changes_requested", "too long");
   await tasks.done("kimi", 1, "v2");
@@ -2758,6 +2818,7 @@ test("a throwing console on the passed-over notice does not fail a decline after
   await tasks.assignTo(c.id, "kimi", USER); // reserved while it waits
   expect(base.board.get(c.id)!.reserved).toBe("kimi");
   base.peers.kimi!.set("offline");
+  await tasks.assignTo(a.id, "claude", USER, false, "reviewer");
   await tasks.done("codex", a.id, "done");
   await tasks.review("claude", a.id, "approved"); // the offer assigns local (routing's first), passing over the reserved, offline kimi
   expect(base.board.get(c.id)!.owner).toBe("local");
@@ -2772,6 +2833,7 @@ test("a same-owner reassign, accept, done or approval during the brief is supers
     const base = await setup();
     await base.tasks.propose("claude", { title: "summarize the log", class: "summarize", owner: "kimi" });
     base.tasks.accept("kimi", 1);
+    await base.tasks.assignTo(1, "claude", USER, false, "reviewer");
     await base.tasks.done("kimi", 1, "v");
     await base.tasks.review("claude", 1, "changes_requested", "too long");
     await base.tasks.done("kimi", 1, "v2");
@@ -2810,6 +2872,7 @@ test("the hub's own bookkeeping during the brief is not supersession: the notice
     const base = await setup();
     await base.tasks.propose("claude", { title: "summarize the log", class: "summarize", owner: "kimi" });
     base.tasks.accept("kimi", 1);
+    await base.tasks.assignTo(1, "claude", USER, false, "reviewer");
     await base.tasks.done("kimi", 1, "v");
     await base.tasks.review("claude", 1, "changes_requested", "too long");
     await base.tasks.done("kimi", 1, "v2");
@@ -2837,6 +2900,7 @@ test("a second rejection whose escalation lifts a silent cohort returns the save
   const first = await tasks.propose("kimi", { title: "bus refactor", class: "implement", owner: "kimi", refs: { paths: ["src/hub/bus.ts"] }, plan: { symbols: ["Bus.publish"], signatures: ["publish(env: Envelope): PeerId[]"] } });
   const offered = await tasks.propose("claude", { title: "retry", class: "implement", owner: "codex" });
   tasks.accept("codex", offered.id, { paths: ["src/hub/retry.ts"], symbols: ["Bus.publish"] });
+  await tasks.assignTo(first.id, "claude", USER, false, "reviewer");
   await tasks.done("kimi", first.id, "v");
   await tasks.review("claude", first.id, "changes_requested", "too long");
   await tasks.done("kimi", first.id, "v2");
@@ -2948,7 +3012,7 @@ test("Tasks health feeds the catalog roster to assignment and route explain, wit
   expect(initial.owner).toBe("pi"); // do not infer pi.enabled in Tasks, or make Pi unconditionally off
   f.off.add("pi"); f.off.add("local"); f.off.add("codex");
   const next = await f.tasks.propose(USER, { title: "roster filtered routing", class: "implement" });
-  expect(next).toMatchObject({ owner: "kimi", reviewer: "claude" });
+  expect(next).toMatchObject({ owner: "kimi", reviewer: null });
   for (const peer of ["pi", "local", "codex"]) expect(f.tasks.explain(next.id).join("\n")).toContain(`owner candidate ${peer}: skipped, off roster`);
 });
 
@@ -2974,7 +3038,7 @@ test("roster removal offers proposed and in-progress work to another peer throug
   const moved = await f.tasks.reassignForRoster("codex");
   expect(moved).toEqual([{ id: offered.id, title: "#1 offered work", to: "local", role: "owner" }, { id: running.id, title: "#2 running work", to: "local", role: "owner" }]);
   for (const id of [offered.id, running.id]) {
-    expect(f.board.get(id)).toMatchObject({ owner: "local", state: "proposed", reviewer: "claude" });
+    expect(f.board.get(id)).toMatchObject({ owner: "local", state: "proposed", reviewer: null });
     expect(f.board.get(id)!.history.at(-1)).toMatchObject({ event: "reassigned", reason: "manual", note: "roster removal of codex" });
   }
   expect(f.peers.codex!.got).toHaveLength(heard); // stop/tail never bypasses Bus roster admission
@@ -3002,17 +3066,19 @@ test("roster removal with no on-prem candidate keeps PII work and only emits its
   expect(notices).toContain("[pii]"); expect(notices).not.toContain(PII); expect(notices).not.toContain("900101");
 });
 
-test("roster removal replaces an in-review reviewer and preserves it if nobody else can review (#315)", async () => {
+test("roster removal preserves the named reviewer even with other peers available (#315)", async () => {
   const f = await rosterTaskFixture();
-  const task = await f.tasks.propose(USER, { title: "ready for review", class: "implement", owner: "kimi" }); f.tasks.accept("kimi", task.id); await f.tasks.done("kimi", task.id, "recorded completion");
-  expect(f.board.get(task.id)).toMatchObject({ state: "in_review", reviewer: "claude" });
+  const task = await f.tasks.propose(USER, { title: "ready for review", class: "implement", owner: "kimi" });
+  await f.tasks.assignTo(task.id, "claude", USER, false, "reviewer");
+  f.tasks.accept("kimi", task.id);
+  await f.tasks.done("kimi", task.id, "recorded completion");
+  const before = f.board.get(task.id);
+  expect(before).toMatchObject({ owner: "kimi", state: "in_review", reviewer: "claude" });
   f.off.add("claude");
-  expect(await f.tasks.reassignForRoster("claude")).toEqual([{ id: task.id, title: "#1 ready for review", to: "codex", role: "reviewer" }]);
-  expect(f.board.get(task.id)).toMatchObject({ owner: "kimi", state: "in_review", reviewer: "codex" });
-  expect(f.peers.codex!.got.at(-1)!.body).toContain("recorded completion"); expect(f.peers.codex!.got.at(-1)!.body).toContain("is off roster");
-  f.off.add("codex"); const before = f.board.get(task.id)!;
-  expect(await f.tasks.reassignForRoster("codex")).toEqual([]); expect(f.board.get(task.id)).toEqual(before);
-  expect(f.notices.at(-1)).toContain(`the reviewer stays codex; use ahub review ${task.id}`);
+  expect(await f.tasks.reassignForRoster("claude")).toEqual([]);
+  expect(f.board.get(task.id)).toEqual(before);
+  expect(f.peers.codex!.got.some(env => env.kind === "review")).toBe(false);
+  expect(f.notices.at(-1)).toContain(`the reviewer stays claude; use ahub review ${task.id}`);
 });
 
 test("a roster relay's saved assignment failure remains typed, noticed once, and does not stop later moves (#315)", async () => {
@@ -3046,30 +3112,19 @@ test("the shared budget relay retains its existing no-candidate unassignment beh
   expect(f.board.get(task.id)!.history.map(entry => entry.event)).toEqual(expect.arrayContaining(["released", "unassigned"]));
 });
 
-test("a roster reviewer change stays saved when publishing its review request fails (#315)", async () => {
-  const f = await rosterTaskFixture();
-  const task = await f.tasks.propose(USER, { title: "review request failure", class: "implement", owner: "kimi" }); f.tasks.accept("kimi", task.id); await f.tasks.done("kimi", task.id, "completion is saved");
-  f.off.add("claude");
-  const publish = f.bus.publish.bind(f.bus);
-  f.bus.publish = env => { if (env.kind === "review") throw new Error("review transport failed"); return publish(env); };
-  try { await expect(f.tasks.reassignForRoster("claude")).resolves.toEqual([{ id: task.id, title: "#1 review request failure", to: "codex", role: "reviewer" }]); }
-  finally { f.bus.publish = publish; }
-  expect(f.board.get(task.id)).toMatchObject({ owner: "kimi", state: "in_review", reviewer: "codex" });
-  expect(f.notices.filter(line => line.includes("could not send the review request to codex") && line.includes("review transport failed"))).toHaveLength(1);
-});
-
-test("the shared budget relay keeps its existing reviewer-clear and quota notice behavior (#315)", async () => {
+test("the shared budget relay hands the named reviewer role to the person (#315)", async () => {
   const f = await rosterTaskFixture(["claude", "codex", "kimi"]);
-  const task = await f.tasks.propose(USER, { title: "budget review fallback", class: "implement", owner: "kimi" }); f.tasks.accept("kimi", task.id); await f.tasks.done("kimi", task.id, "done");
+  const task = await f.tasks.propose(USER, { title: "budget review fallback", class: "implement", owner: "kimi" }); await f.tasks.assignTo(task.id, "claude", USER, false, "reviewer"); f.tasks.accept("kimi", task.id); await f.tasks.done("kimi", task.id, "done");
   f.bus.pause("claude"); f.bus.pause("codex");
-  expect(await f.tasks.reassignForPause("claude", undefined)).toEqual([{ id: task.id, title: "#1 budget review fallback", to: null, role: "reviewer" }]);
-  expect(f.board.get(task.id)).toMatchObject({ owner: "kimi", state: "in_review", reviewer: null });
-  expect(f.notices.at(-1)).toBe(`task #1 budget review fallback: its reviewer claude is paused and nobody else can review; use ahub review ${task.id}`);
+  expect(await f.tasks.reassignForPause("claude", undefined)).toEqual([{ id: task.id, title: "#1 budget review fallback", to: USER, role: "reviewer" }]);
+  expect(f.board.get(task.id)).toMatchObject({ owner: "kimi", state: "in_review", reviewer: USER });
+  expect(f.notices.at(-1)).toBe(`task #1 budget review fallback: budget pause of claude; use ahub review ${task.id}`);
 });
 
 test("removal hands over an in-review owner's work while preserving an irreplaceable reviewer request and verdict (#315)", async () => {
   const f = await rosterTaskFixture();
   const task = await f.tasks.propose(USER, { title: "in review removal", class: "implement", owner: "kimi" });
+  await f.tasks.assignTo(task.id, "claude", USER, false, "reviewer");
   f.tasks.accept("kimi", task.id); await f.tasks.done("kimi", task.id, "completion before removal");
   expect(f.board.get(task.id)!.state).toBe("in_review"); f.off.add("kimi");
   expect(await f.tasks.reassignForRoster("kimi")).toContainEqual({ id: task.id, title: "#1 in review removal", role: "owner", to: "local" });
@@ -3081,6 +3136,7 @@ test("removal hands over an in-review owner's work while preserving an irreplace
 
   const only = await rosterTaskFixture(["codex", "claude"]);
   const retained = await only.tasks.propose(USER, { title: "review request retained", class: "implement", owner: "codex" });
+  await only.tasks.assignTo(retained.id, "claude", USER, false, "reviewer");
   only.tasks.accept("codex", retained.id); only.off.add("claude"); await only.tasks.reassignForRoster("claude");
   await only.tasks.done("codex", retained.id, "completion for removed reviewer");
   expect(only.board.get(retained.id)).toMatchObject({ state: "in_review", reviewer: "claude" });
@@ -3114,7 +3170,7 @@ async function pullTaskFixture(sweep = false, wipLimit?: number) {
 test("Tasks routes past pull-only peers but explicit proposer, own claim and assign targets take queued work (#316)", async () => {
   const f = await pullTaskFixture(undefined, 2);
   const automatic = await f.tasks.propose(USER, { title: "automatic implementation", class: "implement" });
-  expect(automatic).toMatchObject({ owner: "codex", reviewer: "claude" });
+  expect(automatic).toMatchObject({ owner: "codex", reviewer: null });
   expect(f.tasks.explain(automatic.id).join("\n")).toContain("owner candidate kimi: skipped, pull-only");
   const named = await f.tasks.propose("claude", { title: "named watched work", class: "implement", owner: "kimi" });
   expect(named).toMatchObject({ owner: "kimi", state: "proposed" }); expect(f.peers.kimi.got).toEqual([]);
@@ -3162,6 +3218,7 @@ for (const move of ["escalate", "gone", "budget", "roster"] as const) test(`auto
 for (const actor of [USER, "claude"]) test(`named pull-only reviewer assigned by ${actor} keeps owner/state and reads one queued review (#316)`, async () => {
   const f = await pullTaskFixture();
   const task = await f.tasks.propose(USER, { title: "explicit watched review", class: "implement", owner: "codex" });
+  await f.tasks.assignTo(task.id, "claude", USER, false, "reviewer");
   f.tasks.accept("codex", task.id); await f.tasks.done("codex", task.id, "completion evidence", { commit: "abc" });
   const before = f.board.get(task.id)!;
   const named = await f.tasks.assignTo(task.id, "kimi", actor, true, "reviewer");
@@ -3201,6 +3258,7 @@ test("reviewer naming refuses proposer and invalid targets before any board writ
 test("a named review request publication failure retains the saved reviewer and one guarded notice (#316)", async () => {
   const f = await pullTaskFixture();
   const task = await f.tasks.propose(USER, { title: "saved reviewer", class: "implement", owner: "codex" });
+  await f.tasks.assignTo(task.id, "claude", USER, false, "reviewer");
   f.tasks.accept("codex", task.id); await f.tasks.done("codex", task.id, "review this result");
   const publish = f.bus.publish.bind(f.bus); let calls = 0;
   f.bus.publish = env => { if (env.kind === "review" && env.to?.includes("kimi")) { calls++; throw new Error("review storage unavailable"); } return publish(env); };
@@ -3260,6 +3318,7 @@ test("Tasks reviewer nomination requires the actor's current unique conductor ro
 test("a named reviewer change withdraws its unread request without a replacement notice (#316, #424)", async () => {
   const f = await pullTaskFixture();
   const task = await f.tasks.propose(USER, { title: "review reassigned", class: "implement", owner: "codex" });
+  await f.tasks.assignTo(task.id, "claude", USER, false, "reviewer");
   f.tasks.accept("codex", task.id); await f.tasks.done("codex", task.id, "ready");
   await f.tasks.assignTo(task.id, "kimi", USER, true, "reviewer");
   expect(f.bus.snapshot(false).queues.kimi!.filter(env => env.kind === "review")).toHaveLength(1);
@@ -3302,7 +3361,7 @@ test("dashboard cohort links revalidate tasks that become private after cohort c
 });
 
 test("task memory bookkeeping does not discard a passing completion check",async()=>{
- const {tasks,board,release}=await checked({code:0,timedOut:false,tail:"pass"});const task=await tasks.propose("codex",{title:"quiet memory check",class:"implement",owner:"codex"});await tasks.done("codex",task.id,"done");await tasks.remember(USER,{text:"task memo",task:task.id});release();await until(()=>!tasks.isChecking(task.id));expect(board.get(task.id)?.state).toBe("in_review");expect(board.get(task.id)?.history.some(entry=>entry.event==="check finished late")).toBe(false);
+ const {tasks,board,release}=await checked({code:0,timedOut:false,tail:"pass"});const task=await tasks.propose("codex",{title:"quiet memory check",class:"implement",owner:"codex"});await tasks.assignTo(task.id,"claude",USER,false,"reviewer");await tasks.done("codex",task.id,"done");await tasks.remember(USER,{text:"task memo",task:task.id});release();await until(()=>!tasks.isChecking(task.id));expect(board.get(task.id)?.state).toBe("in_review");expect(board.get(task.id)?.history.some(entry=>entry.event==="check finished late")).toBe(false);
 });
 test("task memory bookkeeping retains dependent readiness after recovery",async()=>{
  const {tasks,board}=await setup();const parent=await tasks.propose("claude",{title:"dependency",class:"implement"}),child=await tasks.propose("claude",{title:"dependent",class:"implement",after:[parent.id]});await tasks.done(board.get(parent.id)!.owner!,parent.id,"done");board.update(parent.id,HUB,"approved",{state:"approved"});await tasks.remember(USER,{text:"dependent memo",task:child.id});await tasks.releaseReady();expect(board.get(child.id)?.owner).not.toBeNull();
@@ -3360,8 +3419,8 @@ test("owner and reviewer unassignment withdraw only their queued requests and re
 
   const review = await f.tasks.propose(USER, { title: "watched reviewer removal", class: "implement", owner: "codex" });
   f.tasks.accept("codex", review.id);
+  await f.tasks.assignTo(review.id, "kimi", USER, false, "reviewer");
   await f.tasks.done("codex", review.id, "ready");
-  await f.tasks.assignTo(review.id, "kimi", USER, true, "reviewer");
   await f.tasks.unassign(review.id, USER, true, "reviewer");
   const reviewerRead = f.bus.pull("kimi") ?? [];
   expect(reviewerRead.filter(env => env.kind === "review" && env.refs?.task === String(review.id))).toEqual([]);
@@ -3405,6 +3464,7 @@ test("dependency approval does not re-offer person-unassigned work through relea
   const parent = await tasks.propose("claude", { title: "dependency", class: "implement" });
   const child = await tasks.propose("claude", { title: "unassigned dependent", class: "implement", owner: "codex", after: [parent.id] });
   await tasks.unassign(child.id);
+  await tasks.assignTo(parent.id, board.get(parent.id)!.owner! === "claude" ? "codex" : "claude", USER, false, "reviewer");
   await tasks.done(board.get(parent.id)!.owner!, parent.id, "done");
   await tasks.review(board.get(parent.id)!.reviewer!, parent.id, "approved");
   await tick();
@@ -3640,6 +3700,7 @@ for (const role of ["owner", "reviewer"] as const) test(`#434 former ${role} wit
   const task = await base.tasks.propose(USER, { title: "former role withdrawal", class: "implement", owner: "codex" });
   base.tasks.accept("codex", task.id);
   if (role === "reviewer") {
+    await base.tasks.assignTo(task.id, "claude", USER, false, "reviewer");
     await base.tasks.done("codex", task.id, "ready");
     await until(() => base.peers.claude!.got.some(env => env.kind === "review" && env.refs?.task === String(task.id)));
   }
@@ -3839,6 +3900,7 @@ test("by default the third consecutive changes_requested escalates, the second k
   await tasks.propose("claude", { title: "fix the parser", class: "implement" });
   tasks.accept("local", 1);
   for (const [n, note] of [[1, "edge case"], [2, "still wrong"]] as const) {
+    await tasks.assignTo(1, "claude", USER, false, "reviewer");
     await tasks.done("local", 1, `v${n}`);
     expect(await tasks.review("claude", 1, "changes_requested", note)).toMatchObject({ owner: "local", rejections: n });
   }
@@ -3859,6 +3921,7 @@ test("tasks.escalate_after is read at each verdict, so a live change applies to 
   const tasks = new Tasks({ escalateAfter: () => after, board, bus, routing: () => loadRouting(dir), cwd: dir, project: "agent-hub", notify: () => {} });
   await tasks.propose("claude", { title: "fix the parser", class: "implement" });
   tasks.accept("local", 1);
+  await tasks.assignTo(1, "claude", USER, false, "reviewer");
   await tasks.done("local", 1, "v1");
   expect(await tasks.review("claude", 1, "changes_requested", "one")).toMatchObject({ owner: "local", rejections: 1 });
   after = 2; // a live reload lowers the threshold before the next verdict
@@ -3881,6 +3944,7 @@ test("dependents reserved for an owner at its WIP cap stay ready with the reason
   board.plan(high.id, "user", { priority: 0 }, 0, "p0");
   board.plan(mid.id, "user", { priority: 1 }, 0, "p1");
   for (const t of [low, high, mid]) expect(board.get(t.id)).toMatchObject({ owner: null, reserved: "codex", state: "proposed" });
+  await tasks.assignTo(first.id, "codex", USER, false, "reviewer");
   await tasks.done("claude", first.id, "done");
   await tasks.review(board.get(first.id)!.reviewer!, first.id, "approved");
   await tick();
@@ -3916,6 +3980,7 @@ test("a cancelled owner task frees its slot for the next held ready task (#655)"
   const held = await tasks.propose("claude", { title: "held", class: "implement", owner: "codex", after: [gate.id] });
   const busy = board.propose("claude", { title: "busy", class: "implement" });
   board.update(busy.id, "codex", "accepted", { owner: "codex", state: "in_progress" });
+  await tasks.assignTo(gate.id, "codex", USER, false, "reviewer");
   await tasks.done("claude", gate.id, "done");
   await tasks.review(board.get(gate.id)!.reviewer!, gate.id, "approved");
   await tick();
@@ -3931,6 +3996,7 @@ test("a planner priority edit does not release held ready work; a freed slot sti
   const held = await tasks.propose("claude", { title: "held", class: "implement", owner: "codex", after: [gate.id] });
   const busy = board.propose("claude", { title: "busy", class: "implement" });
   board.update(busy.id, "codex", "accepted", { owner: "codex", state: "in_progress" });
+  await tasks.assignTo(gate.id, "codex", USER, false, "reviewer");
   await tasks.done("claude", gate.id, "done");
   await tasks.review(board.get(gate.id)!.reviewer!, gate.id, "approved");
   await tick();
@@ -3948,6 +4014,7 @@ test("the release timer offers a held task after a planner edit when its slot fr
   const held = await tasks.propose("claude", { title: "held", class: "implement", owner: "codex", after: [gate.id] });
   const busy = board.propose("claude", { title: "busy", class: "implement" });
   board.update(busy.id, "codex", "accepted", { owner: "codex", state: "in_progress" });
+  await tasks.assignTo(gate.id, "codex", USER, false, "reviewer");
   await tasks.done("claude", gate.id, "done");
   await tasks.review(board.get(gate.id)!.reviewer!, gate.id, "approved");
   await tick();
@@ -4041,6 +4108,7 @@ const REFILE_OLD = "a".repeat(40), REFILE_NEW = "b".repeat(40);
 test("#1000 owner re-file refreshes a review at a new full head without a rejection, and stale requests cannot judge it", async () => {
   const f = await setup(); cleanup.push(() => f.board.close());
   const t = await f.tasks.propose("claude", { title: "refresh reviewed work", class: "implement", owner: "codex" });
+  await f.tasks.assignTo(t.id, "claude", USER, false, "reviewer");
   await f.tasks.done("codex", t.id, "first", { commit: REFILE_OLD });
   await until(() => f.peers.claude!.got.some(e => e.kind === "review"));
   const oldRequest = f.peers.claude!.got.find(e => e.kind === "review")!;
@@ -4080,6 +4148,7 @@ test("#1000 a reviewer already screening an unheaded verdict cannot approve refr
   const tasks = new Tasks({ board: f.board, bus: f.bus, cwd: f.dir, project: "agent-hub", routing: () => routing, notify: () => {},
     piiScreen: async text => { if (text === "screen old verdict") { entered(); await gate; } return { label: "clear", ms: 0 }; } });
   const t = await tasks.propose("claude", { title: "fence active verdict", class: "implement", owner: "codex" });
+  await tasks.assignTo(t.id, "claude", USER, false, "reviewer");
   await tasks.done("codex", t.id, "first", { commit: REFILE_OLD });
   const verdict = tasks.review("claude", t.id, "approved", "screen old verdict");
   // Observe its own rejection immediately, including when the new re-file is refused before the fix.
@@ -4139,6 +4208,7 @@ test("#1000 a delayed owner re-file cannot overwrite a newer admitted re-file", 
 test("#1000 a re-file preserves current-head local evidence, open findings and rejection count", async () => {
   const f = await setup(); cleanup.push(() => f.board.close());
   const t = await f.tasks.propose("claude", { title: "carry unresolved obligations", class: "implement", owner: "codex" });
+  await f.tasks.assignTo(t.id, "claude", USER, false, "reviewer");
   await f.tasks.done("codex", t.id, "first", { commit: REFILE_OLD });
   const finding = { id: "still-open", pass: "bugs", severity: "important", disposition: "open" } as const;
   await f.tasks.review("claude", t.id, "changes_requested", "required behavior", undefined, REFILE_OLD, undefined, [finding]);

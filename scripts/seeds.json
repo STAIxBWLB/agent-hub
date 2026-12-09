@@ -3804,8 +3804,8 @@
     {
       "id": "queue-pressure-ci-notice-continuity",
       "file": "src/hub/tasks.ts",
-      "search": "this.heldReviews.delete(next.id);\n      // The current head is unchanged; its watcher reads the live reviewer at completion.",
-      "replacement": "this.heldReviews.delete(next.id); this.ciWatchers.cancel(next.id);\n      // The current head is unchanged; its watcher reads the live reviewer at completion.",
+      "search": "if (next.state === \"in_review\" && task.reviewer && task.reviewer !== peer) {\n        this.withdrawRoleRequest(task, next, \"reviewer\");",
+      "replacement": "if (next.state === \"in_review\" && task.reviewer && task.reviewer !== peer) {\n        this.withdrawRoleRequest(task, next, \"reviewer\"); this.ciWatchers.cancel(next.id);",
       "testFile": "test/task-queue-backpressure.test.ts",
       "testName": "a queue-held review moving to its new reviewer keeps the pending CI notification alive"
     },

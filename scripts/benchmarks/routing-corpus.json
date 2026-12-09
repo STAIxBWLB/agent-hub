@@ -1,7 +1,7 @@
 {
   "version": 1,
   "surface": "task-routing",
-  "hash": "1d3acc7cbf60eb3d6703c857643404cf2ba025165a5e95fa8c6baa98c7b0cc4f",
+  "hash": "44466ba967fe7b55243064f1f921c7a150008552874f363c9421c9e85d3f8075",
   "defaults": {
     "roles": {
       "claude": [
@@ -43,7 +43,7 @@
       },
       "expect": {
         "owner": "pi",
-        "reviewer": "claude"
+        "reviewer": null
       }
     },
     {
@@ -63,7 +63,7 @@
       },
       "expect": {
         "owner": "local",
-        "reviewer": "claude"
+        "reviewer": null
       }
     },
     {
@@ -83,7 +83,7 @@
       },
       "expect": {
         "owner": "pi",
-        "reviewer": "claude"
+        "reviewer": null
       }
     },
     {
@@ -103,7 +103,7 @@
       },
       "expect": {
         "owner": "local",
-        "reviewer": "claude",
+        "reviewer": null,
         "refusals": [
           "owner:pi:offline"
         ]
@@ -126,7 +126,7 @@
       },
       "expect": {
         "owner": "codex",
-        "reviewer": "claude"
+        "reviewer": null
       }
     },
     {
@@ -144,7 +144,7 @@
       },
       "expect": {
         "owner": "kimi",
-        "reviewer": "claude",
+        "reviewer": null,
         "refusals": [
           "owner:pi:not-attached",
           "owner:local:not-attached"
@@ -168,7 +168,7 @@
       },
       "expect": {
         "owner": "pi",
-        "reviewer": "claude"
+        "reviewer": null
       }
     },
     {
@@ -188,7 +188,7 @@
       },
       "expect": {
         "owner": "pi",
-        "reviewer": "claude"
+        "reviewer": null
       }
     },
     {
@@ -208,7 +208,7 @@
       },
       "expect": {
         "owner": "pi",
-        "reviewer": "claude"
+        "reviewer": null
       }
     },
     {
@@ -228,7 +228,7 @@
       },
       "expect": {
         "owner": "local",
-        "reviewer": "claude",
+        "reviewer": null,
         "refusals": [
           "owner:pi:paused"
         ]
@@ -251,7 +251,7 @@
       },
       "expect": {
         "owner": "claude",
-        "reviewer": "codex"
+        "reviewer": null
       }
     },
     {
@@ -650,7 +650,7 @@
       },
       "expect": {
         "owner": "pi",
-        "reviewer": "claude"
+        "reviewer": null
       }
     },
     {
@@ -673,7 +673,7 @@
       },
       "expect": {
         "owner": "kimi",
-        "reviewer": "claude",
+        "reviewer": null,
         "refusals": [
           "owner:pi:policy",
           "owner:local:policy"
@@ -700,7 +700,7 @@
       },
       "expect": {
         "owner": "kimi",
-        "reviewer": "claude",
+        "reviewer": null,
         "refusals": [
           "owner:pi:policy",
           "owner:local:policy"
@@ -726,7 +726,7 @@
       },
       "expect": {
         "owner": "pi",
-        "reviewer": "claude"
+        "reviewer": null
       }
     },
     {
@@ -748,7 +748,7 @@
       },
       "expect": {
         "owner": "codex",
-        "reviewer": "claude",
+        "reviewer": null,
         "refusals": [
           "owner:pi:offline",
           "owner:local:policy"
@@ -776,7 +776,7 @@
       ],
       "expect": {
         "owner": "local",
-        "reviewer": "claude",
+        "reviewer": null,
         "refusals": [
           "owner:pi:excluded"
         ]
@@ -804,7 +804,7 @@
       ],
       "expect": {
         "owner": "codex",
-        "reviewer": "claude",
+        "reviewer": null,
         "refusals": [
           "owner:pi:excluded",
           "owner:local:excluded"
@@ -829,7 +829,7 @@
       },
       "expect": {
         "owner": "codex",
-        "reviewer": "claude"
+        "reviewer": null
       }
     },
     {
@@ -851,7 +851,7 @@
       },
       "expect": {
         "owner": "local",
-        "reviewer": "claude",
+        "reviewer": null,
         "refusals": [
           "owner:pi:offline"
         ]
@@ -960,7 +960,7 @@
       },
       "expect": {
         "owner": "pi",
-        "reviewer": "codex"
+        "reviewer": null
       }
     },
     {
@@ -980,7 +980,7 @@
       },
       "expect": {
         "owner": "pi",
-        "reviewer": "codex"
+        "reviewer": null
       }
     },
     {
@@ -1017,7 +1017,7 @@
       },
       "expect": {
         "owner": "codex",
-        "reviewer": "claude"
+        "reviewer": null
       }
     },
     {
@@ -1037,7 +1037,7 @@
       },
       "expect": {
         "owner": "claude",
-        "reviewer": "codex"
+        "reviewer": null
       }
     },
     {
@@ -1060,7 +1060,7 @@
       ],
       "expect": {
         "owner": "local",
-        "reviewer": "claude"
+        "reviewer": null
       }
     },
     {
@@ -1082,7 +1082,7 @@
       },
       "expect": {
         "owner": "pi",
-        "reviewer": "claude"
+        "reviewer": null
       }
     },
     {
@@ -1105,7 +1105,7 @@
       },
       "expect": {
         "owner": "pi",
-        "reviewer": "claude"
+        "reviewer": null
       }
     }
   ]

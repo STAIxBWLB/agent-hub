@@ -57,6 +57,7 @@ test("advisory production daemon: Claude task sweep requires native Stop, not de
     await op(tools, "hub_task_accept", { id: active });
     const review = await propose("worker", "review.ts");
     await op(worker, "hub_task_accept", { id: review });
+    await op(console_, "task_assign", { id: review, peer: "claude", role: "reviewer" });
     expect(await op(worker, "hub_task_done", { id: review, summary: "ready" })).toContain("reviewer claude");
     await until(() => ["claude", "worker"].every(peer => !daemon.bus.queued(peer) && !daemon.bus.hasInFlight(peer) && !daemon.bus.queueSummary(peer).liveAccepted?.length), "settled delivery receipts");
     await Promise.all(receipts);

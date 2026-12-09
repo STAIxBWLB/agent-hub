@@ -76,6 +76,7 @@ test("notes on an open task are short-term; approval promotes decisions, contrac
   expect(fail.about).toEqual(expect.arrayContaining(["path:src/csv.ts", "symbol:parse@src/csv.ts", `task:${fail.task}`])); // the task node carries its proposal time
   expect(store.graph(project, `mem:${fail.id}`).edges).toContainEqual({ from: `mem:${fail.id}`, to: "peer:worker", rel: "by" });
 
+  await h.op(h.console, "task_assign", { id: 1, peer: "claude", role: "reviewer" });
   const done = await h.op(h.worker, "hub_task_done", { id: 1, summary: "quoted commas parse" });
   if (done.includes("in_review")) await h.op(h.claude, "hub_review", { id: 1, verdict: "approved", note: "good" });
   await until(() => { store.refresh(); return store.list({ tier: "long" }).length >= 4; }, "promotion");

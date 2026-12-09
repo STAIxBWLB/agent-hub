@@ -31,6 +31,7 @@ async function rig(rounds: () => HubRounds | undefined, escalateAfter = 2) {
     reviewLedger: (): LedgerOutcome => ({ kind: "recorded", id: "r1", ...(rounds() ? { rounds: rounds()! } : {}) }),
   });
   await tasks.propose("claude", { title: "fix the parser", class: "implement", refs: {} });
+  await tasks.assignTo(1, "claude", USER, true, "reviewer");
   tasks.accept("local", 1);
   return { tasks, board, notices };
 }

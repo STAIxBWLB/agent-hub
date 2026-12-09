@@ -303,6 +303,7 @@ test.each(["owner", "reviewer"] as const)("context request and clean completion 
   const tools = await ControlClient.connect(f.cwd, { role: "tools", peer: owner }); cleanup.push(() => tools.close());
   const proposed = await tools.request({ t: "task", op: "hub_task_propose", args: { title: "PRIVATE-MARKER historical task", owner, class: "implement", plan: { paths: ["src/private.ts"] } } });
   expect(proposed.ok).toBe(true);
+  expect((await f.console_.request({ t: "task", op: "task_assign", args: { id: 2, peer: role === "reviewer" ? "claude" : "other", role: "reviewer" } })).ok).toBe(true);
   const done = await tools.request({ t: "task", op: "hub_task_done", args: { id: 2, summary: "work complete" } }); expect(done.ok).toBe(true); expect(done.text).toContain("in_review");
   const task = JSON.parse((await f.console_.request({ t: "task", op: "task_show", args: { id: 2 } })).text);
   expect(task.owner).toBe(owner); expect(task.reviewer).toBe(role === "reviewer" ? "claude" : "other"); expect(task.signals).toContain("pii");

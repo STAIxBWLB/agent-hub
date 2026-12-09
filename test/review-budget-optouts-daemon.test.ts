@@ -36,32 +36,17 @@ async function taskFixture(policy: Policy, readings: ReviewBudgetSnapshot["readi
   return { tasks, board, bus, task, reviewer, now };
 }
 
-for (const [policy, rule, readings] of [
-  [{ gate: "off" }, "review.gate=off", { "claude-review": { headroom: 0 } }],
-  [{ unknown_quota: "pass" }, "review.unknown_quota=pass", {}],
-] as [Policy, string, ReviewBudgetSnapshot["readings"]][]) test(`Tasks assignment history and route explain name the same ${rule} admission rule`, async () => {
-  const f = await taskFixture(policy, readings);
-  expect(f.task.reviewer).toBe(f.reviewer);
-  const assignment = f.task.history.findLast(row => row.event === "assigned")!;
-  expect(assignment.note).toContain(rule);
-  const trace = f.tasks.explain(f.task.id).join("\n"); expect(trace).toContain(f.reviewer); expect(trace).toContain(`admitted by ${rule}`);
-  f.tasks.accept("codex", f.task.id);
-  const done = await f.tasks.done("codex", f.task.id, "fixture ready");
-  expect(done).toMatchObject({ state: "in_review", reviewer: f.reviewer }); expect(done.history.at(-1)?.reviewerQuotaWait).toBeUndefined();
-});
-
-test("default unknown skip is actionable and opt-outs do not bypass real or manual pause routing", async () => {
-  const skipped = await taskFixture({}); expect(skipped.task.reviewer).toBe("user");
-  const trace = skipped.tasks.explain(skipped.task.id).join("\n"); expect(trace).toContain("review quota unknown"); expect(trace).toContain("review.unknown_quota=pass"); expect(trace).toContain("review.gate=off");
-  for (const [policy, paused, manual] of [
-    [{ gate: "off" }, { "claude-review": { resetsAt: Date.now() + 60_000 } }, []],
-    [{ unknown_quota: "pass" }, {}, ["claude-review"]],
-  ] as [Policy, ReviewBudgetSnapshot["paused"], string[]][]) {
-    const held = await taskFixture(policy, {}, paused, manual); expect(held.task.reviewer).toBe("user");
-    held.tasks.accept("codex", held.task.id); const done = await held.tasks.done("codex", held.task.id, "fixture ready");
-    expect(done.reviewer).toBe("user"); expect(done.history.at(-1)?.reviewerQuotaWait).toBeUndefined();
-  }
-});
+for (const policy of [{ gate: "off" }, { unknown_quota: "pass" }, {}] satisfies Policy[]) {
+  test(`review quota policy ${JSON.stringify(policy)} does not affect automatic assignment`, async () => {
+    const f = await taskFixture(policy);
+    expect(f.task).toMatchObject({ owner: "codex", reviewer: null });
+    expect(f.tasks.explain(f.task.id).some(line => line.includes("reviewer candidate") || line.includes("reviewer pool"))).toBe(false);
+    f.tasks.accept("codex", f.task.id);
+    const done = await f.tasks.done("codex", f.task.id, "fixture ready");
+    expect(done).toMatchObject({ state: "approved", reviewer: null });
+    expect(done.history.at(-1)?.reviewerQuotaWait).toBeUndefined();
+  });
+}
 
 async function daemonFixture(policy: Policy = {}, explicit = false, legacy = false) {
   const root = mkdtempSync(join(tmpdir(), "ahub-optout-policy-")), stateDir = join(root, "state"); mkdirSync(stateDir);

@@ -73,42 +73,18 @@ test("demotion: a peer demoted for the class goes behind the others, and the tra
   expect(assign(t, { local: "idle", codex: "idle", kimi: "idle" }, routing, { demoted: { local: 3 } }).owner).toBe("codex");
 });
 
-// issue #35: reviewer choice from how reviews of this implementer's work held up, only when review.adaptive is on.
-test("adaptive review: with enough record, the reviewer whose reviews held up goes first; off, the order is the configured one", () => {
+test("review class and reviewer roles do not nominate a reviewer", () => {
   const routing = loadRouting(mkdtempSync(join(tmpdir(), "agenthub-route-")));
-  const t = { class: "implement" as const, signals: [] };
-  const states = { kimi: "idle", claude: "idle", codex: "idle" } as const;
-  const reviews = { kimi: { claude: { score: 0.5, n: 6 }, codex: { score: 1, n: 6 } } };
-  const off = assign(t, states, routing, { candidates: ["kimi"], reviews });
-  expect(off.reviewer).toBe("claude");
-  expect(off.trace).toContain("  review record with kimi in implement: claude 6 reviews, 50% held; codex 6 reviews, 100% held (review.adaptive is off)");
-  expect(assign(t, states, routing, { candidates: ["kimi"], reviews, adaptive: { min: 5 } }).reviewer).toBe("codex");
-  expect(assign(t, states, routing, { candidates: ["kimi"], reviews, adaptive: { min: 7 } }).reviewer).toBe("claude"); // not enough record yet
-  expect(assign(t, states, routing, { candidates: ["codex"], reviews: { codex: { codex: { score: 1, n: 9 } } }, adaptive: { min: 1 } }).reviewer).toBe("claude"); // never the implementer
-  // with quota readings for both, the record still decides between them: idle, then record, then quota
-  const now = 1_800_000_000_000;
-  const quota = { claude: { headroom: 0.6, resetsAt: now + 60 * 60_000 }, codex: { headroom: 0.6, resetsAt: now + 300 * 60_000 } };
-  expect(assign(t, states, routing, { candidates: ["kimi"], reviews, quota, now }).reviewer).toBe("claude"); // quota alone: claude's window resets first
-  const a = assign(t, states, routing, { candidates: ["kimi"], reviews, quota, now, adaptive: { min: 5 } });
-  expect(a.reviewer).toBe("codex");
-});
-
-// issue #92: reviewer candidates are the review class's peers, then peers holding the reviewer role, deduped, never the owner.
-test("reviewer roles: config roles add reviewer candidates after the review class, deduped, never the owner", () => {
-  const routing = loadRouting(mkdtempSync(join(tmpdir(), "agenthub-route-")));
-  const t = { class: "implement" as const, signals: [] };
-  // the review class's peers (claude, codex) are not attached; kimi holds the reviewer role in config
-  const a = assign(t, { local: "idle", kimi: "idle" }, routing, { candidates: ["local"], roles: { kimi: ["implementer", "reviewer"] } });
-  expect(a).toMatchObject({ owner: "local", reviewer: "kimi" });
-  expect(a.trace).toContain("  reviewer candidates: [classes.review] peers claude, codex; reviewer role kimi");
-  // the owner never reviews its own work, role or not
-  const own = assign(t, { kimi: "idle" }, routing, { candidates: ["kimi"], roles: { kimi: ["reviewer"] } });
+  const states = { claude: "idle", codex: "idle", kimi: "idle" } as const;
+  const opts = { candidates: ["kimi"], roles: { claude: ["reviewer"] } };
+  const automatic = assign(task("implement"), states, routing, opts);
+  expect(automatic).toMatchObject({ owner: "kimi" });
+  expect(automatic.reviewer).toBeUndefined();
+  expect(automatic.trace.some(line => line.includes("reviewer"))).toBe(false);
+  expect(assign(task("implement"), states, routing, { ...opts, namedReviewer: "claude" }).reviewer).toBe("claude");
+  const own = assign(task("implement"), states, routing, { ...opts, namedReviewer: "kimi" });
   expect(own.reviewer).toBeUndefined();
-  expect(own.trace.join("\n")).toContain("reviewer candidate kimi: skipped, is the owner");
-  // a role peer already in the review class is listed once
-  const dup = assign(t, { claude: "idle", codex: "idle" }, routing, { roles: { claude: ["reviewer", "planner"] } });
-  expect(dup.trace.filter((l) => l.includes("reviewer candidate claude")).length).toBe(1);
-  expect(dup.reviewer).toBe("claude"); // the class order decides before the role order
+  expect(own.trace).toContain("  named reviewer kimi: skipped, is the owner");
 });
 
 // issues #89/#90: failing peers are skipped with the reason; held peers stay eligible and the hold is explained.
@@ -122,7 +98,8 @@ test("failing peers are skipped; held peers stay eligible and the trace names th
   expect(held.owner).toBe("local"); // held is not rejected
   expect(held.trace).toContain("  hold: local's queue is held: needs_review delivery d1 (it receives the task once the hold is resolved)");
   const both = assign(t, { local: "idle", codex: "idle", claude: "idle" }, routing, { failing: { local: "x" }, held: { codex: "needs_review delivery d2" } });
-  expect(both).toMatchObject({ owner: "codex", reviewer: "claude" });
+  expect(both.owner).toBe("codex");
+  expect(both.reviewer).toBeUndefined();
 });
 
 // issue #109: a shadow prediction of whether splitting two equal units between a faster and a slower peer pays. It
@@ -188,11 +165,13 @@ test("pure routing excludes off-roster owners and reviewers with their own trace
   const routing = loadRouting(mkdtempSync(join(tmpdir(), "ahub-roster-routing-")));
   const states = { claude: "idle", codex: "idle", kimi: "idle", pi: "idle", local: "idle" } as const;
   const owned = assign(task("implement"), states, routing, { offRoster: ["pi", "local", "codex"] });
-  expect(owned).toMatchObject({ owner: "kimi", reviewer: "claude" });
+  expect(owned.owner).toBe("kimi");
+  expect(owned.reviewer).toBeUndefined();
   for (const peer of ["pi", "local", "codex"]) expect(owned.trace).toContain(`  owner candidate ${peer}: skipped, off roster`);
-  const reviewed = assign(task("implement"), states, routing, { candidates: ["kimi"], offRoster: ["claude"] });
-  expect(reviewed).toMatchObject({ owner: "kimi", reviewer: "codex" });
-  expect(reviewed.trace).toContain("  reviewer candidate claude: skipped, off roster");
+  const reviewed = assign(task("implement"), states, routing, { candidates: ["kimi"], offRoster: ["claude"], namedReviewer: "claude" });
+  expect(reviewed.owner).toBe("kimi");
+  expect(reviewed.reviewer).toBeUndefined();
+  expect(reviewed.trace).toContain("  named reviewer claude: skipped, off roster");
   const absent = assign(task("implement"), { codex: "idle" }, routing, { candidates: ["kimi"], offRoster: ["kimi"] });
   expect(absent.owner).toBeUndefined(); expect(absent.trace).toContain("  owner candidate kimi: skipped, off roster");
   expect(states.kimi).toBe("idle"); expect(routing.classes.implement!.peers).toEqual(["pi", "local", "codex", "kimi"]);
@@ -216,7 +195,9 @@ test("pull-only routing excludes automatic singleton owners and reviewer-role ca
   const automatic = assign(task("implement"), states, routing, { pullOnly: ["kimi"], roles: { kimi: ["reviewer"] } });
   expect(automatic.owner).toBe("codex"); expect(automatic.reviewer).toBeUndefined();
   expect(automatic.trace).toContain("  owner candidate kimi: skipped, pull-only: takes work when named or when it claims it");
-  expect(automatic.trace).toContain("  reviewer candidate kimi: skipped, pull-only: takes work when named or when it claims it");
+  expect(automatic.trace.some(line => line.includes("reviewer candidate"))).toBe(false);
+  const named = assign(task("implement"), states, routing, { pullOnly: ["kimi"], namedReviewer: "kimi" });
+  expect(named.reviewer).toBe("kimi");
   expect(assign(task("implement"), states, routing, { pullOnly: ["kimi"], candidates: ["kimi"] }).owner).toBeUndefined();
   expect(assign(task("review"), states, routing, { pullOnly: ["kimi"], candidates: ["kimi"] }).owner).toBeUndefined();
 });
@@ -225,7 +206,9 @@ test("pull-only explicit nominations are role-specific and an honored reservatio
   const routing = loadRouting(mkdtempSync(join(tmpdir(), "ahub-pull-named-")));
   routing.classes.implement!.peers = ["kimi", "codex"]; routing.classes.review!.peers = ["watcher", "claude"];
   const states = { kimi: "idle", codex: "idle", watcher: "idle", claude: "idle" } as const;
-  expect(assign(task("implement"), states, routing, { pullOnly: ["kimi", "watcher"], candidates: ["kimi"], namedOwner: "kimi" })).toMatchObject({ owner: "kimi", reviewer: "claude" });
+  const owner = assign(task("implement"), states, routing, { pullOnly: ["kimi", "watcher"], candidates: ["kimi"], namedOwner: "kimi" });
+  expect(owner.owner).toBe("kimi");
+  expect(owner.reviewer).toBeUndefined();
   const reviewer = assign(task("implement"), states, routing, { pullOnly: ["kimi", "watcher"], namedReviewer: "watcher" });
   expect(reviewer).toMatchObject({ owner: "codex", reviewer: "watcher" });
   const reserved = { ...task("implement"), reserved: "kimi" };
@@ -317,7 +300,7 @@ test("#418 reviewers do not need owner-only bounded tests or spec capabilities",
     const work = { ...task(cls), title: "Implement #418", detail: "", refs: {} };
     const opts = { capabilities, repository: "STAIxBWLB/agent-hub", candidates: ["codex"], roles: { [peer]: ["reviewer"] } };
     const states = { codex: "idle", [peer]: "idle" } as const;
-    expect(assign(work, states, routing, opts).reviewer).toBe(peer);
+    expect(assign(work, states, routing, opts).reviewer).toBeUndefined();
     expect(assign(work, states, routing, { ...opts, namedReviewer: peer }).reviewer).toBe(peer);
     expect(assign(work, states, routing, { ...opts, namedReviewer: peer, offRoster: [peer] }).reviewer).not.toBe(peer);
   }

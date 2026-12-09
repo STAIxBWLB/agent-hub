@@ -111,7 +111,6 @@ test("the expectations are the policy's documented rules, not a copy of one run:
     ["implement drops local", 'peers = ["pi", "local", "codex", "kimi"]', 'peers = ["pi", "codex", "kimi"]'],
     ["implement is codex only", 'peers = ["pi", "local", "codex", "kimi"]', 'peers = ["codex"]'],
     ["kimi before codex", 'peers = ["pi", "local", "codex", "kimi"]', 'peers = ["pi", "local", "kimi", "codex"]'],
-    ["review peers reversed", '[classes.review]\npeers = ["claude", "codex"]', '[classes.review]\npeers = ["codex", "claude"]'],
     ["plan may use pi and local", '[classes.plan]\npeers = ["claude", "codex"]\nlocal_allowed = false', '[classes.plan]\npeers = ["pi", "claude", "codex"]\nlocal_allowed = true'],
     ["long context allowed for local", 'long_context = "skip_local"', 'long_context = "off"'],
     ["long-context window raised", "long_context_tokens = 120000", "long_context_tokens = 300000"],
@@ -125,7 +124,7 @@ test("the expectations are the policy's documented rules, not a copy of one run:
     expect(result.regressions.length, name).toBeGreaterThan(0);
   }
   // keys the assignment does not read never move a case
-  for (const [name, from, to] of [["stay_switch", 'stay_switch = "shadow"', 'stay_switch = "off"'], ["hub route threshold", "confidence_threshold = 0.5", "confidence_threshold = 0.7"], ["comment", "# L1: task assignment.", "# L1: task assignment (edited)."]] as const) {
+  for (const [name, from, to] of [["review peers reversed", '[classes.review]\npeers = ["claude", "codex"]', '[classes.review]\npeers = ["codex", "claude"]'], ["stay_switch", 'stay_switch = "shadow"', 'stay_switch = "off"'], ["hub route threshold", "confidence_threshold = 0.5", "confidence_threshold = 0.7"], ["comment", "# L1: task assignment.", "# L1: task assignment (edited)."]] as const) {
     expect(compare(c, base, parseRouting(edited(from, to)), "test").verdict, name).toBe("pass");
   }
 });

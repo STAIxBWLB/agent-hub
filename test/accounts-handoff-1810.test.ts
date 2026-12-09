@@ -103,6 +103,7 @@ test("#1810 AC6 with the setting off, every same-kind peer on another label is a
   r.tasks.accept("codex", owned.id);
   const reviewed = await r.tasks.propose("claude", { title: "implement the parser", class: "implement", owner: "kimi" });
   r.tasks.accept("kimi", reviewed.id);
+  await r.tasks.assignTo(reviewed.id, "codex", "user", true, "reviewer");
   await r.tasks.done("kimi", reviewed.id, "done");
   r.board.update(reviewed.id, "hub", "reviewer set", { reviewer: "codex" }, "fixture");
   r.bus.pause("codex");

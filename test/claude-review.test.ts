@@ -96,20 +96,15 @@ test("the watchdog and a requested stop kill the review and hold it for a person
   expect(peer.state).toBe("offline");
 });
 
-test("routing prefers a declared reviewer-only instance, busy or not, and marks a planner fallback", () => {
+test("routing leaves reviewer-only instances and planners for explicit nomination", () => {
   const routing = parseRouting(`[local]\nfixed_model="fixture"\n[classes.implement]\npeers=["codex"]\n[classes.review]\npeers=["claude"]\n`);
   const roles = { claude: ["planner", "reviewer"], codex: ["implementer"], "claude-review": ["reviewer"] };
   const work = { class: "implement" as const, signals: [] };
   const busy = assign(work, { codex: "idle", claude: "idle", "claude-review": "busy" }, routing, { roles, instances: reviewer });
-  expect(busy.reviewer).toBe("claude-review");
-  expect(busy.plannerFallback).toBeUndefined();
+  expect(busy.reviewer).toBeUndefined();
   const away = assign(work, { codex: "idle", claude: "idle" }, routing, { roles, instances: reviewer });
-  expect(away.reviewer).toBe("claude");
-  expect(away.plannerFallback).toBe(true);
-  expect(away.trace.join("\n")).toContain("planner fallback");
-  const none = assign(work, { codex: "idle", claude: "idle" }, routing, { roles: { claude: roles.claude, codex: roles.codex } });
-  expect(none.reviewer).toBe("claude");
-  expect(none.plannerFallback).toBeUndefined();
+  expect(away.reviewer).toBeUndefined();
+  expect(away.trace.some(line => line.includes("reviewer") || line.includes("planner fallback"))).toBe(false);
   expect(assign({ ...work, title: "x" }, { codex: "idle", claude: "idle", "claude-review": "idle" }, routing, { roles, instances: reviewer, namedReviewer: "claude" }).reviewer).toBe("claude");
 });
 
@@ -136,9 +131,10 @@ test("the daemon runs the headless reviewer: review-only delivery, a fresh verdi
   expect(await builder.request({ t: "send", to: ["claude-review"], body: "here is my reasoning" })).toMatchObject({ ok: false, error: expect.stringContaining("review-only instance") });
   await builder.request({ t: "send", body: "progress: half done" });
   const proposed = await task("hub_task_propose", { title: "fixture change", class: "implement", owner: "builder" });
-  expect(proposed).toContain("reviewer claude-review");
+  expect(proposed).toContain("reviewer none");
   const id = Number(/#(\d+)/.exec(proposed)![1]);
   await task("hub_task_accept", { id });
+  expect(await console_.request({ t: "task", op: "task_assign", args: { id, peer: "claude-review", role: "reviewer" } })).toMatchObject({ ok: true });
   await task("hub_task_done", { id, summary: "BUILDER NARRATIVE: trust me", refs: { branch: "x", commit: "abc1234" } });
   const db = new Database(join(stateDir, "hub.db"), { readonly: true }); cleanup.push(() => db.close());
   const row = () => db.query("SELECT state, reviewer, history FROM tasks WHERE id = ?").get(id) as { state: string; reviewer: string; history: string };

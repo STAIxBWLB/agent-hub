@@ -158,12 +158,14 @@ test("#489 H2 contradiction window: unset is seven days, and a changed window de
   const run = async (days: number | undefined, ageDays: number) => {
     const r = await rig({ ...(days === undefined ? {} : { contradictionWindowDays: () => days }) });
     const a = await r.tasks.propose("codex", { title: "a", class: "implement", owner: "codex", refs: { paths: ["src/a.ts"] } });
+    await r.tasks.assignTo(a.id, "claude", USER, true, "reviewer");
     await r.tasks.done("codex", a.id, "done"); await r.tasks.review("claude", a.id, "approved");
     const approved = r.board.get(a.id)!;
     // age the approval entry: the board stores history as written, so move its timestamp back
     const history = approved.history.map(h => (h.event === "approved" ? { ...h, at: Date.now() - ageDays * DAY } : h));
     (r.board as unknown as { db: { query: (q: string) => { run: (...a: unknown[]) => void } } }).db.query("UPDATE tasks SET history = ? WHERE id = ?").run(JSON.stringify(history), a.id);
     const b = await r.tasks.propose("kimi", { title: "b", class: "implement", owner: "kimi", refs: { paths: ["src/a.ts"] } });
+    await r.tasks.assignTo(b.id, "claude", USER, true, "reviewer");
     await r.tasks.done("kimi", b.id, "x"); await r.tasks.review(r.board.get(b.id)!.reviewer!, b.id, "changes_requested", "no");
     return r.board.reviews({ task: a.id }).map(x => x.kind);
   };
@@ -245,10 +247,12 @@ async function splitHistoryTrace(approved: number, failed: number, extra: Partia
     for (let i = 0; i < approved; i++) {
       const t = await tasks.propose("claude", { title: `ok ${i}`, class: "implement", owner: "codex" });
       now += 10_000; tasks.accept("codex", t.id); now += 40_000;
+      await tasks.assignTo(t.id, "claude", USER, true, "reviewer");
       await tasks.done("codex", t.id, "done"); await tasks.review(board.get(t.id)!.reviewer!, t.id, "approved");
     }
     for (let i = 0; i < failed; i++) {
       const t = await tasks.propose("claude", { title: `bad ${i}`, class: "implement", owner: "codex" });
+      await tasks.assignTo(t.id, "claude", USER, true, "reviewer");
       await tasks.done("codex", t.id, "done"); await tasks.review(board.get(t.id)!.reviewer!, t.id, "changes_requested", "no");
       await tasks.cancel(t.id, USER, { reason: "close the failed card" }); // closed, so it is not open work for the pair; its failed handover stays in the record
     }

@@ -78,6 +78,7 @@ test("owner task brief and reviewer's first checklist item carry matching fail a
   expect(owner.body.slice(owner.body.indexOf("Memory brief")).split("\n")[1]).toBe(matching.line);
   tasks.accept("codex", task.id, { paths: ["src/a.ts"] });
   expect(tasks.planGuardText(task)).toContain(matching.line);
+  await tasks.assignTo(task.id, "claude", USER, true, "reviewer");
   expect((await tasks.done("codex", task.id, "implemented"))?.state).toBe("in_review");
   const review = await delivered(peers, "claude", "review"), checklist = review.body.slice(review.body.indexOf("Checklist:"));
   expect(checklist.split("\n")[1]).toContain(matching.line);

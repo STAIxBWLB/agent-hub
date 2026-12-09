@@ -72,52 +72,37 @@ test("age-policy routing uses its supplied clock and never guesses a missing age
   expect(noClock.refusals).toContainEqual(expect.objectContaining({ peer: "codex", code: "queue-age-unknown" }));
 });
 
-test("automatic reviewer queue exhaustion holds review instead of approving without a reviewer", () => {
-  const result = assign(task, states, routing, { now, queues: { ...empty(), claude: { queued: 3, oldestQueuedAt: now } }, queueBackpressure: count });
-  expect(result).toMatchObject({ owner: "codex", reviewer: "user", reviewBlocked: true });
-  expect(result.refusals).toContainEqual(expect.objectContaining({ peer: "claude", role: "reviewer", code: "queue-count" }));
-  expect(result.trace).not.toContain("reviewer: none, done will approve directly");
-});
-
-test("reviewer pool queue pressure keeps rotation slots but skips overloaded candidates", () => {
-  const instances = { "claude-review": { kind: "claude", roles: ["reviewer"], start_mode: "headless" }, "claude-two": { kind: "claude", roles: ["reviewer"], start_mode: "headless" } };
-  const roles = { "claude-review": ["reviewer"], "claude-two": ["reviewer"] };
-  const poolStates = { codex: "idle", "claude-review": "idle", "claude-two": "idle" } as const;
-  const queues = { codex: { queued: 0, oldestQueuedAt: null }, "claude-review": { queued: 3, oldestQueuedAt: now }, "claude-two": { queued: 2, oldestQueuedAt: now } };
-  const options = { now, instances, roles, queues, queueBackpressure: count, candidates: ["codex"], reviewPool: { pool: ["claude"], required: true } };
-  expect(assign(task, poolStates, routing, options)).toMatchObject({ owner: "codex", reviewer: "claude-two", reviewSelection: { reason: "unavailable skip" } });
-  const full = assign(task, poolStates, routing, { ...options, queues: { ...queues, "claude-two": { queued: 3, oldestQueuedAt: now } } });
-  expect(full).toMatchObject({ reviewer: "user", reviewBlocked: true, reviewSelection: { reviewer: null, blocked: "no reviewer can run" } });
-});
-
 test("explicit queue overrides are role-scoped and do not bypass existing safety gates", () => {
   const queues = { ...empty(), codex: { queued: 3 }, claude: { queued: 3 } };
   const owner = assign(task, states, routing, { now, candidates: ["codex"], namedOwner: "codex", queues, queueBackpressure: count, queueOverride: "owner" });
-  expect(owner).toMatchObject({ owner: "codex", reviewer: "user", reviewBlocked: true });
+  expect(owner).toMatchObject({ owner: "codex" });
+  expect(owner.reviewer).toBeUndefined();
   const reviewer = assign(task, states, routing, { now, candidates: ["codex"], namedReviewer: "claude", queues, queueBackpressure: count, queueOverride: "reviewer" });
   expect(reviewer.owner).toBeUndefined(); expect(reviewer.reviewer).toBe("claude");
   expect(assign({ ...task, signals: ["pii"] }, states, routing, { now, candidates: ["codex"], namedOwner: "codex", queues, queueBackpressure: count, queueOverride: "both" }).owner).toBeUndefined();
   const former = assign({ ...task, history: [{ by: "claude", event: "accepted", at: now }] }, states, routing, { now, candidates: ["codex"], namedReviewer: "claude", queues, queueBackpressure: count, queueOverride: "both" });
-  expect(former).toMatchObject({ reviewer: "user", reviewBlocked: true });
+  expect(former.reviewer).toBeUndefined();
   expect(former.refusals).toContainEqual(expect.objectContaining({ peer: "claude", code: "policy", reason: "implemented this task" }));
 });
 
 test("planner holder selection stays independent of owner and reviewer queue backpressure", () => {
   const result = assign(task, states, routing, { now, planners: ["claude"], queues: { ...empty(), claude: { queued: 3 } }, queueBackpressure: count });
-  expect(result).toMatchObject({ owner: "codex", reviewer: "user", reviewBlocked: true, planner: "claude", plannerReason: "rotation" });
+  expect(result).toMatchObject({ owner: "codex", planner: "claude", plannerReason: "rotation" });
+  expect(result.reviewer).toBeUndefined();
 });
 
 test("I2 independence precedes reviewer queue pressure and never becomes a queue-held review", () => {
   const result = assign({ ...task, history: [{ by: "claude", event: "accepted", at: now }] }, states, routing, {
-    now, queues: { ...empty(), claude: { queued: 3, oldestQueuedAt: now } }, queueBackpressure: count,
+    now, namedReviewer: "claude", queues: { ...empty(), claude: { queued: 3, oldestQueuedAt: now } }, queueBackpressure: count,
   });
-  expect(result).toMatchObject({ owner: "codex", reviewer: "user", reviewBlocked: true });
+  expect(result.owner).toBe("codex");
+  expect(result.reviewer).toBeUndefined();
   expect(result.refusals).toContainEqual({ peer: "claude", role: "reviewer", code: "policy", reason: "implemented this task" });
   expect(result.refusals?.some(row => row.role === "reviewer" && row.code.startsWith("queue-"))).toBe(false);
-  expect(result.trace).toContain("  every eligible reviewer implemented this task: the person reviews");
+  expect(result.trace).toContain("  named reviewer claude: skipped, implemented this task");
   expect(result.trace.some(line => line.includes("reviewer queue backpressure"))).toBe(false);
   const offline = assign({ ...task, history: [{ by: "claude", event: "accepted", at: now }] }, { ...states, claude: "offline" }, routing, {
-    now, queues: { ...empty(), claude: { queued: 3, oldestQueuedAt: now } }, queueBackpressure: count,
+    now, namedReviewer: "claude", queues: { ...empty(), claude: { queued: 3, oldestQueuedAt: now } }, queueBackpressure: count,
   });
   expect(offline.refusals).toContainEqual({ peer: "claude", role: "reviewer", code: "offline", reason: "offline" });
   expect(offline.reviewer).toBeUndefined();

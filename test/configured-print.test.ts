@@ -64,9 +64,9 @@ test("reviewer assignment walks past a configured print peer with the reviewer l
   routing.classes.review = { ...routing.classes.review, peers: ["printer", "claude"] };
   const task = { class: "implement" as const, signals: [], reserved: null };
   const result = assign(task, { codex: "idle", printer: "idle", claude: "idle" }, routing, {
-    adapterCatalog: catalog, roles: { printer: ["reviewer"], claude: ["reviewer"], codex: ["implementer"] }, notReviewer: "codex",
+    adapterCatalog: catalog, roles: { printer: ["reviewer"], claude: ["reviewer"], codex: ["implementer"] }, notReviewer: "codex", namedReviewer: "printer",
   });
-  expect(result.reviewer).toBe("claude");
+  expect(result.reviewer).toBeUndefined();
   expect(result.refusals?.some(row => row.peer === "printer" && row.reason.includes("advisory answers"))).toBe(true);
   const instances = { printer: { kind: "printer", roles: ["reviewer"], start_mode: "headless" },
     "claude-review": { kind: "claude", roles: ["reviewer"], start_mode: "headless" } };
@@ -74,8 +74,8 @@ test("reviewer assignment walks past a configured print peer with the reviewer l
     adapterCatalog: catalog, candidates: ["codex"], roles: { printer: ["reviewer"], "claude-review": ["reviewer"] },
     instances, reviewPool: { pool: ["printer", "claude"], required: true },
   });
-  expect(pooled.reviewer).toBe("claude-review");
-  expect(pooled.reviewSelection?.walk.map(row => row.id).filter(Boolean)).toEqual(["claude-review"]);
+  expect(pooled.reviewer).toBeUndefined();
+  expect(pooled.trace.some(line => line.includes("reviewer candidate") || line.includes("reviewer pool"))).toBe(false);
 });
 
 test.skipIf(!sandboxAvailable())("daemon starts a configured print declaration and delivers public advice only", async () => {

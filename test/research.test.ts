@@ -197,6 +197,9 @@ async function approveOne(f: Awaited<ReturnType<typeof daemonWith>>, id: number)
   // The worker claims its own task (it starts in progress), reports it done, and whoever reviews it approves it.
   await f.op(f.codex, "hub_task_propose", { title: "SECRET-TITLE ordinary", detail: "SECRET-DETAIL", class: "implement", owner: "worker",
     refs: { paths: ["src/secret-path.ts"] }, plan: { paths: ["src/secret-path.ts"], symbols: ["SECRET-PLAN"] } });
+  const person = await ControlClient.connect(f.stateDir, { role: "console" });
+  try { await f.op(person, "task_assign", { id, peer: "claude", role: "reviewer" }); }
+  finally { person.close(); }
   const done = await f.op(f.codex, "hub_task_done", { id, summary: "SECRET-SUMMARY done" });
   if (done.includes("in_review")) await f.op(f.daemonReviewer(done), "hub_review", { id, verdict: "approved", note: "SECRET-NOTE fine" });
 }

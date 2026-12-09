@@ -237,6 +237,7 @@ for (const [name, receipt] of [
   const f = await fixture({ evidence: false }), task = await f.make();
   f.board.update(task.id, USER, "sdlc", { sdlc: { repo: "org/repo", stage: "build", ...receipt } });
   f.clear();
+  await f.tasks.assignTo(task.id, "claude", "user", true, "reviewer");
   const done = await f.tasks.done("codex", task.id, "recorded PR work is ready");
   expect(done.history.findLast(entry => entry.event === "done")?.noWrites).toBeUndefined();
   expect(f.reviews(task.id)[0]?.body).not.toContain(NO_WRITES);

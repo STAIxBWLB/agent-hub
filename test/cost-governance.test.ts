@@ -684,12 +684,14 @@ test("F4 retryReviewer advise retains a same-request fallback across non-quiet b
     r.roles[id] = id === "codex" ? ["implementer"] : ["reviewer"];
     const peer = new ReadyReviewer(id); r.bus.add(peer); await peer.start();
   }
-  const task = scopeTask(r), done = await r.tasks.done("codex", task.id, "ready");
+  const task = scopeTask(r);
+  await r.tasks.assignTo(task.id, "claude-review", "user", false, "reviewer");
+  const done = await r.tasks.done("codex", task.id, "ready");
   expect(done.reviewer).toBe("claude-review");
   drift = true;
   const moved = await r.tasks.retryReviewer(task.id, "claude-review", { head, flowRevision: done.history.length, cause: "no_verdict" }, () => true);
   expect(calls).toBe(1);
-  expect(moved).toMatchObject({ state: "in_review", owner: "codex", reviewer: "claude-two" });
+  expect(moved).toMatchObject({ state: "in_review", owner: "codex", reviewer: "user" });
   expect(moved.history.at(-1)?.reviewerFailure?.peer).toBe("claude-review");
 });
 

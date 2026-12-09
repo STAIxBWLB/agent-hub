@@ -52,7 +52,7 @@ test("reviewer selection and unsupported adapter eligibility are unchanged", () 
   const review = assign({ class: "review", signals: [] }, states, routing, { ...input(), contextAdmission: { policy, peers: { claude: snapshot(1) } } });
   expect(review.owner).toBe("claude");
   const a = assign(task, states, routing, { ...input(snapshot(0)), contextAdmission: { policy, peers: { codex: snapshot(0), claude: snapshot(1) } } });
-  expect(a.reviewer).toBe("claude");
+  expect(a.reviewer).toBeUndefined();
   const unsupported = assign(task, states, routing, { ...input(), candidates: ["local"], contextAdmission: { policy, peers: { local: snapshot(1) } } });
   expect(unsupported.owner).toBe("local");
   expect(unsupported.trace.join()).toContain("context headroom: unknown");

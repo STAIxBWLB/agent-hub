@@ -28,28 +28,20 @@ async function rig(extra: Partial<TasksDeps> = {}) {
   return { tasks, board, bus, task, peers };
 }
 
-test("done reselects a fresh pool reviewer and binds assignment metadata and request revision", async () => {
+test("done keeps the named reviewer and binds its request revision", async () => {
   const { tasks, board, task, peers } = await rig();
+  await tasks.assignTo(task.id, "claude-review", "user", false, "reviewer");
   const done = await tasks.done("codex", task.id, "BUILDER-NARRATIVE");
   expect(done).toMatchObject({ state: "in_review", reviewer: "claude-review" });
-  expect(done.history.at(-1)).toMatchObject({ reviewerFamily: "claude", reviewerReason: "implementer skip" });
+  expect(done.history.at(-1)).not.toHaveProperty("reviewerReason");
   await Bun.sleep(1);
   const request = peers["claude-review"]!.seen.find(env => env.kind === "review");
   expect(request?.refs?.reviewRevision).toBe(String(board.get(task.id)!.history.length));
   expect(request?.body).not.toContain("BUILDER-NARRATIVE");
-  expect(tasks.explain(task.id).some(line => line.includes("reviewer pool"))).toBe(true);
+  expect(tasks.explain(task.id).some(line => line.includes("reviewer pool"))).toBe(false);
 });
 
-test("pool exhaustion retains human review instead of approving unreviewed work", async () => {
-  const { tasks, task, peers } = await rig();
-  for (const id of ["claude-review", "claude-two", "codex-review"]) await peers[id]!.stop();
-  const done = await tasks.done("codex", task.id, "ready");
-  expect(done).toMatchObject({ state: "in_review", reviewer: "user" });
-  expect(done.history.at(-1)?.reviewBlocked).toBe(true);
-  expect(tasks.resultLine(done)).toContain("blocked: no reviewer can run");
-});
-
-test("manual named reviewer survives complete-time automatic pool selection", async () => {
+test("done retains the manually named reviewer", async () => {
   const { tasks, task } = await rig();
   await tasks.assignTo(task.id, "claude-two", "user", true, "reviewer");
   expect((await tasks.done("codex", task.id, "ready")).reviewer).toBe("claude-two");
@@ -57,8 +49,8 @@ test("manual named reviewer survives complete-time automatic pool selection", as
 
 test("a current manually named no-verdict reviewer escalates only to the person and confirms the offer", async () => {
   const { tasks, task } = await rig();
-  await tasks.done("codex", task.id, "ready");
-  const named = await tasks.assignTo(task.id, "claude-review", "user", false, "reviewer");
+  await tasks.assignTo(task.id, "claude-review", "user", false, "reviewer");
+  const named = await tasks.done("codex", task.id, "ready");
   let confirmed = false;
   const moved = await tasks.retryReviewer(task.id, "claude-review", { head: named.refs.commit, flowRevision: named.history.length, cause: "no_verdict" }, () => true, () => { confirmed = true; });
   expect(moved).toMatchObject({ state: "in_review", reviewer: "user" });
@@ -69,6 +61,7 @@ test("a current manually named no-verdict reviewer escalates only to the person 
 test("no-verdict without a declared pool offers the review to the person", async () => {
   let instances = { "claude-review": { kind: "claude", roles: ["reviewer"], start_mode: "headless" as const }, "claude-two": { kind: "claude", roles: ["reviewer"], start_mode: "headless" as const }, "codex-review": { kind: "codex", roles: ["reviewer"], start_mode: "headless" as const, review_mode: "fresh" as const } };
   const { tasks, task } = await rig({ instances: () => instances, review: { adaptive: false, min_reviews: 5 } });
+  await tasks.assignTo(task.id, "claude-review", "user", false, "reviewer");
   const done = await tasks.done("codex", task.id, "ready");
   instances = {} as typeof instances;
   let confirmed = false;
@@ -78,19 +71,21 @@ test("no-verdict without a declared pool offers the review to the person", async
 });
 
 test("a saved fallback with failed publication remains unconfirmed", async () => {
-  const { tasks, task, bus, board } = await rig();
-  const done = await tasks.done("codex", task.id, "ready"), publish = bus.publish.bind(bus);
-  bus.publish = env => { if (env.kind === "review" && env.to?.includes("claude-two")) throw new Error("fixture publication unavailable"); return publish(env); };
+  const { tasks, task, board } = await rig({ notify: line => { if (line.includes("reviewer unavailable:")) throw new Error("fixture notification unavailable"); } });
+  await tasks.assignTo(task.id, "claude-review", "user", false, "reviewer");
+  const done = await tasks.done("codex", task.id, "ready");
   let confirmed = false;
   const moved = await tasks.retryReviewer(task.id, done.reviewer!, { head: done.refs.commit, flowRevision: done.history.length, cause: "no_verdict" }, () => true, () => { confirmed = true; });
-  expect(moved.reviewer).toBe("claude-two"); expect(board.get(task.id)?.reviewer).toBe("claude-two");
+  expect(moved.reviewer).toBe("user"); expect(board.get(task.id)?.reviewer).toBe("user");
   expect(confirmed).toBe(false);
 });
 
 test("a changed binding during fallback publication cannot confirm the old request", async () => {
-  const { tasks, task, bus, board } = await rig();
-  const done = await tasks.done("codex", task.id, "ready"), publish = bus.publish.bind(bus);
-  bus.publish = env => { const result = publish(env); if (env.kind === "review" && env.to?.includes("claude-two")) board.update(task.id, "user", "fixture head changed", { refs: { commit: "b".repeat(40) } }); return result; };
+  let changeHead = () => {};
+  const { tasks, task, board } = await rig({ notify: line => { if (line.includes("reviewer unavailable:")) changeHead(); } });
+  await tasks.assignTo(task.id, "claude-review", "user", false, "reviewer");
+  const done = await tasks.done("codex", task.id, "ready");
+  changeHead = () => { board.update(task.id, "user", "fixture head changed", { refs: { commit: "b".repeat(40) } }); };
   let confirmed = false;
   await tasks.retryReviewer(task.id, done.reviewer!, { head: done.refs.commit, flowRevision: done.history.length, cause: "no_verdict" }, () => true, () => { confirmed = true; });
   expect(board.get(task.id)?.refs.commit).toBe("b".repeat(40));
@@ -99,10 +94,11 @@ test("a changed binding during fallback publication cannot confirm the old reque
 
 test("current same-head reviewer failure records evidence and reroutes once without approving", async () => {
   const { tasks, board, task } = await rig();
+  await tasks.assignTo(task.id, "claude-review", "user", false, "reviewer");
   const done = await tasks.done("codex", task.id, "ready");
   const failure = { head: done.refs.commit, flowRevision: done.history.length, cause: "no_verdict" as const };
   const moved = await tasks.retryReviewer(task.id, "claude-review", failure, () => true);
-  expect(moved).toMatchObject({ state: "in_review", owner: "codex", reviewer: "claude-two" });
+  expect(moved).toMatchObject({ state: "in_review", owner: "codex", reviewer: "user" });
   expect(moved.history.at(-1)?.reviewerFailure).toMatchObject({ peer: "claude-review", cause: "no_verdict", head: done.refs.commit });
   const before = board.get(task.id);
   await expect(tasks.retryReviewer(task.id, "claude-review", failure, () => true)).rejects.toThrow();
@@ -112,6 +108,7 @@ test("current same-head reviewer failure records evidence and reroutes once with
 test("failure callbacks cannot mutate a changed head, revision, authority or private task", async () => {
   for (const change of ["head", "revision", "authority", "private", "after-await"] as const) {
     const { tasks, board, task } = await rig();
+    await tasks.assignTo(task.id, "claude-review", "user", false, "reviewer");
     const done = await tasks.done("codex", task.id, "ready");
     if (change === "head") board.update(task.id, "user", "lifecycle", { refs: { commit: "b".repeat(40) } });
     if (change === "revision") board.update(task.id, "user", "reviewer changed", { reviewer: done.reviewer });
@@ -124,25 +121,30 @@ test("failure callbacks cannot mutate a changed head, revision, authority or pri
   }
 });
 
-test("verdict family and rotation reason come from host assignment history", async () => {
+test("verdict records the named reviewer and fresh context", async () => {
   const { tasks, task } = await rig({ reviewContext: () => "fresh" });
+  await tasks.assignTo(task.id, "claude-review", "user", false, "reviewer");
   await tasks.done("codex", task.id, "ready");
   const approved = await tasks.review("claude-review", task.id, "approved", "checked");
-  expect(approved.history.findLast(row => row.event === "approved")).toMatchObject({ reviewerFamily: "claude", reviewerReason: "implementer skip", reviewContext: "fresh" });
+  expect(approved.history.findLast(row => row.event === "approved")).toMatchObject({ by: "claude-review", reviewContext: "fresh", reviewedHead: "a".repeat(40) });
 });
 
 test("a new same-head review round may retry a recovered reviewer", async () => {
   const { tasks, task } = await rig();
+  await tasks.assignTo(task.id, "claude-review", "user", false, "reviewer");
   const done = await tasks.done("codex", task.id, "ready");
   await tasks.retryReviewer(task.id, "claude-review", { head: done.refs.commit, flowRevision: done.history.length, cause: "start_failed" }, () => true);
-  await tasks.review("claude-two", task.id, "changes_requested", "fix the item", ["fix the item"]);
+  await tasks.review("user", task.id, "changes_requested", "fix the item", ["fix the item"]);
+  await tasks.assignTo(task.id, "claude-review", "user", false, "reviewer");
   expect((await tasks.done("codex", task.id, "fixed")).reviewer).toBe("claude-review");
 });
 
 test("public history exposes bounded host selection data and private tasks omit it", async () => {
   const { tasks, board, task } = await rig();
+  await tasks.assignTo(task.id, "claude-review", "user", false, "reviewer");
   const done = await tasks.done("codex", task.id, "ready");
-  expect((tasks.publicView(done).history as { reviewerFamily?: string }[]).at(-1)?.reviewerFamily).toBe("claude");
+  const legacy = board.update(done.id, "user", "answer", {}, undefined, { reviewerFamily: "claude" });
+  expect((tasks.publicView(legacy).history as { reviewerFamily?: string }[]).at(-1)?.reviewerFamily).toBe("claude");
   const before = board.get(task.id);
   expect(() => board.update(task.id, "user", "invalid", {}, undefined, { reviewerFamily: "a".repeat(65) })).toThrow("reviewer metadata");
   expect(board.get(task.id)).toEqual(before);
@@ -150,65 +152,22 @@ test("public history exposes bounded host selection data and private tasks omit 
   expect(tasks.publicView(privateTask).history).toBeUndefined();
 });
 
-test("each failed candidate is attempted once per round and final exhaustion remains human review", async () => {
-  const { tasks, task } = await rig();
-  let current = await tasks.done("codex", task.id, "ready");
-  for (const peer of ["claude-review", "claude-two", "codex-review"]) {
-    expect(current.reviewer).toBe(peer);
-    current = await tasks.retryReviewer(task.id, peer, { head: current.refs.commit, flowRevision: current.history.length, cause: "start_failed" }, () => true);
-  }
-  expect(current).toMatchObject({ state: "in_review", reviewer: "user" });
-  expect(current.history.filter(entry => entry.reviewerFailure)).toHaveLength(3);
-  expect(tasks.resultLine(current)).toContain("blocked: no reviewer can run");
-});
-
-test("unavailable-only declarations keep done in human review with an omitted pool setting", async () => {
-  const { tasks, task, bus } = await rig({ instances: () => ({ "agy-review": { kind: "agy", roles: ["reviewer"], start_mode: "headless", review_mode: "fresh" } }), roles: { "agy-review": ["reviewer"] }, review: { adaptive: false, min_reviews: 5 } });
-  const unavailable = new Reviewer("agy-review"); bus.add(unavailable); await unavailable.start();
-  const done = await tasks.done("codex", task.id, "ready");
-  expect(done).toMatchObject({ state: "in_review", reviewer: "user" });
-  expect(done.history.at(-1)?.reviewBlocked).toBe(true);
-  expect(tasks.explain(task.id).join("\n")).toContain("agy is an implementer peer (#485)");
-});
-
 test("retry accepts bounded free-text commit refs and ignores unrelated bookkeeping", async () => {
   const { tasks, board, task } = await rig();
+  await tasks.assignTo(task.id, "claude-review", "user", false, "reviewer");
   const done = await tasks.done("codex", task.id, "ready", { commit: "release candidate for review" });
   board.update(task.id, "user", "answer", {}, "bookkeeping");
   const moved = await tasks.retryReviewer(task.id, "claude-review", { head: done.refs.commit, flowRevision: done.history.length, cause: "no_verdict" }, () => true);
-  expect(moved).toMatchObject({ reviewer: "claude-two", state: "in_review" });
+  expect(moved).toMatchObject({ reviewer: "user", state: "in_review" });
   expect(moved.history.at(-1)?.reviewerFailure?.head).toBe("release candidate for review");
 });
 
 test("retry is bound to its actual review request even when the reviewer and head are unchanged", async () => {
   const { tasks, board, task } = await rig();
+  await tasks.assignTo(task.id, "claude-review", "user", false, "reviewer");
   const done = await tasks.done("codex", task.id, "ready");
   board.update(task.id, "user", "reviewer changed", { reviewer: done.reviewer });
   const before = board.get(task.id);
   await expect(tasks.retryReviewer(task.id, "claude-review", { head: done.refs.commit, flowRevision: done.history.length, cause: "start_failed" }, () => true)).rejects.toThrow();
   expect(board.get(task.id)).toEqual(before);
-});
-
-test("optional pool fallback records its blocked walk and planner identity without marking the task blocked", async () => {
-  const { tasks, task, peers, bus } = await rig({ review: { adaptive: false, min_reviews: 5 }, roles: { claude: ["planner", "reviewer"], "claude-review": ["reviewer"], "claude-two": ["reviewer"], "codex-review": ["reviewer"] } });
-  const planner = new Reviewer("claude"); bus.add(planner); await planner.start();
-  for (const id of ["claude-review", "claude-two", "codex-review"]) await peers[id]!.stop();
-  const done = await tasks.done("codex", task.id, "ready");
-  expect(done).toMatchObject({ reviewer: "claude", state: "in_review" });
-  expect(done.history.at(-1)).toMatchObject({ reviewerFamily: "claude", reviewerReason: "unavailable skip" });
-  expect(done.history.at(-1)?.reviewBlocked).toBeUndefined();
-  expect(done.history.at(-1)?.note).toContain("no reviewer can run");
-  expect(done.history.at(-1)?.note).toContain("claude-review");
-});
-
-
-test("same-family planner fallback records the same reason in history and note", async () => {
-  const { tasks, task, peers, bus } = await rig({ review: { adaptive: false, min_reviews: 5 }, roles: { codex: ["implementer"], "claude-review": ["reviewer"], "claude-two": ["reviewer"], "codex-review": ["reviewer"], "codex-planner": ["planner", "reviewer"] }, instances: () => ({ "claude-review": { kind: "claude", roles: ["reviewer"], start_mode: "headless" }, "codex-planner": { kind: "codex", roles: ["planner", "reviewer"], start_mode: "headless" } }) });
-  for (const id of ["claude-review", "claude-two", "codex-review"]) await peers[id]!.stop();
-  const planner = new Reviewer("codex-planner");
-  bus.add(planner); await planner.start();
-  const done = await tasks.done("codex", task.id, "ready");
-  expect(done).toMatchObject({ reviewer: "codex-planner", state: "in_review" });
-  expect(done.history.at(-1)).toMatchObject({ reviewerFamily: "codex", reviewerReason: "same-family fallback" });
-  expect(done.history.at(-1)?.note).toContain("sameFamilyFallback=true");
 });

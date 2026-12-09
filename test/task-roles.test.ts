@@ -48,6 +48,7 @@ test("task role persists and accompanies reassignment and review without changin
   const states = { claude: "idle", codex: "idle", kimi: "idle", local: "idle" } as const, routing = loadRouting(dir);
   const { role: _role, ...without } = task; expect(assign(task, states, routing)).toEqual(assign(without, states, routing)); expect(tasks.explain(task.id).join("\n")).toContain("task role backend-engineer (guidance only)");
   await tasks.assignTo(task.id, "kimi", "user"); await until(() => peers.kimi!.got.length > 0); expect(peers.kimi!.got.at(-1)!.body).toContain("Task role backend-engineer");
+  await tasks.assignTo(task.id, "claude", "user", true, "reviewer");
   tasks.accept("kimi", task.id); await tasks.done("kimi", task.id, "Implemented and checked"); await until(() => peers.claude!.got.some(env => env.kind === "review"));
   const review = peers.claude!.got.find(env => env.kind === "review")!.body; expect(review).toContain(catalog.roles.get("backend-engineer")!.review); expect(review).not.toContain("## Scope");
   const reopened = new Board(join(dir, "hub.db")); expect(reopened.get(task.id)!.role).toBe("backend-engineer"); reopened.close(); expect(board.get(task.id)!.owner).toBe("kimi");

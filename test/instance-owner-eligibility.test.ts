@@ -15,10 +15,10 @@ type Options = NonNullable<Parameters<typeof assign>[3]> & { ownerIsolation?: Re
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
-test("I2 reviewer-only declared extras remain reviewers but never beat a busy base owner for write work", () => {
+test("I2 reviewer-only declared extras never become automatic reviewers or beat a busy base owner for write work", () => {
   const result = assign({ class: "implement", signals: [] }, { codex: "busy", "codex-review": "idle" }, routing,
     { instances, roles: { "codex-review": ["reviewer"] }, ownerIsolation: { "codex-review": false } } as Options);
-  expect(result.owner).toBe("codex"); expect(result.reviewer).toBe("codex-review");
+  expect(result.owner).toBe("codex"); expect(result.reviewer).toBeUndefined();
   expect(result.refusals).toContainEqual(expect.objectContaining({ peer: "codex-review", role: "owner", code: "owner-admission" }));
 });
 

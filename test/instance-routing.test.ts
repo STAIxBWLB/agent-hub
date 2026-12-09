@@ -61,28 +61,22 @@ test("I2 mapped metadata keeps roster, pull-only, capability, PII and native pol
   expect(spec.refusals).toContainEqual(expect.objectContaining({ peer: "codex-a", code: "spec" }));
 });
 
-test("I2 an eligible busy other-family reviewer wins over an idle same-family sibling", () => {
-  const result = choose({ "codex-a": "idle", "codex-b": "idle", "kimi-a": "busy" }, { instances, candidates: ["codex-a"] }, ["codex"], ["codex", "kimi"]);
-  expect(result).toMatchObject({ owner: "codex-a", reviewer: "kimi-a" });
-  expect(result).not.toHaveProperty("sameFamilyFallback");
-});
-
 test("I2 a named same-family reviewer cannot bypass an eligible other family", () => {
   const result = choose({ "codex-a": "idle", "codex-b": "idle", "kimi-a": "busy" }, { instances, candidates: ["codex-a"], namedReviewer: "codex-b" }, ["codex"], ["codex", "kimi"]);
   expect(result.owner).toBe("codex-a"); expect(result.reviewer).toBeUndefined();
   expect(result.refusals).toContainEqual(expect.objectContaining({ peer: "codex-b", role: "reviewer", code: "family" }));
 });
 
-test("I2 same-family review is recorded only after all other families are ineligible", () => {
-  const result = choose({ "codex-a": "idle", "codex-b": "busy", "kimi-a": "idle" }, { instances, candidates: ["codex-a"], offRoster: ["kimi-a"] }, ["codex"], ["codex", "kimi"]);
-  expect(result).toMatchObject({ owner: "codex-a", reviewer: "codex-b", sameFamilyFallback: true });
-  expect(result.trace.join("\n")).toContain("same-family fallback");
+test("I2 a named same-family reviewer is eligible when other families are unavailable", () => {
+  const result = choose({ "codex-a": "idle", "codex-b": "busy", "kimi-a": "idle" }, { instances, candidates: ["codex-a"], offRoster: ["kimi-a"], namedReviewer: "codex-b" }, ["codex"], ["codex", "kimi"]);
+  expect(result).toMatchObject({ owner: "codex-a", reviewer: "codex-b" });
+  expect(result.trace.join("\n")).toContain("reviewer: codex-b (named)");
   const roleOnly = choose({ "codex-a": "idle", "codex-b": "idle", "kimi-a": "busy" }, { instances, candidates: ["codex-a"], roles: { "kimi-a": ["reviewer"] } }, ["codex"], ["codex"]);
-  expect(roleOnly.reviewer).toBe("kimi-a");
+  expect(roleOnly.reviewer).toBeUndefined();
 });
 
-test("I2 no-instance assignment retains the complete legacy result and trace bytes", () => {
-  const expected = { owner: "codex", reviewer: "claude", fixedModel: "fixture", trace: ["class implement", "signals: none", "  owner candidate codex: idle", "owner: codex", "  reviewer candidates: [classes.review] peers claude, codex", "  reviewer candidate claude: idle", "  reviewer candidate codex: skipped, is the owner", "reviewer: claude"] };
+test("I2 no-instance assignment retains the exact owner result and trace", () => {
+  const expected = { owner: "codex", fixedModel: "fixture", trace: ["class implement", "signals: none", "  owner candidate codex: idle", "owner: codex"] };
   expect(choose({ codex: "idle", claude: "idle" })).toEqual(expected);
   expect(choose({ codex: "idle", claude: "idle" }, { instances: {}, load: { codex: 9 }, wip: { codex: 9 } })).toEqual(expected);
   expect(relayCandidates(["codex", "kimi"], false)).toEqual(["pi", "local", "codex", "kimi"]);
