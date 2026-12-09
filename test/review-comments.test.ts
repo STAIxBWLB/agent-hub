@@ -311,6 +311,7 @@ test("comment validators reject inert-array violations and malformed recovered a
 test("#1555 isolated results do not invalidate an in-flight completion check", async () => {
   for (const exit of [0, 1]) {
     const f = await fixture(true);
+    await f.tasks.assignTo(f.task.id, "claude", "user", true, "reviewer");
     await f.tasks.done("codex", f.task.id, "ready");
     await f.checkStart;
     f.tasks.recordCheckResult({ task: f.task.id, owner: "codex", check: "typecheck", sha: HEAD, exit, timed_out: false, cancelled: false, interrupted: false } as never);

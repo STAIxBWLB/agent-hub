@@ -121,6 +121,7 @@ test("review input remains excluded from memory through the completion call unti
   await deliveredReviewInput(f, "codex", f.task.id);
   f.markReviewObserverInput("codex"); // host current-turn provenance for the quote in the submitted summary
   const quote = "REVIEW_SUMMARY_QUOTE_CANARY";
+  await f.tasks.assignTo(f.task.id, "claude", "user", true, "reviewer");
   const done = await f.tasks.done("codex", f.task.id, `Addressed review in the review turn ${quote}`, undefined, undefined, undefined, [f.draft.id]);
   expect(done.reviewer).toBe("claude");
   expect(done.history.findLast(entry => entry.event === "done")?.note).toContain(`Addressed review in the review turn ${quote}`);

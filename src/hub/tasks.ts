@@ -37,7 +37,6 @@ import { studyProjection, type ResearchCampaignStatus } from "./research-campaig
 import type { ResearchCampaignRecord, ResearchUnitBinding, HandoffOutboundRow } from "./board.ts";
 import { HANDOFF_EVENTS, HANDOFF_KEY, HandoffRefusal, handoffRequestDigest, duplicateIssueTasks, duplicateRefusalText, followBackLine, handoffEventFor, parseHandoff, type HandoffEvent } from "./handoff.ts";
 import { taskShellBindingValid, type TaskShellBinding } from "./task-shell-command.ts";
-import type { ReviewBudgetSnapshot, ReviewGate, ReviewUnknownQuota } from "./review-budget.ts";
 import { buildTaskCodeSymbols, publicTaskCodeSymbols, taskCodeSymbolsDisjoint, HOST_CODE_SYMBOLS } from "./task-code-symbols.ts";
 import { normalizePlanSymbol, symbolsOverlap } from "./symbol-normalizer.ts";
 import { publicTestIntegrity, readTestIntegrity, testIntegrityBlockers, type TestIntegrity } from "./test-integrity.ts";
@@ -117,7 +116,7 @@ import type { ReviewCheckoutEvidence } from "./review-checkout.ts";
 import { DEFAULT_SPECS_CONFIG, type SpecsConfig } from "./specs-config.ts";
 import type { SpecsCheckReport, SpecsCoverReport } from "./specs.ts";
 import { definitionOf as builtinDefinitionOf } from "../adapters/registry.ts";
-import { ADAPTERS, DEFAULT_REVIEW_POOL, definitionOf, familyOf, type ProjectAdapterCatalog } from "../adapters/registry.ts";
+import { ADAPTERS, definitionOf, familyOf, type ProjectAdapterCatalog } from "../adapters/registry.ts";
 import { nextSweep, plannedStartPending, sweepRowCurrent, taskSweepConfig, taskWait, TASK_WAIT_MAX_MS, TASK_WAIT_REASON_MAX, type TaskSweepConfig, type SweepRecord, type OfflineEpisode } from "./task-sweep.ts";
 import { CiWatchers, pollCi, type CiOutcome, type CiRetryDecision, type CiShardRetry, type CiSnapshot, type CiWatch } from "./ci-watch.ts";
 import { acceptedSpecEdit, linkedReceipt, requiredCheckNames, openPrFor, readPrCostHistory, readReviewReadiness, reviewReadinessFromEvidence, type PrEvidence, type ReviewReadiness, readPlanIssueMetadata, canonicalStage, checklistOf, readSdlcPr, readSdlcPrHead, readSpecEdit, sdlcConfig, sdlcReceipt, sdlcStatus, specState, stageDefinition, lifecycleStage, type SdlcConfig, type MergeRecord, type ReadbackMergeRecord, sdlcGh, type SdlcGh, type SdlcStatus, type SpecEdit, type SpecState } from "./sdlc.ts";
@@ -1617,7 +1616,7 @@ export class Tasks {
   resultLine(task: Task, by?: PeerId): string {
     const base = `task #${task.id}: ${task.state}, owner ${task.owner ?? "none"}, reviewer ${task.reviewer ?? "none"}`;
     const noReview = task.class !== "review" && !task.reviewer && OPEN.includes(task.state) && !this.waitsFor(task).length
-      ? this.noReviewer(assign(task, this.states(), this.d.routing(), { candidates: task.owner ? [task.owner] : [], notReviewer: task.owner ?? undefined, ...this.weights(task.class, task) }))
+      ? this.noReviewer()
       : undefined;
     const held = task.owner ? peerEntry(this.d.held?.(), task.owner) : undefined;
     const holdText = held ? `${task.owner}'s queue is held (${held}); it receives the task once the hold is resolved` : undefined;
@@ -1751,7 +1750,7 @@ export class Tasks {
     const held = this.d.held?.();
     const workload = this.instanceRouting(ownerIsolation);
     const peers = workload.instances ? [...new Set([...(this.d.adapterCatalog?.definitions ?? ADAPTERS).map(adapter => adapter.kind), ...Object.keys(workload.instances), ...this.d.bus.peers.keys()])] : (this.d.adapterCatalog?.definitions ?? ADAPTERS).map(adapter => adapter.kind);
-    return { ...workload, ...this.contextRouting(), ...this.queueRouting([...new Set([...peers, ...this.d.bus.peers.keys()])]), reviewPool: { pool: this.d.review?.pool ?? DEFAULT_REVIEW_POOL, rerotate: this.d.review?.rerotate, required: this.d.review?.pool !== undefined, ...(this.d.review?.same_family === "never" ? { sameFamily: "never" as const } : {}) }, ...(this.d.capabilities ? { capabilities: this.d.capabilities(), repository: this.d.repository } : {}), pullOnly: [...this.d.bus.peers.values()].filter(peer => (this.d.adapterCatalog?.definitionOf ?? definitionOf)(peer.id, workload.instances)?.attach?.pullOnlyForms?.length && peer.pullOnly).map(peer => peer.id), offRoster: peers.filter(peer => !this.d.bus.isRostered(peer)), ...(failing ? { failing } : {}), ...(held ? { held } : {}), ...(this.d.roles ? { roles: this.d.roles } : {}) };
+    return { ...workload, ...this.contextRouting(), ...this.queueRouting([...new Set([...peers, ...this.d.bus.peers.keys()])]), reviewPool: { pool: [], ...(this.d.review?.same_family === "never" ? { sameFamily: "never" as const } : {}) }, ...(this.d.capabilities ? { capabilities: this.d.capabilities(), repository: this.d.repository } : {}), pullOnly: [...this.d.bus.peers.values()].filter(peer => (this.d.adapterCatalog?.definitionOf ?? definitionOf)(peer.id, workload.instances)?.attach?.pullOnlyForms?.length && peer.pullOnly).map(peer => peer.id), offRoster: peers.filter(peer => !this.d.bus.isRostered(peer)), ...(failing ? { failing } : {}), ...(held ? { held } : {}), ...(this.d.roles ? { roles: this.d.roles } : {}) };
   }
 
   private reviewHead(task: Task): string | undefined { return task.refs.commit ?? task.sdlc?.head ?? task.sdlc?.localHead; }
@@ -1788,48 +1787,9 @@ export class Tasks {
     return head;
   }
 
-  private reviewPoolOptions(task: Task) {
-    const head = this.reviewHead(task);
-    const round = task.state === "in_review" ? task.history.slice(task.history.findLastIndex(entry => entry.event === "done") + 1) : [];
-    const failed = [...new Set(round.flatMap(entry => entry.reviewerFailure?.head === head && entry.reviewerFailure && entry.reviewerFailure.cause !== "quota" ? [entry.reviewerFailure.peer] : []))];
-    const gate = this.d.review?.gate;
-    const budget: ReviewBudgetSnapshot | undefined = gate === undefined ? undefined : { gate, unknownQuota: this.d.review?.unknown_quota, now: this.d.now?.() ?? Date.now(), readings: this.d.quota?.() ?? {}, paused: {}, ...this.d.reviewBudget?.() };
-    const wait = this.priorReviewerQuotaWait(task), now = this.d.now?.() ?? Date.now();
-    return { waitForReset: !wait || now < wait.deadline, pool: this.d.review?.pool ?? DEFAULT_REVIEW_POOL, rerotate: this.d.review?.rerotate, failed, required: this.d.review?.pool !== undefined, ...(budget ? { budget } : {}), ...(this.d.review?.same_family === "never" ? { sameFamily: "never" as const } : {}) };
-  }
-
   private manuallyNamedReviewer(task: Task): boolean {
     const event = task.history.findLast(entry => ["reviewer changed", "assigned", "reassigned", "escalated"].includes(entry.event));
     return event?.event === "reviewer changed" && event.reason === "manual";
-  }
-
-  private poolReview(task: Task, refs?: TaskRefs): Assignment | undefined {
-    if (this.manuallyNamedReviewer(task) || this.isPii(task) || task.class === "review") return undefined;
-    const draft = { ...task, refs: { ...task.refs, ...cleanRefs(refs) } };
-    const weights = this.weights(task.class, draft);
-    const selection = assign(draft, this.states(), this.d.routing(), { ...weights, candidates: [], ...(task.owner ? { notReviewer: task.owner } : {}) });
-    const heldSelection = task.reviewer === USER && task.history[this.reviewRequestRevision(task) - 1]?.queueReviewHeld === true;
-    const previous = task.reviewer && task.reviewer !== USER ? assign(draft, this.states(), this.d.routing(), { ...weights, candidates: [], namedReviewer: task.reviewer, ...(task.owner ? { notReviewer: task.owner } : {}) }) : undefined;
-    const queueRefused = previous?.refusals?.some(row => row.role === "reviewer" && row.peer === task.reviewer && isQueuePressureCode(row.code));
-    const newlyBlocked = selection.reviewBlocked && selection.refusals?.some(row => row.role === "reviewer" && isQueuePressureCode(row.code));
-    return selection.reviewSelection || queueRefused || newlyBlocked || heldSelection ? selection : undefined;
-  }
-
-  private reviewMetadata(assignment?: Assignment, task?: Task): ReviewerHistory {
-    const choice = assignment?.reviewSelection;
-    const family = choice && assignment?.plannerFallback && assignment.reviewer ? (this.d.adapterCatalog?.familyOf ?? familyOf)(assignment.reviewer, this.d.instances?.()) : choice?.family;
-    const reason = choice && assignment?.plannerFallback
-      ? assignment.sameFamilyFallback ? "same-family fallback" as const : "unavailable skip" as const
-      : choice?.reason;
-    const queueReviewHeld = task !== undefined && !this.isPii(task) && assignment?.reviewer === USER && assignment.reviewBlocked === true
-      && assignment.refusals?.some(row => row.role === "reviewer" && isQueuePressureCode(row.code));
-    const queueReviewBinding = task ? this.queueReviewBinding(task) : undefined;
-    const quota = choice?.quotaWait;
-    const now = this.d.now?.() ?? Date.now(), prior = task ? this.priorReviewerQuotaWait(task) : undefined;
-    const reviewerQuotaWait = quota && task && !this.isPii(task) && task.state === "in_review"
-      ? { created: task.created, binding: this.queueReviewBinding(task), since: prior?.since ?? now,
-        deadline: prior?.deadline ?? Math.floor(now + this.sweepConfig.review_min * 60_000), resetAt: quota.resetsAt } : undefined;
-    return { ...(reviewerQuotaWait ? { reviewerQuotaWait } : {}), ...(family ? { reviewerFamily: family } : {}), ...(reason ? { reviewerReason: reason } : {}), ...(assignment?.reviewBlocked ? { reviewBlocked: true } : {}), ...(queueReviewHeld ? { queueReviewHeld: true as const, ...(queueReviewBinding !== undefined ? { queueReviewBinding } : {}) } : {}) };
   }
 
   /**
@@ -1880,7 +1840,7 @@ export class Tasks {
     const entryDiagnostic = task ? this.entryDiagnostic(task) : undefined;
     const quota = this.d.quota?.();
     const health = projectedHealth ?? this.health(), clock = health.now ?? now;
-    return { ...health, ...(entryDiagnostic ? { entryDiagnostic } : {}), ...(task && this.hasPersonReservation(task) && task.reserved ? { queueReservedHold: task.reserved } : {}), planners: this.plannerHolders(), ...(task ? { reviewPool: this.reviewPoolOptions(task), ...(task.planner ? { keptPlanner: task.planner } : {}) } : {}), now: clock, demoted: this.demoted(cls, clock), reviews: this.reviewRecord(cls), ...(quota ? { quota, pacing: Object.fromEntries(Object.entries(quota).map(([peer, q]) => [peer, { ...(q.pace !== undefined ? { pace: q.pace } : {}) }])) } : {}), ...(this.d.review?.adaptive ? { adaptive: { min: this.d.review.min_reviews } } : {}) };
+    return { ...health, ...(entryDiagnostic ? { entryDiagnostic } : {}), ...(task && this.hasPersonReservation(task) && task.reserved ? { queueReservedHold: task.reserved } : {}), planners: this.plannerHolders(), ...(task?.planner ? { keptPlanner: task.planner } : {}), now: clock, demoted: this.demoted(cls, clock), ...(quota ? { quota, pacing: Object.fromEntries(Object.entries(quota).map(([peer, q]) => [peer, { ...(q.pace !== undefined ? { pace: q.pace } : {}) }])) } : {}) };
   }
 
   /**
@@ -3279,34 +3239,19 @@ export class Tasks {
     return `; reserved owner ${task.reserved} passed over: ${a.unreserved}`;
   }
 
-  /** Why the task will approve directly at done: no reviewer could be picked, and who was skipped (issue #92). */
-  private noReviewer(a: Assignment): string {
-    if (a.reviewBlocked) return "blocked: no reviewer can run";
-    const skipped = a.trace.flatMap((l) => {
-      const m = /^ {2}reviewer candidate (\S+): skipped, (.*)$/.exec(l);
-      return m ? [`${m[1]} (${m[2]})`] : [];
-    });
-    return `no reviewer: done will approve directly${skipped.length ? ` (skipped: ${skipped.join("; ")})` : ""}`;
+  private noReviewer(): string {
+    return "no reviewer named";
   }
 
   private announceRouting(task: Task, a: Assignment): void {
-    if (task.class !== "review" && !a.reviewer) this.d.notify(`task ${this.publicTitle(task)}: ${this.noReviewer(a)}`);
+    if (task.class !== "review" && !task.reviewer) this.d.notify(`task ${this.publicTitle(task)}: ${this.noReviewer()}`);
     const hold = a.owner ? peerEntry(this.d.held?.(), a.owner) : undefined;
     if (hold) this.d.notify(`task ${this.publicTitle(task)}: ${a.owner}'s queue is held (${hold}); the task arrives once the hold is resolved`);
   }
 
   private assignmentNote(note: string, assignment: Assignment): string {
-    const tagged = assignment.sameFamilyFallback ? `${note}; sameFamilyFallback=true` : note;
-    const pool = assignment.reviewSelection, metadata = this.reviewMetadata(assignment);
-    const walk = pool?.blocked ? pool.walk.slice(0, 16).map(row => {
-      const reason = this.nameable(row.reason) ? Array.from(sanitize(row.reason).replace(/\s+/g, " ")).slice(0, 160).join("") : "[withheld]";
-      return `${row.id || row.kind}: ${reason}`;
-    }).join("; ") + (pool.walk.length > 16 ? `; +${pool.walk.length - 16} walk entries` : "") : "";
-    const admission = pool?.admissionRule ? this.nameable(pool.admissionRule) ? Array.from(sanitize(pool.admissionRule).replace(/\s+/g, " ")).slice(0, 160).join("") : "[withheld]" : undefined;
-    const recorded = pool ? `${tagged}; reviewerFamily=${metadata.reviewerFamily ?? "none"}; reviewerReason=${metadata.reviewerReason ?? pool.blocked}${pool.blocked ? `; pool=${pool.blocked}; walk: ${walk}` : ""}${admission ? `; reviewerQuotaRule=${admission}` : ""}` : tagged;
-    const quota = pool?.quotaWait ? `; quota wait: ${pool.quotaWait.candidates.map(row => `${row.id} ${row.state}, reset ${new Date(row.resetsAt).toISOString()}`).join("; ")}` : "";
     const pace = assignment.pace ? `; pace ${Object.entries(assignment.pace.paces).map(([peer, value]) => `${peer}=${value}`).join(", ")} (${assignment.pace.reason})` : "";
-    return assignment.plannerFallback ? `${recorded}; reviewer=planner (fallback)${quota}${pace}` : recorded + quota + pace;
+    return note + pace;
   }
 
   /** A later move to another owner means the caller's assignment was superseded, so its success tail is not authoritative. */
@@ -3400,16 +3345,17 @@ export class Tasks {
     opts.plannerPull?.guard();
     const assignmentNote = this.assignmentNote(`${opts.note ?? `to ${a.owner}`}${passed}`, a);
     const binding = this.plannerBinding(task, a, !!opts.plannerPull);
-    const assignmentExtra = { ...this.reviewMetadata(a, task), ...(binding ? { plannerReason: binding.plannerReason } : {}), ...(profile ? { profile } : {}), ...(opts.reason ? { reason: opts.reason } : {}), ...(lasting ? { from: task.owner! } : {}), ...(opts.conductorManual ? { conductorManual: true as const } : {}) };
+    const assignmentExtra = { ...(binding ? { plannerReason: binding.plannerReason } : {}), ...(profile ? { profile } : {}), ...(opts.reason ? { reason: opts.reason } : {}), ...(lasting ? { from: task.owner! } : {}), ...(opts.conductorManual ? { conductorManual: true as const } : {}) };
     opts.current?.();
     const current = this.d.board.get(task.id) ?? task;
     if (by === HUB && !current.owner && ["backlog", "proposed"].includes(current.state) && plannedStartPending(current, this.d.now?.() ?? Date.now())) throw new PreEffectToolRefusal("planned start is in the future");
     if (opts.withdrawPreviousOffer && !sweepRowCurrent(task, current)) return current;
     this.studyDispatchCheck(current, a.owner);
+    const reviewer = a.reviewer ?? (current.reviewer === a.owner ? USER : current.reviewer);
     const next = opts.plannerPull
-      ? this.d.board.pullAssigned(task.id, by, a.owner, opts.plannerPull.revision, opts.plannerPull.note, opts.plannerPull.withheld, a.reviewer ?? null, assignmentNote, assignmentExtra, task.history.length, binding)
-      : this.d.board.update(task.id, by, opts.event ?? "assigned", { owner: a.owner, reviewer: a.reviewer ?? null, ...(binding ? { planner: binding.planner } : {}), ...(opts.roster && task.state === "in_progress" ? { state: "proposed" as const } : {}), ...(opts.event === "escalated" ? { rejections: 0 } : {}), ...(opts.override && task.reserved ? { reserved: null } : {}) }, assignmentNote, assignmentExtra, opts.expectedFlowRevision);
-    this.queueReviewWritten(next);
+      ? this.d.board.pullAssigned(task.id, by, a.owner, opts.plannerPull.revision, opts.plannerPull.note, opts.plannerPull.withheld, reviewer ?? null, assignmentNote, assignmentExtra, task.history.length, binding)
+      : this.d.board.update(task.id, by, opts.event ?? "assigned", { owner: a.owner, reviewer: reviewer ?? null, ...(binding ? { planner: binding.planner } : {}), ...(opts.roster && task.state === "in_progress" ? { state: "proposed" as const } : {}), ...(opts.event === "escalated" ? { rejections: 0 } : {}), ...(opts.override && task.reserved ? { reserved: null } : {}) }, assignmentNote, assignmentExtra, opts.expectedFlowRevision);
+    this.reviewQuotaTaskChanged(next);
     if (opts.plannerPull) this.planningRecorded({ by, task: next.id, fields: ["pull", "reserved"], revision: next.planningRevision! });
     // What calibration reads (issue #109): routing chose the first owner (no single named candidate, no claim; not an
     // escalation, relay or reassignment of work already begun), and the work overlaps another owner's task not started
@@ -3444,6 +3390,7 @@ export class Tasks {
         this.announceOverlap(next, hits);
         this.tellEarlierOwners(next, hits);
       }
+      this.withdrawRoleRequest(current, next, "reviewer");
       this.announceRouting(next, a);
       if (!opts.claim || a.owner !== by) await this.sendTask(next, a, opts.context, this.overlaps(next, true, hits), opts.contextWithheld, deliveryAuthority);
     } catch (e) {
@@ -3553,7 +3500,7 @@ export class Tasks {
     const pii = this.isPii(task), delivery = { ...a, reviewer: task.reviewer ?? undefined };
     const rejected = task.history.filter((h) => h.event === "changes_requested").map((h) => `- ${h.by}: ${this.screen(task, h.note ?? "", "review note", delivery.owner, h.withheld)}`);
     const handoff = context && !pii ? this.screen(task, context, "handoff", delivery.owner, contextWithheld).slice(0, 3000) : "";
-    const facts = [`class ${profileTaskLabel(task)}`, delivery.owner && (this.d.adapterCatalog?.definitionOf ?? definitionOf)(delivery.owner, this.d.instances?.())?.routing?.backendLabel ? `backend ${(this.d.adapterCatalog?.definitionOf ?? definitionOf)(delivery.owner, this.d.instances?.())!.routing!.backendLabel}/${delivery.piBackend ?? "dgx"}` : "", task.refs.paths?.length ? `paths ${task.refs.paths.join(", ")}` : "", task.refs.branch ? `branch ${task.refs.branch}` : "", delivery.reviewer ? `reviewer ${delivery.reviewer}` : task.class === "review" ? "no reviewer" : this.noReviewer(delivery)].filter(Boolean).join("; ");
+    const facts = [`class ${profileTaskLabel(task)}`, delivery.owner && (this.d.adapterCatalog?.definitionOf ?? definitionOf)(delivery.owner, this.d.instances?.())?.routing?.backendLabel ? `backend ${(this.d.adapterCatalog?.definitionOf ?? definitionOf)(delivery.owner, this.d.instances?.())!.routing!.backendLabel}/${delivery.piBackend ?? "dgx"}` : "", task.refs.paths?.length ? `paths ${task.refs.paths.join(", ")}` : "", task.refs.branch ? `branch ${task.refs.branch}` : "", delivery.reviewer ? `reviewer ${delivery.reviewer}` : task.class === "review" ? "no reviewer" : this.noReviewer()].filter(Boolean).join("; ");
     const plan = planText(task.plan);
     const body = [
       `Task #${task.id} [${profileTaskLabel(task)}] ${task.title}`,
@@ -3728,10 +3675,6 @@ export class Tasks {
     this.queuePressureKnown = true; this.queuePressureGeneration++;
     this.scheduleQueuePressureRecheck();
   }
-  private queueReviewWritten(task: Task): void {
-    this.reviewQuotaTaskChanged(task);
-    if (task.state === "in_review" && task.reviewer === USER && task.history.at(-1)?.queueReviewHeld) this.markQueuePressureCandidate();
-  }
   private queuePressureAdmitted(): boolean {
     try { return !this.queuePressureStopped && !this.d.sweepHeld?.() && !this.d.bus.isRecoveryHeld && !this.d.bus.storageError; }
     catch { return false; }
@@ -3746,7 +3689,7 @@ export class Tasks {
       this.queuePressureQueued = false;
       if (!this.queuePressureAdmitted()) return;
       this.queuePressureDirty = false;
-      const pass = this.queuePressurePass ??= { ownerAfter: 0, reviewAfter: 0, ownerDone: false, reviewDone: false, retained: false, generation: this.queuePressureGeneration };
+      const pass = this.queuePressurePass ??= { ownerAfter: 0, ownerDone: false, retained: false, generation: this.queuePressureGeneration };
       this.queuePressureRunning = true;
       let failed = false;
       void this.recheckQueuePressureBatch(pass).catch(() => {
@@ -3757,7 +3700,7 @@ export class Tasks {
         this.queuePressureRunning = false;
         if (!this.queuePressureAdmitted()) { this.queuePressurePass = undefined; return; }
         if (failed) return;
-        if (this.queuePressurePass && (!pass.ownerDone || !pass.reviewDone)) {
+        if (this.queuePressurePass && !pass.ownerDone) {
           this.queuePressureContinuation = setImmediate(() => { this.queuePressureContinuation = undefined; this.scheduleQueuePressureRecheck(); });
           this.queuePressureContinuation.unref?.();
           return;
@@ -3782,11 +3725,6 @@ export class Tasks {
   }
   private queueReviewBinding(task: Task): string {
     return createHash("sha256").update(JSON.stringify([this.reviewHead(task) ?? null, task.refs.repo ?? null, task.sdlc?.repo ?? null, task.sdlc?.pr ?? null])).digest("hex");
-  }
-  private queueReviewHeld(task: Task): boolean {
-    if (task.state !== "in_review" || task.reviewer !== USER || this.isPii(task) || this.manuallyNamedReviewer(task)) return false;
-    const role = task.history[this.reviewRequestRevision(task) - 1];
-    return role?.queueReviewHeld === true && role.queueReviewBinding === this.queueReviewBinding(task);
   }
   private async recheckQueuePressureBatch(pass: QueuePressurePass): Promise<void> {
     if (!this.queuePressureAdmitted()) return;
@@ -3839,42 +3777,6 @@ export class Tasks {
         } else this.d.board.clearStall(task.id);
       }
     }
-    if (!pass.reviewDone && this.queuePressureAdmitted()) {
-      const ids = this.d.board.humanReviewPage(pass.reviewAfter, QUEUE_RECHECK_PAGE);
-      pass.reviewAfter = ids.at(-1) ?? pass.reviewAfter; pass.reviewDone = ids.length < QUEUE_RECHECK_PAGE;
-      for (const id of ids) {
-        if (!this.queuePressureAdmitted()) return;
-        const task = this.d.board.get(id);
-        if (!task || !this.queueReviewHeld(task)) continue;
-        const reviewer = await this.recheckQueueReview(task);
-        if (!this.queuePressureAdmitted()) return;
-        const latest = this.d.board.get(id);
-        if (!reviewer && latest && this.queueReviewHeld(latest)) pass.retained = true;
-      }
-    }
-  }
-  private async recheckQueueReview(before: Task): Promise<PeerId | undefined> {
-    const revision = this.reviewRequestRevision(before), head = this.reviewHead(before), owner = before.owner;
-    const valid = () => {
-      if (!this.queuePressureAdmitted()) throw new PreEffectToolRefusal("queue-pressure retry is no longer admitted");
-      const task = this.need(before.id, false, true);
-      if (!this.queueReviewHeld(task) || this.reviewRequestRevision(task) !== revision || this.reviewHead(task) !== head || task.owner !== owner) throw new PreEffectToolRefusal("queue-held review changed");
-      return task;
-    };
-    const choose = (task: Task) => assign(task, this.states(), this.d.routing(), { ...this.weights(task.class, task), candidates: [], ...(task.owner ? { notReviewer: task.owner } : {}) });
-    const initial = choose(valid());
-    if (!initial.reviewer || initial.reviewer === USER || initial.reviewBlocked) return undefined;
-    try {
-      const admission = await this.reviewRequestAdmission(before, undefined, true, before.owner ?? USER, undefined, () => { valid(); return true; });
-      const task = valid(), selection = choose(task), reviewer = selection.reviewer;
-      if (!reviewer || reviewer === USER || selection.reviewBlocked) return undefined;
-      valid();
-      const next = this.d.board.update(task.id, HUB, "reviewer changed", { reviewer }, this.assignmentNote("queue pressure cleared", selection), this.reviewMetadata(selection), task.history.length);
-      this.heldReviews.delete(next.id);
-      // The current head is unchanged; its watcher reads the live reviewer at completion.
-      this.releaseNotice(`task #${next.id}: queued review request unavailable`, () => this.sendReview(next, reviewer, "", admission));
-      return reviewer;
-    } catch { return undefined; }
   }
 
   /** Guidance is separate from candidate choice: offers retain their existing plan-only gate. */
@@ -6571,29 +6473,25 @@ export class Tasks {
     const submittedCommit = cleanRefs(refs).commit;
     const draft = refresh ?? (submittedCommit && /^[a-f0-9]{40}$/.test(submittedCommit) ? { commit: submittedCommit } : undefined);
     task = this.completionDraft(task, draft);
-    let selection = this.poolReview(task, refs);
-    let reviewer = selection?.reviewer ?? task.reviewer ?? (refresh?.state === "approved" ? USER : undefined), reviewEvidence: PrEvidence | undefined;
+    let reviewer = task.reviewer ?? (refresh?.state === "approved" || this.d.arevReview && task.class !== "review" && !this.isPii(task) ? USER : undefined), reviewEvidence: PrEvidence | undefined;
     if (this.d.sdlc && this.d.sdlc.config().mode !== "off" && gated !== (reviewer ? "review" : "approval")) {
       // #1435: the head this done submits is the head the gate compares with the PR. `refs.commit` still holds the earlier head until the done is written, so an approval-path gate (no reviewer after an escalation) would refuse the very head its refusal names.
       reviewEvidence = await this.lifecycleGate(draft?.commit ? { ...task, refs: { ...task.refs, commit: draft.commit } } : task, reviewer ? "review" : "approval");
       requestCheck();
       task = this.withLink(this.completionDraft(this.completionCurrent(task.id, by, false, refresh), draft), link, refs);
       if (specInspection && asyncCheckCompletion && this.refreshAsyncSpecInspection(specInspection, task, by)) { this.requestSpecRefile(task); return task; }
-      selection = this.poolReview(task, refs);
-      reviewer = selection?.reviewer ?? task.reviewer ?? (refresh?.state === "approved" ? USER : undefined);
+      reviewer = task.reviewer ?? (refresh?.state === "approved" || this.d.arevReview && task.class !== "review" && !this.isPii(task) ? USER : undefined);
     }
-    // A delayed local check needs a new readback; a completion-selected reviewer also needs optional facts in off mode.
+    // A delayed local check needs a new readback. Prepare optional code facts in off mode too.
     if (!admission && ((reviewer && (this.d.sdlc?.config().mode ?? "off") !== "off") || this.d.prepareReviewBrief)) {
       admission = await this.reviewRequestAdmission(task, refs, false, by, reviewEvidence, undefined, staged => this.withLink(this.completionDraft(staged, draft), link, refs), !reviewer);
       requestCheck();
       task = this.withLink(this.completionDraft(this.completionCurrent(task.id, by, false, refresh), draft), link, refs);
       if (specInspection && asyncCheckCompletion && this.refreshAsyncSpecInspection(specInspection, task, by)) { this.requestSpecRefile(task); return task; }
     }
-    selection = this.poolReview(task, refs);
-    reviewer = selection?.reviewer ?? task.reviewer ?? (refresh?.state === "approved" ? USER : undefined);
+    reviewer = task.reviewer ?? (refresh?.state === "approved" || this.d.arevReview && task.class !== "review" && !this.isPii(task) ? USER : undefined);
     const reviewCost: ReviewCost | undefined = reviewer && task.plan && (task.plan.review || task.plan.ci)
       ? { ...cleanCostPlan(task.plan), ...(admission?.ready && admission.head ? { head: admission.head } : {}) } : undefined;
-    const routedSummary = selection?.reviewSelection && (selection.reviewSelection.blocked || selection.reviewSelection.admissionRule) ? `${summary ?? ""}\nReview routing: ${this.assignmentNote(selection.reviewSelection.blocked ? "pool unavailable" : "pool selected", selection)}`.trim() : summary;
     if (refresh?.state === "approved") {
       await this.unmergedForReopen(task, () => { requestCheck(); return this.completionCurrent(task.id, by, true, refresh); });
       task = this.withLink(this.completionDraft(this.completionCurrent(task.id, by, true, refresh), draft), link, refs);
@@ -6614,13 +6512,12 @@ export class Tasks {
     const noWrites = this.noWritesRecorded({ ...task, refs: storedRefs });
     const capacity = this.capacityBefore(task);
     reviewObserverExcluded ||= this.reviewObserverTurn(by, task.id);
-    const quotaWaiting = selection?.reviewSelection?.quotaWait !== undefined;
     // #1645 T2: the tier of the head this filing submits. The receipt a re-file starts from drops the tier the replaced filing carried, so a
     // tier is never read across heads; no `[risk]` table, no inventory for this head, or a head no gate read records none.
     // A done that `done()` already gated (#382) read that inventory once there, so its cached read is the one to classify (as the review request does).
     const risk = this.riskForFiling(reviewEvidence ?? this.planReads.get(task.id)?.evidence, requestHead);
-    const next = this.d.board.update(task.id, by, "done", { codeSymbols: this.observedCodeSymbols({ ...task, refs: storedRefs }), state: reviewer ? "in_review" : "approved", ...(selection || refresh?.state === "approved" ? { reviewer: quotaWaiting ? null : reviewer ?? USER } : {}), ...(task.sdlc ? { sdlc: { ...withoutRisk(task.sdlc), stage: lifecycleStage(this.d.sdlc?.config() ?? sdlcConfig(undefined), reviewer ? "review" : "merge"), ...(risk ? { risk } : {}) } } : {}), refs: completedRefs }, checkOutput ? `${routedSummary ?? ""}\n${checkOutput}`.trim() : routedSummary, { ...(resolvedReviewComments?.length ? { resolvedReviewComments: this.reviewCommentResolve(by, task, resolvedReviewComments) } : {}), ...this.planObservation(task), withheld: withheld || undefined, ...(specInspection?.report ? { specReport: specInspection.report, specRefBinding: this.specRefBinding({ refs: storedRefs }) } : {}), ...(noWrites ? { noWrites: true as const } : {}), ...this.reviewMetadata(selection, { ...task, state: "in_review", refs: storedRefs }), ...(reviewCost ? { reviewCost } : {}), ...(requestHead ? { requestHead } : {}), ...(records ? { deliverables: records } : {}) }, task.history.length, HOST_CODE_SYMBOLS);
-    this.queueReviewWritten(next);
+    const next = this.d.board.update(task.id, by, "done", { codeSymbols: this.observedCodeSymbols({ ...task, refs: storedRefs }), state: reviewer ? "in_review" : "approved", ...(reviewer !== task.reviewer ? { reviewer: reviewer ?? null } : {}), ...(task.sdlc ? { sdlc: { ...withoutRisk(task.sdlc), stage: lifecycleStage(this.d.sdlc?.config() ?? sdlcConfig(undefined), reviewer ? "review" : "merge"), ...(risk ? { risk } : {}) } } : {}), refs: completedRefs }, checkOutput ? `${summary ?? ""}\n${checkOutput}`.trim() : summary, { ...(resolvedReviewComments?.length ? { resolvedReviewComments: this.reviewCommentResolve(by, task, resolvedReviewComments) } : {}), ...this.planObservation(task), withheld: withheld || undefined, ...(specInspection?.report ? { specReport: specInspection.report, specRefBinding: this.specRefBinding({ refs: storedRefs }) } : {}), ...(noWrites ? { noWrites: true as const } : {}), ...(reviewCost ? { reviewCost } : {}), ...(requestHead ? { requestHead } : {}), ...(records ? { deliverables: records } : {}) }, task.history.length, HOST_CODE_SYMBOLS);
+    this.reviewQuotaTaskChanged(next);
     this.writePlannerNotices(next, capacity, next.state === "approved");
     this.heldReviews.delete(next.id);
     this.watchCi(next, !!reviewer && admission?.ready === true && admission.head === this.reviewHead(next));
@@ -6634,7 +6531,6 @@ export class Tasks {
       this.releaseNotice(`task ${this.publicTitle(next)} done by ${by}, no reviewer: approved`);
       await this.releaseDependents(next);
     }
-    else if (quotaWaiting) this.releaseNotice(`task ${this.publicTitle(next)}: waiting for reviewer quota reset`);
     else if (reviewer === USER) this.releaseNotice(`task ${this.publicTitle(next)} done by ${by}: review it in the ahub console (Tasks, select #${next.id}, press r) or with ahub review ${next.id} approved|changes_requested [note]`);
     else this.releaseNotice(`task ${this.publicTitle(next)}: could not send the review request to ${reviewer}`, () => this.sendReview(next, reviewer, "", admission));
     return next;
@@ -7066,11 +6962,6 @@ export class Tasks {
   private readonly reviewerQuotaTimers = new Map<number, { key: string; timer: ReturnType<typeof setTimeout> }>();
   private readonly reviewerQuotaRunning = new Set<number>();
   private reviewerQuotaStopped = false;
-  private priorReviewerQuotaWait(task: Task): NonNullable<ReviewerHistory["reviewerQuotaWait"]> | undefined {
-    const binding = this.queueReviewBinding(task), firstReview = task.history.findIndex(row => row.event === "done");
-    // Role routing before the first completion never starts a review deadline.
-    return firstReview < 0 ? undefined : task.history.slice(firstReview).findLast(row => row.reviewerQuotaWait?.created === task.created && row.reviewerQuotaWait.binding === binding)?.reviewerQuotaWait;
-  }
   private activeReviewerQuotaWait(task: Task): NonNullable<ReviewerHistory["reviewerQuotaWait"]> | undefined {
     const role = task.history[this.reviewRequestRevision(task) - 1];
     return task.state === "in_review" && task.reviewer === null && !this.isPii(task) && !this.manuallyNamedReviewer(task)
@@ -7114,30 +7005,10 @@ export class Tasks {
         return !this.reviewerQuotaStopped && !this.studyHold() && task && live && this.reviewRequestRevision(task) === revision
           && JSON.stringify([task.created, live.binding, live.since, live.deadline]) === identity ? task : undefined;
       };
-      const choose = (task: Task) => assign(task, this.states(), this.d.routing(), { ...this.weights(task.class, task), candidates: [], ...(task.owner ? { notReviewer: task.owner } : {}) });
-      let selection = choose(before);
-      if (selection.reviewSelection?.quotaWait) {
-        if (selection.reviewSelection.quotaWait.resetsAt !== wait.resetAt) {
-          const next = this.d.board.update(before.id, HUB, "reviewer changed", { reviewer: null }, this.assignmentNote("reviewer quota reset observation changed", selection), this.reviewMetadata(selection, before), before.history.length);
-          this.queueReviewWritten(next);
-        } else this.reviewQuotaTaskChanged(before);
-        return;
-      }
-      let admission: ReviewReadiness | undefined, admissionFailed = false;
-      // Ending an account wait is not permission to send native review input. A person fallback needs no native admission.
-      if (selection.reviewer && selection.reviewer !== USER) {
-        try { admission = await this.reviewRequestAdmission(before, undefined, true, before.owner ?? USER, undefined, () => !!valid()); }
-        catch { admissionFailed = true; }
-      }
       const task = valid(); if (!task) return;
-      selection = choose(task);
-      if (selection.reviewSelection?.quotaWait) { this.reviewQuotaTaskChanged(task); return; }
-      // Failed readiness/authority never sends native facts, but cannot extend the original quota deadline.
-      const reviewer = admissionFailed ? USER : selection.reviewer ?? USER;
-      const next = this.d.board.update(task.id, HUB, "reviewer changed", { reviewer }, this.assignmentNote("reviewer quota wait ended", selection), this.reviewMetadata(selection, task), task.history.length);
-      this.queueReviewWritten(next);
-      if (reviewer === USER) this.releaseNotice(`task ${this.publicTitle(next)}: reviewer quota wait ended; the person must review`);
-      else this.releaseNotice(`task ${this.publicTitle(next)}: review request unavailable after quota wait`, () => this.sendReview(next, reviewer, "", admission));
+      const next = this.d.board.update(task.id, HUB, "reviewer changed", { reviewer: USER }, "automatic reviewer routing ended; the person must review", {}, task.history.length);
+      this.reviewQuotaTaskChanged(next);
+      this.releaseNotice(`task ${this.publicTitle(next)}: reviewer quota wait ended; use ahub review ${next.id}`);
     }); } finally { this.reviewerQuotaRunning.delete(id); }
   }
   stopCiWatchers(): void { this.ciWatchers.stopAll(); this.heldReviews.clear(); this.reviewerQuotaStopped = true; for (const row of this.reviewerQuotaTimers.values()) clearTimeout(row.timer); this.reviewerQuotaTimers.clear(); }
@@ -7161,34 +7032,20 @@ export class Tasks {
     if (!failure || !["start_failed", "quota", "no_verdict"].includes(failure.cause) || !/^[a-z][a-z0-9-]{0,63}$/.test(failedPeer) || !Number.isSafeInteger(failure.flowRevision) || failure.flowRevision! < 1 || failure.head !== undefined && (typeof failure.head !== "string" || text(failure.head) !== failure.head || Buffer.byteLength(failure.head) > 1200 || /\p{Cc}/u.test(failure.head))) throw new PreEffectToolRefusal("invalid reviewer failure binding");
     const valid = () => {
       const task = this.need(id, false, true);
-      if (!current() || task.state !== "in_review" || task.reviewer !== failedPeer || this.reviewRequestRevision(task) !== failure.flowRevision || this.reviewHead(task) !== failure.head || this.isPii(task) || this.manuallyNamedReviewer(task) && failure.cause !== "no_verdict") throw new PreEffectToolRefusal("reviewer failure is no longer current");
+      if (!current() || task.state !== "in_review" || task.reviewer !== failedPeer || this.reviewRequestRevision(task) !== failure.flowRevision || this.reviewHead(task) !== failure.head || this.isPii(task)) throw new PreEffectToolRefusal("reviewer failure is no longer current");
       return task;
     };
     const before = valid();
-    const admission = await this.reviewRequestAdmission(before, undefined, true, before.owner ?? USER, undefined, () => { valid(); return true; });
+    await this.reviewRequestAdmission(before, undefined, true, before.owner ?? USER, undefined, () => { valid(); return true; });
     const task = valid();
-    const options = this.reviewPoolOptions(task);
-    // A person-selected reviewer never falls through to an agent the person did not select.
-    const manual = this.manuallyNamedReviewer(task);
-    const selection = manual ? undefined : assign(task, this.states(), this.d.routing(), { ...this.weights(task.class, task), candidates: [], ...(task.owner ? { notReviewer: task.owner } : {}), reviewPool: { ...options, failed: failure.cause === "quota" ? options.failed : [...options.failed, failedPeer] } });
-    if (!selection?.reviewSelection && failure.cause !== "no_verdict") throw new PreEffectToolRefusal("no declared reviewer pool can receive the fallback");
-    const quotaWaiting = selection?.reviewSelection?.quotaWait !== undefined;
-    const reviewer = selection?.reviewSelection ? selection.reviewer ?? USER : USER;
-    valid();
-    const note = manual ? "named reviewer recorded no verdict; the person must review"
-      : selection?.reviewSelection ? this.assignmentNote(`reviewer unavailable: ${failure.reason ?? failure.cause}`, selection) : "no declared reviewer pool can receive the fallback; the person must review";
-    const next = this.d.board.update(task.id, HUB, "reviewer unavailable", { reviewer: quotaWaiting ? null : reviewer }, note, { ...this.reviewMetadata(selection, task), ...(reviewer === USER ? { reviewBlocked: true } : {}), reviewerFailure: { peer: failedPeer, cause: failure.cause, ...(failure.reason ? { reason: failure.reason } : {}), ...(failure.head ? { head: failure.head } : {}) } }, task.history.length);
-    this.queueReviewWritten(next);
+    const note = `reviewer unavailable: ${failure.reason ?? failure.cause}; use ahub review ${task.id}`;
+    const next = this.d.board.update(task.id, HUB, "reviewer unavailable", { reviewer: USER }, note, { reviewBlocked: true, reviewerFailure: { peer: failedPeer, cause: failure.cause, ...(failure.reason ? { reason: failure.reason } : {}), ...(failure.head ? { head: failure.head } : {}) } }, task.history.length);
+    this.reviewQuotaTaskChanged(next);
     this.releaseNotice(`task ${this.publicTitle(next)}: former review request withdrawal incomplete`, () => this.withdrawRoleRequest(task, next, "reviewer"));
-    let offered = quotaWaiting;
-    if (quotaWaiting) { try { onReoffered?.(); } catch { /* The saved wait remains authoritative. */ } }
-    else if (reviewer === USER) {
-      const notice = `task ${this.publicTitle(next)}: blocked: the person must review`;
-      this.releaseNotice(notice, () => { this.d.notify(notice); offered = true; });
-    } else this.releaseNotice(`task ${this.publicTitle(next)}: fallback review request unavailable`, () => { offered = this.sendReview(next, reviewer, "", admission); });
-    if (offered && current() && this.reviewBindingCurrent(reviewer, next.id, { head: this.reviewHead(next), flowRevision: this.reviewRequestRevision(next) })) {
-      try { onReoffered?.(); } catch { /* Unconfirmed host settlement retains the delivery hold. */ }
-    }
+    this.releaseNotice(`task ${this.publicTitle(next)}: ${note}`, () => {
+      this.d.notify(`task ${this.publicTitle(next)}: ${note}`);
+      if (current() && this.reviewBindingCurrent(USER, next.id, { head: this.reviewHead(next), flowRevision: this.reviewRequestRevision(next) })) onReoffered?.();
+    });
     return next;
   }
 
@@ -7890,7 +7747,7 @@ export class Tasks {
 
   /**
    * Budget relay: a paused peer's open work moves on. `local` first (it has no quota), then the class list, all through
-   * the usual constraints. Tasks it was reviewing get another reviewer. Moves are reported, never taken back automatically.
+   * the usual constraints. Tasks it was reviewing go to the person. Moves are reported, never taken back automatically.
    */
   async reassignForPause(peer: PeerId, context: string | undefined, urgentOnly = false, also: readonly PeerId[] = []): Promise<{ id: number; title: string; to: PeerId | null; role: "owner" | "reviewer" }[]> {
     requireLocalTaskPeer(peer);
@@ -7903,11 +7760,12 @@ export class Tasks {
     const routing = this.d.routing();
     return this.d.board.list().filter(task => !isClosedTaskState(task.state) && (task.owner === peer || task.reviewer === peer)).map(task => {
       const owner = task.owner === peer;
+      if (!owner) return { id: task.id, title: this.publicTitle(task), role: "reviewer", to: null };
       const weights = this.weights(task.class, task);
       const pii = this.isPii(task);
-      const candidates = owner ? relayCandidates(routing.classes[task.class]?.peers ?? [], pii, { ...this.instanceRouting(), states: this.states() }) : [];
-      const a = assign(task, this.states(), routing, { ...weights, offRoster: [...(weights.offRoster ?? []), peer], exclude: [peer], excludeOwners: owner && this.plannerPullRecord(task)?.pull ? this.plannerFull(task) : [], candidates, ...(owner ? { waitsFor: this.waitsFor(task) } : task.owner ? { notReviewer: task.owner } : {}) });
-      return { id: task.id, title: this.publicTitle(task), role: owner ? "owner" : "reviewer", to: (owner ? a.owner : a.reviewer) ?? null };
+      const candidates = relayCandidates(routing.classes[task.class]?.peers ?? [], pii, { ...this.instanceRouting(), states: this.states() });
+      const a = assign(task, this.states(), routing, { ...weights, offRoster: [...(weights.offRoster ?? []), peer], exclude: [peer], excludeOwners: this.plannerPullRecord(task)?.pull ? this.plannerFull(task) : [], candidates, waitsFor: this.waitsFor(task) });
+      return { id: task.id, title: this.publicTitle(task), role: "owner", to: a.owner ?? null };
     });
   }
 
@@ -7955,21 +7813,17 @@ export class Tasks {
         current?.();
         moved.push({ id: task.id, title: this.publicTitle(task), to: next.owner, role: "owner" });
       } else if (task.reviewer === peer && !isClosedTaskState(task.state)) {
-        const a = assign(task, this.states(), routing, { ...(roster ? { exclude: [peer] } : also.length ? { exclude: [peer, ...also] } : {}), candidates: [], ...(task.owner ? { notReviewer: task.owner } : {}), ...this.weights(task.class, task) });
-        const reviewer = !a.reviewSelection?.quotaWait && a.reviewer && a.reviewer !== peer && a.reviewer !== task.owner ? a.reviewer : null;
-        if (roster && !reviewer) {
+        current?.();
+        if (roster) {
           this.releaseNotice(`task ${this.publicTitle(task)}: its reviewer ${peer} is off roster and nobody else can review; the reviewer stays ${peer}; use ahub review ${task.id}`);
           continue;
         }
+        const next = this.d.board.update(task.id, HUB, "reviewer changed", { reviewer: USER }, why, {}, task.history.length);
+        this.reviewQuotaTaskChanged(next);
+        moved.push({ id: task.id, title: this.publicTitle(task), to: USER, role: "reviewer" });
         current?.();
-        const next = this.d.board.update(task.id, HUB, "reviewer changed", { reviewer }, this.assignmentNote(why, a), this.reviewMetadata(a, task));
-        this.queueReviewWritten(next);
-        moved.push({ id: task.id, title: this.publicTitle(task), to: reviewer, role: "reviewer" });
-        current?.();
-        if (next.state === "in_review" && reviewer && reviewer !== USER) {
-          if (roster) this.releaseNotice(`task ${this.publicTitle(next)}: could not send the review request to ${reviewer}`, () => this.sendReview(next, reviewer, `(${peer} was reviewing this and is off roster.)`));
-          else this.sendReview(next, reviewer, `(${peer} was reviewing this and is paused for quota.)`);
-        } else if (next.state === "in_review" && !reviewer && !a.reviewSelection?.quotaWait) this.d.notify(`task ${this.publicTitle(next)}: its reviewer ${peer} is paused and nobody else can review; use ahub review ${next.id}`);
+        this.withdrawRoleRequest(task, next, "reviewer");
+        if (next.state === "in_review") this.releaseNotice(`task ${this.publicTitle(next)}: ${why}; use ahub review ${next.id}`);
       }
     }
     return moved;

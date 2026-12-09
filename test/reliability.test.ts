@@ -74,6 +74,7 @@ test("#95 a reviewer with a pending review still receives a checkpoint", async (
   const h = await hub(); const owner = await attach(h.daemon, "kimi"); const reviewer = await attach(h.daemon, "codex");
   await h.op("hub_task_propose", { title: "reviewable work", class: "implement", owner: "kimi" });
   await until(() => owner.state === "idle" && owner.calls === 1);
+  expect((await h.op("task_assign", { id: 1, peer: "codex", role: "reviewer" })).ok).toBe(true);
   await h.op("hub_task_accept", { id: 1 }); await h.op("hub_task_done", { id: 1, summary: "done" });
   await until(() => reviewer.state === "idle" && reviewer.calls > 0);
   const before = reviewer.calls;
@@ -174,6 +175,7 @@ test("#91 concurrent edits of a task already moved to review notify both owners 
   c.held = true; c.work = () => writeFileSync(join(h.cwd, "shared.txt"), "codex");
   await h.console_.request({ t: "send", to: ["codex"], body: "second edit" });
   await until(() => c.state === "busy");
+  expect((await h.op("task_assign", { id: 1, peer: "codex", role: "reviewer" })).ok).toBe(true);
   await h.op("hub_task_done", { id: 1, summary: "ready for review" });
   expect(JSON.parse((await h.op("task_show", { id: 1 })).text).state).toBe("in_review");
   c.held = false; c.finish!(); k.held = false; k.finish!();
@@ -195,6 +197,7 @@ test("#91 sequential overwrite of an in_review task is still a conflict", async 
   k.work = () => writeFileSync(join(h.cwd, "shared.txt"), "kimi");
   await h.console_.request({ t: "send", to: ["kimi"], body: "first edit" });
   await until(() => k.state === "idle");
+  expect((await h.op("task_assign", { id: 1, peer: "codex", role: "reviewer" })).ok).toBe(true);
   await h.op("hub_task_done", { id: 1, summary: "ready for review" });
   await until(() => c.state === "idle" && !h.daemon.bus.queued("codex"));
   c.work = () => writeFileSync(join(h.cwd, "shared.txt"), "codex");

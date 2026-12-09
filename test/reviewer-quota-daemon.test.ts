@@ -6,13 +6,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Board } from "../src/hub/board.ts";
-import { Bus } from "../src/hub/bus.ts";
-import { Tasks, type TasksDeps } from "../src/hub/tasks.ts";
 import { BasePeer } from "../src/hub/peers.ts";
-import { sdlcConfig, type SdlcGh } from "../src/hub/sdlc.ts";
 import { reviewerAccountingIntegrity } from "../src/hub/review-budget.ts";
-import { taskSweepConfig } from "../src/hub/task-sweep.ts";
-import { parseRouting } from "../src/hub/routing.ts";
 import type { Envelope } from "../src/hub/envelope.ts";
 const cleanup: (() => unknown | Promise<unknown>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
@@ -22,68 +17,6 @@ class Peer extends BasePeer {
   async stop() { this.setState("offline"); }
   async deliver(envs: Envelope[]) { this.seen.push(...envs); }
 }
-async function fixture(extra: Partial<TasksDeps> = {}) {
-  const root = mkdtempSync(join(tmpdir(), "ahub-quota-task-")), board = new Board(join(root, "hub.db")), bus = new Bus({ batchMs: 0 });
-  const clock = { now: Date.now() }, reset = clock.now + 600_000;
-  let readings: Record<string, { headroom: number; resetsAt?: number }> = { "claude-review": { headroom: 0.1, resetsAt: reset } };
-  let paused: Record<string, { resetsAt?: number }> = {};
-  const make = () => new Tasks({ cwd: root, board, bus, project: "fixture", now: () => clock.now,
-    instances: () => ({ "claude-review": { kind: "claude", roles: ["reviewer"], start_mode: "headless" as const } }),
-    roles: { "claude-review": ["reviewer"] }, notify: () => {}, reviewOnly: () => true,
-    review: { adaptive: false, min_reviews: 5, pool: ["claude"], gate: 0.8 }, quota: () => readings, reviewBudget: () => ({ paused }),
-    sweep: taskSweepConfig({ review_min: 2 }), routing: () => parseRouting('[local]\nfixed_model="fixture"\n[classes.summarize]\npeers=["codex"]\n[classes.review]\npeers=["claude"]\n'), ...extra } satisfies TasksDeps);
-  let tasks = make();
-  const peers: Record<string, Peer> = {};
-  for (const id of ["codex", "claude-review"]) { const peer = new Peer(id); bus.add(peer); await peer.start(); peers[id] = peer; }
-  board.onChange = task => tasks.reviewQuotaTaskChanged(task);
-  const task = board.propose("user", { title: "quota fixture", class: "summarize" });
-  board.update(task.id, "codex", "accepted", { owner: "codex", state: "in_progress", refs: { commit: "a".repeat(40) } });
-  cleanup.push(() => { tasks.stopCiWatchers(); bus.closeJournal(); board.close(); rmSync(root, { recursive: true, force: true }); });
-  return { board, bus, task, peers, clock, reset, get tasks() { return tasks; }, restart() { tasks.stopCiWatchers(); tasks = make(); tasks.refreshReviewerQuotaWaits(); }, readings(value: typeof readings) { readings = value; }, paused(value: typeof paused) { paused = value; } };
-}
-const drain = async () => { for (let i = 0; i < 8; i++) await Bun.sleep(1); };
-test("known floor waits only to the first review_min deadline, restart and later reset cannot extend it", async () => {
-  const f = await fixture(), done = await f.tasks.done("codex", f.task.id, "ready");
-  expect(done).toMatchObject({ state: "in_review", reviewer: null });
-  const wait = done.history.at(-1)!.reviewerQuotaWait!; expect(wait.deadline).toBe(f.clock.now + 120_000);
-  expect(done.history.at(-1)!.note).toContain("claude-review floor, reset");
-  f.clock.now += 30_000; f.readings({ "claude-review": { headroom: 0.1, resetsAt: f.reset + 600_000 } });
-  f.restart(); await drain(); expect(f.board.get(done.id)!.history.at(-1)!.reviewerQuotaWait?.deadline).toBe(wait.deadline);
-  f.clock.now = wait.deadline; f.tasks.refreshReviewerQuotaWaits(); await drain();
-  expect(f.board.get(done.id)).toMatchObject({ state: "in_review", reviewer: "user" });
-});
-test("attached-account fresh reading wakes wait; unknown or a manual blocker uses fallback", async () => {
-  const f = await fixture(); await f.tasks.done("codex", f.task.id, "ready");
-  f.readings({ "claude-review": { headroom: 0.5, resetsAt: f.reset } }); f.tasks.refreshReviewerQuotaWaits(); await drain();
-  expect(f.board.get(f.task.id)?.reviewer).toBe("claude-review");
-  const g = await fixture(); await g.tasks.done("codex", g.task.id, "ready");
-  g.readings({}); g.tasks.refreshReviewerQuotaWaits(); await drain(); expect(g.board.get(g.task.id)?.reviewer).toBe("user");
-});
-test("changed head cancels an old wait and an unknown reset cannot create a new wait", async () => {
-  const f = await fixture(); await f.tasks.done("codex", f.task.id, "ready");
-  const saved = f.board.get(f.task.id)!;
-  f.board.update(saved.id, "user", "fixture head changed", { refs: { commit: "b".repeat(40) } });
-  f.clock.now += 300_000; f.tasks.refreshReviewerQuotaWaits(); await drain();
-  expect(f.board.get(saved.id)!.history.at(-1)!.event).toBe("fixture head changed");
-  const g = await fixture(); g.paused({ "claude-review": {} });
-  expect((await g.tasks.done("codex", g.task.id, "ready")).reviewer).toBe("user");
-});
-
-test("a proven reset wakes recheck without ending the original cap while Budget still owns the grace pause", async () => {
-  const f = await fixture();
-  const reset = f.clock.now + 30_000;
-  f.readings({ "claude-review": { headroom: 0.1, resetsAt: reset } }); f.paused({ "claude-review": { resetsAt: reset } });
-  const done = await f.tasks.done("codex", f.task.id, "ready"), deadline = done.history.at(-1)!.reviewerQuotaWait!.deadline;
-  expect(deadline).toBe(f.clock.now + 120_000);
-  f.clock.now = reset; f.tasks.refreshReviewerQuotaWaits(); await drain();
-  expect(f.board.get(done.id)?.reviewer).toBeNull(); expect(f.board.get(done.id)!.history.at(-1)!.reviewerQuotaWait!.deadline).toBe(deadline);
-  f.clock.now = reset + 61_000; f.tasks.refreshReviewerQuotaWaits(); await drain(); expect(f.board.get(done.id)?.reviewer).toBeNull();
-  // This port represents Budget having resumed after its own proven expiry or fresh reading; Tasks never resumes it.
-  f.paused({}); f.readings({ "claude-review": { headroom: 0.5, resetsAt: reset + 600_000 } });
-  f.clock.now = reset + 70_000; f.tasks.refreshReviewerQuotaWaits(); await drain(); expect(f.board.get(done.id)?.reviewer).toBe("claude-review");
-});
-
-
 test("real daemon admits only actual fake Codex refusal, pauses canonical account and fans out without retaining raw prose", async () => {
   const root = mkdtempSync(join(tmpdir(), "ahub-review-quota-daemon-")), repo = join(root, "repo"), bin = join(root, "bin"), home = join(root, "home"), stateDir = join(repo, "state");
   mkdirSync(repo); mkdirSync(bin); mkdirSync(home); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
@@ -112,7 +45,9 @@ test("real daemon admits only actual fake Codex refusal, pauses canonical accoun
   const invoke = async (op: string, args: Record<string, unknown>) => { const reply = await builder.request({ t: "task", op, args }); expect(reply.ok).toBe(true); return String(reply.text); };
   const proposed = await invoke("hub_task_propose", { title: "synthetic quota review", class: "implement", owner: "builder" });
   const id = Number(/#(\d+)/.exec(proposed)![1]);
-  await invoke("hub_task_accept", { id }); await invoke("hub_task_done", { id, summary: "synthetic implementation" });
+  await invoke("hub_task_accept", { id });
+  expect(await person.request({ t: "task", op: "task_assign", args: { id, peer: "codex-review", role: "reviewer" } })).toMatchObject({ ok: true });
+  await invoke("hub_task_done", { id, summary: "synthetic implementation" });
   await until(() => daemon.bus.isPaused("codex-review") && daemon.bus.isPaused("codex"));
   const shown = await person.request({ t: "budget" });
   expect(shown.budget.codex.paused).toBeDefined(); expect(shown.budget["codex-review"]).toBeUndefined();
@@ -123,7 +58,8 @@ test("real daemon admits only actual fake Codex refusal, pauses canonical accoun
   const current = () => db.query("SELECT state, reviewer, history FROM tasks WHERE id = ?").get(id) as { state: string; reviewer: string; history: string };
   await until(() => current().reviewer === "user"); // Pinned exec frame has UNKNOWN reset, so no Q5 wait.
   expect(current().state).toBe("in_review"); expect(JSON.parse(current().history).some((entry: { reviewerQuotaWait?: unknown }) => entry.reviewerQuotaWait)).toBe(false);
-  const route = await person.request({ t: "task", op: "route_explain", args: { id } }); expect(route.ok).toBe(true); expect(route.text).toContain("codex-review"); expect(route.text).toContain("paused");
+  const route = await person.request({ t: "task", op: "route_explain", args: { id } }); expect(route.ok).toBe(true); expect(route.text).not.toContain("reviewer candidate");
+  expect(await person.request({ t: "task", op: "task_assign", args: { id, peer: "codex-review", role: "reviewer" } })).toMatchObject({ ok: false, error: expect.stringContaining("paused") });
   const events = readFileSync(join(stateDir, "events.jsonl"), "utf8");
   expect(events).toContain('"type":"quota"'); expect(events).toContain('"type":"budget_pause"');
   const publicReceipt = JSON.stringify([shown, status, route]) + events + (existsSync(join(stateDir, "hub.log")) ? readFileSync(join(stateDir, "hub.log"), "utf8") : "");
@@ -131,25 +67,6 @@ test("real daemon admits only actual fake Codex refusal, pauses canonical accoun
 }, 20_000);
 
 
-test("enforce CI deteriorating during quota wait cannot extend original deadline or send native review", async () => {
-  let ready = true, reads = 0;
-  const head = "a".repeat(40), names = ["fixture-check"];
-  const gh: SdlcGh = async args => {
-    reads++;
-    if (args[0] === "pr") return { code: 0, stdout: JSON.stringify({ headRefOid: head, state: "OPEN", statusCheckRollup: [], reviewRequests: [], files: [], changedFiles: 0 }) };
-    return { code: 0, stdout: JSON.stringify({ data: { repository: { issue: { number: 1, labels: { nodes: [], pageInfo: { hasNextPage: false } } }, pullRequest: {
-      headRefOid: head, state: "OPEN", commits: { nodes: [{ commit: { oid: head, tree: { oid: "b".repeat(40) }, statusCheckRollup: { contexts: { nodes: names.map(name => ({ name, status: "COMPLETED", conclusion: ready ? "SUCCESS" : "FAILURE" })), pageInfo: { hasNextPage: false } } } } }] },
-      reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } },
-    } } } }) };
-  };
-  const f = await fixture({ sdlc: { config: () => sdlcConfig({ mode: "enforce", required_checks: names }), gh } });
-  f.board.update(f.task.id, "user", "fixture PR", { sdlc: { stage: "build", repo: "o/r", issue: 1, pr: 1, head, localHead: head, localResult: "passed" } });
-  const done = await f.tasks.done("codex", f.task.id, "ready"), deadline = done.history.at(-1)!.reviewerQuotaWait!.deadline;
-  expect(reads).toBeGreaterThan(0); expect(done.reviewer).toBeNull();
-  ready = false; f.clock.now = deadline; f.tasks.refreshReviewerQuotaWaits(); await drain();
-  expect(f.board.get(done.id)).toMatchObject({ state: "in_review", reviewer: "user" });
-  expect(f.peers["claude-review"]!.seen.filter(env => env.kind === "review")).toHaveLength(0);
-});
 
 test("accounting recovery commitment distinguishes missing, changed, incomplete, pending and unknown journal state", () => {
   const start = { type: "reviewer_accounting", peer: "kimi", attempt: "a".repeat(32), outcome: "started" };
@@ -244,21 +161,6 @@ test("compatible controlled recovery of unchanged malformed parseable journal pr
 }, 20_000);
 
 
-test("pre-review quota relay does not spend the later done transition's first review wait cap", async () => {
-  const f = await fixture();
-  f.board.update(f.task.id, "user", "fixture pre-review assignment", { reviewer: "claude-review" });
-  f.paused({ "claude-review": { resetsAt: f.reset } }); f.bus.pause("claude-review");
-  const moved = await f.tasks.reassignForPause("claude-review", undefined);
-  expect(moved).toEqual(expect.arrayContaining([expect.objectContaining({ id: f.task.id, role: "reviewer", to: null })]));
-  const relayed = f.board.get(f.task.id)!;
-  expect(relayed.state).toBe("in_progress"); expect(relayed.history.at(-1)!.reviewerQuotaWait).toBeUndefined();
-  f.clock.now += 130_000; // Implementation continues longer than review_min, before review has begun.
-  const done = await f.tasks.done("codex", f.task.id, "ready after pre-review relay"), wait = done.history.at(-1)!.reviewerQuotaWait!;
-  expect(done).toMatchObject({ state: "in_review", reviewer: null });
-  expect(wait.since).toBe(f.clock.now); expect(wait.deadline).toBe(f.clock.now + 120_000);
-  f.clock.now += 30_000; f.restart(); await drain();
-  expect(f.board.get(done.id)!.history.at(-1)!.reviewerQuotaWait!.deadline).toBe(wait.deadline);
-});
 
 
 test("Kimi reviewer accounting resolves canonical account policy and admits its already-selected owned child", async () => {
@@ -286,7 +188,9 @@ test("Kimi reviewer accounting resolves canonical account policy and admits its 
   await until(() => daemon.bus.stateOf("builder") === "idle");
   const invoke = async (op: string, args: Record<string, unknown>) => { const reply = await builder.request({ t: "task", op, args }); expect(reply.ok).toBe(true); return String(reply.text); };
   const proposed = await invoke("hub_task_propose", { title: "canonical Kimi accounting", class: "implement", owner: "builder" }), id = Number(/#(\d+)/.exec(proposed)![1]);
-  await invoke("hub_task_accept", { id }); await invoke("hub_task_done", { id, summary: "fixture implementation" });
+  await invoke("hub_task_accept", { id });
+  expect(await person.request({ t: "task", op: "task_assign", args: { id, peer: "kimi-review", role: "reviewer" } })).toMatchObject({ ok: true });
+  await invoke("hub_task_done", { id, summary: "fixture implementation" });
   const db = new Database(join(stateDir, "hub.db"), { readonly: true }); cleanup.push(() => db.close());
   await until(() => (db.query("SELECT state FROM tasks WHERE id=?").get(id) as { state: string }).state === "approved" && daemon.bus.stateOf("kimi-review") === "idle");
   const events = readFileSync(join(stateDir, "events.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));

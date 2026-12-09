@@ -44,22 +44,15 @@ test("I2 Tasks automatic assignment and explain share declared kind expansion an
   expect(explain).toContain("owner: codex-b");
   const next = await f.tasks.propose(USER, { title: "Second isolated change", class: "implement" });
   expect(next.owner).toBe("codex-b");
-  expect(next.reviewer).toBe("kimi-a");
+  expect(next.reviewer).toBeNull();
   expect(next.history.findLast(row => row.event === "assigned")?.note).not.toContain("sameFamilyFallback");
-});
-
-test("I2 Tasks records a same-family fallback in assignment history only when no other family can review", async () => {
-  const f = await fixture(["codex-a", "codex-b"], ["codex"]);
-  const task = await f.tasks.propose(USER, { title: "Shared family fallback", class: "implement", owner: "codex-a" });
-  expect(task).toMatchObject({ owner: "codex-a", reviewer: "codex-b" });
-  expect(task.history.findLast(row => row.event === "assigned")?.note).toContain("sameFamilyFallback=true");
-  expect(f.tasks.explain(task.id).join("\n")).toContain("same-family fallback");
 });
 
 test("I2 Tasks refuses a manual same-family reviewer when an eligible busy other family exists", async () => {
   const f = await fixture(); f.peers["kimi-a"]!.set("busy");
   const task = await f.tasks.propose(USER, { title: "Independent reviewer", class: "implement", owner: "codex-a" });
-  expect(task.reviewer).toBe("kimi-a");
+  expect(task.reviewer).toBeNull();
+  await f.tasks.assignTo(task.id, "kimi-a", USER, true, "reviewer");
   const before = f.board.get(task.id)!.history;
   await expect(f.tasks.assignTo(task.id, "codex-b", USER, true, "reviewer")).rejects.toThrow("same family");
   expect(f.board.get(task.id)!.history).toEqual(before);

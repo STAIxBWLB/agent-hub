@@ -11,7 +11,7 @@ const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 const lines = (file: string) => existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
 
-for (const kind of ["claude", "codex"] as const) test(`daemon ${kind} review variant uses fresh isolated children and records pool family`, async () => {
+for (const kind of ["claude", "codex"] as const) test(`daemon ${kind} review variant uses fresh isolated children and records a named verdict`, async () => {
   const home = mkdtempSync(join(tmpdir(), "ahub-reviewer-daemon-")), root = join(home, "repo"), bin = join(home, "bin"), stateDir = join(root, "state"), log = join(home, "calls.jsonl");
   mkdirSync(root); mkdirSync(bin); cleanup.push(() => rmSync(home, { recursive: true, force: true }));
   const fake = resolve(import.meta.dir, kind === "claude" ? "fakes/fake-claude-print.ts" : "fakes/fake-codex-reviewer.ts");
@@ -44,10 +44,12 @@ for (const kind of ["claude", "codex"] as const) test(`daemon ${kind} review var
   for (let i = 0; i < 2; i++) {
     const proposed = await task("hub_task_propose", { title: `fixture ${i}`, class: "implement", owner: "builder" });
     const id = Number(/#(\d+)/.exec(proposed)![1]);
-    await task("hub_task_accept", { id }); await task("hub_task_done", { id, summary: "BUILDER NARRATIVE" });
+    await task("hub_task_accept", { id });
+    expect(await console_.request({ t: "task", op: "task_assign", args: { id, peer, role: "reviewer" } })).toMatchObject({ ok: true });
+    await task("hub_task_done", { id, summary: "BUILDER NARRATIVE" });
     const row = () => db.query("SELECT state, history FROM tasks WHERE id = ?").get(id) as { state: string; history: string };
     await until(() => row().state === "approved");
-    expect(JSON.parse(row().history).at(-1)).toMatchObject({ by: peer, reviewContext: "fresh", reviewerFamily: kind, reviewerReason: "rotation" });
+    expect(JSON.parse(row().history).at(-1)).toMatchObject({ by: peer, reviewContext: "fresh" });
     await until(() => daemon.bus.stateOf(peer) === "idle");
   }
   const calls = lines(log).filter(line => line.argv);
@@ -114,9 +116,17 @@ test("per-review isolation failure excludes the reviewer until a verified restar
   for (let i = 0; i < 2; i++) {
     const proposed = await task("hub_task_propose", { title: `failed preparation ${i}`, class: "implement", owner: "builder" });
     const id = Number(/#(\d+)/.exec(proposed)![1]);
-    await task("hub_task_accept", { id }); await task("hub_task_done", { id, summary: "fixture" });
+    await task("hub_task_accept", { id });
+    const named = await console_.request({ t: "task", op: "task_assign", args: { id, peer: "codex-review", role: "reviewer" } });
+    if (i === 0) {
+      expect(named).toMatchObject({ ok: true });
+      await task("hub_task_done", { id, summary: "fixture" });
+    } else {
+      expect(named).toMatchObject({ ok: false, error: expect.stringContaining("cannot name codex-review") });
+    }
     const row = () => db.query("SELECT reviewer FROM tasks WHERE id = ?").get(id) as { reviewer: string };
-    await until(() => row().reviewer === "user");
+    if (i === 0) await until(() => row().reviewer === "user");
+    else expect(row().reviewer).toBeNull();
     await until(() => daemon.bus.stateOf("codex-review") === "idle");
     // One startup proof and one failed proof; later tasks skip it without launching more probes.
     expect(readFileSync(probes, "utf8").trim().split("\n")).toHaveLength(2);
@@ -137,7 +147,9 @@ test("per-review isolation failure excludes the reviewer until a verified restar
   expect(await console_.request({ t: "start", peer: "codex-review" })).toMatchObject({ ok: true });
   const proposed = await task("hub_task_propose", { title: "recovered preparation", class: "implement", owner: "builder" });
   const id = Number(/#(\d+)/.exec(proposed)![1]);
-  await task("hub_task_accept", { id }); await task("hub_task_done", { id, summary: "fixture" });
+  await task("hub_task_accept", { id });
+  expect(await console_.request({ t: "task", op: "task_assign", args: { id, peer: "codex-review", role: "reviewer" } })).toMatchObject({ ok: true });
+  await task("hub_task_done", { id, summary: "fixture" });
   expect(db.query("SELECT reviewer FROM tasks WHERE id = ?").get(id)).toMatchObject({ reviewer: "codex-review" });
   await until(() => (db.query("SELECT state FROM tasks WHERE id = ?").get(id) as { state: string }).state === "approved");
   expect(readFileSync(probes, "utf8").trim().split("\n")).toHaveLength(4);

@@ -86,6 +86,7 @@ async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>
   const logs: string[] = [];
   const tasks = new Tasks({ board, bus, reviewAuthority: opts.reviewAuthority, routing: () => loadRouting(dir), cwd: dir, project: "agent-hub", notify: line => notices.push(line) });
   await tasks.propose("claude", { title: "fix the parser", class: "implement", refs: {} });
+  await tasks.assignTo(1, "claude", "user", true, "reviewer");
   tasks.accept("local", 1);
   await tasks.done("local", 1, "v1", { commit: head, branch: "work" } as never);
   const reviewer = new ArevReviewer({

@@ -12,7 +12,7 @@ const withWorker: Setup = { patchConfig: config => { config.roles.worker1 = ["im
 const backlogPulled: Setup[] = [{ argv: ["backlog", "add", "implement", "journey card"] }, { argv: ["backlog", "pull", "1"] }];
 /** A card owned and accepted by `worker1`, with `claude` attached as its reviewer. */
 const owned: Setup[] = [...backlogPulled, { attach: "claude" }, { attach: "worker1" }, { argv: ["task", "assign", "1", "worker1"] }, { tool: "hub_task_accept", peer: "worker1", args: { id: 1, plan: { paths: ["a.ts"] } } }];
-const inReview: Setup[] = [...owned, { tool: "hub_task_done", peer: "worker1", args: { id: 1, summary: "done", refs: { commit: SHA_A } } }];
+const inReview: Setup[] = [...owned, { argv: ["task", "assign", "1", "claude", "--role", "reviewer"] }, { tool: "hub_task_done", peer: "worker1", args: { id: 1, summary: "done", refs: { commit: SHA_A } } }];
 
 /** A fake `gh` that answers the spec-edit read with the edit time held in `edits.txt` beside it, and fails every other read. */
 const ghSpecEdit = `const fs = require("node:fs"), path = require("node:path"), file = path.join(__dirname, "edits.txt");

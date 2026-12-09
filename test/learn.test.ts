@@ -42,6 +42,7 @@ async function rig(extra: object = {}) {
   const reject = async (title: string, criteria: string[], profile?: string) => {
     const task = await tasks.propose("claude", { title, class: "implement", owner: "codex", ...(profile ? { profile } : {}) });
     tasks.recordLifecycle(USER, task.id, { criteria: { id: "acceptance", head: A, criteria: ["AC1", "AC2"].map(criterion) } });
+    await tasks.assignTo(task.id, "claude", USER, true, "reviewer");
     await tasks.done("codex", task.id, "finished");
     await Bun.sleep(5);
     await tasks.review("claude", task.id, "changes_requested", "gaps", criteria.map(id => `${id}: a gap`));

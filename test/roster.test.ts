@@ -451,6 +451,7 @@ test("an irreplaceable removed reviewer retains the later review request and ver
     const owner = new RosterReplacementPeer("codex"); hub.daemon.bus.add(owner); await owner.start();
     const proposed = await hub.client.request({ t: "task", op: "hub_task_propose", args: { title: "retained review", class: "implement", owner: "codex" } });
     const id = Number(proposed.text.match(/task #(\d+)/)![1]);
+    expect((await hub.client.request({ t: "task", op: "task_assign", args: { id, peer: "claude", role: "reviewer" } })).ok).toBe(true);
     const removed = await hub.client.request({ t: "settings_set", key: "roster.claude", value: false, confirm: "claude" });
     expect(removed.text).toContain(`task #${id} retained review stays with claude as reviewer`);
     const actor = await ControlClient.connect(hub.stateDir, { role: "tools", peer: "codex" });
@@ -535,6 +536,7 @@ test("removal hands over in-review ownership and routes the later verdict to the
     const reviewer = await ControlClient.connect(hub.stateDir, { role: "tools", peer: "claude" }); actors.push(reviewer);
     const proposed = await hub.client.request({ t: "task", op: "hub_task_propose", args: { title: "reviewing owner removal", class: "implement", owner: "kimi" } });
     const id = Number(proposed.text.match(/task #(\d+)/)![1]);
+    expect((await hub.client.request({ t: "task", op: "task_assign", args: { id, peer: "claude", role: "reviewer" } })).ok).toBe(true);
     await actor.request({ t: "task", op: "hub_task_accept", args: { id } });
     expect((await actor.request({ t: "task", op: "hub_task_done", args: { id, summary: "review me" } })).ok).toBe(true);
     expect((await hub.client.request({ t: "settings_preview", key: "roster.kimi", value: false })).lines.join("\n")).toContain(`task #${id} reviewing owner removal: owner offered to codex`);

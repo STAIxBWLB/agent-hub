@@ -66,6 +66,7 @@ test("real planner tool rulings reach review envelope and active review-only tas
   expect(planRows).toHaveLength(3); expect(new Set(planRows.map(row => row.entry.at)).size).toBe(1);
   const helper = r.component(), selected = helper.plannerRulings(snapshot, "claude-review");
   expect(selected.map(row => row.historyIndex)).toEqual(planRows.slice(1).map(row => row.index)); expect(selected[0]?.note).toBe(ruling); expect(selected[1]?.note).toContain("planner ruling withheld");
+  expect((await r.request(r.person, "task_assign", { id: r.id, peer: "claude-review", role: "reviewer" })).ok).toBe(true);
   expect((await r.request(r.builder, "hub_task_done", { id: r.id, summary: "BUILDER_NARRATIVE_MUST_STAY_WITHHELD", refs: { branch: "fixture", commit: "abc1234" } })).ok).toBe(true);
   await until(() => r.board.get(r.id)?.state === "approved"); await until(() => r.daemon.bus.stateOf("claude-review") === "idle");
   const recorded = lines(r.log), prompt = recorded.find(row => row.argv)?.prompt as string, show = recorded.find(row => row.show)?.show;

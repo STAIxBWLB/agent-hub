@@ -987,7 +987,8 @@ test("task tools from every surface: Claude plugin, a tools-role client acting f
   expect(client.getInstructions()).toContain("planner: break work into tasks");
 
   const proposed: any = await client.callTool({ name: "hub_task_propose", arguments: { title: "write the smoke doc", class: "test" } });
-  expect(proposed.content[0].text).toBe("task #1: proposed, owner kimi, reviewer claude");
+  expect(proposed.content[0].text).toBe("task #1: proposed, owner kimi, reviewer none");
+  expect((await first.console_.request({ t: "task", op: "task_assign", args: { id: 1, peer: "claude", role: "reviewer" } })).ok).toBe(true);
 
   // the same bundle in tools mode, as Kimi or Codex would run it
   const kimiTools = new Client({ name: "fake-kimi-mcp", version: "0" }, { capabilities: {} });
@@ -1086,7 +1087,7 @@ test("a note from one peer rides on the others' next delivery, never its own; a 
   await until(() => toKimi.includes("hello"), "delivery to kimi");
   expect(toKimi).not.toContain("note from kimi"); // never back to its author
 
-  expect(await call("hub_task_propose", { title: "hub refactor", class: "implement", owner: "kimi", refs: { paths: ["src/hub"] } })).toBe("task #1: in_progress, owner kimi, reviewer claude");
+  expect(await call("hub_task_propose", { title: "hub refactor", class: "implement", owner: "kimi", refs: { paths: ["src/hub"] } })).toBe("task #1: in_progress, owner kimi, reviewer none");
   const claimed: any = await client.callTool({ name: "hub_task_propose", arguments: { title: "bus docs", class: "plan", owner: "claude", refs: { paths: ["src/hub/bus.ts"] } } });
   expect(claimed.content[0].text).toContain("task #2: in_progress, owner claude");
   expect(claimed.content[0].text).toContain("Overlaps #1 (owner kimi) on src/hub/bus.ts. Settle it with that owner");
@@ -1728,6 +1729,7 @@ for (const staleOff of [false, true]) test(staleOff ? "conflicts: with experimen
   await console_.request({ t: "send", body: "go", to: ["codex"] });
   await until(() => readEvents(file).some((e) => e.type === "conflict") && daemon.bus.queued("kimi") > 0, "the conflict and kimi's queued notice");
   // kimi's task closes before kimi hears about the conflict. In review it would still be open for a conflict (#91).
+  expect((await op("task_assign", { id: 1, peer: "codex", role: "reviewer" })).ok).toBe(true);
   await op("hub_task_done", { id: 1 });
   const done = JSON.parse((await op("task_show", { id: 1 })).text);
   expect(done.state).toBe("in_review");

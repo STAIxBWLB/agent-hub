@@ -458,6 +458,7 @@ test("#931 T2 observer provenance is latched before done awaits and keeps derive
     observerExcludedTurn: () => excluded, piiScreen: async text => { screens.push(text); return { label: "clear", ms: 0 }; },
     prepareReviewBrief: async () => { entered(); await gate; }, store: { store, project: "observer-fixture", repo: "fixture" }, candidates });
   const summary = "EVIDENCE_DERIVED_SUMMARY_CANARY source origin /derived/private/report.txt";
+  await tasks.assignTo(f.task.id, "claude", "user", true, "reviewer");
   const finishing = tasks.done("codex", f.task.id, summary); await started; excluded = false; release(); await finishing;
   expect(screens).toEqual([]); const done = f.board.get(f.task.id)!;
   expect(done.history.findLast(entry => entry.event === "done")).toMatchObject({ note: summary, withheld: true });

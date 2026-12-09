@@ -42,6 +42,7 @@ test("daemon Kimi fresh reviews use task capabilities and separate clean homes o
  for (const title of ["first", "second"]) {
   const proposal = await builder.request({ t: "task", op: "hub_task_propose", args: { title, class: "implement", owner: "builder", reviewer: "kimi-review" } });
   expect(proposal.ok).toBe(true); const id = Number(String(proposal.text).match(/task #(\d+)/)?.[1]);
+  expect((await console_.request({ t: "task", op: "task_assign", args: { id, peer: "kimi-review", role: "reviewer" } })).ok).toBe(true);
   expect((await builder.request({ t: "task", op: "hub_task_done", args: { id, summary: "BUILDER NARRATIVE" } })).ok).toBe(true);
   try { await until(() => (db.query("SELECT state FROM tasks WHERE id = ?").get(id) as { state: string }).state === "approved"); } catch (error) { console.error(JSON.stringify({row:db.query("SELECT state,history FROM tasks WHERE id = ?").get(id),native:existsSync(log)?readFileSync(log,"utf8"):"no native log"})); throw error; }
   await until(() => daemon.bus.stateOf("kimi-review") === "idle");

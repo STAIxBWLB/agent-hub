@@ -3804,8 +3804,8 @@
     {
       "id": "queue-pressure-ci-notice-continuity",
       "file": "src/hub/tasks.ts",
-      "search": "this.heldReviews.delete(next.id);\n      // The current head is unchanged; its watcher reads the live reviewer at completion.",
-      "replacement": "this.heldReviews.delete(next.id); this.ciWatchers.cancel(next.id);\n      // The current head is unchanged; its watcher reads the live reviewer at completion.",
+      "search": "if (next.state === \"in_review\" && task.reviewer && task.reviewer !== peer) {\n        this.withdrawRoleRequest(task, next, \"reviewer\");",
+      "replacement": "if (next.state === \"in_review\" && task.reviewer && task.reviewer !== peer) {\n        this.withdrawRoleRequest(task, next, \"reviewer\"); this.ciWatchers.cancel(next.id);",
       "testFile": "test/task-queue-backpressure.test.ts",
       "testName": "a queue-held review moving to its new reviewer keeps the pending CI notification alive"
     },
@@ -3832,14 +3832,6 @@
       "replacement": "...(opts.queueOverride ? { queueOverride: opts.queueOverride } : {})",
       "testFile": "test/task-queue-backpressure.test.ts",
       "testName": "self claims bypass only owner queue admission and named proposals resume only to their target"
-    },
-    {
-      "id": "queue-pressure-review-admission-only",
-      "file": "src/hub/tasks.ts",
-      "search": "return selection.reviewSelection || queueRefused || newlyBlocked || heldSelection ? selection : undefined;",
-      "replacement": "return selection.reviewSelection || weights.queueBackpressure || heldSelection ? selection : undefined;",
-      "testFile": "test/task-queue-backpressure.test.ts",
-      "testName": "enabled pressure preserves a continuing reviewer below thresholds despite a busier state"
     },
     {
       "id": "queue-pressure-plan-gate-handoff",

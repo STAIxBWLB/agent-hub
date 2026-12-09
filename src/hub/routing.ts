@@ -1,7 +1,6 @@
 import { contextHeadroom, type ContextAdmission } from "./context-window.ts";
 import { DEFAULT_TRIAGE_ENDPOINT, isTriageEndpoint } from "./adec-triage.ts";
 import { queueBackpressure, type QueueBackpressureCode, type QueueBackpressurePolicy, type QueuePressure } from "./queue-backpressure.ts";
-import { selectReviewerPool, type ReviewerPoolSelection } from "./reviewer-pool.ts";
 import type { ReviewBudgetSnapshot } from "./review-budget.ts";
 import type { ProjectAdapterCatalog } from "../adapters/registry-types.ts";
 
@@ -330,12 +329,6 @@ export const peerEntry = <T>(map: Readonly<Record<string, T>> | undefined, peer:
 export type RoutingRefusalCode = QueueBackpressureCode | "context-headroom" | "instance" | "family" | "tests" | "spec" | "network" | "worktree" | "roster" | "pull-only" | "not-attached" | "excluded" | "owner-admission" | "offline" | "paused" | "failing" | "pii" | "policy";
 export interface RoutingRefusal { peer: PeerId; role: "owner" | "reviewer"; code: RoutingRefusalCode; reason: string }
 export interface Assignment {
-  reviewSelection?: ReviewerPoolSelection;
-  reviewBlocked?: true;
-  /** A same-family reviewer was chosen only because no other family was eligible. */
-  sameFamilyFallback?: true;
-  /** #223 R5: the planner reviews because the declared reviewer-only instance was not eligible. */
-  plannerFallback?: true;
   refusals?: RoutingRefusal[];
   owner?: PeerId;
   reviewer?: PeerId;
@@ -496,7 +489,7 @@ export function assign(
     failing?: Record<PeerId, string>;
     /** Peers whose queue a needs_review delivery holds, with the hold detail (issue #90): eligible, but the hold is explained. */
     held?: Record<PeerId, string>;
-    /** Roles from `.agenthub/config.json` (issue #92): peers with the reviewer role join the reviewer candidates after the review class's. */
+    /** Settled roles used for declared owner admission. */
     roles?: Record<string, string[]>;
   } = {},
 ): Assignment {
@@ -525,8 +518,8 @@ export function assign(
   const ownerWrites = ownerRoleOfClass(task.class) === "implementer";
   const refusals = new Map<string, RoutingRefusal>();
   const former = implementers(task.history);
-  const blocked = (peer: PeerId, role: "owner" | "reviewer"): string | undefined => {
-    const deny = (code: RoutingRefusalCode, reason: string): string => { refusals.set(`${role}:${peer}`, { peer, role, code, reason }); return reason; };
+  const blocked = (peer: PeerId, role: "owner" | "reviewer", record = true): string | undefined => {
+    const deny = (code: RoutingRefusalCode, reason: string): string => { if (record) refusals.set(`${role}:${peer}`, { peer, role, code, reason }); return reason; };
     if (isRemotePeerId(peer)) return deny("policy", "remote peers cannot hold local roles");
     const definition = (opts.adapterCatalog?.definitionOf ?? definitionOf)(peer, opts.instances);
     if (definition?.start.daemonPort === "configured-print") return deny("policy", "print peers return advisory answers and cannot own tasks or submit verdicts");
@@ -605,31 +598,16 @@ export function assign(
     return out;
   };
   /** Demoted peers go behind the rest for this class (owners only); each group is then ordered by quota. */
-  /** Reviewers with enough recorded reviews of this owner's work swap places by how those reviews held up. */
-  const byRecord = (list: PeerId[], owner: PeerId | undefined): PeerId[] => {
-    const record = owner ? peerEntry(opts.reviews, owner) : undefined;
-    if (!record || !Object.keys(record).length) return list;
-    trace.push(`  review record with ${owner} in ${task.class}: ${Object.entries(record).map(([r, s]) => `${r} ${s.n} reviews, ${Math.round(s.score * 100)}% held`).join("; ")}${opts.adaptive ? "" : " (review.adaptive is off)"}`);
-    if (!opts.adaptive) return list;
-    const known = (p: PeerId) => { const r = peerEntry(record, p); return r && r.n >= opts.adaptive!.min ? r.score : undefined; };
-    const slots = list.flatMap((p, i) => (known(p) === undefined ? [] : [i]));
-    const sorted = slots.map((i) => list[i]!).sort((a, b) => known(b)! - known(a)!);
-    const out = [...list];
-    slots.forEach((i, k) => (out[i] = sorted[k]!));
-    return out;
-  };
-  const rank = (ok: PeerId[], role: "owner" | "reviewer", owner?: PeerId): PeerId[] => {
-    const down = role === "owner" ? ok.filter((p) => peerEntry(opts.demoted, p)) : [];
+  const rank = (ok: PeerId[]): PeerId[] => {
+    const down = ok.filter((peer) => peerEntry(opts.demoted, peer));
     if (down.length) trace.push(`  demoted for ${task.class}: ${down.map((p) => `${p} (${opts.demoted![p]!.toFixed(1)} recent failures)`).join(", ")}`);
-    const ranked = [...byDrain(ok.filter((p) => !down.includes(p))), ...byDrain(down)];
-    // The review record comes after quota, so it decides among reviewers that have one: idle, then record, then quota.
-    return role === "reviewer" ? byRecord(ranked, owner) : ranked;
+    return [...byDrain(ok.filter((peer) => !down.includes(peer))), ...byDrain(down)];
   };
 
   /** The peer a ranked list yields: local/Pi stays ahead of an idle cloud peer, else the first idle one, else the first. */
-  const firstOf = (ranked: PeerId[], role: "owner" | "reviewer"): PeerId | undefined => {
+  const firstOf = (ranked: PeerId[]): PeerId | undefined => {
     // Demotion applies to local and Pi too: a demoted one loses its place ahead of the cloud peers.
-    const localTier = ranked.filter((p) => (opts.adapterCatalog?.definitionOf ?? definitionOf)(p, opts.instances)?.routing?.preferredTier === true && !(role === "owner" && peerEntry(opts.demoted, p)));
+    const localTier = ranked.filter((p) => (opts.adapterCatalog?.definitionOf ?? definitionOf)(p, opts.instances)?.routing?.preferredTier === true && !peerEntry(opts.demoted, p));
     if (localTier.length) return localTier.find((p) => states[p] === "idle") ?? localTier[0];
     return ranked.find((p) => states[p] === "idle") ?? ranked[0];
   };
@@ -656,17 +634,16 @@ export function assign(
     return { order, groups };
   };
   let paceNote: Assignment["pace"];
-  const pick = (list: PeerId[], role: "owner" | "reviewer", not?: PeerId, sortSiblings = false): PeerId | undefined => {
+  const pickOwner = (list: PeerId[], sortSiblings = false): PeerId | undefined => {
     const ok: PeerId[] = [];
     for (const peer of list) {
-      const why = peer === not ? "is the owner" : blocked(peer, role);
-      trace.push(`  ${role} candidate ${peer}: ${why ? `skipped, ${why}` : states[peer]}`);
+      const why = blocked(peer, "owner");
+      trace.push(`  owner candidate ${peer}: ${why ? `skipped, ${why}` : states[peer]}`);
       if (!why) ok.push(peer);
     }
-    let ranked = sortSiblings ? orderSiblingSlots(rank(ok, role, not), states, opts) : rank(ok, role, not);
-    // The reviewer walk never reaches here with sortSiblings, so pace never picks a reviewer.
-    if (sortSiblings && role === "owner" && opts.pacing) {
-      const tied = paceTies(ranked), before = firstOf(ranked, role), after = firstOf(tied.order, role);
+    let ranked = sortSiblings ? orderSiblingSlots(rank(ok), states, opts) : rank(ok);
+    if (sortSiblings && opts.pacing) {
+      const tied = paceTies(ranked), before = firstOf(ranked), after = firstOf(tied.order);
       if (after !== before) {
         const group = tied.groups.find(g => g.includes(after!))!;
         paceNote = { paces: Object.fromEntries(group.map(p => [p, Math.round(peerEntry(opts.pacing, p)!.pace! * 100) / 100])), reason: `lowest pace of ${group.length} tied same-kind peers` };
@@ -674,7 +651,7 @@ export function assign(
       }
       ranked = tied.order;
     }
-    return firstOf(ranked, role);
+    return firstOf(ranked);
   };
 
   // Safety/state refusals still permit the existing reservation fallback. Queue pressure holds a host-proven person reservation instead.
@@ -686,7 +663,7 @@ export function assign(
   // Never the task's current owner by default: a decline or an escalation has to reach the next peer in the list.
   const automaticOwner = !(reserved && !unreserved) && opts.candidates === undefined && !(instanceMode && opts.namedOwner !== undefined);
   const wanted = queueReservedHeld ? [] : reserved && !unreserved ? [reserved] : opts.candidates ?? (instanceMode && opts.namedOwner !== undefined ? [opts.namedOwner] : expandClassPeers(policy?.peers ?? [], states, opts));
-  const owner = pick(wanted, "owner", undefined, automaticOwner);
+  const owner = pickOwner(wanted, automaticOwner);
   trace.push(owner ? `owner: ${owner}` : "owner: none available, task stays proposed (ahub task assign <id> <peer>)");
   const ownerHold = owner ? peerEntry(opts.held, owner) : undefined;
   if (ownerHold) trace.push(`  hold: ${owner}'s queue is held: ${ownerHold} (it receives the task once the hold is resolved)`);
@@ -713,117 +690,34 @@ export function assign(
   }
 
   let reviewer: PeerId | undefined;
-  let sameFamilyFallback = false;
-  let plannerFallback = false;
-  let reviewSelection: ReviewerPoolSelection | undefined;
-  let reviewBlocked = false;
-  if (task.class !== "review") {
-    if (pii) trace.push("reviewer: user (pii: no second on-prem peer; ahub review <id> <verdict>)");
-    else {
-      // Reviewer candidates (issue #92): the review class's peers first, then peers holding the reviewer role, deduped.
-      const classPeers = routing.classes.review?.peers ?? [];
-      const rolePeers = Object.keys(opts.roles ?? {}).filter((p) => opts.roles![p]!.includes("reviewer"));
-      trace.push(opts.namedReviewer === undefined ? `  reviewer candidates: [classes.review] peers ${classPeers.join(", ") || "none"}${rolePeers.length ? `; reviewer role ${rolePeers.join(", ")}` : ""}` : `  reviewer candidate explicitly named: ${opts.namedReviewer}`);
-      const reviewOwner = owner ?? opts.notReviewer;
-      const automatic = [...new Set([...expandClassPeers(classPeers, states, opts), ...rolePeers])];
-      // #820: the rule needs the owner's family even when no instance is declared (builtin peers have families too).
-      const never = opts.reviewPool?.sameFamily === "never" && reviewOwner !== undefined;
-      const ownerFamily = (instanceMode || never) && reviewOwner ? (opts.adapterCatalog?.familyOf ?? familyOf)(reviewOwner, opts.instances) : undefined;
-      const sameFamily = (peer: PeerId) => ownerFamily !== undefined && (opts.adapterCatalog?.familyOf ?? familyOf)(peer, opts.instances) === ownerFamily;
-      // #820: with review.same_family = never, a reviewer of the owner's family is never chosen; the planner or the person reviews instead.
-      const neverSame = never;
-      if (neverSame) trace.push(`  review.same_family = never: no reviewer of the owner's family (${ownerFamily ?? "unknown"}) is chosen; another family, the planner or the person reviews`);
-      const independent = ownerFamily === undefined ? [] : automatic.filter(peer => peer !== reviewOwner && !blocked(peer, "reviewer") && !sameFamily(peer));
-      const named = opts.namedReviewer;
-      const declaredPool = opts.reviewPool && named === undefined ? Object.keys(opts.instances ?? {}).flatMap(id => {
-        const roles = peerEntry(opts.roles, id), definition = (opts.adapterCatalog?.definitionOf ?? definitionOf)(id, opts.instances);
-        const kind = (opts.adapterCatalog?.kindOf ?? kindOf)(id, opts.instances), family = (opts.adapterCatalog?.familyOf ?? familyOf)(id, opts.instances);
-        if (roles?.length !== 1 || roles[0] !== "reviewer" || !definition?.routing?.reviewOnly || !kind || !family) return [];
-        const reason = id === reviewOwner ? "is the owner" : definition.reviewer?.unavailable ?? blocked(id, "reviewer")
-          ?? (states[id] === "paused" ? "paused" : undefined)
-          ?? peerEntry(opts.held, id)
-          ?? ((peerEntry(opts.quota, id)?.headroom ?? Infinity) <= 0 ? "quota exhausted" : undefined);
-        return [{ id, kind, family, ...(reason === undefined ? {} : { blocked: reason }) }];
-      }) : [];
-      if (declaredPool.length || opts.reviewPool?.required && named === undefined) {
-        for (const candidate of declaredPool) if (!opts.reviewPool!.pool.includes(candidate.kind)) trace.push(`  reviewer pool candidate ${candidate.id} (${candidate.family}): unavailable skip: ${candidate.blocked ?? "kind outside configured pool"}`);
-        const last = task.history?.findLast(entry => entry.event === "changes_requested");
-        const continuityFamily = last && "reviewerFamily" in last && typeof last.reviewerFamily === "string" ? last.reviewerFamily : last ? (opts.adapterCatalog?.familyOf ?? familyOf)(last.by, opts.instances) : undefined;
-        const pr = task.sdlc?.pr;
-        const seed = typeof pr === "number" && Number.isSafeInteger(pr) && pr > 0 ? pr : task.id ?? 0;
-        reviewSelection = selectReviewerPool({ pool: opts.reviewPool!.pool, candidates: declaredPool, seed, implementerFamily: ownerFamily, continuityFamily, rerotate: opts.reviewPool!.rerotate, failed: opts.reviewPool!.failed, waitForReset: opts.reviewPool!.waitForReset, ...(opts.reviewPool!.budget ? { budget: opts.reviewPool!.budget } : {}), ...(neverSame ? { sameFamily: "never" as const } : {}) });
-        for (const row of reviewSelection.walk) trace.push(row.id ? `  reviewer pool candidate ${row.id} (${row.family}): ${row.reason}` : `  reviewer pool kind ${row.kind}: ${row.reason}`);
-        reviewer = reviewSelection.reviewer ?? "user";
-        if (reviewSelection.quotaWait) {
-          reviewBlocked = true;
-          trace.push(`  waiting for reviewer quota; reset recheck at ${new Date(reviewSelection.quotaWait.resetsAt).toISOString()}`);
-        } else if (reviewSelection.blocked) {
-          trace.push("blocked: no reviewer can run");
-          // Optional defaults retain the legacy planner escape when no fresh reviewer can run.
-          const planners = opts.reviewPool?.required && !neverSame ? [] : automatic.filter(peer => peer !== reviewOwner && peerEntry(opts.roles, peer)?.includes("planner") && (!neverSame || peerEntry(opts.roles, peer)?.includes("reviewer") === true) && !(opts.adapterCatalog?.definitionOf ?? definitionOf)(peer, opts.instances)?.routing?.reviewOnly && !blocked(peer, "reviewer"));
-          const otherFamily = planners.filter(peer => !sameFamily(peer));
-          const planner = pick(neverSame || otherFamily.length ? otherFamily : planners, "reviewer", reviewOwner);
-          if (planner) {
-            reviewer = planner;
-            plannerFallback = true;
-            trace.push(`  planner fallback: no declared reviewer-only instance is eligible; ${planner} reviews`);
-          } else reviewBlocked = true;
-        }
-      } else if (neverSame && named !== undefined && named !== reviewOwner && !blocked(named, "reviewer") && sameFamily(named)) {
-        const reason = `same family as ${reviewOwner}; review.same_family is never`;
+  const named = opts.namedReviewer;
+  if (task.class !== "review" && named !== undefined && !pii) {
+    const reviewOwner = owner ?? opts.notReviewer;
+    const family = opts.adapterCatalog?.familyOf ?? familyOf;
+    const ownerFamily = reviewOwner ? family(reviewOwner, opts.instances) : undefined;
+    let reason = named === reviewOwner ? "is the owner" : blocked(named, "reviewer");
+    if (!reason && ownerFamily && family(named, opts.instances) === ownerFamily) {
+      const neverSame = opts.reviewPool?.sameFamily === "never";
+      const independent = instanceMode && Object.keys(states).some(peer => {
+        const peerFamily = family(peer, opts.instances);
+        return peerFamily !== undefined && peerFamily !== ownerFamily && !blocked(peer, "reviewer", false);
+      });
+      if (neverSame || independent) {
+        reason = `same family as ${reviewOwner}; ${neverSame ? "review.same_family is never" : "eligible other-family reviewer available"}`;
         refusals.set(`reviewer:${named}`, { peer: named, role: "reviewer", code: "family", reason });
-        trace.push(`  reviewer candidate ${named}: skipped, ${reason}`);
-      } else if (named !== undefined && named !== reviewOwner && !blocked(named, "reviewer") && sameFamily(named) && independent.length) {
-        const reason = `same family as ${reviewOwner}; eligible other-family reviewer available`;
-        refusals.set(`reviewer:${named}`, { peer: named, role: "reviewer", code: "family", reason });
-        trace.push(`  reviewer candidate ${named}: skipped, ${reason}`);
-      } else {
-        // #223 R1: a declared instance that reviews and does not plan goes first, busy or not.
-        const holds = (peer: PeerId, role: string) => opts.roles?.[peer]?.includes(role) === true;
-        const dedicated = (peer: PeerId) => !!opts.instances && Object.hasOwn(opts.instances, peer) && holds(peer, "reviewer") && !holds(peer, "planner");
-        // Under never the planner escape needs the reviewer role: a peer that plans and does not review is not a reviewer here, class listing or not.
-        const planOnly = (peer: PeerId) => neverSame && holds(peer, "planner") && !holds(peer, "reviewer");
-        const pool = independent.length || neverSame ? independent.filter(peer => !planOnly(peer)) : automatic;
-        const ready = named === undefined ? pool.filter(peer => dedicated(peer) && peer !== reviewOwner && !blocked(peer, "reviewer")) : [];
-        reviewer = pick(named === undefined ? ready.length ? ready : pool : [named], "reviewer", reviewOwner, named === undefined);
-        if (named === undefined && !ready.length && reviewer && holds(reviewer, "planner") && Object.keys(opts.roles ?? {}).some(dedicated)) {
-          plannerFallback = true;
-          trace.push(`  planner fallback: no declared reviewer-only instance is eligible; ${reviewer} reviews`);
-        }
       }
-      if (reviewer && sameFamily(reviewer)) {
-        sameFamilyFallback = true;
-        trace.push(`  same-family fallback: ${reviewer} and ${reviewOwner} share ${ownerFamily}; no eligible other family`);
-      }
-      // Under never an exhausted automatic choice (nobody eligible, all offline, no candidate at all) is the person's, never an approval without review.
-      if (neverSame && !reviewer && named === undefined && !reviewSelection) {
-        reviewer = "user";
-        reviewBlocked = true;
-        trace.push("  review.same_family = never: no reviewer of another family and no eligible planner; the person reviews");
-      }
-      // I-2 (#525-3): when the peers that implemented this task were the only candidates left, the person reviews. Never a fallback to an implementer.
-      if (!reviewer && [...refusals.values()].some(row => row.role === "reviewer" && row.code === "policy" && row.reason === "implemented this task")) {
-        reviewer = "user";
-        reviewBlocked = true;
-        trace.push("  every eligible reviewer implemented this task: the person reviews");
-      }
-      // Queue pressure holds a new review offer; it must never turn review exhaustion into direct approval.
-      if (!reviewer && [...refusals.values()].some(row => row.role === "reviewer" && (row.code === "queue-count" || row.code === "queue-age" || row.code === "queue-age-unknown"))) {
-        reviewer = "user";
-        reviewBlocked = true;
-        trace.push("  reviewer queue backpressure: automatic review held; the person may override");
-      }
-      trace.push(reviewer ? `reviewer: ${reviewer}` : "reviewer: none, done will approve directly");
-      const reviewerHold = reviewer ? peerEntry(opts.held, reviewer) : undefined;
-      if (reviewerHold) trace.push(`  hold: ${reviewer}'s queue is held: ${reviewerHold} (it receives the review once the hold is resolved)`);
     }
+    if (reason) trace.push(`  named reviewer ${named}: skipped, ${reason}`);
+    else reviewer = named;
   }
+  if (pii) trace.push("reviewer: user (PII requires the person; ahub review <id> <verdict>)");
+  else if (reviewer) trace.push(`reviewer: ${reviewer} (named)`);
   const route = effectiveLocalRoute(routing.local.route, policy?.route, policy?.fixed_model);
   const fixedModel = policy?.fixed_model ?? routing.local.fixed_model;
   const piBackend = policy?.pi_backend;
   if (owner && (opts.adapterCatalog?.definitionOf ?? definitionOf)(owner, opts.instances)?.routing?.trace === "route") trace.push(`route: ${route ?? "(none)"}, fixed_model ${fixedModel}`);
   if (owner && (opts.adapterCatalog?.definitionOf ?? definitionOf)(owner, opts.instances)?.routing?.trace === "backend") trace.push(`${(opts.adapterCatalog?.definitionOf ?? definitionOf)(owner, opts.instances)!.routing!.backendLabel} decision: backend ${piBackend ?? "dgx"}${task.signals.includes("long_context") ? `, context limit ${piBackend === "mlx" ? routing.pi.mlx_max_context_tokens : routing.pi.dgx_max_context_tokens}` : ""}`);
-  return { ...(paceNote ? { pace: paceNote } : {}), ...(reviewSelection ? { reviewSelection } : {}), ...(reviewBlocked ? { reviewBlocked: true as const } : {}), ...(sameFamilyFallback ? { sameFamilyFallback: true as const } : {}), ...(plannerFallback ? { plannerFallback: true as const } : {}), ...(owner ? { owner } : {}), ...(planner ? { planner } : {}), ...(plannerReason ? { plannerReason } : {}), ...(pii ? { reviewer: "user" } : reviewer ? { reviewer } : {}), ...(route ? { route } : {}), fixedModel, ...(piBackend ? { piBackend } : {}), ...(unreserved ? { unreserved } : {}), ...(refusals.size ? { refusals: [...refusals.values()] } : {}), trace };
+  return { ...(paceNote ? { pace: paceNote } : {}), ...(owner ? { owner } : {}), ...(planner ? { planner } : {}), ...(plannerReason ? { plannerReason } : {}), ...(pii ? { reviewer: "user" } : reviewer ? { reviewer } : {}), ...(route ? { route } : {}), fixedModel, ...(piBackend ? { piBackend } : {}), ...(unreserved ? { unreserved } : {}), ...(refusals.size ? { refusals: [...refusals.values()] } : {}), trace };
 }
 
 /**

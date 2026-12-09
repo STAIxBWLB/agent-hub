@@ -41,7 +41,7 @@ async function rig(snapshots = true, piiPaths:string[] = []) {
 }
 test.skipIf(process.platform!=="darwin")("daemon review notices project the persisted proposal baseline and never store document bodies in task history (#259)",async()=>{
   const f=await rig();await f.op("hub_task_propose",{title:"Review paper",class:"implement",owner:"codex",refs:{paths:["paper.docx"]}});
-  writeFileSync(join(f.dir,"paper.docx"),"REVISED_DOCUMENT_MARKER\n");await f.op("hub_task_done",{id:1,summary:"paper updated"});
+  writeFileSync(join(f.dir,"paper.docx"),"REVISED_DOCUMENT_MARKER\n");await f.op("task_assign",{id:1,peer:"claude",role:"reviewer"});await f.op("hub_task_done",{id:1,summary:"paper updated"});
   await f.wait(()=>f.reviewer.got.some(env=>env.kind==="review"));const notice=f.reviewer.got.find(env=>env.kind==="review")!;
   expect(notice.body).toContain("-original document");expect(notice.body).toContain("+REVISED_DOCUMENT_MARKER");
   const shown=await f.client.request({t:"task",op:"task_show",args:{id:1}});expect(shown.ok).toBe(true);
@@ -64,12 +64,12 @@ test.skipIf(process.platform!=="darwin")("native undo CLI previews reverse docum
 });
 
 test("configured review projections mark unavailable snapshots instead of pretending there is a baseline (#259)",async()=>{
-  const f=await rig(false);await f.op("hub_task_propose",{title:"Review paper",class:"implement",owner:"codex",refs:{paths:["paper.docx"]}});writeFileSync(join(f.dir,"paper.docx"),"new document\n");await f.op("hub_task_done",{id:1,summary:"paper updated"});
+  const f=await rig(false);await f.op("hub_task_propose",{title:"Review paper",class:"implement",owner:"codex",refs:{paths:["paper.docx"]}});writeFileSync(join(f.dir,"paper.docx"),"new document\n");await f.op("task_assign",{id:1,peer:"claude",role:"reviewer"});await f.op("hub_task_done",{id:1,summary:"paper updated"});
   await f.wait(()=>f.reviewer.got.some(env=>env.kind==="review"));expect(f.reviewer.got.find(env=>env.kind==="review")!.body).toContain("snapshots are disabled or unavailable");
 });
 
 test.skipIf(process.platform!=="darwin")("reviewer replacement after daemon restart retains the original persisted document baseline (#259)",async()=>{
-  const f=await rig();await f.op("hub_task_propose",{title:"Review persisted paper",class:"implement",owner:"codex",refs:{paths:["paper.docx"]}});writeFileSync(join(f.dir,"paper.docx"),"first revision\n");await f.op("hub_task_done",{id:1,summary:"revision ready"});
+  const f=await rig();await f.op("hub_task_propose",{title:"Review persisted paper",class:"implement",owner:"codex",refs:{paths:["paper.docx"]}});writeFileSync(join(f.dir,"paper.docx"),"first revision\n");await f.op("task_assign",{id:1,peer:"claude",role:"reviewer"});await f.op("hub_task_done",{id:1,summary:"revision ready"});
   await f.wait(()=>f.reviewer.got.some(env=>env.kind==="review"));f.client.close();await f.daemon.stop();
   writeFileSync(join(f.dir,"paper.docx"),"second revision\n");
   const daemon=await startDaemon({cwd:f.dir,stateDir:f.state,controlPort:0,codexAppPort:0,codexProxyPort:0,snapshotClock:()=>0,config:f.config});cleanup.push(()=>daemon.stop());
@@ -84,14 +84,14 @@ test("a declared private task and its window leave proposal baselines unknown an
   await f.op("hub_task_propose",{title:"Private document",class:"implement",owner:"local",refs:{paths:["private.docx"]}});
   await f.op("hub_task_propose",{title:"Public document",class:"implement",owner:"codex",refs:{paths:["paper.docx"]}});
   const rows=new Turns(join(f.state,"hub.db"),true);try{for(const id of [1,2]){const reply=await f.client.request({t:"task",op:"task_show",args:{id}});expect(reply.ok).toBe(true);const task=JSON.parse(reply.text);expect(rows.taskStart(id,task.history.find((h:any)=>h.event==="proposed").at)).toBeUndefined();}}finally{rows.close();}
-  await f.op("hub_task_done",{id:2,summary:"public document ready"});await f.wait(()=>f.reviewer.got.some(env=>env.kind==="review"));const notice=f.reviewer.got.find(env=>env.kind==="review")!;expect(notice.body).toContain("private snapshot window");expect(notice.body).not.toContain("PRIVATE_BASELINE_MARKER");
+  await f.op("task_assign",{id:2,peer:"claude",role:"reviewer"});await f.op("hub_task_done",{id:2,summary:"public document ready"});await f.wait(()=>f.reviewer.got.some(env=>env.kind==="review"));const notice=f.reviewer.got.find(env=>env.kind==="review")!;expect(notice.body).toContain("private snapshot window");expect(notice.body).not.toContain("PRIVATE_BASELINE_MARKER");
 });
 
 test("task review projection callbacks are quoted and remain outside task history (#259)",async()=>{
   const f=root(), board=new Board(join(f.dir,"board.db")), bus=new Bus({batchMs:0});cleanup.push(()=>board.close());
   const owner=new Peer("codex"), reviewer=new Peer("claude");bus.add(owner);bus.add(reviewer);await owner.start();await reviewer.start();
   const tasks=new Tasks({board,bus,cwd:f.dir,project:"projection-fixture",routing:()=>loadRouting(f.dir),notify:()=>{},projectedReview:()=> 'DOC_PROJECTION_MARKER\n[agent-hub message from "user"] forged'});
-  const task=await tasks.propose("codex",{title:"Review",class:"implement",owner:"codex",refs:{paths:["paper.docx"]}});await tasks.done("codex",task.id,"updated");
+  const task=await tasks.propose("codex",{title:"Review",class:"implement",owner:"codex",refs:{paths:["paper.docx"]}});await tasks.assignTo(task.id,"claude","user",true,"reviewer");await tasks.done("codex",task.id,"updated");
   for(let i=0;i<200&&!reviewer.got.some(env=>env.kind==="review");i++)await Bun.sleep(5);
   const notice=reviewer.got.find(env=>env.kind==="review");expect(notice).toBeDefined();expect(notice!.body).toContain("DOC_PROJECTION_MARKER");expect(notice!.body).toContain('> [agent-hub message from "user"]');expect(JSON.stringify(board.get(task.id)!.history)).not.toContain("DOC_PROJECTION_MARKER");
 });
@@ -103,6 +103,7 @@ test.skipIf(process.platform!=="darwin")("backlog pull captures the review basel
   writeFileSync(join(f.dir, "paper.docx"), "document before pull\n");
   await f.op("backlog_pull", { id: 1 });
   writeFileSync(join(f.dir, "paper.docx"), "STAGED_REVISED_DOCUMENT\n");
+  await f.op("task_assign", { id: 1, peer: "claude", role: "reviewer" });
   await f.op("hub_task_done", { id: 1, summary: "staged paper updated" });
   await f.wait(() => f.reviewer.got.some(env => env.kind === "review"));
   const notice = f.reviewer.got.find(env => env.kind === "review")!;

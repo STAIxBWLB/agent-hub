@@ -59,7 +59,7 @@ else {
   const db = new Database(join(stateDir, "hub.db"), { readonly: true }); cleanup.push(() => db.close());
   const row = (id: number) => db.query("SELECT state,reviewer,history FROM tasks WHERE id=?").get(id) as { state: string; reviewer: string; history: string };
   const op = async (client: ControlClient, operation: string, args: Record<string, unknown>) => { const result = await client.request({ t: "task", op: operation, args }); expect(result).toMatchObject({ ok: true }); return result; };
-  const ready = async (title: string, manual: boolean | string = false) => {
+  const ready = async (title: string, manual: boolean | string = true) => {
     const created = await op(builder, "hub_task_propose", { title, class: "implement", owner: "builder" });
     const id = Number(/task #(\d+)/.exec(String(created.text))?.[1]); expect(Number.isSafeInteger(id)).toBe(true);
     await op(builder, "hub_task_accept", { id });
@@ -70,10 +70,21 @@ else {
 }
 
 test("real daemon retains an explicitly unconfirmed fallback hold through supersession retirement", async () => {
-  const f = await fixture(true), publish = f.daemon.bus.publish.bind(f.daemon.bus);
-  f.daemon.bus.publish = env => { if (env.kind === "review" && env.to?.includes("codex-two")) throw new Error("fixture fallback publication unavailable"); return publish(env); };
-  const id = await f.ready("unconfirmed fallback publication");
-  await until(() => f.row(id).reviewer === "codex-two" && f.daemon.bus.stateOf("codex-review") === "idle");
+  const f = await fixture();
+  f.person.send({ t: "tail" });
+  await f.person.request({ t: "status" });
+  const stringify = JSON.stringify;
+  let id: number;
+  try {
+    JSON.stringify = (value, ...args) => {
+      if (value?.t === "notice" && value.line?.includes("reviewer unavailable:")) throw new Error("fixture fallback notification unavailable");
+      return Reflect.apply(stringify, JSON, [value, ...args]);
+    };
+    id = await f.ready("unconfirmed fallback notification");
+    await until(() => f.row(id).reviewer === "user" && f.daemon.bus.stateOf("codex-review") === "idle");
+  } finally {
+    JSON.stringify = stringify;
+  }
   const held = () => f.daemon.bus.queueList("codex-review", true).find(value => value.originals.some(env => env.kind === "review" && env.refs?.task === String(id)));
   expect(held()?.state).toBe("needs_review"); expect(held()?.reason).toStartWith(REVIEWER_FALLBACK_UNCONFIRMED);
   await f.op(f.builder, "hub_task_propose", { title: "unrelated board mutation", class: "summarize", owner: "builder" });
@@ -105,7 +116,7 @@ test("real daemon still retires an ordinary superseded review hold", async () =>
 
 for (const mode of ["none", "native-refusal", "host-refusal"] as const) test(`real daemon ${mode} diagnostics reoffer to the person, unhold the journal and permit the next review`, async () => {
   const f = await fixture(); writeFileSync(f.modeFile, JSON.stringify({ mode }));
-  const id = await f.ready("synthetic no-verdict request", mode === "native-refusal");
+  const id = await f.ready("synthetic no-verdict request");
   await until(() => f.row(id).reviewer === "user" && f.daemon.bus.stateOf("codex-review") === "idle");
   expect(JSON.parse(f.row(id).history).at(-1)).toMatchObject({ reviewerFailure: { peer: "codex-review", cause: "no_verdict" } });
   expect(f.daemon.bus.queueSummary("codex-review").heldBy).toBeUndefined();

@@ -125,6 +125,7 @@ test("#525-6 AC3: Codex plans, an owned Claude child implements, and a fresh Cod
     expect(readFileSync(join(child.cwd, "implemented.ts"), "utf8")).toBe("fixture implementation\n");
     const tools = await f.connect({ role: "tools", peer: "claude-impl", projectRoot: f.root, launchId: child.launchId });
     await task(tools, "hub_task_accept", { id });
+    await task(f.console_, "task_assign", { id, peer: "codex-review", role: "reviewer" });
     await task(tools, "hub_task_done", { id, summary: "fixture implementation delivered", deliverables: [{ path: "implemented.ts", format: "ts" }] });
     await until(() => f.record(id).state === "approved", "fresh reviewer verdict recorded");
     const history = JSON.parse(f.record(id).history);
@@ -132,8 +133,8 @@ test("#525-6 AC3: Codex plans, an owned Claude child implements, and a fresh Cod
     expect(history.find((entry: any) => entry.event === "planned")).toMatchObject({ by: "codex-plan" });
     expect(history.find((entry: any) => entry.event === "assigned")).toMatchObject({ owner: "claude-impl", planner: "codex-plan", plannerReason: "kept" });
     expect(history.find((entry: any) => entry.event === "accepted")).toMatchObject({ by: "claude-impl" });
-    expect(history.find((entry: any) => entry.event === "done")).toMatchObject({ by: "claude-impl", reviewerFamily: "codex", reviewerReason: "rotation" });
-    expect(history.find((entry: any) => entry.event === "approved")).toMatchObject({ by: "codex-review", reviewContext: "fresh", reviewerFamily: "codex", reviewerReason: "rotation" });
+    expect(history.find((entry: any) => entry.event === "done")).toMatchObject({ by: "claude-impl" });
+    expect(history.find((entry: any) => entry.event === "approved")).toMatchObject({ by: "codex-review", reviewContext: "fresh" });
     // #1263: "approved" proves the hub recorded the verdict, not that the fake reviewer finished its trace. The fake writes its completion record (the show and the review it sent) last, so wait for that
     // complete record, then read: a half-written line is never parsed.
     const trace = await untilRecord(f.reviewCalls, row => row.review !== undefined, "the fake reviewer's completion record");
@@ -141,7 +142,7 @@ test("#525-6 AC3: Codex plans, an owned Claude child implements, and a fresh Cod
     expect(review?.peer).toBe("codex-review"); expect(review?.argv).toContain("--ephemeral");
     const shown = JSON.parse(await task(planner, "hub_task_show", { id }));
     const consoleShown = JSON.parse(await task(f.console_, "task_show", { id }));
-    for (const view of [shown, consoleShown]) expect(view).toMatchObject({ planner: "codex-plan", plannerReason: "kept", reviewer: "codex-review", reviewerReason: "rotation" });
+    for (const view of [shown, consoleShown]) expect(view).toMatchObject({ planner: "codex-plan", plannerReason: "kept", reviewer: "codex-review" });
     const status = await f.status();
     expect(status.roleInfo["codex-plan"]).toMatchObject({ form: "headless", flowRoles: ["planner"], capableRoles: ["planner", "implementer", "verifier", "reviewer", "conductor"] });
     expect(status.roleInfo["claude-impl"]).toMatchObject({ form: "headless", capableRoles: ["implementer", "verifier"] });
@@ -155,7 +156,7 @@ test("#525-6 AC3: Codex plans, an owned Claude child implements, and a fresh Cod
     const snapshot = await f.console_.request({ t: "ui_snapshot" });
     expect(snapshot.status.roleInfo).toEqual(status.roleInfo);
     expect(snapshot.status.ownerIsolation).toEqual(status.ownerIsolation);
-    expect(snapshot.tasks.find((row: any) => row.id === id)).toMatchObject({ planner: "codex-plan", plannerReason: "kept", owner: "claude-impl", reviewer: "codex-review", reviewerReason: "rotation" });
+    expect(snapshot.tasks.find((row: any) => row.id === id)).toMatchObject({ planner: "codex-plan", plannerReason: "kept", owner: "claude-impl", reviewer: "codex-review" });
   } finally { await f.close(); }
 }, 20_000);
 

@@ -25,7 +25,7 @@ class Sink extends BasePeer {
   }
 }
 
-for (const failure of ["none", "publish", "notify"] as const) test(`actual delivery journal ${failure === "none" ? "completes after confirmed fallback" : "retains hold after failed " + failure}`, async () => {
+for (const failure of ["none", "notify"] as const) test(`actual delivery journal ${failure === "none" ? "completes after confirmed fallback" : "retains hold after failed " + failure}`, async () => {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-review-fallback-journal-")), board = new Board(join(cwd, "board.db"));
   const journal = new DeliveryJournal({ file: join(cwd, "journal.db"), projectRoot: cwd, projectId: "fixture", instanceId: "fixture" });
   const bus = new Bus({ batchMs: 0, journal });
@@ -44,13 +44,12 @@ for (const failure of ["none", "publish", "notify"] as const) test(`actual deliv
     roles: { codex: ["implementer"], "claude-review": ["reviewer"], "claude-two": ["reviewer"] }, review: { adaptive: false, min_reviews: 5, pool: ["claude"] }, reviewOnly: id => id === "claude-review" || id === "claude-two" });
   const proposed = await tasks.propose("user", { title: "synthetic no verdict", class: "summarize", owner: "codex" });
   await tasks.accept("codex", proposed.id);
-  if (failure === "notify") await tasks.assignTo(proposed.id, "claude-review", "user", false, "reviewer");
-  if (failure === "publish") { const publish = bus.publish.bind(bus); bus.publish = env => { if (env.kind === "review" && env.to?.includes("claude-two")) throw new Error("fixture publication unavailable"); return publish(env); }; }
+  await tasks.assignTo(proposed.id, "claude-review", "user", false, "reviewer");
   await tasks.done("codex", proposed.id, "ready");
   const delivery = () => journal.list("claude-review").find(value => value.originals.some(env => env.kind === "review" && env.refs?.task === String(proposed.id)));
   await until(() => peer.state === "idle" && (delivery()?.state === "completed" || delivery()?.state === "needs_review"));
   expect(delivery()?.state).toBe(failure === "none" ? "completed" : "needs_review");
   expect(confirmed).toBe(failure === "none");
   expect(Boolean(bus.queueSummary("claude-review").heldBy)).toBe(failure !== "none");
-  expect(board.get(proposed.id)?.reviewer).toBe(failure === "notify" ? "user" : "claude-two");
+  expect(board.get(proposed.id)?.reviewer).toBe("user");
 });

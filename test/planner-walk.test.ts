@@ -58,13 +58,13 @@ const routing = parseRouting('[local]\nfixed_model="fixture"\n[classes.implement
 const states: Record<string, PeerState> = { claude: "idle", codex: "idle", "codex-plan": "idle", kimi: "idle" };
 const task = (id: number, extra: object = {}) => ({ id, class: "implement" as const, signals: [] as never[], ...extra });
 
-test("assign() picks planner, owner and reviewer by separate walks, and the planner rotates by task id", () => {
+test("assign() picks planner and owner by separate walks, and the planner rotates by task id", () => {
   const picks = [3, 4, 5].map(id => assign(task(id), states, routing, { planners: holders }));
   expect(picks.map(a => [a.planner, a.plannerReason])).toEqual([["claude", "rotation"], ["codex-plan", "rotation"], ["kimi", "rotation"]]);
-  for (const a of picks) expect(a).toMatchObject({ owner: "codex", reviewer: "claude" }); // owner and reviewer do not follow the planner
+  expect(picks.map(a => [a.owner, a.reviewer])).toEqual(Array.from({ length: 3 }, () => ["codex", undefined]));
   // planner and owner may be the same peer, as planner and reviewer may
   expect(assign(task(1), states, routing, { planners: ["codex"] })).toMatchObject({ planner: "codex", owner: "codex" });
-  expect(assign(task(2), states, routing, { planners: ["claude"] })).toMatchObject({ planner: "claude", reviewer: "claude" });
+  expect(assign(task(2), states, routing, { planners: ["claude"], namedReviewer: "claude" })).toMatchObject({ planner: "claude", reviewer: "claude" });
 });
 
 test("assign() without planners walks no planner, so every existing caller is unchanged", () => {
@@ -73,14 +73,14 @@ test("assign() without planners walks no planner, so every existing caller is un
   expect(a.trace.some(line => line.includes("planner candidate") || line.startsWith("planner:"))).toBe(false);
 });
 
-test("the trace carries the walk lines in order, owner then planner then reviewer, and explain reads that very trace", () => {
+test("the trace carries the walk lines in order, owner then planner, with no automatic reviewer, and explain reads that very trace", () => {
   const a = assign(task(4), { ...states, "codex-plan": "offline" }, routing, { planners: holders });
   const at = (text: string) => a.trace.findIndex(line => line.includes(text));
   expect(a.trace).toContain("  planner candidate codex-plan: skipped, offline");
   expect(a.trace).toContain("  planner candidate kimi: available");
   expect(a.trace).toContain("planner: kimi (rotation, skipped unavailable holders)");
   expect(at("owner: codex")).toBeLessThan(at("planner candidate codex-plan"));
-  expect(at("planner: kimi")).toBeLessThan(at("reviewer: claude"));
+  expect(a.trace.some(line => /^\s*(reviewer:|reviewer candidate)/.test(line))).toBe(false);
   expect(a).toMatchObject({ planner: "kimi", plannerReason: "rotation" });
 });
 

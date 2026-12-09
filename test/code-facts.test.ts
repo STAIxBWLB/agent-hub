@@ -215,6 +215,7 @@ test("off-mode completion-selected reviewer receives prepared fake-ripwire symbo
   const task=board.propose("user",{title:"fixture",class:"summarize",refs:{commit:f.head}});
   board.update(task.id,"codex","accepted",{owner:"codex",state:"in_progress"});
   expect(board.get(task.id)!.reviewer).toBeNull();
+  await tasks.assignTo(task.id,"claude-review","user",true,"reviewer");
   const done=await tasks.done("codex",task.id,"done");
   expect(done).toMatchObject({state:"in_review",reviewer:"claude-review"});
   expect(done.codeSymbols).toMatchObject({head:f.head,state:"known",symbols:[{name:"retained"},{name:"added"}]});

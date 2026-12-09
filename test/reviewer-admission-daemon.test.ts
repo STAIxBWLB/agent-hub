@@ -57,7 +57,9 @@ exec ${quote(process.execPath)} ${quote(fake)} "$@"
   const ready = async (title: string) => {
     const result = await op(builder, "hub_task_propose", { title, class: "implement", owner: "builder" });
     const id = Number(/task #(\d+)/.exec(String(result.text))?.[1]); expect(Number.isSafeInteger(id)).toBe(true);
-    await op(builder, "hub_task_accept", { id }); await op(builder, "hub_task_done", { id, summary: "fixture ready" }); return id;
+    await op(builder, "hub_task_accept", { id });
+    await op(person, "task_assign", { id, peer: "codex-review", role: "reviewer" });
+    await op(builder, "hub_task_done", { id, summary: "fixture ready" }); return id;
   };
   const healthy = async () => {
     const status = (await person.request({ t: "status" })).status as StatusOutput;

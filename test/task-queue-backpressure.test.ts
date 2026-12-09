@@ -112,13 +112,13 @@ test("pressure status and routing read pending metadata without touching deliver
   expect(f.bus.queueIds("codex")).toEqual(before);
 });
 
-test("a person or current single conductor can explicitly assign an owner without waiving reviewer pressure", async () => {
+test("a person or current single conductor can explicitly assign an owner without nominating a reviewer", async () => {
   for (const by of [USER, "claude"]) {
     const f = await fixture({ roles: { claude: ["conductor", "reviewer"] } });
     f.control.policy = { max_queued: 1, max_oldest_s: 0 }; f.enqueue("codex", 2); f.enqueue("claude", 2);
     const row = f.board.propose(USER, { title: "explicit owner", class: "implement" });
     const assigned = await f.tasks.assignTo(row.id, "codex", by);
-    expect(assigned).toMatchObject({ owner: "codex", reviewer: USER });
+    expect(assigned).toMatchObject({ owner: "codex", reviewer: null });
     expect(f.bus.queued("codex")).toBe(3); // Explicit assignment still uses the ordinary queue.
     const auto = await f.tasks.propose("claude", { title: "automatic flow from conductor", class: "implement", owner: "codex" });
     expect(auto.owner).toBeNull();
@@ -141,16 +141,15 @@ test("manual reviewer assignment overrides only that role and keeps an explicit 
   expect(f.bus.queued("claude")).toBe(3); // The known role's review request is not dropped or rerouted.
 });
 
-test("an existing owner can accept and complete while backlogged, but a new automatic review offer is held", async () => {
+test("an existing owner can accept and complete while backlogged, without sending an automatic review offer", async () => {
   const f = await fixture();
   const row = await f.tasks.propose(USER, { title: "already offered", class: "implement" });
   f.control.policy = { max_queued: 1, max_oldest_s: 0 }; f.enqueue("codex", 2); const reviewerTraffic = f.enqueue("claude", 2);
   expect(f.tasks.accept("codex", row.id).state).toBe("in_progress");
   const completed = await f.tasks.done("codex", row.id, "done despite old queue");
-  expect(completed).toMatchObject({ state: "in_review", owner: "codex", reviewer: USER });
-  expect(completed.history.findLast(entry => entry.event === "done")?.reviewBlocked).toBe(true);
+  expect(completed).toMatchObject({ state: "approved", owner: "codex", reviewer: null });
+  expect(completed.history.findLast(entry => entry.event === "done")?.reviewBlocked).toBeUndefined();
   expect(f.bus.queueIds("claude")).toEqual(reviewerTraffic);
-  expect((await f.tasks.review(USER, row.id, "approved", "person verdict")).state).toBe("approved");
 });
 
 test("unowned planner reservations keep WIP separate from pressure and automatic pulls never borrow a conductor override", async () => {
@@ -276,43 +275,6 @@ test("turning pressure off releases known automatic holds but leaves unrelated l
   expect(f.board.get(legacy.id)?.owner).toBeNull(); expect(f.tasks.queuePressureStatus(["codex"])).toBeUndefined();
 });
 
-test("an automatic queue-held review is offered once when pressure clears, without changing an ordinary human review", async () => {
-  const f = await fixture({ pullOnly: true, hold: false }); f.wire();
-  const row = await f.tasks.propose(HUB, { title: "automatic review wait", class: "implement" }); f.tasks.accept("codex", row.id);
-  f.control.policy = { max_queued: 1, max_oldest_s: 0 }; f.enqueue("claude", 2);
-  const held = await f.tasks.done("codex", row.id, "ready", { commit: "a".repeat(40) });
-  expect(held).toMatchObject({ state: "in_review", reviewer: USER });
-  expect(held.history.at(-1)?.queueReviewHeld).toBe(true); expect(held.history.at(-1)?.queueReviewBinding).toMatch(/^[0-9a-f]{64}$/);
-  await settled(f.tasks);
-  // Fixture-only legacy human fallback has no queue-origin role metadata.
-  const legacy = f.board.propose(USER, { title: "person review remains", class: "implement" });
-  f.board.update(legacy.id, USER, "assigned", { owner: "codex", reviewer: USER });
-  f.board.update(legacy.id, "codex", "accepted", { state: "in_progress" });
-  f.board.update(legacy.id, "codex", "done", { state: "in_review" }, "manual fixture", { reviewBlocked: true });
-  f.bus.pull("claude");
-  const deadline = performance.now() + 5000;
-  while (f.board.get(row.id)?.reviewer !== "claude" && performance.now() < deadline) await new Promise<void>(resolve => setImmediate(resolve));
-  expect(f.board.get(row.id)?.reviewer).toBe("claude"); await settled(f.tasks);
-  expect(f.board.get(row.id)?.history.at(-1)?.reviewerFailure).toBeUndefined();
-  expect(f.board.get(row.id)?.history.filter(entry => entry.event === "reviewer changed")).toHaveLength(1);
-  expect(f.board.get(legacy.id)?.reviewer).toBe(USER);
-});
-
-test("a manual review role change or artifact relink invalidates a prior queue-held review marker", async () => {
-  for (const change of ["manual", "head", "repo", "pr"]) {
-    const f = await fixture({ pullOnly: true, hold: false }); f.wire();
-    const row = await f.tasks.propose(HUB, { title: "bound review wait", class: "implement" }); f.tasks.accept("codex", row.id);
-    f.control.policy = { max_queued: 1, max_oldest_s: 0 }; f.enqueue("claude", 2);
-    await f.tasks.done("codex", row.id, "ready", { commit: "b".repeat(40) }); await settled(f.tasks);
-    if (change === "manual") await f.tasks.unassign(row.id, USER, false, "reviewer");
-    else if (change === "head") f.board.update(row.id, USER, "lifecycle", { refs: { commit: "c".repeat(40) } });
-    else if (change === "repo") f.board.update(row.id, USER, "lifecycle", { refs: { repo: "other/project" } });
-    else f.board.update(row.id, USER, "lifecycle", { sdlc: { stage: "review", repo: "fixture/project", pr: 12 } });
-    f.bus.pull("claude"); f.tasks.scheduleQueuePressureRecheck(); await settled(f.tasks);
-    expect(f.board.get(row.id)?.reviewer).toBe(change === "manual" ? null : USER);
-    expect(f.bus.queued("claude")).toBe(0);
-  }
-});
 
 test("queue origin markers survive a reopened board and are resumed by the bootstrap pass", async () => {
   const f = await fixture({ onlyOwner: true, pullOnly: true, hold: false }); f.wire();
@@ -323,19 +285,6 @@ test("queue origin markers survive a reopened board and are resumed by the boots
   f.restart();
   await owned(f, held.id, "codex");
   expect(f.board.queuePressureStallPage().rows).toEqual([]);
-});
-
-
-test("turning pressure off before completion releases an automatic reviewer preselection hold", async () => {
-  const f = await fixture({ pullOnly: true, hold: false }); f.wire();
-  f.control.policy = { max_queued: 1, max_oldest_s: 0 }; f.enqueue("claude", 2);
-  const row = await f.tasks.propose(HUB, { title: "preselected review hold", class: "implement" });
-  expect(row.reviewer).toBe(USER); expect(row.history.findLast(entry => entry.event === "assigned")?.queueReviewHeld).toBe(true);
-  f.control.policy = { max_queued: 0, max_oldest_s: 0 }; f.tasks.scheduleQueuePressureRecheck();
-  f.tasks.accept("codex", row.id);
-  const completed = await f.tasks.done("codex", row.id, "new bound completion", { commit: "d".repeat(40) });
-  expect(completed).toMatchObject({ state: "in_review", reviewer: "claude" });
-  expect(completed.history.findLast(entry => entry.event === "done")?.queueReviewHeld).toBeUndefined();
 });
 
 
@@ -373,7 +322,7 @@ test("a queue-held review moving to its new reviewer keeps the pending CI notifi
   const gh: SdlcGh = async args => {
     if (args[0] === "api" && args[1] === "graphql" && args.some(arg => arg.startsWith("query=") && arg.includes("READY_FOR_REVIEW_EVENT"))) {
       pendingRead.resolve();
-      // Hold a real watcher read while queue admission assigns the reviewer.
+      // Hold a real watcher read while the person reassigns the queued review.
       await releaseRead.promise;
       const reply = { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: {
         headRefOid: head, state: "OPEN", isDraft: false, mergeable: "MERGEABLE", timelineItems: { nodes: [] },
@@ -389,8 +338,9 @@ test("a queue-held review moving to its new reviewer keeps the pending CI notifi
   };
   const f = await fixture({ onlyOwner: true, pullOnly: true, hold: false, gh, requiredChecks: names, ciWatch: { deadlineMs: 5000, pollMs: 10 } }); f.wire();
   const row = f.board.propose(USER, { title: "pending CI and reviewer pressure", class: "implement" });
-  f.board.update(row.id, USER, "accepted", { owner: "codex", reviewer: "claude", state: "in_progress", refs: { commit: head }, sdlc: { stage: "build", repo: "fixture/project", issue: 1, pr: 1, head, localHead: head, localResult: "passed" } });
-  f.control.policy = { max_queued: 1, max_oldest_s: 0 }; f.control.lifecycle = "advise"; f.enqueue("claude", 2);
+  f.board.update(row.id, USER, "accepted", { owner: "codex", state: "in_progress", refs: { commit: head }, sdlc: { stage: "build", repo: "fixture/project", issue: 1, pr: 1, head, localHead: head, localResult: "passed" } });
+  await f.tasks.assignTo(row.id, "kimi", USER, false, "reviewer");
+  f.control.lifecycle = "advise";
   const notices: Envelope[] = [], reviews: Envelope[] = [];
   f.bus.tap(event => {
     if (event.t !== "envelope" || event.env.from !== HUB || event.env.refs?.task !== String(row.id)) return;
@@ -399,15 +349,17 @@ test("a queue-held review moving to its new reviewer keeps the pending CI notifi
   });
   try {
     const done = await f.tasks.done("codex", row.id, "ready while CI runs");
-    expect(done).toMatchObject({ state: "in_review", reviewer: USER });
-    expect(done.history.at(-1)?.queueReviewHeld).toBe(true);
+    expect(done).toMatchObject({ state: "in_review", reviewer: "kimi" });
     await bounded(pendingRead.promise); await settled(f.tasks);
+    expect(reviews).toHaveLength(1);
+    expect(f.bus.queueIds("kimi")).toContain(reviews[0]!.id);
     expect(notices).toEqual([]);
-    f.bus.pull("claude");
-    const deadline = performance.now() + 5000;
-    while (f.board.get(row.id)?.reviewer !== "claude" && performance.now() < deadline) await new Promise<void>(resolve => setImmediate(resolve));
-    expect(f.board.get(row.id)?.reviewer).toBe("claude"); await settled(f.tasks);
-    expect(reviews).toHaveLength(1); expect(notices).toEqual([]);
+    const next = await f.tasks.assignTo(row.id, "claude", USER, false, "reviewer");
+    expect(next.reviewer).toBe("claude");
+    expect(f.bus.queueIds("kimi")).not.toContain(reviews[0]!.id);
+    expect(reviews).toHaveLength(2);
+    expect(f.bus.queueIds("claude")).toContain(reviews[1]!.id);
+    expect(notices).toEqual([]);
     state.conclusion = "SUCCESS"; releaseRead.resolve();
     await bounded(readFinished.promise);
     // Consume the completed fake-GitHub response and all its promise continuations.
@@ -418,7 +370,7 @@ test("a queue-held review moving to its new reviewer keeps the pending CI notifi
     expect(notices.every(env => env.body.startsWith(marker) && env.priority === "status")).toBe(true);
     expect(f.bus.pull("codex")?.some(env => env.body.includes(marker))).toBe(true);
     expect(f.bus.pull("claude")?.some(env => env.body.includes(marker))).toBe(true);
-    expect(reviews).toHaveLength(1); // Advise-mode CI completion does not duplicate its already offered review.
+    expect(reviews).toHaveLength(2); // Advise-mode CI completion does not duplicate its already offered review.
   } finally { releaseRead.resolve(); }
 });
 
@@ -479,7 +431,7 @@ test("self claims bypass only owner queue admission and named proposals resume o
   f.control.policy = { max_queued: 1, max_oldest_s: 0 }; f.enqueue("codex", 2); f.enqueue("claude", 2);
   const before = f.bus.queueIds("codex");
   const claim = await f.tasks.propose("codex", { title: "own work", class: "implement", owner: "codex" });
-  expect(claim.owner).toBe("codex"); expect(claim.reviewer).toBe(USER);
+  expect(claim.owner).toBe("codex"); expect(claim.reviewer).toBeNull();
   expect(f.bus.queueIds("codex")).toEqual(before);
   const named = await f.tasks.propose(HUB, { title: "named offer", class: "implement", owner: "codex" });
   expect(named.owner).toBeNull(); await settled(f.tasks);
@@ -487,17 +439,6 @@ test("self claims bypass only owner queue admission and named proposals resume o
   expect(f.board.get(named.id)?.owner).toBeNull(); // An idle alternative never replaces the named target.
   expect(f.tasks.stalled().map(row => row.task)).toContain(named.id);
   f.bus.pull("codex"); await owned(f, named.id, "codex");
-});
-
-test("enabled pressure preserves a continuing reviewer below thresholds despite a busier state", async () => {
-  const f = await fixture({ roles: { kimi: ["reviewer"] } });
-  const row = await f.tasks.propose(USER, { title: "continuing reviewer", class: "implement" });
-  expect(row.reviewer).toBe("claude"); f.tasks.accept("codex", row.id);
-  const first = await f.tasks.done("codex", row.id, "first pass");
-  await f.tasks.review("claude", first.id, "changes_requested", "one correction");
-  f.peers.claude!.busy(); f.control.policy = { max_queued: 100, max_oldest_s: 0 };
-  const second = await f.tasks.done("codex", row.id, "delta complete");
-  expect(second.reviewer).toBe("claude");
 });
 
 test("a person's ready reservation stays held rather than rerouting under queue pressure", async () => {
@@ -514,17 +455,6 @@ test("a person's ready reservation stays held rather than rerouting under queue 
   expect(f.tasks.stalled().map(stall => stall.task)).toContain(row.id);
   f.bus.pull("codex"); await owned(f, row.id, "codex");
   expect(f.tasks.stalled().map(stall => stall.task)).not.toContain(row.id);
-});
-
-
-test("a newly queue-blocked reviewer cannot directly approve work proposed without a reviewer", async () => {
-  const f = await fixture(); await f.peers.claude!.stop();
-  const row = await f.tasks.propose(USER, { title: "no initial reviewer", class: "implement" });
-  expect(row.reviewer).toBeNull(); f.tasks.accept("codex", row.id);
-  await f.peers.claude!.start(); f.control.policy = { max_queued: 1, max_oldest_s: 0 }; f.enqueue("claude", 2);
-  const done = await f.tasks.done("codex", row.id, "needs independent review");
-  expect(done).toMatchObject({ state: "in_review", reviewer: USER });
-  expect(done.history.findLast(row => row.event === "done")?.reviewBlocked).toBe(true);
 });
 
 

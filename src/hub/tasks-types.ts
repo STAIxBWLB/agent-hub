@@ -180,6 +180,7 @@ export interface TasksDeps {
   reviewScope?: (peer: PeerId) => ReviewScope;
   /** #223 R2: a reviewer-only instance gets review facts, not the builder's done summary. */
   reviewOnly?: (peer: PeerId) => boolean;
+  arevReview?: boolean;
   /** #223: captured when a verdict call starts; a non-undefined result refuses the verdict at every later check. */
   reviewAuthority?: (by: PeerId, task: number) => (() => string | undefined) | undefined;
   /** Host-captured current-child authority, rechecked before an admitted async tool first commits effects. */
@@ -308,7 +309,7 @@ export interface TasksDeps {
   splitMaxFailureShare?: () => number;
 }
 
-export interface QueuePressurePass { ownerAfter: number; reviewAfter: number; ownerDone: boolean; reviewDone: boolean; retained: boolean; generation: number }
+export interface QueuePressurePass { ownerAfter: number; ownerDone: boolean; retained: boolean; generation: number }
 
 /** #694: a PR staged at done with the commit or branch it was read for. */
 export interface ResearchCampaignReceipt { id: string; parentTaskId: number; revision: number; status: ResearchCampaignStatus; unitCount: number; units: ResearchUnitBinding[] }

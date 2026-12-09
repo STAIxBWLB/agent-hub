@@ -29,7 +29,10 @@ async function rig(opts: { piiPaths?: string[]; deny?: string[]; executionRoot?:
     ...(opts.piiPaths ? { piiPaths: opts.piiPaths } : {}), ...(opts.deny ? { deny: opts.deny } : {}), ...(opts.executionRoot ? { executionRoot: opts.executionRoot } : {}) } as never);
   cleanup.push(() => { bus.closeJournal(); board.close(); rmSync(dir, { recursive: true, force: true }); });
   const write = (path: string, text: string) => { mkdirSync(join(dir, path, ".."), { recursive: true }); writeFileSync(join(dir, path), text); };
-  const propose = (extra: object = {}) => tasks.propose("claude", { title: "write the report", class: "implement", owner: "codex", ...extra });
+  const propose = async (extra: object = {}) => {
+    const task = await tasks.propose("claude", { title: "write the report", class: "implement", owner: "codex", ...extra });
+    return tasks.assignTo(task.id, "claude", "user", true, "reviewer");
+  };
   const review = (id: number) => peers.claude.got.filter(e => e.kind === "review" && e.refs?.task === String(id)).at(-1)?.body;
   return { dir, board, tasks, peers, notices, write, propose, review };
 }

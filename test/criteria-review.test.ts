@@ -33,6 +33,7 @@ async function rig(mode: SdlcMode = "advise") {
   const submit = async (criteria?: object[], extra: object = {}) => {
     const task = await tasks.propose("claude", { title: "rank the sources", class: "implement", owner: "codex", ...extra });
     if (criteria) tasks.recordLifecycle(USER, task.id, { criteria: { id: "acceptance", head: A, criteria } });
+    await tasks.assignTo(task.id, "claude", "user", true, "reviewer");
     await tasks.done("codex", task.id, "finished");
     await Bun.sleep(5);
     return task.id;

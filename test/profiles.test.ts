@@ -81,6 +81,7 @@ test("document plans overlap only on declared shared anchors/sources and preserv
 test("profile fact_check runs deterministic citation evidence and cannot pass on an unresolved source (#259)", async () => {
   const check = { resolve: false }, { tasks, board } = await rig("research", check);
   const task = await tasks.propose("codex", { title: "Check sources", class: "fact_check", owner: "codex" });
+  await tasks.assignTo(task.id, "claude", "user", true, "reviewer");
   await tasks.done("codex", task.id, "Model says supported"); await until(() => tasks.checksPending() === 0); expect(board.get(task.id)!.state).not.toBe("in_review"); expect(board.get(task.id)!.history.some(h => h.event === "check failed")).toBe(true);
   check.resolve = true; await tasks.done("codex", task.id, "Bibliography fixed"); await until(() => tasks.checksPending() === 0); expect(board.get(task.id)!.state).toBe("in_review");
   expect(citationKeys("Claim [@first; @missing]", "@article{first, title={One}}")).toEqual({ cited: ["first", "missing"], missing: ["missing"] });
@@ -194,6 +195,7 @@ test("#507 AC4 research-profile review request contains no signature or test wor
     owner: "codex",
     plan: { paths: ["summary.md"], sections: ["summary.md#intro"], sources: [source], claims: ["claim-1"] },
   });
+  await tasks.assignTo(task.id, "claude", "user", true, "reviewer");
   await tasks.done("codex", task.id, "Drafted synthesis deliverable", { branch: "main", paths: ["summary.md"] });
 
   const reviewEnv = published.find(e => e.kind === "review");
@@ -231,6 +233,7 @@ test("#507 AC1 review_checklist from profile_overrides customizes the review req
     owner: "codex",
     plan: { paths: ["proof.md"], sections: ["proof.md#thm1"] },
   });
+  await tasks.assignTo(task.id, "claude", "user", true, "reviewer");
   await tasks.done("codex", task.id, "Formal proof written", { branch: "main", paths: ["proof.md"] });
 
   const reviewEnv = published.find(e => e.kind === "review");
@@ -266,6 +269,7 @@ test("#1095 AC2 a review request for a dev-profile project renders the error-mes
   const origPublish = bus.publish.bind(bus);
   bus.publish = (env: any) => { published.push(env); return origPublish(env); };
   const task = await tasks.propose("codex", { title: "Name the cause in a refusal", class: "implement", owner: "codex", plan: { paths: ["src/x.ts"], symbols: ["refuse"], signatures: ["refuse(): void"] } });
+  await tasks.assignTo(task.id, "claude", "user", true, "reviewer");
   await tasks.done("codex", task.id, "Added a refusal", { branch: "main", paths: ["src/x.ts"] });
   const review = published.find(e => e.kind === "review");
   expect(review).toBeDefined();

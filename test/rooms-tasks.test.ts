@@ -39,7 +39,7 @@ test("remote namespace cannot acquire local owner, reviewer or planner authority
   const routing = parseRouting(`[local]\nfixed_model="fixture"\n[classes.implement]\npeers=["${remote}"]\n[classes.review]\npeers=["${remote}"]\n`);
   const task = { id: 1, class: "implement" as const, signals: [] as string[] };
   const states = { [remote]: "idle", codex: "idle", claude: "idle" } as const;
-  const assigned = assign(task, states, routing, { roles: { [remote]: ["reviewer", "planner"] }, planners: [remote], keptPlanner: remote });
+  const assigned = assign(task, states, routing, { roles: { [remote]: ["reviewer", "planner"] }, planners: [remote], keptPlanner: remote, namedReviewer: remote });
   expect(assigned.owner).toBeUndefined(); expect(assigned.reviewer).toBeUndefined(); expect(assigned.planner).toBeUndefined();
   expect(assigned.refusals).toContainEqual({ peer: remote, role: "owner", code: "policy", reason: "remote peers cannot hold local roles" });
   expect(assigned.refusals).toContainEqual({ peer: remote, role: "reviewer", code: "policy", reason: "remote peers cannot hold local roles" });
@@ -118,5 +118,5 @@ test("a person cannot name a remote owner, reviewer or planner, even when remote
   await expect(f.tasks.planBacklog(USER, { id: backlog.id, revision: 0, fields: { reserved: remote }, reason: "remote reservation" })).rejects.toThrow("reserved must be a valid agent peer id or null");
   expect(f.board.statusRevision()).toBe(before);
   const local = await f.tasks.propose(USER, { title: "ordinary local assignment", class: "implement" });
-  expect(local.owner).toBe("codex"); expect(local.reviewer).toBe("claude"); expect(local.planner).not.toBe(remote);
+  expect(local.owner).toBe("codex"); expect(local.reviewer).toBeNull(); expect(local.planner).not.toBe(remote);
 });
