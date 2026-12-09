@@ -205,6 +205,7 @@ export const taskOperationalReaders = (config: () => TaskOperationalConfig) => (
   splitMinObservations: () => config().tasks.split_min_observations ?? SPLIT_MIN_SETTING.defaultValue,
   splitMaxFailureShare: () => config().tasks.split_max_failure_share ?? SPLIT_FAILURE_SHARE_SETTING.defaultValue,
 });
+// used-by: test/bus-operational-settings.test.ts
 export interface BusOperationalConfig { bus?: { max_attempts?: number; digest_max?: number; pull_budget_bytes?: number; notes_kept?: number; terminal_history_limit?: number; accepted_settle_ms?: number } }
 /** Read accepted configuration at the next operation; a reload itself never trims or retries work. */
 export const busOperationalReaders = (config: () => BusOperationalConfig) => ({

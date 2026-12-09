@@ -18,6 +18,7 @@ export function memoryIndexExists(memoryDir: string): boolean {
 }
 
 /** Validate metadata located through the actual imported entry, never the declared range alone. */
+// used-by: test/memory-profile.test.ts
 export function assertAgentMemVersion(metadata: unknown, range: string = AGENT_MEM_RANGE, hostApi?: { min?: unknown; version?: unknown }): string {
   const value = (metadata ?? {}) as { name?: unknown; version?: unknown };
   if (value.name !== "@staix/agent-mem" || !agentMemVersionInRange(value.version, range)) {

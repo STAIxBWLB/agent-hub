@@ -32,6 +32,7 @@ export const emptyPersonCounts = (): PersonCounts => ({ permissions: { asked: 0,
 
 /** The four event types this module reads. */
 const PERSON_EVENT_TYPES = ["permission", "question", "completion", "agent_cli"] as const;
+// used-by: test/person-attribution.test.ts
 export type PersonEvent = Extract<StampedEvent, { type: (typeof PERSON_EVENT_TYPES)[number] }>;
 export const isPersonEvent = (e: StampedEvent): e is PersonEvent => (PERSON_EVENT_TYPES as readonly string[]).includes(e.type);
 

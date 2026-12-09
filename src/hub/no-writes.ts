@@ -1,6 +1,6 @@
 import type { Task } from "./board.ts";
 
-export interface NoWriteObservation {
+interface NoWriteObservation {
   task: number;
   /** Opaque binding to the current owner and its latest acceptance. */
   generation: string;

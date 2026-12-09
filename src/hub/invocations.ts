@@ -8,6 +8,7 @@ import { MAX_HOP, sanitize } from "./envelope.ts";
 import type { FlatSchema, ShareState, SideEffect } from "./capabilities.ts";
 import { isRecord as object } from "../primitives.ts";
 
+// used-by: test/invocations.test.ts
 export const OUTCOMES = ["queued", "delivered", "completed", "refused", "failed", "expired", "timeout", "needs_review", "withheld"] as const;
 export type InvocationOutcome = (typeof OUTCOMES)[number];
 /** Still waiting on the target: counts for the open cap and blocks an upgrade of a target that lacks the feature. */
@@ -15,12 +16,17 @@ const OPEN_OUTCOMES: readonly InvocationOutcome[] = ["queued", "delivered"];
 export const isOpenOutcome = (outcome: string): boolean => (OPEN_OUTCOMES as readonly string[]).includes(outcome);
 
 /** The result a caller reads is cut to this many UTF-8 bytes (D4, inferred: nothing the freeze names). */
+// used-by: test/invocation-relays.test.ts
 export const RESULT_MAX = 8 * 1024;
+// used-by: test/invocations.test.ts
 export const ARG_STRING_MAX = 2000;
+// used-by: test/invocations.test.ts
 export const ARGS_JSON_MAX = 4096;
 export const DEFAULT_TIMEOUT_S = 600;
 /** Open invocations one caller may have at once, and one target may be asked at once. */
+// used-by: test/invocations.test.ts
 export const MAX_OPEN_PER_CALLER = 4;
+// used-by: test/invocations.test.ts
 export const MAX_OPEN_PER_TARGET = 8;
 
 const NATIVE_INPUT: FlatSchema = { type: "object", properties: { input: { type: "string" } }, additionalProperties: false };
@@ -68,6 +74,7 @@ export function invocationApproval(input: { caller: string; target: string; capa
 }
 
 /** What the daemon read about one call, as plain values: the gates below never touch the bus, a socket or the board. */
+// used-by: test/invocations.test.ts
 export interface InvokeFacts {
   caller: string;
   target: string;
@@ -190,6 +197,7 @@ interface DbRow { id: string; trace: string; caller: string; target: string; cap
 const rowOf = (r: DbRow): InvocationRow => ({ id: r.id, trace: r.trace, caller: r.caller, target: r.target, capability: r.capability, digest: r.digest, class: r.class as SideEffect, task: r.task, approval: r.approval, argsSha256: r.args_sha256, outcome: r.outcome as InvocationOutcome, created: r.created, deadline: r.deadline, deliveredAt: r.delivered_at, settledAt: r.settled_at, resultBytes: r.result_bytes });
 
 /** Host-owned correlation only. Neither arguments nor result bodies belong in this table. */
+// used-by: test/invocation-relays.test.ts
 export interface InvocationRelay {
   local: string; request: string; direction: "outbound" | "inbound";
   room: string; member: string; epoch: string; remotePeer: string; caller: string; target: string;

@@ -2,8 +2,10 @@ import type { Envelope, PeerId } from "./envelope.ts";
 import { HUB } from "./envelope.ts";
 import type { MemoryCounterContext, MemoryTelemetry } from "./memory-candidates.ts";
 
+// used-by: test/memory-observations.test.ts
 export type MemoryObservationContext = Omit<MemoryCounterContext, "deliveryId">;
 /** Only positively public context is returned. Missing identity fields remain unknown. */
+// used-by: test/memory-observations.test.ts
 export type MemoryContext = (peer: PeerId, envelopes: readonly Envelope[]) => MemoryObservationContext | undefined;
 
 /** Bind an acknowledgement to the render's context, never to a later turn or session. */

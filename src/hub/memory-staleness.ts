@@ -5,6 +5,7 @@ import { isDenied } from "../local/deny.ts";
 import { foldSegment } from "./permission-mode.ts";
 import { matchesPolicyLexically } from "./path-policy.ts";
 
+// used-by: test/memory-staleness.test.ts
 export const STALENESS_MAX_PROBES = 32;
 interface StalenessOptions {
   cwd: string;

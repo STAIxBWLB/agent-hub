@@ -19,6 +19,7 @@ import { MAX_COMMAND_MS } from "../cli/terminal-recovery.ts";
 import { processLiveness, processSignature } from "../pi/process-signature.ts";
 
 const MANAGER_OWNER_DB_BUSY_TIMEOUT_MS = 5000;
+// used-by: test/questions-plugin.test.ts
 export type ProjectRecord = Project;
 export type Lifecycle = {
   inspectProject(project: Project): Promise<ProjectInspection>;
@@ -86,8 +87,9 @@ function removeManifest(home: string, instanceId: string) {
 }
 
 /** #1483 R5: one project's public roadmap summary for `ahub ui --all`. `partial` means the hub could not answer, so the counts are a floor, not a zero. */
-export interface ProjectRoadmapSummary { total: number; byHorizon: Record<string, number>; byState: Record<string, number>; drift: number; partial: boolean }
+interface ProjectRoadmapSummary { total: number; byHorizon: Record<string, number>; byState: Record<string, number>; drift: number; partial: boolean }
 /** Lanes and states come from the milestone rows' own fields, so an unknown value is counted under its own name instead of dropped. */
+// used-by: test/console-roadmap.test.ts
 export function roadmapSummary(milestones: readonly Record<string, unknown>[], drift = 0): ProjectRoadmapSummary {
   const byHorizon: Record<string, number> = {}, byState: Record<string, number> = {};
   for (const milestone of milestones) {
@@ -504,6 +506,7 @@ export async function stopManager(options: ManagerOptions = {}): Promise<void> {
 }
 
 /** Closed read selectors only; no caller path, policy or arbitrary control fields are forwarded. */
+// used-by: test/ui-plugin-visual.test.ts
 export function visualSnapshotSelector(input: Record<string, unknown>): Record<string, string | number> {
   const keys = ["visual", "visualTask", "visualAsset"].filter(key => Object.hasOwn(input, key));
   if (!keys.length) return {};

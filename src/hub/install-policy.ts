@@ -1,4 +1,5 @@
 /** #793b: root/workspace install hooks depend on source outside dependency cache keys. */
+// used-by: test/pi-task-dependencies.test.ts
 export const INSTALL_LIFECYCLE = ["preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare"] as const;
 export class InstallPolicyError extends Error {
   constructor(readonly reason: "invalid manifest" | "lifecycle script") { super(reason); this.name = "InstallPolicyError"; }

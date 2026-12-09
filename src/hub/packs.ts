@@ -34,6 +34,7 @@ const object = (value: unknown, keys: string[], what: string): Record<string, un
 };
 
 /** One pack file. `stem` is the file name without `.pack.json`; the name inside must equal it. */
+// used-by: test/packs.test.ts
 export function parsePack(text: string, stem: string, layer: DomainPack["layer"]): DomainPack {
   if (Buffer.byteLength(text) > MAX_BYTES || text.includes("\r") || !NAME.test(stem)) throw new Error("invalid pack size, encoding or file name");
   let raw: unknown;

@@ -16,8 +16,10 @@ import { matchesPolicy } from "./path-policy.ts";
 // registry: it reads the disk and keeps its own table in hub.db.
 
 /** Entries a folder may hold before it is refused: a listing is names only, but a folder this size is not an inbox. */
+// used-by: test/folder-trigger.test.ts
 export const MAX_FOLDER_ENTRIES = 100_000;
 /** Files one poll reads and hashes, and the bytes it reads doing so. Files already recorded at their path, size and mtime cost an `lstat` only. */
+// used-by: test/folder-trigger.test.ts
 export const MAX_HASH_FILES = 200;
 const MAX_HASH_BYTES = 256 * 1024 * 1024;
 const CHUNK = 64 * 1024;
@@ -43,6 +45,7 @@ const printable = (name: string): string => name.replace(/[\x00-\x1f\x7f]/g, "?"
  * Where a trigger folder may lie: inside the project, or inside a declared data folder. Both sides are `realPath`s, so a link out of either is judged by where it
  * lands, and a folder that is a vault, on the denylist, or under `pii.paths` is refused by the same check the corpus uses. A reason string, never a throw.
  */
+// used-by: test/folder-trigger.test.ts
 export function checkTriggerFolder(entry: FolderEntry, policy: FolderPolicy): { ok: true; real: string } | { ok: false; reason: string } {
   const checked = checkCorpusRoot(entry.folder, { cwd: policy.cwd, paths: [entry.folder], piiPaths: policy.piiPaths, deny: policy.deny });
   if (!checked.ok) return { ok: false, reason: checked.reason.replace("a corpus", "a folder trigger").replace("corpus", "folder trigger") };
@@ -119,6 +122,7 @@ function hashFile(path: string, size: number, ino: number): string | undefined {
  * The bytes of a scanned file, for the one file being registered now: read again from a descriptor opened without following a link, and returned only when they still
  * hash to what the scan recorded. A file that changed since is undefined, so it is tried again on the next poll under its new content. At most one file is in memory.
  */
+// used-by: test/folder-trigger.test.ts
 export function readScanned(file: Pick<ScannedFile, "real" | "size" | "sha256">): Buffer | undefined {
   let fd: number;
   try { fd = openSync(file.real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch { return undefined; }

@@ -18,6 +18,7 @@ export async function activeLifecycle(stateDir: string, peer: string, projectRoo
   } catch { return undefined; }
   finally { if (client !== active) client?.close(); }
 }
+// used-by: test/lifecycle-native.test.ts
 export async function activeLifecycleStages(stateDir: string, peer: string, projectRoot: string, active?: ControlClient): Promise<string[] | undefined> {
   return (await activeLifecycle(stateDir, peer, projectRoot, active))?.stages;
 }

@@ -5,7 +5,7 @@ import { INSTRUCTION_PROBED_VERSIONS } from "../adapters/compat.ts";
 import { openHubDatabase, type Database } from "./db-schema.ts";
 import { realPath } from "./project.ts";
 
-export const INSTRUCTION_PREFIX = "/agent-hub:ahub";
+const INSTRUCTION_PREFIX = "/agent-hub:ahub";
 export const MAX_PROMPT_BYTES = 16 * 1024;
 const MAX_TRANSCRIPT_TAIL = 1024 * 1024;
 const MAX_AGE_MS = 10 * 60 * 1000;
@@ -25,16 +25,17 @@ export function canonicalInstruction(prompt: unknown): string | undefined {
 export function instructionHash(args: string): string {
   return createHash("sha256").update(INSTRUCTION_PREFIX).update(Buffer.from([0])).update(args).digest("hex");
 }
+// used-by: test/instruction-receipt.test.ts
 export interface PendingInstruction {
   session: string; promptId: string; transcript: string; home: string; cwd: string; project: string; hash: string; peer?: string;
 }
 interface Row {
   id: string; session: string; prompt_id: string; transcript: string; home: string; cwd: string; project: string; hash: string; peer: string | null; created: number; state: string; uses: number; record_uuid: string | null;
 }
-export interface ConfirmedInstruction { id: string; session: string; args: string; peer?: string }
+interface ConfirmedInstruction { id: string; session: string; args: string; peer?: string }
 /** Supplied by the daemon from its own session and managed-home inventory, never from a control message. */
-export interface InstructionSessionEvidence { session: string; transcript: string; home: string; cwd: string; peer: string }
-export type InstructionEvidence = (session: string, peer: string) => Promise<InstructionSessionEvidence | undefined>;
+interface InstructionSessionEvidence { session: string; transcript: string; home: string; cwd: string; peer: string }
+type InstructionEvidence = (session: string, peer: string) => Promise<InstructionSessionEvidence | undefined>;
 
 /** Session transcript must be its own file under this home's exact project directory. */
 function transcriptTail(row: Row): string | undefined {

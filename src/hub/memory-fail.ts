@@ -1,3 +1,4 @@
+// used-by: test/memory-fail.test.ts
 export const REMEMBER_TEXT_MAX_BYTES = 4000;
 const FAIL_FIELDS = [
   ["approach", "Approach"], ["symptom", "Symptom"], ["cause", "Cause"], ["evidence", "Evidence"], ["retry_when", "Retry when"],

@@ -8,6 +8,7 @@ import type { Project } from "./registry.ts";
 import { MEMORY_SPLIT_INCOMPLETE, shardProfileForProject, type UnboundMemoryProfileReceipt } from "./memory-profile.ts";
 import { isRecord as object } from "../primitives.ts";
 
+// used-by: test/memory-profile-check.test.ts
 export interface ExpectedMemoryProfile {
   home: string;
   profile: "shared-v1" | "generation";
@@ -21,6 +22,7 @@ interface RunningMemoryProfile extends ExpectedMemoryProfile {
 }
 type UnboundMemoryProfile = UnboundMemoryProfileReceipt;
 type ReportedMemoryProfile = RunningMemoryProfile | UnboundMemoryProfile;
+// used-by: test/memory-profile-shards.test.ts
 export interface ProfileEvidence {
   project: Project;
   liveness: Liveness;
@@ -71,6 +73,7 @@ function receipt(value: unknown): ReportedMemoryProfile | undefined {
 }
 
 /** Evaluate finite evidence only; installed package metadata is deliberately not an input. */
+// used-by: test/memory-profile-shards.test.ts
 export function evaluateMemoryProfileCheck(expected: ExpectedMemoryProfile, evidence: readonly ProfileEvidence[]): MemoryProfileCheck {
   const daemons: CheckedMemoryDaemon[] = [];
   for (const item of evidence) {
@@ -107,6 +110,7 @@ export function evaluateMemoryProfileCheck(expected: ExpectedMemoryProfile, evid
 }
 
 /** Reuse the recovery planner's readonly SQLite reader: never constructs/migrates a Registry. */
+// used-by: test/memory-profile-check.test.ts
 export function readProfileCheckProjects(registryHome = hubHome()): Project[] {
   const absolute = resolve(registryHome), root = parse(absolute).root;
   let cursor = root;
@@ -129,6 +133,7 @@ export function readProfileCheckProjects(registryHome = hubHome()): Project[] {
   return registeredProjects(canonicalPath(absolute));
 }
 
+// used-by: test/memory-profile-check.test.ts
 export async function probeMemoryProfile(project: Project): Promise<ProfileEvidence> {
   const liveness = project.pid ? processLiveness(project.pid, project.pidSignature) : project.instanceId ? "unknown" : "gone";
   const evidence: ProfileEvidence = { project, liveness };

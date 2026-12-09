@@ -6,6 +6,7 @@ import type { SettingDef } from "./settings.ts";
  * (`tasks.wip_limits.*`, `tasks.auto_pull` and `tasks.queue_backpressure.*` decide how much work the hub hands out unattended,
  * and an agent never turns auto pull on), and Permissions, Roles and Start are trust or not live, so the list stays explicit.
  */
+// used-by: test/conductor-operations.test.ts
 export const CONDUCTOR_SETTING_KEYS = [
   "task_sweep.enabled", "task_sweep.auto_reassign", "task_sweep.no_writes_turns", "task_sweep.interval_s",
   "task_sweep.unaccepted_min", "task_sweep.idle_min", "task_sweep.review_min", "task_sweep.ready_min", "task_sweep.ladder_min",
@@ -27,9 +28,9 @@ export function operationalRosterSetting(def: Pick<SettingDef,"key"|"path"|"appl
     && /^[a-z][a-z0-9-]{0,31}$/.test(def.path[1]) && def.key===`roster.${def.path[1]}`;
 }
 
-export const CONDUCTOR_LOCAL_ACTIONS = ["doctor orphans kill","logs","export"] as const;
-export type ConductorLocalAction = typeof CONDUCTOR_LOCAL_ACTIONS[number];
-export const conductorLocalAction = (value:unknown): value is ConductorLocalAction => typeof value==="string" && (CONDUCTOR_LOCAL_ACTIONS as readonly string[]).includes(value);
+const CONDUCTOR_LOCAL_ACTIONS = ["doctor orphans kill","logs","export"] as const;
+type ConductorLocalAction = typeof CONDUCTOR_LOCAL_ACTIONS[number];
+const conductorLocalAction = (value:unknown): value is ConductorLocalAction => typeof value==="string" && (CONDUCTOR_LOCAL_ACTIONS as readonly string[]).includes(value);
 /** Daemon-authorized labels. Recovery labels pass the initial role check, then require their separate per-operation proof. */
 export const CONDUCTOR_DAEMON_OPERATIONS = ["roster add","roster remove","stop","queue show","queue resolve","queue discard","settings set","doctor orphans kill","logs","export",
   "sdlc configure",
@@ -41,8 +42,9 @@ export const CONDUCTOR_DAEMON_OPERATIONS = ["roster add","roster remove","stop",
  * amem (0.12.0) records their actor as "user"; once the hub passes an agent actor through agent-mem 0.13.0 attribution (agent-mem#143, after
  * the pin bump in #958) they can join this list. `goal link` is a daemon form: the hub records the peer as its actor.
  */
+// used-by: test/console-class-933.test.ts
 export const CONDUCTOR_LOCAL_OPERATIONS = ["research backfill","bench run","source add"] as const;
-export type ConductorOperation = typeof CONDUCTOR_DAEMON_OPERATIONS[number] | typeof CONDUCTOR_LOCAL_OPERATIONS[number];
+type ConductorOperation = typeof CONDUCTOR_DAEMON_OPERATIONS[number] | typeof CONDUCTOR_LOCAL_OPERATIONS[number];
 export const conductorLocalOperation = (value:unknown): boolean => typeof value==="string" && (CONDUCTOR_LOCAL_OPERATIONS as readonly string[]).includes(value);
 
 function operationalDisplayArgument(arg: string): boolean {

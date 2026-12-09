@@ -1,5 +1,6 @@
 import { types } from "node:util";
 
+// used-by: test/native-permission-request.test.ts
 export const NATIVE_PERMISSION_PROBE_MAX_BYTES = 4096;
 export const NATIVE_PERMISSION_PROBE_MAX_PER_LAUNCH = 4;
 const MAX_DEPTH = 8, MAX_NODES = 256;

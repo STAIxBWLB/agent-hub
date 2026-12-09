@@ -3,6 +3,7 @@ import { looksSecret, taskKey, type MemoryStore, type View } from "@staix/agent-
 import { unindexedSymbolSyntax, type CodeFactResult } from "./code-facts.ts";
 import { canonicalMemorySymbolNode, MEMORY_SYMBOL_LIMIT, MEMORY_SYMBOL_START_BUDGET_MS, type MemorySymbolContext } from "./memory-symbols.ts";
 
+// used-by: test/memory-stale-anchors-684.test.ts
 export const MEMORY_STALE_SCAN_LIMIT = 256;
 const PAGE = 64, NODE_SCAN_LIMIT = 256;
 const SHA = /^[a-f0-9]{40}$/, ID = /^[a-f0-9]{32}$/;
@@ -22,6 +23,7 @@ export interface MemoryStaleAnchorReport {
   limit: number;
   scanLimit: number;
 }
+// used-by: test/memory-stale-anchors-684.test.ts
 export interface MemoryStaleAnchorOptions {
   cwd: string;
   project: string;
