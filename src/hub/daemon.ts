@@ -1,3 +1,5 @@
+import { createDaemonPeerStart } from "./daemon-peer-start.ts";
+import { createDaemonOperationalView } from "./daemon-operational-view.ts";
 import { createDaemonProfileUsage } from "./daemon-profile-usage.ts";
 import { createDaemonModelCommands } from "./daemon-model-commands.ts";
 import { createDaemonDeliverySettlement } from "./daemon-delivery-settlement.ts";
@@ -32,8 +34,8 @@ import { TriageAdec } from "./adec-triage.ts";
 import { codexActivityServers } from "../adapters/definitions/native-activity.ts";
 import { piFailureText } from "./pi-failure.ts";
 import { nativeReviewerQuota } from "../adapters/definitions/native-quota.ts";
-import { probeSessionGeneration, type ProbePublicReceipt, type ProbePublicStatus, type ProbeReceiptExport } from "./guidance-probes.ts";
 import { executionText, EXECUTION_REFERENCE_LIMITS } from "./execution-reference.ts";
+import { probeSessionGeneration, type ProbePublicReceipt, type ProbePublicStatus, type ProbeReceiptExport } from "./guidance-probes.ts";
 import { GeneratedNoteRegistry, type GeneratedNoteProof } from "../memory/record-provenance.ts";
 import { RecordCapture, type RecordCapturePolicy } from "../memory/records.ts";
 import { StartupTimings } from "./startup-timing.ts";
@@ -61,8 +63,8 @@ import { createClaudeLaunchProof, readClaudeLaunchProof } from "./claude-launch-
 import { ActionBudgets, floorEnforcement, floorReads } from "./action-policy.ts";
 import { actionGate } from "./action-enforce.ts";
 import type { FloorFacts } from "./action-class.ts";
-import { releaseAuthorizationError } from "./sdlc-release-authorization.ts";
 import { parseReleaseGuardArgv, parseReleasePushUpdates } from "../cli/sdlc-release-guard.ts";
+import { releaseAuthorizationError } from "./sdlc-release-authorization.ts";
 import type { DocEvidence } from "./sdlc-release.ts";
 import { loadExternalAdapterDefinitions } from "../adapters/external-modules.ts";
 import { WsPeer, isWsPeer } from "../adapters/channel-peer.ts";
@@ -99,13 +101,12 @@ import { profileName, resolveProfile } from "./profiles.ts";
 import { catalogAssignments, loadRoleCatalog, selectedRoles, roleIdentity } from "./roles.ts";
 import { ActivityRing } from "./activity.ts";
 import { buildHubCheck, expectedHubLink } from "./hub-check.ts";
-import { jcodeDetachedNotice, jcodeToolCeilingCause, jcodeVersionAsync, refusedHelloProcess, type JcodePeer } from "../adapters/jcode.ts";
+import { jcodeDetachedNotice, refusedHelloProcess } from "../adapters/jcode.ts";
 import { VERSION_REFUSAL, describe, isCompatId } from "../adapters/compat.ts";
 import { type AgentVersionRow } from "../cli/agents.ts";
-import { jcodeMcpReady } from "../cli/jcode-mcp.ts";
 import { readSpecEdit, sdlcGh, type SdlcConfig, type SdlcGh } from "./sdlc.ts";
-import { runSdlcCheck } from "./sdlc-check.ts";
 import { planSdlcSync } from "./sdlc-sync.ts";
+import { runSdlcCheck } from "./sdlc-check.ts";
 import { startMcpEndpoint, type McpEndpoint, type McpHello, type McpSessionServer } from "./mcp-endpoint.ts";
 import { ListedTools, PushBuffers, serveMcpSession } from "./mcp-endpoint-serve.ts";
 import { discoverInitChecks } from "../cli/init-required-checks.ts";
@@ -198,11 +199,11 @@ import { fileURLToPath } from "node:url";
 import { canonicalPath, realPath, hubHome, daemonProjectContext, projectChildEnv, type DaemonProjectContext } from "./project.ts";
 import { HandoffRefusal, checkTarget, handoffLogGate } from "./handoff.ts";
 import { mainCheckoutBranch, mainCheckoutWarning } from "./main-checkout.ts";
-import type { BusEvent, PublishResult } from "./bus.ts";
+import type { PublishResult } from "./bus.ts";
 import { QUESTION_TOOLS, CONDUCTOR_TOOLS, CONDUCTOR_TOOL_NAMES, IMPLEMENTER_HUB_TOOL_NAMES, TASK_TOOL_NAMES, TASK_TOOLS, GUIDANCE_TOOL_NAMES, DEFAULT_ROLES, profileTaskTools, sessionTitleTools } from "./hub-tools.ts";
 import { effectiveClass } from "./capabilities.ts";
 import { DEFAULT_TIMEOUT_S, InvocationLedger, refusedBy, renderInvocationResult, type InvocationOutcome, type InvocationRow } from "./invocations.ts";
-import { Conductor, conductorPeer, requireConductor } from "./conductor.ts";
+import { Conductor, conductorPeer } from "./conductor.ts";
 import { taskRevision } from "./supervision-rules.ts";
 import { launcherPreview } from "../cli/preview.ts";
 import { AssignmentUndeliveredError, ESCALATE_AFTER, Tasks } from "./tasks.ts";
@@ -232,7 +233,6 @@ import { ClaudeTodoSource, DoingTracker, DOING_STUB, SESSION_TITLE_HINT, session
 import { MemoryClient } from "../memory/client.ts";
 import { VERSION, displayVersion } from "../version.ts";
 import { parseResearchRunners } from "./research-runner.ts";
-import { benchReport, MIN_ATTEMPTS, readRuns, runSummary, type Measures, type RunSummary } from "./bench.ts";
 import { projectChain } from "@staix/agent-mem";
 import { Facts, FACTS_PREFIX } from "./facts.ts";
 import { crashPlan, lossNotice, openCrashNotices, readSessions, removeSessions, writeSessions, type CrashNotice, type SessionsFile } from "./crash.ts";
@@ -5835,134 +5835,14 @@ export async function startDaemon(opts: DaemonOptions) {
       return { ok: true, mode: "tui", ...(tui.adopted ? { adopted: true } : { launch: tui.launch }) };
     }
     if (adapter?.start.daemonPort === "owned-acp") {
-      if (!jcodeMcpReady(opts.cwd, opts.stateDir, SERVER_JS)) return { ok: false, error: "Jcode project MCP entry missing or stale; the person runs ahub jcode to configure it" };
-      // #691: name a version refusal before the owned daemon starts; the ACP identity check stays the binding one.
-      const jcodeVerdict = await jcodeVersionAsync(config.jcode_cmd, executionCwd);
-      startCurrent?.();
-      if (!jcodeVerdict.ok) return { ok: false, error: jcodeVerdict.reason };
-      if (jcodeVerdict.note) log(jcodeVerdict.note);
-      // #685: an extra instance runs its own native home and model fields; the base peer keeps jcode_home and the global provider profile.
-      const instance = declarations[peer];
-      // #685 scope update 2: the person authenticates inside Jcode against that home. The hub passes -p, -m and --provider-profile as
-      // written and reads or writes no credential; the only preflight is that the declared home is a directory the person owns.
-      if (instance?.jcode_home) { const refusal = jcodeHomeRefusal(peer, instance.jcode_home); if (refusal) return { ok: false, error: refusal }; }
-      startCurrent?.();
-      const jcode: JcodePeer = adapter!.start.create!({ instance: peer, projectRoot: opts.cwd, stateDir: opts.stateDir, kindConfig: config, permission: permissionMode(peer), mcpServers: [], daemon: DAEMON_PORTS["owned-acp"]({ peer, command: config.jcode_cmd, home: instance?.jcode_home ?? config.jcode_home,
-        getModelOverride: () => acpModelSelection(peer),
-        ...(isFixedBuiltinDefinition(adapter) && adapter.modelOverride?.acp ? { modelPolicy: adapter.modelOverride.acp } : {}),
-        providerProfile: (args.providerProfile ?? instance?.provider_profile ?? config.jcode_provider_profile) || undefined,
-        ...(instance?.provider ? { provider: instance.provider } : {}),
-        ...(args.model ?? instance?.model ? { launchModel: (args.model ?? instance?.model)! } : {}), ...(args.sessionId ? { resumeSessionId: args.sessionId } : {}), cwd: executionCwd, env: ctx.env, watchdogMs: config.watchdog_ms,
-        toolCeilingMs: adapterTiming.acpToolCeilingMs(), activityBatchMs: adapterTiming.acpActivityBatchMs(), steerTimeoutMs: adapterTiming.jcodeSteerTimeoutMs(),
-        tuiHintContext: () => ({ tui: startMode(peer) === "tui", afterCrash: crashReported }),
-        preamble: sessionRoleContract(peer), log: () => log("Jcode native diagnostic: details withheld"),
-        // #1601: the one cause a configured kind may name in hub.log, because the line above replaces every adapter log of this peer.
-        // The sentence comes from the kind's own module and carries the ceiling's minutes, this peer's own launch and the row the
-        // person settles, never a tool title.
-        onToolCeiling: ({ ceilingMs }) => log(jcodeToolCeilingCause(ceilingMs, peer)),
-        // #801: Jcode 0.99.1's usage_update is `{ used, size }`, the live session's context occupancy: a context reading bound to the adapter's own session id, never a tokens event
-        // or a quota window. An invalid shape reports a null reading (unknown, not the previous value).
-        onUsageDiagnostic: (observation, sessionId) => {
-          if (observation.source !== "usage_update" || observation.shape !== "context-used") return;
-          const current = contextSession(peer); if (!current) return;
-          const reading = readNativeContext(adapter, { used: observation.contextUsed, size: observation.contextCapacity }, sessionId, Date.now());
-          if (reading) contexts.report(peer, reading, current);
-        },
-        // One prompt's own counters (a sum over its provider calls), recorded as a usage event and never as a running total: `tokens` events and the hub token window stay as they were.
-        onTurnUsage: (usage) => {
-          if (bus.peers.get(peer) !== jcode) return;   // a replaced adapter's late result is not this peer's
-          event({ type: "usage", peer, source: "jcode_acp", id: `jcode:${runId}:${peer}:${++usageRuntime.codexUsageSeq}`, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens,
-            ...(usage.cacheReadTokens !== undefined ? { cacheReadTokens: usage.cacheReadTokens } : {}), ...(usage.cacheWriteTokens !== undefined ? { cacheWriteTokens: usage.cacheWriteTokens } : {}), ...taskAttribution(peer) });
-        } }) }) as JcodePeer;
-      if (isFixedBuiltinDefinition(adapter)) modelAcpOwners.set(jcode, jcode);
-      jcodeLaunches.set(peer, jcode);
-      recoveryTaskPreface(peer); await ensurePreface(peer); startCurrent?.();
-      try { startCurrent?.(); await jcode.start(); startCurrent?.(); registerModelOwner(jcode); bindRecordOwner(jcode, executionCwd, () => jcode.nativeSession); await reconcileNativeStart(peer, jcode, startCurrent); }
-      catch { await jcode.stop().catch(() => {}); if (jcodeLaunches.get(peer) === jcode) jcodeLaunches.delete(peer); throw new Error("Jcode startup not verified; check native version, provider profile, MCP store and owned daemon (details withheld)"); }
-      // #1668: this peer is under the hub again, so it is no longer detached. A start that failed above keeps the record.
-      const clearedDetached = jcodeDetached.delete(peer), clearedRefused = jcodeRefusedHello.delete(peer);
-      if ((clearedDetached || clearedRefused) && !stopping) writeStatus();
-      return { ok: true, policy: "unmanaged" };
+      return startOwnedAcp(adapter, peer, args, executionCwd, startCurrent,
+        () => ({ tui: startMode(peer) === "tui", afterCrash: crashReported }));
     }
     if (adapter?.start.acpCommand) {
-      const cmd = adapter.start.acpCommand(config.kimi_cmd, args.model);
-      actionBudgets.revoke(peer); // a new owner never inherits the allowance of the one it replaces, even for the same session id
-      startCurrent?.();
-      const kimi: AcpPeer = adapter!.start.create!({ instance: peer, projectRoot: opts.cwd, stateDir: opts.stateDir, kindConfig: config, permission: permissionMode(peer), mcpServers: [], daemon: DAEMON_PORTS["acp"]({
-        onActivity: item => activityRings[peer]?.append(item),
-        isPrivateTurn: () => !!turns.get(peer)?.private || contextPii(peer),
-        actionGate: acpActionGate(peer),
-        cmd, kind: adapter.kind,
-        getModelOverride: () => acpModelSelection(peer),
-        ...(isFixedBuiltinDefinition(adapter) && adapter.modelOverride?.acp ? { modelPolicy: adapter.modelOverride.acp } : {}),
-        toolCeilingMs: adapterTiming.acpToolCeilingMs(), activityBatchMs: adapterTiming.acpActivityBatchMs(),
-        permissionMode: permissionMode(peer),
-        ...(args.model ? { launchModel: args.model } : {}),
-        ...(args.sessionId ? { resumeSessionId: args.sessionId } : {}),
-        cwd: executionCwd, env: ctx.env,
-        watchdogMs: config.watchdog_ms,
-        onPermission,
-        // The hub's own tools pass without a console prompt, as Codex's do (approval_mode below; issue #72).
-        // Identity is the request title (Kimi names the canonical tool there) or, for an agent like Qwen that
-        // titles the request with the argument JSON, the announced tool_call title resolved against this
-        // session's configured MCP servers (issue #138). Exact names only; a stopping hub approves nothing.
-        autoApprove: (title) => !stopping && HUB_TOOL_TITLES.has(title),
-        log,
-        // Pause synchronously before the adapter requeues a provider-refused prompt (#306).
-        onQuotaRefusal: (window) => {
-          budget.report(peer, [window], true, Date.now(), undefined, { turnStartedAt: turns.get(peer)?.start });
-          return !!budget.record(peer) && bus.isPaused(peer);
-        },
-        // Kimi's usage_update is context occupancy ({used, size}), not consumption (#167): it becomes the peer's
-        // context reading (#285 phase 1), never a tokens event or a budget window. The reading is bound to the
-        // adapter's own session id; report() drops it when that is not the daemon's current session. An invalid
-        // shape reports a null reading: unknown, not the previous value (#285).
-        onUsageDiagnostic: (observation, sessionId) => {
-          if (observation.source === "usage_update") collectKimiUsage(peer); // phase 2: the update is the cue to read the wire log, never a token total
-          if (observation.source !== "usage_update" || observation.shape !== "context-used") return;
-          const current = contextSession(peer);
-          if (!current) return;
-          const reading = readNativeContext(adapter,
-            { used: observation.contextUsed, size: observation.contextCapacity }, sessionId, Date.now());
-          if (reading) contexts.report(peer, reading, current);
-        },
-        onTurnFailure: () => { supervisionTurns.delete(peer); runFailed(peer); },
-        mcpServers: [{ name: "agent-hub", command: "bun", args: ["run", SERVER_JS], env: Object.entries(toolEnv(peer, true)).map(([name, value]) => ({ name, value })) }],
-        preamble: sessionRoleContract(peer),
-      }) }) as AcpPeer;
-      if (isFixedBuiltinDefinition(adapter)) modelAcpOwners.set(kimi, kimi);
-      recoveryTaskPreface(peer);
-      await ensurePreface(peer); startCurrent?.();
-      try {
-        startCurrent?.(); await kimi.start(); startCurrent?.(); registerModelOwner(kimi);
-        bindRecordOwner(kimi, executionCwd, () => kimi.nativeSession);
-        await reconcileNativeStart(peer, kimi, startCurrent);
-      } catch (error) { await kimi.stop().catch(stop => log(`kimi stop after a failed start: ${(stop as Error).message}`)); throw error; }
-      return { ok: true };
+      return startBuiltinAcp(adapter, peer, args, executionCwd, startCurrent);
     }
     if (adapter?.start.daemonPort === "configured-print" && adapter.start.create) {
-      if (Object.entries(args).some(([key, value]) => key !== "mode" && value !== undefined))
-        return { ok: false, error: "configured print accepts no launch overrides or resume options" };
-      if (retainedOwner?.pendingOwnedProcess) return { ok: false, error: "configured print cleanup is unconfirmed; stop the peer before starting it again" };
-      const print = adapter.start.create({ instance: peer, projectRoot: opts.cwd, stateDir: opts.stateDir, kindConfig: config,
-        permission: "read-only", mcpServers: [], daemon: DAEMON_PORTS["configured-print"]({
-          cwd: executionCwd, stateDir: opts.stateDir,
-          deny: () => [...config.local.deny, ...(config.pii?.paths ?? [])],
-          privateTurn: envs => contextPii(peer) || turns.get(peer)?.private === true || envs.some(env => {
-            const task = env.refs?.task ? board.get(Number(env.refs.task)) : undefined;
-            return task ? tasks.isPii(task) : false;
-          }),
-          publicText: boundedSafe,
-        }) });
-      try {
-        startCurrent?.(); await print.start(); startCurrent?.();
-        bus.add(print);
-        print.onState?.(print.state);
-      } catch (error) {
-        await print.stop().catch(() => { bus.add(print); });
-        throw error;
-      }
-      return { ok: true, policy: "unmanaged" };
+      return startConfiguredPrint(adapter, peer, args, executionCwd, startCurrent, retainedOwner);
     }
     if (adapter?.transport === "acp" && adapter.start.create && adapter.start.launch) {
       // Configured ACP definitions own immutable argv and policy; builtins retain their verified launch port.
@@ -6760,19 +6640,56 @@ export async function startDaemon(opts: DaemonOptions) {
     return { allowed: !denied, ...(denied ? { reason: stop?.reason ?? `execution budget ${denied.reason}: ${denied.scope}` } : {}), ...(deadline.length ? { remainingMs: Math.min(...deadline) } : {}) };
   }
 
-  async function validateLocalChoice(route: string | undefined, fixedModel: string): Promise<void> {
-    const routing = activeRouting();
-    if (route && route.startsWith("hub/") && !routing.hub_routes?.[route]) throw new Error(`routing.toml has no route "${route}"`);
-    const models = await omni.models();
-    const required = new Set([fixedModel]);
-    if (route?.startsWith("hub/")) {
-      const policy = routing.hub_routes![route]!;
-      required.add(policy.efficient ?? "fast"); required.add(policy.capable ?? "coding");
-      if (policy.judge) required.add(policy.judge);
-    }
-    for (const model of required) await omni.checkModel(model, models);
-  }
-
+  const peerStartRuntime = createDaemonPeerStart({
+    get acpActionGate() { return acpActionGate; },
+    get acpModelSelection() { return acpModelSelection; },
+    get actionBudgets() { return actionBudgets; },
+    get activeRouting() { return activeRouting; },
+    get activityRings() { return activityRings; },
+    get adapterTiming() { return adapterTiming; },
+    get bindRecordOwner() { return bindRecordOwner; },
+    get board() { return board; },
+    get boundedSafe() { return boundedSafe; },
+    get budget() { return budget; },
+    get bus() { return bus; },
+    get collectKimiUsage() { return collectKimiUsage; },
+    get config() { return config; },
+    get contextPii() { return contextPii; },
+    get contexts() { return contexts; },
+    get contextSession() { return contextSession; },
+    get ctx() { return ctx; },
+    get declarations() { return declarations; },
+    get ensurePreface() { return ensurePreface; },
+    get event() { return event; },
+    get HUB_TOOL_TITLES() { return HUB_TOOL_TITLES; },
+    get jcodeDetached() { return jcodeDetached; },
+    get jcodeHomeRefusal() { return jcodeHomeRefusal; },
+    get jcodeLaunches() { return jcodeLaunches; },
+    get jcodeRefusedHello() { return jcodeRefusedHello; },
+    get log() { return log; },
+    get modelAcpOwners() { return modelAcpOwners; },
+    get omni() { return omni; },
+    get onPermission() { return onPermission; },
+    get opts() { return opts; },
+    get permissionMode() { return permissionMode; },
+    get reconcileNativeStart() { return reconcileNativeStart; },
+    get recoveryTaskPreface() { return recoveryTaskPreface; },
+    get registerModelOwner() { return registerModelOwner; },
+    get runFailed() { return runFailed; },
+    get runId() { return runId; },
+    get SERVER_JS() { return SERVER_JS; },
+    get sessionRoleContract() { return sessionRoleContract; },
+    get startPeerBody() { return startPeerBody; },
+    get stopping() { return stopping; },
+    get supervisionTurns() { return supervisionTurns; },
+    get taskAttribution() { return taskAttribution; },
+    get tasks() { return tasks; },
+    get toolEnv() { return toolEnv; },
+    get turns() { return turns; },
+    get usageRuntime() { return usageRuntime; },
+    get writeStatus() { return writeStatus; },
+  });
+  const { startOwnedAcp, startBuiltinAcp, startConfiguredPrint, validateLocalChoice } = peerStartRuntime;
   const pauseGeneration = new Map<string, number>();
   async function holdPeer(action: "pause" | "resume", id: string) {
     if (!bus.knownPeers().includes(id)) return { ok: false, error: `unknown peer: ${id}` };
@@ -6854,95 +6771,27 @@ export async function startDaemon(opts: DaemonOptions) {
 
   /** Separate from pull: failure here must never discard an already committed normal handout. */
 
-  let operationalViewCache: { board: number; config: number; routing: ReturnType<typeof activeRouting>; privacy: string; view: ReturnType<typeof operationalView> } | undefined;
-  function publicOperationalView() {
-    const revision=board.statusRevision(),routing=activeRouting(),privacy=JSON.stringify([config.pii?.paths??[],config.local.deny]);
-    if(operationalViewCache && operationalViewCache.board===revision && operationalViewCache.config===configRevision && operationalViewCache.routing===routing && operationalViewCache.privacy===privacy)return operationalViewCache.view;
-    const privatePaths=[...(config.pii?.paths??[]),...config.local.deny];
-    const currentPrivate=(task:Task)=>tasks.isPii(task) || [...(task.refs.paths??[]),...(task.plan?.paths??[])].some(path=>matchesPolicy(opts.cwd,path,privatePaths,true));
-    const view=operationalView({tasks:board.list(),isPii:currentPrivate,publicView:task=>tasks.publicView(task),publicMetadataText:text=>tasks.publicMetadataText(text) && boundedSafe(text),redact:record=>redact(record as BusEvent)});
-    operationalViewCache={board:revision,config:configRevision,routing,privacy,view};return view;
-  }
-  function operationalFailure(error: unknown, fallback?: string): Record<string, unknown> {
-    return {ok:false,error:error instanceof OperationalAuthorityError?error.message:fallback??(error instanceof Error?error.message:"operational request refused"),...(error instanceof OperationalAuthorityError?{authorityRefused:true,authorityScope:error.scope}: {})};
-  }
-  /** Ordinary read authority never borrows the console identity or conductor admission. */
-  function publicReadCurrent(sock: Sock): () => void {
-    const client = sock.data, peer = client.peer;
-    return () => {
-      if (sock.data !== client || sock.readyState !== WebSocket.OPEN || client.role !== "tools" || !peer || client.toolsOwner
-        || !membershipAllowed(peer) || stopping || contextPii(peer)) throw new Error("public read unavailable for this caller");
-    };
-  }
-  function publicReadValue(value: unknown, depth = 0): unknown {
-    if (depth > 10) return "[withheld]";
-    if (value === null || typeof value === "boolean" || typeof value === "number" && Number.isFinite(value)) return value;
-    if (typeof value === "string") return value.length <= 2000 && tasks.publicMetadataText(value) ? sanitize(value) : "[withheld]";
-    if (Array.isArray(value)) return value.length > 1000 ? "[withheld: read bound]" : value.map(item => publicReadValue(item, depth + 1));
-    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).slice(0, 128).filter(([key]) => /^[A-Za-z][A-Za-z0-9_]*$/.test(key)).map(([key, item]) => [key, publicReadValue(item, depth + 1)]));
-    return null;
-  }
-  function operationalCurrent(sock:Sock,acceptedAfterClose=false,committedRecovery=false):()=>void {
-    const client=sock.data,peer=client.peer;
-    return ()=>{
-      if(!peer || sock.data!==client || client.role!=="tools" || !acceptedAfterClose && sock.readyState!==WebSocket.OPEN || client.toolsOwner || readOnlyPeer(peer) || stopping && !committedRecovery || !membershipAllowed(peer) || contextPii(peer))throw new OperationalAuthorityError("operational conductor authority unavailable");
-      try {requireConductor(peer,config.roles);}
-      catch {throw new OperationalAuthorityError("this operation requires the explicit conductor role","conductor");}
-    };
-  }
-  function admitOperational(sock:Sock,command:string):()=>void {
-    const current=operationalCurrent(sock);current();
-    if(!event({type:"agent_cli",peer:sock.data.peer!,command,refused:false}))throw new Error("CLI audit event was not retained");
-    auditConduct({kind:"conduct",actor:sock.data.peer!,action:`admitted ${command}`});
-    current();return current;
-  }
-
-  /** #251: this machine's benchmark runs for the dashboard: summaries and per-arm measures, never suite text. */
-  // ponytail: reads every run file on each dashboard poll; an index of run summaries if the store grows large.
-  function benchView(): { bench?: { runs: RunSummary[]; arms: { suite: string; arm: string; runs: number; measures: Measures }[]; minute: number; minAttempts: number } } {
-    try {
-      const runs = readRuns();
-      if (!runs.length) return {};
-      // An arm per suite version (name and file hash), from every run of it that is over, a stopped one included.
-      const groups = new Map<string, typeof runs>();
-      for (const r of runs.filter((x) => x.state !== "running" && x.state !== "unknown")) {
-        const key = `${r.header.suite}\0${r.header.suiteHash}\0${r.header.arm}`;
-        groups.set(key, [...(groups.get(key) ?? []), r]);
-      }
-      const versions = (suite: string) => new Set(runs.filter((r) => r.header.suite === suite).map((r) => r.header.suiteHash)).size;
-      return { bench: { runs: runs.slice(0, 20).map(runSummary), minute: Math.floor(Date.now() / 60_000), minAttempts: MIN_ATTEMPTS, // the minute keeps "running for" current
-        arms: [...groups.values()].map((rs) => ({ suite: versions(rs[0]!.header.suite) > 1 ? `${rs[0]!.header.suite} (${rs[0]!.header.suiteHash.slice(0, 8)})` : rs[0]!.header.suite,
-          arm: rs[0]!.header.arm, runs: rs.length, measures: benchReport(rs).overall })) } };
-    } catch { return {}; } // an unreadable store never breaks the dashboard
-  }
-  /**
-   * #258: the dashboard's Memory section, read-only: one tier, filtered, with the neighbourhood and detail of the
-   * selected node. The query is validated here; anything malformed reads as no filter. Hub memory never holds PII task
-   * text (Tasks refuses it), and the page shows it inside the loopback session only.
-   */
-  // ponytail: recomputed on every poll from the whole index; cache by index revision if the store grows large.
-  function memoryView(raw: unknown) {
-    if (!memoryStore) return {};
-    try {
-      checkMemory();
-      const q = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
-      const text = (v: unknown, max = 200) => typeof v === "string" && v.trim() && v.length <= max ? v.trim() : undefined;
-      const tier = q.tier === "short" || q.tier === "long" || q.tier === "goals" ? q.tier : "long";
-      const kind = typeof q.kind === "string" && (["decision", "finding", "contract", "fail"] as string[]).includes(q.kind) ? q.kind as MemoryView["kind"] : undefined;
-      const peer = text(q.peer, 32), machine = text(q.machine, 32), search = text(q.q), node = text(q.node, typeof q.node === "string" && q.node.startsWith("symbol:") ? 512 : 200), since = [text(q.since, 40)].find((v) => v !== undefined && !Number.isNaN(Date.parse(v))); // an unreadable since filters nothing
-      const hops = q.hops === 2 ? 2 : 1;
-      const all = memoryStore.list({ project: memoryProject, limit: Number.MAX_SAFE_INTEGER });
-      const goals = memoryStore.goals(memoryProject);
-      const rows = tier === "goals" ? [] : memoryStore.list({ project: memoryProject, tier, ...(kind ? { kind } : {}), ...(peer ? { peer } : {}), ...(machine ? { machine } : {}), ...(since ? { since } : {}), ...(search ? { q: search } : {}), limit: 50 });
-      const shape = (v: MemoryView, full = false) => ({ id: v.id, at: v.at, tier: v.tier, kind: v.kind, peer: v.peer, machine: v.machine, project: v.project, scope: v.scope, title: v.title, text: full ? v.text : v.text.slice(0, 600),
-        task: v.task, about: v.about, source: v.source, supersededBy: v.supersededBy, promotedFrom: v.promotedFrom, expiresAt: v.expiresAt });
-      const selected = node?.startsWith("mem:") ? memoryStore.get(node.slice(4), memoryProject) : undefined;
-      return { memory: { tier, counts: { short: all.filter((v) => v.tier === "short").length, long: all.filter((v) => v.tier === "long").length, goals: goals.filter((g) => g.state !== "done" && g.state !== "dropped").length },
-        ...(tier === "goals" ? { goals: goals.slice(0, 50) } : {}),
-        peers: [...new Set(all.map((v) => v.peer))].sort(), machines: [...new Set(all.map((v) => v.machine))].sort(), machine: memoryStore.machine.id,
-        entries: rows.map((v) => shape(v)), ...(node ? { node, graph: memoryStore.graph(memoryProject, node, hops, 200), ...(selected ? { detail: shape(selected, true) } : {}) } : {}) } };
-    } catch (e) { log(`hub memory view failed: ${(e as Error).message}`); return {}; } // an unreadable store never breaks the dashboard
-  }
+  const operationalViewRuntime = createDaemonOperationalView({
+    get activeRouting() { return activeRouting; },
+    get auditConduct() { return auditConduct; },
+    get board() { return board; },
+    get boundedSafe() { return boundedSafe; },
+    get checkMemory() { return checkMemory; },
+    get config() { return config; },
+    get configRevision() { return configRevision; },
+    get contextPii() { return contextPii; },
+    get event() { return event; },
+    get log() { return log; },
+    get membershipAllowed() { return membershipAllowed; },
+    get memoryProject() { return memoryProject; },
+    get memoryStore() { return memoryStore; },
+    get opts() { return opts; },
+    get readOnlyPeer() { return readOnlyPeer; },
+    get redact() { return redact; },
+    get stopping() { return stopping; },
+    get tasks() { return tasks; },
+  });
+  const { publicOperationalView, admitOperational, operationalCurrent, operationalFailure, publicReadCurrent, publicReadValue, benchView, memoryView } = operationalViewRuntime;
   // #1057: the worktree shelf, shared by the control ops, the dashboard actions and the snapshot's cached read. Git reads are asynchronous and budgeted (D1), so the
   // event loop is never held; everything after them runs in one synchronous segment where the fence is asked again and the board is read and written with nothing
   // awaited in between. A GitHub call happens only in `worktrees_refresh_prs`: neither a snapshot, nor `ahub worktrees`, nor the inbox alert can reach it (AC5).
