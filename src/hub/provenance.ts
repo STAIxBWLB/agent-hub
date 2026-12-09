@@ -25,6 +25,7 @@ export function attachEvent(identity: ConnectionIdentity): { type: "attach" } & 
 }
 
 /** Whether two origins name the same connection identity: the same role, peer and launch. A connection with no launch id never equals one that has it. */
+// used-by: test/identity-provenance.test.ts
 export function sameOrigin(a: Origin, b: Origin): boolean {
   return a.role === b.role && a.peer === b.peer && a.launch === b.launch && a.instance === b.instance && a.session === b.session;
 }

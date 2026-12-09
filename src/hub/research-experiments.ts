@@ -8,9 +8,9 @@ import { safeModelLabel } from "../omniroute/usage.ts";
 import { parseAttemptReceipt, runnerSealing, type AttemptReceiptV1 } from "./research-runner.ts";
 import { parseDeliverableClaims, parseDeliverableRecords, deliverableId, DELIVERABLE_LIMITS, type DeliverableClaim, type DeliverableRecord } from "./deliverables.ts";
 
-export type ExperimentScalar = string | number | boolean | null;
-export type ExperimentProvenance = "declared" | "host-observed" | "runner-attested" | "person-attested";
-export type ExperimentValue<T> = { value: T; provenance: ExperimentProvenance; evidence?: string }
+type ExperimentScalar = string | number | boolean | null;
+type ExperimentProvenance = "declared" | "host-observed" | "runner-attested" | "person-attested";
+type ExperimentValue<T> = { value: T; provenance: ExperimentProvenance; evidence?: string }
   | { value: null; provenance: "unknown" };
 export interface ExperimentProtocolContract {
   campaignId: string;
@@ -33,6 +33,7 @@ export interface ExperimentProtocolContract {
   resourceLimits: { name: string; value: number; unit: string }[];
   sealed: boolean;
 }
+// used-by: test/research-experiments-storage.test.ts
 export interface ExperimentAttemptInput {
   protocolHash: string;
   taskId: number;
@@ -41,7 +42,7 @@ export interface ExperimentAttemptInput {
   retryOf?: string;
   reproducesAttemptId?: string;
 }
-export type ExperimentOutput = { id: string; sha256?: string } | DeliverableClaim;
+type ExperimentOutput = { id: string; sha256?: string } | DeliverableClaim;
 export type DeclaredExperimentEventInput =
   | { kind: "start"; body: { startedAt?: number } }
   | { kind: "end"; body: { status: "succeeded" | "failed" | "cancelled"; exitStatus?: number; reason?: string; run?: string } }
@@ -49,8 +50,10 @@ export type DeclaredExperimentEventInput =
   | { kind: "output"; body: ExperimentOutput }
   | { kind: "note"; body: { text: string } };
 /** Host supplies ordering/time; this T1 parser never admits caller-written evidence elevation. */
+// used-by: test/research-experiments-schema.test.ts
 export type DeclaredExperimentEvent = DeclaredExperimentEventInput & { seq: number; at: number; provenance: "declared" };
-export interface RunnerAttestationEvent { kind: "attestation"; body: { receiptId: string }; seq: number; at: number; provenance: "runner-attested" }
+interface RunnerAttestationEvent { kind: "attestation"; body: { receiptId: string }; seq: number; at: number; provenance: "runner-attested" }
+// used-by: test/research-runner-projection.test.ts
 export type ExperimentEvent = DeclaredExperimentEvent | RunnerAttestationEvent;
 export const declaredExperimentEvents = (events: readonly ExperimentEvent[]): DeclaredExperimentEvent[] =>
   events.filter((event): event is DeclaredExperimentEvent => event.provenance === "declared");
@@ -245,6 +248,7 @@ export function experimentStatus(events: readonly DeclaredExperimentEvent[], tas
 
 const declared = <T>(value: T | undefined): ExperimentValue<T> => value === undefined ? { value: null, provenance: "unknown" } : { value, provenance: "declared" };
 /** Declared-only projection. Verified host observations belong to an independent authority-bound evidence path. */
+// used-by: test/research-experiments-schema.test.ts
 export function projectExperimentEvidence(protocol: ExperimentProtocolContract, events: readonly DeclaredExperimentEvent[]) {
   const rows = ordered(events), starts = rows.filter(row => row.kind === "start"), end = rows.find(row => row.kind === "end");
   return {
@@ -324,6 +328,7 @@ export function projectExperimentWithObservations(protocol: ExperimentProtocolCo
   }) };
 }
 
+// used-by: test/research-runner-tasks.test.ts
 export interface RunnerReceiptProjection {
   receiptId: string;
   runner: string;
@@ -385,14 +390,14 @@ export interface ExperimentWriteFence {
   campaignHash: string;
 }
 
-export type ComparisonVaryingField = "code" | "parameters" | "seeds" | "role";
+type ComparisonVaryingField = "code" | "parameters" | "seeds" | "role";
 export interface ComparisonPlanV1 {
   campaignId: string;
   fixed: Pick<ExperimentProtocolContract, "inputs" | "splits" | "evaluator" | "metrics">;
   varying: ComparisonVaryingField[];
   rule: { kind: "tolerance"; value: number } | { kind: "test"; name: string; alpha: number };
 }
-export type ComparisonCompatibility = { compatible: true }
+type ComparisonCompatibility = { compatible: true }
   | { compatible: false; field: string; side: "baseline" | "variant" | "pair" };
 
 /** A plan declares comparison invariants and a rule; parsing never runs the statistical rule. */
@@ -430,6 +435,7 @@ export function comparisonPlanHash(plan: ComparisonPlanV1): string {
 }
 
 /** Structural compatibility only. Identity metadata remains in each protocol hash and approval binding. */
+// used-by: test/research-comparison.test.ts
 export function compareExperimentProtocols(plan: ComparisonPlanV1, baseline: ExperimentProtocolContract, variant: ExperimentProtocolContract): ComparisonCompatibility {
   const declared = parseComparisonPlan(plan), a = parseExperimentProtocol(baseline), b = parseExperimentProtocol(variant);
   if (a.campaignId !== declared.campaignId) return { compatible: false, field: "campaignId", side: "baseline" };
@@ -477,9 +483,10 @@ export function protocolApprovalBindingMatches(protocol: ExperimentProtocolContr
 }
 
 /** #1556 T4: these labels describe preregistered groups; this module never selects or starts an arm. */
+// used-by: test/research-edit-factorial.test.ts
 export const EDIT_EXPERIMENT_ARMS = ["baseline", "soft_guidance", "route_guard", "occ_guard", "combined_guard"] as const;
-export type EditExperimentArm = (typeof EDIT_EXPERIMENT_ARMS)[number];
-export interface EditRates {
+type EditExperimentArm = (typeof EDIT_EXPERIMENT_ARMS)[number];
+interface EditRates {
   arm: EditExperimentArm | null;
   tasks: number;
   editTotal: number | null;
@@ -495,6 +502,7 @@ export interface EditRates {
 }
 
 /** A null, malformed, overflowed or missing count remains unknown; it is never silently omitted or made zero. */
+// used-by: test/research-edit-factorial.test.ts
 export function editRates(blocks: readonly (import("./research-record.ts").EditGovernanceBlock | undefined)[]): EditRates {
   const sum = (pick: (block: import("./research-record.ts").EditGovernanceBlock) => unknown): number | null => {
     if (!blocks.length) return null;
@@ -531,6 +539,7 @@ export function editRates(blocks: readonly (import("./research-record.ts").EditG
 }
 
 /** Descriptive 2x2 contrast; callers must separately establish a comparable experimental design. */
+// used-by: test/research-edit-factorial.test.ts
 export function editFactorial(baseline: EditRates, route: EditRates, occ: EditRates, combined: EditRates) {
   if (baseline.arm !== "baseline" || route.arm !== "route_guard" || occ.arm !== "occ_guard" || combined.arm !== "combined_guard" || [baseline.B, route.B, occ.B, combined.B].some(value => value === null || !Number.isFinite(value))) return { routeReduction: null, occReduction: null, combinedReduction: null, subAdditive: null };
   const routeReduction = baseline.B! - route.B!, occReduction = baseline.B! - occ.B!, combinedReduction = baseline.B! - combined.B!;
@@ -538,6 +547,7 @@ export function editFactorial(baseline: EditRates, route: EditRates, occ: EditRa
 }
 
 /** Group only rows with unambiguous owner, model and family; ambiguous/private rows are counted, never guessed or duplicated. */
+// used-by: test/research-edit-factorial.test.ts
 export function groupEditRates(records: readonly TaskRecord[], familyOf: (peer: string) => string | undefined) {
   const groups = new Map<string, { family: string; ownerModel: string; taskClass: string; arm: EditExperimentArm; modelEvidence: Set<string>; blocks: import("./research-record.ts").EditGovernanceBlock[] }>();
   let withheld = 0, unknown = 0;
@@ -557,11 +567,12 @@ export function groupEditRates(records: readonly TaskRecord[], familyOf: (peer: 
 }
 
 /** One externally evidenced component total over an identical set of task identities. */
-export interface EditCostComponent { amount: number; unit: string; tasks: readonly string[]; evidence: string }
-export interface VerifiedSuccesses { tasks: readonly string[]; evidence: string }
-export interface EditSuccessCost { unit: string; verifiedSuccesses: number; execution: number; verification: number; rework: number; human: number; total: number }
+interface EditCostComponent { amount: number; unit: string; tasks: readonly string[]; evidence: string }
+interface VerifiedSuccesses { tasks: readonly string[]; evidence: string }
+interface EditSuccessCost { unit: string; verifiedSuccesses: number; execution: number; verification: number; rework: number; human: number; total: number }
 
 /** No TaskRecord aggregate is converted to cost: all four same-unit component totals and a verified-success set are required. */
+// used-by: test/research-edit-factorial.test.ts
 export function editSuccessCost(costs: { execution?: EditCostComponent; verification?: EditCostComponent; rework?: EditCostComponent; human?: EditCostComponent }, verified: VerifiedSuccesses | undefined): EditSuccessCost | null {
   const components = [costs.execution, costs.verification, costs.rework, costs.human];
   const validText = (value: unknown): value is string => typeof value === "string" && !!value.trim() && value === value.trim();
@@ -588,6 +599,7 @@ export function editSuccessCost(costs: { execution?: EditCostComponent; verifica
 }
 
 /** Descriptive net-benefit arithmetic only; costs, deltas and penalties are supplied by the caller, never inferred. */
+// used-by: test/research-edit-factorial.test.ts
 export function editMarginalBenefit(rates: EditRates, input: { reworkCost: number | null; deltaP: number | null; deltaBE: number | null; deltaBS: number | null; routePenalty: number | null; occPenalty: number | null }) {
   const finite = (value: number | null): value is number => value !== null && Number.isFinite(value);
   const cost = finite(input.reworkCost) && input.reworkCost >= 0 ? input.reworkCost : null;
@@ -599,6 +611,7 @@ export function editMarginalBenefit(rates: EditRates, input: { reworkCost: numbe
 }
 
 /** A grouped contrast never combines different family, model or task-class identities. */
+// used-by: test/research-edit-factorial.test.ts
 export function editFactorialGroup(baseline: ReturnType<typeof groupEditRates>["groups"][number], route: ReturnType<typeof groupEditRates>["groups"][number], occ: ReturnType<typeof groupEditRates>["groups"][number], combined: ReturnType<typeof groupEditRates>["groups"][number]) {
   const identity = (row: typeof baseline) => JSON.stringify([row.family, row.ownerModel, row.taskClass]);
   if ([route, occ, combined].some(row => identity(row) !== identity(baseline))) return { routeReduction: null, occReduction: null, combinedReduction: null, subAdditive: null };

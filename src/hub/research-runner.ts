@@ -13,6 +13,7 @@ export interface AttemptReceiptV1 {
   resourceLimits?: { name: string; value: number; unit: string }[];
   startedAt?: number; endedAt?: number; exitStatus?: number; outputs?: RunnerOutput[]; metricsFile?: RunnerOutput;
 }
+// used-by: test/research-runner.test.ts
 export interface RunnerVerificationContext {
   runners: unknown;
   projectId: string;
@@ -22,6 +23,7 @@ export interface RunnerVerificationContext {
 const ID = /^[a-z0-9][a-z0-9_-]{0,63}$/, HASH = /^[0-9a-f]{64}$/, ATTEMPT = /^ra-[0-9a-f]{12}$/;
 const BODY = 64 * 1024, SHORT = 512;
 /** Exactly the receipt domain and its NUL separator; no executable runner protocol. */
+// used-by: test/research-experiment-record-daemon.test.ts
 export const RUNNER_RECEIPT_DOMAIN = "agent-hub.runner-receipt/v1" + String.fromCharCode(0);
 function fail(field: string, reason: string): never { throw new Error(`${field}: ${reason}`); }
 function object(input: unknown, keys: readonly string[] | undefined, field: string): Record<string, unknown> {

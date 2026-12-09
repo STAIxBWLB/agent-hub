@@ -32,7 +32,7 @@ export function renderFindingAnchor(finding: ReviewFinding, placement: ReviewAnc
  * git is read, bounded; nothing here touches the board.
  */
 export interface BriefFile { path: string; status: string; oldPath?: string; insertions?: number; deletions?: number }
-export interface BriefExcluded { path: string; status: string; oldPath?: string; reason: string }
+interface BriefExcluded { path: string; status: string; oldPath?: string; reason: string }
 export interface ReviewBrief {
   symbols?: { state: "known" | "unknown"; complete?: boolean; files: {path:string; symbols:CodeSymbol[]}[]; planned: string[]; unplanned: string[]; unseen: string[] };
   head: string;
@@ -73,7 +73,7 @@ export function renderSpecTaskReport(report: SpecTaskReport): string {
   if (report.complete && report.errors === 0 && report.unchanged.length === 0 && report.changed.length === 0) lines.push("No covering specs were found for the changed files.");
   return sanitize(lines.join("\n"));
 }
-export interface BriefPolicy { privatePath(path: string): boolean; nameable(text: string): boolean; structureRules?(config: unknown): StructureRules | undefined }
+interface BriefPolicy { privatePath(path: string): boolean; nameable(text: string): boolean; structureRules?(config: unknown): StructureRules | undefined }
 
 const MAX_FILES = 500, RULE_BYTES = 32_000, MAX_RULE_FILES = 8, CAUSE_CHARS = 200;
 const LOCKFILES = new Set(["bun.lock", "bun.lockb", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "poetry.lock", "uv.lock", "go.sum", "composer.lock", "Gemfile.lock"]);

@@ -203,6 +203,7 @@ export function parseResearchHandoff(input: unknown): ResearchHandoffV1 {
 
 type ResearchResource = NonNullable<ResearchCampaignContract["budget"]>["hardCap"][number];
 type ResearchBudgetSupport = "enforceable" | "unknown" | "advisory" | "unavailable";
+// used-by: test/research-campaign-projection.test.ts
 export interface ResearchProjectionInput {
   campaign: { id: string; revision: number; status: ResearchCampaignStatus; contract: ResearchCampaignContract };
   bindings: readonly { unitId: string; taskId: number; round: number }[];

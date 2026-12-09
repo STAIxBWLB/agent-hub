@@ -18,16 +18,17 @@ export type { CancelCause, CohortKind, DeliveryBlock, EditGovernanceBlock, Hando
  * body or check output: the events carry none of those.
  */
 /** v1 rows (approved tasks only, no review, delivery, merge, specs, memory or person block) stay readable; every row written now is v2 (#1277). */
+// used-by: test/research-record-v2.test.ts
 export const RESEARCH_SCHEMA_V1 = "agent-hub.research/v1";
 export const RESEARCH_SCHEMA = "agent-hub.research/v2";
-export type ResearchSchema = typeof RESEARCH_SCHEMA | typeof RESEARCH_SCHEMA_V1;
+type ResearchSchema = typeof RESEARCH_SCHEMA | typeof RESEARCH_SCHEMA_V1;
 const SCHEMAS: readonly string[] = [RESEARCH_SCHEMA_V1, RESEARCH_SCHEMA];
 export const LABELS = ["ok", "regressed", "reverted", "incomplete", "wrong", "abandoned"] as const;
 export type Label = (typeof LABELS)[number];
 /** A person's later verdict that turns an approved task into a failure. */
 const FAILED: ReadonlySet<string> = new Set(["regressed", "reverted", "incomplete", "wrong", "abandoned"]);
 
-export interface OwnerModel { model: string; evidence: ModelEvidence }
+interface OwnerModel { model: string; evidence: ModelEvidence }
 export interface PeerUsage { input: number | null; output: number | null; cacheRead: number | null; total: number | null }
 export interface TaskRecord {
   schema: ResearchSchema; kind: "task"; project: string; task: number;
@@ -94,10 +95,11 @@ export interface TaskRecord {
 /** A record carries merge figures when any of them is known. */
 const mergeKnown = (r: TaskRecord): boolean => !!r.merge && (r.merge.ciRuns !== null || r.merge.ciReruns !== null || r.merge.githubReviews !== null || r.merge.approvedToMergedMs !== null);
 /** True when `next` has merge figures the held record of the same task lacks. */
+// used-by: test/research-record-v2.test.ts
 export const fillsMerge = (held: TaskRecord, next: TaskRecord): boolean => next.schema === RESEARCH_SCHEMA && !mergeKnown(held) && mergeKnown(next);
 
 /** #1402: a held v2 row written before `ownerModels` existed has no such field; a rebuilt row that can prove an owner model from the surviving events replaces it (a held row that has the field is final). */
-export const fillsOwnerModels = (held: TaskRecord, next: TaskRecord): boolean => next.schema === RESEARCH_SCHEMA && held.ownerModels === undefined && (next.ownerModels?.length ?? 0) > 0;
+const fillsOwnerModels = (held: TaskRecord, next: TaskRecord): boolean => next.schema === RESEARCH_SCHEMA && held.ownerModels === undefined && (next.ownerModels?.length ?? 0) > 0;
 
 /** The latest record of each task (a later row of the same task replaces an earlier one), in order of first appearance. */
 export function latestTaskRecords(records: readonly ResearchRecord[]): TaskRecord[] {
@@ -112,10 +114,10 @@ export type ResearchRecord = TaskRecord | LabelRecord;
 
 /** The store name for a project: a hash of its id, never its path. */
 export const projectKey = (projectId: string): string => createHash("sha256").update(projectId).digest("hex").slice(0, 16);
-export const researchDir = (home = hubHome()): string => join(home, "research");
+const researchDir = (home = hubHome()): string => join(home, "research");
 export const researchFile = (projectId: string, home = hubHome()): string => join(researchDir(home), `${projectKey(projectId)}.jsonl`);
 /** One task across every record about it: a task id is reused after `ahub reset --all`, its proposal time is not. */
-export const recordKey = (r: { project: string; task: number; createdAt: string | null; approvedAt?: string | null; closedAt?: string }): string => `${r.project}#${r.task}@${r.createdAt ?? r.approvedAt ?? r.closedAt ?? ""}`;
+const recordKey = (r: { project: string; task: number; createdAt: string | null; approvedAt?: string | null; closedAt?: string }): string => `${r.project}#${r.task}@${r.createdAt ?? r.approvedAt ?? r.closedAt ?? ""}`;
 /** When a record's task closed: v2 says so, a v1 row is approved-only and closed at its approval. */
 export const closedAtOf = (r: TaskRecord): string | null => r.closedAt ?? r.approvedAt;
 
@@ -309,7 +311,7 @@ const usageKey = (e: { peer: string; source: string; id: string }): string => `$
  * #1555 AC5: the state `taskRecords` carries from one event to the next across tasks, which a fold over a slice of the log must start with: which peers are attached and their add-on fingerprints, whether the
  * log reports briefs at all, and the first hub run that attributes person events. Everything else the fold keeps is per task, or per usage key (`FoldStart.usageSeenBefore`).
  */
-export class FoldCarry {
+class FoldCarry {
   attach = new Map<string, number>();
   online = new Set<string>();
   tooling = new Map<string, { attach: number; addons: Addon[] }>();
@@ -336,7 +338,7 @@ export class FoldCarry {
   }
 }
 /** Where a fold over a slice starts: the carry as of the slice's first byte, and whether a usage key was already counted before it. */
-export interface FoldStart { carry: FoldCarry; usageSeenBefore?: (key: string) => boolean }
+interface FoldStart { carry: FoldCarry; usageSeenBefore?: (key: string) => boolean }
 
 /** The type of a line the hub wrote (`{"v":1,"at":"...","type":"x",...`), read without parsing it; undefined for any other shape, which is then parsed. */
 const lineType = (line: string): string | undefined => /^\{"v":\d+,"at":"[^"]*","type":"([a-z_]+)"/.exec(line)?.[1];
@@ -486,7 +488,7 @@ function quantile(values: number[], q: number): number | null {
   const sorted = [...values].sort((a, b) => a - b), at = q * (sorted.length - 1), low = Math.floor(at);
   return sorted[low]! + (sorted[Math.min(low + 1, sorted.length - 1)]! - sorted[low]!) * (at - low);
 }
-export interface Measures {
+interface Measures {
   tasks: number; succeeded: number; failedByLabel: number;
   successRate: number | null; firstPassRate: number | null; reworkRate: number | null; checkFailureRate: number | null;
   tokensPerTask: { median: number | null; p90: number | null }; wallMsPerTask: { median: number | null; p90: number | null };
@@ -500,7 +502,7 @@ function measures(records: TaskRecord[], labels: Map<string, Label>): Measures {
     tokensPerTask: { median: quantile(records.map((r) => r.tokens.total), 0.5), p90: quantile(records.map((r) => r.tokens.total), 0.9) },
     wallMsPerTask: { median: quantile(records.flatMap((r) => r.wallMs ?? []), 0.5), p90: quantile(records.flatMap((r) => r.wallMs ?? []), 0.9) } };
 }
-export interface ResearchReport { overall: Measures; byClass: Record<string, Measures>; byOwner: Record<string, Measures>; byProject: Record<string, Measures>; byModel: Record<string, Measures>;
+interface ResearchReport { overall: Measures; byClass: Record<string, Measures>; byOwner: Record<string, Measures>; byProject: Record<string, Measures>; byModel: Record<string, Measures>;
   /** #1402: the weakest evidence grade behind each `byModel` key (the key stays the model id); the no-model `unknown` row has none. `formatResearch` shows it when it is not `served`. */
   modelEvidence: Record<string, ModelEvidence>;
   /** #1402: tasks with an owner model, and without one (the `unknown` row). */
@@ -592,7 +594,7 @@ function addonValues(rs: TaskRecord[], labels: Map<string, Label>): Record<Addon
   return { successRate: x.successRate, firstPassRate: x.firstPassRate, reworkRate: x.reworkRate, checkFailureRate: x.checkFailureRate,
     tokensMedian: x.tokensPerTask.median, wallMsMedian: x.wallMsPerTask.median, collisionRate: pct(rs.reduce((n, r) => n + r.overlaps + r.conflicts, 0), rs.length) };
 }
-export interface AddonComparison {
+interface AddonComparison {
   addon: AddonName;
   /** Tasks where a peer that worked on it had the add-on, where every such peer is known not to, and the rest. */
   on: number; off: number; unknown: number;
@@ -637,6 +639,7 @@ export function formatAddons(rows: AddonComparison[]): string[] {
   return out;
 }
 
+// used-by: test/research-models.test.ts
 export const CSV_COLUMNS = ["project", "task", "class", "pii", "outcome", "createdAt", "startedAt", "approvedAt", "wallMs", "activeMs", "owners",
   "reviewer", "reviewRounds", "changesRequested", "checkPassed", "checkFailed", "dones", "reassignments", "firstPass", "stuck", "overlaps", "conflicts",
   "testsPass", "testsFail", "tokens", "turns", "filesChanged", "models", "label", "labelBy", "writerVersion", "writerSource", "ownerModels"] as const;

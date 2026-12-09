@@ -13,8 +13,8 @@ import { taskSample, type MetricTask } from "./sdlc-metrics.ts";
  * and is counted as unknown by the quality report, never 0. Nothing is copied from a title, note, path, rationale, message body or
  * check output: the readers below pick named closed fields out of the board history and the delivery journal and drop the rest.
  */
-export const FINDING_PASSES = ["bugs", "security", "compliance"] as const;
-export type FindingPass = (typeof FINDING_PASSES)[number];
+const FINDING_PASSES = ["bugs", "security", "compliance"] as const;
+type FindingPass = (typeof FINDING_PASSES)[number];
 const SEVERITIES = ["important", "nit"] as const;
 const DISPOSITIONS = ["open", "fixed", "false_positive", "accepted"] as const;
 const PLANNED_SCOPES = ["none", "delta", "full"] as const;
@@ -24,8 +24,8 @@ export const closedId = (value: unknown): string | null => typeof value === "str
 const count = (value: unknown): number | null => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 const member = <T extends string>(values: readonly T[], value: unknown): T | undefined => (values as readonly string[]).includes(value as string) ? value as T : undefined;
 
-export interface FindingTally { important: number; nit: number; open: number; fixed: number; falsePositive: number; accepted: number }
-export type ReviewScope = "code" | "full" | "delta" | "none" | "unknown";
+interface FindingTally { important: number; nit: number; open: number; fixed: number; falsePositive: number; accepted: number }
+type ReviewScope = "code" | "full" | "delta" | "none" | "unknown";
 export interface ReviewBlock {
   /** Substantive verdicts: approvals and change requests that are not evidence-only. (`reviewRounds` on the record counts times the task went to review; this counts what came back.) */
   rounds: number | null;
@@ -39,7 +39,7 @@ export interface ReviewBlock {
   context: "fresh" | "continuing" | "unknown";
   staleHeadReReviews: number | null;
 }
-export interface Quantiles { p50: number | null; p95: number | null }
+interface Quantiles { p50: number | null; p95: number | null }
 export interface DeliveryBlock {
   /** Envelopes that named the task, from the events. */
   count: number | null;
@@ -62,10 +62,10 @@ export interface HandoffsBlock { in: number | null; out: number | null }
  * #1556 T2: edit governance figures folded from `turn_end.edits` (counts only, never a path, command or text). `editTool` and `shellRoute` are null, never 0, when no hook or stream saw the
  * task's tool calls (`tree_only`) or the log holds no edit evidence (`unknown`); `unattributedTreeWrites` counts files the tree changed that no hook or stream attributed.
  */
-export const EDIT_OBSERVABILITY = ["hook_and_tree", "stream_and_tree", "tree_only", "unknown"] as const;
-export const EDIT_POLICY_ARMS = ["baseline", "soft_guidance", "route_guard", "occ_guard", "combined_guard", "shadow", "unknown"] as const;
-export interface EditToolCounts { total: number; verifiedFullRead: number | null; partialReadOnly: number | null; blindOrStale: number | null; occRejected: number }
-export interface ShellRouteCounts { total: number; verifiedFullRead: number | null; partialReadOnly: number | null; blindOrStale: number | null; blockedByGuard: number }
+const EDIT_OBSERVABILITY = ["hook_and_tree", "stream_and_tree", "tree_only", "unknown"] as const;
+const EDIT_POLICY_ARMS = ["baseline", "soft_guidance", "route_guard", "occ_guard", "combined_guard", "shadow", "unknown"] as const;
+interface EditToolCounts { total: number; verifiedFullRead: number | null; partialReadOnly: number | null; blindOrStale: number | null; occRejected: number }
+interface ShellRouteCounts { total: number; verifiedFullRead: number | null; partialReadOnly: number | null; blindOrStale: number | null; blockedByGuard: number }
 export interface EditGovernanceBlock {
   observability: (typeof EDIT_OBSERVABILITY)[number]; policyArm: (typeof EDIT_POLICY_ARMS)[number];
   editTool: EditToolCounts | null; shellRoute: ShellRouteCounts | null; unattributedTreeWrites: number | null;
@@ -93,11 +93,11 @@ export function editGovernanceBlock(turns: readonly TurnEdits[] | undefined): Ed
   };
 }
 export type CohortKind = "silent" | "advisory" | "none";
-export const CANCEL_CAUSES = ["cancelled", "declined", "escalated", "stale", "unknown"] as const;
+const CANCEL_CAUSES = ["cancelled", "declined", "escalated", "stale", "unknown"] as const;
 export type CancelCause = (typeof CANCEL_CAUSES)[number];
 
 /** One board history entry, reduced to the closed fields v2 reads. */
-export interface EvidenceEntry {
+interface EvidenceEntry {
   at: number; event: string;
   evidenceOnly?: true; withheld?: true; sweep?: true;
   reviewScope?: "code"; reviewContext?: "fresh" | "continuing"; reviewerFamily?: string;
@@ -107,9 +107,9 @@ export interface EvidenceEntry {
   /** An explicit closed cause recorded on a cancellation, never inferred from its note. */
   cause?: CancelCause;
 }
-export interface EvidenceMerge { mergedAt: number | null; ciRuns: number | null; ciReruns: number | null; reviews: number | null }
-export interface EvidenceTask { id: number; history: EvidenceEntry[]; merge?: EvidenceMerge; handoffs?: { in: number; out: number } }
-export interface JournalRow { task: number; state: string; createdAt: number; updatedAt: number }
+interface EvidenceMerge { mergedAt: number | null; ciRuns: number | null; ciReruns: number | null; reviews: number | null }
+interface EvidenceTask { id: number; history: EvidenceEntry[]; merge?: EvidenceMerge; handoffs?: { in: number; out: number } }
+interface JournalRow { task: number; state: string; createdAt: number; updatedAt: number }
 export interface ResearchEvidence {
   tasks: ReadonlyMap<number, EvidenceTask>;
   /** Absent: the journal was not read, so every journal-derived field is unknown. */
@@ -138,6 +138,7 @@ export function cancelCauseOf(raw: unknown): CancelCause | undefined {
 }
 
 /** One history entry (a `HistoryEntry` or its parsed JSON) as closed evidence; undefined when it has no usable time or event. */
+// used-by: test/research-record-v2.test.ts
 export function evidenceEntry(raw: unknown): EvidenceEntry | undefined {
   const e = text(raw);
   if (!e || typeof e.at !== "number" || !Number.isFinite(e.at) || e.at < 0 || typeof e.event !== "string" || e.event.length > 80) return undefined;
@@ -174,6 +175,7 @@ export function evidenceEntry(raw: unknown): EvidenceEntry | undefined {
 }
 
 /** A board task (live `Task` or a parsed row) as closed evidence. The title, detail, plan, refs and every note stay behind. */
+// used-by: test/sdlc-merge-readback-deadline.test.ts
 export function evidenceTask(raw: { id: number; history?: unknown; sdlc?: unknown }, handoffs?: { in: number; out: number }): EvidenceTask {
   const history = (Array.isArray(raw.history) ? raw.history : []).flatMap(entry => { const e = evidenceEntry(entry); return e ? [e] : []; }).sort((a, b) => a.at - b.at);
   const receipt = text(raw.sdlc), guarded = text(receipt?.merge);
@@ -187,7 +189,7 @@ export function evidenceTask(raw: { id: number; history?: unknown; sdlc?: unknow
 }
 
 /** Deliveries of one task from the journal rows: only their state and two times, never an envelope body. */
-export function journalRow(task: unknown, state: unknown, createdAt: unknown, updatedAt: unknown): JournalRow | undefined {
+function journalRow(task: unknown, state: unknown, createdAt: unknown, updatedAt: unknown): JournalRow | undefined {
   const id = typeof task === "string" && /^[1-9]\d{0,9}$/.test(task) ? Number(task) : typeof task === "number" && Number.isSafeInteger(task) && task > 0 ? task : undefined;
   return id !== undefined && typeof state === "string" && ID.test(state.replaceAll("_", "-")) && typeof createdAt === "number" && typeof updatedAt === "number" && Number.isFinite(createdAt) && Number.isFinite(updatedAt)
     ? { task: id, state, createdAt, updatedAt } : undefined;

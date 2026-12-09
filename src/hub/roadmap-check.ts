@@ -10,6 +10,7 @@ export interface DriftMilestone {
   mergedCode: boolean | undefined; specs: readonly { id: string; state: string }[];
   mirrorDiff: boolean | undefined;
 }
+// used-by: test/roadmap-check.test.ts
 export interface RoadmapDriftInput {
   milestones: readonly DriftMilestone[]; now: number; closeLagMs: number;
   mirrorEnabled: boolean; exportMatches: boolean | undefined;

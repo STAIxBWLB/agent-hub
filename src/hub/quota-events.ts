@@ -1,5 +1,6 @@
 import type { HubEvent } from "./events.ts";
 
+// used-by: test/quota-events-1555.test.ts
 export const QUOTA_HEARTBEAT_MS = 15 * 60_000;
 const QUOTA_USED_DELTA = 0.005;
 type QuotaEvent = Extract<HubEvent, { type: "quota" }>;

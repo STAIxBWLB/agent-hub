@@ -21,8 +21,8 @@ import { RecoveryAuthorityError } from "./recovery-authority.ts";
 import { peerRosterConfig, rosterAllows } from "./roster.ts";
 import { parseOverlay, parseRouting, type Routing } from "./routing.ts";
 
-export interface RecoveryPolicyProject { root: string; id: string; stateDir: string }
-export interface RecoveryPolicyCapture { policyDigest: string; boardDigest: string }
+interface RecoveryPolicyProject { root: string; id: string; stateDir: string }
+interface RecoveryPolicyCapture { policyDigest: string; boardDigest: string }
 /** Host-captured inputs, shared with loadConfig before any module evaluation. */
 export interface RecoveryPolicyInputs { layers: InstanceConfigLayer[]; routing: Routing; texts?: ConfigSourceTexts; routingFallback?: string }
 const MAX_POLICY_BYTES = 1024 * 1024;
@@ -86,6 +86,7 @@ function canonical(value: unknown, depth = 0): string {
 }
 
 /** Exported for the role-eligibility test: the recovery side of the same ceiling the daemon's loader applies. */
+// used-by: test/role-eligibility.test.ts
 export function freshRoles(layers: readonly InstanceConfigLayer[], scope: ReturnType<typeof readInstanceConfig>): Record<string, string[]> {
   const roles = structuredClone(DEFAULT_ROLES);
   // #1408 R2: the same ceiling as the daemon's loader, with each peer's effective start mode (a later layer wins), so a recovery never re-grants a conductor the running hub ignores.

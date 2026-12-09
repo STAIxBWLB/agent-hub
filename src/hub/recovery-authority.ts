@@ -13,6 +13,7 @@ export interface ConductorRecoveryBinding {
   projectId: string; projectRoot: string; stateDir: string; sourceInstanceId: string;
   targetRoot: string; targetDigest: string; planFingerprint: string; policyDigest: string; boardDigest: string;
 }
+// used-by: test/conductor-recovery-authority.test.ts
 export interface VerifiedRecoveryAuthority { readonly binding: Readonly<ConductorRecoveryBinding> }
 export class RecoveryAuthorityError extends Error {
   readonly code = "AHUB_RECOVERY_AUTHORITY";
