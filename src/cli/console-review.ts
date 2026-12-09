@@ -8,6 +8,7 @@ export interface ReviewChoice { id: number; title: string; reviewerIsUser: boole
 const MAX_TITLE = 40;
 const clean = (text: string) => text.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim();
 /** The title as the choice line shows it: quoted, one line, cut to the width; a private task is `[pii]`. */
+// used-by: test/console-review.test.ts
 export function choiceTitle(row: { title?: unknown; signals?: unknown }): string {
   const priv = (Array.isArray(row.signals) && row.signals.some(s => s === "pii" || s === "pii_path")) || row.title === "[pii]";
   if (priv) return "[pii]";

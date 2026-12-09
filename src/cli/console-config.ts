@@ -37,6 +37,7 @@ const a1x = (text: string | undefined): text is string => !!text;
 const list = (text: string): string[] => text.split(",").map(item => item.trim()).filter(Boolean);
 
 /** `1` an instance, `2` the lifecycle, `3` another structural key; anything else opens nothing. */
+// used-by: test/structural-config-console.test.ts
 export function openConfigForm(choice: string, token: number, known: readonly string[] = []): ConfigForm | undefined {
   const kind = ({ "1": "instance", "2": "sdlc", "3": "other" } as const)[choice as "1"];
   return kind ? { kind, token, phase: "fields", step: 0, answers: [], text: "", ...(known.length ? { known } : {}) } : undefined;

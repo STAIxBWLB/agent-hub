@@ -16,6 +16,7 @@ import { VERSION } from "../version.ts";
 import { warnLine } from "./warn-line.ts";
 
 /** What the runner needs from the world, so tests can drive it without a terminal. */
+// used-by: test/bench.test.ts
 export interface BenchIo {
   /**
    * A shell command in the project, in its own process group, bounded: when the bound passes or `stopped()` turns true
@@ -120,6 +121,7 @@ export async function benchPreflight(cwd: string, enabled: boolean, refs: string
  * branch someone named like the hash cannot stand in for it. `-ff` also removes a nested repository an agent created,
  * and only the root `.agenthub` is kept.
  */
+// used-by: test/memory-phase3.test.ts
 export async function reset(cwd: string, target: string, detach: boolean, log: (line: string) => void): Promise<boolean> {
   // A branch is named before `--`, so a path of the same name cannot be meant; a commit is peeled, so no branch can.
   if ((await git(cwd, ["checkout", "--quiet", "--force", ...(detach ? ["--detach", `${target}^{commit}`] : [target, "--"])])).code !== 0) { log(`  the reset could not check out ${target}`); return false; }
@@ -141,6 +143,7 @@ export async function reset(cwd: string, target: string, detach: boolean, log: (
  * Unapproved tasks have no record, and a wait that was interrupted, could not read the hub, or ran out with the turn
  * still open gives none either: partial measures would read as complete.
  */
+// used-by: test/bench.test.ts
 export async function metricsOf(opts: Pick<BenchOptions, "stateDir" | "settleMs" | "pollMs" | "stopped">, io: Pick<BenchIo, "now" | "sleep" | "log">, projectId: string, task: number,
     busy: () => Promise<Set<string> | undefined> = async () => undefined): Promise<AttemptMetrics | null> {
   const events = () => readEvents(join(opts.stateDir, "events.jsonl"));

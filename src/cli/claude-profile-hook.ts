@@ -10,7 +10,7 @@ import { isRecord as object } from "../primitives.ts";
 
 export interface ClaudeProfileHookOptions { script?: string; runtime?: string; instruction?: boolean }
 export interface ClaudeProfileHookCheck { state: "installed" | "missing" | "refused"; reason: string; outdated?: true }
-export interface ClaudeProfileHookInstall extends ClaudeProfileHookCheck { changed: boolean }
+interface ClaudeProfileHookInstall extends ClaudeProfileHookCheck { changed: boolean }
 const MAX_SETTINGS_BYTES = 1024 * 1024;
 const validPath = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 4096 && isAbsolute(value) && !/[\x00-\x1f\x7f]/.test(value);
 const owned = (info: Stats) => !!process.getuid && info.uid === process.getuid() && (info.mode & 0o022) === 0;
@@ -195,12 +195,14 @@ export function installClaudeProfileHook(home: ClaudeHome, options: ClaudeProfil
   finally { try { rmSync(temporary, { force: true }); } catch { /* Only this invocation's generated temporary name is considered. */ } }
 }
 
-export interface ClaudeProfileHookTarget { stateDir: string; peer: string }
+interface ClaudeProfileHookTarget { stateDir: string; peer: string }
+// used-by: test/claude-profile-hook.test.ts
 export function claudeProfileHookTarget(env: NodeJS.ProcessEnv): ClaudeProfileHookTarget | undefined {
   if (Object.hasOwn(env, "AGENTHUB_LAUNCH_ID") || !validPath(env.AGENTHUB_STATE_DIR) || !/^[a-z][a-z0-9_-]{0,63}$/.test(env.AGENTHUB_PEER_ID ?? "")) return;
   return { stateDir: env.AGENTHUB_STATE_DIR, peer: env.AGENTHUB_PEER_ID! };
 }
-export type ClaudeProfileHookTransport = (input: string, stateDir: string, peer: string) => Promise<string | undefined>;
+type ClaudeProfileHookTransport = (input: string, stateDir: string, peer: string) => Promise<string | undefined>;
+// used-by: test/claude-profile-hook.test.ts
 export async function runClaudeProfileHook(input: string, env: NodeJS.ProcessEnv, transport: ClaudeProfileHookTransport = factsHook): Promise<string | undefined> {
   const target = claudeProfileHookTarget(env);
   if (!target || Buffer.byteLength(input, "utf8") > MAX_SETTINGS_BYTES) return;

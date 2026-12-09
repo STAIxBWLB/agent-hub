@@ -38,6 +38,7 @@ function readVersionManifest(path: string): { name?: unknown; source?: unknown; 
 }
 
 /** Read the installed version of the PATH entry without running it. */
+// used-by: test/hub-versions.test.ts
 export function globalCliVersion(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const root = globalCliRoot(env);
   if (root) {

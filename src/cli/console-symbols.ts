@@ -23,6 +23,7 @@ const symbolsOf = (task: any): ChangedSymbol[] | undefined => {
 };
 
 /** Each changed symbol as matching the plan or unplanned, and each planned name nothing changed under as untouched. Unknown without code facts. */
+// used-by: test/console-symbols.test.ts
 export function classifySymbols(task: any): SymbolBlock {
   const changed = symbolsOf(task);
   if (!changed) return { state: "unknown", complete: false, matching: [], unplanned: [], untouched: [] };

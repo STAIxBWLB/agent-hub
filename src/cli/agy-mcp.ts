@@ -247,6 +247,7 @@ function internalPlan(options: AgyMcpOptions): Plan {
 }
 
 /** Preview the native plugin's three project-scoped files without writing or exposing foreign contents. */
+// used-by: test/agy-mcp.test.ts
 export function agyMcpPlan(options: AgyMcpOptions): { file: string; tracked: boolean; changed: boolean; action: string } {
   const { file, tracked, changed, action } = internalPlan(options);
   return { file, tracked, changed, action };
@@ -328,6 +329,7 @@ export function ensureAgyMcp(options: AgyMcpOptions): { changed: boolean; tracke
   return { changed: true, tracked: plan.tracked };
 }
 
+// used-by: test/moved-project-mcp.test.ts
 export function agyMcpReady(options: AgyMcpOptions): boolean {
   return !internalPlan(options).changed;
 }

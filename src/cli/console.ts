@@ -20,6 +20,7 @@ import { LIVE_TEST_PERSON_REFUSAL } from "./identity.ts";
 import { consoleVersions } from "./console-versions.ts";
 import { VERSION } from "../version.ts";
 
+// used-by: test/structural-config-console-runtime.test.ts
 export interface ConsoleTerminal {
   columns: number; rows: number; isTTY: boolean; isRaw?: boolean;
   write(text: string): void;
@@ -30,8 +31,9 @@ export interface ConsoleTerminal {
   onError?(listener: (error: Error) => void): () => void;
 }
 /** Legacy startup defaults, independently pinned against the H1 rows. */
+// used-by: test/ui-operational-settings.test.ts
 export const CONSOLE_POLL_MS = 4000, CONSOLE_PENDING_STREAM_LIMIT = 1000, CONSOLE_ATTENTION_LIMIT = 1000;
-export interface ConsoleOptions {
+interface ConsoleOptions {
   client: Pick<ControlClient, "request" | "send" | "close" | "onPush" | "onClose">;
   cwd: string; stateDir: string; panels?: boolean; columns?: number; rows?: number;
   terminal?: ConsoleTerminal;
@@ -47,6 +49,7 @@ export interface ConsoleOptions {
 }
 /** Exact navigation sequences only (#309, #441); anything else in a multi-character read is a paste. */
 const NAVIGATION = ["\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", ...FIRST_KEYS, ...LAST_KEYS].filter(key => key.startsWith("\x1b"));
+// used-by: test/console.test.ts
 export function navigationPresses(text: string): string[] | undefined {
   const keys: string[] = [];
   for (let at = 0; at < text.length;) {
@@ -56,8 +59,10 @@ export function navigationPresses(text: string): string[] | undefined {
   }
   return keys.length ? keys : undefined;
 }
+// used-by: test/console.test.ts
 export const RESTORE_CONSOLE = "\x1b[?1049l\x1b[r\x1b[0m\x1b[?25h";
 /** Console-only styling uses event structure; tail text and message bodies are never parsed for meaning. */
+// used-by: test/console.test.ts
 export function eventTone(e: BusEvent): Tone | undefined {
   if (e.t === "state") return stateTone(e.state);
   if (e.t === "undeliverable" || e.t === "overflow") return "failure";
