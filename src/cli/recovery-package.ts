@@ -229,6 +229,7 @@ function runtimeDependencies(root: string, dependencyRoot?: string): RuntimePack
   return packages;
 }
 
+// used-by: test/conductor-recovery-package.test.ts
 export function preserveRuntimeDependencies(root: string, destination: string): void {
   for (const { source, name, assets } of runtimeDependencies(root)) {
     const target = join(destination, "node_modules", name);
@@ -273,6 +274,7 @@ export function verifyPackage(root: string, version: string, options: { ownDepen
 }
 
 /** Preserved restart coordinators own their dependency; staged upgrades use the install's hoisted dependency. */
+// used-by: test/conductor-recovery-package.test.ts
 export function recoveryPackageOptions(kind: "restart" | "upgrade", root: string): { ownDependencies?: boolean; dependencyRoot?: string } {
   if (kind === "restart") return { ownDependencies: true };
   if (kind !== "upgrade") throw new Error("unsupported recovery package kind");
@@ -294,6 +296,7 @@ export function verifyRecoveryTarget(kind: "restart" | "upgrade", root: string, 
 }
 
 /** #1120: the documentation checker that `ahub sdlc authorize-release` and release readiness spawn. A capture without it can never record release consent. */
+// used-by: test/runtime-capture-checker.test.ts
 export const RELEASE_CHECKER = "scripts/check-docs.mjs";
 // ponytail: the checker is copied and kept by prune, but is not in packageDigest. Widening the digest would make every release staged before this change refuse as "cached release changed". Ceiling: a tampered checker in a capture is not detected by the digest. Upgrade path: fold it into packageDigest with a digest-version bump once no pre-#1120 capture or cached release remains.
 const RUNTIME_ASSETS = ["src", "plugins", "templates", ".claude-plugin", "package.json", "README.md", "LICENSE", "CHANGELOG.md"] as const;

@@ -37,6 +37,7 @@ export function runtimeVersionWarnings(daemonVersion: unknown, cliVersion: unkno
  * target release's own coordinator (`AGENTHUB_UPGRADE_HANDOVER=1`, set by every release since #272), the process that prints is the target itself and cannot see the CLI that started it, but that
  * CLI is older by construction (it handed over because the target was newer), so `handedOver` stands for it. An unknown plugin (no `claude`, unreadable inventory) is never a claim.
  */
+// used-by: test/runtime-version-warning.test.ts
 export function globalUpdateAfterUpgrade(target: unknown, cli: unknown, plugin: unknown, handedOver = false, install: InstallPathOptions = {}): string[] {
   const running = version(target);
   if (!running) return [];

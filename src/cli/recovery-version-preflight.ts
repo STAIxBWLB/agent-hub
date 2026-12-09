@@ -7,6 +7,7 @@ import type { RunCommand } from "./recovery-package.ts";
 import type { PlannedProject } from "./upgrade.ts";
 
 /** Host-selected native launch gates, never inferred from a peer's spelling or a reviewer policy. */
+// used-by: test/compat-observe-start-1808.test.ts
 export interface RecoveryVersionGate { peer: string; compatId: CompatId; command?: readonly string[] }
 interface RecoveryVersionObservation {
   peer: string;

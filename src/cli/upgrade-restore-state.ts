@@ -19,8 +19,10 @@ export interface RestoreEvidence {
   /** The original or verified selected terminal when a bare receipt first acquires a binding. */
   binding?: TerminalBinding;
 }
+// used-by: test/upgrade-restore-state.test.ts
 export type RestoreAction = "poll" | "settle" | "revalidate" | "block" | "fail" | "create" | "reattach";
 export interface RestoreTransition { next: RestoreReceipt; action: RestoreAction }
+// used-by: test/upgrade-restore-state.test.ts
 export type RestoreReceiptStatus = "unstarted" | "pending" | "waiting:pending" | "waiting:failed" | "done" | "failed";
 
 function malformed(): never { throw new Error("invalid restore receipt"); }
@@ -155,4 +157,5 @@ export function renderRestoreTransitionTable(): string {
     table("Running target, planned session or explicitly allowed other session (different decisions are labeled):", [{ session: "planned", allowOther: false }, { session: "planned", allowOther: true }, { session: "other", allowOther: true }]),
   ].join("\n");
 }
+// used-by: test/upgrade-restore-state.test.ts
 export const RESTORE_TRANSITION_TABLE = renderRestoreTransitionTable();

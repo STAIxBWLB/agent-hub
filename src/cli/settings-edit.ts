@@ -39,6 +39,7 @@ export function renderEditPreview(reply: { ok?: unknown; lines?: unknown; warnin
   return lines;
 }
 
+// used-by: test/structural-config-cli.test.ts
 export interface SettingsEditPorts {
   request: (message: Record<string, unknown>) => Promise<Record<string, unknown>>;
   /** Asks one line on a terminal; null when there is none. */

@@ -10,6 +10,7 @@ export function renderActivity(peer: string, item: Activity, columns: number, co
   return [...wrap(header, width).map(text => paint([{ text, tone }], color)),
     ...wrap(terminalText(item.text), width - 4, 0).map(text => paint([{ text: `    ${text}` }], color))];
 }
+// used-by: test/watch.test.ts
 export interface WatchClient {
   request(msg: Record<string, unknown>): Promise<any>;
   onPush: (msg: any) => void;

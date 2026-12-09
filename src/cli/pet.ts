@@ -10,6 +10,7 @@ const id = (value: unknown): value is string => typeof value === "string" && /^[
 const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
 /** Parsed status metadata is copied by allowlist; source text and extra fields are never rendered. */
+// used-by: test/pet-summary-validation.test.ts
 export function parseNeedsSummary(raw: unknown): NeedsSummary | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
   const row = raw as Record<string, unknown>;

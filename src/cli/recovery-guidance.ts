@@ -7,7 +7,7 @@ import type { TerminalBinding } from "./terminal-recovery.ts";
 import type { Inspection, PlannedProject, ProjectProgress, RecoveryOperation, RecoveryPeer } from "./upgrade.ts";
 
 export type RecoveryNativePeer = string;
-export type RecordedSessionOverride = Pick<TerminalBinding, "sessionId" | "sessionFile">;
+type RecordedSessionOverride = Pick<TerminalBinding, "sessionId" | "sessionFile">;
 export interface RecordedPeerGuidance {
   peer: RecoveryNativePeer;
   sessionId?: string;
@@ -16,7 +16,7 @@ export interface RecordedPeerGuidance {
   reattachCommand?: string;
   note: string;
 }
-export interface RecoveryGuidanceOptions {
+interface RecoveryGuidanceOptions {
   /** Person-only blocked guidance; no lifecycle action is taken by this projection. */
   stopAndArchiveCommand?: string;
   /** Caller-validated retained repair bindings, including accepted sessions no longer in a done/waiting receipt. */

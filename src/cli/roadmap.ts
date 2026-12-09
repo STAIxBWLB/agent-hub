@@ -4,7 +4,7 @@ import { terminalText, wrap } from "./console-state.ts";
 import { ROADMAP_USAGE } from "./roadmap-usage.ts";
 export { ROADMAP_FORMS, ROADMAP_USAGE } from "./roadmap-usage.ts";
 
-export interface RoadmapArgs {
+interface RoadmapArgs {
   op: "hub_roadmap_list" | "hub_roadmap_show" | "hub_roadmap_check" | "hub_roadmap_edit" | "hub_roadmap_unplaced" | "hub_roadmap_triage" | "hub_roadmap_decompose" | "roadmap_import_github" | "roadmap_sync" | "roadmap_sync_apply" | "roadmap_export" | "roadmap_export_apply";
   args: Record<string, unknown>;
   json: boolean;

@@ -1098,6 +1098,7 @@ export async function createTerminal(binding: TerminalBinding, options?: Command
  * Close one verified terminal and recreate it in the same Orca worktree. Every mutation is
  * preceded by a show readback and no ambiguous close/create outcome is retried.
  */
+// used-by: test/terminal-recovery.test.ts
 export async function restoreTerminal(binding: TerminalBinding, timeoutMs = 600_000, options?: CommandRunner | TerminalRecoveryOptions): Promise<RestorationResult> {
   const closed = await closeTerminal(binding, timeoutMs, options);
   if (!closed.closed) return restoration(binding.peer, binding.handle, closed.blockers);

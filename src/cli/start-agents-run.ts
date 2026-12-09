@@ -16,6 +16,7 @@ import { expectedHubLink, markStarted, type ExpectedLink, type HubCheck } from "
 interface StartRequester { request(message: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, any>> }
 
 /** One printable line per agent. A refusal carries the hub's own reason, which already names the manual command. */
+// used-by: test/start-agents.test.ts
 export function startLine(id: string, reply: Record<string, any>): string {
   if (reply.ok === true) {
     if (reply.already === true) return `${id}: already attached`;
