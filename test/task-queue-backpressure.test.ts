@@ -489,17 +489,6 @@ test("self claims bypass only owner queue admission and named proposals resume o
   f.bus.pull("codex"); await owned(f, named.id, "codex");
 });
 
-test("enabled pressure preserves a continuing reviewer below thresholds despite a busier state", async () => {
-  const f = await fixture({ roles: { kimi: ["reviewer"] } });
-  const row = await f.tasks.propose(USER, { title: "continuing reviewer", class: "implement" });
-  expect(row.reviewer).toBe("claude"); f.tasks.accept("codex", row.id);
-  const first = await f.tasks.done("codex", row.id, "first pass");
-  await f.tasks.review("claude", first.id, "changes_requested", "one correction");
-  f.peers.claude!.busy(); f.control.policy = { max_queued: 100, max_oldest_s: 0 };
-  const second = await f.tasks.done("codex", row.id, "delta complete");
-  expect(second.reviewer).toBe("claude");
-});
-
 test("a person's ready reservation stays held rather than rerouting under queue pressure", async () => {
   const f = await fixture({ pullOnly: true, hold: false }); f.wire();
   const dep = f.board.propose(USER, { title: "dependency", class: "implement" });

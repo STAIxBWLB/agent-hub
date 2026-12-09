@@ -1977,6 +1977,7 @@ export async function startDaemon(opts: DaemonOptions) {
     })),
     instances: () => declarations,
     adapterCatalog,
+    arevReview: opts.arevReview,
     reviewOnly: reviewOnlyPeer,
     reviewScope: reviewScopeOf,
     // #223: a headless reviewer's verdict holds only while the same child it started with still runs for that task.

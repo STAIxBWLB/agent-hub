@@ -26,6 +26,7 @@ export interface ReviewerPoolSelection {
 }
 
 /** Pure selection: caller supplies declared candidates and current availability, never inferred authority. */
+// ponytail: Used only by reviewer-pool.test.ts, arev-adoption.test.ts and review-budget-optouts.test.ts. Retire with their old pool assertions in the #2004 follow-up.
 export function selectReviewerPool(input: ReviewerPoolInput): ReviewerPoolSelection {
   const kinds = [...new Set(input.pool)];
   const walk: { id: string; kind: string; family: string; reason: string }[] = [];

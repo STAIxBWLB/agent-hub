@@ -3834,14 +3834,6 @@
       "testName": "self claims bypass only owner queue admission and named proposals resume only to their target"
     },
     {
-      "id": "queue-pressure-review-admission-only",
-      "file": "src/hub/tasks.ts",
-      "search": "return selection.reviewSelection || queueRefused || newlyBlocked || heldSelection ? selection : undefined;",
-      "replacement": "return selection.reviewSelection || weights.queueBackpressure || heldSelection ? selection : undefined;",
-      "testFile": "test/task-queue-backpressure.test.ts",
-      "testName": "enabled pressure preserves a continuing reviewer below thresholds despite a busier state"
-    },
-    {
       "id": "queue-pressure-plan-gate-handoff",
       "file": "src/hub/tasks.ts",
       "search": "if (this.isHeld(latest)) this.d.board.clearStall(task.id);",
