@@ -1,3 +1,4 @@
+import { AcpPeer } from "../src/adapters/acp.ts";
 import { randomUUID } from "node:crypto";
 import { claudeStateFile } from "../src/hub/claude-state.ts";
 import { homeTag } from "../src/hub/home-tag.ts";
@@ -13,7 +14,14 @@ import { ControlClient, readControl } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { realPath } from "../src/hub/project.ts";
 
-function fixture(output: unknown) {
+const skipQwenPreset = [
+  'if [ "${QWEN_HOME+x}" = x ]; then',
+  `  printf "%s" ${shellQuote(JSON.stringify({ contract: 1, env: {}, args: [], account: null, off: false }))}`,
+  '  exit 0',
+  'fi',
+];
+
+function fixture(output: unknown, governorPrelude: string[] = []) {
   const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-suite-plan-")));
   const binary = join(cwd, "asuite");
   const env = { PATH: cwd, HOME: cwd };
@@ -23,6 +31,7 @@ function fixture(output: unknown) {
     'printf "%s\\n" "$@" > "$PWD/asuite-args"',
     'printf "%s" "$PI_CODING_AGENT_DIR" > "$PWD/asuite-pi-dir"',
     'printf "%s" "$AGENTHUB_PI_BRIDGE_TOKEN" > "$PWD/asuite-bridge-token"',
+    ...governorPrelude,
     `printf "%s" ${shellQuote(JSON.stringify(output))}`,
   ].join("\n"), { mode: 0o700 });
   // Warm the script's first native exec on macOS outside the production governor deadline.
@@ -140,9 +149,9 @@ test("the Claude terminal launch applies suite defaults with a visible MCP suppr
   } finally { f.close(); }
 });
 
-for (const scenario of ["matching home", "different home", "configuration conflict", "path in label"] as const) {
+for (const scenario of ["matching home", "default label", "different home", "configuration conflict", "path in label"] as const) {
   test(`Claude suite account evidence: ${scenario}`, async () => {
-    const f = fixture({ contract: 1, env: { CLAUDE_CONFIG_DIR: "/replace" }, args: [], account: "work", off: false });
+    const f = fixture({ contract: 1, env: { CLAUDE_CONFIG_DIR: "/replace" }, args: [], account: scenario === "default label" ? "default" : "work", off: false });
     const suiteHome = join(f.cwd, "suite"), otherHome = join(f.cwd, "other");
     const stateDir = join(f.cwd, "state");
     let hub: Awaited<ReturnType<typeof startDaemon>> | undefined;
@@ -154,7 +163,7 @@ for (const scenario of ["matching home", "different home", "configuration confli
       const prepared = await prepareClaudeTerminalLaunch(f.cwd, [], f.env, () => {});
       expect(prepared.env.CLAUDE_CONFIG_DIR).toBe(suiteHome);
       const account = prepared.account!;
-      expect(account.label).toBe("work");
+      expect(account.label).toBe(scenario === "default label" ? "default" : "work");
       expect(JSON.stringify(account)).not.toContain(suiteHome);
       hub = await startDaemon({ cwd: f.cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
         claudeUsagePollMs: 20,
@@ -192,10 +201,10 @@ for (const scenario of ["matching home", "different home", "configuration confli
 }
 
 test("Qwen terminal home requires an explicitly absent caller preset", async () => {
-  const f = fixture({ contract: 1, env: { QWEN_HOME: "/suite/work" }, args: [], account: "work", off: false });
+  const f = fixture({ contract: 1, env: { QWEN_HOME: "/suite/work" }, args: [], account: "work", off: false }, skipQwenPreset);
   try {
     const log: string[] = [];
-    const plan = (preset?: boolean) => prepareQwenTerminalSuitePlan(f.cwd, [], f.env, line => log.push(line), preset);
+    const plan = (preset?: boolean) => prepareQwenTerminalSuitePlan(f.cwd, [], { ...f.env, QWEN_HOME: "/daemon/home" }, line => log.push(line), preset);
     expect(await plan(true)).toMatchObject({ env: {}, account: null, notice: expect.stringContaining("terminal already sets QWEN_HOME") });
     expect(await plan(false)).toEqual({ env: { QWEN_HOME: "/suite/work" }, args: [], account: "work" });
     expect(log).toEqual([]);
@@ -204,3 +213,37 @@ test("Qwen terminal home requires an explicitly absent caller preset", async () 
     expect(log).toEqual([older.notice!]);
   } finally { f.close(); }
 });
+
+test("headless Qwen starts with the suite home and keeps its account after one plan", async () => {
+  const f = fixture({ contract: 1, env: { QWEN_HOME: "/suite/work" }, args: [], account: "work", off: false }, ['printf "call\\n" >> "$PWD/governor-calls"', ...skipQwenPreset]);
+  const stateDir = join(f.cwd, "state"), capture = join(f.cwd, "qwen-home"), calls = join(f.cwd, "governor-calls");
+  const previous = { PATH: process.env.PATH, QWEN_HOME: process.env.QWEN_HOME };
+  let hub: Awaited<ReturnType<typeof startDaemon>> | undefined, person: ControlClient | undefined;
+  try {
+    const bin = join(f.cwd, "qwen");
+    const fake = join(import.meta.dir, "fakes/acp-server.ts");
+    writeFileSync(bin, [
+      "#!/bin/sh",
+      `printf "%s" "$QWEN_HOME" > ${shellQuote(capture)}`,
+      `exec ${shellQuote(process.execPath)} ${shellQuote(fake)} --agent-name qwen-code --agent-version 0.25.0 --modes default,auto-edit,yolo "$@"`,
+    ].join("\n"), { mode: 0o700 });
+    delete process.env.QWEN_HOME;
+    process.env.PATH = [f.cwd, previous.PATH].filter(Boolean).join(":");
+    hub = await startDaemon({ cwd: f.cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+      config: { ...DEFAULT_CONFIG, qwen_cmd: [bin], roster: { qwen: true },
+        memory: { ...DEFAULT_CONFIG.memory, enabled: false }, pi: { ...DEFAULT_CONFIG.pi, auto_start: false } } });
+    person = await ControlClient.connect(stateDir, { role: "console", projectRoot: f.cwd });
+    expect(await person.request({ t: "start", peer: "qwen", args: { mode: "headless" } })).toMatchObject({ ok: true });
+    expect(readFileSync(calls, "utf8")).toBe("call\n");
+    expect(readFileSync(capture, "utf8")).toBe("/suite/work");
+    const peer = hub.bus.peers.get("qwen");
+    expect(peer instanceof AcpPeer ? peer.accountLabel : undefined).toBe("work");
+  } finally {
+    person?.close();
+    await hub?.stop();
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    f.close();
+  }
+}, 10_000);

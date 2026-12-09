@@ -15,10 +15,6 @@ type SuiteLaunchResult =
   | { status: "applied"; env: Record<string, string>; args: string[]; account: string | null }
   | { status: "off" | "missing" | "failed" | "timeout" };
 
-export function isGovernedKind(kind: string): kind is GovernedKind {
-  return Object.hasOwn(accountHomes, kind);
-}
-
 const safeWord = (value: unknown): value is string => typeof value === "string" && !/\p{Cc}/u.test(value);
 const codexConfig = /^(?:model|model_reasoning_effort)="[a-zA-Z0-9._:/-]+"$|^model_auto_compact_token_limit=[0-9]+$/;
 
@@ -136,11 +132,20 @@ export async function applySuiteLaunchPlan(
 export const applyCodexSuiteLaunchPlan = applySuiteLaunchPlan.bind(undefined, "codex");
 export const applyPiSuiteLaunchPlan = applySuiteLaunchPlan.bind(undefined, "pi");
 
+export async function applyManagedAcpSuiteLaunchPlan(
+  kind: string, cwd: string, args: readonly string[], env: NodeJS.ProcessEnv, log: (message: string) => void,
+): Promise<Awaited<ReturnType<typeof applySuiteLaunchPlan>> | undefined> {
+  // Qwen resolves its plan at the native ACP spawn, where its account label is bound.
+  if (kind === "kimi") return applySuiteLaunchPlan(kind, cwd, args, env, log, true);
+}
+
 // used-by: test/suite-launch-plan.test.ts
 export async function prepareQwenTerminalSuitePlan(
   cwd: string, args: string[], env: NodeJS.ProcessEnv, log: (message: string) => void, homePreset?: boolean,
 ): Promise<Awaited<ReturnType<typeof applySuiteLaunchPlan>>> {
-  const plan = await applySuiteLaunchPlan("qwen", cwd, args, env, log, true);
+  // This Qwen process runs in the caller's terminal, whose preset is reported separately.
+  const { QWEN_HOME: _daemonHome, ...governorEnv } = env;
+  const plan = await applySuiteLaunchPlan("qwen", cwd, args, governorEnv, log, true);
   if (homePreset === false || !Object.hasOwn(plan.env, "QWEN_HOME")) return plan;
   delete plan.env.QWEN_HOME;
   const notice = homePreset === true

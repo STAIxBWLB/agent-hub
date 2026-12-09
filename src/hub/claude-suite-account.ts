@@ -10,7 +10,7 @@ export interface ClaudeSuiteAccount {
 }
 
 function validLabel(label: unknown): label is string {
-  return typeof label === "string" && /^(?!default$|org-)[a-z][a-z0-9-]{0,47}$/.test(label);
+  return typeof label === "string" && /^(?!org-)[a-z][a-z0-9-]{0,47}$/.test(label);
 }
 
 export function claudeSuiteAccount(label: unknown, home: unknown): ClaudeSuiteAccount | undefined {

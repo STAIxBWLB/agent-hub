@@ -1,5 +1,5 @@
 import { kimiUsageHome } from "./kimi-usage.ts";
-import { applyCodexSuiteLaunchPlan, applySuiteLaunchPlan, isGovernedKind } from "../adapters/definitions/native-suite-launch.ts";
+import { applyCodexSuiteLaunchPlan, applyManagedAcpSuiteLaunchPlan } from "../adapters/definitions/native-suite-launch.ts";
 import type { ModelOverrideLatches } from "./model-overrides.ts";
 import type { PermissionResult } from "./daemon-capability-runtime.ts";
 import type { TextProjections } from "./text-projection.ts";
@@ -167,9 +167,9 @@ export function createDaemonPeerStart(scope: DaemonPeerStartScope) {
     const cmd = adapter.start.acpCommand!(scope.config.kimi_cmd, args.model);
     const managedHome = { KIMI_CODE_HOME: kimiUsageHome(scope.opts.kimiHome) };
     const nativeEnv = { ...process.env, ...scope.ctx.env, ...managedHome };
-    const plan = isGovernedKind(adapter.kind) ? await applySuiteLaunchPlan(adapter.kind, scope.opts.cwd,
+    const plan = await applyManagedAcpSuiteLaunchPlan(adapter.kind, scope.opts.cwd,
       [...cmd.slice(1).filter(arg => arg !== "acp"), ...(args.sessionId ? ["--session", args.sessionId] : [])],
-      nativeEnv, scope.log, true) : undefined;
+      nativeEnv, scope.log);
     startCurrent?.();
     scope.actionBudgets.revoke(peer); // a new owner never inherits the allowance of the one it replaces, even for the same session id
     startCurrent?.();
