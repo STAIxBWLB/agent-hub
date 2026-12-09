@@ -6,7 +6,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { applySuiteLaunchPlan, readSuiteLaunchPlan } from "../src/adapters/definitions/native-suite-launch.ts";
+import { applySuiteLaunchPlan, prepareQwenTerminalSuitePlan, readSuiteLaunchPlan } from "../src/adapters/definitions/native-suite-launch.ts";
 import { shellQuote } from "../src/cli/shell-quote.ts";
 import { applyManagedPiLaunch, buildPiLaunch } from "../src/pi/launch.ts";
 import { ControlClient, readControl } from "../src/hub/control-client.ts";
@@ -190,3 +190,17 @@ for (const scenario of ["matching home", "different home", "configuration confli
     }
   });
 }
+
+test("Qwen terminal home requires an explicitly absent caller preset", async () => {
+  const f = fixture({ contract: 1, env: { QWEN_HOME: "/suite/work" }, args: [], account: "work", off: false });
+  try {
+    const log: string[] = [];
+    const plan = (preset?: boolean) => prepareQwenTerminalSuitePlan(f.cwd, [], f.env, line => log.push(line), preset);
+    expect(await plan(true)).toMatchObject({ env: {}, account: null, notice: expect.stringContaining("terminal already sets QWEN_HOME") });
+    expect(await plan(false)).toEqual({ env: { QWEN_HOME: "/suite/work" }, args: [], account: "work" });
+    expect(log).toEqual([]);
+    const older = await plan();
+    expect(older).toMatchObject({ env: {}, account: null, notice: expect.stringContaining("did not report its QWEN_HOME preset") });
+    expect(log).toEqual([older.notice!]);
+  } finally { f.close(); }
+});

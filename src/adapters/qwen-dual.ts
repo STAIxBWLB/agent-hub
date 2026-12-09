@@ -1,4 +1,4 @@
-import { applySuiteLaunchPlan } from "./definitions/native-suite-launch.ts";
+import { prepareQwenTerminalSuitePlan } from "./definitions/native-suite-launch.ts";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { renderDigest, replyAudience, replyParent, sanitize, type Envelope, type PeerId } from "../hub/envelope.ts";
@@ -24,6 +24,7 @@ export interface QwenDualMcpServer { name: string; command: string; args: string
 export interface QwenDualOptions {
   cwd: string;
   suiteProjectRoot?: string;
+  qwenHomePreset?: boolean;
   /** Where the files live: `<stateDir>/qwen-dual/`. */
   stateDir: string;
   /** The hub's whole state dir. A Qwen write or command that names it is refused: the input file is a prompt channel. Defaults to `stateDir`. */
@@ -133,7 +134,7 @@ export class QwenDualPeer extends BasePeer {
   private monitor?: ReturnType<typeof setInterval>;
   private state_: StateFile = { v: 1, offset: 0, generation: 0 };
   private resume = false;
-  private _launch?: { cmd: string; args: string[]; env: NodeJS.ProcessEnv };
+  private _launch?: { cmd: string; args: string[]; env: NodeJS.ProcessEnv; suiteNotice?: string };
   private stopping = true;
   private requestedStopReason: string | undefined;
   private detached = false;
@@ -176,7 +177,7 @@ export class QwenDualPeer extends BasePeer {
     this.signature = opts.signature ?? processSignature;
   }
 
-  get launch(): { cmd: string; args: string[]; env: NodeJS.ProcessEnv } | undefined { return this._launch; }
+  get launch(): { cmd: string; args: string[]; env: NodeJS.ProcessEnv; suiteNotice?: string } | undefined { return this._launch; }
   /** True when this start adopted the running TUI of an earlier hub run: nothing is launched. */
   get adopted(): boolean { return this.adopting; }
   private adopting = false;
@@ -343,11 +344,11 @@ export class QwenDualPeer extends BasePeer {
     writeFileSync(this.mcpFile, JSON.stringify({ mcpServers: servers }), { mode: 0o600 });
     const args = [...rest, "--input-file", this.inputFile, "--json-file", this.eventFile, "--mcp-config", this.mcpFile, "--approval-mode", "default",
       ...(this.opts.model ? ["--model", this.opts.model] : []), ...(resumeId ? ["-r", resumeId] : [])];
-    const plan = this.opts.suiteProjectRoot ? await applySuiteLaunchPlan("qwen", this.opts.suiteProjectRoot, args,
-      process.env, line => this.opts.log?.(line), true) : undefined;
+    const plan = this.opts.suiteProjectRoot ? await prepareQwenTerminalSuitePlan(this.opts.suiteProjectRoot, args,
+      process.env, line => this.opts.log?.(line), this.opts.qwenHomePreset) : undefined;
     if (this.stopping) return;
     this.suiteAccount = plan?.account ?? undefined;
-    this._launch = { cmd: bin, args, env: peerChildEnv(this.id, plan?.env ?? {}) };
+    this._launch = { cmd: bin, args, env: peerChildEnv(this.id, plan?.env ?? {}), ...(plan?.notice ? { suiteNotice: plan.notice } : {}) };
   }
 
   /**

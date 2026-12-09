@@ -131,3 +131,17 @@ export async function applySuiteLaunchPlan(
 
 export const applyCodexSuiteLaunchPlan = applySuiteLaunchPlan.bind(undefined, "codex");
 export const applyPiSuiteLaunchPlan = applySuiteLaunchPlan.bind(undefined, "pi");
+
+// used-by: test/suite-launch-plan.test.ts
+export async function prepareQwenTerminalSuitePlan(
+  cwd: string, args: string[], env: NodeJS.ProcessEnv, log: (message: string) => void, homePreset?: boolean,
+): Promise<Awaited<ReturnType<typeof applySuiteLaunchPlan>>> {
+  const plan = await applySuiteLaunchPlan("qwen", cwd, args, env, log, true);
+  if (homePreset === false || !Object.hasOwn(plan.env, "QWEN_HOME")) return plan;
+  delete plan.env.QWEN_HOME;
+  const notice = homePreset === true
+    ? "Suite Qwen home was not applied because this terminal already sets QWEN_HOME."
+    : "Suite Qwen home was not applied because the terminal did not report its QWEN_HOME preset. Upgrade ahub before relaunching.";
+  if (homePreset !== true) log(notice); // Older launchers ignore the notice in the reply.
+  return { ...plan, account: null, notice };
+}

@@ -10,6 +10,8 @@ A hub-managed Claude MCP binding takes precedence over a suite MCP profile. Agen
 
 Managed Kimi uses the same data home as the hub's Kimi usage reader. The governor sees that home as a preset. If a plan nevertheless names a Kimi home, the hub reports that it kept the reader's home. It records no suite account label for that start. Multiple managed Kimi homes require separate usage accounting.
 
+Qwen's terminal start request carries only a boolean for the caller's QWEN_HOME preset. The suite home and account label apply only when the terminal explicitly reports that it has no preset. A set or unreported preset leaves the terminal's account selection in place and reports the suppression at launch.
+
 A managed Codex app-server uses one account environment for its native process, activity sources and quota comparisons. The recorded suite label corresponds to that environment's applied home.
 
 Claude terminal launches record the suite account label with a hash of the selected home as typed and as resolved on disk. The authenticated channel hello must match that evidence before the hub can attribute quota to the suite account. The hub's account configuration takes precedence. A mismatched home or configuration conflict uses the existing account lookup and emits one notice per launch.
