@@ -388,7 +388,6 @@
   "src/hub/daemon.ts:SHELF_CACHE_MS:inline:SHELF_CACHE_MS=30_000#0",
   "src/hub/daemon.ts:depth:inline:depth=0#0",
   "src/hub/daemon.ts:finishInvocation:inline:settled.id.slice=8#0",
-  "src/hub/daemon.ts:hashPrefix:inline:sha256.slice=12#0",
   "src/hub/daemon.ts:inFlight:inline:deliveredAwaitingTurn.get(peer) ?? 0=0#0",
   "src/hub/daemon.ts:intervals:inline:opts.agentDriftEveryMs ?? 86_400_000=86_400_000#0",
   "src/hub/daemon.ts:intervals:inline:opts.invocationSweepMs ?? 5_000=5_000#0",
