@@ -101,6 +101,10 @@ export async function readSuiteLaunchPlan(
   }
 }
 
+function launchNotice(log: (message: string) => void, message: string): void {
+  try { log(message); } catch { /* A diagnostic must not prevent the native launch. */ }
+}
+
 export async function applySuiteLaunchPlan(
   kind: GovernedKind,
   cwd: string,
@@ -122,10 +126,10 @@ export async function applySuiteLaunchPlan(
     } else if (kimiHomeHeld) {
       notice = "Suite Kimi home was not applied because the managed peer and quota reader share the hub's current Kimi home.";
     }
-    if (notice) log(notice);
+    if (notice) launchNotice(log, notice);
     return { env: overrides, args, account: Object.hasOwn(overrides, accountHomes[kind]) ? plan.account : null, ...(notice ? { notice } : {}) };
   }
-  if (plan.status !== "off") log(`suite launch plan ${plan.status}; using the current launch settings (check asuite govern status)`);
+  if (plan.status !== "off") launchNotice(log, `suite launch plan ${plan.status}; using the current launch settings (check asuite govern status)`);
   return { env: {}, args: [], account: null };
 }
 
@@ -142,6 +146,6 @@ export async function prepareQwenTerminalSuitePlan(
   const notice = homePreset === true
     ? "Suite Qwen home was not applied because this terminal already sets QWEN_HOME."
     : "Suite Qwen home was not applied because the terminal did not report its QWEN_HOME preset. Upgrade ahub before relaunching.";
-  if (homePreset !== true) log(notice); // Older launchers ignore the notice in the reply.
+  if (homePreset !== true) launchNotice(log, notice); // Older launchers ignore the notice in the reply.
   return { ...plan, account: null, notice };
 }

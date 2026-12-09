@@ -94,7 +94,7 @@ export async function runClaudeEntry(ctx: NativeCliEntryContext): Promise<void> 
   if (facts) facts.startCheck = true; // #1798 T3: the interactive entry alone opts in to the session-start Hub check
   let previousLaunch: unknown;
   try { previousLaunch = JSON.parse(readFileSync(join(stateDir, claudeStateFile("claude-launch", peer)), "utf8")); } catch { /* no previous managed launch */ }
-  const planned = await prepareClaudeTerminalLaunch(cwd, args, nativeLaunchEnv("claude", childEnv()), console.error);
+  const planned = await prepareClaudeTerminalLaunch(cwd, args, nativeLaunchEnv("claude", childEnv()), console.warn);
   const launch = buildLaunch("claude", planned.args, { unattended: unattendedEnv, statusLine: { script: join(cliDir, "statusline-tee.ts"), stateDir, ...(original ? { original } : {}) }, ...(facts ? { facts } : {}) });
   let result: Awaited<ReturnType<typeof runClaudeLaunch>>;
   try {
