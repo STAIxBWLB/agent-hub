@@ -3699,7 +3699,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get tasks() { return tasks; },
     get turns() { return turns; },
   });
-  const { screenSourceText, invokeCapability } = capabilityRuntime;
+  const { screenSourceText, invokeCapability, invokeRoomCapability } = capabilityRuntime;
   const visualUnavailable = () => new PreEffectToolRefusal("visual unavailable under the current privacy or project policy; use a public visual in an ordinary context and retry");
   const visualOperational = (cause: "stopping" | "recovery" | "authority" | "role" | "membership" | "observer" | "storage" | "concurrency" | "screen" | "policy") => new PreEffectToolRefusal({
     stopping: "visual unavailable: hub is stopping; wait for the hub to restart and retry",
@@ -4469,7 +4469,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get finishInvocation() { return finishInvocation; },
     get intervals() { return intervals; },
     get invocations() { return invocations; },
-    get invokeCapability() { return invokeCapability; },
+    invokeRoomCapability,
     get log() { return log; },
     get membershipAllowed() { return membershipAllowed; },
     get notify() { return notify; },

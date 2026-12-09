@@ -199,7 +199,10 @@ export function createDaemonCapabilityRuntime(scope: DaemonCapabilityRuntimeScop
         return JSON.stringify({ invocation: row.id, state: "queued", note: "the result arrives later as one message from the hub, addressed to you only; do not wait for it in this turn" });
   }
 
+  const invokeRoomCapability = async (input: RoomInvocationIngress, request: RoomReadInvocationRequest) => { await invokeCapability(input.remotePeer, { peer: input.envelope.to, capability: request.capability, args: request.args }, false, () => { if (!input.current()) throw new PreEffectToolRefusal("remote invocation authority changed"); }, { ...input, request }); };
+
   return {
+    invokeRoomCapability,
     screenSourceText,
     invokeCapability,
   };

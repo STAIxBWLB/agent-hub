@@ -5,7 +5,6 @@ import { RoomInvocations } from "./room-invocations.ts";
 import { type RoomReadInvocationRequest } from "../rooms/application.ts";
 import { type RoleIdentity } from "./events.ts";
 import { ensureMlx } from "../models/mlx.ts";
-import { PreEffectToolRefusal } from "./tool-refusal.ts";
 import { type Board } from "./board.ts";
 import { readShare } from "./capabilities.ts";
 import { type InvocationLedger, type InvocationOutcome, type InvocationRow } from "./invocations.ts";
@@ -31,7 +30,7 @@ interface DaemonRoomRuntimeScope {
   readonly finishInvocation: (row: InvocationRow, outcome: InvocationOutcome, input?: { body?: string; reason?: string; quarantine?: true; }) => void;
   readonly intervals: NodeJS.Timeout[];
   readonly invocations: InvocationLedger;
-  readonly invokeCapability: (by: PeerId, a: Record<string, any>, piiTurn: boolean, requireInvoke: () => void, room?: RoomInvocationIngress & { request: RoomReadInvocationRequest; }) => Promise<string>;
+  readonly invokeRoomCapability: (input: RoomInvocationIngress, request: RoomReadInvocationRequest) => Promise<void>;
   readonly log: (line: string) => void;
   readonly membershipAllowed: (peer: string) => boolean;
   readonly notify: (line: string) => void;
@@ -51,7 +50,7 @@ interface DaemonRoomRuntimeScope {
 
 export function createDaemonRoomRuntime(scope: DaemonRoomRuntimeScope) {
   const roomInvocations: RoomInvocations = new RoomInvocations({ bus: scope.bus, ledger: scope.invocations, shares: () => readShare(scope.config.invocation?.share), identity: (peer, sender) => roomChat.invocationIdentity(peer, sender),
-    target: async (input, request) => { await scope.invokeCapability(input.remotePeer, { peer: input.envelope.to, capability: request.capability, args: request.args }, false, () => { if (!input.current()) throw new PreEffectToolRefusal("remote invocation authority changed"); }, { ...input, request }); },
+    target: scope.invokeRoomCapability,
     safeResult: async (body, current) => {
       const policy = JSON.stringify([scope.config.pii, scope.config.local.deny, scope.tasks.screenOn()]);
       if (!current() || !scope.boundedSafe(body)) return false;
