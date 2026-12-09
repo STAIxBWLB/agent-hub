@@ -1,3 +1,10 @@
+import { createDaemonQuotaStartup } from "./daemon-quota-startup.ts";
+import { createDaemonBudgetRuntime } from "./daemon-budget-runtime.ts";
+import { createDaemonUsageRotation } from "./daemon-usage-rotation.ts";
+import { createDaemonUsageRuntime } from "./daemon-usage-runtime.ts";
+import { createDaemonAuditRuntime } from "./daemon-audit-runtime.ts";
+import { createDaemonDriftRuntime } from "./daemon-drift-runtime.ts";
+import { createDaemonScheduleRuntime } from "./daemon-schedule-runtime.ts";
 import { createFrontendProxyState, createStartupSessionHello, openStartupJournal, restoreDaemonStartup, restoreStartupHolds, startupAdmission, startupCapabilities, startupLimits } from "./daemon-startup.ts";
 import { bindDaemonExternalStartup, bindDaemonPeerConfig, bindStartupPeerSettings, loadDaemonStartupConfig, startupConfigSources } from "./daemon-startup-config.ts";
 import { createStartupRoles } from "./daemon-startup-roles.ts";
@@ -9,16 +16,14 @@ import { dispatchControlMessage } from "./control/dispatch.ts";
 import { PeerActivityTracker } from "./peer-activity.ts";
 import { TriageAdec } from "./adec-triage.ts";
 import { codexActivityServers } from "../adapters/definitions/native-activity.ts";
-import { QuotaEventFilter } from "./quota-events.ts";
 import { piFailureText } from "./pi-failure.ts";
 import { nativeReviewerQuota } from "../adapters/definitions/native-quota.ts";
-import { executionText, EXECUTION_REFERENCE_LIMITS } from "./execution-reference.ts";
 import { probeSessionGeneration, type ProbePublicReceipt, type ProbePublicStatus, type ProbeReceiptExport } from "./guidance-probes.ts";
+import { executionText, EXECUTION_REFERENCE_LIMITS } from "./execution-reference.ts";
 import { GeneratedNoteRegistry, type GeneratedNoteProof } from "../memory/record-provenance.ts";
 import { RecordCapture, type RecordCapturePolicy } from "../memory/records.ts";
 import { validateVisualPayload, VISUAL_ID_PATTERN, type VisualRecord, type VisualSummary } from "./visual.ts";
 import type { DeliverablePorts } from "./deliverable-files.ts";
-import { readStartupEventSeeds } from "./startup-event-seeds.ts";
 import { StartupTimings } from "./startup-timing.ts";
 import { repoGitArgs, repoGitEnv } from "./snapshots.ts";
 import { createReviewMaterialReader, type ReviewReadRequest, type ReviewMaterialBatch } from "./review-material.ts";
@@ -36,7 +41,7 @@ import { sameExternalInstanceBinding, externalInstanceStateDir, writeExternalIns
 import { OperationalAuthorityError, OPERATIONAL_PERSON_GUIDANCE, operationalRefusal, operationalRequestLabel, CONDUCTOR_DAEMON_OPERATIONS, CONDUCTOR_TASK_OPS, conductorLocalOperation } from "./operational-authority.ts";
 import { operationalView, redactBusEvent } from "./operational-view.ts";
 import { inspectSelectedOrphans, stopSelectedOrphan, orphanProcessPorts } from "./orphan-process.ts";
-import { lastEventTime, rotateEventsIfLarge, textLogRotator } from "./log-rotation.ts";
+import { textLogRotator } from "./log-rotation.ts";
 import { dogfoodLines } from "./dogfood-read.ts";
 import { deriveMemoryCodeOverlay, unavailableMemoryCodeOverlay } from "./memory-code-overlay.ts";
 import { readMemoryCodeHead, type MemoryCodeHead } from "./memory-code-head.ts";
@@ -56,14 +61,14 @@ import { loadExternalAdapterDefinitions } from "../adapters/external-modules.ts"
 import { WsPeer, isWsPeer } from "../adapters/channel-peer.ts";
 import { claudeRelayParentEvidence, type ClaudeChannelEvidence } from "../adapters/claude-channel-evidence.ts";
 import { homeTag } from "./home-tag.ts";
-import { accountKey, accountKeyFor, baseAccount, handoffEvents, handoffSiblings, isClaudeAccountKind, isDeclaredReading, DEFAULT_ACCOUNT_LABEL, labelForHome } from "./accounts.ts";
+import { accountKeyFor, isDeclaredReading, DEFAULT_ACCOUNT_LABEL, labelForHome } from "./accounts.ts";
 import { ownerToolEffect, canonicalWriteUnknown } from "./no-writes.ts";
 import { NativeHookLaunches, type NativeHookLaunch } from "./native-hook-launch.ts";
 import { InstructionReceipts } from "./instruction-receipt.ts";
 import { Registry } from "./registry.ts";
 import { usedClaudeHomes } from "../cli/autonomy-homes.ts";
 import { type ReleaseHostAdmission } from "./release-admission.ts";
-import { requiredChecksFor, MERGE_READBACK_INTERVAL_MS } from "./sdlc-merge.ts";
+import { requiredChecksFor } from "./sdlc-merge.ts";
 import { ContainerRunner, type RunnerOptions, type RunReceipt } from "./check-runner.ts";
 import { fetchSpec, specAvailable } from "./spec-read.ts";
 import { readbackAcceptField } from "./spec-readback.ts";
@@ -91,13 +96,12 @@ import { catalogAssignments, loadRoleCatalog, selectedRoles, roleIdentity } from
 import { ActivityRing } from "./activity.ts";
 import { buildHubCheck, expectedHubLink } from "./hub-check.ts";
 import { jcodeDetachedNotice, jcodeToolCeilingCause, jcodeVersionAsync, refusedHelloProcess, type JcodePeer } from "../adapters/jcode.ts";
-import { VERSION_REFUSAL, configuredCommands, describe, isCompatId } from "../adapters/compat.ts";
-import { agentVersionsAsync, type AgentVersionRow } from "../cli/agents.ts";
-import { driftedAgents, noticeDrift, type DriftedAgent } from "./agent-drift.ts";
+import { VERSION_REFUSAL, describe, isCompatId } from "../adapters/compat.ts";
+import { type AgentVersionRow } from "../cli/agents.ts";
 import { jcodeMcpReady } from "../cli/jcode-mcp.ts";
 import { readSpecEdit, sdlcGh, type SdlcConfig, type SdlcGh } from "./sdlc.ts";
-import { planSdlcSync } from "./sdlc-sync.ts";
 import { runSdlcCheck } from "./sdlc-check.ts";
+import { planSdlcSync } from "./sdlc-sync.ts";
 import { startMcpEndpoint, type McpEndpoint, type McpHello, type McpSessionServer } from "./mcp-endpoint.ts";
 import { ListedTools, PushBuffers, serveMcpSession } from "./mcp-endpoint-serve.ts";
 import { discoverInitChecks } from "../cli/init-required-checks.ts";
@@ -106,12 +110,12 @@ import { claudePeer as defaultChannelPeer, claudeStateFile, isClaudeSessionUuid,
 import { rosterAllows, type PeerRoster } from "./roster.ts";
 import { KNOWN_PEERS, OPTIONAL_PEERS, PLANNER_PEERS, SUPPORTED_PEERS, START_MODE_PEERS, isSupportedPeer, STARTABLE_PEERS, isStartablePeer } from "../adapters/registry.ts";
 import { databaseBusySite, isDatabaseBusy, RecoveryDatabaseBusy } from "./recovery-error.ts";
-import { ADAPTERS, QUOTA_HANDOFF_PLATFORMS, retainNativeRouting, DAEMON_PORTS, definitionOf, createProjectAdapterCatalog, isFixedBuiltinDefinition } from "../adapters/registry.ts";
+import { ADAPTERS, retainNativeRouting, DAEMON_PORTS, definitionOf, createProjectAdapterCatalog, isFixedBuiltinDefinition } from "../adapters/registry.ts";
 import { KNOWN_PEERS as BASE_KNOWN_PEERS, SUPPORTED_PEERS as BASE_SUPPORTED_PEERS, STARTABLE_PEERS as BASE_STARTABLE_PEERS } from "../adapters/registry.ts";
 import type { NativeFactsTranscript } from "../adapters/registry-types.ts";
 import type { ReviewScope } from "./review-scope.ts";
 import { checkJcodeInstanceHomes, instanceDefinitionOf, isPlannerOnly, type InstancesConfig, instancePeerIds } from "./instances.ts";
-import { instanceBudgetHooks, projectBudgetHeadroom } from "./instance-budget.ts";
+import { projectBudgetHeadroom } from "./instance-budget.ts";
 import { resolveInstanceExecutionCwd } from "./instance-execution.ts";
 import { presetStatusById } from "../adapters/presets.ts";
 import { normalizeCodexObservation } from "./progress.ts";
@@ -128,15 +132,12 @@ import { GROOM_FYI_WINDOW_SETTING, taskOperationalReaders } from "./operational-
 import { modelOperationalReaders } from "./operational-settings.ts";
 import { adapterOperationalReaders } from "./operational-settings.ts";
 import { busOperationalReaders } from "./operational-settings.ts";
-import { scheduleKeyOf, scheduleViews, ScheduleStore, type ScheduleEntry } from "./schedules.ts";
-import { MEMORY_REVIEW_DEFAULTS, memoryReviewEntry, memoryReviewTask, reviewBudgetNote, reviewBudgetStop, reviewCheckpointRequest, type ReviewSpend } from "./memory-review.ts";
-import { FolderStore, registerScanned, scanFolder, type FolderPolicy } from "./folder-trigger.ts";
+import { scheduleKeyOf, scheduleViews } from "./schedules.ts";
 import { QuestionStore, questionView } from "./questions.ts";
 import { RunTracker, outcomeOf, settleVerdict, type Run } from "./completions.ts";
 import { resultDetail, type ResultDetail } from "./completion-detail.ts";
 import { CompletionStore } from "./completions-store.ts";
 import { QuestionDesk } from "./question-desk.ts";
-import type { ScannedFile } from "./schedules.ts";
 import { roadmapConfig } from "./roadmap.ts";
 import { ALL_MACHINE_LOCAL, configRefusal, configRepositoryPresent, configTracked } from "./config-trust.ts";
 import { instructedExecution, type InstructedExecution } from "./instructed-exact.ts";
@@ -149,11 +150,8 @@ import { packageDigest } from "../cli/recovery-package.ts";
 import { registeredProjects } from "../cli/upgrade.ts";
 import { createConfigEditor } from "./config-edit-host.ts";
 import { readEditable } from "./config-edit.ts";
-import { eventLog, readEvents, turnModelFields, type HubEvent, type RoleIdentity, type TurnEdits } from "./events.ts";
-import { KimiUsage, kimiSeedRows, type KimiRowAttribution, type KimiUsageScheduler } from "./kimi-usage.ts";
-import { KimiEventWriter } from "./kimi-events.ts";
-import { TokenWindow } from "./token-window.ts";
-import { budgetNotes, type BudgetPeerNote } from "./budget-notes.ts";
+import { eventLog, turnModelFields, type HubEvent, type RoleIdentity, type TurnEdits } from "./events.ts";
+import { type KimiUsageScheduler } from "./kimi-usage.ts";
 import { claudeReportedTokens, readClaudeTranscriptUsage } from "./usage.ts";
 import type { ServerWebSocket, WebSocketHandler } from "bun";
 import { isAcpPeer, managedAcpLaunch, verifyManagedAcpLaunch, type AcpOptions, type AcpPeer, QwenIdentityError, ACTION_BUDGET_OPTION, type PermissionRequest, type ActionGateVerdict } from "../adapters/acp.ts";
@@ -166,7 +164,7 @@ import { PiToolReceipts, packPiShellResult } from "../pi/tool-receipts.ts";
 import { preparePiDependencies } from "../pi/task-dependencies.ts";
 import { publishPiDependencies } from "../pi/dependency-publish.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
-import { CHECKPOINT_FIELDS_SENTENCE, checkpointFieldCount } from "./checkpoint-fields.ts";
+import { checkpointFieldCount } from "./checkpoint-fields.ts";
 import { type RuntimeModelStatus, type ModelSource } from "./model-overrides.ts";
 import { isNativeModelToken } from "../adapters/model-token.ts";
 import { processSignature, processLiveness } from "../pi/process-signature.ts";
@@ -186,22 +184,18 @@ import { isClaudeImplementerPeer } from "../adapters/claude-implementer.ts";
 import { isReviewerPrintPeer, reviewerNoVerdictLine, reviewerUnavailableReason, ReviewerUnavailableError, REVIEWER_FALLBACK_UNCONFIRMED, type ReviewerPrintPeer } from "../adapters/reviewer-print.ts";
 import type { OwnedInputContext } from "../adapters/claude-print-child.ts";
 import { createReviewerMcpSession, type ReviewerToolName } from "../adapters/reviewer-mcp.ts";
-import { DEFAULT_REVIEW_MAX_MINUTES, DEFAULT_REVIEW_UNKNOWN_QUOTA, reviewBudgetPolicyDescription, reviewerAccountingRelevant } from "./review-budget.ts";
+import { DEFAULT_REVIEW_MAX_MINUTES, reviewerAccountingRelevant } from "./review-budget.ts";
 import { reviewDiff } from "../adapters/claude-print.ts";
 import { Capture } from "../memory/capture.ts";
 import { CorpusIndex } from "./corpus.ts";
 import { corpusEvidence } from "./corpus-evidence.ts";
 import { Briefs, preferRecordItems, type NativeItem, type BriefTask } from "../memory/brief.ts";
 import { Board, isClosedTaskState, taskProposalAt, taskHasStarted, type Task, type TaskClass } from "./board.ts";
-import { UsageRollup } from "./usage-rollup.ts";
-import { Budget, readNativeQuota } from "./budget.ts";
+import { readNativeQuota } from "./budget.ts";
 import type { QuotaRow } from "./pace.ts";
-import { earlyBudgetWarning, projectExhaustion, windowLeft, WINDOW_MINS, type ExhaustionProjection } from "./budget-projection.ts";
 import { remoteEnvelope, HUB } from "./envelope.ts";
 import { applyTurnAttribution, turnAttribution } from "./turn-attribution.ts";
-import { trimToTokens } from "../memory/recall.ts";
 import { closeSync, constants as fsConstants, openSync, lstatSync, readSync, statSync } from "node:fs";
-import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { canonicalPath, realPath, hubHome, daemonProjectContext, projectChildEnv, type DaemonProjectContext } from "./project.ts";
 import { HandoffRefusal, checkTarget, handoffCatchUpRow, handoffChunks, handoffConnectFailure, handoffLogGate, handoffStateGate, handoffTargetStopped, handoffEventFor, type HandoffEvent } from "./handoff.ts";
@@ -212,7 +206,6 @@ import { readShare, shareView, effectiveClass } from "./capabilities.ts";
 import { invocationApproval, checkArgs, DEFAULT_TIMEOUT_S, InvocationLedger, invocationRefusal, refusedBy, renderInvocationResult, requestText, type InvocationOutcome, type InvocationRow } from "./invocations.ts";
 import { Conductor, conductorPeer, requireConductor } from "./conductor.ts";
 import { taskRevision } from "./supervision-rules.ts";
-import { drainCliAudits } from "../cli/identity-audit.ts";
 import { launcherPreview } from "../cli/preview.ts";
 import { AssignmentUndeliveredError, ESCALATE_AFTER, Tasks } from "./tasks.ts";
 import { DIGEST, Inference, screenPii, type PiiVerdict } from "./inference.ts";
@@ -251,16 +244,14 @@ import { crashPlan, lossNotice, openCrashNotices, readSessions, removeSessions, 
 import { soleWorktree, branchHeads, changedPaths, dirtySubmodules, submodulePaths, knownChangedPaths, hasTree, headState, headMoveCursor, incomingHeadPaths, snapshot, SnapshotBudgetExceeded, SnapshotCooldown, budgetNow, Turns, type SnapshotBudget, type HeadMoveCursor, type Repo, type TurnRecord } from "./snapshots.ts";
 import { readRecoveryWaivers, type RecoveryPhase, type RestartPeerSnapshot } from "./restart.ts";
 import { consumeRecoveryContinuity, readRecoveryContinuity, retireRecoveryContinuity } from "./recovery-continuity.ts";
-import { shellQuote, publishTerminalLaunch, launcherOf, orcaExecutable } from "../cli/terminal-recovery.ts";
-import { OrcaPaneWatch, orcaAgentRunner } from "./orca-state.ts";
+import { shellQuote, publishTerminalLaunch } from "../cli/terminal-recovery.ts";
 import { TerminalLaunches, terminalOwnerReads } from "./terminal-launch.ts";
 
 import { PEER_START_RETRY_MS, startModeOf, type StartMode } from "./start-mode.ts";
 import { hasKimiHubMcp } from "../cli/kimi-mcp.ts";
 import type { TerminalOpener } from "./terminal-open.ts";
 import { isHubWritePath, grantablePath, isPermissionMode, permissionBoundary, permissionGrant, PI_EDIT_TOOLS, type PermissionMode } from "./permission-mode.ts";
-import { ContextWindows, readNativeContext } from "./context-window.ts";
-import { shadowRotationObserver } from "./rotation.ts";
+import { readNativeContext } from "./context-window.ts";
 import { detectTooling } from "./tooling.ts";
 import { CaptureStore, configuredPolicy, recordsEnabled, looksSecret, DEFAULT_LEASE_MS, memoryHome, SUGGESTED, taskKey, type CandidateStore, type GoalView, type Suggested, type View as MemoryView } from "@staix/agent-mem";
 import { AGENT_MEM_VERSION, createMemoryPolicyVersion, memoryProjectFor, openProfileCandidates, MemoryProfileBinding, type UnboundMemoryProfileReceipt } from "./memory-profile.ts";
@@ -2665,346 +2656,74 @@ export async function startDaemon(opts: DaemonOptions) {
   };
   // A Claude session's title, read from its transcript where the last read stopped; its current item from PreToolUse input.
   const claudeDoing = new Map<PeerId, { session: string; cursor: TitleCursor; todos: ClaudeTodoSource }>();
-  const requestCheckpoint = (peer: PeerId, reason: "quota" | "context", probe?: () => void): Promise<string | undefined> => {
-    // One outstanding request per peer. A quota transition may proceed without a summary rather than steal a context waiter.
-    if (checkpointWaits.has(peer) || recoveryActive() || stopping) return Promise.resolve(undefined);
-    const owner = bus.peers.get(peer);
-    const state = bus.stateOf(peer);
-    const session = contextSession(peer);
-    const generationFenced = !!owner && owner.checkpointUsesSessionGeneration !== false && "sessionGeneration" in owner;
-    const generation = generationFenced ? owner.sessionGeneration : undefined;
-    if (!owner || (generationFenced && generation === undefined) || (isWsPeer(owner) && owner.claiming) || (state !== "idle" && state !== "busy") || (reason === "context" && (!session || turns.get(peer)?.private || contextPii(peer)))) return Promise.resolve(undefined);
-    const work = board.list();
-    // Repeated metadata patches naming the same owner do not create a new ownership epoch.
-    const ownerEpoch = (task: Task): number | undefined => {
-      let previous: Task["owner"] | undefined = task.owner, epoch: number | undefined;
-      for (const [index, entry] of task.history.entries()) if (Object.hasOwn(entry, "owner") && entry.owner !== previous) { previous = entry.owner; epoch = index; }
-      return epoch;
-    };
-    const ownedWork = work.filter(t => ["proposed", "in_progress", "changes_requested", "in_review"].includes(t.state) && t.owner === peer)
-      .map(task => ({ id: task.id, created: task.created, epoch: ownerEpoch(task) }));
-    const openWork = Boolean(ownedWork.length) || work.some(t => t.state === "in_review" && t.reviewer === peer);
-    if (!openWork && !bus.queued(peer) && !bus.hasInFlight(peer) && state !== "busy") {
-      if (reason === "quota") log(`budget ${peer}: no open work, no checkpoint`);
-      return Promise.resolve(undefined);
-    }
-    // The shadow probe reads the same admission path synchronously without starting a waiter.
-    if (probe) {
-      probe();
-      return Promise.resolve(undefined);
-    }
-    const previousRefusal = checkpointOwnershipRefusals.get(peer);
-    if (previousRefusal) { clearTimeout(previousRefusal.timer); checkpointOwnershipRefusals.delete(peer); }
-    const requestId = randomUUID();
-    const body = reason === "quota"
-      ? `Checkpoint request: your quota window is almost used up and the hub is about to pause you. Finish the step you are on, write what you were doing, what is half done and what whoever continues must know to .agenthub/checkpoint.md, then call hub_checkpoint {summary} with the same text. Your open tasks will be handed to another peer; you will be resumed when the window resets. ${CHECKPOINT_FIELDS_SENTENCE}`
-      : `Checkpoint request: your native context window is near the configured threshold. Finish the step you are on and call hub_checkpoint {summary, request_id: "${requestId}"} with what you were doing, what is half done and what a fresh session would need. This only saves a checkpoint; keep your tasks and session. The operator decides whether to continue or restart. ${CHECKPOINT_FIELDS_SENTENCE} Do not include private task text.`;
-    const ask = newEnvelope(HUB, body, { to: [peer], kind: "budget", priority: "important" });
-    return new Promise((resolve) => {
-      const identityCurrent = () => !stopping && !recoveryActive() && bus.peers.get(peer) === owner && (!generationFenced || owner.sessionGeneration === generation) && contextSession(peer) === session;
-      const peerCurrent = () => identityCurrent() && ["idle", "busy"].includes(bus.stateOf(peer));
-      const ownershipFailure = (): string | undefined => {
-        if (!identityCurrent()) return undefined; // A changed session learns no prior request's task ids.
-        for (const binding of ownedWork) {
-          try {
-            const task = board.get(binding.id);
-            if (!task || task.created !== binding.created) return `task #${binding.id} ownership is unavailable`;
-            if (task.state === "cancelled") return `task #${binding.id} was cancelled`;
-            if (task.owner !== peer || ownerEpoch(task) !== binding.epoch) return `task #${binding.id} ownership moved`;
-          } catch { return `task #${binding.id} ownership is unavailable`; }
-        }
-        return undefined;
-      };
-      const valid = () => peerCurrent() && ownershipFailure() === undefined;
-      const done = (summary: string | undefined, expired = false) => {
-        const cause = !expired && summary === undefined ? ownershipFailure() : undefined;
-        const current = checkpointWaits.get(peer);
-        if (cause && (!current || current.requestId === requestId)) {
-          checkpointOwnershipRefusals.set(peer, { requestId, reason, current: identityCurrent, cause, timer });
-        } else {
-          clearTimeout(timer);
-          if (checkpointOwnershipRefusals.get(peer)?.requestId === requestId) checkpointOwnershipRefusals.delete(peer);
-        }
-        if (current?.requestId === requestId) checkpointWaits.delete(peer);
-        if (summary === undefined) bus.withdraw(ask.id);
-        resolve(summary);
-      };
-      const timer = setTimeout(() => done(undefined, true), config.budget.checkpoint_timeout_s * 1000);
-      checkpointWaits.set(peer, { reason, requestId, session, valid, ownershipFailure, done });
-      bus.publish(ask);
-    });
-  };
-  const rotationActivityAt = new Map<PeerId, number>();
-  const markRotationActivity = (peer: PeerId) => { rotationActivityAt.set(peer, Date.now()); };
-  const observeShadowRotation = shadowRotationObserver({
-    config: () => config.budget.rotate,
-    owner: peer => bus.peers.get(peer),
-    enabled: peer => !stopping && !recoveryActive() && ["idle", "busy", "paused"].includes(bus.stateOf(peer)),
-    claudeChannel: peer => definitionOf(peer)?.transport === "claude-channel",
-    jcodeUnowned: peer => jcodeDetached.has(peer) || jcodeLaunches.has(peer) && !ownedLaunchServing(peer),
-    frontendProxy: frontendProxyState,
-    pendingDelivery: peer => bus.hasUnsettledDelivery(peer),
-    idleElapsed: (peer, measuredAt) => {
-      const activityAt = Math.max(rotationActivityAt.get(peer) ?? hubStartedAt, activeAt.get(peer) ?? hubStartedAt);
-      if (bus.peers.get(peer)?.state !== "idle" || activityAt >= measuredAt) return undefined;
-      const idleSince = Math.max(activityAt, turnEnded.get(peer) ?? hubStartedAt);
-      return Date.now() - idleSince;
-    },
-    checkpointEligible: peer => {
-      let eligible = false;
-      void requestCheckpoint(peer, "context", () => { eligible = true; });
-      return eligible;
-    },
-    log,
+  const quotaStartupRuntime = createDaemonQuotaStartup({
+    get accountMembers() { return accountMembers; },
+    get accountOf() { return accountOf; },
+    get activeAt() { return activeAt; },
+    get adapterCatalog() { return adapterCatalog; },
+    get applyKimiTokens() { return applyKimiTokens; },
+    get board() { return board; },
+    get bus() { return bus; },
+    get chain() { return chain; },
+    get checkpointOwnershipRefusals() { return checkpointOwnershipRefusals; },
+    get checkpointWaits() { return checkpointWaits; },
+    get conductorHolds() { return conductorHolds; },
+    get config() { return config; },
+    get contextPii() { return contextPii; },
+    get contextSession() { return contextSession; },
+    get definitionOf() { return definitionOf; },
+    get event() { return event; },
+    get frontendProxyState() { return frontendProxyState; },
+    get handoffAccountOf() { return handoffAccountOf; },
+    get hubStartedAt() { return hubStartedAt; },
+    get hubTokenWindows() { return hubTokenWindows; },
+    get jcodeDetached() { return jcodeDetached; },
+    get jcodeLaunches() { return jcodeLaunches; },
+    get log() { return log; },
+    get manualPaused() { return manualPaused; },
+    get memory() { return memory; },
+    get notify() { return notify; },
+    get opts() { return opts; },
+    get ownedLaunchServing() { return ownedLaunchServing; },
+    get peerAccountLabel() { return peerAccountLabel; },
+    get recoveryActive() { return recoveryActive; },
+    get reviewerJournalComplete() { return reviewerJournalComplete; },
+    get startupCleanup() { return startupCleanup; },
+    get startupSeeds() { return startupSeeds; },
+    get startupTimings() { return startupTimings; },
+    get stopping() { return stopping; },
+    get supervision() { return supervision; },
+    get SUPPORTED_PEERS() { return SUPPORTED_PEERS; },
+    get tasks() { return tasks; },
+    get turnEnded() { return turnEnded; },
+    get turns() { return turns; },
   });
-  const contexts = new ContextWindows(config.context, (peer, reading) => {
-    if (!["idle", "busy"].includes(bus.stateOf(peer)) || recoveryActive() || stopping) return false;
-    event({ type: "context_pressure", peer, source: reading.source, measuredAt: reading.measuredAt, used: reading.used!, window: reading.window });
-    notify(`context: ${peer} crossed ${Math.round(config.context.gate * 100)}% (${reading.source}, measured ${new Date(reading.measuredAt).toISOString()}); the operator controls session continuation`);
-    if (definitionOf(peer)?.budget?.checkpoint === true) void requestCheckpoint(peer, "context").catch(() => {});
-    return true;
-  }, Date.now, observeShadowRotation);
-  const PLATFORM = QUOTA_HANDOFF_PLATFORMS;
-  const budgetFeedSeen = new Map<string, string>();
-  const feedBudgetPauses = () => {
-    for (const hold of budget.persistedPauseDigestRows()) {
-      const key = `${conductorPeer(config.roles)}:${hold.since}:${hold.resetsAt}`;
-      if (budgetFeedSeen.get(hold.peer) !== key && supervision.budgetPaused(hold.peer, hold.resetsAt)) budgetFeedSeen.set(hold.peer, key);
-    }
-  };
-  const unsettledReviewerQuota = new Map<string, { account: string; peer: string }>();
-  const quotaEvents = new QuotaEventFilter(event);
-  const budget = new Budget(join(opts.stateDir, "hub.db"), config.budget, instanceBudgetHooks({
-    definitionOf,
-    allowSwitchedReading: (peer, _at, origin) => definitionOf(peer)?.start.daemonPort === "codex-appserver" && !!origin?.processStamp,
-    pause: (peer) => bus.pause(peer),
-    resume: (peer) => {
-      if (!manualPaused.has(peer) && !conductorHolds.has(peer)) bus.resume(peer);
-      queueMicrotask(() => tasks.refreshReviewerQuotaWaits());
-    },
-    requestCheckpoint: (peer) => requestCheckpoint(peer, "quota"),
-    platformContext: async (peer) => {
-      const platform = PLATFORM[definitionOf(peer)?.kind ?? peer];
-      if (!config.memory.enabled || !platform) return undefined;
-      const text = await memory.contextInject(chain, platform);
-      return text?.startsWith("# [") ? `Recent ${platform} sessions in this project, from shared memory (the peer left no checkpoint):\n${trimToTokens(text.slice(Math.max(text.indexOf("\n### "), 0)).trim(), 800)}` : undefined;
-    },
-    attached: (peer) => bus.peers.has(peer),
-    // Somebody other than the paused peer has to be there, or the handoff would only leave its tasks without an owner.
-    canHandOff: (peer) => ![...unsettledReviewerQuota.values()].some(row => row.account === accountOf(peer)) && [...bus.peers.keys()].some((id) => handoffAccountOf(id) !== handoffAccountOf(peer) && ["idle", "busy"].includes(bus.stateOf(id))),
-    // A reading that arrived through a file carries the file's time; a stale one must not look fresh in the export.
-    // #683 U1: pauses, resumes and derived resets go to the event log, ids and numbers only.
-    ledger: entry => event(entry),
-    reading: (peer, windows, hard, at) => { queueMicrotask(() => tasks.refreshReviewerQuotaWaits()); quotaEvents.record(peer, windows.map((w) => ({ id: w.id, used: w.used, ...(w.resetsAt ? { resetsAt: w.resetsAt } : {}) })), hard, at); },
-    handoff: async (peer, context, urgentOnly) => {
-      // #1810: with `budget.cross_account_handoff` off, a peer of the same kind on another declared account is a sibling and never a target (owner or reviewer work).
-      const siblings = handoffSiblings(peer, [...bus.peers.keys()], accountOf, config.budget.cross_account_handoff !== false);
-      const moves = (await tasks.reassignForPause(peer, context, urgentOnly, siblings)).map(move => ({ ...move, from: peer }));
-      for (const entry of handoffEvents(peer, moves, peerAccountLabel, accountOf)) event(entry);
-      return moves;
-    },
-    resumed: (record, renewal) => {
-      // Coalesce unread notices without forgetting the public moves they carried.
-      const moves = new Map<string, typeof record.moved[number]>();
-      const earlier: string[] = [];
-      const superseded: string[] = [];
-      for (const env of bus.snapshot(false).queues[record.peer] ?? []) {
-        if (env.from !== HUB || env.kind !== "budget" || env.refs?.budgetResume !== record.peer) continue;
-        for (const move of env.refs.budgetResumeMoves ?? []) moves.set(JSON.stringify([move.id, move.role, move.to, move.title]), move);
-        earlier.push(...(env.refs.budgetResumeEarlier ?? []));
-        // A notice written by an older hub has no structured moves: retain its whole public text.
-        if (!env.refs.budgetResumeMoves) earlier.push(env.body);
-        superseded.push(env.id);
-      }
-      for (const move of record.moved) moves.set(JSON.stringify([move.id, move.role, move.to, move.title]), move);
-      const unreadMoves = [...moves.values()];
-      if (!renewal && definitionOf(record.peer)?.budget?.resetSoftTokensOnResume) kimiUsage.reset(); // a new window: the old counts would pause it again at once
-      const moved = unreadMoves.length ? `While you were paused these moved: ${unreadMoves.map((m) => `${m.title} (${m.role} -> ${m.to ?? "nobody"})`).join("; ")}. They stay where they are; ask the user if you should take one back.` : earlier.length ? "Moves from earlier pauses are preserved in the unread notices below." : "Nothing was moved while you were paused.";
-      bus.publish(newEnvelope(HUB, `${renewal ? "Your quota readings were renewed and the hub has resumed you" : "Your quota window has reset and the hub has resumed you"} (paused since ${new Date(record.since).toLocaleTimeString()}, ${record.reason}). ${moved}${earlier.length ? ` Earlier unread resume notices: ${earlier.join("\n")}` : ""} Messages queued for you follow.`, { to: [record.peer], kind: "budget", priority: "important", refs: { budgetResume: record.peer, budgetResumeMoves: unreadMoves, ...(earlier.length ? { budgetResumeEarlier: earlier } : {}) } }));
-      // Publish the complete replacement before removing its evidence. A failed write keeps the old notices.
-      for (const id of superseded) bus.withdraw(id);
-    },
-    notify: (line) => { notify(line); feedBudgetPauses(); },
-  }, accountMembers, accountOf));
-  budget.setRecoveryHold(recoveryActive());
-  // Share the single streaming startup pass; quota, Kimi and token-window replay keep their existing predicates.
-  startupTimings.mark("budget");
-  const startupEvents = startupSeeds.events;
-  budget.seedResets(startupEvents.flatMap(e => e.type === "quota_reset" ? [{ peer: e.peer, window: e.window, ...(e.resetsAt !== undefined ? { resetsAt: e.resetsAt } : {}) }] : []));
-  // #285 phase 2: Kimi's consumption is the hub's own count of its session wire log (`src/adapters/kimi-wire-usage.ts`), not an ACP total.
-  const softTokenAccount = (peer: string): boolean => definitionOf(baseAccount(accountOf(peer)))?.budget?.resetSoftTokensOnResume === true;
-  const softTokenBudget = adapterCatalog.definitions.find(def => def.budget?.resetSoftTokensOnResume)?.budget;
-  const softTokenRenewalAt = () => softTokenBudget && budget.renewalAt(softTokenBudget.account);
-  const kimiEvents = new KimiEventWriter({ append: event, read: () => readEvents(join(opts.stateDir, "events.jsonl")) }, startupEvents);
-  const kimiUsage = new KimiUsage({
-    home: opts.kimiHome ?? process.env.KIMI_CODE_HOME ?? join(homedir(), ".kimi-code"),
-    now: () => Date.now(),
-    ceiling: () => config.budget.kimi_tokens_5h,
-    renewalAt: softTokenRenewalAt,
-    session: peer => contextSession(peer),
-    schedule: opts.kimiUsageScheduler ?? ((delay, run) => {
-      const timer = setTimeout(run, delay); timer.unref?.();
-      return () => clearTimeout(timer);
-    }),
-    record: (peer, row, counted, attributed) => {
-      kimiEvents.write(peer, row, counted, attributed);
-      applyKimiTokens(peer, counted, attributed);
-    },
-    report: (peer, window) => budget.reportKimiCount(peer, window),
-    forget: peer => budget.forget(peer, "tokens", "count"),
-    notice: line => notify(line),
+  const { budget, budgetFeedSeen, contexts, markRotationActivity, startupEvents, feedBudgetPauses, budgetPeerNotes, kimiUsage, reviewerBudgetView, softTokenPeer, collectKimiUsage, unsettledReviewerQuota, softTokenAccount, quotaEvents } = quotaStartupRuntime;
+  const budgetRuntime = createDaemonBudgetRuntime({
+    get accountMembers() { return accountMembers; },
+    get board() { return board; },
+    get budget() { return budget; },
+    get bus() { return bus; },
+    get config() { return config; },
+    get definitionOf() { return definitionOf; },
+    get log() { return log; },
+    get notify() { return notify; },
+    get opts() { return opts; },
+    get pollUsageRollup() { return pollUsageRollup; },
+    get startupCleanup() { return startupCleanup; },
+    get tasks() { return tasks; },
   });
-  startupCleanup.push(() => kimiUsage.stop());
-  const kimiResumedAt = Math.max(0, ...startupEvents.flatMap(e => e.type === "budget_resume" && definitionOf(e.peer)?.budget?.resetSoftTokensOnResume ? [Date.parse(e.at)] : []).filter(Number.isFinite));
-  kimiUsage.seed(kimiSeedRows(startupEvents, kimiResumedAt, softTokenRenewalAt()));
-  if (!reviewerJournalComplete) {
-    // ponytail: a damaged journal cannot prove which owned attempts settled. Keep soft counts unknown;
-    // recovery needs a verified settlement, not a guessed expiry from a host start/cap timestamp.
-    for (const peer of SUPPORTED_PEERS.filter(softTokenAccount)) kimiUsage.reviewerReplayIncomplete(peer);
-  }
-  for (const row of startupEvents) if (row.type === "reviewer_accounting" && softTokenAccount(row.peer)) {
-    if (/^[a-f0-9]{32}$/.test(row.attempt) && ["started", "complete", "unknown"].includes(row.outcome))
-      kimiUsage.reviewerAccounting(row.peer, row.attempt, row.outcome);
-    else kimiUsage.reviewerReplayIncomplete(row.peer);
-  }
-  startupTimings.mark("usage_seed");
-  /** Why a peer shows no number (no quota, nothing read yet): one line each, from the definition and the counters, never from a log's text. */
-  const reviewerBudgetView = () => {
-    if (config.review.gate === undefined) return undefined; // Legacy embedded hosts do not inject reviewer quota admission.
-    const policy = { gate: config.review.gate, unknownQuota: config.review.unknown_quota ?? DEFAULT_REVIEW_UNKNOWN_QUOTA };
-    return { gate: policy.gate, unknown_quota: policy.unknownQuota, rule: reviewBudgetPolicyDescription(policy) };
-  };
-  const budgetPeerNotes = (): BudgetPeerNote[] => {
-    const quota = budget.status();
-    const peers = [...new Set([...bus.knownPeers().filter(peer => bus.peers.has(peer) && bus.stateOf(peer) !== "offline"), ...Object.keys(quota)])].filter(peer => peer !== USER && peer !== HUB);
-    return budgetNotes({ peers, windows: peer => quota[accountOf(peer)]?.windows.length ?? 0, definition: peer => definitionOf(peer), softTokens: () => kimiUsage.status(),
-      hubTokens5h: peer => hubTokenWindows.get(peer)?.sum(Date.now()) });
-  };
-  /** A peer whose definition keeps host-owned soft token accounting (Kimi): its rows are read at a turn start (the floor), a turn end, a usage_update and a bounded delayed drain. */
-  const softTokenPeer = (peer: PeerId): boolean => !!definitionOf(peer)?.budget?.resetSoftTokensOnResume;
-  const collectKimiUsage = (peer: PeerId, terminal = false): void => { if (!softTokenPeer(peer)) return; try { kimiUsage.collect(peer, false, terminal); } catch (error) { log(`kimi usage: ${(error as Error).name}`); } };
-  startupCleanup.push(() => budget.close());
-  // #683 U2: events.jsonl folded into hub.db, a bounded pass at a time, so `usage` never rescans the log.
-  const usageRollup = new UsageRollup(join(opts.stateDir, "hub.db"), join(opts.stateDir, "events.jsonl"));
-  startupCleanup.push(() => usageRollup.close());
-  // #1329 part 2 (AC5, report): one memory-review card's counted spend and per-hub-run counts. The spend is read from the
-  // hub's own roll-up, so it is what the hub counted, never an estimate; the counts are what this daemon observed on the
-  // card's turns (memory entries read, proposals filed) and are written to the board as counts only when the card is done.
-  const reviewCounts = new Map<number, { notes: number; corrections: number; remembered: number }>();
-  const REVIEW_WEEK_MS = 7 * 86_400_000;
-    const reviewCountedTokens = (ids: readonly number[]): number => {
-    if (!ids.length) return 0;
-    pollUsageRollup();
-    const wanted = new Set(ids.map(String));
-    return usageRollup.query({ by: "task" }).rows.filter(row => wanted.has(row.key)).reduce((sum, row) => sum + (row.counted.value ?? 0), 0);
-  };
-  const reviewSpend = (card: Task): ReviewSpend => {
-    const week = board.list().filter(task => memoryReviewTask(task) && task.created >= Date.now() - REVIEW_WEEK_MS).map(task => task.id);
-    return { run: reviewCountedTokens([card.id]), week: reviewCountedTokens(week) };
-  };
-      /**
-   * The stop itself: a counted spend at either cap asks the owner for one checkpoint and then escalates the card with reason
-   * `budget`, through the ordinary escalation path, so the board records who moved it and why. Each card stops once: the stop
-   * is read from the card's own history, so it survives a daemon restart and a second turn cannot escalate it again.
-   */
-  const reviewBudgetAfterTurn = async (peer: PeerId, taskIds: readonly number[]): Promise<void> => {
-    const caps = config.memory.review;
-    if (caps?.enabled !== true || !taskIds.length) return;
-    // Only the run's own owner: a reviewer's turn that names the card spends the reviewer's tokens, not the review's.
-    const cards = [...new Set(taskIds)].map(id => board.get(id)).filter((task): task is Task => !!task && task.owner === peer && memoryReviewTask(task) && !isClosedTaskState(task.state));
-    if (!cards.length) return;
-    for (const card of cards) {
-      if (card.history.some(entry => entry.event === "escalated" && entry.reason === "budget")) continue;
-      const spend = reviewSpend(card), stop = reviewBudgetStop(spend, caps);
-      if (!stop) continue;
-      if (card.owner) bus.publish(newEnvelope(HUB, reviewCheckpointRequest(card.id, stop), { to: [card.owner], kind: "task", priority: "important", refs: { task: String(card.id) } }));
-      try { await tasks.escalate(HUB, card.id, reviewBudgetNote(card.id, stop, spend), "budget"); }
-      catch (error) { if (!(error instanceof AssignmentUndeliveredError)) notify(`memory review task #${card.id} reached its ${stop.cap} token cap but could not be escalated; inspect it with ahub task show`); return; }
-    }
-  };
-  /** One advisory line for the stop that runs after a turn; it never fails the turn. */
-  const reviewBudgetFailure = (error: Error): void => { log(`memory review budget: ${error.message.slice(0, 120)}`); };
-  // #1513 AC2: one window view feeds the `budget` reply, the dashboard snapshot and therefore `ahub budget` and the
-  // console, so the three cannot disagree. The burn series is hourly and an answer is kept for a minute per reading:
-  // the page polls every second and must not query the roll-up that often.
-  type BudgetRowStatus = ReturnType<Budget["status"]>[string];
-  const projectionCache = new Map<string, { at: number; value: ExhaustionProjection }>();
-  const PROJECTION_TTL_MS = 60_000, PROJECTION_LOOKBACK_MS = 86_400_000;
-  type WindowView = BudgetRowStatus["windows"][number] & { left: number | null; projection: ExhaustionProjection };
-  function windowView(peer: string, window: BudgetRowStatus["windows"][number]): WindowView {
-    const now = Date.now();
-    const resetsAt = typeof window.resetsAt === "number" ? window.resetsAt : null;
-    const windowMins = window.windowMins ?? WINDOW_MINS[window.id] ?? 0;
-    const windowStart = resetsAt !== null && windowMins > 0 ? resetsAt - windowMins * 60_000 : null;
-    // A stale reading is no usable reading, so its forecast is never served from the cache, never cached, and never
-    // computed from points it would not look at (the page polls every second, and a stale row is what a pause leaves).
-    const renewedAt = budget.renewalAt(peer);
-    const key = `${peer}\0${window.id}\0${window.kind}\0${window.at}\0${window.used}\0${resetsAt ?? ""}\0${renewedAt ?? ""}\0${budget.forecastReadingVersion(window) ?? ""}`;
-    const cached = window.stale ? undefined : projectionCache.get(key);
-    const projection = cached && now - cached.at < PROJECTION_TTL_MS ? cached.value : (() => {
-      const value = projectExhaustion({
-        used: window.used, windowStart, resetsAt, now, stale: window.stale, renewedAt, baseline: budget.forecastBaseline(peer, window),
-        lookbackMs: windowMins > 0 ? Math.min(PROJECTION_LOOKBACK_MS, windowMins * 60_000) : PROJECTION_LOOKBACK_MS,
-        points: windowStart === null || window.stale || (renewedAt !== undefined && windowStart < renewedAt)
-          ? [] : usageRollup.points(peer, windowStart, now),
-      });
-      /* ponytail: the cache is per reading and cleared whole past 256 entries; a per-window expiry is the upgrade if a project ever holds more. */
-      if (!window.stale) {
-        if (projectionCache.size > 256) projectionCache.clear();
-        projectionCache.set(key, { at: now, value });
-      }
-      return value;
-    })();
-    return { ...window, left: windowLeft(window.used), projection };
-  }
-  /** The same view for one peer's row and for a whole status: `left` and the projection ride each window, never the summary. */
-  function windowRow(peer: string, row: BudgetRowStatus) {
-    const now = Date.now();
-    const windows = row.windows.map(window => windowView(peer, window));
-    const warnings = row.paused ? [] : windows.flatMap(window => {
-      if (window.stale || window.superseded) return [];
-      const at = earlyBudgetWarning(window.projection, window.resetsAt, now);
-      return at === undefined ? [] : [{ window: window.id, at }];
-    });
-    const def = definitionOf(peer) ?? definitionOf(baseAccount(peer)); // #1952: an account key (`claude:default`, `claude:lab`) is not a peer id
-    const renewable = !!def?.budget && !def.budget.quotaExempt;
-    // `ahub budget renew` takes a peer id; an account key (`claude:default`) is renewed through any member peer of that account.
-    const renewPeer = renewable && peer.includes(":") ? accountMembers(peer).find(id => { const d = definitionOf(id); return !!d?.budget && !d.budget.quotaExempt; }) : undefined;
-    return { ...row, windows, ...(warnings.length ? { warnings } : {}),
-      ...(renewable ? { renewable: true } : {}), ...(renewPeer ? { renewPeer } : {}) };
-  }
-  function budgetViews(status: ReturnType<Budget["status"]>): ReturnType<Budget["status"]> {
-    return Object.fromEntries(Object.entries(status).map(([peer, row]) => [peer, windowRow(peer, row)]));
-  }
-  /**
-   * #1546: the event log rotates by size. The oldest segment is kept while something still needs its events, so the log grows past its bound until that ends: (1) a task that has started and is open
-   * (a card still in backlog or proposed has only its proposal in the log), (2) a task that closed but still waits for its research record (`researchPending`), (3) a segment with a line that does not parse (the
-   * reviewer-accounting integrity below could not be recomputed). A dropped segment also leaves the in-memory reviewer-accounting journal, so the integrity a controlled restart saves equals what its replay
-   * of the kept segments yields (`reviewerAccountingIntegrity` binds the row counts). The daemon is the only appender, and `renameSync` runs between two synchronous appends.
-   */
-  const accountingRowsOf = new Map<string, number>();
-  const rotateEventLog = () => {
-    try {
-      const needed = board.list().filter(task => (!isClosedTaskState(task.state) && (task.state !== "backlog" && task.state !== "proposed" || taskHasStarted(task))) || researchPending.has(task.id));
-      const earliest = needed.length ? Math.min(...needed.map(task => task.created)) : Infinity;
-      const result = rotateEventsIfLarge(join(opts.stateDir, "events.jsonl"), {
-        keepOldest: oldest => {
-          const last = lastEventTime(oldest.path);
-          if (last === undefined || last >= earliest) return "an open task's events are in it";
-          const seeds = readStartupEventSeeds(oldest.path);
-          if (!seeds.complete) return "a line in it did not parse, so its reviewer accounting cannot be recomputed";
-          accountingRowsOf.set(oldest.path, seeds.events.filter(row => reviewerAccountingRelevant(row)).length);
-          return undefined;
-        },
-        onDrop: segment => { const rows = accountingRowsOf.get(segment.path) ?? 0; accountingRowsOf.delete(segment.path); reviewerJournalRows.splice(0, rows); },
-      });
-      if (result.rotated) log(`events.jsonl rotated${result.dropped.length ? `; dropped ${result.dropped.map(segment => basename(segment.path)).join(", ")}` : ""}${result.kept ? `; kept ${basename(result.kept.segment.path)} (${result.kept.reason})` : ""}`);
-    } catch (error) { log(`events.jsonl rotation failed: ${sanitize((error as Error).message).slice(0, 160)}`); }
-  };
-  rotateEventLog();
-  const pollUsageRollup = () => { try { usageRollup.poll(); } catch (error) { log(`usage roll-up pass failed: ${(error as Error).message.slice(0, 120)}`); } };
-  pollUsageRollup();
-  startupTimings.mark("usage_rollup");
+  const { usageRollup, reviewCountedTokens, reviewCounts, reviewSpend, budgetViews, windowRow, reviewBudgetAfterTurn, reviewBudgetFailure } = budgetRuntime;
+  const usageRotationRuntime = createDaemonUsageRotation({
+    get board() { return board; },
+    get log() { return log; },
+    get opts() { return opts; },
+    get researchPending() { return researchPending; },
+    get reviewerJournalRows() { return reviewerJournalRows; },
+    get startupTimings() { return startupTimings; },
+    get usageRollup() { return usageRollup; },
+  });
+  const { pollUsageRollup, rotateEventLog } = usageRotationRuntime;
   // Turns and their tokens for telemetry (issue #40). Turn ids carry the hub run, so they stay unique across restarts.
   const runId = Date.now().toString(36);
   let turnSeq = 0;
@@ -3535,166 +3254,47 @@ export async function startDaemon(opts: DaemonOptions) {
     const paths = changedPaths(repo, from, to).filter(path => { const local = path.slice(repo.prefix.length); return scopes.some(scope => !scope || local === scope || local.startsWith(scope + "/")); });
     return projectedDiff({ repo, from, to, paths, projections, deny: config.local.deny, nameable: tasks.nameable, privatePath: path => matchesPolicy(root, join(repo.top, path), config.pii?.paths ?? []) });
   }
-  /** Tokens a peer used, as increments. */
-  let codexUsageSeq = 0; // per hub run: with the run id and peer it names one usage record
-  // #285 AC6: a peer with no provider quota (Pi, local) still shows what the hub counted for it in the last 5 h, as information, never as a meter or a gate.
-  const hubTokenWindows = new Map<PeerId, TokenWindow>();
-  const noQuotaPeer = (peer: PeerId): boolean => !!definitionOf(peer)?.budget?.noQuotaReason;
-  const hubTokenWindow = (peer: PeerId): TokenWindow => hubTokenWindows.get(peer) ?? hubTokenWindows.set(peer, new TokenWindow(5 * 3_600_000)).get(peer)!;
-  // Replayed through `seed`, which skips rows older than 5 h before inserting any: a long-lived project's whole log costs one pass, not one search per row.
-  startupTimings.mark("token_runtime");
-  const seedNow = Date.now(), seedRows = new Map<PeerId, { at: number; n: number }[]>();
-  for (const e of startupEvents) if (e.type === "tokens" && noQuotaPeer(e.peer)) (seedRows.get(e.peer) ?? seedRows.set(e.peer, []).get(e.peer)!).push({ at: Date.parse(e.at), n: e.n });
-  for (const [peer, rows] of seedRows) hubTokenWindow(peer).seed(rows, seedNow);
-  const applyKimiTokens = (peer: PeerId, n: number, attributed: KimiRowAttribution): void => {
-    if (n > 0 && noQuotaPeer(peer)) hubTokenWindow(peer).add(Date.now(), Math.round(n));
-    const supervisionTurn = supervisionTurns.get(peer);
-    if (supervisionTurn && Number.isFinite(n) && n >= 0 && (supervisionTurn.nativeTurn ?? supervisionTurn.id) === attributed.turn) supervisionTurn.tokens = (supervisionTurn.tokens ?? 0) + n;
-    if (n > 0) {
-      const turn = turns.get(peer);
-      if (turn && turn.id === attributed.turn) turn.tokens += n;
-    }
-  };
-  startupTimings.mark("token_seed");
-  const addTokens = (peer: PeerId, n: number, task?: number): number => {
-    if (n > 0 && noQuotaPeer(peer)) hubTokenWindow(peer).add(Date.now(), Math.round(n));
-    const supervisionTurn = supervisionTurns.get(peer);
-    if (supervisionTurn && Number.isFinite(n) && n >= 0) supervisionTurn.tokens = (supervisionTurn.tokens ?? 0) + n;
-    if (n > 0) {
-      event({ type: "tokens", peer, n, ...taskAttribution(peer, task) });
-      const turn = turns.get(peer);
-      if (turn) turn.tokens += n;
-    }
-    return n;
-  };
-  // Claude's numbers arrive through the status line tee `ahub claude` installs (src/cli/statusline-tee.ts).
-  let claudeUsageSeen = 0;
-  const accountUsageSeen = new Map<string, number>();
-  const pollAccountUsage = () => {
-  // #1810: one reading per declared claude account, from the file its home's sessions tee. Keyed `claude:<label>`; a reading for an undeclared home stays with the bare key above.
-    for (const [label, declared] of Object.entries(config.accounts ?? {})) {
-      if (!isClaudeAccountKind(declared.kind)) continue;
-      try {
-        const file = join(opts.stateDir, `claude-usage.${homeTag(declared.home)}.json`);
-        const mtime = statSync(file).mtimeMs;
-        if (accountUsageSeen.get(label) === mtime) continue;
-        accountUsageSeen.set(label, mtime);
-        const usage = JSON.parse(readFileSync(file, "utf8"));
-        for (const adapter of ADAPTERS.filter(adapter => adapter.transport === "claude-channel")) {
-          const windows = readNativeQuota(adapter, usage.rate_limits);
-          if (windows) budget.report(accountKey(adapter.kind, label), windows, false, Number(usage.at) || mtime, undefined);
-        }
-      } catch {
-        // this account has no session yet, or a half-written file: next round
-      }
-    }
-  };
+  const usageRuntime = createDaemonUsageRuntime({
+    get budget() { return budget; },
+    get config() { return config; },
+    get definitionOf() { return definitionOf; },
+    get event() { return event; },
+    get opts() { return opts; },
+    get startupEvents() { return startupEvents; },
+    get startupTimings() { return startupTimings; },
+    get supervisionTurns() { return supervisionTurns; },
+    get taskAttribution() { return taskAttribution; },
+    get turns() { return turns; },
+  });
+  const { applyKimiTokens, hubTokenWindows, pollAccountUsage, hubTokenWindow, noQuotaPeer, addTokens } = usageRuntime;
   let bandsRevision = ""; // #481 S7: the board revision and band configuration the last band evaluation that ran saw
   let bandEvaluations = 0; // evaluations that ran (not skipped for an unchanged board); read by tests through the daemon
   const claudeContextSeen = new Map<string, string>();
   const contextTailSeen = new Map<PeerId, string>();
-  const retainedCliAudits = new Set<string>();
-  /**
-   * The period of the sweep that drains the CLI audit outbox (the interval below runs `drainCliAuditsNow` on it). A row is attributed to the peer's task only when it is at most this many
-   * periods old at the drain: an ordinary row is drained within one period, so fifteen leaves room for a slow sweep, while a row left by a stalled hub or an unreadable outbox is not matched to
-   * whatever task is open when it is finally read. The bound is derived from the period, so the two cannot drift apart.
-   */
-  const CLI_AUDIT_SWEEP_MS = 1000;
-  const CLI_AUDIT_FRESH_MS = 15 * CLI_AUDIT_SWEEP_MS;
-  function drainCliAuditsNow(): void {
-    for (const audit of drainCliAudits(opts.stateDir)) {
-      const delegated = audit.outcome === "delegated";
-      const refused = audit.outcome !== "run" && !delegated;
-      // #1278: the audit row is written when the command runs and read here on a later sweep, so the peer's open tasks now may not be the ones then. A row older than the drain's own
-      // freshness bound is `unattributed` (what is known), never matched to whatever is open at drain time; a fresh one uses the rule `turn_end` uses.
-      const fresh = Date.now() - audit.at <= CLI_AUDIT_FRESH_MS && Date.now() >= audit.at;
-      if (!event({ type: "agent_cli", peer: audit.peer, command: audit.command, refused, ...(delegated ? { delegated: true } : {}), ...(audit.instructed ? { instructed: true } : {}), ...(fresh ? taskAttribution(audit.peer) : { attribution: "unattributed" as const }) })) {
-        throw new Error("CLI audit event was not retained");
-      }
-      retainedCliAudits.add(audit.id); // Only after the event append succeeded.
-      // ponytail: 4096 live-instance acknowledgements; eviction or restart fails closed. Durable keyed receipts can extend this window.
-      if (retainedCliAudits.size > 4096) retainedCliAudits.delete(retainedCliAudits.values().next().value!);
-      try {
-        notify(refused ? `${audit.peer} refused ahub ${audit.command}` : delegated
-          ? `${audit.peer} ran ahub ${audit.command} with delegated live-test console authority`
-          : `${audit.peer} ran ahub ${audit.command} as ${audit.peer}`);
-      } catch { /* The audit event is retained even if its advisory notice cannot be delivered. */ }
-    }
-  }
-  // #843 AC3: local agent CLI drift. One probe path (`agentVersionsAsync`, the one `ahub agents` shares), no network, no install.
-  let agentDrift: DriftedAgent[] = [];
-  let agentDriftRunning = false;
-  // The first probe is owed until one has run: a daemon that starts in recovery skips it, and the tick runs it once the hold releases.
-  let agentDriftOwed = true;
-  // A planner that is not attached yet gets it from the tick as soon as it is; a recorded marker is never sent twice.
-  const offerAgentDrift = () => noticeDrift(agentDrift, {
-    record: marker => board.recordAgentDriftNotice(marker), forget: marker => board.forgetAgentDriftNotice(marker),
-    planners: plannerPeers, isRostered: peer => bus.isRostered(peer), publish: env => bus.publish(env),
+  const auditRuntime = createDaemonAuditRuntime({
+    get event() { return event; },
+    get notify() { return notify; },
+    get opts() { return opts; },
+    get taskAttribution() { return taskAttribution; },
   });
-  const sweepAgentDrift = async () => {
-    const probe = opts.agentDrift === true ? () => agentVersionsAsync(configuredCommands(config)) : opts.agentDrift || undefined;
-    if (!probe || agentDriftRunning || stopping || recoveryActive()) return;
-    agentDriftRunning = true;
-    agentDriftOwed = false;
-    try {
-      const drift = driftedAgents(await probe());
-      if (stopping) return;
-      agentDrift = drift;
-      offerAgentDrift();
-      writeStatus();
-    } catch { log("agent CLI drift sweep failed; run ahub agents"); } finally { agentDriftRunning = false; }
-  };
-  const sweepAcceptedChannelDeliveries = () => {
-    if (!ready || stopping || recoveryActive()) return;
-    const expired = bus.expireAcceptedDeliveries(opts.acceptedSettlementNow?.() ?? Date.now());
-    const conductor = conductorPeer(config.roles);
-    if (!conductor || config.conductor.feed === "off") return;
-    for (const row of expired) {
-      if (!row.notifyConductor) continue;
-      // Preserve a configured, rostered conductor destination even before its adapter starts.
-      try {
-        bus.ensureKnownRecipientQueue(conductor);
-        const deliveryId = sanitize(row.id), peerId = sanitize(row.peer);
-        const targets = bus.publish(newEnvelope(HUB, `Accepted delivery ${deliveryId} for ${peerId} timed out at revision ${row.revision}; inspect it with ahub queue show ${deliveryId} before resolving.`, {
-          to: [conductor], kind: "status", priority: "status", refs: { supervision: true, supervisionKey: `accepted-timeout:${row.id}:${row.revision}` },
-        }));
-        if (!targets.includes(conductor)) log(`accepted delivery timeout notice publication unconfirmed; inspect ahub queue list --peer ${sanitize(conductor)} and ahub queue show ${deliveryId}`);
-      } catch { log(`accepted delivery timeout notice publication unconfirmed; inspect ahub queue list --peer ${sanitize(conductor)} and ahub queue show ${sanitize(row.id)}`); }
-    }
-  };
-  let mergeReadbackPass: Promise<void> | undefined;
-  const mergeReadbackTick = () => {
-    queueRoadmapNotices();
-    if (!mergeReadbackPass) mergeReadbackPass = tasks.settleMergeReadbacks(Date.now()).catch(() => {}).finally(() => { mergeReadbackPass = undefined; });
-  };
-  const stopMergeReadbacks = opts.mergeReadbackTrigger?.(mergeReadbackTick);
-  const mergeReadbackTimer = stopMergeReadbacks ? undefined : setInterval(mergeReadbackTick, MERGE_READBACK_INTERVAL_MS);
-  mergeReadbackTimer?.unref();
-  let mergeReadbackStopped = false;
-  const stopMergeReadbackSchedule = () => {
-    if (mergeReadbackStopped) return;
-    mergeReadbackStopped = true; stopMergeReadbacks?.();
-    if (mergeReadbackTimer) clearInterval(mergeReadbackTimer);
-  };
-  startupCleanup.push(async () => { stopMergeReadbackSchedule(); await mergeReadbackPass; });
-  // #1811 T2: a delivery unaccepted for two minutes in a peer's recorded Orca pane asks Orca for that pane's state, at most once a minute per peer.
-  const paneWatch = new OrcaPaneWatch({ run: orcaAgentRunner(orcaExecutable) });
-  const paneTick = async () => {
-    if (stopping || recoveryActive()) return;
-    const before = JSON.stringify(paneWatch.blocked());
-    for (const id of [...bus.peers.keys()]) {
-      const oldest = bus.queueSummary(id).oldestQueuedAt;
-      let pane: { handle: string; paneKey: string; worktreeId: string } | undefined;
-      if (stopping || recoveryActive()) return;
-      if (paneWatch.due(oldest)) {
-        const found = await launcherOf(id, opts.cwd, { stateDir: opts.stateDir, instanceId }).catch(() => undefined);
-        const record = found?.state === "live" ? found.record : undefined;
-        if (record?.paneKey) pane = { handle: record.handle, paneKey: record.paneKey, worktreeId: record.worktreeId };
-      }
-      await paneWatch.check(id, oldest, pane);
-    }
-    if (before !== JSON.stringify(paneWatch.blocked())) writeStatus();
-  };
+  const { drainCliAuditsNow, CLI_AUDIT_SWEEP_MS, retainedCliAudits } = auditRuntime;
+  const driftRuntime = createDaemonDriftRuntime({
+    get board() { return board; },
+    get bus() { return bus; },
+    get config() { return config; },
+    get instanceId() { return instanceId; },
+    get log() { return log; },
+    get opts() { return opts; },
+    get plannerPeers() { return plannerPeers; },
+    get queueRoadmapNotices() { return queueRoadmapNotices; },
+    get ready() { return ready; },
+    get recoveryActive() { return recoveryActive; },
+    get startupCleanup() { return startupCleanup; },
+    get stopping() { return stopping; },
+    get tasks() { return tasks; },
+    get writeStatus() { return writeStatus; },
+  });
+  const { paneTick, sweepAcceptedChannelDeliveries, sweepAgentDrift, offerAgentDrift, paneWatch, stopMergeReadbackSchedule } = driftRuntime;
   const intervals = [
     setInterval(() => { void paneTick().catch(() => log("orca pane check failed; the item keeps its state")); }, opts.orcaPaneEveryMs ?? 30_000),
     setInterval(() => {
@@ -3705,8 +3305,8 @@ export async function startDaemon(opts: DaemonOptions) {
     setInterval(() => {
       void refreshRunner().catch(() => {});
       try { tasks.flushPlannerNotices(); } catch { /* the board remains authoritative if notice delivery fails */ }
-      if (agentDriftOwed && !stopping && !recoveryActive()) void sweepAgentDrift();
-      if (agentDrift.length && !stopping && !recoveryActive()) try { offerAgentDrift(); } catch { /* the next tick tries again */ }
+      if (driftRuntime.agentDriftOwed && !stopping && !recoveryActive()) void sweepAgentDrift();
+      if (driftRuntime.agentDrift.length && !stopping && !recoveryActive()) try { offerAgentDrift(); } catch { /* the next tick tries again */ }
       for (const pending of checkpointWaits.values()) if (!pending.valid()) pending.done(undefined);
       for (const [id, request] of permissions) if (request.expiresAt > Date.now()) supervision.approvalWaiting({ id, peer: request.peer, tool: request.tool ?? "unknown", createdAt: request.createdAt });
       for (const row of bus.queueList(undefined, true)) if (row.state === "needs_review" && row.reason !== ACCEPTED_SETTLE_TIMEOUT_REASON) supervision.needsReview(row.peer, row.id, () => holdCommand(row.peer, row.id), selfHold(row.holdsSelf === true, row.originals.some(isInvocationKind)));
@@ -3779,8 +3379,8 @@ export async function startDaemon(opts: DaemonOptions) {
       try {
         const file = join(opts.stateDir, "claude-usage.json");
         const mtime = statSync(file).mtimeMs;
-        if (mtime === claudeUsageSeen) return;
-        claudeUsageSeen = mtime;
+        if (mtime === usageRuntime.claudeUsageSeen) return;
+        usageRuntime.claudeUsageSeen = mtime;
         const usage = JSON.parse(readFileSync(file, "utf8"));
         if (isDeclaredReading(usage.home, config.accounts, homeTag)) return; // a declared home has its own key; it must not pause the default one
         // The file's own timestamp, not "now": a file left behind by yesterday's session is a stale reading, not a fresh one.
@@ -3829,67 +3429,20 @@ export async function startDaemon(opts: DaemonOptions) {
     memorySyncTimer.unref?.();
   };
   startupCleanup.push(clearMemorySyncTimers);
-  // #512a: the schedules timer is its own interval, started whenever `schedules` is configured, whatever `task_sweep.enabled` says, and re-armed on reload.
-  // It runs no task sweep. Held while stopping or recovering (inside `proposeFromSchedules`), where a due schedule counts the skip and coalesces.
-  const schedulesStore = new ScheduleStore(join(opts.stateDir, "hub.db"));
-  startupCleanup.push(() => schedulesStore.close());
-  const folderStore = new FolderStore(join(opts.stateDir, "hub.db"));
-  startupCleanup.push(() => folderStore.close());
-  let schedulesTimer: ReturnType<typeof setInterval> | undefined;
-  const scheduleNow = () => opts.schedulesNow?.() ?? Date.now();
-  /**
-   * #1329 part 1: the configured schedules plus the one the machine-local memory.review switch stands for. Read live from
-   * the config at every call, so a reload that flips the switch adds or drops the entry with no copy to re-derive, and every
-   * schedule path (`proposeFromSchedules`, `scheduleViews`, `setSchedulePaused`, `runScheduleNow`) takes its list from here.
-   */
-  const scheduleEntries = (): ScheduleEntry[] => {
-    const review = memoryReviewEntry(config.memory.review ?? MEMORY_REVIEW_DEFAULTS, opts.cwd);
-    return review ? [...config.schedules, review] : config.schedules;
-  };
-  /** The pass in flight, so a stop can wait for it before the board and the store close. */
-  let schedulesPass: Promise<void> | undefined;
-  /** #335: `ahub schedule run` calls in flight. They are not the timer's pass, but `stopOnce` waits for them just the same. */
-  const manualSchedulePasses = new Set<Promise<void>>();
-  const runSchedules = (): Promise<void> => {
-    if (stopping || schedulesPass) return Promise.resolve();
-    schedulesPass = runSchedulesOnce().finally(() => { schedulesPass = undefined; });
-    return schedulesPass;
-  };
-  const runSchedulesOnce = async () => {
-    try {
-      for (const run of await tasks.proposeFromSchedules(schedulesStore, scheduleEntries(), scheduleNow(), () => opts.schedulesHeld?.() === true)) {
-        if (run.outcome === "ran") log(`schedule ${run.id}: proposed task #${run.task}`);
-        else if (run.outcome === "failed") log(`schedule ${run.id}: could not propose; see ahub status`);
-      }
-      if (config.folder_triggers.length) {
-        const policy: FolderPolicy = { cwd: opts.cwd, dataPaths: config.data?.readonly ?? [], piiPaths: config.pii?.paths ?? [], deny: config.local.deny };
-        // Registration is the same two steps `ahub source add` takes (`registerScanned`): one decision about privacy, then the registry. The scan kept no bytes, so the file
-        // is read again there and refused if it no longer hashes to what the scan saw. A file under pii.paths or whose text matches a PII pattern is a private source.
-        const register = (file: ScannedFile) => registerScanned(file, { registry: sourceRegistry, cwd: opts.cwd, piiPaths: config.pii?.paths ?? [], piiPatterns: () => activeRouting().signals.pii_patterns,
-          project: (extension, data) => projections.projectBytes(join(opts.cwd, `source${extension}`), data) });
-        for (const run of await tasks.runFolderTriggers(folderStore, config.folder_triggers, entry => scanFolder(entry, policy, (real, size, mtime) => folderStore.known(entry.id, real, size, mtime)), register, scheduleNow(), () => opts.schedulesHeld?.() === true)) {
-          if (run.outcome === "ran") log(`folder trigger ${run.id}: proposed ${run.tasks.map(id => `task #${id}`).join(", ")}`);
-          else if (run.outcome === "failed" || run.outcome === "refused") log(`folder trigger ${run.id}: ${run.outcome}: ${sanitize(run.reason ?? "").slice(0, 160)}`);
-        }
-      }
-      if (!stopping) writeStatus(); // a pass that ends during shutdown must not republish the status file shutdown is about to remove
-    } catch (error) { log(`schedules pass failed: ${sanitize((error as Error).message).slice(0, 160)}`); }
-  };
-  const rescheduleSchedules = () => {
-    if (schedulesTimer) clearInterval(schedulesTimer);
-    schedulesTimer = undefined;
-    const entries = scheduleEntries();
-    if (!config.folder_triggers.length) { try { folderStore.prune([]); } catch { /* the store is closed while stopping */ } }
-    if (!entries.length && !config.folder_triggers.length) { try { schedulesStore.prune([]); } catch { /* the store is closed while stopping */ } return; }
-    if (!entries.length) { try { schedulesStore.prune([]); } catch { /* the store is closed while stopping */ } }
-    schedulesTimer = setInterval(() => { void runSchedules(); }, opts.schedulesEveryMs ?? 60_000);
-    schedulesTimer.unref?.();
-  };
-  rescheduleSchedules();
-  startupCleanup.push(() => clearInterval(schedulesTimer));
-  for (const i of intervals) i.unref?.();
-  startupCleanup.push(() => { for (const i of intervals) clearInterval(i); });
-
+  const scheduleRuntime = createDaemonScheduleRuntime({
+    get activeRouting() { return activeRouting; },
+    get config() { return config; },
+    get intervals() { return intervals; },
+    get log() { return log; },
+    get opts() { return opts; },
+    get projections() { return projections; },
+    get sourceRegistry() { return sourceRegistry; },
+    get startupCleanup() { return startupCleanup; },
+    get stopping() { return stopping; },
+    get tasks() { return tasks; },
+    get writeStatus() { return writeStatus; },
+  });
+  const { manualSchedulePasses, scheduleEntries, scheduleNow, schedulesStore, rescheduleSchedules, folderStore } = scheduleRuntime;
   /** What the console stream and the log may show: a private envelope (PII task) keeps its body to its recipients. */
   const redact = redactBusEvent;
   const SERVER_JS = join(import.meta.dir, "..", "..", "plugins", "agent-hub", "server.js");
@@ -4651,7 +4204,7 @@ export async function startDaemon(opts: DaemonOptions) {
     set keptRoster(value) { keptRoster = value; },
     get loadConfig() { return loadConfig; },
     get loseCapability() { return loseCapability; },
-    get mergeReadbackPass() { return mergeReadbackPass; },
+    get mergeReadbackPass() { return driftRuntime.mergeReadbackPass; },
     get modelOverrides() { return modelOverrides; },
     get nativeBackgroundBackoff() { return nativeBackgroundBackoff; },
     get nativeCompletedAt() { return nativeCompletedAt; },
@@ -5300,7 +4853,7 @@ export async function startDaemon(opts: DaemonOptions) {
     if (!recoveryActive() || releasing || taskOpsInFlight !== 0 || tasks.checksPending() !== 0 || piCallsInFlight() !== 0 || permissions.size !== 0 || starting.size !== 0 || requestedPeerStops.size !== 0 || rosterChanging !== undefined || !budget.recoverySettled || [...bus.peers.values()].filter(peer => !peer.id.includes("@")).some((peer) => recoveryBusy(peer) || ("recoveryReady" in peer && peer.recoveryReady !== true))) return false;
     if (tasks.guidanceProbesPending() !== 0) return false; // Active and uncertain fixture work retains its project lane.
     if (checkPending.size !== 0) return false;
-    if (mergeReadbackPass) return false; // A host readback awaiting GitHub must settle before recovery commits.
+    if (driftRuntime.mergeReadbackPass) return false; // A host readback awaiting GitHub must settle before recovery commits.
     if (tasks.autoPullsPending() !== 0) return false; // #785 P1c: an automatic backlog pull mid-admission would write after the commit's digest; its own line keeps the line above exact for scripts/seeds.json
     if (tasks.queuePressureRechecksPending() !== 0) return false;
     if (tasks.schedulesPending() !== 0) return false; // #512a: a scheduled run mid-admission (its PII screen is awaited) would write after the commit's digest; the hold fence refuses its write, and this waits for it to end
@@ -5736,7 +5289,7 @@ export async function startDaemon(opts: DaemonOptions) {
     pluginBundle: SERVER_JS,
     pendingRestart: allPendingRestart(),
     retainedConfig,
-    ...(agentDrift.length ? { agentDrift } : {}),
+    ...(driftRuntime.agentDrift.length ? { agentDrift: driftRuntime.agentDrift } : {}),
     ...(scheduleEntries().length ? { schedules: scheduleViews(scheduleEntries(), schedulesStore.rows(), scheduleNow(), tasks.openScheduled(), tasks.schedulesHeld() || opts.schedulesHeld?.() === true) } : {}),
     ...(() => { const warning = mainCheckoutWarning(opts.cwd, tasks.publicMetadataText, checkoutBranch); return warning ? { mainCheckout: warning } : {}; })(),
     startModes: Object.fromEntries([...START_MODE_PEERS, ...configuredIds].map(peer => [peer, startModeOf(config.peers, peer, declarations, adapterCatalog)])),
@@ -7033,7 +6586,7 @@ export async function startDaemon(opts: DaemonOptions) {
         // One prompt's own counters (a sum over its provider calls), recorded as a usage event and never as a running total: `tokens` events and the hub token window stay as they were.
         onTurnUsage: (usage) => {
           if (bus.peers.get(peer) !== jcode) return;   // a replaced adapter's late result is not this peer's
-          event({ type: "usage", peer, source: "jcode_acp", id: `jcode:${runId}:${peer}:${++codexUsageSeq}`, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens,
+          event({ type: "usage", peer, source: "jcode_acp", id: `jcode:${runId}:${peer}:${++usageRuntime.codexUsageSeq}`, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens,
             ...(usage.cacheReadTokens !== undefined ? { cacheReadTokens: usage.cacheReadTokens } : {}), ...(usage.cacheWriteTokens !== undefined ? { cacheWriteTokens: usage.cacheWriteTokens } : {}), ...taskAttribution(peer) });
         } }) }) as JcodePeer;
       if (isFixedBuiltinDefinition(adapter)) modelAcpOwners.set(jcode, jcode);
@@ -7221,7 +6774,7 @@ export async function startDaemon(opts: DaemonOptions) {
         // #683 U1: the same update split into Codex's own kinds, next to the unchanged `tokens` event. One record per update:
         // the id names the hub run, peer and a per-run sequence, so it is unique across restarts. It never carries the native thread: usage telemetry has no session id (docs/events.md).
         onTokenBreakdown: delta => {
-          event({ type: "usage", peer, source: "codex_appserver", id: `codex:${runId}:${peer}:${++codexUsageSeq}`, inputTokens: delta.input, cacheReadTokens: delta.cachedInput,
+          event({ type: "usage", peer, source: "codex_appserver", id: `codex:${runId}:${peer}:${++usageRuntime.codexUsageSeq}`, inputTokens: delta.input, cacheReadTokens: delta.cachedInput,
             outputTokens: delta.output, reasoningTokens: delta.reasoning, totalTokens: delta.total, ...taskAttribution(peer) });
         },
         contextReader: adapter.budget?.context,
@@ -7768,7 +7321,7 @@ export async function startDaemon(opts: DaemonOptions) {
           if (bus.peers.get(peer) !== implementer) return;
           const normalized = normalizeUsage(usage), total = claudeReportedTokens(normalized);
           if (total !== undefined) addTokens(peer, total, task);
-          event({ type: "usage", peer, source: "claude_result", id: `${runId}:${peer}:${++codexUsageSeq}`, ...normalized,
+          event({ type: "usage", peer, source: "claude_result", id: `${runId}:${peer}:${++usageRuntime.codexUsageSeq}`, ...normalized,
             ...(total !== undefined ? { totalTokens: total } : {}), ...taskAttribution(peer, task) });
         }, notify,
       }) });
@@ -9551,7 +9104,7 @@ export async function startDaemon(opts: DaemonOptions) {
     stopMergeReadbackSchedule();
     clearInterval(sweepTimer);
     clearMemorySyncTimers();
-    clearInterval(schedulesTimer);
+    clearInterval(scheduleRuntime.schedulesTimer);
     tasks.stopCiWatchers(); // #785 P1b: no per-head CI watcher outlives the hub
     if (arevTimer) clearInterval(arevTimer);
     await arevReviewer?.stop(); // #2004: a run in flight ends before the board closes
@@ -9564,9 +9117,9 @@ export async function startDaemon(opts: DaemonOptions) {
     try {
       // A schedule or study admission may be inside its PII screen: `stopping` is set, so its fence refuses the write when the screen returns. Wait for it (bounded, the screen has
       // its own timeout) before the peers stop, the board closes and the store closes, so no admission runs against a closed database.
-      if (schedulesPass || manualSchedulePasses.size || tasks.studiesPending() !== 0 || tasks.reviewCommentsPending() !== 0) {
+      if (scheduleRuntime.schedulesPass || manualSchedulePasses.size || tasks.studiesPending() !== 0 || tasks.reviewCommentsPending() !== 0) {
         let timer: ReturnType<typeof setTimeout> | undefined;
-        await Promise.race([Promise.all([schedulesPass?.catch(() => undefined), ...manualSchedulePasses, studiesStopped, reviewCommentsStopped]), new Promise<void>(resolve => { timer = setTimeout(resolve, 5_000); timer.unref?.(); })]);
+        await Promise.race([Promise.all([scheduleRuntime.schedulesPass?.catch(() => undefined), ...manualSchedulePasses, studiesStopped, reviewCommentsStopped]), new Promise<void>(resolve => { timer = setTimeout(resolve, 5_000); timer.unref?.(); })]);
         clearTimeout(timer);
       }
       await Promise.all([terminalReadsStopped, codeFactsStopped, implementerShellStopped, roomsStopped]);
@@ -9584,7 +9137,7 @@ export async function startDaemon(opts: DaemonOptions) {
       // logged and shutdown finishes anyway, or the process ignores SIGTERM forever.
       for (const exit of exits) if (exit.status === "rejected") log(`peer stop failed during shutdown: ${(exit.reason as Error)?.message ?? exit.reason}`);
       await runnerStopped;
-      await mergeReadbackPass;
+      await driftRuntime.mergeReadbackPass;
       await Promise.all([...modelRelays.values()].map(relay => relay.close()));
       await egress?.close();
       await webEgress?.close();
