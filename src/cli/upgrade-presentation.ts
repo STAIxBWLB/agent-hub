@@ -11,7 +11,7 @@ export interface RecoveryPresentationOptions {
   verbose?: boolean;
   now(): number;
 }
-export type StepPresentationStatus = "done" | "running" | "waiting" | "blocked";
+type StepPresentationStatus = "done" | "running" | "waiting" | "blocked";
 export interface MenuPresentationItem {
   key: string;
   label: string;

@@ -37,6 +37,7 @@ function publish(capture: Capture, exitCode: number, firstLine: string, complete
 }
 
 /** Preloaded only in the hub CLI child, not its native child. TTY descriptors/properties stay unchanged. */
+// used-by: test/recovery-launch.test.ts
 export function captureLaunchExit(capture: Capture): void {
   let first = Buffer.alloc(0), complete = false;
   const collect = (bytes: Buffer) => {

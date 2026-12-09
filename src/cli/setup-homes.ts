@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 const marketplaceRemovalRefusal = (home: string, detail: string) => new Error(`Claude setup refused marketplace removal in ${JSON.stringify(home)}; non-user plugin rows were preserved. ${detail}. Selected home plugin inventory: ${JSON.stringify(join(home, "plugins/installed_plugins.json"))}.`);
 
+// used-by: test/setup-homes.test.ts
 export interface SetupHomesPorts {
   env: NodeJS.ProcessEnv;
   packageRoot: string;

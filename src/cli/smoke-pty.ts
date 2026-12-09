@@ -4,6 +4,7 @@ import { shellQuote } from "./shell-quote.ts";
 import type { ChildProcess } from "node:child_process";
 import { stopOwnedProcess, trackGroup } from "../hub/child-process.ts";
 
+// used-by: test/smoke-pty.test.ts
 export const MAX_PTY_OUTPUT_BYTES = 1024 * 1024;
 const MIN_TIMEOUT_MS = 100;
 const MAX_TIMEOUT_MS = 120_000;
@@ -62,6 +63,7 @@ export function runPty(argv: readonly string[], options: PtyOptions): Promise<Pt
  * `runPty` with the launcher named by the caller. Only code can reach it (a test names a bridge that ignores SIGTERM or never exits); no config key, request or environment variable does, so the
  * bridge a hub runs is always `commandFor`'s.
  */
+// used-by: test/smoke-pty.test.ts
 export async function runPtyWith(launcher: (argv: readonly string[]) => string[], argv: readonly string[], options: PtyOptions): Promise<PtyResult> {
   validate(argv, options);
   const started = Date.now();

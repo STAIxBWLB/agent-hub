@@ -14,6 +14,7 @@ import { join, resolve } from "node:path";
  */
 
 /** One settled row from the hub's `worktrees` reply, resolved against the project root by `rowFromReply`; `head` and `locked` come from git here, never from the daemon. */
+// used-by: test/worktree-tidy.test.ts
 export interface TidyRow { path: string; shown: string; branch: string | null; head: string; locked: boolean; reason: string; instance: boolean; taskState?: string;
   /** The branch THIS process read from git's own list (`null` when detached), as opposed to `branch`, which is the daemon's word. They must agree or the row is refused. */
   liveBranch?: string | null }
@@ -25,9 +26,11 @@ interface TidyPlan { entries: TidyEntry[]; removable: TidyEntry[]; fingerprint: 
 export interface TidyGit { run(cwd: string, args: string[]): { status: number | null; stdout: string } | undefined }
 
 /** The only two removal argv shapes. A word outside them, a flag, or a path that starts with `-` refuses before git runs. */
+// used-by: test/worktree-tidy.test.ts
 export function removalArgv(root: string, path: string, branch: string): [string[], string[]] {
   return [["-C", root, "worktree", "remove", path], ["-C", root, "branch", "-d", branch]];
 }
+// used-by: test/worktree-tidy.test.ts
 export function assertRemovalArgv(argv: readonly string[]): void {
   const [, , verb, action, target] = argv;
   const worktree = argv.length === 5 && argv[0] === "-C" && verb === "worktree" && action === "remove";
@@ -44,6 +47,7 @@ const raw = (r: { status: number | null; stdout: string } | undefined): string |
  * The refusal reasons for one settled row, from read-only git. Every check that cannot be answered refuses ("git could not tell"): unknown is never safe.
  * Rows the daemon already shelved as `parked` still pass through these checks: parking is the person's wish to hide a row, not proof it is safe to delete.
  */
+// used-by: test/worktree-tidy.test.ts
 export function refusals(row: TidyRow, root: string, git: TidyGit, defaultBranch: string | undefined, exists: (path: string) => boolean = p => { try { return statSync(p).isDirectory(); } catch { return false; } }): RefusalReason[] {
   const why: RefusalReason[] = [];
   if (row.path === root) return ["main checkout"];
@@ -75,6 +79,7 @@ export function refusals(row: TidyRow, root: string, git: TidyGit, defaultBranch
 }
 
 /** The repository's default branch from its origin HEAD, else `main` or `master` when exactly one exists locally. Read-only. */
+// used-by: test/worktree-tidy.test.ts
 export function defaultBranchOf(root: string, git: TidyGit): string | undefined {
   const head = out(git.run(root, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]));
   if (head && /^[A-Za-z0-9._-]+\/[A-Za-z0-9._/-]+$/.test(head)) return head;
@@ -83,6 +88,7 @@ export function defaultBranchOf(root: string, git: TidyGit): string | undefined 
 }
 
 /** The fingerprint covers every row's path, branch, HEAD and refusals, in path order: any change to the set or to a row changes it. */
+// used-by: test/worktree-tidy.test.ts
 export function fingerprintOf(entries: readonly { path: string; branch: string | null; head: string; refused: readonly string[]; liveBranch?: string | null }[]): string {
   const hash = createHash("sha256");
   for (const e of [...entries].sort((a, b) => a.path.localeCompare(b.path))) hash.update(JSON.stringify([e.path, e.branch, e.liveBranch ?? null, e.head, [...e.refused].sort()])).update("\n");

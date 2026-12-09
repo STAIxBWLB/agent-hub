@@ -15,6 +15,7 @@ const RUNNER_APPEARS_MS = 10_000;
  * several of those; past it the command fails and names the status command, leaving the operation to its runner.
  * ponytail: a fixed cap; read it from a recovery setting if a longer upgrade needs it.
  */
+// used-by: test/upgrade-stopped-retarget.test.ts
 export const OPERATION_WAIT_MS = 2 * 60 * 60 * 1000;
 
 /**

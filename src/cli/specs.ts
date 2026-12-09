@@ -77,6 +77,7 @@ function prepareStamps(root: string, rows: readonly SpecsStampRow[]): PreparedSt
 }
 
 /** What `ahub specs stamp` needs from its surroundings: whether a person is at a terminal, and a yes/no question to ask them. Tests pass their own. */
+// used-by: test/specs-stamp.test.ts
 export interface SpecsStampTerminal { isTTY: boolean; ask(question: string): Promise<boolean> }
 
 const STAMP_USAGE = "usage: ahub specs stamp <id-or-document>... [--yes]";

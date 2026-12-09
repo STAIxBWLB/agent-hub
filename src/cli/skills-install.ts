@@ -17,6 +17,7 @@ import { VERSION } from "../version.ts";
 
 export { hostSkillDir, SKILL_HOSTS, type SkillHost };
 
+// used-by: test/skills-install.test.ts
 export const SKILL_MARKER = ".ahub-skill.json";
 const SKILL_TOOL = "agent-hub";
 
