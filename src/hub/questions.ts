@@ -17,7 +17,8 @@ export const QUESTION_SURFACES = ["terminal", "console", "dashboard", "acon", "c
 export type QuestionSurface = (typeof QUESTION_SURFACES)[number];
 
 const MAX_QUESTIONS = 4, MAX_OPTIONS = 8, MIN_OPTIONS = 2;
-const MAX_PROMPT = 500, MAX_LABEL = 80, MAX_DESCRIPTION = 240, MAX_OTHER = 500;
+const MAX_PROMPT = 500, MAX_LABEL = 80, MAX_DESCRIPTION = 240;
+export const MAX_OTHER = 500;
 const MAX_INSTRUCTION = 500;
 /** Bounds on rows that can wait at once: one peer cannot fill the inbox, and the whole table stays small. */
 // used-by: test/questions.test.ts
