@@ -71,17 +71,18 @@ test("first use and expired success wait for the same fresh in-flight probe", as
 });
 
 
+class RouteOfferPeer extends BasePeer {
+  readonly offers: Envelope[] = [];
+  async start() { this.setState("idle"); }
+  async stop() { this.setState("offline"); }
+  async deliver(envelopes: Envelope[]) { this.offers.push(...envelopes); }
+}
+
 test("held work is re-offered exactly once after recovery releases it", async () => {
-  class Peer extends BasePeer {
-    readonly offers: Envelope[] = [];
-    async start() { this.setState("idle"); }
-    async stop() { this.setState("offline"); }
-    async deliver(envelopes: Envelope[]) { this.offers.push(...envelopes); }
-  }
   const dir = mkdtempSync(join(tmpdir(), "pi-route-board-"));
   const board = new Board(join(dir, "board.db"));
   const bus = new Bus({ batchMs: 0 });
-  const peer = new Peer("codex");
+  const peer = new RouteOfferPeer("codex");
   bus.add(peer);
   await peer.start();
   let ready = false;
@@ -112,6 +113,48 @@ test("held work is re-offered exactly once after recovery releases it", async ()
     expect(board.get(task.id)?.owner).toBe("codex");
     expect(peer.offers.filter(env => env.kind === "task")).toHaveLength(1);
     expect(board.stalls()).toEqual([]);
+  } finally {
+    await peer.stop();
+    bus.closeJournal();
+    board.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a persisted route hold survives hub restart and produces one offer after the route recovers", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-route-restart-"));
+  const database = join(dir, "board.db");
+  let board = new Board(database);
+  const bus = new Bus({ batchMs: 0 });
+  const peer = new RouteOfferPeer("codex");
+  bus.add(peer);
+  let ready = false;
+  const tasksFor = (board: Board) => new Tasks({
+    board, bus, cwd: dir, project: "route-probe", routing: () => loadRouting(dir),
+    ownerRouteReady: () => ready, notify: () => {},
+  });
+  try {
+    await peer.start();
+    const { id } = await tasksFor(board).propose("user", { title: "route held across restart", class: "implement", owner: "codex" });
+    expect(board.get(id)?.owner).toBeNull();
+    expect(board.stall(id)?.cause.code).toBe("route_unavailable");
+
+    await peer.stop();
+    board.close();
+    board = new Board(database);
+    const restored = tasksFor(board);
+    await restored.releaseReady();
+    expect(board.stall(id)?.cause.code).toBe("route_unavailable");
+    expect(peer.offers).toEqual([]);
+
+    await peer.start();
+    ready = true;
+    await restored.retryRouteOffers();
+    await restored.retryRouteOffers();
+    await untilExpectDeadline3000Sleep5P1(() => peer.offers.some(env => env.kind === "task"));
+    expect(board.get(id)?.owner).toBe("codex");
+    expect(peer.offers.filter(env => env.kind === "task")).toHaveLength(1);
+    expect(board.stall(id)).toBeUndefined();
   } finally {
     await peer.stop();
     bus.closeJournal();

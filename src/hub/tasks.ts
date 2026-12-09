@@ -629,6 +629,11 @@ export class Tasks {
   private readonly specs: SpecDomain;
 
   constructor(private readonly d: TasksDeps) {
+    if (d.ownerRouteReady) {
+      for (const stall of d.board.stalls()) {
+        if (stall.cause.code === "route_unavailable" && this.routeOfferPending(d.board.get(stall.task))) this.routeHeld.add(stall.task);
+      }
+    }
     // #1830 S4a: a host property is read through a getter so it is the value at the call, never one captured here.
     const host = this;
     this.study = new StudyDomain(d, {
@@ -3834,6 +3839,8 @@ export class Tasks {
     return refusal && !(automatic && isQueuePressureCode(refusal.code)) ? { kind: "reservation", peer: refusal.peer, code: persisted(refusal.code) } : { kind: "no-eligible-peer", code: pressure ? persisted(pressure.code) : "unavailable", refusals: admission.refusals?.filter(row => row.role === "owner").map(({ peer, code }) => ({ peer, code: persisted(code) })).sort((a, b) => a.peer.localeCompare(b.peer)) ?? [] };
   }
   private reportStall(task: Task, cause: TaskStall["cause"], now = Date.now(), description?: string): void {
+    // A temporary admission failure during startup must not overwrite the saved retry marker.
+    if (this.routeHeld.has(task.id) && cause.code !== "route_unavailable" && (cause.kind === "no-eligible-peer" || cause.kind === "reservation")) return;
     const stall: TaskStall = { task: task.id, cause, signature: JSON.stringify(cause), replanRevision: task.planningRevision ?? 0, at: now };
     if (!this.d.board.recordStall(stall)) return;
     if (cause.kind === "no-eligible-peer" && isQueuePressureCode(cause.code)) this.markQueuePressureCandidate();
@@ -4026,13 +4033,16 @@ export class Tasks {
   private readonly routeHeld = new Set<number>();
   private retryingRouteOffers = false;
 
+  private routeOfferPending(task: Task | undefined): boolean {
+    return !!task && task.state === "proposed" && !task.owner && !task.needsPerson && !this.personUnassigned(task);
+  }
+
   async retryRouteOffers(): Promise<void> {
     if (this.routeHeld.size === 0 || this.retryingRouteOffers || this.schedulesHeld()) return;
     this.retryingRouteOffers = true;
     try {
       for (const id of this.routeHeld) {
-        const task = this.d.board.get(id);
-        if (!task || task.state !== "proposed" || task.owner || task.needsPerson || this.personUnassigned(task)) this.routeHeld.delete(id);
+        if (!this.routeOfferPending(this.d.board.get(id))) this.routeHeld.delete(id);
       }
       if (this.routeHeld.size) await this.releaseReady(true);
     } finally {
