@@ -86,6 +86,7 @@ for (const scope of ["relative", "absolute", "canonical"] as const) test.skipIf(
     expect(snapshotBytes(repoOf(f.project)!, baseline!, "paper.docx")).toEqual(document("BASELINE"));
   } finally { turns.close(); }
   writeFileSync(join(f.worktree, "paper.docx"), document("OWN_WORKTREE_REVISION"));
+  await f.op("task_assign", { id, peer: "claude", role: "reviewer" });
   await f.op("hub_task_done", { id, summary: "document updated" });
   await until(() => f.reviewer.got.some(env => env.kind === "review" && env.refs?.task === String(id)), "public review notice delivered");
   const notice = f.reviewer.got.find(env => env.kind === "review" && env.refs?.task === String(id))!;
@@ -115,6 +116,7 @@ test.skipIf(process.platform !== "darwin")("worktree document projection cannot 
     expect(snapshotBytes(repoOf(f.project)!, baseline!, "private-source.txt")).toBeNull();
   } finally { turns.close(); }
   writeFileSync(join(f.worktree, "paper.docx"), document("OWN_WORKTREE_REVISION"));
+  await f.op("task_assign", { id, peer: "claude", role: "reviewer" });
   await f.op("hub_task_done", { id, summary: "document updated" });
   await until(() => f.reviewer.got.some(env => env.kind === "review" && env.refs?.task === String(id)), "public privacy-probe review notice delivered");
   const notice = f.reviewer.got.find(env => env.kind === "review" && env.refs?.task === String(id))!;
@@ -135,6 +137,7 @@ test.skipIf(process.platform !== "darwin")("nonprivate worktree review omits a p
   const id = Number(proposed.text.match(/task #(\d+)/)![1]);
   await until(() => f.daemon.bus.stateOf(f.instance) === "idle", "public assignment settled");
   writeFileSync(join(f.worktree, "paper.docx"), document("PRIVATE_DOCUMENT_REVISION"));
+  await f.op("task_assign", { id, peer: "claude", role: "reviewer" });
   await f.op("hub_task_done", { id, summary: "public work completed" });
   await until(() => f.reviewer.got.some(env => env.kind === "review" && env.refs?.task === String(id)), "nonprivate review delivered");
   const notice = f.reviewer.got.find(env => env.kind === "review" && env.refs?.task === String(id))!;
