@@ -31,8 +31,11 @@ test("the vendored connection policy equals the texts the relay returns for the 
   for (const [code, text] of rows) expect(text, code).toBe(policy.codes[code]!);
 });
 
-test("the legacy bridge the note names is the bundled plugin entry that exists", () => {
+test("the legacy fallback names the bundled relay, its repeated startup and the session exception", () => {
   expect(note).toContain("the arguments `run`, `<CLAUDE_PLUGIN_ROOT>/server.js`");
+  expect(note).toContain("`server.js` is the bundle of this same relay, not the bridge");
+  expect(note).toContain("combined startup bound six seconds");
+  expect(note).toContain("a session relay, whose resolved root is empty, skips that check");
   expect(note).toContain("CLAUDE_PLUGIN_ROOT");
   expect(existsSync(join(ROOT, "plugins", "agent-hub", "server.js"))).toBe(true);
 });
