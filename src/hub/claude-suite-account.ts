@@ -38,9 +38,11 @@ interface ClaudeUsageReading {
 }
 
 export function createClaudeSuiteAccounts(log: (line: string) => void) {
-  const launches = new Map<string, { launchId: string; label?: string; tag?: string; reported: boolean; seen?: number }>();
+  type Launch = { launchId: string; label?: string; tag?: string; reported: boolean; seen?: number };
+  const launches = new Map<string, Launch>();
+  const staged = new WeakMap<object, Launch>();
   return {
-    attach(peer: string, launchId: string, recorded: ClaudeSuiteAccount, home: unknown, kind: string, accounts: Accounts | undefined): string | undefined {
+    stage(socket: object, peer: string, launchId: string, recorded: ClaudeSuiteAccount, home: unknown, kind: string, accounts: Accounts | undefined): string | undefined {
       const declared = labelForHome(home, kind, accounts);
       const reserved = Object.hasOwn(accounts ?? {}, recorded.label) ? accounts?.[recorded.label] : undefined;
       const proven = typeof home === "string" && claudeSuiteAccount(recorded.label, home)?.homeProof === recorded.homeProof;
@@ -52,8 +54,13 @@ export function createClaudeSuiteAccounts(log: (line: string) => void) {
         log(proven ? "Suite Claude account label conflicts with hub account configuration. Using the configured lookup. Check accounts in .agenthub/config.local.json."
           : "Suite Claude account home did not match launch evidence. Using the configured lookup. Check CLAUDE_CONFIG_DIR before relaunching.");
       }
-      launches.set(peer, { launchId, ...(label ? { label, tag: homeTag(home as string) } : {}), reported: reported || !label });
+      staged.set(socket, { launchId, ...(label ? { label, tag: homeTag(home as string) } : {}), reported: reported || !label });
       return label;
+    },
+    activate(socket: object, peer: string): void {
+      const launch = staged.get(socket);
+      if (launch) launches.set(peer, launch);
+      else launches.delete(peer);
     },
     poll(stateDir: string, report: (label: string, usage: ClaudeUsageReading, at: number) => void): void {
       for (const [peer, launch] of launches) {

@@ -360,3 +360,54 @@ test("a persisted Claude task resumes on the launcher account after the suite pl
     f.close();
   }
 }, 10_000);
+
+test("a Claude standby leaves the active suite account intact until takeover", async () => {
+  const root = realPath(mkdtempSync(join(tmpdir(), "ahub-suite-standby-")));
+  const stateDir = join(root, "state");
+  let hub: Awaited<ReturnType<typeof startDaemon>> | undefined;
+  const clients: ControlClient[] = [];
+  try {
+    hub = await startDaemon({ cwd: root, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, claudeUsagePollMs: 20,
+      config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false },
+        pi: { ...DEFAULT_CONFIG.pi, auto_start: false } } });
+    const instanceId = readControl(stateDir)!.instanceId;
+    const connect = async (label: string, used: number) => {
+      const home = join(root, label), launchId = randomUUID();
+      mkdirSync(home);
+      writeFileSync(join(stateDir, claudeStateFile("claude-launch", "claude")), JSON.stringify({
+        instanceId, launchId, suiteAccount: claudeSuiteAccount(label, home),
+      }), { mode: 0o600 });
+      const client = await ControlClient.connect(stateDir, { role: "peer", peer: "claude", projectRoot: root, home, launchId, retainStandby: true });
+      clients.push(client);
+      const tag = homeTag(home);
+      return { client, writeUsage: () => writeFileSync(join(stateDir, `claude-usage.${tag}.json`), JSON.stringify({
+        peer: "claude", launchId, home: tag, at: Date.now(), rate_limits: { five_hour: { used_percentage: used, resets_at: Date.now() + 60_000 } },
+      })) };
+    };
+    const active = await connect("work", 29);
+    const person = await ControlClient.connect(stateDir, { role: "console", projectRoot: root });
+    clients.push(person);
+    const waitFor = async (predicate: () => boolean | Promise<boolean>) => {
+      const deadline = Date.now() + 2500;
+      while (Date.now() < deadline) {
+        if (await predicate()) return;
+        await Bun.sleep(20);
+      }
+      expect(await predicate()).toBe(true);
+    };
+    const rate = async (label: string) => (await person.request({ t: "budget" })).budget[`claude:${label}`]?.windows[0]?.used;
+    await waitFor(() => hub!.bus.stateOf("claude") === "idle");
+    const standby = await connect("personal", 46);
+    expect(standby.client.standby).toBe(true);
+    active.writeUsage();
+    standby.writeUsage();
+    await waitFor(async () => await rate("work") === 0.29);
+    expect(await rate("personal")).toBeUndefined();
+    expect(await person.request({ t: "peer_takeover", peer: "claude", standbyId: standby.client.standbyId })).toMatchObject({ ok: true });
+    await waitFor(async () => await rate("personal") === 0.46);
+  } finally {
+    for (const client of clients) client.close();
+    await hub?.stop();
+    rmSync(root, { force: true, recursive: true });
+  }
+}, 10_000);

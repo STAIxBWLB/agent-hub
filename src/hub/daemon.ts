@@ -3089,6 +3089,7 @@ export async function startDaemon(opts: DaemonOptions) {
       refreshChannelExecutionOwner(peer, socket);
       if (!claim.isCurrent() || !channelTakeoverAdmission(peerId, socket)) return;
       if (!claim.attach()) return;
+      claudeSuiteAccounts.activate(socket, peerId);
       writeStatus();
     }).catch(() => {
       if (claim.isCurrent()) socket.close(4000, "peer takeover preface is unavailable; retry after the hub recovers");
@@ -7760,7 +7761,7 @@ export async function startDaemon(opts: DaemonOptions) {
           const kind = definitionOf(c.peer)?.budget?.account ?? declarations[c.peer]?.kind ?? c.peer;
           const launchId = c.launchId;
           const receipt = claudeLaunchProof.suiteAccount(c.peer, launchId);
-          const suiteLabel = launchId && receipt ? claudeSuiteAccounts.attach(c.peer, launchId, receipt, msg.home, kind, config.accounts) : undefined;
+          const suiteLabel = launchId && receipt ? claudeSuiteAccounts.stage(sock, c.peer, launchId, receipt, msg.home, kind, config.accounts) : undefined;
           const label = suiteLabel ?? labelForHome(msg.home, kind, config.accounts);
           if (label !== DEFAULT_ACCOUNT_LABEL) sock.data.accountLabel = label; else delete sock.data.accountLabel;
         }
@@ -7786,6 +7787,7 @@ export async function startDaemon(opts: DaemonOptions) {
           writeStatus(); // the claim has to be visible before the preface, or a standing-by session takes the id back
           void ensurePreface(c.peer).finally(() => {
             if (sock.readyState === WebSocket.OPEN && membershipAllowed(c.peer!)) ws.attach(sock);
+            if (ws.owns(sock)) claudeSuiteAccounts.activate(sock, c.peer!);
             // Important work queued while no session held the id gets its nudge now (#398); a push session ignores it.
             const important = ws.owns(sock) ? bus.queuedImportant(c.peer!) : 0;
             if (important) ws.notifyQueued({ queued: bus.queued(c.peer!), important });
