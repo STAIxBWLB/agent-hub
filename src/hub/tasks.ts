@@ -1,6 +1,7 @@
 import { REMEMBERED } from "./adec-triage.ts";
 import { ESCALATE_AFTER } from "./operational-settings.ts";
-import { conductorPeer, requireConductor } from "./conductor.ts";
+import { conductorPeer } from "./conductor-peer.ts";
+import { requireConductor, taskShowAllowed } from "./conductor-access.ts";
 import { managedTaskPullRequest, postTaskPullRequestReply, readTaskPullRequest, type TaskPullRequestView } from "./task-pr.ts";
 import { type Milestone, type MilestoneLinkKind, type MilestonePatch, type MilestoneState, type MilestoneSuggestion, type DecomposePart, type DecomposeIntake, type MilestoneDecomposition } from "./roadmap.ts";
 import { type MilestoneView, type RoadmapSnapshot } from "./roadmap-view.ts";
@@ -12,7 +13,6 @@ import { type PublishPlanPart } from "./roadmap-decompose.ts";
 import { type GuidanceProbeStore } from "./guidance-probe-store.ts";
 import { type ProbeStoredState, type ProbeSlot, type GuidanceProbeFakePorts, type ProbeWorkerFramePreparer } from "./guidance-probes.ts";
 import { buildEntryDiagnostic } from "./build-entry.ts";
-import { taskShowAllowed } from "./conductor.ts";
 import type { JournalDelivery } from "./delivery-journal.ts";
 import { inventoryBinding, parseSynthesisManifest, synthesisManifestHash, type SynthesisManifestV1, type SynthesisCurrent, type SynthesisReadiness } from "./synthesis-readiness.ts";
 import { parseEvidenceRecord, parseEvidenceLink, evidenceLinkId, evidenceLinkCanonical, type EvidenceRecordInput, type EvidenceReceipt, type EvidenceLinkV1 } from "./research-evidence.ts";

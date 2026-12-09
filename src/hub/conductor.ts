@@ -5,7 +5,9 @@ import { openHubDatabase } from "./db-schema.ts";
 import type { Task } from "./board.ts";
 import { CONDUCTOR_TOOL_NAMES } from "./hub-tools.ts";
 import { HUB, sanitize, USER } from "./envelope.ts";
-import { OWNERSHIP_EVENTS, type TaskAssignmentRole } from "./tasks-types.ts";
+import { OWNERSHIP_EVENTS, type TaskAssignmentRole } from "./tasks.ts";
+import { requireAssign, requireConductor, taskShowAllowed } from "./conductor-access.ts";
+export { requireAssign, requireConductor, taskShowAllowed } from "./conductor-access.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
 import { conductorPeer, peerId } from "./conductor-peer.ts";
 export { conductorPeer };
@@ -37,19 +39,6 @@ export function publicPeerBudget(status: PublicBudgetStatus, nameable: (text: st
     ...(value.paused ? { paused: { since: value.paused.since, resetsAt: value.paused.resetsAt, reason: "quota" } } : {}),
     ...(value.paused && quotaAccountReading(value.accountUsage) ? { accountUsage: quotaAccountReading(value.accountUsage) } : {}),
   }]));
-}
-
-/** The role check always comes first; default-allow capabilities cannot grant a role. */
-export function requireConductor(peer: string, roles: unknown, capabilities: Record<string, unknown> = {}, assign = false, preEffect = false): void {
-  if (conductorPeer(roles) !== peer) throw new (preEffect ? PreEffectToolRefusal : Error)("this operation requires the explicit conductor role");
-  if (assign) requireAssign(peer, capabilities, preEffect);
-}
-
-/** A peer with an explicit capabilities list needs `assign` in it to move work. */
-function requireAssign(peer: string, capabilities: Record<string, unknown>, preEffect = false): void {
-  if (!Object.hasOwn(capabilities, peer)) return;
-  const caps = capabilities[peer];
-  if (!Array.isArray(caps) || !caps.includes("assign")) throw new (preEffect ? PreEffectToolRefusal : Error)(`${peer} requires assign capability for this operation`);
 }
 
 export interface ConductorHold { peer: string; actor: string; since: number }
@@ -187,14 +176,6 @@ const taskId = (v: unknown): number | undefined => {
   const n = typeof v === "number" ? v : typeof v === "string" && /^\s*\d+\s*$/.test(v) ? Number(v) : NaN;
   return Number.isSafeInteger(n) && n > 0 ? n : undefined;
 };
-
-/**
- * Who hub_task_show shows a task to: the conductor, the configured planner, and the task's own owner and reviewer; a staged backlog row
- * to none of them (#208, #263, #812 AC5). #933: `ahub deliverables` from an agent keeps only the rows this admits.
- */
-export function taskShowAllowed(actor: string, task: Pick<Task, "state" | "owner" | "reviewer">, roles: unknown, planner: boolean): boolean {
-  return task.state !== "backlog" && (conductorPeer(roles) === actor || task.owner === actor || task.reviewer === actor || planner);
-}
 
 export class Conductor {
   constructor(private readonly holds: ConductorHolds, private readonly hooks: ConductorHooks) {}
