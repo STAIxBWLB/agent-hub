@@ -1,0 +1,123 @@
+import { MERGE_READBACK_INTERVAL_MS } from "./sdlc-merge.ts";
+import { configuredCommands } from "../adapters/compat.ts";
+import { agentVersionsAsync } from "../cli/agents.ts";
+import { driftedAgents, noticeDrift, type DriftedAgent } from "./agent-drift.ts";
+import { type Board } from "./board.ts";
+import { HUB } from "./envelope.ts";
+import { conductorPeer } from "./conductor.ts";
+import { type Tasks } from "./tasks.ts";
+import { type Bus } from "./bus.ts";
+import { newEnvelope, sanitize } from "./envelope.ts";
+import { launcherOf, orcaExecutable } from "../cli/terminal-recovery.ts";
+import { OrcaPaneWatch, orcaAgentRunner } from "./orca-state.ts";
+import { type HubConfig } from "./config.ts";
+import type { DaemonOptions } from "./daemon.ts";
+
+interface DaemonDriftRuntimeScope {
+  readonly board: Board;
+  readonly bus: Bus;
+  readonly config: HubConfig;
+  readonly instanceId: string;
+  readonly log: (line: string) => void;
+  readonly opts: DaemonOptions;
+  readonly plannerPeers: () => string[];
+  readonly queueRoadmapNotices: (id?: number) => void;
+  readonly ready: boolean;
+  readonly recoveryActive: () => boolean;
+  readonly startupCleanup: (() => void | Promise<void>)[];
+  readonly stopping: boolean;
+  readonly tasks: Tasks;
+  readonly writeStatus: () => void;
+}
+
+export function createDaemonDriftRuntime(scope: DaemonDriftRuntimeScope) {
+  // #843 AC3: local agent CLI drift. One probe path (`agentVersionsAsync`, the one `ahub agents` shares), no network, no install.
+  let agentDrift: DriftedAgent[] = [];
+  let agentDriftRunning = false;
+  // The first probe is owed until one has run: a daemon that starts in recovery skips it, and the tick runs it once the hold releases.
+  let agentDriftOwed = true;
+  // A planner that is not attached yet gets it from the tick as soon as it is; a recorded marker is never sent twice.
+  const offerAgentDrift = () => noticeDrift(agentDrift, {
+    record: marker => scope.board.recordAgentDriftNotice(marker), forget: marker => scope.board.forgetAgentDriftNotice(marker),
+    planners: scope.plannerPeers, isRostered: peer => scope.bus.isRostered(peer), publish: env => scope.bus.publish(env),
+  });
+  const sweepAgentDrift = async () => {
+    const probe = scope.opts.agentDrift === true ? () => agentVersionsAsync(configuredCommands(scope.config)) : scope.opts.agentDrift || undefined;
+    if (!probe || agentDriftRunning || scope.stopping || scope.recoveryActive()) return;
+    agentDriftRunning = true;
+    agentDriftOwed = false;
+    try {
+      const drift = driftedAgents(await probe());
+      if (scope.stopping) return;
+      agentDrift = drift;
+      offerAgentDrift();
+      scope.writeStatus();
+    } catch { scope.log("agent CLI drift sweep failed; run ahub agents"); } finally { agentDriftRunning = false; }
+  };
+  const sweepAcceptedChannelDeliveries = () => {
+    if (!scope.ready || scope.stopping || scope.recoveryActive()) return;
+    const expired = scope.bus.expireAcceptedDeliveries(scope.opts.acceptedSettlementNow?.() ?? Date.now());
+    const conductor = conductorPeer(scope.config.roles);
+    if (!conductor || scope.config.conductor.feed === "off") return;
+    for (const row of expired) {
+      if (!row.notifyConductor) continue;
+      // Preserve a configured, rostered conductor destination even before its adapter starts.
+      try {
+        scope.bus.ensureKnownRecipientQueue(conductor);
+        const deliveryId = sanitize(row.id), peerId = sanitize(row.peer);
+        const targets = scope.bus.publish(newEnvelope(HUB, `Accepted delivery ${deliveryId} for ${peerId} timed out at revision ${row.revision}; inspect it with ahub queue show ${deliveryId} before resolving.`, {
+          to: [conductor], kind: "status", priority: "status", refs: { supervision: true, supervisionKey: `accepted-timeout:${row.id}:${row.revision}` },
+        }));
+        if (!targets.includes(conductor)) scope.log(`accepted delivery timeout notice publication unconfirmed; inspect ahub queue list --peer ${sanitize(conductor)} and ahub queue show ${deliveryId}`);
+      } catch { scope.log(`accepted delivery timeout notice publication unconfirmed; inspect ahub queue list --peer ${sanitize(conductor)} and ahub queue show ${sanitize(row.id)}`); }
+    }
+  };
+  let mergeReadbackPass: Promise<void> | undefined;
+  const mergeReadbackTick = () => {
+    scope.queueRoadmapNotices();
+    if (!mergeReadbackPass) mergeReadbackPass = scope.tasks.settleMergeReadbacks(Date.now()).catch(() => {}).finally(() => { mergeReadbackPass = undefined; });
+  };
+  const stopMergeReadbacks = scope.opts.mergeReadbackTrigger?.(mergeReadbackTick);
+  const mergeReadbackTimer = stopMergeReadbacks ? undefined : setInterval(mergeReadbackTick, MERGE_READBACK_INTERVAL_MS);
+  mergeReadbackTimer?.unref();
+  let mergeReadbackStopped = false;
+  const stopMergeReadbackSchedule = () => {
+    if (mergeReadbackStopped) return;
+    mergeReadbackStopped = true; stopMergeReadbacks?.();
+    if (mergeReadbackTimer) clearInterval(mergeReadbackTimer);
+  };
+  scope.startupCleanup.push(async () => { stopMergeReadbackSchedule(); await mergeReadbackPass; });
+  // #1811 T2: a delivery unaccepted for two minutes in a peer's recorded Orca pane asks Orca for that pane's state, at most once a minute per peer.
+  const paneWatch = new OrcaPaneWatch({ run: orcaAgentRunner(orcaExecutable) });
+  const paneTick = async () => {
+    if (scope.stopping || scope.recoveryActive()) return;
+    const before = JSON.stringify(paneWatch.blocked());
+    for (const id of [...scope.bus.peers.keys()]) {
+      const oldest = scope.bus.queueSummary(id).oldestQueuedAt;
+      let pane: { handle: string; paneKey: string; worktreeId: string } | undefined;
+      if (scope.stopping || scope.recoveryActive()) return;
+      if (paneWatch.due(oldest)) {
+        const found = await launcherOf(id, scope.opts.cwd, { stateDir: scope.opts.stateDir, instanceId: scope.instanceId }).catch(() => undefined);
+        const record = found?.state === "live" ? found.record : undefined;
+        if (record?.paneKey) pane = { handle: record.handle, paneKey: record.paneKey, worktreeId: record.worktreeId };
+      }
+      await paneWatch.check(id, oldest, pane);
+    }
+    if (before !== JSON.stringify(paneWatch.blocked())) scope.writeStatus();
+  };
+
+  return {
+    paneTick,
+    sweepAcceptedChannelDeliveries,
+    sweepAgentDrift,
+    get agentDriftOwed() { return agentDriftOwed; },
+    set agentDriftOwed(value: typeof agentDriftOwed) { agentDriftOwed = value; },
+    get agentDrift() { return agentDrift; },
+    set agentDrift(value: typeof agentDrift) { agentDrift = value; },
+    offerAgentDrift,
+    get mergeReadbackPass() { return mergeReadbackPass; },
+    set mergeReadbackPass(value: typeof mergeReadbackPass) { mergeReadbackPass = value; },
+    paneWatch,
+    stopMergeReadbackSchedule,
+  };
+}

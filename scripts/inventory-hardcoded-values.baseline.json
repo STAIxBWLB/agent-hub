@@ -410,8 +410,6 @@
   "src/hub/daemon.ts:publicReadValue:inline:value.length > 1000=1000#0",
   "src/hub/daemon.ts:questionTimer:inline:opts.questionSweepMs ?? 5_000=5_000#0",
   "src/hub/daemon.ts:quietDays:inline:config.worktrees?.quiet_days ?? 7=7#0",
-  "src/hub/daemon.ts:rescheduleSchedules:inline:opts.schedulesEveryMs ?? 60_000=60_000#0",
-  "src/hub/daemon.ts:runSchedulesOnce:inline:sanitize(run.reason ?? ).slice=160#0",
   "src/hub/daemon.ts:startDaemon:inline:opts.toolWriteReplayMaxEntries < 1=1#0",
   "src/hub/daemon.ts:startDaemon:inline:opts.toolWriteReplayMaxEntries > 512=512#0",
   "src/hub/daemon.ts:toolWriteCurrent:inline:markers.length > 64=64#0",
