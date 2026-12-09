@@ -3,7 +3,6 @@ import { createDaemonModelCommands } from "./daemon-model-commands.ts";
 import { createDaemonDeliverySettlement } from "./daemon-delivery-settlement.ts";
 import { createDaemonOwnerRelease } from "./daemon-owner-release.ts";
 import { createDaemonConflictTracking } from "./daemon-conflict-tracking.ts";
-import { createDaemonCrashRecovery } from "./daemon-crash-recovery.ts";
 import { createDaemonPermissionRequests } from "./daemon-permission-requests.ts";
 import { createDaemonHandoffRuntime } from "./daemon-handoff-runtime.ts";
 import { createDaemonCapabilityRuntime } from "./daemon-capability-runtime.ts";
@@ -236,7 +235,7 @@ import { parseResearchRunners } from "./research-runner.ts";
 import { benchReport, MIN_ATTEMPTS, readRuns, runSummary, type Measures, type RunSummary } from "./bench.ts";
 import { projectChain } from "@staix/agent-mem";
 import { Facts, FACTS_PREFIX } from "./facts.ts";
-import { lossNotice, openCrashNotices, readSessions, removeSessions, writeSessions, type CrashNotice } from "./crash.ts";
+import { crashPlan, lossNotice, openCrashNotices, readSessions, removeSessions, writeSessions, type CrashNotice, type SessionsFile } from "./crash.ts";
 import { soleWorktree, branchHeads, changedPaths, dirtySubmodules, submodulePaths, knownChangedPaths, hasTree, headState, headMoveCursor, incomingHeadPaths, snapshot, SnapshotBudgetExceeded, SnapshotCooldown, budgetNow, Turns, type SnapshotBudget, type HeadMoveCursor, type Repo } from "./snapshots.ts";
 import { readRecoveryWaivers, type RecoveryPhase, type RestartPeerSnapshot } from "./restart.ts";
 import { consumeRecoveryContinuity, readRecoveryContinuity, retireRecoveryContinuity } from "./recovery-continuity.ts";
@@ -5121,24 +5120,39 @@ export async function startDaemon(opts: DaemonOptions) {
       settlePiContinuity(); // the identical snapshot may already be durable; never retire after a failed write
     } catch (error) { log(`session record not written: ${(error as Error).message}`); }
   };
-  const crashRecoveryRuntime = createDaemonCrashRecovery({
-    get adapterCatalog() { return adapterCatalog; },
-    get archivedPiContinuity() { return archivedPiContinuity; },
-    get autoResume() { return autoResume; },
-    get crashNotices() { return crashNotices; },
-    get crashReported() { return crashReported; },
-    set crashReported(value: boolean) { crashReported = value; },
-    get declarations() { return declarations; },
-    get definitionOf() { return definitionOf; },
-    get isExternalInstance() { return isExternalInstance; },
-    get lost() { return lost; },
-    get notify() { return notify; },
-    get piAutoStart() { return piAutoStart; },
-    get startMode() { return startMode; },
-    get startPeer() { return startPeer; },
-    get writeStatus() { return writeStatus; },
-  });
-  const { recoverAfterCrash } = crashRecoveryRuntime;
+  const recoverAfterCrash = async (prev: SessionsFile) => {
+    // `peer` marks a line that asks something of that peer's owner (it clears when the peer attaches); a line with neither is what recovery found or did and stays (#1082).
+    const report = (line: string, notice: { peer?: string; inFlight?: true } = {}, shown = line) => { crashNotices.push({ text: line, ...notice }); crashReported = true; notify(`crash recovery: ${shown}`); };
+    const lostCount = [...lost.values()].reduce((n, l) => n + l.length, 0);
+    report("the previous hub run stopped without shutting down", { inFlight: true }, `the previous hub run stopped without shutting down${lostCount ? `; ${lostCount} deliveries it had in flight are in needs_review (ahub queue list)` : ""}`);
+    const start = (peer: string, args: Parameters<typeof startPeer>[1]) => startPeer(peer, args).catch((e: Error) => ({ ok: false, error: e.message }));
+    for (const step of crashPlan(prev.peers, declarations, adapterCatalog)) {
+      if (isExternalInstance(step.peer)) { report(`${step.peer}: external module instance stays stopped; use an explicit same-binding start`, { peer: step.peer }); continue; }
+      if (!declarations[step.peer] && definitionOf(step.peer)?.session.restoreOnStart && archivedPiContinuity) { report("pi: archived continuity evidence holds crash-session resume and fresh fallback; pi.auto_start uses only the recorded archived session", { peer: step.peer }); continue; }
+      // `pi.auto_start` already asks for Pi (#66): its recorded headless session comes back, auto-resume or not, and a
+      // fresh one starts when that fails or there is nothing headless to resume. Pi runs on-prem: no cloud quota.
+      if (!declarations[step.peer] && definitionOf(step.peer)?.session.restoreOnStart && piAutoStart()) {
+        if (step.resume) {
+          const r = await start(step.peer, step.resume as Parameters<typeof startPeer>[1]);
+          if (r.ok) { report(`pi resumed (pi.auto_start): ${step.how}`); continue; }
+          report(`pi not resumed (${String(r.error)}); ${step.how}`); // what happened, true after a fresh start too: history. Whether Pi is back is the last line of this branch.
+        } else report(step.how);
+        // #269: a Pi that ran in a terminal is not replaced by a headless one unless headless is its start mode.
+        if (step.tui && startMode(step.peer) === "tui") { report("pi.auto_start starts no headless Pi in place of a terminal one: run the command above, or set peers.pi.start_mode to headless", { peer: step.peer }); continue; }
+        const fresh = await start(step.peer, { ...(step.fresh as Parameters<typeof startPeer>[1]), fresh: true });
+        const back = step.tui ? `; to go back to the recorded session, run ahub kill, start the hub without pi.auto_start, then the command above` : "";
+        report(fresh.ok ? `pi.auto_start started a fresh session${back}` : `pi.auto_start could not start Pi either (${String(fresh.error)})`, fresh.ok ? {} : { peer: step.peer });
+        continue;
+      }
+      if (!step.resume || !autoResume()) {
+        report(`${step.how}${step.resume ? " (recovery.auto_resume_after_crash is off)" : ""}`, { peer: step.peer });
+        continue;
+      }
+      const r = await start(step.peer, step.resume as Parameters<typeof startPeer>[1]);
+      report(r.ok ? `${step.peer} resumed: ${step.how}` : `${step.peer} not resumed (${String(r.error)}); ${step.how}`, r.ok ? {} : { peer: step.peer });
+    }
+    writeStatus();
+  };
 
   const tooled = new Map<string, number>(), attachedNow = new Set<string>();
   /** Detections still running (each bounded by its probe deadline): settled before shutdown writes research records. */

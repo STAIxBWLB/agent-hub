@@ -871,7 +871,7 @@
       "askedBy": "none",
       "note": "Per-launch native flags are separate: ahub claude --unattended skips every Claude permission check, hooks included, and ahub codex --unattended is refused under a non-ask mode.",
       "evidence": [
-        { "file": "src/hub/daemon.ts", "needle": "a classed call is never answered for the person, `--unattended` included" }
+        { "file": "src/hub/daemon-permission-requests.ts", "needle": "a classed call is never answered for the person, `--unattended` included" }
       ]
     },
     {
