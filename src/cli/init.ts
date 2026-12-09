@@ -26,6 +26,7 @@ const BEGIN = "<!-- AGENT_HUB:BEGIN (managed by `ahub init`, edits inside are ov
 const END = "<!-- AGENT_HUB:END -->";
 
 /** Insert or replace the managed block. Idempotent: text outside the markers is never touched. */
+// used-by: test/profiles.test.ts
 export function upsertBlock(existing: string, block: string): string {
   const managed = `${BEGIN}\n${block.trim()}\n${END}`;
   const start = existing.indexOf("<!-- AGENT_HUB:BEGIN");
@@ -35,6 +36,7 @@ export function upsertBlock(existing: string, block: string): string {
 }
 
 /** Drop the managed block and the blank lines around it. Text without a complete block is returned as is. */
+// used-by: test/cli.test.ts
 export function removeBlock(existing: string): string {
   const start = existing.indexOf("<!-- AGENT_HUB:BEGIN");
   const end = existing.indexOf(END, Math.max(start, 0));
@@ -46,7 +48,9 @@ export function removeBlock(existing: string): string {
 /** #1411: the files a repository either commits (the team shares roles and defaults) or keeps per checkout. */
 const SHARED_CONFIG = ["config.json", "routing.toml", "sdlc.toml"] as const;
 /** #1411: the managed block's role sentence, one per choice. The tracked one is the template's own text. */
+// used-by: test/init-track-config.test.ts
 export const ROLES_TRACKED = "`.agenthub/config.json` `roles` says who plans, implements, verifies and reviews.";
+// used-by: test/init-track-config.test.ts
 export const ROLES_UNTRACKED = "Roles are held by this checkout's hub, not by a file in the repository: `ahub roles` prints who plans, implements, verifies, reviews and conducts; your own roles are in your session instructions.";
 
 /**
@@ -54,6 +58,7 @@ export const ROLES_UNTRACKED = "Roles are held by this checkout's hub, not by a 
  * `source:line:pattern`, `null` when no rule ignores it, `undefined` when git cannot say (no repository). `-v` also reports a `!` rule that re-includes the path, with
  * exit 0, so the pattern decides.
  */
+// used-by: test/init-track-config.test.ts
 export function ignoreRule(cwd: string, path: string): string | null | undefined {
   const r = hubGitSync(["check-ignore", "-v", "-z", "--no-index", "--stdin"], { cwd, encoding: "utf8", timeout: 3000, input: `${path}\0` });
   if (r.status === 1) return null;
@@ -176,7 +181,7 @@ export function sharedConfigRow(cwd: string): { ok: true | undefined; detail: st
     : { ok: true, detail: `tracked: ${file} is committed and the AGENTS block points at it` };
 }
 
-export interface InitChange {
+interface InitChange {
   action: "create" | "modify" | "delete";
   path: string;
   reason: string;
@@ -202,6 +207,7 @@ const SPECS_END = "<!-- AGENT_HUB_SPECS:END -->";
  * #1064 T3: the design-specs instruction block, placed the way the release guard's is. On: insert it (at the end of the file) or replace it in place. Off: drop it and the blank
  * lines around it, and nothing else. Text outside the markers is never touched, and incomplete markers are refused (nothing is guessed about where a half block ends).
  */
+// used-by: test/repository-specs-block.test.ts
 export function specsBlock(existing: string, enabled: boolean): string {
   const start = existing.indexOf("<!-- AGENT_HUB_SPECS:BEGIN"), end = existing.indexOf(SPECS_END, Math.max(start, 0));
   if (start >= 0 !== end > start || start < 0 && existing.includes(SPECS_END)) throw new Error("the AGENT_HUB_SPECS markers in AGENTS.md are incomplete; fix or remove the half block in your editor, then run ahub init again; nothing was written");

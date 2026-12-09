@@ -20,6 +20,7 @@ import { START_AGENTS_ALLOWED, START_AGENTS_DEFAULT } from "../hub/start-agents.
 import { NO_CONDUCTOR, PERSON_REVIEWS, ROLE_FLAGS, eligiblePeers, parseRoleFlag, roleKeyOf, type RoleFlag } from "./init-roles.ts";
 
 /** What a prompt needs from its surroundings. `ask` resolves to `null` at the end of input and after Ctrl-C (the caller turns both into `null`); it never throws for either. */
+// used-by: test/init-prompt.test.ts
 export interface InitPromptPorts {
   ask(question: string): Promise<string | null>;
   print(line: string): void;
@@ -56,6 +57,7 @@ interface InitQuestion {
  */
 const TEMPLATE = JSON.parse(readFileSync(join(import.meta.dir, "..", "..", "templates", "config.json"), "utf8")) as Record<string, unknown>;
 const at = (doc: unknown, path: readonly string[]): unknown => path.reduce<unknown>((node, key) => node && typeof node === "object" ? (node as Record<string, unknown>)[key] : undefined, doc);
+// used-by: test/init-prompt.test.ts
 export function shownDefault(id: string): string {
   const row = INIT_SETTINGS.find(entry => entry.id === id);
   if (!row) throw new Error(`no init setting ${id}`);
@@ -101,6 +103,7 @@ interface InitQuestionContext {
  * The questions, in the order of the spec's table: profile, agents, specs, spec review, SDLC, coordination, memory, snapshots, each adapter's enable switch, machine autonomy, release
  * guard and shadow history. A settings row is asked only while `INIT_SETTINGS` has it, and a row the table gains is caught by the test that compares the two.
  */
+// used-by: test/init-prompt.test.ts
 export function initQuestions(context: InitQuestionContext = {}): InitQuestion[] {
   const ids = new Set(INIT_SETTINGS.map(row => row.id));
   const packs = context.packs ?? [];
@@ -159,6 +162,7 @@ function shippedHolders(role: "conductor" | "planner" | "reviewer"): string {
 }
 
 /** The question line: `label (a|b|c) [default]: `. */
+// used-by: test/init-prompt.test.ts
 export const questionLine = (question: InitQuestion): string => `${question.label} (${question.choices}) [${question.shown}]: `;
 
 /**
