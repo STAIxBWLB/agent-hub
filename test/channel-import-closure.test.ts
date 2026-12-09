@@ -15,7 +15,7 @@ test("the Claude channel does not reach the conductor, the task board or the too
 });
 
 test("the scanner sees the real chains it is guarding against, so an empty result above is not a blind scan", () => {
-  // conductor.ts itself still imports tasks.ts (for the ownership events), so a scan from it must find that one direct edge.
-  const seen = findForbiddenChains(ROOT, ["src/hub/conductor.ts"], ["src/hub/tasks.ts"]);
-  expect(seen.map(item => item.chain.join(" -> "))).toEqual(["src/hub/conductor.ts -> src/hub/tasks.ts"]);
+  // tasks.ts still imports conductorPeer, requireConductor and taskShowAllowed from conductor.ts, so the scan must find that direct edge.
+  const seen = findForbiddenChains(ROOT, ["src/hub/tasks.ts"], ["src/hub/conductor.ts"]);
+  expect(seen.map(item => item.chain.join(" -> "))).toEqual(["src/hub/tasks.ts -> src/hub/conductor.ts"]);
 });
