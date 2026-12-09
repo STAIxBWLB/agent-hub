@@ -9,7 +9,7 @@ export async function run({ args, caller, cwd, stateDir, connect, fail, outputOp
   const options = outputOptions(head);
   const request = parseLaunchLineArgs(args);
   if ("refusal" in request) return fail(`${request.refusal}; see ahub help launch-line`);
-  if (!options.json) return fail("usage: ahub launch-line <kind> --json [--exec <absolute-path|self>] [-- <launch arguments>]");
+  if (!options.json) return fail("usage: ahub launch-line <kind> --json [--exec <absolute-path|self>] [--command <launch command> | -- <launch arguments>]");
   const { kind } = request;
   if (caller.role !== "console") return fail("launch-line is person-only; run ahub launch-line <kind> --json from your terminal");
   const definition = kind && builtinDeclarationOf(kind);

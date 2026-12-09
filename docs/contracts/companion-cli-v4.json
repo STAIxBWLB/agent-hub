@@ -1,0 +1,363 @@
+{
+  "contract": "companion-cli",
+  "version": 4,
+  "since": "0.58.0",
+  "about": "Extends companion CLI v3 with launch-line --command: a companion passes its one-string launch command and ahub keeps a plain launch's options, never expanding, evaluating or running any of it. Every v3 path is unchanged.",
+  "types": {
+    "semver": "string matching MAJOR.MINOR.PATCH with an optional -pre or +build suffix",
+    "string": "non-empty string",
+    "absolute-path": "string starting with /",
+    "count": "non-negative safe integer",
+    "nullable-fraction": "null or a finite number from 0 to 1 inclusive",
+    "count-map": "object whose keys are in values and whose values are counts",
+    "enum": "string in values",
+    "true": "the boolean true",
+    "false": "the boolean false",
+    "prefixed": "string equal to one of values or starting with one of prefixes",
+    "object": "plain object"
+  },
+  "commands": [
+    {
+      "argv": [
+        "status",
+        "--json"
+      ],
+      "reads": "status"
+    },
+    {
+      "argv": [
+        "--project",
+        "<id|root>",
+        "status",
+        "--json"
+      ],
+      "reads": "status"
+    },
+    {
+      "argv": [
+        "projects",
+        "--json"
+      ],
+      "reads": "projects"
+    },
+    {
+      "argv": [
+        "ui"
+      ]
+    },
+    {
+      "argv": [
+        "--project",
+        "<id|root>",
+        "ui"
+      ]
+    },
+    {
+      "argv": [
+        "console"
+      ]
+    },
+    {
+      "argv": [
+        "--project",
+        "<id|root>",
+        "console"
+      ]
+    },
+    {
+      "bin": "acon",
+      "argv": [
+        "ui"
+      ]
+    },
+    {
+      "argv": [
+        "launch-line",
+        "<kind>",
+        "--json",
+        "[--exec",
+        "<absolute-path|self>]",
+        "[--command",
+        "<launch",
+        "command>",
+        "|",
+        "--",
+        "<launch",
+        "arguments>]"
+      ],
+      "reads": "launchLine"
+    }
+  ],
+  "noHub": {
+    "exitCode": 1,
+    "stderrPrefix": "ahub: no hub running for "
+  },
+  "status": {
+    "version": {
+      "type": "semver",
+      "presence": "always"
+    },
+    "projectId": {
+      "type": "string",
+      "presence": "always"
+    },
+    "cwd": {
+      "type": "absolute-path",
+      "presence": "always"
+    },
+    "tasks": {
+      "type": "count-map",
+      "presence": "always",
+      "values": [
+        "backlog",
+        "proposed",
+        "in_progress",
+        "in_review",
+        "approved",
+        "changes_requested",
+        "cancelled"
+      ]
+    },
+    "peers": {
+      "type": "object",
+      "presence": "always"
+    },
+    "peers.<id>.state": {
+      "type": "enum",
+      "presence": "always",
+      "values": [
+        "idle",
+        "busy",
+        "paused",
+        "offline"
+      ]
+    },
+    "peers.<id>.queued": {
+      "type": "count",
+      "presence": "always"
+    },
+    "peers.<id>.accountLabel": {
+      "type": "string",
+      "presence": "person-console status when a named account is bound to the peer; absent otherwise"
+    },
+    "peers.<id>.orcaPaneKey": {
+      "type": "string",
+      "presence": "person-console status for an online peer with a live, project- and instance-bound Orca launch record; absent otherwise"
+    },
+    "peers.<id>.context": {
+      "type": "object",
+      "presence": "when a context reading is available; absent otherwise"
+    },
+    "peers.<id>.context.used": {
+      "type": "nullable-fraction",
+      "presence": "with peers.<id>.context"
+    },
+    "peers.<id>.context.freshness": {
+      "type": "enum",
+      "presence": "with peers.<id>.context",
+      "values": [
+        "fresh",
+        "stale",
+        "unknown"
+      ]
+    },
+    "peers.<id>.attached": {
+      "type": "false",
+      "presence": "when the peer has no adapter attached; absent otherwise"
+    },
+    "peers.<id>.needsReview": {
+      "type": "count",
+      "presence": "when nonzero; absent when zero"
+    },
+    "peers.<id>.pullOnly": {
+      "type": "true",
+      "presence": "when the peer reads messages only through hub_inbox; absent otherwise"
+    },
+    "peers.<id>.paused": {
+      "type": "prefixed",
+      "presence": "when paused; absent otherwise",
+      "values": [
+        "manual"
+      ],
+      "prefixes": [
+        "budget: "
+      ]
+    },
+    "peers.<id>.detached": {
+      "type": "object",
+      "presence": "when a server the hub did not start serves that peer's socket; absent otherwise"
+    },
+    "peers.<id>.detached.cause": {
+      "type": "string",
+      "presence": "with peers.<id>.detached"
+    },
+    "peers.<id>.detached.command": {
+      "type": "string",
+      "presence": "with peers.<id>.detached; the exact command that puts the peer back under the hub"
+    },
+    "needs": {
+      "type": "object",
+      "presence": "always"
+    },
+    "needs.act": {
+      "type": "count",
+      "presence": "always"
+    },
+    "needs.watch": {
+      "type": "count",
+      "presence": "always"
+    },
+    "needs.state": {
+      "type": "string",
+      "presence": "always"
+    },
+    "needs.first": {
+      "type": "object",
+      "presence": "when any item needs the person; absent otherwise"
+    },
+    "needs.first.kind": {
+      "type": "string",
+      "presence": "with needs.first; \"approval\" is a pending permission request"
+    },
+    "needs.first.level": {
+      "type": "enum",
+      "presence": "with needs.first",
+      "values": [
+        "act",
+        "watch"
+      ]
+    },
+    "needs.first.until": {
+      "type": "count",
+      "presence": "when the item expires (milliseconds since the epoch)"
+    },
+    "needs.first.peer": {
+      "type": "string",
+      "presence": "when the item belongs to a peer"
+    }
+  },
+  "launchLine": {
+    "kinds": [
+      "claude",
+      "codex"
+    ],
+    "startsProcess": false,
+    "response": {
+      "command": {
+        "type": "string",
+        "presence": "always; never empty or blank; the shell command to run in the terminal"
+      },
+      "env": {
+        "type": "object",
+        "presence": "always; overlay these bindings on the terminal environment"
+      },
+      "env.AGENTHUB_PROJECT_DIR": {
+        "type": "absolute-path",
+        "presence": "always"
+      },
+      "env.AGENTHUB_STATE_DIR": {
+        "type": "absolute-path",
+        "presence": "always"
+      }
+    },
+    "input": {
+      "--exec": {
+        "presence": "optional",
+        "values": "an absolute path to a runnable file, or the word self",
+        "effect": "the printed command starts with that path; self prints this ahub's runtime and entry file, which run without ahub on PATH; without it the command starts with ahub"
+      },
+      "--command": {
+        "presence": "optional; never with -- (both together, or --command without a value, is a usage error: exit 2, empty stdout)",
+        "values": "one launch command string, as a terminal would receive it",
+        "effect": "ahub reads the string into words as a POSIX shell or zsh would, without expanding, evaluating or running any of it: single quotes are literal; inside double quotes a backslash escapes only \" \\ $ and a backtick; outside quotes a backslash escapes the next character, and every other character must be a letter, a digit or one of _ @ % + = : , . / - (a word may not start with an unquoted =). The first word must be the kind's launcher: its bare name (claude, codex) or an absolute path ending in /<kind>. The words after it are kept exactly as the -- form keeps arguments; the launcher word itself is replaced by the printed executable."
+      },
+      "--": {
+        "presence": "optional",
+        "effect": "every argument after it is the launch's own options (model, effort, resume and the like); each is kept, in order, after the kind, shell-quoted when it needs it"
+      }
+    },
+    "minDaemon": "0.53.0",
+    "refusals": {
+      "exit": 1,
+      "stdout": "empty for every refusal",
+      "reasons": [
+        "launch options cannot be kept: an argument contains a control character",
+        "launch options cannot be kept: <flag> is owned by ahub; remove it from the launch (--as, --project, --live-test, --print-command, --dry-run, and the flags the claude or codex launcher owns, such as --dangerously-skip-permissions or --remote)",
+        "launch command cannot be kept: it contains a control character",
+        "launch command cannot be kept: <character> needs a shell to read (an operator, substitution, redirection, glob, history or tilde expansion, an unquoted non-ASCII character, a trailing backslash or a word starting with an unquoted =)",
+        "launch command cannot be kept: a quote is not closed",
+        "launch command cannot be kept: the command is empty",
+        "launch command cannot be kept: a leading environment assignment is not a plain launch; set it in the terminal environment instead",
+        "launch command cannot be kept: it does not start with the <kind> launcher (the bare name or an absolute path ending in it)",
+        "--exec must be an absolute path or self",
+        "--exec <path> is not a file",
+        "--exec <path> is not runnable",
+        "running hub is older than <minDaemon> or does not report its version; run ahub upgrade, then retry"
+      ]
+    }
+  },
+  "projects": {
+    "[]": {
+      "type": "object",
+      "presence": "one per registered project"
+    },
+    "[].id": {
+      "type": "string",
+      "presence": "always"
+    },
+    "[].root": {
+      "type": "absolute-path",
+      "presence": "always"
+    },
+    "[].state": {
+      "type": "string",
+      "presence": "always; readers recognise running and stopped, any other value reads as unknown"
+    }
+  },
+  "shellQuote": [
+    {
+      "in": "it's $(x)",
+      "out": "'it'\\''s $(x)'"
+    },
+    {
+      "in": "",
+      "out": "''"
+    },
+    {
+      "in": "a b",
+      "out": "'a b'"
+    },
+    {
+      "in": "'",
+      "out": "''\\'''"
+    },
+    {
+      "in": "''",
+      "out": "''\\'''\\'''"
+    },
+    {
+      "in": "$(x)",
+      "out": "'$(x)'"
+    },
+    {
+      "in": "`x`",
+      "out": "'`x`'"
+    },
+    {
+      "in": "a\nb",
+      "out": "'a\nb'"
+    },
+    {
+      "in": "é",
+      "out": "'é'"
+    },
+    {
+      "in": "\\",
+      "out": "'\\'"
+    },
+    {
+      "in": "a;b&c|d",
+      "out": "'a;b&c|d'"
+    }
+  ]
+}
