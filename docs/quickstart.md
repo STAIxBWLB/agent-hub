@@ -61,7 +61,7 @@ A project whose hub is stopped is upgraded without starting it: `ahub upgrade
 
 ## Upgrading to 0.58.0
 
-TODO(agent): say what changes for a person who upgrades, or that nothing does until they use something new.
+Nothing changes until you use something new, with two exceptions that apply on upgrade. First, the hub no longer picks a peer reviewer: assignment and `ahub route explain` stop walking `review.pool` and stop nominating the planner, so a peer reviews a task only when the person or the conductor assigns it as the reviewer on the board, and that assignment stays when ownership changes. A completion without one stays in review for AREV (on by default) with you as the fallback reviewer. `review.pool` is still accepted but no longer changes assignment, and `ahub roles` still prints the 0.57.x fallback line. Second, automatic AREV review skips a head whose changed paths match the project privacy policy and logs only the cause and the commit ID; review such a head yourself. New: `ahub export --format jsonl --read-only` resumes a content-free event export without a daemon, and `ahub launch-line <kind> --json --command <string>` takes a companion's one-string launch command. Release N-1 for 0.58.x is 0.57.0, and it reads the same AREV ledger (see `docs/operations.md`, release N-1).
 
 `ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.58.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
