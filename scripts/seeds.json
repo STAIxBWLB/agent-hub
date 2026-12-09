@@ -771,9 +771,9 @@
     },
     {
       "id": "data-local-factory-wire",
-      "file": "src/hub/daemon.ts",
-      "search": "readAllow: config.local.read_allow, readOnly: config.data?.readonly, permit",
-      "replacement": "readAllow: config.local.read_allow, permit",
+      "file": "src/hub/daemon-peer-start.ts",
+      "search": "readAllow: scope.config.local.read_allow, readOnly: scope.config.data?.readonly, permit",
+      "replacement": "readAllow: scope.config.local.read_allow, permit",
       "testFile": "test/path-policy.test.ts",
       "testName": "daemon local adapter propagates read-only policy to managed tool calls (#259)"
     },
@@ -1195,8 +1195,8 @@
     },
     {
       "id": "lifecycle-local-schema",
-      "file": "src/hub/daemon.ts",
-      "search": "sdlcStages: lifecycleConfig.stages,",
+      "file": "src/hub/daemon-peer-start.ts",
+      "search": "sdlcStages: scope.lifecycleConfig.stages,",
       "replacement": "sdlcStages: undefined,",
       "testFile": "test/lifecycle-native.test.ts",
       "testName": "daemon forwards its active custom lifecycle schema to the actual LocalPeer provider request (#257)"
@@ -2307,7 +2307,7 @@
     },
     {
       "id": "attention-console-items-not-persisted",
-      "file": "src/hub/daemon.ts",
+      "file": "src/hub/daemon-status.ts",
       "search": "includeAttentionItems ? { attentionItems: attention.items } : {}",
       "replacement": "true ? { attentionItems: attention.items } : {}",
       "testFile": "test/daemon.test.ts",
@@ -2579,7 +2579,7 @@
     },
     {
       "id": "pet-dashboard-status-input-floor",
-      "file": "src/hub/daemon.ts",
+      "file": "src/hub/daemon-status.ts",
       "search": "...(includeAttentionInput ? { attentionInput } : {})",
       "replacement": "...{ attentionInput }",
       "testFile": "test/pet-dashboard.test.ts",
@@ -3467,9 +3467,9 @@
     },
     {
       "id": "codex-planner-live-role",
-      "file": "src/hub/daemon.ts",
-      "search": "...(declarations[peer] ? { threadSandbox: () => isPlannerOnly(config.roles[peer] ?? []) ? declarations[peer]?.worktree ? \"unavailable\" as const : \"read-only\" as const : undefined } : {}),",
-      "replacement": "...(declarations[peer] && isPlannerOnly(config.roles[peer] ?? []) ? { threadSandbox: \"read-only\" as const } : {}),",
+      "file": "src/hub/daemon-peer-start.ts",
+      "search": "...(scope.declarations[peer] ? { threadSandbox: () => isPlannerOnly(scope.config.roles[peer] ?? []) ? scope.declarations[peer]?.worktree ? \"unavailable\" as const : \"read-only\" as const : undefined } : {}),",
+      "replacement": "...(scope.declarations[peer] && isPlannerOnly(scope.config.roles[peer] ?? []) ? { threadSandbox: \"read-only\" as const } : {}),",
       "testFile": "test/role-stage-daemon-345.test.ts",
       "testName": "#525-6 a live role transition rechecks the planner thread ceiling for codex-flex"
     },

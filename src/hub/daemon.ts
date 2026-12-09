@@ -1,3 +1,5 @@
+import { createDaemonStatus } from "./daemon-status.ts";
+import { createDaemonCodexAppserver, createDaemonLocalWorker } from "./daemon-peer-start.ts";
 import { dispatchAuthenticatedControl } from "./daemon-control-message.ts";
 import { createDaemonDashboardSnapshot } from "./daemon-dashboard-snapshot.ts";
 import { createDaemonConfiguration } from "./daemon-configuration.ts";
@@ -34,7 +36,6 @@ import { hostedControlWebSocket, type HostLaunchOptions } from "./host.ts";
 import { PiRestartLedger, piExitReason, piRestartableReason } from "./pi-exit-policy.ts";
 import { PeerActivityTracker } from "./peer-activity.ts";
 import { TriageAdec } from "./adec-triage.ts";
-import { codexActivityServers } from "../adapters/definitions/native-activity.ts";
 import { piFailureText } from "./pi-failure.ts";
 import { nativeReviewerQuota } from "../adapters/definitions/native-quota.ts";
 import { executionText, EXECUTION_REFERENCE_LIMITS } from "./execution-reference.ts";
@@ -93,7 +94,6 @@ import { ToolWriteRegistry, toolWriteOperation, toolWriteUnknownReply } from "./
 import { ControlWriteTelemetry, controlWriteMetadata, controlWriteSpan } from "./control-write-trace.ts";
 import { projectedDiff } from "./projected-diff.ts";
 import { listenWithoutPortCollision } from "./listen.ts";
-import { needs, type NeedsInput } from "../ui/needs.ts";
 import { overviewModel } from "../ui/overview-model.ts";
 import { matchesPolicy, policyPaths } from "./path-policy.ts";
 import { gitAuditSource, checkoutAuditSource } from "./audit-source.ts";
@@ -102,7 +102,6 @@ import { ArevReviewer } from "./arev-review.ts";
 import { profileName, resolveProfile } from "./profiles.ts";
 import { catalogAssignments, loadRoleCatalog, selectedRoles, roleIdentity } from "./roles.ts";
 import { ActivityRing } from "./activity.ts";
-import { buildHubCheck, expectedHubLink } from "./hub-check.ts";
 import { jcodeDetachedNotice, refusedHelloProcess } from "../adapters/jcode.ts";
 import { VERSION_REFUSAL, describe, isCompatId } from "../adapters/compat.ts";
 import { type AgentVersionRow } from "../cli/agents.ts";
@@ -121,16 +120,14 @@ import { ADAPTERS, DAEMON_PORTS, definitionOf, createProjectAdapterCatalog, isFi
 import { KNOWN_PEERS as BASE_KNOWN_PEERS, SUPPORTED_PEERS as BASE_SUPPORTED_PEERS, STARTABLE_PEERS as BASE_STARTABLE_PEERS } from "../adapters/registry.ts";
 import type { NativeFactsTranscript } from "../adapters/registry-types.ts";
 import type { ReviewScope } from "./review-scope.ts";
-import { checkJcodeInstanceHomes, instanceDefinitionOf, isPlannerOnly, type InstancesConfig, instancePeerIds } from "./instances.ts";
+import { checkJcodeInstanceHomes, instanceDefinitionOf, type InstancesConfig, instancePeerIds } from "./instances.ts";
 import { projectBudgetHeadroom } from "./instance-budget.ts";
 import { resolveInstanceExecutionCwd } from "./instance-execution.ts";
 import { presetStatusById } from "../adapters/presets.ts";
-import { normalizeCodexObservation } from "./progress.ts";
 import type { NativeToolObservation as ToolObservation } from "./progress.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { appendFileSync, chmodSync, existsSync, fstatSync, mkdirSync, readFileSync, renameSync, watchFile, unwatchFile, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { homedir } from "node:os";
 import { runCheck } from "./checks.ts";
 import { taskSweepConfig } from "./task-sweep.ts";
 import { GROOM_FYI_WINDOW_SETTING, taskOperationalReaders } from "./operational-settings.ts";
@@ -180,14 +177,13 @@ import { type HostShellWrapper } from "./claude-shell-wrapper.ts";
 import { readTaskShellDefaultBranch } from "./task-shell-proof.ts";
 import { hostShellEnvironment } from "../local/shell-environment.ts";
 import { hubGitSync } from "./git.ts";
-import { isLocalPeer, type LocalPeer } from "../adapters/local-worker.ts";
+import { isLocalPeer } from "../adapters/local-worker.ts";
 import { isClaudeImplementerPeer } from "../adapters/claude-implementer.ts";
 import { isReviewerPrintPeer, reviewerNoVerdictLine, reviewerUnavailableReason, ReviewerUnavailableError, type ReviewerPrintPeer } from "../adapters/reviewer-print.ts";
 import type { OwnedInputContext } from "../adapters/claude-print-child.ts";
 import { createReviewerMcpSession, type ReviewerToolName } from "../adapters/reviewer-mcp.ts";
 import { DEFAULT_REVIEW_MAX_MINUTES, reviewerAccountingRelevant } from "./review-budget.ts";
 import { reviewDiff } from "../adapters/claude-print.ts";
-import { Capture } from "../memory/capture.ts";
 import { CorpusIndex } from "./corpus.ts";
 import { corpusEvidence } from "./corpus-evidence.ts";
 import { Briefs, preferRecordItems, type NativeItem, type BriefTask } from "../memory/brief.ts";
@@ -235,7 +231,7 @@ import { MemoryClient } from "../memory/client.ts";
 import { VERSION, displayVersion } from "../version.ts";
 import { parseResearchRunners } from "./research-runner.ts";
 import { projectChain } from "@staix/agent-mem";
-import { Facts, FACTS_PREFIX } from "./facts.ts";
+import { Facts } from "./facts.ts";
 import { crashPlan, lossNotice, openCrashNotices, readSessions, writeSessions, type CrashNotice, type SessionsFile } from "./crash.ts";
 import { soleWorktree, branchHeads, changedPaths, dirtySubmodules, submodulePaths, knownChangedPaths, hasTree, headState, headMoveCursor, incomingHeadPaths, snapshot, SnapshotBudgetExceeded, SnapshotCooldown, budgetNow, Turns, type SnapshotBudget, type HeadMoveCursor, type Repo } from "./snapshots.ts";
 import { readRecoveryWaivers, type RecoveryPhase, type RestartPeerSnapshot } from "./restart.ts";
@@ -4814,6 +4810,24 @@ export async function startDaemon(opts: DaemonOptions) {
     return openCrashNotices(crashNotices, { attached, inFlight });
   };
   let mcpEndpoint: McpEndpoint | undefined;
+  const finishStatus = createDaemonStatus({
+    get bus() { return bus; },
+    get permissions() { return permissions; },
+    get pendingPermissionDefaults() { return pendingPermissionDefaults; },
+    get taskPortsRuntime() { return taskPortsRuntime; },
+    get recoveryOperationId() { return recoveryOperationId; },
+    get unreadResults() { return unreadResults; },
+    get paneWatch() { return paneWatch; },
+    get budget() { return budget; },
+    get windowRow() { return windowRow; },
+    get server() { return server; },
+    get definitionOf() { return definitionOf; },
+    get jcodeDetached() { return jcodeDetached; },
+    get kimiSessionMode() { return kimiSessionMode; },
+    get startMode() { return startMode; },
+    get startCommand() { return startCommand; },
+    get starting() { return starting; },
+  });
   const status = (includeAttentionItems = false, includeAttentionInput = false, includeDoing = false, includeIncomingLabels = false, includeActivity = false) => {
     const taskNeeds = board.statusTasks();
     const ownerIsolation = ownerIsolationProjection();
@@ -4925,45 +4939,7 @@ export async function startDaemon(opts: DaemonOptions) {
       const activity = activities.view(id, () => activityPrivate(id));
       if (activity) Object.assign(view.peers[id]!, { activity });
     }
-    const peerNeeds: Record<string, NonNullable<NeedsInput["peers"]>[string]> = Object.fromEntries(Object.entries(view.peers).map(([peer, row]) => [peer, { state: row.state, attached: row.attached, needsReview: row.needsReview, heldBy: row.heldBy }]));
-    // Lazy legacy peer lists need not contain a persisted owner that is now offline.
-    for (const task of taskNeeds) if (task.owner && task.owner !== USER && task.owner !== HUB && !Object.hasOwn(peerNeeds, task.owner)) {
-      const state = bus.stateOf(task.owner);
-      peerNeeds[task.owner] = { state, attached: !!bus.peers.get(task.owner) && ["idle", "busy", "paused"].includes(state) };
-    }
-    const attentionInput: NeedsInput = {
-      approvals: [...permissions].map(([id, row]) => ({ id, peer: row.peer, expiresAt: row.expiresAt, since: row.createdAt })),
-      defaults: [...pendingPermissionDefaults.keys()].map(peer => ({ peer })),
-      // #1053 T4: an open question is a need until it settles; the model gets the set id, the asking peer and the time, never a prompt or an option.
-      questions: taskPortsRuntime.questionStore.list({ state: "open" }, 64).map(row => ({ set: row.set, peer: row.peer, since: row.created })),
-      peers: peerNeeds,
-      storageBlocked: !!bus.storageError,
-      recovery: recoveryOperationId ? { id: recoveryOperationId, running: true } : undefined,
-      tasks: taskNeeds,
-      results: unreadResults().map(result => ({ id: result.id, peer: result.peer, since: result.settledAt })),
-      panes: paneWatch.blocked().map(pane => ({ peer: pane.peer, handle: pane.handle, since: pane.since })),
-      facts: [...taskStalls.map(stall => ({ kind: "stall" as const, id: stall.task })), ...pendingTaskOffers.map(offer => ({ kind: "offer" as const, id: offer.task, peer: offer.peer }))],
-      budget: Object.fromEntries(Object.entries(budget.status()).map(([peer, row]) => [peer, row.paused
-        ? { paused: { since: row.paused.since, resetsAt: row.paused.resetsAt } }
-        : includeAttentionItems || includeAttentionInput ? { warnings: windowRow(peer, row).warnings } : {}])),
-    };
-    const attention = needs(attentionInput, Date.now());
-    // #1798: the one hub check, built from the finished peer rows; every surface renders this result.
-    const hubCheck = buildHubCheck({ version: VERSION, controlPort: server.port ?? 0, peers: peerIds.map(id => {
-      const row = view.peers[id] as Record<string, any> | undefined, def = definitionOf(id);
-      const attached = !!bus.peers.get(id) && ["idle", "busy", "paused"].includes(bus.stateOf(id)) && row?.attached !== false;
-      const detached = jcodeDetached.get(id);
-      // The expected link comes from the adapter definition and the form the peer is started in, never from the observed link: a push peer that
-      // drops to pull-only must still be expected to push. Pull-only by design: a ws-pull transport (agy), and a form the definition lists in
-      // attach.pullOnlyForms (the Kimi TUI). The hub keeps no launch form for any other peer, so those are expected to push.
-      const form = def?.attach?.admission ? (kimiSessionMode ?? startMode(id)) : startMode(id); // a definition with native admission keeps its pending launch form
-      const expected = expectedHubLink(def, form);
-      const nextStep = detached?.command ?? startCommand(id);
-      return { id, expected, attached, starting: starting.has(id), pullOnly: row?.pullOnly === true,
-        ...(typeof row?.attachEvidence === "string" ? { evidence: row.attachEvidence } : {}), detached: !!detached, queued: Number(row?.queued ?? 0), nextStep };
-    }) });
-    return { ...view, hubCheck, ...(includeAttentionInput ? { attentionInput } : {}), needs: { act: attention.act, watch: attention.watch, state: attention.state, ...(attention.items[0] ? { first: attention.items[0] } : {}) },
-      ...(includeAttentionItems ? { attentionItems: attention.items } : {}) };
+    return finishStatus(view, taskNeeds, taskStalls, pendingTaskOffers, includeAttentionItems, includeAttentionInput, peerIds);
   };
   // #226: who owns this manifest, beyond a pid that a reboot can hand to another process. Only the file carries it
   // (the status reply is unchanged); readers without it judge the pid alone, as 0.12.20 did.
@@ -5922,102 +5898,7 @@ export async function startDaemon(opts: DaemonOptions) {
       return { ok: true };
     }
     if (adapter?.start.daemonPort === "codex-appserver") {
-      if (args.unattended && permissionMode(peer) !== "ask") return { ok: false, error: "Codex --unattended cannot take a non-ask mode; run ahub permission codex ask first, or restart without --unattended" };
-      let codexSteering = false;
-      actionBudgets.revoke(peer);
-      startCurrent?.();
-      const codex: CodexPeer = adapter!.start.create!({ instance: peer, projectRoot: opts.cwd, stateDir: opts.stateDir, kindConfig: config, permission: permissionMode(peer), mcpServers: [], daemon: DAEMON_PORTS["codex-appserver"]({
-        activityServers: codexActivityServers(instanceAccountEnv(peer)?.CODEX_HOME || process.env.CODEX_HOME?.trim() || join(homedir(), ".codex"), executionCwd),
-        getModelOverride: () => modelSelection(peer),
-        onNativeModelApplied: model => { if (!stopping && bus.peers.get(peer) === codex && isNativeModelToken(model)) {
-          try { modelLatches.observeNative(peer, codex, model); } catch { modelLatches.forget(peer); }
-          writeStatus();
-        } },
-        admitAttach: () => membershipAllowed(peer),
-        permissionMode: permissionMode(peer),
-        ...(declarations[peer] ? { threadSandbox: () => isPlannerOnly(config.roles[peer] ?? []) ? declarations[peer]?.worktree ? "unavailable" as const : "read-only" as const : undefined } : {}),
-        actionGate: acpActionGate(peer), onPermission,
-        onTokens: (added) => void addTokens(peer, added),
-        // #683 U1: the same update split into Codex's own kinds, next to the unchanged `tokens` event. One record per update:
-        // the id names the hub run, peer and a per-run sequence, so it is unique across restarts. It never carries the native thread: usage telemetry has no session id (docs/events.md).
-        onTokenBreakdown: delta => {
-          event({ type: "usage", peer, source: "codex_appserver", id: `codex:${runId}:${peer}:${++usageRuntime.codexUsageSeq}`, inputTokens: delta.input, cacheReadTokens: delta.cachedInput,
-            outputTokens: delta.output, reasoningTokens: delta.reasoning, totalTokens: delta.total, ...taskAttribution(peer) });
-        },
-        contextReader: adapter.budget?.context,
-        onContext: adapter.budget?.context ? (reading) => contexts.report(peer, reading, contextSession(peer)) : undefined,
-        // #215: before the thread's first turn_start, so the planner can tell which turns belong to which thread.
-        onThread: (thread, fresh) => { lastCodexThreads.set(peer, thread); event({ type: "native_thread", peer, thread, fresh }); },
-        onTurn: (native) => {
-          const modelBoundary = modelBoundaries.get(peer);
-          if (modelBoundary && modelBoundary.owner === codex) modelBoundary.nativeStarted = true;
-          const open = turns.get(peer);
-          if (open) turnLog?.native(open.id, native);
-          if (factsOn()) factSession(peer, codex.thread); // a new thread is unverified before its first item
-        },
-        // Turn-free facts (issue #108): its items are the boundaries; a fact goes into the running turn by steer, and
-        // the steered input coming back as a user message item is its readback.
-        onItem: (item, nativeTurn) => {
-          const observation = normalizeCodexObservation(item);
-          if (nativeTurn && observation) observeProgress(peer, { ...observation, turn: nativeTurn });
-          if (!factsOn()) {
-            if (editObservationOn(peer) && item.type === "fileChange") { factSession(peer, codex.thread); factsFor(peer).codexItem(peer, item); }
-            return;
-          }
-          factSession(peer, codex.thread);
-          if (item.type === "userMessage") {
-            const text = JSON.stringify(item.content ?? "");
-            if (text.includes(FACTS_PREFIX)) for (const o of factsFor(peer).pending(peer)) if (text.includes(`[${o.id}]`)) acked(peer, o.id, "steer");
-            return;
-          }
-          factsFor(peer).codexItem(peer, item);
-          checkCapability(peer);
-          if (codexSteering) return; // one at a time: the next boundary offers what this one could not
-          const started = performance.now();
-          const offered = offerFor(peer);
-          if (!offered) return;
-          const ms = Math.round(performance.now() - started);
-          codexSteering = true;
-          const sent = performance.now();
-          void codex.steerText(offered.text).then((outcome) => {
-            codexSteering = false;
-            // Refused, it never went in: not an unread offer, and the next boundary offers it again. Unanswered, it may
-            // have: its readback can still come.
-            if (outcome === "refused") factsFor(peer).drop(peer, offered.id);
-            event({ type: "fact", peer, id: offered.id, files: offered.files, plans: offered.plans, unknown: offered.unknown, named: offered.named, bytes: offered.bytes, via: "steer", ms, ...(outcome === "accepted" ? { rttMs: Math.round(performance.now() - sent) } : {}), accepted: outcome === "accepted", ...(outcome === "unanswered" ? { unanswered: true } : {}), ...(offered.probe ? { probe: true } : {}), ...(offered.coverage ? { coverage: true } : {}) });
-          });
-        },
-        appPort: declarations[peer] ? instanceAppPort(peer) : opts.codexAppPort,
-        proxyPort: declarations[peer] ? 0 : opts.codexProxyPort,
-        bin: config.codex_bin,
-        // The hub spawns this app-server, so it can give Codex the task tools without touching ~/.codex/config.toml
-        // (verified: app-server honours -c mcp_servers.* and the server reaches "ready").
-        extraArgs: [
-          ["command", '"bun"'],
-          ["args", JSON.stringify(["run", SERVER_JS])],
-          ["env", `{${Object.entries(toolEnv(peer)).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ")}}`],
-          ...HUB_TOOLS.map((name) => [`tools.${name}.approval_mode`, '"approve"']),
-        ].flatMap(([k, v]) => ["-c", `mcp_servers.agent-hub.${k}=${v}`]),
-        preamble: sessionRoleContract(peer),
-        onUsage: (rateLimits, hard, accountUsage, origin) => { const windows = readNativeQuota(adapter, rateLimits); if (windows) budget.report(peer, windows, hard, Date.now(), accountUsage, origin); },
-        usagePause: { current: () => budget.record(peer) !== undefined, subscribe: changed => budget.watchPause(peer, changed) },
-        usagePollMs: config.budget.poll_min * 60_000,
-        cwd: executionCwd,
-        env: { ...ctx.env, ...(instanceAccountEnv(peer) ?? {}) },
-        watchdogMs: config.watchdog_ms,
-        log,
-      }) }) as CodexPeer;
-      registerModelOwner(codex);
-      recoveryTaskPreface(peer);
-      await ensurePreface(peer); startCurrent?.();
-      try {
-        startCurrent?.(); await codex.start(); startCurrent?.();
-        bindRecordOwner(codex, executionCwd, () => codex.nativeSession);
-        await reconcileNativeStart(peer, codex, startCurrent);
-      } catch (error) { await codex.stop().catch(stop => log(`codex stop after a failed start: ${(stop as Error).message}`)); throw error; }
-      const proxy = frontendProxyState(peer, codex);
-      if (proxy.present && proxy.port === undefined) return { ok: false, error: "frontend proxy state unknown" };
-      return { ok: true, ...(proxy.port ? { proxyUrl: proxy.port.url } : {}) };
+      return codexAppserverStart(args, peer, startCurrent, adapter, executionCwd);
     }
     if (adapter?.start.daemonPort === "pi-rpc") {
       if (!onRoster(peer)) return { ok: false, error: config.roster.pi === undefined ? "Pi is disabled; set pi.enabled in .agenthub/config.json" : "pi is off roster" };
@@ -6314,119 +6195,7 @@ export async function startDaemon(opts: DaemonOptions) {
       return { ok: true, ...(mode === "tui" ? { launch: pi.tuiLaunch } : {}) };
     }
     if (adapter?.start.daemonPort === "local-worker") {
-      const routing = activeRouting();
-      // `--model` pins a gateway alias; `--route` selects an in-process policy or a legacy fixed fallback.
-      const route = args.model ? undefined : (args.route ?? routing.local.route);
-      if (route && route.startsWith("hub/") && !routing.hub_routes?.[route]) return { ok: false, ...(existing && existing.state !== "offline" ? { already: true } : {}), error: `routing.toml has no route "${route}"` };
-      const fixedModel = args.model ?? routing.local.fixed_model;
-      // A manually paused recovery roster must be reconstructible while its gateway is unavailable.
-      // It stays held; holdPeer validates the restored choice before an operator can resume it.
-      if (recoveryActive() && manualPaused.has(peer)) log("local: availability deferred while controlled recovery retains its manual pause");
-      else await validateLocalChoice(route, fixedModel);
-      startCurrent?.();
-      // Validation can await network: a queued delivery may have started meanwhile.
-      if (existing?.state === "busy") return { ok: false, error: "local is busy; retry when it is idle" };
-      if (existing) { mute(existing); await existing.stop(); startCurrent?.(); }
-      const capture = config.memory.enabled
-        ? new Capture(memory, { project: memoryProject, cwd: executionCwd, deny: config.local.deny })
-        : undefined;
-      actionBudgets.revoke(peer);
-      const shellOptions = { root: executionCwd, projectRoot: opts.cwd, deny: config.local.deny, readOnly: config.data?.readonly, env: { ...proxyEnv(sandboxNetwork), AGENTHUB_PEER_ID: peer } };
-      const shellProofs = new ShellExecutionProofs(shellOptions);
-      const permit = async (title: string, tool?: string, signal?: AbortSignal, path?: string, observe?: ApprovalObserver, originalPath?: string, input?: unknown, policy?: ShellPermitPolicy): Promise<ToolApproval> => {
-        const current = () => !stopping && !signal?.aborted && bus.peers.get(peer) === local;
-        if (!current()) return "aborted";
-        const classed = await classedToolPermission(peer, executionCwd, title, tool, input, signal, () => bus.peers.get(peer) === local, observe);
-        if (classed !== undefined) {
-          if (classed !== true) return classed;
-          if (!current()) return "aborted";
-          shellProofs.ordinary(input, current);
-          return true;
-        }
-        if (stopping || signal?.aborted || bus.peers.get(peer) !== local) return "aborted";
-        const proof = tool === "bash" && !policy?.forceAsk ? proveReadOnlyShell(input, shellOptions, current) : undefined;
-        if (!current()) return "aborted";
-        const selected = permissionMode(peer);
-        if (selected === "ask-when-needed" && proof && !policy?.forceAsk) {
-          shellProofs.readonly(input, proof, current);
-          log(`permission auto-allowed for ${peer}: bash (read-only shell)`);
-          observe?.({ source: "automatic", answerEpoch: permissionAnswerEpoch(peer) });
-          return current() ? true : "aborted";
-        }
-        if (!policy?.forceAsk && (selected === "never-ask" || (selected === "ask-when-needed" && !!tool && PI_EDIT_TOOLS.has(tool) && !!path && grantablePath(realPath(executionCwd), path, originalPath, config.protect_instruction_files)))) {
-          shellProofs.ordinary(input, current);
-          observe?.({ source: "automatic", answerEpoch: permissionAnswerEpoch(peer) });
-          return current() ? true : "aborted";
-        }
-        const picked = await requestPermission({ peer, title, tool, options: [
-          { optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" },
-        ] }, signal, observe, policy?.forceAsk);
-        if (picked.outcome === "expired") return "expired";
-        if (stopping || signal?.aborted || bus.peers.get(peer) !== local) return "aborted";
-        if (picked.outcome === "cancelled") return false;
-        if (picked.optionId !== "allow") return false;
-        shellProofs.ordinary(input, current);
-        return current() ? true : "aborted";
-      };
-      startCurrent?.();
-      const local: LocalPeer = adapter!.start.create!({ instance: peer, projectRoot: opts.cwd, stateDir: opts.stateDir, kindConfig: config, permission: permissionMode(peer), mcpServers: [], daemon: DAEMON_PORTS["local-worker"]({
-        getModelOverride: () => modelSelection(peer),
-        cwd: executionCwd,
-        omni,
-        onUsage: record => event({ type: "usage", peer, source: "omniroute", id: record.id, ...record.usage, ...taskAttribution(peer, record.task), requestedModel: record.requestedModel, ...(record.servedModel ? { servedModel: record.servedModel } : {}), ...(record.provider ? { provider: record.provider } : {}), measuredAt: record.at }),
-        admitBudget: async (envs, unit) => tasks.admitExecutionEnvelopes(envs, peer, unit),
-        ...(route ? { route } : {}),
-        hubRoutes: () => activeRouting().hub_routes ?? {},
-        routeEvidencePublic: boundedSafe,
-        routeDecisionContext: () => ({ pii: contextPii(peer), private: turns.get(peer)?.private === true, excluded: reviewObserverHeld(peer) }),
-        staySwitch: () => activeRouting(),
-        onRoute: record => event({ type: "route", peer, ...record }),
-        onAdvisor: record => event({ type: "advisor", peer, ...record }),
-        onRouteOutcome: record => event({ type: "route_outcome", peer, ...record }),
-        onLimit: () => { try { runs.note(peer, { limit: true }); } catch { /* advisory */ } }, // #1054: the worker stopped at its own step or budget ceiling: the run ends `limit`, never `done`
-        turnId: () => turns.get(peer)?.id,
-        onTool: (observation, task) => observeProgress(peer, observation, task),
-        fixedModel: args.model ?? routing.local.fixed_model,
-        tools: { deny: config.local.deny, bashNetwork: sandboxNetwork, readAllow: config.local.read_allow, readOnly: config.data?.readonly, permit, shellExecutionCheck: input => shellProofs.check(input),
-          editGuard: (task, current) => editGuardFor(peer, task, () => current() && bus.peers.get(peer) === local),
-          // #515: `doc_read` exists only when the project opted in. The projections are this worker's execution root's (the hub's own facts and review use the same ones).
-          // #515b: `web_fetch` exists only when the project listed a host. A PII turn is refused inside the tool, so the port carries no PII logic of its own.
-          ...(webEgress ? { webFetch: { allow: webAllow, proxyUrl: () => webEgress?.url, ...(opts.webFetchTransport ? { fetch: opts.webFetchTransport } : {}) } } : {}),
-          ...(config.local.doc_read === true ? { docRead: { projections: () => projectionsFor(peer), piiPaths: () => config.pii?.paths ?? [], piiPatterns: () => activeRouting().signals.pii_patterns } } : {}) },
-        // #1054: a turn stopped after two unanswered approvals settles its delivery `completed` (so nothing replays), but the work was not done: it is `failed` evidence, recorded before the idle transition.
-        onApprovalStop: reason => { runFailed(peer); notify(reason); },
-        ...(capture ? { capture } : {}),
-        profile: resolvedProfile,
-        sdlcStages: lifecycleConfig.stages,
-        sdlcCriteria: lifecycleConfig.mode !== "off",
-        sdlcAudit: lifecycleConfig.mode !== "off" && lifecycleConfig.security !== undefined,
-        sdlcSurvey: lifecycleConfig.mode !== "off",
-        taskWait: taskSweepConfig(config.task_sweep).enabled,
-        taskTool: (name, a, turn) => name === "hub_ask" && turn.signal ? invocationRequestSignal.run({ signal: turn.signal, current: () => !turn.signal!.aborted }, () => taskOp(peer, name, a, true, turn.pii)) : taskOp(peer, name, a, true, turn.pii),
-        beforeInput: (context, envs) => beforeOwnedObserverInput(peer, local, context, envs),
-        inputReleased: (context, envs) => ownedObserverInputReleased(peer, local, context, envs),
-        titlePreface: () => titlePreface(peer),
-        scheduledTask,
-        turnPolicy: (envs) => {
-          const policy = tasks.turnPolicy(envs);
-          if (!policy) return undefined;
-          return { ...policy, ...(args.model ? { fixedModel: args.model, route: undefined } : args.route ? { route: args.route } : {}) };
-        },
-        preamble: sessionRoleContract(peer),
-        watchdogMs: config.watchdog_ms,
-        maxSteps: config.local.max_steps,
-        log,
-      }) }) as LocalPeer;
-      registerModelOwner(local);
-      localObserverSessionIds.set(local, () => local.observerSessionId);
-      ownedReviewInputReleasePeers.add(local);
-      recoveryTaskPreface(peer);
-      await ensurePreface(peer); startCurrent?.();
-      executionOwners.set(peer, { owner: local, cwd: executionCwd });
-      bindRecordOwner(local, executionCwd, () => local.observerSessionId);
-      bus.add(local);
-      startCurrent?.(); await local.start();
-      return { ok: true, model: route ? `${route} (fallback ${routing.local.fixed_model})` : (args.model ?? routing.local.fixed_model) };
+      return localWorkerStart(args, existing, peer, startCurrent, mute, executionCwd, adapter);
     }
     if (adapter?.start.daemonPort === "claude-implementer") {
       if (args.unattended) return { ok: false, error: "Claude implementer refuses unattended permission bypass" };
@@ -6690,6 +6459,107 @@ export async function startDaemon(opts: DaemonOptions) {
     get turns() { return turns; },
     get usageRuntime() { return usageRuntime; },
     get writeStatus() { return writeStatus; },
+  });
+  const codexAppserverStart = createDaemonCodexAppserver({
+    get permissionMode() { return permissionMode; },
+    get actionBudgets() { return actionBudgets; },
+    get opts() { return opts; },
+    get config() { return config; },
+    get instanceAccountEnv() { return instanceAccountEnv; },
+    get modelSelection() { return modelSelection; },
+    get stopping() { return stopping; },
+    get bus() { return bus; },
+    get modelLatches() { return modelLatches; },
+    get writeStatus() { return writeStatus; },
+    get membershipAllowed() { return membershipAllowed; },
+    get declarations() { return declarations; },
+    get acpActionGate() { return acpActionGate; },
+    get onPermission() { return onPermission; },
+    get addTokens() { return addTokens; },
+    get event() { return event; },
+    get runId() { return runId; },
+    get usageRuntime() { return usageRuntime; },
+    get taskAttribution() { return taskAttribution; },
+    get contexts() { return contexts; },
+    get contextSession() { return contextSession; },
+    get lastCodexThreads() { return lastCodexThreads; },
+    get modelBoundaries() { return modelBoundaries; },
+    get turns() { return turns; },
+    get turnLog() { return turnLog; },
+    get factsOn() { return factsOn; },
+    get factSession() { return factSession; },
+    get observeProgress() { return observeProgress; },
+    get editObservationOn() { return editObservationOn; },
+    get factsFor() { return factsFor; },
+    get acked() { return acked; },
+    get checkCapability() { return checkCapability; },
+    get offerFor() { return offerFor; },
+    get instanceAppPort() { return instanceAppPort; },
+    get SERVER_JS() { return SERVER_JS; },
+    get toolEnv() { return toolEnv; },
+    get HUB_TOOLS() { return HUB_TOOLS; },
+    get sessionRoleContract() { return sessionRoleContract; },
+    get budget() { return budget; },
+    get ctx() { return ctx; },
+    get log() { return log; },
+    get registerModelOwner() { return registerModelOwner; },
+    get recoveryTaskPreface() { return recoveryTaskPreface; },
+    get ensurePreface() { return ensurePreface; },
+    get bindRecordOwner() { return bindRecordOwner; },
+    get reconcileNativeStart() { return reconcileNativeStart; },
+    get frontendProxyState() { return frontendProxyState; },
+  });
+  const localWorkerStart = createDaemonLocalWorker({
+    get activeRouting() { return activeRouting; },
+    get recoveryActive() { return recoveryActive; },
+    get manualPaused() { return manualPaused; },
+    get log() { return log; },
+    get validateLocalChoice() { return validateLocalChoice; },
+    get config() { return config; },
+    get memory() { return memory; },
+    get memoryProject() { return memoryProject; },
+    get actionBudgets() { return actionBudgets; },
+    get opts() { return opts; },
+    get sandboxNetwork() { return sandboxNetwork; },
+    get stopping() { return stopping; },
+    get bus() { return bus; },
+    get classedToolPermission() { return classedToolPermission; },
+    get permissionMode() { return permissionMode; },
+    get permissionAnswerEpoch() { return permissionAnswerEpoch; },
+    get requestPermission() { return requestPermission; },
+    get modelSelection() { return modelSelection; },
+    get omni() { return omni; },
+    get event() { return event; },
+    get taskAttribution() { return taskAttribution; },
+    get tasks() { return tasks; },
+    get boundedSafe() { return boundedSafe; },
+    get contextPii() { return contextPii; },
+    get turns() { return turns; },
+    get reviewObserverHeld() { return reviewObserverHeld; },
+    get runs() { return runs; },
+    get observeProgress() { return observeProgress; },
+    get editGuardFor() { return editGuardFor; },
+    get webEgress() { return webEgress; },
+    get webAllow() { return webAllow; },
+    get projectionsFor() { return projectionsFor; },
+    get runFailed() { return runFailed; },
+    get notify() { return notify; },
+    get resolvedProfile() { return resolvedProfile; },
+    get lifecycleConfig() { return lifecycleConfig; },
+    get invocationRequestSignal() { return invocationRequestSignal; },
+    get taskOp() { return taskOp; },
+    get beforeOwnedObserverInput() { return beforeOwnedObserverInput; },
+    get ownedObserverInputReleased() { return ownedObserverInputReleased; },
+    get titlePreface() { return titlePreface; },
+    get scheduledTask() { return scheduledTask; },
+    get sessionRoleContract() { return sessionRoleContract; },
+    get registerModelOwner() { return registerModelOwner; },
+    get localObserverSessionIds() { return localObserverSessionIds; },
+    get ownedReviewInputReleasePeers() { return ownedReviewInputReleasePeers; },
+    get recoveryTaskPreface() { return recoveryTaskPreface; },
+    get ensurePreface() { return ensurePreface; },
+    get executionOwners() { return executionOwners; },
+    get bindRecordOwner() { return bindRecordOwner; },
   });
   const { startOwnedAcp, startBuiltinAcp, startConfiguredPrint, validateLocalChoice } = peerStartRuntime;
   const pauseGeneration = new Map<string, number>();
