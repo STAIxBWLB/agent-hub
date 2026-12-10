@@ -250,6 +250,8 @@ export interface AdapterDefinition {
   titlePersistence?: "native";
   /** #1053: how long a `hub_ask` call waits for the person before it answers `pending` (milliseconds). MCP peers 45 s, hub-native peers 300 s; config `questions.wait_ms.<kind>` overrides it. Fixed builtins only. */
   questionWaitMs?: number;
+  /** #554 H4a: the hub may ask adec one shadow `ahub.task-model` question when this kind takes a task turn; it never applies the pick. Fixed builtins only. */
+  taskModelObservation?: true;
   /**
    * #1054: the code-verified signal that ends a peer's logical run, declared per definition. ABSENT means the adapter creates no completion: nothing is guessed (owner
    * decision 2026-11-04). Fixed builtins only (`assertNativeCapabilityScope`): a project or external definition cannot claim one. A definition with a pull-only form (Kimi's TUI)

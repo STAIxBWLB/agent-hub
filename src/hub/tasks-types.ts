@@ -1,5 +1,6 @@
 // The type and interface declarations of the task flow (#1830 S4e-1): moved unchanged out of tasks.ts, which re-exports every name it exported before.
 import type { TriageAdec } from "./adec-triage.ts";
+import type { TaskModelAsk } from "./adec-task-model.ts";
 import type { RoadmapConfig } from "./roadmap.ts";
 import type { GuidanceProbeStore } from "./guidance-probe-store.ts";
 import type { ProbeStoredState, ProbeSlot, GuidanceProbeFakePorts, ProbeWorkerFramePreparer } from "./guidance-probes.ts";
@@ -258,6 +259,17 @@ export interface TasksDeps {
   triage?: { classify: (title: string, detail: string) => Promise<TaskClass | undefined>; onCampus: () => Promise<boolean>;
     /** #1936: adec's triage question and the outcome label; absent or `off` changes nothing. */
     adec?: Pick<TriageAdec, "mode" | "ask" | "settled"> };
+  /**
+   * #554 H4a: a shadow-only model/effort observation for a native owner's task turn. Absent or `off` changes nothing;
+   * the observer records a route event and never applies a model.
+   */
+  taskModel?: (input: TaskModelAsk) => void;
+  /** #554 H4a: the task's first review verdict, posted as adec's closed outcome label (`accepted` or `rejected`). */
+  taskModelSettled?: (task: number, outcome: { accepted: boolean; rejections: number }) => void;
+  /** The peer's current model for the observation; undefined when unknown. */
+  peerModel?: (peer: PeerId) => string | undefined;
+  /** The adapter's session generation, so only the first task turn of a session counts as fresh. */
+  sessionGeneration?: (peer: PeerId) => string | number | undefined;
   /** #334: natural-language intake. `split` is the hub model's one call, `partsSchema` the profile's `hub_backlog_split` parts schema, `sourceKnown` the source registry. */
   intake?: { split: (system: string, user: string, opts: { campusOnly: boolean }) => Promise<string | undefined>; partsSchema: () => unknown; sourceKnown: (id: string) => boolean };
   /** The PII screen (issue #198): a closed verdict from a model on this machine or on campus, `unknown` on any failure. */

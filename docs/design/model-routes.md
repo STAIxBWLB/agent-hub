@@ -559,6 +559,38 @@ continue to bypass optional choice. The two shipped policy examples are
 provider, aliases and residency and copies policies into their own adec home.
 The hub neither reads nor writes that home or a provider key.
 
+### Task-model observation for native peers (#554 H4a)
+
+Native peers never reach the in-process `decision` route, so the hub observes their task
+turns through one more optional adec question: `ahub.task-model`. A definition opts in with
+`taskModelObservation` (Claude, its headless implementer variant, Codex and Jcode).
+It is configured by mode only, `[inference] task_model = "off" | "shadow"`, default `off`.
+`enforce` is refused by the loader with an error naming H4c and #554; the apply half and
+the quality guard belong to H4c, and the evidence receipt to H4b.
+
+When a task offer is published to a native owner, the hub asks the loopback
+`/v1/systemone` service one choice question. The options are the class's configured model
+offerings, in this order: the class route's `candidates` x `efforts`; else its
+`efficient`/`capable` pair with effort `none`; else the class's `fixed_model`; else the
+hub default route's offerings. A class with no offering asks nothing. The state is closed
+facts only, never task text: the class, the peer kind, the current model and whether the
+turn starts the peer session's first task turn (`sessionFresh`). A PII or private task
+needs positive `onCampus()` before the request is built, and carries `pii: true` on the
+wire; off campus it sends nothing.
+
+The answer is recorded as a `route` event with `route: "ahub.task-model"` and
+`source: "decision"`, carrying `task`, `taskClass`, `currentModel`, `pickedModel`,
+`pickedEffort`, `sessionFresh`, the adec `decision` id and the `pii` flag. Shadow applies
+nothing: no model, reasoning effort, conversation or turn changes. `sessionFresh` is true
+only when the peer's adapter reports a session generation other than the one observed at
+its previous task offer; an unknown generation is never fresh.
+
+The task's first review verdict is posted to adec as its closed outcome label,
+`accepted` (first-pass approval) or `rejected` (a rejection, or an approval that carries
+rejections); the board history keeps the rejection count. Decision ids are kept in
+memory, so a restart before the verdict drops that label. The hub neither reads
+`adec shadow gate` nor flips the mode.
+
 ### Numeric question evidence
 
 The ordinary R2 packet is closed and contains no transcript or arguments:

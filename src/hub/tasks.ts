@@ -3535,6 +3535,18 @@ export class Tasks {
     this.studyDispatchCheck(task, owner);
     this.d.bus.publish(env);
     if (idle && this.d.bus.stateOf(owner) === "busy" && !this.d.bus.queueIds(owner).includes(env.id)) this.sent.set(handOver(task, owner), owner);
+    // #554 H4a: a native owner's task turn is observed, never changed. Fire-and-forget and after the offer, so a down
+    // adec costs the evidence, not the delivery.
+    const definition = (this.d.adapterCatalog?.definitionOf ?? definitionOf)(owner, this.d.instances?.());
+    if (definition && definition.taskModelObservation === true && this.d.taskModel) {
+      const generation = this.d.sessionGeneration?.(owner);
+      const sessionFresh = generation !== undefined && this.taskModelGenerations.get(owner) !== generation;
+      if (generation !== undefined) this.taskModelGenerations.set(owner, generation);
+      let pii = true;
+      try { pii = this.isPii(task) || this.d.privateTurn?.(owner) === true; } catch { /* a refusing screen keeps the fence closed */ }
+      const currentModel = this.d.peerModel?.(owner);
+      this.d.taskModel({ task: task.id, cls: task.class, peer: owner, kind: definition.kind, ...(currentModel ? { currentModel } : {}), pii, sessionFresh });
+    }
   }
 
   /** Nobody, the console user included, works on a task before what it waits for is approved. */
@@ -3625,6 +3637,8 @@ export class Tasks {
   }
 
   private readonly offered = new Set<number>(); // assignments in this hub run, including offers still in flight
+  /** #554 H4a: the session generation last observed at a task offer, per native peer. */
+  private readonly taskModelGenerations = new Map<PeerId, string | number>();
   private readonly sent = new Map<string, PeerId>(); // hand-over (`handOver`) -> owner, for the owner's current turn: its task envelope started it, or it claimed the task in it
 
   /**
@@ -6523,6 +6537,8 @@ export class Tasks {
     const risk = this.riskForFiling(reviewEvidence ?? this.planReads.get(task.id)?.evidence, requestHead);
     const next = this.d.board.update(task.id, by, "done", { codeSymbols: this.observedCodeSymbols({ ...task, refs: storedRefs }), state: reviewer ? "in_review" : "approved", ...(reviewer !== task.reviewer ? { reviewer: reviewer ?? null } : {}), ...(task.sdlc ? { sdlc: { ...withoutRisk(task.sdlc), stage: lifecycleStage(this.d.sdlc?.config() ?? sdlcConfig(undefined), reviewer ? "review" : "merge"), ...(risk ? { risk } : {}) } } : {}), refs: completedRefs }, checkOutput ? `${summary ?? ""}\n${checkOutput}`.trim() : summary, { ...(resolvedReviewComments?.length ? { resolvedReviewComments: this.reviewCommentResolve(by, task, resolvedReviewComments) } : {}), ...this.planObservation(task), withheld: withheld || undefined, ...(specInspection?.report ? { specReport: specInspection.report, specRefBinding: this.specRefBinding({ refs: storedRefs }) } : {}), ...(noWrites ? { noWrites: true as const } : {}), ...(reviewCost ? { reviewCost } : {}), ...(requestHead ? { requestHead } : {}), ...(records ? { deliverables: records } : {}) }, task.history.length, HOST_CODE_SYMBOLS);
     this.reviewQuotaTaskChanged(next);
+    // #554 H4a: a class without a reviewer approves directly, which is a first-pass outcome for the observer.
+    if (next.state === "approved") void this.d.taskModelSettled?.(next.id, { accepted: true, rejections: task.rejections });
     this.writePlannerNotices(next, capacity, next.state === "approved");
     this.heldReviews.delete(next.id);
     this.watchCi(next, !!reviewer && admission?.ready === true && admission.head === this.reviewHead(next));
@@ -7387,6 +7403,8 @@ export class Tasks {
       const adecNamedClass = this.adecNamed.get(next.id);
       this.adecNamed.delete(next.id);
       if (adecNamedClass !== next.class) void this.d.triage?.adec?.settled(next.title, next.detail, next.class).catch(() => {});
+      // #554 H4a: the first verdict is the task-model observation's outcome label; the count stays on the board.
+      void this.d.taskModelSettled?.(next.id, { accepted: true, rejections: task.rejections });
       this.writePlannerNotices(next, capacity, next.state === "approved");
       if (next.owner) {
         this.d.board.recordOutcome(next.owner, next.class, true);
@@ -7410,6 +7428,8 @@ export class Tasks {
     }
     this.heldReviews.delete(task.id);
     const rejected = this.d.board.update(task.id, by, "changes_requested", { state: "changes_requested", ...(arevVerdict ? { reviewer: by } : {}), rejections: evidenceOnly ? task.rejections : task.rejections + 1 }, note, flag, task.history.length);
+    // #554 H4a: an evidence-only verdict is not a rejection, so it never labels the observation.
+    if (!evidenceOnly) void this.d.taskModelSettled?.(rejected.id, { accepted: false, rejections: rejected.rejections });
     this.watchCi(rejected);
     notifyAcceptedReopens();
     this.recordConsideredAfter(rejected, parsed.filter(finding => finding.disposition === "false_positive"), "review", findingHead ?? reviewedHead);

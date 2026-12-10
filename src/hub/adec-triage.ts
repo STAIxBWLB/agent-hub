@@ -31,7 +31,8 @@ export function isTriageEndpoint(value: unknown): value is string {
   const match = /^http:\/\/(127\.0\.0\.1|\[::1\])(?::([1-9][0-9]{0,4}))?\/v1\/systemone$/.exec(value);
   return !!match && (match[2] === undefined || Number(match[2]) <= 65535);
 }
-const labelEndpoint = (endpoint: string) => endpoint.replace(/\/v1\/systemone$/, "/v1/shadow/label");
+/** The one adec outcome-label path for a `/v1/systemone` endpoint (#1936, reused by #554 H4a). */
+export const labelEndpoint = (endpoint: string) => endpoint.replace(/\/v1\/systemone$/, "/v1/shadow/label");
 
 interface TriageAdecDeps {
   mode: () => TriageAdecMode;

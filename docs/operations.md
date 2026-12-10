@@ -5432,6 +5432,33 @@ the switch and never reads `adec shadow gate` to do so: that is the person's
 decision once the gate passes. The per-route switch for model and effort is
 described in the decision route section above.
 
+#### Task-model shadow for native peers (#554 H4a)
+
+Native peers do not use the in-process `decision` route, so an optional observation can
+record what adec would pick for their task turns. It is off by default and changes no
+model:
+
+```toml
+[inference]
+task_model = "shadow"          # "off" (default) or "shadow"
+task_model_endpoint = "http://127.0.0.1:8740/v1/systemone"
+```
+
+`enforce` is refused until H4c lands, with an error naming H4c and #554. When a task is
+offered to a Claude, Codex or jcode owner, the hub asks one `ahub.task-model` choice
+question whose options are the task class's configured offerings (its route's
+`candidates` x `efforts`, else its `efficient`/`capable` pair, else its `fixed_model`,
+else the hub default route's). The state is closed facts: class, peer kind, current model,
+fresh session and the PII flag, never the task text. A PII or private task asks the
+service only with positive campus admission; off campus it is not asked. An answer is
+recorded as a `route` event (`route = "ahub.task-model"`, with the task id, class, current
+model, picked model and effort and `sessionFresh`) and nothing is applied. The first
+review verdict posts adec's closed outcome label, `accepted` for a first-pass approval or
+`rejected`, and the board keeps the rejection count. The decision id is kept in memory,
+so a restart before the verdict drops that label. The hub never reads
+`adec shadow gate` to change the mode; that is the person's decision once H4b's evidence
+exists.
+
 #### Optional stage classifier band (#554)
 
 An optional `stage` route can ask the same loopback service one classification
