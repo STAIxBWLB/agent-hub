@@ -1436,6 +1436,10 @@ after the bounded label check (a failing label is dropped whole, an alias is nev
 expanded); the EFFECTIVE MODEL that `ahub status` shows from a `served` or
 `session` observation is display only, never an override or authority.
 
+## Agent-suite governor at native launch (#1970)
+
+When agent-suite's governor is enabled, a native launch runs `asuite govern plan` from the person's PATH with a 300 ms deadline and applies only validated overrides ([consumer contract](contracts/govern-apply-v1-consumer.md)). The plan never outranks the person's own options or the hub's protected settings: launcher homes for resumable sessions, the Kimi usage home and a hub-managed Claude MCP binding are kept, and each suppression is reported. When a hub-managed binding replaces the suite MCP profile, the suite's enforced MCP restrictions do not apply to that session. A missing, failed or timed-out governor leaves the launch unchanged. The governor is the person's own installed tool, so its output is trusted as person configuration, not as agent input.
+
 ## Optional adec decision route (#554)
 
 A `decision` route with `decision_backend = "adec"` defaults to off. Shadow
