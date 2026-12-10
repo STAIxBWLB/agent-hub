@@ -476,3 +476,53 @@ test("route recovery honors owner WIP for unreserved offers, including capacity 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+for (const change of ["offline", "class routing", "capacity"] as const) {
+  test(`a route-gated initial offer rechecks ${change} after preparing its brief`, async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pi-route-owner-change-"));
+    const board = new Board(join(dir, "board.db"));
+    const bus = new Bus({ batchMs: 0 });
+    const peer = new RouteOfferPeer("codex"), alternate = new RouteOfferPeer("kimi");
+    bus.add(peer);
+    bus.add(alternate);
+    const routing = loadRouting(dir);
+    routing.classes.implement!.peers = ["codex"];
+    const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+    const tasks = new Tasks({
+      board, bus, cwd: dir, project: "route-probe", routing: () => routing, notify: () => {},
+      ownerRouteReady: (_task, owner) => owner === "codex" ? true : undefined,
+      wipLimit: () => 1,
+      briefs: { forTask: async (owner: string) => {
+        if (owner === "codex") { entered.resolve(); await finish.promise; }
+        return `brief for ${owner}`;
+      } } as never,
+    });
+    try {
+      await peer.start();
+      await alternate.start();
+      const proposing = tasks.propose("user", { title: "owner must still qualify", class: "implement" });
+      await entered.promise;
+      if (change === "offline") await peer.stop();
+      else if (change === "class routing") routing.classes.implement!.peers = ["kimi"];
+      else {
+        const other = board.propose("user", { title: "slot occupied during brief", class: "implement" });
+        board.update(other.id, "hub", "assigned", { owner: "codex" });
+      }
+      finish.resolve();
+      const task = await proposing;
+      expect(board.get(task.id)?.owner).toBe(change === "class routing" ? "kimi" : null);
+      expect(peer.offers).toEqual([]);
+      if (change === "class routing") {
+        await untilExpectDeadline3000Sleep5P1(() => alternate.offers.some(env => env.kind === "task"));
+        expect(alternate.offers.filter(env => env.kind === "task").map(env => env.body)).toEqual([expect.stringContaining("brief for kimi")]);
+      } else expect(board.get(task.id)?.offer).toBeUndefined();
+    } finally {
+      finish.resolve();
+      await peer.stop();
+      await alternate.stop();
+      bus.closeJournal();
+      board.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}

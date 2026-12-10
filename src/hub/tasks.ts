@@ -3269,7 +3269,7 @@ export class Tasks {
   }
 
   /** `override`: a person's explicit assign, which past refusals do not block and which drops an agent's reservation (#207). */
-  private async assignOwner(task: Task, by: PeerId, opts: { routeRetry?: true; current?: () => void; withdrawPreviousOffer?: true; conductorManual?: true; queueOverride?: "owner"; candidates?: PeerId[]; namedOwner?: PeerId; event?: string; note?: string; reason?: TaskMoveReason; clearOnFail?: boolean; exclude?: PeerId[]; context?: string; contextWithheld?: boolean; claim?: boolean; override?: boolean; roster?: boolean; planner?: boolean; expectedFlowRevision?: number; refuseNamed?: "pre" | "plain"; plannerPull?: { revision: number; note: string; withheld: boolean; guard: () => void } } = {}): Promise<Task> {
+  private async assignOwner(task: Task, by: PeerId, opts: { routeRetry?: true; routeRechecked?: true; current?: () => void; withdrawPreviousOffer?: true; conductorManual?: true; queueOverride?: "owner"; candidates?: PeerId[]; namedOwner?: PeerId; event?: string; note?: string; reason?: TaskMoveReason; clearOnFail?: boolean; exclude?: PeerId[]; context?: string; contextWithheld?: boolean; claim?: boolean; override?: boolean; roster?: boolean; planner?: boolean; expectedFlowRevision?: number; refuseNamed?: "pre" | "plain"; plannerPull?: { revision: number; note: string; withheld: boolean; guard: () => void } } = {}): Promise<Task> {
     if (by === USER) this.roundsHeld.delete(task.id); // the person acted (#1983)
     opts.current?.();
     if (by === HUB && !task.owner && ["backlog", "proposed"].includes(task.state) && plannedStartPending(task, this.d.now?.() ?? Date.now())) throw new PreEffectToolRefusal("planned start is in the future");
@@ -3308,21 +3308,22 @@ export class Tasks {
       }
     }
     const waits = this.waitsFor(task);
-    const plannedMove = opts.planner || this.plannerPullRecord(task)?.pull === true && (by === HUB || opts.roster) && (opts.reason !== "manual" || opts.roster);
-    // #1626 A: an owner choice the hub makes on its own never offers a peer that must refuse it. A person's or conductor's explicit assignment, a claim and a roster move stay as they were.
-    const hubOffer = opts.routeRetry || !opts.roster && !opts.override && !opts.claim && !opts.namedOwner && !opts.conductorManual && !opts.queueOverride && !opts.plannerPull && this.plannerPullRecord(task)?.pull !== true && opts.reason !== "budget" && opts.reason !== "offline" && (by === HUB || !opts.candidates); // a pause or offline relay moves work that already has an owner, so it is not an offer
-    const plannerFull = hubOffer || opts.withdrawPreviousOffer ? this.hubOfferFull(task) : plannedMove ? this.plannerFull(task) : [];
-    const a = assign(opts.plannerPull ? { ...task, state: "proposed" } : task, this.states(), this.d.routing(), { exclude: [...(opts.override ? [] : this.excluded(task)), ...(opts.exclude ?? []), ...(opts.event === "escalated" && task.owner ? [task.owner] : [])], excludeOwners: [...plannerFull, ...this.studyExcludedOwners(task)], ...(opts.candidates ? { candidates: opts.candidates } : {}), waitsFor: waits, ...this.weights(task.class, task), ...(opts.namedOwner ? { namedOwner: opts.namedOwner } : {}), // A self-claim hands over no envelope; reviewer admission remains automatic.
-      contextOverride: !!(opts.queueOverride || opts.claim),
-      ...(opts.queueOverride || opts.claim ? { queueOverride: opts.queueOverride ?? "owner" as const } : {}) });
+    const chooseOwner = () => {
+      const plannedMove = opts.planner || this.plannerPullRecord(task)?.pull === true && (by === HUB || opts.roster) && (opts.reason !== "manual" || opts.roster);
+      // #1626 A: an owner choice the hub makes on its own never offers a peer that must refuse it. A person's or conductor's explicit assignment, a claim and a roster move stay as they were.
+      const hubOffer = opts.routeRetry || !opts.roster && !opts.override && !opts.claim && !opts.namedOwner && !opts.conductorManual && !opts.queueOverride && !opts.plannerPull && this.plannerPullRecord(task)?.pull !== true && opts.reason !== "budget" && opts.reason !== "offline" && (by === HUB || !opts.candidates); // a pause or offline relay moves work that already has an owner, so it is not an offer
+      const plannerFull = hubOffer || opts.withdrawPreviousOffer ? this.hubOfferFull(task) : plannedMove ? this.plannerFull(task) : [];
+      return assign(opts.plannerPull ? { ...task, state: "proposed" } : task, this.states(), this.d.routing(), { exclude: [...(opts.override ? [] : this.excluded(task)), ...(opts.exclude ?? []), ...(opts.event === "escalated" && task.owner ? [task.owner] : [])], excludeOwners: [...plannerFull, ...this.studyExcludedOwners(task)], ...(opts.candidates ? { candidates: opts.candidates } : {}), waitsFor: this.waitsFor(task), ...this.weights(task.class, task), ...(opts.namedOwner ? { namedOwner: opts.namedOwner } : {}), // A self-claim hands over no envelope; reviewer admission remains automatic.
+        contextOverride: !!(opts.queueOverride || opts.claim),
+        ...(opts.queueOverride || opts.claim ? { queueOverride: opts.queueOverride ?? "owner" as const } : {}) });
+    };
 
     if (waits.length) {
       if (opts.plannerPull) throw new PreEffectToolRefusal("planner pull waits for dependency approval");
       this.releaseNotice(`task ${this.publicTitle(task)} waits for ${waits.map((id) => `#${id}`).join(", ")}; it is offered once they are approved`);
       return task;
     }
-    const passed = this.passedOver(task, a);
-    if (!a.owner) {
+    const noOwner = (a: Assignment): Task => {
       // An explicit assignment says why the named peer cannot take it, before any write (#601).
       if (opts.refuseNamed && opts.namedOwner) {
         const why = a.refusals?.find(row => row.role === "owner" && row.peer === opts.namedOwner)?.reason ?? "not eligible";
@@ -3342,7 +3343,10 @@ export class Tasks {
         this.reportStall(task, cause.kind === "no-eligible-peer" && isQueuePressureCode(cause.code) && opts.namedOwner ? { ...cause, peer: opts.namedOwner } : cause);
       }
       return task;
-    }
+    };
+    const a = chooseOwner();
+    const passed = this.passedOver(task, a);
+    if (!a.owner) return noOwner(a);
     const routeReady = !opts.claim && ownerRoleOfClass(task.class) === "implementer" ? this.d.ownerRouteReady?.(task, a.owner) : undefined;
     const holdRoute = (current: Task): Task => {
       if (opts.refuseNamed || opts.plannerPull) throw new PreEffectToolRefusal("the model route is not verified; check ahub doctor and retry after the gateway answers");
@@ -3387,8 +3391,17 @@ export class Tasks {
     if (by === HUB && !current.owner && ["backlog", "proposed"].includes(current.state) && plannedStartPending(current, this.d.now?.() ?? Date.now())) throw new PreEffectToolRefusal("planned start is in the future");
     if (opts.withdrawPreviousOffer && !sweepRowCurrent(task, current)) return current;
     this.studyDispatchCheck(current, a.owner);
-    if (opts.routeRetry && this.hubOfferFull(current).includes(a.owner)) return current;
-    if (prepared && this.d.ownerRouteReady?.(current, a.owner) !== true) return holdRoute(current);
+    if (prepared) {
+      task = current;
+      const latest = chooseOwner();
+      if (!latest.owner) return noOwner(latest);
+      if (latest.owner !== a.owner) {
+        if (!opts.routeRechecked) return this.assignOwner(current, by, { ...opts, routeRechecked: true });
+        this.releaseNotice(`task ${this.publicTitle(current)}: owner eligibility kept changing during route admission; retry with ahub task assign ${current.id} <peer>`);
+        return current;
+      }
+      if (this.d.ownerRouteReady?.(current, a.owner) !== true) return holdRoute(current);
+    }
     const reviewer = a.reviewer ?? (current.reviewer === a.owner ? USER : current.reviewer);
     const next = opts.plannerPull
       ? this.d.board.pullAssigned(task.id, by, a.owner, opts.plannerPull.revision, opts.plannerPull.note, opts.plannerPull.withheld, reviewer ?? null, assignmentNote, assignmentExtra, task.history.length, binding)
