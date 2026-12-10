@@ -4448,14 +4448,20 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.58.0 | 2026-12-10 |
+| 17 | v0.26.0 | 2026-11-01 | v0.59.0 | 2026-12-10 |
 
 Through 2026-12-10, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.58.x, N-1 is 0.57.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.59.x, N-1 is 0.58.0,
+the latest published patch of 0.58.x (declared `@staix/agent-mem` `>=0.50.0 <1.0.0`,
+0.50.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
+patch on 0.59.x keeps that release baseline. 0.58.0 and 0.59.0 both pin agent-review 0.24.0,
+so they read and write the shared AREV ledger with the same code. No setting, MCP tool, CLI command
+or `hub.db` change separates them; 0.58.0 only does not apply agent-suite governor settings when it
+launches a native session, so rolling back drops those suite defaults. For 0.58.x, N-1 is 0.57.0,
 the latest published patch of 0.57.x (declared `@staix/agent-mem` `>=0.50.0 <1.0.0`,
 0.50.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
 patch on 0.58.x keeps that release baseline. 0.57.0 and 0.58.0 both pin agent-review 0.24.0,

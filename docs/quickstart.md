@@ -18,7 +18,7 @@ Or use the matching GitHub release:
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.58.0
+bun add -g github:STAIxBWLB/agent-hub#v0.59.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -58,6 +58,12 @@ A project whose hub is stopped is upgraded without starting it: `ahub upgrade
 --to <version>` in it only retargets its runtime selection, and `ahub upgrade
 --all-stopped --to <version>` does that for every stopped project at once
 (`--dry-run` lists each one first).
+
+## Upgrading to 0.59.0
+
+Nothing changes unless agent-suite v0.1.20 or later is installed with its governor enabled. Then each native launch asks `asuite govern plan` for model, effort, environment and account defaults (300 ms deadline; a missing, failed or off governor leaves the launch unchanged and says so once). Your own options and the hub's protected settings win: terminal Claude, the Qwen TUI, managed Codex, headless Qwen, managed Kimi and a persistent headless Claude task keep their launcher home, and a hub-managed Claude MCP binding keeps precedence over a suite MCP profile; each suppression is reported at launch (see `docs/contracts/govern-apply-v1-consumer.md`). Release N-1 for 0.59.x is 0.58.0, and it reads the same AREV ledger (see `docs/operations.md`, release N-1).
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.59.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
 ## Upgrading to 0.58.0
 
