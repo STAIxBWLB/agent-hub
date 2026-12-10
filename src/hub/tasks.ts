@@ -3353,6 +3353,7 @@ export class Tasks {
         reason: opts.reason, lasting: opts.event === "escalated" && (opts.reason === "rejections" || opts.reason === "manual"),
       });
       if (current.owner) {
+        this.offered.delete(current.id);
         this.cohorts.leave(current.id);
         this.withdrawRoleRequest(current, held.task, "owner");
         this.reviewQuotaTaskChanged(held.task);
@@ -3803,6 +3804,7 @@ export class Tasks {
       pass.ownerAfter = page.afterTask; pass.ownerDone = page.done;
       for (const stall of page.rows) {
         if (!this.queuePressureAdmitted()) return;
+        if (this.routeStall(stall.task)) continue;
         const task = this.d.board.get(stall.task);
         if (!this.ordinaryQueueProposal(stall, task)) { this.d.board.clearStall(stall.task); continue; }
         if (plannedStartPending(task, this.d.now?.() ?? Date.now())) {
@@ -3826,6 +3828,7 @@ export class Tasks {
           }
           if (!this.queuePressureAdmitted()) return;
         } // Pure transient eligibility reads keep the origin; only a gate that owns retries replaces it.
+        if (this.routeStall(task.id)) continue;
         const latest = this.d.board.get(task.id);
         if (this.ordinaryQueueProposal(stall, latest)) {
           const origin = this.d.board.queuePressureStallPage(task.id - 1, 1).rows.find(row => row.task === task.id);

@@ -346,16 +346,19 @@ for (const move of ["decline", "budget", "roster", "offline", "escalate"] as con
     const routing = loadRouting(dir);
     routing.classes.implement!.peers = ["kimi", "codex"];
     routing.classes.implement!.escalate_to = ["codex"];
-    let ready = false;
+    let formerReady = false, ready = false;
     const tasks = new Tasks({
       board, bus, cwd: dir, project: "route-probe", routing: () => routing, notify: () => {},
-      ownerRouteReady: (_task, peer) => peer === "codex" ? ready : undefined,
+      ownerRouteReady: (_task, peer) => peer === "codex" ? ready : formerReady,
     });
     try {
       await former.start();
       await replacement.start();
       const original = await tasks.propose("user", { title: "move to a gated route", class: "implement", owner: "kimi" });
-      expect(original.owner).toBe("kimi");
+      expect(original.owner).toBeNull();
+      formerReady = true;
+      await tasks.retryRouteOffers();
+      expect(board.get(original.id)?.owner).toBe("kimi");
       tasks.accept("kimi", original.id);
       if (move === "decline") await tasks.decline("kimi", original.id, "try the other peer");
       else if (move === "budget") await tasks.reassignForPause("kimi", undefined);
