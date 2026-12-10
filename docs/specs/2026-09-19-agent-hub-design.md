@@ -3796,8 +3796,8 @@ Planner pull reserves a bounded per-peer WIP slot and moves ready backlog work
 into To Do through Tasks. A proposed planner-pull reservation counts as WIP
 before assignment; its own slot is excluded while the normal routing path offers
 it to that reserved peer. Capacity and recovery/review holds are checked again
-at offer time. Default capacity is one per peer; machine-local integer limits
-0..32 use the existing settings registry and loader.
+at offer time. Default capacity is two per peer (`tasks.wip_default`, 0..32, #2096); machine-local integer limits
+0..32 use the existing settings registry and loader, and an explicit per-peer value wins.
 
 Pull requires current revision and a screened reason, unstarted/unowned/unpinned
 backlog, approved dependencies and unfrozen scope. Person P0 order and explicit
@@ -4237,7 +4237,7 @@ and reason. The registry exposes the running and file values separately.
 
 | Apply class | Configuration |
 |---|---|
-| live | runtime permission choices, authorized roster changes, roles/planner/conductor, instruction-file protection, approvals.notify, research.enabled, snapshots.enabled/keep, task_sweep, tasks.wip_limits, capabilities, routing classes/stay_switch/signals/constraints/hub_routes/max_switch_prefill_tokens |
+| live | runtime permission choices, authorized roster changes, roles/planner/conductor, instruction-file protection, approvals.notify, research.enabled, snapshots.enabled/keep, task_sweep, tasks.wip_limits, tasks.wip_default, capabilities, routing classes/stay_switch/signals/constraints/hub_routes/max_switch_prefill_tokens |
 | next use | permission_modes and catalog_roles at the next peer start; peers.*.start_mode and native launch argv; coordination for newly created tasks; task release/review policy; new approval timeouts; bus batch/admission limits; budget/context/inference/limits; peer watchdog and step limits; recovery and experiment decisions; memory brief/injection/suggestion limits |
 | next use | pi.auto_start changes a later startup/recovery auto-start decision; reloading it never starts or replaces a running peer |
 | restart | memory.enabled/native/worker_url/short_ttl_days/sync_interval_min: open consumers, selected profile binding, client and sync timer must be quiesced together |

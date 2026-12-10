@@ -2,7 +2,7 @@ import { queueBackpressurePolicy, type QueueBackpressurePolicy } from "./queue-b
 import { actionPolicyConfig, type ActionPolicyConfig } from "./action-policy.ts";
 import { type AdapterModuleDeclaration } from "../adapters/external-declarations.ts";
 import { remoteRunnerConfig, type RemoteRunnerConfig } from "./check-runner.ts";
-import { planningWipDefault, planningWipLimits } from "./planning.ts";
+import { DEFAULT_WIP_LIMIT, planningWipDefault, planningWipLimits } from "./planning.ts";
 import { PET_WINDOW_RETIRED_NOTICE, stripLegacyPetWindow } from "../pet/config.ts";
 import { projectionConfig, type ProjectionConfig } from "./text-projection.ts";
 import { policyPaths } from "./path-policy.ts";
@@ -207,7 +207,7 @@ export const DEFAULT_CONFIG: HubConfig = {
   ...nativeDefaults.sandbox,
   // Off here, so tests and a hub without a config file stay silent; a project's config defaults it on for macOS.
   approvals: { timeout_s: 120, notify: false },
-  tasks: { release_after_min: 30, escalate_after: ESCALATE_AFTER, groom_fyi_window_min: GROOM_FYI_WINDOW_SETTING.defaultValue, demote_at: DEMOTE_AT_SETTING.defaultValue, demotion_half_life_h: DEMOTION_HALF_LIFE_SETTING.defaultValue, contradiction_window_days: CONTRADICTION_WINDOW_SETTING.defaultValue, rescreen_max: RESCREEN_MAX_SETTING.defaultValue, split_min_observations: SPLIT_MIN_SETTING.defaultValue, split_max_failure_share: SPLIT_FAILURE_SHARE_SETTING.defaultValue, auto_pull: false, auto_pull_unreserved: false },
+  tasks: { release_after_min: 30, escalate_after: ESCALATE_AFTER, groom_fyi_window_min: GROOM_FYI_WINDOW_SETTING.defaultValue, demote_at: DEMOTE_AT_SETTING.defaultValue, demotion_half_life_h: DEMOTION_HALF_LIFE_SETTING.defaultValue, contradiction_window_days: CONTRADICTION_WINDOW_SETTING.defaultValue, rescreen_max: RESCREEN_MAX_SETTING.defaultValue, split_min_observations: SPLIT_MIN_SETTING.defaultValue, split_max_failure_share: SPLIT_FAILURE_SHARE_SETTING.defaultValue, auto_pull: false, auto_pull_unreserved: false, wip_default: DEFAULT_WIP_LIMIT },
   task_sweep: DEFAULT_TASK_SWEEP,
   schedules: [],
   folder_triggers: [],

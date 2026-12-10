@@ -99,7 +99,7 @@ test("dashboard WIP editor saves pending restart values including zero and inher
 test("#2096 tasks.wip_default defaults to 2, applies to peers without an entry and never overrides an explicit limit", () => {
   const root = mkdtempSync(join(tmpdir(), "ahub-wip-default-")); cleanup.push(() => rmSync(root, { recursive: true, force: true })); mkdirSync(join(root, ".agenthub"));
   writeFileSync(join(root, ".agenthub/config.json"), JSON.stringify({ memory: { enabled: false }, inference: { enabled: false }, tasks: { wip_limits: { codex: 1, kimi: 0 } } }));
-  expect(loadConfig(root).tasks.wip_default).toBeUndefined();
+  expect(loadConfig(root).tasks.wip_default).toBe(2);
   const def = settingDef("tasks.wip_default"); if (typeof def === "string") throw new Error(def);
   expect(def).toMatchObject({ type: "integer", store: "config", applies: "live", min: 0, max: 32, floor: 0 });
   for (const bad of [-1, 33, 1.5, "1", true, {}, []]) expect(() => checkSettingValue(def, bad), String(bad)).toThrow();
@@ -108,7 +108,9 @@ test("#2096 tasks.wip_default defaults to 2, applies to peers without an entry a
   expect(config.tasks.wip_default).toBe(3);
   expect(config.tasks.wip_limits).toEqual({ codex: 1, kimi: 0 });
   expect(writeConfigSetting(root, join(root, "state"), def, null, loadConfig)).toBe(true);
-  expect(loadConfig(root).tasks.wip_default).toBeUndefined();
+  expect(loadConfig(root).tasks.wip_default).toBe(2);
+  const shown = settingRows({ adapterCatalog: builtinProjectCatalog(), cwd: root, routing: loadRouting(root), running: path => path.join(".") === "tasks.wip_default" ? loadConfig(root).tasks.wip_default : undefined, next: () => undefined, mode: () => ({ value: "ask" }) });
+  expect(shown.find(row => row.key === "tasks.wip_default")).toMatchObject({ value: 2 });
 });
 
 test("#2096 lowering tasks.wip_default is a tightening, raising it needs the person's settings session", () => {
