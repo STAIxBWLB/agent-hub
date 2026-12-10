@@ -653,7 +653,7 @@ var init_compat = __esm(() => {
       probe: ["pi", "--version"],
       config: "pi.cmd",
       parse: (out) => plain(out.trim()),
-      trustNote: "The model-free extension load, RPC session identity and managed tool receipt path were checked on 1.4.0, 1.5.0, 1.5.2, 1.6.0, 1.6.1, 1.8.0 and 1.9.0. Permissions remain host-owned; account-backed inference and another version's extension contract are unverified.",
+      trustNote: "The model-free extension load, RPC session identity and managed tool receipt path were checked on 1.4.0, 1.5.0, 1.5.2, 1.6.0, 1.6.1, 1.8.0, 1.9.0 and 1.9.1. Permissions remain host-owned; account-backed inference and another version's extension contract are unverified.",
       receipt: "docs/verification/2026-12-10-compat-pi-1.9.1.md"
     },
     "claude-implementer": {
