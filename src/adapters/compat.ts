@@ -105,10 +105,10 @@ export const COMPAT = {
     parse: out => { try { const v = JSON.parse(out).semver; return typeof v === "string" ? plain(v) : undefined; } catch { return undefined; } },
     trustNote: "The ACP, serve and MCP contract was verified on 0.98.1, 0.99.1 and 1.0.3, steering on 0.99.0, 0.99.1 and 1.0.3, and a hub delivery was acknowledged on 1.0.3; an untested version inside the line may change them. A real account, provider or model, the TUI form and Linux builds stay unverified.",
     receipt: "docs/verification/2026-11-22-jcode-1.0.3.md" },
-  agy: { label: "agy", verified: ["1.4.2", "1.4.7", "1.4.12", "1.5.3", "1.5.21", "1.5.24", "1.5.25"], line: { min: "1.4.0", below: "1.5.0" }, gate: "contract", probe: ["agy", "--version"],
+  agy: { label: "agy", verified: ["1.4.2", "1.4.7", "1.4.12", "1.5.3", "1.5.21", "1.5.24", "1.5.25", "1.5.27"], line: { min: "1.4.0", below: "1.5.0" }, gate: "contract", probe: ["agy", "--version"],
     parse: out => plain(out.trim()),
-    trustNote: "Exact 1.5.3, 1.5.21, 1.5.24 and 1.5.25 repeat the account-free CLI/plugin MCP, hooks, normal close and actual-launcher nonce legs; 1.5.21 also shows that the provider declarations run_workflow, swarm and update_steps reach the PreToolUse hook and are refused natively with no effect. Existing 1.4.x verified receipts remain unchanged. Other 1.5.x versions, real model/account behavior, headless ACP and native permission mappings remain unverified.",
-    receipt: "docs/verification/2026-12-06-agy-1.5.25.md" },
+    trustNote: "Exact 1.5.3, 1.5.21, 1.5.24, 1.5.25 and 1.5.27 repeat the account-free CLI/plugin MCP, hooks, normal close and actual-launcher nonce legs; 1.5.21 also shows that the provider declarations run_workflow, swarm and update_steps reach the PreToolUse hook and are refused natively with no effect. Existing 1.4.x verified receipts remain unchanged. Other 1.5.x versions, real model/account behavior, headless ACP and native permission mappings remain unverified.",
+    receipt: "docs/verification/2026-12-10-agy-1.5.27.md" },
   // Receipt: docs/verification/2026-11-22-qwen-0283-acp.md (0.27.1 and 0.28.3).
   qwen: { label: "Qwen Code", verified: ["0.25.0", "0.26.0", "0.26.1", "0.26.4", "0.26.5", "0.26.8", "0.26.9", "0.27.0", "0.27.1", "0.28.3"], gate: "contract", probe: ["qwen", "--version"], config: "qwen_cmd",
     parse: out => plain(out.trim()),
