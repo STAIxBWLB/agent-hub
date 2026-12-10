@@ -5422,6 +5422,7 @@ export async function startDaemon(opts: DaemonOptions) {
 
   // One start per peer at a time: a second `ahub codex` must not tear down an adapter that is still coming up.
   const starting = new Map<string, Promise<Record<string, unknown>>>();
+  const startingTuiHomeDefault = new Map<string, boolean>();
   let piAutoRestartAt = -Infinity;
   let piAutoRestartPending = false;
   const piRestartLedger = new PiRestartLedger(); // #1967 T1
@@ -5435,7 +5436,7 @@ export async function startDaemon(opts: DaemonOptions) {
     replacingPi.add(pi);
     try { await pi.stop(); } finally { replacingPi.delete(pi); }
   }
-  function startPeer(peer: string, args: { model?: string; route?: string; mode?: "headless" | "tui"; backend?: "auto" | "dgx" | "mlx"; sessionId?: string; sessionFile?: string; replaceSession?: boolean; fresh?: boolean; unattended?: boolean; providerProfile?: string }, replacementAuthority?: symbol, startCurrent?: () => void): Promise<Record<string, unknown>> {
+  function startPeer(peer: string, args: { model?: string; route?: string; mode?: "headless" | "tui"; backend?: "auto" | "dgx" | "mlx"; sessionId?: string; sessionFile?: string; replaceSession?: boolean; fresh?: boolean; unattended?: boolean; providerProfile?: string; qwenHomePreset?: boolean }, replacementAuthority?: symbol, startCurrent?: () => void): Promise<Record<string, unknown>> {
     startCurrent?.();
     if (startCurrent && starting.has(peer)) return Promise.resolve({ ok: false, error: "controlled recovery cannot join another pending start" });
     if (peer.includes("@")) return Promise.resolve({ ok: false, error: "remote peers have no local runtime or control authority" });
@@ -5449,11 +5450,14 @@ export async function startDaemon(opts: DaemonOptions) {
     const exclusiveStartRefusal = definitionOf(peer)?.start.exclusiveStartRefusal;
     if (exclusiveStartRefusal && starting.has(peer)) return Promise.resolve({ ok: false, error: exclusiveStartRefusal });
     const joined = starting.get(peer);
+    const tuiHomeDefault = args.mode === "tui" && Boolean(definitionOf(peer)?.start.createTui) && args.qwenHomePreset === false;
     if (joined) {
+      if ((startingTuiHomeDefault.get(peer) === true) !== tuiHomeDefault) return Promise.resolve({ ok: false, error: "A concurrent terminal start has a different Qwen home preset; wait for it to finish and retry." });
       if (definitionOf(peer)?.permission.trackUnattended && startingUnattended.get(peer) !== (args.unattended === true)) return Promise.resolve({ ok: false, error: "Codex start has a different --unattended setting; wait for it to finish and retry" });
       return joined;
     }
     if (definitionOf(peer)?.permission.trackUnattended) startingUnattended.set(peer, args.unattended === true);
+    if (tuiHomeDefault) startingTuiHomeDefault.set(peer, true);
     const running = startPeerOnce(peer, args, startCurrent).then(async result => {
       startCurrent?.();
       if (!result.ok && definitionOf(peer)?.permission.trackUnattended) unattendedPeers.delete(peer);
@@ -5465,7 +5469,7 @@ export async function startDaemon(opts: DaemonOptions) {
         logPermissionStart(peer); writeStatus(); return result;
       }, true);
     }).catch(error => { if (definitionOf(peer)?.permission.trackUnattended) unattendedPeers.delete(peer); throw error; })
-      .finally(() => { starting.delete(peer); startingUnattended.delete(peer); });
+      .finally(() => { starting.delete(peer); startingUnattended.delete(peer); startingTuiHomeDefault.delete(peer); });
     starting.set(peer, running);
     return running;
   }
@@ -5654,7 +5658,7 @@ export async function startDaemon(opts: DaemonOptions) {
     };
   }
 
-  async function startPeerOnce(peer: string, args: { model?: string; route?: string; mode?: "headless" | "tui"; backend?: "auto" | "dgx" | "mlx"; sessionId?: string; sessionFile?: string; replaceSession?: boolean; fresh?: boolean; unattended?: boolean; providerProfile?: string }, startCurrent?: () => void): Promise<Record<string, unknown>> {
+  async function startPeerOnce(peer: string, args: { model?: string; route?: string; mode?: "headless" | "tui"; backend?: "auto" | "dgx" | "mlx"; sessionId?: string; sessionFile?: string; replaceSession?: boolean; fresh?: boolean; unattended?: boolean; providerProfile?: string; qwenHomePreset?: boolean }, startCurrent?: () => void): Promise<Record<string, unknown>> {
     startCurrent?.();
     let unmute: (() => void) | undefined;
     try {
@@ -5674,7 +5678,7 @@ export async function startDaemon(opts: DaemonOptions) {
     }
   }
 
-  async function startPeerBody(peer: string, args: { model?: string; route?: string; mode?: "headless" | "tui"; backend?: "auto" | "dgx" | "mlx"; sessionId?: string; sessionFile?: string; replaceSession?: boolean; fresh?: boolean; unattended?: boolean; providerProfile?: string }, mute: (p: PeerAdapter) => void, executionCwd: string, startCurrent?: () => void): Promise<Record<string, unknown>> {
+  async function startPeerBody(peer: string, args: { model?: string; route?: string; mode?: "headless" | "tui"; backend?: "auto" | "dgx" | "mlx"; sessionId?: string; sessionFile?: string; replaceSession?: boolean; fresh?: boolean; unattended?: boolean; providerProfile?: string; qwenHomePreset?: boolean }, mute: (p: PeerAdapter) => void, executionCwd: string, startCurrent?: () => void): Promise<Record<string, unknown>> {
     startCurrent?.();
     const adapter = definitionOf(peer);
     if (adapter && configuredIds.includes(adapter.kind) && args.sessionId !== undefined
@@ -5791,7 +5795,7 @@ export async function startDaemon(opts: DaemonOptions) {
       const qwenState = join(nativeRoot, "qwen");
       startCurrent?.();
       const tui: QwenDualPeer = adapter.start.createTui({ instance: peer, projectRoot: opts.cwd, stateDir: opts.stateDir, kindConfig: config, permission: permissionMode(peer), mcpServers: [], daemon: DAEMON_PORTS["qwen-dual"]({
-        cwd: executionCwd, stateDir: qwenState, cmd: config.qwen_cmd, ...(args.model ? { model: args.model } : {}), ...(args.sessionId ? { sessionId: args.sessionId } : {}),
+        cwd: executionCwd, stateDir: qwenState, cmd: config.qwen_cmd, qwenHomePreset: args.qwenHomePreset, ...(args.model ? { model: args.model } : {}), ...(args.sessionId ? { sessionId: args.sessionId } : {}),
         mcpServers: [{ name: "agent-hub", command: "bun", args: ["run", SERVER_JS], env: toolEnv(peer, true) }],
         watchdogMs: config.watchdog_ms, preamble: sessionRoleContract(peer),
         // The hub's own tools only, by their exact `mcp__agent-hub__<name>`; everything else asks the console. Never a prefix, never a title.
@@ -5848,6 +5852,7 @@ export async function startDaemon(opts: DaemonOptions) {
         cwd: executionCwd, watchdogMs: config.watchdog_ms, onPermission,
         autoApprove: title => !externalIds.has(adapter.kind) && !stopping && HUB_TOOL_TITLES.has(title),
         log: () => log(`${peer}: ACP runtime diagnostic: details withheld`),
+        suiteNotice: line => log(`${peer}: ${line}`),
         onUsageDiagnostic: (observation, sessionId) => {
           if (observation.source !== "usage_update" || observation.shape !== "context-used") return;
           const current = contextSession(peer); if (!current) return;

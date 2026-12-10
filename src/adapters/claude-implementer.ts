@@ -1,3 +1,4 @@
+import { applySuiteLaunchPlan } from "./definitions/native-suite-launch.ts";
 import type { ModelOverrideSelection } from "./registry-types.ts";
 import { isNativeModelToken } from "./model-token.ts";
 import { randomUUID } from "node:crypto";
@@ -115,6 +116,10 @@ export class ClaudeImplementerPeer extends BasePeer {
   }
   readonly hubNative = true;
   readonly hubOwned: boolean = true;
+  private launchPlan?: Awaited<ReturnType<typeof applySuiteLaunchPlan>>;
+  private suiteAccount: string | undefined;
+  private suiteHomeNotice = false;
+  get accountLabel(): string | undefined { return this.suiteAccount; }
   private generation = 0;
   private owned: OwnedPrintChild | undefined;
   private running: Promise<void> | undefined;
@@ -158,6 +163,13 @@ export class ClaudeImplementerPeer extends BasePeer {
     const command = this.options.prove ? selected : [realPath(Bun.which(selected[0]!, { PATH: process.env.PATH }) ?? selected[0]!), ...selected.slice(1)];
     const binding = await (this.options.prove?.() ?? proveClaudeImplementer(this.id, command));
     if (generation !== this.generation) return;
+    const plan = await applySuiteLaunchPlan("claude", this.options.projectRoot,
+      [...command.slice(1), ...(this.options.model ? ["--model", this.options.model] : [])],
+      { ...process.env, ...this.options.accountEnv }, line => this.options.notify?.(line), true);
+    if (generation !== this.generation) return;
+    this.launchPlan = plan;
+    this.suiteAccount = undefined;
+    this.suiteHomeNotice = false;
     this.command = command; this.binding = binding; this.setState("idle");
   }
   async stop(reason = "Claude implementer stopped before settlement"): Promise<void> { return this.cancel(reason, "offline"); }
@@ -255,8 +267,23 @@ export class ClaudeImplementerPeer extends BasePeer {
         try { if (group.task !== undefined) taskPrivate = this.options.taskHintAllowed?.(group.task) !== true; } catch { /* Unknown is private. */ }
         const attribution = turnAttribution(group.envs, { task: group.task, cloud: true, scheduled: this.options.scheduledTask });
         if (taskPrivate) attribution.private = true;
-        const child = new OwnedPrintChild({ peer: this.id, command: this.command!, args: claudeImplementerArgs(turn, mcp, settings, this.options.systemPrompt, model), cwd: this.options.cwd,
-          input: group.envs.map(frame).join("\n\n"), env: { ...env, ...(this.options.accountEnv ?? {}) }, attribution, current, stop: this.options.stopChild,
+        // agent-suite v1 applies no overrides to existing sessions. Keep persistent task homes
+        // stable from their first child so a later resume can find the transcript.
+        const plan = turn.resume ? undefined : this.launchPlan;
+        const suiteEnv = { ...plan?.env };
+        if (turn.persistent && Object.hasOwn(suiteEnv, "CLAUDE_CONFIG_DIR")) {
+          delete suiteEnv.CLAUDE_CONFIG_DIR;
+          if (!this.suiteHomeNotice) {
+            this.suiteHomeNotice = true;
+            this.options.notify?.("Suite Claude home was not applied because task sessions resume in the launcher's home.");
+          }
+        }
+        this.suiteAccount = Object.hasOwn(suiteEnv, "CLAUDE_CONFIG_DIR") ? plan?.account ?? undefined : undefined;
+        const args = [...(plan?.args ?? [])];
+        const suiteModel = args.indexOf("--model");
+        if (model && suiteModel !== -1) args.splice(suiteModel, 2);
+        const child = new OwnedPrintChild({ peer: this.id, command: this.command!, args: [...args, ...claudeImplementerArgs(turn, mcp, settings, this.options.systemPrompt, model)], cwd: this.options.cwd,
+          input: group.envs.map(frame).join("\n\n"), env: { ...suiteEnv, ...env, ...(this.options.accountEnv ?? {}) }, attribution, current, stop: this.options.stopChild,
           onSpawn: () => {
             try {
               if (!this.binding?.() || group.envs.some(env => env.private || !this.options.admit(env))) throw new Error("Claude implementer admission changed before child start");

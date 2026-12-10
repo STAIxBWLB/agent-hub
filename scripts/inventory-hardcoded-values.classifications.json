@@ -631,6 +631,8 @@
   "src/adapters/definitions/native-quota.ts:windowMins:inline:windowMins=300#1": "contract",
   "src/adapters/definitions/native-quota.ts:windowMins:inline:windowMins=300#2": "operational",
   "src/adapters/definitions/native-quota.ts:windowMins:inline:windowMins=300#3": "operational",
+  "src/adapters/definitions/native-suite-launch.ts:readOutput:inline:bytes > 64 * 1024=64 * 1024#0": "safety floor",
+  "src/adapters/definitions/native-suite-launch.ts:signal:inline:AbortSignal.timeout=300#0": "operational",
   "src/adapters/external-declarations.ts:MAX_MODULES:constant:MAX_MODULES=16#0": "safety floor",
   "src/adapters/external-declarations.ts:path:inline:text=4096#0": "safety floor",
   "src/adapters/external-metadata.ts:MAX_MODULES:constant:MAX_MODULES=16#0": "safety floor",

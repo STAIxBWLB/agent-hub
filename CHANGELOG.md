@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Apply agent-suite governor settings when Agent Hub launches native sessions. Preserve explicit options and report protected hub settings that suppress a suite override (Refs #1970).
 - Claude Code 2.1.341 is verified for the headless implementer: the 26 model-free native transport and host-wrapper cases pass and match the 2.1.337 control (Refs #888).
 - Antigravity `agy` 1.5.27 is verified: all five account-free legs (CLI surface, plugin MCP and hooks, permission refusal, normal close and launcher nonce) pass on a scratch copy of the installed executable (Refs #843).
 

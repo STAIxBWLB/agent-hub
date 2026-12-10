@@ -1,6 +1,13 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { KimiWireReader, kimiCountedTokens, type KimiWireReason, type KimiWireRow } from "../adapters/kimi-wire-usage.ts";
 import type { TaskAttribution } from "./attribution.ts";
 import { TokenWindow } from "./token-window.ts";
+
+/** The managed Kimi process and usage reader must use the same account home. */
+export function kimiUsageHome(configured?: string): string {
+  return configured ?? process.env.KIMI_CODE_HOME ?? join(homedir(), ".kimi-code");
+}
 
 /**
  * The hub's own count of Kimi's consumption (#285 phase 2): the wire-log rows of the session the adapter owns become `usage` and

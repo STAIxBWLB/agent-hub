@@ -30,7 +30,7 @@ export function createQwenDual(ctx: CreateContext): PeerAdapter {
   if (!("qwenDual" in ctx.daemon)) throw new Error("Qwen TUI requires its dual-output transport options");
   if (ctx.permission === "read-only") throw new Error("Qwen has no verified read-only permission mapping");
   const { QwenDualPeer } = require("../qwen-dual.ts") as typeof import("../qwen-dual.ts");
-  return new QwenDualPeer(ctx.instance, ctx.daemon.qwenDual);
+  return new QwenDualPeer(ctx.instance, { ...ctx.daemon.qwenDual, suiteProjectRoot: ctx.projectRoot });
 }
 
 export function createPi(ctx: CreateContext): PeerAdapter {
@@ -44,7 +44,7 @@ export function createPi(ctx: CreateContext): PeerAdapter {
     if (!verdict.ok) throw new PiVersionRefusal(verdict);
     if (verdict.note) options.log?.(verdict.note);
     return command;
-  });
+  }, ctx.projectRoot);
 }
 
 export function createLocal(ctx: CreateContext): PeerAdapter {
