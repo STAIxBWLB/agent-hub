@@ -7,8 +7,8 @@ import { COMPAT, assessVersion } from "../src/adapters/compat.ts";
 test("Qwen ACP 0.26.9 stays verified while its dual-output version and adjacent ACP versions remain refused", () => {
   expect(assessVersion("qwen", "0.26.9", [])).toEqual({ ok: true, state: "verified", version: "0.26.9" });
   for (const version of ["0.26.10", "0.27.2", "0.28.0"]) expect(assessVersion("qwen", version, []).ok, version).toBe(false);
-  expect(COMPAT.qwen.receipt).toBe("docs/verification/2026-11-22-qwen-0283-acp.md");
-  expect(COMPAT["qwen-dual"].verified).toEqual(["0.26.1", "0.27.0", "0.27.1", "0.28.3"]);
+  expect(COMPAT.qwen.receipt).toBe("docs/verification/2026-12-10-qwen-0298-acp.md");
+  expect(COMPAT["qwen-dual"].verified).toEqual(["0.26.1", "0.27.0", "0.27.1", "0.28.3", "0.29.8"]);
   expect(Object.hasOwn(COMPAT.qwen, "line")).toBe(false);
   expect(Object.hasOwn(COMPAT["qwen-dual"], "line")).toBe(false);
   expect(assessVersion("qwen-dual", "0.26.9", []).ok).toBe(false);

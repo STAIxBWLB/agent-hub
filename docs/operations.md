@@ -4111,7 +4111,7 @@ The [0.27.0 ACP receipt](verification/2026-11-09-qwen-0270-acp.md) records passi
 ACP/permission/lifecycle checks after explicit runtime-state fence rulings, separately preserving earlier
 controller preflight failures. Its [model-setter check](verification/2026-11-09-qwen-0270-model-setter-1317.md)
 observed A/B/B after acknowledged B/A setters, but retained no latest-USER binding for the third request, whose purpose remains unknown. The [suggestions-off repeat](verification/2026-11-11-qwen-setter-suggestions-off.md) records ordinary A/B/A on both 0.26.9 and 0.27.0. Basic ACP 0.27.0 remains independently admitted; this setter evidence proposes a separate admission and enables nothing.
-The production Qwen setter remains unavailable; `qwen-dual` is verified separately (0.26.1, 0.27.0, 0.27.1 and 0.28.3).
+The production Qwen setter remains unavailable; `qwen-dual` is verified separately (0.26.1, 0.27.0, 0.27.1, 0.28.3 and 0.29.8).
 
 ### Receipt automation audit (#1248 T0)
 
@@ -6398,7 +6398,7 @@ The [2026-11-10 account-free receipt](verification/2026-11-10-qwen-0270-dual-out
 qualifies exact 0.27.0 against matched private 0.26.1 on macOS arm64; the
 [0.27.1 receipt](verification/2026-11-10-qwen-0271-dual-output.md) repeats the same
 Q2 and Q3/Q5/Q6/Q7 suite on exact 0.27.1 against matched 0.27.0, and the
-[0.28.3 receipt](verification/2026-11-22-qwen-0283-dual-output.md) repeats the suite on exact 0.28.3. Normal-Bus
+[0.28.3 receipt](verification/2026-11-22-qwen-0283-dual-output.md) repeats the suite on exact 0.28.3. The [0.29.8 receipt](verification/2026-12-10-qwen-0298-dual-output.md) repeats it on exact 0.29.8 against 0.28.3. Normal-Bus
 Q2 has two user/final-Stop/ordinary-provider turns after owned stop; Q3's five
 permission cases, unread-FIFO Q5, same-session/no-replay/assistant-context Q6 and
 identity/guard Q7 also passed, with final closure and protected/artifact/source
@@ -6410,7 +6410,7 @@ turns, this repository's live dual-output TUI use, Linux and lifetime containmen
 remain unverified; the basic ACP/setter contracts and automation eligibility are
 separate.
 
-Receipt-verified native ACP identities are qwen-code 0.25.0 and 0.26.0 ([dated receipt](verification/2026-10-22-kimi-qwen-compat.md)), 0.26.1 ([0.26.1 receipt](verification/2026-10-26-qwen-0261-acp.md)), 0.26.4 ([0.26.4 ACP receipt](verification/2026-10-31-qwen-0264-acp.md)), 0.26.5 ([0.26.5 ACP receipt](verification/2026-11-03-qwen-0265-acp.md)), 0.26.8 ([0.26.8 ACP receipt](verification/2026-11-06-qwen-0268-acp.md)), 0.26.9 ([0.26.9 ACP receipt](verification/2026-11-08-qwen-0269-acp.md)) 0.27.0 ([0.27.0 ACP receipt](verification/2026-11-09-qwen-0270-acp.md)), and 0.27.1 and 0.28.3 ([0.28.3 ACP receipt](verification/2026-11-22-qwen-0283-acp.md), which also records the 0.27.1 control). The separate [0.26.4](verification/2026-10-31-qwen-0264-dual-output.md), [0.26.5](verification/2026-11-03-qwen-0265-dual-output.md), and [0.26.8](verification/2026-11-06-qwen-0268-dual-output.md) dual-output attempts did not establish their queued-turn criterion, those versions remain unverified by `qwen-dual`; exact 0.27.0 and 0.27.1 have the separate matched receipts above. A CLI version label alone
+Receipt-verified native ACP identities are qwen-code 0.25.0 and 0.26.0 ([dated receipt](verification/2026-10-22-kimi-qwen-compat.md)), 0.26.1 ([0.26.1 receipt](verification/2026-10-26-qwen-0261-acp.md)), 0.26.4 ([0.26.4 ACP receipt](verification/2026-10-31-qwen-0264-acp.md)), 0.26.5 ([0.26.5 ACP receipt](verification/2026-11-03-qwen-0265-acp.md)), 0.26.8 ([0.26.8 ACP receipt](verification/2026-11-06-qwen-0268-acp.md)), 0.26.9 ([0.26.9 ACP receipt](verification/2026-11-08-qwen-0269-acp.md)) 0.27.0 ([0.27.0 ACP receipt](verification/2026-11-09-qwen-0270-acp.md)), and 0.27.1 and 0.28.3 ([0.28.3 ACP receipt](verification/2026-11-22-qwen-0283-acp.md), which also records the 0.27.1 control), and 0.29.8 ([0.29.8 ACP receipt](verification/2026-12-10-qwen-0298-acp.md)). The separate [0.26.4](verification/2026-10-31-qwen-0264-dual-output.md), [0.26.5](verification/2026-11-03-qwen-0265-dual-output.md), and [0.26.8](verification/2026-11-06-qwen-0268-dual-output.md) dual-output attempts did not establish their queued-turn criterion, those versions remain unverified by `qwen-dual`; exact 0.27.0 and 0.27.1 have the separate matched receipts above. A CLI version label alone
 is insufficient: startup verifies its native identity/version and advertised mode
 ids before any prompt. The earlier local installation reported CLI 0.25.0 while
 its package/ACP source said 0.24.1; that was not a ready identity. The 0.26.0 receipt
