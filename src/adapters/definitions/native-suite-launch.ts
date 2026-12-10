@@ -130,14 +130,15 @@ export async function applySuiteLaunchPlan(
 }
 
 export async function applyResumableSuiteLaunchPlan(
-  kind: "codex" | "qwen", cwd: string, args: readonly string[], env: NodeJS.ProcessEnv, log: (message: string) => void,
+  kind: "claude" | "codex" | "qwen", cwd: string, args: readonly string[], env: NodeJS.ProcessEnv, log: (message: string) => void,
 ): Promise<Awaited<ReturnType<typeof applySuiteLaunchPlan>>> {
   const plan = await applySuiteLaunchPlan(kind, cwd, args, env, log, true);
   const home = accountHomes[kind];
   if (!Object.hasOwn(plan.env, home)) return plan;
   delete plan.env[home];
-  launchNotice(log, `Suite ${kind} home was not applied because this managed session resumes in the launcher's home.`);
-  return { ...plan, account: null };
+  const notice = `Suite ${kind} home was not applied because this managed session resumes in the launcher's home.`;
+  launchNotice(log, notice);
+  return { ...plan, account: null, notice };
 }
 export const applyCodexSuiteLaunchPlan = applyResumableSuiteLaunchPlan.bind(undefined, "codex");
 export const applyPiSuiteLaunchPlan = applySuiteLaunchPlan.bind(undefined, "pi");
@@ -151,16 +152,9 @@ export async function applyManagedAcpSuiteLaunchPlan(
 
 // used-by: test/suite-launch-plan.test.ts
 export async function prepareQwenTerminalSuitePlan(
-  cwd: string, args: string[], env: NodeJS.ProcessEnv, log: (message: string) => void, homePreset?: boolean,
+  cwd: string, args: string[], env: NodeJS.ProcessEnv, log: (message: string) => void,
 ): Promise<Awaited<ReturnType<typeof applySuiteLaunchPlan>>> {
-  // This Qwen process runs in the caller's terminal, whose preset is reported separately.
+  // The daemon's QWEN_HOME belongs to a different process from the terminal.
   const { QWEN_HOME: _daemonHome, ...governorEnv } = env;
-  const plan = await applySuiteLaunchPlan("qwen", cwd, args, governorEnv, log, true);
-  if (homePreset === false || !Object.hasOwn(plan.env, "QWEN_HOME")) return plan;
-  delete plan.env.QWEN_HOME;
-  const notice = homePreset === true
-    ? "Suite Qwen home was not applied because this terminal already sets QWEN_HOME."
-    : "Suite Qwen home was not applied because the terminal did not report its QWEN_HOME preset. Upgrade ahub before relaunching.";
-  if (homePreset !== true) launchNotice(log, notice); // Older launchers ignore the notice in the reply.
-  return { ...plan, account: null, notice };
+  return applyResumableSuiteLaunchPlan("qwen", cwd, args, governorEnv, log);
 }

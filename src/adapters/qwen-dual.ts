@@ -304,6 +304,7 @@ export class QwenDualPeer extends BasePeer {
           }
           this.saveState();
           await this.writeLaunch(resumeId);
+          if (this.stopping) return;
         }
       }
     }
@@ -345,10 +346,10 @@ export class QwenDualPeer extends BasePeer {
     const args = [...rest, "--input-file", this.inputFile, "--json-file", this.eventFile, "--mcp-config", this.mcpFile, "--approval-mode", "default",
       ...(this.opts.model ? ["--model", this.opts.model] : []), ...(resumeId ? ["-r", resumeId] : [])];
     const plan = this.opts.suiteProjectRoot ? await prepareQwenTerminalSuitePlan(this.opts.suiteProjectRoot, args,
-      process.env, line => this.opts.log?.(line), this.opts.qwenHomePreset) : undefined;
+      process.env, line => this.opts.log?.(line)) : undefined;
     if (this.stopping) return;
     this.suiteAccount = plan?.account ?? undefined;
-    this._launch = { cmd: bin, args, env: peerChildEnv(this.id, plan?.env ?? {}), ...(plan?.notice ? { suiteNotice: plan.notice } : {}) };
+    this._launch = { cmd: bin, args: [...(plan?.args ?? []), ...args], env: peerChildEnv(this.id, plan?.env ?? {}), ...(plan?.notice ? { suiteNotice: plan.notice } : {}) };
   }
 
   /**

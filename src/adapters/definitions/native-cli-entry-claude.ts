@@ -1,6 +1,5 @@
 import { instanceAccountEnv } from "../../hub/accounts.ts";
-import { claudeSuiteAccount, type ClaudeSuiteAccount } from "../../hub/claude-suite-account.ts";
-import { applySuiteLaunchPlan } from "./native-suite-launch.ts";
+import { applyResumableSuiteLaunchPlan } from "./native-suite-launch.ts";
 import { classifyClaudeParentCommand } from "../claude-channel-evidence.ts";
 import { retainedLaunchWarning } from "./native-cli-retained.ts";
 import { readFileSync } from "node:fs";
@@ -33,14 +32,9 @@ function managedSession(nativeArgs: string[]): string | undefined {
 // used-by: test/suite-launch-plan.test.ts
 export async function prepareClaudeTerminalLaunch(
   cwd: string, args: string[], env: NodeJS.ProcessEnv, log: (message: string) => void,
-): Promise<{ args: string[]; env: NodeJS.ProcessEnv; account?: ClaudeSuiteAccount }> {
-  const plan = await applySuiteLaunchPlan("claude", cwd, args, env, log, true);
-  const account = claudeSuiteAccount(plan.account, plan.env.CLAUDE_CONFIG_DIR);
-  if (plan.account && !account) {
-    delete plan.env.CLAUDE_CONFIG_DIR;
-    log("Suite Claude home could not be verified. Using the current account. Check the suite account home before relaunching.");
-  }
-  return { args: [...plan.args, ...args], env: { ...env, ...plan.env }, ...(account ? { account } : {}) };
+): Promise<{ args: string[]; env: NodeJS.ProcessEnv }> {
+  const plan = await applyResumableSuiteLaunchPlan("claude", cwd, args, env, log);
+  return { args: [...plan.args, ...args], env: { ...env, ...plan.env } };
 }
 
 export async function runClaudeEntry(ctx: NativeCliEntryContext): Promise<void> {
@@ -105,7 +99,6 @@ export async function runClaudeEntry(ctx: NativeCliEntryContext): Promise<void> 
     if (control?.instanceId) {
       // Publish only the final launch's installed hook and effective permission flags.
       launchRecord = { ...(ctx.instance ? { peer, executionCwd } : {}), instanceId: control.instanceId, launchId: process.env.AGENTHUB_LAUNCH_ID!, permissionHook: launch.permissionHook === true, hookPurpose: launch.hookPurpose, settingsFile: launch.settingsFile, launcherPid: process.pid, launcherSignature: processSignature(process.pid), unattended: launch.unattended === true };
-      if (planned.account) launchRecord.suiteAccount = planned.account;
       const nativeSessionId = managedSession(launch.args);
       if (nativeSessionId) launchRecord.nativeSessionId = nativeSessionId;
       recordClaudeLaunch(stateDir, launchRecord);

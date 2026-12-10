@@ -14,6 +14,7 @@ function validLabel(label: unknown): label is string {
   return typeof label === "string" && /^(?!org-)[a-z][a-z0-9-]{0,47}$/.test(label);
 }
 
+// used-by: test/suite-launch-plan.test.ts
 export function claudeSuiteAccount(label: unknown, home: unknown): ClaudeSuiteAccount | undefined {
   if (!validLabel(label) || typeof home !== "string" || !isAbsolute(home) || Buffer.byteLength(home) > 4096 || /\p{Cc}/u.test(home)) return;
   try {

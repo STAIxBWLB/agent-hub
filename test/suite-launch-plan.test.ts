@@ -1,3 +1,4 @@
+import { until3000MsAt10Ms, untilReturnDeadline8000Sleep20AsyncP1 } from "./helpers/until.ts";
 import { ClaudeImplementerPeer } from "../src/adapters/claude-implementer.ts";
 import { newEnvelope } from "../src/hub/envelope.ts";
 
@@ -195,18 +196,14 @@ test("the Claude terminal launch applies suite defaults with a visible MCP suppr
 
 for (const scenario of ["matching home", "default label", "different home", "configuration conflict", "path in label"] as const) {
   test(`Claude suite account evidence: ${scenario}`, async () => {
-    const f = fixture({ contract: 1, env: { CLAUDE_CONFIG_DIR: "/replace" }, args: [], account: scenario === "default label" ? "default" : "work", off: false });
+    const f = fixture(null);
     const suiteHome = join(f.cwd, "suite"), otherHome = join(f.cwd, "other");
     const stateDir = join(f.cwd, "state");
     let hub: Awaited<ReturnType<typeof startDaemon>> | undefined;
     const clients: ControlClient[] = [];
     try {
       mkdirSync(suiteHome); mkdirSync(otherHome);
-      const suite = join(f.cwd, "asuite");
-      writeFileSync(suite, readFileSync(suite, "utf8").replace("/replace", suiteHome));
-      const prepared = await prepareClaudeTerminalLaunch(f.cwd, [], f.env, () => {});
-      expect(prepared.env.CLAUDE_CONFIG_DIR).toBe(suiteHome);
-      const account = prepared.account!;
+      const account = claudeSuiteAccount(scenario === "default label" ? "default" : "work", suiteHome)!;
       expect(account.label).toBe(scenario === "default label" ? "default" : "work");
       expect(JSON.stringify(account)).not.toContain(suiteHome);
       hub = await startDaemon({ cwd: f.cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
@@ -230,12 +227,11 @@ for (const scenario of ["matching home", "default label", "different home", "con
       writeFileSync(join(stateDir, `claude-usage.${homeTag(home)}.json`), usage);
       const budget = async () => (await person.request({ t: "budget" })).budget;
       const key = scenario === "matching home" ? "claude:work" : scenario === "configuration conflict" ? "claude:default" : "claude";
-      const deadline = Date.now() + 2000;
       let rows = await budget();
-      while (rows[key]?.windows[0]?.used !== 0.23 && Date.now() < deadline) {
-        await Bun.sleep(20);
+      await untilReturnDeadline8000Sleep20AsyncP1(async () => {
         rows = await budget();
-      }
+        return rows[key]?.windows[0]?.used === 0.23;
+      }, 2000);
       expect(rows[key]?.windows[0]?.used).toBe(0.23);
       if (scenario !== "matching home") expect(rows["claude:work"]?.windows[0]?.used).toBeUndefined();
     } finally {
@@ -246,17 +242,31 @@ for (const scenario of ["matching home", "default label", "different home", "con
   });
 }
 
-test("Qwen terminal home requires an explicitly absent caller preset", async () => {
+test("terminal Claude keeps its launcher home on fresh start and resume", async () => {
+  const f = fixture({ contract: 1, env: { CLAUDE_CONFIG_DIR: "/suite/work", CLAUDE_CODE_SUBAGENT_MODEL: "helper" },
+    args: ["--effort", "low"], account: "work", off: false });
+  try {
+    const notices: string[] = [];
+    for (const env of [f.env, { ...f.env, CLAUDE_CONFIG_DIR: "/launcher/home" }]) {
+      for (const args of [[], ["--resume", randomUUID()]]) {
+        const launch = await prepareClaudeTerminalLaunch(f.cwd, args, env, line => notices.push(line));
+        expect(launch).toEqual({ args: ["--effort", "low", ...args], env: { ...env, CLAUDE_CODE_SUBAGENT_MODEL: "helper" } });
+      }
+    }
+    expect(notices).toEqual(Array(2).fill(expect.stringContaining("resumes in the launcher's home")));
+  } finally { f.close(); }
+});
+
+test("Qwen TUI keeps its launcher home on fresh start and resume", async () => {
   const f = fixture({ contract: 1, env: { QWEN_HOME: "/suite/work" }, args: [], account: "work", off: false }, skipQwenPreset);
   try {
     const log: string[] = [];
-    const plan = (preset?: boolean) => prepareQwenTerminalSuitePlan(f.cwd, [], { ...f.env, QWEN_HOME: "/daemon/home" }, line => log.push(line), preset);
-    expect(await plan(true)).toMatchObject({ env: {}, account: null, notice: expect.stringContaining("terminal already sets QWEN_HOME") });
-    expect(await plan(false)).toEqual({ env: { QWEN_HOME: "/suite/work" }, args: [], account: "work" });
-    expect(log).toEqual([]);
-    const older = await plan();
-    expect(older).toMatchObject({ env: {}, account: null, notice: expect.stringContaining("did not report its QWEN_HOME preset") });
-    expect(log).toEqual([older.notice!]);
+    for (const args of [[], ["-r", randomUUID()]]) {
+      const plan = await prepareQwenTerminalSuitePlan(f.cwd, args, { ...f.env, QWEN_HOME: "/daemon/home" }, line => log.push(line));
+      expect(plan).toEqual({ env: {}, args: [], account: null, notice: expect.stringContaining("resumes in the launcher's home") });
+      expect({ QWEN_HOME: "/launcher/home", ...plan.env }.QWEN_HOME).toBe("/launcher/home");
+    }
+    expect(log).toHaveLength(2);
   } finally { f.close(); }
 });
 
@@ -338,12 +348,11 @@ test("the Claude usage poll accounts for both attested suite homes after the sha
     }
     const person = await ControlClient.connect(stateDir, { role: "console", projectRoot: root });
     clients.push(person);
-    const deadline = Date.now() + 2000;
     let rows = (await person.request({ t: "budget" })).budget;
-    while (launches.some(({ label, used }) => rows[`claude:${label}`]?.windows[0]?.used !== used / 100) && Date.now() < deadline) {
-      await Bun.sleep(20);
+    await untilReturnDeadline8000Sleep20AsyncP1(async () => {
       rows = (await person.request({ t: "budget" })).budget;
-    }
+      return launches.every(({ label, used }) => rows[`claude:${label}`]?.windows[0]?.used === used / 100);
+    }, 2000);
     for (const { label, used } of launches) expect(rows[`claude:${label}`]?.windows[0]?.used).toBe(used / 100);
     expect(rows.claude?.windows[0]?.used).toBeUndefined();
   } finally {
@@ -382,8 +391,7 @@ test("a persisted Claude task resumes on the launcher account after the suite pl
     const send = async (task?: string) => {
       const target = peer!;
       await target.deliver([newEnvelope("hub", "fixture", { kind: "task", ...(task ? { refs: { task } } : {}) })]);
-      const deadline = Date.now() + 3000;
-      while (target.state === "busy" && Date.now() < deadline) await Bun.sleep(10);
+      await until3000MsAt10Ms(() => target.state !== "busy");
       expect(target.state).toBe("idle");
     };
     await send();
@@ -437,12 +445,7 @@ test("a Claude standby leaves the active suite account intact until takeover", a
     const person = await ControlClient.connect(stateDir, { role: "console", projectRoot: root });
     clients.push(person);
     const waitFor = async (predicate: () => boolean | Promise<boolean>) => {
-      const deadline = Date.now() + 2500;
-      while (Date.now() < deadline) {
-        if (await predicate()) return;
-        await Bun.sleep(20);
-      }
-      expect(await predicate()).toBe(true);
+      expect(await untilReturnDeadline8000Sleep20AsyncP1(predicate, 2500)).toBe(true);
     };
     const rate = async (label: string) => (await person.request({ t: "budget" })).budget[`claude:${label}`]?.windows[0]?.used;
     await waitFor(() => hub!.bus.stateOf("claude") === "idle");
