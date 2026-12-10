@@ -25,12 +25,12 @@ test("the hub accepts contract major 2 and refuses other majors with the fix nam
   expect(() => assertArevContract("1.3.0")).toThrow(AREV_RANGE);
 });
 
-test("the declared AREV range is a floor range at 0.24.0 or later and gates versions", () => {
+test("the declared AREV range is a floor range at 0.25.0 or later and gates versions", () => {
   expect(isArevFloorRange(AREV_RANGE)).toBe(true);
-  expect(isArevFloorRange(">=0.23.0 <1.0.0")).toBe(false);
-  expect(isArevFloorRange("0.24.0")).toBe(false);
-  for (const ok of ["0.24.0", "0.25.0"]) expect(arevVersionInRange(ok), ok).toBe(true);
-  for (const bad of ["0.23.0", "1.0.0", "0.24.0-rc.1"]) expect(arevVersionInRange(bad), bad).toBe(false);
+  expect(isArevFloorRange(">=0.24.0 <1.0.0")).toBe(false);
+  expect(isArevFloorRange("0.25.0")).toBe(false);
+  for (const ok of ["0.25.0", "0.26.0"]) expect(arevVersionInRange(ok), ok).toBe(true);
+  for (const bad of ["0.24.0", "1.0.0", "0.25.0-rc.1"]) expect(arevVersionInRange(bad), bad).toBe(false);
 });
 
 test("a leading space cannot make a denied anchor path acceptable", () => {

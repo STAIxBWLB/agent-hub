@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { hubHome, realPath } from "../hub/project.ts";
 import { Registry } from "../hub/registry.ts";
-import { arevContractOk, arevVersionInRange, isArevFloorRange, readArevContract } from "../hub/arev-range.ts";
+import { arevContractOk, arevVersionInRange, isArevFloorRange } from "../hub/arev-range.ts";
 import { AGENT_MEM_HOST_API_RANGE, agentMemHostApiOk, agentMemVersionInRange, isAgentMemFloorRange, readHostApiConstants } from "../hub/agent-mem-range.ts";
 import { MEMORY_RUNTIME_LAYOUTS, REVIEW_RUNTIME_LAYOUT } from "../hub/runtime-package-assets.ts";
 import { parseSessionContract, type SessionContract } from "../hub/upgrade-session-contract.ts";
@@ -173,7 +173,7 @@ function reviewRuntime(root: string, memory: RuntimePackage | undefined, output:
   const refuse = (cause: string): never => {
     throw new Error(`AREV recovery dependency: ${cause}; reinstall the reviewed agent-hub package with its runtime dependencies, then retry`);
   };
-  if (typeof pin !== "string" || !(isArevFloorRange(pin) || /^\d+\.\d+\.\d+$/.test(pin))) return refuse("@staix/agent-review must declare a floor range such as >=0.24.0 <1.0.0");
+  if (typeof pin !== "string" || !(isArevFloorRange(pin) || /^\d+\.\d+\.\d+$/.test(pin))) return refuse("@staix/agent-review must declare a floor range such as >=0.25.0 <1.0.0");
   if (!memory || !output) return refuse("agent-mem and cli-output are required siblings");
   const scope = dirname(memory.source), modules = dirname(scope), source = join(scope, "agent-review");
   if (basename(scope) !== "@staix" || basename(modules) !== "node_modules" || dirname(output) !== scope)
@@ -187,7 +187,7 @@ function reviewRuntime(root: string, memory: RuntimePackage | undefined, output:
   } catch { return refuse("agent-review has no readable, regular sibling manifest or core entry"); }
   if (installed?.name !== name || (isArevFloorRange(pin) ? !arevVersionInRange(installed.version, pin) : installed.version !== pin) || installed.exports?.["./core"] !== "./src/core.ts")
     return refuse("the agent-review manifest name, version or core entry does not match the reviewed package");
-  if (!arevContractOk(readArevContract(readFileSync(entry, "utf8")))) return refuse("the agent-review core contract is not supported by this agent-hub");
+  if (!arevContractOk(installed.coreContract)) return refuse("the agent-review package.json core contract is missing, malformed or unsupported; run `asuite update arev ahub` to install matching releases");
   const required = installed.dependencies;
   if (!required || typeof required !== "object" || Array.isArray(required)
     || Object.keys(required).some(key => !["@staix/agent-mem", "@staix/cli-output", "@staix/mcp-stdio"].includes(key))
