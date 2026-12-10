@@ -254,6 +254,7 @@ import { withoutPii, mentionsPrivatePath } from "./memory-policy.ts";
 import { memorySyncView } from "./memory-sync-state.ts";
 
 import { CONFIG_FILES, DEFAULT_CONFIG as declarationDefaults, loadConfig as loadDeclarationConfig, mlxLaunchProblem, type HubConfig } from "./config.ts";
+import { DEFAULT_WIP_LIMIT } from "./planning.ts";
 import { taskOpBody as runTaskOpBody } from "./control/hub-tools.ts";
 import { uiAction as runUiAction } from "./control/ui-actions.ts";
 import type { DaemonScope, ModelGrant, ImplementerFailureEntry, GuidanceProbeRequestContext, ReceiptSurface, RoadmapDrift, TitleResult, VisualFilePolicy } from "./control/scope.ts";
@@ -2002,7 +2003,7 @@ export async function startDaemon(opts: DaemonOptions) {
       return [id, !!bound && bound.owner === bus.peers.get(id) && bound.cwd !== opts.cwd && bound.cwd === executionRoots.get(id)];
     })),
     recordPlanning: change => event({ type: "planning", ...change }),
-    wipLimit: peer => Object.hasOwn(config.tasks.wip_limits ?? {}, peer) ? config.tasks.wip_limits![peer]! : 1,
+    wipLimit: peer => Object.hasOwn(config.tasks.wip_limits ?? {}, peer) ? config.tasks.wip_limits![peer]! : config.tasks.wip_default ?? DEFAULT_WIP_LIMIT,
     escalateAfter: () => config.tasks.escalate_after ?? ESCALATE_AFTER,
     groomFyiWindowMin: () => config.tasks.groom_fyi_window_min ?? GROOM_FYI_WINDOW_SETTING.defaultValue,
     ...taskOperationalReaders(() => config), // #489 H2
@@ -6959,7 +6960,7 @@ export async function startDaemon(opts: DaemonOptions) {
     const rows = settingRows({
       instances: declarations, adapterCatalog, cwd: opts.cwd, routing: activeRouting(), ...(routingProblem ? { routingProblem } : {}), ...(stored?.ignored ? { ignored: stored.ignored } : {}),
       running: (path) => path[0] === "roster" ? onRoster(path[1]!) : path[0] === "tasks" && path[1] === "wip_limits" ? tasks.wipLimit(path[2]!) : valueAt(config, path),
-      next: stored ? (path) => path[0] === "roster" ? projectRosterAllows(stored.roster, path[1]!, stored.pi.enabled) : path[0] === "tasks" && path[1] === "wip_limits" ? (Object.hasOwn(stored.tasks.wip_limits ?? {}, path[2]!) ? stored.tasks.wip_limits![path[2]!] : 1) : valueAt(stored, path) : undefined,
+      next: stored ? (path) => path[0] === "roster" ? projectRosterAllows(stored.roster, path[1]!, stored.pi.enabled) : path[0] === "tasks" && path[1] === "wip_limits" ? (Object.hasOwn(stored.tasks.wip_limits ?? {}, path[2]!) ? stored.tasks.wip_limits![path[2]!] : stored.tasks.wip_default ?? DEFAULT_WIP_LIMIT) : valueAt(stored, path) : undefined,
       roles: roleState,
       mode: (peer) => {
         const owner = bus.peers.get(peer), attached = !!owner && owner.state !== "offline";

@@ -19,6 +19,13 @@ export interface PlanningFields {
   sdlc?: PlanningIssueIdentity;
 }
 interface PlanningPatch extends PlanningFields {}
+/** #2096: the planner WIP limit of a peer without its own `tasks.wip_limits` entry; `tasks.wip_default` changes it. */
+export const DEFAULT_WIP_LIMIT = 2;
+/** `tasks.wip_default`: an integer capacity 0..32. */
+export function planningWipDefault(input: unknown): number {
+  if (typeof input !== "number" || !Number.isSafeInteger(input) || input < 0 || input > 32) throw new Error("tasks.wip_default needs an integer capacity 0..32");
+  return input;
+}
 /** Machine-local capacity settings; ids never grant roster membership or authority. */
 export function planningWipLimits(input: unknown): Record<string, number> {
   if (input === undefined) return {};

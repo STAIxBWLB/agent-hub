@@ -2966,6 +2966,7 @@ A guarded file edit that the daemon keeps at its accepted value remains visible 
 | Switches | `worktrees.quiet_days` (0-3650, default 7, 0 never shelves by quiet time), `worktrees.alert_over` (0-100000, default 10, 0 never alerts) ([worktree shelf](#the-worktree-shelf-1057)) | `config.local.json` | live |
 | Switches | `task_sweep.enabled`, `.auto_reassign`, `.interval_s`, `.unaccepted_min`, `.idle_min`, `.review_min`, `.ready_min`, `.ladder_min`, `.no_writes_turns` | `config.local.json` | live; `.no_writes_turns` sets the turn threshold independently; other keys reschedule the sweep timer |
 | Routing | `tasks.wip_limits.<peer>` | `config.local.json` | live |
+| Routing | `tasks.wip_default` (0-32, default 2; the planner WIP limit of a peer without its own `tasks.wip_limits` entry, #2096) | `config.local.json` | live; an explicit per-peer value, including 0, still wins |
 | Routing | `tasks.escalate_after` (1-10, default 3: consecutive `changes_requested` before a task moves to the next `escalate_to` peer) | `config.local.json` | live; the next verdict uses it |
 | Routing | `tasks.groom_fyi_window_min` (1-1440 minutes, default 10) | `config.local.json` | live; the next planner-notice flush uses it; planning-change task notices are unchanged |
 | Routing | `tasks.demote_at` (0.5-20 decayed recent failures, default 1.5) | `config.local.json` | live; the next demotion read (routing, `ahub route explain`) uses it |
@@ -3049,7 +3050,7 @@ The H0 operational items of `tasks.ts`, `routing.ts` and `task-sweep.ts` that st
 
 - Already settings, so nothing to add: `task_sweep.interval_s`, `unaccepted_min`, `idle_min`, `review_min`, `ready_min`
   (both uses), `ladder_min` and `no_writes_turns` (the H0 rows are the defaults of the existing keys), `tasks.escalate_after`
-  (ESCALATE_AFTER), `tasks.wip_limits` (the default of 1) and `tasks.groom_fyi_window_min` (H1).
+  (ESCALATE_AFTER), `tasks.wip_limits` and `tasks.wip_default` (the default of 2) and `tasks.groom_fyi_window_min` (H1).
 - Already `routing.toml` keys, not config-store: `pi.dgx_max_context_tokens`, `pi.mlx_max_context_tokens`, the
   `pi.efficient_wait_ms` bound and `long_context_tokens`. H1 reaches the config store only, and
   `routing.local.toml` may not hold them (`checkOverlay`), so converting them would need a different mechanism.
@@ -6825,7 +6826,7 @@ part of the reason; at most one of them, and a malformed one is refused before
 anything is sent. With neither flag the command sends exactly what it always
 did and the reservation is kept.
 
-Capacity defaults to one per peer. Each declared instance has its own `tasks.wip_limits.<instance>` key. `ahub settings set tasks.wip_limits.codex 2`
+Capacity defaults to two per peer (`tasks.wip_default`, 0-32, #2096; an explicit `tasks.wip_limits.<peer>`, including 0, wins). Each declared instance has its own `tasks.wip_limits.<instance>` key. `ahub settings set tasks.wip_limits.codex 2`
 uses the existing machine-local registry path; integers 0..32 apply live (the next
 admission reads the current value), with 0 disabling planner admission for that
 peer. Status and the agent legend count
