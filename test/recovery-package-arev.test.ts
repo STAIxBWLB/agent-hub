@@ -77,6 +77,12 @@ test("recovery rejects invalid AREV pins, layout and dependencies", () => {
     ["unsupported contract", "core contract is missing, malformed or unsupported", () => {
       changeReviewManifest(value => { value.coreContract = "3.0.0"; });
     }],
+    ["exact pin at a metadata release without a contract", "core contract is missing, malformed or unsupported", () => {
+      const value = JSON.parse(readFileSync(manifest, "utf8"));
+      value.dependencies["@staix/agent-review"] = "0.25.0";
+      writeFileSync(manifest, JSON.stringify(value));
+      changeReviewManifest(installed => { delete installed.coreContract; });
+    }],
     ["missing package", "no readable, regular sibling", () => {
       rmSync(review, { recursive: true });
     }],
@@ -91,6 +97,14 @@ test("recovery rejects invalid AREV pins, layout and dependencies", () => {
       changeReviewManifest(value => { value.version = version; });
       expect(packageDigest(source, { ownDependencies: true }), version).toMatch(/^[a-f0-9]{64}$/);
     }
+    // #2024: a legacy exact pin predates `coreContract`; it is reviewed as one exact version and stays accepted.
+    rmSync(source, { recursive: true });
+    fixture();
+    const legacy = JSON.parse(readFileSync(manifest, "utf8"));
+    legacy.dependencies["@staix/agent-review"] = "0.24.0";
+    writeFileSync(manifest, JSON.stringify(legacy));
+    changeReviewManifest(value => { value.version = "0.24.0"; delete value.coreContract; });
+    expect(packageDigest(source, { ownDependencies: true })).toMatch(/^[a-f0-9]{64}$/);
     for (const [label, cause, mutate] of variants) {
       rmSync(source, { recursive: true });
       fixture();

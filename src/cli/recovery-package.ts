@@ -187,7 +187,10 @@ function reviewRuntime(root: string, memory: RuntimePackage | undefined, output:
   } catch { return refuse("agent-review has no readable, regular sibling manifest or core entry"); }
   if (installed?.name !== name || (isArevFloorRange(pin) ? !arevVersionInRange(installed.version, pin) : installed.version !== pin) || installed.exports?.["./core"] !== "./src/core.ts")
     return refuse("the agent-review manifest name, version or core entry does not match the reviewed package");
-  if (!arevContractOk(installed.coreContract)) return refuse("the agent-review package.json core contract is missing, malformed or unsupported; run `asuite update arev ahub` to install matching releases");
+  // #2024: the declared floor range carries the contract in package.json, as does any exact pin at a release that
+  // publishes it. A legacy exact pin (#1605 and earlier) predates that field and is reviewed as one version, so it
+  // keeps only its exact-version check.
+  if ((isArevFloorRange(pin) || arevVersionInRange(installed.version)) && !arevContractOk(installed.coreContract)) return refuse("the agent-review package.json core contract is missing, malformed or unsupported; run `asuite update arev ahub` to install matching releases");
   const required = installed.dependencies;
   if (!required || typeof required !== "object" || Array.isArray(required)
     || Object.keys(required).some(key => !["@staix/agent-mem", "@staix/cli-output", "@staix/mcp-stdio"].includes(key))
