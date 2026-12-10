@@ -48,7 +48,7 @@ const CLAUDE_REVIEWER_VARIANT: AdapterDefinition = {
 /** #525 R5a: no idle child; the host binds an owned worktree and one native session per task. */
 const CLAUDE_IMPLEMENTER_VARIANT: AdapterDefinition = {
   ...NATIVE_ADAPTER_POLICY.claudeImplementer.metadata,
-  modelOverride: { boundary: "turn" },
+  modelOverride: { boundary: "turn" }, taskModelObservation: true,
 
   start: { create: createClaudeImplementer, ...NATIVE_ADAPTER_POLICY.claudeImplementer.start },
 
@@ -63,6 +63,7 @@ export const NATIVE_BUILTIN_DEFINITIONS_WITHOUT_QWEN: readonly AdapterDefinition
   {
     ...NATIVE_ADAPTER_POLICY.claude.metadata,
     questionWaitMs: 45000,
+    taskModelObservation: true,
 
     start: { ...NATIVE_ADAPTER_POLICY.claude.start, launch: claudeNativeLaunch, version: claudeObservedVersion, ...CLAUDE_LAUNCH_POLICY },
     attach: { externalHello: true, recoveryLaunch: claudeRecoveryLaunch },
@@ -77,6 +78,7 @@ export const NATIVE_BUILTIN_DEFINITIONS_WITHOUT_QWEN: readonly AdapterDefinition
     reviewerVariant: CODEX_REVIEWER_VARIANT,
     ...NATIVE_ADAPTER_POLICY.codex.metadata,
     questionWaitMs: 45000,
+    taskModelObservation: true,
     modelOverride: { boundary: "turn" },
 
     start: { create: createCodex, ...NATIVE_ADAPTER_POLICY.codex.start, launch: codexNativeLaunch, version: codexObservedVersion, ...CODEX_LAUNCH_POLICY },
@@ -133,6 +135,7 @@ export const NATIVE_BUILTIN_DEFINITIONS_WITHOUT_QWEN: readonly AdapterDefinition
   {
     ...NATIVE_ADAPTER_POLICY.jcode.metadata,
     questionWaitMs: 45000,
+    taskModelObservation: true,
 
     start: { create: createJcode, preflight: jcodeStartPreflight, ...NATIVE_ADAPTER_POLICY.jcode.start },
     // #685: an extra Jcode is a headless instance with its own native home, socket and state (instances.<id>.jcode_home).

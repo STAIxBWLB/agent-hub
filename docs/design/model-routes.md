@@ -561,8 +561,9 @@ The hub neither reads nor writes that home or a provider key.
 
 ### Task-model observation for native peers (#554 H4a)
 
-Native peers (Claude, Codex, jcode) never reach the in-process `decision` route, so the
-hub observes their task turns through one more optional adec question: `ahub.task-model`.
+Native peers never reach the in-process `decision` route, so the hub observes their task
+turns through one more optional adec question: `ahub.task-model`. A definition opts in with
+`taskModelObservation` (Claude, its headless implementer variant, Codex and Jcode).
 It is configured by mode only, `[inference] task_model = "off" | "shadow"`, default `off`.
 `enforce` is refused by the loader with an error naming H4c and #554; the apply half and
 the quality guard belong to H4c, and the evidence receipt to H4b.

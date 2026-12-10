@@ -1,5 +1,4 @@
 import { REMEMBERED } from "./adec-triage.ts";
-import { TASK_MODEL_KINDS } from "./adec-task-model.ts";
 import { ESCALATE_AFTER } from "./operational-settings.ts";
 import { conductorPeer } from "./conductor-peer.ts";
 import { requireConductor, taskShowAllowed } from "./conductor-access.ts";
@@ -3539,7 +3538,7 @@ export class Tasks {
     // #554 H4a: a native owner's task turn is observed, never changed. Fire-and-forget and after the offer, so a down
     // adec costs the evidence, not the delivery.
     const definition = (this.d.adapterCatalog?.definitionOf ?? definitionOf)(owner, this.d.instances?.());
-    if (definition && TASK_MODEL_KINDS.includes(definition.kind) && this.d.taskModel) {
+    if (definition && definition.taskModelObservation === true && this.d.taskModel) {
       const generation = this.d.sessionGeneration?.(owner);
       const sessionFresh = generation !== undefined && this.taskModelGenerations.get(owner) !== generation;
       if (generation !== undefined) this.taskModelGenerations.set(owner, generation);
