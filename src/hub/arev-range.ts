@@ -5,9 +5,10 @@ import packageJson from "../../package.json";
  * sends), so a core release inside the contract reaches users without a hub release. The contract major, not the version number, decides
  * whether the core is compatible. Same shape as the agent-mem host API range in agent-mem-range.ts.
  */
+// used-by: test/arev-core-contract.test.ts
 export const AREV_RANGE: string = packageJson.dependencies["@staix/agent-review"];
 /** The CORE_CONTRACT majors this hub supports. A new major is a reviewed hub change (raise it here with the tests). */
-export const AREV_CONTRACT_MAJORS: readonly number[] = [2];
+const AREV_CONTRACT_MAJORS: readonly number[] = [2];
 
 /** The declared form: `>=0.M.P <1.0.0` with the floor at or above 0.24.0. */
 export function isArevFloorRange(value: unknown): boolean {
@@ -27,7 +28,7 @@ export function arevContractOk(contract: unknown): boolean {
 }
 
 /** The refusal text, naming the fix, for a core whose contract this hub does not support. */
-export function arevContractRefusal(contract: unknown): string {
+function arevContractRefusal(contract: unknown): string {
   return `@staix/agent-review reports core contract ${JSON.stringify(contract)}, but this agent-hub supports major ${AREV_CONTRACT_MAJORS.join(", ")}; `
     + `run \`asuite update arev ahub\` to install the matching releases, or install an agent-review inside ${AREV_RANGE}`;
 }

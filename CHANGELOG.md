@@ -8,7 +8,6 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - Jcode 1.5.0 is verified on macOS arm64 for ACP, running-turn steering and production peer delivery. Its telemetry opt-out passed an isolated network control (Refs #1875).
 - The hub declares `@staix/agent-review` as `>=0.24.0 <1.0.0` and loads the review core only when its contract major is supported (2 now), so an agent-review release inside the contract no longer needs a hub release; recovery accepts an in-range install (#2024).
 
-
 ## 0.59.0
 
 - Release N-1 for 0.59.x is published 0.58.0, which declares agent-mem `>=0.50.0 <1.0.0`; the N-1 fixture lock pins agent-mem 0.50.0 through an override (the 0.58.0 release lock itself resolved 0.55.0), with control protocol 17 (descriptor floor 16). Wire and protocol, `hub.db` format, memory store formats, settings, CLI commands and MCP tools are unchanged and compatible both ways. Both releases pin agent-review 0.24.0, so the shared AREV ledger is read and written by the same code. A 0.58.0 hub does not apply agent-suite governor settings at native launch. The N-1 fixture and matrix pin that package; the separate protocol-16 fixture stays at 0.25.0.

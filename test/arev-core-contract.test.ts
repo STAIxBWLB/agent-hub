@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { CORE_CONTRACT, findingsForHead as coreFindingsForHead, type ReviewFindingSet } from "@staix/agent-review/core";
-import { AREV_RANGE, arevContractOk, arevContractRefusal, arevVersionInRange, assertArevContract, isArevFloorRange } from "../src/hub/arev-range.ts";
+import { AREV_RANGE, arevContractOk, arevVersionInRange, assertArevContract, isArevFloorRange } from "../src/hub/arev-range.ts";
 import { findingsForHead } from "../src/hub/review-findings.ts";
 import { parseReviewAnchor } from "../src/hub/review-anchor.ts";
 
@@ -12,7 +12,7 @@ test("the hub accepts contract major 2 and refuses other majors with the fix nam
   for (const ok of ["2.0.0", "2.1.0"]) expect(arevContractOk(ok), ok).toBe(true);
   for (const bad of ["1.3.0", "3.0.0", "2.0", "", undefined]) expect(arevContractOk(bad), String(bad)).toBe(false);
   expect(() => assertArevContract("3.0.0")).toThrow("asuite update arev ahub");
-  expect(arevContractRefusal("1.3.0")).toContain(AREV_RANGE);
+  expect(() => assertArevContract("1.3.0")).toThrow(AREV_RANGE);
 });
 
 test("the declared AREV range is a floor range at 0.24.0 or later and gates versions", () => {
