@@ -129,6 +129,21 @@ function emptyCoordinationLock(file: string, named: Stats): boolean {
     return current.isFile() && !current.isSymbolicLink() && sameFile(before, after) && sameFile(after, current);
   } finally { closeSync(fd); }
 }
+function ownedTelemetryId(file: string, named: Stats): boolean {
+  if (!process.getuid || !named.isFile() || named.nlink !== 1 || named.uid !== process.getuid() || named.size !== 36) return false;
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const before = fstatSync(fd);
+    if (!sameFile(named, before)) return false;
+    const bytes = Buffer.alloc(37);
+    if (readSync(fd, bytes, 0, bytes.length, 0) !== named.size) return false;
+    const id = bytes.subarray(0, named.size).toString("latin1");
+    const after = fstatSync(fd), current = lstatSync(file);
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)
+      && current.isFile() && !current.isSymbolicLink() && sameFile(before, after) && sameFile(after, current);
+  } finally { closeSync(fd); }
+}
+
 function isSessionContext(text: string): boolean {
   if (!text.startsWith("<system-reminder>\n# Session Context\n") || !text.endsWith("\n</system-reminder>")
     || [PROMPT, STEER, HEAD].some(sentinel => text.includes(sentinel))) return false;
@@ -174,7 +189,7 @@ function storedSessionContext(context: ProofContext, nativeHome: string, id: str
   return text;
 }
 
-function hasTelemetry(directories: readonly string[], cap: number, observe: (event: JcodeProofObservation) => void, allowedLock: string | undefined): boolean {
+function hasTelemetry(directories: readonly string[], cap: number, observe: (event: JcodeProofObservation) => void, allowedLock: string | undefined, allowedId: string | undefined): boolean {
   let count = 0;
   const walk = (dir: string, rootClass: "home" | "jcode-home"): boolean => {
     const report = (cause: JcodeProofObservation["cause"], passed = false) => observe({ step: "telemetry-walk", cause, rootClass, passed, count });
@@ -215,6 +230,10 @@ function hasTelemetry(directories: readonly string[], cap: number, observe: (eve
           report("identity-lock", true); // Coordination only, not identity/event telemetry data.
           continue;
         }
+        if (name === "telemetry_id" && join(dir, name) === allowedId && ownedTelemetryId(join(dir, name), entry)) {
+          report("telemetry-id", true);
+          continue;
+        }
         report(classification);
         return true;
       }
@@ -232,6 +251,16 @@ function hasTelemetry(directories: readonly string[], cap: number, observe: (eve
 function content(value: any): string {
   if (typeof value === "string") return value;
   return Array.isArray(value) ? value.filter(part => part?.type === "text").map(part => part.text).join("") : "";
+}
+
+function userContent(value: unknown, requireTimestamp: boolean): string | undefined {
+  const text = content(value);
+  if (!requireTimestamp) return text;
+  const prefix = /^\[(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\] /.exec(text);
+  if (!prefix) return undefined;
+  const date = new Date(prefix[1]!);
+  if (!Number.isFinite(date.getTime()) || date.toISOString() !== prefix[1]) return undefined;
+  return text.slice(prefix[0].length);
 }
 
 /** Reconstructed model-free receipt: fixed loopback bytes, no provider/account/model access. */
@@ -412,10 +441,11 @@ export async function runJcodeProofs(context: ProofContext): Promise<ProofResult
       && second[0]?.role === "user" && content(second[0].content) === persistedContext);
     first = first.slice(1); second = second.slice(1); // Exactly one persisted System carrier, same position and bytes.
 
-    steeringCheck("steer-first-conversation", first.length === 1 && first[0]?.role === "user" && content(first[0].content) === PROMPT, first.length);
-    steeringCheck("steer-second-conversation", second.length === 3 && second[0]?.role === "user" && content(second[0].content) === PROMPT
+    const requireTimestamp = context.version === "1.5.0";
+    steeringCheck("steer-first-conversation", first.length === 1 && first[0]?.role === "user" && userContent(first[0].content, requireTimestamp) === PROMPT, first.length);
+    steeringCheck("steer-second-conversation", second.length === 3 && second[0]?.role === "user" && userContent(second[0].content, requireTimestamp) === PROMPT
       && second[1]?.role === "assistant" && content(second[1].content).includes(HEAD)
-      && second[2]?.role === "user" && content(second[2].content) === STEER, second.length);
+      && second[2]?.role === "user" && userContent(second[2].content, requireTimestamp) === STEER, second.length);
     result[stage] = { status: "pass", cause: "ok" };
   } catch (error) {
     const localCause = abort.signal.reason instanceof ReceiptError ? abort.signal.reason.causeCode : undefined;
@@ -448,8 +478,14 @@ export async function runJcodeProofs(context: ProofContext): Promise<ProofResult
       }
       if (owned.length) {
         try {
-          const clean = !hasTelemetry([context.home, nativeHome], context.limits.archiveEntries, observe, env.JCODE_NO_TELEMETRY === "1" ? join(nativeHome, "telemetry_id.lock") : undefined);
-          result.telemetry = { status: clean ? "pass" : "fail", cause: clean ? "ok" : "proof-failed" };
+          const optedOut = env.JCODE_NO_TELEMETRY === "1";
+          // The 1.5.0 receipt also requires the independent opt-out/control network measurement.
+          const clean = !hasTelemetry([context.home, nativeHome], context.limits.archiveEntries, observe,
+            optedOut ? join(nativeHome, "telemetry_id.lock") : undefined,
+            optedOut && context.version === "1.5.0" ? join(nativeHome, "telemetry_id") : undefined);
+          result.telemetry = !clean ? { status: "fail", cause: "proof-failed" }
+            : context.version === "1.5.0" ? { status: "not-run", cause: "source-review-required" }
+            : { status: "pass", cause: "ok" };
         } catch { result.telemetry = { status: "fail", cause: "proof-failed" }; }
       }
     } finally {

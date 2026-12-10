@@ -345,6 +345,7 @@
   "scripts/compat-receipts/proofs/codex-listing.py:send_group:inline:timeout=3#0": "safety floor",
   "scripts/compat-receipts/proofs/codex-listing.py:send_group:inline:timeout=3#1": "safety floor",
   "scripts/compat-receipts/proofs/jcode-control.ts:controlProofs:inline:lines.length > 64=64#0": "safety floor",
+  "scripts/compat-receipts/proofs/jcode.ts:bytes:inline:Buffer.alloc=37#0": "safety floor",
   "scripts/compat-receipts/proofs/jcode.ts:completionAttempts:inline:completionAttempts=0#0": "operational",
   "scripts/compat-receipts/proofs/jcode.ts:fetch:inline:requests.length >= 2=2#0": "safety floor",
   "scripts/compat-receipts/proofs/jcode.ts:killMs:inline:killMs=1000#0": "operational",
