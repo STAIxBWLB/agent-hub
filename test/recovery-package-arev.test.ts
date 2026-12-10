@@ -46,7 +46,7 @@ test("recovery rejects invalid AREV pins, layout and dependencies", () => {
     writeFileSync(reviewManifest, JSON.stringify(value));
   };
   const variants: [label: string, cause: string, mutate: () => void][] = [
-    ["range pin", "must use an exact version", () => {
+    ["caret pin", "must declare a floor range", () => {
       const value = JSON.parse(readFileSync(manifest, "utf8"));
       value.dependencies["@staix/agent-review"] = "^0.17.1";
       writeFileSync(manifest, JSON.stringify(value));
@@ -65,6 +65,13 @@ test("recovery rejects invalid AREV pins, layout and dependencies", () => {
     ["extra dependency", "declares an unsupported dependency", () => {
       changeReviewManifest(value => { value.dependencies = { ...(value.dependencies as object), extra: "1.0.0" }; });
     }],
+    ["version below the floor", "name, version or core entry does not match", () => {
+      changeReviewManifest(value => { value.version = "0.23.0"; });
+    }],
+    ["unsupported contract", "core contract is not supported", () => {
+      const core = join(review, "src", "core.ts");
+      writeFileSync(core, readFileSync(core, "utf8").replace(/CORE_CONTRACT = "\d+\.\d+\.\d+"/, 'CORE_CONTRACT = "3.0.0"'));
+    }],
     ["missing package", "no readable, regular sibling", () => {
       rmSync(review, { recursive: true });
     }],
@@ -72,6 +79,13 @@ test("recovery rejects invalid AREV pins, layout and dependencies", () => {
   try {
     fixture();
     expect(packageDigest(source, { ownDependencies: true })).toMatch(/^[a-f0-9]{64}$/);
+    // #2024: an installed release inside the declared range with a supported contract is accepted.
+    for (const version of ["0.24.0", "0.25.0"]) {
+      rmSync(source, { recursive: true });
+      fixture();
+      changeReviewManifest(value => { value.version = version; });
+      expect(packageDigest(source, { ownDependencies: true }), version).toMatch(/^[a-f0-9]{64}$/);
+    }
     for (const [label, cause, mutate] of variants) {
       rmSync(source, { recursive: true });
       fixture();
