@@ -220,7 +220,7 @@ test("terminal Claude keeps its launcher home on fresh start and resume", async 
         expect(launch).toEqual({ args: ["--effort", "low", ...args], env: { ...env, CLAUDE_CODE_SUBAGENT_MODEL: "helper" } });
       }
     }
-    expect(notices).toEqual(Array(2).fill(expect.stringContaining("resumes in the launcher's home")));
+    expect(notices).toEqual(Array(4).fill(expect.stringContaining("resumes in the launcher's home")));
   } finally { f.close(); }
 });
 
@@ -335,3 +335,28 @@ test("a persisted Claude task resumes on the launcher account after the suite pl
     f.close();
   }
 }, 10_000);
+
+test("#1970 a terminal Qwen home preset reaches the planner, so no suite account is planned for it", async () => {
+  const f = fixture({ contract: 1, env: { QWEN_HOME: "/suite/work" }, args: [], account: "work", off: false }, skipQwenPreset);
+  try {
+    const log: string[] = [];
+    const preset = await prepareQwenTerminalSuitePlan(f.cwd, [], { ...f.env, QWEN_HOME: "/daemon/home" }, line => log.push(line), true);
+    expect(preset).toEqual({ env: {}, args: [], account: null });
+    expect(log).toEqual([]);
+    const presetOnly = await prepareQwenTerminalSuitePlan(f.cwd, [], f.env, line => log.push(line), true);
+    expect(presetOnly).toEqual({ env: {}, args: [], account: null });
+    expect(log).toEqual([]);
+    const none = await prepareQwenTerminalSuitePlan(f.cwd, [], { ...f.env, QWEN_HOME: "/daemon/home" }, line => log.push(line));
+    expect(none).toEqual({ env: {}, args: [], account: null, notice: expect.stringContaining("resumes in the launcher's home") });
+  } finally { f.close(); }
+});
+
+test("#1970 a preset native home still reports the suppressed suite home", async () => {
+  const f = fixture({ contract: 1, env: { CLAUDE_CONFIG_DIR: "/suite/work" }, args: [], account: "work", off: false });
+  try {
+    const notices: string[] = [];
+    const launch = await prepareClaudeTerminalLaunch(f.cwd, [], { ...f.env, CLAUDE_CONFIG_DIR: "/launcher/home" }, line => notices.push(line));
+    expect(launch.env.CLAUDE_CONFIG_DIR).toBe("/launcher/home");
+    expect(notices).toEqual([expect.stringContaining("resumes in the launcher's home")]);
+  } finally { f.close(); }
+});
