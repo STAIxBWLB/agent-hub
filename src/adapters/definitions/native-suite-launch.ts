@@ -120,6 +120,15 @@ export async function applySuiteLaunchPlan(
   log: (message: string) => void,
   protectMcp = false,
 ): Promise<{ env: Record<string, string>; args: string[]; account: string | null; notice?: string }> {
+  return (await planSuiteLaunch(kind, cwd, launchArgs, env, log, protectMcp)).result;
+}
+
+type SuiteLaunchResultShape = Awaited<ReturnType<typeof applySuiteLaunchPlan>>;
+
+/** The applied launch plus whether the governor's own plan carried the native home, which a person's preset may already have filtered out. */
+async function planSuiteLaunch(
+  kind: GovernedKind, cwd: string, launchArgs: readonly string[], env: NodeJS.ProcessEnv, log: (message: string) => void, protectMcp: boolean,
+): Promise<{ result: SuiteLaunchResultShape; planHome: boolean }> {
   const plan = await readSuiteLaunchPlan(kind, cwd, launchArgs, env);
   if (plan.status === "applied") {
     const overrides = Object.fromEntries(Object.entries(plan.env).filter(([key]) => env[key] === undefined));
@@ -134,18 +143,20 @@ export async function applySuiteLaunchPlan(
       notice = "Suite Kimi home was not applied because the managed peer and quota reader share the hub's current Kimi home.";
     }
     if (notice) launchNotice(log, notice);
-    return { env: overrides, args, account: Object.hasOwn(overrides, accountHomes[kind]) ? plan.account : null, ...(notice ? { notice } : {}) };
+    return { result: { env: overrides, args, account: Object.hasOwn(overrides, accountHomes[kind]) ? plan.account : null, ...(notice ? { notice } : {}) },
+      planHome: Object.hasOwn(plan.env, accountHomes[kind]) };
   }
   if (plan.status !== "off") launchNotice(log, `suite launch plan ${plan.status}; using the current launch settings (check asuite govern status)`);
-  return { env: {}, args: [], account: null };
+  return { result: { env: {}, args: [], account: null }, planHome: false };
 }
 
 export async function applyResumableSuiteLaunchPlan(
   kind: "claude" | "codex" | "qwen", cwd: string, args: readonly string[], env: NodeJS.ProcessEnv, log: (message: string) => void,
 ): Promise<Awaited<ReturnType<typeof applySuiteLaunchPlan>>> {
-  const plan = await applySuiteLaunchPlan(kind, cwd, args, env, log, true);
+  const { result: plan, planHome } = await planSuiteLaunch(kind, cwd, args, env, log, true);
   const home = accountHomes[kind];
-  if (!Object.hasOwn(plan.env, home)) return plan;
+  // The suppression follows the governor's own plan: a preset home already filtered out of the overrides is still a suppressed suite home.
+  if (!planHome) return plan;
   delete plan.env[home];
   const notice = `Suite ${kind} home was not applied because this managed session resumes in the launcher's home.`;
   launchNotice(log, notice);
@@ -163,9 +174,10 @@ export async function applyManagedAcpSuiteLaunchPlan(
 
 // used-by: test/suite-launch-plan.test.ts
 export async function prepareQwenTerminalSuitePlan(
-  cwd: string, args: string[], env: NodeJS.ProcessEnv, log: (message: string) => void,
+  cwd: string, args: string[], env: NodeJS.ProcessEnv, log: (message: string) => void, terminalHomePreset = false,
 ): Promise<Awaited<ReturnType<typeof applySuiteLaunchPlan>>> {
-  // The daemon's QWEN_HOME belongs to a different process from the terminal.
-  const { QWEN_HOME: _daemonHome, ...governorEnv } = env;
+  // The daemon's QWEN_HOME belongs to a different process from the terminal. Only the terminal's own preset reaches the governor.
+  const { QWEN_HOME: daemonHome, ...rest } = env;
+  const governorEnv = terminalHomePreset ? { ...rest, QWEN_HOME: daemonHome ?? "terminal-preset" } : rest;
   return applyResumableSuiteLaunchPlan("qwen", cwd, args, governorEnv, log);
 }

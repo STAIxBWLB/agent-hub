@@ -329,7 +329,7 @@ exact adapter owner and turn; they cannot mark a newer desired revision applied.
 Two changes before a turn leave the last desired value. Status distinguishes the
 effective selection, its source, a pending next-turn value and unsupported live
 selection; a desired row alone is never evidence that a native model accepted it.
-The precedence is override, instance model, launch model, then native default,
+The precedence is override, instance model, launch model, suite model default (#2086), then native default,
 where the surface already supports that source. When none of these sources has a model, status may show the last finished turn's `observed (served)` or `observed (session)` evidence. With no such observation, the model stays unknown.
 
 Claude headless implementers select `--model` per spawned turn; codex-review
