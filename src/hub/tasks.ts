@@ -629,11 +629,6 @@ export class Tasks {
   private readonly specs: SpecDomain;
 
   constructor(private readonly d: TasksDeps) {
-    if (d.ownerRouteReady) {
-      for (const stall of d.board.stalls()) {
-        if (stall.cause.code === "route_unavailable" && this.routeOfferPending(d.board.get(stall.task))) this.routeHeld.add(stall.task);
-      }
-    }
     // #1830 S4a: a host property is read through a getter so it is the value at the call, never one captured here.
     const host = this;
     this.study = new StudyDomain(d, {
@@ -656,7 +651,7 @@ export class Tasks {
       get repositories() { return host.repositories; },
       requestCheck: (...args: Parameters<StudyHost["requestCheck"]>) => host.requestCheck(...args),
       requireLocalTaskPeer: peer => requireLocalTaskPeer(peer),
-      sendTask: (...args: Parameters<StudyHost["sendTask"]>) => host.sendTask(...args),
+      sendTask: async (...args: Parameters<StudyHost["sendTask"]>) => { await host.sendTask(...args); },
       signalsFor: (...args: Parameters<StudyHost["signalsFor"]>) => host.signalsFor(...args),
       states: (...args: Parameters<StudyHost["states"]>) => host.states(...args),
       warmRepository: (...args: Parameters<StudyHost["warmRepository"]>) => host.warmRepository(...args),
@@ -3351,12 +3346,20 @@ export class Tasks {
     const routeReady = !opts.claim && ownerRoleOfClass(task.class) === "implementer" ? this.d.ownerRouteReady?.(task, a.owner) : undefined;
     const holdRoute = (current: Task): Task => {
       if (opts.refuseNamed || opts.plannerPull) throw new PreEffectToolRefusal("the model route is not verified; check ahub doctor and retry after the gateway answers");
-      if (this.routeOfferPending(current)) {
-        this.reportStall(current, { kind: "no-eligible-peer", code: "route_unavailable", peer: a.owner }, undefined,
-          `Task #${current.id} stalled (route_unavailable): the model route is not verified; check ahub doctor and retry after the gateway answers.`, this.schedulesHeld());
-        this.routeHeld.add(current.id);
+      if (!current.owner && !this.routeOfferPending(current)) return current;
+      const cause = { kind: "no-eligible-peer", code: "route_unavailable", peer: a.owner } as const;
+      const stall: TaskStall = { task: current.id, cause, signature: JSON.stringify(cause), replanRevision: current.planningRevision ?? 0, at: Date.now() };
+      const held = this.d.board.holdOwnerRoute(current, current.owner ? by : HUB, stall, {
+        reason: opts.reason, lasting: opts.event === "escalated" && (opts.reason === "rejections" || opts.reason === "manual"),
+      });
+      if (current.owner) {
+        this.cohorts.leave(current.id);
+        this.withdrawRoleRequest(current, held.task, "owner");
+        this.reviewQuotaTaskChanged(held.task);
       }
-      return current;
+      if (held.recorded && !this.schedulesHeld()) this.notifyStall(held.task, stall,
+        `Task #${current.id} stalled (route_unavailable): the model route is not verified; check ahub doctor and retry after the gateway answers.`);
+      return held.task;
     };
     if (routeReady === false) return holdRoute(task);
     // Route-gated work prepares its brief before the assignment, so the final route check and offer share one synchronous section.
@@ -3368,7 +3371,6 @@ export class Tasks {
         if (opts.refuseNamed || opts.plannerPull) throw new PreEffectToolRefusal(`task changed during route admission; read ahub task show ${task.id} before retrying`);
         return current ?? task;
       }
-      if (this.d.ownerRouteReady?.(current, a.owner) !== true) return holdRoute(current);
       task = current;
     }
     const profile = this.d.splitProfile?.(a.owner);
@@ -3384,6 +3386,7 @@ export class Tasks {
     if (by === HUB && !current.owner && ["backlog", "proposed"].includes(current.state) && plannedStartPending(current, this.d.now?.() ?? Date.now())) throw new PreEffectToolRefusal("planned start is in the future");
     if (opts.withdrawPreviousOffer && !sweepRowCurrent(task, current)) return current;
     this.studyDispatchCheck(current, a.owner);
+    if (prepared && this.d.ownerRouteReady?.(current, a.owner) !== true) return holdRoute(current);
     const reviewer = a.reviewer ?? (current.reviewer === a.owner ? USER : current.reviewer);
     const next = opts.plannerPull
       ? this.d.board.pullAssigned(task.id, by, a.owner, opts.plannerPull.revision, opts.plannerPull.note, opts.plannerPull.withheld, reviewer ?? null, assignmentNote, assignmentExtra, task.history.length, binding)
@@ -3425,8 +3428,18 @@ export class Tasks {
       }
       this.withdrawRoleRequest(current, next, "reviewer");
       this.announceRouting(next, a);
-      if (!opts.claim || a.owner !== by) await this.sendTask(next, a, opts.context, this.overlaps(next, true, hits), opts.contextWithheld, deliveryAuthority, prepared);
-      if (this.routeHeld.delete(next.id)) this.d.board.clearStall(next.id);
+      if (!opts.claim || a.owner !== by) {
+        const published = await this.sendTask(next, a, opts.context, this.overlaps(next, true, hits), opts.contextWithheld, deliveryAuthority, prepared);
+        if (!published) {
+          const stall = this.routeStall(next.id), saved = this.d.board.get(next.id);
+          if (stall && saved && this.ownerAssignmentCurrent(next, saved)) {
+            const held = this.d.board.holdOwnerRoute(saved, HUB, stall).task;
+            this.cohorts.leave(held.id);
+            this.reviewQuotaTaskChanged(held);
+            return held;
+          }
+        }
+      }
     } catch (e) {
       // Everything between the write and the end of the delivery is in here: the move is fact, and a failure is a
       // delivery failure (#297). The one console notice is printed here, once, for every caller; callers decide
@@ -3527,7 +3540,7 @@ export class Tasks {
   }
 
   /** `contextWithheld`: the PII screen did not clear a budget hand-off (#198); an escalation's reason is the hub's own words. */
-  private async sendTask(task: Task, a: Assignment, context?: string, overlap = "", contextWithheld = false, currentAuthority?: () => void, prepared?: { brief?: string }): Promise<void> {
+  private async sendTask(task: Task, a: Assignment, context?: string, overlap = "", contextWithheld = false, currentAuthority?: () => void, prepared?: { brief?: string }): Promise<boolean> {
     currentAuthority?.();
     const brief = this.isPii(task) ? undefined : prepared ? prepared.brief : await this.taskBrief(task);
     currentAuthority?.();
@@ -3566,7 +3579,10 @@ export class Tasks {
     this.d.board.recordTaskOffer(task.id, { envelopeId: env.id, owner, assignmentFlowRevision: task.history.length, ...(this.d.offerPullOnly ? { pullOnly: this.d.offerPullOnly(owner) } : {}) }, task.history.length);
     currentAuthority?.();
     this.studyDispatchCheck(task, owner);
-    this.d.bus.publish(env);
+    const targets = this.d.bus.publish(env);
+    if (targets.includes(owner)) this.releaseNotice(`task #${task.id}: could not clear the published route hold; check ahub status`, () => {
+      if (this.routeStall(task.id)) this.d.board.clearStall(task.id);
+    });
     if (idle && this.d.bus.stateOf(owner) === "busy" && !this.d.bus.queueIds(owner).includes(env.id)) this.sent.set(handOver(task, owner), owner);
     // #554 H4a: a native owner's task turn is observed, never changed. Fire-and-forget and after the offer, so a down
     // adec costs the evidence, not the delivery.
@@ -3580,6 +3596,7 @@ export class Tasks {
       const currentModel = this.d.peerModel?.(owner);
       this.d.taskModel({ task: task.id, cls: task.class, peer: owner, kind: definition.kind, ...(currentModel ? { currentModel } : {}), pii, sessionFresh });
     }
+    return targets.includes(owner);
   }
 
   /** Nobody, the console user included, works on a task before what it waits for is approved. */
@@ -3701,7 +3718,7 @@ export class Tasks {
     if (this.stallCandidates?.revision !== revision) this.stallCandidates = { revision, rows: this.d.board.stalls().flatMap(stall => {
       const task = this.d.board.get(stall.task);
       if (stall.cause.kind === "no-writes") return (this.sweepConfig.no_writes_turns ?? 2) > 0 && task?.state === "in_progress" && ["implement", "bulk_edit"].includes(task.class) && task.owner === stall.cause.peer && this.ownerAcceptance(task)?.index === stall.cause.acceptance ? [{ stall, task, planned: false }] : [];
-      if (task && stall.cause.code === "route_unavailable") return this.routeOfferPending(task) ? [{ stall, task, planned: false }] : [];
+      if (task && stall.cause.code === "route_unavailable") return !isClosedTaskState(task.state) ? [{ stall, task, planned: false }] : [];
       if (task?.state !== "proposed" || task.owner || (task.planningRevision ?? 0) !== stall.replanRevision) return [];
       if (stall.cause.kind === "cancelled-dependency") return task.deps?.includes(stall.cause.dependency!) === true && this.d.board.get(stall.cause.dependency!)?.state === "cancelled" ? [{ stall, task, planned: false }] : [];
       return this.waitsFor(task).length ? [] : [{ stall, task, planned: this.plannerPullRecord(task)?.pull === true }];
@@ -3857,11 +3874,15 @@ export class Tasks {
     const pressure = automatic ? admission.refusals?.find(row => row.role === "owner" && isQueuePressureCode(row.code)) : undefined;
     return refusal && !(automatic && isQueuePressureCode(refusal.code)) ? { kind: "reservation", peer: refusal.peer, code: persisted(refusal.code) } : { kind: "no-eligible-peer", code: pressure ? persisted(pressure.code) : "unavailable", refusals: admission.refusals?.filter(row => row.role === "owner").map(({ peer, code }) => ({ peer, code: persisted(code) })).sort((a, b) => a.peer.localeCompare(b.peer)) ?? [] };
   }
-  private reportStall(task: Task, cause: TaskStall["cause"], now = Date.now(), description?: string, quiet = false): void {
+  private reportStall(task: Task, cause: TaskStall["cause"], now = Date.now(), description?: string): void {
     // A temporary admission failure during startup must not overwrite the saved retry marker.
-    if (this.routeHeld.has(task.id) && cause.code !== "route_unavailable" && (cause.kind === "no-eligible-peer" || cause.kind === "reservation")) return;
+    if (cause.code !== "route_unavailable" && this.routeStall(task.id)) return;
     const stall: TaskStall = { task: task.id, cause, signature: JSON.stringify(cause), replanRevision: task.planningRevision ?? 0, at: now };
-    if (!this.d.board.recordStall(stall) || quiet) return;
+    if (this.d.board.recordStall(stall)) this.notifyStall(task, stall, description);
+  }
+
+  private notifyStall(task: Task, stall: TaskStall, description?: string): void {
+    const { cause } = stall;
     if (cause.kind === "no-eligible-peer" && isQueuePressureCode(cause.code)) this.markQueuePressureCandidate();
     const text = description ?? `Task #${task.id} stalled: ${cause.kind}${cause.peer ? ` ${cause.peer}` : ""}${cause.dependency ? ` #${cause.dependency}` : ""} (${cause.code}); configure the runner or peer, ahub task assign ${task.id} <peer>, re-plan dependencies, or cancel it.`;
     this.releaseNotice(text);
@@ -4049,37 +4070,46 @@ export class Tasks {
     }
   }
 
-  private readonly routeHeld = new Set<number>();
   private retryingRouteOffers = false;
 
+  private routeStall(id: number): TaskStall | undefined {
+    const stall = this.d.board.stall(id);
+    return stall?.cause.code === "route_unavailable" ? stall : undefined;
+  }
+
   private routeOfferPending(task: Task | undefined): boolean {
-    return !!task && task.state === "proposed" && !task.owner && !task.needsPerson && !this.personUnassigned(task);
+    return !!task && (task.state === "proposed" || task.state === "in_review") && !task.owner && !task.needsPerson && !this.personUnassigned(task);
   }
 
   hasRetainedRouteHolds(): boolean {
-    return this.d.board.stalls().some(stall => stall.cause.code === "route_unavailable" && this.routeOfferPending(this.d.board.get(stall.task)));
+    return this.d.board.stalls().some(stall => stall.cause.code === "route_unavailable");
   }
 
   async retryRouteOffers(): Promise<void> {
-    if (this.routeHeld.size === 0 || this.retryingRouteOffers || this.schedulesHeld()) return;
+    if (!this.d.ownerRouteReady || this.retryingRouteOffers || this.schedulesHeld()) return;
     this.retryingRouteOffers = true;
     try {
-      for (const id of this.routeHeld) {
-        if (!this.routeOfferPending(this.d.board.get(id))) this.routeHeld.delete(id);
+      const pending = this.d.board.stalls().flatMap(stall => {
+        if (stall.cause.code !== "route_unavailable") return [];
+        const task = this.d.board.get(stall.task);
+        return task && this.routeOfferPending(task) ? [task] : [];
+      });
+      for (const task of pending.sort(this.readyOrder)) {
+        if (this.schedulesHeld()) break;
+        await this.offerReady(task, "the model route is ready", () => {
+          if (this.schedulesHeld()) throw new PreEffectToolRefusal("route offer held by recovery; retry after ahub status shows recovery released");
+        }, true);
       }
-      if (this.routeHeld.size) await this.releaseReady(true);
     } finally {
       this.retryingRouteOffers = false;
     }
   }
 
-  async releaseReady(routeOnly = false): Promise<void> {
+  async releaseReady(): Promise<void> {
     const now = this.d.now?.() ?? Date.now();
     const haveQueueOrigins = this.queuePressureKnown !== false && this.d.board.queuePressureStallPage(0, 1).afterTask > 0;
     for (const t of [...this.d.board.list("proposed")].sort(this.readyOrder)) {
-      const routeHeld = this.routeHeld.has(t.id);
-      if (routeOnly && !routeHeld) continue;
-      if (routeHeld && this.schedulesHeld()) continue;
+      if (this.routeStall(t.id)) continue; // The persisted route retry owns this offer.
       if (t.owner) { this.d.board.clearStall(t.id); continue; }
       if (t.needsPerson) { this.d.board.clearStall(t.id); continue; } // #1176: waiting on the person is the intent, not a stall: no owner is wanted, so none is reported missing
       const cancelledDependency = t.deps?.find(id => this.d.board.get(id)?.state === "cancelled");
@@ -4097,27 +4127,27 @@ export class Tasks {
         this.reportStall(t, this.ownerStallCause(t, admission, this.hasPersonReservation(t)));
         continue;
       }
-      if (!routeHeld) this.d.board.clearStall(t.id);
-      if (!routeHeld && ((!t.deps?.length && !t.history.some(h => h.event === "backlog pulled")) || (!planned && last !== "blocked" && last !== "ready" && last !== "reserved" && !this.isHeld(t)))) continue;
+      this.d.board.clearStall(t.id);
+      if ((!t.deps?.length && !t.history.some(h => h.event === "backlog pulled")) || (!planned && last !== "blocked" && last !== "ready" && last !== "reserved" && !this.isHeld(t))) continue;
       // ponytail: a reserved owner (#207) that attaches after another peer that can take the task is passed over here like
       // an offline one; hold reserved tasks for a grace period if restarts show that up.
-      await this.offerReady(t, "nothing left to wait for", routeHeld ? () => {
-        if (this.schedulesHeld()) throw new PreEffectToolRefusal("route offer held by recovery; retry after ahub status shows recovery released");
-      } : undefined);
+      await this.offerReady(t, "nothing left to wait for");
     }
   }
 
   /** Callers hold a list read before an await: re-read, or a task the other caller offered meanwhile is offered twice. */
-  private async offerReady(stale: Task, why: string, current?: () => void): Promise<void> {
+  private async offerReady(stale: Task, why: string, current?: () => void, routeRetry = false): Promise<void> {
     current?.();
     let offering = false, undelivered: AssignmentUndeliveredError | undefined, slot: PeerId | undefined;
     try {
       const t = this.d.board.get(stale.id);
-      if (!t || t.state !== "proposed" || t.owner || this.personUnassigned(t) || this.offered.has(t.id)) return;
+      if (!t || t.owner || this.personUnassigned(t) || this.offered.has(t.id)) return;
+      const route = routeRetry ? this.routeStall(t.id) : undefined;
+      if (routeRetry ? !route || !this.routeOfferPending(t) : t.state !== "proposed") return;
       if (t.needsPerson) return; // #1176: a person-run leg is never offered to an agent, whatever made it ready
       if (plannedStartPending(t, this.d.now?.() ?? Date.now())) return;
       const planned = this.plannerPullRecord(t)?.pull === true;
-      const selected = planned ? this.plannerAssignment(t, true).owner : undefined;
+      const selected = route?.cause.peer ?? (planned ? this.plannerAssignment(t, true).owner : undefined);
       if (planned && !selected) return;
       const held = planned ? undefined : this.reservedHold(t); // #655: the cap holds before the ready move is offered
       if (held) { this.holdReady(t, why, held); return; }
@@ -4126,9 +4156,9 @@ export class Tasks {
       if (!planned && t.reserved) { slot = t.reserved; this.readyInFlight.set(t.id, slot); }
       this.offered.add(t.id);
       offering = true;
-      const ready = t.history.at(-1)?.event === "ready" ? t : this.d.board.update(t.id, HUB, "ready", {}, why);
-      this.releaseNotice(`task ${this.publicTitle(ready)} is ready: what it waited for is approved`);
-      await this.assignOwner(ready, HUB, { current, ...(planned ? { candidates: [selected!], namedOwner: selected!, planner: true } : {}) });
+      const ready = routeRetry || t.history.at(-1)?.event === "ready" ? t : this.d.board.update(t.id, HUB, "ready", {}, why);
+      if (!routeRetry) this.releaseNotice(`task ${this.publicTitle(ready)} is ready: what it waited for is approved`);
+      await this.assignOwner(ready, HUB, { current, ...(selected ? { candidates: [selected], namedOwner: selected, ...(planned ? { planner: true } : {}) } : {}) });
     } catch (e) {
       // A saved move whose delivery failed is not "could not be assigned" (#297); the console notice was printed
       // where the error was thrown. The offer stays consumed by the error's own evidence, without the readback.
@@ -7690,7 +7720,7 @@ export class Tasks {
       // The move is on the board (#243): review() reaches here after its changes_requested write.
       if (this.ownOwnerMove(task, next, by, "escalated")) tail(next);
       else stopFormerOwner(next);
-    } else this.releaseNotice(`task ${this.publicTitle(task)}: escalation found nobody in [${list.join(", ")}]; it stays with ${from ?? "nobody"}`);
+    } else if (!this.routeStall(next.id)) this.releaseNotice(`task ${this.publicTitle(task)}: escalation found nobody in [${list.join(", ")}]; it stays with ${from ?? "nobody"}`);
     return this.d.board.get(next.id)!;
   }
 

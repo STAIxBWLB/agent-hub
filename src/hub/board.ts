@@ -2717,8 +2717,19 @@ export class Board {
     const changed = this.taskWrite(() => this.db.query("UPDATE tasks SET offer=? WHERE id=? AND owner=? AND history=?").run(JSON.stringify(offer), id, offer.owner, JSON.stringify(task.history)));
     if (!changed.changes) throw new Error("task offer changed");
   }
+  /** An interrupted reroute never leaves an ownerless task without its durable retry marker. */
+  holdOwnerRoute(task: Task, by: PeerId, stall: TaskStall, departure?: { reason?: TaskMoveReason; lasting?: boolean }): { task: Task; recorded: boolean } {
+    return this.atomic(() => {
+      const held = task.owner
+        ? this.update(task.id, by, departure?.lasting ? "escalated" : "unassigned",
+          { owner: null, ...(task.state === "in_review" ? {} : { state: "proposed" as const }) },
+          undefined, { reason: departure?.reason, ...(departure?.lasting ? { from: task.owner } : {}) }, task.history.length)
+        : task;
+      return { task: held, recorded: this.recordStall(stall) };
+    });
+  }
   recordStall(stall: TaskStall): boolean {
-    const old = this.stalls().find(row => row.task === stall.task);
+    const old = this.stall(stall.task);
     if (old?.signature === stall.signature && old.replanRevision === stall.replanRevision) return false;
     this.taskWrite(() => this.db.query("INSERT INTO task_stalls(task,payload) VALUES(?,?) ON CONFLICT(task) DO UPDATE SET payload=excluded.payload").run(stall.task, JSON.stringify(stall)));
     return true;

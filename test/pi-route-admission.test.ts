@@ -334,3 +334,86 @@ test("quiet history written during a route-gated brief keeps the initial offer",
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+for (const move of ["decline", "budget", "roster", "offline", "escalate"] as const) {
+  test(`a route-gated ${move} releases the former owner and retries from the saved stall`, async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pi-route-move-"));
+    const board = new Board(join(dir, "board.db"));
+    const bus = new Bus({ batchMs: 0 });
+    const former = new RouteOfferPeer("kimi"), replacement = new RouteOfferPeer("codex");
+    bus.add(former);
+    bus.add(replacement);
+    const routing = loadRouting(dir);
+    routing.classes.implement!.peers = ["kimi", "codex"];
+    routing.classes.implement!.escalate_to = ["codex"];
+    let ready = false;
+    const tasks = new Tasks({
+      board, bus, cwd: dir, project: "route-probe", routing: () => routing, notify: () => {},
+      ownerRouteReady: (_task, peer) => peer === "codex" ? ready : undefined,
+    });
+    try {
+      await former.start();
+      await replacement.start();
+      const original = await tasks.propose("user", { title: "move to a gated route", class: "implement", owner: "kimi" });
+      expect(original.owner).toBe("kimi");
+      tasks.accept("kimi", original.id);
+      if (move === "decline") await tasks.decline("kimi", original.id, "try the other peer");
+      else if (move === "budget") await tasks.reassignForPause("kimi", undefined);
+      else if (move === "roster") await tasks.reassignForRoster("kimi");
+      else if (move === "offline") {
+        await former.stop();
+        await tasks.releaseFromGone("kimi", 30);
+      } else await tasks.escalate("user", original.id);
+      expect(board.get(original.id)?.owner).toBeNull();
+      expect(board.stall(original.id)?.cause).toMatchObject({ code: "route_unavailable", peer: "codex" });
+      expect(tasks.stalled()).toMatchObject([{ task: original.id, cause: { code: "route_unavailable" } }]);
+      expect(replacement.offers).toHaveLength(0);
+      ready = true;
+      await Promise.all([tasks.retryRouteOffers(), tasks.retryRouteOffers()]);
+      await tasks.retryRouteOffers();
+      await untilExpectDeadline3000Sleep5P1(() => replacement.offers.some(env => env.kind === "task"));
+      expect(board.get(original.id)?.owner).toBe("codex");
+      expect(replacement.offers.filter(env => env.kind === "task")).toHaveLength(1);
+      expect(board.stall(original.id)).toBeUndefined();
+    } finally {
+      await former.stop();
+      await replacement.stop();
+      bus.closeJournal();
+      board.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+test("a published offer survives a stall cleanup failure without a duplicate retry", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-route-cleanup-"));
+  const board = new Board(join(dir, "board.db"));
+  const bus = new Bus({ batchMs: 0 });
+  const peer = new RouteOfferPeer("codex");
+  bus.add(peer);
+  const notices: string[] = [];
+  let ready = false;
+  const tasks = new Tasks({
+    board, bus, cwd: dir, project: "route-probe", routing: () => loadRouting(dir),
+    ownerRouteReady: () => ready, notify: line => notices.push(line),
+  });
+  try {
+    await peer.start();
+    const { id } = await tasks.propose("user", { title: "offer before cleanup", class: "implement", owner: "codex" });
+    board.clearStall = () => { throw new Error("storage unavailable"); };
+    ready = true;
+    await tasks.retryRouteOffers();
+    await tasks.retryRouteOffers();
+    await untilExpectDeadline3000Sleep5P1(() => peer.offers.some(env => env.kind === "task"));
+    expect(peer.offers.filter(env => env.kind === "task")).toHaveLength(1);
+    expect(board.get(id)?.owner).toBe("codex");
+    expect(tasks.stalled()).toMatchObject([{ task: id, cause: { code: "route_unavailable" } }]);
+    expect(notices.some(line => line.includes("could not clear the published route hold"))).toBe(true);
+    expect(notices.some(line => line.includes("delivery is not confirmed"))).toBe(false);
+  } finally {
+    await peer.stop();
+    bus.closeJournal();
+    board.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
