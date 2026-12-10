@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "documents": {
     "README.md": {
-      "verifiedAgainst": "7aee29d9a5eab6c8a2e9b1a773f088bb8af5c845",
+      "verifiedAgainst": "6bcbaf14a993d0747dab05ca3b627c34963765f9",
       "paths": [
         "package.json",
         "src/",
@@ -11,14 +11,14 @@
       ]
     },
     "docs/security.md": {
-      "verifiedAgainst": "7aee29d9a5eab6c8a2e9b1a773f088bb8af5c845",
+      "verifiedAgainst": "6bcbaf14a993d0747dab05ca3b627c34963765f9",
       "paths": [
         "src/",
         "templates/"
       ]
     },
     "docs/operations.md": {
-      "verifiedAgainst": "7aee29d9a5eab6c8a2e9b1a773f088bb8af5c845",
+      "verifiedAgainst": "6bcbaf14a993d0747dab05ca3b627c34963765f9",
       "paths": [
         "package.json",
         "src/",
@@ -35,7 +35,7 @@
       ]
     },
     "docs/quickstart.md": {
-      "verifiedAgainst": "7aee29d9a5eab6c8a2e9b1a773f088bb8af5c845",
+      "verifiedAgainst": "6bcbaf14a993d0747dab05ca3b627c34963765f9",
       "paths": [
         "package.json",
         "src/",
@@ -43,7 +43,7 @@
       ]
     },
     "docs/adding-an-ai-tool.md": {
-      "verifiedAgainst": "7aee29d9a5eab6c8a2e9b1a773f088bb8af5c845",
+      "verifiedAgainst": "6bcbaf14a993d0747dab05ca3b627c34963765f9",
       "paths": [
         "src/adapters/registry-types.ts",
         "src/adapters/registry.ts",
@@ -63,7 +63,7 @@
       ]
     },
     "docs/addons/claude-mem.md": {
-      "verifiedAgainst": "7aee29d9a5eab6c8a2e9b1a773f088bb8af5c845",
+      "verifiedAgainst": "6bcbaf14a993d0747dab05ca3b627c34963765f9",
       "paths": [
         "src/hub/tooling.ts",
         "src/hub/addons.ts",
@@ -187,7 +187,7 @@
       ]
     },
     "docs/events.md": {
-      "verifiedAgainst": "7aee29d9a5eab6c8a2e9b1a773f088bb8af5c845",
+      "verifiedAgainst": "6bcbaf14a993d0747dab05ca3b627c34963765f9",
       "paths": [
         "src/hub/events.ts",
         "src/hub/attribution.ts",
@@ -200,7 +200,7 @@
       ]
     },
     "docs/memory.md": {
-      "verifiedAgainst": "7aee29d9a5eab6c8a2e9b1a773f088bb8af5c845",
+      "verifiedAgainst": "6bcbaf14a993d0747dab05ca3b627c34963765f9",
       "paths": [
         "package.json",
         "src/memory/",
@@ -300,7 +300,7 @@
       ]
     },
     "docs/agent-notes/adapters.md": {
-      "verifiedAgainst": "7aee29d9a5eab6c8a2e9b1a773f088bb8af5c845",
+      "verifiedAgainst": "6bcbaf14a993d0747dab05ca3b627c34963765f9",
       "paths": [
         "src/adapters/",
         "src/pi/",
@@ -340,7 +340,7 @@
       ]
     },
     "docs/agent-notes/benchmarks.md": {
-      "verifiedAgainst": "7aee29d9a5eab6c8a2e9b1a773f088bb8af5c845",
+      "verifiedAgainst": "6bcbaf14a993d0747dab05ca3b627c34963765f9",
       "paths": [
         "scripts/benchmarks/",
         "test/benchmarks/",
@@ -352,7 +352,7 @@
       ]
     },
     "docs/agent-notes/budget.md": {
-      "verifiedAgainst": "7aee29d9a5eab6c8a2e9b1a773f088bb8af5c845",
+      "verifiedAgainst": "6bcbaf14a993d0747dab05ca3b627c34963765f9",
       "paths": [
         "src/hub/budget.ts",
         "src/cli/statusline-tee.ts",
@@ -379,7 +379,7 @@
       ]
     },
     "docs/agent-notes/bus.md": {
-      "verifiedAgainst": "7aee29d9a5eab6c8a2e9b1a773f088bb8af5c845",
+      "verifiedAgainst": "6bcbaf14a993d0747dab05ca3b627c34963765f9",
       "paths": [
         "src/hub/bus.ts",
         "src/hub/envelope.ts",
@@ -394,7 +394,7 @@
       ]
     },
     "docs/agent-notes/daemon.md": {
-      "verifiedAgainst": "7aee29d9a5eab6c8a2e9b1a773f088bb8af5c845",
+      "verifiedAgainst": "6bcbaf14a993d0747dab05ca3b627c34963765f9",
       "paths": [
         "src/hub/daemon.ts",
         "src/hub/config.ts",
@@ -522,7 +522,7 @@
       ]
     },
     "docs/agent-notes/tasks.md": {
-      "verifiedAgainst": "7aee29d9a5eab6c8a2e9b1a773f088bb8af5c845",
+      "verifiedAgainst": "6bcbaf14a993d0747dab05ca3b627c34963765f9",
       "paths": [
         "src/hub/tasks.ts",
         "src/hub/board.ts",
@@ -585,7 +585,7 @@
       ]
     },
     "docs/agent-notes/tests.md": {
-      "verifiedAgainst": "7aee29d9a5eab6c8a2e9b1a773f088bb8af5c845",
+      "verifiedAgainst": "6bcbaf14a993d0747dab05ca3b627c34963765f9",
       "paths": [
         "test/",
         "scripts/check.sh",
@@ -623,7 +623,7 @@
       ]
     },
     "src/cli/help.ts": {
-      "verifiedAgainst": "7aee29d9a5eab6c8a2e9b1a773f088bb8af5c845",
+      "verifiedAgainst": "6bcbaf14a993d0747dab05ca3b627c34963765f9",
       "paths": [
         "src/cli/main.ts",
         "src/cli/command-table.ts",
@@ -645,7 +645,7 @@
       ]
     },
     "docs/agent-notes/security-review.md": {
-      "verifiedAgainst": "7aee29d9a5eab6c8a2e9b1a773f088bb8af5c845",
+      "verifiedAgainst": "6bcbaf14a993d0747dab05ca3b627c34963765f9",
       "paths": [
         "src/hub/envelope.ts",
         "src/hub/conductor.ts",

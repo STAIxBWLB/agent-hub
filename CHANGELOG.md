@@ -4,6 +4,9 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+## 0.59.0
+
+- Release N-1 for 0.59.x is published 0.58.0, which declares agent-mem `>=0.50.0 <1.0.0`; the N-1 fixture lock pins agent-mem 0.50.0 through an override (the 0.58.0 release lock itself resolved 0.55.0), with control protocol 17 (descriptor floor 16). Wire and protocol, `hub.db` format, memory store formats, settings, CLI commands and MCP tools are unchanged and compatible both ways. Both releases pin agent-review 0.24.0, so the shared AREV ledger is read and written by the same code. A 0.58.0 hub does not apply agent-suite governor settings at native launch. The N-1 fixture and matrix pin that package; the separate protocol-16 fixture stays at 0.25.0.
 - Apply agent-suite governor settings when Agent Hub launches native sessions. Preserve explicit options and report protected hub settings that suppress a suite override (Refs #1970).
 - Claude Code 2.1.341 is verified for the headless implementer: the 26 model-free native transport and host-wrapper cases pass and match the 2.1.337 control (Refs #888).
 - Antigravity `agy` 1.5.27 is verified: all five account-free legs (CLI surface, plugin MCP and hooks, permission refusal, normal close and launcher nonce) pass on a scratch copy of the installed executable (Refs #843).
