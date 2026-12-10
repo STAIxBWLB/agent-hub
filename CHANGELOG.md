@@ -4,9 +4,13 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+## 0.58.0
+
+- Release N-1 for 0.58.x is published 0.57.0, which declares agent-mem `>=0.50.0 <1.0.0`; its fixture lock pins the 0.50.0 that the 0.57.0 release resolved (with agent-review 0.24.0, cli-output 0.1.6 and mcp-stdio 1.2.1 and 1.3.0), with control protocol 17 (descriptor floor 16). Wire and protocol, `hub.db` format, memory store formats, settings and MCP tools are unchanged and compatible both ways. Both releases pin agent-review 0.24.0, so the shared AREV ledger is read and written by the same code. A 0.57.0 CLI lacks `ahub export --read-only` and `ahub launch-line --command`. The N-1 fixture and matrix pin that package; the separate protocol-16 fixture stays at 0.25.0.
 - Automatic AREV review skips heads whose changed paths match the project privacy policy and logs only the cause and commit ID (Refs #2030).
 - Resume a content-free project event export with `ahub export --format jsonl --read-only`. The cursor survives rotation and reports gaps or a replaced log. The command works with the daemon stopped (Refs #1959).
 - `ahub launch-line <kind> --json --command <string>` takes a companion's one-string launch command (companion CLI v4). A plain launch of the kind's agent keeps its options in order, quoted words as one; anything a shell would have to expand, chain or redirect, a wrapper or other executable and a leading env assignment are refused with a fixed reason, and nothing in the string is expanded or run (Refs #2064).
+- The hub no longer picks a peer reviewer: assignment and `ahub route explain` stop walking the reviewer pool or nominating a planner. A peer reviewer comes only from an explicit board assignment and stays bound when ownership changes. A completion without one stays in review for AREV, on by default, with the person as the fallback reviewer; a budget pause or a failed review delivery hands the review to the person (Refs #2004).
 
 ## 0.57.0
 
