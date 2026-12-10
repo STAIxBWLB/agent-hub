@@ -3348,7 +3348,7 @@ export class Tasks {
     const passed = this.passedOver(task, a);
     if (!a.owner) return noOwner(a);
     const routeReady = !opts.claim && ownerRoleOfClass(task.class) === "implementer" ? this.d.ownerRouteReady?.(task, a.owner) : undefined;
-    const holdRoute = (current: Task): Task => {
+    const holdRoute = (current: Task, ownerLost = false): Task => {
       if (opts.refuseNamed || opts.plannerPull) throw new PreEffectToolRefusal("the model route is not verified; check ahub doctor and retry after the gateway answers");
       if (!current.owner && !this.routeOfferPending(current)) return current;
       const cause = { kind: "no-eligible-peer", code: "route_unavailable", peer: a.owner } as const;
@@ -3363,7 +3363,9 @@ export class Tasks {
         this.reviewQuotaTaskChanged(held.task);
       }
       if (held.recorded && !this.schedulesHeld()) this.notifyStall(held.task, stall,
-        `Task #${current.id} stalled (route_unavailable): the model route is not verified; check ahub doctor and retry after the gateway answers.`);
+        ownerLost
+          ? `Task #${current.id} stalled (route_unavailable): no owner remained eligible after brief preparation. Check ahub status. The hub retries when an owner can take it.`
+          : `Task #${current.id} stalled (route_unavailable): the model route is not verified; check ahub doctor and retry after the gateway answers.`);
       return held.task;
     };
     if (routeReady === false) return holdRoute(task);
@@ -3394,7 +3396,10 @@ export class Tasks {
     if (prepared) {
       task = current;
       const latest = chooseOwner();
-      if (!latest.owner) return noOwner(latest);
+      if (!latest.owner) {
+        if (!opts.refuseNamed && !opts.plannerPull && this.routeOfferPending(current)) return holdRoute(current, true);
+        return noOwner(latest);
+      }
       if (latest.owner !== a.owner) {
         if (!opts.routeRechecked) return this.assignOwner(current, by, { ...opts, routeRechecked: true });
         this.releaseNotice(`task ${this.publicTitle(current)}: owner eligibility kept changing during route admission; retry with ahub task assign ${current.id} <peer>`);

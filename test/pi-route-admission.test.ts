@@ -502,10 +502,12 @@ for (const change of ["offline", "class routing", "capacity"] as const) {
       await alternate.start();
       const proposing = tasks.propose("user", { title: "owner must still qualify", class: "implement" });
       await entered.promise;
+      let occupying: number | undefined;
       if (change === "offline") await peer.stop();
       else if (change === "class routing") routing.classes.implement!.peers = ["kimi"];
       else {
         const other = board.propose("user", { title: "slot occupied during brief", class: "implement" });
+        occupying = other.id;
         board.update(other.id, "hub", "assigned", { owner: "codex" });
       }
       finish.resolve();
@@ -515,7 +517,20 @@ for (const change of ["offline", "class routing", "capacity"] as const) {
       if (change === "class routing") {
         await untilExpectDeadline3000Sleep5P1(() => alternate.offers.some(env => env.kind === "task"));
         expect(alternate.offers.filter(env => env.kind === "task").map(env => env.body)).toEqual([expect.stringContaining("brief for kimi")]);
-      } else expect(board.get(task.id)?.offer).toBeUndefined();
+      } else {
+        expect(board.get(task.id)?.offer).toBeUndefined();
+        expect(board.stall(task.id)?.cause.code).toBe("route_unavailable");
+        await tasks.releaseReady();
+        expect(board.stall(task.id)?.cause.code).toBe("route_unavailable");
+        if (occupying !== undefined) board.update(occupying, "hub", "unassigned", { owner: null });
+        if (change === "offline") await peer.start();
+        await tasks.retryRouteOffers();
+        await tasks.retryRouteOffers();
+        await untilExpectDeadline3000Sleep5P1(() => peer.offers.some(env => env.kind === "task"));
+        expect(peer.offers.filter(env => env.kind === "task")).toHaveLength(1);
+        expect(board.get(task.id)?.owner).toBe("codex");
+        expect(board.stall(task.id)).toBeUndefined();
+      }
     } finally {
       finish.resolve();
       await peer.stop();
