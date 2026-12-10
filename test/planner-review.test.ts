@@ -47,7 +47,7 @@ function reviewRig(gh: SdlcGh, mode: "off" | "advise" | "enforce" = "advise", no
   const cwd = mkdtempSync(join(tmpdir(), "ahub-plan-review-")), board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0 });
   const roles = { claude: ["planner"], codex: ["implementer"] };
   const notices: string[] = [];
-  const deps: TasksDeps = { cwd, board, bus, roles, project: "fixture", routing: () => loadRouting(cwd), notify: text => { notices.push(text); }, ...(now ? { now } : {}), sdlc: { config: () => lifecycle.sdlcConfig({ mode }), gh } };
+  const deps: TasksDeps = { cwd, board, bus, roles, project: "fixture", wipLimit: () => 1, routing: () => loadRouting(cwd), notify: text => { notices.push(text); }, ...(now ? { now } : {}), sdlc: { config: () => lifecycle.sdlcConfig({ mode }), gh } };
   const tasks = new Tasks(deps);
   const task = board.propose("user", { title: "ordinary implementation", class: "implement", backlog: true });
   board.update(task.id, "user", "lifecycle", { sdlc: { stage: "build", repo: "STAIxBWLB/agent-hub", issue: 481 } });

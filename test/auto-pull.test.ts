@@ -30,7 +30,7 @@ async function rig(autoPull: boolean | (() => boolean) = true) {
   // A PII screen the test can hold open: the pull's reason text is screened (a model call in production), and that await is where the setting or a hold can change.
   const screen: { hold?: Promise<void>; entered: number; held: boolean } = { entered: 0, held: false };
   const hold = { sweepHeld: false };
-  const tasks = new Tasks({ cwd, board, bus, roles, project: "fixture", notify: line => notices.push(line), autoPull: () => flag.on(), sweepHeld: () => hold.sweepHeld, now: () => clock.now,
+  const tasks = new Tasks({ cwd, board, bus, roles, project: "fixture", wipLimit: () => 1, notify: line => notices.push(line), autoPull: () => flag.on(), sweepHeld: () => hold.sweepHeld, now: () => clock.now,
     routing: () => { const routing = loadRouting(cwd); return screen.held ? { ...routing, signals: { ...routing.signals, pii_screen: "local" as const } } : routing; },
     piiScreen: async () => { screen.entered++; await screen.hold; return { label: "clear" as const, ms: 0 }; } });
   const peers = new Map<string, Quiet>();
