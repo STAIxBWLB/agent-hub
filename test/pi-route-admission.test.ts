@@ -420,3 +420,59 @@ test("a published offer survives a stall cleanup failure without a duplicate ret
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("route recovery honors owner WIP for unreserved offers, including capacity used during brief preparation", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-route-capacity-"));
+  const board = new Board(join(dir, "board.db"));
+  const bus = new Bus({ batchMs: 0 });
+  const peer = new RouteOfferPeer("codex");
+  bus.add(peer);
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  let ready = false, pauseBrief = false;
+  const tasks = new Tasks({
+    board, bus, cwd: dir, project: "route-probe", routing: () => loadRouting(dir), notify: () => {},
+    ownerRouteReady: () => ready, wipLimit: () => 1,
+    briefs: { forTask: async () => {
+      if (pauseBrief) { entered.resolve(); await finish.promise; }
+      return "prepared brief";
+    } } as never,
+  });
+  try {
+    await peer.start();
+    const first = await tasks.propose("user", { title: "first held offer", class: "implement" });
+    const second = await tasks.propose("user", { title: "second held offer", class: "implement" });
+    expect(first.reserved).toBeFalsy();
+    expect(second.reserved).toBeFalsy();
+    for (const task of [first, second]) expect(board.stall(task.id)?.cause.code).toBe("route_unavailable");
+
+    ready = true;
+    pauseBrief = true;
+    const retry = tasks.retryRouteOffers();
+    await entered.promise;
+    const occupying = board.propose("user", { title: "work already occupying the slot", class: "implement" });
+    board.update(occupying.id, "hub", "assigned", { owner: "codex" });
+    finish.resolve();
+    await retry;
+    expect(peer.offers).toHaveLength(0);
+    for (const task of [first, second]) {
+      expect(board.get(task.id)?.owner).toBeNull();
+      expect(board.stall(task.id)?.cause.code).toBe("route_unavailable");
+    }
+
+    board.update(occupying.id, "hub", "unassigned", { owner: null });
+    pauseBrief = false;
+    await tasks.retryRouteOffers();
+    await untilExpectDeadline3000Sleep5P1(() => peer.offers.some(env => env.kind === "task"));
+    expect(peer.offers.filter(env => env.kind === "task")).toHaveLength(1);
+    expect(board.get(first.id)?.owner).toBe("codex");
+    expect(board.stall(first.id)).toBeUndefined();
+    expect(board.get(second.id)?.owner).toBeNull();
+    expect(board.stall(second.id)?.cause.code).toBe("route_unavailable");
+  } finally {
+    finish.resolve();
+    await peer.stop();
+    bus.closeJournal();
+    board.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
