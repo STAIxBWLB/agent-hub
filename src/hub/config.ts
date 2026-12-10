@@ -2,7 +2,7 @@ import { queueBackpressurePolicy, type QueueBackpressurePolicy } from "./queue-b
 import { actionPolicyConfig, type ActionPolicyConfig } from "./action-policy.ts";
 import { type AdapterModuleDeclaration } from "../adapters/external-declarations.ts";
 import { remoteRunnerConfig, type RemoteRunnerConfig } from "./check-runner.ts";
-import { planningWipLimits } from "./planning.ts";
+import { DEFAULT_WIP_LIMIT, planningWipDefault, planningWipLimits } from "./planning.ts";
 import { PET_WINDOW_RETIRED_NOTICE, stripLegacyPetWindow } from "../pet/config.ts";
 import { projectionConfig, type ProjectionConfig } from "./text-projection.ts";
 import { policyPaths } from "./path-policy.ts";
@@ -118,7 +118,7 @@ export interface HubConfig {
   /** Pending permission requests: how long they wait, and whether the desktop is told (issue #5). */
   approvals: { timeout_s: number; notify: boolean };
   /** An owner offline this long loses its open tasks back to routing; 0 turns it off (issue #6). */
-  tasks: { release_after_min: number; wip_limits?: Record<string, number>; escalate_after: number; groom_fyi_window_min?: number; demote_at?: number; demotion_half_life_h?: number; contradiction_window_days?: number; rescreen_max?: number; split_min_observations?: number; split_max_failure_share?: number; /** #785 P1c: pull the top explicitly reserved ready card when a slot frees; machine-local, default off. */ auto_pull?: boolean; auto_pull_unreserved?: boolean; queue_backpressure?: Partial<QueueBackpressurePolicy> };
+  tasks: { release_after_min: number; wip_limits?: Record<string, number>; wip_default?: number; escalate_after: number; groom_fyi_window_min?: number; demote_at?: number; demotion_half_life_h?: number; contradiction_window_days?: number; rescreen_max?: number; split_min_observations?: number; split_max_failure_share?: number; /** #785 P1c: pull the top explicitly reserved ready card when a slot frees; machine-local, default off. */ auto_pull?: boolean; auto_pull_unreserved?: boolean; queue_backpressure?: Partial<QueueBackpressurePolicy> };
   /** Between-turn task escalation, disabled unless explicitly enabled (#186). */
   task_sweep: TaskSweepConfig;
   /** #512a: machine-local schedules; checked by `schedulesConfig`, never set from a committed file. */
@@ -207,7 +207,7 @@ export const DEFAULT_CONFIG: HubConfig = {
   ...nativeDefaults.sandbox,
   // Off here, so tests and a hub without a config file stay silent; a project's config defaults it on for macOS.
   approvals: { timeout_s: 120, notify: false },
-  tasks: { release_after_min: 30, escalate_after: ESCALATE_AFTER, groom_fyi_window_min: GROOM_FYI_WINDOW_SETTING.defaultValue, demote_at: DEMOTE_AT_SETTING.defaultValue, demotion_half_life_h: DEMOTION_HALF_LIFE_SETTING.defaultValue, contradiction_window_days: CONTRADICTION_WINDOW_SETTING.defaultValue, rescreen_max: RESCREEN_MAX_SETTING.defaultValue, split_min_observations: SPLIT_MIN_SETTING.defaultValue, split_max_failure_share: SPLIT_FAILURE_SHARE_SETTING.defaultValue, auto_pull: false, auto_pull_unreserved: false },
+  tasks: { release_after_min: 30, escalate_after: ESCALATE_AFTER, groom_fyi_window_min: GROOM_FYI_WINDOW_SETTING.defaultValue, demote_at: DEMOTE_AT_SETTING.defaultValue, demotion_half_life_h: DEMOTION_HALF_LIFE_SETTING.defaultValue, contradiction_window_days: CONTRADICTION_WINDOW_SETTING.defaultValue, rescreen_max: RESCREEN_MAX_SETTING.defaultValue, split_min_observations: SPLIT_MIN_SETTING.defaultValue, split_max_failure_share: SPLIT_FAILURE_SHARE_SETTING.defaultValue, auto_pull: false, auto_pull_unreserved: false, wip_default: DEFAULT_WIP_LIMIT },
   task_sweep: DEFAULT_TASK_SWEEP,
   schedules: [],
   folder_triggers: [],
@@ -492,7 +492,7 @@ export function loadConfig(cwd: string, layers?: readonly ConfigLayer[], routing
       timeout_s: file.approvals?.timeout_s ?? DEFAULT_CONFIG.approvals.timeout_s,
       notify: typeof file.approvals?.notify === "boolean" ? file.approvals.notify : process.platform === "darwin",
     },
-    tasks: { ...DEFAULT_CONFIG.tasks, ...file.tasks, ...(file.tasks?.wip_limits !== undefined ? { wip_limits: planningWipLimits(file.tasks.wip_limits) } : {}) },
+    tasks: { ...DEFAULT_CONFIG.tasks, ...file.tasks, ...(file.tasks?.wip_limits !== undefined ? { wip_limits: planningWipLimits(file.tasks.wip_limits) } : {}), ...(file.tasks?.wip_default !== undefined ? { wip_default: planningWipDefault(file.tasks.wip_default) } : {}) },
     bus: { ...DEFAULT_CONFIG.bus, ...file.bus },
     adapter_timing: { ...DEFAULT_CONFIG.adapter_timing, ...file.adapter_timing },
     model_relay: { ...DEFAULT_CONFIG.model_relay, ...file.model_relay },

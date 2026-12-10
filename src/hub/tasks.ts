@@ -62,7 +62,7 @@ import { composeRememberText } from "./memory-fail.ts";
 import { VERSION } from "../version.ts";
 import { NoWriteTurns } from "./no-writes.ts";
 import { readGitHubImport, type GitHubSource, type GitHubImportSelection } from "./github-import.ts";
-import { BACKLOG_SPLIT_SCREEN_TIMEOUT_MS, actualTaskDates, planningPatch, type PlanningFields, type Release, type ReleaseState } from "./planning.ts";
+import { BACKLOG_SPLIT_SCREEN_TIMEOUT_MS, DEFAULT_WIP_LIMIT, actualTaskDates, planningPatch, type PlanningFields, type Release, type ReleaseState } from "./planning.ts";
 import { readMergeQueue, type DeliveryTask, type MergeQueue } from "./sdlc-queue.ts";
 import { INLINE_MERGE_READBACK_DEADLINE_MS, MERGE_READBACK_DEADLINE_MS, adoptMergeGates, guardedMerge, mergeModeFor, mergeView, readAdoptMergeEvidence, requiredChecksFor, type MergeView } from "./sdlc-merge.ts";
 import { mirrorVerdict as mirrorToGitHub, type MirrorVerdict } from "./sdlc-mirror.ts";
@@ -2105,7 +2105,7 @@ export class Tasks {
   }
 
   wipLimit(peer: PeerId): number {
-    const limit = this.d.wipLimit?.(peer) ?? 1;
+    const limit = this.d.wipLimit?.(peer) ?? DEFAULT_WIP_LIMIT;
     if (!Number.isSafeInteger(limit) || limit < 0 || limit > 32) throw new PreEffectToolRefusal("invalid planner WIP capacity");
     return limit;
   }

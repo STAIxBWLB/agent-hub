@@ -3,7 +3,7 @@ import type { SettingDef } from "./settings.ts";
 /**
  * Existing live registry rows only. A new registry key never inherits conductor authority from a prefix.
  * #933: every live config key outside the person's group. The registry's groups cannot tell spending from operations
- * (`tasks.wip_limits.*`, `tasks.auto_pull` and `tasks.queue_backpressure.*` decide how much work the hub hands out unattended,
+ * (`tasks.wip_limits.*`, `tasks.wip_default`, `tasks.auto_pull` and `tasks.queue_backpressure.*` decide how much work the hub hands out unattended,
  * and an agent never turns auto pull on), and Permissions, Roles and Start are trust or not live, so the list stays explicit.
  */
 // used-by: test/conductor-operations.test.ts
