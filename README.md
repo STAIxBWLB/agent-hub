@@ -194,6 +194,8 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
 
 ## Upgrading
 
+Background: on 2026-12-07 the hub pinned agent-review 0.20.1 (contract 1.1.0) while the installed arev 0.21.0 (contract 1.2.0) wrote to the same ledger. The hub now declares agent-review as `>=0.24.0 <1.0.0` and checks the core contract major (#2024).
+
 Run `ahub upgrade` in a project while its hub is running (`--project` selects
 another); other projects keep their version. Update the global CLI
 (`bun add -g @staix/agent-hub@<version>`) and run `ahub setup` for the plugin

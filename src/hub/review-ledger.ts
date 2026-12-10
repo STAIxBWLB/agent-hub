@@ -2,9 +2,13 @@
 // the way it does for any other. Only the AREV core writes the ledger (`recordReview`, `resolveFinding`, `appendPacketEvent`);
 // this module builds the report from what the hub already validated and never touches the ledger files itself.
 import {
-  appendPacketEvent, buildPacket, packetSettings, readLedger, recordReview, resolveFinding, roundSignal, sanitize, Refusal,
+  CORE_CONTRACT, appendPacketEvent, buildPacket, packetSettings, readLedger, recordReview, resolveFinding, roundSignal, sanitize, Refusal,
   type PacketBundle, type RecordFinding, type ReviewFinding, type RoundSignal,
 } from "@staix/agent-review/core";
+import { assertArevContract } from "./arev-range.ts";
+
+// #2024: refuse a core whose contract major this hub does not support, at the one place the ledger core loads.
+assertArevContract(CORE_CONTRACT);
 
 export interface HubReviewRecord {
   task: number;
