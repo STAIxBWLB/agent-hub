@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - Qwen Code 0.29.8 is verified for ACP and dual-output TUI on macOS arm64. Both account-free suites passed against the 0.28.3 control (Refs #888).
+- Jcode 1.5.0 is verified on macOS arm64 for ACP, running-turn steering and production peer delivery. Its telemetry opt-out passed an isolated network control (Refs #1875).
 
 ## 0.59.0
 

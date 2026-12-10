@@ -762,7 +762,7 @@ var init_compat = __esm(() => {
     },
     jcode: {
       label: "Jcode",
-      verified: ["0.98.1", "0.99.0", "0.99.1", "1.0.3"],
+      verified: ["0.98.1", "0.99.0", "0.99.1", "1.0.3", "1.5.0"],
       line: { min: "0.98.0", below: "1.1.0" },
       gate: "contract",
       probe: ["jcode", "--quiet", "version", "--json"],
@@ -775,8 +775,8 @@ var init_compat = __esm(() => {
           return;
         }
       },
-      trustNote: "The ACP, serve and MCP contract was verified on 0.98.1, 0.99.1 and 1.0.3, steering on 0.99.0, 0.99.1 and 1.0.3, and a hub delivery was acknowledged on 1.0.3; an untested version inside the line may change them. A real account, provider or model, the TUI form and Linux builds stay unverified.",
-      receipt: "docs/verification/2026-11-22-jcode-1.0.3.md"
+      trustNote: "The ACP, serve and MCP contract was verified on 0.98.1, 0.99.1 and 1.0.3, steering on 0.99.0, 0.99.1 and 1.0.3, and a hub delivery was acknowledged on 1.0.3. Exact 1.5.0 independently passed ACP, serve, MCP, active-turn steering, telemetry opt-out and production-peer delivery; an untested version inside the line may change those contracts. A real account, provider or model, the TUI form and Linux builds stay unverified.",
+      receipt: "docs/verification/2026-12-10-jcode-1.5.0-followup.md"
     },
     agy: {
       label: "agy",

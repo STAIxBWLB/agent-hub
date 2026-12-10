@@ -84,7 +84,7 @@ test("Jcode native identity outside the supported range refuses the peer and cle
 });
 
 test("Jcode 0.99.1 is a receipt-verified release, and its receipt names every leg (#843 AC5)", async () => {
-  expect(COMPAT.jcode.verified).toEqual(["0.98.1", "0.99.0", "0.99.1", "1.0.3"]);
+  expect(COMPAT.jcode.verified).toEqual(["0.98.1", "0.99.0", "0.99.1", "1.0.3", "1.5.0"]);
   expect(assessVersion("jcode", "0.99.1", [])).toMatchObject({ ok: true, state: "verified", version: "0.99.1" });
   expect(assessVersion("jcode", "0.99.2", [])).toMatchObject({ ok: true, state: "in-line" }); // inside the line, but not receipt-verified
   const receipt = readFileSync(join(import.meta.dir, "../docs/verification/2026-10-26-jcode-0.99.1.md"), "utf8");
@@ -94,7 +94,7 @@ test("Jcode 0.99.1 is a receipt-verified release, and its receipt names every le
 test("Jcode 1.0.3 is a receipt-verified release that also proves a hub delivery is acknowledged (#888)", async () => {
   expect(assessVersion("jcode", "1.0.3", [])).toMatchObject({ ok: true, state: "verified", version: "1.0.3" });
   expect(assessVersion("jcode", "1.0.4", [])).toMatchObject({ ok: true, state: "in-line" }); // the 1.0.x line, not receipt-verified
-  expect(COMPAT.jcode.receipt).toBe("docs/verification/2026-11-22-jcode-1.0.3.md");
+  expect(COMPAT.jcode.receipt).toBe("docs/verification/2026-12-10-jcode-1.5.0-followup.md");
   const receipt = readFileSync(join(import.meta.dir, "../docs/verification/2026-11-22-jcode-1.0.3.md"), "utf8");
   for (const leg of ["serve", "initialize", "session/new", "session/load", "agentCapabilities", "MCP", "Telemetry", "Steering leg", "soft_interrupt", "Delivery leg", "Incident during verification", "Not verified", "Source comparison"]) expect(receipt, leg).toContain(leg);
 });
