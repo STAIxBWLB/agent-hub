@@ -249,7 +249,7 @@ const SPEC_ACCEPTANCE_TOTAL_BYTES = 256 * 1024;
 
 export const TASK_STALL_CODES = ["tests", "spec", "network", "worktree", "roster", "pull-only", "not-attached", "excluded", "owner-admission", "offline", "paused", "failing", "pii", "policy", "cancelled", "unavailable", "no-writes", "queue-count", "queue-age", "queue-age-unknown", "route_unavailable"] as const;
 export type TaskStallCode = (typeof TASK_STALL_CODES)[number];
-export interface TaskStall { task: number; signature: string; replanRevision: number; cause: { kind: "reservation" | "no-eligible-peer" | "cancelled-dependency" | "no-writes"; peer?: string; dependency?: number; code: TaskStallCode; turns?: number; acceptance?: number; refusals?: { peer: string; code: TaskStallCode }[] }; at: number }
+export interface TaskStall { routeAttempt?: TaskOffer & { fence?: string }; task: number; signature: string; replanRevision: number; cause: { kind: "reservation" | "no-eligible-peer" | "cancelled-dependency" | "no-writes"; peer?: string; dependency?: number; code: TaskStallCode; turns?: number; acceptance?: number; refusals?: { peer: string; code: TaskStallCode }[] }; at: number }
 
 const QUEUE_PRESSURE_STALL = "CASE WHEN length(CAST(payload AS BLOB)) <= 65536 THEN CASE WHEN json_valid(payload) THEN json_extract(payload,'$.cause.kind')='no-eligible-peer' AND json_extract(payload,'$.cause.code') IN ('queue-count','queue-age','queue-age-unknown') ELSE 0 END ELSE 0 END";
 export interface QueuePressureStallPage { rows: TaskStall[]; afterTask: number; done: boolean }
@@ -257,12 +257,17 @@ function parseStall(payload: string, task?: number): TaskStall | undefined {
   try {
     const value = JSON.parse(payload) as TaskStall, cause = value.cause;
     const peer = (id: unknown) => typeof id === "string" && /^[a-z][a-z0-9_-]{0,63}$/i.test(id);
-    if (task !== undefined && value.task !== task || Object.keys(value).some(key => !["task", "signature", "replanRevision", "cause", "at"].includes(key)) || !Number.isSafeInteger(value.task) || value.task < 1 || !Number.isSafeInteger(value.replanRevision) || value.replanRevision < 0 || !Number.isFinite(value.at)
+    if (task !== undefined && value.task !== task || Object.keys(value).some(key => !["task", "signature", "replanRevision", "cause", "at", "routeAttempt"].includes(key)) || !Number.isSafeInteger(value.task) || value.task < 1 || !Number.isSafeInteger(value.replanRevision) || value.replanRevision < 0 || !Number.isFinite(value.at)
       || !cause || !["reservation", "no-eligible-peer", "cancelled-dependency", "no-writes"].includes(cause.kind) || !TASK_STALL_CODES.includes(cause.code)
       || cause.kind === "no-writes" && (cause.code !== "no-writes" || !peer(cause.peer) || !Number.isSafeInteger(cause.turns) || cause.turns! < 1 || !Number.isSafeInteger(cause.acceptance) || cause.acceptance! < 0)
       || cause.peer !== undefined && !peer(cause.peer) || cause.dependency !== undefined && (!Number.isSafeInteger(cause.dependency) || cause.dependency < 1)
       || cause.refusals !== undefined && (!Array.isArray(cause.refusals) || cause.refusals.length > 64 || cause.refusals.some(row => Object.keys(row).some(key => !["peer", "code"].includes(key)) || !peer(row.peer) || !TASK_STALL_CODES.includes(row.code)))
       || Object.keys(cause).some(key => !["kind", "peer", "dependency", "code", "refusals", ...(cause.kind === "no-writes" ? ["turns", "acceptance"] : [])].includes(key)) || value.signature !== JSON.stringify(cause)) return undefined;
+    const attempt = value.routeAttempt;
+    if (attempt !== undefined && (cause.code !== "route_unavailable" || !attempt || !peer(attempt.owner)
+      || typeof attempt.envelopeId !== "string" || !attempt.envelopeId || attempt.envelopeId.length > 256
+      || !Number.isSafeInteger(attempt.assignmentFlowRevision) || attempt.assignmentFlowRevision < 1
+      || attempt.fence !== undefined && (typeof attempt.fence !== "string" || !attempt.fence || attempt.fence.length > 256))) return undefined;
     return value;
   } catch { return undefined; }
 }
@@ -2717,6 +2722,25 @@ export class Board {
     const changed = this.taskWrite(() => this.db.query("UPDATE tasks SET offer=? WHERE id=? AND owner=? AND history=?").run(JSON.stringify(offer), id, offer.owner, JSON.stringify(task.history)));
     if (!changed.changes) throw new Error("task offer changed");
   }
+  clearRouteHold(stall: TaskStall): boolean {
+    return this.atomic(() => {
+      const current = this.stall(stall.task);
+      if (!current || JSON.stringify(current) !== JSON.stringify(stall)) return false;
+      this.clearStall(stall.task);
+      return true;
+    });
+  }
+
+  recordRouteOffer(stall: TaskStall, offer: TaskOffer, fence: string | undefined): void {
+    this.atomic(() => {
+      const current = this.stall(stall.task);
+      if (!current || current.cause.code !== "route_unavailable" || current.signature !== stall.signature
+        || current.replanRevision !== stall.replanRevision || current.routeAttempt) throw new Error("task route hold changed");
+      this.recordTaskOffer(stall.task, offer, offer.assignmentFlowRevision);
+      this.writeStall({ ...current, routeAttempt: { ...offer, fence } });
+    });
+  }
+
   /** An interrupted reroute never leaves an ownerless task without its durable retry marker. */
   holdOwnerRoute(task: Task, by: PeerId, stall: TaskStall, departure?: { reason?: TaskMoveReason; lasting?: boolean }): { task: Task; recorded: boolean } {
     return this.atomic(() => {
@@ -2725,14 +2749,19 @@ export class Board {
           { owner: null, ...(task.state === "in_review" ? {} : { state: "proposed" as const }) },
           undefined, { reason: departure?.reason, ...(departure?.lasting ? { from: task.owner } : {}) }, task.history.length)
         : task;
-      return { task: held, recorded: this.recordStall(stall) };
+      const { routeAttempt, ...marker } = stall;
+      if (routeAttempt) this.writeStall(marker);
+      return { task: held, recorded: this.recordStall(marker) };
     });
   }
   recordStall(stall: TaskStall): boolean {
     const old = this.stall(stall.task);
     if (old?.signature === stall.signature && old.replanRevision === stall.replanRevision) return false;
-    this.taskWrite(() => this.db.query("INSERT INTO task_stalls(task,payload) VALUES(?,?) ON CONFLICT(task) DO UPDATE SET payload=excluded.payload").run(stall.task, JSON.stringify(stall)));
+    this.writeStall(stall);
     return true;
+  }
+  private writeStall(stall: TaskStall): void {
+    this.taskWrite(() => this.db.query("INSERT INTO task_stalls(task,payload) VALUES(?,?) ON CONFLICT(task) DO UPDATE SET payload=excluded.payload").run(stall.task, JSON.stringify(stall)));
   }
   /** #481 S7: the scan history of one repository and source set, oldest first. Counts and times only. */
   /** `knownOnly` filters unknown totals in SQL, before the limit, so rows with no total never use up the rows a series needs. */

@@ -9,11 +9,14 @@ import { Bus } from "../src/hub/bus.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { loadRouting } from "../src/hub/routing.ts";
-import type { Envelope } from "../src/hub/envelope.ts";
+import { newEnvelope, type Envelope } from "../src/hub/envelope.ts";
+import { DeliveryJournal } from "../src/hub/delivery-journal.ts";
 import { OmniRoute } from "../src/omniroute/client.ts";
 import { createRelayRouteProbe } from "../src/models/relay-route-probe.ts";
 import { untilExpectDeadline3000Sleep5P1 } from "./helpers/until.ts";
-import { createPiRouteAdmission, piConcreteRoutes, resolvePiLaunchAlias } from "../src/hub/pi-route-admission.ts";
+import { createPiRouteAdmission, createRouteHolds, piConcreteRoutes, resolvePiLaunchAlias } from "../src/hub/pi-route-admission.ts";
+
+const transitions: [string, () => void | Promise<void>][] = [];
 
 const models = ["hub/auto", "dgx/coding", "dgx/fast", "mlx/fast"];
 const defaults = { backend: "auto", mlxEnabled: true, models } as const;
@@ -80,7 +83,7 @@ class RouteOfferPeer extends BasePeer {
   async deliver(envelopes: Envelope[]) { this.offers.push(...envelopes); }
 }
 
-test("held work is re-offered exactly once after recovery releases it", async () => {
+transitions.push(["b5465bef held work is re-offered exactly once after recovery releases it", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pi-route-board-"));
   const board = new Board(join(dir, "board.db"));
   const bus = new Bus({ batchMs: 0 });
@@ -122,9 +125,9 @@ test("held work is re-offered exactly once after recovery releases it", async ()
     board.close();
     rmSync(dir, { recursive: true, force: true });
   }
-});
+}]);
 
-test("a proposal held during recovery preparation survives hub restart and produces one offer", async () => {
+transitions.push(["3a9e0731 a proposal held during recovery preparation survives hub restart and produces one offer", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pi-route-restart-"));
   const database = join(dir, "board.db");
   let board = new Board(database);
@@ -167,7 +170,7 @@ test("a proposal held during recovery preparation survives hub restart and produ
     board.close();
     rmSync(dir, { recursive: true, force: true });
   }
-});
+}]);
 
 test("a configured gateway's model failure is distinct from an absent gateway", async () => {
   const oldUrl = process.env.AGENTHUB_OMNIROUTE_URL, oldKey = process.env.OMNIROUTE_API_KEY;
@@ -226,7 +229,7 @@ test("the MLX probe requests bounded JSON using the relay model and releases its
 });
 
 
-test("controlled recovery requires the Pi route-hold feature only while retryable proposals are retained", async () => {
+transitions.push(["b4194cea controlled recovery requires the Pi route-hold feature only while retryable proposals are retained", async () => {
   const root = mkdtempSync(join(tmpdir(), "pi-route-recovery-")), stateDir = join(root, "state");
   mkdirSync(stateDir);
   const board = new Board(join(stateDir, "hub.db"));
@@ -253,7 +256,9 @@ test("controlled recovery requires the Pi route-hold feature only while retryabl
     }
     expect(await request("prepare", status.features)).toMatchObject({ ok: true });
     expect(await request("abort", status.features)).toMatchObject({ ok: true });
-    board.clearStall(task.id);
+    board.update(task.id, "user", "accepted", { owner: "user", state: "in_progress" });
+    board.update(task.id, "user", "approved", { state: "approved" });
+    expect(board.stall(task.id)?.cause.code).toBe("route_unavailable");
     expect(await request("prepare", legacy)).toMatchObject({ ok: true });
   } finally {
     client?.close();
@@ -261,9 +266,9 @@ test("controlled recovery requires the Pi route-hold feature only while retryabl
     board.close();
     rmSync(root, { recursive: true, force: true });
   }
-}, 20_000);
+}]);
 
-test("a route that changes during the brief holds the proposal before assignment and publish", async () => {
+transitions.push(["3a9e0731 a route that changes during the brief holds the proposal before assignment and publish", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pi-route-brief-"));
   const board = new Board(join(dir, "board.db"));
   const bus = new Bus({ batchMs: 0 });
@@ -300,9 +305,9 @@ test("a route that changes during the brief holds the proposal before assignment
     board.close();
     rmSync(dir, { recursive: true, force: true });
   }
-});
+}]);
 
-test("quiet history written during a route-gated brief keeps the initial offer", async () => {
+transitions.push(["87aa1e12 quiet history written during a route-gated brief keeps the initial offer", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pi-route-quiet-"));
   const board = new Board(join(dir, "board.db"));
   const bus = new Bus({ batchMs: 0 });
@@ -333,10 +338,10 @@ test("quiet history written during a route-gated brief keeps the initial offer",
     board.close();
     rmSync(dir, { recursive: true, force: true });
   }
-});
+}]);
 
 for (const move of ["decline", "budget", "roster", "offline", "escalate"] as const) {
-  test(`a route-gated ${move} releases the former owner and retries from the saved stall`, async () => {
+  transitions.push([`3ce2ff57 a route-gated ${move} releases the former owner and retries from the saved stall`, async () => {
     const dir = mkdtempSync(join(tmpdir(), "pi-route-move-"));
     const board = new Board(join(dir, "board.db"));
     const bus = new Bus({ batchMs: 0 });
@@ -385,10 +390,10 @@ for (const move of ["decline", "budget", "roster", "offline", "escalate"] as con
       board.close();
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }]);
 }
 
-test("a published offer survives a stall cleanup failure without a duplicate retry", async () => {
+transitions.push(["eedf259b a published offer survives a stall cleanup failure without a duplicate retry", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pi-route-cleanup-"));
   const board = new Board(join(dir, "board.db"));
   const bus = new Bus({ batchMs: 0 });
@@ -419,7 +424,7 @@ test("a published offer survives a stall cleanup failure without a duplicate ret
     board.close();
     rmSync(dir, { recursive: true, force: true });
   }
-});
+}]);
 
 test("route recovery honors owner WIP for unreserved offers, including capacity used during brief preparation", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pi-route-capacity-"));
@@ -478,7 +483,7 @@ test("route recovery honors owner WIP for unreserved offers, including capacity 
 });
 
 for (const change of ["offline", "class routing", "capacity"] as const) {
-  test(`a route-gated initial offer rechecks ${change} after preparing its brief`, async () => {
+  transitions.push([`a3f72a4f a route-gated initial offer rechecks ${change} after preparing its brief`, async () => {
     const dir = mkdtempSync(join(tmpdir(), "pi-route-owner-change-"));
     const board = new Board(join(dir, "board.db"));
     const bus = new Bus({ batchMs: 0 });
@@ -539,5 +544,165 @@ for (const change of ["offline", "class routing", "capacity"] as const) {
       board.close();
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }]);
 }
+
+test.each(["published", "unpublished", "withdrawn", "legacy", "storage error"] as const)(
+  "classifies an exact route offer after restart: %s",
+  async (scenario) => {
+    const dir = mkdtempSync(join(tmpdir(), "ahub-route-receipt-"));
+    const open = () => new DeliveryJournal({ file: join(dir, "hub.db"), projectRoot: dir, projectId: "p", instanceId: "i" });
+    const openBoard = () => new Board(join(dir, "board.db"));
+    let journal = open(), board = openBoard(), retries = 0, unconfirmed = 0;
+    const coordinator = (bus: Bus) => createRouteHolds({
+      board, bus, now: Date.now, held: () => false, wantsOffer: task => !task.owner, order: (a, b) => a.id - b.id,
+      capacityFull: () => false, retry: async () => { retries++; }, cleanup: (_task, run) => run(),
+      notify: () => {}, departed: () => {}, unconfirmed: () => { unconfirmed++; },
+    });
+    try {
+      const bus = new Bus({ journal, rostered: () => false });
+      const task = board.propose("user", { title: "held route", class: "implement" });
+      coordinator(bus).park(task, "user", "pi", { explicit: false });
+      const assigned = board.update(task.id, "hub", "assigned", { owner: "pi" });
+      const env = newEnvelope("hub", "route offer", {
+        kind: "task", priority: "important", to: ["pi"], refs: { task: String(task.id), taskRecipient: "owner", taskOffer: assigned.history.length },
+      });
+      const record = { owner: "pi", envelopeId: env.id, assignmentFlowRevision: assigned.history.length };
+      const offer = { ...record, task: task.id };
+      const fence = scenario === "legacy" ? undefined : bus.routeOfferFence();
+      if (scenario !== "legacy") expect(fence).toBeDefined();
+      board.recordRouteOffer(board.stall(task.id)!, record, fence);
+      if (scenario === "published" || scenario === "withdrawn") {
+        expect(bus.publishRouteOffer(env, offer)).toEqual(["pi"]);
+        if (scenario === "withdrawn") expect(bus.withdraw(env.id)).toBe(true);
+      }
+      journal.close();
+      board.close();
+      journal = open();
+      board = openBoard();
+      const restored = new Bus({ journal });
+      if (scenario === "storage error") journal.close();
+      const expected = scenario === "legacy" || scenario === "storage error" ? "unknown" : scenario;
+      expect(restored.routeOfferPublication(offer, fence)).toBe(expected);
+      if (scenario === "published") expect(restored.routeOfferPublication({ ...offer, assignmentFlowRevision: record.assignmentFlowRevision + 1 }, fence)).toBe("unknown");
+      await coordinator(restored).reconcile(true);
+      if (expected === "published") {
+        expect(board.stall(task.id)).toBeUndefined();
+        expect(board.get(task.id)?.owner).toBe("pi");
+        expect(retries).toBe(0);
+      } else if (expected === "unknown") {
+        expect(board.stall(task.id)?.routeAttempt?.envelopeId).toBe(offer.envelopeId);
+        expect(unconfirmed).toBe(1);
+        expect(retries).toBe(0);
+      } else {
+        expect(board.stall(task.id)?.routeAttempt).toBeUndefined();
+        expect(board.get(task.id)?.owner).toBeNull();
+        expect(retries).toBe(1);
+      }
+    } finally {
+      board.close();
+      journal.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test("the installed N-1 release reads a recovery snapshot carrying route offer evidence", async () => {
+  const previous = join(import.meta.dir, "fixtures/release-n-1/node_modules/@staix/agent-hub/src/hub/delivery-journal.ts");
+  const { validateJournalSnapshot, DeliveryJournal: PreviousJournal } = await import(previous);
+  const dir = mkdtempSync(join(tmpdir(), "ahub-route-receipt-n-1-"));
+  const journal = new DeliveryJournal({ file: join(dir, "hub.db"), projectRoot: dir, projectId: "p", instanceId: "i" });
+  try {
+    const bus = new Bus({ journal, rostered: () => false });
+    const env = newEnvelope("hub", "route offer", {
+      kind: "task", priority: "important", to: ["pi"], refs: { task: "42", taskRecipient: "owner", taskOffer: 3 },
+    });
+    const offer = { task: 42, owner: "pi", envelopeId: env.id, assignmentFlowRevision: 3 };
+    const fence = bus.routeOfferFence();
+    expect(bus.publishRouteOffer(env, offer)).toEqual(["pi"]);
+    const snapshot = journal.snapshot();
+    if (!fence) throw new Error("route offer coverage is missing");
+    expect(snapshot.bus.routeOfferEvidence).toEqual({ version: 1, fence, receipts: [{ ...offer, state: "published" }] });
+    expect(validateJournalSnapshot(snapshot)).toBe(true);
+    const oldJournal = new PreviousJournal({ file: join(dir, "previous.db"), projectRoot: dir, projectId: "p", instanceId: "previous" });
+    try {
+      expect(oldJournal.importSnapshot(snapshot, "recover-route-offer")).toBe(true);
+      expect(oldJournal.snapshot().bus.routeOfferEvidence).toEqual(snapshot.bus.routeOfferEvidence);
+    } finally {
+      oldJournal.close();
+    }
+  } finally {
+    journal.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+transitions.push(["14220900 capacity polling waits 1, 2, 4 and 8 seconds across four checks, and a wake can offer sooner", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-route-backoff-"));
+  const board = new Board(join(dir, "board.db"));
+  const bus = new Bus();
+  let now = 0, full = true, offers = 0;
+  const checkedAt: number[] = [];
+  const hold = createRouteHolds({
+    board, bus, now: () => now, held: () => false, wantsOffer: () => true, order: (a, b) => a.id - b.id,
+    capacityFull: () => { checkedAt.push(now); return full; },
+    retry: async () => { offers++; },
+    cleanup: (_task, run) => run(), notify: () => {}, departed: () => {}, unconfirmed: () => {},
+  });
+  try {
+    const task = board.propose("user", { title: "wait for owner capacity", class: "implement" });
+    hold.park(task, "user", "pi", { explicit: false });
+    for (now of [0, 999, 1_000, 2_999, 3_000, 6_999, 7_000, 14_999]) await hold.reconcile(false);
+    expect(checkedAt).toEqual([0, 1_000, 3_000, 7_000]);
+    expect(offers).toBe(0);
+    expect(board.stall(task.id)?.cause.code).toBe("route_unavailable");
+    full = false;
+    await hold.reconcile(true);
+    expect(offers).toBe(1);
+  } finally {
+    bus.closeJournal();
+    board.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}]);
+
+
+transitions.push(["eedf259b two owner changes retain a direct proposal until the current owner is eligible", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-route-owner-churn-"));
+  const board = new Board(join(dir, "board.db"));
+  const bus = new Bus({ batchMs: 0 });
+  const peers = ["codex", "kimi", "claude"].map(peer => new RouteOfferPeer(peer));
+  for (const peer of peers) bus.add(peer);
+  const routing = loadRouting(dir);
+  routing.classes.implement!.peers = ["codex"];
+  const tasks = new Tasks({
+    board, bus, cwd: dir, project: "route-probe", routing: () => routing, notify: () => {},
+    ownerRouteReady: () => true,
+    briefs: { forTask: async (owner: string) => {
+      if (owner === "codex") routing.classes.implement!.peers = ["kimi"];
+      if (owner === "kimi") routing.classes.implement!.peers = ["claude"];
+      return `brief for ${owner}`;
+    } } as never,
+  });
+  try {
+    for (const peer of peers) await peer.start();
+    const task = await tasks.propose("user", { title: "owner churn while preparing a brief", class: "implement" });
+    expect(task.owner).toBeNull();
+    expect(board.stall(task.id)?.cause).toMatchObject({ code: "route_unavailable", peer: "claude" });
+    await tasks.retryRouteOffers();
+    await tasks.retryRouteOffers();
+    expect(board.get(task.id)?.owner).toBe("claude");
+    expect(board.stall(task.id)).toBeUndefined();
+    await untilExpectDeadline3000Sleep5P1(() => peers[2]!.offers.some(env => env.kind === "task"));
+    expect(peers.map(peer => peer.offers.filter(env => env.kind === "task").length)).toEqual([0, 0, 1]);
+  } finally {
+    for (const peer of peers) await peer.stop();
+    bus.closeJournal();
+    board.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}]);
+
+test.each(transitions)("%s", async (_name, run) => {
+  await run();
+}, 20_000);

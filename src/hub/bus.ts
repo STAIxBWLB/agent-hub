@@ -98,8 +98,24 @@ export interface BusOptions {
   activity?: (peer: PeerId, kind: ActivityKind | undefined) => void;
 }
 
+export interface RouteOfferIdentity {
+  task: number;
+  assignmentFlowRevision: number;
+  envelopeId: string;
+  owner: PeerId;
+}
+
+interface RouteOfferEvidence {
+  version: 1;
+  fence: string;
+  receipts: Array<RouteOfferIdentity & { state: "published" | "withdrawn" }>;
+}
+
+export type RouteOfferPublication = "published" | "unpublished" | "withdrawn" | "unknown";
+
 /** Serializable delivery state used by the controlled restart coordinator. Bodies stay in the private daemon file. */
 export interface BusSnapshot {
+  routeOfferEvidence?: RouteOfferEvidence;
   schemaVersion: 1;
   queues: Record<string, Envelope[]>;
   prefaces: Record<string, Envelope>;
@@ -180,6 +196,7 @@ export class Bus {
   readonly peers = new Map<PeerId, PeerAdapter>();
   private readonly opts: BusOptions;
   private readonly journal?: DeliveryJournal;
+  private routeOfferEvidence?: RouteOfferEvidence;
   private readonly queues = new Map<PeerId, Envelope[]>();
   private readonly queueTimes = new Map<PeerId, Map<string, number | null>>();
   private queueTimeEntries = 0;
@@ -610,6 +627,7 @@ export class Bus {
     for (const peer of new Set([...Object.keys(rooms), ...Object.keys(members)])) queues[peer] ??= [];
     const out: BusSnapshot = {
       schemaVersion: 1,
+      ...(this.routeOfferEvidence ? { routeOfferEvidence: structuredClone(this.routeOfferEvidence) } : {}),
       queues,
       prefaces: Object.fromEntries([...this.prefaces].map(([id, e]) => [id, { ...e, ...(e.to ? { to: [...e.to] } : {}) }])),
       seen: [...this.seen.values()].map((e) => ({ ...e, ...(e.to ? { to: [...e.to] } : {}) })),
@@ -666,6 +684,7 @@ export class Bus {
   }
 
   private loadSnapshot(snapshot: BusSnapshot): void {
+    this.routeOfferEvidence = snapshot.routeOfferEvidence ? structuredClone(snapshot.routeOfferEvidence) : undefined;
     const deferred = validateDeferredHub(snapshot.deferredHub, undefined, new Set([...snapshot.seen.map(e => e.id), ...Object.values(snapshot.queues).flat().map(e => e.id)]));
     if (deferred.length) { this.recoveryHeld = true; this.deferHub = true; }
     this.deferredHub.clear();
@@ -1542,6 +1561,52 @@ export class Bus {
     return true;
   }
 
+  /** Establish durable coverage before saving an offer attempt on the board. */
+  routeOfferFence(): string | undefined {
+    if (this.storageError || this.closed) return undefined;
+    if (!this.routeOfferEvidence) {
+      this.routeOfferEvidence = { version: 1, fence: crypto.randomUUID(), receipts: [] };
+      this.persist();
+    }
+    return this.routeOfferEvidence.fence;
+  }
+
+  routeOfferPublication(offer: RouteOfferIdentity, fence: string | undefined): RouteOfferPublication {
+    if (this.storageError || !fence || this.closed) return "unknown";
+    if (!this.journal) {
+      const evidence = this.routeOfferEvidence;
+      const receipt = evidence?.fence === fence && evidence.receipts.find(row => row.envelopeId === offer.envelopeId
+        && row.task === offer.task && row.owner === offer.owner && row.assignmentFlowRevision === offer.assignmentFlowRevision);
+      return receipt ? receipt.state : "unknown";
+    }
+    try { return this.journal.routeOfferPublication(offer, fence); }
+    catch { return "unknown"; }
+  }
+
+  forgetRouteOffer(offer: RouteOfferIdentity): void {
+    const evidence = this.routeOfferEvidence;
+    if (!evidence || !evidence.receipts.some(receipt => receipt.envelopeId === offer.envelopeId)) return;
+    evidence.receipts = evidence.receipts.filter(receipt => receipt.envelopeId !== offer.envelopeId);
+    this.persist();
+  }
+
+  pruneRouteOfferEvidence(retained: ReadonlySet<string>): void {
+    const evidence = this.routeOfferEvidence;
+    if (!evidence) return;
+    const receipts = evidence.receipts.filter(receipt => retained.has(receipt.envelopeId));
+    if (receipts.length === evidence.receipts.length) return;
+    evidence.receipts = receipts;
+    this.persist();
+  }
+
+  publishRouteOffer(env: Envelope, offer: RouteOfferIdentity): PeerId[] {
+    if (this.closed || this.recoveryHeld || this.storageError) return [];
+    if (env.id !== offer.envelopeId || env.from !== HUB || env.kind !== "task" || env.to?.length !== 1 || env.to[0] !== offer.owner
+      || env.refs?.task !== String(offer.task) || env.refs.taskOffer !== offer.assignmentFlowRevision)
+      throw new Error("route offer identity changed before publication; inspect the task before retrying");
+    return this.publishNow(env, offer).targets;
+  }
+
   /** Returns the peers the envelope was accepted for, including durable deferred notices. */
   publish(env: Envelope): PeerId[] {
     return this.publishResult(env).targets;
@@ -1598,7 +1663,7 @@ export class Bus {
     return this.publishNow(env);
   }
 
-  private publishNow(env: Envelope): PublishResult {
+  private publishNow(env: Envelope, routeOffer?: RouteOfferIdentity): PublishResult {
     if (this.closed) return { targets: [] };
     if (this.storageError) throw new Error("delivery journal unavailable");
     if (this.seen.has(env.id)) return { targets: [] };
@@ -1638,6 +1703,9 @@ export class Bus {
           }).finally(() => { this.steering--; });
         } else this.enqueue(id, env);
       } } finally { this.suppressDrain = false; }
+      if (routeOffer && this.routeOfferEvidence && targets.includes(routeOffer.owner)) {
+        this.routeOfferEvidence.receipts.push({ ...routeOffer, state: "published" });
+      }
       if (this.journal) {
         this.persist();
         if (!this.flushingHub) this.onQueues?.();
@@ -1760,6 +1828,8 @@ export class Bus {
       const i = queue.findIndex((e) => e.id === envelopeId);
       if (i !== -1) { queue.splice(i, 1); removed = true; }
     }
+    const receipt = this.routeOfferEvidence?.receipts.find(item => item.envelopeId === envelopeId);
+    if (removed && receipt) receipt.state = "withdrawn";
     if (removed) this.onQueues?.();
     this.persist();
     return removed;

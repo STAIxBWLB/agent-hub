@@ -333,3 +333,19 @@ The final-answer boundary strips agent-authored `amem:` lines before invocation 
 The standing delivery instruction tells a peer to end with exactly `[FYI]` when nothing needs its answer and to start progress notes with `[FYI]` (#1550 AC4). A marker-only final has an empty body after parsing, so it sends nothing. For a hub-native peer, an `important` final keeps that priority only when it answers a delivered important request addressed to that peer. Otherwise the bus caps it at `status`.
 
 The raw-final capture observer is host-only and limited to a complete, currently owned public turn. Private inputs or outputs, review/observer holds, remote inputs/audiences, invocation answers and unknown parents cannot reach it. Count-only observers cannot change routing. The memory owner applies current policy before storage or selection; captured Record rows remain uncurated reference data. A bounded, ephemeral saved-ID/raw-anchor registry can prove display substitution for generated notes, with no persistence or inference from titles or prose. Restart and eviction preserve unproved old content.
+
+## Publication evidence for a Pi route hold
+
+The board saves the task, assignment revision, envelope ID, owner and delivery
+journal coverage fence before the Bus publishes a held offer. The Bus saves
+the exact publication receipt inside `delivery_meta.bus_snapshot` in the same
+transaction as the queue snapshot. Recovery carries that field alongside the
+queues. The N-1 snapshot reader accepts the extra key. If an older writer drops
+it, the next writer establishes a new fence so earlier attempts become unknown.
+
+An exact receipt proves publication. Withdrawal of a queued envelope changes
+its receipt to withdrawn in the same transaction that removes the envelope.
+Absent evidence proves non-publication only under the same coverage fence.
+Legacy data, a different fence, mismatched identity and storage errors yield
+unknown. The hub keeps the hold and reports unconfirmed delivery in that case.
+A withdrawn or unpublished offer can be retried while the task still wants one.

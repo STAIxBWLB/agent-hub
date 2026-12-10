@@ -1507,7 +1507,7 @@
     },
     {
       "id": "backlog-restart-ready",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/pi-route-admission.ts",
       "search": "(!t.deps?.length && !t.history.some(h => h.event === \"backlog pulled\"))",
       "replacement": "!t.deps?.length",
       "testFile": "test/backlog.test.ts",
@@ -2915,8 +2915,8 @@
     },
     {
       "id": "split-memory-ready-bookkeeping",
-      "file": "src/hub/tasks.ts",
-      "search": "const last = t.history.findLast(entry => !QUIET_EVENTS.has(entry.event))?.event, planned =",
+      "file": "src/hub/pi-route-admission.ts",
+      "search": "const last = t.history.findLast(entry => !ports.quiet(entry.event))?.event, planned =",
       "replacement": "const last = t.history.at(-1)?.event, planned =",
       "testFile": "test/tasks.test.ts",
       "testName": "task memory bookkeeping retains dependent readiness after recovery"
@@ -3811,7 +3811,7 @@
     },
     {
       "id": "queue-pressure-legacy-stall-diagnostics",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/pi-route-admission.ts",
       "search": "if (!admission.owner) {\n        // A diagnostic legacy pass is not evidence that an automatic proposal was attempted.",
       "replacement": "if (false) {\n        // A diagnostic legacy pass is not evidence that an automatic proposal was attempted.",
       "testFile": "test/task-cancel-core.test.ts",

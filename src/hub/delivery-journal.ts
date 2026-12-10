@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { Database } from "./db-schema.ts";
 import { openHubDatabase } from "./db-schema.ts";
-import type { BusSnapshot } from "./bus.ts";
+import type { BusSnapshot, RouteOfferIdentity, RouteOfferPublication } from "./bus.ts";
 import type { QueuePressure } from "./queue-backpressure.ts";
 import { HUB, KINDS, USER, isInvocationKind, type Envelope, type Kind } from "./envelope.ts";
 import { HELD_DELIVERY_PAGE, heldDeliveryHints } from "./delivery-hints.ts";
@@ -297,6 +297,21 @@ function validateBus(value: unknown, name = "bus"): BusSnapshot {
     ...Object.values(queues).flatMap(items => (items as Envelope[]).map(env => env.id)),
   ]);
   validateDeferredHub(b.deferredHub, validateEnvelope, occupied, `${name}.deferredHub`);
+  if (b.routeOfferEvidence !== undefined) {
+    const evidence = obj(b.routeOfferEvidence, `${name}.routeOfferEvidence`);
+    if (evidence.version !== 1) fail("route offer evidence version is unsupported");
+    text(evidence.fence, "route offer coverage fence", 256);
+    const ids = new Set<string>();
+    for (const raw of list(evidence.receipts, "route offer receipts", 4096)) {
+      const receipt = obj(raw, "route offer receipt");
+      const id = text(receipt.envelopeId, "route offer envelope id", 256);
+      text(receipt.owner, "route offer owner", 256);
+      integer(receipt.task, "route offer task", 1);
+      integer(receipt.assignmentFlowRevision, "route offer assignment revision", 1);
+      if (ids.has(id) || (receipt.state !== "published" && receipt.state !== "withdrawn")) fail("invalid route offer receipt");
+      ids.add(id);
+    }
+  }
   if (b.journal !== undefined) fail("nested journal snapshot is invalid");
   return b as unknown as BusSnapshot;
 }
@@ -1480,6 +1495,19 @@ export class DeliveryJournal {
       .get(id, this.projectId) as Record<string, unknown> | null;
     return row ? parseDelivery(row) : undefined;
   }
+  /** Exact publication evidence from the last committed Bus transaction. */
+  routeOfferPublication(offer: RouteOfferIdentity, fence: string): RouteOfferPublication {
+    this.ensureOpen();
+    const meta = this.readMeta();
+    if (!meta) return "unknown";
+    const evidence = validateBus(JSON.parse(String(meta.bus_snapshot))).routeOfferEvidence;
+    if (!evidence || evidence.fence !== fence) return "unknown";
+    const receipt = evidence.receipts.find(row => row.envelopeId === offer.envelopeId);
+    if (!receipt) return "unpublished";
+    if (receipt.task !== offer.task || receipt.owner !== offer.owner || receipt.assignmentFlowRevision !== offer.assignmentFlowRevision) return "unknown";
+    return receipt.state;
+  }
+
   /** Explicit package recovery reads durable publication evidence, not the bounded in-memory reply cache. */
   reviewEnvelopeState(id: string, expected?: Envelope): JournalDeliveryState | undefined {
     this.ensureOpen();
@@ -1820,7 +1848,24 @@ export class DeliveryJournal {
     // A future package archival transaction can replace both with an IDs-only publication tombstone.
     this.db
       .query(
-        "DELETE FROM deliveries WHERE id IN (SELECT d.id FROM deliveries d WHERE d.project_id = ? AND d.state IN ('completed','discarded','failed') AND d.id != ? AND NOT EXISTS (SELECT 1 FROM json_each(?) protected WHERE protected.value=d.id) AND NOT EXISTS (SELECT 1 FROM json_each(d.originals) e WHERE json_extract(e.value,'$.from')='hub' AND json_extract(e.value,'$.kind')='review' AND json_extract(e.value,'$.refs.reviewPackage') GLOB 'review-*') AND NOT EXISTS (SELECT 1 FROM deliveries c WHERE c.project_id = d.project_id AND c.previous_id = d.id) ORDER BY d.updated_at, d.id LIMIT ?)",
+        `DELETE FROM deliveries WHERE id IN (
+          SELECT d.id FROM deliveries d
+          WHERE d.project_id = ? AND d.state IN ('completed','discarded','failed') AND d.id != ?
+            AND NOT EXISTS (SELECT 1 FROM json_each(?) protected WHERE protected.value = d.id)
+            AND NOT EXISTS (
+              SELECT 1 FROM delivery_meta m, json_each(m.bus_snapshot, '$.routeOfferEvidence.receipts') r, json_each(d.originals) o
+              WHERE m.project_id = d.project_id AND json_extract(r.value, '$.envelopeId') = json_extract(o.value, '$.id')
+                AND json_extract(r.value, '$.owner') = d.peer
+                AND json_extract(r.value, '$.assignmentFlowRevision') = json_extract(o.value, '$.refs.taskOffer')
+                AND CAST(json_extract(r.value, '$.task') AS TEXT) = json_extract(o.value, '$.refs.task')
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM json_each(d.originals) e WHERE json_extract(e.value, '$.from') = 'hub'
+                AND json_extract(e.value, '$.kind') = 'review' AND json_extract(e.value, '$.refs.reviewPackage') GLOB 'review-*'
+            )
+            AND NOT EXISTS (SELECT 1 FROM deliveries c WHERE c.project_id = d.project_id AND c.previous_id = d.id)
+          ORDER BY d.updated_at, d.id LIMIT ?
+        )`,
       )
       .run(this.projectId, currentId, JSON.stringify(protectedReviewCandidates), count - terminalCap);
   }

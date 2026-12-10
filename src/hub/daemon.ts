@@ -1964,8 +1964,8 @@ export async function startDaemon(opts: DaemonOptions) {
       ...(row.model ? { pickedModel: row.model } : {}), ...(row.effort ? { pickedEffort: row.effort } : {}) }),
   });
   const piRoutes = new WeakMap<PeerAdapter, (task: Task) => readonly RouteProbe[]>();
-  const retryPiOffers = () => void tasks.retryRouteOffers().catch(() => log("Pi route retry failed; inspect ahub doctor and retry"));
-  const piRouteAdmission = createPiRouteAdmission({ now: Date.now, successMs: 60_000, retryMs: 5_000, onSettled: retryPiOffers });
+  const retryPiOffers = (wake = true) => void tasks.retryRouteOffers(wake).catch(() => log("Pi route retry failed; inspect ahub doctor and retry"));
+  const piRouteAdmission = createPiRouteAdmission({ now: Date.now, successMs: 60_000, retryMs: 5_000, onSettled: () => retryPiOffers() });
   const tasks: Tasks = new Tasks({
     taskTokens: () => Object.fromEntries(usageRollup.query({ by: "task" }).rows.flatMap(row => /^\d+$/.test(row.key) ? [[Number(row.key), row.counted.value]] : [])),
     ownerQuestionWait: (task, peer) => taskPortsRuntime.questionStore?.ownerWait(task, peer),
@@ -3460,7 +3460,7 @@ export async function startDaemon(opts: DaemonOptions) {
       memoryBinding.status(memoryStore);
       if (before !== memoryProblem) writeStatus();
     }, 5_000),
-    setInterval(retryPiOffers, 5_000),
+    setInterval(() => retryPiOffers(false), 5_000),
     // A verified context path whose hooks stopped altogether has no boundary left to notice it at (issue #108).
     setInterval(() => { for (const peer of [...capable]) checkCapability(peer); }, 30_000),
     setInterval(() => {
