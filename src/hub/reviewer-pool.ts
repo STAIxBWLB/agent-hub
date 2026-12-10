@@ -1,4 +1,5 @@
-import { chooseHost } from "@staix/agent-review/core";
+import { assertArevContract } from "./arev-range.ts";
+import { CORE_CONTRACT, chooseHost } from "@staix/agent-review/core";
 import { reviewBudgetAdmission, type ReviewBudgetSnapshot } from "./review-budget.ts";
 export type ReviewerPoolReason = "rotation" | "implementer skip" | "unavailable skip" | "same-family fallback";
 export interface ReviewerPoolCandidate { id: string; kind: string; family: string; blocked?: string }
@@ -55,6 +56,7 @@ export function selectReviewerPool(input: ReviewerPoolInput): ReviewerPoolSelect
   const seed = Number.isSafeInteger(input.seed) ? input.seed : 0;
   const key = seed < 0 ? (seed % declaredKinds.length + declaredKinds.length) % declaredKinds.length : seed;
   // An exhaustive host walk supplies the rotation order. Apply hub admission to the instances within each kind below.
+  assertArevContract(CORE_CONTRACT);
   const rotated = chooseHost(key, "", new Set<string>(), declaredKinds).considered.map(row => row.host);
   const slots = rotated.flatMap(kind => {
     const declared = input.candidates.filter(candidate => candidate.kind === kind).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);

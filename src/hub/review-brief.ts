@@ -2,7 +2,8 @@ import { spawnSync } from "node:child_process";
 import { checkStructureBudget, updateStructureBaseline, type StructureRules } from "./structure-budget.ts";
 import { parseStructureBaseline, scanStructureRevision } from "./structure-scan.ts";
 import type { CodeFactResult, CodeSymbol } from "./code-facts.ts";
-import { buildPacket, coverageGap as coreCoverageGap } from "@staix/agent-review/core";
+import { CORE_CONTRACT, buildPacket, coverageGap as coreCoverageGap } from "@staix/agent-review/core";
+import { assertArevContract } from "./arev-range.ts";
 import { packetHasPrivatePath, recordHubReview, type HubReviewRecord, type LedgerOutcome } from "./review-ledger.ts";
 import { sanitize } from "./envelope.ts";
 import { childEnv } from "./child-process.ts";
@@ -129,7 +130,7 @@ export function resolveReviewRange(cwd: string, head: unknown): ResolvedReviewRa
  * ponytail: the packet builds every file patch in memory (one git call per reviewable file, 8 MiB total), which the local
  * classification did not; a core export that lists the files without patches is the upgrade if brief latency shows it.
  */
-interface BriefOptions { private?: boolean; pr?: number; buildPacket?: typeof buildPacket }
+interface BriefOptions { private?: boolean; pr?: number; buildPacket?: typeof buildPacket; contract?: string }
 
 export function buildReviewBrief(cwd: string, head: unknown, policy: BriefPolicy, options: BriefOptions = {}): ReviewBrief | { unavailable: string } {
   const range = resolveReviewRange(cwd, head);
@@ -216,6 +217,8 @@ function classifyLocally(cwd: string, commit: string, from: string, mergeBase: s
 
 /** The AREV packet of the same head and merge base decides which files are reviewable, which are excluded and why (its reason names, verbatim), and which rules apply to each. */
 function classifyWithPacket(cwd: string, commit: string, from: string, mergeBase: string, shown: Shown, head: unknown, policy: BriefPolicy, options: BriefOptions): Classified | { unavailable: string } {
+  try { assertArevContract(options.contract ?? CORE_CONTRACT); }
+  catch (error) { return { unavailable: (error as Error).message }; }
   let bundle: ReturnType<typeof buildPacket>;
   try { bundle = (options.buildPacket ?? buildPacket)(cwd, { kind: "range", base: from, head: commit, ...(options.pr === undefined ? {} : { pr: options.pr }) }); }
   catch (error) {
