@@ -2164,8 +2164,8 @@ export async function startDaemon(opts: DaemonOptions) {
       onCampus: () => controlWriteTelemetry ? controlWriteTelemetry.observe("external", controlWritePrivacyGuard(true, true), () => onCampus()) : onCampus(),
       adec: new TriageAdec({ mode: () => currentRouting(opts.cwd, log).inference.triage_adec, endpoint: () => currentRouting(opts.cwd, log).inference.triage_adec_endpoint, log }),
     },
-    taskModel: input => void taskModelAdec.ask(input),
-    taskModelSettled: (task, outcome) => void taskModelAdec.settled(task, outcome),
+    taskModel: input => { taskModelAdec.ask(input).catch(() => {}); },
+    taskModelSettled: (task, outcome) => { taskModelAdec.settled(task, outcome).catch(() => {}); },
     peerModel: peer => { try { return runtimeModelRow(peer).effectiveModel ?? undefined; } catch { return undefined; } },
     sessionGeneration: peer => bus.peers.get(peer)?.sessionGeneration,
     // #334: the hub model's split, validated against the same `hub_backlog_split` parts schema a planner's call is, and the source registry for `--source`.

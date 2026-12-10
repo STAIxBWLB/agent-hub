@@ -1,1 +1,3 @@
-[]
+[
+  { "file": "src/hub/adec-task-model.ts", "symbol": "TASK_MODEL_KINDS", "count": 3 }
+]
