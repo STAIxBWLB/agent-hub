@@ -48,25 +48,25 @@ The session label is resolved with the project. `session` is present when the re
 
 - Once serving, keep ownership of stdio. Re-read the descriptor and token on reconnect, and refuse a descriptor for a different project ID or root. Retry after 1 second, doubling to a 30-second cap. Reset after a served connection. Code 4426 uses a five-minute retry, and code 4000 sets standby on subsequent hellos.
 - Forward host `initialize` as received. A successful reply marks the host initialized and makes subsequent hellos say `reconnect: true`. Reconnect sends hello and internal ping, with no synthesized `initialize`. After readiness on a different instance ID, emit one `notifications/tools/list_changed` for an initialized host. A reconnect to the same instance emits no relay-generated notification.
-- Never replay an outstanding request on a lost socket. Reply with JSON-RPC error -32000 using the terminal reason when available, or report that the outcome may be unknown. A new tool call arriving during an ordinary reconnect can wait up to 30 seconds for readiness. Send held calls in arrival order. Standby, terminal closes and wire mismatches do not hold new calls.
-- An endpoint line with `id: null` and error code -32000 is a refusal. Consume it and close the connection. With no terminal code, it follows the startup fallback or post-start retry policy. After startup, codes 4401, 4403, 4404, 4405, 4409 and 4430 stop reconnecting and use the shared [connection-policy text](../../src/adapters/claude-connection-policy.ts). Unsent tool calls receive that text as tool content, with `isError: true` for a person detach. Unsent non-tool requests receive JSON-RPC error -32000. A silent close has no refusal text.
+- Never replay an outstanding request on a lost socket. Reply with JSON-RPC error -32000 using the rendered text when a terminal close is known, or report that the outcome may be unknown. A new tool call arriving during an ordinary reconnect can wait up to 30 seconds for readiness. Send held calls in arrival order. Standby, terminal closes and wire mismatches do not hold new calls.
+- An endpoint line with `id: null` and error code -32000 is a refusal. Consume it and close the connection. With no terminal code, it follows the startup fallback or post-start retry policy. After startup, codes 4401, 4403, 4404, 4405, 4409 and 4430 stop reconnecting and use the shared [connection-policy text](../../src/adapters/claude-connection-policy.ts): the rendered text, as tool content for an unsent tool call and as the -32000 message otherwise. A silent close has no refusal text.
 
 ## Connection policy
 
-After startup, codes 4401, 4403, 4404, 4405, 4409 and 4430 stop reconnecting. The relay returns the code's text to the host as tool content with `isError: true` for an unsent tool call, and as JSON-RPC error -32000 for any other unsent request. Replace `<peer>` with the relay's own peer id; the other texts carry no placeholder. The same texts are published as a vendorable fixture whose digest is below.
+After startup, codes 4401, 4403, 4404, 4405, 4409 and 4430 stop reconnecting, and each code carries two texts. The **terminal reason** is the code's own sentence: write `[agent-hub] stopped reconnecting: <reason>` to stderr. The **rendered text** is what a request the relay cannot run receives after that close: the content of an unsent tool call, and the JSON-RPC -32000 message of any other request that gets no answer, including one already sent when the close arrived. For 4401, 4403, 4404, 4409 and 4430 the rendered text is the terminal reason; 4405 replaces it with the detach sentence that tells the host to stop. `isError` is `true` on that tool result only for 4405, the person detach; every other code's tool content is a normal result. The detach text names `ahub claude` for every peer id, including a non-Claude one such as the fixture's `codex`: the relay is itself a Claude Code session, so that is the launcher for this relay, not the named peer's native launcher. Replace `<peer>` with the relay's own peer id; no other text carries a placeholder. Both maps are published as a vendorable fixture whose digest is below.
 
-| Code | Text |
-| --- | --- |
-| 4401 | the hub refused the control token |
-| 4403 | the hub refused "<peer>": the id is reserved or malformed, or this process is not an owned launch of that peer (start it with ahub jcode) |
-| 4404 | the hub belongs to a different project or instance; restart this session from the intended project |
-| 4405 | detached by the person |
-| 4409 | the peer id "<peer>" is taken by a hub-managed adapter |
-| 4430 | this Claude launch ended; start a new session with ahub claude, or use a plain session with hub_inbox |
+| Code | Terminal reason (stderr) | Rendered text (tool content and -32000) |
+| --- | --- | --- |
+| 4401 | the hub refused the control token | the hub refused the control token |
+| 4403 | the hub refused "<peer>": the id is reserved or malformed, or this process is not an owned launch of that peer (start it with ahub jcode) | the hub refused "<peer>": the id is reserved or malformed, or this process is not an owned launch of that peer (start it with ahub jcode) |
+| 4404 | the hub belongs to a different project or instance; restart this session from the intended project | the hub belongs to a different project or instance; restart this session from the intended project |
+| 4405 | detached by the person | detached by the person; this session no longer acts as <peer>. Stop here and tell the person. If they want this session back, start a fresh ahub claude. |
+| 4409 | the peer id "<peer>" is taken by a hub-managed adapter | the peer id "<peer>" is taken by a hub-managed adapter |
+| 4430 | this Claude launch ended; start a new session with ahub claude, or use a plain session with hub_inbox | this Claude launch ended; start a new session with ahub claude, or use a plain session with hub_inbox |
 
 | Fixture | SHA-256 |
 | --- | --- |
-| [connection-policy.json](../../test/fixtures/relay/connection-policy.json) | `ee5848e600482ebf7a21fd9763e3eefa9f57f979405eda43e0fa0464e65601b1` |
+| [connection-policy.json](../../test/fixtures/relay/connection-policy.json) | `1259ba28a749be8569662a0f50abd1b24a091a407df931c0d7605e46883757e9` |
 
 ## Replay fixtures
 

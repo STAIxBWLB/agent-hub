@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { claudeTerminalClose } from "../src/adapters/claude-connection-policy.ts";
+import { claudeOfflineText, claudeTerminalClose } from "../src/adapters/claude-connection-policy.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const FIXTURES = join(ROOT, "test", "fixtures", "relay");
@@ -18,17 +18,39 @@ test("every relay fixture digest in the contract note matches its file", () => {
 });
 
 test("the vendored connection policy equals the texts the relay returns for the terminal close codes", () => {
-  const policy = JSON.parse(readFileSync(join(FIXTURES, "connection-policy.json"), "utf8")) as { about: string; codes: Record<string, string> };
+  const policy = JSON.parse(readFileSync(join(FIXTURES, "connection-policy.json"), "utf8")) as {
+    about: string;
+    codes: Record<string, string>;
+    rendered: Record<string, string>;
+  };
   expect(policy.about).toContain("<peer>");
-  expect(Object.keys(policy.codes).sort()).toEqual(["4401", "4403", "4404", "4405", "4409", "4430"]);
-  for (const [code, text] of Object.entries(policy.codes)) expect(claudeTerminalClose(Number(code), "codex"), code).toBe(text.replaceAll("<peer>", "codex"));
+  expect(policy.about).toContain("-32000");
+  const codes = Object.keys(policy.codes).sort();
+  expect(codes).toEqual(["4401", "4403", "4404", "4405", "4409", "4430"]);
+  expect(Object.keys(policy.rendered).sort()).toEqual(codes);
+  for (const [code, text] of Object.entries(policy.codes)) {
+    const reason = claudeTerminalClose(Number(code), "codex");
+    expect(reason, code).toBe(text.replaceAll("<peer>", "codex"));
+    expect(claudeOfflineText("codex", reason), code).toBe(policy.rendered[code]!.replaceAll("<peer>", "codex"));
+  }
   expect(claudeTerminalClose(4400, "codex")).toBeUndefined();
+  // 4405 is the only code whose rendered text is not its terminal reason, and its isError case.
+  expect(policy.rendered["4405"]).not.toBe(policy.codes["4405"]);
+  expect(policy.rendered["4405"]).toContain("start a fresh ahub claude");
 
-  // The note's table is the same text a vendoring relay reads, so it may not drift from the fixture.
+  // The note's table is the same text a vendoring relay reads, so it may not drift from the fixture: the stderr reason and the rendered text (tool content and -32000 message).
   const section = note.slice(note.indexOf("## Connection policy"), note.indexOf("## Replay fixtures"));
-  const rows = new Map([...section.matchAll(/^\| (4\d{3}) \| (.+) \|$/gm)].map(([, code, text]) => [code!, text!]));
-  expect([...rows.keys()].sort()).toEqual(Object.keys(policy.codes).sort());
-  for (const [code, text] of rows) expect(text, code).toBe(policy.codes[code]!);
+  const rows = new Map(
+    [...section.matchAll(/^\| (4\d{3}) \| (.+?) \| (.+) \|$/gm)].map(([, code, reason, content]) => [code!, { reason: reason!, content: content! }]),
+  );
+  expect([...rows.keys()].sort()).toEqual(codes);
+  for (const [code, row] of rows) {
+    expect(row.reason, code).toBe(policy.codes[code]!);
+    expect(row.content, code).toBe(policy.rendered[code]!);
+  }
+  // The isError rule is stated once, for the person detach only, matching the relay's terminal === "detached by the person" branch.
+  expect(note.match(/isError/g)?.length).toBe(1);
+  expect(section).toContain("`isError` is `true` on that tool result only for 4405, the person detach");
 });
 
 test("the legacy fallback names the bundled relay, its repeated startup and the session exception", () => {
