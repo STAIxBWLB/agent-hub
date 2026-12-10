@@ -34,15 +34,14 @@ try {
     };
     const rate_limits = { five_hour: quotaWindow(limits.five_hour), seven_day: quotaWindow(limits.seven_day) };
     const launchId = process.env.AGENTHUB_LAUNCH_ID;
-    const reading = JSON.stringify({ at: Date.now(), peer, ...(isClaudeSessionUuid(sessionId) ? { sessionId } : {}),
-      ...(isClaudeSessionUuid(launchId) ? { launchId } : {}), home: homeTag(process.env.CLAUDE_CONFIG_DIR && isAbsolute(process.env.CLAUDE_CONFIG_DIR) ? process.env.CLAUDE_CONFIG_DIR : join(homedir(), ".claude")), rate_limits });
-    writeFileSync(`${file}.tmp`, reading, { mode: 0o600 });
+    writeFileSync(`${file}.tmp`, JSON.stringify({ at: Date.now(), peer, ...(isClaudeSessionUuid(sessionId) ? { sessionId } : {}),
+      ...(isClaudeSessionUuid(launchId) ? { launchId } : {}), home: homeTag(process.env.CLAUDE_CONFIG_DIR && isAbsolute(process.env.CLAUDE_CONFIG_DIR) ? process.env.CLAUDE_CONFIG_DIR : join(homedir(), ".claude")), rate_limits }), { mode: 0o600 });
     renameSync(`${file}.tmp`, file);
     // #1810: a session under a configured home also writes that home's own reading, so each declared account has one file the daemon reads by tag. The path is hashed, never written.
     const configHome = process.env.CLAUDE_CONFIG_DIR;
     if (configHome && isAbsolute(configHome)) {
       const tagged = join(dir, `claude-usage.${homeTag(configHome)}.json`);
-      writeFileSync(`${tagged}.tmp`, reading, { mode: 0o600 });
+      writeFileSync(`${tagged}.tmp`, JSON.stringify({ at: Date.now(), peer, rate_limits }), { mode: 0o600 });
       renameSync(`${tagged}.tmp`, tagged);
     }
   }

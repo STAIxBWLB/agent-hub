@@ -14,6 +14,4 @@ Terminal Claude, the Qwen TUI, managed Codex app-server and headless Qwen keep t
 
 Headless Qwen requests one plan per native start and surfaces governor fallback notices.
 
-Claude launches that apply a suite home record the suite account label with a hash of the selected home as typed and as resolved on disk. The authenticated channel hello must match that evidence before the hub can attribute quota to the suite account. The hub reads the attested launch's home-tagged statusline file, so simultaneous suite homes have independent quota readings. A standby hello stages its own account evidence and activates it only on takeover. A suite label of `default` uses the hub's default Claude budget key. The hub's account configuration takes precedence. A mismatched home or configuration conflict uses the existing account lookup and emits one notice per launch.
-
 A headless Claude implementer keeps its launcher home for persistent task sessions from their first turn through resume. A fresh task can receive the suite's other defaults. A resumed task receives no suite overrides or suite account label, matching the tagged governor contract for an existing session. An unscoped ephemeral child can still apply a suite home and account label.

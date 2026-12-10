@@ -78,19 +78,30 @@ export async function readSuiteLaunchPlan(
   const signal = AbortSignal.timeout(300);
   try {
     const proc = Bun.spawn([binary, "govern", "plan", kind, "--cwd", cwd, "--apply", "--json", "--", ...launchArgs], {
-      cwd, env: withoutOrcaEnv(childEnv(env)), signal, killSignal: "SIGKILL", stdin: "ignore", stderr: "ignore", stdout: "pipe",
+      cwd, env: withoutOrcaEnv(childEnv(env)), detached: true, stdin: "ignore", stderr: "ignore", stdout: "pipe",
     });
     const reader = proc.stdout.getReader();
-    const abort = () => { void reader.cancel().catch(() => {}); };
-    signal.addEventListener("abort", abort, { once: true });
+    // The governor's placement helper inherits its group. Stop the group before dropping its output.
+    let stopped = false;
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      try { process.kill(-proc.pid, "SIGKILL"); } catch { /* the group is gone */ }
+      void reader.cancel().catch(() => {});
+    };
+    signal.addEventListener("abort", stop, { once: true });
+    if (signal.aborted) stop();
     try {
       const [code, output] = await Promise.all([proc.exited, readOutput(reader)]);
       if (signal.aborted) return { status: "timeout" };
-      return code === 0 ? decode(kind, output) : { status: "failed" };
+      const result = code === 0 ? decode(kind, output) : { status: "failed" } as const;
+      if (result.status === "failed") stop();
+      return result;
+    } catch {
+      stop();
+      return { status: signal.aborted ? "timeout" : "failed" };
     } finally {
-      signal.removeEventListener("abort", abort);
-      abort();
-      if (proc.exitCode === null) proc.kill("SIGKILL");
+      signal.removeEventListener("abort", stop);
     }
   } catch {
     return { status: signal.aborted ? "timeout" : "failed" };

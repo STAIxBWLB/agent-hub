@@ -1,4 +1,3 @@
-import { createClaudeSuiteAccounts } from "./claude-suite-account.ts";
 import { createDaemonStatus } from "./daemon-status.ts";
 import { createDaemonCodexAppserver, createDaemonLocalWorker } from "./daemon-peer-start.ts";
 import { dispatchAuthenticatedControl } from "./daemon-control-message.ts";
@@ -1182,7 +1181,6 @@ export async function startDaemon(opts: DaemonOptions) {
     onImportantQueued: (peer, counts) => { const p = bus.peers.get(peer); if (isWsPeer(p)) p.notifyQueued(counts); } });
   startupCleanup.push(() => bus.closeJournal());
   const claudeLaunchProof = createClaudeLaunchProof({ stateDir: opts.stateDir, cwd: opts.cwd, instanceId, definitionOf, peer: peer => bus.peers.get(peer) });
-  const claudeSuiteAccounts = createClaudeSuiteAccounts(log);
   const sessionHello = createStartupSessionHello({ opts, definitionOf, instanceId });
   const frontendProxyState = createFrontendProxyState({ definitionOf });
   const { manualPaused, conductorHolds } = restoreStartupHolds({ opts, bus, startupCleanup });
@@ -3089,7 +3087,6 @@ export async function startDaemon(opts: DaemonOptions) {
       refreshChannelExecutionOwner(peer, socket);
       if (!claim.isCurrent() || !channelTakeoverAdmission(peerId, socket)) return;
       if (!claim.attach()) return;
-      claudeSuiteAccounts.activate(socket, peerId);
       writeStatus();
     }).catch(() => {
       if (claim.isCurrent()) socket.close(4000, "peer takeover preface is unavailable; retry after the hub recovers");
@@ -3435,29 +3432,20 @@ export async function startDaemon(opts: DaemonOptions) {
     // A verified context path whose hooks stopped altogether has no boundary left to notice it at (issue #108).
     setInterval(() => { for (const peer of [...capable]) checkCapability(peer); }, 30_000),
     setInterval(() => {
-      const report = (label: string, usage: { rate_limits?: unknown; sessionId?: string; launchId?: string }, at: number) => {
-        // The file's own timestamp, not "now": a file left behind by yesterday's session is a stale reading, not a fresh one.
-        for (const adapter of ADAPTERS.filter(adapter => adapter.transport === "claude-channel")) {
-          const windows = readNativeQuota(adapter, usage.rate_limits);
-          if (windows) budget.report(accountKeyFor(adapter.kind, adapter.budget?.account, undefined, label, defaultAccountNamed), windows, false, at, undefined,
-            { forecastSession: { sessionId: usage.sessionId, launchId: usage.launchId } });
-        }
-      };
       pollAccountUsage();
-      claudeSuiteAccounts.poll(opts.stateDir, report);
       try {
         const file = join(opts.stateDir, "claude-usage.json");
         const mtime = statSync(file).mtimeMs;
         if (mtime === usageRuntime.claudeUsageSeen) return;
-        const usage = JSON.parse(readFileSync(file, "utf8"));
-        const taggedLaunch = typeof usage.peer === "string" && typeof usage.launchId === "string";
-        const suiteLabel = taggedLaunch ? claudeSuiteAccounts.reading(usage.peer, usage.launchId, usage.home) : undefined;
-        // The tee can redraw before the channel authenticates. Wait for its account evidence.
-        if (suiteLabel === undefined && taggedLaunch && claudeLaunchProof.suiteAccount(usage.peer, usage.launchId)) return;
         usageRuntime.claudeUsageSeen = mtime;
+        const usage = JSON.parse(readFileSync(file, "utf8"));
         if (isDeclaredReading(usage.home, config.accounts, homeTag)) return; // a declared home has its own key; it must not pause the default one
-        if (typeof suiteLabel === "string") return;
-        report(DEFAULT_ACCOUNT_LABEL, usage, Number(usage.at) || mtime);
+        // The file's own timestamp, not "now": a file left behind by yesterday's session is a stale reading, not a fresh one.
+        for (const adapter of ADAPTERS.filter(adapter => adapter.transport === "claude-channel")) {
+          const windows = readNativeQuota(adapter, usage.rate_limits);
+          if (windows) budget.report(accountKeyFor(adapter.kind, adapter.budget?.account, undefined, DEFAULT_ACCOUNT_LABEL, defaultAccountNamed), windows, false, Number(usage.at) || mtime, undefined,
+            { forecastSession: { sessionId: usage.sessionId, launchId: usage.launchId } });
+        }
       } catch {
         // no tee in this session, or a half-written file: next round
       }
@@ -7758,14 +7746,7 @@ export async function startDaemon(opts: DaemonOptions) {
         const clientPid = Number.isSafeInteger(msg.clientPid) && msg.clientPid > 0 && msg.clientPid <= 2_147_483_647 ? msg.clientPid as number : undefined;
         sock.data.clientPid = clientPid;
         // #1810: the session's home becomes a declared label here and the path goes no further; an undeclared home is the default label, which sets nothing.
-        {
-          const kind = definitionOf(c.peer)?.budget?.account ?? declarations[c.peer]?.kind ?? c.peer;
-          const launchId = c.launchId;
-          const receipt = claudeLaunchProof.suiteAccount(c.peer, launchId);
-          const suiteLabel = launchId && receipt ? claudeSuiteAccounts.stage(sock, c.peer, launchId, receipt, msg.home, kind, config.accounts) : undefined;
-          const label = suiteLabel ?? labelForHome(msg.home, kind, config.accounts);
-          if (label !== DEFAULT_ACCOUNT_LABEL) sock.data.accountLabel = label; else delete sock.data.accountLabel;
-        }
+        { const label = labelForHome(msg.home, definitionOf(c.peer)?.budget?.account ?? declarations[c.peer]?.kind ?? c.peer, config.accounts); if (label !== DEFAULT_ACCOUNT_LABEL) sock.data.accountLabel = label; else delete sock.data.accountLabel; }
         sock.data.clientVersion = c.clientVersion;
         const pushOverPullOnly = msg.channel !== false && ws.attached && ws.pullOnly && !ws.claiming;
         const hasLiveHolder = ws.attached || ws.claiming;
@@ -7788,7 +7769,6 @@ export async function startDaemon(opts: DaemonOptions) {
           writeStatus(); // the claim has to be visible before the preface, or a standing-by session takes the id back
           void ensurePreface(c.peer).finally(() => {
             if (sock.readyState === WebSocket.OPEN && membershipAllowed(c.peer!)) ws.attach(sock);
-            if (ws.owns(sock)) claudeSuiteAccounts.activate(sock, c.peer!);
             // Important work queued while no session held the id gets its nudge now (#398); a push session ignores it.
             const important = ws.owns(sock) ? bus.queuedImportant(c.peer!) : 0;
             if (important) ws.notifyQueued({ queued: bus.queued(c.peer!), important });

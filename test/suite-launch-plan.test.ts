@@ -1,21 +1,19 @@
-import { until3000MsAt10Ms, untilReturnDeadline8000Sleep20AsyncP1 } from "./helpers/until.ts";
+import { until3000MsAt10Ms, untilExpectDeadlineTimeoutSleep10AsyncP1 } from "./helpers/until.ts";
 import { ClaudeImplementerPeer } from "../src/adapters/claude-implementer.ts";
 import { newEnvelope } from "../src/hub/envelope.ts";
 
-import { claudeSuiteAccount } from "../src/hub/claude-suite-account.ts";
 import { AcpPeer } from "../src/adapters/acp.ts";
 import { randomUUID } from "node:crypto";
-import { claudeStateFile } from "../src/hub/claude-state.ts";
-import { homeTag } from "../src/hub/home-tag.ts";
 import { prepareClaudeTerminalLaunch } from "../src/adapters/definitions/native-cli-entry-claude.ts";
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applySuiteLaunchPlan, prepareQwenTerminalSuitePlan, readSuiteLaunchPlan } from "../src/adapters/definitions/native-suite-launch.ts";
+import { readProcessTable } from "../src/hub/child-process.ts";
 import { shellQuote } from "../src/cli/shell-quote.ts";
 import { applyManagedPiLaunch, buildPiLaunch } from "../src/pi/launch.ts";
-import { ControlClient, readControl } from "../src/hub/control-client.ts";
+import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { realPath } from "../src/hub/project.ts";
 
@@ -43,6 +41,23 @@ function fixture(output: unknown, governorPrelude: string[] = []) {
   expect(Bun.spawnSync([binary, "--fixture-ready"], { cwd, env }).exitCode).toBe(0);
   return { cwd, env, close: () => rmSync(cwd, { force: true, recursive: true }) };
 }
+
+test("a governor timeout stops the placement helper in the governor process group", async () => {
+  const f = fixture(null, [
+    "/bin/sleep 5 &",
+    'printf "%s" "$!" > "$PWD/placement-pid"',
+    "wait",
+  ]);
+  try {
+    expect(await readSuiteLaunchPlan("claude", f.cwd, [], f.env)).toEqual({ status: "timeout" });
+    const helper = Number(readFileSync(join(f.cwd, "placement-pid"), "utf8"));
+    expect(helper).toBeGreaterThan(0);
+    await untilExpectDeadlineTimeoutSleep10AsyncP1(async () => {
+      const rows = await readProcessTable();
+      return !!rows && !rows.some(row => row.pid === helper);
+    }, "governor placement helper exits");
+  } finally { f.close(); }
+});
 
 test("a managed Pi launch passes its own agent directory as a preset and applies no suite account label", async () => {
   const f = fixture({ contract: 1, env: { PI_CODING_AGENT_DIR: "/suite/other" }, args: [], account: "work", off: false });
@@ -194,54 +209,6 @@ test("the Claude terminal launch applies suite defaults with a visible MCP suppr
   } finally { f.close(); }
 });
 
-for (const scenario of ["matching home", "default label", "different home", "configuration conflict", "path in label"] as const) {
-  test(`Claude suite account evidence: ${scenario}`, async () => {
-    const f = fixture(null);
-    const suiteHome = join(f.cwd, "suite"), otherHome = join(f.cwd, "other");
-    const stateDir = join(f.cwd, "state");
-    let hub: Awaited<ReturnType<typeof startDaemon>> | undefined;
-    const clients: ControlClient[] = [];
-    try {
-      mkdirSync(suiteHome); mkdirSync(otherHome);
-      const account = claudeSuiteAccount(scenario === "default label" ? "default" : "work", suiteHome)!;
-      expect(account.label).toBe(scenario === "default label" ? "default" : "work");
-      expect(JSON.stringify(account)).not.toContain(suiteHome);
-      hub = await startDaemon({ cwd: f.cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
-        claudeUsagePollMs: 20,
-        config: { ...DEFAULT_CONFIG, accounts: scenario === "configuration conflict" ? { work: { kind: "claude", home: otherHome } } : undefined,
-          memory: { ...DEFAULT_CONFIG.memory, enabled: false }, pi: { ...DEFAULT_CONFIG.pi, auto_start: false } } });
-      const launchId = randomUUID();
-      writeFileSync(join(stateDir, claudeStateFile("claude-launch", "claude")), JSON.stringify({
-        instanceId: readControl(stateDir)!.instanceId, launchId,
-        suiteAccount: scenario === "path in label" ? { ...account, label: suiteHome } : account,
-      }), { mode: 0o600 });
-      const home = scenario === "different home" ? otherHome : suiteHome;
-      clients.push(await ControlClient.connect(stateDir, { role: "peer", peer: "claude", projectRoot: f.cwd, home, launchId }));
-      const person = await ControlClient.connect(stateDir, { role: "console", projectRoot: f.cwd });
-      clients.push(person);
-      const usage = JSON.stringify({
-        home: homeTag(home), peer: "claude", launchId, at: Date.now(),
-        rate_limits: { five_hour: { used_percentage: 23, resets_at: Date.now() + 60_000 } },
-      });
-      writeFileSync(join(stateDir, "claude-usage.json"), usage);
-      writeFileSync(join(stateDir, `claude-usage.${homeTag(home)}.json`), usage);
-      const budget = async () => (await person.request({ t: "budget" })).budget;
-      const key = scenario === "matching home" ? "claude:work" : scenario === "configuration conflict" ? "claude:default" : "claude";
-      let rows = await budget();
-      await untilReturnDeadline8000Sleep20AsyncP1(async () => {
-        rows = await budget();
-        return rows[key]?.windows[0]?.used === 0.23;
-      }, 2000);
-      expect(rows[key]?.windows[0]?.used).toBe(0.23);
-      if (scenario !== "matching home") expect(rows["claude:work"]?.windows[0]?.used).toBeUndefined();
-    } finally {
-      for (const client of clients) client.close();
-      await hub?.stop();
-      f.close();
-    }
-  });
-}
-
 test("terminal Claude keeps its launcher home on fresh start and resume", async () => {
   const f = fixture({ contract: 1, env: { CLAUDE_CONFIG_DIR: "/suite/work", CLAUDE_CODE_SUBAGENT_MODEL: "helper" },
     args: ["--effort", "low"], account: "work", off: false });
@@ -313,55 +280,6 @@ test("headless Qwen keeps the launcher home on start and resume and plans once p
   }
 }, 10_000);
 
-test("the Claude usage poll accounts for both attested suite homes after the shared tee file is overwritten", async () => {
-  const root = realPath(mkdtempSync(join(tmpdir(), "ahub-suite-quota-")));
-  const stateDir = join(root, "state");
-  let hub: Awaited<ReturnType<typeof startDaemon>> | undefined;
-  const clients: ControlClient[] = [];
-  try {
-    hub = await startDaemon({ cwd: root, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
-      claudeUsagePollMs: 20,
-      config: { ...DEFAULT_CONFIG, instances: { "claude-other": { kind: "claude", roles: ["planner"] } },
-        roster: { ...DEFAULT_CONFIG.roster, "claude-other": true }, memory: { ...DEFAULT_CONFIG.memory, enabled: false },
-        pi: { ...DEFAULT_CONFIG.pi, auto_start: false } } });
-    const instanceId = readControl(stateDir)!.instanceId;
-    const launches = [
-      { peer: "claude", label: "work", used: 23 },
-      { peer: "claude-other", label: "personal", used: 47 },
-    ].map(launch => ({ ...launch, home: join(root, launch.label), launchId: randomUUID() }));
-    const tee = join(import.meta.dir, "../src/cli/statusline-tee.ts");
-    for (const launch of launches) {
-      mkdirSync(launch.home);
-      const { peer, label, launchId, home, used } = launch;
-      writeFileSync(join(stateDir, claudeStateFile("claude-launch", peer)), JSON.stringify({
-        instanceId, launchId, suiteAccount: claudeSuiteAccount(label, home),
-      }), { mode: 0o600 });
-      const result = Bun.spawnSync([process.execPath, tee], {
-        env: { ...process.env, AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PEER_ID: peer, AGENTHUB_LAUNCH_ID: launchId, CLAUDE_CONFIG_DIR: home },
-        stdin: Buffer.from(JSON.stringify({ rate_limits: { five_hour: { used_percentage: used, resets_at: Date.now() + 60_000 } } })),
-      });
-      expect(result.exitCode).toBe(0);
-    }
-    expect(JSON.parse(readFileSync(join(stateDir, "claude-usage.json"), "utf8")).peer).toBe("claude-other");
-    for (const { peer, home, launchId } of launches) {
-      clients.push(await ControlClient.connect(stateDir, { role: "peer", peer, projectRoot: root, home, launchId }));
-    }
-    const person = await ControlClient.connect(stateDir, { role: "console", projectRoot: root });
-    clients.push(person);
-    let rows = (await person.request({ t: "budget" })).budget;
-    await untilReturnDeadline8000Sleep20AsyncP1(async () => {
-      rows = (await person.request({ t: "budget" })).budget;
-      return launches.every(({ label, used }) => rows[`claude:${label}`]?.windows[0]?.used === used / 100);
-    }, 2000);
-    for (const { label, used } of launches) expect(rows[`claude:${label}`]?.windows[0]?.used).toBe(used / 100);
-    expect(rows.claude?.windows[0]?.used).toBeUndefined();
-  } finally {
-    for (const client of clients) client.close();
-    await hub?.stop();
-    rmSync(root, { force: true, recursive: true });
-  }
-}, 10_000);
-
 test("a persisted Claude task resumes on the launcher account after the suite plan changes", async () => {
   const f = fixture({ contract: 1, env: { CLAUDE_CONFIG_DIR: "/suite/old" }, args: ["--model", "suite-old"], account: "old", off: false });
   const previous = { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR };
@@ -415,51 +333,5 @@ test("a persisted Claude task resumes on the launcher account after the suite pl
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
     f.close();
-  }
-}, 10_000);
-
-test("a Claude standby leaves the active suite account intact until takeover", async () => {
-  const root = realPath(mkdtempSync(join(tmpdir(), "ahub-suite-standby-")));
-  const stateDir = join(root, "state");
-  let hub: Awaited<ReturnType<typeof startDaemon>> | undefined;
-  const clients: ControlClient[] = [];
-  try {
-    hub = await startDaemon({ cwd: root, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, claudeUsagePollMs: 20,
-      config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false },
-        pi: { ...DEFAULT_CONFIG.pi, auto_start: false } } });
-    const instanceId = readControl(stateDir)!.instanceId;
-    const connect = async (label: string, used: number) => {
-      const home = join(root, label), launchId = randomUUID();
-      mkdirSync(home);
-      writeFileSync(join(stateDir, claudeStateFile("claude-launch", "claude")), JSON.stringify({
-        instanceId, launchId, suiteAccount: claudeSuiteAccount(label, home),
-      }), { mode: 0o600 });
-      const client = await ControlClient.connect(stateDir, { role: "peer", peer: "claude", projectRoot: root, home, launchId, retainStandby: true });
-      clients.push(client);
-      const tag = homeTag(home);
-      return { client, writeUsage: () => writeFileSync(join(stateDir, `claude-usage.${tag}.json`), JSON.stringify({
-        peer: "claude", launchId, home: tag, at: Date.now(), rate_limits: { five_hour: { used_percentage: used, resets_at: Date.now() + 60_000 } },
-      })) };
-    };
-    const active = await connect("work", 29);
-    const person = await ControlClient.connect(stateDir, { role: "console", projectRoot: root });
-    clients.push(person);
-    const waitFor = async (predicate: () => boolean | Promise<boolean>) => {
-      expect(await untilReturnDeadline8000Sleep20AsyncP1(predicate, 2500)).toBe(true);
-    };
-    const rate = async (label: string) => (await person.request({ t: "budget" })).budget[`claude:${label}`]?.windows[0]?.used;
-    await waitFor(() => hub!.bus.stateOf("claude") === "idle");
-    const standby = await connect("personal", 46);
-    expect(standby.client.standby).toBe(true);
-    active.writeUsage();
-    standby.writeUsage();
-    await waitFor(async () => await rate("work") === 0.29);
-    expect(await rate("personal")).toBeUndefined();
-    expect(await person.request({ t: "peer_takeover", peer: "claude", standbyId: standby.client.standbyId })).toMatchObject({ ok: true });
-    await waitFor(async () => await rate("personal") === 0.46);
-  } finally {
-    for (const client of clients) client.close();
-    await hub?.stop();
-    rmSync(root, { force: true, recursive: true });
   }
 }, 10_000);
