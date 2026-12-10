@@ -7,9 +7,6 @@ import {
 } from "@staix/agent-review/core";
 import { assertArevContract } from "./arev-range.ts";
 
-// #2024: refuse a core whose contract major this hub does not support, at the one place the ledger core loads.
-assertArevContract(CORE_CONTRACT);
-
 export interface HubReviewRecord {
   task: number;
   /** The reviewed head: a full commit SHA. */
@@ -114,10 +111,12 @@ export function packetHasPrivatePath(packet: PacketBundle["packet"], privatePath
  * Record `input` for its head, or append the resolutions it carries, through the AREV core. Idempotent: the same verdict twice is one
  * record. Throws an Error naming the cause and the next step when the ledger cannot be written; the verdict on the board stands.
  */
-export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget): LedgerOutcome {
+export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget, contract: unknown = CORE_CONTRACT): LedgerOutcome {
   const { cwd } = target;
   const skip = { kind: "skipped", why: "the subject changes paths the hub withholds, so no AREV record is written; record the review by hand with arev record" } as const;
   if (target.hasWithheldPaths) return skip;
+  // One boundary guards packet creation and every downstream ledger write for this verdict.
+  assertArevContract(contract);
   let bundle: PacketBundle;
   try { bundle = buildPacket(cwd, { kind: "range", base: target.base, head: input.head, ...(input.pr === undefined ? {} : { pr: input.pr }) }); }
   catch (error) { throw new Error(`the AREV packet for ${input.head} could not be built (${reason(error)}); run arev packet and arev record by hand`); }

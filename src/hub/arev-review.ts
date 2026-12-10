@@ -6,10 +6,11 @@ import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import {
-  buildPacket, gateReport, packetSettings, readLedger, roundSignal, Refusal,
+  CORE_CONTRACT, buildPacket, gateReport, packetSettings, readLedger, roundSignal, Refusal,
   type RecordFinding, type ReviewRecordV1,
 } from "@staix/agent-review/core";
 import { hubGitArgv, hubGitEnv, hubGitSync } from "./git.ts";
+import { assertArevContract } from "./arev-range.ts";
 import { stopOwnedProcess } from "./child-process.ts";
 import { changedPathGroups, resolveReviewRange } from "./review-brief.ts";
 import type { HubRounds } from "./review-ledger.ts";
@@ -112,6 +113,7 @@ function readArevRecord(cwd: string, head: string, pr?: number, owner?: string):
     try {
       const subject = event.record.packet.subject, base = subject.mergeBase ?? subject.base;
       if (base) {
+        assertArevContract(CORE_CONTRACT);
         const settings = packetSettings(cwd, buildPacket(cwd, { kind: "range", base, head, pr }));
         const signal = roundSignal(events, pr, settings.stopAfter);
         rounds = { round: signal.round, changesRequested: signal.changesRequested, stop: signal.stop, blockingIds: signal.blockingIds, paths: signal.paths };
@@ -250,6 +252,11 @@ export class ArevReviewer {
       return;
     }
     if (!read) {
+      try { assertArevContract(CORE_CONTRACT); }
+      catch (error) {
+        this.tell(task, head, "core-contract", (error as Error).message);
+        return;
+      }
       const key = `${id}:${head}`;
       const failed = this.failures.get(key) ?? 0;
       if (failed >= 2) return;
