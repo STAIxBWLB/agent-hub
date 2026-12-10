@@ -128,10 +128,10 @@ test("Codex starts and resumes on the launcher home when a suite account is conf
   const suiteHome = join(f.cwd, "suite-home");
   const bin = join(f.cwd, "codex"), script = join(f.cwd, "codex.ts"), capture = join(f.cwd, "spawn-home");
   const stateDir = join(f.cwd, "state");
-  const previous = { PATH: process.env.PATH, CODEX_HOME: process.env.CODEX_HOME };
+  const previous = { PATH: process.env.PATH, HOME: process.env.HOME, CODEX_HOME: process.env.CODEX_HOME };
   let hub: Awaited<ReturnType<typeof startDaemon>> | undefined, person: ControlClient | undefined;
   try {
-    for (const dir of [stateDir, suiteHome]) mkdirSync(dir);
+    for (const dir of [stateDir, suiteHome, join(f.cwd, ".codex")]) mkdirSync(dir);
     const asuite = join(f.cwd, "asuite");
     writeFileSync(asuite, readFileSync(asuite, "utf8").replace("/replaced-by-test", suiteHome));
     const fake = join(import.meta.dir, "../src/adapters/conformance/fakes/app-server.ts");
@@ -142,6 +142,7 @@ test("Codex starts and resumes on the launcher home when a suite account is conf
       await Bun.write(${JSON.stringify(capture)}, process.env.CODEX_HOME ?? "");
       startFakeAppServer(1, Number(url.port));
     `);
+    process.env.HOME = f.cwd;
     delete process.env.CODEX_HOME;
     process.env.PATH = [f.cwd, previous.PATH].filter(Boolean).join(":");
     const startHub = () => startDaemon({ cwd: f.cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
