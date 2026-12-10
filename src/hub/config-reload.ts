@@ -81,6 +81,9 @@ function validateRoutingRaw(value: unknown): void {
     inference: (v, k) => closed(v, k, {
       triage_adec: (x, p) => choice(x, p, ["off", "shadow", "enforce"]),
       triage_adec_endpoint: text,
+      // #554 H4a: enforce names the part that has not landed, not a generic invalid value.
+      task_model: (x, p) => { if (x === "enforce") bad(`${p} = "enforce" is refused until H4c lands (#554); use "shadow" or "off"`); choice(x, p, ["off", "shadow"]); },
+      task_model_endpoint: text,
     }),
     signals: (v, k) => closed(v, k, { pii_patterns: strings, long_context_tokens: numeric, pii_screen: (x, p) => choice(x, p, ["off", "local"]) }),
     constraints: (v, k) => closed(v, k, { pii: (x, p) => choice(x, p, ["local_only", "off"]), long_context: (x, p) => choice(x, p, ["skip_local", "off"]), budget_paused: (x, p) => choice(x, p, ["skip_peer", "off"]) }),

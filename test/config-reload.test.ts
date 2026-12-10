@@ -24,6 +24,8 @@ test("#1988 strict routing accepts inference settings", () => {
   expect(parseConfigSources(texts(routing)).routing.inference).toEqual({
     triage_adec: "shadow",
     triage_adec_endpoint: endpoint,
+    task_model: "off",
+    task_model_endpoint: "http://127.0.0.1:8740/v1/systemone",
   });
 });
 

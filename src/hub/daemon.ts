@@ -36,6 +36,7 @@ import { hostedControlWebSocket, type HostLaunchOptions } from "./host.ts";
 import { PiRestartLedger, piExitReason, piRestartableReason } from "./pi-exit-policy.ts";
 import { PeerActivityTracker } from "./peer-activity.ts";
 import { TriageAdec } from "./adec-triage.ts";
+import { TaskModelAdec } from "./adec-task-model.ts";
 import { piFailureText } from "./pi-failure.ts";
 import { nativeReviewerQuota } from "../adapters/definitions/native-quota.ts";
 import { executionText, EXECUTION_REFERENCE_LIMITS } from "./execution-reference.ts";
@@ -1948,6 +1949,19 @@ export async function startDaemon(opts: DaemonOptions) {
     return () => token!==undefined && binding!==undefined && bus.peers.get(by)===peer && peer?.reviewToken(task)===token && tasks.reviewBindingCurrent(by,task,binding)
       ? undefined : `no review of task #${task} is running for ${by} at its bound head and revision`;
   };
+  // #554 H4a: the shadow-only task-model observation for native owner peers. It reads routing at each use, never
+  // applies a model, and records one `route` event per answered question.
+  const taskModelAdec = new TaskModelAdec({
+    mode: () => currentRouting(opts.cwd, log).inference.task_model,
+    endpoint: () => currentRouting(opts.cwd, log).inference.task_model_endpoint,
+    routing: () => currentRouting(opts.cwd, log),
+    onCampus: () => onCampus(),
+    log,
+    record: row => event({ type: "route", peer: row.peer, route: "ahub.task-model", tier: row.model ?? "unknown", source: "decision", score: 0, ms: row.ms,
+      task: row.task, pii: row.pii, taskClass: row.cls, sessionFresh: row.sessionFresh,
+      ...(row.decision ? { decision: row.decision } : {}), ...(row.currentModel ? { currentModel: row.currentModel } : {}),
+      ...(row.model ? { pickedModel: row.model } : {}), ...(row.effort ? { pickedEffort: row.effort } : {}) }),
+  });
   const tasks: Tasks = new Tasks({
     taskTokens: () => Object.fromEntries(usageRollup.query({ by: "task" }).rows.flatMap(row => /^\d+$/.test(row.key) ? [[Number(row.key), row.counted.value]] : [])),
     ownerQuestionWait: (task, peer) => taskPortsRuntime.questionStore?.ownerWait(task, peer),
@@ -2150,6 +2164,10 @@ export async function startDaemon(opts: DaemonOptions) {
       onCampus: () => controlWriteTelemetry ? controlWriteTelemetry.observe("external", controlWritePrivacyGuard(true, true), () => onCampus()) : onCampus(),
       adec: new TriageAdec({ mode: () => currentRouting(opts.cwd, log).inference.triage_adec, endpoint: () => currentRouting(opts.cwd, log).inference.triage_adec_endpoint, log }),
     },
+    taskModel: input => void taskModelAdec.ask(input),
+    taskModelSettled: (task, outcome) => void taskModelAdec.settled(task, outcome),
+    peerModel: peer => { try { return runtimeModelRow(peer).effectiveModel ?? undefined; } catch { return undefined; } },
+    sessionGeneration: peer => bus.peers.get(peer)?.sessionGeneration,
     // #334: the hub model's split, validated against the same `hub_backlog_split` parts schema a planner's call is, and the source registry for `--source`.
     intake: { split: (system, user, opts) => {
       const split = () => inference?.split(system, user, opts) ?? Promise.resolve(undefined);

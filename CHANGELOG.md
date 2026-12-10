@@ -7,6 +7,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - Qwen Code 0.29.8 is verified for ACP and dual-output TUI on macOS arm64. Both account-free suites passed against the 0.28.3 control (Refs #888).
 - Jcode 1.5.0 is verified on macOS arm64 for ACP, running-turn steering and production peer delivery. Its telemetry opt-out passed an isolated network control (Refs #1875).
 - The hub declares `@staix/agent-review` as `>=0.24.0 <1.0.0` and loads the review core only when its contract major is supported (2 now), so an agent-review release inside the contract no longer needs a hub release; recovery accepts an in-range install (#2024).
+- Native owner peers (Claude, Codex, jcode) can be observed by an opt-in `[inference] task_model = "shadow"` adec question that records the task class's offered model and effort for each task turn, with campus-only PII/private fencing and first-verdict outcome labels; no model changes, and `enforce` is refused until H4c (#554).
 - The default planner WIP limit for a peer without its own `tasks.wip_limits` entry is now 2, and a new person-only setting `tasks.wip_default` (0-32) changes it; an explicit per-peer value still wins (#2096).
 
 ## 0.59.0

@@ -1,5 +1,6 @@
 import { contextHeadroom, type ContextAdmission } from "./context-window.ts";
 import { DEFAULT_TRIAGE_ENDPOINT, isTriageEndpoint } from "./adec-triage.ts";
+import { DEFAULT_TASK_MODEL_ENDPOINT, type TaskModelMode } from "./adec-task-model.ts";
 import { queueBackpressure, type QueueBackpressureCode, type QueueBackpressurePolicy, type QueuePressure } from "./queue-backpressure.ts";
 import type { ReviewBudgetSnapshot } from "./review-budget.ts";
 import type { ProjectAdapterCatalog } from "../adapters/registry-types.ts";
@@ -38,7 +39,9 @@ export interface Routing {
   /** Loader-owned diagnostics for ignored legacy routing tables. */
   retired?: string[];
   /** #1936: the person's switch for adec triage, read from routing.toml only (the overlay cannot set it). */
-  inference: { triage_adec: "off" | "shadow" | "enforce"; triage_adec_endpoint: string };
+  inference: { triage_adec: "off" | "shadow" | "enforce"; triage_adec_endpoint: string;
+    /** #554 H4a: the shadow-only task-model observation for native owner peers. */
+    task_model: TaskModelMode; task_model_endpoint: string };
   hub_routes?: Record<string, HubRoute>;
   /** Session-aware stay/switch for `hub/auto` and hub stage routes (#197). */
   stay_switch: StaySwitchMode;
@@ -256,13 +259,18 @@ export function parseRouting(text: string, overlay?: RoutingOverlay): Routing {
   if (!["off", "shadow", "enforce"].includes(stay_switch)) throw new Error('routing.toml: stay_switch must be "off", "shadow" or "enforce" (a top-level key, before any table)');
   if (!(Number.isSafeInteger(max_switch_prefill_tokens) && max_switch_prefill_tokens > 0)) throw new Error("routing.toml: max_switch_prefill_tokens must be a positive integer");
   const rawInference = ((raw as Record<string, unknown>).inference ?? {}) as Record<string, unknown>;
-  for (const name of Object.keys(rawInference)) if (name !== "triage_adec" && name !== "triage_adec_endpoint") throw new Error(`routing.toml: [inference] ${name} is not a key; use triage_adec or triage_adec_endpoint`);
+  for (const name of Object.keys(rawInference)) if (!["triage_adec", "triage_adec_endpoint", "task_model", "task_model_endpoint"].includes(name)) throw new Error(`routing.toml: [inference] ${name} is not a key; use triage_adec, triage_adec_endpoint, task_model or task_model_endpoint`);
   const triageAdec = rawInference.triage_adec ?? "off", triageEndpoint = rawInference.triage_adec_endpoint ?? DEFAULT_TRIAGE_ENDPOINT;
   if (triageAdec !== "off" && triageAdec !== "shadow" && triageAdec !== "enforce") throw new Error('routing.toml: [inference] triage_adec must be "off", "shadow" or "enforce"');
   if (!isTriageEndpoint(triageEndpoint)) throw new Error("routing.toml: [inference] triage_adec_endpoint must be an HTTP numeric loopback /v1/systemone URL without credentials, query or fragment");
+  const taskModel = rawInference.task_model ?? "off", taskEndpoint = rawInference.task_model_endpoint ?? DEFAULT_TASK_MODEL_ENDPOINT;
+  // #554 H4a: enforce needs the apply half and the quality guard (H4c), so the loader refuses it and names the part.
+  if (taskModel === "enforce") throw new Error('routing.toml: [inference] task_model = "enforce" is refused until H4c lands (#554); use "shadow" or "off"');
+  if (taskModel !== "off" && taskModel !== "shadow") throw new Error('routing.toml: [inference] task_model must be "off" or "shadow" ("enforce" waits for H4c, #554)');
+  if (!isTriageEndpoint(taskEndpoint)) throw new Error("routing.toml: [inference] task_model_endpoint must be an HTTP numeric loopback /v1/systemone URL without credentials, query or fragment");
   return {
     local: raw.local,
-    inference: { triage_adec: triageAdec, triage_adec_endpoint: triageEndpoint },
+    inference: { triage_adec: triageAdec, triage_adec_endpoint: triageEndpoint, task_model: taskModel as TaskModelMode, task_model_endpoint: taskEndpoint },
     ...(retired.length ? { retired } : {}),
     hub_routes: parseHubRoutes(raw.hub_routes),
     stay_switch,

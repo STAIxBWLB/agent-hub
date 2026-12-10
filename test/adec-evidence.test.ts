@@ -75,7 +75,7 @@ test("AC3 a settled class is posted as the label of the decision it was asked un
 
 test("AC4 the switch is off by default, validated, and only routing.toml sets it", () => {
   const base = routingText(process.cwd());
-  expect(parseRouting(base).inference).toEqual({ triage_adec: "off", triage_adec_endpoint: "http://127.0.0.1:8740/v1/systemone" });
+  expect(parseRouting(base).inference).toEqual({ triage_adec: "off", triage_adec_endpoint: "http://127.0.0.1:8740/v1/systemone", task_model: "off", task_model_endpoint: "http://127.0.0.1:8740/v1/systemone" });
   expect(parseRouting(`${base}\n[inference]\ntriage_adec = "enforce"\n`).inference.triage_adec).toBe("enforce");
   expect(() => parseRouting(`${base}\n[inference]\ntriage_adec = "auto"\n`)).toThrow("triage_adec must be");
   expect(() => parseRouting(`${base}\n[inference]\ntriage_adec_endpoint = "http://example.com/v1/systemone"\n`)).toThrow("loopback");
