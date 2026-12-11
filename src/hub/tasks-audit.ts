@@ -10,6 +10,7 @@ import { matchConfigPath } from "./eval-gate.ts";
 import { DEFAULT_MAX_NITS, parseReviewFindings, type ReviewFinding } from "./review-findings.ts";
 import { taskClaimIdentity, isClosedTaskState, type Board, type Task } from "./board.ts";
 import { USER, type PeerId } from "./envelope.ts";
+import { conductorPeer, peerId } from "./conductor-peer.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
 import { type ReviewBrief } from "./review-brief.ts";
 import { type ReviewCheckoutEvidence } from "./review-checkout.ts";
@@ -33,7 +34,6 @@ interface AuditHost {
   readonly repositories: Tasks["repositories"];
   requestCheck: Tasks["requestCheck"];
   requireLocalTaskPeer: (peer: unknown) => void;
-  reviewHolders: Tasks["reviewHolders"];
   saveAuditApply: Board["auditApply"];
   saveAuditCreate: Board["auditCreate"];
   saveEvidenceLink: Board["recordEvidenceLink"];
@@ -242,20 +242,26 @@ export class AuditDomain {
   }
 
   /**
-   * #1403 A4: `ahub sdlc audit start`. The person or the one configured conductor files one read-only `review` task whose brief lists the ledger, and the hub seeds the ledger in `hub.db`
+   * #1403 A4: `ahub sdlc audit start`. The person or the one configured conductor files one read-only `review` task for the configured conductor, or a named `--auditor`, and the hub seeds the ledger in `hub.db`
    * (surface x companion, `planned`, or `covered (prior)` for a surface whose paths are unchanged since its last covered state). Nothing is written until every check has passed.
    */
-  async auditStart(by: PeerId, input: { profile?: unknown; since?: unknown }, fence?: () => string | undefined): Promise<{ task: number; audit: number; units: number; planned: number; carried: number; partial: boolean; ref: string }> {
+  async auditStart(by: PeerId, input: { profile?: unknown; since?: unknown; auditor?: unknown }, fence?: () => string | undefined): Promise<{ task: number; audit: number; units: number; planned: number; carried: number; partial: boolean; ref: string }> {
     const check = this.host.requestCheck(by, fence);
     if (by !== USER && (!this.host.configuredManualConductor(by) || !this.d.bus.isRostered(by))) throw new PreEffectToolRefusal("only the person or the current configured conductor may start a security audit; ask the person to run ahub sdlc audit start");
     if (this.d.privateTurn?.(by)) throw new PreEffectToolRefusal("a security audit cannot start in a private turn; finish that turn and retry ahub sdlc audit start");
-    // #2004 items 3-4: a `[classes.review]` table routes nothing, so the hub names the auditor itself: a rostered peer holding the
-    // audit-only reviewer role. Both checks run before the card exists, so a refusal here writes nothing. The named peer must be attached:
-    // assignment offers the card to it alone, and an unattached offer would leave the audit unowned.
-    const holders = this.host.reviewHolders();
-    if (!holders.length) throw new PreEffectToolRefusal("a security audit needs a rostered peer holding the reviewer role to report it; add one to the project's roles and retry ahub sdlc audit start");
-    const auditor = holders.find(peer => this.d.bus.peers.has(peer) && this.d.bus.stateOf(peer) !== "offline");
-    if (!auditor) throw new PreEffectToolRefusal("no peer holding the reviewer role is attached to report a security audit; attach one (ahub start <peer>) and retry ahub sdlc audit start");
+    // #2004: review-class routing supplies no owner. The configured conductor owns the audit by default; the person or conductor
+    // can name another local auditor. Resolve and check that target before proposing so a predictable owner mismatch writes nothing.
+    let auditor: PeerId;
+    if (input.auditor === undefined) {
+      const configured = conductorPeer(this.d.roles);
+      if (!configured) throw new PreEffectToolRefusal("no configured conductor can own this audit; pass --auditor <peer> to ahub sdlc audit start");
+      auditor = configured as PeerId;
+    } else {
+      try { auditor = peerId(input.auditor, true) as PeerId; }
+      catch { throw new PreEffectToolRefusal("--auditor must name a valid local peer id; retry ahub sdlc audit start --auditor <peer>"); }
+    }
+    if (!this.d.bus.isRostered(auditor)) throw new PreEffectToolRefusal(`--auditor ${auditor} must name a peer on this project's roster; add it to .agenthub/config.json and retry ahub sdlc audit start --auditor <peer>`);
+    if (!this.d.bus.peers.has(auditor) || this.d.bus.stateOf(auditor) === "offline") throw new PreEffectToolRefusal(`--auditor ${auditor} must name an attached peer; choose an attached peer and retry ahub sdlc audit start --auditor <peer>`);
     const config = this.d.sdlc?.config() ?? sdlcConfig(undefined);
     if (config.mode === "off") throw new PreEffectToolRefusal("security audits need the lifecycle on: set sdlc.mode to advise or enforce in .agenthub/sdlc.toml");
     if (!config.security) throw new PreEffectToolRefusal("security audits need a [security] table in .agenthub/sdlc.toml (paths and companions)");
@@ -285,7 +291,7 @@ export class AuditDomain {
     if (task.owner !== auditor) {
       // The card exists: this is a post-effect failure, never a refusal, and it is not silently undone. Assignment can still pass over the
       // named peer on a volatile gate (a pause, a queue or context limit) that no pre-check can rule out, so the effect stands and is named.
-      throw new Error(`the security audit card (task ${task.id}) was created but ${auditor} could not take it; assign it with ahub task assign ${task.id} <peer> or cancel it with ahub task cancel ${task.id}`);
+      throw new Error(`the security audit card (task ${task.id}) remains on the board but ${auditor} could not take it; assign it with ahub task assign ${task.id} <peer> or cancel it with ahub task cancel ${task.id}`);
     }
     let audit: number;
     try {
@@ -293,8 +299,14 @@ export class AuditDomain {
       audit = this.host.saveAuditCreate({ task: task.id, taskCreated: task.created, ref: head, ...(typeof input.since === "string" ? { since: input.since.trim() } : {}), profile, scoped: scoped !== undefined, by, at: this.d.now?.() ?? Date.now(), units });
     } catch (error) {
       // The ledger is the audit: a task without one would be an empty promise, so it is cancelled rather than left to run.
-      await this.host.cancel(task.id, by, { reason: "security audit ledger could not be created" }).catch(() => undefined);
-      throw error;
+      const cause = error instanceof Error ? error.message : "unknown ledger error";
+      try {
+        await this.host.cancel(task.id, by, { reason: "security audit ledger could not be created" });
+      } catch (cancelError) {
+        const cancelCause = cancelError instanceof Error ? cancelError.message : "unknown cancellation error";
+        throw new Error(`security audit ledger could not be created for task ${task.id}: ${cause}; cancellation failed: ${cancelCause}; task ${task.id} remains on the board; assign it with ahub task assign ${task.id} <peer> or cancel it with ahub task cancel ${task.id}`);
+      }
+      throw new Error(`security audit ledger could not be created for task ${task.id}: ${cause}; the task was cancelled`);
     }
     return { task: task.id, audit, units: units.length, planned: units.filter(u => !u.prior).length, carried: units.filter(u => u.prior).length, partial, ref: head };
   }

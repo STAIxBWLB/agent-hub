@@ -84,7 +84,7 @@ Overview width: 79 cells. Dispatch entries: 95. Help command words: 97.
 | route | commands/route.ts | 74 | Tasks and review / why a task went where it did (28) | Yes | --class | Repeated forms |
 | say | commands/say.ts | 79 | Messages and approvals / send a message as the console user (34) | Yes | - | Repeated forms |
 | schedule | commands/schedule.ts | 80 | Tasks and review / list and run machine-local schedules (36) | Yes | --json --color | Repeated forms |
-| sdlc | commands/sdlc.ts | 80 | Daemon and runtime / read lifecycle gates and the next action (40) | Yes | --all --json --color --write-roadmap --close-settled-issues --apply --confirm --focus --profile --since --pr --dry-run --mode --required-checks --issue --repo --review --reviewers --ci | Repeated forms |
+| sdlc | commands/sdlc.ts | 80 | Daemon and runtime / read lifecycle gates and the next action (40) | Yes | --all --json --color --write-roadmap --close-settled-issues --apply --confirm --focus --profile --since --auditor --pr --dry-run --mode --required-checks --issue --repo --review --reviewers --ci | Repeated forms |
 | settings | commands/settings.ts | 80 | Messages and approvals / list, read and change settings (30) | Yes | --json --yes --preview --now --reason | Repeated forms |
 | setup | commands/setup.ts | 80 | Projects / install the plugin and hooks, choose default agents (51) | Yes | --yes --agents --research --no-research --undo | Repeated forms |
 | smoke | commands/smoke.ts | 80 | Tasks and review / live smoke test in a temporary project (38) | Yes | --project-id --receipt --timeout-ms --json | Repeated forms |

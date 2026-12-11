@@ -59,12 +59,13 @@ test("the entry exists only for a selected project, and its card carries the sch
 });
 
 /** A git project whose config.json is committed (trusted for nothing machine-local) and whose config.local.json is not tracked. */
-function project(config: { local?: Record<string, unknown> }) {
+function project(config: { local?: Record<string, unknown>; roster?: Partial<typeof SHARED.roster>; roles?: Record<string, string[]> }) {
   const dir = realPath(mkdtempSync(join(tmpdir(), "ahub-memory-review-"))), state = join(dir, ".agenthub/state");
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, ".agenthub"));
   const git = (...args: string[]) => { const r = hubGitSync(["-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", ...args], { encoding: "utf8" }); expect(r.status, r.stderr).toBe(0); };
-  writeFileSync(join(dir, ".agenthub/config.json"), JSON.stringify(SHARED));
+  const shared = { ...SHARED, roster: { ...SHARED.roster, ...config.roster }, ...(config.roles ? { roles: config.roles } : {}) };
+  writeFileSync(join(dir, ".agenthub/config.json"), JSON.stringify(shared));
   const routing = readFileSync(join(import.meta.dir, "../templates/routing.toml"), "utf8").replace(/^pi_backend = "mlx"$/gm, 'pi_backend = "dgx"');
   writeFileSync(join(dir, ".agenthub/routing.toml"), routing);
   if (config.local) writeFileSync(join(dir, ".agenthub/config.local.json"), JSON.stringify(config.local));
@@ -77,18 +78,19 @@ async function start(p: { dir: string; state: string }, clock: { now: number }) 
   const client = await ControlClient.connect(p.state, { role: "console" }); cleanup.push(() => client.close());
   const status = async () => (await client.request({ t: "status" })).status;
   const db = new Database(join(p.state, "hub.db"), { readonly: true }); cleanup.push(() => db.close());
-  const cards = () => (db.query("SELECT id, title, detail, class, state FROM tasks ORDER BY id").all() as { id: number; title: string; detail: string; class: string; state: string }[]).filter(task => scheduleKeyOf(task.detail) === MEMORY_REVIEW_SCHEDULE_ID);
+  const cards = () => (db.query("SELECT id, title, detail, class, state, reserved FROM tasks ORDER BY id").all() as { id: number; title: string; detail: string; class: string; state: string; reserved: string | null }[]).filter(task => scheduleKeyOf(task.detail) === MEMORY_REVIEW_SCHEDULE_ID);
   const reviewRow = async () => (await status()).schedules?.find((row: { id: string }) => row.id === MEMORY_REVIEW_SCHEDULE_ID);
   const anchored = () => (db.query("SELECT id FROM schedule_runs").all() as { id: string }[]).some(row => row.id === MEMORY_REVIEW_SCHEDULE_ID);
+  const runRow = () => db.query("SELECT last_run, last_task, last_error FROM schedule_runs WHERE id = ?").get(MEMORY_REVIEW_SCHEDULE_ID) as { last_run: number | null; last_task: number | null; last_error: string | null } | null;
   const op = (action: string) => client.request({ t: "task", op: "memory_review", args: { action } });
   const local = () => JSON.parse(readFileSync(join(p.dir, ".agenthub/config.local.json"), "utf8")) as { memory?: { review?: Record<string, unknown> } };
-  return { client, status, cards, reviewRow, anchored, op, local };
+  return { client, status, cards, reviewRow, anchored, runRow, op, local };
 }
 
 test("a due run proposes one review card, and the switch stops and restarts it from either writer", async () => {
   // A configured schedule of the person's own sits beside the review: an empty list would let the store prune the review's
   // pause row when its entry disappears, which hides whether the fence follows the key (`off` below would look self-healing).
-  const p = project({ local: { schedules: [{ id: "nightly", every: "1d", class: "implement", title: "Nightly check" }], memory: { review: { enabled: true, every: "1h", ...CAPS } } } }), clock = { now: T0 };
+  const p = project({ roster: { claude: true }, roles: { claude: ["reviewer"] }, local: { schedules: [{ id: "nightly", every: "1d", class: "implement", title: "Nightly check" }], memory: { review: { enabled: true, every: "1h", ...CAPS } } } }), clock = { now: T0 };
   const h = await start(p, clock);
   // The review is a schedule the person never wrote out: it has to appear in status beside the one they did.
   await until(async () => (await h.reviewRow()) !== undefined, "status lists the review schedule");
@@ -101,7 +103,7 @@ test("a due run proposes one review card, and the switch stops and restarts it f
   clock.now = T0 + HOUR;
   await until(() => h.cards().length === 1, "a due review proposes one card");
   const card = h.cards()[0]!;
-  expect(card).toMatchObject({ state: "backlog", class: "review", title: "Memory review: notes whose code anchors no longer resolve" });
+  expect(card).toMatchObject({ state: "backlog", class: "review", title: "Memory review: notes whose code anchors no longer resolve", reserved: "claude" });
   expect(card.detail).toContain(`Schedule key: ${MEMORY_REVIEW_SCHEDULE_ID}`);
   expect(card.detail).toContain("ahub memory stale-anchors --json");
 
@@ -147,6 +149,21 @@ test("a due run proposes one review card, and the switch stops and restarts it f
   const resumed = await h.op("on");
   if (!resumed.ok) throw new Error(resumed.error);
   await until(async () => (await h.reviewRow())?.state !== "paused", "on clears a hand-set pause with no config change");
+});
+
+test("a due memory review without a peer or reviewer holder fails before creating an unreserved card", async () => {
+  const p = project({ local: { memory: { review: { enabled: true, every: "1h", ...CAPS } } } }), clock = { now: T0 };
+  const h = await start(p, clock);
+  await until(async () => (await h.reviewRow()) !== undefined, "status lists the review schedule");
+  await until(() => h.anchored(), "the timer recorded the review anchor");
+
+  clock.now = T0 + HOUR;
+  await until(() => !!h.runRow()?.last_error, "the due run records the missing-peer refusal");
+  const run = h.runRow()!;
+  expect(run.last_error).toContain("memory.review.peer");
+  expect(run.last_run).toBeNull();
+  expect(run.last_task).toBeNull();
+  expect(h.cards()).toHaveLength(0);
 });
 
 test("`memory review on` without both caps is refused by the config and writes nothing", async () => {

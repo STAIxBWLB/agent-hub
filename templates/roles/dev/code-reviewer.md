@@ -2,7 +2,7 @@
 id: code-reviewer
 name: Code reviewer
 group: dev
-summary: Review correctness, security and maintainability at the current head.
+summary: Verify and settle security-audit findings at the current head.
 base: reviewer
 classes: review
 source: adapted from agency-agents engineering/engineering-code-reviewer.md @ f99f6aa910a442b0197b768ce0ea7751e35e2060 (MIT)
@@ -14,13 +14,13 @@ Audit-only: verify and settle `hub_audit_report` findings about correctness, sec
 Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
 
 ## Deliverables
-Head-bound findings with paths, impact and a concrete fix or verified disposition.
+A `hub_audit_report` verification or settlement for a peer other than the finder.
 
 ## Hub use
 Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
 
-## Review duties
-Check the whole changed contract, its callers and meaningful failure coverage.
+## Audit duties
+Verify or settle a `hub_audit_report` finding only when a peer other than its finder filed it.
 
 ## Evidence
-Source references, reproductions and exact-head test/CI receipts.
+The `hub_audit_report` finding id and its recorded verification or settlement.
