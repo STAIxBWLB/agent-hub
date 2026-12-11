@@ -4452,7 +4452,7 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.60.0 | 2026-12-11 |
+| 17 | v0.26.0 | 2026-11-01 | v0.60.1 | 2026-12-11 |
 
 Through 2026-12-11, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
@@ -6718,8 +6718,11 @@ Otherwise GitHub-import `Task.external` or the canonical plan issue identity
 places a task in its issue's milestone, labelled inherited from #N. Issue states
 come from matching persisted plan-review metadata and include their cache time;
 no GitHub lookup runs. `ahub roadmap check` and `ahub roadmap export` instead
-share one bounded live issue-state lookup (at most 100 refs, a 20-second deadline);
-unreadable or late refs stay unknown (#1754). Specs use the current complete spec graph; missing,
+share one bounded live issue-state lookup (at most 1,000 refs, a 20-second deadline);
+unreadable or late refs stay unknown (#1754). The open-issue drift rule skips an issue
+carrying the fixed GitHub label `tracking`, and the machine-local
+`roadmap.spec_ack_since` (a UTC date in `.agenthub/config.local.json`) limits the
+spec-acknowledgement rule to tasks merged from that time; without it every merged task counts (#2118). Specs use the current complete spec graph; missing,
 nonancestor or incomplete proof stays unknown. Trains keep their delivery rules.
 Parent milestones are one-level organization, without automatic child membership.
 
