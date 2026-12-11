@@ -18,7 +18,7 @@ Or use the matching GitHub release:
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.60.0
+bun add -g github:STAIxBWLB/agent-hub#v0.60.1
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -58,6 +58,12 @@ A project whose hub is stopped is upgraded without starting it: `ahub upgrade
 --to <version>` in it only retargets its runtime selection, and `ahub upgrade
 --all-stopped --to <version>` does that for every stopped project at once
 (`--dry-run` lists each one first).
+
+## Upgrading to 0.60.1
+
+Nothing changes until you use something new. `ahub roadmap check` no longer reports an issue labelled `tracking` as open drift, and the optional machine-local `roadmap.spec_ack_since` (a UTC date in `.agenthub/config.local.json`) limits the unacknowledged-spec rule to tasks merged from that date; without it every merged task counts, as before (#2118). Cancelling a held guidance probe now frees the project lane once its sessions settle, and Claude Code 2.1.345 is verified for the headless implementer.
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.60.1` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
 ## Upgrading to 0.60.0
 
