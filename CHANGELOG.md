@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- The `reviewer` role is audit-only in behavior (#2004 follow-up): its role text and reviewer templates no longer direct peers to review, `hub_review` describes the person or conductor override, and `[classes.review]` routes nothing while retaining one deprecation notice (including an empty overlay table). Security audits default to the configured conductor or accept `--auditor`; review-class owners pass owner admission before task and ledger effects, and errors name an actionable task cancellation step if cleanup fails. Review-class schedules and folder triggers resolve profile aliases and require an explicit owner that passes owner admission; without one, they create no task or consume the file. Scheduled memory reviews require an eligible, attached `memory.review.peer` and never fall back to a reviewer-role holder. The routing corpus matches, and `ahub doctor` no longer warns that no reviewer is rostered or that a holder cannot receive `hub_review` (Refs #2004).
+
 ## 0.62.0
 
 - Release N-1 for 0.62.x is published 0.61.0, which declares agent-mem `>=0.50.0 <1.0.0`; the N-1 fixture lock pins agent-mem 0.50.0 through an override, with control protocol 17 (descriptor floor 16). Wire and protocol, `hub.db` schema, memory store formats, CLI commands and MCP tool names are unchanged and compatible both ways. Rolling back to 0.61.0 drops the optional export fields, the older-daemon line in `ahub status` and the fresh Codex reviewer on 0.177.3: that release refuses it there unless the machine trusts the version, and then its shell reads are rejected.

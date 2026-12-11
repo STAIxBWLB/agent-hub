@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
+import { BasePeer } from "../src/hub/peers.ts";
+import type { Envelope, PeerId } from "../src/hub/envelope.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { resolveProfile } from "../src/hub/profiles.ts";
@@ -22,6 +24,13 @@ const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 const T0 = 1_800_000_000_000;
 const ENTRY: FolderEntry = { id: "inbox", folder: "inbox", class: "plan", title: "A new file arrived", queue: "backlog" };
+
+class IdlePeer extends BasePeer {
+  constructor(id: PeerId) { super(id); this.setState("idle"); }
+  async deliver(_envs: Envelope[]) {}
+  async start() {}
+  async stop() {}
+}
 
 /** A project directory with an `inbox/` folder. Everything is removed afterwards. */
 function tree() {
@@ -233,11 +242,12 @@ test("the store records files by trigger, path, size, mtime and hash, and a trig
 
 // ---- the pass, on the Tasks layer
 
-function rig(options: { piiPatterns?: string[]; held?: () => boolean; profileData?: ReturnType<typeof resolveProfile> } = {}) {
+function rig(options: { piiPatterns?: string[]; held?: () => boolean; profileData?: ReturnType<typeof resolveProfile>; reviewerHolder?: boolean } = {}) {
   const t = tree();
   const board = new Board(join(t.dir, "hub.db")), bus = new Bus({ batchMs: 0 }), store = new FolderStore(join(t.dir, "hub.db"));
   const registry = new SourceRegistry(join(t.dir, "state"));
-  const tasks = new Tasks({ cwd: t.dir, board, bus, roles: {}, project: "fixture", profileData: options.profileData, routing: () => {
+  if (options.reviewerHolder) bus.add(new IdlePeer("claude"));
+  const tasks = new Tasks({ cwd: t.dir, board, bus, roles: options.reviewerHolder ? { claude: ["reviewer"] } : {}, project: "fixture", profileData: options.profileData, routing: () => {
     const routing = loadRouting(t.dir);
     return options.piiPatterns ? { ...routing, signals: { ...routing.signals, pii_patterns: options.piiPatterns } } : routing;
   }, notify: () => {} });
@@ -280,14 +290,14 @@ test("a new file is registered as a source and proposes one task that names it, 
   expect(r.store.rows("inbox").find(row => row.real_path.endsWith("FINAL.txt"))).toMatchObject({ size: 11, task: task.id, sha256: sources[0]!.sha256 });
 });
 
-test("a review-class folder trigger without an owner leaves new files unregistered and unrecorded", async () => {
-  const r = rig({ profileData: resolveProfile("dev", { classes: { audit_check: "review" } }) });
+test("a review-class folder trigger without an explicit owner leaves files unregistered even with an attached reviewer holder", async () => {
+  const r = rig({ reviewerHolder: true, profileData: resolveProfile("dev", { classes: { audit_check: "review" } }) });
   const trigger = { ...ENTRY, id: "audit-inbox", class: "audit_check" };
   await r.poll([trigger]);
   r.put("new.txt", "fresh content");
   const [run] = await r.poll([trigger]);
   expect(run).toMatchObject({ outcome: "failed", tasks: [], files: 1 });
-  expect(run!.reason).toContain("rostered owner");
+  expect(run!.reason).toContain("no explicit owner");
   expect(r.registered).toHaveLength(0);
   expect(r.registry.list()).toHaveLength(0);
   expect(r.store.rows(trigger.id)).toEqual([]);

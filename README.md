@@ -107,10 +107,12 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   another project running agent-hub on this machine goes onto that project's board
   with `ahub task handoff` (agents: `hub_task_handoff`), and its state changes come
   back as task messages.
-  Who conducts, plans and reviews is chosen at `ahub init` (`--conductor`,
-  `--planner`, `--reviewer`) and printed by `ahub roles`; the conductor must run
-  interactively, and a project without one is conducted by the person from
-  `ahub console` ([choosing roles](docs/roles.md#choosing-who-conducts-plans-and-reviews)).
+  Who conducts and plans, and which peers hold the audit-only reviewer role, is chosen at
+  `ahub init` (`--conductor`, `--planner`, `--reviewer`) and printed by `ahub roles`.
+  AREV reviews submitted tasks; only the person or configured conductor can use
+  `hub_review` as an override. The conductor must run interactively, and a project
+  without one is conducted by the person from `ahub console`
+  ([choosing roles](docs/roles.md#choosing-who-conducts-plans-and-reviews)).
   With the lifecycle on, changes under `[security]` paths need a recorded security
   pass, and `ahub sdlc audit start|show` runs a read-only security audit with a
   coverage ledger ([security pass and audit](docs/sdlc.md#security-pass-for-sensitive-paths-hub-task-895-1403-a2)).
