@@ -28,6 +28,7 @@ interface AuditHost {
   readonly isPii: Tasks["isPii"];
   readonly nameable: Tasks["nameable"];
   propose: Tasks["propose"];
+  requireReviewOwnerAdmission: Tasks["requireReviewOwnerAdmission"];
   readonly publicMetadataText: Tasks["publicMetadataText"];
   recordConsideredAfter: Tasks["recordConsideredAfter"];
   releaseNotice: (line: string) => void;
@@ -287,8 +288,20 @@ export class AuditDomain {
     const inline = units.filter(u => !u.prior).slice(0, 40), cut = units.filter(u => !u.prior).length - inline.length;
     const brief = auditBrief([...inline, ...units.filter(u => u.prior)], { profile: profile as AuditProfile, partial, checklist: SECURITY_CHECKLIST, ref: head }) + (cut > 0 ? `\n(${cut} more units: hub_audit_report {id: <this task>, show: true} lists the ledger)` : "")
       + "\n" + this.host.consideredBrief(this.host.repositories.scope({}).key, head, config.security.paths);
+    const title = `Security audit (${profile}${scoped ? ", scoped" : ""}) at ${head.slice(0, 12)}`;
+    const checkOwner = (ignoreTransientAvailability = false) => this.host.requireReviewOwnerAdmission(
+      { title, detail: brief, class: "review", owner: auditor },
+      ignoreTransientAvailability ? { ignoreTransientAvailability: true } : {},
+    );
     check();
-    const task = await this.host.propose(by, { title: `Security audit (${profile}${scoped ? ", scoped" : ""}) at ${head.slice(0, 12)}`, detail: brief, class: "review", owner: auditor }, undefined, undefined, fence);
+    checkOwner();
+    const proposalFence = () => {
+      const reason = fence?.();
+      if (reason) return reason;
+      try { checkOwner(true); return undefined; }
+      catch (error) { return error instanceof Error ? error.message : "review-class owner admission failed"; }
+    };
+    const task = await this.host.propose(by, { title, detail: brief, class: "review", owner: auditor }, undefined, undefined, proposalFence);
     if (task.owner !== auditor) {
       // The task exists but cannot be reported without this auditor's ledger. The hub cancels this just-created card; if it has
       // already moved or been accepted, the revision fence refuses and the plain error reports the retained task.
@@ -296,7 +309,7 @@ export class AuditDomain {
         await this.host.cancel(task.id, HUB, { reason: "security audit owner could not take the task", expectedFlowRevision: task.history.length });
       } catch (cancelError) {
         const cause = cancelError instanceof Error ? cancelError.message : "unknown cancellation error";
-        throw new Error(`security audit task ${task.id} could not be assigned to ${auditor}; cancellation failed: ${cause}; task ${task.id} remains on the board; inspect or cancel it with ahub task show ${task.id}`);
+        throw new Error(`security audit task ${task.id} could not be assigned to ${auditor}; cancellation failed: ${cause}; task ${task.id} remains on the board without an audit ledger; cancel it with ahub task cancel ${task.id} before retrying`);
       }
       throw new Error(`security audit task ${task.id} could not be assigned to ${auditor}; the task was cancelled; retry with ahub sdlc audit start --auditor <peer>`);
     }
@@ -311,9 +324,9 @@ export class AuditDomain {
         await this.host.cancel(task.id, HUB, { reason: "security audit ledger could not be created", expectedFlowRevision: task.history.length });
       } catch (cancelError) {
         const cancelCause = cancelError instanceof Error ? cancelError.message : "unknown cancellation error";
-        throw new Error(`security audit ledger could not be created for task ${task.id}: ${cause}; cancellation failed: ${cancelCause}; task ${task.id} remains on the board; assign it with ahub task assign ${task.id} <peer> or cancel it with ahub task cancel ${task.id}`);
+        throw new Error(`security audit ledger could not be created for task ${task.id}: ${cause}; cancellation failed: ${cancelCause}; task ${task.id} remains on the board without an audit ledger; cancel it with ahub task cancel ${task.id} before retrying`);
       }
-      throw new Error(`security audit ledger could not be created for task ${task.id}: ${cause}; the task was cancelled`);
+      throw new Error(`security audit ledger could not be created for task ${task.id}: ${cause}; the task was cancelled; retry ahub sdlc audit start after the ledger storage problem is resolved`);
     }
     return { task: task.id, audit, units: units.length, planned: units.filter(u => !u.prior).length, carried: units.filter(u => u.prior).length, partial, ref: head };
   }

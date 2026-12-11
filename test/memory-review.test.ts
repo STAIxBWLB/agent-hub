@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { startDaemon } from "../src/hub/daemon.ts";
+import { BasePeer } from "../src/hub/peers.ts";
+import type { Envelope, PeerId } from "../src/hub/envelope.ts";
 import { hubGitSync } from "../src/hub/git.ts";
 import { MEMORY_REVIEW_SCHEDULE_ID, memoryReviewConfig, memoryReviewEntry } from "../src/hub/memory-review.ts";
 import { realPath } from "../src/hub/project.ts";
@@ -22,6 +24,12 @@ const SHARED = {
   snapshots: { enabled: false }, approvals: { notify: false }, pi: { enabled: false, auto_start: false }, coordination: "advisory",
   task_sweep: { enabled: false, interval_s: 3600 },
 };
+
+class IdlePeer extends BasePeer {
+  async deliver(_envs: Envelope[]) {}
+  async start() { this.setState("idle"); }
+  async stop() {}
+}
 
 test("enabling needs both caps, and a block the validator would refuse schedules nothing", () => {
   expect(memoryReviewConfig(undefined)).toMatchObject({ enabled: false, every: "1d", projects: [], max_notes: 20 });
@@ -72,8 +80,13 @@ function project(config: { local?: Record<string, unknown>; roster?: Partial<typ
   git("init", "-q"); git("add", "-f", ".agenthub/config.json", ".agenthub/routing.toml"); git("commit", "-qm", "baseline");
   return { dir, state };
 }
-async function start(p: { dir: string; state: string }, clock: { now: number }) {
+async function start(p: { dir: string; state: string }, clock: { now: number }, attached: readonly string[] = []) {
   const daemon = await startDaemon({ cwd: p.dir, stateDir: p.state, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, schedulesNow: () => clock.now, schedulesEveryMs: 15 });
+  for (const id of attached) {
+    const peer = new IdlePeer(id as PeerId);
+    daemon.bus.add(peer);
+    await peer.start();
+  }
   cleanup.push(() => daemon.stop());
   const client = await ControlClient.connect(p.state, { role: "console" }); cleanup.push(() => client.close());
   const status = async () => (await client.request({ t: "status" })).status;
@@ -88,11 +101,11 @@ async function start(p: { dir: string; state: string }, clock: { now: number }) 
   return { client, status, cards, cardsFor, reviewRow, anchored, runRow, op, local };
 }
 
-test("a due run proposes one review card, and the switch stops and restarts it from either writer", async () => {
+test("a due run proposes one explicitly owned review card, and the switch stops and restarts it from either writer", async () => {
   // A configured schedule of the person's own sits beside the review: an empty list would let the store prune the review's
   // pause row when its entry disappears, which hides whether the fence follows the key (`off` below would look self-healing).
-  const p = project({ roster: { claude: true }, roles: { claude: ["reviewer"] }, local: { schedules: [{ id: "nightly", every: "1d", class: "implement", title: "Nightly check" }], memory: { review: { enabled: true, every: "1h", ...CAPS } } } }), clock = { now: T0 };
-  const h = await start(p, clock);
+  const p = project({ roster: { claude: true }, roles: { claude: ["reviewer"] }, local: { schedules: [{ id: "nightly", every: "1d", class: "implement", title: "Nightly check" }], memory: { review: { enabled: true, peer: "claude", every: "1h", ...CAPS } } } }), clock = { now: T0 };
+  const h = await start(p, clock, ["claude"]);
   // The review is a schedule the person never wrote out: it has to appear in status beside the one they did.
   await until(async () => (await h.reviewRow()) !== undefined, "status lists the review schedule");
   await until(() => h.anchored(), "the timer recorded the review anchor");
@@ -152,7 +165,7 @@ test("a due run proposes one review card, and the switch stops and restarts it f
   await until(async () => (await h.reviewRow())?.state !== "paused", "on clears a hand-set pause with no config change");
 });
 
-test("a due memory review without a peer or reviewer holder fails before creating an unreserved card", async () => {
+test("a due memory review without a peer or reviewer holder fails before creating a card", async () => {
   const p = project({ local: { memory: { review: { enabled: true, every: "1h", ...CAPS } } } }), clock = { now: T0 };
   const h = await start(p, clock);
   await until(async () => (await h.reviewRow()) !== undefined, "status lists the review schedule");
@@ -164,6 +177,18 @@ test("a due memory review without a peer or reviewer holder fails before creatin
   expect(run.last_error).toContain("memory.review.peer");
   expect(run.last_run).toBeNull();
   expect(run.last_task).toBeNull();
+  expect(h.cards()).toHaveLength(0);
+});
+
+test("a reviewer-role holder is not a memory-review owner fallback", async () => {
+  const p = project({ roster: { claude: true }, roles: { claude: ["reviewer"] }, local: { memory: { review: { enabled: true, every: "1h", ...CAPS } } } }), clock = { now: T0 };
+  const h = await start(p, clock, ["claude"]);
+  await until(async () => (await h.reviewRow()) !== undefined, "status lists the review schedule");
+  await until(() => h.anchored(), "the timer recorded the review anchor");
+  clock.now = T0 + HOUR;
+  await until(() => !!h.runRow()?.last_error, "the due run records the missing explicit owner refusal");
+  expect(h.runRow()).toMatchObject({ last_run: null, last_task: null });
+  expect(h.runRow()?.last_error).toContain("memory.review.peer");
   expect(h.cards()).toHaveLength(0);
 });
 
@@ -181,12 +206,12 @@ test("a custom review schedule without a reviewer holder fails without creating 
   expect(h.cardsFor(id)).toHaveLength(0);
 });
 
-test("a custom profile alias resolving to review reserves the schedule for a rostered reviewer holder", async () => {
+test("a custom profile alias resolving to review reserves the schedule for its explicit owner", async () => {
   const id = "quality-review", p = project({ roster: { claude: true }, roles: { claude: ["reviewer"] }, local: {
     profile_overrides: { classes: { audit_check: "review" } },
-    schedules: [{ id, every: "1h", class: "audit_check", title: "Review quality" }],
+    schedules: [{ id, every: "1h", class: "audit_check", title: "Review quality", owner: "claude" }],
   } }), clock = { now: T0 };
-  const h = await start(p, clock);
+  const h = await start(p, clock, ["claude"]);
   await until(async () => (await h.status()).schedules?.some((row: { id: string }) => row.id === id), "status lists the aliased review schedule");
   await until(() => h.anchored(id), "the timer recorded the alias schedule anchor");
   clock.now = T0 + HOUR;

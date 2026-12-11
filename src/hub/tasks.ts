@@ -104,6 +104,7 @@ import type { Bus } from "./bus.ts";
 import { HUB, newEnvelope, NOTE_KINDS, noteLine, sanitize, USER, type Envelope, type PeerId, type PeerState } from "./envelope.ts";
 import type { PiiVerdict, ScreenItem, ScreenRecord } from "./inference.ts";
 import { assign, classPolicy, expandClassPeers, isRemotePeerId, detectSignals, peerEntry, predictSplit, relayCandidates, writesRepository, ownerRoleOfClass, type Assignment, type InstanceRoutingOptions, type PeerCapabilities, type Routing, type SplitObservation, type SplitPrediction } from "./routing.ts";
+import { reviewOwnerAdmission } from "./review-owner-admission.ts";
 import { ExecutionBudget, type ExecutionBudgetConfig, type ExecutionBudgetDecision, type ExecutionBudgetStatus, type ExecutionUnit } from "./execution-budget.ts";
 import { Cohorts, MAX_REQUESTS, type Cohort, type Completion } from "./cohorts.ts";
 import { realPath } from "./project.ts";
@@ -831,6 +832,7 @@ export class Tasks {
       get isPii() { return host.isPii; },
       get nameable() { return host.nameable; },
       propose: (...args) => host.propose(...args),
+      requireReviewOwnerAdmission: (...args) => host.requireReviewOwnerAdmission(...args),
       get publicMetadataText() { return host.publicMetadataText; },
       recordConsideredAfter: (...args) => host.recordConsideredAfter(...args),
       releaseNotice: (...args) => host.releaseNotice(...args),
@@ -1843,13 +1845,27 @@ export class Tasks {
     return Object.entries(this.d.roles ?? {}).filter(([peer, roles]) => !isRemotePeerId(peer) && Array.isArray(roles) && roles.includes("planner") && this.d.bus.isRostered(peer)).map(([peer]) => peer).sort();
   }
 
-  /**
-   * #2004 items 3-4: the `reviewer` role is audit-only and a `[classes.review]` table routes nothing, so hub-authored review-class work
-   * (a security audit, a scheduled memory review) names one of these peers instead of being left unowned. Same settled role map and
-   * roster restriction as `plannerHolders`, so the board and `ahub roles` agree on who may hold it.
-   */
-  reviewHolders(): PeerId[] {
-    return Object.entries(this.d.roles ?? {}).filter(([peer, roles]) => !isRemotePeerId(peer) && Array.isArray(roles) && roles.includes("reviewer") && this.d.bus.isRostered(peer)).map(([peer]) => peer).sort();
+  /** Check a named review-class owner with the same pure assignment policy used after proposal. */
+  requireReviewOwnerAdmission(input: { title: string; detail: string; class: TaskClass; owner: PeerId; refs?: TaskRefs; signals?: readonly string[] }, options: { ignoreTransientAvailability?: boolean } = {}): PeerId {
+    const refs = input.refs ?? {};
+    const signals = input.signals ? [...input.signals] : this.signalsFor({ title: input.title, detail: input.detail, refs });
+    const states = this.states();
+    // A late preflight still checks stable owner rules and current capacity; the ordinary assignment and audit cleanup own races in attachment or pause state.
+    if (options.ignoreTransientAvailability) states[input.owner] = "idle";
+    const reason = reviewOwnerAdmission({
+      class: input.class,
+      title: input.title,
+      detail: input.detail,
+      refs,
+      signals,
+      reserved: null,
+      state: "proposed",
+    }, input.owner, states, this.d.routing(), this.weights(input.class));
+    if (reason) {
+      // refusal:by-design world-action: the person must configure or attach an explicit owner that passes assignment admission.
+      throw new PreEffectToolRefusal(`review-class owner ${input.owner} is not eligible (${reason}); set an eligible explicit owner in the schedule, folder trigger, or --auditor, then retry`);
+    }
+    return input.owner;
   }
 
   private weights(cls: TaskClass, task?: Task, projectedHealth?: ReturnType<Tasks["health"]>) {
@@ -4465,23 +4481,30 @@ export class Tasks {
     // The same fence also reads the schedule's pause generation (#335): a person who paused or resumed it after this run was admitted has changed what should happen,
     // so the run writes nothing. A timer run that finds it paused or resumed meanwhile is dropped (the next pass decides); a person's own run never races its own command.
     const admitted = store.epoch(entry.id);
-    let overtaken = false, changed = false;
+    let overtaken = false, changed = false, baseClass: TaskClass | undefined, owner: PeerId | undefined;
+    const detail = scheduledDetail(entry);
     const fence = () => {
       const reason = hold(); if (reason) overtaken = true;
+      if (!reason && baseClass === "review" && owner) {
+        try { this.requireReviewOwnerAdmission({ title: entry.title, detail, class: baseClass, owner }); }
+        catch (error) { return error instanceof Error ? error.message : "review-class owner admission failed"; }
+      }
       if (!reason && !manual && store.epoch(entry.id) !== admitted) { changed = true; return "the schedule was paused or resumed"; }
       return reason;
     };
     try {
-      // #2004: review-class routing chooses no owner; resolve profile aliases before using an explicit owner or reviewer-holder fallback.
-      const baseClass = profileClass(entry.class, this.d.profileData ?? this.d.profile);
-      const owner = entry.owner ?? (baseClass === "review" ? this.reviewHolders()[0] : undefined);
-      if (entry.id === MEMORY_REVIEW_SCHEDULE_ID && !owner) throw new PreEffectToolRefusal("memory.review.peer has no eligible peer; set it to a rostered peer or add a rostered reviewer holder, then run ahub schedule run memory-review");
-      if (entry.id === MEMORY_REVIEW_SCHEDULE_ID && owner && !this.d.bus.isRostered(owner)) throw new PreEffectToolRefusal("memory.review.peer must name a rostered peer; update it or add a reviewer holder, then run ahub schedule run memory-review");
-      // refusal:by-design world-action: the person must edit machine-local executable schedule config or roster an owner.
-      if (baseClass === "review" && !owner) throw new PreEffectToolRefusal(`schedule ${entry.id} uses review class but has no owner; set its owner or add a rostered reviewer holder`);
-      // refusal:by-design world-action: the person must roster the configured owner before the timer creates review work.
-      if (baseClass === "review" && owner && !this.d.bus.isRostered(owner)) throw new PreEffectToolRefusal(`schedule ${entry.id} owner must be rostered for review-class work`);
-      const task = await this.propose(HUB, { title: entry.title, detail: scheduledDetail(entry), class: entry.class, backlog: entry.queue === "backlog",
+      // #2004: review-class routing chooses no owner; its producer must name an eligible owner explicitly.
+      baseClass = profileClass(entry.class, this.d.profileData ?? this.d.profile);
+      owner = entry.owner;
+      if (baseClass === "review" && !owner) {
+        // refusal:by-design world-action: the person must set the machine-local schedule owner before it can create review-class work.
+        const next = entry.id === MEMORY_REVIEW_SCHEDULE_ID
+          ? "set memory.review.peer to an eligible peer, then run ahub schedule run memory-review"
+          : `set an explicit owner for schedule ${entry.id}, then run ahub schedule run ${entry.id}`;
+        throw new PreEffectToolRefusal(`review-class schedule ${entry.id} has no explicit owner; ${next}`);
+      }
+      if (baseClass === "review" && owner) this.requireReviewOwnerAdmission({ title: entry.title, detail, class: baseClass, owner });
+      const task = await this.propose(HUB, { title: entry.title, detail, class: entry.class, backlog: entry.queue === "backlog",
         ...(owner ? { owner } : {}) }, undefined, undefined, fence);
       store.ran(entry.id, now, task.id);
       return { id: entry.id, outcome: "ran", task: task.id };
@@ -4586,13 +4609,24 @@ export class Tasks {
     for (const file of fresh) {
       if (tasks.length >= MAX_NEW_PER_POLL || hold()) break;
       if (!store.isNew(entry.id, file.sha256)) { store.observe(entry.id, file, now); continue; } // a duplicate found inside the loop: recorded, never a second task
-      let overtaken = false;
-      const fence = () => { const reason = hold(); if (reason) overtaken = true; return reason; };
+      let overtaken = false, baseClass: TaskClass | undefined, owner: PeerId | undefined;
+      const admissionDetail = folderDetail(entry, "src:0000000000000000");
+      const fence = () => {
+        const reason = hold(); if (reason) { overtaken = true; return reason; }
+        if (baseClass === "review" && owner) {
+          try { this.requireReviewOwnerAdmission({ title: entry.title, detail: admissionDetail, class: baseClass, owner }); }
+          catch (error) { return error instanceof Error ? error.message : "review-class owner admission failed"; }
+        }
+        return undefined;
+      };
       try {
-        const baseClass = profileClass(entry.class, this.d.profileData ?? this.d.profile);
-        const owner = entry.owner ?? (baseClass === "review" ? this.reviewHolders()[0] : undefined);
-        // refusal:by-design world-action: the person must edit machine-local executable folder config or roster an owner.
-        if (baseClass === "review" && (!owner || !this.d.bus.isRostered(owner))) throw new PreEffectToolRefusal(`folder trigger ${entry.id} uses review class but has no rostered owner; set its owner or add a rostered reviewer holder`);
+        baseClass = profileClass(entry.class, this.d.profileData ?? this.d.profile);
+        owner = entry.owner;
+        if (baseClass === "review" && !owner) {
+          // refusal:by-design world-action: the person must set the machine-local folder-trigger owner before the file can make a task.
+          throw new PreEffectToolRefusal(`review-class folder trigger ${entry.id} has no explicit owner; set its owner in folder_triggers, then retry`);
+        }
+        if (baseClass === "review" && owner) this.requireReviewOwnerAdmission({ title: entry.title, detail: admissionDetail, class: baseClass, owner });
         const source = register(file);
         const task = await this.propose(HUB, { title: entry.title, detail: folderDetail(entry, source.id), class: entry.class, backlog: entry.queue === "backlog", ...(owner ? { owner } : {}) }, undefined, undefined, fence);
         store.record(entry.id, file, task.id, now);
