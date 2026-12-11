@@ -3,7 +3,7 @@
 type FixedPiAlias = "dgx/coding" | "dgx/fast" | "mlx/fast";
 type PiLaunchAlias = FixedPiAlias | "hub/auto";
 
-export interface PiLaunchRouteInput {
+interface PiLaunchRouteInput {
   readonly model?: string;
   readonly backend: "auto" | "dgx" | "mlx";
   readonly taskClass?: string;
