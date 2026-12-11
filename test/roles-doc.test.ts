@@ -92,7 +92,7 @@ test("AC7: the qwen-led row says out loud that no agent conducts, and the loader
   expect(DOC).toContain("**no agent conducts**");
 });
 
-test("AC7: the person-led combination warns on purpose: no planner is rostered and reviews go to the person", () => {
+test("AC7: the person-led combination warns on purpose: no planner is rostered and no reviewer is needed", () => {
   const dir = mkdtempSync(join(tmpdir(), "ahub-roles-doc-person-")); dirs.push(dir);
   mkdirSync(join(dir, ".agenthub"));
   writeFileSync(join(dir, ".agenthub", "config.json"), JSON.stringify({ ...COMBINATIONS["person-led"].config, pi: { enabled: true }, memory: { enabled: false } }));
@@ -100,7 +100,7 @@ test("AC7: the person-led combination warns on purpose: no planner is rostered a
   const row = rolesRow({ roles: config.roles, startMode: () => undefined, rostered: peer => rosterAllows(config.roster, peer, config.pi.enabled, scope.instances, scope.catalog) });
   expect(row.ok).toBeUndefined();
   expect(row.detail).toContain("no rostered planner is eligible");
-  expect(row.detail).toContain("reviews go to the person");
+  expect(row.detail).not.toContain("reviews go to the person");
   expect(DOC).toContain("which is this combination's intent");
 });
 
