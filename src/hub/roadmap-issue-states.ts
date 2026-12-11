@@ -2,17 +2,40 @@ import type { SdlcGh } from "./sdlc.ts";
 
 type IssueState = "open" | "closed";
 
+/** The GitHub label that marks an issue as deliberately open, so drift rule 2 leaves it alone (#2118). Fixed, never a setting. */
+const TRACKING_LABEL = "tracking";
+
+/** What one roadmap issue ref resolves to: its state, and whether it carries the tracking label (undefined when its label data is unreadable). */
+interface IssueEvidence { state: IssueState; tracking: boolean | undefined }
+
 const ROADMAP_ISSUE_CEILING = 1000;
 export const GRAPHQL_CHUNK = 50;
 
-interface GraphqlIssue { number: number; state: "OPEN" | "CLOSED"; milestone: number | null }
+interface GraphqlIssue { number: number; state: "OPEN" | "CLOSED"; milestone: number | null; tracking: boolean | undefined }
 
 /** One literal read-only query for up to 50 integer issue aliases of one repository (`graphqlQueryOnly`-compatible). */
 function graphqlIssueArgs(repo: string, numbers: readonly number[]): string[] {
   const slash = repo.indexOf("/");
   if (slash < 1 || numbers.length < 1 || numbers.length > GRAPHQL_CHUNK || numbers.some(n => !Number.isSafeInteger(n) || n < 1)) throw new Error("invalid graphql issue chunk");
-  const fields = numbers.map(n => `i${n}:issue(number:${n}){number url state milestone{number}}`).join(" ");
+  // #2118: labels ride in the same chunk as the state. `first: 50` is a hard bound; `pageInfo.hasNextPage` makes an issue whose label list was cut
+  // unreadable for tracking rather than untracked, so a long-labelled issue can never pass for a plain one.
+  const fields = numbers.map(n => `i${n}:issue(number:${n}){number url state milestone{number} labels(first:50){pageInfo{hasNextPage} nodes{name}}}`).join(" ");
   return ["api", "graphql", "--hostname", "github.com", "-f", `query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){${fields}}}`, "-f", `owner=${repo.slice(0, slash)}`, "-f", `name=${repo.slice(slash + 1)}`];
+}
+
+/**
+ * #2118: the tracking flag from one issue's label data. Unreadable, malformed, cut by the page bound or absent data is undefined (rule 2 unknown for
+ * that ref), never false: a chunk that cannot list the labels must not read as "this issue is not tracking".
+ */
+function trackingLabel(labels: unknown): boolean | undefined {
+  if (!labels || typeof labels !== "object" || Array.isArray(labels)) return undefined;
+  const row = labels as Record<string, unknown>, nodes = row.nodes, pageInfo = row.pageInfo;
+  if (!Array.isArray(nodes) || !pageInfo || typeof pageInfo !== "object" || Array.isArray(pageInfo)) return undefined;
+  if (typeof (pageInfo as Record<string, unknown>).hasNextPage !== "boolean") return undefined;
+  if ((pageInfo as { hasNextPage: boolean }).hasNextPage) return undefined;
+  if (!nodes.every(node => !!node && typeof node === "object" && !Array.isArray(node) && typeof (node as Record<string, unknown>).name === "string")) return undefined;
+  // GitHub label names compare case-insensitively: `Tracking` marks the same issue as `tracking`.
+  return nodes.some(node => (node as { name: string }).name.toLowerCase() === TRACKING_LABEL);
 }
 
 /**
@@ -41,15 +64,20 @@ export async function readGraphqlIssueChunk(repo: string, numbers: readonly numb
       const r = row as Record<string, unknown>, ms = r.milestone;
       if (r.number !== n || typeof r.url !== "string" || r.url.toLowerCase() !== `https://github.com/${repo.toLowerCase()}/issues/${n}` || r.state !== "OPEN" && r.state !== "CLOSED") return undefined;
       if (ms !== null && (!ms || typeof ms !== "object" || !Number.isSafeInteger((ms as Record<string, unknown>).number))) return undefined;
-      out.set(n, { number: n, state: r.state, milestone: ms === null ? null : (ms as { number: number }).number });
+      out.set(n, { number: n, state: r.state, milestone: ms === null ? null : (ms as { number: number }).number, tracking: trackingLabel(r.labels) });
     }
     return out;
   } catch { return undefined; }
 }
 
+/** The state-only projection `roadmapExport` renders: the generated page never carries label data (#2118). */
+export function issueStateMap(states: ReadonlyMap<string, IssueEvidence>): Map<string, IssueState> {
+  return new Map([...states].map(([ref, row]) => [ref, row.state] as const));
+}
+
 /** Live evidence for one roadmap snapshot. Missing keys are unknown. */
-export async function roadmapIssueStates(refs: ReadonlySet<string>, gh: SdlcGh, current: () => void): Promise<Map<string, IssueState>> {
-  const pending = [...refs].sort().slice(0, ROADMAP_ISSUE_CEILING), states = new Map<string, IssueState>();
+export async function roadmapIssueStates(refs: ReadonlySet<string>, gh: SdlcGh, current: () => void): Promise<Map<string, IssueEvidence>> {
+  const pending = [...refs].sort().slice(0, ROADMAP_ISSUE_CEILING), states = new Map<string, IssueEvidence>();
   const groups = new Map<string, number[]>();
   for (const ref of pending) {
     const match = /^([A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100})#([1-9][0-9]*)$/.exec(ref);
@@ -71,7 +99,7 @@ export async function roadmapIssueStates(refs: ReadonlySet<string>, gh: SdlcGh, 
         current();
         if (found && performance.now() < deadline) for (const [n, issue] of found) {
           // Keys keep the caller's spelling: match by lowercase repo.
-          for (const ref of pending) if (ref.toLowerCase() === `${chunk.repo}#${n}`) states.set(ref, issue.state === "CLOSED" ? "closed" : "open");
+          for (const ref of pending) if (ref.toLowerCase() === `${chunk.repo}#${n}`) states.set(ref, { state: issue.state === "CLOSED" ? "closed" : "open", tracking: issue.tracking });
         }
       }
     } catch (error) {

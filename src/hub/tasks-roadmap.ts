@@ -1,11 +1,11 @@
 // #1830 S4b: the roadmap and milestone methods of `Tasks` that read, edit, export, check and sync the milestone tree, moved whole. `Tasks` builds one `RoadmapDomain` with its deps and an explicit host (the callbacks the moved
 // bodies reach), keeps a one-line delegating method for each member it, the planning half (`tasks-roadmap-plan.ts`) or a caller still uses, and stays the only board writer. No module-level state: the spec cache lives on the instance.
 import { instructedHistory } from "./instructed-exact.ts";
-import { parseMilestoneInput, parseMilestonePatch, milestoneId, milestoneRevision, milestoneLinkRef, githubRepo, MILESTONE_STATES, type Milestone, type MilestoneLinkKind, type MilestonePatch, type MilestoneState } from "./roadmap.ts";
+import { parseMilestoneInput, parseMilestonePatch, milestoneId, milestoneRevision, milestoneLinkRef, githubRepo, specAckSinceEpoch, MILESTONE_STATES, type Milestone, type MilestoneLinkKind, type MilestonePatch, type MilestoneState } from "./roadmap.ts";
 import { milestoneViews, type MilestoneView, type RoadmapSnapshot } from "./roadmap-view.ts";
 import { type MirrorScope, readMirrorSnapshot, planRoadmapMirror, recoverMirrorBinding } from "./roadmap-sync.ts";
 import { roadmapExport } from "./roadmap-export.ts";
-import { roadmapIssueStates } from "./roadmap-issue-states.ts";
+import { issueStateMap, roadmapIssueStates } from "./roadmap-issue-states.ts";
 import { checkRoadmap, type DriftMilestone, type RoadmapDrift } from "./roadmap-check.ts";
 import { withTree, type ReadyToClose, type TreeRollup } from "./roadmap-unplaced.ts";
 import { createHash } from "node:crypto";
@@ -271,7 +271,7 @@ export class RoadmapDomain {
     };
     const issueStates = await roadmapIssueStates(refs, this.roadmapGh(), current);
     current();
-    const rendered = roadmapExport(views, issueStates);
+    const rendered = roadmapExport(views, issueStateMap(issueStates));
     const repo = input.issue === undefined ? undefined : this.roadmapRepository();
     const call = repo === undefined ? undefined : ["api", `repos/${repo}/issues/${input.issue}`, "--hostname", "github.com", "--method", "PATCH", "-f", `body=${rendered.markdown}`];
     const fingerprint = createHash("sha256").update(JSON.stringify({ repo: repo ?? null, issue: input.issue ?? null, markdown: rendered.markdown })).digest("hex");
@@ -304,7 +304,7 @@ export class RoadmapDomain {
     const sameViews = () => { const key = boardKey(); if (key === checkedKey) return true; if (snapshot(this.milestoneList(by, specs)) !== evidence) return false; checkedKey = key; return true; };
     const current = () => { check(); this.roadmapReadAuthority(by); if (!sameViews() || JSON.stringify(this.d.roadmapConfig?.() ?? { github_mirror: false, github_write: "off" }) !== JSON.stringify(config) || JSON.stringify([this.d.routing(), this.d.piiPaths, this.d.deny]) !== privacy) throw new PreEffectToolRefusal("roadmap or privacy policy changed while checking; retry ahub roadmap check"); };
     const issueStates = await roadmapIssueStates(this.roadmapIssueRefs(views), this.roadmapGh(), current);
-    const rendered = roadmapExport(views, issueStates), exportStates: (boolean | undefined)[] = [];
+    const rendered = roadmapExport(views, issueStateMap(issueStates)), exportStates: (boolean | undefined)[] = [];
     for (const [path, expected] of [["docs/roadmap.json", rendered.json], ["docs/roadmap.md", rendered.markdown]] as const) {
       try {
         const file = await readGuardedDeliverable(path, { cwd: this.d.cwd, deny: this.d.deny ?? [], private: name => matchesPolicy(this.d.cwd, name, this.d.piiPaths ?? [], true) });
@@ -325,16 +325,17 @@ export class RoadmapDomain {
         const task = this.d.board.get(member.id)!;
         let issue: string | null | undefined;
         try { const source = this.host.planIssueIdentity(task); issue = source ? `${source.repo.toLowerCase()}#${source.issue}` : null; } catch { issue = undefined; }
-        const issueState: "open" | "closed" | "unknown" = issue ? issueStates.get(issue) ?? "unknown" : "unknown";
+        const evidence = issue ? issueStates.get(issue) : undefined;
+        const issueState: "open" | "closed" | "unknown" = evidence?.state ?? "unknown";
         const merge = task.sdlc?.merge?.state === "merged" ? task.sdlc.merge : task.sdlc?.mergeReadback;
         const mergedAt = merge?.state === "merged" ? merge.cost?.mergedAt ?? undefined : task.sdlc?.pr && task.state === "approved" ? undefined : null;
         const report = merge?.state === "merged" ? this.host.currentSpecReport(task) : undefined;
         const unchangedSpecs = mergedAt === null ? [] : report?.complete && report.errors === 0 && !report.truncated && report.head === merge?.head
           ? report.unchanged.filter(row => !row.reason?.trim()).map(row => row.id) : undefined;
-        return { id: task.id, state: task.state, issue, issueState, feature: /^feat(?:\([^)]*\))?:/i.test(task.title), specIssue: !!task.sdlc?.issue, mergedAt, unchangedSpecs };
+        return { id: task.id, state: task.state, issue, issueState, issueTracking: evidence?.tracking, feature: /^feat(?:\([^)]*\))?:/i.test(task.title), specIssue: !!task.sdlc?.issue, mergedAt, unchangedSpecs };
       });
       const children = view.children.map(id => views.find(row => row.id === id));
-      const open = view.tasks.some(row => !["approved", "cancelled"].includes(row.state)) || view.issues.some(row => issueStates.get(row.ref) === "open") || view.releases.some(row => !["shipped", "dropped", "unknown"].includes(row.state)) || children.some(row => row && !["done", "dropped"].includes(row.state));
+      const open = view.tasks.some(row => !["approved", "cancelled"].includes(row.state)) || view.issues.some(row => issueStates.get(row.ref)?.state === "open") || view.releases.some(row => !["shipped", "dropped", "unknown"].includes(row.state)) || children.some(row => row && !["done", "dropped"].includes(row.state));
       const uncertain = !!view.withheld || view.issues.some(row => !issueStates.has(row.ref)) || view.releases.some(row => row.state === "unknown") || children.some(row => !row);
       const merged = view.tasks.some(row => { const task = this.d.board.get(row.id); return task?.sdlc?.merge?.state === "merged" || task?.sdlc?.mergeReadback?.state === "merged"; });
       let mirrorDiff: boolean | undefined;
@@ -351,7 +352,9 @@ export class RoadmapDomain {
       }
       return { id: view.id, state: view.state, tasks, openItems: open ? true : uncertain ? undefined : false, mergedCode: merged ? true : tasks.some(row => row.mergedAt === undefined) ? undefined : false, specs: view.specs, mirrorDiff };
     });
-    current(); return checkRoadmap({ milestones, now: this.d.now?.() ?? Date.now(), closeLagMs: 24 * 60 * 60_000, mirrorEnabled: config.github_mirror, exportMatches }, include);
+    // #2118: roadmap.spec_ack_since bounds rule 5 only; older merges keep their stored reports and are simply not reported.
+    const specAckSince = config.spec_ack_since === undefined ? undefined : specAckSinceEpoch(config.spec_ack_since);
+    current(); return checkRoadmap({ milestones, now: this.d.now?.() ?? Date.now(), closeLagMs: 24 * 60 * 60_000, mirrorEnabled: config.github_mirror, exportMatches, ...(specAckSince !== undefined && Number.isFinite(specAckSince) ? { specAckSince } : {}) }, include);
   }
 
   /** #1741: what the milestone views are built from, apart from config, privacy and the spec report: equal keys build equal views. */

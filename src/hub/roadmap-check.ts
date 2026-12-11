@@ -4,6 +4,8 @@ interface DriftTask {
   feature: boolean; specIssue: boolean | undefined; mergedAt: number | null | undefined;
   /** Unchanged specs without a recorded owner acknowledgement at the merged head. */
   unchangedSpecs: readonly string[] | undefined;
+  /** #2118: the issue carries the fixed `tracking` label (true), does not (false), or its label data was unreadable (undefined/absent). */
+  issueTracking?: boolean | undefined;
 }
 export interface DriftMilestone {
   id: number; state: string; tasks: readonly DriftTask[]; openItems: boolean | undefined;
@@ -14,6 +16,8 @@ export interface DriftMilestone {
 export interface RoadmapDriftInput {
   milestones: readonly DriftMilestone[]; now: number; closeLagMs: number;
   mirrorEnabled: boolean; exportMatches: boolean | undefined;
+  /** #2118: rule 5 reports only tasks merged at or after this epoch ms (`roadmap.spec_ack_since`); absent keeps every merged task. */
+  specAckSince?: number;
 }
 export interface RoadmapDrift {
   rule: number; milestone: number | null; items: string[]; cause: string; remedy: string;
@@ -37,7 +41,10 @@ export function checkRoadmap(input: RoadmapDriftInput, include: (finding: Roadma
         if (task.issue !== null && task.issueState === "closed" && !["approved", "cancelled"].includes(task.state))
           add(1, m.id, item, "closed issue has unfinished task", `ahub task show ${task.id}`);
         if (task.state === "approved" && task.issue !== null && task.issueState === "open") {
-          if (task.mergedAt === undefined) missing.add(2);
+          // #2118: an issue labelled `tracking` is open on purpose; unreadable label data is unknown, never "not tracking".
+          if (task.issueTracking === true) { /* deliberately open */ }
+          else if (task.issueTracking !== false) missing.add(2);
+          else if (task.mergedAt === undefined) missing.add(2);
           else if (task.mergedAt !== null && task.mergedAt <= input.now - input.closeLagMs)
             add(2, m.id, item, "merged task issue remains open", `ahub roadmap show ${m.id}`);
         }
@@ -46,8 +53,10 @@ export function checkRoadmap(input: RoadmapDriftInput, include: (finding: Roadma
       else if (task.feature && !task.specIssue) add(6, m.id, item, "feature task has no spec issue", `ahub task show ${task.id}`);
       if (task.issue === undefined) missing.add(6);
       else if (task.issue === null) add(6, m.id, item, "task has no issue", `ahub task show ${task.id}`);
-      if (task.mergedAt === undefined || task.mergedAt !== null && task.unchangedSpecs === undefined) missing.add(5);
-      else if (task.mergedAt !== null) for (const id of task.unchangedSpecs ?? [])
+      // #2118: a merge before the cutoff is outside the rule altogether, so its missing report is not an unknown either.
+      const beforeCutoff = task.mergedAt !== undefined && task.mergedAt !== null && input.specAckSince !== undefined && task.mergedAt < input.specAckSince;
+      if (!beforeCutoff && (task.mergedAt === undefined || task.mergedAt !== null && task.unchangedSpecs === undefined)) missing.add(5);
+      else if (!beforeCutoff && task.mergedAt !== null) for (const id of task.unchangedSpecs ?? [])
         add(5, m.id, [...item, `spec:${id}`], "merged change did not update covering spec", "ahub specs check");
     }
     if (m.openItems === undefined) missing.add(3);

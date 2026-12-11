@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { configApply, configChanges, SCHEMA_KEYS, validateRawConfig, validateEffectiveConfig, assertReloadTrust, type ConfigLayer } from "../src/hub/config-apply.ts";
+import { ALL_MACHINE_LOCAL } from "../src/hub/config-trust.ts";
 import { parseConfigSources, configSourceTexts } from "../src/hub/config-reload.ts";
 import { DEFAULT_CONFIG, loadConfig, startDaemon } from "../src/hub/daemon.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
@@ -103,9 +104,22 @@ test("#439 every effective block and editable config key has an apply class, res
   }
   expect(configApply("memory.brief_items").applies).toBe("next use");
   expect(configApply("memory.sync_interval_min").applies).toBe("live");
+  // #2118: the roadmap cutoff is a known leaf of the block, takes effect on the reload, and an unknown roadmap key is still refused.
+  expect(configApply("roadmap.spec_ack_since").applies).toBe("live");
+  expect(() => configApply("roadmap.typo")).toThrow();
   for (const key of ["memory.enabled", "memory.native", "memory.worker_url", "memory.short_ttl_days"]) expect(configApply(key).applies).toBe("restart");
   for (const key of ["memory.inject_tokens", "memory.suggest_edges", "memory.preface_unused_after"]) expect(configApply(key).applies).toBe("next use");
   for (const key of ["unknown", "memory.typo", "approvals.typo"]) expect(() => configApply(key)).toThrow();
+});
+
+test("#2118 a reload validates roadmap.spec_ack_since as a known leaf and refuses a calendar-invalid date", () => {
+  const reload = (spec_ack_since: string) => validateEffectiveConfig({ ...DEFAULT_CONFIG, roadmap: { github_mirror: false, github_write: "off", spec_ack_since } });
+  expect(() => reload("2026-01-01")).not.toThrow();
+  expect(() => reload("2026-01-01T00:00:00.050Z")).not.toThrow();
+  expect(() => reload("2026-02-30")).toThrow(/spec_ack_since/);
+  expect(() => validateEffectiveConfig({ ...DEFAULT_CONFIG, roadmap: { github_mirror: false, github_write: "off", spec_ack_since_typo: "2026-01-01" } as never })).toThrow();
+  // Machine-local like the mirror flags: the person sets it in config.local.json, and a committed config.json cannot.
+  expect(ALL_MACHINE_LOCAL).toContain("roadmap.spec_ack_since");
 });
 
 test("#439 raw and effective config reject malformed entire candidates without mutating them", () => {

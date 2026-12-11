@@ -98,7 +98,9 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   optional control bands turn a breach into a backlog card. `ahub roadmap` groups
   work into board-backed milestones with computed task, cached issue, spec and
   train progress; private tasks appear only as counts. Planner/conductor edits
-  are separate from the person's done/dropped decisions ([roadmap](docs/design/roadmap.md)). The dashboard's Roadmap view and the
+  are separate from the person's done/dropped decisions ([roadmap](docs/design/roadmap.md)). `ahub roadmap check` reports drift:
+  an issue the repository keeps open on purpose is skipped by its fixed `tracking` label, and `roadmap.spec_ack_since` bounds the
+  merged-change rule to work merged at or after that date. The dashboard's Roadmap view and the
   console's Roadmap panel show its lanes and progress. Work that belongs to
   another project running agent-hub on this machine goes onto that project's board
   with `ahub task handoff` (agents: `hub_task_handoff`), and its state changes come

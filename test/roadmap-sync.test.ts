@@ -1,12 +1,27 @@
 import { expect, test } from "bun:test";
 import { classifyAction } from "../src/hub/action-class.ts";
 import { planRoadmapMirror, recoverMirrorBinding, readMirrorSnapshot } from "../src/hub/roadmap-sync.ts";
-import { roadmapConfig } from "../src/hub/roadmap.ts";
+import { roadmapConfig, specAckSinceEpoch } from "../src/hub/roadmap.ts";
 
 test("mirror config is disabled by default and refuses unknown fields or authority values", () => {
   expect(roadmapConfig(undefined)).toEqual({ github_mirror: false, github_write: "off" });
   expect(roadmapConfig({ github_mirror: true, github_write: "conductor" })).toEqual({ github_mirror: true, github_write: "conductor" });
   for (const bad of [{ github_write: "planner" }, { github_mirror: "true" }, { unknown: true }]) expect(() => roadmapConfig(bad)).toThrow();
+});
+
+/** #2118: the rule 5 cutoff is a validated ISO-8601 UTC date; an offset, an impossible date or a non-string is a config error. */
+test("roadmap.spec_ack_since takes an ISO-8601 UTC date and refuses anything else", () => {
+  expect(roadmapConfig({ spec_ack_since: "2026-01-01" })).toEqual({ github_mirror: false, github_write: "off", spec_ack_since: "2026-01-01" });
+  expect(roadmapConfig({ github_mirror: true, spec_ack_since: "2026-01-01T00:00:00Z" })).toEqual({ github_mirror: true, github_write: "off", spec_ack_since: "2026-01-01T00:00:00Z" });
+  // A leap day is accepted only in a leap year, and an out-of-range day or hour is refused rather than rolled forward by Date.parse.
+  expect(roadmapConfig({ spec_ack_since: "2024-02-29" }).spec_ack_since).toBe("2024-02-29");
+  // The fraction is the digits the person wrote: .050 is 50 ms, not 500.
+  expect(specAckSinceEpoch("2026-01-01T00:00:00.050Z")).toBe(Date.UTC(2026, 0, 1, 0, 0, 0, 50));
+  expect(specAckSinceEpoch("2026-01-01T00:00:00.500Z")).toBe(Date.UTC(2026, 0, 1, 0, 0, 0, 500));
+  expect(specAckSinceEpoch("2026-01-01T00:00:00.050Z")).not.toBe(specAckSinceEpoch("2026-01-01T00:00:00.500Z"));
+  expect(specAckSinceEpoch("2026-02-30")).toBeUndefined();
+  for (const bad of ["2026-13-01", "2026-01-32", "2026-02-29", "2026-02-30", "2026-04-31", "2026-01-01T24:00:00Z", "2026-01-01T00:00:00+09:00", "yesterday", "", 20260101])
+    expect(() => roadmapConfig({ spec_ack_since: bad })).toThrow(/roadmap\.spec_ack_since must be an ISO-8601 UTC date/);
 });
 
 test("recovery binds only an unambiguous marker, never a matching title", () => {

@@ -1439,7 +1439,7 @@ var init_config_trust = __esm(() => {
     "corpus.paths",
     "invocation"
   ];
-  ALL_MACHINE_LOCAL = [...MACHINE_LOCAL, "instructed", "edit_governance.arm", "roadmap.github_mirror", "roadmap.github_write", "research.runners", "rooms", "tasks.queue_backpressure", "context.max_assignment_used", "action_policy", "protect_instruction_files", "qwen_cmd", "jcode_cmd", "jcode_home", "jcode_mcp_allow", "jcode_provider_profile", "start.agents", "adapters", "adapter_modules", "text_projection", "instances"];
+  ALL_MACHINE_LOCAL = [...MACHINE_LOCAL, "instructed", "edit_governance.arm", "roadmap.github_mirror", "roadmap.github_write", "roadmap.spec_ack_since", "research.runners", "rooms", "tasks.queue_backpressure", "context.max_assignment_used", "action_policy", "protect_instruction_files", "qwen_cmd", "jcode_cmd", "jcode_home", "jcode_mcp_allow", "jcode_provider_profile", "start.agents", "adapters", "adapter_modules", "text_projection", "instances"];
 });
 
 // src/adapters/external-declarations.ts
