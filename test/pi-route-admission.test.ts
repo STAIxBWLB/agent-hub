@@ -14,7 +14,7 @@ import { DeliveryJournal } from "../src/hub/delivery-journal.ts";
 import { OmniRoute } from "../src/omniroute/client.ts";
 import { createRelayRouteProbe } from "../src/models/relay-route-probe.ts";
 import { untilExpectDeadline3000Sleep5P1 } from "./helpers/until.ts";
-import { createPiRouteAdmission, createRouteHolds, piConcreteRoutes, resolvePiLaunchAlias } from "../src/hub/pi-route-admission.ts";
+import { createPiRouteAdmission, createPiRouteBatchKey, createRouteHolds, piConcreteRoutes, resolvePiLaunchAlias } from "../src/hub/pi-route-admission.ts";
 
 const transitions: [string, () => void | Promise<void>][] = [];
 
@@ -31,6 +31,16 @@ test("Pi route admission uses the same launch overrides and class aliases as del
   expect(piConcreteRoutes(resolvePiLaunchAlias(defaults), models)).toEqual(["dgx/coding", "dgx/fast", "mlx/fast"]);
   expect(piConcreteRoutes("hub/auto", models.slice(0, -1))).toEqual(["dgx/coding", "dgx/fast"]);
   expect(piConcreteRoutes("dgx/fast", models)).toEqual(["dgx/fast"]);
+});
+
+test("a task envelope with no current board row fails closed at Pi route admission", () => {
+  const batchKey = createPiRouteBatchKey({
+    effectiveAlias: () => "dgx/coding",
+    routes: () => [],
+    ready: () => true,
+  });
+  expect(batchKey(newEnvelope("hub", "task", { kind: "task", refs: { task: "42" } }), undefined)).toBe(false);
+  expect(batchKey(newEnvelope("hub", "chat"), undefined)).toBeUndefined();
 });
 
 test("a failed alternate holds auto while a healthy fixed route stays eligible", async () => {
@@ -555,7 +565,7 @@ test.each(["published", "unpublished", "withdrawn", "legacy", "storage error"] a
     const openBoard = () => new Board(join(dir, "board.db"));
     let journal = open(), board = openBoard(), retries = 0, unconfirmed = 0;
     const coordinator = (bus: Bus) => createRouteHolds({
-      board, bus, now: Date.now, held: () => false, wantsOffer: task => !task.owner, order: (a, b) => a.id - b.id,
+      board, bus, now: Date.now, held: () => false, wantsOffer: task => !task.owner, waitsFor: () => [], order: (a, b) => a.id - b.id,
       capacityFull: () => false, retry: async () => { retries++; }, cleanup: (_task, run) => run(),
       notify: () => {}, departed: () => {}, unconfirmed: () => { unconfirmed++; },
     });
@@ -650,7 +660,7 @@ transitions.push(["14220900 capacity polling waits 1, 2, 4 and 8 seconds across 
   let now = 0, full = true, offers = 0;
   const checkedAt: number[] = [];
   const hold = createRouteHolds({
-    board, bus, now: () => now, held: () => false, wantsOffer: () => true, order: (a, b) => a.id - b.id,
+    board, bus, now: () => now, held: () => false, wantsOffer: () => true, waitsFor: () => [], order: (a, b) => a.id - b.id,
     capacityFull: () => { checkedAt.push(now); return full; },
     retry: async () => { offers++; },
     cleanup: (_task, run) => run(), notify: () => {}, departed: () => {}, unconfirmed: () => {},
@@ -752,6 +762,177 @@ transitions.push(["eedf259b two owner changes retain a direct proposal until the
     expect(peers.map(peer => peer.offers.filter(env => env.kind === "task").length)).toEqual([0, 0, 1]);
   } finally {
     for (const peer of peers) await peer.stop();
+    bus.closeJournal();
+    board.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}]);
+
+transitions.push(["an open dependency pauses route retries without repeating the dependency notice, and cancellation replaces the route stall", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-route-dependency-cancel-"));
+  const board = new Board(join(dir, "board.db"));
+  const bus = new Bus({ batchMs: 0 });
+  const peer = new RouteOfferPeer("codex");
+  bus.add(peer);
+  const notices: string[] = [];
+  const tasks = new Tasks({ board, bus, cwd: dir, project: "route-probe", routing: () => loadRouting(dir), notify: line => notices.push(line), ownerRouteReady: () => false });
+  try {
+    await peer.start();
+    const dependency = board.propose("user", { title: "pending prerequisite", class: "implement" });
+    const task = await tasks.propose("user", { title: "route held dependent", class: "implement", owner: "codex" });
+    expect(board.stall(task.id)?.cause.code).toBe("route_unavailable");
+    board.plan(task.id, "user", { deps: [dependency.id] }, task.planningRevision ?? 0, "wait for prerequisite");
+
+    await tasks.retryRouteOffers();
+    await tasks.retryRouteOffers();
+    expect(notices.filter(line => line.includes(`waits for #${dependency.id}`))).toHaveLength(0);
+    expect(board.stall(task.id)?.cause.code).toBe("route_unavailable");
+
+    await tasks.cancel(dependency.id, "user", { reason: "prerequisite cancelled" });
+    expect(board.stall(task.id)?.cause).toMatchObject({ kind: "cancelled-dependency", dependency: dependency.id, code: "cancelled" });
+    await tasks.retryRouteOffers();
+    expect(peer.offers.filter(env => env.refs?.task === String(task.id))).toHaveLength(0);
+    expect(board.stall(task.id)?.cause.kind).toBe("cancelled-dependency");
+  } finally {
+    await peer.stop();
+    bus.closeJournal();
+    board.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}]);
+
+transitions.push(["a route-held proposal retries once its open dependency is approved", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-route-dependency-ready-"));
+  const board = new Board(join(dir, "board.db"));
+  const bus = new Bus({ batchMs: 0 });
+  const peer = new RouteOfferPeer("codex");
+  bus.add(peer);
+  let ready = false;
+  const tasks = new Tasks({ board, bus, cwd: dir, project: "route-probe", routing: () => loadRouting(dir), notify: () => {}, ownerRouteReady: () => ready });
+  try {
+    await peer.start();
+    const dependency = board.propose("user", { title: "prerequisite to finish", class: "implement" });
+    const task = await tasks.propose("user", { title: "dependent route offer", class: "implement", owner: "codex" });
+    board.plan(task.id, "user", { deps: [dependency.id] }, task.planningRevision ?? 0, "wait for prerequisite");
+    await tasks.retryRouteOffers();
+    expect(board.stall(task.id)?.cause.code).toBe("route_unavailable");
+    expect(peer.offers.filter(env => env.refs?.task === String(task.id))).toHaveLength(0);
+
+    board.update(dependency.id, "user", "assigned", { owner: "codex" });
+    board.update(dependency.id, "codex", "accepted", { state: "in_progress" });
+    board.update(dependency.id, "codex", "done", { state: "in_review" });
+    board.update(dependency.id, "user", "approved", { state: "approved" });
+    ready = true;
+    await tasks.retryRouteOffers();
+    await untilExpectDeadline3000Sleep5P1(() => peer.offers.some(env => env.refs?.task === String(task.id)));
+    expect(board.get(task.id)?.owner).toBe("codex");
+    expect(peer.offers.filter(env => env.refs?.task === String(task.id))).toHaveLength(1);
+    expect(board.stall(task.id)).toBeUndefined();
+  } finally {
+    await peer.stop();
+    bus.closeJournal();
+    board.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}]);
+
+transitions.push(["person-hold and manual unassignment clear route holds that no longer want an offer", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-route-person-run-"));
+  const board = new Board(join(dir, "board.db"));
+  const bus = new Bus({ batchMs: 0 });
+  const peer = new RouteOfferPeer("codex");
+  bus.add(peer);
+  const tasks = new Tasks({ board, bus, cwd: dir, project: "route-probe", routing: () => loadRouting(dir), notify: () => {}, ownerRouteReady: () => false });
+  try {
+    await peer.start();
+    const personHeld = await tasks.propose("user", { title: "person must run", class: "implement", owner: "codex" });
+    const manuallyUnassigned = await tasks.propose("user", { title: "person moved this task", class: "implement", owner: "codex" });
+    expect(board.stall(personHeld.id)?.cause.code).toBe("route_unavailable");
+    expect(board.stall(manuallyUnassigned.id)?.cause.code).toBe("route_unavailable");
+    board.plan(personHeld.id, "user", { needsPerson: true }, personHeld.planningRevision ?? 0, "person hold");
+    board.update(manuallyUnassigned.id, "user", "unassigned", { owner: null }, "manual person-run step", { reason: "manual" });
+
+    await tasks.releaseReady();
+    await tasks.retryRouteOffers();
+    expect(board.stall(personHeld.id)).toBeUndefined();
+    expect(board.stall(manuallyUnassigned.id)).toBeUndefined();
+    expect(tasks.hasRetainedRouteHolds()).toBe(false);
+    expect(peer.offers.filter(env => env.refs?.task === String(personHeld.id) || env.refs?.task === String(manuallyUnassigned.id))).toHaveLength(0);
+  } finally {
+    await peer.stop();
+    bus.closeJournal();
+    board.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}]);
+
+transitions.push(["expired caller authority stops a route-gated proposal after its brief await", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-route-request-fence-"));
+  const board = new Board(join(dir, "board.db"));
+  const bus = new Bus({ batchMs: 0 });
+  const peer = new RouteOfferPeer("codex");
+  bus.add(peer);
+  let requestLive = true;
+  const tasks = new Tasks({ board, bus, cwd: dir, project: "route-probe", routing: () => loadRouting(dir), notify: () => {}, ownerRouteReady: () => true,
+    briefs: { forTask: async () => { requestLive = false; return "brief"; } } as never });
+  try {
+    await peer.start();
+    await expect(tasks.propose("user", { title: "proposal after authority expiry", class: "implement", owner: "codex" }, undefined, undefined,
+      () => requestLive ? undefined : "caller authority expired")).rejects.toThrow("caller authority expired");
+    const task = board.list().find(row => row.title === "proposal after authority expiry");
+    expect(task).toMatchObject({ state: "proposed", owner: null });
+    expect(peer.offers.filter(env => env.refs?.task === String(task?.id))).toHaveLength(0);
+  } finally {
+    await peer.stop();
+    bus.closeJournal();
+    board.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}]);
+
+transitions.push(["a queued offer rechecks the live model override and delivers once after its route probe passes", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-pi-queued-override-"));
+  const board = new Board(join(dir, "board.db"));
+  const bus = new Bus({ batchMs: 0 });
+  let override = "dgx/coding";
+  const peer = new class extends RouteOfferPeer {
+    readonly aliases: string[] = [];
+    async deliver(envs: Envelope[]) { this.aliases.push(override); await super.deliver(envs); }
+  }("pi");
+  bus.add(peer);
+  let resolveProbe!: (result: "ok" | "failed" | "skip") => void;
+  const probes: string[] = [];
+  const admission = createPiRouteAdmission({ now: () => 0, successMs: 60_000, retryMs: 5_000,
+    onSettled: (_key, result) => { if (result === "ok") bus.wake(peer.id); } });
+  const batchKey = createPiRouteBatchKey({
+    effectiveAlias: () => override,
+    routes: (_task, alias) => [{ key: alias, probe: () => { probes.push(alias); return new Promise(resolve => { resolveProbe = resolve; }); } }],
+    ready: routes => admission.ready(routes),
+  });
+  try {
+    await peer.start();
+    const task = board.propose("user", { title: "queued under a changing model", class: "implement" });
+    (peer as unknown as { batchKey: (env: Envelope) => string | undefined | false }).batchKey = env => batchKey(env, env.refs?.task === String(task.id) ? task : undefined);
+    const env = newEnvelope("hub", "queued Pi offer", { to: [peer.id], kind: "task", refs: { task: String(task.id) } });
+    bus.pause(peer.id);
+    bus.publish(env);
+    expect(bus.queued(peer.id)).toBe(1);
+    override = "mlx/fast";
+    bus.resume(peer.id);
+    await untilExpectDeadline3000Sleep5P1(() => probes.includes("mlx/fast"));
+    expect(peer.aliases).toEqual([]);
+    expect(bus.queued(peer.id)).toBe(1);
+
+    resolveProbe("ok");
+    await untilExpectDeadline3000Sleep5P1(() => peer.aliases.length === 1);
+    expect(peer.aliases).toEqual(["mlx/fast"]);
+    expect(peer.offers.filter(item => item.id === env.id)).toHaveLength(1);
+    expect(bus.queued(peer.id)).toBe(0);
+    bus.wake(peer.id);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(peer.aliases).toEqual(["mlx/fast"]);
+  } finally {
+    await peer.stop();
     bus.closeJournal();
     board.close();
     rmSync(dir, { recursive: true, force: true });

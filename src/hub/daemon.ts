@@ -34,7 +34,7 @@ import { createDaemonStartupMemory } from "./daemon-startup-memory.ts";
 import { createStartupResearch } from "./daemon-startup-research.ts";
 import { hostedControlWebSocket, type HostLaunchOptions } from "./host.ts";
 import { PiRestartLedger, piExitReason, piRestartableReason } from "./pi-exit-policy.ts";
-import { createPiRouteAdmission, piConcreteRoutes, resolvePiLaunchAlias, type RouteProbe } from "./pi-route-admission.ts";
+import { createPiRouteAdmission, createPiRouteBatchKey, piConcreteRoutes, resolvePiLaunchAlias, type RouteProbe } from "./pi-route-admission.ts";
 import { PeerActivityTracker } from "./peer-activity.ts";
 import { TriageAdec } from "./adec-triage.ts";
 import { TaskModelAdec } from "./adec-task-model.ts";
@@ -1964,8 +1964,17 @@ export async function startDaemon(opts: DaemonOptions) {
       ...(row.model ? { pickedModel: row.model } : {}), ...(row.effort ? { pickedEffort: row.effort } : {}) }),
   });
   const piRoutes = new WeakMap<PeerAdapter, (task: Task) => readonly RouteProbe[]>();
-  const retryPiOffers = (wake = true) => void tasks.retryRouteOffers(wake).catch(() => log("Pi route retry failed; inspect ahub doctor and retry"));
-  const piRouteAdmission = createPiRouteAdmission({ now: Date.now, successMs: 60_000, retryMs: 5_000, onSettled: () => retryPiOffers() });
+  const wakeQueuedPiOffers = () => {
+    for (const peer of bus.peers.keys()) bus.wake(peer);
+  };
+  const retryPiOffers = (wake = true) => {
+    wakeQueuedPiOffers();
+    void tasks.retryRouteOffers(wake).catch(() => log("Pi route retry failed; inspect ahub doctor and retry"));
+  };
+  const piRouteAdmission = createPiRouteAdmission({ now: Date.now, successMs: 60_000, retryMs: 5_000, onSettled: (_key, result) => {
+    if (result === "ok") wakeQueuedPiOffers();
+    void tasks.retryRouteOffers().catch(() => log("Pi route retry failed; inspect ahub doctor and retry"));
+  } });
   const tasks: Tasks = new Tasks({
     taskTokens: () => Object.fromEntries(usageRollup.query({ by: "task" }).rows.flatMap(row => /^\d+$/.test(row.key) ? [[Number(row.key), row.counted.value]] : [])),
     ownerQuestionWait: (task, peer) => taskPortsRuntime.questionStore?.ownerWait(task, peer),
@@ -4768,6 +4777,7 @@ export async function startDaemon(opts: DaemonOptions) {
     if (preview.action === "set" && !modelTokenAvailable(preview.peer, preview.model!)) return modelFailure("requested model is not advertised by this receipt-verified ACP session; inspect native model choices and retry");
     const previousModel = modelOverrides.get(preview.peer)?.model ?? null;
     if (preview.action === "set") modelOverrides.set(preview.peer, preview.model!); else modelOverrides.clear(preview.peer);
+    bus.wake(preview.peer);
     const audited = event({ type: "model_change", peer: preview.peer, previousModel, model: preview.model ?? null, by: "person", source: grant.source,
       appliesFrom: "next_turn", ...(preview.afterTurn ? { afterTurn: preview.afterTurn } : {}) });
     writeStatus();
@@ -5967,6 +5977,11 @@ export async function startDaemon(opts: DaemonOptions) {
         return modelOverrides.get(peer)?.model ?? baseline;
       };
       const taskForEnvelope = (env?: Envelope) => env?.refs?.task ? board.get(Number(env.refs.task)) : undefined;
+      const routeBatchKey = createPiRouteBatchKey({
+        effectiveAlias: task => resolveEffectiveAlias(task),
+        routes: (_task, alias) => piConcreteRoutes(alias, modelRelay.models).map(modelRelay.routeProbe),
+        ready: routes => piRouteAdmission.ready(routes),
+      });
       startCurrent?.();
       if (!declarations[peer]) globalModelRelay(modelRelay);
       const nativeRoot = nativeStateDir(peer);
@@ -6101,16 +6116,12 @@ export async function startDaemon(opts: DaemonOptions) {
           } catch { /* a ledger refusal has no observed process exit */ }
           return { text: result, exitCode: null };
         },
-        batchKey: env => {
-          if (!env.refs?.task) return undefined;
-          try { return resolveEffectiveAlias(taskForEnvelope(env)); }
-          catch { return `unresolved:${env.refs.task}`; }
-        },
+        batchKey: env => routeBatchKey(env, taskForEnvelope(env)),
         selectModel: async (envs) => {
           piReply = replyParent(envs);
           const policy = tasks.turnPolicy(envs);
           if (policy?.pii || envs.some((e) => e.private)) throw new Error("PII work is restricted to the local peer");
-          return resolveLaunchAlias(taskForEnvelope(envs.find(env => env.refs?.task)));
+          return resolveEffectiveAlias(taskForEnvelope(envs.find(env => env.refs?.task)));
         },
         onExit: (exit) => {
           const cause = exit.signal ? `signal ${exit.signal}` : exit.code !== null ? `code ${exit.code}` : exit.cause;

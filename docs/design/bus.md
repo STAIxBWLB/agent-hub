@@ -352,3 +352,23 @@ Absent evidence proves non-publication only under the same coverage fence.
 Legacy data, a different fence, mismatched identity and storage errors yield
 unknown. The hub keeps the hold and reports unconfirmed delivery in that case.
 A withdrawn or unpublished offer can be retried while the task still wants one.
+
+## Pi batch route admission
+
+Before a queued Pi task batch starts, `batchKey` rechecks the task's effective
+launch alias, including a live next-turn model override, against fresh probes
+for its concrete routes. A task batch waits if any required route lacks a fresh
+successful probe (pending, expired, failed or unknown); skipped routes are not
+required. A missing task row or empty route set also holds admission. The bus
+keeps the batch and preface queued and records no attempt or delivery handoff;
+this queue hold does not create a task stall. Task envelopes with different
+effective aliases remain in separate batches. If an asynchronous preparation
+step runs, the bus rechecks the keys before durable handoff.
+
+A successful route probe and a changed next-turn model override wake the
+batch-keyed queue. Pi samples the same effective alias for model selection at
+the start of the turn. This admission check is separate from a persisted
+`route_unavailable` task stall, which holds an offer until its assignment
+route can be retried. Open dependencies pause those offer retries without
+repeated notices; cancellation can replace the route stall, and person-run
+work clears a stall that no longer wants an agent offer.

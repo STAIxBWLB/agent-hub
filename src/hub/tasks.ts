@@ -653,6 +653,7 @@ export class Tasks {
       board: this.d.board, bus: this.d.bus,
       held: () => this.schedulesHeld(),
       wantsOffer: task => this.routeOfferPending(task),
+      waitsFor: task => this.waitsFor(task),
       order: this.readyOrder,
       now: d.now ?? Date.now,
       capacityFull: (task, peer) => this.hubOfferFull(task).includes(peer),
@@ -2786,7 +2787,10 @@ export class Tasks {
       return this.d.board.update(task.id, HUB, "blocked", {}, `waits for ${still.map((id) => `#${id}`).join(", ")}`);
     }
     // Naming yourself is a claim: the work is already yours, so no offer comes back to you (paper: Agensh CLAIM, #68).
-    return await this.assignOwner(task, by, input.owner ? { candidates: [input.owner], namedOwner: input.owner, claim: input.owner === by } : {});
+    // A host-created companion may satisfy its caller's pre-write fence (surveyOpen is true after a survey is created).
+    // Keep checking caller authority during assignment without rerunning that consumed fence.
+    const assignmentCheck = hostCreatedHook ? this.requestCheck(by) : requestCheck;
+    return await this.assignOwner(task, by, { ...(input.owner ? { candidates: [input.owner], namedOwner: input.owner, claim: input.owner === by } : {}), current: assignmentCheck });
     } finally {
       if (claiming) {
         const remaining = (this.pendingClaims.get(by) ?? 1) - 1;
@@ -3865,7 +3869,7 @@ export class Tasks {
   }
   private reportStall(task: Task, cause: TaskStall["cause"], now = Date.now(), description?: string): void {
     // A temporary admission failure during startup must not overwrite the saved retry marker.
-    if (cause.code !== "route_unavailable" && this.routeStall(task.id)) return;
+    if (cause.code !== "route_unavailable" && cause.kind !== "cancelled-dependency" && this.routeStall(task.id)) return;
     const stall: TaskStall = { task: task.id, cause, signature: JSON.stringify(cause), replanRevision: task.planningRevision ?? 0, at: now };
     if (this.d.board.recordStall(stall)) this.notifyStall(task, stall, description);
   }

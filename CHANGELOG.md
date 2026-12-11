@@ -4,7 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
-- Pi implement work waits for fresh checks of its class route. Fixed aliases check one backend, and auto checks all eligible backends. Pi batches task envelopes only when their effective model aliases agree. Held work is offered when its route recovers (Refs #1973).
+- Pi implement work waits for fresh checks of its class route, including queued turns and the live next-turn model override. Fixed aliases check one backend, auto checks all eligible backends, and Pi batches task envelopes only when their effective model aliases agree. Route holds keep work queued without starting a turn and wake after a successful probe; task offers also wait for dependencies and clear when a person takes over (Refs #1973).
 
 ## 0.60.1
 

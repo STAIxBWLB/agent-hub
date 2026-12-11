@@ -1005,6 +1005,37 @@ test("off-roster pull retains its batch and preface until membership returns (#3
   } finally { bus.closeJournal(); await peer.stop(); }
 });
 
+test("batchKey admission can hold a queued delivery without recording an attempt until wake", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bus-batch-admission-"));
+  const journal = new DeliveryJournal({ file: join(dir, "hub.db"), projectRoot: dir, projectId: "batch-admission", instanceId: "fixture" });
+  const bus = new Bus({ batchMs: 0, journal });
+  const peer = new FakePeer("pi");
+  let admitted = false;
+  (peer as unknown as { batchKey: (env: Envelope) => string | undefined | false }).batchKey = env => env.refs?.task ? admitted ? "mlx/fast" : false : undefined;
+  bus.add(peer);
+  try {
+    await peer.start();
+    const env = newEnvelope(HUB, "queued Pi offer", { to: [peer.id], kind: "task", refs: { task: "1" } });
+    bus.publish(env);
+    await tick();
+    expect(peer.got).toEqual([]);
+    expect(bus.queueIds(peer.id)).toEqual([env.id]);
+    expect(bus.attemptState()).toEqual({});
+    expect(journal.list(peer.id)).toEqual([]);
+
+    admitted = true;
+    (bus as unknown as { wake(id: string): void }).wake(peer.id);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(peer.got.map(item => item.id)).toEqual([env.id]);
+    expect(bus.queueIds(peer.id)).toEqual([]);
+    expect(journal.list(peer.id)).toHaveLength(1);
+  } finally {
+    await peer.stop();
+    bus.closeJournal();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("review-input handoff refusal leaves the inbox queued and names recovery steps", async () => {
   class PullPeer extends FakePeer { readonly pullOnly = true; }
   const bus = new Bus({ batchMs: 0, beforeReviewInputHandoff: () => { throw new Error("session provenance unavailable"); } });

@@ -55,7 +55,7 @@ export interface PiOptions {
   preamble?: string;
   /** Host-owned conditional instruction, sampled once per delivered turn. */
   titlePreface?: () => string | undefined;
-  batchKey?: (env: Envelope) => string | undefined;
+  batchKey?: (env: Envelope) => string | undefined | false;
   selectModel?: (envs: Envelope[]) => Promise<string | undefined>; maxSteps?: number;
   /** Atomic task/run admission immediately before provider requests or tool execution. */
   admitBudget?: (envs: Envelope[], unit: ExecutionUnit) => Promise<ExecutionBudgetDecision[]>;
@@ -120,7 +120,7 @@ function ownerStillAlive(pid: number, signature: string | undefined): boolean { 
 
 
 export class PiPeer extends BasePeer {
-  batchKey(env: Envelope): string | undefined { return this.opts.batchKey?.(env); }
+  batchKey(env: Envelope): string | undefined | false { return this.opts.batchKey?.(env); }
   private sessionModel: string | undefined;
   readonly hubNative = true;
   readonly hubOwned: boolean = true;

@@ -428,6 +428,44 @@ test("the actual daemon model selector preserves DGX fast for bulk/test class po
   expect(await peer["opts"].selectModel!([newEnvelope("user", "No class pin")])).toBe("hub/auto");
 });
 
+test("a queued Pi task waits for a fresh probe of the live model override before delivery", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-pi-queued-route-"));
+  const config = { ...DEFAULT_CONFIG, inference: { ...DEFAULT_CONFIG.inference, enabled: false }, pi: { ...DEFAULT_CONFIG.pi, enabled: true, cmd: [process.execPath, fakePi(dir)] } };
+  const { stateDir, daemon, console_ } = await hub(config);
+  expect((await console_.request({ t: "start", peer: "pi", args: { mode: "headless", backend: "dgx" } })).ok).toBe(true);
+  const peer = daemon.bus.peers.get("pi") as PiPeer;
+  const board = new Board(join(stateDir, "hub.db"));
+  const task = board.propose("user", { title: "queued Pi route", class: "implement" });
+  board.update(task.id, "user", "assigned", { owner: "pi" });
+  const env = newEnvelope("hub", "queued Pi route", { to: ["pi"], kind: "task", priority: "important", refs: { task: String(task.id) } });
+  let modelSelections = 0;
+  let batchChecks = 0;
+  const selectModel = peer["opts"].selectModel!;
+  const batchKey = peer["opts"].batchKey;
+  peer["opts"].selectModel = async envs => { modelSelections++; return selectModel(envs); };
+  peer["opts"].batchKey = env => env.refs?.task ? (batchChecks++, false) : undefined;
+  try {
+    daemon.bus.publish(env);
+    await Bun.sleep(20);
+    expect(daemon.bus.queued("pi")).toBe(1);
+    expect(modelSelections).toBe(0);
+
+    const previousChecks = batchChecks;
+    const changed = await console_.request({ t: "model", op: "set", peer: "pi", model: "dgx/fast" });
+    expect(changed).toMatchObject({ ok: true });
+    expect(changed.ok).toBe(true);
+    await Bun.sleep(20);
+    expect(batchChecks).toBeGreaterThan(previousChecks);
+    expect(daemon.bus.queued("pi")).toBe(1);
+    expect(modelSelections).toBe(0);
+    expect(daemon.bus.lastDeliveredTo("pi").filter(item => item.id === env.id)).toHaveLength(0);
+  } finally {
+    peer["opts"].selectModel = selectModel;
+    peer["opts"].batchKey = batchKey;
+    board.close();
+  }
+});
+
 test("disabled MLX exposes remote auto only and refuses explicit local launches", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ahub-pi-remote-only-"));
   const config = { ...DEFAULT_CONFIG, mlx: { ...DEFAULT_CONFIG.mlx, enabled: false }, pi: { ...DEFAULT_CONFIG.pi, enabled: true, cmd: [process.execPath, fakePi(dir)] } };

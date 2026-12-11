@@ -41,6 +41,22 @@ export function piConcreteRoutes(alias: string, models: readonly string[]): read
   return eligible.filter(model => models.includes(model));
 }
 
+/** Revalidate the task's live model choice at Bus's final batch-selection boundary. */
+export function createPiRouteBatchKey(ports: {
+  effectiveAlias: (task: Task) => string;
+  routes: (task: Task, alias: string) => readonly RouteProbe[];
+  ready: (routes: readonly RouteProbe[]) => boolean;
+}): (env: Envelope, task: Task | undefined) => string | undefined | false {
+  return (env, task) => {
+    if (!env.refs?.task) return undefined;
+    if (!task) return false;
+    try {
+      const alias = ports.effectiveAlias(task);
+      return ports.ready(ports.routes(task, alias)) ? alias : false;
+    } catch { return false; }
+  };
+}
+
 export interface RouteProbe {
   readonly key: string;
   readonly skip?: () => boolean;
@@ -51,7 +67,7 @@ interface PiRouteAdmissionPorts {
   readonly now: () => number;
   readonly successMs: number;
   readonly retryMs: number;
-  readonly onSettled: (key: string) => void;
+  readonly onSettled: (key: string, result: "ok" | "skip" | "failed") => void;
 }
 
 type ProbeEntry = { pending: true } | { pending: false; ok: boolean; expires: number };
@@ -84,7 +100,7 @@ export function createPiRouteAdmission(ports: PiRouteAdmissionPorts) {
           const ok = result === "ok";
           entries.set(route.key, { pending: false, ok, expires: ports.now() + (ok ? ports.successMs : ports.retryMs) });
         }
-        ports.onSettled(route.key);
+        ports.onSettled(route.key, result);
       });
     }
     return verified;
@@ -98,6 +114,7 @@ interface RouteHoldPorts {
   bus: Bus;
   held: () => boolean;
   wantsOffer: (task: Task) => boolean;
+  waitsFor: (task: Task) => readonly number[];
   order: (a: Task, b: Task) => number;
   now: () => number;
   capacityFull: (task: Task, peer: PeerId) => boolean;
@@ -221,7 +238,11 @@ export function createRouteHolds(ports: RouteHoldPorts) {
           current = board.holdOwnerRoute(current, "hub", row).task;
           if (previous.owner) ports.departed(previous, current);
         }
-        if (!ports.wantsOffer(current) || !capacityAllowsOffer(current, row.cause.peer, wake)) continue;
+        if (!ports.wantsOffer(current)) {
+          clear(current, row, exact);
+          continue;
+        }
+        if (ports.waitsFor(current).length || !capacityAllowsOffer(current, row.cause.peer, wake)) continue;
         await ports.retry(current, () => {
           if (ports.held()) throw new PreEffectToolRefusal("route offer held by recovery; retry after ahub status shows recovery released");
         });
@@ -244,6 +265,7 @@ export function createRouteHolds(ports: RouteHoldPorts) {
       if (row.cause.code !== "route_unavailable") return false;
       const task = board.get(row.task);
       if (!task || task.state !== "proposed" && task.state !== "in_review") return false;
+      if (!ports.wantsOffer(task)) return false;
       const offer = row.routeAttempt;
       return !offer || bus.routeOfferPublication(identity(task, offer), offer.fence) !== "published";
     }),
@@ -352,11 +374,11 @@ export function createReadyOffers(ports: ReadyOfferPorts) {
     const now = ports.now();
     const haveQueueOrigins = ports.queuePressureKnown() && board.queuePressureStallPage(0, 1).afterTask > 0;
     for (const t of [...board.list("proposed")].sort(readyOrder)) {
-      if (ports.routeStall(t.id)) continue; // The persisted route retry owns this offer.
       if (t.owner) { board.clearStall(t.id); continue; }
-      if (t.needsPerson) { board.clearStall(t.id); continue; } // #1176: waiting on the person is the intent, not a stall: no owner is wanted, so none is reported missing
       const cancelledDependency = t.deps?.find(id => board.get(id)?.state === "cancelled");
       if (cancelledDependency) { ports.reportStall(t, { kind: "cancelled-dependency", dependency: cancelledDependency, code: "cancelled" }); continue; }
+      if (t.needsPerson || ports.personUnassigned(t)) { board.clearStall(t.id); continue; } // #1176: no agent offer is wanted for person-run work
+      if (ports.routeStall(t.id)) continue; // The persisted route retry owns this offer.
       const last = t.history.findLast(entry => !ports.quiet(entry.event))?.event, planned = ports.planned(t);
       if (ports.personUnassigned(t) || ports.offered.has(t.id) || ports.waitsFor(t).length) continue;
       if (haveQueueOrigins) {

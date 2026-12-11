@@ -1157,6 +1157,9 @@ export class Bus {
     void this.drain(id);
   }
 
+  /** Retry a batch-keyed peer's queue after its live admission inputs change. */
+  wake(id: PeerId): void { if (this.peers.get(id)?.batchKey) void this.drain(id); }
+
   /** Context the hub wants the peer to see once: it rides in front of the next delivery instead of costing a turn of its own. */
   preface(id: PeerId, text: string): void {
     if (remoteId(id)) return;
@@ -2123,7 +2126,9 @@ export class Bus {
     if (!preface && !queue.length) return [];
     const queued = [...queue];
     // A pull-only peer drains within a byte budget (oldest first, important ones marked as they always were); an attached channel session that pulls keeps one push's worth (#493).
-    const batch = [...(preface ? [preface] : []), ...(this.peers.get(id)?.pullOnly ? this.takeBudget(id, queue) : this.take(id, queue))];
+    const selected = this.peers.get(id)?.pullOnly ? this.takeBudget(id, queue) : this.take(id, queue);
+    if (selected === undefined) return undefined;
+    const batch = [...(preface ? [preface] : []), ...selected];
     let out: Envelope[] = [];
     const deliveryId = crypto.randomUUID();
     try {
@@ -2177,8 +2182,9 @@ export class Bus {
         const preface = remoteId(id) ? undefined : this.prefaces.get(id);
         // Durable queues retain the batch while asynchronous condensation runs. Another publish
         // may checkpoint during that wait; it must not checkpoint the batch out of existence.
-        if (!this.journal) this.prefaces.delete(id);
         const batch = this.take(id, queue, !this.journal);
+        if (batch === undefined) break;
+        if (!this.journal) this.prefaces.delete(id);
         this.preparing.set(id, batch);
         const delivery = preface ? [preface, ...batch] : batch;
         const mayCondense = this.opts.condense && !remoteId(id) && !delivery.some((e) => e.priority === "important" || remoteId(e.from));
@@ -2207,9 +2213,11 @@ export class Bus {
           ? batch.map(env => peer.batchKey!(env)).filter(key => key !== undefined)
           : [];
         const [firstKey, ...laterKeys] = keys;
-        if (batch.some((e) => !this.isRelevant(id, e)) || laterKeys.some(key => key !== firstKey)) {
+        const admissionHeld = keys.includes(false);
+        if (admissionHeld || batch.some((e) => !this.isRelevant(id, e)) || laterKeys.some(key => key !== firstKey)) {
           if (!this.journal) { if (preface) this.restorePreface(id, preface); queue.unshift(...batch.filter((e) => !this.withdrawn.has(e.id))); }
-          this.dropIrrelevant(id, queue);
+          if (!admissionHeld) this.dropIrrelevant(id, queue);
+          if (admissionHeld) break;
           continue;
         }
         const deliveryId = crypto.randomUUID();
@@ -2303,7 +2311,7 @@ export class Bus {
    * The next delivery: important envelopes first (they are why the queue is ready), then the rest in order.
    * An envelope that already failed once goes alone, so a poison one cannot take a digest down with it.
    */
-  private take(id: PeerId, queue: Envelope[], remove = true): Envelope[] {
+  private take(id: PeerId, queue: Envelope[], remove = true): Envelope[] | undefined {
     const digestMax = this.opts.digestMax?.() ?? DIGEST_MAX;
     const ordered = [...queue.filter((e) => e.priority === "important"), ...queue.filter((e) => e.priority !== "important")];
     const batch: Envelope[] = [];
@@ -2315,6 +2323,7 @@ export class Bus {
       // #445 C2: an invocation or its result goes alone, so the reply to the turn answers exactly one of them.
       if (isInvocationKind(env) && batch.length) break;
       const key = peer?.batchKey?.(env);
+      if (key === false) return undefined;
       if (key !== undefined && batchKey !== undefined && key !== batchKey) break;
       batchKey ??= key;
       batch.push(env);
