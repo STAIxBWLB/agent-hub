@@ -156,6 +156,7 @@ import { claudeReportedTokens } from "./usage.ts";
 import type { ServerWebSocket, WebSocketHandler } from "bun";
 import { isAcpPeer, managedAcpLaunch, verifyManagedAcpLaunch, type AcpOptions, type AcpPeer, QwenIdentityError } from "../adapters/acp.ts";
 import { isCodexPeer, type CodexPeer } from "../adapters/codex-appserver.ts";
+import { createPiRouteAdmission, piConcreteRoutes, resolvePiLaunchAlias } from "./pi-route-admission.ts";
 import { isPiPeer, PiVersionRefusal, type PiPeer } from "../adapters/pi.ts";
 import { isQwenDualPeer, qwenDualVersionAsync, type QwenDualPeer } from "../adapters/qwen-dual.ts";
 import { startModelRelay } from "../models/relay.ts";
@@ -1962,7 +1963,20 @@ export async function startDaemon(opts: DaemonOptions) {
       ...(row.decision ? { decision: row.decision } : {}), ...(row.currentModel ? { currentModel: row.currentModel } : {}),
       ...(row.model ? { pickedModel: row.model } : {}), ...(row.effort ? { pickedEffort: row.effort } : {}) }),
   });
+  // #1973: verdicts live in memory, keyed by route. The check at offer time starts a probe on a miss and writes nothing; the next assignment pass offers again.
+  const piRouteAdmission = createPiRouteAdmission({ now: Date.now, successMs: 60_000, retryMs: 5_000, onSettled: (key, result) => log(`pi route ${key}: probe ${result}`) });
+  const piLaunchRoutes = new Map<PeerId, { model?: string; backend: "auto" | "dgx" | "mlx" }>();
   const tasks: Tasks = new Tasks({
+    ownerRouteReady: (task, peer) => {
+      const pi = bus.peers.get(peer), launch = piLaunchRoutes.get(peer), relay = modelRelays.get(peer);
+      if (!isPiPeer(pi) || !launch || !relay) return true;
+      let alias: string;
+      try {
+        alias = resolvePiLaunchAlias({ ...launch, taskClass: task.class, ...(activeRouting().classes[task.class]?.pi_backend ? { classBackend: activeRouting().classes[task.class]!.pi_backend } : {}),
+          mlxEnabled: config.mlx.enabled !== false, models: relay.models, disabledMlxPolicyProblem: () => disabledMlxPolicyProblem(config, opts.cwd) });
+      } catch { return false; }
+      return piRouteAdmission.ready(piConcreteRoutes(alias, relay.models).map(relay.routeProbe));
+    },
     taskTokens: () => Object.fromEntries(usageRollup.query({ by: "task" }).rows.flatMap(row => /^\d+$/.test(row.key) ? [[Number(row.key), row.counted.value]] : [])),
     ownerQuestionWait: (task, peer) => taskPortsRuntime.questionStore?.ownerWait(task, peer),
     guidanceProbes: { store: boardStartupRuntime.guidanceProbeStore, ...(liveProbe ? { live: liveProbe } : {}), session: by => {
@@ -5933,6 +5947,7 @@ export async function startDaemon(opts: DaemonOptions) {
       if (!["headless", "tui"].includes(mode) || !["auto", "dgx", "mlx"].includes(backend)) return { ok: false, error: "invalid Pi mode/backend" };
       const problem = mlxLaunchProblem(config, { backend, model: args.model });
       if (problem) return { ok: false, error: problem };
+      piLaunchRoutes.set(peer, { backend: backend as "auto" | "dgx" | "mlx", ...(args.model ? { model: args.model } : {}) });
       const modelRelay = modelRelays.get(peer) ?? await startModelRelay({ omni, admitRequest: () => admitPiRequest(peer), dgxMaxInputTokens: activeRouting().pi.dgx_max_context_tokens, allowedDGXmodels: { "dgx/coding": config.pi.dgx_coding, "dgx/fast": config.pi.dgx_fast }, mlx: config.mlx.enabled === false ? undefined : config.mlx, mlxAlias: "mlx/fast", fallbackDGXAlias: "dgx/fast", enableHubAuto: true,
         cooldownFailures: modelTiming.cooldownFailures(), cooldownMs: modelTiming.cooldownMs(), cooldownCapMs: modelTiming.cooldownCapMs(), terminalHistoryLimit: modelTiming.terminalHistoryLimit(),
         routeSessionKey: () => { const session = bus.peers.get(peer)?.recoveryMetadata?.().sessionId; return typeof session === "string" ? session : undefined; },
@@ -6084,22 +6099,11 @@ export async function startDaemon(opts: DaemonOptions) {
           piReply = replyParent(envs);
           const policy = tasks.turnPolicy(envs);
           if (policy?.pii || envs.some((e) => e.private)) throw new Error("PII work is restricted to the local peer");
-          if (args.model) {
-            if (!modelRelay!.models.includes(args.model)) throw new Error("unknown Pi model alias");
-            return args.model;
-          }
-          if (backend !== "auto") return backend === "mlx" ? "mlx/fast" : "dgx/coding";
           const taskId = envs.find(env => env.refs?.task)?.refs?.task;
           const task = taskId ? board.get(Number(taskId)) : undefined;
           const policyBackend = task ? activeRouting().classes[task.class]?.pi_backend : undefined;
-          if (policyBackend === "mlx") {
-            if (config.mlx.enabled !== false) return "mlx/fast";
-            const problem = disabledMlxPolicyProblem(config, opts.cwd);
-            if (problem) throw new Error(problem);
-            return "hub/auto";
-          }
-          if (policyBackend === "dgx") return task && ["bulk_edit", "test"].includes(task.class) ? "dgx/fast" : "dgx/coding";
-          return "hub/auto";
+          return resolvePiLaunchAlias({ backend: backend as "auto" | "dgx" | "mlx", ...(args.model ? { model: args.model } : {}), ...(task ? { taskClass: task.class } : {}), ...(policyBackend ? { classBackend: policyBackend } : {}),
+            mlxEnabled: config.mlx.enabled !== false, models: modelRelay!.models, disabledMlxPolicyProblem: () => disabledMlxPolicyProblem(config, opts.cwd) });
         },
         onExit: (exit) => {
           const cause = exit.signal ? `signal ${exit.signal}` : exit.code !== null ? `code ${exit.code}` : exit.cause;

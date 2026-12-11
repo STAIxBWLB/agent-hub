@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- A Pi implementer offer waits for a fresh success on the model route it will use: with none yet, a failure or an expired success Pi is skipped for that offer, a probe starts, and the stall is `route_unavailable` when no other owner can take it. Nothing is stored; the next assignment pass offers again (Refs #1973).
+
 ## 0.60.1
 
 - Claude Code 2.1.345 is verified for the headless implementer on macOS arm64. All permission transport and host-wrapper cases passed against the 2.1.341 control (Refs #888).

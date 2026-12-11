@@ -196,6 +196,21 @@ export class OmniRoute {
     return data.flatMap((m) => m && typeof m === "object" && "id" in m && typeof m.id === "string" ? [m.id] : []);
   }
 
+  hasProbeConfiguration(): boolean {
+    return !!(process.env.AGENTHUB_OMNIROUTE_URL || this.cfg.urls.length || this.cfg.api_key_file || this.apiKey());
+  }
+
+  /** A route without a configured gateway is skipped; a partly configured or unreachable one fails. */
+  async probeConfiguredModel(model: string): Promise<"ok" | "skip" | "failed"> {
+    if (!this.hasProbeConfiguration()) return "skip";
+    try {
+      await this.checkModel(model);
+      return "ok";
+    } catch {
+      return "failed";
+    }
+  }
+
   /** A listed model can still lack provider credentials: prove it accepts a minimal call before attaching. */
   async checkModel(model: string, inventory?: string[]): Promise<void> {
     if (!(inventory ?? await this.models()).includes(model)) throw new Error(`model ${model} is not served by the gateway`);

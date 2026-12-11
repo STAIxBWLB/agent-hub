@@ -1,0 +1,128 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Board } from "../src/hub/board.ts";
+import { Bus } from "../src/hub/bus.ts";
+import { BasePeer } from "../src/hub/peers.ts";
+import { Tasks } from "../src/hub/tasks.ts";
+import { loadRouting } from "../src/hub/routing.ts";
+import type { Envelope } from "../src/hub/envelope.ts";
+import { OmniRoute } from "../src/omniroute/client.ts";
+import { createPiRouteAdmission, piConcreteRoutes, resolvePiLaunchAlias } from "../src/hub/pi-route-admission.ts";
+import { untilExpectDeadline3000Sleep5P1 } from "./helpers/until.ts";
+
+const models = ["hub/auto", "dgx/coding", "dgx/fast", "mlx/fast"];
+const defaults = { backend: "auto", mlxEnabled: true, models } as const;
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+class OfferPeer extends BasePeer {
+  readonly offers: Envelope[] = [];
+  async start() { this.setState("idle"); }
+  async stop() { this.setState("offline"); }
+  async deliver(envelopes: Envelope[]) { this.offers.push(...envelopes); }
+}
+
+async function withTasks(ready: (cls: string) => boolean, run: (ctx: { tasks: Tasks; board: Board; peer: OfferPeer }) => Promise<void>) {
+  const dir = mkdtempSync(join(tmpdir(), "pi-route-offer-"));
+  const board = new Board(join(dir, "board.db"));
+  const bus = new Bus({ batchMs: 0 });
+  const peer = new OfferPeer("codex");
+  bus.add(peer);
+  await peer.start();
+  const tasks = new Tasks({ board, bus, cwd: dir, project: "route-probe", routing: () => loadRouting(dir), notify: () => {}, ownerRouteReady: task => ready(task.class) });
+  try { await run({ tasks, board, peer }); }
+  finally { await peer.stop(); bus.closeJournal(); board.close(); rmSync(dir, { recursive: true, force: true }); }
+}
+
+test("admission and delivery share one class-aware route resolver", () => {
+  expect(resolvePiLaunchAlias({ ...defaults, classBackend: "dgx", taskClass: "implement" })).toBe("dgx/coding");
+  expect(resolvePiLaunchAlias({ ...defaults, classBackend: "dgx", taskClass: "test" })).toBe("dgx/fast");
+  expect(resolvePiLaunchAlias({ ...defaults, classBackend: "mlx", backend: "dgx" })).toBe("dgx/coding");
+  expect(resolvePiLaunchAlias({ ...defaults, backend: "dgx", model: "mlx/fast" })).toBe("mlx/fast");
+  expect(piConcreteRoutes("hub/auto", models.slice(0, -1))).toEqual(["dgx/coding", "dgx/fast"]);
+});
+
+test("AC1: an unavailable class route is not offered and stalls route_unavailable, a healthy class is offered", async () => {
+  await withTasks(cls => cls !== "implement", async ({ tasks, board, peer }) => {
+    const blocked = await tasks.propose("user", { title: "route gated", class: "implement", owner: "codex" });
+    expect(blocked.owner).toBeNull();
+    expect(board.stall(blocked.id)?.cause.code).toBe("route_unavailable");
+    const healthy = await tasks.propose("user", { title: "healthy route", class: "bulk_edit", owner: "codex" });
+    await untilExpectDeadline3000Sleep5P1(() => board.get(healthy.id)?.owner === "codex");
+    expect(peer.offers.filter(env => env.kind === "task" && env.refs?.task === String(blocked.id))).toHaveLength(0);
+  });
+});
+
+test("AC2: the first offer and the first after expiry wait for a fresh probe, once", async () => {
+  let now = 0, probes = 0, finish!: (value: "ok") => void;
+  const route = { key: "route", probe: () => { probes++; return new Promise<"ok">(resolve => { finish = resolve; }); } };
+  const gate = createPiRouteAdmission({ now: () => now, successMs: 60, retryMs: 10 });
+  expect(gate.ready([route])).toBe(false);
+  expect(gate.ready([route])).toBe(false);
+  await tick();
+  expect(probes).toBe(1);
+  finish("ok"); await tick();
+  expect(gate.ready([route])).toBe(true);
+  now = 60;
+  expect(gate.ready([route])).toBe(false);
+  await tick();
+  expect(probes).toBe(2);
+  finish("ok"); await tick();
+  expect(gate.ready([route])).toBe(true);
+  const failing = createPiRouteAdmission({ now: () => now, successMs: 60, retryMs: 10 });
+  expect(failing.ready([{ key: "bad", probe: async () => "failed" as const }])).toBe(false);
+  await tick();
+  expect(failing.ready([{ key: "bad", probe: async () => "failed" as const }])).toBe(false);
+});
+
+test("AC3: after the probe succeeds, an explicit assignment pass offers the task again without stored hold state", async () => {
+  let ok = false;
+  await withTasks(() => ok, async ({ tasks, board, peer }) => {
+    const task = await tasks.propose("user", { title: "route recovers", class: "implement", owner: "codex" });
+    expect(task.owner).toBeNull();
+    const before = JSON.stringify(board.stalls().map(row => row.cause.code));
+    expect(before).toBe('["route_unavailable"]');
+    ok = true;
+    await tasks.assignTo(task.id, "codex");
+    expect(board.get(task.id)?.owner).toBe("codex");
+    expect(peer.offers.filter(env => env.kind === "task")).toHaveLength(1);
+    await tasks.releaseReady();
+    expect(board.stalls()).toEqual([]);
+  });
+});
+
+test("AC4: no configured gateway skips the probe, a configured but failing one is a failure", async () => {
+  const oldUrl = process.env.AGENTHUB_OMNIROUTE_URL, oldKey = process.env.OMNIROUTE_API_KEY;
+  delete process.env.AGENTHUB_OMNIROUTE_URL; delete process.env.OMNIROUTE_API_KEY;
+  let status = 503;
+  const gateway = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
+    if (new URL(req.url).pathname.endsWith("/models")) return Response.json({ data: [{ id: "fixture-model" }] });
+    return Response.json({ choices: [{ message: { role: "assistant", content: "OK" } }] }, { status });
+  } });
+  try {
+    expect(await new OmniRoute().probeConfiguredModel("fixture-model")).toBe("skip");
+    process.env.OMNIROUTE_API_KEY = "fixture";
+    const omni = new OmniRoute({ urls: [`${gateway.url.origin}/v1`], access_hosts: [] });
+    expect(await omni.probeConfiguredModel("fixture-model")).toBe("failed");
+    status = 200;
+    expect(await omni.probeConfiguredModel("fixture-model")).toBe("ok");
+    const gate = createPiRouteAdmission({ now: () => 0, successMs: 60, retryMs: 10 });
+    expect(gate.ready([{ key: "dgx:x", skip: () => true, probe: async () => "failed" as const }])).toBe(true);
+  } finally {
+    gateway.stop(true);
+    if (oldUrl === undefined) delete process.env.AGENTHUB_OMNIROUTE_URL; else process.env.AGENTHUB_OMNIROUTE_URL = oldUrl;
+    if (oldKey === undefined) delete process.env.OMNIROUTE_API_KEY; else process.env.OMNIROUTE_API_KEY = oldKey;
+  }
+});
+
+test("AC5: a route probe settlement writes nothing to the board", async () => {
+  await withTasks(() => false, async ({ tasks, board }) => {
+    const task = await tasks.propose("user", { title: "no writes on settle", class: "implement", owner: "codex" });
+    const historyBefore = board.get(task.id)!.history.length;
+    const gate = createPiRouteAdmission({ now: () => 0, successMs: 60, retryMs: 10 });
+    gate.ready([{ key: "r", probe: async () => "ok" as const }]);
+    await tick();
+    expect(board.get(task.id)!.history.length).toBe(historyBefore);
+  });
+});
