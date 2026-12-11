@@ -192,7 +192,7 @@ import { Board, isClosedTaskState, taskProposalAt, type Task, type TaskClass } f
 import { readNativeQuota } from "./budget.ts";
 import type { QuotaRow } from "./pace.ts";
 import { remoteEnvelope, HUB } from "./envelope.ts";
-import { applyTurnAttribution, turnAttribution } from "./turn-attribution.ts";
+import { applyTurnAttribution, turnAttribution, type TurnAttribution } from "./turn-attribution.ts";
 import { closeSync, constants as fsConstants, openSync, lstatSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { canonicalPath, realPath, hubHome, daemonProjectContext, projectChildEnv, type DaemonProjectContext } from "./project.ts";
@@ -6056,13 +6056,15 @@ export async function startDaemon(opts: DaemonOptions) {
           const attributionEnvs = humanBash ? [] : pi.budgetEnvelopes;
           let attributionTask: string | undefined;
           try { if (!humanBash) attributionTask = tasks.turnPolicy(attributionEnvs)?.task; } catch { /* Hints never block a tool. */ }
-          if (attributionTask !== undefined && turns.has(peer) && /^[1-9][0-9]*$/.test(attributionTask)) launchHintTask.set(peer, Number(attributionTask));
+          // The one context the sandbox env is built from: the hint is exactly what AGENTHUB_TASK_ID carries, never turnPolicy's pick from a multi-task digest.
+          const launchContext: TurnAttribution = humanBash ? { trigger: "manual" } : turnAttribution(attributionEnvs, { task: attributionTask === undefined ? undefined : Number(attributionTask), scheduled: scheduledTask });
+          if (!humanBash && turns.has(peer)) { if (launchContext.task !== undefined) launchHintTask.set(peer, launchContext.task); else launchHintTask.delete(peer); }
           let exitCode: number | null = null;
           const result = await piReceipts!.execute(sessionId ?? "", callId, name, humanBash ? { origin: "verified-user-bash", args: raw } : raw, async () => {
             if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "error: invalid tool arguments";
             const nativeTurn = pi.observationTurn;
             const output = TASK_TOOL_NAMES.has(name) || CONDUCTOR_TOOL_NAMES.has(name) ? await (name === "hub_ask" && signal ? invocationRequestSignal.run({ signal, current: () => !signal.aborted }, () => taskOp(peer, name, raw as Record<string, unknown>, true)) : taskOp(peer, name, raw as Record<string, unknown>, true)) : await runTool(name, JSON.stringify(raw), { ...ctx, signal,
-              sandboxEnv: applyTurnAttribution(ctx.sandboxEnv ?? {}, humanBash ? { trigger: "manual" } : turnAttribution(attributionEnvs, { task: attributionTask === undefined ? undefined : Number(attributionTask), scheduled: scheduledTask })) as Record<string, string>,
+              sandboxEnv: applyTurnAttribution(ctx.sandboxEnv ?? {}, launchContext) as Record<string, string>,
               ...(humanBash ? { onProcessExit: (code: number | null) => { exitCode = code; } } : {}),
               ...(!humanBash ? { editGuard: editGuardFor(peer, attributionTask, () => !signal?.aborted && context?.isCurrent?.() !== false && bus.peers.get(peer) === pi) } : {}),
               shellExecutionCheck: input => signal?.aborted || context?.isCurrent?.() === false || bus.peers.get(peer) !== pi ? "aborted" : humanBash ? "valid" : shellProofs.check(input),

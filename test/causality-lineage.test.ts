@@ -60,3 +60,12 @@ test("the events export projects turn for permission, tokens and usage rows", ()
   expect(row("tokens", { peer: "codex", n: 3, turn: "codex#abc.1" })?.turnId).toBe("codex#abc.1");
   expect(row("tokens", { peer: "codex", n: 3 })).not.toHaveProperty("turnId");
 });
+
+test("a two-task digest names no launch hint, so the daemon records no launch_env task", async () => {
+  const { turnAttribution } = await import("../src/hub/turn-attribution.ts");
+  const { newEnvelope } = await import("../src/hub/envelope.ts");
+  const envs = [newEnvelope(USER, "a", { refs: { task: "5" } }), newEnvelope(USER, "b", { refs: { task: "7" } })];
+  // The daemon takes launchHintTask from this context's task, the value AGENTHUB_TASK_ID carries.
+  expect(turnAttribution(envs, { task: 5 }).task).toBeUndefined();
+  expect(turnAttribution(envs.slice(0, 1), { task: 5 }).task).toBe(5);
+});
