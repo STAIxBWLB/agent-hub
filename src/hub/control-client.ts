@@ -54,7 +54,7 @@ export async function retryLaunchConnect<T>(attempt: (timeoutMs: number) => Prom
   }
 }
 
-// used-by: test/invocations-daemon.test.ts
+// used-by: test/terminal-launch-daemon.test.ts
 export interface Hello {
   /** `tools`: acts for `peer` (task tools, hub_send) without being a delivery target: the MCP server Kimi and Codex run. */
   role: "peer" | "console" | "tools";

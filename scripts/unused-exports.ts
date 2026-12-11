@@ -7,7 +7,7 @@
 // key, because a new unused export is deleted or connected, not baselined.
 //
 // Entry points are a contract, not a use: an export of a file `package.json` names in `bin` or `exports`, or that `scripts/build.mjs` bundles by name, is reachable without an import. Dynamic use (a
-// name reached only through a string) is declared with a `// used-by: <repo-relative file>` comment above the declaration, and the file it names must exist.
+// name reached only through a string) or an export that only a test imports statically (S6) is declared with a `// used-by: <repo-relative file>` comment above the declaration, and the file it names must exist.
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";

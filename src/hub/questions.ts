@@ -22,7 +22,8 @@ export const MAX_OTHER = 500;
 const MAX_INSTRUCTION = 500;
 /** Bounds on rows that can wait at once: one peer cannot fill the inbox, and the whole table stays small. */
 // used-by: test/questions.test.ts
-export const MAX_OPEN_PER_PEER = 8, MAX_OPEN_TOTAL = 64;
+export const MAX_OPEN_PER_PEER = 8;
+const MAX_OPEN_TOTAL = 64;
 const ID = /^[A-Za-z0-9_.-]{1,64}$/;
 export const QUESTION_SET = /^qs-[a-f0-9]{12}$/;
 /** Controls other than tab and newline: they never reach a person's screen or another agent's prompt. */
