@@ -18,6 +18,7 @@ import { createProjectDeclarationCatalog, DECLARATION_DEFAULT_REVIEW_POOL as DEF
 import type { ProjectAdapterCatalog } from "../adapters/registry-types.ts";
 import { CLASSES } from "./board.ts";
 import { permissionDefaults } from "./permission-mode.ts";
+import { roadmapConfig } from "./roadmap.ts";
 import { peerStartConfig, terminalTemplate } from "./start-mode.ts";
 import { checkStartAgents } from "./start-agents.ts";
 import { catalogAssignments } from "./roles.ts";
@@ -226,7 +227,8 @@ const schema: Record<string, Check> = {
   context: block({ gate: number(0, 1), stale_min: timerMinutes, max_assignment_used: number(0, 1) }),
   supervision: block({ mode: words(["off", "shadow", "advisory"]) }),
   edit_governance: block({ arm: words(["baseline", "route_guard", "occ_guard", "combined_guard"]) }),
-  roadmap: block({ github_mirror: bool, github_write: words(["off", "conductor"]) }),
+  // #2118: roadmap.spec_ack_since is validated by the same owner that reads it, so a reload accepts exactly what roadmapConfig accepts.
+  roadmap: block({ github_mirror: bool, github_write: words(["off", "conductor"]), spec_ack_since: value => { roadmapConfig({ spec_ack_since: value }); } }),
   bus: block({ max_attempts: operationalNumberCheck("bus.max_attempts"), digest_max: operationalNumberCheck("bus.digest_max"), pull_budget_bytes: operationalNumberCheck("bus.pull_budget_bytes"), notes_kept: operationalNumberCheck("bus.notes_kept"), terminal_history_limit: operationalNumberCheck("bus.terminal_history_limit"), accepted_settle_ms: operationalNumberCheck("bus.accepted_settle_ms"), hold_notice_ms: number(0, 86_400_000, true) }),
   adapter_timing: block({ acp_tool_ceiling_min: operationalNumberCheck("adapter_timing.acp_tool_ceiling_min"), acp_activity_batch_ms: operationalNumberCheck("adapter_timing.acp_activity_batch_ms"), jcode_steer_timeout_s: operationalNumberCheck("adapter_timing.jcode_steer_timeout_s") }),
   model_relay: block({ cooldown_failures: operationalNumberCheck("model_relay.cooldown_failures"), cooldown_s: operationalNumberCheck("model_relay.cooldown_s"), cooldown_cap_s: operationalNumberCheck("model_relay.cooldown_cap_s"), terminal_history_limit: operationalNumberCheck("model_relay.terminal_history_limit") }),
@@ -337,6 +339,9 @@ export function configApply(key: string, scopes: readonly ConfigIdentityScope[] 
   // #1329: the rest of `memory` quiesces consumers and a profile, but the review block has none: it only decides whether a
   // schedule entry exists, and the daemon reads it at every schedule path, so the switch takes effect on the reload itself.
   if (key === "memory.review" || key.startsWith("memory.review.")) return { applies: "live" };
+  // #2118: the cutoff decides only which merged tasks rule 5 reads at the next check, and the daemon reads the roadmap block on every
+  // check, so it takes effect on the reload itself; the mirror flags beside it stay bound at startup.
+  if (key === "roadmap.spec_ack_since") return { applies: "live" };
   if (nextMemory.has(key)) return { applies: "next use" };
   for (const [path, reason] of Object.entries(restart)) if (key === path || key.startsWith(`${path}.`)) return { applies: "restart", reason };
   if ([...live].some(path => key === path || key.startsWith(`${path}.`))) return { applies: "live" };
