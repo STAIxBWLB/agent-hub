@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Events during a hub-dispatched turn carry `turn` (permission, question, agent_cli, tokens, usage), a turn identified only by its launch hints is attributed `launch_env`, and an execution link recorded in a turn attributed to its task is stored `host-observed` with that turn, which `ahub lineage show` and `ahub export` show. Other links stay declared (Refs #1732).
+
 ## 0.60.1
 
 - Claude Code 2.1.345 is verified for the headless implementer on macOS arm64. All permission transport and host-wrapper cases passed against the 2.1.341 control (Refs #888).

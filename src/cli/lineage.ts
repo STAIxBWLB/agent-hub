@@ -1,3 +1,4 @@
+import { executionLinkTurn } from "../hub/execution-links.ts";
 import { executionReferenceKey, executionText, parseExecutionReference, type ExecutionReferenceV1 } from "../hub/execution-reference.ts";
 import { LINEAGE_LIMITS, type LineageResult } from "../hub/execution-lineage.ts";
 import { executionLineageLines } from "../ui/lineage-view.ts";
@@ -61,14 +62,15 @@ export function parseLineageCommand(args: readonly string[]): Show | Link {
 
 /** The closed shape check lives in the hub module, beside the reader that produces it, so the console reads it identically (#1220 T3). */
 export { parseLineageResult as validateLineageReply } from "../hub/execution-lineage.ts";
-export interface LineageLinkReceipt { id: string; taskId: number; reference: ExecutionReferenceV1; strength: "declared"; already: boolean }
+export interface LineageLinkReceipt { id: string; taskId: number; reference: ExecutionReferenceV1; strength: "declared" | "host-observed"; turn?: string; already: boolean }
 export function validateLineageLink(value: unknown, command: { taskId: number; reference: ExecutionReferenceV1 }): LineageLinkReceipt {
   const bad = (): never => { throw new Error("lineage link reply is unconfirmed; inspect ahub lineage show before retrying the link"); };
   try {
     if (!value || typeof value !== "object" || Array.isArray(value) || Buffer.byteLength(JSON.stringify(value)) > 8192) return bad();
     const row = value as Record<string, unknown>, keys = ["id", "taskId", "reference", "strength", "already"];
+    if (row.strength === "host-observed") keys.push("turn");
     if (Object.keys(row).length !== keys.length || !keys.every(key => Object.hasOwn(row, key)) || !executionText(row.id, 256) ||
-        row.taskId !== command.taskId || row.strength !== "declared" || typeof row.already !== "boolean" ||
+        row.taskId !== command.taskId || (row.strength !== "declared" && !(row.strength === "host-observed" && executionLinkTurn(row.turn))) || typeof row.already !== "boolean" ||
         executionReferenceKey(parseExecutionReference(row.reference)) !== executionReferenceKey(command.reference)) return bad();
     return value as LineageLinkReceipt;
   } catch { return bad(); }

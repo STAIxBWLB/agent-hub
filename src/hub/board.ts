@@ -4,7 +4,7 @@ import { specReportHistory } from "./spec-report-history.ts";
 import { instructedExecution, instructedHistory } from "./instructed-exact.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
 import { GUIDANCE_VARIANT_LIMITS, GUIDANCE_PAGE_MAX_RECORDS, GUIDANCE_HASH_HEX_LENGTH, parseGuidanceVariantV1, parseGuidanceExperiment, parseGuidanceStoredRecord, validateGuidanceVariantV1, type GuidanceVariantV1, type GuidanceExperimentRecord, type GuidanceStoredRecord, type GuidanceWriteFence } from "./guidance-variants.ts";
-import { ExecutionLinkError, EXECUTION_LINK_LIMITS, executionLinkActor, executionLinkInteger, executionLinkId, executionLinkReferences, executionReferenceDigest, parseExecutionLinkInput, parseExecutionLinkRecord, type ExecutionLinkInput, type ExecutionLinkRecord, type ExecutionLinkFence } from "./execution-links.ts";
+import { ExecutionLinkError, EXECUTION_LINK_LIMITS, executionLinkActor, executionLinkInteger, executionLinkTurn, executionLinkId, executionLinkReferences, executionReferenceDigest, parseExecutionLinkInput, parseExecutionLinkRecord, type ExecutionLinkInput, type ExecutionLinkRecord, type ExecutionLinkFence } from "./execution-links.ts";
 import { executionReferenceKey, EXECUTION_REFERENCE_LIMITS } from "./execution-reference.ts";
 import { parseAttemptReceipt, parseResearchRunners, verifyAttemptReceipt, type AttemptReceiptV1 } from "./research-runner.ts";
 import { canonicalJson } from "./packs.ts";
@@ -186,7 +186,7 @@ const EXECUTION_REFERENCE_SELECT = `SELECT
   CASE WHEN length(CAST(reference_json AS BLOB))<=${EXECUTION_LINK_LIMITS.referenceBytes} THEN reference_json END AS reference_json,
   CASE WHEN length(CAST(reference_sha256 AS BLOB))=64 THEN reference_sha256 END AS reference_sha256,
   CASE WHEN length(CAST(recorded_by AS BLOB)) BETWEEN 1 AND ${EXECUTION_LINK_LIMITS.actor} THEN recorded_by END AS recorded_by,
-  recorded_at FROM execution_reference_links`;
+  turn, recorded_at FROM execution_reference_links`;
 
 export interface ExperimentComparisonPlanRecord {
   hash: string;
@@ -748,8 +748,10 @@ export class Board {
     this.db.run(`CREATE TABLE IF NOT EXISTS execution_reference_links (
       id TEXT PRIMARY KEY, project_id TEXT NOT NULL, task_id INTEGER NOT NULL, task_created INTEGER NOT NULL,
       from_json TEXT NOT NULL, from_sha256 TEXT NOT NULL, reference_json TEXT NOT NULL, reference_sha256 TEXT NOT NULL,
-      recorded_by TEXT NOT NULL, recorded_at INTEGER NOT NULL,
+      recorded_by TEXT NOT NULL, recorded_at INTEGER NOT NULL, turn TEXT,
       UNIQUE(project_id,task_id,task_created,from_sha256,reference_sha256))`);
+    // #1732: additive; a stored declared link keeps a null turn and is never rewritten.
+    if (!(this.db.query("PRAGMA table_info(execution_reference_links)").all() as { name: string }[]).some(c => c.name === "turn")) this.db.run("ALTER TABLE execution_reference_links ADD COLUMN turn TEXT");
     this.db.run("CREATE INDEX IF NOT EXISTS execution_reference_task_scope ON execution_reference_links(project_id,task_id,task_created,id)");
     this.db.run("CREATE INDEX IF NOT EXISTS guidance_variant_task_id ON guidance_variants(project_id,task_id,task_created,id)");
     // Private additive survey/considered state, never copied into task projections or an unconditional format floor.
@@ -1824,7 +1826,7 @@ export class Board {
     try {
       if (typeof row.from_json !== "string" || typeof row.reference_json !== "string") throw new Error();
       const record = parseExecutionLinkRecord({ id: row.id, projectKey: row.project_id, taskId: row.task_id, taskCreated: row.task_created,
-        from: JSON.parse(row.from_json), reference: JSON.parse(row.reference_json), strength: "declared", recordedBy: row.recorded_by, recordedAt: row.recorded_at });
+        from: JSON.parse(row.from_json), reference: JSON.parse(row.reference_json), ...(row.turn === null || row.turn === undefined ? { strength: "declared" } : { strength: "host-observed", turn: row.turn }), recordedBy: row.recorded_by, recordedAt: row.recorded_at });
       if (executionReferenceKey(record.from) !== row.from_json || executionReferenceKey(record.reference) !== row.reference_json
         || executionReferenceDigest(record.from) !== row.from_sha256 || executionReferenceDigest(record.reference) !== row.reference_sha256) throw new Error();
       return record;
@@ -1833,7 +1835,7 @@ export class Board {
   /** Tasks is the only writer; it additionally fences current private/observer/read-only context and exact from membership. */
   recordExecutionReference(projectKey: string, value: ExecutionLinkInput, fence: ExecutionLinkFence): { record: ExecutionLinkRecord; already: boolean } {
     const input = parseExecutionLinkInput(value), refs = executionLinkReferences(projectKey, input), id = executionLinkId(projectKey, input);
-    if (!executionLinkActor(fence.by) || !executionLinkInteger(fence.at)) throw new ExecutionLinkError("invalid");
+    if (!executionLinkActor(fence.by) || !executionLinkInteger(fence.at) || fence.turn !== undefined && !executionLinkTurn(fence.turn)) throw new ExecutionLinkError("invalid");
     try {
       return this.atomic(() => {
         const task = this.get(input.taskId);
@@ -1852,11 +1854,11 @@ export class Board {
           .get(projectKey, input.taskId, input.taskCreated, EXECUTION_LINK_LIMITS.read) as { n: number };
         if (count.n >= EXECUTION_LINK_LIMITS.perTask) throw new ExecutionLinkError("limit");
         this.taskWrite(() => this.db.query(`INSERT INTO execution_reference_links
-          (id,project_id,task_id,task_created,from_json,from_sha256,reference_json,reference_sha256,recorded_by,recorded_at) VALUES(?,?,?,?,?,?,?,?,?,?)`)
+          (id,project_id,task_id,task_created,from_json,from_sha256,reference_json,reference_sha256,recorded_by,recorded_at,turn) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
           .run(id, projectKey, input.taskId, input.taskCreated, executionReferenceKey(refs.from), executionReferenceDigest(refs.from),
-            executionReferenceKey(refs.reference), executionReferenceDigest(refs.reference), fence.by, fence.at));
+            executionReferenceKey(refs.reference), executionReferenceDigest(refs.reference), fence.by, fence.at, fence.turn ?? null));
         return { record: parseExecutionLinkRecord({ id, projectKey, taskId: input.taskId, taskCreated: input.taskCreated,
-          ...refs, strength: "declared", recordedBy: fence.by, recordedAt: fence.at }), already: false };
+          ...refs, ...(fence.turn === undefined ? { strength: "declared" } : { strength: "host-observed", turn: fence.turn }), recordedBy: fence.by, recordedAt: fence.at }), already: false };
       });
     } catch (error) { if (error instanceof ExecutionLinkError) throw error; throw new ExecutionLinkError("corrupt"); }
   }

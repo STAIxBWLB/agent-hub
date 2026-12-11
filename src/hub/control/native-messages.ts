@@ -20,6 +20,7 @@ import { intentForm, intentRefusal, literalInstructionIds } from "../instructed-
 import { instructedRuntimeAllowed } from "../instructed-runtime.ts";
 import { MAX_PROMPT_BYTES } from "../instruction-receipt.ts";
 import { reviewCaptureExcluded } from "../memory-policy.ts";
+import { eventTurnId } from "../turn-attribution.ts";
 import { ClaudeTodoSource, readAiTitle } from "../peer-doing.ts";
 import { normalizeClaudeObservation } from "../progress.ts";
 import { projectChildEnv, realPath } from "../project.ts";
@@ -361,6 +362,8 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
   const { sock, c, msg, reply } = m;
   if (c.role !== "tools" || !c.peer || c.toolsOwner || c.externalOwner || Object.keys(msg).some(key => !["t", "rid", "session", "argv"].includes(key)) || typeof msg.session !== "string" || msg.argv !== undefined && (!Array.isArray(msg.argv) || msg.argv.some((word: unknown) => typeof word !== "string") || Buffer.byteLength(JSON.stringify(msg.argv)) > MAX_PROMPT_BYTES)) return void reply({ ok: false, error: "instruction unavailable" });
   const peer = c.peer, session = msg.session, socket = sock;
+  const originatingTurn = scope.turns.get(peer);
+  const originStamp = originatingTurn ? { id: originatingTurn.id, startedAt: originatingTurn.start } : undefined;
   let initialMode: ReturnType<typeof effectiveInstructionMode>;
   try { initialMode = effectiveInstructionMode(scope); }
   catch { return void reply({ ok: false, error: "instructed.mode is unavailable; inspect hub status and run the command in a terminal" }); }
@@ -443,7 +446,9 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
         }
       }
       if (!(initialMode === "intent" && !typedExact ? scope.instructionReceipts.consumeIntent(receipt.id, Date.now()) : scope.instructionReceipts.consumeExact(receipt.id, Date.now()))) return { ok: false, error: receiptRefusal };
-      if (!scope.event({ type: "agent_cli", peer, command: cliCommandLabel(argv[0]!, argv.slice(1), scope.adapterCatalog), refused: false, instructed: true, instructionReceipt: receipt.id })) { scope.instructionReceipts.finishExact(receipt.id); return { ok: false, error: "instruction audit is unavailable; check hub status and run the command in a terminal" }; }
+      const currentTurn = scope.turns.get(peer);
+      const turn = eventTurnId(originStamp, currentTurn ? { id: currentTurn.id, startedAt: currentTurn.start } : undefined, Date.now());
+      if (!scope.event({ type: "agent_cli", peer, command: cliCommandLabel(argv[0]!, argv.slice(1), scope.adapterCatalog), refused: false, instructed: true, instructionReceipt: receipt.id, ...(turn ? { turn } : {}) })) { scope.instructionReceipts.finishExact(receipt.id); return { ok: false, error: "instruction audit is unavailable; check hub status and run the command in a terminal" }; }
       let revoked = false;
       const binding: InstructedExecution = { peer, receipt: receipt.id, active: true, ...(taskId === undefined ? {} : { taskId }), ...(study ? { beginStudy: () => { guarded(); studyEffectStarted = true; } } : {}), current: () => {
         if (revoked) throw new Error("instruction authority revoked");

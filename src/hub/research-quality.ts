@@ -35,7 +35,7 @@ export interface QualityReport {
   /** Every event type seen in the window with its count, and the types this report knows that did not occur. `preface` (#1330): the session prefaces injected in the window, their total bytes and memory lines, and how many were reordered by observed use; null when none was recorded. `checkpoints` (#1331): saved checkpoints in the window, by how many structured fields each carried and by field name; null when none was saved. */
   events: { present: Record<string, number>; absent: string[]; preface: { prefaces: number; bytes: number; lines: number; ordered: number } | null; checkpoints: { total: number; byFieldCount: Record<string, number>; byField: Record<string, number> } | null };
   /** The share of attributed token increments by the attribution rule (#200) and the total; null when no tokens were counted. */
-  tokenAttribution: { total: number; share: Record<"delivery" | "single_open" | "unattributed", number | null> };
+  tokenAttribution: { total: number; share: Record<"delivery" | "single_open" | "unattributed", number | null> & { launch_env?: number | null } };
 }
 
 const FAMILY_FALLBACK = "unknown";
@@ -89,7 +89,7 @@ export function buildResearchQuality(records: readonly ResearchRecord[], events:
   const present: Record<string, number> = {};
   const quota: Record<string, { times: number[]; measured: number; event: number }> = {};
   const budget: QualityReport["budget"] = { pauses: 0, resumes: 0, handoffs: null, byFamily: {} };
-  const attribution: Record<string, number> = { delivery: 0, single_open: 0, unattributed: 0 };
+  const attribution: Record<string, number> = { delivery: 0, launch_env: 0, single_open: 0, unattributed: 0 };
   let preface: NonNullable<QualityReport["events"]["preface"]> | null = null;
   let checkpoints: NonNullable<QualityReport["events"]["checkpoints"]> | null = null;
   let tokenTotal = 0;
@@ -117,7 +117,7 @@ export function buildResearchQuality(records: readonly ResearchRecord[], events:
       checkpoints.byFieldCount[String(names.length)] = (checkpoints.byFieldCount[String(names.length)] ?? 0) + 1;
       for (const name of names) checkpoints.byField[name] = (checkpoints.byField[name] ?? 0) + 1;
     } else if (e.type === "tokens" && Number.isFinite(e.n) && e.n > 0) {
-      tokenTotal += e.n; const rule = e.attribution === "delivery" || e.attribution === "single_open" ? e.attribution : "unattributed"; attribution[rule]! += e.n;
+      tokenTotal += e.n; const rule = e.attribution === "delivery" || e.attribution === "launch_env" || e.attribution === "single_open" ? e.attribution : "unattributed"; attribution[rule]! += e.n;
     }
   }
   const quotaOut: Record<string, QuotaCoverage> = {};
@@ -139,6 +139,6 @@ export function buildResearchQuality(records: readonly ResearchRecord[], events:
     records: tasks.length, fields: Object.fromEntries(Object.entries(fields).sort(([a], [b]) => a.localeCompare(b))),
     quota: Object.fromEntries(Object.entries(quotaOut).sort(([a], [b]) => a.localeCompare(b))), budget, outcomes,
     events: { present: Object.fromEntries(Object.entries(present).sort(([a], [b]) => a.localeCompare(b))), absent: EXPECTED_EVENTS.filter(type => !(type in present)), preface, checkpoints: checkpoints && { total: checkpoints.total, byFieldCount: sortedRecord(checkpoints.byFieldCount), byField: sortedRecord(checkpoints.byField) } },
-    tokenAttribution: { total: tokenTotal, share: { delivery: share(attribution.delivery!), single_open: share(attribution.single_open!), unattributed: share(attribution.unattributed!) } },
+    tokenAttribution: { total: tokenTotal, share: { delivery: share(attribution.delivery!), ...(attribution.launch_env! > 0 ? { launch_env: share(attribution.launch_env!) } : {}), single_open: share(attribution.single_open!), unattributed: share(attribution.unattributed!) } },
   };
 }

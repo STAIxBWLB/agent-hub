@@ -1,11 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PROTOCOL, DAEMON_FEATURES } from "../src/hub/control-client.ts";
 import { processSignature } from "../src/pi/process-signature.ts";
 import { realPath } from "../src/hub/project.ts";
-import { drainCliAudits } from "../src/cli/identity-audit.ts";
+import { drainCliAudits, recordCliAudit } from "../src/cli/identity-audit.ts";
+import { createDaemonAuditRuntime } from "../src/hub/daemon-audit-runtime.ts";
 import { runCliAsCodex10s as run } from "./helpers/cli-rig.ts";
 
 const cleanup: (() => unknown)[] = [];
@@ -44,3 +45,28 @@ test("an authority refusal from the daemon is audited as refused; the up-front r
   expect(result.code).not.toBe(0);
   expect(outcomes(f.stateDir).sort()).toEqual(["refused", "run"]); // the up-front run audit is unchanged; drain order is by file name, not time
 }, 20_000);
+
+test("an agent_cli outbox row carries the open turn only when it began by the audit timestamp", () => {
+  for (const startedBefore of [true, false]) {
+    const f = fixture({});
+    recordCliAudit(f.stateDir, "codex", "status", "run");
+    const name = readdirSync(join(f.stateDir, "cli-audit"))[0]!;
+    const row = JSON.parse(readFileSync(join(f.stateDir, "cli-audit", name), "utf8")) as { at: number };
+    const events: import("../src/hub/events.ts").HubEvent[] = [];
+    const runtime = createDaemonAuditRuntime({
+      event: event => { events.push(event); return true; },
+      notify: () => {},
+      openTurn: () => ({ id: startedBefore ? "codex#prior.1" : "codex#later.1", startedAt: row.at + (startedBefore ? -1 : 1) }),
+      opts: { stateDir: f.stateDir } as import("../src/hub/daemon.ts").DaemonOptions,
+      taskAttribution: () => ({ task: 7, attribution: "single_open", turn: "wrong-drain-time-turn" }),
+    });
+    runtime.drainCliAuditsNow();
+    const audit = events.find(event => event.type === "agent_cli");
+    expect(audit?.type).toBe("agent_cli");
+    if (audit?.type === "agent_cli") {
+      if (startedBefore) expect(audit.turn).toBe("codex#prior.1");
+      else expect(audit).not.toHaveProperty("turn");
+      expect(audit.turn).not.toBe("wrong-drain-time-turn");
+    }
+  }
+});
