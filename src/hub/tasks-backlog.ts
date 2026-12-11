@@ -2,7 +2,7 @@
 import { planningPatch, type PlanningFields } from "./planning.ts";
 import { taskCanPlan, taskHasStarted, isClosedTaskState, type Board, type Task } from "./board.ts";
 import { HUB, newEnvelope, sanitize, USER, type PeerId } from "./envelope.ts";
-import { assign, isRemotePeerId, peerEntry, type Assignment } from "./routing.ts";
+import { assign, classPolicy, isRemotePeerId, peerEntry, type Assignment } from "./routing.ts";
 import { realPath } from "./project.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
 import { definitionOf as builtinDefinitionOf } from "../adapters/registry.ts";
@@ -499,7 +499,7 @@ export class BacklogDomain {
           if (task.state !== "backlog" || taskHasStarted(task) || task.owner) throw new PreEffectToolRefusal("dependency and reservation changes require unstarted backlog work");
         }
         const definitionOf = this.d.adapterCatalog?.definitionOf ?? builtinDefinitionOf;
-        if (patch.reserved && !definitionOf(patch.reserved, this.d.instances?.()) && !this.d.bus.knownPeers().includes(patch.reserved) && !this.d.routing().classes[task.class]?.peers.includes(patch.reserved)) throw new PreEffectToolRefusal("reserved owner is not a supported or configured peer");
+        if (patch.reserved && !definitionOf(patch.reserved, this.d.instances?.()) && !this.d.bus.knownPeers().includes(patch.reserved) && !classPolicy(this.d.routing(), task.class)?.peers.includes(patch.reserved)) throw new PreEffectToolRefusal("reserved owner is not a supported or configured peer");
         if (patch.reserved && !this.d.bus.isRostered(patch.reserved)) throw new PreEffectToolRefusal("reserved owner is off roster");
         // #531 D3: a reservation for a peer routing leaves out for good could never be honoured. Say so, and who can lift it.
         if (patch.reserved && this.host.excluded(task).includes(patch.reserved)) throw new PreEffectToolRefusal(`${patch.reserved} is excluded from this task (it declined it or was escalated away from it for good); a reservation for it can never be honoured. Only a person's ahub task assign lifts the exclusion`);

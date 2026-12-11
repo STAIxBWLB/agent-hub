@@ -4068,7 +4068,7 @@ classes: review
 source: adapted from agency-agents engineering/engineering-code-reviewer.md @ f99f6aa910a442b0197b768ce0ea7751e35e2060 (MIT)
 ---
 ## Scope
-Review correctness, security and maintainability at the current head.
+Review correctness, security and maintainability at the current head. Audit-only: you are not offered review work, and you verify and settle hub_audit_report findings only for a peer other than the finder.
 
 ## Not in scope
 Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
@@ -5047,7 +5047,7 @@ var init_research = __esm(() => {
       planner: "planner: propose one outcome per task with its class, paths and dependencies; name sections, sources and claim ids before collection or writing. For a multi-unit study use hub_study_draft/hub_study_revise (drafts only; the person approves with ahub study approve) and read hub_study_show.",
       implementer: "implementer: accept your assigned task or claim it with a bounded plan of paths, sections, sources and claims. Finish with changed deliverables, provenance, checks and unknowns; decline work beyond scope. On a study unit finish with hub_study_handoff covering every source the unit names, or insufficientEvidence with a reason.",
       verifier: "verifier: check every named claim against its sources and label it supported, unsupported or unclear. Model judgment is advisory; a person or deterministic check decides whether verification passes. Read a study with hub_study_show.",
-      reviewer: "reviewer: read the deliverable and its sources, assess scope, provenance and unsupported claims, then use hub_review with a concrete disposition."
+      reviewer: "reviewer: audit-only. Verify and settle hub_audit_report findings for a peer other than the finder (hub_audit_report verify or settle); you are not offered review work."
     },
     catalog_roles: {
       claude: [
@@ -5117,7 +5117,7 @@ var init_writing = __esm(() => {
       planner: "planner: propose one outcome per task with its class, paths and dependencies; name sections, sources and claim ids before collection or writing.",
       implementer: "implementer: accept your assigned task or claim it with a bounded plan of paths, sections, sources and claims. Finish with changed deliverables, provenance, checks and unknowns; decline work beyond scope.",
       verifier: "verifier: check every named claim against its sources and label it supported, unsupported or unclear. Model judgment is advisory; a person or deterministic check decides whether verification passes.",
-      reviewer: "reviewer: read the deliverable and its sources, assess scope, provenance and unsupported claims, then use hub_review with a concrete disposition."
+      reviewer: "reviewer: audit-only. Verify and settle hub_audit_report findings for a peer other than the finder (hub_audit_report verify or settle); you are not offered review work."
     },
     catalog_roles: {},
     agents: `# Project profile: writing
@@ -5157,7 +5157,7 @@ var init_general = __esm(() => {
       planner: "planner: propose one outcome per task with its class, paths and dependencies; name sections, sources and claim ids before collection or writing.",
       implementer: "implementer: accept your assigned task or claim it with a bounded plan of paths, sections, sources and claims. Finish with changed deliverables, provenance, checks and unknowns; decline work beyond scope.",
       verifier: "verifier: check every named claim against its sources and label it supported, unsupported or unclear. Model judgment is advisory; a person or deterministic check decides whether verification passes.",
-      reviewer: "reviewer: read the deliverable and its sources, assess scope, provenance and unsupported claims, then use hub_review with a concrete disposition."
+      reviewer: "reviewer: audit-only. Verify and settle hub_audit_report findings for a peer other than the finder (hub_audit_report verify or settle); you are not offered review work."
     },
     catalog_roles: {},
     agents: `# Project profile: general
@@ -5792,7 +5792,7 @@ var init_hub_tools = __esm(() => {
     planner: "planner: break work into tasks with hub_task_propose (one outcome each, the right class, paths in refs, and after: [ids] for work that must wait for other tasks) instead of doing everything yourself. Split or hand off only for a named reason (reason on hub_task_propose: explore, parallel, context, verify, capability or person); otherwise keep it as one task you own.",
     implementer: "implementer: accept tasks assigned to you, do them, and finish with hub_task_done (summary: what changed, why, and the check you ran with its result; refs). Decline what you cannot do. Before starting work nobody assigned you, claim it with hub_task_propose naming yourself as owner, with the paths in refs. With a claim or an accept, give a plan: the files, symbols and signatures you will change and where new code goes.",
     verifier: "verifier: run the checks a task names and report what passed and what did not in hub_task_done.",
-    reviewer: "reviewer: when asked to review, read the change itself, then hub_review with approved or changes_requested and a note that says what to fix."
+    reviewer: "reviewer: audit-only. Verify and settle hub_audit_report findings for a peer other than the finder (hub_audit_report verify or settle); you are not offered review work."
   };
   DEFAULT_ROLES2 = defaultPeerRoles(true);
 });

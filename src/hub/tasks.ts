@@ -103,7 +103,7 @@ import { HOST_MERGE_ADOPTION, HOST_ROADMAP_DRAFT, parseClaimVerdict, taskClaimId
 import type { Bus } from "./bus.ts";
 import { HUB, newEnvelope, NOTE_KINDS, noteLine, sanitize, USER, type Envelope, type PeerId, type PeerState } from "./envelope.ts";
 import type { PiiVerdict, ScreenItem, ScreenRecord } from "./inference.ts";
-import { assign, expandClassPeers, isRemotePeerId, detectSignals, peerEntry, predictSplit, relayCandidates, writesRepository, ownerRoleOfClass, type Assignment, type InstanceRoutingOptions, type PeerCapabilities, type Routing, type SplitObservation, type SplitPrediction } from "./routing.ts";
+import { assign, classPolicy, expandClassPeers, isRemotePeerId, detectSignals, peerEntry, predictSplit, relayCandidates, writesRepository, ownerRoleOfClass, type Assignment, type InstanceRoutingOptions, type PeerCapabilities, type Routing, type SplitObservation, type SplitPrediction } from "./routing.ts";
 import { ExecutionBudget, type ExecutionBudgetConfig, type ExecutionBudgetDecision, type ExecutionBudgetStatus, type ExecutionUnit } from "./execution-budget.ts";
 import { Cohorts, MAX_REQUESTS, type Cohort, type Completion } from "./cohorts.ts";
 import { realPath } from "./project.ts";
@@ -2221,7 +2221,7 @@ export class Tasks {
     if (this.excluded(task).includes(peer)) return false;
     // `candidates: [peer]` replaces the class's peer list inside assign(), so the class list is checked here: a freed slot never takes a class routing keeps the peer out of. A class with no entry offers nothing.
     const weights = this.weights(task.class, task);
-    if (!expandClassPeers(routing.classes[task.class]?.peers ?? [], this.states(), weights).includes(peer)) return false;
+    if (!expandClassPeers(classPolicy(routing, task.class)?.peers ?? [], this.states(), weights).includes(peer)) return false;
     return assign(task, this.states(), routing, { candidates: [peer], exclude: this.excluded(task), excludeOwners: this.hubOfferFull(task), waitsFor: this.waitsFor(task), ...weights }).owner === peer;
   }
   /**
@@ -2775,7 +2775,7 @@ export class Tasks {
       if (Object.hasOwn(patch, "reserved")) {
         if (by !== USER && this.hasPersonReservation(task)) throw new PreEffectToolRefusal("a person's reservation is retained; ask the person to change it");
         const reserved = patch.reserved, definitionOf = this.d.adapterCatalog?.definitionOf ?? builtinDefinitionOf;
-        if (reserved && !definitionOf(reserved, this.d.instances?.()) && !this.d.bus.knownPeers().includes(reserved) && !this.d.routing().classes[task.class]?.peers.includes(reserved)) throw new PreEffectToolRefusal("reserved owner is not a supported or configured peer; choose a peer from ahub status");
+        if (reserved && !definitionOf(reserved, this.d.instances?.()) && !this.d.bus.knownPeers().includes(reserved) && !classPolicy(this.d.routing(), task.class)?.peers.includes(reserved)) throw new PreEffectToolRefusal("reserved owner is not a supported or configured peer; choose a peer from ahub status");
         if (reserved && !this.d.bus.isRostered(reserved)) throw new PreEffectToolRefusal("reserved owner is off roster; choose a rostered peer from ahub status or ask the person to update the roster");
         if (reserved && this.excluded(task).includes(reserved)) throw new PreEffectToolRefusal(`${reserved} is excluded from this task (it declined it or was escalated away from it for good); a reservation for it can never be honoured. Only a person's ahub task assign lifts the exclusion`);
         if (reserved) this.requireCapabilities(task, reserved);
@@ -7592,7 +7592,7 @@ export class Tasks {
     requireLocalTaskPeer(by);
     let task = this.need(id, true, preEffect);
     if (by === USER) this.roundsHeld.delete(task.id); // the person acted (#1983)
-    const list = this.d.routing().classes[task.class]?.escalate_to ?? [];
+    const list = classPolicy(this.d.routing(), task.class)?.escalate_to ?? [];
     if (task.state === "changes_requested") task = this.d.board.update(task.id, HUB, "reopened", { state: "in_progress" });
     const from = task.owner;
     // The hub's own escalations are not counted: after repeated changes_requested each one already was, and after a
@@ -7788,7 +7788,7 @@ export class Tasks {
       if (!owner) return { id: task.id, title: this.publicTitle(task), role: "reviewer", to: null };
       const weights = this.weights(task.class, task);
       const pii = this.isPii(task);
-      const candidates = relayCandidates(routing.classes[task.class]?.peers ?? [], pii, { ...this.instanceRouting(), states: this.states() });
+      const candidates = relayCandidates(classPolicy(routing, task.class)?.peers ?? [], pii, { ...this.instanceRouting(), states: this.states() });
       const a = assign(task, this.states(), routing, { ...weights, offRoster: [...(weights.offRoster ?? []), peer], exclude: [peer], excludeOwners: this.plannerPullRecord(task)?.pull ? this.plannerFull(task) : [], candidates, waitsFor: this.waitsFor(task) });
       return { id: task.id, title: this.publicTitle(task), role: "owner", to: a.owner ?? null };
     });
@@ -7813,7 +7813,7 @@ export class Tasks {
       if (urgentOnly && !task.signals.includes("urgent")) continue;
       if (task.owner === peer && (OPEN.includes(task.state) || roster && task.state === "in_review")) {
         const pii = this.isPii(task);
-        const candidates = relayCandidates(routing.classes[task.class]?.peers ?? [], pii, { ...this.instanceRouting(), states: this.states() });
+        const candidates = relayCandidates(classPolicy(routing, task.class)?.peers ?? [], pii, { ...this.instanceRouting(), states: this.states() });
         if (this.plannerPullRecord(task)?.pull && !assign(task, this.states(), routing, { candidates, exclude: [...this.excluded(task), peer, ...also], excludeOwners: this.plannerFull(task), waitsFor: this.waitsFor(task), ...this.weights(task.class, task) }).owner) continue;
         // Budget keeps its original release/unassign behaviour for ordinary work. Roster changes the state in
         // assignOwner's same owner write only after routing has found somebody to take it.
@@ -7860,7 +7860,7 @@ export class Tasks {
     // One PII item makes the whole turn a PII turn: a digest can carry a PII task next to ordinary messages.
     const pii = envs.some((e) => e.private) || found.some((t) => this.isPii(t));
     if (!found.length) return pii ? { pii } : undefined;
-    const policy = this.d.routing().classes[found[0]!.class];
+    const policy = this.d.routing().classes[found[0]!.class]; // #2004: the model route still reads the class table; only owner routing is deprecated
     const about = found.find((t) => this.isPii(t)) ?? found[0]!; // the answer is filed under the PII task when there is one
     return { ...(policy?.route ? { route: policy.route } : {}), ...(policy?.fixed_model ? { fixedModel: policy.fixed_model } : {}), pii, task: String(about.id) };
   }
