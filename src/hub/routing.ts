@@ -98,7 +98,7 @@ export function checkOverlay(raw: unknown): RoutingOverlay {
           else if (field === "pi_backend") entry.pi_backend = v === "dgx" || v === "mlx" ? v : bad(`[classes.${name}] pi_backend must be "dgx" or "mlx"`);
           else bad(`[classes.${name}] ${field} is not a setting this file holds; edit routing.toml`);
         }
-        if (Object.keys(entry).length) (out.classes ??= {})[name as TaskClass] = entry;
+        (out.classes ??= {})[name as TaskClass] = entry;
       }
     } else bad(`${key} is not a setting this file holds; edit routing.toml`);
   }

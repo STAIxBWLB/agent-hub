@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { reviewerRoleRow, rolesRow } from "../src/cli/role-doctor.ts";
-import { parseRouting } from "../src/hub/routing.ts";
+import { parseOverlay, parseRouting } from "../src/hub/routing.ts";
 
 const base = '[local]\nfixed_model = "coding"\n[classes.implement]\npeers = ["codex"]\n';
 
@@ -30,6 +30,13 @@ test("#2004 follow-up: a [classes.review] table that only the machine-local over
     expect(notices[0]).toContain("routes nothing");
     expect(routing.classes.review?.peers).toEqual(["claude"]);
   }
+});
+
+test("#2004 follow-up: an empty [classes.review] table in the machine-local overlay is still named", () => {
+  const routing = parseRouting(base, parseOverlay("[classes.review]\n"));
+  const notices = (routing.retired ?? []).filter(line => line.includes("[classes.review]"));
+  expect(notices).toHaveLength(1);
+  expect(notices[0]).toContain("routes nothing");
 });
 
 test("#2004 item 3b: an overlay without the table keeps the shipped template quiet", () => {
