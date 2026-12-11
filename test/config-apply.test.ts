@@ -111,6 +111,14 @@ test("#439 every effective block and editable config key has an apply class, res
   for (const key of ["unknown", "memory.typo", "approvals.typo"]) expect(() => configApply(key)).toThrow();
 });
 
+test("#2118 a reload validates roadmap.spec_ack_since as a known leaf and refuses a calendar-invalid date", () => {
+  const reload = (spec_ack_since: string) => validateEffectiveConfig({ ...DEFAULT_CONFIG, roadmap: { github_mirror: false, github_write: "off", spec_ack_since } });
+  expect(() => reload("2026-01-01")).not.toThrow();
+  expect(() => reload("2026-01-01T00:00:00.050Z")).not.toThrow();
+  expect(() => reload("2026-02-30")).toThrow(/spec_ack_since/);
+  expect(() => validateEffectiveConfig({ ...DEFAULT_CONFIG, roadmap: { github_mirror: false, github_write: "off", spec_ack_since_typo: "2026-01-01" } as never })).toThrow();
+});
+
 test("#439 raw and effective config reject malformed entire candidates without mutating them", () => {
   expect(() => validateEffectiveConfig(DEFAULT_CONFIG)).not.toThrow();
   const optional = { ...DEFAULT_CONFIG, planner: undefined, checks: { ...DEFAULT_CONFIG.checks, runner: undefined } };

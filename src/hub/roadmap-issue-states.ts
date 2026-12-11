@@ -34,7 +34,8 @@ function trackingLabel(labels: unknown): boolean | undefined {
   if (typeof (pageInfo as Record<string, unknown>).hasNextPage !== "boolean") return undefined;
   if ((pageInfo as { hasNextPage: boolean }).hasNextPage) return undefined;
   if (!nodes.every(node => !!node && typeof node === "object" && !Array.isArray(node) && typeof (node as Record<string, unknown>).name === "string")) return undefined;
-  return nodes.some(node => (node as { name: string }).name === TRACKING_LABEL);
+  // GitHub label names compare case-insensitively: `Tracking` marks the same issue as `tracking`.
+  return nodes.some(node => (node as { name: string }).name.toLowerCase() === TRACKING_LABEL);
 }
 
 /**

@@ -60,12 +60,13 @@ test("at most four chunk reads are in flight", async () => {
 /** #2118: the tracking label reads true only from complete, well-formed label data; anything else is unknown, never false. */
 test("the tracking label comes from the same chunk, and unreadable label data is unknown", async () => {
   const labels = (n: number) => n === 1
-    ? { pageInfo: { hasNextPage: false }, nodes: [{ name: "bug" }, { name: "tracking" }] }
+    ? { pageInfo: { hasNextPage: false }, nodes: [{ name: "bug" }, { name: "Tracking" }] }
     : n === 2 ? { pageInfo: { hasNextPage: false }, nodes: [{ name: "bug" }] }
       : n === 3 ? { pageInfo: { hasNextPage: true }, nodes: [{ name: "bug" }] }
         : n === 4 ? { pageInfo: { hasNextPage: false }, nodes: [{ name: 7 }] }
           : { pageInfo: { hasNextPage: false } };
   const states = await roadmapIssueStates(refs(1, 5), fakeGh({ labels }).gh, () => {});
+  // GitHub label names compare case-insensitively, so `Tracking` marks the same issue as `tracking`.
   expect(states.get("example/repo#1")?.tracking).toBe(true);
   expect(states.get("example/repo#2")?.tracking).toBe(false);
   // A cut page, a malformed node and missing nodes are all unknown: rule 2 must not read them as "not tracking".

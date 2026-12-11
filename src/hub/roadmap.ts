@@ -11,11 +11,12 @@ const SPEC_ACK_SINCE = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?
  * the next hour, so a shape check alone accepts a date the person did not write. The epoch is computed from the fields and read back: any
  * field that moved is refused.
  */
-function specAckSinceEpoch(since: string): number | undefined {
+export function specAckSinceEpoch(since: string): number | undefined {
   const parts = SPEC_ACK_SINCE.exec(since);
   if (!parts) return undefined;
+  // The fraction is padded as the digits the person wrote: `.050` is 50 ms, so it must never pass through Number first.
   const [, year, month, day, hour, minute, second, fraction] = parts.map(part => part === undefined ? undefined : Number(part)) as (number | undefined)[];
-  const ms = fraction === undefined ? 0 : Number(String(fraction).padEnd(3, "0"));
+  const ms = parts[7] === undefined ? 0 : Number(parts[7].padEnd(3, "0"));
   const time = Date.UTC(year!, month! - 1, day!, hour ?? 0, minute ?? 0, second ?? 0, ms);
   const read = new Date(time);
   if (read.getUTCFullYear() !== year || read.getUTCMonth() !== month! - 1 || read.getUTCDate() !== day || read.getUTCHours() !== (hour ?? 0) || read.getUTCMinutes() !== (minute ?? 0) || read.getUTCSeconds() !== (second ?? 0) || read.getUTCMilliseconds() !== ms) return undefined;

@@ -1,7 +1,7 @@
 // #1830 S4b: the roadmap and milestone methods of `Tasks` that read, edit, export, check and sync the milestone tree, moved whole. `Tasks` builds one `RoadmapDomain` with its deps and an explicit host (the callbacks the moved
 // bodies reach), keeps a one-line delegating method for each member it, the planning half (`tasks-roadmap-plan.ts`) or a caller still uses, and stays the only board writer. No module-level state: the spec cache lives on the instance.
 import { instructedHistory } from "./instructed-exact.ts";
-import { parseMilestoneInput, parseMilestonePatch, milestoneId, milestoneRevision, milestoneLinkRef, githubRepo, MILESTONE_STATES, type Milestone, type MilestoneLinkKind, type MilestonePatch, type MilestoneState } from "./roadmap.ts";
+import { parseMilestoneInput, parseMilestonePatch, milestoneId, milestoneRevision, milestoneLinkRef, githubRepo, specAckSinceEpoch, MILESTONE_STATES, type Milestone, type MilestoneLinkKind, type MilestonePatch, type MilestoneState } from "./roadmap.ts";
 import { milestoneViews, type MilestoneView, type RoadmapSnapshot } from "./roadmap-view.ts";
 import { type MirrorScope, readMirrorSnapshot, planRoadmapMirror, recoverMirrorBinding } from "./roadmap-sync.ts";
 import { roadmapExport } from "./roadmap-export.ts";
@@ -353,7 +353,7 @@ export class RoadmapDomain {
       return { id: view.id, state: view.state, tasks, openItems: open ? true : uncertain ? undefined : false, mergedCode: merged ? true : tasks.some(row => row.mergedAt === undefined) ? undefined : false, specs: view.specs, mirrorDiff };
     });
     // #2118: roadmap.spec_ack_since bounds rule 5 only; older merges keep their stored reports and are simply not reported.
-    const specAckSince = config.spec_ack_since === undefined ? undefined : Date.parse(config.spec_ack_since);
+    const specAckSince = config.spec_ack_since === undefined ? undefined : specAckSinceEpoch(config.spec_ack_since);
     current(); return checkRoadmap({ milestones, now: this.d.now?.() ?? Date.now(), closeLagMs: 24 * 60 * 60_000, mirrorEnabled: config.github_mirror, exportMatches, ...(specAckSince !== undefined && Number.isFinite(specAckSince) ? { specAckSince } : {}) }, include);
   }
 
