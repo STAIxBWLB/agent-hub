@@ -183,8 +183,12 @@ and local project scope. PII tasks and private turns refuse before capture or
 persistence. Current authority, task revision and privacy are checked again after
 screening and immediately before the atomic write. Identical admitted metadata
 returns the existing declaration; changed or stale admission never silently
-rewrites an old record. A reference is inert declared metadata, never a runner
-receipt or an external read instruction.
+rewrites an old record. A reference is inert metadata, never a runner
+receipt or an external read instruction. The stored link record is `declared`,
+except that one recorded inside a hub-dispatched turn whose attributed task is the
+link's task, by `delivery` or `launch_env` and never `single_open`, is stored
+`host-observed` with that turn (#1732). The lineage edge to the target stays
+`declared` and carries the turn, because a link never attests its target.
 
 Reads expand the bounded admitted local neighborhoods to a fixed point before
 emitting declared edges. A protocol or runner-receipt origin remains visible
