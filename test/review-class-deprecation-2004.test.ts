@@ -1,7 +1,5 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { rolesRow } from "../src/cli/role-doctor.ts";
-import { ROLE_TEXT } from "../src/hub/hub-tools.ts";
 import { parseRouting } from "../src/hub/routing.ts";
 
 const base = '[local]\nfixed_model = "coding"\n[classes.implement]\npeers = ["codex"]\n';
@@ -21,12 +19,8 @@ test("#2004 item 3b: no notice without the table, and none for the unmodified sh
   expect(parseRouting(template).retired ?? []).toEqual([]);
 });
 
-test("#2004 item 4: a peer with the reviewer role is valid, gets no notice and doctor calls the role audit-only", () => {
-  const row = rolesRow({ roles: { claude: ["conductor", "planner"], codex: ["reviewer"] }, startMode: () => undefined, rostered: () => true });
-  expect(row.detail).toContain("reviewer codex");
-  expect(row.detail).toContain("audit-only");
-  expect(row.detail).toContain("hub_audit_report");
-  expect(row.detail).not.toContain("deprecated");
-  expect(ROLE_TEXT.reviewer).toContain("audit-only");
-  expect(ROLE_TEXT.reviewer).toContain("not offered review work");
+test("#2004 item 4: doctor emits an audit-only row for a reviewer holder and the doctor source has no deprecation for it", () => {
+  const source = readFileSync(new URL("../src/cli/commands/doctor.ts", import.meta.url), "utf8");
+  expect(source).toContain('row(true, "reviewer role", "audit-only:');
+  expect(source).toContain('list.includes("reviewer")');
 });

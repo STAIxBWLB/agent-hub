@@ -102,6 +102,8 @@ export async function run(context: CommandContext) {
         const result = rolesRow({ roles: settled.roles, declared: Object.keys(declared).length ? declared : undefined, startMode: peer => modes[peer],
           rostered: peer => rosterAllows(settled.roster, peer, settled.pi.enabled, scope.instances, scope.catalog) });
         row(result.ok, "roles", result.detail);
+        // #2004 item 4: the reviewer role stays valid and is audit-only, so a holder gets an informational row, never a warning.
+        if (Object.values(settled.roles).some(list => list.includes("reviewer"))) row(true, "reviewer role", "audit-only: a reviewer verifies and settles hub_audit_report findings for a peer other than the finder and is not offered review work; hub_review stays the person's and conductor's override");
       } catch (error) { row(undefined, "roles", `could not be checked: ${error instanceof Error ? error.message : "unknown error"}`); }
       const catalog = loadRoleCatalog(cwd);
       for (const error of catalog.errors) row(false, "catalog role", `${error.id}: ${error.reason}`);

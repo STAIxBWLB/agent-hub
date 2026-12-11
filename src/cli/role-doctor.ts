@@ -34,7 +34,6 @@ export function rolesRow(input: RolesRowInput): RolesRow {
     const unfit = reviewers.filter(peer => !roleEligibility(peer, "reviewer").eligible);
     if (unfit.length) warnings.push(`${unfit.join(", ")} cannot receive hub_review`);
   }
-  // #2004 item 4: the reviewer role is audit-only; reviews are done by arev and the person, never offered to a peer.
-  const text = `conductor ${conductor ?? "none (the person conducts from ahub console)"}; planner ${planners.join(", ") || "none"}; reviewer ${reviewers.join(", ") || "the person"} (audit-only: verifies and settles hub_audit_report findings for a peer other than the finder, and is not offered review work)`;
+  const text = `conductor ${conductor ?? "none (the person conducts from ahub console)"}; planner ${planners.join(", ") || "none"}; reviewer ${reviewers.join(", ") || "the person"}`;
   return warnings.length ? { ok: undefined, detail: `${text}. ${warnings.join(". ")}` } : { ok: true, detail: text };
 }

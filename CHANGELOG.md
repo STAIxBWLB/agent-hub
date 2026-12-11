@@ -4,7 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
-- A `[classes.review]` table in `routing.toml` now loads with one deprecation notice (it routes no reviewer, so delete it). The `reviewer` role stays valid and is audit-only: `ahub doctor` and the role text say it verifies and settles `hub_audit_report` findings for a peer other than the finder and is not offered review work; `hub_review` stays the person's and conductor's override. Together with 0.58.0, a peer reviewer receives a request only on an explicit board assignment (Refs #2004).
+- A `[classes.review]` table in `routing.toml` now loads with one deprecation notice (it routes no reviewer, so delete it). The `reviewer` role stays valid and is audit-only: `ahub doctor` says it verifies and settles `hub_audit_report` findings for a peer other than the finder and is not offered review work; `hub_review` stays the person's and conductor's override. Together with 0.58.0, a peer reviewer receives a request only on an explicit board assignment (Refs #2004).
 
 - Hub commands stay available when the installed agent-review core reports an unsupported contract. AREV writes, packet creation and reviewer selection refuse with a repair command (Refs #2024).
 
