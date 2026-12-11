@@ -162,12 +162,14 @@ export class RoadmapDomain {
    * finding's recheck), and a working-tree spec check runs one synchronous git per spec path, so hub reads reuse one check for ROADMAP_SPECS_REUSE_MS. A thrown check is not
    * kept. Reads by the person and peers, and explicit `specs check`, stay uncached.
    * #2113: a minute never spanned the five-minute sweep, so every sweep paid a full check (about 1000 git calls, 2.5 s on this repository). The check is now kept while
-   * the repository key (`specsState`) is unchanged, for at most ROADMAP_SPECS_KEYED_MS; without a key the minute window still applies.
+   * the repository key (`specsState`) is unchanged, for at most ROADMAP_SPECS_KEYED_MS; without a key, or for a report with errors, truncated or
+   * missing (retried on a later sweep), the minute window still applies.
    * ponytail: an unstaged edit in the daemon's checkout shows up within the hour backstop; run the check off the event loop if that ever matters. */
   roadmapSpecs: { at: number; key: string | undefined; report: SpecsCheckReport | SpecsCoverReport | undefined } | undefined;
   roadmapSpecsCheck(): SpecsCheckReport | SpecsCoverReport | undefined {
     const now = this.d.now?.() ?? Date.now(), kept = this.roadmapSpecs, key = this.d.specsState?.();
-    const window = key === undefined ? ROADMAP_SPECS_REUSE_MS : ROADMAP_SPECS_KEYED_MS;
+    const clean = kept?.report !== undefined && "freshness" in kept.report && !kept.report.truncated && kept.report.errors === 0;
+    const window = key !== undefined && clean ? ROADMAP_SPECS_KEYED_MS : ROADMAP_SPECS_REUSE_MS;
     if (kept && kept.key === key && now >= kept.at && now - kept.at < window) return kept.report;
     const report = this.d.specsRead?.("check", []);
     this.roadmapSpecs = { at: now, key, report };

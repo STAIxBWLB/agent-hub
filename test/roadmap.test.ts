@@ -25,7 +25,7 @@ function fixture() {
     privateTurn: () => control.private, reviewObserverInput: () => control.observer,
     operational: by => by === "claude" && roles.claude?.includes("conductor") === true,
     piiScreen: async () => { await control.screen?.(); return { label: "clear", ms: 0 }; },
-    specsRead: action => { control.specsRead?.(); return action === "check" ? specs : { specs: [], errors: 0, truncated: false, items: [] }; }, specsState: () => control.state, sdlc: { config: () => sdlcConfig(undefined) },
+    specsRead: action => { control.specsRead?.(); return action === "check" ? { ...specs } : { specs: [], errors: 0, truncated: false, items: [] }; }, specsState: () => control.state, sdlc: { config: () => sdlcConfig(undefined) },
     now: () => control.now ?? Date.now() });
   return { cwd, board, bus, tasks, roles, control, notices, specs };
 }
@@ -250,4 +250,14 @@ test("#2113 with a repository key the hub keeps one spec check across sweeps unt
   f.control.now += 60_000;
   f.tasks.milestoneList("hub");
   expect(checks).toBe(6);
+  f.control.state = "head-c"; f.specs.errors = 1; // a failed check is retried on the next sweep, not kept for the hour
+  f.control.now += 60_000;
+  f.tasks.milestoneList("hub");
+  expect(checks).toBe(7);
+  f.control.now += 5 * 60_000; f.specs.errors = 0;
+  f.tasks.milestoneList("hub");
+  expect(checks).toBe(8);
+  f.control.now += 5 * 60_000;
+  f.tasks.milestoneList("hub");
+  expect(checks).toBe(8);
 });
