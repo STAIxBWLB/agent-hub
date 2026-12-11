@@ -227,5 +227,9 @@ test("roadmap.spec_ack_since bounds rule 5 to merges at or after the cutoff", ()
   // Without the setting every merged task is still reported, and a report whose evidence is unusable stays unknown.
   expect(rule5(checkRoadmap({ ...input, specAckSince: undefined }))).toEqual(["task:1", "task:2", "task:3"]);
   const missing: RoadmapDriftInput = { ...input, milestones: [{ ...input.milestones[0]!, tasks: [{ ...task(9, 1000), unchangedSpecs: undefined }] }] };
-  expect(checkRoadmap(missing).unknown).toContain(5);
+  // A merge before the cutoff is outside rule 5 altogether: unusable evidence there is neither reported nor unknown.
+  expect(checkRoadmap(missing).unknown).not.toContain(5);
+  expect(checkRoadmap({ ...missing, specAckSince: undefined }).unknown).toContain(5);
+  const recent: RoadmapDriftInput = { ...missing, milestones: [{ ...input.milestones[0]!, tasks: [{ ...task(9, 3000), unchangedSpecs: undefined }] }] };
+  expect(checkRoadmap(recent).unknown).toContain(5);
 });

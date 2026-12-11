@@ -293,10 +293,13 @@ triaged again and an import mark only prevents a duplicate, so neither changes t
 Rule 5 reports covering specs left unchanged without a recorded owner
 acknowledgement in the complete report for the merged head. Missing or
 unusable report evidence keeps the rule unknown for that task. `roadmap.spec_ack_since`
-(#2118) is an ISO-8601 UTC date, machine-local like the other roadmap settings, and
+(#2118) is an ISO-8601 UTC date (or date-time), machine-local like the other roadmap settings, and
 bounds the rule to tasks merged at or after it; absent, every merged task is
-considered. Older tasks keep their stored reports and `hub_spec_ack` still applies to
-them: they are only not reported.
+considered. A merge before that date is outside the rule: it is not reported, and
+unusable report evidence there does not make the rule unknown either. Older tasks keep
+their stored reports and `hub_spec_ack` still applies to them. A calendar date that
+does not exist (`2026-02-30`, a 29 February in a common year, `24:00`) is a config
+error, never rolled forward.
 
 `roadmap.github_mirror` defaults to false and `roadmap.github_write` to `off`; both are machine-local. The only other write value is `conductor`. `ahub roadmap sync` reads complete bounded all-state GitHub milestone metadata, the all-state member issues of each bound or marker-recovered milestone (pull requests excluded) and batched GraphQL metadata for the remaining desired issues, without issue bodies, and previews fixed `gh api` argument arrays. `--apply --confirm <fingerprint>` re-reads and rechecks the exact plan. The person may apply; the current rostered unique conductor may apply only with `github_write: "conductor"`. The operational audit and current caller, task, configuration, privacy and recovery fences remain in force. Incomplete pages, conflicting identity or withheld milestone membership refuse a plan. GitHub writes never delete a milestone, and a write whose effect cannot be confirmed is reported as uncertain rather than a safe retry.
 

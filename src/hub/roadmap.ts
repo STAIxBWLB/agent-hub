@@ -5,13 +5,28 @@ export const MILESTONE_LINK_KINDS = ["spec", "issue", "task", "release"] as cons
 export const MILESTONE_HISTORY_LIMIT = 256;
 export interface RoadmapConfig { github_mirror: boolean; github_write: "off" | "conductor"; spec_ack_since?: string }
 /** #2118: `roadmap.spec_ack_since` is a date or a UTC date-time; a local offset is refused, because the comparison is against UTC merge times. */
-const SPEC_ACK_SINCE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?Z)?$/;
+const SPEC_ACK_SINCE = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?Z)?$/;
+/**
+ * #2118: `Date.parse` rolls a calendar-invalid value forward (`2026-02-30` and `2026-04-31` become March 2 and May 1) and turns `24:00` into
+ * the next hour, so a shape check alone accepts a date the person did not write. The epoch is computed from the fields and read back: any
+ * field that moved is refused.
+ */
+function specAckSinceEpoch(since: string): number | undefined {
+  const parts = SPEC_ACK_SINCE.exec(since);
+  if (!parts) return undefined;
+  const [, year, month, day, hour, minute, second, fraction] = parts.map(part => part === undefined ? undefined : Number(part)) as (number | undefined)[];
+  const ms = fraction === undefined ? 0 : Number(String(fraction).padEnd(3, "0"));
+  const time = Date.UTC(year!, month! - 1, day!, hour ?? 0, minute ?? 0, second ?? 0, ms);
+  const read = new Date(time);
+  if (read.getUTCFullYear() !== year || read.getUTCMonth() !== month! - 1 || read.getUTCDate() !== day || read.getUTCHours() !== (hour ?? 0) || read.getUTCMinutes() !== (minute ?? 0) || read.getUTCSeconds() !== (second ?? 0) || read.getUTCMilliseconds() !== ms) return undefined;
+  return time;
+}
 export function roadmapConfig(raw: unknown): RoadmapConfig {
   if (raw === undefined) return { github_mirror: false, github_write: "off" };
   const row = object(raw);
   if (Object.keys(row).some(key => key !== "github_mirror" && key !== "github_write" && key !== "spec_ack_since") || row.github_mirror !== undefined && typeof row.github_mirror !== "boolean" || row.github_write !== undefined && row.github_write !== "off" && row.github_write !== "conductor") throw new Error("roadmap config requires github_mirror boolean and github_write off or conductor, and spec_ack_since an ISO-8601 UTC date");
   const since = row.spec_ack_since;
-  if (since !== undefined && (typeof since !== "string" || !SPEC_ACK_SINCE.test(since) || !Number.isFinite(Date.parse(since))))
+  if (since !== undefined && (typeof since !== "string" || specAckSinceEpoch(since) === undefined))
     throw new Error("roadmap.spec_ack_since must be an ISO-8601 UTC date (YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ); set it in .agenthub/config.json, or remove it to report every merged task");
   return { github_mirror: row.github_mirror === true, github_write: row.github_write === "conductor" ? "conductor" : "off", ...(since === undefined ? {} : { spec_ack_since: since as string }) };
 }

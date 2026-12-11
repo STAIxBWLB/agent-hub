@@ -13,7 +13,9 @@ test("mirror config is disabled by default and refuses unknown fields or authori
 test("roadmap.spec_ack_since takes an ISO-8601 UTC date and refuses anything else", () => {
   expect(roadmapConfig({ spec_ack_since: "2026-01-01" })).toEqual({ github_mirror: false, github_write: "off", spec_ack_since: "2026-01-01" });
   expect(roadmapConfig({ github_mirror: true, spec_ack_since: "2026-01-01T00:00:00Z" })).toEqual({ github_mirror: true, github_write: "off", spec_ack_since: "2026-01-01T00:00:00Z" });
-  for (const bad of ["2026-13-01", "2026-01-32", "2026-01-01T00:00:00+09:00", "yesterday", "", 20260101])
+  // A leap day is accepted only in a leap year, and an out-of-range day or hour is refused rather than rolled forward by Date.parse.
+  expect(roadmapConfig({ spec_ack_since: "2024-02-29" }).spec_ack_since).toBe("2024-02-29");
+  for (const bad of ["2026-13-01", "2026-01-32", "2026-02-29", "2026-02-30", "2026-04-31", "2026-01-01T24:00:00Z", "2026-01-01T00:00:00+09:00", "yesterday", "", 20260101])
     expect(() => roadmapConfig({ spec_ack_since: bad })).toThrow(/roadmap\.spec_ack_since must be an ISO-8601 UTC date/);
 });
 

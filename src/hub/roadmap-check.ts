@@ -53,8 +53,10 @@ export function checkRoadmap(input: RoadmapDriftInput, include: (finding: Roadma
       else if (task.feature && !task.specIssue) add(6, m.id, item, "feature task has no spec issue", `ahub task show ${task.id}`);
       if (task.issue === undefined) missing.add(6);
       else if (task.issue === null) add(6, m.id, item, "task has no issue", `ahub task show ${task.id}`);
-      if (task.mergedAt === undefined || task.mergedAt !== null && task.unchangedSpecs === undefined) missing.add(5);
-      else if (task.mergedAt !== null && (input.specAckSince === undefined || task.mergedAt >= input.specAckSince)) for (const id of task.unchangedSpecs ?? [])
+      // #2118: a merge before the cutoff is outside the rule altogether, so its missing report is not an unknown either.
+      const beforeCutoff = task.mergedAt !== undefined && task.mergedAt !== null && input.specAckSince !== undefined && task.mergedAt < input.specAckSince;
+      if (!beforeCutoff && (task.mergedAt === undefined || task.mergedAt !== null && task.unchangedSpecs === undefined)) missing.add(5);
+      else if (!beforeCutoff && task.mergedAt !== null) for (const id of task.unchangedSpecs ?? [])
         add(5, m.id, [...item, `spec:${id}`], "merged change did not update covering spec", "ahub specs check");
     }
     if (m.openItems === undefined) missing.add(3);

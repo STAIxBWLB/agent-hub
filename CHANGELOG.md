@@ -4,7 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
-- Roadmap drift is quieter on the findings that matter (#2118): rule 2 skips an issue carrying the fixed `tracking` label (labels are read in the same bounded GraphQL chunk as the state, and unreadable label data leaves the rule unknown rather than reading as untracked), rule 5 counts only tasks merged at or after the new machine-local `roadmap.spec_ack_since` date (absent keeps the old behavior), and the `roadmap`, `guidance-probes` and `guidance-experiments` specs no longer list hub-wide files they do not own.
+- Roadmap drift is quieter on the findings that matter (#2118): rule 2 skips an issue carrying the fixed `tracking` label (labels are read in the same bounded GraphQL chunk as the state, and unreadable label data leaves the rule unknown rather than reading as untracked), rule 5 counts only tasks merged at or after the new machine-local `roadmap.spec_ack_since` date (absent keeps the old behavior; a merge before it is neither reported nor unknown, and a calendar date that does not exist is a config error instead of being rolled forward), and the `roadmap`, `guidance-probes` and `guidance-experiments` specs no longer list hub-wide files they do not own.
 
 ## 0.60.0
 
