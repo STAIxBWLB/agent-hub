@@ -673,6 +673,55 @@ transitions.push(["14220900 capacity polling waits 1, 2, 4 and 8 seconds across 
 }]);
 
 
+transitions.push(["route retry clears the same-process offer latch after a withdrawn attempt", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-route-offer-latch-"));
+  const board = new Board(join(dir, "board.db"));
+  const bus = new Bus({ batchMs: 0 });
+  const peer = new RouteOfferPeer("codex");
+  bus.add(peer);
+  let ready = false;
+  const tasks = new Tasks({
+    board, bus, cwd: dir, project: "route-probe", routing: () => loadRouting(dir), notify: () => {},
+    ownerRouteReady: () => ready,
+  });
+  try {
+    await peer.start();
+    const task = await tasks.propose("user", { title: "retry a withdrawn route offer", class: "implement", owner: "codex" });
+    expect(task.owner).toBeNull();
+    expect(board.stall(task.id)?.cause.code).toBe("route_unavailable");
+
+    ready = true;
+    await peer.stop();
+    const assigned = board.update(task.id, "hub", "assigned", { owner: "codex" });
+    const env = newEnvelope("hub", "previous route offer", { to: ["codex"], kind: "task", priority: "important",
+      refs: { task: String(task.id), taskRecipient: "owner", taskOffer: assigned.history.length } });
+    const record = { owner: "codex", envelopeId: env.id, assignmentFlowRevision: assigned.history.length };
+    const offer = { task: task.id, ...record };
+    const fence = bus.routeOfferFence();
+    expect(fence).toBeDefined();
+    const marker = board.stall(task.id);
+    expect(marker).toBeDefined();
+    board.recordRouteOffer(marker!, record, fence);
+    expect(bus.publishRouteOffer(env, offer)).toEqual(["codex"]);
+    expect(bus.withdraw(env.id)).toBe(true);
+    expect(bus.routeOfferPublication(offer, fence)).toBe("withdrawn");
+
+    // A delivery failure leaves the in-process offered latch set until its owner departs.
+    (tasks as unknown as { offered: Set<number> }).offered.add(task.id);
+    await peer.start();
+    await tasks.retryRouteOffers();
+    expect(board.get(task.id)?.owner).toBe("codex");
+    expect(board.stall(task.id)).toBeUndefined();
+    await untilExpectDeadline3000Sleep5P1(() => peer.offers.some(env => env.kind === "task"));
+    expect(peer.offers.filter(env => env.kind === "task")).toHaveLength(1);
+  } finally {
+    await peer.stop();
+    bus.closeJournal();
+    board.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}]);
+
 transitions.push(["eedf259b two owner changes retain a direct proposal until the current owner is eligible", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ahub-route-owner-churn-"));
   const board = new Board(join(dir, "board.db"));

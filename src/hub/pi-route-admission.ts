@@ -217,7 +217,9 @@ export function createRouteHolds(ports: RouteHoldPorts) {
             }
             continue;
           }
+          const previous = current;
           current = board.holdOwnerRoute(current, "hub", row).task;
+          if (previous.owner) ports.departed(previous, current);
         }
         if (!ports.wantsOffer(current) || !capacityAllowsOffer(current, row.cause.peer, wake)) continue;
         await ports.retry(current, () => {
