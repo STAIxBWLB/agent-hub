@@ -588,13 +588,13 @@ test.each(["published", "unpublished", "withdrawn", "legacy", "storage error"] a
       await coordinator(restored).reconcile(true);
       if (scenario === "withdrawn") {
         expect(board.stall(task.id)).toBeDefined();
-        expect(restored.snapshot().bus.routeOfferEvidence?.receipts).toContainEqual({ ...offer, state: "withdrawn" });
+        expect(restored.snapshot().routeOfferEvidence?.receipts).toContainEqual({ ...offer, state: "withdrawn" });
       }
       if (expected === "published") {
         expect(board.stall(task.id)).toBeUndefined();
         expect(board.get(task.id)?.owner).toBe("pi");
         expect(retries).toBe(0);
-        expect(restored.snapshot().bus.routeOfferEvidence?.receipts).not.toContainEqual({ ...offer, state: "published" });
+        expect(restored.snapshot().routeOfferEvidence?.receipts).not.toContainEqual({ ...offer, state: "published" });
       } else if (expected === "unknown") {
         expect(board.stall(task.id)?.routeAttempt?.envelopeId).toBe(offer.envelopeId);
         expect(unconfirmed).toBe(1);
