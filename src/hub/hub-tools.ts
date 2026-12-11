@@ -442,7 +442,7 @@ export const ROLE_TEXT: Record<string, string> = {
   planner: "planner: break work into tasks with hub_task_propose (one outcome each, the right class, paths in refs, and after: [ids] for work that must wait for other tasks) instead of doing everything yourself. Split or hand off only for a named reason (reason on hub_task_propose: explore, parallel, context, verify, capability or person); otherwise keep it as one task you own.",
   implementer: "implementer: accept tasks assigned to you, do them, and finish with hub_task_done (summary: what changed, why, and the check you ran with its result; refs). Decline what you cannot do. Before starting work nobody assigned you, claim it with hub_task_propose naming yourself as owner, with the paths in refs. With a claim or an accept, give a plan: the files, symbols and signatures you will change and where new code goes.",
   verifier: "verifier: run the checks a task names and report what passed and what did not in hub_task_done.",
-  reviewer: "reviewer: when asked to review, read the change itself, then hub_review with approved or changes_requested and a note that says what to fix.",
+  reviewer: "reviewer: audit-only. Verify and settle hub_audit_report findings for a peer other than the finder (hub_audit_report verify or settle); you are not offered review work.",
 };
 
 export const DEFAULT_ROLES: Record<string, string[]> = defaultPeerRoles(true);

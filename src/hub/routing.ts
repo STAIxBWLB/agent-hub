@@ -218,15 +218,26 @@ function shippedTemplate(): string | undefined {
   try { return readFileSync(TEMPLATE, "utf8"); } catch { return undefined; }
 }
 
+/**
+ * #2004: a review-class card gets no owner from [classes.review]; the table is deprecated and routes nothing, so every
+ * owner, reservation and relay read of a class's peer list goes through here. The class's model route and fixed_model
+ * read `routing.classes` directly: the deprecation is about who is offered the work, not which model runs it.
+ */
+export function classPolicy(routing: Pick<Routing, "classes">, cls: TaskClass): ClassPolicy | undefined {
+  return cls === "review" ? undefined : routing.classes[cls];
+}
+
 /** The policy of a routing.toml text with an overlay merged over it: what `loadRouting` reads, without the disk. */
 export function parseRouting(text: string, overlay?: RoutingOverlay): Routing {
   const raw = Bun.TOML.parse(text) as Partial<Routing> & { targets?: unknown; routes?: unknown };
   const retired: string[] = [];
   if (Object.hasOwn(raw, "targets")) retired.push('[targets] is retired and ignored: name gateway aliases directly in hub_routes efficient/capable/judge or fixed_model');
   if (Object.hasOwn(raw, "routes")) retired.push('[routes] is retired and ignored: replace stage_router with hub_routes type="stage" (efficient_target -> efficient, capable_target -> capable, same confidence_threshold), passthrough with fixed_model and no route, and llm_classifier escalation with hub_routes type="escalation"');
-  // #2004 item 3b: peer reviews are no longer routed (hub_review is the person's or conductor's override), so the table routes no reviewer. It still loads; the notice names what to delete.
+  // #2004 item 3b: peer reviews are no longer routed (hub_review is the person's or conductor's override), so the table routes nothing: no reviewer, and no owner of a review-class card. It still loads; the notice names what to delete.
+  // The notice reads the merged policy, so a [classes.review] table that only the machine-local overlay sets is named too (#2004 follow-up); only the unmodified shipped template stays quiet.
   // ponytail: the unmodified shipped template still carries the table and stays quiet; the release PR drops it from the template (and the existing #553 template test and routing.test.ts fixtures) and this exemption goes with it.
-  if (Object.hasOwn(raw.classes ?? {}, "review") && text !== shippedTemplate()) retired.push("[classes.review] is deprecated: it no longer chooses reviewers (peer reviews are not routed from routing.toml), and it only lists the owners of review-class cards, so delete the [classes.review] table once no review-class card needs it");
+  const overlayReviews = overlay !== undefined && Object.hasOwn(overlay.classes ?? {}, "review");
+  if ((Object.hasOwn(raw.classes ?? {}, "review") && text !== shippedTemplate()) || overlayReviews) retired.push("[classes.review] is deprecated and routes nothing: peer reviews are not routed and a review-class card gets no owner from it, so delete the [classes.review] table");
   delete raw.targets;
   delete raw.routes;
   const sources: NonNullable<Routing["sources"]> = {};
@@ -398,10 +409,11 @@ export function implementers(history: readonly { by: PeerId; event: string }[] |
  */
 export function classListRow(implementers: readonly PeerId[], routing: Routing, file: string, present: boolean): { ok: boolean | undefined; detail: string } {
   const listed = new Set<string>();
-  for (const policy of Object.values(routing.classes)) for (const peer of policy?.peers ?? []) listed.add(peer);
+  // #2004: a peer named only in [classes.review] is never offered work, so that table does not count as a class list.
+  for (const name of Object.keys(routing.classes) as TaskClass[]) for (const peer of classPolicy(routing, name)?.peers ?? []) listed.add(peer);
   const missing = [...new Set(implementers)].filter(peer => !listed.has(peer)).sort();
   if (!missing.length) return { ok: true, detail: "every rostered implementer is in a class peer list" };
-  const classes = Object.keys(routing.classes).sort();
+  const classes = (Object.keys(routing.classes) as TaskClass[]).filter(name => classPolicy(routing, name)).sort();
   const lists = classes.length ? classes.map(name => `[classes.${name}].peers`).join(", ") : "[classes.implement].peers";
   const where = present ? file : `${file} (no such file yet, so the shipped default is in use: create it)`;
   const them = missing.length === 1 ? "it" : "them";
@@ -516,7 +528,9 @@ export function assign(
   if (task.needsPerson) return { trace: [`person-run: only the person can run this leg${task.reserved ? ` (reserved for ${task.reserved} as a hint only)` : ""}; no agent is offered it`] };
   const instanceMode = hasInstances(opts);
   const policy = routing.classes[task.class];
-  const trace: string[] = [`class ${task.class}${policy ? "" : " (no [classes] entry: only an explicit owner can take it)"}`, `signals: ${task.signals.join(", ") || "none"}`];
+  // #2004: the table routes nothing for a review-class card, so only an explicit owner takes one; the class's model route stays policy's.
+  const ownerPolicy = classPolicy(routing, task.class);
+  const trace: string[] = [`class ${task.class}${ownerPolicy ? "" : policy ? " (the [classes.review] table routes nothing: only an explicit owner can take it)" : " (no [classes] entry: only an explicit owner can take it)"}`, `signals: ${task.signals.join(", ") || "none"}`];
   if (opts.entryDiagnostic) trace.push(`build entry: ${opts.entryDiagnostic}`);
   // Which file each of this class's values comes from (#269), only when the machine-local overlay sets one.
   const local = Object.keys(routing.sources ?? {}).filter((key) => key.startsWith(`classes.${task.class}.`)).map((key) => key.slice(`classes.${task.class}.`.length));
@@ -638,7 +652,7 @@ export function assign(
     const kindOfPeer = (id: PeerId) => (opts.adapterCatalog?.kindOf ?? kindOf)(id, opts.instances);
     // The index of the configured class entry a peer came from, taken before filtering: a peer of another entry between two siblings that was filtered out still separates them.
     const entryOf = new Map<PeerId, number>();
-    (policy?.peers ?? []).forEach((entry, index) => { for (const id of expandClassPeers([entry], states, opts)) if (!entryOf.has(id)) entryOf.set(id, index); });
+    (ownerPolicy?.peers ?? []).forEach((entry, index) => { for (const id of expandClassPeers([entry], states, opts)) if (!entryOf.has(id)) entryOf.set(id, index); });
     const tie = (p: PeerId) => JSON.stringify([entryOf.get(p) ?? -1, kindOfPeer(p), !!peerEntry(opts.demoted, p), states[p] === "idle", count(opts.wip, p), count(opts.load, p), drain(p) ?? null]);
     const order: PeerId[] = [], groups: PeerId[][] = [];
     for (let start = 0; start < ranked.length;) {
@@ -680,7 +694,7 @@ export function assign(
   if (reserved) trace.push(`reserved owner ${reserved}: ${queueReservedHeld ? `held, ${unreserved}; reservation retained` : unreserved ? `not honored, ${unreserved}; routing proceeds` : "honored"}`);
   // Never the task's current owner by default: a decline or an escalation has to reach the next peer in the list.
   const automaticOwner = !(reserved && !unreserved) && opts.candidates === undefined && !(instanceMode && opts.namedOwner !== undefined);
-  const wanted = queueReservedHeld ? [] : reserved && !unreserved ? [reserved] : opts.candidates ?? (instanceMode && opts.namedOwner !== undefined ? [opts.namedOwner] : expandClassPeers(policy?.peers ?? [], states, opts));
+  const wanted = queueReservedHeld ? [] : reserved && !unreserved ? [reserved] : opts.candidates ?? (instanceMode && opts.namedOwner !== undefined ? [opts.namedOwner] : expandClassPeers(ownerPolicy?.peers ?? [], states, opts));
   const owner = pickOwner(wanted, automaticOwner);
   trace.push(owner ? `owner: ${owner}` : "owner: none available, task stays proposed (ahub task assign <id> <peer>)");
   const ownerHold = owner ? peerEntry(opts.held, owner) : undefined;

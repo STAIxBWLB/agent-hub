@@ -106,7 +106,7 @@ test("R2: the recovery policy applies the same ceiling, so a recovery cannot re-
   expect(ok.codex).toEqual(["conductor"]);
 });
 
-test("R2: the doctor roles row names the three holders, and warns about an ignored conductor, no planner and no reviewer", () => {
+test("R2: the doctor roles row names the three holders, and warns about an ignored conductor and no planner, and never about a missing reviewer", () => {
   const rostered = () => true;
   const good = rolesRow({ roles: { claude: ["planner", "reviewer"], codex: ["conductor"] }, startMode: () => "tui", rostered });
   expect(good).toEqual({ ok: true, detail: "conductor codex; planner claude; reviewer claude" });
@@ -120,7 +120,9 @@ test("R2: the doctor roles row names the three holders, and warns about an ignor
   expect(noPlanner.ok).toBeUndefined();
   expect(noPlanner.detail).toMatch(/no rostered planner is eligible/);
   const noReviewer = rolesRow({ roles: { claude: ["planner"] }, startMode: () => undefined, rostered });
-  expect(noReviewer.detail).toMatch(/no rostered reviewer can run: reviews go to the person/);
+  // #2004: the reviewer role is audit-only, so no reviewer is required and the row does not warn about one.
+  expect(noReviewer.ok).toBe(true);
+  expect(noReviewer.detail).not.toMatch(/no rostered reviewer can run/);
   expect(noReviewer.detail).toMatch(/reviewer the person/);
   const offRoster = rolesRow({ roles: { claude: ["planner", "reviewer"] }, startMode: () => undefined, rostered: peer => peer !== "claude" });
   expect(offRoster.ok).toBeUndefined();
