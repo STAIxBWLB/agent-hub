@@ -3836,7 +3836,7 @@
     {
       "id": "queue-pressure-plan-gate-handoff",
       "file": "src/hub/tasks.ts",
-      "search": "if (this.isHeld(latest)) this.d.board.clearStall(task.id);",
+      "search": "if (this.readyOffers.isHeld(latest)) this.d.board.clearStall(task.id); // WIP release owns its ready-held task now.",
       "replacement": "if (false) this.d.board.clearStall(task.id);",
       "testFile": "test/task-queue-backpressure.test.ts",
       "testName": "a queue origin hands off to a plan gate after one GitHub read despite unrelated queue wakes"
@@ -3844,7 +3844,7 @@
     {
       "id": "queue-pressure-ready-wip-admission",
       "file": "src/hub/tasks.ts",
-      "search": "if (task.reserved) await this.offerReady(task, \"queue pressure cleared\", current);",
+      "search": "if (task.reserved) await this.readyOffers.offerReady(task, \"queue pressure cleared\", current);",
       "replacement": "if (task.reserved) await this.assignOwner(task, HUB, { current, ...retry });",
       "testFile": "test/task-queue-backpressure.test.ts",
       "testName": "a queue-held person reservation rechecks the WIP cap before taking a newly occupied slot"
