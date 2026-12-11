@@ -46,12 +46,12 @@ test("an execution link carries host-observed strength only with its turn", () =
   } finally { board.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("a lineage page accepts a host-observed external edge with its turn", () => {
+test("a lineage page accepts a declared external edge with the observing turn", () => {
   const from = { v: 1, tool: "ahub", projectKey: project, kind: "task", id: "1:2" } as const;
   const page = { state: "available", nodes: [{ ref: from, state: "in_progress", strength: "host-observed" }, { ref: foreign, state: "declared", strength: "declared" }],
-    edges: [{ from, to: foreign, relation: "declared-external", strength: "host-observed", turn: "codex#abc.1" }], truncated: false };
+    edges: [{ from, to: foreign, relation: "declared-external", strength: "declared", turn: "codex#abc.1" }], truncated: false };
   expect(parseLineageResult(page)).toEqual(page as never);
-  expect(() => parseLineageResult({ ...page, edges: [{ ...page.edges[0], strength: "declared" }] })).toThrow();
+  expect(() => parseLineageResult({ ...page, edges: [{ ...page.edges[0], strength: "host-observed" }] })).toThrow();
 });
 
 test("the events export projects turn for permission, tokens and usage rows", () => {

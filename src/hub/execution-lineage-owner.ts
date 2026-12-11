@@ -254,7 +254,7 @@ export function executionOwnerSnapshot(ports: ExecutionLineageOwnerPorts, input:
         const key = executionReferenceKey(target);
         if (!external.has(key)) { account(target); external.set(key, target); }
       }
-      edge(link.from, target, "declared-external", link.strength, link.turn);
+      edge(link.from, target, "declared-external", "declared", link.turn);
     }
     if (source.health === "unsupported") return fail("unsupported");
     if (!nodes.has(rootKey)) return fail(rootWithheld ? "withheld" : "missing");
