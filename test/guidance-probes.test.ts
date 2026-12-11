@@ -565,7 +565,7 @@ describe("guidance probe private atomic ledger", () => {
     expect(() => f.store.reserveSession({ key: f.key, expectedRevision: f.store.read(f.key)!.receipt.revision, host: f.host, now: 100 }, f.revalidate)).toThrow("uncertain");
     expect(() => f.store.cancelIntent({ key: f.key, expectedRevision: revision + 1, host: { ...current, task: { ...current.task, created: 999 } } }, () => ({ ...current, task: { ...current.task, created: 999 } }))).toThrow("binding");
   });
-  test("cancel intent survives hold, unknown settlement and reopen without releasing or granting", () => {
+  test("cancel intent survives hold, unknown settlement and reopen without granting; lane is released", () => {
     const f = fixture(); f.register(); const reservation = f.reserve();
     f.store.cancelIntent({ key: f.key, expectedRevision: f.store.read(f.key)!.receipt.revision, host: f.host }, () => f.host);
     f.store.latchHold(reservation, "observation");
@@ -577,7 +577,7 @@ describe("guidance probe private atomic ledger", () => {
     expect(() => reopened.reserveSession({ key: f.key, expectedRevision: state.receipt.revision, host: f.host, now: f.clock.now }, f.revalidate)).toThrow("uncertain");
     expect(reopened.integrity()).toEqual(before); expect(reopened.read(f.key)!.counters.workerAttempts).toBe(1);
     const db = openHubDatabase(f.file); cleanup.push(() => db.close());
-    expect((db.query("SELECT COUNT(*) AS n FROM guidance_probe_lanes WHERE project=?").get(f.key.projectKey) as { n: number }).n).toBe(1);
+    expect((db.query("SELECT COUNT(*) AS n FROM guidance_probe_lanes WHERE project=?").get(f.key.projectKey) as { n: number }).n).toBe(0);
     db.query("UPDATE guidance_probe_manifests SET cancel_requested=2 WHERE project=? AND id=?").run(f.key.projectKey, f.key.id);
     expect(() => reopened.read(f.key)).toThrow("storage");
   });
