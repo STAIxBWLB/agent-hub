@@ -76,7 +76,7 @@ import { matchesPolicy, policyRealPath, insideRoot } from "./path-policy.ts";
 import { isDenied } from "../local/deny.ts";
 import { foldSegment, isHubWritePath } from "./permission-mode.ts";
 import { correctionInput, resolveVisibleMemory } from "./memory-candidates.ts";
-import { memoryReviewCandidate, memoryReviewTask } from "./memory-review.ts";
+import { MEMORY_REVIEW_SCHEDULE_ID, memoryReviewCandidate, memoryReviewTask } from "./memory-review.ts";
 import type { MemoryScreen } from "./read-tools.ts";
 import { withoutPii, mentionsPrivatePath } from "./memory-policy.ts";
 import { createMemorySyncPolicy } from "./memory-sync-policy.ts";
@@ -834,7 +834,6 @@ export class Tasks {
       get repositories() { return host.repositories; },
       requestCheck: (...args) => host.requestCheck(...args),
       requireLocalTaskPeer,
-      reviewHolders: () => host.reviewHolders(),
       saveAuditApply: (...args) => host.d.board.auditApply(...args),
       saveAuditCreate: (...args) => host.d.board.auditCreate(...args),
       saveEvidenceLink: (...args) => host.d.board.recordEvidenceLink(...args),
@@ -4442,8 +4441,10 @@ export class Tasks {
       return reason;
     };
     try {
-      // #2004 items 3-4: a review-class schedule has no class table to choose its owner, so the audit-only reviewer role holds the card.
+      // #2004: review-class routing chooses no owner; memory review uses its configured peer or a rostered reviewer holder.
       const owner = entry.owner ?? (entry.class === "review" ? this.reviewHolders()[0] : undefined);
+      if (entry.id === MEMORY_REVIEW_SCHEDULE_ID && !owner) throw new PreEffectToolRefusal("memory.review.peer has no eligible peer; set it to a rostered peer or add a rostered reviewer holder, then run ahub schedule run memory-review");
+      if (entry.id === MEMORY_REVIEW_SCHEDULE_ID && owner && !this.d.bus.isRostered(owner)) throw new PreEffectToolRefusal("memory.review.peer must name a rostered peer; update it or add a reviewer holder, then run ahub schedule run memory-review");
       const task = await this.propose(HUB, { title: entry.title, detail: scheduledDetail(entry), class: entry.class, backlog: entry.queue === "backlog",
         ...(owner ? { owner } : {}) }, undefined, undefined, fence);
       store.ran(entry.id, now, task.id);

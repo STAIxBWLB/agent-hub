@@ -150,14 +150,14 @@ export async function run(context: CommandContext, receiptOutput?: SdlcReceiptOu
       fail("usage: ahub sdlc survey start [--focus bugs|tests|debt|deps|dx|docs] | ahub sdlc survey show <task>");
     }
     if (sub === "audit") {
-      // #1403 A4: `audit start [--profile quick|standard] [--since <ref>]` files the read-only audit task and seeds its ledger; `audit show [<audit>]` reads the newest or the named one.
+      // #1403 A4: `audit start [--profile quick|standard] [--since <ref>] [--auditor <peer>]` files the read-only audit task and seeds its ledger; `audit show [<audit>]` reads the newest or the named one.
       const action = args[1];
       if (action === "start") {
-        const flags = takeFlags(args.slice(2), ["--profile", "--since"], []);
-        if (flags.rest.length || (flags.one["--profile"] !== undefined && !["quick", "standard"].includes(flags.one["--profile"]))) fail("usage: ahub sdlc audit start [--profile quick|standard] [--since <ref>]");
+        const flags = takeFlags(args.slice(2), ["--profile", "--since", "--auditor"], []);
+        if (flags.rest.length || (flags.one["--profile"] !== undefined && !["quick", "standard"].includes(flags.one["--profile"]))) fail("usage: ahub sdlc audit start [--profile quick|standard] [--since <ref>] [--auditor <peer>]");
         const hub = await connect();
         try {
-          const reply = await hub.request({ t: "sdlc", op: "audit-start", ...(flags.one["--profile"] !== undefined ? { profile: flags.one["--profile"] } : {}), ...(flags.one["--since"] !== undefined ? { since: flags.one["--since"] } : {}) }, 60_000);
+          const reply = await hub.request({ t: "sdlc", op: "audit-start", ...(flags.one["--profile"] !== undefined ? { profile: flags.one["--profile"] } : {}), ...(flags.one["--since"] !== undefined ? { since: flags.one["--since"] } : {}), ...(flags.one["--auditor"] !== undefined ? { auditor: flags.one["--auditor"] } : {}) }, 60_000);
           if (!reply.ok) fail(/unknown SDLC operation|does not know/.test(String(reply.error)) ? `${reply.error}; the running hub does not support security audits; upgrade agent-hub and run ahub restart before retrying` : reply.error);
           if (present!.json) console.log(JSON.stringify({ task: reply.task, audit: reply.audit, units: reply.units, planned: reply.planned, carried: reply.carried, partial: reply.partial, ref: reply.ref }, null, 2));
           else receipt("Audit start", `task #${reply.task}: security audit ${reply.audit} started at ${String(reply.ref).slice(0, 12)}, ${reply.units} units (${reply.planned} planned, ${reply.carried} carried over)${reply.partial ? ", partial" : ""}`);
@@ -175,7 +175,7 @@ export async function run(context: CommandContext, receiptOutput?: SdlcReceiptOu
         } finally { hub.close(); }
         return;
       }
-      fail("usage: ahub sdlc audit start [--profile quick|standard] [--since <ref>] | ahub sdlc audit show [<audit>]");
+      fail("usage: ahub sdlc audit start [--profile quick|standard] [--since <ref>] [--auditor <peer>] | ahub sdlc audit show [<audit>]");
     }
     if (sub === "queue" || sub === "release") {
       const repo = args[1], liveIssues = args.slice(2).map(Number);

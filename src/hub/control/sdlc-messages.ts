@@ -149,7 +149,7 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
       }
       if (scope.recoveryActive() || scope.stopping) return void reply({ ok: false, error: "recovery or shutdown is holding task writes; retry ahub sdlc audit start after it ends" });
       scope.taskOpsInFlight++;
-      void scope.tasks.auditStart(asker, { profile: msg.profile, since: msg.since }, () => scope.recoveryActive() || scope.stopping ? "recovery or shutdown is holding task writes; retry ahub sdlc audit start after it ends" : undefined).then(
+      void scope.tasks.auditStart(asker, { profile: msg.profile, since: msg.since, auditor: msg.auditor }, () => scope.recoveryActive() || scope.stopping ? "recovery or shutdown is holding task writes; retry ahub sdlc audit start after it ends" : undefined).then(
         result => reply({ ok: true, ...result }),
         (error: Error) => reply({ ok: false, error: sanitize(error.message).slice(0, 300) }),
       ).finally(() => { scope.taskOpsInFlight--; });
