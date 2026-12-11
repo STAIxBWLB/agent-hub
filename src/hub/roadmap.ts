@@ -3,12 +3,17 @@ export const MILESTONE_STATES = ["proposed", "planned", "active", "done", "dropp
 export const MILESTONE_HORIZONS = ["now", "next", "later"] as const;
 export const MILESTONE_LINK_KINDS = ["spec", "issue", "task", "release"] as const;
 export const MILESTONE_HISTORY_LIMIT = 256;
-export interface RoadmapConfig { github_mirror: boolean; github_write: "off" | "conductor" }
+export interface RoadmapConfig { github_mirror: boolean; github_write: "off" | "conductor"; spec_ack_since?: string }
+/** #2118: `roadmap.spec_ack_since` is a date or a UTC date-time; a local offset is refused, because the comparison is against UTC merge times. */
+const SPEC_ACK_SINCE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?Z)?$/;
 export function roadmapConfig(raw: unknown): RoadmapConfig {
   if (raw === undefined) return { github_mirror: false, github_write: "off" };
   const row = object(raw);
-  if (Object.keys(row).some(key => key !== "github_mirror" && key !== "github_write") || row.github_mirror !== undefined && typeof row.github_mirror !== "boolean" || row.github_write !== undefined && row.github_write !== "off" && row.github_write !== "conductor") throw new Error("roadmap config requires github_mirror boolean and github_write off or conductor");
-  return { github_mirror: row.github_mirror === true, github_write: row.github_write === "conductor" ? "conductor" : "off" };
+  if (Object.keys(row).some(key => key !== "github_mirror" && key !== "github_write" && key !== "spec_ack_since") || row.github_mirror !== undefined && typeof row.github_mirror !== "boolean" || row.github_write !== undefined && row.github_write !== "off" && row.github_write !== "conductor") throw new Error("roadmap config requires github_mirror boolean and github_write off or conductor, and spec_ack_since an ISO-8601 UTC date");
+  const since = row.spec_ack_since;
+  if (since !== undefined && (typeof since !== "string" || !SPEC_ACK_SINCE.test(since) || !Number.isFinite(Date.parse(since))))
+    throw new Error("roadmap.spec_ack_since must be an ISO-8601 UTC date (YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ); set it in .agenthub/config.json, or remove it to report every merged task");
+  return { github_mirror: row.github_mirror === true, github_write: row.github_write === "conductor" ? "conductor" : "off", ...(since === undefined ? {} : { spec_ack_since: since as string }) };
 }
 export const MILESTONE_LIMITS = Object.freeze({ title: 300, outcome: 4000, spec: 160, issue: 300, actor: 64 });
 export type MilestoneState = typeof MILESTONE_STATES[number];

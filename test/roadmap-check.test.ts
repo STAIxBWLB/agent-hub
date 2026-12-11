@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
 import { checkRoadmap, type RoadmapDriftInput } from "../src/hub/roadmap-check.ts";
 
-/** A fake batched GraphQL read: every aliased issue is OPEN. */
-const aliasIssues = (args: string[], state = "OPEN") => {
+/** A fake batched GraphQL read: every aliased issue is OPEN, carrying the given label names (none by default). */
+const aliasIssues = (args: string[], state = "OPEN", labels: string[] = []) => {
   const numbers = [...(args.find(arg => arg.startsWith("query="))?.matchAll(/i(\d+):issue/g) ?? [])].map(m => Number(m[1]));
-  return JSON.stringify({ data: { repository: Object.fromEntries(numbers.map(number => [`i${number}`, { number, url: `https://github.com/example/repo/issues/${number}`, state, milestone: null }])) } });
+  const data = { pageInfo: { hasNextPage: false }, nodes: labels.map(name => ({ name })) };
+  return JSON.stringify({ data: { repository: Object.fromEntries(numbers.map(number => [`i${number}`, { number, url: `https://github.com/example/repo/issues/${number}`, state, milestone: null, labels: data }])) } });
 };
 
 test("each drift family is detectable and clean evidence stays clean", () => {
@@ -12,7 +13,7 @@ test("each drift family is detectable and clean evidence stays clean", () => {
     milestones: [{ id: 1, state: "done", openItems: true, mergedCode: true, mirrorDiff: true,
       specs: [{ id: "sample", state: "stale" }], tasks: [
         { id: 1, state: "in_progress", issue: "example/repo#1", issueState: "closed", feature: true, specIssue: true, mergedAt: null, unchangedSpecs: [] },
-        { id: 2, state: "approved", issue: "example/repo#2", issueState: "open", feature: true, specIssue: true, mergedAt: 1000, unchangedSpecs: ["sample"] },
+        { id: 2, state: "approved", issue: "example/repo#2", issueState: "open", issueTracking: false, feature: true, specIssue: true, mergedAt: 1000, unchangedSpecs: ["sample"] },
         { id: 3, state: "in_progress", issue: null, issueState: "open", feature: true, specIssue: false, mergedAt: null, unchangedSpecs: [] },
       ] }] };
   expect([...new Set(checkRoadmap(input).findings.map(row => row.rule))].sort()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
@@ -133,12 +134,12 @@ test("roadmap rule 5 excludes a recorded spec acknowledgement at the merged head
     const head = "a".repeat(40), at = Date.now();
     const binding = createHash("sha256").update(JSON.stringify(["", "", head])).digest("hex");
     const spec = { id: "sample", path: "docs/design/sample.md", title: "Sample" };
-    const addMerged = (reason?: string) => {
+    const addMerged = (reason?: string, mergedAt = at) => {
       const task = board.propose("user", { title: "fixture task", class: "implement" });
       board.update(task.id, "codex", "accepted", { state: "in_progress", owner: "codex", refs: { commit: head } });
       board.update(task.id, "codex", "done", { state: "approved", sdlc: { stage: "review",
         mergeReadback: { repo: "example/repo", pr: task.id, head, at, state: "merged",
-          cost: { mergedAt: at, ciRuns: 1, ciReruns: 0, reviews: 0 } } } }, "fixture complete", {
+          cost: { mergedAt, ciRuns: 1, ciReruns: 0, reviews: 0 } } } }, "fixture complete", {
         specRefBinding: binding, specReport: { head, complete: true, errors: 0, changed: [],
           unchanged: [{ ...spec, ...(reason === undefined ? {} : { reason }) }] },
       });
@@ -148,8 +149,13 @@ test("roadmap rule 5 excludes a recorded spec acknowledgement at the merged head
     const reason = "The public contract is unchanged.";
     const acknowledged = addMerged(reason);
     const unacknowledged = addMerged();
+    const old = addMerged(undefined, Date.UTC(2020, 0, 1));
     const result = await tasks.roadmapCheck("user");
-    expect(result.findings.filter(row => row.rule === 5).map(row => row.items)).toEqual([[ `task:${unacknowledged}`, "spec:sample" ]]);
+    expect(result.findings.filter(row => row.rule === 5).map(row => row.items)).toEqual([[ `task:${unacknowledged}`, "spec:sample" ], [ `task:${old}`, "spec:sample" ]]);
+    // #2118: the cutoff is project config, read from a fixture here (never this repository's .agenthub/, which an installed hub would refuse).
+    const { roadmapConfig } = await import("../src/hub/roadmap.ts");
+    const bounded = new Tasks({ cwd: root, board, bus, project: "fixture", routing: () => loadRouting(root), notify: () => {}, roadmapConfig: () => roadmapConfig({ spec_ack_since: "2025-01-01" }) });
+    expect((await bounded.roadmapCheck("user")).findings.filter(row => row.rule === 5).map(row => row.items)).toEqual([[ `task:${unacknowledged}`, "spec:sample" ]]);
     expect(board.get(acknowledged)?.history.findLast(row => row.event === "done")?.specReport?.unchanged).toEqual([{ ...spec, reason }]);
   } finally { bus.closeJournal(); board.close(); rmSync(root, { recursive: true, force: true }); }
 });
@@ -196,4 +202,30 @@ test("#1741 a roadmap notice pass builds its membership recheck once for all fin
     expect(sent).toBeGreaterThanOrEqual(4);
     expect(lists).toBe(3); // the pass's views, the check's views and one recheck; before, one recheck per finding
   } finally { bus.closeJournal(); board.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+/** #2118 acceptance 1: a deliberately open issue is skipped, and label data that could not be read keeps rule 2 unknown. */
+test("rule 2 skips an issue labelled tracking, and unreadable labels are unknown rather than untracked", () => {
+  const task = (id: number, issueTracking: boolean | undefined) => ({ id, state: "approved", issue: `example/repo#${id}`, issueState: "open" as const, issueTracking, feature: true, specIssue: true, mergedAt: 1000, unchangedSpecs: [] });
+  const input: RoadmapDriftInput = { now: 10_000, closeLagMs: 1000, mirrorEnabled: false, exportMatches: true,
+    milestones: [{ id: 1, state: "active", openItems: true, mergedCode: true, mirrorDiff: false, specs: [], tasks: [task(1, true), task(2, false), task(3, undefined)] }] };
+  const result = checkRoadmap(input);
+  expect(result.findings.filter(row => row.rule === 2).map(row => row.items[0])).toEqual(["task:2"]);
+  expect(result.unknown).toEqual([2]);
+  // Rules 1, 3 and 6 are untouched by the label: a tracking issue that closed still yields its own finding.
+  const reopened: RoadmapDriftInput = { ...input, milestones: [{ ...input.milestones[0]!, tasks: [{ ...task(4, true), state: "in_progress", issueState: "closed" }] }] };
+  expect(checkRoadmap(reopened).findings.map(row => row.rule)).toEqual([1]);
+});
+
+/** #2118 acceptance 2: the cutoff bounds rule 5 to merges at or after it; older merges keep their reports and are only not reported. */
+test("roadmap.spec_ack_since bounds rule 5 to merges at or after the cutoff", () => {
+  const task = (id: number, mergedAt: number) => ({ id, state: "approved", issue: null, issueState: "unknown" as const, issueTracking: false, feature: true, specIssue: true, mergedAt, unchangedSpecs: ["sample"] });
+  const input: RoadmapDriftInput = { now: 10_000, closeLagMs: 1000, mirrorEnabled: false, exportMatches: true, specAckSince: 2000,
+    milestones: [{ id: 1, state: "active", openItems: true, mergedCode: true, mirrorDiff: false, specs: [], tasks: [task(1, 1000), task(2, 2000), task(3, 3000)] }] };
+  const rule5 = (rows: ReturnType<typeof checkRoadmap>) => rows.findings.filter(row => row.rule === 5).map(row => row.items[0]);
+  expect(rule5(checkRoadmap(input))).toEqual(["task:2", "task:3"]);
+  // Without the setting every merged task is still reported, and a report whose evidence is unusable stays unknown.
+  expect(rule5(checkRoadmap({ ...input, specAckSince: undefined }))).toEqual(["task:1", "task:2", "task:3"]);
+  const missing: RoadmapDriftInput = { ...input, milestones: [{ ...input.milestones[0]!, tasks: [{ ...task(9, 1000), unchangedSpecs: undefined }] }] };
+  expect(checkRoadmap(missing).unknown).toContain(5);
 });
