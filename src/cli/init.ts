@@ -49,9 +49,11 @@ export function removeBlock(existing: string): string {
 const SHARED_CONFIG = ["config.json", "routing.toml", "sdlc.toml"] as const;
 /** #1411: the managed block's role sentence, one per choice. The tracked one is the template's own text. */
 // used-by: test/init-track-config.test.ts
-export const ROLES_TRACKED = "`.agenthub/config.json` `roles` says who plans, implements, verifies and reviews.";
+export const ROLES_TRACKED = "`.agenthub/config.json` `roles` says who plans, implements, verifies, conducts and holds the audit-only reviewer role.";
 // used-by: test/init-track-config.test.ts
-export const ROLES_UNTRACKED = "Roles are held by this checkout's hub, not by a file in the repository: `ahub roles` prints who plans, implements, verifies, reviews and conducts; your own roles are in your session instructions.";
+export const ROLES_UNTRACKED = "Roles are held by this checkout's hub, not by a file in the repository: `ahub roles` prints the planner, implementer, verifier, conductor and any audit-only reviewer; your own roles are in your session instructions.";
+const LEGACY_ROLES_TRACKED = "`.agenthub/config.json` `roles` says who plans, implements, verifies and reviews.";
+const LEGACY_ROLES_UNTRACKED = "Roles are held by this checkout's hub, not by a file in the repository: `ahub roles` prints who plans, implements, verifies, reviews and conducts; your own roles are in your session instructions.";
 
 /**
  * #1411: git's own verdict on whether its ignore rules (the repository's, `.git/info/exclude` and the person's global file) ignore `path`, tracked or not: the rule as
@@ -151,7 +153,7 @@ function personalValues(cwd: string): string[] {
 function rolesTracked(cwd: string, existing: string, settings: InitSettingsRequest | undefined): boolean {
   const choice = settings?.values[TRACK_CONFIG];
   if (typeof choice === "boolean") return choice;
-  if (existing.includes(ROLES_UNTRACKED)) return false;
+  if (existing.includes(ROLES_UNTRACKED) || existing.includes(LEGACY_ROLES_UNTRACKED)) return false;
   if (existing.includes("<!-- AGENT_HUB:BEGIN")) return true;
   return !ignoreRule(cwd, ".agenthub/config.json");
 }
@@ -164,7 +166,8 @@ export function sharedConfigRow(cwd: string): { ok: true | undefined; detail: st
   const agents = join(cwd, "AGENTS.md"), file = ".agenthub/config.json";
   if (!existsSync(agents) || !existsSync(join(cwd, file))) return null;
   const block = readFileSync(agents, "utf8");
-  const saysTracked = block.includes(ROLES_TRACKED), saysUntracked = block.includes(ROLES_UNTRACKED);
+  const saysTracked = block.includes(ROLES_TRACKED) || block.includes(LEGACY_ROLES_TRACKED);
+  const saysUntracked = block.includes(ROLES_UNTRACKED) || block.includes(LEGACY_ROLES_UNTRACKED);
   if (saysTracked === saysUntracked) return null; // no managed sentence (an older block): the hub instructions row says to refresh it
   const listed = hubGitSync(["ls-files", "--error-unmatch", "--", file], { cwd, encoding: "utf8", timeout: 3000 }).status;
   const rule = ignoreRule(cwd, file);
