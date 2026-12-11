@@ -249,6 +249,8 @@ export class AuditDomain {
     const check = this.host.requestCheck(by, fence);
     if (by !== USER && (!this.host.configuredManualConductor(by) || !this.d.bus.isRostered(by))) throw new PreEffectToolRefusal("only the person or the current configured conductor may start a security audit; ask the person to run ahub sdlc audit start");
     if (this.d.privateTurn?.(by)) throw new PreEffectToolRefusal("a security audit cannot start in a private turn; finish that turn and retry ahub sdlc audit start");
+    const config = this.d.sdlc?.config() ?? sdlcConfig(undefined);
+    if (config.mode === "off") throw new PreEffectToolRefusal("security audits need the lifecycle on: set sdlc.mode to advise or enforce in .agenthub/sdlc.toml");
     // #2004: review-class routing supplies no owner. The configured conductor owns the audit by default; the person or conductor
     // can name another local auditor. Resolve and check that target before proposing so a predictable owner mismatch writes nothing.
     let auditor: PeerId;
@@ -262,8 +264,6 @@ export class AuditDomain {
     }
     if (!this.d.bus.isRostered(auditor)) throw new PreEffectToolRefusal(`--auditor ${auditor} must name a peer on this project's roster; add it to .agenthub/config.json and retry ahub sdlc audit start --auditor <peer>`);
     if (!this.d.bus.peers.has(auditor) || this.d.bus.stateOf(auditor) === "offline") throw new PreEffectToolRefusal(`--auditor ${auditor} must name an attached peer; choose an attached peer and retry ahub sdlc audit start --auditor <peer>`);
-    const config = this.d.sdlc?.config() ?? sdlcConfig(undefined);
-    if (config.mode === "off") throw new PreEffectToolRefusal("security audits need the lifecycle on: set sdlc.mode to advise or enforce in .agenthub/sdlc.toml");
     if (!config.security) throw new PreEffectToolRefusal("security audits need a [security] table in .agenthub/sdlc.toml (paths and companions)");
     const source = this.d.auditSource;
     if (!source) throw new PreEffectToolRefusal("this hub has no git source to read for an audit; start the hub from a git checkout of the project and retry ahub sdlc audit start");
