@@ -6,7 +6,6 @@ import { AutoRouteSelector, type AutoChoice, type RelayRouteEvent } from "./rout
 import { createRelayRouteProbe } from "./relay-route-probe.ts";
 import { estimateInputTokens, estimateStageInputTokens } from "./route/stage-input.ts";
 import type { StaySwitchPolicy } from "./route/stage-fallback.ts";
-
 export type ModelBackend = { kind: "mlx"; alias?: string } | { kind: "dgx"; alias: string };
 
 export interface RelayRequest {
@@ -206,7 +205,6 @@ export interface ModelRelay {
   readonly url: string;
   readonly token: string;
   readonly models: string[];
-  /** A synthetic health check for one alias; it spends no peer budget and touches no journal or cooldown count. */
   readonly routeProbe: ReturnType<typeof createRelayRouteProbe>;
   readonly status: () => ModelRelayStatus;
   /** Closed request records, oldest first, bounded to the last 1000. */
