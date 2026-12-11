@@ -250,9 +250,12 @@ export class AuditDomain {
     if (by !== USER && (!this.host.configuredManualConductor(by) || !this.d.bus.isRostered(by))) throw new PreEffectToolRefusal("only the person or the current configured conductor may start a security audit; ask the person to run ahub sdlc audit start");
     if (this.d.privateTurn?.(by)) throw new PreEffectToolRefusal("a security audit cannot start in a private turn; finish that turn and retry ahub sdlc audit start");
     // #2004 items 3-4: a `[classes.review]` table routes nothing, so the hub names the auditor itself: a rostered peer holding the
-    // audit-only reviewer role. Without one the audit would be an ownerless card nobody reports to, so it is refused here instead.
-    const auditor = this.host.reviewHolders()[0];
-    if (!auditor) throw new PreEffectToolRefusal("a security audit needs a rostered peer holding the reviewer role to report it; add one to the project's roles and retry ahub sdlc audit start");
+    // audit-only reviewer role. Both checks run before the card exists, so a refusal here writes nothing. The named peer must be attached:
+    // assignment offers the card to it alone, and an unattached offer would leave the audit unowned.
+    const holders = this.host.reviewHolders();
+    if (!holders.length) throw new PreEffectToolRefusal("a security audit needs a rostered peer holding the reviewer role to report it; add one to the project's roles and retry ahub sdlc audit start");
+    const auditor = holders.find(peer => this.d.bus.peers.has(peer) && this.d.bus.stateOf(peer) !== "offline");
+    if (!auditor) throw new PreEffectToolRefusal("no peer holding the reviewer role is attached to report a security audit; attach one (ahub start <peer>) and retry ahub sdlc audit start");
     const config = this.d.sdlc?.config() ?? sdlcConfig(undefined);
     if (config.mode === "off") throw new PreEffectToolRefusal("security audits need the lifecycle on: set sdlc.mode to advise or enforce in .agenthub/sdlc.toml");
     if (!config.security) throw new PreEffectToolRefusal("security audits need a [security] table in .agenthub/sdlc.toml (paths and companions)");
@@ -280,9 +283,9 @@ export class AuditDomain {
     check();
     const task = await this.host.propose(by, { title: `Security audit (${profile}${scoped ? ", scoped" : ""}) at ${head.slice(0, 12)}`, detail: brief, class: "review", owner: auditor }, undefined, undefined, fence);
     if (task.owner !== auditor) {
-      // The named auditor is the only holder who could take it, so an unowned card here would report to nobody: leave nothing behind.
-      await this.host.cancel(task.id, by, { reason: "no eligible auditor for the security audit" }).catch(() => undefined);
-      throw new PreEffectToolRefusal(`${auditor} holds the reviewer role but cannot take the audit now; attach it or add another reviewer-role peer, then retry ahub sdlc audit start`);
+      // The card exists: this is a post-effect failure, never a refusal, and it is not silently undone. Assignment can still pass over the
+      // named peer on a volatile gate (a pause, a queue or context limit) that no pre-check can rule out, so the effect stands and is named.
+      throw new Error(`the security audit card (task ${task.id}) was created but ${auditor} could not take it; assign it with ahub task assign ${task.id} <peer> or cancel it with ahub task cancel ${task.id}`);
     }
     let audit: number;
     try {
