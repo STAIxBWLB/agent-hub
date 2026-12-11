@@ -2323,7 +2323,10 @@ export class Bus {
       // #445 C2: an invocation or its result goes alone, so the reply to the turn answers exactly one of them.
       if (isInvocationKind(env) && batch.length) break;
       const key = peer?.batchKey?.(env);
-      if (key === false) return undefined;
+      if (key === false) {
+        if (batch.length) break;
+        return undefined;
+      }
       if (key !== undefined && batchKey !== undefined && key !== batchKey) break;
       batchKey ??= key;
       batch.push(env);

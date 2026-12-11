@@ -374,7 +374,12 @@ export function createReadyOffers(ports: ReadyOfferPorts) {
     const now = ports.now();
     const haveQueueOrigins = ports.queuePressureKnown() && board.queuePressureStallPage(0, 1).afterTask > 0;
     for (const t of [...board.list("proposed")].sort(readyOrder)) {
-      if (t.owner) { board.clearStall(t.id); continue; }
+      if (t.owner) {
+        // Route publication evidence belongs to the route-hold reconciler. A ready sweep must not erase an
+        // unconfirmed attempt before it can distinguish a delivered offer from one that still needs retry.
+        if (!ports.routeStall(t.id)) board.clearStall(t.id);
+        continue;
+      }
       const cancelledDependency = t.deps?.find(id => board.get(id)?.state === "cancelled");
       if (cancelledDependency) { ports.reportStall(t, { kind: "cancelled-dependency", dependency: cancelledDependency, code: "cancelled" }); continue; }
       if (t.needsPerson || ports.personUnassigned(t)) { board.clearStall(t.id); continue; } // #1176: no agent offer is wanted for person-run work

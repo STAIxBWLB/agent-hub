@@ -1011,24 +1011,30 @@ test("batchKey admission can hold a queued delivery without recording an attempt
   const bus = new Bus({ batchMs: 0, journal });
   const peer = new FakePeer("pi");
   let admitted = false;
-  (peer as unknown as { batchKey: (env: Envelope) => string | undefined | false }).batchKey = env => env.refs?.task ? admitted ? "mlx/fast" : false : undefined;
+  (peer as unknown as { batchKey: (env: Envelope) => string | undefined | false }).batchKey = env => {
+    if (env.refs?.task === "1") return "mlx/fast";
+    if (env.refs?.task === "2") return admitted ? "mlx/fast" : false;
+    return undefined;
+  };
   bus.add(peer);
   try {
     await peer.start();
-    const env = newEnvelope(HUB, "queued Pi offer", { to: [peer.id], kind: "task", refs: { task: "1" } });
-    bus.publish(env);
+    const healthy = newEnvelope(HUB, "healthy Pi offer", { to: [peer.id], kind: "task", priority: "important", refs: { task: "1" } });
+    const blocked = newEnvelope(HUB, "blocked Pi offer", { to: [peer.id], kind: "task", priority: "important", refs: { task: "2" } });
+    bus.publish(healthy);
+    bus.publish(blocked);
     await tick();
-    expect(peer.got).toEqual([]);
-    expect(bus.queueIds(peer.id)).toEqual([env.id]);
+    expect(peer.got.map(item => item.id)).toEqual([healthy.id]);
+    expect(bus.queueIds(peer.id)).toEqual([blocked.id]);
     expect(bus.attemptState()).toEqual({});
-    expect(journal.list(peer.id)).toEqual([]);
+    expect(journal.list(peer.id).flatMap(row => row.originals.map(item => item.id))).toEqual([healthy.id]);
 
     admitted = true;
     (bus as unknown as { wake(id: string): void }).wake(peer.id);
     await new Promise(resolve => setTimeout(resolve, 20));
-    expect(peer.got.map(item => item.id)).toEqual([env.id]);
+    expect(peer.got.map(item => item.id)).toEqual([healthy.id, blocked.id]);
     expect(bus.queueIds(peer.id)).toEqual([]);
-    expect(journal.list(peer.id)).toHaveLength(1);
+    expect(journal.list(peer.id)).toHaveLength(2);
   } finally {
     await peer.stop();
     bus.closeJournal();

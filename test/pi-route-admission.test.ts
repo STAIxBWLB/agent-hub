@@ -609,6 +609,9 @@ test.each(["published", "unpublished", "withdrawn", "legacy", "storage error"] a
         expect(board.stall(task.id)?.routeAttempt?.envelopeId).toBe(offer.envelopeId);
         expect(unconfirmed).toBe(1);
         expect(retries).toBe(0);
+        const tasks = new Tasks({ board, bus: restored, cwd: dir, project: "route-probe", routing: () => loadRouting(dir), ownerRouteReady: () => false, notify: () => {} });
+        await tasks.releaseReady();
+        expect(board.stall(task.id)?.routeAttempt?.envelopeId).toBe(offer.envelopeId);
       } else {
         expect(board.stall(task.id)?.routeAttempt).toBeUndefined();
         expect(board.get(task.id)?.owner).toBeNull();
