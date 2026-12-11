@@ -214,12 +214,19 @@ export function routingText(cwd: string): string {
   }
 }
 
+function shippedTemplate(): string | undefined {
+  try { return readFileSync(TEMPLATE, "utf8"); } catch { return undefined; }
+}
+
 /** The policy of a routing.toml text with an overlay merged over it: what `loadRouting` reads, without the disk. */
 export function parseRouting(text: string, overlay?: RoutingOverlay): Routing {
   const raw = Bun.TOML.parse(text) as Partial<Routing> & { targets?: unknown; routes?: unknown };
   const retired: string[] = [];
   if (Object.hasOwn(raw, "targets")) retired.push('[targets] is retired and ignored: name gateway aliases directly in hub_routes efficient/capable/judge or fixed_model');
   if (Object.hasOwn(raw, "routes")) retired.push('[routes] is retired and ignored: replace stage_router with hub_routes type="stage" (efficient_target -> efficient, capable_target -> capable, same confidence_threshold), passthrough with fixed_model and no route, and llm_classifier escalation with hub_routes type="escalation"');
+  // #2004 item 3b: peer reviews are no longer routed (hub_review is the person's or conductor's override), so the table routes no reviewer. It still loads; the notice names what to delete.
+  // ponytail: the unmodified shipped template still carries the table and stays quiet; the release PR drops it from the template (and the existing #553 template test and routing.test.ts fixtures) and this exemption goes with it.
+  if (Object.hasOwn(raw.classes ?? {}, "review") && text !== shippedTemplate()) retired.push("[classes.review] is deprecated and routes no reviewer: peer reviews are no longer routed from routing.toml, so delete the [classes.review] table");
   delete raw.targets;
   delete raw.routes;
   const sources: NonNullable<Routing["sources"]> = {};

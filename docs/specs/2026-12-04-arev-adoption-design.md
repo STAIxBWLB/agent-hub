@@ -28,7 +28,7 @@ Plan of record: entelecheia/ai-workspace#78, phase **V4 hub adoption** ("agent-h
 - **Privacy.** A `[pii]` task or a private turn never produces a packet, record or copy outside the hub. Its head has no arev record, so `arev gate` does not pass it; the hub states that in the task view. The hub screens the filed head's changed paths against the project privacy policy before spawning and pins the checked base and head for PR reviews. A no-PR checkout can still move between that check and packet construction until agent-review#222 adds local subject pins.
 - **Lineage.** Add `arev` to `EXECUTION_PRODUCERS` so a task can point at a review record (`ExecutionReferenceV1`).
 - **OCR note.** Mark `docs/addons/open-code-review.md` retired. Keep `open-code-review` in the closed `ADDONS` list so stored `tooling` events still parse.
-- **Reviewer role text.** Unchanged: reviewers keep calling `hub_review`; the hub writes the arev record.
+- **Reviewer role text.** The `reviewer` role is audit-only (#2004 option A): it verifies and settles `hub_audit_report` findings for a peer other than the finder and is not offered review work. A peer that lists it stays valid with no notice; `ahub doctor` and the role text say so. `hub_review` stays the person's and conductor's override with its finding, coverage and security-pass rules unchanged, and the hub writes the arev record. A `[classes.review]` table in `routing.toml` still loads and prints one deprecation notice (it routes no reviewer); the unmodified shipped template stays quiet until the release PR drops the table from it.
 
 ## Upstream dependencies
 
@@ -46,6 +46,7 @@ Plan of record: entelecheia/ai-workspace#78, phase **V4 hub adoption** ("agent-h
 - [x] `arev` is an accepted execution producer and round-trips through `parseExecutionReference`.
 - [x] `docs/addons/open-code-review.md` says retired; stored `tooling` events with `open-code-review` still parse.
 - [x] Tests use a temporary `AGENTHUB_HOME` and touch no network.
+- [x] AC4 (narrowed, #2004 item 3): a config with `[classes.review]` loads and prints one deprecation notice naming the table; a peer with the `reviewer` role prints none and doctor calls it audit-only (`test/review-class-deprecation-2004.test.ts`).
 
 ## Out of scope
 
