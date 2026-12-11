@@ -4497,10 +4497,10 @@ export class Tasks {
       baseClass = profileClass(entry.class, this.d.profileData ?? this.d.profile);
       owner = entry.owner;
       if (baseClass === "review" && !owner) {
-        // refusal:by-design world-action: the person must set the machine-local schedule owner before it can create review-class work.
         const next = entry.id === MEMORY_REVIEW_SCHEDULE_ID
           ? "set memory.review.peer to an eligible peer, then run ahub schedule run memory-review"
           : `set an explicit owner for schedule ${entry.id}, then run ahub schedule run ${entry.id}`;
+        // refusal:by-design world-action: the person must set the machine-local schedule owner before it can create review-class work.
         throw new PreEffectToolRefusal(`review-class schedule ${entry.id} has no explicit owner; ${next}`);
       }
       if (baseClass === "review" && owner) this.requireReviewOwnerAdmission({ title: entry.title, detail, class: baseClass, owner });
