@@ -354,6 +354,102 @@ describe("reconcile after a crash (explicit call only)", () => {
   });
 });
 
+describe("cancelling a held probe releases the project lane", () => {
+  const rawRows = (file: string) => { const db = new Database(file, { readonly: true }); try {
+    return JSON.stringify([db.query("SELECT * FROM guidance_probe_manifests").all(), db.query("SELECT * FROM guidance_probe_sessions").all(),
+      db.query("SELECT * FROM guidance_probe_lanes").all(), db.query("SELECT * FROM guidance_probe_receipts").all()]);
+  } finally { db.close(); } };
+  const receiptBodies = (file: string, key: { projectKey: string; id: string }) => { const db = new Database(file, { readonly: true }); try {
+    return (db.query("SELECT body FROM guidance_probe_receipts WHERE project=? AND manifest_id=? ORDER BY slot_id").all(key.projectKey, key.id) as { body: string }[])
+      .map(row => row.body);
+  } finally { db.close(); } };
+  const laneRows = (file: string, project: string) => { const db = new Database(file, { readonly: true }); try {
+    return db.query("SELECT manifest_id,slot_id FROM guidance_probe_lanes WHERE project=? ORDER BY manifest_id").all(project) as { manifest_id: string; slot_id: string | null }[];
+  } finally { db.close(); } };
+  function secondExperiment(f: ReturnType<typeof fixture>) {
+    const source = guidanceProbeFixture(); source.registration.manifest.experimentId = "second-experiment";
+    const key = guidanceProbeFixtureKey(source.registration);
+    f.store.register(source.registration, source.host, () => source.host);
+    const host = new GuidanceProbeFixtureHost(f.store, { ports: f.provider, revalidate: () => ({ host: source.host }), now: () => f.clock.now });
+    return { source, key, host };
+  }
+  const startSecond = (f: ReturnType<typeof fixture>, second: ReturnType<typeof secondExperiment>) => second.host.start({
+    key: second.key, expectedRevision: 0, host: second.source.host, now: f.clock.now,
+  }, new AbortController().signal);
+  const cancel = (f: ReturnType<typeof fixture>) => f.store.cancelIntent({
+    key: f.key, expectedRevision: f.store.read(f.key)!.receipt.revision, host: f.source.host,
+  }, () => f.source.host);
+
+  for (const kind of ["crash", "runtime-unknown"] as const) {
+    test(`${kind} held experiment can be cancelled so another same-project experiment starts`, async () => {
+      const f = fixture();
+      if (kind === "crash") {
+        const reserved = f.store.reserveSession({ key: f.key, expectedRevision: 0, host: f.source.host, now: 100 }, f.revalidate);
+        if (reserved.kind !== "granted") throw new Error("expected a reservation");
+        expect(f.store.reconcile(200)).toEqual({ reconciled: 1, failed: 0 });
+      } else {
+        const { reservation } = f.openNext(); f.clock.now = 200;
+        f.store.settleObservedSession({ reservation, outcome: "unknown", candidateArtifactSha256: null, now: 200 }, "unknown");
+        expect(f.store.sealReceipt(reservation, measured({ teardownVerified: false })).state).toBe("unknown");
+      }
+      expect(f.store.read(f.key)!.sessions[0]!.state).toBe("unknown_held");
+      const before = receiptBodies(f.file, f.key);
+      expect(before).toHaveLength(1);
+      const second = secondExperiment(f);
+      await expect(startSecond(f, second)).rejects.toBeInstanceOf(GuidanceProbeError);
+      expect(f.provider.launches).toHaveLength(0);
+
+      expect(cancel(f).state).toBe("closing");
+      expect(receiptBodies(f.file, f.key)).toEqual(before);
+      expect(laneRows(f.file, f.key.projectKey)).toEqual([]);
+      const started = await startSecond(f, second);
+      expect(started.state).toBe("active");
+      expect(f.provider.launches).toHaveLength(1);
+      expect(f.provider.launches[0]!.slot.id).toBe("baseline");
+      expect(laneRows(f.file, f.key.projectKey)).toEqual([{ manifest_id: second.key.id, slot_id: null }]);
+    });
+  }
+
+  test("cancel keeps the lane while a session is running and releases it after settlement", async () => {
+    const f = fixture(), { reservation } = f.openNext(); f.clock.now = 200;
+    expect(f.store.read(f.key)!.sessions[0]!.state).toBe("running");
+    const before = receiptBodies(f.file, f.key), second = secondExperiment(f);
+    expect(cancel(f).state).toBe("closing");
+    expect(laneRows(f.file, f.key.projectKey)).toEqual([{ manifest_id: f.key.id, slot_id: "baseline" }]);
+    await expect(startSecond(f, second)).rejects.toBeInstanceOf(GuidanceProbeError);
+    expect(f.provider.launches).toHaveLength(0);
+
+    f.store.settleObservedSession({ reservation, outcome: "closed_fixture", candidateArtifactSha256: null, now: 200 }, "known_fixture");
+    expect(f.store.read(f.key)!.sessions[0]!.state).toBe("unknown_held");
+    expect(receiptBodies(f.file, f.key)).toEqual(before);
+    expect(laneRows(f.file, f.key.projectKey)).toEqual([]);
+    await startSecond(f, second);
+    expect(f.provider.launches).toHaveLength(1);
+    expect(f.provider.launches[0]!.slot.id).toBe("baseline");
+  });
+
+  test("a repeated cancel releases a leftover lane once, then writes nothing", () => {
+    const f = fixture();
+    const reserved = f.store.reserveSession({ key: f.key, expectedRevision: 0, host: f.source.host, now: 100 }, f.revalidate);
+    if (reserved.kind !== "granted") throw new Error("expected a reservation");
+    f.store.reconcile(200);
+    cancel(f);
+    const revision = f.store.read(f.key)!.receipt.revision;
+    const receipts = receiptBodies(f.file, f.key);
+    const db = new Database(f.file);
+    try { db.query("INSERT INTO guidance_probe_lanes(project,manifest_id,slot_id) VALUES(?,?,?) ON CONFLICT(project) DO UPDATE SET manifest_id=excluded.manifest_id,slot_id=excluded.slot_id")
+      .run(f.key.projectKey, f.key.id, "baseline"); }
+    finally { db.close(); }
+
+    expect(f.store.cancelIntent({ key: f.key, expectedRevision: revision, host: f.source.host }, () => f.source.host).state).toBe("closing");
+    expect(laneRows(f.file, f.key.projectKey)).toEqual([]);
+    expect(receiptBodies(f.file, f.key)).toEqual(receipts);
+    const afterRelease = rawRows(f.file);
+    expect(f.store.cancelIntent({ key: f.key, expectedRevision: revision, host: f.source.host }, () => f.source.host).state).toBe("closing");
+    expect(rawRows(f.file)).toBe(afterRelease);
+  });
+});
+
 describe("private outcome status", () => {
   test("a sealed success, an unstarted slot and a not-yet-run slot are counted apart", async () => {
     const f = fixture(), reservation = await f.baseline(); f.store.sealReceipt(reservation, measured());

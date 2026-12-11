@@ -1,4 +1,5 @@
 import { openHubDatabase, type Database } from "./db-schema.ts";
+import { releaseCancelledLaneIfIdle } from "./guidance-probe-lane-release.ts";
 import { createHash } from "node:crypto";
 import { GUIDANCE_ROLE_MAX_BYTES } from "./guidance-variants.ts";
 import { executionText, EXECUTION_REFERENCE_LIMITS } from "./execution-reference.ts";
@@ -564,6 +565,7 @@ export class GuidanceProbeStore {
           this.db.query("DELETE FROM guidance_probe_lanes WHERE project=? AND manifest_id=? AND slot_id IS NULL").run(input.reservation.key.projectKey, input.reservation.key.id);
         }
       }
+      releaseCancelledLaneIfIdle(this.db, input.reservation.key, state, this.lanes(input.reservation.key.projectKey));
       advance(state); this.save(input.reservation.key, state); return receipt(state);
     });
   }
@@ -593,8 +595,10 @@ export class GuidanceProbeStore {
     return this.transaction(() => {
       const state = this.get(input.key), fresh = revalidate();
       if (!same(input.host, fresh) || !taskEpoch(state.binding, fresh) || state.receipt.revision !== input.expectedRevision) return fail("changed");
-      if (state.cancelRequested || ["closing", "closed_fixture", "failed_fixture"].includes(state.receipt.state)) return receipt(state, true);
-      state.cancelRequested = true; state.receipt.state = "closing"; advance(state); this.save(input.key, state); return receipt(state);
+      if (state.cancelRequested) { releaseCancelledLaneIfIdle(this.db, input.key, state, this.lanes(input.key.projectKey)); return receipt(state, true); }
+      if (["closing", "closed_fixture", "failed_fixture"].includes(state.receipt.state)) return receipt(state, true);
+      state.cancelRequested = true; state.receipt.state = "closing"; advance(state);
+      releaseCancelledLaneIfIdle(this.db, input.key, state, this.lanes(input.key.projectKey)); this.save(input.key, state); return receipt(state);
     });
   }
   /** Narrow already-owned bookkeeping only. No effect admission, lane release or hold-reset. */
@@ -880,7 +884,7 @@ export class GuidanceProbeStore {
           this.db.query("INSERT INTO guidance_probe_receipts(project,manifest_id,slot_id,body,pruned) VALUES(?,?,?,?,0)").run(key.projectKey, key.id, session.slotId, canonical(built));
           count++;
         }
-        if (count > 0) { advance(state); this.save(key, state); }
+        if (count > 0) { releaseCancelledLaneIfIdle(this.db, key, state, this.lanes(key.projectKey)); advance(state); this.save(key, state); }
         return count;
       }); } catch (error) { note(key, error); }
     }

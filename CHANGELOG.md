@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Cancelling a held guidance probe releases its project lane after all sessions settle, so another experiment can reserve it without changing unknown receipts or accounting (Refs #2116).
+
 ## 0.60.0
 
 - Release N-1 for 0.60.x is published 0.59.0, which declares agent-mem `>=0.50.0 <1.0.0`; the N-1 fixture lock pins agent-mem 0.50.0 through an override, with control protocol 17 (descriptor floor 16). Wire and protocol, `hub.db` format, memory store formats, CLI commands and MCP tools are unchanged and compatible both ways. 0.59.0 pins agent-review 0.24.0 and 0.60.0 declares `>=0.25.0 <1.0.0`; both cores report contract 2.0.0, so the shared AREV ledger keeps one contract. Rolling back to 0.59.0 drops the planner WIP default from 2 to 1 for a peer without its own `tasks.wip_limits` entry and ignores `tasks.wip_default`.

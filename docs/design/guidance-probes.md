@@ -954,8 +954,11 @@ whether or not a cancel request or an elapsed hold was already latched: a crash 
 recorded as `cancelled` or `timed_out`, because the host did not witness a stop.
 Reconcile never launches, retries or restarts a session, and never turns an in-flight
 session into a failure or a success. It only records that the host cannot vouch for it.
-The lane stays held until a person or conductor cancels it through the existing
-`cancelIntent`.
+The lane stays held until a person or conductor cancels it through `cancelIntent`.
+That call releases the lane in the same transaction when no session is reserved or
+running. If a session is still in flight, its final `settleSession` or crash `reconcile`
+releases the lane with that settlement. The session remains `unknown_held`, its receipt
+remains `unknown`, and a closing or unknown-held experiment without a lane row is valid.
 
 Reconcile runs **only** through an explicit host call, `GuidanceProbeStore.reconcile()`,
 made by the daemon in two places: at start, after the recovery integrity comparison, and
