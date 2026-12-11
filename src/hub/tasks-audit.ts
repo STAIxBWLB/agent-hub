@@ -9,7 +9,7 @@ import { type AuditSource } from "./audit-source.ts";
 import { matchConfigPath } from "./eval-gate.ts";
 import { DEFAULT_MAX_NITS, parseReviewFindings, type ReviewFinding } from "./review-findings.ts";
 import { taskClaimIdentity, isClosedTaskState, type Board, type Task } from "./board.ts";
-import { USER, type PeerId } from "./envelope.ts";
+import { HUB, USER, type PeerId } from "./envelope.ts";
 import { conductorPeer, peerId } from "./conductor-peer.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
 import { type ReviewBrief } from "./review-brief.ts";
@@ -264,6 +264,7 @@ export class AuditDomain {
     }
     if (!this.d.bus.isRostered(auditor)) throw new PreEffectToolRefusal(`--auditor ${auditor} must name a peer on this project's roster; add it to .agenthub/config.json and retry ahub sdlc audit start --auditor <peer>`);
     if (!this.d.bus.peers.has(auditor) || this.d.bus.stateOf(auditor) === "offline") throw new PreEffectToolRefusal(`--auditor ${auditor} must name an attached peer; choose an attached peer and retry ahub sdlc audit start --auditor <peer>`);
+    if (this.d.bus.stateOf(auditor) === "paused") throw new PreEffectToolRefusal(`--auditor ${auditor} is paused; resume it or choose another peer, then retry ahub sdlc audit start --auditor <peer>`);
     if (!config.security) throw new PreEffectToolRefusal("security audits need a [security] table in .agenthub/sdlc.toml (paths and companions)");
     const source = this.d.auditSource;
     if (!source) throw new PreEffectToolRefusal("this hub has no git source to read for an audit; start the hub from a git checkout of the project and retry ahub sdlc audit start");
@@ -289,9 +290,15 @@ export class AuditDomain {
     check();
     const task = await this.host.propose(by, { title: `Security audit (${profile}${scoped ? ", scoped" : ""}) at ${head.slice(0, 12)}`, detail: brief, class: "review", owner: auditor }, undefined, undefined, fence);
     if (task.owner !== auditor) {
-      // The card exists: this is a post-effect failure, never a refusal, and it is not silently undone. Assignment can still pass over the
-      // named peer on a volatile gate (a pause, a queue or context limit) that no pre-check can rule out, so the effect stands and is named.
-      throw new Error(`the security audit card (task ${task.id}) remains on the board but ${auditor} could not take it; assign it with ahub task assign ${task.id} <peer> or cancel it with ahub task cancel ${task.id}`);
+      // The task exists but cannot be reported without this auditor's ledger. The hub cancels this just-created card; if it has
+      // already moved or been accepted, the revision fence refuses and the plain error reports the retained task.
+      try {
+        await this.host.cancel(task.id, HUB, { reason: "security audit owner could not take the task", expectedFlowRevision: task.history.length });
+      } catch (cancelError) {
+        const cause = cancelError instanceof Error ? cancelError.message : "unknown cancellation error";
+        throw new Error(`security audit task ${task.id} could not be assigned to ${auditor}; cancellation failed: ${cause}; task ${task.id} remains on the board; inspect or cancel it with ahub task show ${task.id}`);
+      }
+      throw new Error(`security audit task ${task.id} could not be assigned to ${auditor}; the task was cancelled; retry with ahub sdlc audit start --auditor <peer>`);
     }
     let audit: number;
     try {
@@ -301,7 +308,7 @@ export class AuditDomain {
       // The ledger is the audit: a task without one would be an empty promise, so it is cancelled rather than left to run.
       const cause = error instanceof Error ? error.message : "unknown ledger error";
       try {
-        await this.host.cancel(task.id, by, { reason: "security audit ledger could not be created" });
+        await this.host.cancel(task.id, HUB, { reason: "security audit ledger could not be created", expectedFlowRevision: task.history.length });
       } catch (cancelError) {
         const cancelCause = cancelError instanceof Error ? cancelError.message : "unknown cancellation error";
         throw new Error(`security audit ledger could not be created for task ${task.id}: ${cause}; cancellation failed: ${cancelCause}; task ${task.id} remains on the board; assign it with ahub task assign ${task.id} <peer> or cancel it with ahub task cancel ${task.id}`);

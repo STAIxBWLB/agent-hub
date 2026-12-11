@@ -78,13 +78,14 @@ async function start(p: { dir: string; state: string }, clock: { now: number }) 
   const client = await ControlClient.connect(p.state, { role: "console" }); cleanup.push(() => client.close());
   const status = async () => (await client.request({ t: "status" })).status;
   const db = new Database(join(p.state, "hub.db"), { readonly: true }); cleanup.push(() => db.close());
-  const cards = () => (db.query("SELECT id, title, detail, class, state, reserved FROM tasks ORDER BY id").all() as { id: number; title: string; detail: string; class: string; state: string; reserved: string | null }[]).filter(task => scheduleKeyOf(task.detail) === MEMORY_REVIEW_SCHEDULE_ID);
+  const cardsFor = (id: string) => (db.query("SELECT id, title, detail, class, state, reserved FROM tasks ORDER BY id").all() as { id: number; title: string; detail: string; class: string; state: string; reserved: string | null }[]).filter(task => scheduleKeyOf(task.detail) === id);
+  const cards = () => cardsFor(MEMORY_REVIEW_SCHEDULE_ID);
   const reviewRow = async () => (await status()).schedules?.find((row: { id: string }) => row.id === MEMORY_REVIEW_SCHEDULE_ID);
-  const anchored = () => (db.query("SELECT id FROM schedule_runs").all() as { id: string }[]).some(row => row.id === MEMORY_REVIEW_SCHEDULE_ID);
-  const runRow = () => db.query("SELECT last_run, last_task, last_error FROM schedule_runs WHERE id = ?").get(MEMORY_REVIEW_SCHEDULE_ID) as { last_run: number | null; last_task: number | null; last_error: string | null } | null;
+  const anchored = (id = MEMORY_REVIEW_SCHEDULE_ID) => (db.query("SELECT id FROM schedule_runs").all() as { id: string }[]).some(row => row.id === id);
+  const runRow = (id = MEMORY_REVIEW_SCHEDULE_ID) => db.query("SELECT last_run, last_task, last_error FROM schedule_runs WHERE id = ?").get(id) as { last_run: number | null; last_task: number | null; last_error: string | null } | null;
   const op = (action: string) => client.request({ t: "task", op: "memory_review", args: { action } });
   const local = () => JSON.parse(readFileSync(join(p.dir, ".agenthub/config.local.json"), "utf8")) as { memory?: { review?: Record<string, unknown> } };
-  return { client, status, cards, reviewRow, anchored, runRow, op, local };
+  return { client, status, cards, cardsFor, reviewRow, anchored, runRow, op, local };
 }
 
 test("a due run proposes one review card, and the switch stops and restarts it from either writer", async () => {
@@ -164,6 +165,33 @@ test("a due memory review without a peer or reviewer holder fails before creatin
   expect(run.last_run).toBeNull();
   expect(run.last_task).toBeNull();
   expect(h.cards()).toHaveLength(0);
+});
+
+test("a custom review schedule without a reviewer holder fails without creating or recording a task", async () => {
+  const id = "quality-review", p = project({ local: { schedules: [{ id, every: "1h", class: "review", title: "Review quality" }] } }), clock = { now: T0 };
+  const h = await start(p, clock);
+  await until(async () => (await h.status()).schedules?.some((row: { id: string }) => row.id === id), "status lists the custom review schedule");
+  await until(() => h.anchored(id), "the timer recorded the schedule anchor");
+  clock.now = T0 + HOUR;
+  await until(() => !!h.runRow(id)?.last_error, "the due schedule records its missing-owner refusal");
+  const run = h.runRow(id)!;
+  expect(run.last_error).toContain(id);
+  expect(run.last_run).toBeNull();
+  expect(run.last_task).toBeNull();
+  expect(h.cardsFor(id)).toHaveLength(0);
+});
+
+test("a custom profile alias resolving to review reserves the schedule for a rostered reviewer holder", async () => {
+  const id = "quality-review", p = project({ roster: { claude: true }, roles: { claude: ["reviewer"] }, local: {
+    profile_overrides: { classes: { audit_check: "review" } },
+    schedules: [{ id, every: "1h", class: "audit_check", title: "Review quality" }],
+  } }), clock = { now: T0 };
+  const h = await start(p, clock);
+  await until(async () => (await h.status()).schedules?.some((row: { id: string }) => row.id === id), "status lists the aliased review schedule");
+  await until(() => h.anchored(id), "the timer recorded the alias schedule anchor");
+  clock.now = T0 + HOUR;
+  await until(() => h.cardsFor(id).length === 1, "the due alias schedule proposes one reserved task");
+  expect(h.cardsFor(id)[0]).toMatchObject({ class: "review", state: "backlog", reserved: "claude" });
 });
 
 test("`memory review on` without both caps is refused by the config and writes nothing", async () => {
