@@ -7,6 +7,7 @@ import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { loadRouting } from "../src/hub/routing.ts";
+import { resolveProfile } from "../src/hub/profiles.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { loadConfig, startDaemon } from "../src/hub/daemon.ts";
 import { hubGitSync } from "../src/hub/git.ts";
@@ -232,11 +233,11 @@ test("the store records files by trigger, path, size, mtime and hash, and a trig
 
 // ---- the pass, on the Tasks layer
 
-function rig(options: { piiPatterns?: string[]; held?: () => boolean } = {}) {
+function rig(options: { piiPatterns?: string[]; held?: () => boolean; profileData?: ReturnType<typeof resolveProfile> } = {}) {
   const t = tree();
   const board = new Board(join(t.dir, "hub.db")), bus = new Bus({ batchMs: 0 }), store = new FolderStore(join(t.dir, "hub.db"));
   const registry = new SourceRegistry(join(t.dir, "state"));
-  const tasks = new Tasks({ cwd: t.dir, board, bus, roles: {}, project: "fixture", routing: () => {
+  const tasks = new Tasks({ cwd: t.dir, board, bus, roles: {}, project: "fixture", profileData: options.profileData, routing: () => {
     const routing = loadRouting(t.dir);
     return options.piiPatterns ? { ...routing, signals: { ...routing.signals, pii_patterns: options.piiPatterns } } : routing;
   }, notify: () => {} });
@@ -277,6 +278,20 @@ test("a new file is registered as a source and proposes one task that names it, 
   expect(task.detail).not.toContain("quarterly-report"); expect(task.title).not.toContain("quarterly-report");
   expect(r.registry.readText(sources[0]!.id)).toBe("the numbers");
   expect(r.store.rows("inbox").find(row => row.real_path.endsWith("FINAL.txt"))).toMatchObject({ size: 11, task: task.id, sha256: sources[0]!.sha256 });
+});
+
+test("a review-class folder trigger without an owner leaves new files unregistered and unrecorded", async () => {
+  const r = rig({ profileData: resolveProfile("dev", { classes: { audit_check: "review" } }) });
+  const trigger = { ...ENTRY, id: "audit-inbox", class: "audit_check" };
+  await r.poll([trigger]);
+  r.put("new.txt", "fresh content");
+  const [run] = await r.poll([trigger]);
+  expect(run).toMatchObject({ outcome: "failed", tasks: [], files: 1 });
+  expect(run!.reason).toContain("rostered owner");
+  expect(r.registered).toHaveLength(0);
+  expect(r.registry.list()).toHaveLength(0);
+  expect(r.store.rows(trigger.id)).toEqual([]);
+  expect(r.made()).toHaveLength(0);
 });
 
 test("ONLY a new file proposes: a rename and a touch with the same hash propose nothing, a copy of the same bytes is not new, changed bytes are", async () => {
