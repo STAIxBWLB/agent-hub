@@ -1968,8 +1968,9 @@ export async function startDaemon(opts: DaemonOptions) {
   const piLaunchRoutes = new Map<PeerId, { model?: string; backend: "auto" | "dgx" | "mlx" }>();
   const tasks: Tasks = new Tasks({
     ownerRouteReady: (task, peer) => {
-      const pi = bus.peers.get(peer), launch = piLaunchRoutes.get(peer), relay = modelRelays.get(peer);
-      if (!isPiPeer(pi) || !launch || !relay) return true;
+      // Only a peer the hub launched as Pi has a launch route and a relay; any other peer is never gated here (no peer-kind dispatch).
+      const launch = piLaunchRoutes.get(peer), relay = modelRelays.get(peer);
+      if (!launch || !relay) return true;
       return piOwnerRouteReady({
         resolve: () => resolvePiLaunchAlias({ ...launch, taskClass: task.class, ...(activeRouting().classes[task.class]?.pi_backend ? { classBackend: activeRouting().classes[task.class]!.pi_backend } : {}),
           mlxEnabled: config.mlx.enabled !== false, models: relay.models, disabledMlxPolicyProblem: () => disabledMlxPolicyProblem(config, opts.cwd) }),
