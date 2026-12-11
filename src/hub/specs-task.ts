@@ -1,7 +1,8 @@
 import type { BriefFile } from "./review-brief.ts";
-import { parseSpecsConfig, SpecsEngine, type SpecsConfig, type SpecsCheckReport, type SpecsCoverReport } from "./specs.ts";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
-import { join } from "node:path";
+import { GIT_SAFE_OPTIONS, parseSpecsConfig, SpecsEngine, type SpecsConfig, type SpecsCheckReport, type SpecsCoverReport } from "./specs.ts";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { hubGitSync } from "./git.ts";
 import { realPath } from "./project.ts";
 
 export interface SpecAck { id: string; reason: string }
@@ -56,6 +57,21 @@ export class SpecTaskInspector {
     // One live view and a small number of immutable submitted-head views, never an unbounded PR cache.
     if (this.engines.size > 4) this.engines.delete(this.engines.keys().next().value!);
     return engine;
+  }
+
+  /**
+   * #2113: a cheap key for what a live check reads that changes without a hub action: HEAD, the index file and the specs config. One git call, against about a
+   * thousand for a check on this repository. Undefined when unreadable, so the caller falls back to its time window.
+   * ponytail: an unstaged edit in the daemon's own checkout keeps the key; the roadmap's hour backstop bounds that, and an off-loop check is the upgrade path.
+   */
+  stateKey(): string | undefined {
+    try {
+      const result = hubGitSync(["-C", this.root, ...GIT_SAFE_OPTIONS, "rev-parse", "HEAD", "--git-path", "index"], { encoding: "utf8", timeout: 2000 });
+      const [head, index] = result.status === 0 ? String(result.stdout).trim().split("\n") : [];
+      if (!head || !index) return undefined;
+      const info = statSync(resolve(this.root, index));
+      return JSON.stringify([this.config(), head, info.dev, info.ino, info.size, info.mtimeMs]);
+    } catch { return undefined; }
   }
 
   notice(paths: readonly string[]): SpecsCoverReport | undefined {

@@ -23,8 +23,10 @@ import type { PiiVerdict } from "./inference.ts";
 import type { TaskRepositories } from "./task-repository.ts";
 import type { Tasks, TasksDeps } from "./tasks.ts";
 
-/** #1738: how long one working-tree spec check serves the roadmap snapshot. */
+/** #1738: how long one working-tree spec check serves the roadmap snapshot when the repository state cannot be read. */
 const ROADMAP_SPECS_REUSE_MS = 60_000;
+/** #2113: how long it serves while HEAD, the index and the specs config are unchanged. */
+const ROADMAP_SPECS_KEYED_MS = 60 * 60_000;
 /** #1647: how many overlapping paths a parallel-sibling refusal names, so the text stays one line. */
 const PARALLEL_PATHS_NAMED = 5;
 
@@ -159,13 +161,18 @@ export class RoadmapDomain {
   /** #1738: the hub's own roadmap pass (the five-minute sweep and each task change's notice) runs milestoneList several times (the sweep, roadmapNotify, roadmapCheck and each
    * finding's recheck), and a working-tree spec check runs one synchronous git per spec path, so hub reads reuse one check for ROADMAP_SPECS_REUSE_MS. A thrown check is not
    * kept. Reads by the person and peers, and explicit `specs check`, stay uncached.
-   * ponytail: a time window, not a repository key; key it on HEAD and index state, or run the check off the event loop, if a minute of stale freshness ever matters. */
-  roadmapSpecs: { at: number; report: SpecsCheckReport | SpecsCoverReport | undefined } | undefined;
+   * #2113: a minute never spanned the five-minute sweep, so every sweep paid a full check (about 1000 git calls, 2.5 s on this repository). The check is now kept while
+   * the repository key (`specsState`) is unchanged, for at most ROADMAP_SPECS_KEYED_MS; without a key, or for a report with errors, truncated or
+   * missing (retried on a later sweep), the minute window still applies.
+   * ponytail: an unstaged edit in the daemon's checkout shows up within the hour backstop; run the check off the event loop if that ever matters. */
+  roadmapSpecs: { at: number; key: string | undefined; report: SpecsCheckReport | SpecsCoverReport | undefined } | undefined;
   roadmapSpecsCheck(): SpecsCheckReport | SpecsCoverReport | undefined {
-    const now = this.d.now?.() ?? Date.now(), kept = this.roadmapSpecs;
-    if (kept && now >= kept.at && now - kept.at < ROADMAP_SPECS_REUSE_MS) return kept.report;
+    const now = this.d.now?.() ?? Date.now(), kept = this.roadmapSpecs, key = this.d.specsState?.();
+    const clean = kept?.report !== undefined && "freshness" in kept.report && !kept.report.truncated && kept.report.errors === 0;
+    const window = key !== undefined && clean ? ROADMAP_SPECS_KEYED_MS : ROADMAP_SPECS_REUSE_MS;
+    if (kept && kept.key === key && now >= kept.at && now - kept.at < window) return kept.report;
     const report = this.d.specsRead?.("check", []);
-    this.roadmapSpecs = { at: now, report };
+    this.roadmapSpecs = { at: now, key, report };
     return report;
   }
 
