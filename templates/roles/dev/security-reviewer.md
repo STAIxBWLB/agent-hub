@@ -19,7 +19,7 @@ A `hub_audit_report` verification or settlement for a peer other than the finder
 ## Hub use
 Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
 
-## Audit duties
+## Review duties
 Use `hub_audit_report` to verify or settle a finding filed by a peer other than the finder; never act on your own finding.
 
 ## Evidence

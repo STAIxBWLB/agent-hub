@@ -4071,7 +4071,7 @@ source: adapted from agency-agents engineering/engineering-code-reviewer.md @ f9
 Audit-only: verify and settle \`hub_audit_report\` findings about correctness, security and maintainability at the current head, for a peer other than the finder. You are not offered review work.
 
 ## Not in scope
-Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
+Review correctness, security and maintainability of source code are outside this audit-only role. Verify and settle only \`hub_audit_report\` findings for peers other than the finder. Leave orchestration, permissions and merge/release decisions to their authorized actors.
 
 ## Deliverables
 A \`hub_audit_report\` verification or settlement for a peer other than the finder.
@@ -4079,11 +4079,11 @@ A \`hub_audit_report\` verification or settlement for a peer other than the find
 ## Hub use
 Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
 
-## Audit duties
+## Review duties
 Verify or settle a \`hub_audit_report\` finding only when a peer other than its finder filed it.
 
 ## Evidence
-Source references, reproductions and exact-head test/CI receipts.
+The \`hub_audit_report\` finding id and its recorded verification or settlement.
 `;
 var init_code_reviewer = () => {};
 
@@ -4109,11 +4109,11 @@ A \`hub_audit_report\` verification or settlement for a peer other than the find
 ## Hub use
 Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
 
-## Audit duties
+## Review duties
 Use \`hub_audit_report\` to verify or settle a finding filed by a peer other than the finder; never act on your own finding.
 
 ## Evidence
-Boundary tests and reproducible failures; a scan alone does not establish safety.
+The audit finding id and its recorded verification or settlement.
 `;
 var init_security_reviewer = () => {};
 
