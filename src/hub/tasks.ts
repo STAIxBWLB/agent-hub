@@ -834,6 +834,7 @@ export class Tasks {
       get repositories() { return host.repositories; },
       requestCheck: (...args) => host.requestCheck(...args),
       requireLocalTaskPeer,
+      reviewHolders: () => host.reviewHolders(),
       saveAuditApply: (...args) => host.d.board.auditApply(...args),
       saveAuditCreate: (...args) => host.d.board.auditCreate(...args),
       saveEvidenceLink: (...args) => host.d.board.recordEvidenceLink(...args),
@@ -1838,6 +1839,15 @@ export class Tasks {
    */
   private plannerHolders(): PeerId[] {
     return Object.entries(this.d.roles ?? {}).filter(([peer, roles]) => !isRemotePeerId(peer) && Array.isArray(roles) && roles.includes("planner") && this.d.bus.isRostered(peer)).map(([peer]) => peer).sort();
+  }
+
+  /**
+   * #2004 items 3-4: the `reviewer` role is audit-only and a `[classes.review]` table routes nothing, so hub-authored review-class work
+   * (a security audit, a scheduled memory review) names one of these peers instead of being left unowned. Same settled role map and
+   * roster restriction as `plannerHolders`, so the board and `ahub roles` agree on who may hold it.
+   */
+  reviewHolders(): PeerId[] {
+    return Object.entries(this.d.roles ?? {}).filter(([peer, roles]) => !isRemotePeerId(peer) && Array.isArray(roles) && roles.includes("reviewer") && this.d.bus.isRostered(peer)).map(([peer]) => peer).sort();
   }
 
   private weights(cls: TaskClass, task?: Task, projectedHealth?: ReturnType<Tasks["health"]>) {
@@ -4432,8 +4442,10 @@ export class Tasks {
       return reason;
     };
     try {
+      // #2004 items 3-4: a review-class schedule has no class table to choose its owner, so the audit-only reviewer role holds the card.
+      const owner = entry.owner ?? (entry.class === "review" ? this.reviewHolders()[0] : undefined);
       const task = await this.propose(HUB, { title: entry.title, detail: scheduledDetail(entry), class: entry.class, backlog: entry.queue === "backlog",
-        ...(entry.owner ? { owner: entry.owner } : {}) }, undefined, undefined, fence);
+        ...(owner ? { owner } : {}) }, undefined, undefined, fence);
       store.ran(entry.id, now, task.id);
       return { id: entry.id, outcome: "ran", task: task.id };
     } catch (error) {

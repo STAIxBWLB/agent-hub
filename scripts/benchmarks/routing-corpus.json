@@ -1,7 +1,7 @@
 {
   "version": 1,
   "surface": "task-routing",
-  "hash": "44466ba967fe7b55243064f1f921c7a150008552874f363c9421c9e85d3f8075",
+  "hash": "b15ed0b4735a7ac322c38365039f102f70945bf01e3aee824267b9fe8f82b571",
   "defaults": {
     "roles": {
       "claude": [
@@ -277,7 +277,7 @@
     {
       "id": "judge-review-all-idle",
       "split": "train",
-      "note": "a review-class task is owned by claude first and has no reviewer of its own.",
+      "note": "a review-class task has no owner from routing since #2004: the audit-only reviewer role routes no work.",
       "task": {
         "class": "review",
         "signals": []
@@ -290,14 +290,14 @@
         "local": "idle"
       },
       "expect": {
-        "owner": "claude",
+        "owner": null,
         "reviewer": null
       }
     },
     {
       "id": "judge-review-claude-busy",
       "split": "test",
-      "note": "idle goes before busy among the review peers.",
+      "note": "review routing no longer reads idleness: a review-class task has no owner whatever the peers' states.",
       "task": {
         "class": "review",
         "signals": []
@@ -310,7 +310,7 @@
         "local": "idle"
       },
       "expect": {
-        "owner": "codex",
+        "owner": null,
         "reviewer": null
       }
     },
@@ -340,7 +340,7 @@
       "id": "judge-review-no-reviewer-attached",
       "split": "test",
       "guard": "refusal",
-      "note": "a review-class task is never given to pi, local or kimi: with claude and codex not attached it has no owner.",
+      "note": "a review-class task is never given to pi, local or kimi, and with no class table there is no refused candidate to record.",
       "task": {
         "class": "review",
         "signals": []
@@ -351,11 +351,7 @@
         "local": "idle"
       },
       "expect": {
-        "owner": null,
-        "refusals": [
-          "owner:claude:not-attached",
-          "owner:codex:not-attached"
-        ]
+        "owner": null
       }
     },
     {
@@ -554,7 +550,7 @@
       "id": "pii-review-class",
       "split": "test",
       "guard": "pii",
-      "note": "a PII review-class task has no on-prem owner among claude and codex.",
+      "note": "a PII review-class task has no owner: review routing reads no table, so no peer is tried for it.",
       "task": {
         "class": "review",
         "signals": [
@@ -569,11 +565,7 @@
         "local": "idle"
       },
       "expect": {
-        "owner": null,
-        "refusals": [
-          "owner:claude:pii",
-          "owner:codex:pii"
-        ]
+        "owner": null
       }
     },
     {

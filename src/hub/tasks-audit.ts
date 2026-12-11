@@ -33,6 +33,7 @@ interface AuditHost {
   readonly repositories: Tasks["repositories"];
   requestCheck: Tasks["requestCheck"];
   requireLocalTaskPeer: (peer: unknown) => void;
+  reviewHolders: Tasks["reviewHolders"];
   saveAuditApply: Board["auditApply"];
   saveAuditCreate: Board["auditCreate"];
   saveEvidenceLink: Board["recordEvidenceLink"];
@@ -248,6 +249,10 @@ export class AuditDomain {
     const check = this.host.requestCheck(by, fence);
     if (by !== USER && (!this.host.configuredManualConductor(by) || !this.d.bus.isRostered(by))) throw new PreEffectToolRefusal("only the person or the current configured conductor may start a security audit; ask the person to run ahub sdlc audit start");
     if (this.d.privateTurn?.(by)) throw new PreEffectToolRefusal("a security audit cannot start in a private turn; finish that turn and retry ahub sdlc audit start");
+    // #2004 items 3-4: a `[classes.review]` table routes nothing, so the hub names the auditor itself: a rostered peer holding the
+    // audit-only reviewer role. Without one the audit would be an ownerless card nobody reports to, so it is refused here instead.
+    const auditor = this.host.reviewHolders()[0];
+    if (!auditor) throw new PreEffectToolRefusal("a security audit needs a rostered peer holding the reviewer role to report it; add one to the project's roles and retry ahub sdlc audit start");
     const config = this.d.sdlc?.config() ?? sdlcConfig(undefined);
     if (config.mode === "off") throw new PreEffectToolRefusal("security audits need the lifecycle on: set sdlc.mode to advise or enforce in .agenthub/sdlc.toml");
     if (!config.security) throw new PreEffectToolRefusal("security audits need a [security] table in .agenthub/sdlc.toml (paths and companions)");
@@ -273,7 +278,12 @@ export class AuditDomain {
     const brief = auditBrief([...inline, ...units.filter(u => u.prior)], { profile: profile as AuditProfile, partial, checklist: SECURITY_CHECKLIST, ref: head }) + (cut > 0 ? `\n(${cut} more units: hub_audit_report {id: <this task>, show: true} lists the ledger)` : "")
       + "\n" + this.host.consideredBrief(this.host.repositories.scope({}).key, head, config.security.paths);
     check();
-    const task = await this.host.propose(by, { title: `Security audit (${profile}${scoped ? ", scoped" : ""}) at ${head.slice(0, 12)}`, detail: brief, class: "review" }, undefined, undefined, fence);
+    const task = await this.host.propose(by, { title: `Security audit (${profile}${scoped ? ", scoped" : ""}) at ${head.slice(0, 12)}`, detail: brief, class: "review", owner: auditor }, undefined, undefined, fence);
+    if (task.owner !== auditor) {
+      // The named auditor is the only holder who could take it, so an unowned card here would report to nobody: leave nothing behind.
+      await this.host.cancel(task.id, by, { reason: "no eligible auditor for the security audit" }).catch(() => undefined);
+      throw new PreEffectToolRefusal(`${auditor} holds the reviewer role but cannot take the audit now; attach it or add another reviewer-role peer, then retry ahub sdlc audit start`);
+    }
     let audit: number;
     try {
       if (this.host.isPii(task)) throw new PreEffectToolRefusal("the audit brief matched a private-data pattern; rename the configured surface");

@@ -1583,9 +1583,10 @@ An explicit Claude push-channel session can settle or discard its own accepted r
 
 The hub picks no peer reviewer (#2004): a peer reviews a task only when the person or
 the conductor assigns it on the board, and AREV runs the review on submission. A
-`[classes.review]` table still loads with one deprecation notice and only lists the
-owners of review-class cards. The `reviewer` role is audit-only: it verifies and
-settles `hub_audit_report` findings for a peer other than the finder.
+`[classes.review]` table still loads with one deprecation notice and routes
+nothing: it chooses no reviewer and no owner of a review-class card. The
+`reviewer` role is audit-only: it verifies and settles `hub_audit_report`
+findings for a peer other than the finder.
 
 Pi 0.86 assistant usage is forwarded at `message_end`, including tool-loop messages,
 and recorded before settlement. If a model supplies no usable count, `ahub report`
@@ -6051,7 +6052,7 @@ Jcode's session-bound reader; unsupported surfaces stay unknown.
 A name or reservation alone does not bypass admission. Explicit assignments by
 the person or current configured conductor, and a peer's own self-claim, may
 bypass this context limit; roster, privacy, quota, capability and other gates
-still apply. Reviewer selection is unchanged, including review-class owners.
+still apply. Reviewer selection is unchanged.
 The rule never pauses, compacts, replaces or moves an active session or task.
 It leaves `context.gate` checkpoint events and requests unchanged, and does not
 add a telemetry-driven reassignment or retry timer. Re-evaluate or explicitly
