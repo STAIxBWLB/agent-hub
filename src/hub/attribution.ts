@@ -20,3 +20,10 @@ export function attribute(delivery: number | undefined, inProgress: number[], la
   if (inProgress.length === 1) return { task: inProgress[0]!, attribution: "single_open" };
   return { attribution: "unattributed" };
 }
+
+/** Upgrade a turn's start snapshot when its first validated launch hint appears during that same turn. */
+export function upgradeTurnAttribution(current: TaskAttribution, launch: TaskAttribution, turn: string): TaskAttribution {
+  if ((current.attribution !== "single_open" && current.attribution !== "unattributed")
+    || launch.attribution !== "launch_env" || launch.task === undefined || !Number.isSafeInteger(launch.task) || launch.task <= 0) return current;
+  return { ...launch, ...(current.pii || launch.pii ? { pii: true as const } : {}), turn };
+}

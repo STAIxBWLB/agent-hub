@@ -192,7 +192,7 @@ import { Board, isClosedTaskState, taskProposalAt, type Task, type TaskClass } f
 import { readNativeQuota } from "./budget.ts";
 import type { QuotaRow } from "./pace.ts";
 import { remoteEnvelope, HUB } from "./envelope.ts";
-import { applyTurnAttribution, turnAttribution, type TurnAttribution } from "./turn-attribution.ts";
+import { applyTurnAttribution, eventTurnId, turnAttribution, type TurnAttribution } from "./turn-attribution.ts";
 import { closeSync, constants as fsConstants, openSync, lstatSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { canonicalPath, realPath, hubHome, daemonProjectContext, projectChildEnv, type DaemonProjectContext } from "./project.ts";
@@ -217,7 +217,7 @@ import { githubOriginRepository, githubRemoteRepository } from "./task-repositor
 import { displayPath, shelfInsideRoot, partition, readWorktreeFacts, type ShelfRow } from "./worktree-shelf.ts";
 import { PrObservations, refreshPrStates, refreshTargets } from "./worktree-prs.ts";
 import { Bus } from "./bus.ts";
-import { attribute, deliveryTask, type TaskAttribution } from "./attribution.ts";
+import { attribute, deliveryTask, type TaskAttribution, upgradeTurnAttribution } from "./attribution.ts";
 import { ACCEPTED_SETTLE_TIMEOUT_REASON } from "./delivery-journal.ts";
 import { assertHubDbCompatible } from "./db-schema.ts";
 import { type DashboardSession } from "./ui.ts";
@@ -2813,6 +2813,15 @@ export async function startDaemon(opts: DaemonOptions) {
     const task = result.task === undefined ? undefined : board.get(result.task);
     return { ...result, ...(task && tasks.isPii(task) ? { pii: true as const } : {}), ...(open ? { turn: open.id } : {}) };
   };
+  function latchLaunchHintTask(peer: PeerId, task: number | undefined): void {
+    if (task === undefined || launchHintTask.has(peer)) return;
+    const open = turns.get(peer);
+    if (!open) return;
+    launchHintTask.set(peer, task);
+    if (open.attribution.attribution === "single_open" || open.attribution.attribution === "unattributed") {
+      open.attribution = upgradeTurnAttribution(open.attribution, taskAttribution(peer, open.deliveryTask), open.id);
+    }
+  }
   const supervisionTurns = new Map<PeerId, { id: string; at: number; tokens?: number; session?: string; nativeTurn?: string }>();
   /** #1054: who started the turn a delivery begins. The person's message (console, `ahub say`, an acon send: from `user`, never the hub's own `answer` envelope) opens a run; ids only. */
   const pendingPersonDelivery = new Map<PeerId, { envelope: string; private: boolean }>();
@@ -3354,6 +3363,7 @@ export async function startDaemon(opts: DaemonOptions) {
   const auditRuntime = createDaemonAuditRuntime({
     get event() { return event; },
     get notify() { return notify; },
+    get openTurn() { return (peer: PeerId) => { const open = turns.get(peer); return open ? { id: open.id, startedAt: open.start } : undefined; }; },
     get opts() { return opts; },
     get taskAttribution() { return taskAttribution; },
   });
@@ -6058,7 +6068,7 @@ export async function startDaemon(opts: DaemonOptions) {
           try { if (!humanBash) attributionTask = tasks.turnPolicy(attributionEnvs)?.task; } catch { /* Hints never block a tool. */ }
           // The one context the sandbox env is built from: the hint is exactly what AGENTHUB_TASK_ID carries, never turnPolicy's pick from a multi-task digest.
           const launchContext: TurnAttribution = humanBash ? { trigger: "manual" } : turnAttribution(attributionEnvs, { task: attributionTask === undefined ? undefined : Number(attributionTask), scheduled: scheduledTask });
-          if (!humanBash && turns.has(peer)) { if (launchContext.task !== undefined) launchHintTask.set(peer, launchContext.task); else launchHintTask.delete(peer); }
+          if (!humanBash) latchLaunchHintTask(peer, launchContext.task);
           let exitCode: number | null = null;
           const result = await piReceipts!.execute(sessionId ?? "", callId, name, humanBash ? { origin: "verified-user-bash", args: raw } : raw, async () => {
             if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "error: invalid tool arguments";

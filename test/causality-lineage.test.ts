@@ -2,13 +2,14 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { attribute } from "../src/hub/attribution.ts";
+import { attribute, upgradeTurnAttribution } from "../src/hub/attribution.ts";
 import { Board } from "../src/hub/board.ts";
 import { USER } from "../src/hub/envelope.ts";
 import { EVENTS_SCHEMA } from "../src/hub/events.ts";
 import { projectEventRow } from "../src/hub/events-export-row.ts";
 import { parseExecutionLinkRecord } from "../src/hub/execution-links.ts";
 import { parseLineageResult } from "../src/hub/execution-lineage.ts";
+import { eventTurnId } from "../src/hub/turn-attribution.ts";
 
 const project = "synthetic-project";
 const foreign = { v: 1, tool: "ares", projectKey: "foreign-producer-project", kind: "attempt", id: "attempt-1" } as const;
@@ -19,6 +20,22 @@ test("launch hints identify a turn only when no delivery does, ahead of a single
   expect(attribute(undefined, [1, 2], 9)).toEqual({ task: 9, attribution: "launch_env" });
   expect(attribute(undefined, [1])).toEqual({ task: 1, attribution: "single_open" });
   expect(attribute(undefined, [1, 2], 0)).toEqual({ attribution: "unattributed" });
+});
+
+test("a validated launch hint upgrades only a single_open or unattributed turn snapshot", () => {
+  const launch = { task: 9, attribution: "launch_env" as const };
+  expect(upgradeTurnAttribution({ task: 1, attribution: "single_open" }, launch, "codex#abc.1")).toEqual({ ...launch, turn: "codex#abc.1" });
+  expect(upgradeTurnAttribution({ attribution: "unattributed" }, launch, "codex#abc.1")).toEqual({ ...launch, turn: "codex#abc.1" });
+  expect(upgradeTurnAttribution({ task: 1, attribution: "single_open", pii: true }, launch, "codex#abc.1")).toEqual({ ...launch, pii: true, turn: "codex#abc.1" });
+  expect(upgradeTurnAttribution({ task: 7, attribution: "delivery" }, launch, "codex#abc.1")).toEqual({ task: 7, attribution: "delivery" });
+});
+
+test("event turn ids require the originating turn to remain open at the event time", () => {
+  const origin = { id: "codex#abc.1", startedAt: 100 };
+  expect(eventTurnId(origin, origin, 100)).toBe(origin.id);
+  expect(eventTurnId(origin, { id: "codex#abc.2", startedAt: 200 }, 250)).toBeUndefined();
+  expect(eventTurnId(origin, undefined, 250)).toBeUndefined();
+  expect(eventTurnId(origin, origin, 99)).toBeUndefined();
 });
 
 test("an execution link carries host-observed strength only with its turn", () => {
@@ -54,10 +71,13 @@ test("a lineage page accepts a declared external edge with the observing turn", 
   expect(() => parseLineageResult({ ...page, edges: [{ ...page.edges[0], strength: "host-observed" }] })).toThrow();
 });
 
-test("the events export projects turn for permission, tokens and usage rows", () => {
+test("the events export projects turn for all attributed event rows", () => {
   const row = (type: string, extra: object) => projectEventRow(JSON.stringify({ v: EVENTS_SCHEMA, type, at: "2026-12-11T00:00:00.000Z", ...extra }));
   expect(row("permission", { id: "p1", peer: "codex", event: "requested", turn: "codex#abc.1" })?.turnId).toBe("codex#abc.1");
+  expect(row("question", { set: "q1", peer: "codex", event: "asked", turn: "codex#abc.1" })?.turnId).toBe("codex#abc.1");
+  expect(row("agent_cli", { peer: "codex", command: "status", refused: false, turn: "codex#abc.1" })?.turnId).toBe("codex#abc.1");
   expect(row("tokens", { peer: "codex", n: 3, turn: "codex#abc.1" })?.turnId).toBe("codex#abc.1");
+  expect(row("usage", { peer: "codex", source: "codex_appserver", id: "u1", turn: "codex#abc.1" })?.turnId).toBe("codex#abc.1");
   expect(row("tokens", { peer: "codex", n: 3 })).not.toHaveProperty("turnId");
 });
 
@@ -76,6 +96,9 @@ test("a Kimi wire row inside a turn projects turnId on its tokens and usage even
   const writer = new KimiEventWriter({ append: e => { events.push(e); return true; }, read: () => events });
   writer.write("kimi", { id: "r1", at: 1, model: "m", inputOther: 1, inputCacheRead: 0, inputCacheCreation: 0, output: 1 } as never, 2, { attribution: { attribution: "unattributed" }, turn: "kimi#abc.1" });
   expect(events.map(e => e.turn)).toEqual(["kimi#abc.1", "kimi#abc.1"]);
-  const reseeded = new KimiEventWriter({ append: () => true, read: () => events }, events);
-  expect(reseeded).toBeDefined();
+  const partial = [events[0]!];
+  const reseeded = new KimiEventWriter({ append: e => { partial.push(e); return true; }, read: () => partial }, partial);
+  reseeded.write("kimi", { id: "r1", at: 1, model: "m", inputOther: 1, inputCacheRead: 0, inputCacheCreation: 0, output: 1 } as never, 2, { attribution: { attribution: "unattributed" } });
+  expect(partial).toHaveLength(2);
+  expect(partial[1]).toMatchObject({ type: "usage", turn: "kimi#abc.1" });
 });
