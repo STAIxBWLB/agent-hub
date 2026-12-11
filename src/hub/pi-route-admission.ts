@@ -30,7 +30,7 @@ export function resolvePiLaunchAlias(input: PiLaunchRouteInput): PiLaunchAlias {
 }
 
 /** The concrete routes an alias can reach: a fixed alias is itself, `hub/auto` is every route the relay serves. */
-export function piConcreteRoutes(alias: string, models: readonly string[]): readonly FixedPiAlias[] {
+function piConcreteRoutes(alias: string, models: readonly string[]): readonly FixedPiAlias[] {
   const eligible: FixedPiAlias[] = ["dgx/coding", "dgx/fast", "mlx/fast"];
   if (alias !== "hub/auto") return eligible.filter(model => model === alias);
   return eligible.filter(model => models.includes(model));
@@ -82,4 +82,21 @@ export function createPiRouteAdmission(ports: PiRouteAdmissionPorts) {
     return verified;
   }
   return { ready };
+}
+
+/**
+ * The offer-time answer for one Pi peer and task. A resolver error or an empty route list is a configuration problem that delivery
+ * reports as it always did, so it never reads as an unverified route (no probe would ever run): the peer stays eligible.
+ */
+export function piOwnerRouteReady(ports: {
+  resolve: () => string;
+  models: readonly string[];
+  probe: (alias: string) => RouteProbe;
+  ready: (routes: readonly RouteProbe[]) => boolean;
+}): boolean {
+  let alias: string;
+  try { alias = ports.resolve(); } catch { return true; }
+  const routes = piConcreteRoutes(alias, ports.models);
+  if (routes.length === 0) return true;
+  return ports.ready(routes.map(ports.probe));
 }

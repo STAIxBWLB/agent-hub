@@ -9,7 +9,7 @@ import { Tasks } from "../src/hub/tasks.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import type { Envelope } from "../src/hub/envelope.ts";
 import { OmniRoute } from "../src/omniroute/client.ts";
-import { createPiRouteAdmission, piConcreteRoutes, resolvePiLaunchAlias } from "../src/hub/pi-route-admission.ts";
+import { createPiRouteAdmission, piOwnerRouteReady, resolvePiLaunchAlias } from "../src/hub/pi-route-admission.ts";
 import { untilExpectDeadline3000Sleep5P1 } from "./helpers/until.ts";
 
 const models = ["hub/auto", "dgx/coding", "dgx/fast", "mlx/fast"];
@@ -40,7 +40,6 @@ test("admission and delivery share one class-aware route resolver", () => {
   expect(resolvePiLaunchAlias({ ...defaults, classBackend: "dgx", taskClass: "test" })).toBe("dgx/fast");
   expect(resolvePiLaunchAlias({ ...defaults, classBackend: "mlx", backend: "dgx" })).toBe("dgx/coding");
   expect(resolvePiLaunchAlias({ ...defaults, backend: "dgx", model: "mlx/fast" })).toBe("mlx/fast");
-  expect(piConcreteRoutes("hub/auto", models.slice(0, -1))).toEqual(["dgx/coding", "dgx/fast"]);
 });
 
 test("AC1: an unavailable class route is not offered and stalls route_unavailable, a healthy class is offered", async () => {
@@ -125,4 +124,17 @@ test("AC5: a route probe settlement writes nothing to the board", async () => {
     await tick();
     expect(board.get(task.id)!.history.length).toBe(historyBefore);
   });
+});
+
+test("a resolver error or an empty route list never reads as an unverified route", async () => {
+  let probes = 0;
+  const gate = createPiRouteAdmission({ now: () => 0, successMs: 60, retryMs: 10 });
+  const probe = () => ({ key: "k", probe: async () => { probes++; return "ok" as const; } });
+  expect(piOwnerRouteReady({ resolve: () => { throw new Error("bad config"); }, models, probe, ready: gate.ready })).toBe(true);
+  expect(piOwnerRouteReady({ resolve: () => "hub/auto", models: ["hub/auto"], probe, ready: gate.ready })).toBe(true);
+  await tick();
+  expect(probes).toBe(0);
+  expect(piOwnerRouteReady({ resolve: () => "dgx/coding", models, probe, ready: gate.ready })).toBe(false);
+  await tick();
+  expect(probes).toBe(1);
 });

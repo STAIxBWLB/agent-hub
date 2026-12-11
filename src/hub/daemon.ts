@@ -156,7 +156,7 @@ import { claudeReportedTokens } from "./usage.ts";
 import type { ServerWebSocket, WebSocketHandler } from "bun";
 import { isAcpPeer, managedAcpLaunch, verifyManagedAcpLaunch, type AcpOptions, type AcpPeer, QwenIdentityError } from "../adapters/acp.ts";
 import { isCodexPeer, type CodexPeer } from "../adapters/codex-appserver.ts";
-import { createPiRouteAdmission, piConcreteRoutes, resolvePiLaunchAlias } from "./pi-route-admission.ts";
+import { createPiRouteAdmission, piOwnerRouteReady, resolvePiLaunchAlias } from "./pi-route-admission.ts";
 import { isPiPeer, PiVersionRefusal, type PiPeer } from "../adapters/pi.ts";
 import { isQwenDualPeer, qwenDualVersionAsync, type QwenDualPeer } from "../adapters/qwen-dual.ts";
 import { startModelRelay } from "../models/relay.ts";
@@ -1970,12 +1970,11 @@ export async function startDaemon(opts: DaemonOptions) {
     ownerRouteReady: (task, peer) => {
       const pi = bus.peers.get(peer), launch = piLaunchRoutes.get(peer), relay = modelRelays.get(peer);
       if (!isPiPeer(pi) || !launch || !relay) return true;
-      let alias: string;
-      try {
-        alias = resolvePiLaunchAlias({ ...launch, taskClass: task.class, ...(activeRouting().classes[task.class]?.pi_backend ? { classBackend: activeRouting().classes[task.class]!.pi_backend } : {}),
-          mlxEnabled: config.mlx.enabled !== false, models: relay.models, disabledMlxPolicyProblem: () => disabledMlxPolicyProblem(config, opts.cwd) });
-      } catch { return false; }
-      return piRouteAdmission.ready(piConcreteRoutes(alias, relay.models).map(relay.routeProbe));
+      return piOwnerRouteReady({
+        resolve: () => resolvePiLaunchAlias({ ...launch, taskClass: task.class, ...(activeRouting().classes[task.class]?.pi_backend ? { classBackend: activeRouting().classes[task.class]!.pi_backend } : {}),
+          mlxEnabled: config.mlx.enabled !== false, models: relay.models, disabledMlxPolicyProblem: () => disabledMlxPolicyProblem(config, opts.cwd) }),
+        models: relay.models, probe: relay.routeProbe, ready: routes => piRouteAdmission.ready(routes),
+      });
     },
     taskTokens: () => Object.fromEntries(usageRollup.query({ by: "task" }).rows.flatMap(row => /^\d+$/.test(row.key) ? [[Number(row.key), row.counted.value]] : [])),
     ownerQuestionWait: (task, peer) => taskPortsRuntime.questionStore?.ownerWait(task, peer),
