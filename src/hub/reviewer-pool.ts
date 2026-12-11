@@ -2,7 +2,9 @@ import { assertArevContract } from "./arev-range.ts";
 import { CORE_CONTRACT, chooseHost } from "@staix/agent-review/core";
 import { reviewBudgetAdmission, type ReviewBudgetSnapshot } from "./review-budget.ts";
 export type ReviewerPoolReason = "rotation" | "implementer skip" | "unavailable skip" | "same-family fallback";
+// used-by: test/reviewer-pool.test.ts
 export interface ReviewerPoolCandidate { id: string; kind: string; family: string; blocked?: string }
+// used-by: test/reviewer-pool.test.ts
 export interface ReviewerPoolInput {
   pool: readonly string[];
   candidates: readonly ReviewerPoolCandidate[];

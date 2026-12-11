@@ -9,13 +9,14 @@ import { latestTaskRecords, type ResearchRecord, type TaskRecord } from "./resea
  * log of one window; the report holds no peer text, no model prose and no path. Peer ids are reduced to families where a family is known (the caller passes `familyOf`), and a
  * value that cannot be derived is null, never 0, so a reader can tell "no data" from "none happened".
  */
-export const QUALITY_SCHEMA = "agent-hub.research-quality/v1";
+const QUALITY_SCHEMA = "agent-hub.research-quality/v1";
 /** A quota gap is a silence between two readings of one peer longer than this. */
+// used-by: test/research-quality.test.ts
 export const QUOTA_GAP_MS = 60 * 60 * 1000;
 
-export interface FieldCoverage { n: number; unknown: number; value?: null }
-export interface QuotaCoverage { readings: number; gaps: number; gapMs: number; stalenessP95Ms: number | null; clock: { event: number; measured: number } }
-export interface OutcomeCounts { approved: number; cancelled: number; firstPass: number; changesRequested: number }
+interface FieldCoverage { n: number; unknown: number; value?: null }
+interface QuotaCoverage { readings: number; gaps: number; gapMs: number; stalenessP95Ms: number | null; clock: { event: number; measured: number } }
+interface OutcomeCounts { approved: number; cancelled: number; firstPass: number; changesRequested: number }
 export interface QualityReport {
   schema: typeof QUALITY_SCHEMA;
   window: { since: string | null; until: string | null };
@@ -40,7 +41,7 @@ export interface QualityReport {
 const FAMILY_FALLBACK = "unknown";
 const sortedRecord = (r: Record<string, number>): Record<string, number> => Object.fromEntries(Object.entries(r).sort(([a], [b]) => a.localeCompare(b)));
 /** The event types the report reasons about: the ones whose absence in a window means something. */
-export const EXPECTED_EVENTS = ["task", "tokens", "usage", "turn_end", "quota", "budget_pause", "budget_resume", "envelope", "memory_brief", "hub_start"] as const;
+const EXPECTED_EVENTS = ["task", "tokens", "usage", "turn_end", "quota", "budget_pause", "budget_resume", "envelope", "memory_brief", "hub_start"] as const;
 
 /** Fields counted as one value although they are objects: the findings tally is known or not as a whole. */
 const WHOLE = new Set(["review.findings"]);

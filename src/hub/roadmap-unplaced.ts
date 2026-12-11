@@ -5,8 +5,10 @@ import type { GitHubIssueRow } from "./github-import.ts";
 import type { MilestoneView } from "./roadmap-view.ts";
 import { sanitize } from "./envelope.ts";
 
+// used-by: test/roadmap-unplaced.test.ts
 export const UNPLACED_CAP = 100;
 /** Why an item is on the unplaced list. Closed, so a renderer and a test can match on it. */
+// used-by: test/roadmap-unplaced.test.ts
 export const UNPLACED_REASONS = {
   issue: "open issue: no milestone links it and no linked task inherits a milestone from it",
   task: "open task: no explicit link and its source issue is on no milestone",
@@ -144,6 +146,7 @@ export interface ReadyToClose { ready: boolean; reasons: string[] }
  * Ready only when there is something to be ready about and nothing open, unknown or withheld. Specs are not a closing condition:
  * a spec's freshness is about the document, not about the work. A done or dropped milestone is already settled.
  */
+// used-by: test/roadmap-unplaced.test.ts
 export function readyToClose(view: MilestoneView, family: readonly MilestoneView[] = [view]): ReadyToClose {
   if (view.state === "done" || view.state === "dropped") return { ready: false, reasons: [`already ${view.state}`] };
   const reasons: string[] = [], tasks = new Map<number, MilestoneView["tasks"][number]>(), issues = new Map<string, MilestoneView["issues"][number]>();

@@ -16,19 +16,20 @@ import type { Addon } from "./tooling.ts";
  * project-chosen name (profile, role, session roles) are dropped. The records are already text-free, so a task title, a path or an envelope body is not here to leak; the
  * privacy test proves it on a canary fixture instead of trusting that.
  */
-export const MANIFEST_SCHEMA = "agent-hub.research-dataset/v1";
+const MANIFEST_SCHEMA = "agent-hub.research-dataset/v1";
+// used-by: test/research-dataset.test.ts
 export const UNKNOWN_FAMILY = "unknown";
 
-export interface DatasetProject { id: string; root: string; stateDir: string }
-export interface DatasetInput {
+interface DatasetProject { id: string; root: string; stateDir: string }
+interface DatasetInput {
   project: DatasetProject;
   records: readonly ResearchRecord[];
   events: readonly StampedEvent[];
   /** Instance ids resolve to a family only through the project's own config; the registry default knows the shipped adapters. */
   familyOf?: (peer: string) => string | undefined;
 }
-export interface DatasetOptions { since?: number; now?: () => number; hubVersion?: string; /** The directory the target must be inside; the person's home unless a test says otherwise. */ home?: string }
-export interface DatasetManifest {
+interface DatasetOptions { since?: number; now?: () => number; hubVersion?: string; /** The directory the target must be inside; the person's home unless a test says otherwise. */ home?: string }
+interface DatasetManifest {
   schema: typeof MANIFEST_SCHEMA; hubVersion: string; projectKeyHash: string;
   window: { since: string | null; until: string };
   /** Family names only, sorted; `unknown` stands for a peer no family is known for. */
@@ -36,9 +37,10 @@ export interface DatasetManifest {
   counts: { tasks: number; approved: number; cancelled: number; labels: number };
   recordedAt: string;
 }
-export interface DatasetResult { projectKeyHash: string; dir: string; counts: DatasetManifest["counts"] }
+interface DatasetResult { projectKeyHash: string; dir: string; counts: DatasetManifest["counts"] }
 
 /** Why a target directory is refused, or undefined when it is allowed. Both sides are compared as real paths: a symlink out of the home or into the project does not pass. */
+// used-by: test/research-dataset.test.ts
 export function refuseTarget(target: string, projects: readonly { root: string; stateDir: string }[], home = homedir()): string | undefined {
   const absolute = resolve(target);
   // The nearest existing ancestor decides: the directory itself may not exist yet.
@@ -60,6 +62,7 @@ const family = (peer: string, familyOf: (peer: string) => string | undefined): s
 const sumNullable = (a: number | null, b: number | null): number | null => a === null && b === null ? null : (a ?? 0) + (b ?? 0);
 
 /** One task record as it goes into the dataset: every peer id folded into its family, fields that carry project-chosen names dropped. */
+// used-by: test/research-dataset.test.ts
 export function datasetTask(r: TaskRecord, familyOf: (peer: string) => string | undefined): TaskRecord {
   const fam = (peer: string) => family(peer, familyOf);
   const { profile: _p, profileClass: _pc, role: _r, roleIdentity: _ri, sessionRoles: _sr, peers, tooling, ...rest } = r;
@@ -85,6 +88,7 @@ const sortKeys = <T>(o: Record<string, T>): Record<string, T> => Object.fromEntr
 const datasetLabel = (l: LabelRecord, familyOf: (peer: string) => string | undefined): LabelRecord => l.by === undefined ? l : { ...l, by: family(l.by, familyOf) };
 
 /** Build one project's three files in memory; nothing is written. */
+// used-by: test/research-dataset.test.ts
 export function buildDataset(input: DatasetInput, options: DatasetOptions = {}): { tasks: string; manifest: DatasetManifest; quality: QualityReport } {
   const now = (options.now ?? Date.now)(), since = options.since ?? 0, familyOf = input.familyOf ?? (() => undefined);
   const fam = (peer: string) => family(peer, familyOf);

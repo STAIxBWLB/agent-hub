@@ -9,6 +9,7 @@ export type { ReviewMaterial } from "@staix/agent-review/core";
 
 export interface ReviewReadRequest { path: string; side?: "base" | "head" }
 export interface ReviewMaterialBatch { head: string; materials: ReviewMaterial[] }
+// used-by: test/review-material.test.ts
 export interface ReviewMaterialOptions {
   repo: Repo;
   base: string;

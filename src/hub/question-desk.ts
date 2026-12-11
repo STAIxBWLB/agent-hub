@@ -18,6 +18,7 @@ type AskResult =
   | { status: "unavailable"; reason: QuestionReason };
 
 /** The events the desk reports: ids, peers, counts and a closed reason, never a prompt, an option or an answer. */
+// used-by: test/questions.test.ts
 export interface QuestionEvent {
   type: "question";
   set: string;
@@ -30,6 +31,7 @@ export interface QuestionEvent {
   private?: boolean;
 }
 
+// used-by: test/questions.test.ts
 export interface DeskPorts {
   store: QuestionStore;
   now(): number;
@@ -59,12 +61,14 @@ function answerResult(row: QuestionRow): AskResult {
   const provenance = answerProvenance(row);
   return { status: "answered", questionSet: row.set, answers: row.answers ?? [], answeredBy: "person", surface: row.surface ?? "console", ...(provenance ? { actor: row.person, instructed: true as const, provenance } : {}) };
 }
+// used-by: test/questions.test.ts
 export function answerEnvelope(row: QuestionRow): Envelope {
   const result = answerResult(row);
   const body = `reply_to: ${row.set}\nYour question ${row.set} was ${answerProvenance(row) ?? `answered by the person${row.surface ? ` (${row.surface})` : ""}`}. Use this answer; do not ask it again.\n${JSON.stringify(result)}`;
   return { ...newEnvelope(USER, body, { to: [row.peer], kind: "answer", priority: "important", refs: { question: row.set }, ...(row.private ? { private: true } : {}) }), id: `answer-${row.set}` };
 }
 /** The expiry notice. A hub notice of kind `status`, never an answer: the agent decides for itself. */
+// used-by: test/questions.test.ts
 export function expiryEnvelope(row: QuestionRow, ttlMs: number): Envelope {
   const hours = Math.max(1, Math.round(ttlMs / 3_600_000));
   const body = `Your question ${row.set} expired unanswered after about ${hours} hour${hours === 1 ? "" : "s"}. This is not an answer: decide yourself and say so.`;

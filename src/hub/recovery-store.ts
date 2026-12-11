@@ -173,7 +173,7 @@ export function assertLifecycleAvailable(projectRoot?: string): void {
  * lacks dispose, refuses abort and resume on a lapsed hold and shows no next actions: then the running release is
  * named, which does all of that in-process (its resume still runs the operation's own runner).
  */
-export type RecoveryAction = "status" | "resume" | "abort" | "dispose" | "reattach";
+type RecoveryAction = "status" | "resume" | "abort" | "dispose" | "reattach";
 export function supportsAction(sourceRoot: string, action: RecoveryAction): boolean {
   if (!coordinatorCurrent(sourceRoot)) return false;
   if (action !== "reattach") return true;

@@ -7,29 +7,31 @@ import { openHubDatabase, type Database } from "./db-schema.ts";
  * Question and answer text are stored here and nowhere else (hub.db, like a task title): the daemon keeps them out of logs, events and memory capture.
  */
 
-export const QUESTION_STATES = ["open", "answered", "superseded", "cancelled", "expired"] as const;
-export type QuestionState = (typeof QUESTION_STATES)[number];
+const QUESTION_STATES = ["open", "answered", "superseded", "cancelled", "expired"] as const;
+type QuestionState = (typeof QUESTION_STATES)[number];
 /** Why a row left `open` without an answer; a closed list, so a reason can be shown and counted without any text. */
-export const QUESTION_REASONS = ["superseded", "stopped", "turn_aborted", "session_changed", "expired", "unattended"] as const;
+const QUESTION_REASONS = ["superseded", "stopped", "turn_aborted", "session_changed", "expired", "unattended"] as const;
 export type QuestionReason = (typeof QUESTION_REASONS)[number];
 /** Where an answer came from. `acon` is the plugin action of T5; the others are the console's own surfaces. */
 export const QUESTION_SURFACES = ["terminal", "console", "dashboard", "acon", "conductor"] as const;
 export type QuestionSurface = (typeof QUESTION_SURFACES)[number];
 
-export const MAX_QUESTIONS = 4, MAX_OPTIONS = 8, MIN_OPTIONS = 2;
-export const MAX_PROMPT = 500, MAX_LABEL = 80, MAX_DESCRIPTION = 240, MAX_OTHER = 500;
-export const MAX_INSTRUCTION = 500;
+const MAX_QUESTIONS = 4, MAX_OPTIONS = 8, MIN_OPTIONS = 2;
+const MAX_PROMPT = 500, MAX_LABEL = 80, MAX_DESCRIPTION = 240;
+export const MAX_OTHER = 500;
+const MAX_INSTRUCTION = 500;
 /** Bounds on rows that can wait at once: one peer cannot fill the inbox, and the whole table stays small. */
+// used-by: test/questions.test.ts
 export const MAX_OPEN_PER_PEER = 8, MAX_OPEN_TOTAL = 64;
 const ID = /^[A-Za-z0-9_.-]{1,64}$/;
 export const QUESTION_SET = /^qs-[a-f0-9]{12}$/;
 /** Controls other than tab and newline: they never reach a person's screen or another agent's prompt. */
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029]/;
 
-export interface AskOption { id: string; label: string; description?: string }
+interface AskOption { id: string; label: string; description?: string }
 export interface AskQuestion { id: string; prompt: string; options: AskOption[]; multi?: boolean; allowOther?: boolean }
 export interface QuestionAnswer { questionId: string; optionIds: string[]; other?: string }
-export interface AskInput { questions: AskQuestion[]; task?: number }
+interface AskInput { questions: AskQuestion[]; task?: number }
 
 export interface QuestionRow {
   set: string;
@@ -131,6 +133,7 @@ export function parseAsk(input: unknown): Parsed<AskInput> {
  * `allowOther` and at most 500 characters. Accepts the array form (`[{ questionId, optionIds, other? }]`, the tool result's) and the record form acon
  * submits (`{ [questionId]: { selected, other? } }`). A reason names a question by position, never its text or the offered value.
  */
+// used-by: test/questions.test.ts
 export function validateAnswers(questions: readonly AskQuestion[], input: unknown): Parsed<QuestionAnswer[]> {
   let rows: unknown[];
   // The record form is rewritten into the array form; a malformed record entry is remembered by position, never by a marker key a caller could also send.

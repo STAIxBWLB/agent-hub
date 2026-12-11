@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { sanitize } from "./envelope.ts";
 import { SHIPPED_ROLES } from "./shipped-roles.ts";
 
-export const ROLE_SECTIONS = ["Scope", "Not in scope", "Deliverables", "Hub use", "Review duties", "Evidence"] as const;
+const ROLE_SECTIONS = ["Scope", "Not in scope", "Deliverables", "Hub use", "Review duties", "Evidence"] as const;
 const BASES = ["planner", "implementer", "verifier", "reviewer"];
 const CLASSES = ["plan", "implement", "bulk_edit", "test", "review", "summarize", "triage"];
 const ID = /^[a-z][a-z0-9-]{0,47}$/;
@@ -14,7 +14,7 @@ export interface CatalogRole {
   body: string; review: string; layer: "shipped" | "project"; hash: string;
 }
 export interface RoleCatalog { roles: Map<string, CatalogRole>; errors: { id: string; reason: string }[] }
-export interface RoleSectionSpan {
+interface RoleSectionSpan {
   readonly name: typeof ROLE_SECTIONS[number];
   readonly startUtf16: number; readonly endUtf16: number; readonly contentStartUtf16: number;
   readonly headingRaw: string; readonly contentRaw: string; readonly raw: string;

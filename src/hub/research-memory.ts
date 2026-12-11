@@ -22,7 +22,7 @@ export interface MemoryFigures {
 }
 export const UNKNOWN_MEMORY_FIGURES: Readonly<MemoryFigures> = Object.freeze({ rendered: null, delivered: null, cited: null, failsExposed: null, failsCited: null, failRetrySignal: null });
 
-export interface MemoryFigurePorts {
+interface MemoryFigurePorts {
   /** The counter rows of the project. */
   counters: readonly Pick<Counter, "key" | "rendered" | "delivered" | "cited">[];
   /** The task's key as the rows carry it (`taskKey(project, task)`). */

@@ -33,6 +33,7 @@ function ancestors(path:string,stop:string):string[] {
 const GIT_HELPER_KEYS = /^(core\.fsmonitor|log\.showsignature|gpg\.(program|.+\.program)|diff\.(external|.+\.(command|textconv))|format\.pretty|pretty\..+)$/.source
   .replace(/[a-z]/g, letter => `[${letter}${letter.toUpperCase()}]`);
 /** No config values escape this predicate. Accept only the two exact helper overrides injected by the core. */
+// used-by: test/read-only-shell-proof.test.ts
 export function gitHelpersUnconfigured(git:string,cwd:string,env:NodeJS.ProcessEnv,current:()=>boolean):boolean {
   if(!current() || Object.keys(env).some(key=>key==="GIT_CONFIG_COUNT"||key==="GIT_CONFIG_PARAMETERS"||key.startsWith("GIT_CONFIG_KEY_")||key.startsWith("GIT_CONFIG_VALUE_")))return false;
   const argv=hubGitArgv(["-C",cwd,"config","--show-scope","--get-regexp",GIT_HELPER_KEYS]);

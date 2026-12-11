@@ -4,6 +4,7 @@ interface SimpleShellWords {
   /** Syntax-looking characters survived as quoted/escaped data; the grant policy must decide whether to accept them. */
   quotedMeta: boolean;
 }
+// used-by: test/read-only-shell.test.ts
 export const READ_ONLY_SHELL_LIMITS = { characters: 4000, words: 128 } as const;
 const ACTIVE = ";|&<>`$(){}*?[]~#";
 

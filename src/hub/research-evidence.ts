@@ -122,6 +122,7 @@ export type EvidenceResolution =
   | { status: "unavailable"; cause: "source_unavailable" | "private" | "withdrawn" | "projection_missing" | "projection_incomplete" | "locator_invalid" | "excerpt_limit" };
 
 /** Existing source-read offsets count String.iterator code points, not UTF-16 units or sanitized output characters. */
+// used-by: test/research-evidence-resolution.test.ts
 export function sourceReadRangeToEvidenceLocator(range: { offset: number; length: number }, text: string): EvidenceLocatorV1 | undefined {
   const end = range.offset + range.length;
   if (!Number.isSafeInteger(range.offset) || range.offset < 0 || !Number.isSafeInteger(range.length) || range.length < 1 || range.length > MAX_EVIDENCE_LOCATOR_SPAN || !Number.isSafeInteger(end)) return undefined;
