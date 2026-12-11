@@ -586,10 +586,15 @@ test.each(["published", "unpublished", "withdrawn", "legacy", "storage error"] a
       expect(restored.routeOfferPublication(offer, fence)).toBe(expected);
       if (scenario === "published") expect(restored.routeOfferPublication({ ...offer, assignmentFlowRevision: record.assignmentFlowRevision + 1 }, fence)).toBe("unknown");
       await coordinator(restored).reconcile(true);
+      if (scenario === "withdrawn") {
+        expect(board.stall(task.id)).toBeDefined();
+        expect(restored.snapshot().bus.routeOfferEvidence?.receipts).toContainEqual({ ...offer, state: "withdrawn" });
+      }
       if (expected === "published") {
         expect(board.stall(task.id)).toBeUndefined();
         expect(board.get(task.id)?.owner).toBe("pi");
         expect(retries).toBe(0);
+        expect(restored.snapshot().bus.routeOfferEvidence?.receipts).not.toContainEqual({ ...offer, state: "published" });
       } else if (expected === "unknown") {
         expect(board.stall(task.id)?.routeAttempt?.envelopeId).toBe(offer.envelopeId);
         expect(unconfirmed).toBe(1);
@@ -620,6 +625,7 @@ test("the installed N-1 release reads a recovery snapshot carrying route offer e
     const offer = { task: 42, owner: "pi", envelopeId: env.id, assignmentFlowRevision: 3 };
     const fence = bus.routeOfferFence();
     expect(bus.publishRouteOffer(env, offer)).toEqual(["pi"]);
+    journal.persistBusAndDeliveries(bus.snapshot(false), [], []);
     const snapshot = journal.snapshot();
     if (!fence) throw new Error("route offer coverage is missing");
     expect(snapshot.bus.routeOfferEvidence).toEqual({ version: 1, fence, receipts: [{ ...offer, state: "published" }] });

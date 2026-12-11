@@ -218,7 +218,6 @@ export function createRouteHolds(ports: RouteHoldPorts) {
             continue;
           }
           current = board.holdOwnerRoute(current, "hub", row).task;
-          if (exact) bus.forgetRouteOffer(exact);
         }
         if (!ports.wantsOffer(current) || !capacityAllowsOffer(current, row.cause.peer, wake)) continue;
         await ports.retry(current, () => {
@@ -226,7 +225,9 @@ export function createRouteHolds(ports: RouteHoldPorts) {
         });
       }
       if (!ports.held()) {
-        const retained = new Set(board.stalls().flatMap(row => row.routeAttempt ? [row.routeAttempt.envelopeId] : []));
+        const retained = new Set(
+          board.stalls().filter(row => row.cause.code === "route_unavailable").map(row => row.task),
+        );
         bus.pruneRouteOfferEvidence(retained);
       }
     } finally {

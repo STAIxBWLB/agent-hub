@@ -340,8 +340,11 @@ The board saves the task, assignment revision, envelope ID, owner and delivery
 journal coverage fence before the Bus publishes a held offer. The Bus saves
 the exact publication receipt inside `delivery_meta.bus_snapshot` in the same
 transaction as the queue snapshot. Recovery carries that field alongside the
-queues. The N-1 snapshot reader accepts the extra key. If an older writer drops
-it, the next writer establishes a new fence so earlier attempts become unknown.
+queues. Retain each receipt while its matching `route_unavailable` stall exists,
+including between an unpublished or withdrawn attempt and its retry. Clear the
+receipt after the matching stall is cleared. The N-1 snapshot reader accepts
+the extra key. If an older writer drops it, the next writer establishes a new
+fence so earlier attempts become unknown.
 
 An exact receipt proves publication. Withdrawal of a queued envelope changes
 its receipt to withdrawn in the same transaction that removes the envelope.

@@ -1590,10 +1590,10 @@ export class Bus {
     this.persist();
   }
 
-  pruneRouteOfferEvidence(retained: ReadonlySet<string>): void {
+  pruneRouteOfferEvidence(retainedTasks: ReadonlySet<number>): void {
     const evidence = this.routeOfferEvidence;
     if (!evidence) return;
-    const receipts = evidence.receipts.filter(receipt => retained.has(receipt.envelopeId));
+    const receipts = evidence.receipts.filter(receipt => retainedTasks.has(receipt.task));
     if (receipts.length === evidence.receipts.length) return;
     evidence.receipts = receipts;
     this.persist();
