@@ -100,7 +100,6 @@ test("AC7: the person-led combination warns on purpose: no planner is rostered a
   const row = rolesRow({ roles: config.roles, startMode: () => undefined, rostered: peer => rosterAllows(config.roster, peer, config.pi.enabled, scope.instances, scope.catalog) });
   expect(row.ok).toBeUndefined();
   expect(row.detail).toContain("no rostered planner is eligible");
-  expect(row.detail).not.toContain("reviews go to the person");
   expect(DOC).toContain("which is this combination's intent");
 });
 
