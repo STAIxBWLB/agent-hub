@@ -3978,6 +3978,11 @@ export class Tasks {
       if (isClosedTaskState(task.state)) throw new PreEffectToolRefusal(`task #${task.id} is already ${task.state}`);
       if (by !== USER && this.d.privateTurn?.(by) && !this.isPii(task)) throw new PreEffectToolRefusal("cancellation on ordinary work is unavailable during a private turn");
       if (by !== USER && this.conductorHandoffCancel(by, task)) { /* #1175: the receiving conductor's own authority over a handed-off task nobody accepted; the board write below records it as the actor */ }
+      else if (by === HUB) {
+        // Audit setup uses host authority only to remove its just-created card when assignment or ledger creation fails.
+        const auditTask = task.class === "review" && task.title.startsWith("Security audit (") && !this.d.board.auditOfTask(task.id, task.created);
+        if (!auditTask || !["backlog", "proposed", "in_progress"].includes(task.state) || taskHasWorkEvidence(task)) throw new PreEffectToolRefusal(`the hub may cancel only a pending security audit without a ledger or work evidence; inspect task ${task.id} with ahub task show ${task.id}`);
+      }
       else if (by !== USER) {
         // The conductor without the planner role is refused with its own rule (#1175): the planner sentence below would point it at a role it does not hold.
         if (this.configuredManualConductor(by) && !this.d.roles?.[by]?.includes("planner")) throw new PreEffectToolRefusal("the conductor may cancel only a task another project handed off that nobody has accepted (no owner, branch, commit, PR, check, done or verdict) while the conductor is on the roster; for any other task the person runs `ahub task cancel <id> --reason <text>`");
@@ -4441,10 +4446,15 @@ export class Tasks {
       return reason;
     };
     try {
-      // #2004: review-class routing chooses no owner; memory review uses its configured peer or a rostered reviewer holder.
-      const owner = entry.owner ?? (entry.class === "review" ? this.reviewHolders()[0] : undefined);
+      // #2004: review-class routing chooses no owner; resolve profile aliases before using an explicit owner or reviewer-holder fallback.
+      const baseClass = profileClass(entry.class, this.d.profileData ?? this.d.profile);
+      const owner = entry.owner ?? (baseClass === "review" ? this.reviewHolders()[0] : undefined);
       if (entry.id === MEMORY_REVIEW_SCHEDULE_ID && !owner) throw new PreEffectToolRefusal("memory.review.peer has no eligible peer; set it to a rostered peer or add a rostered reviewer holder, then run ahub schedule run memory-review");
       if (entry.id === MEMORY_REVIEW_SCHEDULE_ID && owner && !this.d.bus.isRostered(owner)) throw new PreEffectToolRefusal("memory.review.peer must name a rostered peer; update it or add a reviewer holder, then run ahub schedule run memory-review");
+      // refusal:by-design world-action: the person must edit machine-local executable schedule config or roster an owner.
+      if (baseClass === "review" && !owner) throw new PreEffectToolRefusal(`schedule ${entry.id} uses review class but has no owner; set its owner or add a rostered reviewer holder`);
+      // refusal:by-design world-action: the person must roster the configured owner before the timer creates review work.
+      if (baseClass === "review" && owner && !this.d.bus.isRostered(owner)) throw new PreEffectToolRefusal(`schedule ${entry.id} owner must be rostered for review-class work`);
       const task = await this.propose(HUB, { title: entry.title, detail: scheduledDetail(entry), class: entry.class, backlog: entry.queue === "backlog",
         ...(owner ? { owner } : {}) }, undefined, undefined, fence);
       store.ran(entry.id, now, task.id);
@@ -4553,8 +4563,12 @@ export class Tasks {
       let overtaken = false;
       const fence = () => { const reason = hold(); if (reason) overtaken = true; return reason; };
       try {
+        const baseClass = profileClass(entry.class, this.d.profileData ?? this.d.profile);
+        const owner = entry.owner ?? (baseClass === "review" ? this.reviewHolders()[0] : undefined);
+        // refusal:by-design world-action: the person must edit machine-local executable folder config or roster an owner.
+        if (baseClass === "review" && (!owner || !this.d.bus.isRostered(owner))) throw new PreEffectToolRefusal(`folder trigger ${entry.id} uses review class but has no rostered owner; set its owner or add a rostered reviewer holder`);
         const source = register(file);
-        const task = await this.propose(HUB, { title: entry.title, detail: folderDetail(entry, source.id), class: entry.class, backlog: entry.queue === "backlog", ...(entry.owner ? { owner: entry.owner } : {}) }, undefined, undefined, fence);
+        const task = await this.propose(HUB, { title: entry.title, detail: folderDetail(entry, source.id), class: entry.class, backlog: entry.queue === "backlog", ...(owner ? { owner } : {}) }, undefined, undefined, fence);
         store.record(entry.id, file, task.id, now);
         tasks.push(task.id);
       } catch (caught) {
