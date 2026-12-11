@@ -18,7 +18,7 @@ Or use the matching GitHub release:
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.59.0
+bun add -g github:STAIxBWLB/agent-hub#v0.60.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -58,6 +58,12 @@ A project whose hub is stopped is upgraded without starting it: `ahub upgrade
 --to <version>` in it only retargets its runtime selection, and `ahub upgrade
 --all-stopped --to <version>` does that for every stopped project at once
 (`--dry-run` lists each one first).
+
+## Upgrading to 0.60.0
+
+Nothing changes until you use something new, with three exceptions that apply on upgrade. First, a peer without its own `tasks.wip_limits` entry may now hold two planner tasks instead of one; the person-only setting `tasks.wip_default` (0-32) changes that default. Second, a `[classes.review]` table in `routing.toml` prints one deprecation notice (it chooses no reviewer since 0.58.0), and `ahub doctor` reports the `reviewer` role as audit-only. Third, the hub declares agent-review `>=0.25.0 <1.0.0` and loads its review core only at contract major 2; with an older or unsupported install, AREV writes, packets and reviewer selection refuse with a repair command while other hub commands keep working, so run `asuite update arev ahub` and check that `arev --version` is at least 0.25.0 and below 1.0.0 (a 1.x install is outside the range; pin `bun add -g @staix/agent-review@0.25.0` if the update picks one). The version alone does not prove the contract: an unsupported contract major shows as that repair refusal. Before the updated arev writes to the review ledger, bring every registered project to 0.60.0: `ahub upgrade --to 0.60.0` in each running project, then `ahub upgrade --all-stopped --to 0.60.0 --yes`. The roadmap sweep also stops re-running its spec check every five minutes while HEAD, the index and the specs config are unchanged, which removes a periodic 2-3 s stall on large repositories.
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.60.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
 ## Upgrading to 0.59.0
 

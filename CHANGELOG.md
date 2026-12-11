@@ -4,17 +4,20 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+## 0.60.0
+
+- Release N-1 for 0.60.x is published 0.59.0, which declares agent-mem `>=0.50.0 <1.0.0`; the N-1 fixture lock pins agent-mem 0.50.0 through an override, with control protocol 17 (descriptor floor 16). Wire and protocol, `hub.db` format, memory store formats, CLI commands and MCP tools are unchanged and compatible both ways. 0.59.0 pins agent-review 0.24.0 and 0.60.0 declares `>=0.25.0 <1.0.0`; both cores report contract 2.0.0, so the shared AREV ledger keeps one contract. Rolling back to 0.59.0 drops the planner WIP default from 2 to 1 for a peer without its own `tasks.wip_limits` entry and ignores `tasks.wip_default`.
 - The hub's roadmap sweep no longer blocks the daemon for about 2.5 s every five minutes on a large repository: it keeps its spec check while HEAD, the index and the specs config are unchanged (up to an hour) instead of for one minute (Refs #2113).
 - A `[classes.review]` table in `routing.toml` now loads with one deprecation notice (it no longer chooses reviewers and only lists owners of review-class cards). The `reviewer` role stays valid and is audit-only: `ahub doctor` says it verifies and settles `hub_audit_report` findings for a peer other than the finder and is not offered review work; `hub_review` stays the person's and conductor's override. Together with 0.58.0, a peer reviewer receives a request only on an explicit board assignment (Refs #2004).
-
 - Hub commands stay available when the installed agent-review core reports an unsupported contract. AREV writes, packet creation and reviewer selection refuse with a repair command (Refs #2024).
-
 - Qwen Code 0.29.8 is verified for ACP and dual-output TUI on macOS arm64. Both account-free suites passed against the 0.28.3 control (Refs #888).
 - Jcode 1.5.0 is verified on macOS arm64 for ACP, running-turn steering and production peer delivery. Its telemetry opt-out passed an isolated network control (Refs #1875).
 - The hub loads the review core only when its contract major is supported (2 now), so an agent-review release inside the contract no longer needs a hub release; recovery accepts an in-range install (#2024).
 - The declared `@staix/agent-review` floor rises to `>=0.25.0 <1.0.0`, the first release that publishes `coreContract` in its package.json; recovery reads that field instead of parsing `src/core.ts`, and a missing, malformed or unsupported value is refused with the `asuite update arev ahub` repair path (#2024).
 - The default planner WIP limit for a peer without its own `tasks.wip_limits` entry is now 2, and a new person-only setting `tasks.wip_default` (0-32) changes it; an explicit per-peer value still wins (#2096).
 - Native owner peers (Claude, Codex, jcode) can be observed by an opt-in `[inference] task_model = "shadow"` adec question that records the task class's offered model and effort for each task turn, with campus-only PII/private fencing and first-verdict outcome labels; no model changes, and `enforce` is refused until H4c (#554).
+- Pi 1.9.0 and 1.9.1 are verified for the model-free extension load, RPC session identity and managed tool receipt path (#2104, #2107).
+- A suite-governed launch still reports the suppressed suite home when the person's own preset already set that home, and a Qwen terminal preset of `QWEN_HOME` now reaches the suite planner (Refs #1970).
 
 ## 0.59.0
 

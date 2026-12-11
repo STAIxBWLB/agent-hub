@@ -1581,10 +1581,11 @@ Held bodies use the current public queue projection. Private/missing tasks and p
 
 An explicit Claude push-channel session can settle or discard its own accepted row with the shown revision and a public-safe reason, but an `accepted` receipt still means transport acceptance only. If the session sends neither native completion nor an explicit disposition within `bus.accepted_settle_ms`, the next maintenance sweep moves the row to `needs_review` with a fixed timeout cause; no replay occurs. The default is ten minutes (range 1,000-86,400,000 ms). A live `hub_inbox` result includes that session's own accepted and held row ids and revisions, including when the accepted delivery blocks pulling, so it can inspect the row and use `hub_delivery_resolve`. If held metadata cannot be read, the response carries a fixed unavailable sentinel; the plugin keeps any pulled messages and directs the session to `ahub queue list --peer <peer-id>`, without exposing the metadata error. Important, task and review timeouts publish one status notice to the configured conductor with only delivery id, peer id and revision when `conductor.feed` is on; `feed: off` remains the existing opt-out, and no conductor role is forced. The timeout row is excluded from task-state superseding and remains visible until a person or the explicit channel session records a disposition. Recovery refuses a target without `accepted_delivery_settlement` while such a timeout row is retained; projects without one remain compatible with older targets. The row transition is durable before notice publication; if the hub crashes or notice publication is refused by journal storage after the transition, the held row remains authoritative and visible and the host does not invent a replay path.
 
-Reviewer candidates follow `[classes.review].peers`, then attached peers with a
-`reviewer` role in `roles`. The owner cannot review its own task. If none is available,
-the assignment output and console notice say that `done` will approve without review
-and give the skipped-candidate reasons.
+The hub picks no peer reviewer (#2004): a peer reviews a task only when the person or
+the conductor assigns it on the board, and AREV runs the review on submission. A
+`[classes.review]` table still loads with one deprecation notice and only lists the
+owners of review-class cards. The `reviewer` role is audit-only: it verifies and
+settles `hub_audit_report` findings for a peer other than the finder.
 
 Pi 0.86 assistant usage is forwarded at `message_end`, including tool-loop messages,
 and recorded before settlement. If a model supplies no usable count, `ahub report`
@@ -4451,14 +4452,21 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.59.0 | 2026-12-10 |
+| 17 | v0.26.0 | 2026-11-01 | v0.60.0 | 2026-12-11 |
 
-Through 2026-12-10, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
+Through 2026-12-11, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.59.x, N-1 is 0.58.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.60.x, N-1 is 0.59.0,
+the latest published patch of 0.59.x (declared `@staix/agent-mem` `>=0.50.0 <1.0.0`,
+0.50.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
+patch on 0.60.x keeps that release baseline. 0.59.0 pins agent-review 0.24.0 and 0.60.0 declares
+`>=0.25.0 <1.0.0`; both cores report contract 2.0.0, so they read and write the shared AREV ledger
+with the same contract. No `hub.db`, MCP tool, CLI command or wire change separates them. A peer
+without its own `tasks.wip_limits` entry has planner WIP limit 2 on 0.60.0 and 1 on 0.59.0, which
+ignores `tasks.wip_default`; 0.59.0 loads `[classes.review]` without the deprecation notice. For 0.59.x, N-1 is 0.58.0,
 the latest published patch of 0.58.x (declared `@staix/agent-mem` `>=0.50.0 <1.0.0`,
 0.50.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
 patch on 0.59.x keeps that release baseline. 0.58.0 and 0.59.0 both pin agent-review 0.24.0,
