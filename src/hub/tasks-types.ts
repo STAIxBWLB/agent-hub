@@ -136,6 +136,8 @@ export interface TasksDeps {
   specsConfig?: () => SpecsConfig;
   /** Explicit, read-only inspection remains available when task notices are disabled. */
   specsRead?: (action: "check" | "covers", paths: readonly string[]) => SpecsCheckReport | SpecsCoverReport;
+  /** #2113: a key for the live spec check's repository inputs (HEAD, index, config); undefined when unreadable. */
+  specsState?: () => string | undefined;
   /** R3 (#1481): spec ids with their status, for the unplaced list. Absent or throwing is "unavailable", never "no specs". */
   specsList?: () => { specs: { id: string; title: string; status: string | null; type?: string; paths?: string[] }[]; errors: number; truncated: boolean };
   /** R3 (#1481): the model for triage. Absent, off or failing is no suggestion; it carries no authority and links nothing. */

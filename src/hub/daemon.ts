@@ -2081,6 +2081,7 @@ export async function startDaemon(opts: DaemonOptions) {
       return report;
     },
     specsRead: (action, paths) => projectSpecs.read(action, paths),
+    specsState: () => projectSpecs.stateKey(),
     specsList: () => { const list = projectSpecs.list(); if (!list) throw new Error("specs are off"); return list; },
     ...(opts.roadmapGh ? { roadmapGh: opts.roadmapGh } : {}),
     roadmapConfig: () => config.roadmap ?? roadmapConfig(undefined),

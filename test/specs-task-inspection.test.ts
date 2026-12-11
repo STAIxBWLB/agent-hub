@@ -217,3 +217,24 @@ test("a covering spec missing its title completes through the real inspector and
     } finally { board.close(); }
   }
 });
+
+test("#2113 the state key moves with a commit, a staged change and the specs config, not with an unstaged edit", () => {
+  const { root, git } = repo();
+  let specRoots: string[] = [];
+  const inspector = new SpecTaskInspector(root, () => parseSpecsConfig({ enabled: true, roots: specRoots }));
+  const first = inspector.stateKey();
+  expect(first).toBeDefined();
+  expect(inspector.stateKey()).toBe(first);
+  writeFileSync(join(root, "src/bus.ts"), "export const bus = 2;\n");
+  expect(inspector.stateKey()).toBe(first); // ponytail ceiling: the roadmap's hour backstop covers this
+  git("add", "src/bus.ts");
+  const staged = inspector.stateKey();
+  expect(staged).not.toBe(first);
+  git("commit", "-qm", "change");
+  const committed = inspector.stateKey();
+  expect(committed).not.toBe(staged);
+  specRoots = ["docs"];
+  expect(inspector.stateKey()).not.toBe(committed);
+  const outside = realPath(mkdtempSync(join(tmpdir(), "ahub-spec-nogit-"))); roots.push(outside);
+  expect(new SpecTaskInspector(outside, () => parseSpecsConfig({ enabled: true })).stateKey()).toBeUndefined();
+});
