@@ -108,9 +108,9 @@ export function executionOwnerSnapshot(ports: ExecutionLineageOwnerPorts, input:
       if (nodes.size > LINEAGE_LIMITS.sourceNodes) { source.health = "unsupported"; throw new Error("lineage source bound"); }
       return true;
     };
-    const edge = (from: ExecutionReferenceV1, to: ExecutionReferenceV1, relation: LineageEdge["relation"], strength: LineageEdge["strength"]) => {
+    const edge = (from: ExecutionReferenceV1, to: ExecutionReferenceV1, relation: LineageEdge["relation"], strength: LineageEdge["strength"], turn?: string) => {
       if (!nodes.has(executionReferenceKey(from)) || !nodes.has(executionReferenceKey(to))) return;
-      const value = { from, to, relation, strength }; account(value); edges.push(value);
+      const value = { from, to, relation, strength, ...(turn !== undefined ? { turn } : {}) }; account(value); edges.push(value);
       if (edges.length > LINEAGE_LIMITS.sourceEdges) { source.health = "unsupported"; throw new Error("lineage source bound"); }
     };
     if (!add(taskRef, task.state, "host-observed")) return fail("withheld");
@@ -254,7 +254,7 @@ export function executionOwnerSnapshot(ports: ExecutionLineageOwnerPorts, input:
         const key = executionReferenceKey(target);
         if (!external.has(key)) { account(target); external.set(key, target); }
       }
-      edge(link.from, target, "declared-external", "declared");
+      edge(link.from, target, "declared-external", link.strength, link.turn);
     }
     if (source.health === "unsupported") return fail("unsupported");
     if (!nodes.has(rootKey)) return fail(rootWithheld ? "withheld" : "missing");

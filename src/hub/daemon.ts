@@ -2805,10 +2805,13 @@ export async function startDaemon(opts: DaemonOptions) {
   const runId = Date.now().toString(36);
   let turnSeq = 0;
   const pendingDeliveryTask = new Map<PeerId, number>();
+  /** The task a hub-dispatched turn's launch hints named (AGENTHUB_TASK_ID); it identifies the turn only when no delivery does. Cleared when the turn ends. */
+  const launchHintTask = new Map<PeerId, number>();
   const taskAttribution = (peer: PeerId, delivery = turns.get(peer)?.deliveryTask): TaskAttribution => {
-    const result = attribute(delivery, board.list("in_progress").filter(t => t.owner === peer).map(t => t.id));
+    const open = turns.get(peer);
+    const result = attribute(delivery, board.list("in_progress").filter(t => t.owner === peer).map(t => t.id), open ? launchHintTask.get(peer) : undefined);
     const task = result.task === undefined ? undefined : board.get(result.task);
-    return { ...result, ...(task && tasks.isPii(task) ? { pii: true as const } : {}) };
+    return { ...result, ...(task && tasks.isPii(task) ? { pii: true as const } : {}), ...(open ? { turn: open.id } : {}) };
   };
   const supervisionTurns = new Map<PeerId, { id: string; at: number; tokens?: number; session?: string; nativeTurn?: string }>();
   /** #1054: who started the turn a delivery begins. The person's message (console, `ahub say`, an acon send: from `user`, never the hub's own `answer` envelope) opens a run; ids only. */
@@ -5258,7 +5261,7 @@ export async function startDaemon(opts: DaemonOptions) {
         collectKimiUsage(e.peer); // before the turn closes: its rows count toward the turn's tokens
         if (softTokenPeer(e.peer)) try { kimiUsage.turnEnded(e.peer, open.id, Date.now()); } catch { /* counting never costs a turn */ }
         closeRecordFrame(e.peer); recordInputs.delete(e.peer);
-        turns.delete(e.peer);
+        turns.delete(e.peer); launchHintTask.delete(e.peer);
         modelBoundaries.delete(e.peer); modelLatches.end(e.peer);
         let afterTurn: (() => void) | undefined;
         let files: number | undefined;
@@ -6053,6 +6056,7 @@ export async function startDaemon(opts: DaemonOptions) {
           const attributionEnvs = humanBash ? [] : pi.budgetEnvelopes;
           let attributionTask: string | undefined;
           try { if (!humanBash) attributionTask = tasks.turnPolicy(attributionEnvs)?.task; } catch { /* Hints never block a tool. */ }
+          if (attributionTask !== undefined && turns.has(peer) && /^[1-9][0-9]*$/.test(attributionTask)) launchHintTask.set(peer, Number(attributionTask));
           let exitCode: number | null = null;
           const result = await piReceipts!.execute(sessionId ?? "", callId, name, humanBash ? { origin: "verified-user-bash", args: raw } : raw, async () => {
             if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "error: invalid tool arguments";

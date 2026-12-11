@@ -6,7 +6,7 @@ export const LINEAGE_LIMITS = Object.freeze({ nodes: 100, edges: 200, bytes: 256
 type LineageStrength = "declared" | "host-observed" | "runner-attested" | "unknown";
 type LineageRelation = "dispatched" | "attempted" | "produced" | "reviewed" | "declared-external";
 export interface LineageNode { ref: ExecutionReferenceV1; state: string; strength: LineageStrength }
-export interface LineageEdge { from: ExecutionReferenceV1; to: ExecutionReferenceV1; relation: LineageRelation; strength: LineageStrength }
+export interface LineageEdge { from: ExecutionReferenceV1; to: ExecutionReferenceV1; relation: LineageRelation; strength: LineageStrength; /** The hub-dispatched turn a host-observed execution link was recorded in. */ turn?: string }
 export interface ExecutionLineageSource {
   id: string; revision: string; projectKey: string; scope: string;
   /** Host-owned ephemeral signing key, never supplied by a query or persisted by this reader. */
@@ -78,12 +78,12 @@ export function readExecutionLineage(source: ExecutionLineageSource, query: Line
       const fromKey = executionReferenceKey(from), toKey = executionReferenceKey(to);
       if (!nodes.has(fromKey) || !nodes.has(toKey) || from.tool !== "ahub" || from.projectKey !== source.projectKey) return unavailable("corrupt");
       if (to.tool !== "ahub") {
-        if (!admittedKeys.has(toKey) || raw.relation !== "declared-external" || raw.strength !== "declared") return unavailable("corrupt");
+        if (!admittedKeys.has(toKey) || raw.relation !== "declared-external" || raw.strength !== "declared" && raw.strength !== "host-observed") return unavailable("corrupt");
         targetedExternal.add(toKey);
       }
       if (!RELATIONS.includes(raw.relation) || !STRENGTHS.includes(raw.strength) ||
-          (raw.relation === "declared-external" && raw.strength !== "declared")) return unavailable("corrupt");
-      const edge = { from, to, relation: raw.relation, strength: raw.strength }, key = JSON.stringify(edge);
+          (raw.relation === "declared-external" && raw.strength !== "declared" && raw.strength !== "host-observed") || raw.turn !== undefined && (raw.strength !== "host-observed" || !/^[A-Za-z0-9][A-Za-z0-9.#_:-]{0,127}$/.test(raw.turn))) return unavailable("corrupt");
+      const edge = { from, to, relation: raw.relation, strength: raw.strength, ...(raw.turn !== undefined ? { turn: raw.turn } : {}) }, key = JSON.stringify(edge);
       if (edgeKeys.has(key)) continue;
       edgeKeys.add(key); edges.push(edge); size += bytes(edge);
       for (const [a, b] of [[fromKey, toKey], [toKey, fromKey]] as const) {
@@ -154,10 +154,10 @@ export function parseLineageResult(value: unknown): LineageResult {
       if (node.ref.tool !== "ahub" && node.strength !== "declared") return bad();
     }
     for (const edge of row.edges) {
-      if (!edge || typeof edge !== "object" || Array.isArray(edge) || !["from", "to", "relation", "strength"].every(key => Object.hasOwn(edge, key)) || Object.keys(edge).some(key => !["from", "to", "relation", "strength"].includes(key)) ||
-          !RELATIONS.includes(edge.relation) || !STRENGTHS.includes(edge.strength) || edge.relation === "declared-external" && edge.strength !== "declared") return bad();
+      if (!edge || typeof edge !== "object" || Array.isArray(edge) || !["from", "to", "relation", "strength"].every(key => Object.hasOwn(edge, key)) || Object.keys(edge).some(key => !["from", "to", "relation", "strength", "turn"].includes(key)) ||
+          !RELATIONS.includes(edge.relation) || !STRENGTHS.includes(edge.strength) || edge.relation === "declared-external" && edge.strength !== "declared" && edge.strength !== "host-observed" || edge.turn !== undefined && (typeof edge.turn !== "string" || edge.strength !== "host-observed")) return bad();
       parseExecutionReference(edge.from); parseExecutionReference(edge.to);
-      if (edge.from.tool !== "ahub" || edge.to.tool !== "ahub" && (edge.relation !== "declared-external" || edge.strength !== "declared")) return bad();
+      if (edge.from.tool !== "ahub" || edge.to.tool !== "ahub" && (edge.relation !== "declared-external" || edge.strength !== "declared" && edge.strength !== "host-observed")) return bad();
     }
     return value as LineageResult;
   } catch { return bad(); }

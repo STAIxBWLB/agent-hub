@@ -28,7 +28,7 @@ const criterion = (s: unknown): s is string => typeof s === "string" && /^[A-Za-
 // Exhaustive maps make producer union changes a compile-time review point.
 const taskStates: Record<TaskState,true> = {backlog:true,proposed:true,in_progress:true,in_review:true,approved:true,changes_requested:true,cancelled:true};
 const usageSources: Record<Extract<StampedEvent,{type:"usage"}>["source"],true> = {omniroute:true,claude_transcript:true,claude_result:true,codex_appserver:true,kimi_wire:true,jcode_acp:true,agy_transcript:true};
-const attributions: Record<Attribution,true> = {delivery:true,single_open:true,unattributed:true};
+const attributions: Record<Attribution,true> = {delivery:true,launch_env:true,single_open:true,unattributed:true};
 const screenItems: Record<ScreenItem,true> = {task:true,summary:true,"review note":true,handoff:true,note:true};
 const screenMisses: Record<ScreenMiss,true> = {"too long":true,"off campus":true,timeout:true,unreadable:true,failed:true};
 const screenSources: Record<ScreenRecord["source"],true> = {regex:true,screen:true,unknown:true,inherited:true};
@@ -70,7 +70,7 @@ export function profileEventValid(value: unknown): boolean {
   if (e.type==="tokens" || e.type==="usage" || e.type==="turn_end") {
     if (!peerId(e.peer) || !taskId() || !optional("pii",bool)
       || !optional("attribution",v=>member(v,attributions))) return false;
-    if ((e.attribution==="delivery" || e.attribution==="single_open") && !positive(e.task)) return false;
+    if ((e.attribution==="delivery" || e.attribution==="launch_env" || e.attribution==="single_open") && !positive(e.task)) return false;
     if (e.type==="tokens") return number(e.n);
     if (e.type==="turn_end") return number(e.ms) && optional("turn",text) && optional("snapshotMs",number) && optional("tokens",number) && optional("files",number) && optional("model",v=>safeModelLabel(v)!==undefined) && optional("modelEvidence",v=>isModelEvidence(v));
     return text(e.id) && member(e.source,usageSources)
@@ -225,8 +225,8 @@ export function profileScorecard(input: DogfoodInput) {
         const key=pair(warning.a,warning.b), edited=edits.get(key);
         if (warning.paths.some(p=>typeof p==="string" && (edited?.get(p)??0)>warning.at)) confirmed.add(key);
       }
-      const snapshots = selected.flatMap(e=>e.type==="turn_end" && (e.attribution==="delivery" || e.attribution==="single_open") && number(e.snapshotMs) ? [e.snapshotMs] : []);
-      const accounting = selected.filter(e => (e.type==="tokens" || e.type==="usage" || e.type==="turn_end") && peer(e.peer) && (e.attribution==="delivery" || e.attribution==="single_open") && (e.type!=="tokens" || number(e.n)));
+      const snapshots = selected.flatMap(e=>e.type==="turn_end" && (e.attribution==="delivery" || e.attribution==="launch_env" || e.attribution==="single_open") && number(e.snapshotMs) ? [e.snapshotMs] : []);
+      const accounting = selected.filter(e => (e.type==="tokens" || e.type==="usage" || e.type==="turn_end") && peer(e.peer) && (e.attribution==="delivery" || e.attribution==="launch_env" || e.attribution==="single_open") && (e.type!=="tokens" || number(e.n)));
       const report = summarizeByTask(accounting);
       const costs = [...ids].sort((a,b)=>a-b).map(task=>({task,peers:complete(input.events) && report.tasks[String(task)] ? Object.fromEntries(Object.entries(report.tasks[String(task)]!.peers).map(([id,p])=>[id,{tokens:p.tokens,input:p.usage.inputTokens,output:p.usage.outputTokens,cacheRead:p.usage.cacheReadTokens,cacheWrite:p.usage.cacheWriteTokens,total:p.usage.totalTokens,records:p.usage.records}])) : null}));
       const screened = selected.filter(e=>e.type==="pii_screen" && e.item==="note" && e.label==="pii");

@@ -65,7 +65,7 @@ export async function taskOpBody(scope: DaemonScope, by: PeerId, op: string, a: 
     if (op === "hub_lineage_show") return JSON.stringify(scope.executionLineageRead(by, a, piiTurn));
     if (excluded) throw new PreEffectToolRefusal("execution reference linking is unavailable in a private or review-observer context; retry only in a public task context");
     if (scope.stopping || scope.recoveryActive() || scope.bus.isRecoveryHeld) throw new PreEffectToolRefusal("recovery or shutdown is holding execution reference links; wait for release and retry");
-    return JSON.stringify({ ok: true, link: await scope.tasks.linkExecutionReference(by, a) });
+    return JSON.stringify({ ok: true, link: await scope.tasks.linkExecutionReference(by, a, taskId => { const seen = scope.taskAttribution(by); return seen.turn !== undefined && seen.task === taskId && (seen.attribution === "delivery" || seen.attribution === "launch_env") ? seen.turn : undefined; }) });
   }
   if (op === "hub_ask_answer") {
     if (by === USER || conductorPeer(scope.config.roles) !== by) throw new PreEffectToolRefusal("only the configured conductor may record an instructed answer; the person can use ahub console");

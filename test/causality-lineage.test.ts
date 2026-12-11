@@ -1,0 +1,62 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { attribute } from "../src/hub/attribution.ts";
+import { Board } from "../src/hub/board.ts";
+import { USER } from "../src/hub/envelope.ts";
+import { EVENTS_SCHEMA } from "../src/hub/events.ts";
+import { projectEventRow } from "../src/hub/events-export-row.ts";
+import { parseExecutionLinkRecord } from "../src/hub/execution-links.ts";
+import { parseLineageResult } from "../src/hub/execution-lineage.ts";
+
+const project = "synthetic-project";
+const foreign = { v: 1, tool: "ares", projectKey: "foreign-producer-project", kind: "attempt", id: "attempt-1" } as const;
+
+test("launch hints identify a turn only when no delivery does, ahead of a single open task", () => {
+  expect(attribute(7, [1], 9)).toEqual({ task: 7, attribution: "delivery" });
+  expect(attribute(undefined, [1], 9)).toEqual({ task: 9, attribution: "launch_env" });
+  expect(attribute(undefined, [1, 2], 9)).toEqual({ task: 9, attribution: "launch_env" });
+  expect(attribute(undefined, [1])).toEqual({ task: 1, attribution: "single_open" });
+  expect(attribute(undefined, [1, 2], 0)).toEqual({ attribution: "unattributed" });
+});
+
+test("an execution link carries host-observed strength only with its turn", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-causality-"));
+  const file = join(dir, "hub.db");
+  let board = new Board(file);
+  try {
+    const t = board.propose(USER, { title: "synthetic lineage task", class: "implement" });
+    board.update(t.id, USER, "assigned", { state: "in_progress", owner: "codex", reviewer: "claude", planner: "pi" });
+    const task = board.get(t.id)!;
+    const input = { taskId: task.id, taskCreated: task.created, flowRevision: task.history.length };
+    const observed = board.recordExecutionReference(project, { ...input, reference: foreign }, { by: "codex", at: 10, turn: "codex#abc.1" });
+    expect(observed.record.strength).toBe("host-observed");
+    expect(observed.record.turn).toBe("codex#abc.1");
+    const declared = board.recordExecutionReference(project, { ...input, reference: { ...foreign, id: "attempt-2" } }, { by: "codex", at: 11 });
+    expect(declared.record.strength).toBe("declared");
+    expect(declared.record).not.toHaveProperty("turn");
+    // A replay never upgrades or downgrades a stored link.
+    expect(board.recordExecutionReference(project, { ...input, reference: foreign }, { by: "codex", at: 12 }).record.strength).toBe("host-observed");
+    board.close(); board = new Board(file);
+    const rows = board.executionReferences(project, task.id, task.created);
+    expect(rows.map(r => [r.strength, r.turn])).toEqual(expect.arrayContaining([["host-observed", "codex#abc.1"], ["declared", undefined]]));
+    expect(() => parseExecutionLinkRecord({ ...observed.record, turn: undefined })).toThrow();
+    expect(() => parseExecutionLinkRecord({ ...declared.record, turn: "x" })).toThrow();
+  } finally { board.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a lineage page accepts a host-observed external edge with its turn", () => {
+  const from = { v: 1, tool: "ahub", projectKey: project, kind: "task", id: "1:2" } as const;
+  const page = { state: "available", nodes: [{ ref: from, state: "in_progress", strength: "host-observed" }, { ref: foreign, state: "declared", strength: "declared" }],
+    edges: [{ from, to: foreign, relation: "declared-external", strength: "host-observed", turn: "codex#abc.1" }], truncated: false };
+  expect(parseLineageResult(page)).toEqual(page as never);
+  expect(() => parseLineageResult({ ...page, edges: [{ ...page.edges[0], strength: "declared" }] })).toThrow();
+});
+
+test("the events export projects turn for permission, tokens and usage rows", () => {
+  const row = (type: string, extra: object) => projectEventRow(JSON.stringify({ v: EVENTS_SCHEMA, type, at: "2026-12-11T00:00:00.000Z", ...extra }));
+  expect(row("permission", { id: "p1", peer: "codex", event: "requested", turn: "codex#abc.1" })?.turnId).toBe("codex#abc.1");
+  expect(row("tokens", { peer: "codex", n: 3, turn: "codex#abc.1" })?.turnId).toBe("codex#abc.1");
+  expect(row("tokens", { peer: "codex", n: 3 })).not.toHaveProperty("turnId");
+});
