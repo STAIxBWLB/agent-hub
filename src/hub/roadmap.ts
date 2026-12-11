@@ -28,7 +28,7 @@ export function roadmapConfig(raw: unknown): RoadmapConfig {
   if (Object.keys(row).some(key => key !== "github_mirror" && key !== "github_write" && key !== "spec_ack_since") || row.github_mirror !== undefined && typeof row.github_mirror !== "boolean" || row.github_write !== undefined && row.github_write !== "off" && row.github_write !== "conductor") throw new Error("roadmap config requires github_mirror boolean and github_write off or conductor, and spec_ack_since an ISO-8601 UTC date");
   const since = row.spec_ack_since;
   if (since !== undefined && (typeof since !== "string" || specAckSinceEpoch(since) === undefined))
-    throw new Error("roadmap.spec_ack_since must be an ISO-8601 UTC date (YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ); set it in .agenthub/config.json, or remove it to report every merged task");
+    throw new Error("roadmap.spec_ack_since must be an ISO-8601 UTC date (YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ); set it in .agenthub/config.local.json, or remove it to report every merged task");
   return { github_mirror: row.github_mirror === true, github_write: row.github_write === "conductor" ? "conductor" : "off", ...(since === undefined ? {} : { spec_ack_since: since as string }) };
 }
 export const MILESTONE_LIMITS = Object.freeze({ title: 300, outcome: 4000, spec: 160, issue: 300, actor: 64 });
