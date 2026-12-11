@@ -1,4 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { executionLinkTurn } from "./execution-links.ts";
 import { EXECUTION_REFERENCE_LIMITS, executionReferenceKey, executionText, parseExecutionReference, type ExecutionReferenceV1 } from "./execution-reference.ts";
 
 /** Snapshot admission is host-owned; never accept these authority flags from a caller or producer. */
@@ -155,7 +156,7 @@ export function parseLineageResult(value: unknown): LineageResult {
     }
     for (const edge of row.edges) {
       if (!edge || typeof edge !== "object" || Array.isArray(edge) || !["from", "to", "relation", "strength"].every(key => Object.hasOwn(edge, key)) || Object.keys(edge).some(key => !["from", "to", "relation", "strength", "turn"].includes(key)) ||
-          !RELATIONS.includes(edge.relation) || !STRENGTHS.includes(edge.strength) || edge.relation === "declared-external" && edge.strength !== "declared" || edge.turn !== undefined && (typeof edge.turn !== "string" || edge.relation !== "declared-external")) return bad();
+          !RELATIONS.includes(edge.relation) || !STRENGTHS.includes(edge.strength) || edge.relation === "declared-external" && edge.strength !== "declared" || edge.turn !== undefined && (!executionLinkTurn(edge.turn) || edge.relation !== "declared-external")) return bad();
       parseExecutionReference(edge.from); parseExecutionReference(edge.to);
       if (edge.from.tool !== "ahub" || edge.to.tool !== "ahub" && (edge.relation !== "declared-external" || edge.strength !== "declared")) return bad();
     }

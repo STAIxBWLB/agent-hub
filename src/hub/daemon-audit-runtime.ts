@@ -20,6 +20,8 @@ export function createDaemonAuditRuntime(scope: DaemonAuditRuntimeScope) {
    */
   const CLI_AUDIT_SWEEP_MS = 1000;
   const CLI_AUDIT_FRESH_MS = 15 * CLI_AUDIT_SWEEP_MS;
+  // The row is read on a later sweep, so the turn open now may not be the one the command ran in: never stamp it.
+  const withoutTurn = ({ turn: _turn, ...rest }: TaskAttribution): TaskAttribution => rest;
   function drainCliAuditsNow(): void {
     for (const audit of drainCliAudits(scope.opts.stateDir)) {
       const delegated = audit.outcome === "delegated";
@@ -27,7 +29,7 @@ export function createDaemonAuditRuntime(scope: DaemonAuditRuntimeScope) {
       // #1278: the audit row is written when the command runs and read here on a later sweep, so the peer's open tasks now may not be the ones then. A row older than the drain's own
       // freshness bound is `unattributed` (what is known), never matched to whatever is open at drain time; a fresh one uses the rule `turn_end` uses.
       const fresh = Date.now() - audit.at <= CLI_AUDIT_FRESH_MS && Date.now() >= audit.at;
-      if (!scope.event({ type: "agent_cli", peer: audit.peer, command: audit.command, refused, ...(delegated ? { delegated: true } : {}), ...(audit.instructed ? { instructed: true } : {}), ...(fresh ? scope.taskAttribution(audit.peer) : { attribution: "unattributed" as const }) })) {
+      if (!scope.event({ type: "agent_cli", peer: audit.peer, command: audit.command, refused, ...(delegated ? { delegated: true } : {}), ...(audit.instructed ? { instructed: true } : {}), ...(fresh ? withoutTurn(scope.taskAttribution(audit.peer)) : { attribution: "unattributed" as const }) })) {
         throw new Error("CLI audit event was not retained");
       }
       retainedCliAudits.add(audit.id); // Only after the event append succeeded.

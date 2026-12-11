@@ -69,3 +69,13 @@ test("a two-task digest names no launch hint, so the daemon records no launch_en
   expect(turnAttribution(envs, { task: 5 }).task).toBeUndefined();
   expect(turnAttribution(envs.slice(0, 1), { task: 5 }).task).toBe(5);
 });
+
+test("a Kimi wire row inside a turn projects turnId on its tokens and usage events", async () => {
+  const { KimiEventWriter } = await import("../src/hub/kimi-events.ts");
+  const events: any[] = [];
+  const writer = new KimiEventWriter({ append: e => { events.push(e); return true; }, read: () => events });
+  writer.write("kimi", { id: "r1", at: 1, model: "m", inputOther: 1, inputCacheRead: 0, inputCacheCreation: 0, output: 1 } as never, 2, { attribution: { attribution: "unattributed" }, turn: "kimi#abc.1" });
+  expect(events.map(e => e.turn)).toEqual(["kimi#abc.1", "kimi#abc.1"]);
+  const reseeded = new KimiEventWriter({ append: () => true, read: () => events }, events);
+  expect(reseeded).toBeDefined();
+});

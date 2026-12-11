@@ -1,3 +1,4 @@
+import { executionLinkTurn } from "../hub/execution-links.ts";
 import { executionReferenceKey, executionText, parseExecutionReference, type ExecutionReferenceV1 } from "../hub/execution-reference.ts";
 import { LINEAGE_LIMITS, type LineageResult } from "../hub/execution-lineage.ts";
 import { executionLineageLines } from "../ui/lineage-view.ts";
@@ -67,9 +68,9 @@ export function validateLineageLink(value: unknown, command: { taskId: number; r
   try {
     if (!value || typeof value !== "object" || Array.isArray(value) || Buffer.byteLength(JSON.stringify(value)) > 8192) return bad();
     const row = value as Record<string, unknown>, keys = ["id", "taskId", "reference", "strength", "already"];
-    if (row.strength === "host-observed" && typeof row.turn === "string") keys.push("turn");
+    if (row.strength === "host-observed") keys.push("turn");
     if (Object.keys(row).length !== keys.length || !keys.every(key => Object.hasOwn(row, key)) || !executionText(row.id, 256) ||
-        row.taskId !== command.taskId || (row.strength !== "declared" && row.strength !== "host-observed") || typeof row.already !== "boolean" ||
+        row.taskId !== command.taskId || (row.strength !== "declared" && !(row.strength === "host-observed" && executionLinkTurn(row.turn))) || typeof row.already !== "boolean" ||
         executionReferenceKey(parseExecutionReference(row.reference)) !== executionReferenceKey(command.reference)) return bad();
     return value as LineageLinkReceipt;
   } catch { return bad(); }
