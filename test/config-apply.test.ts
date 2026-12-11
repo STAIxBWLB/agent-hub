@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { configApply, configChanges, SCHEMA_KEYS, validateRawConfig, validateEffectiveConfig, assertReloadTrust, type ConfigLayer } from "../src/hub/config-apply.ts";
+import { ALL_MACHINE_LOCAL } from "../src/hub/config-trust.ts";
 import { parseConfigSources, configSourceTexts } from "../src/hub/config-reload.ts";
 import { DEFAULT_CONFIG, loadConfig, startDaemon } from "../src/hub/daemon.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
@@ -117,6 +118,8 @@ test("#2118 a reload validates roadmap.spec_ack_since as a known leaf and refuse
   expect(() => reload("2026-01-01T00:00:00.050Z")).not.toThrow();
   expect(() => reload("2026-02-30")).toThrow(/spec_ack_since/);
   expect(() => validateEffectiveConfig({ ...DEFAULT_CONFIG, roadmap: { github_mirror: false, github_write: "off", spec_ack_since_typo: "2026-01-01" } as never })).toThrow();
+  // Machine-local like the mirror flags: the person sets it in config.local.json, and a committed config.json cannot.
+  expect(ALL_MACHINE_LOCAL).toContain("roadmap.spec_ack_since");
 });
 
 test("#439 raw and effective config reject malformed entire candidates without mutating them", () => {

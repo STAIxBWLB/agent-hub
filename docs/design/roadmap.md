@@ -294,12 +294,12 @@ Rule 5 reports covering specs left unchanged without a recorded owner
 acknowledgement in the complete report for the merged head. Missing or
 unusable report evidence keeps the rule unknown for that task. `roadmap.spec_ack_since`
 (#2118) is an ISO-8601 UTC date (or date-time) and bounds the rule to tasks merged
-at or after it; absent, every merged task is considered. Unlike `github_mirror` and
-`github_write` it is deliberately a tracked project setting, not machine-local: it
-only hides advisory drift reports, and a change to it shows up in the repository
-diff a reviewer reads. It is a known leaf of the `roadmap` block, validated by the same reader, so
-`ahub config set`, the effective-config check and a reload accept it and it applies
-on the reload itself, while the mirror flags in the same block stay bound at startup. A merge before that date is outside the rule: it is not reported, and
+at or after it; absent, every merged task is considered. It is machine-local like
+`github_mirror` and `github_write`: the person sets it in `.agenthub/config.local.json`,
+and a committed `.agenthub/config.json` cannot set it. It is a known leaf of the
+`roadmap` block, validated by the same reader, so `ahub config set`, the effective-config
+check and a reload accept it and it applies on the reload itself, while the mirror
+flags in the same block stay bound at startup. A merge before that date is outside the rule: it is not reported, and
 unusable report evidence there does not make the rule unknown either. Older tasks keep
 their stored reports and `hub_spec_ack` still applies to them. A calendar date that
 does not exist (`2026-02-30`, a 29 February in a common year, `24:00`) is a config
